@@ -182,7 +182,8 @@ const terminalName = (key: string): string | undefined =>
  * herdr-core (`hc`) behind the session runtime interface. A lane terminal runs the user's shell with no parent and no
  * notes (`--no-parent --no-notify`: the supervisor is the only thing that types into a lane), and the launch line is
  * typed into that shell. Nothing but the shell is on the terminal's command line, so `hc get`, `hc ls` and `ps` show no
- * lane variable; the lane's secrets reach it only inside the shell, through `dori secret env` over the lane socket.
+ * lane variable; the lane's secrets reach it only inside the shell over the lane socket: GH_TOKEN and GITHUB_TOKEN
+ * through `dori secret env` at launch, every other one through `dori secret exec` for a single child.
  * On Windows the shell is Windows PowerShell, and the runner (a logon task in the user's desktop session) starts the
  * core itself: there `hc server status` never starts one.
  */

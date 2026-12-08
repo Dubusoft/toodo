@@ -145,13 +145,13 @@ const system = async (store: Record<string, string> = { API_TOKEN: VALUE, OTHER_
 const secretFrames = (wire: readonly string[], type: string) => wire.map((l) => JSON.parse(l) as { type: string; body: Record<string, unknown> }).filter((f) => f.type === type);
 
 describe("remote secrets end to end", () => {
-  test("all values reach the lane environment and only sealed boxes cross the link", async () => {
-    const s = await system();
+  test("only GH_TOKEN reaches the lane environment, every value is masked, and only sealed boxes cross the link", async () => {
+    const s = await system({ GH_TOKEN: VALUE, OTHER_TOKEN: VALUE });
     const result = await s.lane("lane-a", TOKENS["lane-a"]!);
     expect(result.code).toBe(0);
     expect(result.err).toEqual([]);
-    expect(result.out).toEqual([`export API_TOKEN='${VALUE}'`, `export OTHER_TOKEN='${VALUE}'`, "export DORI_SECRET_NAMES='API_TOKEN,OTHER_TOKEN'"]);
-    const child = Bun.spawn(["sh", "-c", result.out.join("\n") + `; sh -c 'test "$API_TOKEN" = "$EXPECTED" && test "$OTHER_TOKEN" = "$EXPECTED"'`], { env: { ...process.env, EXPECTED: VALUE }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    expect(result.out).toEqual([`export GH_TOKEN='${VALUE}'`, "export DORI_SECRET_NAMES='GH_TOKEN'"]);
+    const child = Bun.spawn(["sh", "-c", result.out.join("\n") + `; sh -c 'test "$GH_TOKEN" = "$EXPECTED" && test -z "\${OTHER_TOKEN+x}"'`], { env: { ...process.env, EXPECTED: VALUE }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
     expect(await child.exited).toBe(0);
     expect(secretFrames(s.wire, "secret.get")[0]?.body).toMatchObject({ key: "lane-a", names: [] });
     expect(secretFrames(s.wire, "secret.value")[0]?.body).toMatchObject({ ok: true, sealed: { n: expect.any(String), c: expect.any(String) } });

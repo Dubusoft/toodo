@@ -1036,7 +1036,7 @@ accepted report in its outbox as `lane.report`. `heavy` takes the host's `~/.too
 the supervisor's scheduled heavy jobs use, so there's one heavy count per machine.
 
 **Secrets.** The lane socket also takes `secret`: `{"kind": "secret", "key": "<key>", "token": "<token>"}`,
-sent by the lane's `dori secret env` (the launch line's, which prints the values; any other call prints only the names). It carries no names and means every store value; the token is checked
+sent by the lane's `dori secret env` (the launch line's, which exports only the `LAUNCH_ENV_SECRETS` values, `GH_TOKEN` and `GITHUB_TOKEN`; any other call prints only the names). It carries no names and means every store value; the token is checked
 first. A grant replies `{"ok": true, "values": {"NPM_TOKEN": "...", ...}}`;
 a refusal replies `{"ok": false, "code": "RUNNER_SECRET_DENIED", "detail": "..."}` (or `RUNNER_SECRET_FAILED`). The
 local runner answers from its own store. A remote runner asks the supervisor over the link (below). The lane reply is never journaled,

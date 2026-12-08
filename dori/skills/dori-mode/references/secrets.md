@@ -1,6 +1,6 @@
 # Secrets
 
-The secret store is a plain sharing channel from the supervisor host to every lane. It lives on the supervisor host at `~/.toodo/secrets`, and every lane gets every stored value in its environment when it starts. There's no allowlist and nobody is asked.
+The secret store is a plain sharing channel from the supervisor host to every lane. It lives on the supervisor host at `~/.toodo/secrets`, and every lane can use every stored value. Only `GH_TOKEN` and `GITHUB_TOKEN` enter a lane's environment when it starts; every other value reaches a lane process only through `dori secret exec`. Nobody is asked.
 
 ## Storage
 
@@ -31,17 +31,19 @@ There's no `get` or `show`, and no host command prints a value.
 
 ## How lanes get values
 
-A lane's pane command exports its `DORI_LANE_*` variables, then runs `eval "$(<dori> secret env)"`, then the agent. `<dori>` is the lane CLI the footer points at: `dori` from PATH on the supervisor host, `~/.toodo/runner/bin/dori` on a remote runner. The agent and every shell it spawns inherit every stored value under its name.
+A lane's pane command exports its `DORI_LANE_*` variables, then runs `eval "$(<dori> secret env)"`, then the agent. `<dori>` is the lane CLI the footer points at: `dori` from PATH on the supervisor host, `~/.toodo/runner/bin/dori` on a remote runner. That call exports only the names in `LAUNCH_ENV_SECRETS`, `GH_TOKEN` and `GITHUB_TOKEN`, because gh and `git push` read them from the environment. It also sets `DORI_SECRET_NAMES` to the names it actually exported. Every other stored secret stays out of the lane's environment and reaches a process only through `dori secret exec -- <command>`, which hands it to that child alone and masks it in the output. A value that isn't in the shell's environment can't be printed by `env`, `printenv`, `echo` or `env | cut -d= -f1` (a multi-line value slips past `cut`), so it can't land in the session transcript.
 
-`dori secret env` works only inside a lane. It asks the runner over the lane socket with the lane's token, and, when `DORI_SECRET_ENV_LOAD=1` is set, prints one line per value:
+`dori secret names` prints every stored name, one per line, and never a value. It exits 0; extra arguments are a usage error (exit 2) and it doesn't contact the lane socket.
+
+`dori secret env` works only inside a lane. It asks the runner over the lane socket with the lane's token, and, when `DORI_SECRET_ENV_LOAD=1` is set, prints one line per launch-env value:
 
 ```sh
-export NPM_TOKEN='...'
+export GH_TOKEN='...'
 ```
 
 Single quotes in a value are written as `'\''`, so multi-line values survive. On a refusal or failure it prints `<code> <detail>` to stderr, nothing on stdout, and exits 1. The lane still starts, just without values, and the error shows in the pane. It is only for `eval "$(...)"`: with stdout on a terminal it asks the runner nothing, prints `SECRET_ENV_TTY_REFUSED <detail>` to stderr and exits 2, so a hand-typed `dori secret env` never puts values in pane scrollback or logs.
 
-Only the launch line sets `DORI_SECRET_ENV_LOAD=1`, as a prefix of that one call (`eval "$(DORI_SECRET_ENV_LOAD=1 <dori> secret env)"`), so the agent and its shells never inherit it. An agent shell's stdout is a pipe the terminal check cannot see, and everything a tool prints is kept in the session transcript; there `dori secret env` prints no value: it lists the stored names on stderr as `SECRET_ENV_VALUES_WITHHELD <detail>` and exits 2. The values are already in the agent's environment under those names. A secret added after a lane started reaches it at its next launch.
+Only the launch line sets `DORI_SECRET_ENV_LOAD=1`, as a prefix of that one call (`eval "$(DORI_SECRET_ENV_LOAD=1 <dori> secret env)"`), so the agent and its shells never inherit it. An agent shell's stdout is a pipe the terminal check cannot see, and everything a tool prints is kept in the session transcript; there `dori secret env` prints no value: it lists the stored names on stderr as `SECRET_ENV_VALUES_WITHHELD <detail>` and exits 2. Only the launch-env names among them are in the agent's environment; run anything that needs another one with `dori secret exec -- <command>`. A launch-env secret added after a lane started reaches its environment at its next launch.
 
 - **Local runner:** reads its own store.
 - **Remote runner** (`dori runner serve --listen`): holds no store. It sends a sealed `secret.get` control frame with an empty names list, and the supervisor answers with every store value in a sealed `secret.value`. The supervisor refuses a link that isn't authenticated, a lane that isn't open or isn't owned by that runner (logged as `RUNNER_FORGED_SECRET runner=<label> key=<key>`, a sign the runner host is compromised), and every lane of a runner with `runners.<label>.allowUnsandboxed`. An older runner that still sends names gets just those names.
@@ -59,7 +61,7 @@ gh pr view 12
 git push https://github.com/<owner>/<repo>.git HEAD:refs/heads/<branch>
 ```
 
-The push names the https URL: an ssh remote doesn't use `GH_TOKEN`. gh's `~/.config/gh/hosts.yml` and `~/.npmrc` stay hidden from lanes; a registry token goes in the store as `NPM_TOKEN` instead.
+The push names the https URL: an ssh remote doesn't use `GH_TOKEN`. gh's `~/.config/gh/hosts.yml` and `~/.npmrc` stay hidden from lanes; a registry token goes in the store as `NPM_TOKEN` instead, and a lane runs npm with it as `dori secret exec -- npm ...`.
 
 ## Proxy execution
 
@@ -132,7 +134,7 @@ A lane reads everything the host user can but secrets. Both lane sandbox scripts
 
 ## Protection scope
 
-- Every lane receives every stored value. Store only what you're fine with every lane holding.
+- Every lane can obtain every stored value (through `dori secret exec`). Store only what you're fine with every lane holding.
 - `.plain` files are only as safe as their 0600 mode. Anything running as the host user outside the sandbox can read them.
 - A lane can print or send a value anywhere. Treat stored values as disclosed to every lane.
 - Values stay out of journals, `state.sqlite`, `outbox.sqlite`, briefs, command lines and files lanes can see, and cross the runner link only sealed.
