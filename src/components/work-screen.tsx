@@ -14,12 +14,12 @@ import { belowLg, useNarrow } from "@/lib/narrow";
 import { useTasks, useWorkspaces } from "@/lib/queries";
 import type { SupervisorLane } from "@/lib/supervisor-status";
 import { cn } from "@/lib/utils";
-import { useSupervisorStatus, workingLanes } from "@/web/supervisor-status";
+import { openLanes, useSupervisorStatus } from "@/web/supervisor-status";
 
 /**
- * The Agents page's live screens, with a way back to its list: a tab for each working lane, the selected lane's live
- * terminal (`LaneView`) growing into the room left, and its task's details beside it. While `laneKey` names no working lane, the first one shows. It follows the
- * status with `watch`, since it shows lane screens.
+ * The Agents page's live screens, with a way back to its list: a tab for each open lane, kept until the lane closes, the
+ * selected lane's live terminal (`LaneView`) growing into the room left, and its task's details beside it. While
+ * `laneKey` names no open lane, the first one shows. It follows the status with `watch`, since it shows lane screens.
  *
  * Below `lg` a Terminal tab and a Task tab take turns in the lane's room: the task stays mounted behind the Terminal
  * tab, so an edit in progress survives a look at the terminal, while the terminal's watch closes behind the Task tab.
@@ -45,7 +45,7 @@ export function WorkScreen({
   const [taskTab, setTaskTab] = useState(false);
   const doriConnected = useDoriConnected();
   const { snapshot, error } = useSupervisorStatus(doriConnected !== false, { watch: true });
-  const lanes = snapshot === null ? [] : workingLanes(snapshot);
+  const lanes = snapshot === null ? [] : openLanes(snapshot);
   // A lane's task may be older than the loaded pages.
   const tasks = useTasks(lanes.map((lane) => lane.task));
   const workspaces = useWorkspaces();

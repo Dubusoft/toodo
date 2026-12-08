@@ -27,6 +27,11 @@ export function workingLanes(snapshot: SupervisorStatusSnapshot): SupervisorLane
   return snapshot.lanes.filter((lane) => lane.status === undefined || lane.status === "working");
 }
 
+/** The open lanes of a snapshot, each until it closes; one without a status, from an older supervisor, is working. */
+export function openLanes(snapshot: SupervisorStatusSnapshot): SupervisorLane[] {
+  return snapshot.lanes.filter((lane) => lane.status !== "closed");
+}
+
 async function follow(
   signal: AbortSignal,
   watch: boolean,
