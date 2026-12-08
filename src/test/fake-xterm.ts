@@ -1,12 +1,14 @@
 /**
- * Stand-ins for xterm.js and its fit addon: jsdom lays nothing out, so xterm.js can neither measure nor draw there. A
- * test file showing a lane's live terminal mocks both packages with them:
+ * Stand-ins for xterm.js and its fit and WebGL addons: jsdom lays nothing out, so xterm.js can neither measure nor draw
+ * there. A test file showing a lane's live terminal mocks the three packages with them:
  *
  *   vi.mock("@xterm/xterm", async () => ({ Terminal: (await import("@/test/fake-xterm")).FakeTerminal }));
  *   vi.mock("@xterm/addon-fit", async () => ({ FitAddon: (await import("@/test/fake-xterm")).FakeFitAddon }));
+ *   vi.mock("@xterm/addon-webgl", async () => ({ WebglAddon: (await import("@/test/fake-xterm")).FakeWebglAddon }));
  *
  * The terminal keeps what was written to it and lets a test type into it and resize it, set what its history holds
- * (`buffer.active`) and see the lines it was scrolled by (`scrolled`); the addon proposes no size.
+ * (`buffer.active`) and see the lines it was scrolled by (`scrolled`) and the addons it loaded (`addons`), which it
+ * disposes of with itself; the fit addon proposes no size, and a test can lose the WebGL addon's context.
  */
 export class FakeTerminal {
   static last: FakeTerminal | undefined;
@@ -17,6 +19,7 @@ export class FakeTerminal {
   readonly scrolled: number[] = [];
   readonly buffer = { active: { viewportY: 0, baseY: 0 } };
   readonly modes = { mouseTrackingMode: "none" };
+  readonly addons: { dispose?: () => void }[] = [];
   disposed = false;
   #typed: (data: string) => void = () => {};
   #resized: (size: { cols: number; rows: number }) => void = () => {};
@@ -26,7 +29,9 @@ export class FakeTerminal {
     this.options = { ...options };
     FakeTerminal.last = this;
   }
-  loadAddon() {}
+  loadAddon(addon: { dispose?: () => void }) {
+    this.addons.push(addon);
+  }
   open() {}
   focus() {}
   onBinary() {}
@@ -63,6 +68,7 @@ export class FakeTerminal {
   }
   dispose() {
     this.disposed = true;
+    for (const addon of this.addons) addon.dispose?.();
   }
   type(data: string) {
     this.#typed(data);
@@ -72,5 +78,20 @@ export class FakeTerminal {
 export class FakeFitAddon {
   proposeDimensions() {
     return undefined;
+  }
+}
+
+export class FakeWebglAddon {
+  disposed = false;
+  #contextLost: () => void = () => {};
+  onContextLoss(listener: () => void) {
+    this.#contextLost = listener;
+    return { dispose: () => { this.#contextLost = () => {}; } };
+  }
+  dispose() {
+    this.disposed = true;
+  }
+  loseContext() {
+    this.#contextLost();
   }
 }
