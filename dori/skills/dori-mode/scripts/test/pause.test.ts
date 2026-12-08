@@ -48,7 +48,7 @@ const wokenTick = async (at: number) => {
 test("a paused lane silent past the nudge and post times is neither nudged nor posted", async () => {
   await deps(T0).registry.write({ ...working, status: "paused" });
   world.screen = "[REPORT] waiting-lane | milestone | halfway\n❯ ";
-  for (const at of [16, 21, 26, 120]) expect(await tick(T0 + at * MIN)).toEqual([]);
+  for (const at of [10, 16, 20, 21, 26, 40, 120]) expect(await tick(T0 + at * MIN)).toEqual([]);
   expect(sent(world)).toEqual([]);
   expect(world.calls.find((c) => c[0] === "notify")).toBeUndefined();
 });
@@ -282,8 +282,8 @@ test("resume of a working lane restarts the quiet clock: no nudge until nudgeAft
   await deps(T0).registry.write(paused);
   await resumeLane(deps(T0 + 90 * MIN), paused, "go");
   expect(statusOf((await stored()) as Lane)).toBe("working");
-  expect(await tick(T0 + 95 * MIN)).toEqual([]);
-  expect((await tick(T0 + 106 * MIN)).map((a) => a.kind)).toEqual(["nudged"]);
+  expect(await tick(T0 + 99 * MIN)).toEqual([]);
+  expect((await tick(T0 + 100 * MIN)).map((a) => a.kind)).toEqual(["nudged"]);
 });
 
 test("a lane paused mid-turn (Escape) and then woken stays paused: resume is dori resume only, whatever the screen shows", async () => {

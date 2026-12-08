@@ -27,7 +27,8 @@ const URGENT_KINDS = [
   // A lane waiting on its agent's on-screen question instead of dori report (ask-user.ts).
   "LANE_ASKING",
   "DEAD_PANE", "UNRECOGNISED_PANE", "NO-PROGRESS",
-  // An idle lane still silent idleEscalateMin after its freshness nudge (freshness.ts); the lane itself gets no more input.
+  // An idle lane still silent idleEscalateMin after its first freshness nudge (freshness.ts), then after twice the
+  // previous wait each time; the lane itself keeps getting its scheduled nudges meanwhile.
   "IDLE-ESCALATE",
   // A working lane that drifted: milestones overdue or its PR failing CI again and again (drift.ts). No periodic summaries.
   "LANE_DRIFT",

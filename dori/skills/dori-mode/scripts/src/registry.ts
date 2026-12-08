@@ -109,9 +109,15 @@ export type Lane = {
   readonly closedAt?: string;
   readonly lastReplyAt?: number;
   readonly lastNudgeAt?: number;
-  /** IDLE-ESCALATE events sent for the current silence; set to 0 by the idle nudge, unset when no nudge was sent for it. */
+  /**
+   * IDLE-ESCALATE events sent for the current silence; set to 0 by the silence's first idle nudge (later re-nudges leave
+   * it alone), unset by a NO-PROGRESS or when no idle nudge was sent for it.
+   */
   readonly idleEscalations?: number;
-  /** When the last IDLE-ESCALATE was sent, so the next one for the same silence waits twice as long. */
+  /**
+   * When the last IDLE-ESCALATE was sent, or the silence's first idle nudge before any: the next escalation counts from
+   * it and waits twice as long as the previous one.
+   */
   readonly lastIdleEscalateAt?: number;
   /** When a nudge last could not be typed (input line busy, pane not live); it is retried each tick, reported once per silence. */
   readonly lastNudgeFailedAt?: number;

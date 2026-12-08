@@ -37,11 +37,11 @@ test.each(STORES)("%s store: 100 lanes reporting rows cost the freshness sweep n
   for (let i = 0; i < 100; i++) {
     const key = `lane-${i}`;
     writeFileSync(join(state.dir, "lanes", `${key}.json`), JSON.stringify({ ...lane(key, `w:p${i}`), version: 1 }));
-    rows.push({ id: `${key}:${UNFENCED_GENERATION}:1`, lane: key, generation: UNFENCED_GENERATION, seq: 1, kind: "progress", text: `step ${i}`, at: T0 + 10 * MIN });
+    rows.push({ id: `${key}:${UNFENCED_GENERATION}:1`, lane: key, generation: UNFENCED_GENERATION, seq: 1, kind: "progress", text: `step ${i}`, at: T0 + 15 * MIN });
   }
   const store = open(state.dir, rows);
   cleanups.push(() => { store.close(); });
-  // Silent by replies past both nudgeAfterMin (15) and postAfterMin (20), but every lane wrote a row 11 min ago: nothing to read or post.
+  // Silent by replies past both nudgeAfterMin (10) and postAfterMin (20), but every lane wrote a row 6 min ago: nothing to read or post.
   expect(await freshnessTick(deps(T0 + 21 * MIN), undefined, store)).toEqual([]);
   expect(world.ops).toEqual([]);
   expect(world.calls.filter((c) => c[0] === "hc")).toEqual([]);
@@ -60,12 +60,13 @@ test("a lane with no row, or whose last row is older than nudgeAfterMin, keeps t
   await deps(T0).registry.write(lane("no-rows", "w:p1"));
   await deps(T0).registry.write(lane("old-row", "w:p2"));
   store.append({ lane: "old-row", generation: UNFENCED_GENERATION, kind: "milestone", text: "tests green", at: T0 + 5 * MIN });
-  // 16 min after T0: no-rows is silent; old-row's row is 11 min old, so it is still heard.
-  expect((await freshnessTick(deps(T0 + 16 * MIN), undefined, store)).map((a) => `${a.kind} ${a.lane}`)).toEqual(["nudged no-rows"]);
-  // 20 min after its row, old-row falls back to the pane and is nudged, its silence counted from the row.
-  const acts = await freshnessTick(deps(T0 + 25 * MIN), undefined, store);
+  // 12 min after T0: no-rows is silent; old-row's row is 7 min old, so it is still heard.
+  expect((await freshnessTick(deps(T0 + 12 * MIN), undefined, store)).map((a) => `${a.kind} ${a.lane}`)).toEqual(["nudged no-rows"]);
+  // 10 min after its row, old-row falls back to the pane and is nudged, its silence counted from the row; no-rows'
+  // next nudge is not due until 20 min of silence.
+  const acts = await freshnessTick(deps(T0 + 15 * MIN), undefined, store);
   expect(acts.map((a) => `${a.kind} ${a.lane}`)).toEqual(["nudged old-row"]);
-  expect(acts[0]?.detail).toStartWith("20 min silent");
+  expect(acts[0]?.detail).toStartWith("10 min silent");
 });
 
 test("a quiet lane already nudged this silence is not rewritten by later freshness ticks", async () => {
