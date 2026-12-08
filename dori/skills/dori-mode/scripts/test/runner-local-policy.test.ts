@@ -117,7 +117,7 @@ test("acceptance: a local RunnerLanes over localPolicy(cfg) starts a lane with t
   const started = await lanes.start(start);
   expect(started.result).toEqual({ pane: "hc:t1", tab: "", startup: { verdict: "ok", detail: "ready" }, cwd: start.cwd, model: start.model });
   const command = launchLines(calls)[0] ?? "";
-  expect(command).toStartWith(`export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a DORI_LANE_TOKEN_FILE=${lanes.tokenPath("lane-a")} DORI_LANE_OUT=${join(runnerDir, "briefs", "lane-a.out")}; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; lane-sandbox omo --model m1 --thinking medium --permission-preset full-access --no-ask-user=true 'ulw set goal and work. Read and execute the lane brief at `);
+  expect(command).toStartWith(`export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a DORI_LANE_TOKEN_FILE=${lanes.tokenPath("lane-a")} DORI_LANE_OUT=${join(runnerDir, "briefs", "lane-a.out")}; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; lane-sandbox omo --model m1 --thinking medium --permission-preset full-access --no-ask-user=true --tui-mode regular 'ulw set goal and work. Read and execute the lane brief at `);
   expect(lanes.records()["lane-a"]?.profile).toBe("sandboxed");
   // The wrapper's check ran before anything else of the launch.
   expect(calls[0]).toEqual(["lane-sandbox", "--check"]);
@@ -229,7 +229,7 @@ test("a web-manual lane.start leaves out the prompt, checks the secret env loade
   expect(launchLines(t.calls)).toEqual([
     `export DO_NOT_TRACK=1 DORI_LANE_KEY=wm-1 DORI_LANE_TOKEN_FILE=${t.lanes.tokenPath("wm-1")} DORI_LANE_OUT=${join(t.runnerDir, "briefs", "wm-1.out")}; `
       + `__dori_secret_env="$(DORI_SECRET_ENV_LOAD=1 dori secret env)" || exit 1; eval "$__dori_secret_env"; unset __dori_secret_env; `
-      + "exec lane-sandbox omo --model m1 --thinking medium",
+      + "exec lane-sandbox omo --model m1 --thinking medium --tui-mode regular",
   ]);
   expect(t.lanes.records()["wm-1"]).toMatchObject({ webManual: true, gen: 1, sandbox: true });
   expect(t.lanes.records()["wm-1"]).not.toHaveProperty("keywords");
@@ -274,7 +274,8 @@ test("a web-manual start fails closed: unproven process, a working agent, unsand
 
   const values = { model: "m1", brief: "/b.md" };
   const agents = (argv: string[]) => ({ ...policy, agents: { p: argv } });
-  expect(manualAgentArgv(agents(["omo", "--model", "{model}", "{prompt}"]), "p", values)).toEqual(["omo", "--model", "m1"]);
+  expect(manualAgentArgv(agents(["omo", "--model", "{model}", "{prompt}"]), "p", values)).toEqual(["omo", "--model", "m1", "--tui-mode", "regular"]);
+  expect(manualAgentArgv(agents(["omo", "--tui-mode=fullscreen", "{prompt}"]), "p", values)).toEqual(["omo", "--tui-mode=fullscreen"]);
   for (const argv of [["omo", "say {prompt}"], ["omo", "{prompt}", "{prompt}"], ["omo"], ["omo", "--no-ask-user=true", "{prompt}"], ["omo", "--permission-preset", "full-access", "{prompt}"], ["omo", "--resume", "{prompt}"]]) {
     expect(() => manualAgentArgv(agents(argv), "p", values)).toThrow("RUNNER_LANE_MANUAL_TEMPLATE");
   }
@@ -310,7 +311,7 @@ test("the runner never steers a web-manual lane: send, pause and resume are refu
   const recovered = await t.lanes.recover("wm-1", "sess-1", "# brief\n", FILES);
   expect(recovered.result).toMatchObject({ relaunched: true, resumed: false });
   const line = sentTo(t.calls, "hc:t2")[0] ?? "";
-  expect(line).toEndWith("; exec lane-sandbox omo --model m1 --thinking medium");
+  expect(line).toEndWith("; exec lane-sandbox omo --model m1 --thinking medium --tui-mode regular");
   expect(t.lanes.records()["wm-1"]).toMatchObject({ webManual: true, gen: 2, pane: "hc:t2" });
 });
 
