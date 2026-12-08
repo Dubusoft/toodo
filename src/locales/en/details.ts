@@ -221,7 +221,6 @@ export const details = {
     },
     dag: {
       title: "Workflow",
-      run: "Workflow run",
       steps: (run: string) => `Steps of ${run}`,
       progress: (done: number, total: number) => `${done}/${total} done`,
       reported: (age: string) => `Reported ${age} ago`,

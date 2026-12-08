@@ -225,7 +225,6 @@ export const details: Partial<Messages["details"]> = {
     },
     dag: {
       title: "워크플로",
-      run: "워크플로 실행",
       steps: (run) => `${run} 단계`,
       progress: (done, total) => `${done}/${total} 완료`,
       reported: (age) => `${age} 전 보고`,
