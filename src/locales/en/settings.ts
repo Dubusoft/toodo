@@ -66,6 +66,7 @@ export const settings = {
     autoJobTitle: "Automatic server update",
     reconnecting: "Reconnecting to the server…",
     succeeded: "The server is updated.",
+    upToDate: "The server already runs the newest version; nothing was installed.",
     /** Exit code 2: the new version is installed, but work after the install failed. */
     degraded: "The new version is installed, but some work after the install failed. The log says what.",
     noToken: "No access token for the Toodo server.",

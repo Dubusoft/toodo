@@ -58,6 +58,7 @@ export const settings: Partial<Messages["settings"]> = {
     autoJobTitle: "자동 서버 업데이트",
     reconnecting: "서버에 다시 연결하는 중…",
     succeeded: "서버를 업데이트했습니다.",
+    upToDate: "서버가 이미 최신 버전이라 설치한 것이 없습니다.",
     degraded: "새 버전은 설치했지만 설치 뒤의 작업 일부가 실패했습니다. 자세한 내용은 로그를 확인하세요.",
     noToken: "Toodo 서버 접근 토큰이 없습니다.",
     unreachable: "지금은 서버가 응답하지 않습니다.",
