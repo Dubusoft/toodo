@@ -13,7 +13,9 @@ const FONT_STEP = 0.25;
  * A working lane's terminal, live and watch-only. Mounting it opens a watch of the terminal for the room it is given,
  * streams the terminal's output into xterm.js and credits what xterm rendered; unmounting it closes the watch. It never
  * types into the terminal or resizes it: it takes the size the lane's terminal reports (until then, the room's), drawn
- * in the largest font at which it fits the room's width, so it fills the room without overflowing it. The room scrolls
+ * in the largest font at which it fits the room's width, so it fills the room without overflowing it. Cells are whole
+ * device pixels, so the screen can still leave the room a remainder; it is split evenly to the screen's left and right
+ * (xterm.js maps the pointer from the screen's own position, so selection stays true). The room scrolls
  * through history with the screen pinned at its top, then reveals any overflow of the newest screen; a wide screen can
  * still scroll sideways. While the agent draws on the alternate screen, which keeps no history here, the wheel and a
  * finger scroll the agent's own history through the watch once the room can scroll no further their way, so a screen
@@ -93,7 +95,7 @@ export function LaneWatch({
         ref={container}
         role="group"
         aria-label={label}
-        className="sticky top-0 min-h-full w-full font-terminal text-xs [&_.xterm-scrollable-element>.scrollbar]:hidden [&_.xterm-viewport]:overflow-clip!"
+        className="sticky top-0 min-h-full w-full font-terminal text-xs [&_.xterm-scrollable-element>.scrollbar]:hidden [&_.xterm-viewport]:overflow-clip! [&_.xterm-screen]:mx-auto"
       />
       <div ref={spacer} aria-hidden="true" />
     </div>
