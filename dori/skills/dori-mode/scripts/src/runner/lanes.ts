@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { Proc } from "../lane-memory.ts";
@@ -43,7 +44,8 @@ export { LANE_SOCKET, type LaneRequest, type LaneSocketLanes, serveLaneSocket } 
  * `lane.adopt` takes an existing pane as a lane and issues it a token file; `lane.notify` stores the status the
  * supervisor holds for the lane (`notice`), which the lane reads with `dori lane status` over the lane socket
  * (lane-socket.ts). `lane.close` and `lane.stop` close the pane and, once the pane list no longer shows it,
- * delete the brief and the token file and forget the token. `askTick` reads each owned lane's pane for an on-screen
+ * delete the brief and the token file, forget the token, and delete the lane's sandbox TMPDIR
+ * (`laneSandboxRoot/<key>`). `askTick` reads each owned lane's pane for an on-screen
  * question (the same `screenQuestion` the supervisor's ask-user sweep uses) and publishes one `lane.asking` per distinct question,
  * except that it answers a sandboxed lane's `external_directory` permission prompt itself (`sandboxOutsidePrompt`).
  *
@@ -118,6 +120,8 @@ export type RunnerLanesDeps = {
   readonly remote?: boolean;
   readonly procs?: () => Promise<readonly Proc[]>;
   readonly runnerDir: string;
+  /** The lane sandbox TMPDIR root (`cleanupPaths(...).laneSandbox`): `lane.close` deletes `<root>/<key>` once the pane is gone. */
+  readonly laneSandboxRoot?: string;
   readonly run: Runner;
   readonly clock: Clock;
   readonly policy: RunnerPolicy;
@@ -623,7 +627,23 @@ export class RunnerLanes {
     this.forgetLaneFiles(key, record.gen, record.fileRun !== undefined);
     const { [key]: _gone, ...rest } = this.records();
     this.save(rest);
-    return { detail: current ? `closed pane=${record.pane}` : "closed none", result: { closed, gone } };
+    const sandbox = await this.removeSandbox(key);
+    const detail = current ? `closed pane=${record.pane}` : "closed none";
+    return { detail: sandbox ? `${detail}; ${sandbox}` : detail, result: { closed, gone } };
+  }
+
+  /** Deletes the lane's sandbox TMPDIR; a failure is reported, never thrown. Only a plain single-segment key is touched. */
+  private async removeSandbox(key: string): Promise<string | undefined> {
+    const root = this.deps.laneSandboxRoot;
+    if (!root || !/^[^/\\]+$/.test(key) || key === "." || key === ".." || key === "_check") return undefined;
+    const dir = join(root, key);
+    try {
+      const existed = existsSync(dir);
+      await rm(dir, { recursive: true, force: true });
+      return existed ? "sandbox removed" : undefined;
+    } catch (e) {
+      return `sandbox not removed: ${e instanceof Error ? e.message : String(e)}`;
+    }
   }
 
   /**

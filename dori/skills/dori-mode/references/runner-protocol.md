@@ -734,7 +734,7 @@ a day.
 
 | Target | Root (Linux/macOS; Windows) | Action |
 |---|---|---|
-| lane sandbox TMPDIRs | `~/.cache/omo-tmp/lane-sandbox/<key>`; `%USERPROFILE%\.cache\omo-tmp\lane-sandbox` | files older than 3 days, then empty dirs |
+| lane sandbox TMPDIRs | `~/.cache/omo-tmp/lane-sandbox/<key>`; `%USERPROFILE%\.cache\omo-tmp\lane-sandbox` | files older than 3 days, then empty dirs; the runner also deletes a lane's folder when it closes the lane (`lane.close`, `lane.stop`, once its pane is gone), so the sweep covers what a close left |
 | lane build temp | `~/.cache/omo-tmp`; `%USERPROFILE%\.cache\omo-tmp` | same, 3 days |
 | system temp | `/tmp` (macOS also `$TMPDIR`); `%TEMP%` (else `%TMP%`, `%LOCALAPPDATA%\Temp`) | the user's own files older than 2 days |
 | `/var/tmp` | Linux only | the user's own files older than 30 days |
