@@ -5,10 +5,11 @@ import { dirname, join } from "node:path";
 import {
   MANUAL_START_REQUEST_ID, type ManualLaneDiscard, type ManualLaneDiscardReply, type ManualLaneEnd, type ManualLaneEndReply, type ManualLaneStage, type ManualLaneStageReply,
 } from "../../../../../src/lib/api.ts";
+import { workspaceRepo } from "./autopilot-plan.ts";
 import { closeLane, type FlowDeps } from "./done-flow.ts";
 import { webTerminalGone } from "./lane-ops.ts";
 import type { LaunchInput } from "./launch.ts";
-import { admitLaunch, type LaunchOutcome, placeLaunch } from "./launch-service.ts";
+import { admitLaunch, createLaunchWorktree, defaultWorktreeBase, type LaunchOutcome, type PlacedLaunch, placeLaunch, removeLaunchWorktree } from "./launch-service.ts";
 import { verdictLine } from "./placement.ts";
 import { LANE_KEY, type Lane, statusOf } from "./registry.ts";
 import { tryStateLock } from "./state-lock.ts";
@@ -19,7 +20,9 @@ import { ToodoClient } from "./toodo-client.ts";
  * for it (host -> Worker `manual-start`). The lane is placed and admitted like any launch, but a held machine is answered
  * held (nothing is queued), the agent starts sandboxed with no keywords, prompt or session and waits idle, and the task
  * is not linked here: the core commits it (in_progress with ref `lane:<key>`) only after `staged`, and discards the
- * candidate when it loses the task to another start.
+ * candidate when it loses the task to another start. A workspace with a GitHub repository starts the lane in its own
+ * worktree on the placed machine (createLaunchWorktree, as `dori launch --worktree`), or answers failed with the next
+ * step when that cannot be made: it never falls back to the runner's default folder. A repo-less workspace keeps that folder.
  */
 
 /** What a manual start reads of its task: the lane's title and the workspace placement pins the lane to. */
@@ -103,13 +106,27 @@ export const startManualLane = async (deps: ManualStartDeps, stage: ManualLaneSt
     mkdirSync(dirname(brief), { recursive: true });
     writeFileSync(brief, manualBrief(task, wanted.title), { mode: 0o600 });
     const input: LaunchInput = { key, title: wanted.title, brief, done: "", thread: "none", task, webManual: true, manualRequest: requestId };
+    const repo = workspaceRepo(wanted.repository);
     let outcome: LaunchOutcome;
+    let made: { readonly path: string; readonly checkout: string; readonly line: string } | undefined;
+    let placed: PlacedLaunch | undefined;
     try {
-      const placed = await placeLaunch({ ...deps, workspaceLookup: async () => wanted }, input);
-      outcome = await admitLaunch(deps, input, placed, () => {});
+      placed = await placeLaunch({ ...deps, workspaceLookup: async () => wanted }, input);
+      if (repo) {
+        try {
+          // reuse: a retried request of this key may already have made the worktree.
+          made = await createLaunchWorktree(deps, input, placed, { repo, base: await defaultWorktreeBase(deps, repo, input.done), reuse: true });
+        } catch (e) {
+          return { outcome: "failed", detail: `${message(e)}; add a checkout of ${repo} to machine ${placed.target}'s runner (dori placement lists them) or clear the workspace repository, then start the task again` };
+        }
+        placed = { ...placed, cwd: made.path };
+      }
+      outcome = await admitLaunch(deps, made ? { ...input, cwd: made.path } : input, placed, () => {});
     } catch (e) {
       // A launch that may have started keeps its reservation (launch.ts startFailure): the key is reconciled, not reused.
       const left = await deps.registry.read(key);
+      // A worktree made by this call (not a reused one) goes when no lane was registered to own it.
+      if (!left && placed && made?.line.startsWith("WORKTREE_CREATED ")) await removeLaunchWorktree(deps, input, placed, made.path, made.checkout);
       return left && statusOf(left) !== "closed" ? { outcome: "unconfirmed", laneKey: key, detail: message(e) } : { outcome: "failed", detail: message(e) };
     }
     if (outcome.kind === "held") return { outcome: "held", detail: verdictLine(outcome.target, outcome.verdict) };

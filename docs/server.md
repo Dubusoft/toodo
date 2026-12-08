@@ -1299,7 +1299,8 @@ command without a toodo.dev account.
   of scrolling sideways.
 - `POST /api/tasks/{id}/manual-start`, `POST /api/lanes/{key}/end`, and `/api/lanes/{key}/terminal`
   (`server/src/http/lane-terminal.ts`): lanes' web terminals. Start in the web app opens a lane whose agent waits for
-  the owner (web-manual, `wm-<task>-<hex10>`), and End lane closes it. `POST .../terminal` reserves a lane's one
+  the owner (web-manual, `wm-<task>-<hex10>`), in its own worktree of the workspace's repository when the workspace
+  names one (the start fails when the placed machine has no checkout of it), and End lane closes it. `POST .../terminal` reserves a lane's one
   writer, whose single-use ticket opens the terminal's output as server-sent events (`GET .../terminal` with the
   ticket in `x-toodo-terminal-ticket`), and `POST .../terminal/{lease}/actions` takes its input, resizes, credit, and
   close; `POST .../terminal/watch` reserves a watch-only viewer of any open lane instead, for any signed-in device,
