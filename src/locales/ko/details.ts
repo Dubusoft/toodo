@@ -232,6 +232,9 @@ export const details: Partial<Messages["details"]> = {
       attempt: (n) => `${n}번째 시도`,
       paused: "일시 중지됨",
       after: (steps) => `${steps} 다음`,
+      wave: (n) => `웨이브 ${n}`,
+      now: "진행 중",
+      waveProgress: (n, total) => `웨이브 ${n}/${total}`,
       runStatus: {
         running: "실행 중",
         paused: "일시 중지됨",

@@ -35,6 +35,23 @@ const probe: SupervisorDagRun = {
   waves: [["a"], ["b"]],
 };
 
+/** A run of three waves: the first done, the second running, and the third waiting on it. */
+const releasing: SupervisorDagRun = {
+  runId: "dag_5",
+  name: "Release",
+  status: "running",
+  createdAt: "2026-12-08T01:30:00.000Z",
+  updatedAt: "2026-12-08T01:31:00.000Z",
+  counts: { total: 4, pending: 1, running: 2, completed: 1 },
+  nodes: [
+    step("scan", "completed"),
+    step("build-a", "running", ["scan"]),
+    step("build-b", "running", ["scan"]),
+    step("ship", "pending", ["build-a", "build-b"]),
+  ],
+  waves: [["scan"], ["build-a", "build-b"], ["ship"]],
+};
+
 /** A run of a single wave of `count` steps, none of them started yet. */
 function fanOut(count: number): SupervisorDagRun {
   const ids = Array.from({ length: count }, (_, index) => `check-${index + 1}`);
@@ -107,6 +124,26 @@ describe("LaneDag", () => {
     rerender(<LaneDag dag={{ at: Date.now(), runs: [probe, shipping, fixing, more] }} />);
     expect(screen.getByRole("combobox", { name: "Workflow run" })).toHaveTextContent("Ship more");
     expect(stepsOf("Ship more")).toHaveLength(3);
+  });
+
+  it("labels each wave's column and sets apart the wave a running run is at", () => {
+    render(<LaneDag dag={{ at: Date.now(), runs: [releasing] }} />);
+
+    expect(screen.getByText("Wave 2 of 3")).toBeInTheDocument();
+    const current = document.querySelectorAll('[data-current="true"]');
+    expect(current).toHaveLength(1);
+    expect(current[0]).toHaveAttribute("data-wave", "1");
+    expect(screen.getByText("Wave 1")).toHaveAttribute("data-wave", "0");
+    expect(screen.getByText("Wave 2 · Now")).toHaveAttribute("data-wave", "1");
+    expect(screen.getByText("Wave 3")).toHaveAttribute("data-wave", "2");
+  });
+
+  it("sets apart no wave of a run that has ended", () => {
+    render(<LaneDag dag={{ at: Date.now(), runs: [probe] }} />);
+
+    expect(screen.queryByText(/^Wave \d+ of \d+$/)).not.toBeInTheDocument();
+    expect(document.querySelector("[data-current]")).toBeNull();
+    expect(screen.getByText("Wave 2")).toHaveAttribute("data-wave", "1");
   });
 
   it("folds the graph away under its heading, keeping the run's line", () => {
