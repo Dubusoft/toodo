@@ -1,5 +1,6 @@
 import "@xterm/xterm/css/xterm.css";
 import { FitAddon } from "@xterm/addon-fit";
+import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import {
   LANE_TERMINAL_MAX_SIZE,
@@ -124,6 +125,21 @@ export class LaneXterm {
     });
     this.terminal.loadAddon(this.#fit);
     this.terminal.open(element);
+    this.#drawWithWebgl();
+  }
+
+  /**
+   * Draws the terminal with WebGL, which the terminal disposes of with itself. Without WebGL2, or once its context is
+   * lost, xterm.js draws with the DOM.
+   */
+  #drawWithWebgl(): void {
+    try {
+      const webgl = new WebglAddon();
+      webgl.onContextLoss(() => webgl.dispose());
+      this.terminal.loadAddon(webgl);
+    } catch (error) {
+      console.warn("toodo: the lane terminal draws without WebGL", error);
+    }
   }
 
   get session(): LaneTerminalSession | null {
@@ -201,13 +217,16 @@ export class LaneXterm {
    * Makes `room` the watch's one vertical scroller: `spacer`, below the terminal pinned at the room's top, is as tall as
    * the history, and the room's scroll through it picks the history line the terminal shows; past it, the room reveals
    * the rest of the newest screen. Each change of the terminal (output, its own scroll, a new line height) sizes the
-   * spacer again and keeps the room on the line shown, or, at the newest screen, as far into it as it was. The wheel and
-   * a finger are kept from xterm.js, unprevented, so the room scrolls natively.
+   * spacer again and keeps the room on the line shown, or, at the newest screen, as far into it as it was. The line
+   * height is measured once and again only when the screen's size changes, never per write. The wheel and a finger are
+   * kept from xterm.js, unprevented, so the room scrolls natively.
    */
   #scrollRoomHistory({ room, spacer }: { readonly room: HTMLElement; readonly spacer: HTMLElement }): void {
     const { terminal } = this;
     const screen = this.#element.querySelector(".xterm-screen");
     let lineHeight = 0;
+    /** The screen's line height as last measured: 0 while nothing is drawn, undefined until measured. */
+    let measured: number | undefined;
     let spacerHeight = 0;
     let scrollingTerminal = false;
     const roomLine = (baseY: number) => Math.max(0, Math.min(baseY, Math.round(room.scrollTop / lineHeight)));
@@ -222,8 +241,9 @@ export class LaneXterm {
     };
     const fromTerminal = () => {
       if (scrollingTerminal) return;
-      const height = this.#lineHeight();
-      if (height === undefined) return;
+      measured ??= this.#lineHeight();
+      const height = measured;
+      if (height === undefined || height === 0) return;
       const { baseY, viewportY } = terminal.buffer.active;
       const nextSpacer = baseY * height;
       if (height === lineHeight && nextSpacer === spacerHeight && viewportY === roomLine(baseY)) return;
@@ -233,7 +253,10 @@ export class LaneXterm {
       spacer.style.height = `${spacerHeight}px`;
       room.scrollTop = viewportY >= baseY ? spacerHeight + screenOffset : viewportY * lineHeight;
     };
-    const observer = new ResizeObserver(fromTerminal);
+    const observer = new ResizeObserver(([entry]) => {
+      measured = (entry?.borderBoxSize[0]?.blockSize ?? 0) / terminal.rows;
+      fromTerminal();
+    });
     if (screen !== null) observer.observe(screen);
     const scroll = terminal.onScroll(fromTerminal);
     const write = terminal.onWriteParsed(fromTerminal);

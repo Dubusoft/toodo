@@ -10,7 +10,7 @@ import { belowLg } from "@/lib/narrow";
 import { useStartTask } from "@/lib/queries";
 import type { SupervisorLane, SupervisorScreen, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 import { en } from "@/locales/en";
-import { FakeTerminal } from "@/test/fake-xterm";
+import { FakeTerminal, FakeWebglAddon } from "@/test/fake-xterm";
 import { useSupervisorStatus } from "@/web/supervisor-status";
 
 /** While `on`, a lane's watch attaches at once, as one the supervisor serves does; otherwise the real watch runs. */
@@ -30,6 +30,7 @@ vi.mock("@/components/lane-watch", async (importOriginal) => {
 
 vi.mock("@xterm/xterm", async () => ({ Terminal: (await import("@/test/fake-xterm")).FakeTerminal }));
 vi.mock("@xterm/addon-fit", async () => ({ FitAddon: (await import("@/test/fake-xterm")).FakeFitAddon }));
+vi.mock("@xterm/addon-webgl", async () => ({ WebglAddon: (await import("@/test/fake-xterm")).FakeWebglAddon }));
 
 /** Renders `ui` with a query client of its own, which a task's lane view reads the task's Starts from. */
 function render(ui: ReactElement) {
@@ -700,6 +701,17 @@ describe("LaneWatch history", () => {
     terminal.buffer.active.viewportY = 42;
     terminal.write(new Uint8Array(), () => {});
     expect(room.scrollTop).toBe(470);
+  });
+
+  it("draws with WebGL until its context is lost", () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    followStatusRecordingPaths();
+    render(<LaneWatch laneKey="ap-7-1" label="Live screen" onReady={() => {}} onEnd={() => {}} />);
+    const webgl = FakeTerminal.last?.addons.find((addon) => addon instanceof FakeWebglAddon);
+    if (webgl === undefined) throw new Error("Missing WebGL addon");
+    expect(webgl.disposed).toBe(false);
+    webgl.loseContext();
+    expect(webgl.disposed).toBe(true);
   });
 });
 
