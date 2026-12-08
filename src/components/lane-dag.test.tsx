@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import type { FitViewOptions } from "@xyflow/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { LaneDag } from "@/components/lane-dag";
 import type { SupervisorDagNode, SupervisorDagRun } from "@/lib/supervisor-status";
 
@@ -82,12 +83,57 @@ function panelHeight(): number {
   return Number.parseFloat(document.getElementById(heading.getAttribute("aria-controls")!)!.style.height);
 }
 
+/** A run of `count` waves of one step each: the first `done` completed, the next running, the rest waiting. */
+function chain(count: number, done: number): SupervisorDagRun {
+  const ids = Array.from({ length: count }, (_, index) => `s${index + 1}`);
+  return {
+    runId: `dag_chain_${count}`,
+    name: `Chain of ${count}`,
+    status: "running",
+    createdAt: "2026-12-08T01:40:00.000Z",
+    updatedAt: "2026-12-08T01:40:00.000Z",
+    counts: { total: count, completed: done, running: 1, pending: count - done - 1 },
+    nodes: ids.map((id, index) => step(id, index < done ? "completed" : index === done ? "running" : "pending", index > 0 ? [ids[index - 1]] : [])),
+    waves: ids.map((id) => [id]),
+  };
+}
+
 async function pickRun(name: RegExp) {
   fireEvent.click(screen.getByRole("combobox", { name: "Workflow run" }));
   fireEvent.click(await screen.findByRole("option", { name }));
 }
 
+/** What the graph asked React Flow to fit: its first fit, as the `fitViewOptions` it was drawn with, and each later fit. */
+const fits = vi.hoisted(() => ({ first: [] as FitViewOptions[], later: [] as FitViewOptions[] }));
+
+// jsdom cannot pan or zoom, so the viewport is not drawn: the tests read what the graph asks React Flow for instead.
+vi.mock("@xyflow/react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@xyflow/react")>();
+  return {
+    ...actual,
+    ReactFlow: (props: React.ComponentProps<typeof actual.ReactFlow>) => {
+      fits.first.push(props.fitViewOptions ?? {});
+      return <actual.ReactFlow {...props} />;
+    },
+    useReactFlow: () => {
+      const flow = actual.useReactFlow();
+      return {
+        ...flow,
+        fitView: (options?: FitViewOptions) => {
+          fits.later.push(options ?? {});
+          return flow.fitView(options);
+        },
+      };
+    },
+  };
+});
+
 describe("LaneDag", () => {
+  afterEach(() => {
+    fits.first.length = 0;
+    fits.later.length = 0;
+    vi.restoreAllMocks();
+  });
   it("draws the newest run's steps wave by wave with their states, and says the run's status and progress", () => {
     render(<LaneDag dag={{ at: Date.now() - 12_000, runs: [probe, shipping] }} />);
 
@@ -170,5 +216,28 @@ describe("LaneDag", () => {
 
     expect(sixSteps).toBeGreaterThan(twoWaves);
     expect(panelHeight()).toBe(480);
+  });
+
+  describe("in a 375 pixel panel", () => {
+    // jsdom lays nothing out: give the panel the width of a phone.
+    const narrow = () => vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(375);
+
+    it("fits the wave the run is at when the graph is wider than the panel, and follows the run to its next wave", () => {
+      narrow();
+      const { rerender } = render(<LaneDag dag={{ at: Date.now(), runs: [chain(8, 5)] }} />);
+
+      expect(fits.first.at(-1)).toEqual({ padding: 0.1, nodes: [{ id: "wave:5" }] });
+
+      rerender(<LaneDag dag={{ at: Date.now(), runs: [chain(8, 6)] }} />);
+
+      expect(fits.later.at(-1)).toMatchObject({ padding: 0.1, nodes: [{ id: "wave:6" }] });
+    });
+
+    it("fits the whole graph when it fits the panel", () => {
+      narrow();
+      render(<LaneDag dag={{ at: Date.now(), runs: [chain(2, 1)] }} />);
+
+      expect(fits.first.at(-1)).toEqual({ padding: 0.1, nodes: undefined });
+    });
   });
 });
