@@ -569,6 +569,38 @@ test("send refuses while a question shows when asked to, guarded mode answers se
   expect((await t.lanes.close("lane-b")).result).toEqual({ closed: "none", gone: true });
 });
 
+test("close deletes only the closed lane's sandbox TMPDIR, and only once its pane is gone", async () => {
+  const root = mkdtempSync(join(tmpdir(), "lane-sandbox-root-"));
+  dirs.push(root);
+  for (const key of ["lane-a", "lane-b"]) { mkdirSync(join(root, key, "sub"), { recursive: true }); writeFileSync(join(root, key, "sub", "f.txt"), key); }
+  const t = setup({ laneSandboxRoot: root });
+  await t.lanes.start(START);
+  await t.lanes.start({ ...START, key: "lane-b" });
+  t.world.panes = [{ pane_id: "hc:t1", agent: "omo", agent_status: "idle" }];
+  expect((await t.lanes.close("lane-a")).result.gone).toBe(false);
+  expect(existsSync(join(root, "lane-a", "sub", "f.txt"))).toBe(true);
+  t.world.panes = [];
+  const closed = await t.lanes.close("lane-a");
+  expect(closed.result.gone).toBe(true);
+  expect(closed.detail).toContain("sandbox removed");
+  expect(existsSync(join(root, "lane-a"))).toBe(false);
+  expect(readFileSync(join(root, "lane-b", "sub", "f.txt"), "utf8")).toBe("lane-b");
+  expect(existsSync(root)).toBe(true);
+});
+
+test("a failed sandbox removal is reported in the detail and does not fail the close", async () => {
+  const root = mkdtempSync(join(tmpdir(), "lane-sandbox-root-"));
+  dirs.push(root);
+  const t = setup({ laneSandboxRoot: join(root, "file")});
+  writeFileSync(join(root, "file"), "not a dir");
+  await t.lanes.start(START);
+  t.world.panes = [];
+  const closed = await t.lanes.close("lane-a");
+  expect(closed.result).toEqual({ closed: "none", gone: true });
+  expect(closed.detail).toContain("sandbox not removed");
+  expect(t.lanes.records()["lane-a"]).toBeUndefined();
+});
+
 test("pause and resume run the lane-control sequences on the lane's pane; a recover keeps the lane's notice", async () => {
   const t = setup();
   await t.lanes.start(START);
