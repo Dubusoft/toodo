@@ -1,6 +1,7 @@
 import {
   LANE_TERMINAL_DATA_MAX_BYTES, LANE_TERMINAL_INPUT_MAX_BYTES, LANE_TERMINAL_MAX_SIZE, LANE_TERMINAL_MIN_SIZE,
   LANE_TERMINAL_SCROLLBACK_LINES, LANE_TERMINAL_WINDOW_BYTES, LANE_WATCH_MAX, LANE_WATCH_MAX_PER_LANE,
+  LANE_WATCH_SCROLL_MAX_LINES,
   type LaneTerminalCloseReason, type LaneTerminalOutput, type LaneTerminalRefusal,
   type LaneTerminalReply, type LaneTerminalRequest,
 } from "../../../../../src/lib/api.ts";
@@ -9,7 +10,9 @@ import { statusOf, type Lane, type Registry } from "./registry.ts";
 import { watchRunnerScreen } from "./runner-screen-watch.ts";
 import type { WebTerminalAttestation } from "./runner/protocol.ts";
 import { LOCAL_RUNNER } from "./runner/serve.ts";
-import { HC_INITIAL_CREDIT, type HcAttachment, type HcObserver, type HcTerminalConnection } from "./runtime/hc-terminal.ts";
+import {
+  HC_INITIAL_CREDIT, type HcAttachment, type HcObserver, type HcTerminalConnection, type HcWheelAttachment,
+} from "./runtime/hc-terminal.ts";
 
 export type WebTerminalDeps = {
   readonly registry: Registry;
@@ -29,8 +32,21 @@ type Route = { readonly lane: Lane; readonly machine: string | undefined; readon
 type Terminal =
   | { readonly mode: "writer"; readonly channel: HcAttachment; readonly attested: WebTerminalAttestation }
   | { readonly mode: "watch"; readonly channel: HcObserver };
+// What an hc watch knows of the pane from its output: whether it shows the alternate screen (`tail` holds the end of
+// the output seen so far, so a switch split across chunks still counts) and its size, from hc's size notifications.
+type Screen = { alternate: boolean; tail: string; size?: Size };
+// The one writer per lane that turns the wheel for its watches while the lane has no manual writer, attached at the
+// pane's size when it opened. `wheel` is unset while it is still opening.
+type Scroller = {
+  readonly size: Size;
+  hc?: HcTerminalConnection;
+  wheel?: HcWheelAttachment;
+  idle?: ReturnType<typeof setTimeout>;
+};
 type Attached = {
   readonly terminal: Terminal;
+  // Set for watches attached over hc; runner-polled watches cannot scroll.
+  readonly screen?: Screen;
   readonly buffer: Uint8Array;
   // hc output, in order, that the browser's window has no room for yet.
   readonly backlog: (Uint8Array | Size)[];
@@ -57,6 +73,12 @@ type Lease = {
 // A lease posts at most ~60 data events per second: the first output after an idle gap goes out at once.
 const FRAME_MS = 16;
 const RECHECK_MS = 5000;
+// A lane's scroller is closed once its watches have not scrolled for this long.
+const SCROLL_IDLE_MS = 5000;
+const SCREEN_TAIL_CHARS = 64;
+// Alternate screen switches (DECSET/DECRST 1049, 1047 and 47) and a full reset, which leaves it.
+const SCREEN_SWITCH = /\x1b(?:\[\?([0-9;]*)([hl])|c)/g;
+const latin1 = new TextDecoder("latin1");
 // A timed-out host request must not acquire a lease after the caller has left.
 const ATTACH_TIMEOUT_MS = 18_000;
 const OK = { ok: true } as const;
@@ -65,6 +87,17 @@ const unavailable = () => refuse("unavailable", "The terminal could not be verif
 const stale = () => refuse("stale", "The lane or terminal lease changed");
 const validSize = (value: number): boolean =>
   Number.isInteger(value) && value >= LANE_TERMINAL_MIN_SIZE && value <= LANE_TERMINAL_MAX_SIZE;
+const sameSize = (a: Size, b: Size): boolean => a.cols === b.cols && a.rows === b.rows;
+const trackScreen = (screen: Screen, bytes: Uint8Array): void => {
+  const text = screen.tail + latin1.decode(bytes);
+  // The tail only repeats switches already applied, in order, so the last match is always the latest switch.
+  for (const [, params, set] of text.matchAll(SCREEN_SWITCH)) {
+    if (params === undefined) screen.alternate = false;
+    else if (params.split(";").some((param) => param === "1049" || param === "1047" || param === "47"))
+      screen.alternate = set === "h";
+  }
+  screen.tail = text.slice(-SCREEN_TAIL_CHARS);
+};
 const sameTerminal = (a: WebTerminalAttestation, b: WebTerminalAttestation): boolean =>
   a.gen === b.gen && a.pane === b.pane && a.terminalId === b.terminalId;
 const hcPane = (pane: string | undefined): string | undefined => /^hc:(t[0-9a-z]+)$/.exec(pane ?? "")?.[1];
@@ -77,6 +110,7 @@ export class WebTerminals {
   private readonly byId = new Map<string, Lease>();
   private readonly watchers = new Map<string, Lease>();
   private readonly checkingLanes = new Map<string, Promise<boolean>>();
+  private readonly scrollers = new Map<string, Scroller>();
   private closed = false;
 
   constructor(private readonly deps: WebTerminalDeps) {}
@@ -95,13 +129,16 @@ export class WebTerminals {
     const attached = lease.attached;
     if (!attached || lease.checkingEnd) return stale();
     const { terminal } = attached;
-    if (terminal.mode === "watch" && request.op !== "credit") return stale();
+    // A watch only credits and scrolls; a writer never scrolls.
+    if (request.op === "scroll" ? terminal.mode !== "watch" : terminal.mode === "watch" && request.op !== "credit")
+      return stale();
     try {
       if (!await this.current(lease.route)) {
         this.end(lease, "lane");
         return stale();
       }
       if (!this.active(lease) || lease.checkingEnd) return stale();
+      if (request.op === "scroll") return await this.scroll(lease, attached, request.lines);
       if (request.op === "credit") {
         if (!Number.isSafeInteger(request.through) || request.through < 0 || request.through > attached.sent)
           return refuse("sequence", "Credit exceeds sent output");
@@ -229,6 +266,7 @@ export class WebTerminals {
       const attached: Attached = {
         terminal, buffer: new Uint8Array(LANE_TERMINAL_DATA_MAX_BYTES), backlog: [], received: 0, used: 0, sent: 0,
         posted: -Infinity, through: 0, seq: 0,
+        ...(terminal.mode === "watch" && !polled ? { screen: { alternate: false, tail: "", size: terminal.channel.size } } : {}),
       };
       clearTimeout(lease.pending);
       lease.attached = attached;
@@ -238,6 +276,7 @@ export class WebTerminals {
         if (terminal.mode === "watch") {
           // A size waits behind the backlogged output it follows.
           const postSize = (size: Size): void => {
+            if (attached.screen) attached.screen.size = size;
             attached.backlog.push(size);
             this.pump(lease, attached);
           };
@@ -289,8 +328,79 @@ export class WebTerminals {
       return;
     }
     attached.received += bytes.length;
+    if (attached.screen) trackScreen(attached.screen, bytes);
     attached.backlog.push(Uint8Array.from(bytes));
     this.pump(lease, attached);
+  }
+
+  // Turns the wheel `|lines|` steps for an hc watch whose pane shows the alternate screen, where fullscreen agents
+  // scroll their transcript, at the pane's size so it never resizes it. A lane's manual writer, when attached, writes
+  // the wheel reports; otherwise the lane's scroller does, opened on its first scroll and refused as busy until it is
+  // open. Failures are answered here: they say nothing about the watch's own channel.
+  private async scroll(lease: Lease, attached: Attached, lines: number): Promise<LaneTerminalReply> {
+    if (!Number.isSafeInteger(lines) || lines === 0 || Math.abs(lines) > LANE_WATCH_SCROLL_MAX_LINES) return unavailable();
+    const { screen } = attached;
+    if (!screen) return refuse("not-eligible", "The watch has no hc terminal");
+    if (!screen.alternate) return refuse("not-eligible", "The terminal is not on the alternate screen");
+    const size = screen.size;
+    if (!size) return refuse("not-eligible", "The terminal size is unknown");
+    const direction = lines < 0 ? "up" : "down";
+    const count = Math.abs(lines);
+    const key = lease.route.lane.key;
+    const writer = this.byLane.get(key);
+    const writerTerminal = writer?.checkingEnd ? undefined : writer?.attached?.terminal;
+    if (writerTerminal?.mode === "writer") {
+      try { writerTerminal.channel.wheel(direction, count); } catch { return unavailable(); }
+      return OK;
+    }
+    let scroller = this.scrollers.get(key);
+    if (scroller && !scroller.wheel) return refuse("busy", "A scroll is still under way");
+    if (scroller && !sameSize(scroller.size, size)) {
+      this.closeScroller(key);
+      scroller = undefined;
+    }
+    if (!scroller) {
+      const opening: Scroller = { size };
+      this.scrollers.set(key, opening);
+      try {
+        const { connection, target } = await this.connectVerified(lease.route);
+        if (this.scrollers.get(key) !== opening) {
+          connection.close();
+          return unavailable();
+        }
+        opening.hc = connection;
+        connection.onEnd(() => this.closeScroller(key, opening));
+        const wheel = await connection.attachWheel(target, size);
+        if (this.scrollers.get(key) !== opening) {
+          wheel.detach();
+          return unavailable();
+        }
+        opening.wheel = wheel;
+        wheel.onClose(() => this.closeScroller(key, opening));
+      } catch {
+        this.closeScroller(key, opening);
+        return unavailable();
+      }
+      scroller = opening;
+    }
+    const open = scroller;
+    try { open.wheel?.wheel(direction, count); } catch {
+      this.closeScroller(key, open);
+      return unavailable();
+    }
+    clearTimeout(open.idle);
+    open.idle = setTimeout(() => this.closeScroller(key, open), SCROLL_IDLE_MS);
+    return OK;
+  }
+
+  // Closes the lane's scroller, or only `scroller` when given and still the lane's.
+  private closeScroller(key: string, scroller?: Scroller): void {
+    const current = this.scrollers.get(key);
+    if (!current || (scroller && current !== scroller)) return;
+    this.scrollers.delete(key);
+    clearTimeout(current.idle);
+    try { current.wheel?.detach(); } catch { /* hc already lost the channel */ }
+    current.hc?.close();
   }
 
   // Moves backlogged output into the browser's window, in order, posting full
@@ -377,12 +487,16 @@ export class WebTerminals {
     const writer = this.byLane.get(key);
     if (writer) this.end(writer, "ended");
     for (const watcher of this.watchers.values()) if (watcher.route.lane.key === key) this.end(watcher, "ended");
+    this.closeScroller(key);
   }
 
   private end(lease: Lease, reason: LaneTerminalCloseReason): void {
     if (!this.active(lease)) return;
-    if (lease.route.mode === "watch") this.watchers.delete(lease.id);
-    else {
+    if (lease.route.mode === "watch") {
+      this.watchers.delete(lease.id);
+      const key = lease.route.lane.key;
+      if (![...this.watchers.values()].some((watcher) => watcher.route.lane.key === key)) this.closeScroller(key);
+    } else {
       this.byLane.delete(lease.route.lane.key);
       this.byId.delete(lease.id);
     }
@@ -402,5 +516,6 @@ export class WebTerminals {
     this.closed = true;
     for (const lease of this.byId.values()) this.end(lease, "lost");
     for (const lease of this.watchers.values()) this.end(lease, "lost");
+    for (const key of [...this.scrollers.keys()]) this.closeScroller(key);
   }
 }

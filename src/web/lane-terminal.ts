@@ -7,12 +7,13 @@
  * resizes (`POST /api/lanes/:key/terminal/watch`); either lease's single-use ticket opens the terminal's output as
  * server-sent events (`GET`, the ticket in a header, never in the address); input, resizes, credit for rendered output
  * and the close go to the lease's action route (`POST /api/lanes/:key/terminal/:lease/actions`), a watch taking only
- * credit and the close. Every request is signed in (`apiRequest`), and a refused one throws with the server's reason.
+ * credit, scrolls of the agent's own history on the alternate screen, and the close. Every request is signed in (`apiRequest`), and a refused one throws with the server's reason.
  */
 import {
   LANE_TERMINAL_INPUT_MAX_BYTES,
   LANE_TERMINAL_TICKET_HEADER,
   LANE_TERMINAL_WINDOW_BYTES,
+  LANE_WATCH_SCROLL_MAX_LINES,
   type LaneTerminalAction,
   type LaneTerminalEvent,
   type LaneTerminalLease,
@@ -23,7 +24,7 @@ import {
   type TaskId,
 } from "@/lib/api";
 import { readServerSentEvents } from "@/web/event";
-import { apiRequest } from "@/web/session";
+import { ApiFailure, apiRequest } from "@/web/session";
 
 /** How long typed input gathers before it is sent: one request per key would queue up behind each other. */
 const INPUT_BATCH_MS = 20;
@@ -117,7 +118,7 @@ type Queued = { type: "input"; bytes: Uint8Array } | { type: "resize"; cols: num
  * `INPUT_BATCH_MS` (or while a request is out) goes in one `input` of at most `LANE_TERMINAL_INPUT_MAX_BYTES`, and a
  * resize replaces one not sent yet. Credit for rendered output goes on its own, one request at a time with the newest
  * offset. A send that fails is not retried, since the server may have applied it: the session stops and `onFailure`
- * is told, once, and control has to be taken afresh. A watch lease uses only `rendered` and `close`.
+ * is told, once, and control has to be taken afresh. A watch lease uses only `rendered`, `scroll` and `close`.
  */
 export class LaneTerminalSession {
   readonly #queue: Queued[] = [];
@@ -129,6 +130,10 @@ export class LaneTerminalSession {
   #credited = 0;
   #crediting = false;
   #creditTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The wheel steps waiting for the scroll in flight, if one is. */
+  #scrollQueued = 0;
+  #scrolling = false;
+  #scrollRefused = false;
   #stopped = false;
 
   constructor(
@@ -178,6 +183,25 @@ export class LaneTerminalSession {
     }
   }
 
+  /** Whether `scroll` still sends: the lease has not ended and its server has not refused a scroll as unknown. */
+  get scrollable(): boolean {
+    return !this.#stopped && !this.#scrollRefused;
+  }
+
+  /**
+   * Scrolls the agent's history of a watch lease by `lines` whole wheel steps, negative toward older output. One scroll
+   * is in flight at a time; steps arriving meanwhile gather into the next, at most `LANE_WATCH_SCROLL_MAX_LINES` either
+   * way, and a turn the other way drops the steps still queued the first way. A refused scroll is dropped without
+   * ending the session: the screen may have left the alternate one, or the watch be busy. A server that does not know
+   * scrolls (400) gets none again (`scrollable`). A send that does not reach the server fails the session as any other.
+   */
+  scroll(lines: number): void {
+    if (!this.scrollable || lines === 0) return;
+    const queued = Math.sign(this.#scrollQueued) === -Math.sign(lines) ? 0 : this.#scrollQueued;
+    this.#scrollQueued = Math.max(-LANE_WATCH_SCROLL_MAX_LINES, Math.min(LANE_WATCH_SCROLL_MAX_LINES, queued + lines));
+    if (!this.#scrolling) void this.#sendScroll();
+  }
+
   /** Releases control: drops what is queued and closes the lease. */
   close(): Promise<void> {
     if (this.#stopped) return Promise.resolve();
@@ -189,6 +213,7 @@ export class LaneTerminalSession {
   stop(): void {
     this.#stopped = true;
     this.#queue.length = 0;
+    this.#scrollQueued = 0;
     clearTimeout(this.#inputTimer);
     clearTimeout(this.#creditTimer);
   }
@@ -231,6 +256,29 @@ export class LaneTerminalSession {
       this.#fail(error);
     } finally {
       this.#crediting = false;
+    }
+  }
+
+  async #sendScroll(): Promise<void> {
+    this.#scrolling = true;
+    try {
+      while (this.scrollable && this.#scrollQueued !== 0) {
+        const lines = this.#scrollQueued;
+        this.#scrollQueued = 0;
+        try {
+          await sendLaneTerminalAction(this.laneKey, this.lease, { type: "scroll", lines });
+        } catch (error) {
+          if (!(error instanceof ApiFailure)) throw error;
+          if (error.status === 400) {
+            this.#scrollRefused = true;
+            this.#scrollQueued = 0;
+          }
+        }
+      }
+    } catch (error) {
+      this.#fail(error);
+    } finally {
+      this.#scrolling = false;
     }
   }
 

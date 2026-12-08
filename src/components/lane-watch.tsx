@@ -11,7 +11,10 @@ const FONT_STEP = 0.25;
  * streams the terminal's output into xterm.js and credits what xterm rendered; unmounting it closes the watch. It never
  * types into the terminal or resizes it: it takes the size the lane's terminal reports (until then, the room's), drawn
  * in a font scaled down to fit the room's width. The room scrolls through history with the screen pinned at its top,
- * then reveals any overflow of the newest screen; a wide screen can still scroll sideways. `onReady` tells that the
+ * then reveals any overflow of the newest screen; a wide screen can still scroll sideways. While the agent draws on the
+ * alternate screen, which keeps no history here, the wheel and a finger scroll the agent's own history through the
+ * watch once the room can scroll no further their way, so a screen taller than the room is still revealed first (a
+ * server that does not know scrolls leaves them to the room). `onReady` tells that the
  * terminal is attached; `onEnd` that the watch ended without an unmount, after which nothing more is sent.
  */
 export function LaneWatch({

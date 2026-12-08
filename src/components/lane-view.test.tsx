@@ -749,6 +749,171 @@ describe("LaneWatch history", () => {
   });
 });
 
+describe("LaneWatch on the alternate screen", () => {
+  /**
+   * Shows lane ap-7-1's watch with a drawn screen of ten-pixel lines once its lease is granted, its scroll actions
+   * answered by `reply`; returns the terminal, its screen and room, the lines of each scroll posted, and how often the
+   * watch ended.
+   */
+  async function watchScrolls(reply: () => Response | Promise<Response> = () => new Response(null, { status: 204 })) {
+    localStorage.setItem("toodo-server-token", "secret");
+    const scrolls: number[] = [];
+    let streams = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string, init: RequestInit = {}) => {
+        if (path.startsWith("/api/supervisor/status")) return streamOf(snapshot());
+        if (path.endsWith("/watch")) return Response.json({ id: "watch-1", ticket: "ticket-1", expiresAt: 1_800_000_000_000 });
+        if (path.endsWith("/actions")) {
+          const action = JSON.parse(String(init.body)) as { type: string; lines?: number };
+          if (action.type !== "scroll") return new Response(null, { status: 204 });
+          scrolls.push(action.lines ?? 0);
+          return reply();
+        }
+        streams += 1;
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            init.signal?.addEventListener("abort", () => controller.error(new DOMException("aborted", "AbortError")));
+          },
+        });
+        return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+      }),
+    );
+    const onEnd = vi.fn();
+    render(<LaneWatch laneKey="ap-7-1" label="Live screen" onReady={() => {}} onEnd={onEnd} />);
+    const terminal = FakeTerminal.last;
+    const view = screen.getByRole("group", { name: "Live screen" });
+    const room = view.parentElement;
+    if (terminal === undefined || room === null) throw new Error("Missing live terminal room");
+    const terminalScreen = document.createElement("div");
+    terminalScreen.className = "xterm-screen";
+    vi.spyOn(terminalScreen, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 240));
+    view.append(terminalScreen);
+    // The stream is asked for once the lease was granted, and so its session exists.
+    await vi.waitFor(() => expect(streams).toBe(1));
+    return { terminal, terminalScreen, room, scrolls, onEnd };
+  }
+
+  const wheel = (target: Element, deltaY: number, deltaX = 0) =>
+    fireEvent.wheel(target, { deltaY, deltaX, deltaMode: WheelEvent.DOM_DELTA_LINE });
+
+  /** Drags one finger on `target` from `from` to each of `to`, in client y, and lifts it. */
+  const drag = (target: Element, from: number, to: number[]) => {
+    const at = (y: number) => [{ identifier: 1, clientX: 50, clientY: y }];
+    fireEvent.touchStart(target, { touches: at(from), changedTouches: at(from) });
+    for (const y of to) fireEvent.touchMove(target, { touches: at(y), changedTouches: at(y) });
+    fireEvent.touchEnd(target, { touches: [], changedTouches: at(to.at(-1) ?? from) });
+  };
+
+  it("scrolls the agent's history with the wheel through the watch, and leaves the main screen's wheel to the room", async () => {
+    const { terminal, terminalScreen, scrolls } = await watchScrolls();
+    expect(wheel(terminalScreen, -3)).toBe(true);
+    expect(scrolls).toEqual([]);
+
+    terminal.switchBuffer("alternate");
+    expect(wheel(terminalScreen, -3)).toBe(false);
+    await vi.waitFor(() => expect(scrolls).toEqual([-3]));
+    // A trackpad's smooth movement carries its fractions: 15 pixels is a line and a half.
+    expect(fireEvent.wheel(terminalScreen, { deltaY: 15, deltaMode: WheelEvent.DOM_DELTA_PIXEL })).toBe(false);
+    await vi.waitFor(() => expect(scrolls).toEqual([-3, 1]));
+    fireEvent.wheel(terminalScreen, { deltaY: 5, deltaMode: WheelEvent.DOM_DELTA_PIXEL });
+    await vi.waitFor(() => expect(scrolls).toEqual([-3, 1, 1]));
+    expect(wheel(terminalScreen, 0, 4)).toBe(true);
+
+    terminal.switchBuffer("normal");
+    expect(wheel(terminalScreen, -3)).toBe(true);
+    expect(scrolls).toEqual([-3, 1, 1]);
+  });
+
+  it("lets the room reveal a screen taller than it before the wheel scrolls the agent's history", async () => {
+    const { terminal, terminalScreen, room, scrolls } = await watchScrolls();
+    Object.defineProperty(room, "clientHeight", { configurable: true, value: 200 });
+    Object.defineProperty(room, "scrollHeight", { configurable: true, value: 300 });
+    terminal.switchBuffer("alternate");
+
+    room.scrollTop = 40;
+    expect(wheel(terminalScreen, -3)).toBe(true);
+    expect(wheel(terminalScreen, 3)).toBe(true);
+    expect(scrolls).toEqual([]);
+
+    room.scrollTop = 0;
+    expect(wheel(terminalScreen, 3)).toBe(true);
+    expect(wheel(terminalScreen, -3)).toBe(false);
+    await vi.waitFor(() => expect(scrolls).toEqual([-3]));
+
+    room.scrollTop = 100;
+    expect(wheel(terminalScreen, -3)).toBe(true);
+    expect(wheel(terminalScreen, 3)).toBe(false);
+    await vi.waitFor(() => expect(scrolls).toEqual([-3, 3]));
+  });
+
+  it("gathers the wheel's steps while a scroll is out, dropping those queued the other way on a turn", async () => {
+    const replies: ((response: Response) => void)[] = [];
+    const { terminal, terminalScreen, scrolls } = await watchScrolls(() => new Promise((resolve) => replies.push(resolve)));
+    terminal.switchBuffer("alternate");
+    wheel(terminalScreen, -2);
+    await vi.waitFor(() => expect(replies).toHaveLength(1));
+    wheel(terminalScreen, -30);
+    wheel(terminalScreen, -30);
+    replies[0]?.(new Response(null, { status: 204 }));
+    await vi.waitFor(() => expect(replies).toHaveLength(2));
+    expect(scrolls).toEqual([-2, -50]);
+
+    wheel(terminalScreen, -4);
+    wheel(terminalScreen, 3);
+    replies[1]?.(new Response(null, { status: 204 }));
+    await vi.waitFor(() => expect(replies).toHaveLength(3));
+    expect(scrolls).toEqual([-2, -50, 3]);
+    replies[2]?.(new Response(null, { status: 204 }));
+  });
+
+  it("scrolls the agent's history with a finger dragging up and down, leaving a sideways drag to the room", async () => {
+    const { terminal, terminalScreen, scrolls } = await watchScrolls();
+    terminal.switchBuffer("alternate");
+    drag(terminalScreen, 100, [70]);
+    await vi.waitFor(() => expect(scrolls).toEqual([3]));
+    drag(terminalScreen, 100, [125]);
+    await vi.waitFor(() => expect(scrolls).toEqual([3, -2]));
+
+    const at = (x: number, y: number) => [{ identifier: 2, clientX: x, clientY: y }];
+    fireEvent.touchStart(terminalScreen, { touches: at(50, 100), changedTouches: at(50, 100) });
+    expect(fireEvent.touchMove(terminalScreen, { touches: at(90, 90), changedTouches: at(90, 90) })).toBe(true);
+    expect(fireEvent.touchMove(terminalScreen, { touches: at(90, 40), changedTouches: at(90, 40) })).toBe(true);
+    fireEvent.touchEnd(terminalScreen, { touches: [], changedTouches: at(90, 40) });
+    expect(scrolls).toEqual([3, -2]);
+  });
+
+  it("leaves the wheel and a finger to the room once the server refused a scroll as unknown, watching on", async () => {
+    const { terminal, terminalScreen, scrolls, onEnd } = await watchScrolls(
+      () => new Response("Toodo API: unknown action.\n", { status: 400 }),
+    );
+    terminal.switchBuffer("alternate");
+    expect(wheel(terminalScreen, -3)).toBe(false);
+    await vi.waitFor(() => expect(wheel(terminalScreen, -3)).toBe(true));
+    drag(terminalScreen, 100, [40]);
+    expect(scrolls).toEqual([-3]);
+    expect(onEnd).not.toHaveBeenCalled();
+  });
+
+  it("keeps scrolling after a scroll refused for now, watching on", async () => {
+    let status = 409;
+    const { terminal, terminalScreen, scrolls, onEnd } = await watchScrolls(
+      () => (status === 409 ? new Response("Toodo API: busy.\n", { status }) : new Response(null, { status })),
+    );
+    terminal.switchBuffer("alternate");
+    wheel(terminalScreen, -3);
+    await vi.waitFor(() => expect(scrolls).toEqual([-3]));
+    status = 204;
+    // Steps given while the refused scroll is still out gather into the next, so each later one is positive.
+    await vi.waitFor(() => {
+      wheel(terminalScreen, 1);
+      expect(scrolls.length).toBeGreaterThan(1);
+    });
+    expect(scrolls.slice(1).every((lines) => lines > 0)).toBe(true);
+    expect(onEnd).not.toHaveBeenCalled();
+  });
+});
+
 /**
  * Signs in and serves the status stream with lane ap-7-1 working, and grants each watch of it a lease of its own whose
  * stream stays open until `send` writes to it; returns the watches asked for and the streams opened.

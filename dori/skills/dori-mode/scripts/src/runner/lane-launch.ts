@@ -61,11 +61,11 @@ export const LANE_PERMISSION_FLAGS: readonly string[] = ["--permission-preset", 
 export const LANE_NO_ASK_FLAG = "--no-ask-user=true";
 
 /**
- * Keeps omo off the alternate screen in a lane. omo's `tuiMode: "fullscreen"` setting would put it there (`\e[?1049h`) with
- * its history in its own scroll view; Toodo's web terminal paints a lane's scrollback only for the main screen, and a
- * watcher cannot scroll back on the alternate one. `--tui-mode` overrides the setting at startup.
+ * Runs omo in fullscreen mode, which keeps the input editor fixed at the bottom while output streams. Its history lives
+ * in omo's transcript scroll view, which a web watcher scrolls through the watch lease's scroll action; dori's
+ * `web-terminal.ts` writes mouse wheel reports into the pane. `--tui-mode` overrides the setting at startup.
  */
-export const LANE_TUI_MODE_FLAGS: readonly string[] = ["--tui-mode", "regular"];
+export const LANE_TUI_MODE_FLAGS: readonly string[] = ["--tui-mode", "fullscreen"];
 
 /** Whether `template` already names omo's `--tui-mode`, which its owner then keeps. */
 const namesTuiMode = (template: readonly string[]): boolean => template.some((part) => /^--tui-mode(?:=|$)/.test(part));
