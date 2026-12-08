@@ -12,7 +12,9 @@ import { repoFromRemoteUrl } from "../git-remote.ts";
  *   is left out and logged `RUNNER_WORKSPACE_SKIPPED`; a second checkout of one origin is logged `RUNNER_WORKSPACE_DUPLICATE`.
  * - `detected`: git checkouts found under allowedRoots (directories with a `.git` directory, at most SCAN_DEPTH below a
  *   root) whose `origin` names a GitHub-style owner/repo it does not declare, outside the effective worktree root.
- *   Information only: placement never routes by it.
+ *   Information only: placement never routes by it. With no `reposRoot`, the checkouts directly under the sandbox repos
+ *   root (`sandboxReposRoot`, discoverRepos) come first and win over a scanned clone of the same repo (one entry per repo,
+ *   case-insensitive); they stay undeclared.
  * - `worktreeRoot`: the effective worktree root (policy.ts effectiveWorktreeRoot), when there is one.
  */
 
@@ -136,7 +138,15 @@ export const workspaceReport = (policy: RunnerPolicy, deps: {
     else workspaces.push({ repo, path });
   }
   const declared = new Set(candidates.map(([repo]) => repo.toLowerCase()));
-  const detected = policy.detectWorkspaces === false ? [] : scanCheckouts(policy.allowedRoots, deps.fs, deps.os, worktreeRoot)
-    .filter((d) => !declared.has(d.repo.toLowerCase()));
+  const preferred = policy.reposRoot === undefined && policy.sandboxReposRoot !== undefined
+    ? discoverRepos(policy.sandboxReposRoot, worktreeRoot, deps.fs).repos : [];
+  const seen = new Set<string>();
+  const detected = policy.detectWorkspaces === false ? [] : [...preferred, ...scanCheckouts(policy.allowedRoots, deps.fs, deps.os, worktreeRoot)]
+    .filter((d) => {
+      const key = d.repo.toLowerCase();
+      if (declared.has(key) || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
   return { workspaces, detected, ...(worktreeRoot !== undefined ? { worktreeRoot } : {}) };
 };

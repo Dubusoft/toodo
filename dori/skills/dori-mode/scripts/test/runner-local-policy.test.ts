@@ -168,6 +168,29 @@ test("a local runner-config.json with reposRoot/worktreeRoot layers them and add
   expect(localRunnerPolicy(dir, cfg, env)).toEqual({ ...local, reposRoot: "/srv/src", worktreeRoot: "/data/wt", allowedRoots: [...local.allowedRoots, "/srv/src"] });
 });
 
+test("a whole-policy runner-config.json inherits the config's worktree root and the sandbox repos root unless it sets its own", () => {
+  const home = scratch(), dir = scratch();
+  mkdirSync(join(home, ".toodo"));
+  writeFileSync(join(home, ".toodo", ".layout"), "");
+  const cfg = { ...defaultConfig(home), leadCwd: join(home, "dori"), worktreeRoot: join(home, "wt") };
+  const env = { home, tmp: home };
+  const local = localPolicy(cfg, env);
+  expect(local.sandboxReposRoot).toBe(join(home, ".toodo", "repos"));
+  const whole = { agents: { default: ["omo", "{prompt}"] }, allowedRoots: ["/srv"], sandbox: "optional" };
+  writeFileSync(join(dir, POLICY_FILE), JSON.stringify(whole));
+  const inherited = localRunnerPolicy(dir, cfg, env);
+  expect(inherited).toMatchObject({ agents: whole.agents, sandbox: "optional", worktreeRoot: join(home, "wt"), sandboxReposRoot: local.sandboxReposRoot });
+  expect(inherited.allowedRoots).toContain(join(home, "wt"));
+  expect(inherited.reposRoot).toBeUndefined();
+  writeFileSync(join(dir, POLICY_FILE), JSON.stringify({ ...whole, worktreeRoot: "/srv/wt" }));
+  expect(localRunnerPolicy(dir, cfg, env)).toMatchObject({ worktreeRoot: "/srv/wt", sandboxReposRoot: local.sandboxReposRoot });
+  writeFileSync(join(dir, POLICY_FILE), JSON.stringify({ ...whole, reposRoot: "/srv/src" }));
+  const own = localRunnerPolicy(dir, cfg, env);
+  expect(own).toMatchObject({ reposRoot: "/srv/src" });
+  expect(own.worktreeRoot).toBeUndefined();
+  expect(own.sandboxReposRoot).toBeUndefined();
+});
+
 /** A local RunnerLanes over the scripted hc world, with the sandboxed profile and a web-manual start body for it. */
 const manualSetup = (psArgs?: string) => {
   const home = scratch();

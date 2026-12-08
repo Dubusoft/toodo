@@ -68,6 +68,25 @@ test("workspaceReport declares paths under allowedRoots, skips the rest, and det
   expect(workspaceReport({ ...policy, detectWorkspaces: false }, { realpath: realpathSync, log: () => {}, os: "linux" }).detected).toEqual([]);
 });
 
+test("workspaceReport detects a sandboxReposRoot checkout ahead of a scanned clone, and leaves declared repos and the no-sandbox case alone", () => {
+  const root = scratch();
+  const sandbox = join(root, ".toodo", "repos");
+  checkout(join(root, "scratch", "app-clone"), "git@github.com:acme/app.git");
+  checkout(join(root, "scratch", "lib-clone"), "git@github.com:acme/lib.git");
+  checkout(join(root, "scratch", "declared-clone"), "git@github.com:acme/declared.git");
+  checkout(join(sandbox, "app"), "https://github.com/Acme/App");
+  checkout(join(sandbox, "declared"), "git@github.com:acme/declared.git");
+  const base = parsePolicy({ allowedRoots: [root], workspaces: { "acme/declared": join(root, "scratch", "declared-clone") } });
+  const deps = { realpath: realpathSync, log: () => {}, os: "linux" };
+  const withSandbox = workspaceReport({ ...base, sandboxReposRoot: sandbox }, deps);
+  expect(withSandbox.workspaces).toEqual([{ repo: "acme/declared", path: join(root, "scratch", "declared-clone") }]);
+  expect(withSandbox.detected).toEqual([
+    { repo: "Acme/App", path: join(sandbox, "app") },
+    { repo: "acme/lib", path: join(root, "scratch", "lib-clone") },
+  ]);
+  expect(workspaceReport(base, deps).detected).toContainEqual({ repo: "acme/app", path: join(root, "scratch", "app-clone") });
+});
+
 test("a local runner-config.json with only placement keys layers them on the derived local policy; any other key wins whole", () => {
   const dir = scratch();
   const cfg = { ...defaultConfig("/home/u"), leadCwd: "/data/dori" };

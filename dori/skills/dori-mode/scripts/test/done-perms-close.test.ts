@@ -131,7 +131,7 @@ test("a worktree git cannot remove never holds the close up: the lane closes, an
   expect(r.closed).toBe(true);
   expect(closes()).toEqual(["demo-lane"]);
   expect(statusOf((await base.registry.read("demo-lane")) ?? lane)).toBe("closed");
-  expect(await watchTick(failing)).toEqual([`LANE_WATCH_WARN demo-lane worktree ${WT} not removed: fatal: locked`]);
+  expect(await watchTick(failing)).toEqual([`LANE_WATCH_WARN demo-lane kept 1 worktree it cannot prove safe to remove: ${WT} (not removed: fatal: locked)`]);
   expect(await watchTick(base)).toEqual([`WORKTREE_CLEANED demo-lane ${WT}`]);
 });
 
