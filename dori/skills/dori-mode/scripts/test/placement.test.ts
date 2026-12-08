@@ -222,19 +222,23 @@ test("the task's workspace machine is preferred over defaultMachine among declar
   expect(plan.lines).toEqual(["PLACEMENT machine=mini source=runner rule=acme/blog cwd=/Users/me/work/repos/blog", "PLACEMENT_CANDIDATES repo=acme/blog machines=big,mini chosen=mini"]);
 });
 
-test("a repo-less launch goes to its workspace machine when that runner is connected and declares the workspace's repository", async () => {
+test("a repo-less launch goes to its workspace machine while that runner is connected; the rule names a repository it declares or detects", async () => {
   const c = config({ defaultMachine: "big", fallback: ["spare"] });
   const home = { machine: "mini", repository: "https://github.com/Acme/Blog" };
   expect(resolvePlacement({ done: RESEARCH, home }, c, REPORTS)).toEqual({ machine: "mini", source: "workspace-machine", rule: "acme/blog", movable: true });
   expect(resolvePlacement({ done: RESEARCH, home: { machine: "local", repository: "acme/dori" } }, c, REPORTS)).toMatchObject({ machine: "local", source: "workspace-machine" });
-  // Placed exactly as before: no machine, an offline one, one without the repo (only detected counts as absent), no repository.
+  // The repository is optional, and a detected repo names the rule like a declared one; an unrelated repository adds no rule.
+  expect(resolvePlacement({ done: RESEARCH, home: { machine: "local", repository: null } }, c, REPORTS)).toEqual({ machine: "local", source: "workspace-machine", movable: true });
+  expect(resolvePlacement({ done: RESEARCH, home: { machine: "mini", repository: "acme/dori" } }, c, REPORTS)).toEqual({ machine: "mini", source: "workspace-machine", rule: "acme/dori", movable: true });
+  expect(resolvePlacement({ done: RESEARCH, home: { machine: "mini", repository: "acme/other" } }, c, REPORTS)).toEqual({ machine: "mini", source: "workspace-machine", movable: true });
+  expect(resolvePlacement({ done: RESEARCH, home: { machine: "local", repository: null } }, c, [runner("local", [])])).toMatchObject({ machine: "local", source: "workspace-machine" });
+  // Placed exactly as before: no machine, an offline one, an unknown one.
   const before = resolvePlacement({ done: RESEARCH }, c, REPORTS);
   expect(before).toEqual({ machine: "big", source: "default", movable: true });
   const offline = REPORTS.map((r) => ({ ...r, online: r.machine !== "mini" }));
   for (const [input, reports] of [
     [{ done: RESEARCH, home }, offline],
-    [{ done: RESEARCH, home: { machine: "mini", repository: "acme/dori" } }, REPORTS],
-    [{ done: RESEARCH, home: { machine: "mini", repository: null } }, REPORTS],
+    [{ done: RESEARCH, home: { machine: "mini", repository: null } }, offline],
     [{ done: RESEARCH, home: { machine: "ghost", repository: "acme/blog" } }, REPORTS],
   ] as const) expect(resolvePlacement(input, c, reports)).toEqual(before);
   // An undeclared Done repo is not moved to the workspace machine either.
@@ -247,6 +251,22 @@ test("a repo-less launch goes to its workspace machine when that runner is conne
   }, REPORTS);
   expect(asked).toEqual(["mini", "big", "spare"]);
   expect(plan.lines).toEqual(["PLACEMENT machine=mini source=workspace-machine rule=acme/blog", "PLACEMENT_FALLBACK mini -> spare (full)"]);
+});
+
+test("a repo task no runner declares goes to its workspace machine when that online runner detects the repo, in that checkout", () => {
+  const c = config({ defaultMachine: "big" });
+  const done = "merged ACME/extra#1";
+  const home = { machine: "mini", repository: null };
+  expect(resolvePlacement({ done, home }, c, REPORTS))
+    .toEqual({ machine: "mini", source: "workspace-machine", rule: "acme/extra", movable: false, cwd: "/Users/me/work/repos/extra", online: true });
+  // An offline workspace machine, one that does not detect the repo, an unknown one, or no workspace: defaultMachine as before.
+  const fallsThrough = { machine: "big", source: "default" as const, movable: true };
+  expect(resolvePlacement({ done, home }, c, REPORTS.map((r) => ({ ...r, online: r.machine !== "mini" })))).toEqual(fallsThrough);
+  expect(resolvePlacement({ done, home: { machine: "local", repository: null } }, c, REPORTS)).toEqual(fallsThrough);
+  expect(resolvePlacement({ done, home: { machine: "ghost", repository: null } }, c, REPORTS)).toEqual(fallsThrough);
+  expect(resolvePlacement({ done }, c, REPORTS)).toEqual(fallsThrough);
+  // A single declaring runner elsewhere still wins over the workspace machine.
+  expect(resolvePlacement({ done: "merged acme/dori#1", home }, c, REPORTS)).toMatchObject({ machine: "local", source: "runner", cwd: "/data/repos/dori" });
 });
 
 test("taskWorkspaceHome reads the task's workspace machine and never fails the launch", async () => {
