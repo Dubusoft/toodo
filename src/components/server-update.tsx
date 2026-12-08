@@ -11,6 +11,11 @@ const UPDATE_COMMAND = "toodo update";
 /** How long the copy button says it copied before it offers to copy again. */
 const COPIED_MS = 2_000;
 
+/** Whether the update log says no version was installed. */
+function isUpToDate(log: string) {
+  return log.split("\n").some((line) => line.startsWith("UP_TO_DATE "));
+}
+
 /** The update command with a button that copies it, as the Show command disclosure holds it. */
 function UpdateCommand() {
   const m = useMessages();
@@ -102,7 +107,7 @@ export function ServerUpdate({ active }: { active: boolean }) {
             t={m.settings.machines}
           >
             {status.state === "running" && unreachable && <p role="status" className="text-muted-foreground">{t.reconnecting}</p>}
-            {status.state === "succeeded" && <p role="status">{t.succeeded}</p>}
+            {status.state === "succeeded" && <p role="status">{isUpToDate(status.log) ? t.upToDate : t.succeeded}</p>}
             {status.state === "failed" && status.exitCode === 2 && <p>{t.degraded}</p>}
           </JobCard>
         </ul>

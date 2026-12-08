@@ -136,6 +136,15 @@ describe("ServerUpdate", () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: updateCheckKey });
   });
 
+  it("says nothing was installed when a succeeded update log says it was up to date", async () => {
+    serve(ended(0, "$ dori update\nUP_TO_DATE npm @dubusoft/toodo@2.0.1-dev.747\n"));
+    renderShown(<ServerUpdate active />);
+
+    const job = await screen.findByRole("listitem", { name: "Server update" });
+    expect(within(job).getByText("The server already runs the newest version; nothing was installed.")).toBeInTheDocument();
+    expect(within(job).queryByText("The server is updated.")).not.toBeInTheDocument();
+  });
+
   it.each([
     { exitCode: 1, installed: false },
     { exitCode: 2, installed: true },
