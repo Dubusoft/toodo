@@ -1,5 +1,6 @@
-// One framed hc connection per lease: the verified target, attach channel and
-// pending paint all die together. Nothing from the browser is an hc RPC.
+// One framed hc connection per lease (or per lane scroller): the verified target, attach channel and
+// pending paint all die together. Nothing from the browser is an hc RPC, and a scroll from the browser
+// reaches hc only as fixed mouse wheel reports, never as bytes the browser chose.
 import type { ReadableStreamDefaultReader } from "node:stream/web";
 
 const Kind = { DATA: 0, CREDIT: 1, CLOSE: 2, RESIZE: 3 } as const;
@@ -13,6 +14,20 @@ type Frame = { readonly channel: number; readonly kind: number; readonly bytes: 
 type Size = { readonly cols: number; readonly rows: number };
 type Identity = { readonly terminalId: string; readonly laneKey: string };
 
+// SGR mouse wheel reports at the pane's first cell; fullscreen agents scroll their transcript a line per report.
+const WHEEL = { up: "\x1b[<64;1;1M", down: "\x1b[<65;1;1M" } as const;
+export type WheelDirection = keyof typeof WHEEL;
+
+type HcWheel = {
+  // Writes `count` wheel reports toward older (`up`) or newer (`down`) output.
+  wheel(direction: WheelDirection, count: number): void;
+};
+
+const wheelBytes = (direction: WheelDirection, count: number): Uint8Array => {
+  if (!Number.isSafeInteger(count) || count <= 0) throw new HcTerminalError("Invalid wheel count");
+  return new TextEncoder().encode(WHEEL[direction].repeat(count));
+};
+
 type HcViewer = {
   credit(bytes: number): void;
   detach(): void;
@@ -20,7 +35,7 @@ type HcViewer = {
   onClose(fn: () => void): void;
 };
 
-export type HcAttachment = HcViewer & {
+export type HcAttachment = HcViewer & HcWheel & {
   write(bytes: Uint8Array): void;
   resize(cols: number, rows: number): void;
 };
@@ -28,6 +43,13 @@ export type HcAttachment = HcViewer & {
 export type HcObserver = HcViewer & {
   readonly size?: Size;
   onResize(fn: (size: Size) => void): void;
+};
+
+// An input-only attachment of a label-verified terminal: it can turn the mouse wheel and nothing else. It never
+// resizes the pane, and the pane's output it receives is discarded and credited back so hc never waits on it.
+export type HcWheelAttachment = HcWheel & {
+  detach(): void;
+  onClose(fn: () => void): void;
 };
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
@@ -196,29 +218,37 @@ export class HcTerminalConnection {
     return this.verifyTarget(target, laneKey);
   }
 
+  // Opens the connection's one channel on its verified target. Only a label-verified target (no terminalId) may be
+  // attached `labelOnly`, and only such a target may be: an identity-verified one is for the lane's writer.
+  private async openChannel(target: string, size: Size, labelOnly: boolean, params: Record<string, unknown>):
+      Promise<{ readonly channel: number; readonly result?: Record<string, unknown>; readonly send: (kind: number, bytes?: Uint8Array) => void }> {
+    if (this.attaching || this.channel !== undefined || this.verified?.target !== target ||
+        labelOnly !== (this.verified.terminalId === undefined))
+      throw new HcTerminalError("hc attach needs a verified target");
+    const { laneKey, terminalId } = this.verified;
+    this.attaching = true;
+    const result = record(await this.call("terminal.attach", { terminal: target, ...size, resumed: true, ...params }));
+    const channel = result?.channel;
+    if (typeof channel !== "number" || !Number.isInteger(channel) || channel <= 0 || channel > 0xffffffff)
+      throw new HcTerminalError("Invalid hc attach channel");
+    this.channel = channel;
+    const send = (kind: number, bytes: Uint8Array = new Uint8Array()): void => this.send(encode(channel, kind, bytes));
+    if (!this.matches(result?.terminal, target, laneKey, terminalId)) {
+      send(Kind.CLOSE);
+      throw new HcTerminalError("hc terminal changed during attach");
+    }
+    return { channel, result, send };
+  }
+
   // `history` scrollback lines (main screen only) are painted before the screen.
   attach(target: string, size: Size, opts: { readonly history: number }): Promise<HcAttachment>;
   attach(target: string, size: Size, opts: { readonly history: number; readonly observe: true }): Promise<HcObserver>;
   async attach(target: string, size: Size, opts: { readonly history: number; readonly observe?: true }):
       Promise<HcAttachment | HcObserver> {
     const observe = opts.observe === true;
-    if (this.attaching || this.channel !== undefined || this.verified?.target !== target ||
-        observe !== (this.verified.terminalId === undefined))
-      throw new HcTerminalError("hc attach needs a verified target");
-    const { laneKey, terminalId } = this.verified;
-    this.attaching = true;
-    const result = record(await this.call("terminal.attach", {
-      terminal: target, ...size, observe, resumed: true, history: opts.history, ...(observe ? { resize_notifications: true } : {}),
-    }));
-    const channel = result?.channel;
-    if (typeof channel !== "number" || !Number.isInteger(channel) || channel <= 0 || channel > 0xffffffff)
-      throw new HcTerminalError("Invalid hc attach channel");
-    this.channel = channel;
-    const send = (kind: number, bytes = new Uint8Array()): void => this.send(encode(channel, kind, bytes));
-    if (!this.matches(result?.terminal, target, laneKey, terminalId)) {
-      send(Kind.CLOSE);
-      throw new HcTerminalError("hc terminal changed during attach");
-    }
+    const { channel, result, send } = await this.openChannel(target, size, observe, {
+      observe, history: opts.history, ...(observe ? { resize_notifications: true } : {}),
+    });
     let data: ((bytes: Uint8Array) => void) | undefined;
     let resize: ((size: Size) => void) | undefined;
     let end: (() => void) | undefined;
@@ -263,6 +293,7 @@ export class HcTerminalConnection {
     return {
       ...viewer,
       write: (bytes) => send(Kind.DATA, Uint8Array.from(bytes)),
+      wheel: (direction, count) => send(Kind.DATA, wheelBytes(direction, count)),
       resize: (cols, rows) => {
         const bytes = new Uint8Array(4);
         const view = new DataView(bytes.buffer);
@@ -270,6 +301,38 @@ export class HcTerminalConnection {
         view.setUint16(2, rows, true);
         send(Kind.RESIZE, bytes);
       },
+    };
+  }
+
+  // Attaches a label-verified target as a writer that only turns the wheel. `size` must be the pane's current size:
+  // hc resizes the pane to an attaching writer's size, so any other size would resize it until detach.
+  async attachWheel(target: string, size: Size): Promise<HcWheelAttachment> {
+    const { channel, send } = await this.openChannel(target, size, true, { observe: false, history: 0 });
+    let end: (() => void) | undefined;
+    let channelClosed = false;
+    const onFrame = (frame: Frame): void => {
+      if (channelClosed) return;
+      if (frame.kind === Kind.CLOSE) {
+        channelClosed = true;
+        end?.();
+      } else if (frame.kind === Kind.DATA && frame.bytes.length) {
+        const bytes = new Uint8Array(4);
+        new DataView(bytes.buffer).setUint32(0, frame.bytes.length, true);
+        send(Kind.CREDIT, bytes);
+      }
+    };
+    this.onFrame = onFrame;
+    this.attaching = false;
+    const early = this.early;
+    this.early = [];
+    for (const frame of early) if (!this.closed && frame.channel === channel) onFrame(frame);
+    return {
+      wheel: (direction, count) => {
+        if (channelClosed) throw new HcTerminalError("hc channel closed");
+        send(Kind.DATA, wheelBytes(direction, count));
+      },
+      detach: () => { if (!this.closed && !channelClosed) send(Kind.CLOSE); },
+      onClose: (fn) => { end = fn; if (channelClosed) fn(); },
     };
   }
 

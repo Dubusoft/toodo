@@ -851,11 +851,16 @@ export type GuidelinesChanged = {
  *  each next one adds 1; the one just applied may come again (answered without applying it
  *  twice), any other number closes the lease. `bytesB64` is base64 of at most
  *  `LANE_TERMINAL_INPUT_MAX_BYTES` bytes; `through` is the offset just past the last
- *  output byte rendered (see `LaneTerminalEvent` `data`).
+ *  output byte rendered (see `LaneTerminalEvent` `data`). `scroll`, the one action a watch
+ *  lease takes besides `credit` and `close`, scrolls the agent's own history while its
+ *  terminal is on the alternate screen: `lines` (a nonzero integer of at most
+ *  `LANE_WATCH_SCROLL_MAX_LINES`) wheel steps toward older output when negative, newer when
+ *  positive. It is not part of the input sequence.
  */
 export type LaneTerminalAction =
 	| { type: "input", seq: number, bytesB64: string }
 	| { type: "resize", seq: number, cols: number, rows: number }
+	| { type: "scroll", lines: number }
 	| { type: "credit", through: number }
 	| { type: "close" };
 
@@ -1608,8 +1613,10 @@ export type ManualLaneEndReply = { readonly outcome: "ended" } | { readonly outc
  * A web terminal operation on a manual lane. `check` attests lane `laneKey` (a web-manual lane, its runner and hc
  * terminal verified now) without attaching, and names its generation; `attach` makes lease `lease` the lane's one
  * writer at generation `gen`; `watch` opens a watch-only viewer of lane `laneKey`'s hc terminal as lease `lease`,
- * without a generation or runner attestation. After either opens, output comes as `LaneTerminalOutput`; only `credit`
- * and `close` act on a watch lease (`input` and `resize` are refused as `stale`).
+ * without a generation or runner attestation. After either opens, output comes as `LaneTerminalOutput`; only `scroll`,
+ * `credit` and `close` act on a watch lease (`input` and `resize` are refused as `stale`). `scroll` turns the mouse
+ * wheel `lines` steps (see `LaneTerminalAction`) over the agent's screen, and only while it is on the alternate screen;
+ * the supervisor writes the wheel reports itself, so a watcher never chooses a byte.
  */
 export type LaneTerminalRequest =
 	| { op: "check", laneKey: string }
@@ -1617,14 +1624,16 @@ export type LaneTerminalRequest =
 	| { op: "watch", lease: string, laneKey: string, cols: number, rows: number }
 	| { op: "input", lease: string, seq: number, bytes: Uint8Array }
 	| { op: "resize", lease: string, seq: number, cols: number, rows: number }
+	| { op: "scroll", lease: string, lines: number }
 	| { op: "credit", lease: string, through: number }
 	| { op: "close", lease: string };
 
 /**
  * Why a terminal operation was refused: `not-eligible` (no such lane, or, for a watch, no hc pane), `busy` (another
- * writer, or a watch cap reached), `stale` (the lane's generation or terminal changed, or the lease is gone; watch
- * leases also refuse `input` and `resize` as stale), `sequence` (a `seq` out of order; the lease is closed),
- * `unavailable` (the runner or hc cannot be reached or verified).
+ * writer, a watch cap reached, or a scroll still under way), `stale` (the lane's generation or terminal changed, or the
+ * lease is gone; watch leases also refuse `input` and `resize` as stale, and writer leases `scroll`), `not-eligible` for
+ * a `scroll` while the screen is not the alternate one or the watch has no hc terminal, `sequence` (a `seq` out of
+ * order; the lease is closed), `unavailable` (the runner or hc cannot be reached or verified).
  */
 export type LaneTerminalRefusal = "not-eligible" | "busy" | "stale" | "sequence" | "unavailable";
 
@@ -1649,6 +1658,9 @@ export const LANE_TERMINAL_DATA_MAX_BYTES = 16 * 1024;
 /** The most open watch leases on one lane and across the supervisor, respectively. */
 export const LANE_WATCH_MAX_PER_LANE = 4;
 export const LANE_WATCH_MAX = 16;
+
+/** The most wheel steps one watch `scroll` turns. */
+export const LANE_WATCH_SCROLL_MAX_LINES = 50;
 
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {
     try {

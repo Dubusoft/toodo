@@ -7,9 +7,11 @@
  *   vi.mock("@xterm/addon-webgl", async () => ({ WebglAddon: (await import("@/test/fake-xterm")).FakeWebglAddon }));
  *
  * The terminal keeps what was written to it and lets a test type into it and resize it, set what its history holds
- * (`buffer.active`) and see the lines it was scrolled by (`scrolled`) and the addons it loaded (`addons`), which it
+ * (`buffer.active`), switch it to the alternate screen and back (`switchBuffer`) and see the lines it was scrolled by (`scrolled`) and the addons it loaded (`addons`), which it
  * disposes of with itself; the fit addon proposes no size, and a test can lose the WebGL addon's context.
  */
+type FakeBuffer = { viewportY: number; baseY: number; type: "normal" | "alternate" };
+
 export class FakeTerminal {
   static last: FakeTerminal | undefined;
   cols = 80;
@@ -17,7 +19,16 @@ export class FakeTerminal {
   readonly options: Record<string, unknown>;
   readonly written: string[] = [];
   readonly scrolled: number[] = [];
-  readonly buffer = { active: { viewportY: 0, baseY: 0 } };
+  readonly buffer: {
+    readonly active: FakeBuffer;
+    readonly onBufferChange: (listener: (active: FakeBuffer) => void) => { dispose: () => void };
+  } = {
+    active: { viewportY: 0, baseY: 0, type: "normal" },
+    onBufferChange: (listener) => {
+      this.#bufferChanged = listener;
+      return { dispose: () => { this.#bufferChanged = () => {}; } };
+    },
+  };
   readonly modes = { mouseTrackingMode: "none" };
   readonly addons: { dispose?: () => void }[] = [];
   disposed = false;
@@ -25,6 +36,7 @@ export class FakeTerminal {
   #resized: (size: { cols: number; rows: number }) => void = () => {};
   #scrolled: () => void = () => {};
   #writeParsed: () => void = () => {};
+  #bufferChanged: (active: FakeBuffer) => void = () => {};
   constructor(options: Record<string, unknown>) {
     this.options = { ...options };
     FakeTerminal.last = this;
@@ -72,6 +84,10 @@ export class FakeTerminal {
   }
   type(data: string) {
     this.#typed(data);
+  }
+  switchBuffer(type: "normal" | "alternate") {
+    this.buffer.active.type = type;
+    this.#bufferChanged(this.buffer.active);
   }
 }
 

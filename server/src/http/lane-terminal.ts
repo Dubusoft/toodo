@@ -24,6 +24,7 @@ import {
   LANE_TERMINAL_TICKET_HEADER,
   LANE_TERMINAL_WINDOW_BYTES,
   LANE_WATCH_MAX,
+  LANE_WATCH_SCROLL_MAX_LINES,
   type LaneTerminalAction,
   type LaneTerminalCloseReason,
   type LaneTerminalEvent,
@@ -156,6 +157,10 @@ function parseAction(body: string): { action: LaneTerminalAction; bytes: Uint8Ar
     case "resize":
       return isSeq(value.seq) && isSize(value.cols) && isSize(value.rows)
         ? { action: { type: "resize", seq: value.seq, cols: value.cols, rows: value.rows }, bytes: null }
+        : 400;
+    case "scroll":
+      return Number.isSafeInteger(value.lines) && value.lines !== 0 && Math.abs(value.lines as number) <= LANE_WATCH_SCROLL_MAX_LINES
+        ? { action: { type: "scroll", lines: value.lines as number }, bytes: null }
         : 400;
     case "credit":
       return Number.isSafeInteger(value.through) && (value.through as number) >= 0
@@ -580,6 +585,8 @@ export class LaneRoutes {
     const { action, bytes } = parsed;
     if (lease.mode === "watch") {
       if (action.type === "input" || action.type === "resize") return text(403, "Toodo API: a watch-only terminal takes no input.\n", NO_STORE);
+    } else if (action.type === "scroll") {
+      return text(403, "Toodo API: a writer scrolls through its own input.\n", NO_STORE);
     } else if (this.#linkedTask(key) === null) {
       this.#end(lease, "lane", true);
       return text(404, "Toodo API: the task no longer runs in this lane.\n", NO_STORE);
@@ -591,6 +598,9 @@ export class LaneRoutes {
         break;
       case "resize":
         request = { op: "resize", lease: id, seq: action.seq, cols: action.cols, rows: action.rows };
+        break;
+      case "scroll":
+        request = { op: "scroll", lease: id, lines: action.lines };
         break;
       case "credit":
         if (action.through > lease.sent) return text(400, "Toodo API: the credit is past the output sent.\n", NO_STORE);

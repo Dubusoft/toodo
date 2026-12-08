@@ -219,7 +219,7 @@ export class LaneXterm {
    * the rest of the newest screen. Each change of the terminal (output, its own scroll, a new line height) sizes the
    * spacer again and keeps the room on the line shown, or, at the newest screen, as far into it as it was. The line
    * height is measured once and again only when the screen's size changes, never per write. The wheel and a finger are
-   * kept from xterm.js, unprevented, so the room scrolls natively.
+   * kept from xterm.js, unprevented, so the room scrolls natively; see `#scrollAlternateScreen` for the alternate screen.
    */
   #scrollRoomHistory({ room, spacer }: { readonly room: HTMLElement; readonly spacer: HTMLElement }): void {
     const { terminal } = this;
@@ -265,12 +265,115 @@ export class LaneXterm {
     for (const input of inputs) this.#element.addEventListener(input, stop, { capture: true, passive: true });
     room.addEventListener("scroll", fromRoom);
     fromTerminal();
+    const unscrollAlternate = this.#scrollAlternateScreen(room);
     this.#unscroll = () => {
+      unscrollAlternate();
       room.removeEventListener("scroll", fromRoom);
       for (const input of inputs) this.#element.removeEventListener(input, stop, true);
       observer.disconnect();
       scroll.dispose();
       write.dispose();
+    };
+  }
+
+  /**
+   * Lets the wheel and one finger dragging up and down scroll the agent's own history while the watched terminal is on
+   * the alternate screen, which keeps no history of its own here, and returns what stops it. The room still moves
+   * first: a screen taller than the room (scaled to its width only) scrolls natively to reveal its overflow, and only a
+   * step the room can go no further in is taken from it (prevented) and sent as whole wheel steps through the lease's
+   * session (`LaneTerminalSession.scroll`), the rest of a trackpad's or a finger's movement carried to the next: down
+   * the wheel, or a finger going up, toward newer output. The room's scroll position is read only as the wheel or a
+   * finger moves. A drag is told once it moved a few pixels; one going sideways or joined by a second finger is left to
+   * the room, as is a mostly sideways wheel, and a finger lifted glides no further. On the main screen, before the
+   * lease is granted, and once its server refused scrolls, the room scrolls natively as ever. Which screen shows is
+   * followed as xterm.js switches buffers, never read per write.
+   */
+  #scrollAlternateScreen(room: HTMLElement): () => void {
+    const element = this.#element;
+    const { terminal } = this;
+    let carried = 0;
+    let drag: Omit<TouchDrag, "samples"> | null = null;
+    const forwarding = () => this.#session?.scrollable === true;
+    /** Whether the room can still scroll toward the newer output (down), or the older (up). */
+    const roomMoves = (newer: boolean) =>
+      newer ? room.scrollTop + room.clientHeight < room.scrollHeight - 1 : room.scrollTop > 0;
+    /** Sends `lines` unless the room can still move that way, and tells whether it took them from the room. */
+    const scrollBy = (lines: number) => {
+      if (lines === 0 || roomMoves(lines > 0)) {
+        carried = 0;
+        return false;
+      }
+      const total = carried + lines;
+      const whole = Math.trunc(total);
+      carried = total - whole;
+      if (whole !== 0) this.#session?.scroll(whole);
+      return true;
+    };
+    const onWheel = (event: WheelEvent) => {
+      const lines = this.#wheelLines(event);
+      if (!forwarding() || lines === undefined || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) {
+        carried = 0;
+        return;
+      }
+      if (scrollBy(lines)) event.preventDefault();
+    };
+    const onStart = (event: TouchEvent) => {
+      carried = 0;
+      const touch = event.touches.length === 1 ? event.touches[0] : undefined;
+      drag =
+        touch === undefined || !forwarding()
+          ? null
+          : { id: touch.identifier, startX: touch.clientX, startY: touch.clientY, y: touch.clientY, claimed: false };
+    };
+    const onMove = (event: TouchEvent) => {
+      if (drag === null) return;
+      if (event.touches.length !== 1) {
+        drag = null;
+        return;
+      }
+      const id = drag.id;
+      const touch = Array.from(event.changedTouches).find((changed) => changed.identifier === id);
+      if (touch === undefined) return;
+      if (!drag.claimed) {
+        const dx = touch.clientX - drag.startX;
+        const dy = touch.clientY - drag.startY;
+        if (Math.hypot(dx, dy) < TOUCH_SLOP) return;
+        if (!event.cancelable || Math.abs(dy) <= Math.abs(dx) || !forwarding()) {
+          drag = null;
+          return;
+        }
+        drag.claimed = true;
+      }
+      const height = this.#lineHeight();
+      if (height !== undefined && scrollBy((drag.y - touch.clientY) / height)) event.preventDefault();
+      drag.y = touch.clientY;
+    };
+    const onEnd = () => {
+      drag = null;
+    };
+    const passive = { capture: true, passive: true };
+    const active = { capture: true, passive: false };
+    /** Takes the wheel and the finger while the alternate screen shows, leaving the room alone on the main screen. */
+    const follow = (type: "normal" | "alternate") => {
+      carried = 0;
+      drag = null;
+      element.removeEventListener("wheel", onWheel, true);
+      element.removeEventListener("touchstart", onStart, true);
+      element.removeEventListener("touchmove", onMove, true);
+      element.removeEventListener("touchend", onEnd, true);
+      element.removeEventListener("touchcancel", onEnd, true);
+      if (type !== "alternate") return;
+      element.addEventListener("wheel", onWheel, active);
+      element.addEventListener("touchstart", onStart, passive);
+      element.addEventListener("touchmove", onMove, active);
+      element.addEventListener("touchend", onEnd, passive);
+      element.addEventListener("touchcancel", onEnd, passive);
+    };
+    follow(terminal.buffer.active.type);
+    const buffers = terminal.buffer.onBufferChange((buffer) => follow(buffer.type));
+    return () => {
+      buffers.dispose();
+      follow("normal");
     };
   }
 

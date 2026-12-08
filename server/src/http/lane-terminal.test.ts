@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import {
   LANE_TERMINAL_WINDOW_BYTES,
+  LANE_WATCH_SCROLL_MAX_LINES,
   type LaneTerminalEvent,
   type LaneTerminalOutput,
   type LaneTerminalReply,
@@ -423,6 +424,8 @@ describe("lane terminal", () => {
       { op: "resize", lease: id, seq: 2, cols: 100, rows: 30 },
       { op: "credit", lease: id, through: 2 },
     ]);
+    expect((await act({ type: "scroll", lines: -3 })).status).toBe(403);
+    expect(lanes.terminal.at(-1)).toEqual({ op: "credit", lease: id, through: 2 });
     lanes.terminalReply = () => ({ ok: false, code: "sequence", detail: "seq 9 after 2" });
     expect((await act({ type: "input", seq: 9, bytesB64: "" })).status).toBe(409);
 
@@ -512,6 +515,36 @@ describe("lane terminal watch", () => {
     expect(lanes.terminal.slice(1)).toEqual([{ op: "credit", lease: id, through: 2 }]);
     expect((await act({ type: "close" })).status).toBe(204);
     expect(await next()).toEqual({ type: "closed", reason: "closed" });
+  });
+
+  test("forwards a scroll of a watch lease, to read-only devices too, and refuses a bad one", async () => {
+    const lanes = new FakeLanes();
+    const server = await start(lanes.bridge);
+    const reader = (await signInDevice(server.base, { label: "Reader", scope: "read" })).body as { token: string };
+    const { id } = await watch(server, "ap-2088-1");
+    const viewer = await watch(server, "ap-2088-1", reader.token);
+
+    const act = (body: unknown) => server.fetch(`/api/lanes/ap-2088-1/terminal/${id}/actions`, { body });
+    expect((await act({ type: "scroll", lines: -5 })).status).toBe(204);
+    expect((await act({ type: "scroll", lines: LANE_WATCH_SCROLL_MAX_LINES })).status).toBe(204);
+    expect((await server.fetch(`/api/lanes/ap-2088-1/terminal/${viewer.id}/actions`, { token: reader.token, body: { type: "scroll", lines: 1 } })).status).toBe(204);
+    expect(lanes.terminal.slice(2)).toEqual([
+      { op: "scroll", lease: id, lines: -5 },
+      { op: "scroll", lease: id, lines: LANE_WATCH_SCROLL_MAX_LINES },
+      { op: "scroll", lease: viewer.id, lines: 1 },
+    ]);
+
+    const sent = lanes.terminal.length;
+    for (const lines of [0, LANE_WATCH_SCROLL_MAX_LINES + 1, -LANE_WATCH_SCROLL_MAX_LINES - 1, 1.5, "3", null]) {
+      expect((await act({ type: "scroll", lines })).status).toBe(400);
+    }
+    expect((await act({ type: "scroll" })).status).toBe(400);
+    expect((await act({ type: "input", seq: 1, bytesB64: "" })).status).toBe(403);
+    expect((await act({ type: "resize", seq: 1, cols: 100, rows: 30 })).status).toBe(403);
+    expect(lanes.terminal).toHaveLength(sent);
+
+    lanes.terminalReply = () => ({ ok: false, code: "not-eligible", detail: "the screen is not the alternate one" });
+    expect((await act({ type: "scroll", lines: -1 })).status).toBe(404);
   });
 
   test("counts a credit before the output it frees, which may come ahead of the supervisor's reply", async () => {
