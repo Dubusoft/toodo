@@ -78,12 +78,11 @@ jobs:
       # ubuntu-latest has the Android SDK with its licenses accepted; Gradle installs a missing platform or build-tools.
 
       # Play requires a versionCode above every one it has seen, so it is the run number plus a fixed offset of 100
-      # (room for builds made before this workflow existed). The versionName is the root package.json version.
-      - name: Compute the version
+      # (room for builds made before this workflow existed). The versionName is mobile/package.json's version, which
+      # app/build.gradle reads (the root package.json version is the server's).
+      - name: Compute the version code
         id: version
-        run: |
-          echo "code=$((GITHUB_RUN_NUMBER + 100))" >> "$GITHUB_OUTPUT"
-          echo "name=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+        run: echo "code=$((GITHUB_RUN_NUMBER + 100))" >> "$GITHUB_OUTPUT"
 
       - name: Decode the upload keystore
         env:
@@ -119,7 +118,6 @@ jobs:
           TOODO_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
           TOODO_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
           TOODO_ANDROID_VERSION_CODE: ${{ steps.version.outputs.code }}
-          TOODO_ANDROID_VERSION_NAME: ${{ steps.version.outputs.name }}
         run: ./gradlew bundleRelease
 
       - name: Verify the AAB is signed

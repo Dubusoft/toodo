@@ -22,6 +22,9 @@
 #   TOODO_DISABLE_SPM_SANDBOX  1 = disable the SwiftPM manifest/plugin sandbox (for sandboxed hosts)
 #   TOODO_IOS_BUILD_DIR    output directory (default mobile/ios/build)
 #
+# The marketing version (CFBundleShortVersionString) is mobile/package.json's version, which the
+# Android app's versionName also uses (mobile/android/app/build.gradle).
+#
 # Secret values are never printed.
 set -euo pipefail
 
@@ -52,6 +55,11 @@ PROJECT="$IOS_DIR/App/App.xcodeproj"
 BUILD_DIR="${TOODO_IOS_BUILD_DIR:-$IOS_DIR/build}"
 ARCHIVE="$BUILD_DIR/Toodo.xcarchive"
 EXPORT_DIR="$BUILD_DIR/export"
+
+MARKETING_VERSION="$(node -p "require('$IOS_DIR/../package.json').version")" ||
+  die "could not read the app version from mobile/package.json"
+[[ "$MARKETING_VERSION" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] ||
+  die "mobile/package.json version $MARKETING_VERSION is not an App Store version (1 to 3 integers)"
 
 [ -f "$IOS_DIR/App/App/public/index.html" ] ||
   die "web bundle missing: run 'npm --prefix mobile run build:web' and 'npx cap sync ios' in mobile/ first"
@@ -158,7 +166,7 @@ fi
 mkdir -p "$BUILD_DIR"
 rm -rf "$ARCHIVE" "$EXPORT_DIR"
 
-echo "Archiving App (build $BUILD_NUMBER) for team $APPLE_TEAM_ID"
+echo "Archiving App $MARKETING_VERSION (build $BUILD_NUMBER) for team $APPLE_TEAM_ID"
 xcodebuild archive \
   -project "$PROJECT" \
   -scheme App \
@@ -172,6 +180,7 @@ xcodebuild archive \
   CODE_SIGN_IDENTITY="Apple Distribution" \
   PROVISIONING_PROFILE_SPECIFIER='Toodo App Store $(PRODUCT_BUNDLE_IDENTIFIER)' \
   OTHER_CODE_SIGN_FLAGS="--keychain=$KEYCHAIN" \
+  MARKETING_VERSION="$MARKETING_VERSION" \
   CURRENT_PROJECT_VERSION="$BUILD_NUMBER"
 
 if [ "$UPLOAD" = 1 ]; then DESTINATION=upload; else DESTINATION=export; fi
@@ -214,4 +223,4 @@ xcodebuild -exportArchive \
   -exportOptionsPlist "$EXPORT_OPTIONS" \
   ${UPLOAD_FLAGS[@]+"${UPLOAD_FLAGS[@]}"}
 
-echo "Done: build $BUILD_NUMBER ($DESTINATION)"
+echo "Done: $MARKETING_VERSION build $BUILD_NUMBER ($DESTINATION)"

@@ -1,6 +1,6 @@
 {
   "name": "toodo-mobile",
-  "version": "0.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "Capacitor 8 shell (iOS and Android) for the bundled Toodo web app",
   "scripts": {
