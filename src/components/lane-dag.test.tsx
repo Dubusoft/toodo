@@ -98,10 +98,8 @@ function chain(count: number, done: number): SupervisorDagRun {
   };
 }
 
-async function pickRun(name: RegExp) {
-  fireEvent.click(screen.getByRole("combobox", { name: "Workflow run" }));
-  fireEvent.click(await screen.findByRole("option", { name }));
-}
+/** The line the Workflow heading starts: the name, status, and progress of the run in focus. */
+const header = () => within(screen.getByRole("heading", { name: "Workflow" }).parentElement!);
 
 /** What the graph asked React Flow to fit: its first fit, as the `fitViewOptions` it was drawn with, and each later fit. */
 const fits = vi.hoisted(() => ({ first: [] as FitViewOptions[], later: [] as FitViewOptions[] }));
@@ -137,9 +135,9 @@ describe("LaneDag", () => {
   it("draws the newest run's steps wave by wave with their states, and says the run's status and progress", () => {
     render(<LaneDag dag={{ at: Date.now() - 12_000, runs: [probe, shipping] }} />);
 
-    expect(screen.getByRole("combobox", { name: "Workflow run" })).toHaveTextContent("Ship the view");
-    expect(screen.getByText("Running")).toBeInTheDocument();
-    expect(screen.getByText("1/3 done")).toBeInTheDocument();
+    expect(header().getByText("Ship the view")).toBeInTheDocument();
+    expect(header().getByText("Running")).toBeInTheDocument();
+    expect(header().getByText("1/3 done")).toBeInTheDocument();
     expect(screen.getByText("Reported 12 s ago")).toBeInTheDocument();
     expect(box("plan")).toHaveAttribute("data-state", "completed");
     expect(box("Build the view")).toHaveAttribute("data-state", "running");
@@ -153,23 +151,21 @@ describe("LaneDag", () => {
     ]);
   });
 
-  it("shows an earlier run picked in the newest's place, keeps it as newer runs arrive, and follows the newest once picked again", async () => {
+  it("draws every run in a box of its own, and keeps the line above the graph on the run that is running", () => {
     const { rerender } = render(<LaneDag dag={{ at: Date.now(), runs: [probe, shipping] }} />);
 
-    await pickRun(/^Probe/);
-    expect(screen.getByText("2/2 done")).toBeInTheDocument();
     expect(stepsOf("Probe")).toEqual(["a: Completed", "b: Completed, after a"]);
-    expect(screen.queryByText("Build the view")).not.toBeInTheDocument();
+    expect(stepsOf("Ship the view")).toHaveLength(3);
+    expect(box("a")).toBeVisible();
+    expect(box("Build the view")).toBeVisible();
+    expect(document.querySelector('[data-run="0"]')).toHaveTextContent("Probe");
+    expect(document.querySelector('[data-run="1"]')).toHaveTextContent("Ship the view");
 
-    const fixing = { ...shipping, runId: "dag_3", name: "Ship the fix" };
-    rerender(<LaneDag dag={{ at: Date.now(), runs: [probe, shipping, fixing] }} />);
-    expect(screen.getByRole("combobox", { name: "Workflow run" })).toHaveTextContent("Probe");
+    const reprobe = { ...probe, runId: "dag_6", name: "Probe again" };
+    rerender(<LaneDag dag={{ at: Date.now(), runs: [shipping, reprobe] }} />);
 
-    await pickRun(/^Ship the fix/);
-    const more = { ...shipping, runId: "dag_4", name: "Ship more" };
-    rerender(<LaneDag dag={{ at: Date.now(), runs: [probe, shipping, fixing, more] }} />);
-    expect(screen.getByRole("combobox", { name: "Workflow run" })).toHaveTextContent("Ship more");
-    expect(stepsOf("Ship more")).toHaveLength(3);
+    expect(header().getByText("Ship the view")).toBeInTheDocument();
+    expect(header().getByText("1/3 done")).toBeInTheDocument();
   });
 
   it("labels each wave's column and sets apart the wave a running run is at", () => {
@@ -226,11 +222,11 @@ describe("LaneDag", () => {
       narrow();
       const { rerender } = render(<LaneDag dag={{ at: Date.now(), runs: [chain(8, 5)] }} />);
 
-      expect(fits.first.at(-1)).toEqual({ padding: 0.1, nodes: [{ id: "wave:5" }] });
+      expect(fits.first.at(-1)).toEqual({ padding: 0.1, nodes: [{ id: "wave:0:5" }] });
 
       rerender(<LaneDag dag={{ at: Date.now(), runs: [chain(8, 6)] }} />);
 
-      expect(fits.later.at(-1)).toMatchObject({ padding: 0.1, nodes: [{ id: "wave:6" }] });
+      expect(fits.later.at(-1)).toMatchObject({ padding: 0.1, nodes: [{ id: "wave:0:6" }] });
     });
 
     it("fits the whole graph when it fits the panel", () => {
@@ -238,6 +234,13 @@ describe("LaneDag", () => {
       render(<LaneDag dag={{ at: Date.now(), runs: [chain(2, 1)] }} />);
 
       expect(fits.first.at(-1)).toEqual({ padding: 0.1, nodes: undefined });
+    });
+
+    it("fits the newest run's box when no run is running or paused and the graph is wider than the panel", () => {
+      narrow();
+      render(<LaneDag dag={{ at: Date.now(), runs: [probe, { ...probe, runId: "dag_6" }] }} />);
+
+      expect(fits.first.at(-1)).toEqual({ padding: 0.1, nodes: [{ id: "run:1" }] });
     });
   });
 });

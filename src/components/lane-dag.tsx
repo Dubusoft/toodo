@@ -12,23 +12,24 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
-import { Selector } from "@astryxdesign/core/Selector";
 import { Handle, MarkerType, Position, ReactFlow, useReactFlow, useStore, type Edge, type Node, type NodeProps } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { Collapse, CollapseChevron } from "@/components/collapse";
 import { age, useNow } from "@/components/supervisor-status-panel";
 import { toneBadges } from "@/components/task-common";
 import { panDuration } from "@/components/timeline/geometry";
-import { useI18n, useMessages, type Locale } from "@/lib/i18n";
+import { useMessages } from "@/lib/i18n";
 import { barStyles, toneOutline, tonePanel, toneText, type Tone } from "@/lib/status-styles";
 import type { SupervisorDagNode, SupervisorDagRun, SupervisorLaneDag } from "@/lib/supervisor-status";
-import { formatClock } from "@/lib/timeline";
 import { cn } from "@/lib/utils";
 import type { Messages } from "@/locales/en";
 
 type DagMessages = Messages["details"]["lane"]["dag"];
 
-/** A step's box, and the room between the columns (waves) and between the steps of a column, in pixels at zoom 1. */
+/**
+ * A step's box, and the room between the columns (waves), between the runs' boxes, and between the steps of a column,
+ * in pixels at zoom 1.
+ */
 const STEP_WIDTH = 176;
 const STEP_HEIGHT = 44;
 const COLUMN_GAP = 40;
@@ -39,6 +40,13 @@ const ROW_GAP = 12;
  */
 const WAVE_LABEL_HEIGHT = 20;
 const WAVE_INSET = 8;
+/**
+ * The room a run's box leaves around its waves, and the row at the top of the box where the run's label sits, in pixels
+ * at zoom 1: the run's waves start `RUN_TOP` below the top of its box.
+ */
+const RUN_INSET = 8;
+const RUN_LABEL_HEIGHT = 20;
+const RUN_TOP = RUN_INSET + RUN_LABEL_HEIGHT;
 /** The zoom the graph is fitted within, never larger than life nor too small to read, and the margin around it. */
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 1;
@@ -116,13 +124,13 @@ function own<K extends string>(record: Record<K, unknown>, key: string): key is 
 
 const runName = (run: SupervisorDagRun) => run.name ?? run.runId;
 const runStatus = (status: string, t: DagMessages) => (own(t.runStatus, status) ? t.runStatus[status] : status);
-
-/** A run as the run switch lists it: its status and when it started, which tell apart two runs of one name. */
-function runDescription(run: SupervisorDagRun, t: DagMessages, locale: Locale): string {
-  const started = Date.parse(run.createdAt);
-  const status = runStatus(run.status, t);
-  return Number.isNaN(started) ? status : `${status} · ${formatClock(Math.floor(started / 1000), locale)}`;
-}
+/** The tone a run's status is said in. */
+const runTone = (status: string): Tone => (own(runTones, status) ? runTones[status] : "neutral");
+/** How many of a run's steps are done, out of how many. */
+const runProgress = (run: SupervisorDagRun, t: DagMessages) =>
+  t.progress(run.counts.completed ?? 0, run.counts.total ?? run.nodes.length);
+/** Whether omo is still working through `run`: it is running, or paused to go on later. */
+const isLive = (run: SupervisorDagRun) => run.status === "running" || run.status === "paused";
 
 /** Whether the user asks for less motion: the edges into a running step then stay still. */
 const lessMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
@@ -137,37 +145,96 @@ type StepData = {
 };
 type StepNode = Node<StepData, "step">;
 
-/** A wave's column: its index among the columns, its label and the label's color, and whether the run is at it. */
+/** A wave's column: its index among its run's columns, its label and the label's color, and whether the run is at it. */
 type WaveData = { readonly index: number; readonly label: string; readonly text: string; readonly current: boolean };
 type WaveNode = Node<WaveData, "wave">;
 
-/** The id React Flow knows a step by: apart from every wave's (`wave:<index>`), whatever id omo gave the step. */
-const stepNodeId = (id: string) => `step:${id}`;
+/**
+ * A run's box: the run's index among the lane's runs, and what the row at the top of the box says: the run's name, its
+ * status and the status's color, and its progress.
+ */
+type RunData = {
+  readonly index: number;
+  readonly name: string;
+  readonly status: string;
+  readonly text: string;
+  readonly progress: string;
+};
+type RunNode = Node<RunData, "run">;
 
 /**
- * A run laid out for React Flow: `key` changes only when a step moves, `steps` lists the steps column by column,
- * `waves` counts the columns that are waves, `current` is the index of the wave the run is at, or null when it is at
- * none, and `width` and `height` are the graph's size at zoom 1.
+ * The ids React Flow knows a run's box, a wave, and a step by, `run` being the run's index among the lane's runs: they
+ * stay apart from each other whatever id omo gave a step, and from another run's when two runs name their steps alike.
+ */
+const runNodeId = (run: number) => `run:${run}`;
+const waveNodeId = (run: number, wave: number) => `wave:${run}:${wave}`;
+const stepNodeId = (run: number, id: string) => `step:${run}:${id}`;
+
+/**
+ * A run as the graph draws it: the run and its name, its steps column by column, how many of its columns are waves, and
+ * the index of the wave it is at, or null when it is at none.
  */
 type RunLayout = {
-  readonly key: string;
-  readonly nodes: (WaveNode | StepNode)[];
-  readonly edges: Edge[];
+  readonly run: SupervisorDagRun;
+  readonly name: string;
   readonly steps: readonly StepData[];
   readonly waves: number;
   readonly current: number | null;
+};
+
+/**
+ * A lane's runs laid out for React Flow: `key` changes only when a run comes or a step moves, `runs` lists the runs in
+ * the order they are drawn, left to right, `focus` is the index of the run in focus, the newest one running or paused,
+ * else the newest, and `width` and `height` are the graph's size at zoom 1.
+ */
+type GraphLayout = {
+  readonly key: string;
+  readonly nodes: (RunNode | WaveNode | StepNode)[];
+  readonly edges: Edge[];
+  readonly runs: readonly RunLayout[];
+  readonly focus: number;
   readonly width: number;
   readonly height: number;
 };
 
+/** A step's name: its label, or its id when it has none. */
+const stepName = (step: SupervisorDagNode) => step.label ?? step.id;
+
+/** `step` as its box and the screen reader's list say it, `byId` holding the steps of its run. */
+function stepData(step: SupervisorDagNode, byId: ReadonlyMap<string, SupervisorDagNode>, t: DagMessages): StepData {
+  return {
+    step,
+    name: stepName(step),
+    detail: [
+      own(t.stepState, step.state) ? t.stepState[step.state] : step.state,
+      step.attempt > 1 ? t.attempt(step.attempt) : null,
+      step.paused === true ? t.paused : null,
+    ]
+      .filter((part) => part !== null)
+      .join(" · "),
+    look: own(stepLooks, step.state) ? stepLooks[step.state] : unknownLook,
+    after: step.dependsOn.flatMap((id) => {
+      const prerequisite = byId.get(id);
+      return prerequisite === undefined ? [] : [stepName(prerequisite)];
+    }),
+  };
+}
+
 /**
- * Lays `run` out left to right: a column for each wave, in order, its steps stacked and centred on the tallest column,
- * then a column of the steps no wave names. An edge leads into each step from each step it depends on. A row above the
- * columns labels each wave, and the wave the run is at while it is running or paused, the first with a step that has
- * not settled (completed, failed, cancelled, or skipped), gets a band behind its label and steps. The column of the
- * steps no wave names is no wave: it gets neither a label nor a band.
+ * A run's steps by id, and sorted into columns: a column for each wave, in order, then a column of the steps no wave
+ * names. `waves` counts the columns that are waves, and `current` is the index of the wave the run is at while it is
+ * running or paused, the first with a step that has not settled (completed, failed, cancelled, or skipped), or null
+ * when it is at none.
  */
-function layoutRun(run: SupervisorDagRun, t: DagMessages): RunLayout {
+type RunColumns = {
+  readonly byId: ReadonlyMap<string, SupervisorDagNode>;
+  readonly columns: readonly (readonly SupervisorDagNode[])[];
+  readonly waves: number;
+  readonly current: number | null;
+};
+
+/** Sorts `run`'s steps into its columns (`RunColumns`). */
+function columnsOf(run: SupervisorDagRun): RunColumns {
   const byId = new Map(run.nodes.map((step) => [step.id, step]));
   const placed = new Set<string>();
   const columns: SupervisorDagNode[][] = [];
@@ -183,98 +250,132 @@ function layoutRun(run: SupervisorDagRun, t: DagMessages): RunLayout {
   const waves = columns.length;
   const unplaced = run.nodes.filter((step) => !placed.has(step.id));
   if (unplaced.length > 0) columns.push(unplaced);
-  const live = run.status === "running" || run.status === "paused";
   const at = columns.slice(0, waves).findIndex((column) => column.some((step) => !settledStates.has(step.state)));
-  const current = live && at !== -1 ? at : null;
-  const nameOf = (step: SupervisorDagNode) => step.label ?? step.id;
-  const dataOf = (step: SupervisorDagNode): StepData => ({
-    step,
-    name: nameOf(step),
-    detail: [
-      own(t.stepState, step.state) ? t.stepState[step.state] : step.state,
-      step.attempt > 1 ? t.attempt(step.attempt) : null,
-      step.paused === true ? t.paused : null,
-    ]
-      .filter((part) => part !== null)
-      .join(" · "),
-    look: own(stepLooks, step.state) ? stepLooks[step.state] : unknownLook,
-    after: step.dependsOn.flatMap((id) => {
-      const prerequisite = byId.get(id);
-      return prerequisite === undefined ? [] : [nameOf(prerequisite)];
-    }),
-  });
-  const tallest = Math.max(0, ...columns.map((column) => column.length));
-  // Waves take a row above the columns for their labels, and room around the columns for the band of the one the run
-  // is at.
-  const inset = waves > 0 ? WAVE_INSET : 0;
-  const top = waves > 0 ? WAVE_INSET + WAVE_LABEL_HEIGHT : 0;
-  const height = top + tallest * (STEP_HEIGHT + ROW_GAP) - ROW_GAP + inset;
-  const left = (x: number) => x * (STEP_WIDTH + COLUMN_GAP);
-  const waveNodes = Array.from({ length: waves }, (_, x): WaveNode => {
-    const now = x === current;
-    return {
-      id: `wave:${x}`,
-      type: "wave",
-      position: { x: left(x), y: 0 },
+  return { byId, columns, waves, current: isLive(run) && at !== -1 ? at : null };
+}
+
+/**
+ * Lays the lane's `runs` out left to right, oldest first, each in a box with a row at its top that says its name,
+ * status, and progress. Inside its box a run is laid out left to right too: a column for each wave, in order, its steps
+ * stacked and centred on the tallest column of any run, then a column of the steps no wave names. An edge leads into
+ * each step from each step it depends on. A row above the columns labels each wave, and the wave a running or paused
+ * run is at (`RunColumns`) gets a band behind its label and steps. The column of the steps no wave names is no wave: it
+ * gets neither a label nor a band. Every box is as tall as the graph, so that the runs' steps line up.
+ */
+function layoutRuns(runs: readonly SupervisorDagRun[], t: DagMessages): GraphLayout {
+  const sorted = runs.map(columnsOf);
+  // A run with no steps yet keeps the room of one, so that its box still holds its label.
+  const tallest = Math.max(1, ...sorted.flatMap(({ columns }) => columns.map((column) => column.length)));
+  // Waves take a row above the columns for their labels, and room around the columns for the band of the one a run is
+  // at. Every run keeps that room when any run has a wave, so that the runs' steps line up.
+  const framed = sorted.some(({ waves }) => waves > 0);
+  const top = RUN_TOP + (framed ? WAVE_INSET + WAVE_LABEL_HEIGHT : 0);
+  const height = top + tallest * (STEP_HEIGHT + ROW_GAP) - ROW_GAP + (framed ? WAVE_INSET : 0) + RUN_INSET;
+  const still = lessMotion();
+  const nodes: (RunNode | WaveNode | StepNode)[] = [];
+  const edges: Edge[] = [];
+  const laid: RunLayout[] = [];
+  let origin = 0;
+  for (const [r, { byId, columns, waves, current }] of sorted.entries()) {
+    const run = runs[r];
+    const name = runName(run);
+    const inset = waves > 0 ? WAVE_INSET : 0;
+    const width = 2 * (RUN_INSET + inset) + Math.max(1, columns.length) * (STEP_WIDTH + COLUMN_GAP) - COLUMN_GAP;
+    const left = (x: number) => origin + RUN_INSET + x * (STEP_WIDTH + COLUMN_GAP);
+    const runBox: RunNode = {
+      id: runNodeId(r),
+      type: "run",
+      position: { x: origin, y: 0 },
       data: {
-        index: x,
-        label: now ? `${t.wave(x + 1)} · ${t.now}` : t.wave(x + 1),
-        text: now ? toneText.info : current !== null && x > current ? laterWaveText : toneText.neutral,
-        current: now,
+        index: r,
+        name,
+        status: runStatus(run.status, t),
+        text: toneText[runTone(run.status)],
+        progress: runProgress(run, t),
       },
-      width: STEP_WIDTH + 2 * WAVE_INSET,
+      width,
       height,
-      measured: { width: STEP_WIDTH + 2 * WAVE_INSET, height },
-      zIndex: -1,
+      measured: { width, height },
+      zIndex: -2,
       selectable: false,
       draggable: false,
       focusable: false,
     };
-  });
-  const stepNodes = columns.flatMap((column, x) =>
-    column.map(
-      (step, y): StepNode => ({
-        id: stepNodeId(step.id),
-        type: "step",
-        position: { x: inset + left(x), y: top + ((tallest - column.length) / 2 + y) * (STEP_HEIGHT + ROW_GAP) },
-        data: dataOf(step),
-        width: STEP_WIDTH,
-        height: STEP_HEIGHT,
-        measured: { width: STEP_WIDTH, height: STEP_HEIGHT },
-        handles: STEP_HANDLES,
-      }),
-    ),
-  );
-  const still = lessMotion();
-  const edges = run.nodes.flatMap((step) => {
-    const running = step.state === "running";
-    return step.dependsOn
-      .filter((id) => byId.has(id))
-      .map(
-        (id): Edge => ({
-          id: `${id}->${step.id}`,
-          source: stepNodeId(id),
-          target: stepNodeId(step.id),
-          animated: running && !still,
-          markerEnd: running ? activeArrow : arrow,
-          style: running ? activeEdgeStyle : undefined,
+    // A wave spans the graph's full height, its run's row of labels too, so that fitting the view to it keeps that row
+    // in view (`focusOf`); it draws its label and band below the row.
+    const waveNodes = Array.from({ length: waves }, (_, x): WaveNode => {
+      const now = x === current;
+      return {
+        id: waveNodeId(r, x),
+        type: "wave",
+        position: { x: left(x), y: 0 },
+        data: {
+          index: x,
+          label: now ? `${t.wave(x + 1)} · ${t.now}` : t.wave(x + 1),
+          text: now ? toneText.info : current !== null && x > current ? laterWaveText : toneText.neutral,
+          current: now,
+        },
+        width: STEP_WIDTH + 2 * WAVE_INSET,
+        height,
+        measured: { width: STEP_WIDTH + 2 * WAVE_INSET, height },
+        zIndex: -1,
+        selectable: false,
+        draggable: false,
+        focusable: false,
+      };
+    });
+    const stepNodes = columns.flatMap((column, x) =>
+      column.map(
+        (step, y): StepNode => ({
+          id: stepNodeId(r, step.id),
+          type: "step",
+          position: { x: inset + left(x), y: top + ((tallest - column.length) / 2 + y) * (STEP_HEIGHT + ROW_GAP) },
+          data: stepData(step, byId, t),
+          width: STEP_WIDTH,
+          height: STEP_HEIGHT,
+          measured: { width: STEP_WIDTH, height: STEP_HEIGHT },
+          handles: STEP_HANDLES,
         }),
-      );
-  });
+      ),
+    );
+    nodes.push(runBox, ...waveNodes, ...stepNodes);
+    edges.push(
+      ...run.nodes.flatMap((step) => {
+        const running = step.state === "running";
+        return step.dependsOn
+          .filter((id) => byId.has(id))
+          .map(
+            (id): Edge => ({
+              id: `${r}:${id}->${step.id}`,
+              source: stepNodeId(r, id),
+              target: stepNodeId(r, step.id),
+              animated: running && !still,
+              markerEnd: running ? activeArrow : arrow,
+              style: running ? activeEdgeStyle : undefined,
+            }),
+          );
+      }),
+    );
+    laid.push({ run, name, steps: stepNodes.map((node) => node.data), waves, current });
+    origin += width + COLUMN_GAP;
+  }
+  const live = runs.map(isLive).lastIndexOf(true);
   return {
-    // The waves' row of labels moves every step when the first wave comes or the last goes.
-    key: [waves, ...columns.map((column) => column.map((step) => step.id).join(","))].join("|"),
-    nodes: [...waveNodes, ...stepNodes],
+    // A run's box, waves, and steps are placed by its columns, how many of them are waves, and the runs before it; the
+    // waves' row of labels moves every step when the first wave comes or the last goes.
+    key: sorted
+      .map(({ columns, waves }) => [waves, ...columns.map((column) => column.map((step) => step.id).join(","))].join("|"))
+      .join("/"),
+    nodes,
     edges,
-    steps: stepNodes.map((node) => node.data),
-    waves,
-    current,
-    width: 2 * inset + columns.length * (STEP_WIDTH + COLUMN_GAP) - COLUMN_GAP,
+    runs: laid,
+    focus: live === -1 ? runs.length - 1 : live,
+    width: origin - COLUMN_GAP,
     height,
   };
 }
 
-const nodeTypes = { step: StepView, wave: WaveView };
+const nodeTypes = { run: RunView, step: StepView, wave: WaveView };
 
 /** A step's box: its name, then its state line, which starts with its state's icon. A failed step says why on hover. */
 function StepView({ data: { step, name, detail, look } }: NodeProps<StepNode>) {
@@ -297,20 +398,47 @@ function StepView({ data: { step, name, detail, look } }: NodeProps<StepNode>) {
 }
 
 /**
- * A wave's column: its label, in the row above its steps, and when the run is at that wave a band behind the label and
- * the steps in the info tone. The label is placed apart from the band, so that it sits where the other waves' do.
+ * A wave's column, as tall as the graph: its label, in the row above its steps, and when the run is at that wave a band
+ * behind the label and the steps in the info tone. Both sit below the row of the run's label, and the label is placed
+ * apart from the band, so that it sits where the other waves' do.
  */
 function WaveView({ data: { index, label, text, current } }: NodeProps<WaveNode>) {
   return (
     <div className="relative size-full">
-      {current && <div data-wave={index} data-current="true" className={cn("absolute inset-0 rounded-lg", currentWaveBand)} />}
+      {current && (
+        <div
+          data-wave={index}
+          data-current="true"
+          style={{ top: RUN_TOP, bottom: RUN_INSET }}
+          className={cn("absolute inset-x-0 rounded-lg", currentWaveBand)}
+        />
+      )}
       <span
         data-wave={index}
-        style={{ left: WAVE_INSET, top: WAVE_INSET }}
+        style={{ left: WAVE_INSET, top: RUN_TOP + WAVE_INSET }}
         className={cn("absolute whitespace-nowrap text-xs leading-none font-medium", text)}
       >
         {label}
       </span>
+    </div>
+  );
+}
+
+/**
+ * A run's box around its waves and steps, with a row at its top that says the run's name, its status in the status's
+ * color, and its progress. The name is cut short when the box is too narrow for the row.
+ */
+function RunView({ data: { index, name, status, text, progress } }: NodeProps<RunNode>) {
+  return (
+    <div data-run={index} className="relative size-full rounded-lg border bg-muted/40">
+      <div
+        style={{ left: RUN_INSET, right: RUN_INSET, top: RUN_INSET }}
+        className="absolute flex items-center gap-2 whitespace-nowrap text-xs leading-none"
+      >
+        <span className="min-w-0 truncate font-medium text-foreground">{name}</span>
+        <span className={cn("shrink-0", text)}>{status}</span>
+        <span className="shrink-0 tabular-nums text-muted-foreground">{progress}</span>
+      </div>
     </div>
   );
 }
@@ -327,21 +455,23 @@ function stepText({ step, name, detail, after }: StepData, t: DagMessages): stri
 }
 
 /**
- * The nodes to fit the view to in a panel `width` pixels wide: the wave the run is at when the whole graph, at the least
- * zoom, is wider than the panel, and undefined (the whole graph) otherwise. A wave spans the graph's full height, so
- * fitting it keeps the zoom the panel's height was sized for and centers that wave, the waves it has passed to its left
- * and those still to come to its right, instead of centering a graph whose current wave may be off screen.
+ * The nodes to fit the view to in a panel `width` pixels wide: when the whole graph, at the least zoom, is wider than
+ * the panel, the wave the run in focus is at, or that run's box when it is at none, and undefined (the whole graph)
+ * otherwise. A wave and a box span the graph's full height, so fitting one keeps the zoom the panel's height was sized
+ * for and centers it, what the run in focus has passed to its left and what is still to come to its right, instead of
+ * centering a graph whose current wave may be off screen.
  */
-function focusOf(layout: RunLayout, width: number): { id: string }[] | undefined {
-  if (layout.current === null || layout.width * (1 + FIT_PADDING) * MIN_ZOOM <= width) return undefined;
-  return [{ id: `wave:${layout.current}` }];
+function focusOf(layout: GraphLayout, width: number): { id: string }[] | undefined {
+  if (layout.width * (1 + FIT_PADDING) * MIN_ZOOM <= width) return undefined;
+  const { current } = layout.runs[layout.focus];
+  return [{ id: current === null ? runNodeId(layout.focus) : waveNodeId(layout.focus, current) }];
 }
 
 /**
- * Fits the graph to its panel again when a step moves, the panel changes size, or the wave in focus changes, the view
- * moving there as the timeline pans. The run's current wave advances without any step moving, so `focus` names the wave
- * in focus (or is empty for the whole graph) to refit then. The first fit is React Flow's own, drawn before the first
- * paint.
+ * Fits the graph to its panel again when a run comes or a step moves, the panel changes size, or the node in focus
+ * changes, the view moving there as the timeline pans. A run's current wave advances, and another run comes into focus,
+ * without any step moving, so `focus` names the node in focus (or is empty for the whole graph) to refit then. The
+ * first fit is React Flow's own, drawn before the first paint.
  */
 function FitOnChange({ layout, focus, nodes }: { layout: string; focus: string; nodes: { id: string }[] | undefined }) {
   const { fitView } = useReactFlow();
@@ -362,20 +492,20 @@ function FitOnChange({ layout, focus, nodes }: { layout: string; focus: string; 
  * The height of the panel `layout` is drawn in when the panel is `width` pixels wide: the graph's height at the zoom
  * that fits its width, with the margin around it, kept within the panel's least and most height.
  */
-function panelHeight(layout: RunLayout, width: number): number {
+function panelHeight(layout: GraphLayout, width: number): number {
   const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, width / ((1 + FIT_PADDING) * layout.width)));
   return Math.min(MAX_GRAPH_HEIGHT, Math.max(MIN_GRAPH_HEIGHT, Math.ceil(layout.height * zoom * (1 + FIT_PADDING))));
 }
 
 /**
- * The graph of the run named `name`, laid out as `layout`, in a panel as tall as the graph is at the zoom that fits it
- * to the panel's width (`panelHeight`), fitted to it (to the wave the run is at when the whole graph is too wide for
- * the panel, `focusOf`), which React Flow draws read-only: nothing is dragged, connected, selected, or deleted, and
- * dragging pans the view. The graph is drawn for the eye: a screen reader cannot read inside
- * React Flow's application role, so a list it reads says the same of the steps, and the line above the graph says which
- * wave the run is at. Callers key it by run.
+ * The graph of a lane's runs, laid out as `layout`, in a panel as tall as the graph is at the zoom that fits it to the
+ * panel's width (`panelHeight`), fitted to it (to the wave the run in focus is at, or that run's box, when the whole
+ * graph is too wide for the panel, `focusOf`), which React Flow draws read-only: nothing is dragged, connected,
+ * selected, or deleted, and dragging pans the view. The graph is drawn for the eye: a screen reader cannot read inside
+ * React Flow's application role, so a list for each run that it reads says the same of the run's steps, and the line
+ * above the graph says which wave the run in focus is at.
  */
-function RunGraph({ id, name, layout }: { id: string; name: string; layout: RunLayout }) {
+function RunGraph({ id, layout }: { id: string; layout: GraphLayout }) {
   const t = useMessages().details.lane.dag;
   const box = useRef<HTMLDivElement>(null);
   // The panel's width, read before the first paint so that React Flow draws the graph fitted from the start, and again
@@ -434,35 +564,33 @@ function RunGraph({ id, name, layout }: { id: string; name: string; layout: RunL
           </ReactFlow>
         )}
       </div>
-      <ol aria-label={t.steps(name)} className="sr-only">
-        {layout.steps.map((step) => (
-          <li key={step.step.id}>{stepText(step, t)}</li>
-        ))}
-      </ol>
+      {layout.runs.map(({ run, name, steps }) => (
+        <ol key={run.runId} aria-label={t.steps(name)} className="sr-only">
+          {steps.map((step) => (
+            <li key={step.step.id}>{stepText(step, t)}</li>
+          ))}
+        </ol>
+      ))}
     </div>
   );
 }
 
 /**
- * A working lane's workflow (mass-ulw) runs, `dag`, which holds at least one, drawn live: the newest run, or an earlier
- * one picked in its place, as a graph with a labeled column for each wave, the wave the run is at set apart and kept
- * in view when the graph is wider than its panel (`RunGraph`). Above it a line says the run's name, status, and
- * progress, which of its waves the run is at when it has more than one, and how long ago the lane reported its runs. Picking the newest run again follows the newest as more
- * arrive. The graph folds away under its heading, which keeps that line.
+ * A working lane's workflow (mass-ulw) runs, `dag`, which holds at least one, drawn live as one graph: each run in a box
+ * of its own, oldest first, with a labeled column for each of its waves and the wave it is at set apart while it is
+ * running or paused (`RunGraph`). Above it a line says the name, status, and progress of the run in focus, the newest
+ * one running or paused, else the newest, which of its waves it is at when it has more than one, and how long ago the
+ * lane reported its runs; when the graph is wider than its panel, that run's wave, or its box, is kept in view. The
+ * graph folds away under its heading, which keeps that line.
  */
 export function LaneDag({ dag }: { dag: SupervisorLaneDag }) {
-  const { locale, m } = useI18n();
+  const m = useMessages();
   const t = m.details.lane.dag;
   const now = useNow();
   const graphId = useId();
   const [open, setOpen] = useState(true);
-  // The run picked among the lane's earlier ones; null follows the newest.
-  const [picked, setPicked] = useState<string | null>(null);
-  const newest = dag.runs[dag.runs.length - 1];
-  const run = dag.runs.find((candidate) => candidate.runId === picked) ?? newest;
-  const name = runName(run);
-  const tone = own(runTones, run.status) ? runTones[run.status] : "neutral";
-  const layout = layoutRun(run, t);
+  const layout = layoutRuns(dag.runs, t);
+  const { run, name, waves, current } = layout.runs[layout.focus];
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
@@ -479,39 +607,19 @@ export function LaneDag({ dag }: { dag: SupervisorLaneDag }) {
               {t.title}
             </button>
           </h5>
-          {dag.runs.length > 1 ? (
-            <Selector
-              label={t.run}
-              isLabelHidden
-              size="sm"
-              controlClassName="max-md:min-h-11"
-              options={[...dag.runs].reverse().map((option) => ({
-                value: option.runId,
-                label: runName(option),
-                description: runDescription(option, t, locale),
-              }))}
-              value={run.runId}
-              onChange={(value) => setPicked(value === null || value === newest.runId ? null : value)}
-            />
-          ) : (
-            <span className="min-w-0 truncate text-xs font-medium" title={name}>
-              {name}
-            </span>
-          )}
-          <Badge variant={toneBadges[tone]} label={runStatus(run.status, t)} />
-          <span className="text-xs tabular-nums text-muted-foreground">
-            {t.progress(run.counts.completed ?? 0, run.counts.total ?? run.nodes.length)}
+          <span className="min-w-0 truncate text-xs font-medium" title={name}>
+            {name}
           </span>
-          {layout.current !== null && layout.waves > 1 && (
-            <span className="text-xs tabular-nums text-muted-foreground">
-              {t.waveProgress(layout.current + 1, layout.waves)}
-            </span>
+          <Badge variant={toneBadges[runTone(run.status)]} label={runStatus(run.status, t)} />
+          <span className="text-xs tabular-nums text-muted-foreground">{runProgress(run, t)}</span>
+          {current !== null && waves > 1 && (
+            <span className="text-xs tabular-nums text-muted-foreground">{t.waveProgress(current + 1, waves)}</span>
           )}
         </div>
         <span className="text-xs text-muted-foreground">{t.reported(age(now - dag.at, m.settings.supervisorPanel))}</span>
       </div>
       <Collapse open={open}>
-        <RunGraph key={run.runId} id={graphId} name={name} layout={layout} />
+        <RunGraph id={graphId} layout={layout} />
       </Collapse>
     </div>
   );
