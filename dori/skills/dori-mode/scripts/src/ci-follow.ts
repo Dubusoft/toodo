@@ -201,6 +201,8 @@ export const deliverLaneMessage = async (deps: FlowDeps, ops: OperationStore, me
  * Why a lead steering message waits without being sent: the lane is paused or has no pane. Anything about the pane
  * itself (no live agent, other text in its input line, no prompt) is the runner's to decide when it is sent.
  */
+export const OWNER_TAKEOVER_REFUSAL = "owner took over the lane in the web terminal; delivered after the owner releases it";
+
 const steeringRefusal = (lane: Lane): string | undefined =>
   statusOf(lane) === "paused" ? "lane paused" : lane.pane ? undefined : "lane has no pane";
 
@@ -238,8 +240,11 @@ const deliver = async (
   deps: FlowDeps, ops: OperationStore, messages: LaneMessageStore, lane: Lane, message: LaneMessage, panesOf: (lane: Lane) => Promise<Pane[] | Error>,
 ): Promise<LaneMessage> => {
   const now = deps.clock.now();
-  // A web-manual lane is human-driven: no queued message (steering, notice, CI or rebase) is ever typed into it.
-  const refusal = lane.webManual ? "web-manual lane, driven by its owner" : message.whileWorking ? steeringRefusal(lane) : paneRefusal(lane, await panesOf(lane));
+  // A web-manual lane is human-driven: no queued message (steering, notice, CI or rebase) is ever typed into it. A lane
+  // its owner took over keeps its messages queued, and the first pass after the release delivers them.
+  const refusal = lane.webManual ? "web-manual lane, driven by its owner"
+    : lane.ownerTakeover ? OWNER_TAKEOVER_REFUSAL
+    : message.whileWorking ? steeringRefusal(lane) : paneRefusal(lane, await panesOf(lane));
   if (refusal) return refusal === message.blocked ? message : updateLaneMessage(messages, message, { blocked: refusal }, now);
   const spec: OperationSpec = { lane: lane.key, action: "lane-message", target: message.id };
   const inFlight = ops.get(operationId(spec));
@@ -440,6 +445,12 @@ export class CiFollowUp {
     for (const pull of ordered) {
       const lane = owner.get(`${pull.repo.toLowerCase()}#${pull.number}`);
       if (!lane) continue;
+      // A lane its owner took over is left as it is (no CI message, rebase, merge lane or merge) until the owner releases
+      // it; its open messages stay as they are, like those of a lane this poll could not resolve.
+      if (lane.ownerTakeover) {
+        unresolved.add(lane.key);
+        continue;
+      }
       try {
         // Planned while the PR is open, so the issue is still closed when the lane closes before the merge.
         const issue = lane.ghIssue ? parseIssueRef(lane.ghIssue) : undefined;
@@ -598,6 +609,8 @@ export class CiFollowUp {
       // Merged only once the lane says it is done with this head; read fresh so a claim made since the poll counts.
       const fresh = (await deps.registry.read(lane.key)) ?? lane;
       const { lane: claimed, claim } = await this.claimant(fresh, pull);
+      // Nothing merges while the owner has taken over the lane the merge rests on; a later poll merges after the release.
+      if (fresh.ownerTakeover || claimed.ownerTakeover) return;
       if (claim.ok) view = await this.computedView(pull, view);
       const gate = mergeGate(view, pull.sha, base);
       if (gate.verdict === "conflict") return this.conflict(lane, pull, emit);

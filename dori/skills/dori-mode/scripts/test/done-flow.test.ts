@@ -13,7 +13,7 @@ import { claimGate } from "../src/ci-follow.ts";
 import { eventClass, resolveEventPolicy } from "../src/event-policy.ts";
 import { OUTCOME_LINE_MAX, pendingReported } from "../src/lane-outcomes.ts";
 import { sendVerified, UnsafeTextError } from "../src/panes.ts";
-import { type Lane, Registry, statusOf, withStatus } from "../src/registry.ts";
+import { type Lane, Registry, statusOf, takeoverReleased, withStatus } from "../src/registry.ts";
 import { LAUNCH_ACTION, ledgerRows, ledgerState } from "../src/autopilot.ts";
 import { openOperations, plan, settleOperation } from "../src/operations.ts";
 import { depsFor, fakeClock, fakeLaneTaskWriter, newWorld, sent, withState, type World, WT, withSqliteStore } from "./fakes.ts";
@@ -206,6 +206,35 @@ test("five quiet minutes after a claim is handed over the lane is closed, and th
   expect(prunes()).toEqual(["/repo"]);
   expect(await watchTick(at(T0 + 10 * MIN))).toEqual([]);
   expect(prunes()).toEqual(["/repo"]);
+});
+
+const TAKEOVER = { since: new Date(T0).toISOString(), lease: "lease-1" };
+
+test("a claim made while the owner took the lane over is kept unannounced and unsettled; after the release it is announced and closes on its window", async () => {
+  livePane();
+  await at(T0).registry.patch(lane.key, { ownerTakeover: TAKEOVER });
+  await claimDone(at(T0), lane, "merged acme/app#1 abc123");
+  for (const min of [0, 10]) expect(await watchTick(at(T0 + min * MIN))).toEqual([]);
+  const held = await at(T0).registry.read(lane.key);
+  expect(held && statusOf(held)).toBe("done-claimed");
+  expect(held?.claim?.emitted).toBe(false);
+  expect(closedVia()).toEqual([]);
+  await at(T0).registry.patch(lane.key, (current) => takeoverReleased(current, T0 + 11 * MIN));
+  expect(await watchTick(at(T0 + 11 * MIN))).toEqual(["LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1 abc123 | verified: pr=none sig=ok"]);
+  expect(await watchTick(at(T0 + 15 * MIN))).toEqual([]);
+  expect((await watchTick(at(T0 + 16 * MIN + 1)))[0]).toBe("LANE_CLOSED demo-lane closed seen-claim");
+});
+
+test("an announced claim is not settled while the owner has the lane taken over, even past its window; the first pass after the release closes it", async () => {
+  livePane();
+  await claimDone(at(T0), lane, "merged acme/app#1 abc123");
+  expect(await watchTick(at(T0))).toHaveLength(1);
+  await at(T0).registry.patch(lane.key, { ownerTakeover: TAKEOVER });
+  expect(await watchTick(at(T0 + 10 * MIN))).toEqual([]);
+  expect(closedVia()).toEqual([]);
+  await at(T0).registry.patch(lane.key, (current) => takeoverReleased(current, T0 + 11 * MIN));
+  expect((await watchTick(at(T0 + 11 * MIN)))[0]).toBe("LANE_CLOSED demo-lane closed seen-claim");
+  expect(closedVia()).toEqual(["demo-lane"]);
 });
 
 test("a second done with the same evidence keeps the first claim: one LANE_DONE_CLAIMED, one notice, the window unmoved", async () => {

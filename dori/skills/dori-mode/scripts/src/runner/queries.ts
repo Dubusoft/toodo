@@ -168,13 +168,13 @@ export const queryLaneDag = async (deps: Pick<QueryDeps, "home">, body: Body<"q.
 
 /**
  * `q.lane.web-terminal`: lane `key`'s launch generation and live hc terminal (`currentPane`: the record's hc instance and
- * terminal identity), only for a lane this runner started web-manual. Only a successful hc list proving the recorded
+ * terminal identity), for any lane this runner started (a web-manual lane, or one the owner takes over). Only a successful hc list proving the recorded
  * pane is absent answers GONE; a recycled address, changed record or failed read is a refusal.
  */
 export const queryWebTerminal = async (deps: Pick<QueryDeps, "run" | "lane" | "currentPane">, body: Body<"q.lane.web-terminal">): Promise<WebTerminalAttestation> => {
   const record = deps.lane(body.key);
   const refused = `RUNNER_WEB_TERMINAL_REFUSED ${body.key}`;
-  if (!record?.webManual || record.gen === undefined || !record.pane) throw new Error(`${refused} is not a web-manual lane of this runner`);
+  if (!record || record.gen === undefined || !record.pane) throw new Error(`${refused} is not a lane this runner started with a terminal; open the terminal again once the lane is running here`);
   if (!deps.currentPane || (body.expectedPane !== undefined && body.expectedPane !== record.pane)) throw new Error(`${refused} terminal identity is unknown or changed`);
   let pane: Pane | undefined;
   let gone: boolean;
@@ -185,7 +185,7 @@ export const queryWebTerminal = async (deps: Pick<QueryDeps, "run" | "lane" | "c
     throw new Error(`${refused} could not read its terminal`);
   }
   const fresh = deps.lane(body.key);
-  if (!fresh?.webManual || fresh.gen !== record.gen || fresh.pane !== record.pane) throw new Error(`${refused} terminal identity changed`);
+  if (!fresh || fresh.webManual !== record.webManual || fresh.gen !== record.gen || fresh.pane !== record.pane) throw new Error(`${refused} terminal identity changed`);
   if (gone) throw new Error(`RUNNER_WEB_TERMINAL_GONE ${body.key}`);
   if (pane?.pane_id !== record.pane || !pane.terminal_id) throw new Error(`${refused} terminal identity could not be verified`);
   return { gen: record.gen, pane: pane.pane_id, terminalId: pane.terminal_id };

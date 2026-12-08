@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { ATTEMPT_IN_FLIGHT_MS, deliverLaneMessages, queueSteering } from "../src/ci-follow.ts";
+import { ATTEMPT_IN_FLIGHT_MS, deliverLaneMessages, OWNER_TAKEOVER_REFUSAL, queueSteering } from "../src/ci-follow.ts";
 import { claimDone, type FlowDeps, objectDone } from "../src/done-flow.ts";
 import { laneOps } from "../src/lane-ops.ts";
 import { ackLaneMessage, openLaneMessages } from "../src/lane-messages.ts";
@@ -13,7 +13,7 @@ import { relayDecisionClose, relayLine, retryDecisionRelays } from "../src/decis
 import { sendToLane } from "../src/lane-send.ts";
 import { answeredLine, ownerDecisionTick, type TickDeps } from "../src/owner-decisions.ts";
 import { sendVerified } from "../src/panes.ts";
-import type { Lane } from "../src/registry.ts";
+import { type Lane, takeoverReleased } from "../src/registry.ts";
 import type { RunnerCall } from "../src/runner/call.ts";
 import { DEFAULT_POLICY } from "../src/runner/policy.ts";
 import type { RunnerEventBodies } from "../src/runner/protocol.ts";
@@ -293,6 +293,28 @@ test("dori lane send to a lane showing a question prompt is refused, types nothi
   t.control.pane = "take";
   t.clock.at += 30 * MIN;
   await t.pass();
+  expect(t.typed).toEqual([`[LEAD] not done. Confirm you got this message: dori report ack ${ID}`]);
+});
+
+test("a lane the owner took over keeps its steering queued and gets it after the release; dori lane send to it is refused and types nothing", async () => {
+  const t = await setup();
+  t.control.pane = "take";
+  await t.deps.registry.patch(lane.key, { ownerTakeover: { since: new Date(T0).toISOString(), lease: "lease-1" } });
+  queueSteering(t.messages, T0, lane, { id: ID, subject: "demo-lane done status", text: "[LEAD] not done" });
+  await t.pass();
+  expect(t.messages.get(ID)).toMatchObject({ state: "queued", blocked: OWNER_TAKEOVER_REFUSAL });
+  const id = `lane-send-demo-lane-${T0}`;
+  expect(await sendToLane(t.deps, lane, "hello")).toEqual({
+    ok: false,
+    line: `LANE_SEND_REFUSED demo-lane ${id}: the owner took over this lane in the web terminal; nothing was typed; send again after the owner releases it (dori status shows takeover)`,
+  });
+  expect(t.messages.get(id)).toBeUndefined();
+  expect(t.typed).toEqual([]);
+
+  await t.deps.registry.patch(lane.key, (current) => takeoverReleased(current, T0 + MIN));
+  t.clock.at += MIN;
+  await t.pass();
+  expect(t.messages.get(ID)?.state).toBe("delivered");
   expect(t.typed).toEqual([`[LEAD] not done. Confirm you got this message: dori report ack ${ID}`]);
 });
 

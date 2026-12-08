@@ -293,11 +293,11 @@ const startedLane: SupervisorLane = {
 
 /**
  * Signs in and serves the status stream, which starts with no lane and sends each snapshot `publish` is given; answers
- * task 7's web Start once `answer` is called, refuses a watch, grants control with a lease whose stream stays open until
- * `closeControl` closes it, and answers End lane with `ends` in turn, then as a lane that ended. Returns the control and
- * end requests made.
+ * task 7's web Start once `answer` is called, refuses a watch, answers a request for control with `controls` in turn,
+ * then with a lease whose stream stays open, saying it attached on `readyControl` and closing on `closeControl`, and
+ * answers End lane with `ends` in turn, then as a lane that ended. Returns the control, action and end requests made.
  */
-function serveStart({ ends = [] }: { ends?: Response[] } = {}) {
+function serveStart({ ends = [], controls: replies = [] }: { ends?: Response[]; controls?: Response[] } = {}) {
   localStorage.setItem("toodo-server-token", "secret");
   const encoder = new TextEncoder();
   const streams = new Set<ReadableStreamDefaultController<Uint8Array>>();
@@ -307,6 +307,7 @@ function serveStart({ ends = [] }: { ends?: Response[] } = {}) {
   let answer!: (reply: Response) => void;
   const started = new Promise<Response>((resolve) => (answer = resolve));
   const controls: string[] = [];
+  const actions: { path: string; body: unknown }[] = [];
   const endings: { path: string; body: unknown }[] = [];
   let control: ReadableStreamDefaultController<Uint8Array> | undefined;
   vi.stubGlobal(
@@ -333,14 +334,17 @@ function serveStart({ ends = [] }: { ends?: Response[] } = {}) {
       }
       if (path === "/api/tasks/7/manual-start") return started;
       if (path.endsWith("/watch")) return new Response("Toodo API: not found.\n", { status: 404 });
-      if (path.endsWith("/actions")) return new Response(null, { status: 204 });
+      if (path.endsWith("/actions")) {
+        actions.push({ path, body: JSON.parse(String(init.body)) });
+        return new Response(null, { status: 204 });
+      }
       if (path.endsWith("/end")) {
         endings.push({ path, body: JSON.parse(String(init.body)) });
         return ends.shift() ?? Response.json({ outcome: "ended" } satisfies ManualLaneEndReply);
       }
       controls.push(`${init.method ?? "GET"} ${path}`);
       return init.method === "POST"
-        ? Response.json(LEASE)
+        ? (replies.shift() ?? Response.json(LEASE))
         : open((stream) => {
             control = stream;
           });
@@ -349,10 +353,15 @@ function serveStart({ ends = [] }: { ends?: Response[] } = {}) {
   return {
     answer,
     controls,
+    actions,
     endings,
     publish(next: SupervisorStatusSnapshot) {
       latest = next;
       for (const stream of streams) send(stream);
+    },
+    /** Says the control taken last attached, as the server does once its terminal is. */
+    readyControl() {
+      control?.enqueue(encoder.encode(`event: ready\ndata: ${JSON.stringify({ type: "ready" })}\n\n`));
     },
     /** Closes the stream of the control taken last as the server does, saying `reason`. */
     closeControl(reason: LaneTerminalCloseReason) {
@@ -561,18 +570,20 @@ function showStartedLane(ends?: Response[]) {
   return lane;
 }
 
+/** Gives jsdom the modal dialogs it lacks: Astryx AlertDialog opens its <dialog> with showModal. */
+function modalDialogs() {
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+    this.setAttribute("open", "");
+  };
+  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
+    this.removeAttribute("open");
+  };
+}
+
 describe("LaneView end of a web-manual lane", () => {
   // xterm.js loads with the first lane terminal shown; load it once here, outside any test's wait.
   beforeAll(() => Promise.all([import("@/components/lane-watch"), import("@/components/manual-terminal")]));
-  beforeAll(() => {
-    // jsdom has no modal dialogs; Astryx AlertDialog opens its <dialog> with showModal.
-    HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
-      this.setAttribute("open", "");
-    };
-    HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
-      this.removeAttribute("open");
-    };
-  });
+  beforeAll(modalDialogs);
 
   const ended = en.details.lane.controlEnded.ended;
 
@@ -627,6 +638,136 @@ describe("LaneView end of a web-manual lane", () => {
     expect(await screen.findByRole("button", { name: "Type here" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "End lane" })).toBeInTheDocument();
     expect(screen.queryByText(ended)).toBeNull();
+  });
+});
+
+/** `snapshot()` with lane ap-7-1 listed taken over, as while the owner types in it from some browser. */
+function takenOver(): SupervisorStatusSnapshot {
+  const shown = snapshot();
+  return { ...shown, lanes: shown.lanes.map((lane) => (lane.key === "ap-7-1" ? { ...lane, takeover: true } : lane)) };
+}
+
+/**
+ * Says whether the status lists lane ap-7-1 taken over, from a stream of its own opened before the lane's: once it says
+ * so of a snapshot, the lane's view has rendered that snapshot too (see `StartedStatus`).
+ */
+function TakeoverStatus() {
+  const { snapshot } = useSupervisorStatus(true, { watch: false });
+  const lane = snapshot?.lanes.find((candidate) => candidate.key === "ap-7-1");
+  return <p>{lane?.takeover === true ? "listed taken over" : "listed free"}</p>;
+}
+
+/** Serves autopilot lane ap-7-1 working, watched live (`serveStart`, control answered with `controls`), and shows it alone. */
+function showAutopilotLane(controls?: Response[]) {
+  liveWatch.on = true;
+  const lane = serveStart({ controls });
+  lane.publish(snapshot());
+  render(
+    <>
+      <TakeoverStatus />
+      <ul>
+        <LoneLane laneKey="ap-7-1" />
+      </ul>
+    </>,
+  );
+  return lane;
+}
+
+describe("LaneView takeover of an autopilot lane", () => {
+  // xterm.js loads with the first lane terminal shown; load it once here, outside any test's wait.
+  beforeAll(() => Promise.all([import("@/components/lane-watch"), import("@/components/manual-terminal")]));
+  beforeAll(modalDialogs);
+
+  const t = en.details.lane;
+
+  /** Takes the shown lane over, confirming it, and waits for its control to be asked for. */
+  async function takeOver(lane: ReturnType<typeof serveStart>) {
+    fireEvent.click(await screen.findByRole("button", { name: t.takeOver }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: t.takeOver }));
+    await vi.waitFor(() => expect(lane.controls).toEqual(["POST /api/lanes/ap-7-1/terminal", "GET /api/lanes/ap-7-1/terminal"]));
+  }
+
+  it("takes over only once confirmed, typing in its live screen's place, and releases control back to the watch", async () => {
+    const lane = showAutopilotLane();
+    expect(await screen.findByRole("group", { name: "Live screen of ap-7-1" })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: t.takeOver }));
+    const asked = screen.getByRole("alertdialog");
+    expect(asked).toHaveTextContent(t.takeOverQuestion);
+    fireEvent.click(within(asked).getByRole("button", { name: en.common.cancel }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(lane.controls).toEqual([]);
+    expect(screen.queryByRole("button", { name: t.takeControl })).toBeNull();
+    expect(screen.queryByRole("button", { name: t.endLane })).toBeNull();
+
+    await takeOver(lane);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.getByRole("group", { name: "Terminal of ap-7-1" })).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Live screen of ap-7-1" })).toBeNull();
+    lane.readyControl();
+    expect(await screen.findByText(t.inControl)).toBeInTheDocument();
+    expect(screen.getByText(t.takenOverNote)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: t.endLane })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: t.releaseTakeover }));
+    expect(await screen.findByRole("group", { name: "Live screen of ap-7-1" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: t.takeOver })).toBeInTheDocument();
+    await vi.waitFor(() => expect(lane.actions.at(-1)).toEqual({ path: `/api/lanes/ap-7-1/terminal/${LEASE.id}/actions`, body: { type: "close" } }));
+    expect(lane.controls).toHaveLength(2);
+  });
+
+  it("shows Owner in control in Take over's place while another browser holds the lane", async () => {
+    const lane = showAutopilotLane();
+    await screen.findByRole("button", { name: t.takeOver });
+    lane.publish(takenOver());
+    expect(await screen.findByText(t.ownerInControl)).toBeInTheDocument();
+    expect(screen.getByText(t.ownerInControlHint)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: t.takeOver })).toBeNull();
+
+    lane.publish(snapshot());
+    expect(await screen.findByRole("button", { name: t.takeOver })).toBeInTheDocument();
+    expect(screen.queryByText(t.ownerInControl)).toBeNull();
+  });
+
+  it("takes its own takeover, still listed once it released control, for no other browser's", async () => {
+    const lane = showAutopilotLane();
+    await takeOver(lane);
+    lane.readyControl();
+    await screen.findByText(t.inControl);
+    lane.publish(takenOver());
+    await screen.findByText("listed taken over");
+
+    fireEvent.click(screen.getByRole("button", { name: t.releaseTakeover }));
+    expect(await screen.findByRole("button", { name: t.takeOver })).toBeInTheDocument();
+    expect(screen.queryByText(t.ownerInControl)).toBeNull();
+
+    // Once the status lists the lane free, a takeover it lists again is another browser's.
+    lane.publish(snapshot());
+    await screen.findByText("listed free");
+    lane.publish(takenOver());
+    expect(await screen.findByText(t.ownerInControl)).toBeInTheDocument();
+  });
+
+  it("says why a takeover was refused, and offers it again", async () => {
+    const detail = "Toodo API: the lane terminal refused (not-eligible): a review lane; try again once it shows a terminal";
+    const lane = showAutopilotLane([new Response(`${detail}\n`, { status: 404 })]);
+    fireEvent.click(await screen.findByRole("button", { name: t.takeOver }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: t.takeOver }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(t.controlRefused(detail));
+    expect(screen.getByRole("button", { name: t.takeOver })).toBeInTheDocument();
+    expect(screen.queryByText(t.ownerInControl)).toBeNull();
+    expect(lane.controls).toEqual(["POST /api/lanes/ap-7-1/terminal"]);
+  });
+
+  it("shows Owner in control once a takeover refused for another browser's control finds the lane listed taken over", async () => {
+    const detail = "Toodo API: someone controls this lane's terminal already; release control in that browser, then take control again.";
+    const lane = showAutopilotLane([new Response(`${detail}\n`, { status: 409 })]);
+    fireEvent.click(await screen.findByRole("button", { name: t.takeOver }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: t.takeOver }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(t.controlRefused(detail));
+
+    lane.publish(takenOver());
+    expect(await screen.findByText(t.ownerInControl)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: t.takeOver })).toBeNull();
   });
 });
 

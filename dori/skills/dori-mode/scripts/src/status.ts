@@ -108,6 +108,8 @@ export type StatusLane = {
   readonly report?: LaneReport;
   /** The owner started the lane from the web app (Lane.webManual); absent on every other lane. */
   readonly webManual?: true;
+  /** The owner took the lane over in its web terminal (Lane.ownerTakeover): no automatic input reaches it. Absent otherwise. */
+  readonly takeover?: true;
 };
 
 /** One runner's working lanes as `dori status` groups them. `state` is absent for a machine no runner row names. */
@@ -411,6 +413,7 @@ export const collectStatus = async (d: StatusDeps): Promise<Status> => {
     ...(l.recoveryPending ? { recovery: (l as RecoveryLane).recoveryExhausted ? "exhausted" as const : "pending" as const } : {}),
     ...(reports.has(l.key) ? { report: reports.get(l.key) } : {}),
     ...(l.webManual ? { webManual: true as const } : {}),
+    ...(l.ownerTakeover ? { takeover: true as const } : {}),
     // The same owner rule as runnerLaneCount: the owning runner, else the unowned lane's machine, else local.
     machine: l.runner ?? (l.machine || LOCAL_RUNNER),
   });
@@ -702,7 +705,7 @@ type Lanes = Status["lanes"];
 const laneLine = (lane: Lanes[number], progress: number): string => {
   const where = [lane.repo, lane.pr !== undefined ? `#${lane.pr}` : ""].filter(Boolean).join(" ");
   const facts = [dur(lane.ageMin), lane.model ? shortModel(lane.model) : "", where, lane.task !== undefined ? `태스크 #${lane.task}` : ""].filter(Boolean).join(" · ");
-  const flag = lane.recovery ? `[복구 ${lane.recovery === "exhausted" ? "포기" : "대기"}] ` : "";
+  const flag = (lane.recovery ? `[복구 ${lane.recovery === "exhausted" ? "포기" : "대기"}] ` : "") + (lane.takeover ? "[주인 직접 조작] " : "");
   return `- ${flag}${lane.key} (${facts})${lane.progress ? `: ${clip(lane.progress, progress)}` : ""}`;
 };
 

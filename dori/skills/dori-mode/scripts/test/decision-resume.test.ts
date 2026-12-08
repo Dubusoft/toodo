@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { resumeAnsweredGoals } from "../src/decision-resume.ts";
 import { type OwnerDecision, readDecisions, updateDecisions } from "../src/decision-store.ts";
 import { ackLaneMessage, openLaneMessages, queueLaneMessage } from "../src/lane-messages.ts";
-import type { Lane } from "../src/registry.ts";
+import { type Lane, takeoverReleased } from "../src/registry.ts";
 import type { TurnEvidence } from "../src/runner/protocol.ts";
 import { depsFor, fakeClock, newWorld, withState, type World } from "./fakes.ts";
 
@@ -45,6 +45,19 @@ for (const [name, answered] of [["its close text was relayed", relayed], ["its d
     expect(resumes()).toEqual(["ask-lane"]);
   });
 }
+
+test("a lane the owner took over gets no /goal resume; its answered ask stays pending and resumes after the release", async () => {
+  await deps(T0).registry.write({ ...lane, ownerTakeover: { since: new Date(T0 + 35 * MIN).toISOString(), lease: "lease-1" } });
+  idle();
+  world.turn = parked();
+  decisions(relayed);
+  expect(await resumeAnsweredGoals(deps(T0 + 40 * MIN))).toEqual([]);
+  expect(readDecisions(state.dir).decisions[0]?.goalResume).toBeUndefined();
+  expect(resumes()).toEqual([]);
+  await deps(T0).registry.patch(lane.key, (current) => takeoverReleased(current, T0 + 45 * MIN));
+  expect(await resumeAnsweredGoals(deps(T0 + 46 * MIN))).toEqual(["GOAL_RESUMED ask-lane d1 answered: its parked goal is active again"]);
+  expect(resumes()).toEqual(["ask-lane"]);
+});
 
 test("nothing is resumed while the ask still waits, its direct answer is only queued, or its close text was not typed in", async () => {
   await deps(T0).registry.write(lane);

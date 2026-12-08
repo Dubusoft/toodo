@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
-  CI_FOLLOW_STUCK_POLLS, CiFollowUp, type CiIo, type CiReview, ciMessageId, laneDown, launchMergeLane, MERGEABILITY_PAUSE_MS, MERGEABILITY_READS, mergeLaneKey, rebaseMessageId,
+  CI_FOLLOW_STUCK_POLLS, CiFollowUp, type CiIo, type CiReview, ciMessageId, laneDown, launchMergeLane, MERGEABILITY_PAUSE_MS, MERGEABILITY_READS, mergeLaneKey, OWNER_TAKEOVER_REFUSAL, rebaseMessageId,
 } from "../src/ci-follow.ts";
 import { loadConfig } from "../src/config.ts";
 import type { FlowDeps } from "../src/done-flow.ts";
@@ -11,7 +11,7 @@ import { eventClass } from "../src/event-policy.ts";
 import type { OpenPull } from "../src/github-events.ts";
 import { briefIssue, LaunchError } from "../src/launch.ts";
 import { ackLaneMessage, LaneMessageError } from "../src/lane-messages.ts";
-import type { Lane } from "../src/registry.ts";
+import { type Lane, takeoverReleased } from "../src/registry.ts";
 import type { ReviewReceipt } from "../src/review-receipt.ts";
 import type { Ran, Runner } from "../src/run.ts";
 import { SQLITE_FILE, SqliteStore } from "../src/store.ts";
@@ -251,6 +251,27 @@ test("each merge the supervisor makes is handed to the merged hook with its base
   gh.view = greenView();
   await follow(hook).tick([pull({ checks: "failing" })], emit);
   expect(merged).toHaveLength(1);
+});
+
+test("a PR whose lane the owner took over is neither merged nor messaged, its open message is kept, and the first poll after the release goes on", async () => {
+  const ci = follow();
+  // The failing-CI message is queued while the lane's pane is missing, then the owner takes the lane over.
+  world.panes = [];
+  await ci.tick([pull()], emit);
+  const id = ciMessageId(pull());
+  expect(ci.messages.get(id)?.state).toBe("queued");
+  await deps.registry.patch(lane.key, { ownerTakeover: { since: new Date(T0).toISOString(), lease: "lease-1" } });
+  world.panes = [{ ...idle }];
+  await ci.tick([pull()], emit);
+  expect(ci.messages.get(id)).toMatchObject({ state: "queued", blocked: OWNER_TAKEOVER_REFUSAL });
+  await ci.tick([pull({ checks: "green" })], emit);
+  expect(ci.messages.get(id)?.state).toBe("queued");
+  expect(gh.merges).toEqual([]);
+  expect(sent(world)).toEqual([]);
+
+  await deps.registry.patch(lane.key, (current) => takeoverReleased(current, T0));
+  await ci.tick([pull({ checks: "green" })], emit);
+  expect(gh.merges).toEqual([["gh", "pr", "merge", "7", "-R", "acme/app", "--merge", "--match-head-commit", SHA]]);
 });
 
 test("a green lane PR is merged only at the head its done claim recorded: no claim, an older claimed head or a claim without a head never merge", async () => {

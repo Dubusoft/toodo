@@ -130,6 +130,14 @@ test("a lane's latest report is sent as kind, text, and epoch milliseconds, and 
   expect("report" in snapshot.lanes[1]!).toBe(false);
 });
 
+test("only a lane the owner took over is sent with takeover", async () => {
+  const snapshot = await collectPanel(deps({
+    status: async () => ({ ...status, lanes: [{ ...status.lanes[0]!, takeover: true as const }, status.lanes[1]!] }),
+  }), false);
+  expect(snapshot.lanes.map((lane) => [lane.key, lane.takeover])).toEqual([["ap-1-1", true], ["ap-2-1", undefined]]);
+  expect("takeover" in snapshot.lanes[1]!).toBe(false);
+});
+
 test("only a lane with an owner/name repo links its pull request", async () => {
   const snapshot = await collectPanel(deps({
     status: async () => ({

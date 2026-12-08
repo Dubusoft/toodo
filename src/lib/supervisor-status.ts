@@ -85,6 +85,12 @@ export type SupervisorLane = {
    */
   readonly webManual?: true;
   /**
+   * The owner took this lane (not web-manual) over as the writer of its web terminal: while this is set no automatic input
+   * (steering, nudges, goal resume, claim settlement or merges) reaches it, and the lane goes back to its automatic flow
+   * once the writer detaches. Absent on every other lane, and from an older supervisor.
+   */
+  readonly takeover?: true;
+  /**
    * The last lines of the lane's terminal, read when the snapshot was taken; `null` when
    * nobody was watching the panel then, an error when the screen could not be read.
    */

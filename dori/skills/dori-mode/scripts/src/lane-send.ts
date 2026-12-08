@@ -9,7 +9,8 @@ import type { Lane } from "./registry.ts";
  * pane by hand. It is a lead steering message (queueSteering) with its own id, typed once now through the lane's runner,
  * which does the pre-send check (live agent, empty input line, a prompt) and refuses while the lane shows a question
  * prompt (`refuseWhileAsking`). A text the pane does not take now is superseded, never typed later behind the lead's
- * back: the lead reads the line and decides.
+ * back: the lead reads the line and decides. A lane its owner took over in the web terminal (Lane.ownerTakeover) is
+ * refused before anything is queued.
  */
 
 export type LaneSendResult = { readonly ok: boolean; readonly line: string };
@@ -27,6 +28,9 @@ export const sendToLane = async (deps: FlowDeps, lane: Lane, text: string): Prom
   try {
     const now = deps.clock.now();
     const id = laneSendId(lane.key, now);
+    if ((await deps.registry.read(lane.key) ?? lane).ownerTakeover) {
+      return { ok: false, line: `LANE_SEND_REFUSED ${lane.key} ${id}: the owner took over this lane in the web terminal; nothing was typed; send again after the owner releases it (dori status shows takeover)` };
+    }
     const queued = queueSteering(messages, now, lane, { id, subject: id, text: laneSendText(text), refuseWhileAsking: true });
     const sent = await deliverLaneMessage(deps, ops, messages, lane, queued);
     if (sent.state === "acked" || (sent.state === "delivered" && !sent.unconfirmed)) {

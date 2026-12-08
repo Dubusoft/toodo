@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { type OwnerDecision, updateDecisions } from "../src/decision-store.ts";
 import { freshnessTick, nextNudgeMin, type SweepAct } from "../src/freshness.ts";
 import { UNFENCED_GENERATION, SqliteLaneReports } from "../src/lane-report-store.ts";
-import type { Lane } from "../src/registry.ts";
+import { type Lane, takeoverReleased } from "../src/registry.ts";
 import { depsFor, fakeClock, newWorld, sent, storePath, withState, type World } from "./fakes.ts";
 
 const T0 = Date.parse("2026-01-01T12:00:00.000Z");
@@ -108,6 +108,19 @@ test("a working silent lane gets one NO-PROGRESS at 10 min and no repeats; idle 
   expect(sent(world)).toHaveLength(2);
 });
 
+test("a released takeover counts the silence from the release: no nudge or IDLE-ESCALATE at once, the first nudge 10 min later", async () => {
+  // Nudged and escalation-anchored before the owner took it over, then silent for an hour while taken over.
+  await deps(T0).registry.write({ ...lane, lastNudgeAt: T0 + 10 * MIN, idleEscalations: 0, lastIdleEscalateAt: T0 + 10 * MIN, ownerTakeover: { since: new Date(T0 + 11 * MIN).toISOString(), lease: "lease-1" } });
+  paneStatus("idle");
+  for (const min of [20, 41, 60]) expect(await freshnessTick(deps(T0 + min * MIN))).toEqual([]);
+  await deps(T0).registry.patch(lane.key, (current) => takeoverReleased(current, T0 + 61 * MIN));
+  const acts: string[] = [];
+  for (const min of range(61, 95)) for (const act of await freshnessTick(deps(T0 + min * MIN))) acts.push(`${min} ${act.kind}`);
+  // The schedule restarts at the release: 10 and 20 min after it, and IDLE-ESCALATE 30 min after that first nudge.
+  expect(acts).toEqual(["71 nudged", "81 nudged"]);
+  expect(sent(world)).toHaveLength(2);
+});
+
 const decision = (patch: Partial<OwnerDecision> = {}): OwnerDecision => ({
   id: "d1", state: "open", source: "lane", lane: lane.key, blocking: true, channel: "decisions", openedAt: T0 + MIN,
   question: "which way", options: ["a", "b"], recommend: 1, reason: "r", ...patch,
@@ -116,6 +129,7 @@ const decision = (patch: Partial<OwnerDecision> = {}): OwnerDecision => ({
 for (const [name, record, setup] of [
   ["a paused lane", { ...lane, status: "paused", history: [{ at: new Date(T0).toISOString(), status: "paused", note: "wait" }] }, () => {}],
   ["a web-manual lane", { ...lane, webManual: true }, () => {}],
+  ["a lane the owner took over", { ...lane, ownerTakeover: { since: new Date(T0).toISOString(), lease: "lease-1" } }, () => {}],
   ["a done-claimed lane", { ...lane, status: "done-claimed", claim: { at: new Date(T0).toISOString(), evidence: "PR green", emitted: true, pulls: [] } }, () => {}],
   ["a lane waiting on its blocking owner question", lane, () => {
     updateDecisions(state.dir, () => ({ file: { nextSeq: 2, decisions: [decision()] }, result: undefined }));
