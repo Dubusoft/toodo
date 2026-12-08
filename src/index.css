@@ -10,6 +10,33 @@
 @import "@astryxdesign/core/astryx.css";
 @import "@fontsource-variable/geist";
 
+/*
+ * The owner's terminal font, which lanes' terminals (`lane-xterm.ts`) draw in: an installed copy first, so a machine
+ * that has it downloads nothing, else the bundled one. `swap` never hides a terminal's output while the bundled font
+ * loads; the terminal measures its cell again once it loaded.
+ */
+@font-face {
+    font-family: "MesloLGS NF";
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src:
+        local("MesloLGS NF"),
+        local("MesloLGS NF Regular"),
+        local("MesloLGS-NF-Regular"),
+        url("./fonts/meslolgs-nf-regular.woff2") format("woff2");
+}
+@font-face {
+    font-family: "MesloLGS NF";
+    font-style: normal;
+    font-weight: 700;
+    font-display: swap;
+    src:
+        local("MesloLGS NF Bold"),
+        local("MesloLGS-NF-Bold"),
+        url("./fonts/meslolgs-nf-bold.woff2") format("woff2");
+}
+
 /* Paper is light: printing uses the light theme whatever the screen shows. */
 @custom-variant dark {
     @media not print {
@@ -91,6 +118,8 @@
 
 @theme inline {
     --font-heading: var(--font-sans);
+    /* Glyphs MesloLGS NF lacks, such as Korean, fall back to the monospace stack one by one. */
+    --font-terminal: "MesloLGS NF", var(--font-mono);
     --font-sans: var(--font-family-body);
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);

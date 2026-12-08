@@ -92,8 +92,8 @@ export type LeaseEvents = {
 /**
  * xterm.js in `element` showing a lease of lane `laneKey`'s terminal: what the writer (`ManualTerminal`) and the
  * watcher (`LaneWatch`) share. It draws in the recent screen's colors and the font the element's classes give it (the
- * app's monospace text), takes no input until a writer turns it on, fits itself to a room, and runs the lease from its
- * opening to its end, writing the stream's output into the terminal and crediting it once xterm rendered it.
+ * owner's terminal font, `font-terminal`), measuring its cell again once that font loaded, takes no input until a
+ * writer turns it on, fits itself to a room, and runs the lease from its opening to its end, writing the stream's output into the terminal and crediting it once xterm rendered it.
  */
 export class LaneXterm {
   readonly terminal: Terminal;
@@ -106,6 +106,7 @@ export class LaneXterm {
   #over = false;
   #unobserve = () => {};
   #unscroll = () => {};
+  #settle = () => this.fitToRoom();
 
   constructor(
     element: HTMLElement,
@@ -113,19 +114,46 @@ export class LaneXterm {
     options: { readonly cursorBlink: boolean },
   ) {
     this.#element = element;
-    const font = getComputedStyle(element);
-    this.baseFontSize = parseFloat(font.fontSize);
+    const { fontFamily, fontSize } = getComputedStyle(element);
+    this.baseFontSize = parseFloat(fontSize);
     this.terminal = new Terminal({
       ...options,
       scrollback: LANE_SCROLLBACK,
       disableStdin: true,
-      fontFamily: font.fontFamily,
+      fontFamily,
       fontSize: this.baseFontSize,
       theme,
     });
     this.terminal.loadAddon(this.#fit);
     this.terminal.open(element);
     this.#drawWithWebgl();
+    void this.#measureOnceFontLoads(fontFamily);
+  }
+
+  /**
+   * Measures the terminal's cell again once `family` has loaded, then settles the terminal in its room as a new room
+   * size does. xterm.js measures the cell only as it opens and when `fontFamily` or `fontSize` changes, and the bundled
+   * font may still be loading then, leaving the cell, and the glyphs WebGL keeps in its atlas, the fallback's. Both
+   * weights are loaded, as WebGL draws each bold glyph into its atlas once too. They are loaded even when
+   * `document.fonts.check` passes, as it does for an installed font while its bold face is still unloaded. A terminal
+   * whose lease or view ended meanwhile is left alone.
+   */
+  async #measureOnceFontLoads(family: string): Promise<void> {
+    // jsdom has no font set.
+    const fonts = document.fonts as FontFaceSet | undefined;
+    const faces = [`${this.baseFontSize}px ${family}`, `bold ${this.baseFontSize}px ${family}`];
+    if (fonts === undefined) return;
+    try {
+      await Promise.all(faces.map((face) => fonts.load(face)));
+    } catch (error) {
+      console.warn("toodo: the lane terminal's font did not load", error);
+      return;
+    }
+    if (this.#controller.signal.aborted) return;
+    // xterm.js measures again only for a new option value: a generic fallback appended changes no glyph, but makes
+    // `CharSizeService` measure the cell and the WebGL renderer draw into a new atlas, keyed by the font family.
+    this.terminal.options.fontFamily = `${family}, monospace`;
+    this.#settle();
   }
 
   /**
@@ -160,8 +188,12 @@ export class LaneXterm {
     if (cols !== this.terminal.cols || rows !== this.terminal.rows) this.terminal.resize(cols, rows);
   }
 
-  /** Calls `settle` each time `room` has settled at a new size, until this is disposed of. */
+  /**
+   * Calls `settle` each time `room` has settled at a new size, and once the terminal's font loaded (in place of fitting
+   * the terminal to its room), until this is disposed of.
+   */
   observeRoom(room: Element, settle: () => void): void {
+    this.#settle = settle;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const observer = new ResizeObserver(() => {
       clearTimeout(timer);
