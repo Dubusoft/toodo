@@ -18,6 +18,7 @@ const WORKER_WAIT_MS = 5000;
 
 let available: string | null = null;
 let dismissed: string | null = null;
+let served: string | null = null;
 let checking: Promise<void> | null = null;
 const listeners = new Set<() => void>();
 
@@ -30,9 +31,18 @@ export function runningBuild(): string | null {
   return document.querySelector<HTMLMetaElement>('meta[name="toodo-build"]')?.content || null;
 }
 
+/** Calls `listener` whenever the build the server serves changes, or the offer of it. */
 export function subscribeNewBuild(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
+}
+
+/**
+ * The build the server served at the last check that told it, the same as this tab's or not, and whether or not its
+ * offer was dismissed; `null` before a check told it, and outside a built app.
+ */
+export function servedBuild(): string | null {
+  return served;
 }
 
 /** The build the server serves when it differs from this tab's and was not dismissed. */
@@ -67,8 +77,9 @@ export function checkForNewBuild(): Promise<void> {
         return;
       }
       const next = build === running ? null : build;
-      if (next !== available) {
+      if (next !== available || build !== served) {
         available = next;
+        served = build;
         changed();
       }
     } catch (error) {

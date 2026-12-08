@@ -62,6 +62,26 @@ describe("checkForNewBuild", () => {
     expect(build.newBuild()).toBeNull();
   });
 
+  it("tells which build the server serves, whether it is the running one or its offer was dismissed", async () => {
+    let served = "same";
+    serve(() => json({ build: served }));
+    const build = await freshBuild("same");
+    const listener = vi.fn();
+    build.subscribeNewBuild(listener);
+    expect(build.servedBuild()).toBeNull();
+
+    await build.checkForNewBuild();
+    expect(build.servedBuild()).toBe("same");
+    expect(build.newBuild()).toBeNull();
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    served = "new";
+    await build.checkForNewBuild();
+    build.dismissNewBuild();
+    expect(build.newBuild()).toBeNull();
+    expect(build.servedBuild()).toBe("new");
+  });
+
   it("keeps a dismissed build hidden until the server serves yet another one", async () => {
     let served = "second";
     serve(() => json({ build: served }));
