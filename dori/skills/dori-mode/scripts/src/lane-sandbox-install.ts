@@ -16,7 +16,8 @@ export const installedLaneSandbox = (home: string): string => join(home, ".local
  * Credential stores and secrets under $HOME no lane may read, files and directories alike: the one list both lane
  * sandbox templates hide (rendered into their CREDENTIALS block by laneSandboxScript) and `dori doctor` probes. A lane
  * reads everything else the host user can (writes are a separate, narrower set). A lane
- * gets a credential only through its environment at launch (dori secret env). An entry may be a glob (* and ? within one path component, [...] a
+ * gets GH_TOKEN and GITHUB_TOKEN through its environment at launch (dori secret env) and every other credential
+ * only through dori secret exec. An entry may be a glob (* and ? within one path component, [...] a
  * class): Linux hides each existing match, macOS refuses every path it matches. Paths that need a subtree hidden with parts of it re-opened
  * (~/.ssh, the root's state) are handled by each template itself, not listed here. What the Toodo root holds is
  * in ROOT_DENY and what its runner dir holds in RUNNER_DENY: the root need not be under $HOME.

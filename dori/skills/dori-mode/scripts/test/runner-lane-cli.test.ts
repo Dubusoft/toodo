@@ -129,6 +129,7 @@ test("--help prints each lane command's usage with exit 0 and sends nothing; aft
     [["lane", "status", "--help"], "usage: dori lane status"],
     [["heavy", "--help"], "usage: dori heavy <label>"],
     [["secret", "env", "--help"], "usage: dori secret run <op>"],
+    [["secret", "names", "--help"], "usage: dori secret names"],
     [["secret", "exec", "--help"], "usage: dori secret exec -- <command>"],
   ] as const) {
     const r = io();

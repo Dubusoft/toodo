@@ -58,7 +58,7 @@ if [ -n "${LANE_SANDBOX_PROFILE:-}" ]; then
 fi
 
 # Credential stores and secrets under $HOME no lane reads, files and directories alike (a lane gets a credential only
-# through its environment at launch (dori secret env)); the Linux template and `dori doctor` use the same list. The profile refuses reads and
+# through its environment at launch (dori secret env, GH_TOKEN and GITHUB_TOKEN only) or dori secret exec); the Linux template and `dori doctor` use the same list. The profile refuses reads and
 # writes of each after every grant, so ~/.config/gh/hosts.yml stays hidden.
 # BEGIN CREDENTIALS (rendered from CREDENTIAL_DENY in src/lane-sandbox-install.ts; edit the list there)
 CREDENTIALS=".secrets .aws .azure .oci .kube .config/gcloud .config/doctl .config/hcloud .config/flyctl .config/helm
