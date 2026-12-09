@@ -209,9 +209,12 @@ export class LaneXterm {
   /**
    * Lets the wheel and the trackpad scroll the terminal's history (xterm.js would turn a wheel over a terminal that takes
    * no input into dropped arrow keys). Whole lines scroll, the rest of a trackpad's smooth movement carried to the next
-   * event. On the alternate screen a watch forwards fixed wheel steps; a writer leaves mouse reports to the app.
+   * event. On the alternate screen a watch forwards fixed wheel steps; a writer leaves mouse reports to the app. A watch
+   * whose screen overflows its room scrolls the room first, so the rows it hides show before anything else moves.
    */
   scrollHistory(mode: "writer" | "watch" = "writer"): void {
+    // Registered first, the room's own wheel runs before the history's and the alternate screen's on the same element.
+    const unroom = mode === "watch" ? this.#scrollRoom() : undefined;
     const unalternate = mode === "watch" ? this.#scrollAlternateScreen() : undefined;
     let carried = 0;
     const onWheel = (event: WheelEvent) => {
@@ -237,7 +240,43 @@ export class LaneXterm {
       this.#element.removeEventListener("wheel", onWheel, { capture: true });
       untouch();
       unalternate?.();
+      unroom?.();
     };
+  }
+
+  /** Whether the room can scroll toward its top (`up`) or its bottom, along the given axis, to show more of the screen. */
+  #roomScrolls(up: boolean, axis: "y" | "x" = "y"): boolean {
+    const element = this.#element;
+    const [position, size, room] =
+      axis === "y"
+        ? [element.scrollTop, element.scrollHeight, element.clientHeight]
+        : [element.scrollLeft, element.scrollWidth, element.clientWidth];
+    return up ? position > 0 : position + room < size - 1;
+  }
+
+  /**
+   * Scrolls the room of a watched screen that overflows it by the wheel, on the axis it moves most along, while the room
+   * can scroll that way; the rest of the wheel is left to the terminal. xterm.js would otherwise take it as history or
+   * arrow keys, and the browser never scrolls the room under it.
+   */
+  #scrollRoom(): () => void {
+    const element = this.#element;
+    const onWheel = (event: WheelEvent) => {
+      const sideways = Math.abs(event.deltaX) > Math.abs(event.deltaY);
+      const delta = sideways ? event.deltaX : event.deltaY;
+      if (delta === 0 || !this.#roomScrolls(delta < 0, sideways ? "x" : "y")) return;
+      const height = this.#lineHeight() ?? 0;
+      const pixels =
+        event.deltaMode === WheelEvent.DOM_DELTA_LINE ? delta * height
+        : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? delta * (sideways ? element.clientWidth : element.clientHeight)
+        : delta;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (sideways) element.scrollLeft += pixels;
+      else element.scrollTop += pixels;
+    };
+    element.addEventListener("wheel", onWheel, { capture: true, passive: false });
+    return () => element.removeEventListener("wheel", onWheel, { capture: true });
   }
 
   /** Routes vertical wheel and touch steps to a watched alternate screen, which has no xterm scrollback. */
@@ -284,7 +323,8 @@ export class LaneXterm {
         const dx = touch.clientX - drag.startX;
         const dy = touch.clientY - drag.startY;
         if (Math.hypot(dx, dy) < TOUCH_SLOP) return;
-        if (!event.cancelable || Math.abs(dy) <= Math.abs(dx) || !forwarding()) {
+        // A room the screen overflows scrolls under the finger first, as the browser scrolls it.
+        if (!event.cancelable || Math.abs(dy) <= Math.abs(dx) || !forwarding() || this.#roomScrolls(dy > 0)) {
           drag = null;
           return;
         }
@@ -404,7 +444,7 @@ export class LaneXterm {
         const dx = touch.clientX - drag.startX;
         const dy = touch.clientY - drag.startY;
         if (Math.hypot(dx, dy) < TOUCH_SLOP) return;
-        if (!event.cancelable || Math.abs(dy) <= Math.abs(dx) || !canScroll(dy > 0)) {
+        if (!event.cancelable || Math.abs(dy) <= Math.abs(dx) || !canScroll(dy > 0) || (mode === "watch" && this.#roomScrolls(dy > 0))) {
           drag = null;
           return;
         }
