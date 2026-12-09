@@ -239,6 +239,10 @@ export const details: Partial<Messages["details"]> = {
       reported: (age) => `${age} 전 보고`,
       attempt: (n) => `${n}번째 시도`,
       paused: "일시 중지됨",
+      duration: (hours, minutes, seconds) =>
+        hours > 0 ? `${hours}시간 ${minutes}분` : minutes > 0 ? `${minutes}분 ${seconds}초` : `${seconds}초`,
+      waiting: (duration) => `${duration}째 대기`,
+      category: (category) => `category:${category}`,
       after: (steps) => `${steps} 다음`,
       wave: (n) => `웨이브 ${n}`,
       waveProgress: (waves, total) =>

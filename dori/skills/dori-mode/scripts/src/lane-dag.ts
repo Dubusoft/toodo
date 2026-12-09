@@ -1,7 +1,8 @@
 // A lane's workflow (DAG) runs, as the app draws them. omo publishes each change of a session's workflow runs as the
 // `omo.dag.updated` extension event (`pi.rpc.emit`), which a TUI session's control socket does not forward but its own
 // extensions hear on the in-process bus (`senpi:extension-rpc-event`). A runner therefore starts each omo lane with the
-// DAG bridge extension (omo-dag-bridge.ts), which writes the lane session's runs, without prompts, to the lane's DAG file;
+// DAG bridge extension (omo-dag-bridge.ts), which writes the lane session's runs, without prompts, to the lane's DAG file,
+// each node with its creation time and, from the `omo.task.updated` event, its task's category, agent, model, and last output line;
 // the runner reads that file for `q.lane.dag`, and the status panel sends it with the lane's screen.
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +18,8 @@ export const LANE_DAG_MAX_RUNS = 5;
 export const LANE_DAG_MAX_NODES = 128;
 /** The longest error message the bridge keeps for a node. */
 export const LANE_DAG_ERROR_CHARS = 300;
+/** The longest output line the bridge keeps for a node. */
+export const LANE_DAG_OUTPUT_CHARS = 160;
 /** The largest DAG file the runner reads, in bytes. */
 export const LANE_DAG_MAX_BYTES = 256 * 1024;
 
@@ -39,7 +42,8 @@ const optText = (v: unknown): boolean => v === undefined || isText(v);
 const isNode = (v: unknown): v is SupervisorDagNode =>
   isObject(v) && isText(v.id) && optText(v.label) && isText(v.state) &&
   Array.isArray(v.dependsOn) && v.dependsOn.every(isText) && Number.isSafeInteger(v.attempt) &&
-  (v.paused === undefined || v.paused === true) && optText(v.startedAt) && optText(v.completedAt) && optText(v.error);
+  (v.paused === undefined || v.paused === true) && optText(v.startedAt) && optText(v.completedAt) && optText(v.error) &&
+  optText(v.createdAt) && optText(v.category) && optText(v.agent) && optText(v.model) && optText(v.output);
 
 const isRun = (v: unknown): v is SupervisorDagRun =>
   isObject(v) && isText(v.runId) && (v.name === null || isText(v.name)) && isText(v.status) &&

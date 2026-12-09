@@ -28,11 +28,23 @@ export type SupervisorDagNode = {
   readonly attempt: number;
   /** The node is held by a paused run. */
   readonly paused?: true;
+  /** ISO time the node was created: a node not started yet has waited since then. */
+  readonly createdAt?: string;
   /** ISO times the node started and settled, when it has. */
   readonly startedAt?: string;
   readonly completedAt?: string;
   /** The last error's message, cut short. */
   readonly error?: string;
+  /**
+   * What runs the node, from its child task as omo's `omo.task.updated` reports it: the category it was routed to
+   * (`visual-engineering`), or the agent it was given (`explore`), and the model it runs on (`provider/model`). Absent
+   * until omo has spawned the node's task.
+   */
+  readonly category?: string;
+  readonly agent?: string;
+  readonly model?: string;
+  /** The task's latest line of output while it ran, cut short: the last one it reported, kept once it settles. */
+  readonly output?: string;
 };
 
 /** One workflow (mass-ulw) run of a lane's omo session, as omo's `omo.dag.updated` projects it, without prompts. */

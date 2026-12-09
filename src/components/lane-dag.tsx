@@ -28,10 +28,11 @@ type DagMessages = Messages["details"]["lane"]["dag"];
 
 /**
  * A step's box, and the room between the columns (waves), between the runs' boxes, and between the steps of a column,
- * in pixels at zoom 1.
+ * in pixels at zoom 1. A box has room for four lines of extra-small text (`StepView`), however many a step fills, so
+ * that every step is as tall and the columns line up.
  */
-const STEP_WIDTH = 176;
-const STEP_HEIGHT = 44;
+const STEP_WIDTH = 224;
+const STEP_HEIGHT = 76;
 const COLUMN_GAP = 40;
 const ROW_GAP = 12;
 /**
@@ -140,13 +141,16 @@ const isLive = (run: SupervisorDagRun) => run.status === "running" || run.status
 const lessMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
 /**
- * A step with its name (label or id), its state line, its look, the names of the steps it runs after, and whether
- * it is dimmed, as a step of a wave its run has passed is while the run goes on.
+ * A step with its name (label or id), its state line, how long it has run, ran, or waited (`stepDuration`), what runs
+ * it (`stepRunner`), its look, the names of the steps it runs after, and whether it is dimmed, as a step of a wave its
+ * run has passed is while the run goes on.
  */
 type StepData = {
   readonly step: SupervisorDagNode;
   readonly name: string;
   readonly detail: string;
+  readonly duration: string | null;
+  readonly runner: string | null;
   readonly look: StepLook;
   readonly after: readonly string[];
   readonly dimmed: boolean;
@@ -217,11 +221,55 @@ type GraphLayout = {
 /** A step's name: its label, or its id when it has none. */
 const stepName = (step: SupervisorDagNode) => step.label ?? step.id;
 
-/** `step` as its box and the screen reader's list say it, `byId` holding the steps of its run. */
+/** The time from ISO time `from` to `to`, epoch milliseconds, as omo says a duration (`t.duration`); null without `from`. */
+function span(from: string | undefined, to: number, t: DagMessages): string | null {
+  if (from === undefined) return null;
+  // A clock behind the one that stamped `from` counts no time rather than less than none.
+  const seconds = Math.max(0, Math.floor((to - Date.parse(from)) / 1000));
+  return Number.isNaN(seconds) ? null : t.duration(Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60);
+}
+
+/**
+ * How long `step` has run, ran, or waited at `now`: a running step since it started, a step that ran (completed,
+ * failed, or cancelled) from its start to its end, and a step yet to start (pending, blocked, or scheduled) since omo
+ * created it, said as a wait. Null for a step in any other state, or without those times.
+ */
+function stepDuration(step: SupervisorDagNode, now: number, t: DagMessages): string | null {
+  switch (step.state) {
+    case "running":
+      return span(step.startedAt, now, t);
+    case "completed":
+    case "failed":
+    case "cancelled":
+      return step.completedAt === undefined ? null : span(step.startedAt, Date.parse(step.completedAt), t);
+    case "pending":
+    case "blocked":
+    case "scheduled": {
+      const waited = span(step.createdAt, now, t);
+      return waited === null ? null : t.waiting(waited);
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * What runs `step`: the category its task was routed to, or else the agent it was given, and the model it runs on; null
+ * until omo has said any of them.
+ */
+function stepRunner(step: SupervisorDagNode, t: DagMessages): string | null {
+  const parts = [step.category === undefined ? (step.agent ?? null) : t.category(step.category), step.model ?? null].filter(
+    (part) => part !== null,
+  );
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+/** `step` as its box and the screen reader's list say it at `now`, `byId` holding the steps of its run. */
 function stepData(
   step: SupervisorDagNode,
   byId: ReadonlyMap<string, SupervisorDagNode>,
   dimmed: boolean,
+  now: number,
   t: DagMessages,
 ): StepData {
   return {
@@ -234,6 +282,8 @@ function stepData(
     ]
       .filter((part) => part !== null)
       .join(" · "),
+    duration: stepDuration(step, now, t),
+    runner: stepRunner(step, t),
     look: own(stepLooks, step.state) ? stepLooks[step.state] : unknownLook,
     after: step.dependsOn.flatMap((id) => {
       const prerequisite = byId.get(id);
@@ -290,8 +340,9 @@ function columnsOf(run: SupervisorDagRun): RunColumns {
  * its label and steps. A wave whose steps have all settled is done: its label starts with a check, and while its run
  * goes on its steps are dimmed, so that the steps still running stand out. The column of the steps no wave names is
  * no wave: it gets neither a label nor a band. Every box is as tall as the graph, so that the runs' steps line up.
+ * Each step says how long it has run, ran, or waited at `now`, which moves no box: the layout's `key` leaves it out.
  */
-function layoutRuns(runs: readonly SupervisorDagRun[], t: DagMessages): GraphLayout {
+function layoutRuns(runs: readonly SupervisorDagRun[], now: number, t: DagMessages): GraphLayout {
   const sorted = runs.map(columnsOf);
   // A run with no steps yet keeps the room of one, so that its box still holds its label.
   const tallest = Math.max(1, ...sorted.flatMap(({ columns }) => columns.map((column) => column.length)));
@@ -366,7 +417,7 @@ function layoutRuns(runs: readonly SupervisorDagRun[], t: DagMessages): GraphLay
           id: stepNodeId(r, step.id),
           type: "step",
           position: { x: inset + left(x), y: top + ((tallest - column.length) / 2 + y) * (STEP_HEIGHT + ROW_GAP) },
-          data: stepData(step, byId, isLive(run) && done[x], t),
+          data: stepData(step, byId, isLive(run) && done[x], now, t),
           width: STEP_WIDTH,
           height: STEP_HEIGHT,
           measured: { width: STEP_WIDTH, height: STEP_HEIGHT },
@@ -414,15 +465,21 @@ function layoutRuns(runs: readonly SupervisorDagRun[], t: DagMessages): GraphLay
 const nodeTypes = { run: RunView, step: StepView, wave: WaveView };
 
 /**
- * A step's box: its name, then its state line, which starts with its state's icon. A failed step says why on hover. A
- * dimmed step's box is faded, so that the steps still running stand out.
+ * A step's box: its name; its state line, which starts with its state's icon and ends with how long the step has run,
+ * ran, or waited; then, muted, what runs it and its latest line of output, each when omo has said it. Each line is cut
+ * short to the box, the state line before its time; the box's title says them in full, and why a failed step failed.
+ * A dimmed step's box is faded, so that the steps still running stand out.
  */
-function StepView({ data: { step, name, detail, look, dimmed } }: NodeProps<StepNode>) {
+function StepView({ data: { step, name, detail, duration, runner, look, dimmed } }: NodeProps<StepNode>) {
   const Icon = look.icon;
+  const state = duration === null ? detail : `${detail} · ${duration}`;
+  const title = [name, state, runner, step.output ?? null, step.state === "failed" ? (step.error ?? null) : null]
+    .filter((line) => line !== null)
+    .join("\n");
   return (
     <div
       data-state={step.state}
-      title={step.state === "failed" && step.error !== undefined ? `${name}\n${step.error}` : name}
+      title={title}
       className={cn(
         "flex size-full flex-col justify-center rounded-md border bg-card px-2 py-1 text-xs text-foreground",
         look.box,
@@ -433,8 +490,13 @@ function StepView({ data: { step, name, detail, look, dimmed } }: NodeProps<Step
       <span className="truncate font-medium">{name}</span>
       <span className={cn("flex min-w-0 items-center gap-1", look.text)}>
         <Icon aria-hidden className={cn("size-3 shrink-0", step.state === "running" && "motion-safe:animate-spin")} />
-        <span className="truncate">{detail}</span>
+        <span className="flex min-w-0">
+          <span className="truncate">{detail}</span>
+          {duration !== null && <span className="shrink-0 whitespace-pre tabular-nums">{` · ${duration}`}</span>}
+        </span>
       </span>
+      {runner !== null && <span className="truncate text-muted-foreground">{runner}</span>}
+      {step.output !== undefined && <span className="truncate text-muted-foreground">{step.output}</span>}
       <Handle type="source" position={Position.Right} isConnectable={false} style={pointHandle} />
     </div>
   );
@@ -488,11 +550,16 @@ function RunView({ data: { index, name, status, text, progress } }: NodeProps<Ru
   );
 }
 
-/** A step as the screen reader's list of a run's steps says it: its name and state line, what it runs after, and why it failed. */
-function stepText({ step, name, detail, after }: StepData, t: DagMessages): string {
+/**
+ * A step as the screen reader's list of a run's steps says it: its name, its state line with how long it has run, ran,
+ * or waited, what runs it, what it runs after, its latest line of output, and why it failed.
+ */
+function stepText({ step, name, detail, duration, runner, after }: StepData, t: DagMessages): string {
   return [
-    `${name}: ${detail}`,
+    `${name}: ${duration === null ? detail : `${detail} · ${duration}`}`,
+    runner,
     after.length > 0 ? t.after(after.join(", ")) : null,
+    step.output ?? null,
     step.state === "failed" ? (step.error ?? null) : null,
   ]
     .filter((part) => part !== null)
@@ -635,7 +702,7 @@ export function LaneDag({ dag }: { dag: SupervisorLaneDag }) {
   const now = useNow();
   const graphId = useId();
   const [open, setOpen] = useState(true);
-  const layout = layoutRuns(dag.runs, t);
+  const layout = layoutRuns(dag.runs, now, t);
   const { run, name, waves, active } = layout.runs[layout.focus];
   return (
     <div className="flex min-w-0 flex-col gap-2">
