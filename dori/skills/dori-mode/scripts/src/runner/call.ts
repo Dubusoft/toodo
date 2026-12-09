@@ -50,7 +50,11 @@ export const QUERY_TIMEOUT_MS = 15_000;
 /** Per-type call timeouts; a type not listed waits `CALL_TIMEOUT_MS`. */
 export const COMMAND_TIMEOUTS: Partial<Record<DurableCommandType, number>> = {
   "lane.start": 90_000, "lane.recover": 90_000, "lane.close": 60_000, "lane.git": 60_000, "lane.pause": 30_000,
+  // The answer lists omo's models: `omo --list-models` and an `omo auth check` per provider, 15 s each at most.
+  "omo.config.set": 120_000,
 };
+/** Per-type query timeouts; a type not listed waits `QUERY_TIMEOUT_MS`. */
+export const QUERY_TIMEOUTS: Partial<Record<QueryType, number>> = { "q.omo.config": 120_000 };
 
 export const isFileOperation = (type: string): type is "lane.start" | "lane.recover" | "q.lane.files" =>
   type === "lane.start" || type === "lane.recover" || type === "q.lane.files";
@@ -197,7 +201,7 @@ export class RunnerCalls implements RunnerCall {
     }
     this.n += 1;
     const qid = `q:${this.deps.now()}:${this.n}`;
-    const timeoutMs = opts.timeoutMs ?? QUERY_TIMEOUT_MS;
+    const timeoutMs = opts.timeoutMs ?? QUERY_TIMEOUTS[type] ?? QUERY_TIMEOUT_MS;
     const answer = this.wait(this.queryWaiters, qid, label, timeoutMs,
       () => new RunnerUnavailable(label, "timeout", `no q.result for ${type} ${qid} within ${timeoutMs} ms`));
     let sent;

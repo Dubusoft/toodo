@@ -3,7 +3,8 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { type CommandResult, doriConfigStore, MODEL_CACHE_MS } from "../src/config-edit.ts";
+import { doriConfigStore } from "../src/config-edit.ts";
+import { type CommandResult, MODEL_CACHE_MS } from "../src/omo-models.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });

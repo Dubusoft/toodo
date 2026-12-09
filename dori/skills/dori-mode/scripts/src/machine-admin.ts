@@ -1,7 +1,9 @@
 // Settings > Dori in the supervisor Worker (src/lib/machines.ts): the host relays each request of the
 // Toodo web app here, so every command runs on this thread and none on the core's. It lists the server host and the
 // runners the hub knows with hc's and omo's versions, reads and edits a runner's runner-config.json (the local one, or
-// a worker's over ssh; the runner's own file watch applies a saved change without a restart), and runs the jobs that
+// a worker's over ssh; the runner's own file watch applies a saved change without a restart), reads and sets omo's
+// per-category models in a machine's ~/.omo/omo.jsonc (omo-config.ts: on the host itself, through a connected runner
+// that does it on its host with `q.omo.config` and `omo.config.set`, else over ssh), and runs the jobs that
 // install or update hc and omo (tool-jobs.ts) and sign in the providers omo lists (provider-login.ts), publishing
 // each job's state as it changes: on the host itself, and on a runner's machine through that runner (`tool.job`, whose
 // state and log it reads with `q.tool.job`, and `tool.answer` for what a sign-in asks the owner). It adds
@@ -14,15 +16,17 @@ import { join } from "node:path";
 
 import {
   type EnrollStatus, HOST_MACHINE, MACHINE_JOB_LOG_LIMIT, type MachineAccount, type MachineGit, type MachineJob, type MachineJobsUnavailable, type MachineProvider, type MachineReply,
-  type MachineRequest, type MachineRow, type MachineTool, type ProviderAuthType, type RunnerConfigView,
+  type MachineRequest, type MachineRow, type MachineTool, type OmoModelsView, type ProviderAuthType, type RunnerConfigView,
 } from "../../../../../src/lib/machines.ts";
-import type { DoriConfigEntry } from "../../../../../src/lib/dori-config.ts";
+import type { DoriConfigEntry, DoriModelList } from "../../../../../src/lib/dori-config.ts";
 import { ConfigKeyError, formatValue, type Json, parseValue, RUNNER_CONFIG_KEYS } from "./config-keys.ts";
-import type { LaneOps } from "./lane-ops.ts";
+import { type LaneOps, LaneOpsError } from "./lane-ops.ts";
 import { redactSecrets } from "./redact.ts";
 import type { Lane } from "./registry.ts";
 import { checkMachineName, readMachineNames, writeMachineName } from "./machine-names.ts";
-import { listGuardMachines, machineKind } from "./remote-guard.ts";
+import { localOmoConfigIO, type OmoConfigIO, type OmoConfigView, readOmoView, remoteOmoConfigIO, sshCommandRunner, writeCategoryModel } from "./omo-config.ts";
+import { type CommandRunner, listModels, MODEL_CACHE_MS, omoCommandRunner } from "./omo-models.ts";
+import { type GuardMachine, listGuardMachines, machineKind, type MachineKind } from "./remote-guard.ts";
 import { doriBun, type Runner } from "./run.ts";
 import { SupervisorAuth } from "./runner/auth.ts";
 import { readRunnerLinks, removeRunnerEndpoint } from "./runner/endpoints.ts";
@@ -74,10 +78,11 @@ export type MachineAdminDeps = {
   readonly agentCommand: readonly string[];
   readonly now: () => number;
   /**
-   * A connected worker's runner: hc's and omo's versions, the providers omo signs in there and whether it runs tool jobs
-   * (`q.machine.observe` with `tools`), and its tool jobs (`tool.job`, `q.tool.job`, `tool.answer`, `tool.cancel`).
+   * A connected worker's runner: hc's and omo's versions, the providers omo signs in there, whether it runs tool jobs
+   * and edits omo's category models (`q.machine.observe` with `tools`), its tool jobs (`tool.job`, `q.tool.job`,
+   * `tool.answer`, `tool.cancel`), and omo's category models there (`q.omo.config`, `omo.config.set`).
    */
-  readonly runners: Pick<LaneOps, "observeMachine" | "toolJob" | "toolJobState" | "toolAnswer" | "toolCancel">;
+  readonly runners: Pick<LaneOps, "observeMachine" | "toolJob" | "toolJobState" | "toolAnswer" | "toolCancel" | "omoConfig" | "omoConfigSet">;
   /** The registry's open lanes, so a machine a lane runs on is not removed. */
   readonly openLanes: () => Promise<readonly Lane[]>;
   /** Receives each job's latest state while it runs and once it ends. */
@@ -96,6 +101,8 @@ export class MachineAdmin {
   readonly #run: Runner;
   readonly #jobs = new Map<string, Running>();
   readonly #enrollments: PasteEnrollments;
+  /** Each machine's model listing, kept MODEL_CACHE_MS; one with an error is dropped, so the next read retries. */
+  readonly #models = new Map<string, { readonly at: number; readonly list: Promise<DoriModelList> }>();
   #lastId = 0;
   #auth: SupervisorAuth | undefined;
   #bundle: Promise<string> | undefined;
@@ -132,6 +139,8 @@ export class MachineAdmin {
         case "list": return { ok: true, machines: await this.#machines(), jobs: this.jobs() };
         case "config": return { ok: true, config: await this.#config(request.machine) };
         case "config-set": return { ok: true, config: await this.#configSet(request.machine, request.key, request.value) };
+        case "omo-models": return { ok: true, omo: await this.#omoModels(request.machine) };
+        case "omo-model-set": return { ok: true, omo: await this.#omoModelSet(request.machine, request.category, request.model, request.reasoning) };
         case "install": return { ok: true, job: await this.#install(request.machine, request.tool) };
         case "login": return { ok: true, job: await this.#login(request.machine, request.provider, request.authType) };
         case "login-answer": return { ok: true, job: await this.#loginAnswer(request.job, request.value) };
@@ -205,7 +214,7 @@ export class MachineAdmin {
   }
 
   async #machines(): Promise<MachineRow[]> {
-    const ssh = new Set(listGuardMachines(this.#deps.guardMachines, this.#deps.stateDir).map((m) => m.label));
+    const ssh = new Set(this.#sshTargets().map((m) => m.label));
     const views = runnerViews(readRunnerRows(this.#deps.stateDir), this.#deps.now());
     const names = readMachineNames(this.#deps.stateDir);
     const unavailable = (os: string, runsJobs: boolean): MachineJobsUnavailable | null =>
@@ -218,6 +227,7 @@ export class MachineAdmin {
       let jobsUnavailable: MachineJobsUnavailable | null = null;
       let accounts: readonly MachineAccount[] | null = null;
       let git: MachineGit | null = null;
+      let omoConfig = false;
       if (host) {
         [tools, accounts, git] = await Promise.all([toolVersions(this.#run), readProviderAccounts(this.#run), gitTools(this.#run)]);
         jobsUnavailable = unavailable(process.platform, true);
@@ -229,6 +239,7 @@ export class MachineAdmin {
           tools = seen.tools ?? null;
           accounts = seen.accounts ?? null;
           git = seen.git ?? null;
+          omoConfig = seen.omoConfig === true;
           if (tools === null) toolsError = "the runner does not report tool versions yet; update it (dori update)";
           jobsUnavailable = unavailable(seen.os, seen.toolJobs === true);
         } catch (e) {
@@ -237,18 +248,106 @@ export class MachineAdmin {
       }
       return {
         label: view.label, name: names[view.label] ?? null, state: view.state, version: view.version ?? null, os, tools, toolsError, git, jobsUnavailable, accounts,
-        config: host || ssh.has(view.label),
+        config: host || ssh.has(view.label), omo: host || omoConfig || ssh.has(view.label),
       };
     }));
   }
 
-  async #io(label: string): Promise<RunnerConfigIO> {
-    if (label === HOST_MACHINE) return localRunnerConfigIO(this.#deps.runnerDir);
-    const machine = listGuardMachines(this.#deps.guardMachines, this.#deps.stateDir).find((m) => m.label === label);
-    if (machine === undefined) throw new Error(`the host has no ssh target for ${label}, so its runner-config.json is changed on that machine (dori runner setup)`);
+  /** Runner `label`'s ssh target and shell; `refusal` says what is changed on that machine instead when it has none. */
+  async #reach(label: string, refusal: string): Promise<{ readonly machine: GuardMachine; readonly kind: MachineKind }> {
+    if (!this.#sshTargets().some((m) => m.label === label)) throw new Error(`the host has no ssh target for ${label}, so ${refusal}`);
+    return this.#sshReach(label);
+  }
+
+  /** The runners the host reaches over ssh (config guardMachines and the machines `dori runner install` saved). */
+  #sshTargets(): GuardMachine[] {
+    return listGuardMachines(this.#deps.guardMachines, this.#deps.stateDir);
+  }
+
+  /** Runner `label`'s ssh target, which the host has, and its shell. */
+  async #sshReach(label: string): Promise<{ readonly machine: GuardMachine; readonly kind: MachineKind }> {
+    const machine = this.#sshTargets().find((m) => m.label === label)!;
     const kind = await machineKind(this.#deps.run, machine);
     if (!kind.ok) throw new Error(`${label} cannot be reached over ssh: ${kind.detail}`);
-    return remoteRunnerConfigIO(this.#deps.run, machine, kind.kind);
+    return { machine, kind: kind.kind };
+  }
+
+  async #io(label: string): Promise<RunnerConfigIO> {
+    if (label === HOST_MACHINE) return localRunnerConfigIO(this.#deps.runnerDir);
+    const { machine, kind } = await this.#reach(label, "its runner-config.json is changed on that machine (dori runner setup)");
+    return remoteRunnerConfigIO(this.#deps.run, machine, kind);
+  }
+
+  /**
+   * How `label`'s ~/.omo/omo.jsonc is reached: `runner` when it is a connected runner that reads and sets omo's category
+   * models itself (`q.machine.observe` `omoConfig`); else where it is read and written from here (the host's own file,
+   * or over ssh when the host has a target for that runner) and how its omo lists models (a string: why it cannot from
+   * here). A runner too old for it, or neither connected nor reachable over ssh, is refused.
+   */
+  async #omoIO(label: string): Promise<"runner" | { readonly io: OmoConfigIO; readonly omo: { readonly bin: string; readonly run: CommandRunner } | string }> {
+    if (label === HOST_MACHINE) {
+      return { io: localOmoConfigIO(this.#deps.home), omo: { bin: this.#deps.agentCommand[0] ?? "omo", run: omoCommandRunner(this.#run) } };
+    }
+    const connected = runnerViews(readRunnerRows(this.#deps.stateDir), this.#deps.now()).find((v) => v.label === label)?.state === "connected";
+    let unanswered: string | undefined;
+    if (connected) {
+      try {
+        if ((await this.#deps.runners.observeMachine(label)).omoConfig === true) return "runner";
+      } catch (e) {
+        unanswered = errorText(e);
+      }
+    }
+    if (!this.#sshTargets().some((m) => m.label === label)) {
+      if (!connected) throw new Error(`${label} is not connected and the host has no ssh target for it`);
+      throw new Error(unanswered ?? `the runner on ${label} cannot edit omo's category models yet; update it on that machine (dori update)`);
+    }
+    const { machine, kind } = await this.#sshReach(label);
+    return {
+      io: remoteOmoConfigIO(this.#deps.run, machine, kind),
+      omo: kind === "windows" ? "omo's models are not listed over ssh on a Windows machine yet" : { bin: "omo", run: sshCommandRunner(this.#deps.run, machine) },
+    };
+  }
+
+  /** Runner `label`'s view as `label`'s: its path there as `label:<path>`. */
+  #runnerView(label: string, view: OmoConfigView): OmoModelsView {
+    return { machine: label, ...view, where: `${label}:${view.where}` };
+  }
+
+  #listModels(label: string, omo: { readonly bin: string; readonly run: CommandRunner } | string): Promise<DoriModelList> {
+    if (typeof omo === "string") return Promise.resolve({ models: [], error: omo });
+    const at = this.#deps.now();
+    const cached = this.#models.get(label);
+    if (cached && at - cached.at < MODEL_CACHE_MS) return cached.list;
+    const listing = { at, list: listModels(omo.bin, omo.run) };
+    this.#models.set(label, listing);
+    void listing.list.then((r) => { if (r.error !== null && this.#models.get(label) === listing) this.#models.delete(label); });
+    return listing.list;
+  }
+
+  async #omoModels(label: string): Promise<OmoModelsView> {
+    const reach = await this.#omoIO(label);
+    if (reach === "runner") return this.#runnerView(label, await this.#deps.runners.omoConfig(label));
+    return { machine: label, ...(await readOmoView(reach.io, this.#listModels(label, reach.omo))) };
+  }
+
+  /** Sets `category`'s model ("" unsets its models) with `reasoning` ("" for none) in `label`'s omo.jsonc, that span alone. */
+  async #omoModelSet(label: string, category: string, model: string, reasoning: string): Promise<OmoModelsView> {
+    const reach = await this.#omoIO(label);
+    if (reach === "runner") {
+      try {
+        return this.#runnerView(label, await this.#deps.runners.omoConfigSet(label, { category, model, reasoning }));
+      } catch (e) {
+        // The runner's refusal names its own file (`<path>: ...`), or the rule its policy refused the change by.
+        if (!(e instanceof LaneOpsError) || e.code !== "LANE_OP_FAILED") throw e;
+        const detail = e.detail.replace(/^omo\.config\.set (RUNNER_CMD_FAILED )?/, "");
+        if (detail.startsWith("RUNNER_CMD_REJECTED jobs-denied")) {
+          throw new Error(`the runner on ${label} refuses changes from here (its runner-config.json sets jobs to deny)`);
+        }
+        throw new Error(`${label}:${detail}`);
+      }
+    }
+    await writeCategoryModel(reach.io, category, model, reasoning);
+    return { machine: label, ...(await readOmoView(reach.io, this.#listModels(label, reach.omo))) };
   }
 
   async #view(label: string, io: RunnerConfigIO): Promise<RunnerConfigView> {

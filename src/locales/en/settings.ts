@@ -714,6 +714,25 @@ export const settings = {
     savedApplied: "Saved. The runner applies it now, without a restart.",
     machineOnly: "Changed only on that machine, with dori runner setup.",
     machineOnlyKeys: (count: number) => `Changed only on that machine (${count})`,
+    /**
+     * A work computer's AI models by category: the model and reasoning level the AI agent tool gives each category of
+     * work it delegates, as its ~/.omo/omo.jsonc ({path}) sets them.
+     */
+    omoModels: {
+      title: "AI models by category",
+      listOf: (machine: string) => `AI model categories on ${machine}`,
+      loading: "Asking for the categories and the models this computer can run. This can take a while...",
+      intro: "The model the AI agent tool uses for each category of work it delegates. A category that is not set uses the tool's default.",
+      where: "{path}. A save changes only that category's models there, and keeps a copy of the previous file in the same folder.",
+      absent: "The file does not exist yet; saving a model creates it.",
+      added: "Other categories in this file",
+      reasoning: "Reasoning",
+      defaultLevel: "Default",
+      reasoningNeedsModel: "Pick a model first.",
+      fallbacks: (count: number) =>
+        `The file also lists ${count === 1 ? "a fallback model" : `${count} fallback models`} for this category. Saving here replaces the whole list with the model above.`,
+      saved: "Saved.",
+    },
     runnerAdded: (label: string) => `${label} is installed. It shows in the list once this server reaches it.`,
     add: {
       remoteNeeded:

@@ -63,6 +63,11 @@ const DAG = {
   }],
 };
 
+const OMO_VIEW = {
+  where: "/home/u/.omo/omo.jsonc", present: true, error: null, models: ["a/b"], modelsError: null,
+  categories: [{ category: "quick", model: "a/b", reasoning: "high", extraModels: 0, builtIn: true }],
+};
+
 const clock = () => { const c = { at: 1_000_000, now: () => c.at }; return c; };
 
 /** Runs one facade method against a recording RunnerCall answering every type. */
@@ -85,6 +90,7 @@ const ALL = {
     "tool.answer": verified({}),
     "tool.cancel": verified({}),
     "runner.upgrade": verified({ received: 6, installed: true }),
+    "omo.config.set": verified(OMO_VIEW),
   },
   queries: {
     "q.panes": () => ({ panes: [PANE] }),
@@ -96,6 +102,7 @@ const ALL = {
     "q.lane.files": () => ({}),
     "q.lane.dag": () => ({ dag: DAG }),
     "q.tool.job": () => TOOL_JOB,
+    "q.omo.config": () => OMO_VIEW,
     "q.lane.web-terminal": () => WEB_TERMINAL,
   },
 };
@@ -166,6 +173,9 @@ describe("laneOps: one runner call per method", () => {
     ["webTerminal", (o) => o.webTerminal({ key: "lane-a", runner: "box" }), { fn: "query", label: "box", type: "q.lane.web-terminal", body: { key: "lane-a" } }, WEB_TERMINAL],
     ["toolAnswer", (o) => o.toolAnswer("box", "job-1", "code"), { fn: "call", label: "box", type: "tool.answer", body: { job: "job-1", value: "code" } }, undefined],
     ["toolCancel", (o) => o.toolCancel("box", "job-1"), { fn: "call", label: "box", type: "tool.cancel", body: { job: "job-1" } }, undefined],
+    ["omoConfig", (o) => o.omoConfig("box"), { fn: "query", label: "box", type: "q.omo.config", body: {} }, OMO_VIEW],
+    ["omoConfigSet", (o) => o.omoConfigSet("box", { category: "quick", model: "a/b", reasoning: "high" }),
+      { fn: "call", label: "box", type: "omo.config.set", body: { category: "quick", model: "a/b", reasoning: "high" } }, OMO_VIEW],
     ["runnerUpgrade", (o) => o.runnerUpgrade("box", { sha256: "a".repeat(64), offset: 0, total: 6, data: "YnVuZGxl" }),
       { fn: "call", label: "box", type: "runner.upgrade", body: { sha256: "a".repeat(64), offset: 0, total: 6, data: "YnVuZGxl" } }, { received: 6, installed: true }],
   ];
@@ -347,6 +357,15 @@ describe("laneOps failures", () => {
     await expect(ops.panes()).rejects.toMatchObject({ code: "LANE_OP_FAILED", detail: "malformed q.result q.panes" });
     await expect(ops.inspect(local, {})).rejects.toMatchObject({ code: "LANE_OP_FAILED", detail: "malformed q.result q.lane.inspect" });
     await expect(ops.exists(undefined, ["/a", "/b"])).rejects.toMatchObject({ code: "LANE_OP_FAILED" });
+  });
+
+  test("a malformed omo config view is LANE_OP_FAILED, as a query result and as a command result", async () => {
+    const bad = { ...OMO_VIEW, categories: [{ category: "quick", model: 3 }] };
+    const ops = laneOps(recording({ queries: { "q.omo.config": () => bad }, calls: { "omo.config.set": verified(bad) } }), clock());
+    await expect(ops.omoConfig("box")).rejects.toMatchObject({ code: "LANE_OP_FAILED", detail: "malformed q.result q.omo.config" });
+    await expect(ops.omoConfigSet("box", { category: "quick", model: "", reasoning: "" })).rejects.toMatchObject({
+      code: "LANE_OP_FAILED", detail: "malformed cmd.result omo.config.set",
+    });
   });
 
   test("a malformed cmd.result is LANE_OP_FAILED", async () => {

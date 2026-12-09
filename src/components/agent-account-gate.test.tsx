@@ -21,7 +21,7 @@ const expired = (provider: MachineAccount) => signedIn(provider, { needsSignIn: 
 
 const host = (accounts: readonly MachineAccount[] | null, more: Partial<MachineRow> = {}): MachineRow => ({
   label: "local", name: null, state: "connected", version: "137aa4c", os: "linux", tools: { hc: "0.1.22", omo: "5.1.84" }, toolsError: null,
-  git: { git: "2.47.1", gh: "2.63.0", ghAuth: true }, jobsUnavailable: null, accounts, config: true, ...more,
+  git: { git: "2.47.1", gh: "2.63.0", ghAuth: true }, jobsUnavailable: null, accounts, config: true, omo: true, ...more,
 });
 const runner: MachineRow = { ...host([chatgpt]), label: "mac-mini", os: "darwin", config: false };
 const signIn: MachineJob = {

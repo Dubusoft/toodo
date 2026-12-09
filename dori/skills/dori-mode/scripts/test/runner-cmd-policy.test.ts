@@ -82,6 +82,15 @@ describe("runner command policy", () => {
     expect(rule(job(), { ...policy, jobs: "deny" })).toBe("jobs-denied");
   });
 
+  test("omo.config.set validates by schema and is refused under jobs deny, like tool.job", () => {
+    const set = (over: Record<string, unknown> = {}) => frame("omo.config.set", { category: "quick", model: "a/b", reasoning: "high", ...over });
+    expect(checkCommand(policy, set(), realpath).ok).toBe(true);
+    expect(rule(set(), { ...policy, jobs: "deny" })).toBe("jobs-denied");
+    expect(rule(frame("tool.job", { job: "j", tool: "omo", kind: "install" }), { ...policy, jobs: "deny" })).toBe("jobs-denied");
+    expect(rule(set({ reasoning: undefined }))).toBe("missing-field");
+    expect(rule(set({ path: "/etc/passwd" }))).toBe("unknown-field");
+  });
+
   test("proto 3 fields of lane.start pass; the retired target pane is refused as an unknown field", () => {
     expect(checkCommand(policy, start({ keywords: "ulw", session: "s1", heavySlots: 2, heavyMaxLoad: 7.5 }), realpath).ok).toBe(true);
     expect(rule(start({ target: { pane: "w1:p2" } }))).toBe("unknown-field");
