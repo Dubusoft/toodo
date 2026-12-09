@@ -29,11 +29,12 @@ type DagMessages = Messages["details"]["lane"]["dag"];
 type SubagentMessages = Messages["details"]["lane"]["subagents"];
 
 /**
- * A step's box, and the room between the columns (waves), between the runs' boxes, and between the steps of a column,
- * in pixels at zoom 1. A box is `STEP_WIDTH` wide. Its height is one for the whole lane (`layoutRuns`): the most room
- * any step's text needs as it wraps in the box (`stepTextHeight`), but never less than `MIN_STEP_LINES` lines, so that
- * every step is as tall and the columns line up. Lines are `STEP_LINE_HEIGHT` tall, and a box takes `STEP_PADDING` more
- * for its padding, border, and slack.
+ * A step's box, and the room between the columns (waves) of a run (`WAVE_GAP`), between the runs' boxes (`RUN_GAP`), and
+ * between the steps of a column, in pixels at zoom 1. `WAVE_GAP` is wider than `RUN_GAP` so that the edges from the
+ * steps of one wave into a step of the next have room to read between the waves' frames. A box is `STEP_WIDTH`
+ * wide. Its height is one for the whole lane (`layoutRuns`): the most room any step's text needs as it wraps in the box
+ * (`stepTextHeight`), but never less than `MIN_STEP_LINES` lines, so that every step is as tall and the columns line
+ * up. Lines are `STEP_LINE_HEIGHT` tall, and a box takes `STEP_PADDING` more for its padding, border, and slack.
  */
 const STEP_WIDTH = 256;
 const STEP_LINE_HEIGHT = 16;
@@ -67,7 +68,8 @@ const TEXT_SLACK = 1;
  */
 const UNIT_WIDTH = 6.5;
 const WRAP_WASTE_UNITS = 3;
-const COLUMN_GAP = 40;
+const WAVE_GAP = 96;
+const RUN_GAP = 40;
 const ROW_GAP = 12;
 /** The row above the columns where each wave's label sits, and the room around its label and steps, in pixels at zoom 1. */
 const WAVE_LABEL_HEIGHT = 20;
@@ -641,7 +643,7 @@ function layoutRuns(runs: readonly SupervisorDagRun[], now: number, t: DagMessag
   );
   const widths = sorted.map(({ columns, waves }) => {
     const inset = waves > 0 ? WAVE_INSET : 0;
-    return 2 * (RUN_INSET + inset) + Math.max(1, columns.length) * (STEP_WIDTH + COLUMN_GAP) - COLUMN_GAP;
+    return 2 * (RUN_INSET + inset) + Math.max(1, columns.length) * (STEP_WIDTH + WAVE_GAP) - WAVE_GAP;
   });
   const runTop = runTopOf(labels, widths, measure);
   // Waves take a row above the columns for their labels, and room around the columns. Every run keeps that room when
@@ -659,7 +661,7 @@ function layoutRuns(runs: readonly SupervisorDagRun[], now: number, t: DagMessag
     const { name } = labels[r];
     const width = widths[r];
     const inset = waves > 0 ? WAVE_INSET : 0;
-    const left = (x: number) => origin + RUN_INSET + x * (STEP_WIDTH + COLUMN_GAP);
+    const left = (x: number) => origin + RUN_INSET + x * (STEP_WIDTH + WAVE_GAP);
     const runBox: RunNode = {
       id: runNodeId(r),
       type: "run",
@@ -737,7 +739,7 @@ function layoutRuns(runs: readonly SupervisorDagRun[], now: number, t: DagMessag
       }),
     );
     laid.push({ run, name, steps: stepNodes.map((node) => node.data), waves, active });
-    origin += width + COLUMN_GAP;
+    origin += width + RUN_GAP;
   }
   const live = runs.map(isLive).lastIndexOf(true);
   return {
@@ -752,7 +754,7 @@ function layoutRuns(runs: readonly SupervisorDagRun[], now: number, t: DagMessag
     edges,
     runs: laid,
     focus: live === -1 ? runs.length - 1 : live,
-    width: origin - COLUMN_GAP,
+    width: origin - RUN_GAP,
     height,
   };
 }
