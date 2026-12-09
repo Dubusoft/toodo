@@ -241,7 +241,7 @@ describe("LaneDag", () => {
 
     expect(header().getByText("Waves 2, 3 of 3")).toBeInTheDocument();
     const current = document.querySelectorAll('[data-current="true"]');
-    expect(Array.from(current, (band) => band.getAttribute("data-wave"))).toEqual(["1", "2"]);
+    expect(Array.from(current, (label) => label.getAttribute("data-wave"))).toEqual(["1", "2"]);
     expect(screen.getByText("Wave 2 · 1/2")).toHaveAttribute("data-wave", "1");
     expect(screen.getByText("Wave 3 · 0/1")).toHaveAttribute("data-wave", "2");
   });
