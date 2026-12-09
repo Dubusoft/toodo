@@ -262,6 +262,21 @@ export const details = {
         skipped: "Skipped",
       },
     },
+    subagents: {
+      title: "Subagents",
+      summary: (running: number, total: number) => `${running} running · ${total} total`,
+      list: "Subagents of this lane",
+      state: {
+        pending: "Pending",
+        running: "Running",
+        paused: "Paused",
+        completed: "Completed",
+        error: "Failed",
+        cancelled: "Cancelled",
+        interrupted: "Interrupted",
+        lost: "Lost",
+      },
+    },
   },
   criterionState: {
     pending: "Pending",

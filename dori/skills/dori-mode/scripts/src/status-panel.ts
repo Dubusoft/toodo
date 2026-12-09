@@ -59,9 +59,12 @@ const message = (e: unknown): string => (e instanceof Error ? e.message : String
 const readDag = (dag: NonNullable<StatusPanelDeps["dag"]>, key: string): Promise<NonNullable<SupervisorLane["dag"]> | null> =>
   dag(key).then((value) => value ?? null, (e: unknown) => ({ error: message(e) }));
 
-/** What a push's dags are compared by: each working lane's runs, without the time they were written or a read's error. */
+/**
+ * What a push's dags are compared by: each working lane's runs and subagents, without the time they were written or a
+ * read's error.
+ */
 const dagPrint = (lanes: readonly (readonly [string, SupervisorLane["dag"]])[]): string =>
-  JSON.stringify(lanes.map(([key, dag]) => [key, dag && "runs" in dag ? dag.runs : null]));
+  JSON.stringify(lanes.map(([key, dag]) => [key, dag && "runs" in dag ? [dag.runs, dag.tasks ?? []] : null]));
 
 /** A runner as the panel shows it: its state, version and last machine sample. */
 const panelMachine = (runner: RunnerView): SupervisorMachine => {

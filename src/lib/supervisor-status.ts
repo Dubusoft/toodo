@@ -65,10 +65,42 @@ export type SupervisorDagRun = {
 };
 
 /**
- * A lane's workflow runs, newest last, and `at`, the epoch milliseconds the lane's omo last reported them. Empty `runs`
- * when its session has started none.
+ * A subagent a lane's omo session spawned outside its workflow runs (a `task` child that no workflow step runs), as
+ * omo's `omo.task.updated` reports it.
  */
-export type SupervisorLaneDag = { readonly at: number; readonly runs: readonly SupervisorDagRun[] };
+export type SupervisorLaneTask = {
+  /** omo's task id (`st_...`). */
+  readonly id: string;
+  /** The task's summary, or else its name, cut short. */
+  readonly label?: string;
+  /**
+   * The task's status as omo names it: `pending`, `running`, `paused`, `completed`, `error`, `cancelled`, `interrupted`
+   * or `lost`. A string, so a status a newer omo adds still reaches the app, which draws it as unknown.
+   */
+  readonly state: string;
+  /** ISO times the task was created and started, and the last time it changed once it settled. */
+  readonly createdAt?: string;
+  readonly startedAt?: string;
+  readonly completedAt?: string;
+  /** The error's message, cut short. */
+  readonly error?: string;
+  /** What runs it and its latest line of output, as for a workflow step (`SupervisorDagNode`). */
+  readonly category?: string;
+  readonly agent?: string;
+  readonly model?: string;
+  readonly output?: string;
+};
+
+/**
+ * A lane's workflow runs, newest last, and `at`, the epoch milliseconds the lane's omo last reported them. Empty `runs`
+ * when its session has started none. `tasks` are the subagents it spawned outside its runs, oldest first (at most
+ * LANE_DAG_MAX_TASKS, the newest); absent from an older bridge or runner.
+ */
+export type SupervisorLaneDag = {
+  readonly at: number;
+  readonly runs: readonly SupervisorDagRun[];
+  readonly tasks?: readonly SupervisorLaneTask[];
+};
 
 /** One open lane as the panel shows it. */
 export type SupervisorLane = {

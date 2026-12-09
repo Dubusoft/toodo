@@ -265,6 +265,21 @@ export const details: Partial<Messages["details"]> = {
         skipped: "건너뜀",
       },
     },
+    subagents: {
+      title: "서브에이전트",
+      summary: (running, total) => `실행 중 ${running} · 전체 ${total}`,
+      list: "이 레인의 서브에이전트",
+      state: {
+        pending: "대기 중",
+        running: "실행 중",
+        paused: "일시 중지됨",
+        completed: "완료",
+        error: "실패",
+        cancelled: "취소됨",
+        interrupted: "중단됨",
+        lost: "유실됨",
+      },
+    },
   },
   criterionState: {
     pending: "대기 중",

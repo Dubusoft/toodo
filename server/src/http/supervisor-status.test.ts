@@ -176,6 +176,10 @@ describe("supervisor status", () => {
     };
     expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, withDag(dag))).status).toBe(200);
     expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, withDag({ ...dag, runs: "invalid" }))).status).toBe(400);
+    const task = { id: "st_1", label: "Probe", state: "running", createdAt: "2026-12-08T01:00:00.000Z", category: "quick", model: "Claude X" };
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, withDag({ ...dag, tasks: [task] }))).status).toBe(200);
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, withDag({ ...dag, tasks: [{ id: "st_1" }] }))).status).toBe(400);
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, withDag({ ...dag, tasks: Array(13).fill(task) }))).status).toBe(400);
     expect(
       (await server.send("PUT", "/mcp/supervisor-status", AGENT, withDag({
         ...dag,

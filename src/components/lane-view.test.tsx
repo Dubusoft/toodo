@@ -7,7 +7,13 @@ import { LoneLane, TaskWithLane } from "@/components/lane-view";
 import { commands, type LaneTerminalCloseReason, type ManualLaneEndReply, type ManualLaneStartReply, type Task, type TaskId } from "@/lib/bindings";
 import { belowLg } from "@/lib/narrow";
 import { useStartTask } from "@/lib/queries";
-import type { SupervisorLane, SupervisorLaneStatus, SupervisorScreen, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
+import type {
+  SupervisorLane,
+  SupervisorLaneDag,
+  SupervisorLaneStatus,
+  SupervisorScreen,
+  SupervisorStatusSnapshot,
+} from "@/lib/supervisor-status";
 import { en } from "@/locales/en";
 import { FakeTerminal, FakeWebglAddon } from "@/test/fake-xterm";
 import { useSupervisorStatus } from "@/web/supervisor-status";
@@ -781,6 +787,40 @@ describe("LaneView screen", () => {
     expect(within(shown).getByText("ok")).toHaveStyle({ color: "#282c34", backgroundColor: "#ffffff" });
     expect([within(shown).getByText("한").style.display, within(shown).getByText("한").style.width]).toEqual(["inline-block", "2ch"]);
     expect(shown).not.toHaveTextContent("\x1b");
+  });
+});
+
+/** `snapshot()` with lane ap-7-1's workflow runs and subagents as its omo reported them, `dag`. */
+function reporting(dag: SupervisorLaneDag): SupervisorStatusSnapshot {
+  const shown = snapshot();
+  return { ...shown, lanes: shown.lanes.map((lane) => (lane.key === "ap-7-1" ? { ...lane, dag } : lane)) };
+}
+
+describe("LaneView workflow and subagents", () => {
+  // React Flow loads with the first lane workflow or subagents shown; load it once here, outside any test's wait.
+  beforeAll(() => import("@/components/lane-dag"));
+
+  it("shows a working lane's subagents without a workflow graph when its omo has run no workflow", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    const dag: SupervisorLaneDag = {
+      at: Date.now(),
+      runs: [],
+      tasks: [{ id: "st_1", label: "Survey the code", state: "running", agent: "explore", output: "Reading lane-view.tsx" }],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string) =>
+        path.startsWith("/api/lanes/") ? new Response("Toodo API: not found.\n", { status: 404 }) : streamOf(reporting(dag)),
+      ),
+    );
+    render(<Details task={7} />);
+    const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
+
+    expect(await lane.findByRole("button", { name: "Subagents" })).toHaveAttribute("aria-expanded", "true");
+    expect(within(lane.getByRole("list", { name: "Subagents of this lane" })).getByRole("listitem")).toHaveTextContent(
+      "Survey the code: Running, explore, Reading lane-view.tsx",
+    );
+    expect(lane.queryByRole("button", { name: "Workflow" })).toBeNull();
   });
 });
 

@@ -33,8 +33,9 @@ import { openLanes, useSupervisorStatus } from "@/web/supervisor-status";
 // xterm.js loads with the first lane terminal shown live or taken control of.
 const LaneWatch = lazy(() => import("@/components/lane-watch").then((module) => ({ default: module.LaneWatch })));
 const ManualTerminal = lazy(() => import("@/components/manual-terminal").then((module) => ({ default: module.ManualTerminal })));
-// React Flow loads with the first lane workflow shown.
+// React Flow loads with the first lane workflow shown, or the first lane subagents, drawn in a workflow step's box.
 const LaneDag = lazy(() => import("@/components/lane-dag").then((module) => ({ default: module.LaneDag })));
+const LaneSubagents = lazy(() => import("@/components/lane-dag").then((module) => ({ default: module.LaneSubagents })));
 
 /** The room a live terminal fits itself to: all its window (`ScreenSection`) has left under the title bar. */
 function LiveTerminalBox({ className, children }: { className?: string; children: ReactNode }) {
@@ -513,8 +514,9 @@ function LiveLaneScreen({
 
 /**
  * One lane as the Dori status snapshot shows it: its live status, machine, model and age, its last
- * progress line, its thread and pull request, its workflow runs while it works (`LaneDag`), and its terminal, live
- * until the lane closes (`LiveLaneScreen`), though the snapshot reads its recent screen only while it works.
+ * progress line, its thread and pull request, its workflow runs and the subagents its omo spawned outside them while
+ * it works (`LaneDag`, `LaneSubagents`), and its terminal, live until the lane closes (`LiveLaneScreen`), though the
+ * snapshot reads its recent screen only while it works.
  * The terminal's status line says how old the snapshot is: of the screen it read when that is what shows, of the
  * status otherwise; a stale snapshot or an error shows in its place, and beside the Live badge too, which states
  * no age.
@@ -522,8 +524,9 @@ function LiveLaneScreen({
  * this view follows it so (see `useSupervisorStatus`). A working lane's terminal can be typed into (`ManualLaneScreen`):
  * a web-manual lane's, or an autopilot lane's once the owner takes it over. `takeControl` takes control of a web-manual
  * lane's terminal as the view first shows it.
- * The view fills its container's height and does not scroll: the lane's facts, details and workflow keep their height
- * (a tall workflow scrolls within a share of the view), and the terminal's window takes the rest, its controls under it.
+ * The view fills its container's height and does not scroll: the lane's facts, details, workflow and subagents keep
+ * their height (a tall workflow or a long list of subagents scrolls within a share of the view), and the terminal's
+ * window takes the rest, its controls under it.
  */
 export function LaneView({
   laneKey,
@@ -573,11 +576,11 @@ export function LaneView({
     </p>
   );
   const recentScreen = working && lane.screen !== null && !("error" in lane.screen);
-  // A working lane's workflow runs, once its omo reported any; a read that failed shows nothing.
-  const dag =
-    working && lane.dag !== undefined && lane.dag !== null && !("error" in lane.dag) && lane.dag.runs.length > 0
-      ? lane.dag
-      : null;
+  // A working lane's workflow runs and the subagents its omo spawned outside them, once it reported any; a read that
+  // failed shows nothing.
+  const dag = working && lane.dag !== undefined && lane.dag !== null && !("error" in lane.dag) ? lane.dag : null;
+  const runs = dag !== null && dag.runs.length > 0;
+  const subagents = dag !== null && dag.tasks !== undefined && dag.tasks.length > 0;
   const updated = statusLine(stale ? panel.stale(snapshotAge) : (recentScreen ? t.screenAge : t.statusAge)(snapshotAge));
   const warning = stale || error !== null ? statusLine(stale ? panel.stale(snapshotAge) : null) : null;
   // The snapshot reads the screen of a working lane only.
@@ -636,12 +639,13 @@ export function LaneView({
           {lane.model !== null && <Fact label={t.model}>{lane.model}</Fact>}
         </dl>
       </details>
-      {dag !== null && (
+      {(runs || subagents) && (
         // At most a share of the view, and less when the terminal's window and its controls need the room, so a tall
-        // workflow scrolls in place rather than push the terminal out of the view.
-        <div className="max-h-[35%] min-h-0 overflow-y-auto [scrollbar-gutter:stable]">
+        // workflow or a long list of subagents scrolls in place rather than push the terminal out of the view.
+        <div className="flex max-h-[35%] min-h-0 flex-col gap-4 overflow-y-auto [scrollbar-gutter:stable]">
           <Suspense fallback={null}>
-            <LaneDag dag={dag} />
+            {runs && <LaneDag dag={dag} />}
+            {subagents && <LaneSubagents dag={dag} />}
           </Suspense>
         </div>
       )}

@@ -314,12 +314,20 @@ test("while a panel watches, a lane's changed runs are pushed on the next pass, 
   expect(server.calls).toHaveLength(3);
   expect(server.calls[2]?.body?.lanes[0]?.dag).toEqual({ at: AT + 6_000, runs: [run("completed")] });
 
-  now += 5_000;
-  await pass();
-  expect(server.calls).toHaveLength(3);
-  now += STATUS_PANEL_WATCHED_MS - 5_000;
+  // A change of the lane's subagents alone is pushed too.
+  const tasks = [{ id: "st_1", state: "running" }];
+  dag = { at: AT + 7_000, runs: [run("completed")], tasks } as typeof dag;
+  now += 1_000;
   await pass();
   expect(server.calls).toHaveLength(4);
+  expect(server.calls[3]?.body?.lanes[0]?.dag).toEqual({ at: AT + 7_000, runs: [run("completed")], tasks });
+
+  now += 5_000;
+  await pass();
+  expect(server.calls).toHaveLength(4);
+  now += STATUS_PANEL_WATCHED_MS - 5_000;
+  await pass();
+  expect(server.calls).toHaveLength(5);
 });
 
 test("a runner that joins or leaves is pushed on the next pass, ahead of the schedule", async () => {
