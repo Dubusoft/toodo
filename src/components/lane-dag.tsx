@@ -137,6 +137,19 @@ const runProgress = (run: SupervisorDagRun, t: DagMessages) =>
 /** Whether omo is still working through `run`: it is running, or paused to go on later. */
 const isLive = (run: SupervisorDagRun) => run.status === "running" || run.status === "paused";
 
+/**
+ * `run` with the status the graph draws it with. omo settles a run as failed or cancelled once, and a step it revives
+ * afterwards (`send` to a failed step) runs and completes without settling the run again: the run keeps that status
+ * with no step failed or cancelled any more, and a step skipped for the failure stays skipped. Such a run has got past
+ * its failure, so it is drawn by its steps: running while one of them runs or is scheduled, and completed once none
+ * is, its skipped steps still drawn as skipped and counted as not done in its progress.
+ */
+function shownRun(run: SupervisorDagRun): SupervisorDagRun {
+  const { failed = 0, cancelled = 0, running = 0, scheduled = 0 } = run.counts;
+  if ((run.status !== "failed" && run.status !== "cancelled") || failed + cancelled > 0) return run;
+  return { ...run, status: running + scheduled > 0 ? "running" : "completed" };
+}
+
 /** Whether the user asks for less motion: the edges into a running step then stay still. */
 const lessMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
@@ -702,7 +715,7 @@ export function LaneDag({ dag }: { dag: SupervisorLaneDag }) {
   const now = useNow();
   const graphId = useId();
   const [open, setOpen] = useState(true);
-  const layout = layoutRuns(dag.runs, now, t);
+  const layout = layoutRuns(dag.runs.map(shownRun), now, t);
   const { run, name, waves, active } = layout.runs[layout.focus];
   return (
     <div className="flex min-w-0 flex-col gap-2">
