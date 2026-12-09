@@ -416,6 +416,44 @@ describe("LaneDag", () => {
       expect(stepsOf("Polish")[3]).toBe("ship: Pending · waiting 3m 5s, after Build the view, survey");
     });
 
+    /** The height, in pixels, React Flow gives the node of the step box named `name`. */
+    const nodeHeight = (name: string) => Number.parseFloat(box(name)!.closest<HTMLElement>(".react-flow__node")!.style.height);
+
+    it("makes every step box as tall as the longest runner and output need, and keeps 76 pixels for short ones", () => {
+      const output = "Rendering the step boxes with their runner and the latest line of output wrapped in full ".repeat(2).slice(0, 160);
+      const wordy: SupervisorDagRun = {
+        ...shipping,
+        nodes: [
+          step("plan", "completed"),
+          step("build", "running", ["plan"], {
+            category: "unspecified-high",
+            model: "anthropic/claude-opus-4-5",
+            output,
+          }),
+          step("lint", "failed", ["plan"], { error: "2 lint errors" }),
+        ],
+      };
+      const { unmount } = render(<LaneDag dag={{ at: now, runs: [wordy] }} />);
+
+      expect(output).toHaveLength(160);
+      expect(nodeHeight("build")).toBeGreaterThan(76);
+      expect(nodeHeight("plan")).toBe(nodeHeight("build"));
+      expect(nodeHeight("lint")).toBe(nodeHeight("build"));
+      unmount();
+
+      const terse: SupervisorDagRun = {
+        ...shipping,
+        nodes: [
+          step("plan", "completed", [], { output: "Done" }),
+          step("build", "running", ["plan"], { agent: "explore", model: "openai/gpt-5.2", output: "Building" }),
+          step("lint", "failed", ["plan"]),
+        ],
+      };
+      render(<LaneDag dag={{ at: now, runs: [terse] }} />);
+
+      for (const name of ["plan", "build", "lint"]) expect(nodeHeight(name)).toBe(76);
+    });
+
     it("draws a step without a runner, times, or output in its two lines, as before", () => {
       render(<LaneDag dag={{ at: now, runs: [shipping] }} />);
 
