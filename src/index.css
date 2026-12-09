@@ -58,7 +58,8 @@
  * details, top to bottom, covering the list or timeline. The details then float no more
  * (`lane-view-open`): they dock against the window's right edge at full height, keeping their
  * width and the left edge that resizes it. The view layers as part of the details: a press or the
- * focus in it brings the details to the front, so the two lie above or below the chat together.
+ * focus in it brings the details to the front, so the two come in front of the chat together and,
+ * covering it whole, close it (`Chat` in `chat-panel.tsx`).
  * A lane alone, without a task, fills the window right of the sidebar by itself (`full` in
  * `details-sheet.tsx`).
  */
