@@ -240,6 +240,11 @@ export const details = {
         hours > 0 ? `${hours}h ${minutes}m` : minutes > 0 ? `${minutes}m ${seconds}s` : `${seconds}s`,
       waiting: (duration: string) => `waiting ${duration}`,
       category: (category: string) => `category:${category}`,
+      // How far a step's task has got, as its box's meta line says it: "24 turns · 70 tools · $1.23". A cost under a cent
+      // that is more than nothing reads "<$0.01" rather than "$0.00".
+      turns: (n: number) => `${n} ${n === 1 ? "turn" : "turns"}`,
+      toolCalls: (n: number) => `${n} ${n === 1 ? "tool" : "tools"}`,
+      cost: (usd: number) => (usd > 0 && usd < 0.01 ? "<$0.01" : `$${usd.toFixed(2)}`),
       after: (steps: string) => `after ${steps}`,
       wave: (n: number) => `Wave ${n}`,
       waveProgress: (waves: readonly number[], total: number) =>
