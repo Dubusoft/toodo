@@ -6,6 +6,7 @@ import {
   MANUAL_START_REQUEST_ID, type ManualLaneDiscard, type ManualLaneDiscardReply, type ManualLaneEnd, type ManualLaneEndReply, type ManualLaneStage, type ManualLaneStageReply,
 } from "../../../../../src/lib/api.ts";
 import { workspaceRepo } from "./autopilot-plan.ts";
+import { WorktreeInstallError } from "./worktree-install.ts";
 import { closeLane, type FlowDeps } from "./done-flow.ts";
 import { webTerminalGone } from "./lane-ops.ts";
 import type { LaunchInput } from "./launch.ts";
@@ -83,6 +84,8 @@ const closeCandidate = async (deps: FlowDeps, lane: Lane, why: string): Promise<
  * an earlier request is rebound to this request, so this request's discard closes it.
  */
 export const startManualLane = async (deps: ManualStartDeps, stage: ManualLaneStage): Promise<ManualLaneStageReply> => {
+  // The host stops waiting after 150s. Leave 55s for the 45s startup probe and reply.
+  const installBy = deps.clock.now() + 95_000;
   const { task, requestId } = stage;
   if (!Number.isSafeInteger(task) || task <= 0 || !MANUAL_START_REQUEST_ID.test(requestId)) return { outcome: "failed", detail: "the task id or request id is malformed" };
   const key = manualLaneKey(task, requestId);
@@ -115,8 +118,9 @@ export const startManualLane = async (deps: ManualStartDeps, stage: ManualLaneSt
       if (repo) {
         try {
           // reuse: a retried request of this key may already have made the worktree.
-          made = await createLaunchWorktree(deps, input, placed, { repo, base: await defaultWorktreeBase(deps, repo, input.done), reuse: true });
+          made = await createLaunchWorktree(deps, input, placed, { repo, base: await defaultWorktreeBase(deps, repo, input.done), reuse: true, installBy });
         } catch (e) {
+          if (e instanceof WorktreeInstallError) return { outcome: "failed", detail: e.message };
           return { outcome: "failed", detail: `${message(e)}; add a checkout of ${repo} to machine ${placed.target}'s runner (dori placement lists them) or clear the workspace repository, then start the task again` };
         }
         placed = { ...placed, cwd: made.path };

@@ -42,9 +42,21 @@ test("--worktree refuses an existing path before any git runs", async () => {
   expect(w.ops.some((o) => o.op === "git")).toBe(false);
 });
 
-test("--worktree with reuse returns an existing path as the worktree without running git", async () => {
+test("--worktree with reuse prepares dependencies in the existing path without running git", async () => {
   const { w, deps } = world(true);
   const made = await createLaunchWorktree(deps, input, placed, { repo: "acme/app", base: "origin/dev", reuse: true });
   expect(made).toEqual({ path: "/wt/app-k1", checkout: "/repos/app", line: "WORKTREE_REUSED k1 /wt/app-k1 (checkout /repos/app)" });
+  expect(w.ops.filter((o) => o.op === "worktreeJob").map((o) => o.args)).toEqual([{ cwd: made.path }]);
   expect(w.ops.some((o) => o.op === "git")).toBe(false);
+});
+
+test.each([true, false])("a Windows worktree proceeds without an install job (lockfile present: %s)", async (locked) => {
+  const { w, deps } = world(false);
+  const path = "C:\\wt\\app-k1";
+  const made = await createLaunchWorktree({ ...deps, runnerWorktreeRoot: () => "C:\\wt", ops: {
+    ...deps.ops, exists: async (_machine, paths) => paths.map((p) => locked && p === `${path}\\bun.lock`),
+  } }, input, placed, { repo: "app", base: "origin/dev" });
+  expect(made.path).toBe(path);
+  expect(made.installNote).toBe(locked ? `WORKTREE_INSTALL_SKIPPED k1 ${path}: no lane sandbox on Windows; install dependencies by hand` : undefined);
+  expect(w.ops.filter((o) => o.op === "worktreeJob")).toEqual([]);
 });

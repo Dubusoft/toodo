@@ -529,6 +529,7 @@ export const liveExecutorDeps = (
     makeWorktree: async (input, placed, repo, base) => {
       const made = await createLaunchWorktree(flow, input, placed, { repo, base, reuse: true });
       log(made.line);
+      if (made.installNote) log(made.installNote);
       return made.path;
     },
     readBrief: async (path) => {

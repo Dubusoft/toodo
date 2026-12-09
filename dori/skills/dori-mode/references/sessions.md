@@ -4,6 +4,14 @@ A lane is one agent session doing one job in its own hc terminal. You launch it,
 
 ## Launching
 
+Dori prepares dependencies **before starting the agent** in a launch worktree (explicit `--worktree`, an inferred repo, autopilot, or a web-manual workspace repo). `--cwd` leaves an existing directory under your control. The root gets `npm ci` for `package-lock.json`, or `bun install --frozen-lockfile` for `bun.lock`/`bun.lockb`. No supported root lockfile and no declaration means no install. Dori does not search subdirectories.
+
+To include other packages, commit `.dori-lane-install` at the repo root, with one worktree-relative directory per line. Blank lines and `#` comment lines are ignored. Each listed directory must be a real subdirectory with one supported package manager's lockfile. Installation runs root first, then in declaration order, even for a reused worktree: an incomplete `node_modules` never counts as success.
+
+On POSIX, setup runs inside a lane sandbox on the placed runner. The launcher uses Bun when Node is not on its PATH. Windows has no lane sandbox: when a worktree needs dependencies, Dori prints `WORKTREE_INSTALL_SKIPPED <key> <path>` with instructions to install them by hand and continues the launch without running an install job. A worktree that needs no setup emits no skip notice.
+
+On `LAUNCH_WORKTREE_INSTALL_FAILED`, no agent has started. Inspect the named worktree and manager error, fix the cause, and retry. A non-reusing CLI launch needs a new key or removal of the old worktree after inspection.
+
 ```sh
 dori launch fix-login --title "Fix the login redirect loop" \
   --brief ~/.toodo/state/briefs/fix-login.md --done "merged acme/app#412; closed acme/app#398" \
