@@ -277,6 +277,8 @@ export const details = {
       title: "Subagents",
       summary: (running: number, total: number) => `${running} running · ${total} total`,
       list: "Subagents of this lane",
+      // The tag on each subagent's box in the workflow graph, which tells it from a workflow step's box.
+      tag: "Subagent",
       state: {
         pending: "Pending",
         running: "Running",

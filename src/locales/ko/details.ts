@@ -278,6 +278,7 @@ export const details: Partial<Messages["details"]> = {
       title: "서브에이전트",
       summary: (running, total) => `실행 중 ${running} · 전체 ${total}`,
       list: "이 레인의 서브에이전트",
+      tag: "서브에이전트",
       state: {
         pending: "대기 중",
         running: "실행 중",

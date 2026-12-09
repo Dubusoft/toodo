@@ -46,9 +46,8 @@ import { openLanes, useSupervisorStatus } from "@/web/supervisor-status";
 // xterm.js loads with the first lane terminal shown live or taken control of.
 const LaneWatch = lazy(() => import("@/components/lane-watch").then((module) => ({ default: module.LaneWatch })));
 const ManualTerminal = lazy(() => import("@/components/manual-terminal").then((module) => ({ default: module.ManualTerminal })));
-// React Flow loads with the first lane workflow shown, or the first lane subagents, drawn in a workflow step's box.
+// React Flow loads with the first lane workflow shown: its workflow runs, or the subagents its omo spawned outside them.
 const LaneDag = lazy(() => import("@/components/lane-dag").then((module) => ({ default: module.LaneDag })));
-const LaneSubagents = lazy(() => import("@/components/lane-dag").then((module) => ({ default: module.LaneSubagents })));
 
 /** The room a live terminal fits itself to: all its window (`ScreenSection`) has left under the title bar. */
 function LiveTerminalBox({ className, children }: { className?: string; children: ReactNode }) {
@@ -622,11 +621,16 @@ function LiveLaneScreen({
   );
 }
 
+/** Whether a lane's workflow, `dag`, has anything to draw: a workflow run, or a subagent its omo spawned outside them. */
+function hasWorkflow(dag: SupervisorLaneDag): boolean {
+  return dag.runs.length > 0 || (dag.tasks?.length ?? 0) > 0;
+}
+
 /**
  * One lane as the Dori status snapshot shows it: its live status, machine, model and age, its last
- * progress line, its thread and pull request, its workflow runs and the subagents its omo spawned outside them, as
- * last reported and live while it works, whatever its status (`LaneDag`, `LaneSubagents`), and its terminal, live until the lane closes (`LiveLaneScreen`), though the
- * snapshot reads its recent screen only while it works.
+ * progress line, its thread and pull request, its workflow, its workflow runs and the subagents its omo spawned outside
+ * them drawn as one graph, as last reported and live while it works, whatever its status (`LaneDag`), and its terminal,
+ * live until the lane closes (`LiveLaneScreen`), though the snapshot reads its recent screen only while it works.
  * The terminal's status line says how old the snapshot is: of the screen it read when that is what shows, of the
  * status otherwise; a stale snapshot or an error shows in its place, and beside the Live badge too, which states
  * no age.
@@ -634,17 +638,17 @@ function LiveLaneScreen({
  * this view follows it so (see `useSupervisorStatus`). A working lane's terminal can be typed into (`ManualLaneScreen`):
  * a web-manual lane's, or an autopilot lane's once the owner takes it over. `takeControl` takes control of a web-manual
  * lane's terminal as the view first shows it.
- * The view fills its container's height and does not scroll: the lane's facts, details, workflow and subagents keep
- * their height (a tall workflow or a long list of subagents scrolls within a share of the view), and the terminal's
- * window takes the rest, its controls under it.
- * With a workflow or subagents to show beside the terminal, either panel can take the room of both. On a wide window
+ * The view fills its container's height and does not scroll: the lane's facts, details, and workflow keep their
+ * height (a tall workflow scrolls within a share of the view), and the terminal's window takes the rest, its controls
+ * under it.
+ * With a workflow to show beside the terminal, either panel can take the room of both. On a wide window
  * each panel's heading offers to maximize it and to restore both (`PanelControl`: a button at the heading's end, or a
  * double-click on it), and the panel maximized is kept in this browser (`toodo-lane-maximized`). On a narrow window
  * (`useNarrow`) a switch above them shows one panel at a time, at the view's full height: the terminal, unless the
  * workflow was chosen last in this browser (`toodo-lane-narrow-panel`). A workflow that takes the room fills it
- * (`LaneDag`'s `fill`), still scrolling past subagents taller than it. The terminal, while it does not show, stays
- * mounted, hidden, so that its watch and any control of it go on; the workflow is drawn only while it shows, as a
- * graph laid out with no room would have to fit itself to the room all over again once it shows.
+ * (`LaneDag`'s `fill`). The terminal, while it does not show, stays mounted, hidden, so that its watch and any control
+ * of it go on; the workflow is drawn only while it shows, as a graph laid out with no room would have to fit itself to
+ * the room all over again once it shows.
  */
 export function LaneView({
   laneKey,
@@ -697,14 +701,13 @@ export function LaneView({
     </p>
   );
   const recentScreen = working && lane.screen !== null && !("error" in lane.screen);
-  // A lane's workflow runs and the subagents its omo spawned outside them, once it reported any, whatever its status;
-  // a read that failed shows nothing.
-  const dag = lane.dag !== undefined && lane.dag !== null && !("error" in lane.dag) ? lane.dag : null;
-  const runs = dag !== null && dag.runs.length > 0;
-  const subagents = dag !== null && dag.tasks !== undefined && dag.tasks.length > 0;
-  // Beside a workflow, or subagents, the terminal can give up its room or take theirs: on a narrow window one panel shows
-  // at a time, the one chosen above them, and on a wide one either may be maximized.
-  const twoPanels = runs || subagents;
+  // A lane's workflow, its workflow runs and the subagents its omo spawned outside them, once it reported any of either,
+  // whatever its status; a read that failed shows nothing.
+  const dag =
+    lane.dag !== undefined && lane.dag !== null && !("error" in lane.dag) && hasWorkflow(lane.dag) ? lane.dag : null;
+  // Beside a workflow the terminal can give up its room or take the workflow's: on a narrow window one panel shows at a
+  // time, the one chosen above them, and on a wide one either may be maximized.
+  const twoPanels = dag !== null;
   const alone = !twoPanels ? null : narrow ? narrowPanel : maximized;
   /** What `panel`'s heading offers (`PanelControl`): nothing on a narrow window, which shows the panels one at a time. */
   const controlOf = (panel: LanePanel): PanelControl | null =>
@@ -790,25 +793,24 @@ export function LaneView({
           value={narrowPanel}
           onChange={showNarrow}
         >
-          <SegmentedControlItem value="workflow" label={runs ? t.dag.title : t.subagents.title} />
+          <SegmentedControlItem value="workflow" label={dag.runs.length > 0 ? t.dag.title : t.subagents.title} />
           <SegmentedControlItem value="terminal" label={t.terminal} />
         </SegmentedControl>
       )}
       {twoPanels && alone !== "terminal" && (
         <PanelControlContext.Provider value={controlOf("workflow")}>
           {/* At most a share of the view, and less when the terminal's window and its controls need the room, so a tall
-              workflow or a long list of subagents scrolls in place rather than push the terminal out of the view. Alone,
-              it takes the view's room, its workflow filling it. Positioned, so that it clips the screen reader's lists
-              of steps and subagents, which are positioned in it, whatever holds the view. */}
+              workflow scrolls in place rather than push the terminal out of the view. Alone, it takes the view's room,
+              its workflow filling it. Positioned, so that it clips the screen reader's lists of steps and subagents,
+              which are positioned in it, whatever holds the view. */}
           <div
             className={cn(
-              "relative flex min-h-0 flex-col gap-4 overflow-y-auto [scrollbar-gutter:stable]",
+              "relative flex min-h-0 flex-col overflow-y-auto [scrollbar-gutter:stable]",
               alone === "workflow" ? "flex-1" : "max-h-[35%]",
             )}
           >
             <Suspense fallback={null}>
-              {runs && <LaneDag dag={dag} fill={alone === "workflow"} />}
-              {subagents && <LaneSubagents dag={dag} />}
+              <LaneDag dag={dag} fill={alone === "workflow"} />
             </Suspense>
           </div>
         </PanelControlContext.Provider>
@@ -911,9 +913,10 @@ function LaneStartFailed({ error }: { error: Error }) {
 }
 
 /**
- * A closed lane's workflow runs and the subagents its omo spawned outside them, `dag`, as the lane last reported them,
- * read only: its key, a note that it is closed, and the graph and the subagents an open lane's view shows (`LaneDag`,
- * `LaneSubagents`), with no terminal and no controls. They take the view's height, scrolling within it.
+ * A closed lane's workflow, its workflow runs and the subagents its omo spawned outside them, `dag`, which holds at
+ * least one of either (`useSavedLaneDag`), as the lane last reported them, read only: its key, a note that it is
+ * closed, and the graph an open lane's view shows (`LaneDag`), with no terminal and no controls. The graph takes the
+ * view's height, scrolling within it.
  */
 function ClosedLane({ laneKey, dag }: { laneKey: string; dag: SupervisorLaneDag }) {
   const t = useMessages().details.lane;
@@ -923,10 +926,9 @@ function ClosedLane({ laneKey, dag }: { laneKey: string; dag: SupervisorLaneDag 
         <h4 className="font-medium wrap-anywhere">{laneKey}</h4>
         <p className="break-words-keep text-muted-foreground">{t.closedNote}</p>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto [scrollbar-gutter:stable]">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-gutter:stable]">
         <Suspense fallback={null}>
-          {dag.runs.length > 0 && <LaneDag dag={dag} />}
-          {dag.tasks !== undefined && dag.tasks.length > 0 && <LaneSubagents dag={dag} />}
+          <LaneDag dag={dag} />
         </Suspense>
       </div>
     </section>
@@ -984,7 +986,7 @@ function useSavedLaneDag(task: TaskId): { laneKey: string; dag: SupervisorLaneDa
     })),
   });
   const dag = saved?.data ?? null;
-  if (newest === null || dag === null || (dag.runs.length === 0 && (dag.tasks ?? []).length === 0)) return null;
+  if (newest === null || dag === null || !hasWorkflow(dag)) return null;
   return { laneKey: newest.laneKey, dag };
 }
 

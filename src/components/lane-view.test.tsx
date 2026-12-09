@@ -862,7 +862,7 @@ describe("LaneView workflow and subagents", () => {
   // React Flow loads with the first lane workflow or subagents shown; load it once here, outside any test's wait.
   beforeAll(() => import("@/components/lane-dag"));
 
-  it("shows a working lane's subagents without a workflow graph when its omo has run no workflow", async () => {
+  it("draws a working lane's subagents in its graph, headed Subagents, when its omo has run no workflow", async () => {
     localStorage.setItem("toodo-server-token", "secret");
     const dag: SupervisorLaneDag = {
       at: Date.now(),
@@ -874,9 +874,11 @@ describe("LaneView workflow and subagents", () => {
     const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
 
     expect(await lane.findByRole("button", { name: "Subagents" })).toHaveAttribute("aria-expanded", "true");
+    expect(lane.getByText("Survey the code").closest(".react-flow__node-subagent")).not.toBeNull();
     expect(within(lane.getByRole("list", { name: "Subagents of this lane" })).getByRole("listitem")).toHaveTextContent(
       "Survey the code: Running, explore, Reading lane-view.tsx",
     );
+    expect(lane.getByRole("button", { name: "Maximize subagents" })).toHaveAttribute("aria-pressed", "false");
     expect(lane.queryByRole("button", { name: "Workflow" })).toBeNull();
   });
 
@@ -1067,7 +1069,10 @@ describe("TaskWithLane of a closed lane", () => {
     fireEvent.click(laneTab);
     const lane = within(within(screen.getByRole("tabpanel", { name: "Lane" })).getByRole("region", { name: "Lane ap-9-1" }));
     expect(lane.getByText(en.details.lane.closedNote)).toBeInTheDocument();
-    expect(await lane.findByRole("button", { name: "Subagents" })).toBeInTheDocument();
+    // Its run and its subagent are drawn in one graph, under the workflow's heading alone.
+    expect(await lane.findByRole("button", { name: "Workflow" })).toBeInTheDocument();
+    expect(lane.getByRole("list", { name: "Subagents of this lane" })).toBeInTheDocument();
+    expect(lane.queryByRole("button", { name: "Subagents" })).toBeNull();
   });
 
   it("gives an open lane of the task the saved workflow's place, and offers that again once the lane closes", async () => {
