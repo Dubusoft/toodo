@@ -197,6 +197,7 @@ export const details: Partial<Messages["details"]> = {
     screenAge: (age) => `${age} 전 화면`,
     statusAge: (age) => `${age} 전 상태`,
     gone: "이 레인은 더 이상 열려 있지 않습니다.",
+    closedNote: "이 레인은 닫혔습니다. 레인이 마지막으로 보고한 워크플로입니다.",
     preparing: "이 태스크의 레인을 시작하는 중...",
     preparingHint: "레인이 작업을 시작하면 여기서 터미널이 열립니다.",
     startFailed: (reason) => `레인이 시작되지 않았습니다: ${reason}`,

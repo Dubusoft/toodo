@@ -4,9 +4,17 @@ import { fireEvent, render as renderBare, screen, within } from "@testing-librar
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { LaneWatch } from "@/components/lane-watch";
 import { LoneLane, TaskWithLane } from "@/components/lane-view";
-import { commands, type LaneTerminalCloseReason, type ManualLaneEndReply, type ManualLaneStartReply, type Task, type TaskId } from "@/lib/bindings";
+import {
+  commands,
+  type ChatAttachment,
+  type LaneTerminalCloseReason,
+  type ManualLaneEndReply,
+  type ManualLaneStartReply,
+  type Task,
+  type TaskId,
+} from "@/lib/bindings";
 import { belowLg } from "@/lib/narrow";
-import { useStartTask } from "@/lib/queries";
+import { useStartTask, useTaskAttachments } from "@/lib/queries";
 import type {
   SupervisorLane,
   SupervisorLaneDag,
@@ -54,6 +62,31 @@ function streamOf(snapshot: SupervisorStatusSnapshot): Response {
   );
 }
 
+/**
+ * The files attached to the task as the server lists them, and the content of each by id: none, unless a test saves a
+ * closed lane's workflow there as the supervisor does (`saveWorkflow`).
+ */
+const taskFiles: { list: ChatAttachment[]; contents: Record<number, string> } = { list: [], contents: {} };
+
+/** Saves `dag` on the task as file `id`, as the supervisor saves the workflow lane `laneKey` last reported as it closes. */
+function saveWorkflow(id: number, laneKey: string, dag: SupervisorLaneDag) {
+  const content = JSON.stringify(dag);
+  taskFiles.list.push({ id, name: `lane-dag-${laneKey}.json`, contentType: "application/json", size: content.length });
+  taskFiles.contents[id] = content;
+}
+
+/**
+ * Answers a request for the task's files, or for the content of one of them, from `taskFiles`, as a task's lane view
+ * reads its closed lanes' saved workflows; `undefined` for any other request.
+ */
+function taskFilesReply(path: string): Response | undefined {
+  if (path === "/api/rpc/list_task_attachments") return Response.json(taskFiles.list);
+  const id = /^\/api\/chat\/attachments\/(\d+)$/.exec(path)?.[1];
+  if (id === undefined) return undefined;
+  const content = taskFiles.contents[Number(id)];
+  return content === undefined ? new Response("Toodo API: not found.\n", { status: 404 }) : new Response(content);
+}
+
 type LaneScreen = SupervisorScreen | { error: string };
 
 const snapshot = (screen: LaneScreen = { text: "$ npm test" }, at = Date.now()): SupervisorStatusSnapshot => ({
@@ -85,8 +118,9 @@ function listed(status: SupervisorLaneStatus): SupervisorStatusSnapshot {
 }
 
 /**
- * Serves the status stream with `snapshot(screen)`, and refuses to let a lane be watched live, as a server that cannot
- * do so answers; returns the paths of the status requests and of the watches asked for.
+ * Serves the status stream with `snapshot(screen)` and the task's files (`taskFiles`), and refuses to let a lane be
+ * watched live, as a server that cannot do so answers; returns the paths of the status requests and of the watches
+ * asked for.
  */
 function followStatusRecordingPaths(screen?: LaneScreen, at?: number): { paths: string[]; watches: string[] } {
   const paths: string[] = [];
@@ -94,6 +128,8 @@ function followStatusRecordingPaths(screen?: LaneScreen, at?: number): { paths: 
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: string) => {
+      const files = taskFilesReply(path);
+      if (files !== undefined) return files;
       if (path.startsWith("/api/lanes/")) {
         watches.push(path);
         return new Response("Toodo API: not found.\n", { status: 404 });
@@ -126,6 +162,8 @@ function narrowWindow() {
 
 afterEach(() => {
   liveWatch.on = false;
+  taskFiles.list = [];
+  taskFiles.contents = {};
   vi.unstubAllGlobals();
   localStorage.clear();
 });
@@ -298,9 +336,10 @@ const startedLane: SupervisorLane = {
 
 /**
  * Signs in and serves the status stream, which starts with no lane and sends each snapshot `publish` is given; answers
- * task 7's web Start once `answer` is called, refuses a watch, answers a request for control with `controls` in turn,
- * then with a lease whose stream stays open, saying it attached on `readyControl` and closing on `closeControl`, and
- * answers End lane with `ends` in turn, then as a lane that ended. Returns the control, action and end requests made.
+ * task 7's web Start once `answer` is called, serves the task's files (`taskFiles`), refuses a watch, answers a request
+ * for control with `controls` in turn, then with a lease whose stream stays open, saying it attached on `readyControl`
+ * and closing on `closeControl`, and answers End lane with `ends` in turn, then as a lane that ended. Returns the
+ * control, action and end requests made.
  */
 function serveStart({ ends = [], controls: replies = [] }: { ends?: Response[]; controls?: Response[] } = {}) {
   localStorage.setItem("toodo-server-token", "secret");
@@ -331,6 +370,8 @@ function serveStart({ ends = [], controls: replies = [] }: { ends?: Response[]; 
           }),
           { status: 200, headers: { "content-type": "text/event-stream" } },
         );
+      const files = taskFilesReply(path);
+      if (files !== undefined) return files;
       if (path.startsWith("/api/supervisor/status")) {
         return open((stream) => {
           streams.add(stream);
@@ -809,8 +850,10 @@ describe("LaneView workflow and subagents", () => {
     };
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (path: string) =>
-        path.startsWith("/api/lanes/") ? new Response("Toodo API: not found.\n", { status: 404 }) : streamOf(reporting(dag)),
+      vi.fn(
+        async (path: string) =>
+          taskFilesReply(path) ??
+          (path.startsWith("/api/lanes/") ? new Response("Toodo API: not found.\n", { status: 404 }) : streamOf(reporting(dag))),
       ),
     );
     render(<Details task={7} />);
@@ -848,14 +891,137 @@ describe("LaneView workflow and subagents", () => {
     };
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (path: string) =>
-        path.startsWith("/api/lanes/") ? new Response("Toodo API: not found.\n", { status: 404 }) : streamOf(claimed),
+      vi.fn(
+        async (path: string) =>
+          taskFilesReply(path) ??
+          (path.startsWith("/api/lanes/") ? new Response("Toodo API: not found.\n", { status: 404 }) : streamOf(claimed)),
       ),
     );
     render(<Details task={7} />);
     const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
 
     expect(await lane.findByRole("button", { name: "Workflow" })).toBeInTheDocument();
+  });
+});
+
+/** The workflow a closed lane last reported, as the supervisor saves it on the lane's task: a run done and a subagent. */
+const lastWorkflow: SupervisorLaneDag = {
+  at: Date.now() - 60 * 60_000,
+  runs: [
+    {
+      runId: "dag_1",
+      name: "Ship it",
+      status: "completed",
+      createdAt: "2026-12-08T01:06:13.112Z",
+      updatedAt: "2026-12-08T01:06:43.464Z",
+      completedAt: "2026-12-08T01:06:43.464Z",
+      counts: { total: 1, completed: 1 },
+      nodes: [{ id: "build", state: "completed", dependsOn: [], attempt: 1 }],
+      waves: [["build"]],
+    },
+  ],
+  tasks: [{ id: "st_1", label: "Survey the code", state: "completed", agent: "explore", output: "Read lane-view.tsx" }],
+};
+
+/** Says how many files task `task` has once the server listed them, from the list its lane view reads as well. */
+function FilesListed({ task }: { task: number }) {
+  const files = useTaskAttachments(task as TaskId);
+  return files.data === undefined ? null : <p>{files.data.length} files listed</p>;
+}
+
+describe("TaskWithLane of a closed lane", () => {
+  // React Flow loads with the first lane workflow or subagents shown; load it once here, outside any test's wait.
+  beforeAll(() => import("@/components/lane-dag"));
+
+  it("offers the workflow the task's closed lane saved, read only, showing it only once asked", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    const { paths, watches } = followStatusRecordingPaths();
+    // The task's lane ran before, saving a workflow then too: the newest saved shows.
+    saveWorkflow(3, "ap-9-0", {
+      at: Date.now() - 2 * 60 * 60_000,
+      runs: [],
+      tasks: [{ id: "st_0", label: "Earlier survey", state: "completed" }],
+    });
+    saveWorkflow(5, "ap-9-1", lastWorkflow);
+    render(<Details task={9} />);
+
+    // From lg up its view starts closed, so that a finished task does not cover the window.
+    const show = await screen.findByRole("button", { name: "Show lane details" });
+    expect(screen.queryByRole("complementary")).toBeNull();
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.getByText("task details")).toBeVisible();
+
+    fireEvent.click(show);
+    const panel = await screen.findByRole("complementary", { name: "Lane ap-9-1" });
+    const lane = within(within(panel).getByRole("region", { name: "Lane ap-9-1" }));
+    expect(lane.getByText(en.details.lane.closedNote)).toBeInTheDocument();
+    expect(await lane.findByRole("button", { name: "Workflow" })).toBeInTheDocument();
+    expect(within(lane.getByRole("list", { name: "Subagents of this lane" })).getByRole("listitem")).toHaveTextContent(
+      "Survey the code: Completed, explore, Read lane-view.tsx",
+    );
+    expect(lane.queryByText(/Earlier survey/)).toBeNull();
+    // Read only: no terminal is watched, nor the status for the screens a closed lane has none of.
+    expect(watches).toEqual([]);
+    expect(paths).toEqual(["/api/supervisor/status?watch=0"]);
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Close lane" }));
+    expect(screen.queryByRole("complementary")).toBeNull();
+    expect(screen.getByRole("button", { name: "Show lane details" })).toBeInTheDocument();
+  });
+
+  it("below lg offers the saved workflow in a Lane tab, opening on the Task tab", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    narrowWindow();
+    followStatusRecordingPaths();
+    saveWorkflow(5, "ap-9-1", lastWorkflow);
+    render(<Details task={9} />);
+    const laneTab = await screen.findByRole("tab", { name: "Lane" });
+    expect(screen.getByRole("tab", { name: "Task" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("task details")).toBeVisible();
+
+    fireEvent.click(laneTab);
+    const lane = within(within(screen.getByRole("tabpanel", { name: "Lane" })).getByRole("region", { name: "Lane ap-9-1" }));
+    expect(lane.getByText(en.details.lane.closedNote)).toBeInTheDocument();
+    expect(await lane.findByRole("button", { name: "Subagents" })).toBeInTheDocument();
+  });
+
+  it("gives an open lane of the task the saved workflow's place, and offers that again once the lane closes", async () => {
+    const server = serveStart();
+    saveWorkflow(4, "ap-7-0", lastWorkflow);
+    render(<Details task={7} />);
+    expect(await screen.findByRole("button", { name: "Show lane details" })).toBeInTheDocument();
+
+    // A lane opens for the task: its view shows at once, in the saved workflow's place.
+    server.publish(snapshot());
+    const panel = await screen.findByRole("complementary", { name: "Lane ap-7-1" });
+    expect(within(panel).getByText("writing the view")).toBeInTheDocument();
+    expect(within(panel).queryByText(en.details.lane.closedNote)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Show lane details" })).toBeNull();
+
+    // Once it closes, the saved workflow is offered again, its view closed.
+    server.publish(listed("closed"));
+    expect(await screen.findByRole("button", { name: "Show lane details" })).toBeInTheDocument();
+    expect(screen.queryByRole("complementary")).toBeNull();
+  });
+
+  it("shows nothing beside a task none of whose files is a saved workflow", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    followStatusRecordingPaths();
+    taskFiles.list = [
+      { id: 2, name: "report.md", contentType: "text/markdown", size: 2048 },
+      { id: 3, name: "lane-dag-ap-9-1.md", contentType: "text/markdown", size: 64 },
+    ];
+    render(
+      <>
+        <FilesListed task={9} />
+        <Details task={9} />
+      </>,
+    );
+    // Its lane view reads the same list, so once the files are listed it has read them too.
+    await screen.findByText("2 files listed");
+    expect(screen.queryByRole("button", { name: "Show lane details" })).toBeNull();
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.queryByRole("complementary")).toBeNull();
   });
 });
 
@@ -1118,8 +1284,9 @@ describe("LaneWatch on the alternate screen", () => {
 });
 
 /**
- * Signs in and serves the status stream with lane ap-7-1 working, and grants each watch of it a lease of its own whose
- * stream stays open until `send` writes to it; returns the watches asked for and the streams opened.
+ * Signs in and serves the status stream with lane ap-7-1 working and the task's files (`taskFiles`), and grants each
+ * watch of it a lease of its own whose stream stays open until `send` writes to it; returns the watches asked for and
+ * the streams opened.
  */
 function serveWatches() {
   localStorage.setItem("toodo-server-token", "secret");
@@ -1128,6 +1295,8 @@ function serveWatches() {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: string, init: RequestInit = {}) => {
+      const files = taskFilesReply(path);
+      if (files !== undefined) return files;
       if (path.startsWith("/api/supervisor/status")) return streamOf(snapshot());
       if (path.endsWith("/actions")) return new Response(null, { status: 204 });
       if (path.endsWith("/watch")) {
