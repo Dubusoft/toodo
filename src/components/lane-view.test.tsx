@@ -822,6 +822,41 @@ describe("LaneView workflow and subagents", () => {
     );
     expect(lane.queryByRole("button", { name: "Workflow" })).toBeNull();
   });
+
+  it("keeps a done-claimed lane's workflow graph", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    const dag: SupervisorLaneDag = {
+      at: Date.now(),
+      runs: [
+        {
+          runId: "dag_1",
+          name: "Ship it",
+          status: "completed",
+          createdAt: "2026-12-08T01:06:13.112Z",
+          updatedAt: "2026-12-08T01:06:43.464Z",
+          completedAt: "2026-12-08T01:06:43.464Z",
+          counts: { total: 1, completed: 1 },
+          nodes: [{ id: "build", state: "completed", dependsOn: [], attempt: 1 }],
+          waves: [["build"]],
+        },
+      ],
+    };
+    const shown = reporting(dag);
+    const claimed: SupervisorStatusSnapshot = {
+      ...shown,
+      lanes: shown.lanes.map((lane) => (lane.key === "ap-7-1" ? { ...lane, status: "done-claimed", screen: null } : lane)),
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string) =>
+        path.startsWith("/api/lanes/") ? new Response("Toodo API: not found.\n", { status: 404 }) : streamOf(claimed),
+      ),
+    );
+    render(<Details task={7} />);
+    const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
+
+    expect(await lane.findByRole("button", { name: "Workflow" })).toBeInTheDocument();
+  });
 });
 
 describe("LaneView status line", () => {

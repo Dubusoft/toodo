@@ -877,8 +877,8 @@ function FoldHeading({ title, open, controls, onToggle }: { title: string; open:
 }
 
 /**
- * A working lane's workflow (mass-ulw) runs, `dag`, which holds at least one, drawn live as one graph: each run in a box
- * of its own, oldest first, with a labeled column for each of its waves and the waves it is working on set apart
+ * A lane's workflow (mass-ulw) runs, `dag`, which holds at least one, as it last reported them (live while it works),
+ * drawn as one graph: each run in a box of its own, oldest first, with a labeled column for each of its waves and the waves it is working on set apart
  * while it is running or paused (`RunGraph`). Above it a line says the name, status, and progress of the run in
  * focus, the newest one running or paused, else the newest, which of its waves it is working on when it has more than
  * one, and how long ago the lane reported its runs; when the graph is wider than its panel, those waves, or that run's
@@ -1021,8 +1021,8 @@ const subagentGrid = {
 };
 
 /**
- * The subagents a working lane's omo session spawned outside its workflow runs, `dag.tasks`, which holds at least one,
- * oldest first: each in a box as a workflow step's is drawn (`StepBox`), filling a cell of a grid of columns a step's
+ * The subagents a lane's omo session spawned outside its workflow runs, `dag.tasks`, which holds at least one, as it
+ * last reported them (live while it works), oldest first: each in a box as a workflow step's is drawn (`StepBox`), filling a cell of a grid of columns a step's
  * box wide (`subagentGrid`). Its heading says how many of them run, out of how many, and how long ago the lane reported
  * them when it has no workflow runs, whose graph says that (`LaneDag`). The boxes are drawn for the eye: a list the
  * screen reader reads says the same of each. They fold away under the heading, which keeps its line.

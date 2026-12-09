@@ -10,9 +10,11 @@
 // carries the shared cache file as it stands (no usage call), so a panel that opens shows usage from the snapshot the
 // core replays, and the pass that hears of the panel pushes a full snapshot at once, off the usual schedule.
 //
-// The working lanes' workflow runs (`dag`, read from their runners with `q.lane.dag`) ride with their screens. So that a
-// graph follows its lane within one pass, a watched pass that is not otherwise due reads them again and pushes at once
-// when any lane's runs differ from what the last push carried (the runs alone: a rewrite with the same runs is no change).
+// Every listed lane's workflow runs (`dag`, read from their runners with `q.lane.dag`) ride with the snapshot while a
+// panel is open, whatever the lane's status: a lane's DAG file lasts until the lane closes, so a lane that claimed done
+// or paused keeps its last graph (the screens stay working-only). So that a graph follows its lane within one pass, a
+// watched pass that is not otherwise due reads them again and pushes at once when any lane's runs differ from what the
+// last push carried (the runs alone: a rewrite with the same runs is no change).
 import type { SupervisorLane, SupervisorLaneDag, SupervisorMachine, SupervisorScreen, SupervisorStatusSnapshot, SupervisorStatusWatchers } from "../../../../../src/lib/supervisor-status.ts";
 import { quotaAccounts, quotaReportText, type UsageLookup } from "./claude-quota.ts";
 import type { QuotaPeek } from "./quota-cache.ts";
@@ -42,7 +44,7 @@ export type StatusPanelDeps = {
   readonly cachedQuota: QuotaPeek;
   /** The last STATUS_PANEL_SCREEN_LINES lines of a working lane's terminal, with their colors when its runner reads them. */
   readonly screen: (key: string) => Promise<SupervisorScreen>;
-  /** A working lane's workflow runs (lane-ops.ts `dag`), undefined when it has none; without it no lane carries `dag`. */
+  /** An open lane's workflow runs (lane-ops.ts `dag`), undefined when it has none; without it no lane carries `dag`. */
   readonly dag?: (key: string) => Promise<SupervisorLaneDag | undefined>;
   /**
    * The runners' labels, read each pass: when they differ from the last push's, the pass pushes at once, so the app's
@@ -60,7 +62,7 @@ const readDag = (dag: NonNullable<StatusPanelDeps["dag"]>, key: string): Promise
   dag(key).then((value) => value ?? null, (e: unknown) => ({ error: message(e) }));
 
 /**
- * What a push's dags are compared by: each working lane's runs and subagents, without the time they were written or a
+ * What a push's dags are compared by: each listed lane's runs and subagents, without the time they were written or a
  * read's error.
  */
 const dagPrint = (lanes: readonly (readonly [string, SupervisorLane["dag"]])[]): string =>
@@ -88,8 +90,8 @@ const panelMachine = (runner: RunnerView): SupervisorMachine => {
 
 /**
  * The snapshot of now: the status pages, every open lane with its status, and the runner machines always; the quota
- * as last cached (null while nothing is) when not `watched`, and a live quota read and the working lanes' screens and
- * dags, taken together, when it is.
+ * as last cached (null while nothing is) when not `watched`, and a live quota read, the working lanes' screens, and
+ * every lane's dag, taken together, when it is.
  */
 export const collectPanel = async (deps: StatusPanelDeps, watched: boolean): Promise<SupervisorStatusSnapshot> => {
   const status = await deps.status();
@@ -101,10 +103,9 @@ export const collectPanel = async (deps: StatusPanelDeps, watched: boolean): Pro
     : deps.quota(AbortSignal.timeout(QUOTA_TIMEOUT_MS)).then(panelQuota, (e: unknown) => ({ error: message(e) }));
   const open = [...status.lanes.map((lane) => ({ ...lane, status: "working" as const })), ...(status.otherLanes ?? [])];
   const lanes = Promise.all(open.map(async (lane): Promise<SupervisorLane> => {
-    const live = watched && lane.status === "working";
     const [screen, dag] = await Promise.all([
-      live ? deps.screen(lane.key).catch((e: unknown) => ({ error: message(e) })) : null,
-      live && deps.dag ? readDag(deps.dag, lane.key) : null,
+      watched && lane.status === "working" ? deps.screen(lane.key).catch((e: unknown) => ({ error: message(e) })) : null,
+      watched && deps.dag ? readDag(deps.dag, lane.key) : null,
     ]);
     return {
       key: lane.key,
@@ -135,7 +136,7 @@ export const statusPanelPass = (deps: StatusPanelDeps): (() => Promise<void>) =>
   let lastPush = Number.NEGATIVE_INFINITY;
   let pushedMachines: string | undefined;
   let pushedWatched = false;
-  // The working lanes of the last watched push and their dags' print; undefined after an unwatched push or without `dag`.
+  // The listed lanes of the last watched push and their dags' print; undefined after an unwatched push or without `dag`.
   let dagLanes: readonly string[] = [];
   let pushedDags: string | undefined;
   let failure: string | undefined;
@@ -154,7 +155,7 @@ export const statusPanelPass = (deps: StatusPanelDeps): (() => Promise<void>) =>
     return reply.watchers;
   };
 
-  /** Whether a working lane's runs changed since the last watched push (a failed read counts as none). */
+  /** Whether a listed lane's runs changed since the last watched push (a failed read counts as none). */
   const dagsMoved = async (): Promise<boolean> => {
     const dag = deps.dag;
     if (!dag || watchers === 0 || pushedDags === undefined) return false;
@@ -179,9 +180,8 @@ export const statusPanelPass = (deps: StatusPanelDeps): (() => Promise<void>) =>
         pushedMachines = machines;
         pushedWatched = watchers > 0;
         const snapshot = await collectPanel(deps, pushedWatched);
-        const working = snapshot.lanes.filter((lane) => lane.status === "working");
-        dagLanes = working.map((lane) => lane.key);
-        pushedDags = pushedWatched && deps.dag ? dagPrint(working.map((lane) => [lane.key, lane.dag])) : undefined;
+        dagLanes = snapshot.lanes.map((lane) => lane.key);
+        pushedDags = pushedWatched && deps.dag ? dagPrint(snapshot.lanes.map((lane) => [lane.key, lane.dag])) : undefined;
         watchers = await call(token, "PUT", JSON.stringify(snapshot));
       };
       await push();
