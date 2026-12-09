@@ -188,6 +188,42 @@ describe("LaneDag", () => {
     expect(header().getByText("1/3 done")).toBeInTheDocument();
   });
 
+  it("draws a run omo still calls failed by its steps once its failed step was revived", () => {
+    // omo keeps the run failed after `send` revives its failed step, and the step skipped for the failure stays skipped.
+    const revived: SupervisorDagRun = {
+      runId: "dag_9",
+      name: "Export",
+      status: "failed",
+      createdAt: "2026-12-08T02:10:00.000Z",
+      updatedAt: "2026-12-08T02:40:00.000Z",
+      completedAt: "2026-12-08T02:20:00.000Z",
+      counts: { total: 3, running: 1, completed: 1, failed: 0, cancelled: 0, skipped: 1 },
+      nodes: [step("build", "completed"), step("test", "running", ["build"]), step("integrate", "skipped", ["test"])],
+      waves: [["build"], ["test"], ["integrate"]],
+    };
+    const { rerender } = render(<LaneDag dag={{ at: Date.now(), runs: [probe, revived] }} />);
+
+    expect(header().getByText("Export")).toBeInTheDocument();
+    expect(header().getByText("Running")).toBeInTheDocument();
+    expect(document.querySelector('[data-current="true"]')).toHaveAttribute("data-wave", "1");
+
+    const settled = {
+      ...revived,
+      counts: { ...revived.counts, running: 0, completed: 2 },
+      nodes: [step("build", "completed"), step("test", "completed", ["build"]), step("integrate", "skipped", ["test"])],
+    };
+    rerender(<LaneDag dag={{ at: Date.now(), runs: [probe, settled] }} />);
+
+    expect(header().getByText("Completed")).toBeInTheDocument();
+    expect(header().getByText("2/3 done")).toBeInTheDocument();
+    expect(document.querySelector('[data-run="1"]')).toHaveTextContent("ExportCompleted2/3 done");
+    expect(box("integrate")).toHaveAttribute("data-state", "skipped");
+
+    rerender(<LaneDag dag={{ at: Date.now(), runs: [probe, { ...settled, counts: { ...settled.counts, failed: 1, completed: 1 } }] }} />);
+
+    expect(header().getByText("Failed")).toBeInTheDocument();
+  });
+
   it("labels each wave's column with its completed steps and sets apart the wave a running run is at", () => {
     render(<LaneDag dag={{ at: Date.now(), runs: [releasing] }} />);
 
