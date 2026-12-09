@@ -151,7 +151,7 @@ function AccountRow({ machine, account, replacesOAuth, busy, t }: {
  * none is signed in, or a sign-in omo can no longer use, with its Sign in again button. Every other provider, signed
  * in or not, is in one disclosure, open only while none is signed in.
  */
-function AgentAccounts({ row, busy, t }: { row: MachineRow; busy: boolean; t: Texts }) {
+export function AgentAccounts({ row, busy, t }: { row: MachineRow; busy: boolean; t: Texts }) {
   const accounts = row.accounts;
   if (accounts === null) return <p className="text-muted-foreground">{t.loginsUnknown}</p>;
   const oauthSignedIn = new Set(accounts.filter((a) => a.authType === "oauth" && a.configured).map((a) => a.id));
@@ -387,7 +387,8 @@ function SignInBox({ job, signIn, t }: { job: MachineJob; signIn: SignInPrompt; 
   );
 }
 
-function MachineJobCard({ job, t }: { job: MachineJob; t: Texts }) {
+/** One job as a list item: what it does and where, its state, its log, and, while it runs, its Stop button and what a sign-in asks. */
+export function MachineJobCard({ job, t }: { job: MachineJob; t: Texts }) {
   const title =
     job.kind === "login" ? t.jobTitle.login(job.provider?.name ?? t.toolNames.omo)
     : job.kind === "runner" ? t.jobTitle.runner(job.machine)
