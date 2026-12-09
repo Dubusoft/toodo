@@ -77,9 +77,9 @@ for await (const bytes of Bun.stdin.stream()) {
         if (rpc.method !== "terminal.attach" || typeof observe !== "boolean" ||
             rpc.params.history !== (wheel ? 0 : ${LANE_TERMINAL_SCROLLBACK_LINES}) ||
             (wheel && rpc.params.resumed !== true) ||
-            (mode === "observe-only" && !observe) ||
+            (mode === "observe-only" && !observe && !wheel) ||
             (observe && (rpc.params.resize_notifications !== true || rpc.params.resumed !== true ||
-              rpc.params.cols !== 80 || rpc.params.rows !== 24))) process.exit(4);
+              !Number.isInteger(rpc.params.cols) || !Number.isInteger(rpc.params.rows)))) process.exit(4);
       }
       const result = get ? (mode === "wrong-label" ? {...facts, labels: {}} : facts)
         : {channel: 7, terminal: mode === "changed-label" ? {...facts, labels: {}} :
@@ -106,7 +106,7 @@ for await (const bytes of Bun.stdin.stream()) {
         process.stdout.write(Buffer.concat([paint, reply, secondPaint.subarray(0, 4)]));
       }
     } else if (ch === 7) {
-      if (wheel) tell({ kind, text: data.toString() });
+      if (wheel || kind === 3 || kind === 0) tell({ kind, text: data.toString(), ...(kind === 3 ? { size: [data.readUInt16LE(0), data.readUInt16LE(2)] } : {}) });
       if (kind === 2) process.exit(0);
       if (wheel) continue;
       if (observe && (kind === 0 || kind === 3)) process.exit(5);
@@ -164,7 +164,7 @@ const setup = async (options: { lane?: Lane; mode?: string; binding?: string; no
   // `hold` delays a connection the test is not ready for; `connections` are the opened connections in order.
   const control: { hold?: () => Promise<void> } = {};
   const connections: HcTerminalConnection[] = [];
-  type Report = { attach?: { cols: number; rows: number }; kind?: number; text?: string };
+  type Report = { attach?: { cols: number; rows: number }; kind?: number; text?: string; size?: number[] };
   const reports: Report[] = [];
   const reportListeners = new Set<() => void>();
   const partial = new WeakMap<object, string>();
@@ -455,8 +455,7 @@ test("watches an autopilot lane without attestation and emits sizes before their
   expect(await f.terminals.handle({ op: "credit", lease: watch.lease, through: 14 })).toEqual({ ok: true });
   expect(await f.terminals.handle({ op: "input", lease: watch.lease, seq: 1, bytes: new Uint8Array([120]) }))
     .toMatchObject({ ok: false, code: "stale" });
-  expect(await f.terminals.handle({ op: "resize", lease: watch.lease, seq: 1, cols: 90, rows: 30 }))
-    .toMatchObject({ ok: false, code: "stale" });
+  expect(await f.terminals.handle({ op: "resize", lease: watch.lease, seq: 1, cols: 90, rows: 30 })).toEqual({ ok: true });
   f.terminals.closeAll();
   expect(f.output.at(-1)).toEqual({ type: "end", lease: watch.lease, reason: "lost" });
 });
@@ -506,7 +505,7 @@ test("watches a remote autopilot lane through the bound hc machine", async () =>
   const paint = bound.next((event) => text(event) === "replacement");
   expect(await bound.terminals.handle(watch)).toEqual({ ok: true });
   await paint;
-  expect(bound.machines).toEqual(["mini"]);
+  expect(bound.machines).toEqual(["mini", "mini"]);
 });
 
 const screenSetup = async (lane: Lane = { ...manual, runner: "remote", webManual: undefined, task: undefined }) => {
@@ -673,15 +672,15 @@ const watchAlternate = async (f: Setup, request: Omit<typeof watch, "lease"> & {
 };
 const wheelData = (reports: Setup["reports"]) => reports.filter((report) => report.kind === 0).map((report) => report.text);
 
-test("scrolls a watch switched to the alternate screen across two chunks through one wheel-only attach at the pane size", async () => {
+test("scrolls a watch switched to the alternate screen across two chunks through one watch control at the room size", async () => {
   const f = await setup({ mode: "alt" });
   await watchAlternate(f);
   expect(await f.terminals.handle(scroll(-3))).toEqual({ ok: true });
   expect(await f.terminals.handle(scroll(2))).toEqual({ ok: true });
   await f.reported((reports) => wheelData(reports).length === 2);
   expect(wheelData(f.reports)).toEqual([wheelUp.repeat(3), wheelDown.repeat(2)]);
-  // Attached once, at the size hc last notified (not the browser's 80x24), and never resized.
-  expect(f.reports.filter((report) => report.attach)).toEqual([{ attach: { cols: 101, rows: 33 } }]);
+  // Scrolling does not change the size set by the room.
+  expect(f.reports.filter((report) => report.attach)).toEqual([{ attach: { cols: 80, rows: 24 } }]);
   expect(f.reports.some((report) => report.kind === 3)).toBe(false);
   expect(f.connects()).toBe(2);
 });
@@ -692,7 +691,7 @@ test("refuses to scroll a watch whose pane shows the main screen", async () => {
   expect(await f.terminals.handle(watch)).toEqual({ ok: true });
   await painted;
   expect(await f.terminals.handle(scroll(-1))).toMatchObject({ ok: false, code: "not-eligible" });
-  expect(f.connects()).toBe(1);
+  expect(f.connects()).toBe(2);
 });
 
 test("a lane's manual writer turns the wheel for its watches, and a writer lease cannot scroll", async () => {
@@ -711,23 +710,27 @@ test.each([0, 1.5, Number.NaN, LANE_WATCH_SCROLL_MAX_LINES + 1, -LANE_WATCH_SCRO
     const f = await setup({ mode: "alt" });
     await watchAlternate(f);
     expect(await f.terminals.handle(scroll(lines))).toMatchObject({ ok: false, code: "unavailable" });
-    expect(f.connects()).toBe(1);
+    expect(f.connects()).toBe(2);
   },
 );
 
-test("refuses a scroll as busy while the lane's scroller is still opening", async () => {
+test("a writer reservation cancels a watch control still opening", async () => {
   const f = await setup({ mode: "alt" });
-  await watchAlternate(f);
   const entered = Promise.withResolvers<void>();
   const gate = Promise.withResolvers<void>();
-  f.control.hold = () => { entered.resolve(); return gate.promise; };
-  const first = f.terminals.handle(scroll(-LANE_WATCH_SCROLL_MAX_LINES));
+  f.control.hold = async () => {
+    if (f.connects() === 2) { entered.resolve(); await gate.promise; }
+  };
+  const watching = f.terminals.handle(watch);
   await entered.promise;
-  expect(await f.terminals.handle(scroll(-1))).toMatchObject({ ok: false, code: "busy" });
+  const writerConnected = Promise.withResolvers<void>();
+  f.control.hold = async () => { writerConnected.resolve(); };
+  const writing = f.terminals.handle(attach);
+  await writerConnected.promise;
   gate.resolve();
-  expect(await first).toEqual({ ok: true });
-  await f.reported((reports) => wheelData(reports).length === 1);
-  expect(wheelData(f.reports)).toEqual([wheelUp.repeat(LANE_WATCH_SCROLL_MAX_LINES)]);
+  expect(await watching).toEqual({ ok: true });
+  expect(await writing).toEqual({ ok: true });
+  expect(f.reports.filter(report => report.attach)).toEqual([]);
 });
 
 test("closes the lane's scroller when its last watch ends", async () => {
@@ -735,7 +738,7 @@ test("closes the lane's scroller when its last watch ends", async () => {
   await watchAlternate(f);
   await watchAlternate(f, { ...watch, lease: "second" });
   expect(await f.terminals.handle(scroll(-1))).toEqual({ ok: true });
-  const scroller = f.connections[2];
+  const scroller = f.connections[1];
   if (!scroller) throw new Error("The scroll opened no hc connection");
   let ended = false;
   scroller.onEnd(() => { ended = true; });
@@ -743,4 +746,35 @@ test("closes the lane's scroller when its last watch ends", async () => {
   expect(ended).toBe(false);
   expect(await f.terminals.handle({ op: "close", lease: "second" })).toEqual({ ok: true });
   expect(ended).toBe(true);
+});
+
+test("only the last settled watch sizes the pane, with RESIZE frames and no DATA; a released writer keeps its size", async () => {
+  const f = await setup();
+  const phone = { ...watch, lease: "phone", cols: 42, rows: 36 };
+  expect(await f.terminals.handle(watch)).toEqual({ ok: true });
+  expect(await f.terminals.handle(phone)).toEqual({ ok: true });
+  const resize = (lease: string, seq: number, cols: number, rows: number) => f.terminals.handle({ op: "resize", lease, seq, cols, rows });
+  const expectSize = (cols: number, rows: number) => f.reported(reports => reports.some(r => r.size?.[0] === cols && r.size[1] === rows));
+  await expectSize(42, 36);
+  expect(await Promise.all([resize(watch.lease, 1, 95, 30), resize(phone.lease, 1, 49, 40)])).toEqual([{ ok: true }, { ok: true }]);
+  await expectSize(49, 40);
+  expect(await f.terminals.handle({ ...attach, cols: 112, rows: 45 })).toEqual({ ok: true });
+  await expectSize(112, 45);
+  expect(await resize(phone.lease, 2, 41, 26)).toEqual({ ok: true });
+  expect(await resize(attach.lease, 1, 125, 48)).toEqual({ ok: true });
+  await expectSize(125, 48);
+  const writerConnection = f.connections.at(-1);
+  let detached = false;
+  writerConnection?.onEnd(() => { detached = true; });
+  expect(await f.terminals.handle({ op: "close", lease: attach.lease })).toEqual({ ok: true });
+  expect(detached).toBe(false);
+  expect(await f.input(2, "revoked input")).toMatchObject({ ok: false, code: "stale" });
+  expect(await resize(watch.lease, 2, 101, 34)).toEqual({ ok: true });
+  await expectSize(101, 34);
+  expect(f.reports.flatMap(r => r.attach ? [r.attach] : [])).toEqual([{ cols: 80, rows: 24 }]);
+  expect(f.reports.flatMap(r => r.size ? [r.size] : [])).toEqual([[42, 36], [49, 40], [112, 45], [125, 48], [101, 34]]);
+  expect(wheelData(f.reports)).toEqual([]);
+  await f.terminals.handle({ op: "close", lease: phone.lease });
+  await f.terminals.handle({ op: "close", lease: watch.lease });
+  expect(detached).toBe(true);
 });

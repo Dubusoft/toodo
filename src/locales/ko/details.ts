@@ -170,6 +170,7 @@ export const details: Partial<Messages["details"]> = {
     pullRequest: "PR",
     screen: "화면",
     live: "실시간",
+    watchOnly: "보기 전용",
     liveScreenOf: (key) => `${key} 실시간 화면`,
     reconnect: "다시 연결",
     watchRetrying: {

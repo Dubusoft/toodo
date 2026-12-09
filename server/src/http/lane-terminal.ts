@@ -7,12 +7,13 @@
 // no task links: the supervisor treats the lane as a web-manual one while that writer stays attached and hands it back
 // to its automatic flow once the writer detaches, and it alone decides whether the lane can be taken over.
 // `POST /api/lanes/:key/terminal/watch` reserves a watch-only viewer of any open lane's hc terminal instead (autopilot
-// or manual): its ticket opens the same stream, which then carries the lane terminal's `size` too, and its actions only
-// credit or close; it never types, resizes, or blocks the writer. The core runs no lane and no terminal itself: the
-// host hands each request to the supervisor Worker (`LaneBridge`), which checks the lane can take a writer before one
-// attaches (a web-manual lane, or an autopilot lane it can hand over, answering `not-eligible` otherwise), and that it
-// has an hc pane before a watcher does. A lane whose runner has no hc machine mapping (a Windows runner) is watched
-// through its runner's screen reads, repainted about once a second; it gets no writer.
+// or manual): its ticket opens the same stream, which then carries the lane terminal's `size` too, and its actions
+// resize, scroll, credit or close. It never types or blocks the writer: the supervisor ignores its resizes while a
+// writer holds the lane. The core runs no lane and no terminal itself: the host hands each request to the supervisor
+// Worker (`LaneBridge`), which checks the lane can take a writer before one attaches (a web-manual lane, or an
+// autopilot lane it can hand over, answering `not-eligible` otherwise), and that it has an hc pane before a watcher
+// does. A lane whose runner has no hc machine mapping (a Windows runner) is watched through its runner's screen reads,
+// repainted about once a second; it gets no writer.
 //
 // Only the owner writes: the shared web token from this machine, or an active full device from any connection
 // (relayed included); read-only devices are refused on every writer route, the stream
@@ -604,7 +605,7 @@ export class LaneRoutes {
     }
     const { action, bytes } = parsed;
     if (lease.mode === "watch") {
-      if (action.type === "input" || action.type === "resize") return text(403, "Toodo API: a watch-only terminal takes no input.\n", NO_STORE);
+      if (action.type === "input") return text(403, "Toodo API: a watch-only terminal takes no input.\n", NO_STORE);
     } else if (action.type === "scroll") {
       return text(403, "Toodo API: a writer scrolls through its own input.\n", NO_STORE);
     } else if (!this.#writable(key)) {

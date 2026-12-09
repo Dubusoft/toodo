@@ -166,6 +166,7 @@ export const details = {
     pullRequest: "Pull request",
     screen: "Screen",
     live: "Live",
+    watchOnly: "Watch only",
     liveScreenOf: (key: string) => `Live screen of ${key}`,
     reconnect: "Reconnect",
     watchRetrying: {

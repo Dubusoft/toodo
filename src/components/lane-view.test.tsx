@@ -2,7 +2,6 @@ import { useEffect, useState, type ReactElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render as renderBare, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { LANE_SCROLLBACK } from "@/components/lane-xterm";
 import { LaneWatch } from "@/components/lane-watch";
 import { LoneLane, TaskWithLane } from "@/components/lane-view";
 import { commands, type LaneTerminalCloseReason, type ManualLaneEndReply, type ManualLaneStartReply, type Task, type TaskId } from "@/lib/bindings";
@@ -786,15 +785,19 @@ describe("LaneView screen", () => {
 });
 
 describe("LaneView status line", () => {
+  // xterm.js loads with the first lane terminal shown; load it once here, outside any test's wait.
+  beforeAll(() => import("@/components/lane-watch"));
+
   const ageText = /^(Updated|Screen as of|Status as of)/;
 
-  it("shows only the Live badge, with no age, while the stream is live and the status fresh", async () => {
+  it("shows the Live badge and that the view only watches, with no age, while the stream is live and the status fresh", async () => {
     localStorage.setItem("toodo-server-token", "secret");
     liveWatch.on = true;
     followStatusRecordingPaths();
     render(<Details task={7} />);
     const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
     expect(await lane.findByText("Live")).toBeInTheDocument();
+    expect(lane.getByText(en.details.lane.watchOnly)).toBeInTheDocument();
     expect(lane.queryByText(ageText)).toBeNull();
     expect(lane.queryByText(/^Dori has not reported/)).toBeNull();
   });
@@ -820,6 +823,19 @@ describe("LaneView status line", () => {
     expect(await lane.findByText(/^Screen as of .* ago$/)).toBeInTheDocument();
   });
 
+  it("marks the recent screen as connecting, beside its age, until the watch goes live", async () => {
+    const watch = serveWatches();
+    render(<Details task={7} />);
+    const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
+    await vi.waitFor(() => expect(watch.streams).toHaveLength(1));
+    expect(lane.getByText(en.details.lane.connecting)).toBeInTheDocument();
+    expect(lane.getByText(/^Screen as of .* ago$/)).toBeInTheDocument();
+
+    watch.send({ type: "ready" });
+    expect(await lane.findByText("Live")).toBeInTheDocument();
+    expect(lane.queryByText(en.details.lane.connecting)).toBeNull();
+  });
+
   it("labels the age of a screen not yet read as the status's", async () => {
     localStorage.setItem("toodo-server-token", "secret");
     followStatusRecordingPaths({ error: "no pane" });
@@ -840,44 +856,7 @@ describe("LaneView status line", () => {
   });
 });
 
-describe("LaneWatch history", () => {
-  it("leaves the wheel to the room and maps the room's scroll position to scrollback", () => {
-    localStorage.setItem("toodo-server-token", "secret");
-    followStatusRecordingPaths();
-    render(<LaneWatch laneKey="ap-7-1" label="Live screen" onReady={() => {}} onEnd={() => {}} />);
-    const terminal = FakeTerminal.last;
-    const view = screen.getByRole("group", { name: "Live screen" });
-    const room = view.parentElement;
-    if (terminal === undefined || room === null) throw new Error("Missing live terminal room");
-    expect(terminal.options.scrollback).toBe(LANE_SCROLLBACK);
-
-    const terminalScreen = document.createElement("div");
-    terminalScreen.className = "xterm-screen";
-    vi.spyOn(terminalScreen, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 240));
-    const innerWheel = vi.fn();
-    terminalScreen.addEventListener("wheel", innerWheel);
-    view.append(terminalScreen);
-    terminal.buffer.active.baseY = 40;
-    terminal.buffer.active.viewportY = 40;
-    terminal.write(new Uint8Array(), () => {});
-    expect(room.scrollTop).toBe(400);
-
-    expect(fireEvent.wheel(terminalScreen, { deltaY: -3, deltaMode: WheelEvent.DOM_DELTA_LINE })).toBe(true);
-    expect(innerWheel).not.toHaveBeenCalled();
-    room.scrollTop = 374;
-    fireEvent.scroll(room);
-    expect(terminal.buffer.active.viewportY).toBe(37);
-    expect(room.scrollTop).toBe(374);
-
-    room.scrollTop = 450;
-    fireEvent.scroll(room);
-    expect(terminal.buffer.active.viewportY).toBe(40);
-    terminal.buffer.active.baseY = 42;
-    terminal.buffer.active.viewportY = 42;
-    terminal.write(new Uint8Array(), () => {});
-    expect(room.scrollTop).toBe(470);
-  });
-
+describe("LaneWatch", () => {
   it("measures its cell again once its font loaded, unless it was closed first", async () => {
     localStorage.setItem("toodo-server-token", "secret");
     followStatusRecordingPaths();
@@ -921,40 +900,11 @@ describe("LaneWatch history", () => {
   });
 });
 
-describe("LaneWatch font", () => {
-  it("draws the lane's screen in the largest font that fits the room's width, growing past its own font", async () => {
-    const { streams, send } = serveWatches();
-    render(<LaneWatch laneKey="ap-7-1" label="Live screen" onReady={() => {}} onEnd={() => {}} />);
-    const terminal = FakeTerminal.last;
-    const view = screen.getByRole("group", { name: "Live screen" });
-    const room = view.parentElement;
-    if (terminal === undefined || room === null) throw new Error("Missing live terminal room");
-    Object.defineProperty(room, "clientWidth", { configurable: true, value: 656 });
-    // A cell is a whole number of pixels, three fifths of the font, as a monospace font draws at one device pixel per CSS pixel.
-    const terminalScreen = document.createElement("div");
-    terminalScreen.className = "xterm-screen";
-    vi.spyOn(terminalScreen, "getBoundingClientRect").mockImplementation(
-      () => new DOMRect(0, 0, terminal.cols * Math.floor(0.6 * Number(terminal.options.fontSize)), 240),
-    );
-    view.append(terminalScreen);
-    await vi.waitFor(() => expect(streams).toHaveLength(1));
-
-    send({ type: "size", cols: 82, rows: 24 });
-    await vi.waitFor(() => expect(terminal.cols).toBe(82));
-    // 8-pixel cells fill the 656 pixels; the 9-pixel cells of a 15-pixel font would overflow them.
-    expect(terminal.options.fontSize).toBe(14.75);
-
-    send({ type: "size", cols: 200, rows: 50 });
-    await vi.waitFor(() => expect(terminal.cols).toBe(200));
-    expect(terminal.options.fontSize).toBe(7);
-  });
-});
-
 describe("LaneWatch on the alternate screen", () => {
   /**
    * Shows lane ap-7-1's watch with a drawn screen of ten-pixel lines once its lease is granted, its scroll actions
-   * answered by `reply`; returns the terminal, its screen and room, the lines of each scroll posted, and how often the
-   * watch ended.
+   * answered by `reply`; returns the terminal, its screen, the lines of each scroll posted, and how often the watch
+   * ended.
    */
   async function watchScrolls(reply: () => Response | Promise<Response> = () => new Response(null, { status: 204 })) {
     localStorage.setItem("toodo-server-token", "secret");
@@ -984,15 +934,14 @@ describe("LaneWatch on the alternate screen", () => {
     render(<LaneWatch laneKey="ap-7-1" label="Live screen" onReady={() => {}} onEnd={onEnd} />);
     const terminal = FakeTerminal.last;
     const view = screen.getByRole("group", { name: "Live screen" });
-    const room = view.parentElement;
-    if (terminal === undefined || room === null) throw new Error("Missing live terminal room");
+    if (terminal === undefined) throw new Error("Missing live terminal");
     const terminalScreen = document.createElement("div");
     terminalScreen.className = "xterm-screen";
     vi.spyOn(terminalScreen, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 240));
     view.append(terminalScreen);
     // The stream is asked for once the lease was granted, and so its session exists.
     await vi.waitFor(() => expect(streams).toBe(1));
-    return { terminal, terminalScreen, room, scrolls, onEnd };
+    return { terminal, terminalScreen, scrolls, onEnd };
   }
 
   const wheel = (target: Element, deltaY: number, deltaX = 0) =>
@@ -1024,28 +973,6 @@ describe("LaneWatch on the alternate screen", () => {
     terminal.switchBuffer("normal");
     expect(wheel(terminalScreen, -3)).toBe(true);
     expect(scrolls).toEqual([-3, 1, 1]);
-  });
-
-  it("lets the room reveal a screen taller than it before the wheel scrolls the agent's history", async () => {
-    const { terminal, terminalScreen, room, scrolls } = await watchScrolls();
-    Object.defineProperty(room, "clientHeight", { configurable: true, value: 200 });
-    Object.defineProperty(room, "scrollHeight", { configurable: true, value: 300 });
-    terminal.switchBuffer("alternate");
-
-    room.scrollTop = 40;
-    expect(wheel(terminalScreen, -3)).toBe(true);
-    expect(wheel(terminalScreen, 3)).toBe(true);
-    expect(scrolls).toEqual([]);
-
-    room.scrollTop = 0;
-    expect(wheel(terminalScreen, 3)).toBe(true);
-    expect(wheel(terminalScreen, -3)).toBe(false);
-    await vi.waitFor(() => expect(scrolls).toEqual([-3]));
-
-    room.scrollTop = 100;
-    expect(wheel(terminalScreen, -3)).toBe(true);
-    expect(wheel(terminalScreen, 3)).toBe(false);
-    await vi.waitFor(() => expect(scrolls).toEqual([-3, 3]));
   });
 
   it("gathers the wheel's steps while a scroll is out, dropping those queued the other way on a turn", async () => {
