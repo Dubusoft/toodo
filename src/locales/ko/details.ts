@@ -243,6 +243,9 @@ export const details: Partial<Messages["details"]> = {
         hours > 0 ? `${hours}시간 ${minutes}분` : minutes > 0 ? `${minutes}분 ${seconds}초` : `${seconds}초`,
       waiting: (duration) => `${duration}째 대기`,
       category: (category) => `category:${category}`,
+      turns: (n) => `${n}턴`,
+      toolCalls: (n) => `도구 ${n}회`,
+      cost: (usd) => (usd > 0 && usd < 0.01 ? "<$0.01" : `$${usd.toFixed(2)}`),
       after: (steps) => `${steps} 다음`,
       wave: (n) => `웨이브 ${n}`,
       waveProgress: (waves, total) =>

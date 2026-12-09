@@ -2,9 +2,10 @@
 // `omo.dag.updated` extension event (`pi.rpc.emit`), which a TUI session's control socket does not forward but its own
 // extensions hear on the in-process bus (`senpi:extension-rpc-event`). A runner therefore starts each omo lane with the
 // DAG bridge extension (omo-dag-bridge.ts), which writes the lane session's runs, without prompts, to the lane's DAG file,
-// each node with its creation time and, from the `omo.task.updated` event, its task's category, agent, model, and last output line,
-// and beside them the subagents the session spawned outside its runs (`tasks`, from the same event); the runner reads that
-// file for `q.lane.dag`, and the status panel sends it with the lane's screen.
+// each node with its creation time and, from the `omo.task.updated` event, its task's category, agent, model, last
+// assistant line, and turn, tool call and cost totals (optional numbers, so the file's version stays 1), and beside them
+// the subagents the session spawned outside its runs (`tasks`, from the same event); the runner reads that file for
+// `q.lane.dag`, and the status panel sends it with the lane's screen.
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { SupervisorDagNode, SupervisorDagRun, SupervisorLaneDag, SupervisorLaneTask } from "../../../../../src/lib/supervisor-status.ts";
@@ -48,12 +49,15 @@ export const laneDagFile = (key: string, home: string = homedir()): string => jo
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isText = (v: unknown): v is string => typeof v === "string";
 const optText = (v: unknown): boolean => v === undefined || isText(v);
+const optTotal = (v: unknown): boolean => v === undefined || (Number.isSafeInteger(v) && (v as number) >= 0);
+const optCost = (v: unknown): boolean => v === undefined || (typeof v === "number" && Number.isFinite(v) && v >= 0);
 
 const isNode = (v: unknown): v is SupervisorDagNode =>
   isObject(v) && isText(v.id) && optText(v.label) && isText(v.state) &&
   Array.isArray(v.dependsOn) && v.dependsOn.every(isText) && Number.isSafeInteger(v.attempt) &&
   (v.paused === undefined || v.paused === true) && optText(v.startedAt) && optText(v.completedAt) && optText(v.error) &&
-  optText(v.createdAt) && optText(v.category) && optText(v.agent) && optText(v.model) && optText(v.output);
+  optText(v.createdAt) && optText(v.category) && optText(v.agent) && optText(v.model) && optText(v.output) &&
+  optTotal(v.turns) && optTotal(v.toolCalls) && optCost(v.costUsd);
 
 const isRun = (v: unknown): v is SupervisorDagRun =>
   isObject(v) && isText(v.runId) && (v.name === null || isText(v.name)) && isText(v.status) &&
@@ -64,7 +68,8 @@ const isRun = (v: unknown): v is SupervisorDagRun =>
 
 const isTask = (v: unknown): v is SupervisorLaneTask =>
   isObject(v) && isText(v.id) && isText(v.state) && optText(v.label) && optText(v.createdAt) && optText(v.startedAt) &&
-  optText(v.completedAt) && optText(v.error) && optText(v.category) && optText(v.agent) && optText(v.model) && optText(v.output);
+  optText(v.completedAt) && optText(v.error) && optText(v.category) && optText(v.agent) && optText(v.model) && optText(v.output) &&
+  optTotal(v.turns) && optTotal(v.toolCalls) && optCost(v.costUsd);
 
 /** The runs and subagents a DAG file holds, as the panel sends them; undefined for a file of another version or shape. */
 export const parseLaneDag = (text: string): SupervisorLaneDag | undefined => {

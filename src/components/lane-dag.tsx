@@ -20,7 +20,7 @@ import { age, useNow } from "@/components/supervisor-status-panel";
 import { toneBadges } from "@/components/task-common";
 import { panDuration } from "@/components/timeline/geometry";
 import { useMessages } from "@/lib/i18n";
-import { barStyles, toneOutline, tonePanel, toneText, type Tone } from "@/lib/status-styles";
+import { barStyles, toneOutline, tonePanel, toneText, typeChip, type Tone } from "@/lib/status-styles";
 import type { SupervisorDagNode, SupervisorDagRun, SupervisorLaneDag, SupervisorLaneTask } from "@/lib/supervisor-status";
 import { cn } from "@/lib/utils";
 import type { Messages } from "@/locales/en";
@@ -30,21 +30,27 @@ type SubagentMessages = Messages["details"]["lane"]["subagents"];
 
 /**
  * A step's box, and the room between the columns (waves), between the runs' boxes, and between the steps of a column,
- * in pixels at zoom 1. A box is `STEP_WIDTH` wide. Its height is one for the whole lane (`layoutRuns`): room for the
- * name and state lines and the most lines of runner and output any step needs (`StepView`), but never for fewer than
- * `MIN_STEP_LINES` lines, so that every step is as tall and the columns line up. Lines are `STEP_LINE_HEIGHT` tall, and
- * a box takes `STEP_PADDING` more for its padding, border, and slack.
+ * in pixels at zoom 1. A box is `STEP_WIDTH` wide. Its height is one for the whole lane (`layoutRuns`): the most room
+ * any step's text needs (`stepTextHeight`), but never less than `MIN_STEP_LINES` lines, so that every step is as tall
+ * and the columns line up. Lines are `STEP_LINE_HEIGHT` tall, and a box takes `STEP_PADDING` more for its padding,
+ * border, and slack.
  */
 const STEP_WIDTH = 256;
 const STEP_LINE_HEIGHT = 16;
 const STEP_PADDING = 12;
 const MIN_STEP_LINES = 4;
-/** The lines of a step's name and state, which are never wrapped. */
+/** The lines of a step's name and state, which every box has and never wraps. */
 const STEP_FIXED_LINES = 2;
 /**
- * How a step's wrapped text is sized: a character is 6.5 pixels per width unit at the most (a wide character, such as
- * Hangul, is two units), the text has the box's width less its padding (`px-2`) and border, and a few units of every
- * line are lost to word wrap. Overestimating only leaves room; underestimating would clip.
+ * The room the rule above a step's output takes, in pixels: the margin above the rule and the padding below it (`mt-1`,
+ * `pt-1`), and the rule itself.
+ */
+const OUTPUT_RULE = 2 * 4 + 1;
+/**
+ * How a step's output, the only text of its box that wraps, is sized: a character is 6.5 pixels per width unit at the
+ * most (a wide character, such as Hangul, is two units), the text has the box's width less its padding (`px-2`) and
+ * border, and a few units of every line are lost to word wrap. Overestimating only leaves room; underestimating would
+ * clip.
  */
 const UNIT_WIDTH = 6.5;
 const STEP_TEXT_WIDTH = STEP_WIDTH - 2 * 8 - 2;
@@ -164,20 +170,20 @@ const lessMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)")
 
 /**
  * A step with its name (label or id), its state line, how long it has run, ran, or waited (`stepDuration`), what runs
- * it (`stepRunner`), its look, the names of the steps it runs after, and whether it is dimmed, as a step of a wave its
- * run has passed is while the run goes on. `runnerLines` and `outputLines` are the lines of its box that its runner and
- * its output are given (`stepLines`), which `StepView` clamps them to.
+ * it (`stepRunner`), how far it has got (`stepMeta`), its look, the names of the steps it runs after, and whether it is
+ * dimmed, as a step of a wave its run has passed is while the run goes on. `outputLines` is the lines of its box that
+ * its output is given (`outputLinesOf`), which `StepView` clamps it to.
  */
 type StepData = {
   readonly step: SupervisorDagNode;
   readonly name: string;
   readonly detail: string;
   readonly duration: string | null;
-  readonly runner: string | null;
+  readonly runner: Runner | null;
+  readonly meta: string | null;
   readonly look: StepLook;
   readonly after: readonly string[];
   readonly dimmed: boolean;
-  readonly runnerLines: number;
   readonly outputLines: number;
 };
 type StepNode = Node<StepData, "step">;
@@ -282,13 +288,31 @@ function stepDuration(step: SupervisorDagNode, now: number, t: DagMessages): str
 }
 
 /**
- * What runs `step`, or a subagent: the category its task was routed to, or else the agent it was given, and the model it
- * runs on; null until omo has said any of them.
+ * What runs a step, or a subagent: the category its task was routed to, or else the agent it was given (`kind`), and
+ * the model it runs on, each null until omo has said it. `text` says them in one line, a category as omo writes it
+ * (`t.category`), for the box's title and the screen reader's lists.
  */
-function stepRunner(step: Pick<SupervisorDagNode, "category" | "agent" | "model">, t: DagMessages): string | null {
-  const parts = [step.category === undefined ? (step.agent ?? null) : t.category(step.category), step.model ?? null].filter(
-    (part) => part !== null,
-  );
+type Runner = { readonly kind: string | null; readonly model: string | null; readonly text: string };
+
+/** What runs `step`, or a subagent (`Runner`); null until omo has said any of it. */
+function stepRunner(step: Pick<SupervisorDagNode, "category" | "agent" | "model">, t: DagMessages): Runner | null {
+  const kind = step.category ?? step.agent ?? null;
+  const model = step.model ?? null;
+  if (kind === null && model === null) return null;
+  const named = step.category === undefined ? kind : t.category(step.category);
+  return { kind, model, text: [named, model].filter((part) => part !== null).join(" · ") };
+}
+
+/**
+ * How far `step`, or a subagent, has got, in one line: the turns its task has taken, the tool calls it has made, and
+ * what it has cost, each once omo has said it; null until omo has said any of them.
+ */
+function stepMeta(step: Pick<SupervisorDagNode, "turns" | "toolCalls" | "costUsd">, t: DagMessages): string | null {
+  const parts = [
+    step.turns === undefined ? null : t.turns(step.turns),
+    step.toolCalls === undefined ? null : t.toolCalls(step.toolCalls),
+    step.costUsd === undefined ? null : t.cost(step.costUsd),
+  ].filter((part) => part !== null);
   return parts.length > 0 ? parts.join(" · ") : null;
 }
 
@@ -309,19 +333,22 @@ function wrappedLines(text: string): number {
   return Math.max(1, Math.ceil(units / LINE_UNITS));
 }
 
-/** The lines of its box `step`'s runner and its output need, none for what omo has not said. */
-function stepLines(step: SupervisorDagNode, t: DagMessages): { runner: number; output: number } {
-  const runner = stepRunner(step, t);
-  return { runner: runner === null ? 0 : wrappedLines(runner), output: step.output === undefined ? 0 : wrappedLines(step.output) };
+/** The lines of its box `step`'s output needs, wrapped; none until omo has said it. */
+const outputLinesOf = (step: SupervisorDagNode) => (step.output === undefined ? 0 : wrappedLines(step.output));
+
+/**
+ * The room the text of `step`'s box needs, in pixels: its name and state lines, a line each for how far it has got and
+ * what runs it once omo has said them, which never wrap, and its output's lines with the rule above them.
+ */
+function stepTextHeight(step: SupervisorDagNode, t: DagMessages): number {
+  const output = outputLinesOf(step);
+  const lines = STEP_FIXED_LINES + (stepMeta(step, t) === null ? 0 : 1) + (stepRunner(step, t) === null ? 0 : 1) + output;
+  return lines * STEP_LINE_HEIGHT + (output === 0 ? 0 : OUTPUT_RULE);
 }
 
-/** The height of the boxes of `steps`: the most lines any of them needs, never fewer than `MIN_STEP_LINES`. */
+/** The height of the boxes of `steps`: the most room any of their text needs, never less than `MIN_STEP_LINES` lines. */
 function stepHeightOf(steps: readonly SupervisorDagNode[], t: DagMessages): number {
-  const lines = steps.map((step) => {
-    const { runner, output } = stepLines(step, t);
-    return STEP_FIXED_LINES + runner + output;
-  });
-  return Math.max(MIN_STEP_LINES, ...lines) * STEP_LINE_HEIGHT + STEP_PADDING;
+  return Math.max(MIN_STEP_LINES * STEP_LINE_HEIGHT, ...steps.map((step) => stepTextHeight(step, t))) + STEP_PADDING;
 }
 
 /** The style that cuts text short past `lines` lines, as a safety net where the box has no more room. */
@@ -340,7 +367,6 @@ function stepData(
   now: number,
   t: DagMessages,
 ): StepData {
-  const lines = stepLines(step, t);
   return {
     step,
     name: stepName(step),
@@ -353,14 +379,14 @@ function stepData(
       .join(" · "),
     duration: stepDuration(step, now, t),
     runner: stepRunner(step, t),
+    meta: stepMeta(step, t),
     look: own(stepLooks, step.state) ? stepLooks[step.state] : unknownLook,
     after: step.dependsOn.flatMap((id) => {
       const prerequisite = byId.get(id);
       return prerequisite === undefined ? [] : [stepName(prerequisite)];
     }),
     dimmed,
-    runnerLines: lines.runner,
-    outputLines: lines.output,
+    outputLines: outputLinesOf(step),
   };
 }
 
@@ -411,8 +437,8 @@ function columnsOf(run: SupervisorDagRun): RunColumns {
  * A wave whose steps have all settled is done: its label starts with a check, and while its run goes on its steps are
  * dimmed, so that the steps still running stand out. The column of the steps no wave names is no wave: it gets no
  * label. Every box is as tall as the graph, so that the runs' steps line up. Every step box is as tall as the lane's
- * steps need (`stepHeightOf`): the lines of the step whose runner and output wrap to the most, never fewer than
- * `MIN_STEP_LINES`, so that the columns line up; the box's height is part of the layout's `key`.
+ * steps need (`stepHeightOf`): the room of the step with the most to say, never less than `MIN_STEP_LINES` lines, so
+ * that the columns line up; the box's height is part of the layout's `key`.
  * Each step says how long it has run, ran, or waited at `now`, which moves no box: the layout's `key` leaves it out.
  */
 function layoutRuns(runs: readonly SupervisorDagRun[], now: number, t: DagMessages): GraphLayout {
@@ -528,7 +554,7 @@ function layoutRuns(runs: readonly SupervisorDagRun[], now: number, t: DagMessag
   return {
     // A run's box, waves, and steps are placed by its columns, how many of them are waves, and the runs before it; the
     // waves' row of labels moves every step when the first wave comes or the last goes, and so does a step height that
-    // grows or shrinks with the lines a runner or an output needs.
+    // grows or shrinks with the room a step's text needs.
     key: `${stepHeight}:${sorted
       .map(({ columns, waves }) => [waves, ...columns.map((column) => column.map((step) => step.id).join(","))].join("|"))
       .join("/")}`,
@@ -544,13 +570,15 @@ function layoutRuns(runs: readonly SupervisorDagRun[], now: number, t: DagMessag
 const nodeTypes = { run: RunView, step: StepView, wave: WaveView };
 
 /**
- * The box of a step, or of a subagent: its name; its state line, which starts with its state's icon and ends with how
- * long it has run, ran, or waited; then, muted, what runs it and its latest line of output, each when omo has said it.
- * The name and state lines are cut short to the box, the state line before its time. The runner and the output wrap,
- * breaking long unbroken words, and are cut at `runnerLines` and `outputLines` lines, when given, only as a safety net
- * where the box has no more room. The box's title says them in full, and `error`, why it failed. A dimmed box is faded,
- * so that the steps still running stand out. The box fills its slot: the node React Flow places a step in, with the
- * points the graph's edges meet it at (`handles`), or a cell of the subagents' grid.
+ * The box of a step, or of a subagent, in parts that read apart: its name; its state line, which starts with its
+ * state's icon and ends with how long it has run, ran, or waited; then, each once omo has said it, how far it has
+ * got, muted (`stepMeta`); what runs it, its category or agent as a chip and its model muted beside it (`Runner`);
+ * and, below a rule, its latest line of output. Every line but the output is cut short to the box: the state line
+ * before its time, and the runner at its model, the chip kept whole unless it alone is wider than the box. The output
+ * wraps, breaking long unbroken words, and is cut at `outputLines` lines, when given, only as a safety net where the
+ * box has no more room. The box's title says it all in full, the runner in one line (`Runner.text`), and `error`, why
+ * it failed. A dimmed box is faded, so that the steps still running stand out. The box fills its slot: the node React
+ * Flow places a step in, with the points the graph's edges meet it at (`handles`), or a cell of the subagents' grid.
  */
 function StepBox({
   state,
@@ -558,11 +586,11 @@ function StepBox({
   detail,
   duration,
   runner,
+  meta,
   output,
   error,
   look,
   dimmed = false,
-  runnerLines,
   outputLines,
   handles = false,
 }: {
@@ -570,17 +598,17 @@ function StepBox({
   name: string;
   detail: string;
   duration: string | null;
-  runner: string | null;
+  runner: Runner | null;
+  meta: string | null;
   output: string | undefined;
   error: string | undefined;
   look: StepLook;
   dimmed?: boolean;
-  runnerLines?: number;
   outputLines?: number;
   handles?: boolean;
 }) {
   const Icon = look.icon;
-  const title = [name, stateLine(detail, duration), runner, output ?? null, error ?? null]
+  const title = [name, stateLine(detail, duration), runner?.text ?? null, meta, output ?? null, error ?? null]
     .filter((line) => line !== null)
     .join("\n");
   return (
@@ -602,18 +630,22 @@ function StepBox({
           {duration !== null && <span className="shrink-0 whitespace-pre tabular-nums">{` · ${duration}`}</span>}
         </span>
       </span>
+      {meta !== null && <span className="truncate tabular-nums text-muted-foreground">{meta}</span>}
       {runner !== null && (
-        <span
-          style={runnerLines === undefined ? undefined : clamp(runnerLines)}
-          className="whitespace-normal break-words text-muted-foreground [overflow-wrap:anywhere]"
-        >
-          {runner}
+        <span className="flex min-w-0 items-center gap-1">
+          {runner.kind !== null && (
+            // Its text's line is 14 pixels, so that with its border the chip is no taller than the line it sits on.
+            <span className={cn("max-w-full shrink-0 truncate rounded-sm border px-1 leading-3.5 font-medium", typeChip)}>
+              {runner.kind}
+            </span>
+          )}
+          {runner.model !== null && <span className="min-w-0 truncate text-muted-foreground">{runner.model}</span>}
         </span>
       )}
       {output !== undefined && (
         <span
           style={outputLines === undefined ? undefined : clamp(outputLines)}
-          className="whitespace-normal break-words text-muted-foreground [overflow-wrap:anywhere]"
+          className="mt-1 whitespace-normal break-words border-t border-border pt-1 text-foreground/80 [overflow-wrap:anywhere]"
         >
           {output}
         </span>
@@ -624,10 +656,10 @@ function StepBox({
 }
 
 /**
- * A step's box (`StepBox`) in the node React Flow places it in, its runner and output cut at the lines the layout
- * reserved for them, and its title saying why the step failed when it did.
+ * A step's box (`StepBox`) in the node React Flow places it in, its output cut at the lines the layout reserved for it,
+ * and its title saying why the step failed when it did.
  */
-function StepView({ data: { step, name, detail, duration, runner, look, dimmed, runnerLines, outputLines } }: NodeProps<StepNode>) {
+function StepView({ data: { step, name, detail, duration, runner, meta, look, dimmed, outputLines } }: NodeProps<StepNode>) {
   return (
     <StepBox
       state={step.state}
@@ -635,11 +667,11 @@ function StepView({ data: { step, name, detail, duration, runner, look, dimmed, 
       detail={detail}
       duration={duration}
       runner={runner}
+      meta={meta}
       output={step.output}
       error={step.state === "failed" ? step.error : undefined}
       look={look}
       dimmed={dimmed}
-      runnerLines={runnerLines}
       outputLines={outputLines}
       handles
     />
@@ -689,12 +721,13 @@ function RunView({ data: { index, name, status, text, progress } }: NodeProps<Ru
 
 /**
  * A step as the screen reader's list of a run's steps says it: its name, its state line with how long it has run, ran,
- * or waited, what runs it, what it runs after, its latest line of output, and why it failed.
+ * or waited, what runs it, how far it has got, what it runs after, its latest line of output, and why it failed.
  */
-function stepText({ step, name, detail, duration, runner, after }: StepData, t: DagMessages): string {
+function stepText({ step, name, detail, duration, runner, meta, after }: StepData, t: DagMessages): string {
   return [
     `${name}: ${stateLine(detail, duration)}`,
-    runner,
+    runner?.text ?? null,
+    meta,
     after.length > 0 ? t.after(after.join(", ")) : null,
     step.output ?? null,
     step.state === "failed" ? (step.error ?? null) : null,
@@ -937,15 +970,16 @@ function taskDuration(task: SupervisorLaneTask, now: number, t: DagMessages): st
 
 /**
  * A subagent as its box and the screen reader's list say it: the task, its name (label or id), its state, how long it
- * has run, ran, or waited, what runs it, its look, and why it failed when it is drawn failed, as a failed step's box
- * says it.
+ * has run, ran, or waited, what runs it, how far it has got, its look, and why it failed when it is drawn failed, as a
+ * failed step's box says it.
  */
 type SubagentData = {
   readonly task: SupervisorLaneTask;
   readonly name: string;
   readonly detail: string;
   readonly duration: string | null;
-  readonly runner: string | null;
+  readonly runner: Runner | null;
+  readonly meta: string | null;
   readonly look: StepLook;
   readonly error: string | undefined;
 };
@@ -959,6 +993,7 @@ function subagentData(task: SupervisorLaneTask, now: number, t: DagMessages, s: 
     detail: own(s.state, task.state) ? s.state[task.state] : task.state,
     duration: taskDuration(task, now, t),
     runner: stepRunner(task, t),
+    meta: stepMeta(task, t),
     look,
     error: look === stepLooks.failed ? task.error : undefined,
   };
@@ -966,10 +1001,10 @@ function subagentData(task: SupervisorLaneTask, now: number, t: DagMessages, s: 
 
 /**
  * A subagent as the screen reader's list of a lane's subagents says it: its name, its state line with how long it has
- * run, ran, or waited, what runs it, its latest line of output, and why it failed.
+ * run, ran, or waited, what runs it, how far it has got, its latest line of output, and why it failed.
  */
-function subagentText({ task, name, detail, duration, runner, error }: SubagentData): string {
-  return [`${name}: ${stateLine(detail, duration)}`, runner, task.output ?? null, error ?? null]
+function subagentText({ task, name, detail, duration, runner, meta, error }: SubagentData): string {
+  return [`${name}: ${stateLine(detail, duration)}`, runner?.text ?? null, meta, task.output ?? null, error ?? null]
     .filter((part) => part !== null)
     .join(", ");
 }
@@ -977,7 +1012,7 @@ function subagentText({ task, name, detail, duration, runner, error }: SubagentD
 /**
  * The grid the subagents' boxes fill, with the room between them that a column of steps has: as many columns as the
  * room holds, each as wide as a step's box, or as the room when it is narrower, and rows each as tall as its tallest
- * box, never shorter than a step's box with no runner or output.
+ * box, never shorter than a step's box at its least (`MIN_STEP_LINES`).
  */
 const subagentGrid = {
   gap: ROW_GAP,
@@ -1015,7 +1050,7 @@ export function LaneSubagents({ dag }: { dag: SupervisorLaneDag }) {
       <Collapse open={open}>
         <div id={listId}>
           <div aria-hidden style={subagentGrid} className="grid">
-            {subagents.map(({ task, name, detail, duration, runner, look, error }) => (
+            {subagents.map(({ task, name, detail, duration, runner, meta, look, error }) => (
               <StepBox
                 key={task.id}
                 state={task.state}
@@ -1023,6 +1058,7 @@ export function LaneSubagents({ dag }: { dag: SupervisorLaneDag }) {
                 detail={detail}
                 duration={duration}
                 runner={runner}
+                meta={meta}
                 output={task.output}
                 error={error}
                 look={look}

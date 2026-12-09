@@ -339,8 +339,8 @@ describe("LaneDag", () => {
     });
 
     /**
-     * A run of three waves: a step that ran, then two running, one routed to a category and one given an agent, and a
-     * step waiting on both.
+     * A run of three waves: a step that ran, then two running, one routed to a category, which says how far it has got,
+     * and one given an agent, and a step waiting on both.
      */
     const polishing: SupervisorDagRun = {
       runId: "dag_8",
@@ -362,6 +362,9 @@ describe("LaneDag", () => {
           category: "visual-engineering",
           model: "anthropic/claude-opus-4-5",
           output: "Rendering the step boxes",
+          turns: 24,
+          toolCalls: 70,
+          costUsd: 1.234,
         }),
         step("survey", "running", ["plan"], { startedAt: "2026-12-08T01:59:18.000Z", agent: "explore", model: "openai/gpt-5.2" }),
         step("ship", "pending", ["build", "survey"], { createdAt: "2026-12-08T01:56:55.000Z" }),
@@ -369,23 +372,47 @@ describe("LaneDag", () => {
       waves: [["plan"], ["build", "survey"], ["ship"]],
     };
 
-    it("says what runs a running step, how long it has run, and its latest output", () => {
+    it("says what runs a running step, how far it has got, how long it has run, and its latest output, each on its own", () => {
       render(<LaneDag dag={{ at: now, runs: [polishing] }} />);
       const build = box("Build the view")!;
 
       expect(build).toHaveTextContent("Running · 19m 43s");
-      expect(within(build).getByText("category:visual-engineering · anthropic/claude-opus-4-5")).toBeInTheDocument();
+      expect(within(build).getByText("24 turns · 70 tools · $1.23")).toBeInTheDocument();
+      // The category shows once, by its name alone, and the model apart from it.
+      expect(within(build).getByText("visual-engineering")).toBeInTheDocument();
+      expect(build.textContent!.match(/visual-engineering/g)).toHaveLength(1);
+      expect(build).not.toHaveTextContent("category:");
+      expect(within(build).getByText("anthropic/claude-opus-4-5")).toBeInTheDocument();
       expect(within(build).getByText("Rendering the step boxes")).toBeInTheDocument();
       expect(build).toHaveAttribute(
         "title",
-        "Build the view\nRunning · 19m 43s\ncategory:visual-engineering · anthropic/claude-opus-4-5\nRendering the step boxes",
+        "Build the view\nRunning · 19m 43s\ncategory:visual-engineering · anthropic/claude-opus-4-5\n24 turns · 70 tools · $1.23\nRendering the step boxes",
       );
       expect(box("survey")).toHaveTextContent("Running · 42s");
-      expect(within(box("survey")!).getByText("explore · openai/gpt-5.2")).toBeInTheDocument();
+      expect(within(box("survey")!).getByText("explore")).toBeInTheDocument();
+      expect(within(box("survey")!).getByText("openai/gpt-5.2")).toBeInTheDocument();
       expect(stepsOf("Polish").slice(1, 3)).toEqual([
-        "Build the view: Running · 19m 43s, category:visual-engineering · anthropic/claude-opus-4-5, after plan, Rendering the step boxes",
+        "Build the view: Running · 19m 43s, category:visual-engineering · anthropic/claude-opus-4-5, 24 turns · 70 tools · $1.23, after plan, Rendering the step boxes",
         "survey: Running · 42s, explore · openai/gpt-5.2, after plan",
       ]);
+    });
+
+    it("says a step's turns, tool calls, and cost as far as omo has said them, and a cost under a cent as such", () => {
+      const counting: SupervisorDagRun = {
+        ...polishing,
+        nodes: [
+          step("plan", "completed", [], { turns: 1, toolCalls: 1, costUsd: 0.004 }),
+          step("build", "running", ["plan"], { toolCalls: 3 }),
+          step("survey", "running", ["plan"], { costUsd: 0 }),
+          step("ship", "pending", ["build", "survey"]),
+        ],
+      };
+      render(<LaneDag dag={{ at: now, runs: [counting] }} />);
+
+      expect(within(box("plan")!).getByText("1 turn · 1 tool · <$0.01")).toBeInTheDocument();
+      expect(within(box("build")!).getByText("3 tools")).toBeInTheDocument();
+      expect(within(box("survey")!).getByText("$0.00")).toBeInTheDocument();
+      expect(box("ship")).toHaveTextContent(/^shipPending$/);
     });
 
     it("counts the steps' times on as the clock ticks, without fitting the view again", () => {
@@ -419,7 +446,7 @@ describe("LaneDag", () => {
     /** The height, in pixels, React Flow gives the node of the step box named `name`. */
     const nodeHeight = (name: string) => Number.parseFloat(box(name)!.closest<HTMLElement>(".react-flow__node")!.style.height);
 
-    it("makes every step box as tall as the longest runner and output need, and keeps 76 pixels for short ones", () => {
+    it("makes every step box as tall as the step with the most to say needs, and keeps 76 pixels for short ones", () => {
       const output = "Rendering the step boxes with their runner and the latest line of output wrapped in full ".repeat(2).slice(0, 160);
       const wordy: SupervisorDagRun = {
         ...shipping,
@@ -445,13 +472,28 @@ describe("LaneDag", () => {
         ...shipping,
         nodes: [
           step("plan", "completed", [], { output: "Done" }),
-          step("build", "running", ["plan"], { agent: "explore", model: "openai/gpt-5.2", output: "Building" }),
+          step("build", "running", ["plan"], { agent: "explore", model: "openai/gpt-5.2", turns: 3 }),
           step("lint", "failed", ["plan"]),
         ],
       };
-      render(<LaneDag dag={{ at: now, runs: [terse] }} />);
+      const short = render(<LaneDag dag={{ at: now, runs: [terse] }} />);
 
       for (const name of ["plan", "build", "lint"]) expect(nodeHeight(name)).toBe(76);
+      short.unmount();
+
+      // The rule above an output takes room of its own: five lines, the output's among them, need more than five lines
+      // of 16 pixels and the box's 12.
+      const ruled: SupervisorDagRun = {
+        ...shipping,
+        nodes: [
+          step("plan", "completed"),
+          step("build", "running", ["plan"], { agent: "explore", model: "openai/gpt-5.2", turns: 3, output: "Building" }),
+          step("lint", "failed", ["plan"]),
+        ],
+      };
+      render(<LaneDag dag={{ at: now, runs: [ruled] }} />);
+
+      expect(nodeHeight("build")).toBeGreaterThan(5 * 16 + 12);
     });
 
     it("draws a step without a runner, times, or output in its two lines, as before", () => {
@@ -495,6 +537,9 @@ describe("LaneSubagents", () => {
       category: "visual-engineering",
       model: "anthropic/claude-opus-4-5",
       output: "Rendering the boxes",
+      turns: 12,
+      toolCalls: 31,
+      costUsd: 0.5,
     }),
     task("st_3", "error", { startedAt: "2026-12-08T01:50:00.000Z", completedAt: "2026-12-08T01:51:05.000Z", error: "Lint failed" }),
     task("st_4", "pending", { label: "Write the docs", createdAt: "2026-12-08T01:56:55.000Z" }),
@@ -506,13 +551,16 @@ describe("LaneSubagents", () => {
       .getAllByRole("listitem")
       .map((item) => item.textContent);
 
-  it("draws each subagent, oldest first, in a box as a step's: its name, state, time, runner, and output", () => {
+  it("draws each subagent, oldest first, in a box as a step's: its name, state, time, progress, runner, and output", () => {
     render(<LaneSubagents dag={{ at: now, runs: [], tasks }} />);
     const build = box("Build the subagent boxes")!;
 
     expect(build).toHaveAttribute("data-state", "running");
     expect(build).toHaveTextContent("Running · 19m 43s");
-    expect(within(build).getByText("category:visual-engineering · anthropic/claude-opus-4-5")).toBeInTheDocument();
+    expect(within(build).getByText("12 turns · 31 tools · $0.50")).toBeInTheDocument();
+    expect(within(build).getByText("visual-engineering")).toBeInTheDocument();
+    expect(within(build).getByText("anthropic/claude-opus-4-5")).toBeInTheDocument();
+    expect(build).not.toHaveTextContent("category:");
     expect(within(build).getByText("Rendering the boxes")).toBeInTheDocument();
     expect(box("Survey the code")).toHaveTextContent("Completed · 12m 30s");
     expect(box("st_3")).toHaveAttribute("title", "st_3\nFailed · 1m 5s\nLint failed");
@@ -525,7 +573,7 @@ describe("LaneSubagents", () => {
     ]);
     expect(subagents()).toEqual([
       "Survey the code: Completed · 12m 30s, explore · openai/gpt-5.2, Found 3 call sites",
-      "Build the subagent boxes: Running · 19m 43s, category:visual-engineering · anthropic/claude-opus-4-5, Rendering the boxes",
+      "Build the subagent boxes: Running · 19m 43s, category:visual-engineering · anthropic/claude-opus-4-5, 12 turns · 31 tools · $0.50, Rendering the boxes",
       "st_3: Failed · 1m 5s, Lint failed",
       "Write the docs: Pending · waiting 3m 5s",
     ]);

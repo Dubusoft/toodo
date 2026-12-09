@@ -45,6 +45,13 @@ export type SupervisorDagNode = {
   readonly model?: string;
   /** The task's latest line of output while it ran, cut short: the last one it reported, kept once it settles. */
   readonly output?: string;
+  /**
+   * How far the task has got, from its child task as omo reports it: the turns it has taken, the tool calls it has made,
+   * and what it has cost in US dollars, each absent until omo has said it. Kept once it settles.
+   */
+  readonly turns?: number;
+  readonly toolCalls?: number;
+  readonly costUsd?: number;
 };
 
 /** One workflow (mass-ulw) run of a lane's omo session, as omo's `omo.dag.updated` projects it, without prompts. */
@@ -84,11 +91,14 @@ export type SupervisorLaneTask = {
   readonly completedAt?: string;
   /** The error's message, cut short. */
   readonly error?: string;
-  /** What runs it and its latest line of output, as for a workflow step (`SupervisorDagNode`). */
+  /** What runs it, its latest line of output, and how far it has got, as for a workflow step (`SupervisorDagNode`). */
   readonly category?: string;
   readonly agent?: string;
   readonly model?: string;
   readonly output?: string;
+  readonly turns?: number;
+  readonly toolCalls?: number;
+  readonly costUsd?: number;
 };
 
 /**
