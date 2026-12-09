@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { FitViewOptions } from "@xyflow/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { LaneDag, LaneSubagents } from "@/components/lane-dag";
 import type { SupervisorDagNode, SupervisorDagRun, SupervisorLaneTask } from "@/lib/supervisor-status";
 
@@ -151,6 +151,7 @@ describe("LaneDag", () => {
     fits.first.length = 0;
     fits.later.length = 0;
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
   it("draws the newest run's steps wave by wave with their states, and says the run's status and progress", () => {
     render(<LaneDag dag={{ at: Date.now() - 12_000, runs: [probe, shipping] }} />);
@@ -188,6 +189,22 @@ describe("LaneDag", () => {
     expect(header().getByText("1/3 done")).toBeInTheDocument();
   });
 
+  it("wraps each run's label in its box and starts every run's waves below the label with the most lines", () => {
+    const named = (runId: string, name: string): SupervisorDagRun => ({ ...fanOut(1), runId, name });
+    const long = "Keep a closed lane's last workflow graph";
+    const { rerender } = render(<LaneDag dag={{ at: Date.now(), runs: [named("dag_a", "Probe")] }} />);
+
+    // A label of one line keeps its row 20 pixels tall, the wave's label 8 pixels below it.
+    expect(screen.getByText("Wave 1 · 0/1")).toHaveStyle({ top: "36px" });
+
+    rerender(<LaneDag dag={{ at: Date.now(), runs: [named("dag_a", "Probe"), named("dag_b", long)] }} />);
+
+    expect(within(document.querySelector<HTMLElement>('[data-run="1"]')!).getByText(long)).not.toHaveClass("truncate");
+    // The long name wraps its label to two lines in a box a column wide, by the estimate jsdom falls back to: both
+    // runs' waves start a line lower.
+    for (const label of screen.getAllByText("Wave 1 · 0/1")) expect(label).toHaveStyle({ top: "52px" });
+  });
+
   it("draws a run omo still calls failed by its steps once its failed step was revived", () => {
     // omo keeps the run failed after `send` revives its failed step, and the step skipped for the failure stays skipped.
     const revived: SupervisorDagRun = {
@@ -216,7 +233,7 @@ describe("LaneDag", () => {
 
     expect(header().getByText("Completed")).toBeInTheDocument();
     expect(header().getByText("2/3 done")).toBeInTheDocument();
-    expect(document.querySelector('[data-run="1"]')).toHaveTextContent("ExportCompleted2/3 done");
+    expect(document.querySelector('[data-run="1"]')).toHaveTextContent("Export Completed 2/3 done");
     expect(box("integrate")).toHaveAttribute("data-state", "skipped");
 
     rerender(<LaneDag dag={{ at: Date.now(), runs: [probe, { ...settled, counts: { ...settled.counts, failed: 1, completed: 1 } }] }} />);
@@ -446,6 +463,23 @@ describe("LaneDag", () => {
     /** The height, in pixels, React Flow gives the node of the step box named `name`. */
     const nodeHeight = (name: string) => Number.parseFloat(box(name)!.closest<HTMLElement>(".react-flow__node")!.style.height);
 
+    /** `shipping` with what omo said of its `build` step, `more`. */
+    const building = (more: Partial<SupervisorDagNode>): SupervisorDagRun => ({
+      ...shipping,
+      nodes: [step("plan", "completed"), step("build", "running", ["plan"], more), step("lint", "failed", ["plan"])],
+    });
+
+    /** Measures text on a canvas whose every character is as many pixels wide as `width` says when asked. */
+    const canvasOf = (width: () => number) =>
+      vi.stubGlobal(
+        "OffscreenCanvas",
+        class {
+          getContext() {
+            return { font: "", measureText: (text: string) => ({ width: width() * text.length }) };
+          }
+        },
+      );
+
     it("makes every step box as tall as the step with the most to say needs, and keeps 76 pixels for short ones", () => {
       const output = "Rendering the step boxes with their runner and the latest line of output wrapped in full ".repeat(2).slice(0, 160);
       const wordy: SupervisorDagRun = {
@@ -472,7 +506,7 @@ describe("LaneDag", () => {
         ...shipping,
         nodes: [
           step("plan", "completed", [], { output: "Done" }),
-          step("build", "running", ["plan"], { agent: "explore", model: "openai/gpt-5.2", turns: 3 }),
+          step("build", "running", ["plan"], { agent: "explore", model: "openai/gpt-5.2" }),
           step("lint", "failed", ["plan"]),
         ],
       };
@@ -487,13 +521,66 @@ describe("LaneDag", () => {
         ...shipping,
         nodes: [
           step("plan", "completed"),
-          step("build", "running", ["plan"], { agent: "explore", model: "openai/gpt-5.2", turns: 3, output: "Building" }),
+          step("build", "running", ["plan"], { agent: "explore", model: "openai/gpt-5.2", output: "Building" }),
           step("lint", "failed", ["plan"]),
         ],
       };
       render(<LaneDag dag={{ at: now, runs: [ruled] }} />);
 
       expect(nodeHeight("build")).toBeGreaterThan(5 * 16 + 12);
+    });
+
+    it("wraps a long name and model in full, the model on lines of its own below its chip, and makes the box as tall", () => {
+      const label = "Keep a closed lane's last workflow graph on its task";
+      const model = "anthropic-subscription/claude-opus-4-5-20251101";
+      render(<LaneDag dag={{ at: now, runs: [building({ label, category: "unspecified-high", model })] }} />);
+      const build = box(label)!;
+
+      for (const text of [label, "unspecified-high", model]) {
+        expect(within(build).getByText(text)).not.toHaveClass("truncate");
+        expect(within(build).getByText(text).parentElement).toBe(build);
+      }
+      // Two lines of name, the state line, the chip, and two lines of model, by the estimate jsdom falls back to.
+      expect(nodeHeight(label)).toBe(6 * 16 + 12);
+    });
+
+    it("measures the text on a canvas where there is one, wrapped at its spaces, a word wider than a line broken anywhere", () => {
+      // A line of a box, 238 pixels less 1 of slack, holds 39 characters 6 pixels wide.
+      canvasOf(() => 6);
+      const words = ["a", "b", "c"].map((char) => char.repeat(20)).join(" ");
+      const { unmount } = render(<LaneDag dag={{ at: now, runs: [building({ output: words })] }} />);
+
+      // Two words of 20 characters and the space between them are wider than a line, so each word takes a line of its
+      // own: three, where the estimate by characters would give the output two.
+      expect(nodeHeight("build")).toBe(5 * 16 + 9 + 12);
+      unmount();
+
+      render(<LaneDag dag={{ at: now, runs: [building({ model: "z".repeat(100) })] }} />);
+
+      // A model of 100 characters breaks after every 39: three lines, where the estimate would give it four.
+      expect(nodeHeight("build")).toBe(5 * 16 + 12);
+    });
+
+    it("lays the graph out again once the document's fonts have loaded", () => {
+      // Text is measured in a fallback 4 pixels a character wide until the app's font, 6 pixels wide, has loaded.
+      let loaded = false;
+      canvasOf(() => (loaded ? 6 : 4));
+      const fonts = Object.assign(new EventTarget(), { ready: new Promise<never>(() => {}) });
+      Object.defineProperty(document, "fonts", { configurable: true, value: fonts });
+      onTestFinished(() => {
+        Reflect.deleteProperty(document, "fonts");
+      });
+      render(<LaneDag dag={{ at: now, runs: [building({ output: "x".repeat(50) })] }} />);
+
+      expect(nodeHeight("build")).toBe(76);
+
+      loaded = true;
+      act(() => {
+        fonts.dispatchEvent(new Event("loadingdone"));
+      });
+
+      // The output, 200 pixels in the fallback, is 300 in the app's font and takes two lines.
+      expect(nodeHeight("build")).toBe(4 * 16 + 9 + 12);
     });
 
     it("draws a step without a runner, times, or output in its two lines, as before", () => {
