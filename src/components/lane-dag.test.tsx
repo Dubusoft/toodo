@@ -480,8 +480,8 @@ describe("LaneDag", () => {
         },
       );
 
-    it("makes every step box as tall as the step with the most to say needs, and keeps 76 pixels for short ones", () => {
-      const output = "Rendering the step boxes with their runner and the latest line of output wrapped in full ".repeat(2).slice(0, 160);
+    it("makes every step box as tall as the step with the most to say needs, its output at most two lines, and keeps 76 pixels for short ones", () => {
+      const output = "Rendering the step boxes with their runner and the latest line of output cut to two lines ".repeat(2).slice(0, 160);
       const wordy: SupervisorDagRun = {
         ...shipping,
         nodes: [
@@ -498,6 +498,8 @@ describe("LaneDag", () => {
 
       expect(output).toHaveLength(160);
       expect(nodeHeight("build")).toBeGreaterThan(76);
+      // Its name, state line, chip, and model take four lines and its output two, whatever the output's length.
+      expect(nodeHeight("build")).toBe(6 * 16 + 9 + 12);
       expect(nodeHeight("plan")).toBe(nodeHeight("build"));
       expect(nodeHeight("lint")).toBe(nodeHeight("build"));
       unmount();
@@ -547,18 +549,31 @@ describe("LaneDag", () => {
     it("measures the text on a canvas where there is one, wrapped at its spaces, a word wider than a line broken anywhere", () => {
       // A line of a box, 238 pixels less 1 of slack, holds 39 characters 6 pixels wide.
       canvasOf(() => 6);
-      const words = ["a", "b", "c"].map((char) => char.repeat(20)).join(" ");
+      const words = ["a", "b"].map((char) => char.repeat(20)).join(" ");
       const { unmount } = render(<LaneDag dag={{ at: now, runs: [building({ output: words })] }} />);
 
       // Two words of 20 characters and the space between them are wider than a line, so each word takes a line of its
-      // own: three, where the estimate by characters would give the output two.
-      expect(nodeHeight("build")).toBe(5 * 16 + 9 + 12);
+      // own: two, where the estimate by characters would give the output one.
+      expect(nodeHeight("build")).toBe(4 * 16 + 9 + 12);
       unmount();
 
       render(<LaneDag dag={{ at: now, runs: [building({ model: "z".repeat(100) })] }} />);
 
       // A model of 100 characters breaks after every 39: three lines, where the estimate would give it four.
       expect(nodeHeight("build")).toBe(5 * 16 + 12);
+    });
+
+    it("reserves two lines for a long output, however many lines it measures, and cuts it there with an ellipsis", () => {
+      // A line holds 39 characters, so 200 of them take six lines.
+      canvasOf(() => 6);
+      const output = "word ".repeat(40).trim();
+      render(<LaneDag dag={{ at: now, runs: [building({ output })] }} />);
+
+      expect(nodeHeight("build")).toBe(4 * 16 + 9 + 12);
+      const span = within(box("build")!).getByText(output);
+      expect(span.style.display).toBe("-webkit-box");
+      expect(span.style.webkitLineClamp).toBe("2");
+      expect(box("build")).toHaveAttribute("title", expect.stringContaining(output));
     });
 
     it("lays the graph out again once the document's fonts have loaded", () => {
@@ -664,6 +679,17 @@ describe("LaneSubagents", () => {
       "st_3: Failed · 1m 5s, Lint failed",
       "Write the docs: Pending · waiting 3m 5s",
     ]);
+  });
+
+  it("cuts a subagent's output to two lines, and keeps all of it in its title and the screen reader's list", () => {
+    const output = "Rendering the subagent boxes with their runner and the latest line of output cut short ".repeat(3).trim();
+    render(<LaneSubagents dag={{ at: now, runs: [], tasks: [task("st_12", "running", { label: "Wordy", output })] }} />);
+
+    const span = within(box("Wordy")!).getByText(output);
+    expect(span.style.display).toBe("-webkit-box");
+    expect(span.style.webkitLineClamp).toBe("2");
+    expect(box("Wordy")).toHaveAttribute("title", expect.stringContaining(output));
+    expect(subagents()[0]).toContain(output);
   });
 
   it("says the state omo names a subagent in, draws one it does not name as unknown, and says why a lost one failed", () => {
