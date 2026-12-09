@@ -119,8 +119,9 @@
 
 @theme inline {
     --font-heading: var(--font-sans);
-    /* Glyphs MesloLGS NF lacks, such as Korean, fall back to the monospace stack one by one. */
-    --font-terminal: "MesloLGS NF", var(--font-mono);
+    /* Glyphs MesloLGS NF lacks, such as Korean, fall back to the body stack, so Korean takes the same font as the
+       rest of the web app rather than the browser's monospace pick for it (GulimChe on Windows). */
+    --font-terminal: "MesloLGS NF", var(--font-sans);
     --font-sans: var(--font-family-body);
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);
