@@ -6,6 +6,7 @@
 import { LocalizedError } from "@/lib/error-messages";
 import { ACCOUNT_LOGOUT_PATH, ACCOUNT_OPEN_PATH, DEFAULT_REMOTE_SERVICE } from "@/lib/remote-access";
 import { en, type Messages } from "@/locales/en";
+import { ko } from "@/locales/ko";
 import { platform } from "@/platform";
 import type { PlatformKind } from "@/platform/types";
 import { activeServer, forgetRelayHost, relayHost } from "@/web/server";
@@ -254,27 +255,54 @@ export async function signOutThisDevice(): Promise<void> {
   }
 }
 
+/** The systems a user agent names, as [user agent marker, name], the first match winning. */
+const SYSTEMS = [
+  ["Android", "Android"],
+  ["iPhone", "iOS"],
+  ["iPad", "iPadOS"],
+  ["Windows", "Windows"],
+  ["Mac OS", "macOS"],
+  ["Linux", "Linux"],
+];
+
+/** The browsers a user agent names, as [user agent marker, name], the first match winning. */
+const BROWSERS = [
+  ["Edg/", "Edge"],
+  ["Firefox/", "Firefox"],
+  ["Chrome/", "Chrome"],
+  ["Safari/", "Safari"],
+];
+
 /**
  * A name for this device to start from: "Chrome on Android" for a browser, or "Toodo app on Windows" in the desktop or mobile
  * app (`kind` "tauri" or "capacitor"), whose WebView user agent says nothing reliable about the browser.
  */
 export function guessDeviceLabel(userAgent: string, m: Messages = en, kind: PlatformKind = platform.kind): string {
   const t = m.settings.devicesPanel;
-  const system = [
-    ["Android", "Android"],
-    ["iPhone", "iOS"],
-    ["iPad", "iPadOS"],
-    ["Windows", "Windows"],
-    ["Mac OS", "macOS"],
-    ["Linux", "Linux"],
-  ].find(([marker]) => userAgent.includes(marker))?.[1];
+  const system = SYSTEMS.find(([marker]) => userAgent.includes(marker))?.[1];
   if (kind !== "web") return system ? t.appOn(system) : t.app;
-  const browser =
-    [
-      ["Edg/", "Edge"],
-      ["Firefox/", "Firefox"],
-      ["Chrome/", "Chrome"],
-      ["Safari/", "Safari"],
-    ].find(([marker]) => userAgent.includes(marker))?.[1] ?? t.browser;
+  const browser = BROWSERS.find(([marker]) => userAgent.includes(marker))?.[1] ?? t.browser;
   return system ? t.browserOn(browser, system) : browser;
+}
+
+type DevicesPanelMessages = Messages["settings"]["devicesPanel"];
+
+/** Every default label `guessDeviceLabel` can make in a shipped language, each with how to write it in another. */
+const DEFAULT_LABELS = new Map<string, (t: DevicesPanelMessages) => string>();
+for (const t of [en.settings.devicesPanel, { ...en.settings.devicesPanel, ...ko.settings?.devicesPanel }]) {
+  DEFAULT_LABELS.set(t.app, (to) => to.app);
+  DEFAULT_LABELS.set(t.browser, (to) => to.browser);
+  for (const [, system] of SYSTEMS) {
+    DEFAULT_LABELS.set(t.appOn(system), (to) => to.appOn(system));
+    DEFAULT_LABELS.set(t.browserOn(t.browser, system), (to) => to.browserOn(to.browser, system));
+    for (const [, browser] of BROWSERS) DEFAULT_LABELS.set(t.browserOn(browser, system), (to) => to.browserOn(browser, system));
+  }
+}
+
+/**
+ * The name a device is shown by: a default label `guessDeviceLabel` made in any shipped language is written in the language of
+ * `m`; a name the person typed stays as it is.
+ */
+export function localizeDeviceLabel(label: string, m: Messages): string {
+  return DEFAULT_LABELS.get(label)?.(m.settings.devicesPanel) ?? label;
 }

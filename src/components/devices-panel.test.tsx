@@ -2,10 +2,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DevicesPanel, DevicesStatus } from "@/components/devices-panel";
+import { I18nProvider } from "@/lib/i18n";
 import { listDevices, passwordSignInState, revokeDevice, signOutThisDevice, type Device } from "@/web/devices";
 import { forgetToken } from "@/web/session";
 
-vi.mock("@/web/devices", () => ({
+vi.mock("@/web/devices", async (actual) => ({
+  localizeDeviceLabel: (await actual<typeof import("@/web/devices")>()).localizeDeviceLabel,
   listDevices: vi.fn(),
   passwordSignInState: vi.fn(),
   revokeDevice: vi.fn(),
@@ -41,6 +43,34 @@ function deviceNames(list: HTMLElement) {
 }
 
 describe("DevicesPanel", () => {
+  it("shows a default device name in the language shown and keeps a typed name", async () => {
+    const korean: Device = { ...phone, id: 5, label: "Windows\uC758 Chrome" };
+    const typed: Device = { ...tablet, id: 6, label: "My laptop", revokedAt: null };
+    vi.mocked(listDevices).mockResolvedValue([korean, typed]);
+    vi.mocked(passwordSignInState).mockResolvedValue({ enabled: false, available: true });
+    renderPanel();
+    const list = await screen.findByRole("list", { name: "Signed-in devices" });
+    expect(deviceNames(list)).toEqual(["Device Chrome on Windows", "Device My laptop"]);
+    cleanup();
+
+    localStorage.setItem("toodo-locale", "ko");
+    try {
+      render(
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <I18nProvider>
+            <DevicesPanel />
+          </I18nProvider>
+        </QueryClientProvider>,
+      );
+      await waitFor(() => expect(screen.getAllByRole("listitem").map((row) => row.getAttribute("aria-label"))).toHaveLength(2));
+      const rows = screen.getAllByRole("listitem").map((row) => row.textContent ?? "");
+      expect(rows[0]).toContain("Windows\uC758 Chrome");
+      expect(rows[1]).toContain("My laptop");
+    } finally {
+      localStorage.removeItem("toodo-locale");
+    }
+  });
+
   beforeEach(() => {
     vi.resetAllMocks();
     vi.mocked(listDevices).mockResolvedValue([laptop, phone, tablet]);

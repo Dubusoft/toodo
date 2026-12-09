@@ -7,7 +7,7 @@ import { Button } from "@/components/button";
 import { formatFull, formatWhen } from "@/lib/timeline";
 import { escapeCloses } from "@/components/workspace-list";
 import { devicesKey, signInPasswordKey } from "@/lib/queries/keys";
-import { listDevices, passwordSignInState, revokeDevice, signOutThisDevice, type Device } from "@/web/devices";
+import { listDevices, localizeDeviceLabel, passwordSignInState, revokeDevice, signOutThisDevice, type Device } from "@/web/devices";
 import { relayHost } from "@/web/server";
 import { forgetToken } from "@/web/session";
 
@@ -42,11 +42,12 @@ function DeviceRow({
     onSuccess: () => (device.current ? forgetToken() : queryClient.invalidateQueries({ queryKey: devicesKey })),
   });
   const revoked = device.revokedAt !== null;
+  const name = localizeDeviceLabel(device.label, m);
 
   return (
-    <li aria-label={t.device(device.label)} data-revoked={revoked} className="flex flex-col gap-0.5">
+    <li aria-label={t.device(name)} data-revoked={revoked} className="flex flex-col gap-0.5">
       <span className="min-w-0 break-words">
-        <span className={revoked ? "text-muted-foreground line-through" : "font-medium"}>{device.label}</span>
+        <span className={revoked ? "text-muted-foreground line-through" : "font-medium"}>{name}</span>
         {device.current && (
           <span className="ml-1.5 whitespace-nowrap rounded bg-muted px-1.5 py-0.5 text-xs font-medium">{t.current}</span>
         )}
@@ -73,7 +74,7 @@ function DeviceRow({
         (confirming ? (
           <div
             role="alertdialog"
-            aria-label={t.confirm(device.label)}
+            aria-label={t.confirm(name)}
             className="flex flex-col gap-1 rounded-md border border-destructive/40 p-2"
             onKeyDown={escapeCloses(() => setConfirming(false), revoke.isPending)}
           >
@@ -106,7 +107,7 @@ function DeviceRow({
             size="sm"
             variant="secondary"
             className="self-start"
-            label={t.revokeNamed(device.label)}
+            label={t.revokeNamed(name)}
             onClick={() => setConfirming(true)}
           >
             {t.revoke}
@@ -182,7 +183,7 @@ export function DevicesPanel({ active = false }: { active?: boolean }) {
       {earlier.length > 0 && (
         <details>
           <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.earlier(earlier.length)}</summary>
-          <ul aria-label={t.earlierList(device.label)} className="mt-2 flex flex-col gap-2 border-l-2 border-border pl-3">
+          <ul aria-label={t.earlierList(localizeDeviceLabel(device.label, m))} className="mt-2 flex flex-col gap-2 border-l-2 border-border pl-3">
             {earlier.map((other) => row(other))}
           </ul>
         </details>
