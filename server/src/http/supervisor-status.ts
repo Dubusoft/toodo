@@ -111,6 +111,14 @@ const isDagRun = (value: unknown): boolean =>
   Array.isArray(value.waves) &&
   value.waves.every((wave) => Array.isArray(wave) && wave.every(isText));
 
+const isOptionalText = (value: unknown): boolean => value === undefined || isText(value);
+
+const isLaneTask = (value: unknown): boolean =>
+  isObject(value) &&
+  isText(value.id) &&
+  isText(value.state) &&
+  ["label", "createdAt", "startedAt", "completedAt", "error", "category", "agent", "model", "output"].every((key) => isOptionalText(value[key]));
+
 const isDag = (value: unknown): boolean =>
   value === undefined ||
   value === null ||
@@ -119,7 +127,8 @@ const isDag = (value: unknown): boolean =>
     Number.isFinite(value.at) &&
     Array.isArray(value.runs) &&
     value.runs.length <= 5 &&
-    value.runs.every(isDagRun));
+    value.runs.every(isDagRun) &&
+    (value.tasks === undefined || (Array.isArray(value.tasks) && value.tasks.length <= 12 && value.tasks.every(isLaneTask))));
 
 const isLane = (value: unknown): boolean =>
   isObject(value) &&

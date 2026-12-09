@@ -4,6 +4,7 @@ import {
   Circle,
   CircleCheck,
   CircleHelp,
+  CirclePause,
   CircleX,
   Clock,
   LoaderCircle,
@@ -20,11 +21,12 @@ import { toneBadges } from "@/components/task-common";
 import { panDuration } from "@/components/timeline/geometry";
 import { useMessages } from "@/lib/i18n";
 import { barStyles, toneOutline, tonePanel, toneText, type Tone } from "@/lib/status-styles";
-import type { SupervisorDagNode, SupervisorDagRun, SupervisorLaneDag } from "@/lib/supervisor-status";
+import type { SupervisorDagNode, SupervisorDagRun, SupervisorLaneDag, SupervisorLaneTask } from "@/lib/supervisor-status";
 import { cn } from "@/lib/utils";
 import type { Messages } from "@/locales/en";
 
 type DagMessages = Messages["details"]["lane"]["dag"];
+type SubagentMessages = Messages["details"]["lane"]["subagents"];
 
 /**
  * A step's box, and the room between the columns (waves), between the runs' boxes, and between the steps of a column,
@@ -252,6 +254,9 @@ function span(from: string | undefined, to: number, t: DagMessages): string | nu
   return Number.isNaN(seconds) ? null : t.duration(Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60);
 }
 
+/** A state line as a box and the screen reader's lists say it: the state, then how long, when there is a time to say. */
+const stateLine = (detail: string, duration: string | null) => (duration === null ? detail : `${detail} · ${duration}`);
+
 /**
  * How long `step` has run, ran, or waited at `now`: a running step since it started, a step that ran (completed,
  * failed, or cancelled) from its start to its end, and a step yet to start (pending, blocked, or scheduled) since omo
@@ -277,10 +282,10 @@ function stepDuration(step: SupervisorDagNode, now: number, t: DagMessages): str
 }
 
 /**
- * What runs `step`: the category its task was routed to, or else the agent it was given, and the model it runs on; null
- * until omo has said any of them.
+ * What runs `step`, or a subagent: the category its task was routed to, or else the agent it was given, and the model it
+ * runs on; null until omo has said any of them.
  */
-function stepRunner(step: SupervisorDagNode, t: DagMessages): string | null {
+function stepRunner(step: Pick<SupervisorDagNode, "category" | "agent" | "model">, t: DagMessages): string | null {
   const parts = [step.category === undefined ? (step.agent ?? null) : t.category(step.category), step.model ?? null].filter(
     (part) => part !== null,
   );
@@ -539,22 +544,48 @@ function layoutRuns(runs: readonly SupervisorDagRun[], now: number, t: DagMessag
 const nodeTypes = { run: RunView, step: StepView, wave: WaveView };
 
 /**
- * A step's box: its name; its state line, which starts with its state's icon and ends with how long the step has run,
- * ran, or waited; then, muted, what runs it and its latest line of output, each when omo has said it. The name and
- * state lines are cut short to the box, the state line before its time. The runner and the output wrap, breaking long
- * unbroken words, in the lines the layout reserved for them (`runnerLines`, `outputLines`), and are cut at those lines
- * only as a safety net. The box's title says them in full, and why a failed step failed. A dimmed step's box is faded,
- * so that the steps still running stand out.
+ * The box of a step, or of a subagent: its name; its state line, which starts with its state's icon and ends with how
+ * long it has run, ran, or waited; then, muted, what runs it and its latest line of output, each when omo has said it.
+ * The name and state lines are cut short to the box, the state line before its time. The runner and the output wrap,
+ * breaking long unbroken words, and are cut at `runnerLines` and `outputLines` lines, when given, only as a safety net
+ * where the box has no more room. The box's title says them in full, and `error`, why it failed. A dimmed box is faded,
+ * so that the steps still running stand out. The box fills its slot: the node React Flow places a step in, with the
+ * points the graph's edges meet it at (`handles`), or a cell of the subagents' grid.
  */
-function StepView({ data: { step, name, detail, duration, runner, look, dimmed, runnerLines, outputLines } }: NodeProps<StepNode>) {
+function StepBox({
+  state,
+  name,
+  detail,
+  duration,
+  runner,
+  output,
+  error,
+  look,
+  dimmed = false,
+  runnerLines,
+  outputLines,
+  handles = false,
+}: {
+  state: string;
+  name: string;
+  detail: string;
+  duration: string | null;
+  runner: string | null;
+  output: string | undefined;
+  error: string | undefined;
+  look: StepLook;
+  dimmed?: boolean;
+  runnerLines?: number;
+  outputLines?: number;
+  handles?: boolean;
+}) {
   const Icon = look.icon;
-  const state = duration === null ? detail : `${detail} · ${duration}`;
-  const title = [name, state, runner, step.output ?? null, step.state === "failed" ? (step.error ?? null) : null]
+  const title = [name, stateLine(detail, duration), runner, output ?? null, error ?? null]
     .filter((line) => line !== null)
     .join("\n");
   return (
     <div
-      data-state={step.state}
+      data-state={state}
       title={title}
       className={cn(
         "flex size-full flex-col justify-center rounded-md border bg-card px-2 py-1 text-xs text-foreground",
@@ -562,27 +593,56 @@ function StepView({ data: { step, name, detail, duration, runner, look, dimmed, 
         dimmed && "opacity-60",
       )}
     >
-      <Handle type="target" position={Position.Left} isConnectable={false} style={pointHandle} />
+      {handles && <Handle type="target" position={Position.Left} isConnectable={false} style={pointHandle} />}
       <span className="truncate font-medium">{name}</span>
       <span className={cn("flex min-w-0 items-center gap-1", look.text)}>
-        <Icon aria-hidden className={cn("size-3 shrink-0", step.state === "running" && "motion-safe:animate-spin")} />
+        <Icon aria-hidden className={cn("size-3 shrink-0", state === "running" && "motion-safe:animate-spin")} />
         <span className="flex min-w-0">
           <span className="truncate">{detail}</span>
           {duration !== null && <span className="shrink-0 whitespace-pre tabular-nums">{` · ${duration}`}</span>}
         </span>
       </span>
       {runner !== null && (
-        <span style={clamp(runnerLines)} className="whitespace-normal break-words text-muted-foreground [overflow-wrap:anywhere]">
+        <span
+          style={runnerLines === undefined ? undefined : clamp(runnerLines)}
+          className="whitespace-normal break-words text-muted-foreground [overflow-wrap:anywhere]"
+        >
           {runner}
         </span>
       )}
-      {step.output !== undefined && (
-        <span style={clamp(outputLines)} className="whitespace-normal break-words text-muted-foreground [overflow-wrap:anywhere]">
-          {step.output}
+      {output !== undefined && (
+        <span
+          style={outputLines === undefined ? undefined : clamp(outputLines)}
+          className="whitespace-normal break-words text-muted-foreground [overflow-wrap:anywhere]"
+        >
+          {output}
         </span>
       )}
-      <Handle type="source" position={Position.Right} isConnectable={false} style={pointHandle} />
+      {handles && <Handle type="source" position={Position.Right} isConnectable={false} style={pointHandle} />}
     </div>
+  );
+}
+
+/**
+ * A step's box (`StepBox`) in the node React Flow places it in, its runner and output cut at the lines the layout
+ * reserved for them, and its title saying why the step failed when it did.
+ */
+function StepView({ data: { step, name, detail, duration, runner, look, dimmed, runnerLines, outputLines } }: NodeProps<StepNode>) {
+  return (
+    <StepBox
+      state={step.state}
+      name={name}
+      detail={detail}
+      duration={duration}
+      runner={runner}
+      output={step.output}
+      error={step.state === "failed" ? step.error : undefined}
+      look={look}
+      dimmed={dimmed}
+      runnerLines={runnerLines}
+      outputLines={outputLines}
+      handles
+    />
   );
 }
 
@@ -633,7 +693,7 @@ function RunView({ data: { index, name, status, text, progress } }: NodeProps<Ru
  */
 function stepText({ step, name, detail, duration, runner, after }: StepData, t: DagMessages): string {
   return [
-    `${name}: ${duration === null ? detail : `${detail} · ${duration}`}`,
+    `${name}: ${stateLine(detail, duration)}`,
     runner,
     after.length > 0 ? t.after(after.join(", ")) : null,
     step.output ?? null,
@@ -765,6 +825,24 @@ function RunGraph({ id, layout }: { id: string; layout: GraphLayout }) {
   );
 }
 
+/** A section's heading, which folds the section's content, `controls`, away and opens it again. */
+function FoldHeading({ title, open, controls, onToggle }: { title: string; open: boolean; controls: string; onToggle: () => void }) {
+  return (
+    <h5 className="text-xs font-medium text-muted-foreground">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={controls}
+        className="-mx-1 flex items-center gap-1 rounded-sm px-1 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring max-md:min-h-11"
+        onClick={onToggle}
+      >
+        <CollapseChevron open={open} className="size-3.5" />
+        {title}
+      </button>
+    </h5>
+  );
+}
+
 /**
  * A working lane's workflow (mass-ulw) runs, `dag`, which holds at least one, drawn live as one graph: each run in a box
  * of its own, oldest first, with a labeled column for each of its waves and the waves it is working on set apart
@@ -785,18 +863,7 @@ export function LaneDag({ dag }: { dag: SupervisorLaneDag }) {
     <div className="flex min-w-0 flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <h5 className="text-xs font-medium text-muted-foreground">
-            <button
-              type="button"
-              aria-expanded={open}
-              aria-controls={graphId}
-              className="-mx-1 flex items-center gap-1 rounded-sm px-1 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring max-md:min-h-11"
-              onClick={() => setOpen(!open)}
-            >
-              <CollapseChevron open={open} className="size-3.5" />
-              {t.title}
-            </button>
-          </h5>
+          <FoldHeading title={t.title} open={open} controls={graphId} onToggle={() => setOpen(!open)} />
           <span className="min-w-0 truncate text-xs font-medium" title={name}>
             {name}
           </span>
@@ -812,6 +879,162 @@ export function LaneDag({ dag }: { dag: SupervisorLaneDag }) {
       </div>
       <Collapse open={open}>
         <RunGraph id={graphId} layout={layout} />
+      </Collapse>
+    </div>
+  );
+}
+
+/** The task states omo names; a subagent in any other state is drawn as unknown. */
+type TaskState = "pending" | "running" | "paused" | "completed" | "error" | "cancelled" | "interrupted" | "lost";
+
+/** A paused subagent, held until it goes on, is set apart as a paused run's status is (`runTones`). */
+const pausedLook: StepLook = { box: tonePanel.attention, text: toneText.attention, icon: CirclePause };
+
+/**
+ * A subagent's look by its state: the look of the step state that says the same, or the paused look. An interrupted
+ * task was stopped before it finished, not failed by an error of its own, so it is drawn as a cancelled step is:
+ * stopped rather than failed. A lost task is one whose session omo lost: it never settled and never comes back, its
+ * work as undone as a failed task's, so it is drawn failed.
+ */
+const taskLooks: Record<TaskState, StepLook> = {
+  pending: stepLooks.pending,
+  running: stepLooks.running,
+  paused: pausedLook,
+  completed: stepLooks.completed,
+  error: stepLooks.failed,
+  cancelled: stepLooks.cancelled,
+  interrupted: stepLooks.cancelled,
+  lost: stepLooks.failed,
+};
+
+/**
+ * How long subagent `task` has run, ran, or waited at `now`, as a step's time is said (`stepDuration`): a running task
+ * since it started, and a paused one too, which has not settled; a task that settled (completed, failed, cancelled,
+ * interrupted, or lost) from its start, or from its creation when it has none, to the last time it changed; and a
+ * pending task since omo created it, said as a wait. Null for a task in any other state, or without those times.
+ */
+function taskDuration(task: SupervisorLaneTask, now: number, t: DagMessages): string | null {
+  switch (task.state) {
+    case "running":
+    case "paused":
+      return span(task.startedAt, now, t);
+    case "completed":
+    case "error":
+    case "cancelled":
+    case "interrupted":
+    case "lost":
+      // A task that settled before the bridge saw it running has no start: its creation is the latest time known to come
+      // before its run, so its time counts from there, its wait to start included, rather than not at all.
+      return task.completedAt === undefined ? null : span(task.startedAt ?? task.createdAt, Date.parse(task.completedAt), t);
+    case "pending": {
+      const waited = span(task.createdAt, now, t);
+      return waited === null ? null : t.waiting(waited);
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * A subagent as its box and the screen reader's list say it: the task, its name (label or id), its state, how long it
+ * has run, ran, or waited, what runs it, its look, and why it failed when it is drawn failed, as a failed step's box
+ * says it.
+ */
+type SubagentData = {
+  readonly task: SupervisorLaneTask;
+  readonly name: string;
+  readonly detail: string;
+  readonly duration: string | null;
+  readonly runner: string | null;
+  readonly look: StepLook;
+  readonly error: string | undefined;
+};
+
+/** Subagent `task` as its box and the screen reader's list say it at `now` (`SubagentData`). */
+function subagentData(task: SupervisorLaneTask, now: number, t: DagMessages, s: SubagentMessages): SubagentData {
+  const look = own(taskLooks, task.state) ? taskLooks[task.state] : unknownLook;
+  return {
+    task,
+    name: task.label ?? task.id,
+    detail: own(s.state, task.state) ? s.state[task.state] : task.state,
+    duration: taskDuration(task, now, t),
+    runner: stepRunner(task, t),
+    look,
+    error: look === stepLooks.failed ? task.error : undefined,
+  };
+}
+
+/**
+ * A subagent as the screen reader's list of a lane's subagents says it: its name, its state line with how long it has
+ * run, ran, or waited, what runs it, its latest line of output, and why it failed.
+ */
+function subagentText({ task, name, detail, duration, runner, error }: SubagentData): string {
+  return [`${name}: ${stateLine(detail, duration)}`, runner, task.output ?? null, error ?? null]
+    .filter((part) => part !== null)
+    .join(", ");
+}
+
+/**
+ * The grid the subagents' boxes fill, with the room between them that a column of steps has: as many columns as the
+ * room holds, each as wide as a step's box, or as the room when it is narrower, and rows each as tall as its tallest
+ * box, never shorter than a step's box with no runner or output.
+ */
+const subagentGrid = {
+  gap: ROW_GAP,
+  gridTemplateColumns: `repeat(auto-fill, minmax(0, ${STEP_WIDTH}px))`,
+  gridAutoRows: `minmax(${MIN_STEP_LINES * STEP_LINE_HEIGHT + STEP_PADDING}px, auto)`,
+};
+
+/**
+ * The subagents a working lane's omo session spawned outside its workflow runs, `dag.tasks`, which holds at least one,
+ * oldest first: each in a box as a workflow step's is drawn (`StepBox`), filling a cell of a grid of columns a step's
+ * box wide (`subagentGrid`). Its heading says how many of them run, out of how many, and how long ago the lane reported
+ * them when it has no workflow runs, whose graph says that (`LaneDag`). The boxes are drawn for the eye: a list the
+ * screen reader reads says the same of each. They fold away under the heading, which keeps its line.
+ */
+export function LaneSubagents({ dag }: { dag: SupervisorLaneDag }) {
+  const m = useMessages();
+  const t = m.details.lane.dag;
+  const s = m.details.lane.subagents;
+  const now = useNow();
+  const listId = useId();
+  const [open, setOpen] = useState(true);
+  const subagents = (dag.tasks ?? []).map((task) => subagentData(task, now, t, s));
+  const running = subagents.filter(({ task }) => task.state === "running").length;
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <FoldHeading title={s.title} open={open} controls={listId} onToggle={() => setOpen(!open)} />
+          <span className="text-xs tabular-nums text-muted-foreground">{s.summary(running, subagents.length)}</span>
+        </div>
+        {dag.runs.length === 0 && (
+          <span className="text-xs text-muted-foreground">{t.reported(age(now - dag.at, m.settings.supervisorPanel))}</span>
+        )}
+      </div>
+      <Collapse open={open}>
+        <div id={listId}>
+          <div aria-hidden style={subagentGrid} className="grid">
+            {subagents.map(({ task, name, detail, duration, runner, look, error }) => (
+              <StepBox
+                key={task.id}
+                state={task.state}
+                name={name}
+                detail={detail}
+                duration={duration}
+                runner={runner}
+                output={task.output}
+                error={error}
+                look={look}
+              />
+            ))}
+          </div>
+          <ol aria-label={s.list} className="sr-only">
+            {subagents.map((subagent) => (
+              <li key={subagent.task.id}>{subagentText(subagent)}</li>
+            ))}
+          </ol>
+        </div>
       </Collapse>
     </div>
   );

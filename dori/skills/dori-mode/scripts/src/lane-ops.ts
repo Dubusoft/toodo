@@ -189,7 +189,7 @@ const isTurn = (v: unknown): boolean => isObj(v) && isNum(v.gen) && isNum(v.stop
 
 /** A runner's lane DAG, checked by the rules the runner read the bridge's file with (lane-dag.ts parseLaneDag). */
 const isLaneDag = (v: unknown): boolean =>
-  isObj(v) && parseLaneDag(JSON.stringify({ v: LANE_DAG_VERSION, session: "", at: v.at, runs: v.runs })) !== undefined;
+  isObj(v) && parseLaneDag(JSON.stringify({ v: LANE_DAG_VERSION, session: "", at: v.at, runs: v.runs, tasks: v.tasks })) !== undefined;
 
 const QUERY_GUARDS: { readonly [T in QueryType]: (v: unknown) => boolean } = {
   "q.lane.dag": (v) => isObj(v) && Object.keys(v).every((k) => k === "dag") && (v.dag === undefined || isLaneDag(v.dag)),
