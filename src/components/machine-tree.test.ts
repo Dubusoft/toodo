@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { onServerHost } from "@/components/machine-state";
-import { collapsedView, laneLine, machineTree } from "@/components/machine-tree";
+import { collapsedView, isViewed, laneLine, machineTree } from "@/components/machine-tree";
 import { parseCollapsedMachines } from "@/lib/collapsed-machines";
 import type { Task, TaskId, Workspace } from "@/lib/bindings";
 import type { SupervisorLane, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
@@ -125,11 +125,32 @@ describe("collapsedView", () => {
     expect(view.loose.map((l) => l.key)).toEqual(["e"]);
   });
 
+  it("keeps a closed lane the caller keeps, with its workspace, and drops the other closed lanes", () => {
+    const view = collapsedView(
+      { workspaces: [{ workspace: workspace(1, "toodo"), lanes: [closed("a"), closed("b")] }], loose: [closed("c"), closed("d")] },
+      (kept) => kept.key === "a" || kept.key === "c",
+    );
+    expect(view.workspaces.map((group) => [group.workspace.name, group.lanes.map((l) => l.key)])).toEqual([["toodo", ["a"]]]);
+    expect(view.loose.map((l) => l.key)).toEqual(["c"]);
+  });
+
   it("shows nothing when no lane runs", () => {
     expect(collapsedView({ workspaces: [{ workspace: workspace(1, "toodo"), lanes: [closed("a")] }], loose: [closed("b")] })).toEqual({
       workspaces: [],
       loose: [],
     });
+  });
+});
+
+describe("isViewed", () => {
+  it("matches a lane by its key or its task, and nothing when nothing is viewed", () => {
+    const a = lane("a", "local", 10);
+    expect(isViewed(a, { lane: "a" })).toBe(true);
+    expect(isViewed(a, { task: 10 as TaskId })).toBe(true);
+    expect(isViewed(a, { lane: "b" })).toBe(false);
+    expect(isViewed(a, { task: 11 as TaskId })).toBe(false);
+    expect(isViewed(a, null)).toBe(false);
+    expect(isViewed(lane("c", "local", null), { task: 10 as TaskId })).toBe(false);
   });
 });
 

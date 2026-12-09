@@ -102,12 +102,23 @@ export function machineTree(
 export const workingCount = (lanes: readonly SupervisorLane[]): number =>
   lanes.filter((lane) => laneStatus(lane) === "working").length;
 
+/** What the app is showing: a lane's live screen, or a task's details (which a lane with that task opens). */
+export type Viewing = { readonly lane: string } | { readonly task: TaskId };
+
+/** Whether `lane` is the one `viewing` shows, by its key or by its task. */
+export const isViewed = (lane: SupervisorLane, viewing: Viewing | null | undefined): boolean =>
+  viewing != null && ("lane" in viewing ? lane.key === viewing.lane : lane.task === viewing.task);
+
 /**
  * What a folded machine still shows: only the workspaces with a running lane (a lane that is not
- * closed), each with just its running lanes, and the running lanes of no workspace.
+ * closed), each with just its running lanes, and the running lanes of no workspace. A lane `keep`
+ * accepts, such as the one being viewed, stays even when it is closed, with its workspace.
  */
-export function collapsedView(node: Pick<MachineNode, "workspaces" | "loose">): Pick<MachineNode, "workspaces" | "loose"> {
-  const running = (lanes: readonly SupervisorLane[]) => lanes.filter((lane) => laneStatus(lane) !== "closed");
+export function collapsedView(
+  node: Pick<MachineNode, "workspaces" | "loose">,
+  keep: (lane: SupervisorLane) => boolean = () => false,
+): Pick<MachineNode, "workspaces" | "loose"> {
+  const running = (lanes: readonly SupervisorLane[]) => lanes.filter((lane) => laneStatus(lane) !== "closed" || keep(lane));
   return {
     workspaces: node.workspaces
       .map(({ workspace, lanes }) => ({ workspace, lanes: running(lanes) }))
@@ -177,7 +188,7 @@ export const laneLine = (lane: Pick<SupervisorLane, "progress" | "report">): str
  * of its chip, with its last progress line under it, so it is the one thing in the list that moves
  * while every other lane stays still.
  */
-function LaneItem({ lane, onShowLane }: { lane: SupervisorLane; onShowLane: (lane: SupervisorLane) => void }) {
+function LaneItem({ lane, viewed, onShowLane }: { lane: SupervisorLane; viewed: boolean; onShowLane: (lane: SupervisorLane) => void }) {
   const t = useMessages().app.machines;
   const working = laneStatus(lane) === "working";
   // A lane is named by its task; the lane key, also in the tooltip, names one without a task.
@@ -191,7 +202,11 @@ function LaneItem({ lane, onShowLane }: { lane: SupervisorLane; onShowLane: (lan
         type="button"
         {...triggerProps}
         aria-label={t.showLane(lane.key)}
-        className="flex w-full min-w-0 flex-col justify-center rounded-md px-2 py-1 text-left text-xs outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11"
+        aria-current={viewed ? "true" : undefined}
+        className={cn(
+          "flex w-full min-w-0 flex-col justify-center rounded-md px-2 py-1 text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11",
+          viewed ? "bg-sidebar-primary/10 hover:bg-sidebar-primary/15" : "hover:bg-sidebar-accent",
+        )}
         onClick={() => onShowLane(lane)}
       >
         <span className="flex w-full min-w-0 items-center gap-1.5">
@@ -220,12 +235,17 @@ function LaneItem({ lane, onShowLane }: { lane: SupervisorLane; onShowLane: (lan
   );
 }
 
-function LaneList({ name, lanes, onShowLane }: { name: string; lanes: readonly SupervisorLane[]; onShowLane: (lane: SupervisorLane) => void }) {
+function LaneList({ name, lanes, viewing, onShowLane }: {
+  name: string;
+  lanes: readonly SupervisorLane[];
+  viewing: Viewing | null | undefined;
+  onShowLane: (lane: SupervisorLane) => void;
+}) {
   const t = useMessages().app.machines;
   return (
     <ul aria-label={t.lanesOf(name)} className="ml-5 flex flex-col gap-0.5 border-l border-dashed pl-1">
       {lanes.map((lane) => (
-        <LaneItem key={lane.key} lane={lane} onShowLane={onShowLane} />
+        <LaneItem key={lane.key} lane={lane} viewed={isViewed(lane, viewing)} onShowLane={onShowLane} />
       ))}
     </ul>
   );
@@ -523,11 +543,13 @@ function RenameMachineDialog({ label, name, custom, onClose }: { label: string; 
  * page was opened on its host and Server otherwise. It follows the Dori status without counting
  * as a status panel, so it makes Dori read no lane screens or quota; on a server Dori never
  * reported to, it is the server. A lane opens its lane view, with its task's details beside it
- * when it has a task.
+ * when it has a task. The lane being viewed is tinted like the selected workspace, and stays
+ * listed under a folded machine even when it is closed.
  */
 export function MachineTree({
   workspaces,
   renderWorkspace,
+  viewing,
   onShowLane,
   onAddWorkspace,
 }: {
@@ -537,6 +559,8 @@ export function MachineTree({
    * and the count of those that work.
    */
   renderWorkspace: (workspace: Workspace, lanes: ReactNode, working: number) => ReactNode;
+  /** What the app is showing, so the lane viewing it is highlighted; `null` or absent for none. */
+  viewing?: Viewing | null;
   onShowLane: (lane: SupervisorLane) => void;
   /** Adds a workspace on `machine` (`null`: on none), from the button `opener`. */
   onAddWorkspace: (machine: string | null, opener: HTMLElement) => void;
@@ -575,7 +599,7 @@ export function MachineTree({
                   <Fragment key={workspace.id}>
                     {renderWorkspace(
                       workspace,
-                      lanes.length > 0 ? <LaneList name={workspace.name} lanes={lanes} onShowLane={onShowLane} /> : null,
+                      lanes.length > 0 ? <LaneList name={workspace.name} lanes={lanes} viewing={viewing} onShowLane={onShowLane} /> : null,
                       workingCount(lanes),
                     )}
                   </Fragment>
@@ -583,7 +607,7 @@ export function MachineTree({
                 {shown.loose.length > 0 && (
                   <li className="flex flex-col">
                     <span className="block w-full truncate px-2.5 py-1 text-sm text-muted-foreground">{t.noWorkspace}</span>
-                    <LaneList name={t.noWorkspace} lanes={shown.loose} onShowLane={onShowLane} />
+                    <LaneList name={t.noWorkspace} lanes={shown.loose} viewing={viewing} onShowLane={onShowLane} />
                   </li>
                 )}
               </ul>
@@ -612,7 +636,7 @@ export function MachineTree({
                   )}
                 </RowButtons>
               </div>
-              <Collapse open={!folded} closed={list(collapsedView(node), true)} className="flex flex-col gap-1">
+              <Collapse open={!folded} closed={list(collapsedView(node, (lane) => isViewed(lane, viewing)), true)} className="flex flex-col gap-1">
                 {snapshot !== null && <MachineFacts machine={node.machine} />}
                 {list(node, false)}
               </Collapse>
