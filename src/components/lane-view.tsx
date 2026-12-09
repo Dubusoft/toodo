@@ -749,7 +749,7 @@ function LaneStartFailed({ error }: { error: Error }) {
  * lane fills it, its terminal taking the room left. While it shows, the details float no more and dock against the window's right
  * edge at full height (`lane-view-open` in `src/index.css`). It takes the details' place in the
  * sticky-note layering, so a pointer press or the focus in it brings both above the chat, which
- * still floats over them. Its close button hides it, leaving the details floating as before, and a
+ * they cover whole, so the chat closes. Its close button hides it, leaving the details floating as before, and a
  * "Show lane details" button above the task in the details brings it back.
  * Below `lg`, where the room left of the details is too narrow for a lane's screen, the details get
  * a Task tab and a Lane tab instead. They open on the Task tab (unless a Start brings the lane into view, below), and the task stays mounted behind

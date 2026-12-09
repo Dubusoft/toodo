@@ -4,6 +4,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { Chat } from "@/components/chat-panel";
 import { commands, type ChatMessage, type ChatTyping } from "@/lib/bindings";
 import { flushChatOutbox } from "@/lib/chat-outbox";
+import { bringToFront } from "@/lib/front-panel";
 import { apiRequest } from "@/web/session";
 import { channel, message, mocked, mockedEvents, renderChat, serve, serveTasks, setupChatTests, task, thread } from "@/components/chat/test-fixtures";
 
@@ -57,6 +58,36 @@ describe("Chat", () => {
     root.dataset.frontPanel = "details";
     fireEvent.pointerDown(chat);
     expect(root.dataset.frontPanel).toBeUndefined();
+  });
+
+  it("closes when a task's lane view and its details come in front of it, from lg up", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    const root = document.documentElement;
+    const lane = document.createElement("aside");
+    lane.dataset.lanePanel = "view";
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+      lane.remove();
+      delete root.dataset.frontPanel;
+    });
+    serve([], [channel(1, "general")]);
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+    await screen.findByRole("dialog", { name: "Chat" });
+
+    // The details in front without a lane view leave the chat open and visible beside them.
+    act(() => bringToFront("details"));
+    expect(screen.getByRole("dialog", { name: "Chat" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open chat" })).not.toBeInTheDocument();
+
+    document.body.append(lane);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Open chat" })).toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Chat" })).not.toBeInTheDocument());
   });
 
   it("badges every channel's unread messages and marks the shown one read", async () => {
