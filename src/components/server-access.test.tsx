@@ -4,7 +4,8 @@ import { ServerAccess } from "@/components/server-access";
 import { overPlainHttp } from "@/components/server-access-shared";
 import { en } from "@/locales/en";
 import { reachability, retryNow } from "@/web/connection";
-import { accountSignInUrl, guessDeviceLabel } from "@/web/devices";
+import { messagesFor } from "@/lib/i18n";
+import { accountSignInUrl, guessDeviceLabel, localizeDeviceLabel } from "@/web/devices";
 import { getToken } from "@/web/session";
 
 /** The host the app reaches through the relay and the grant its page opened with, as `@/web/server` reads them. */
@@ -491,6 +492,27 @@ describe("guessDeviceLabel", () => {
     expect(guessDeviceLabel(wkwebview, en, "tauri")).toBe("Toodo app on macOS");
     expect(guessDeviceLabel(androidWebview, en, "capacitor")).toBe("Toodo app on Android");
     expect(guessDeviceLabel("unknown", en, "tauri")).toBe("Toodo app");
+  });
+});
+
+describe("localizeDeviceLabel", () => {
+  const ko = messagesFor("ko");
+
+  it("writes a default label of either language in the language shown", () => {
+    expect(localizeDeviceLabel("Windows\uC758 Chrome", en)).toBe("Chrome on Windows");
+    expect(localizeDeviceLabel("Chrome on Windows", ko)).toBe("Windows\uC758 Chrome");
+    expect(localizeDeviceLabel("macOS\uC758 Toodo \uC571", en)).toBe("Toodo app on macOS");
+    expect(localizeDeviceLabel("Toodo app on iOS", ko)).toBe("iOS\uC758 Toodo \uC571");
+    expect(localizeDeviceLabel("Toodo \uC571", en)).toBe("Toodo app");
+    expect(localizeDeviceLabel("\uBE0C\uB77C\uC6B0\uC800", en)).toBe("Browser");
+    expect(localizeDeviceLabel("Browser", ko)).toBe("\uBE0C\uB77C\uC6B0\uC800");
+    expect(localizeDeviceLabel("Linux\uC758 \uBE0C\uB77C\uC6B0\uC800", en)).toBe("Browser on Linux");
+  });
+
+  it("leaves a name the person typed, and a bare browser name, as it is", () => {
+    expect(localizeDeviceLabel("My laptop", ko)).toBe("My laptop");
+    expect(localizeDeviceLabel("Chrome on Windows 11", ko)).toBe("Chrome on Windows 11");
+    expect(localizeDeviceLabel("Chrome", ko)).toBe("Chrome");
   });
 });
 
