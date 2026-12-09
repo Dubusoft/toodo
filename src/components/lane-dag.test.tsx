@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { FitViewOptions } from "@xyflow/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LaneDag } from "@/components/lane-dag";
 import type { SupervisorDagNode, SupervisorDagRun } from "@/lib/supervisor-status";
 
@@ -89,7 +89,7 @@ function fanOut(count: number): SupervisorDagRun {
 }
 
 /** The box the graph draws for the step named `name`. */
-const box = (name: string) => screen.getByText(name).closest("[data-state]");
+const box = (name: string) => screen.getByText(name).closest<HTMLElement>("[data-state]");
 
 /** What the screen reader's list of the run named `run` says of each of its steps. */
 const stepsOf = (run: string) =>
@@ -163,7 +163,7 @@ describe("LaneDag", () => {
     expect(box("Build the view")).toHaveAttribute("data-state", "running");
     expect(box("Build the view")).toHaveTextContent("Running · Attempt 2");
     expect(box("lint")).toHaveAttribute("data-state", "failed");
-    expect(box("lint")).toHaveAttribute("title", "lint\n2 lint errors");
+    expect(box("lint")).toHaveAttribute("title", "lint\nFailed\n2 lint errors");
     expect(stepsOf("Ship the view")).toEqual([
       "plan: Completed",
       "Build the view: Running · Attempt 2, after plan",
@@ -288,6 +288,105 @@ describe("LaneDag", () => {
       render(<LaneDag dag={{ at: Date.now(), runs: [probe, { ...probe, runId: "dag_6" }] }} />);
 
       expect(fits.first.at(-1)).toEqual({ padding: 0.1, nodes: [{ id: "run:1" }] });
+    });
+  });
+
+  describe("each step's runner, time, and output", () => {
+    // The steps' run and wait times count to this time, and the clock moves only when a test moves it.
+    const now = Date.parse("2026-12-08T02:00:00.000Z");
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+      vi.setSystemTime(now);
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /**
+     * A run of three waves: a step that ran, then two running, one routed to a category and one given an agent, and a
+     * step waiting on both.
+     */
+    const polishing: SupervisorDagRun = {
+      runId: "dag_8",
+      name: "Polish",
+      status: "running",
+      createdAt: "2026-12-08T00:40:00.000Z",
+      updatedAt: "2026-12-08T01:59:30.000Z",
+      counts: { total: 4, pending: 1, running: 2, completed: 1 },
+      nodes: [
+        step("plan", "completed", [], {
+          startedAt: "2026-12-08T00:41:00.000Z",
+          completedAt: "2026-12-08T01:46:30.000Z",
+          category: "quick",
+          output: "Wrote the plan",
+        }),
+        step("build", "running", ["plan"], {
+          label: "Build the view",
+          startedAt: "2026-12-08T01:40:17.000Z",
+          category: "visual-engineering",
+          model: "anthropic/claude-opus-4-5",
+          output: "Rendering the step boxes",
+        }),
+        step("survey", "running", ["plan"], { startedAt: "2026-12-08T01:59:18.000Z", agent: "explore", model: "openai/gpt-5.2" }),
+        step("ship", "pending", ["build", "survey"], { createdAt: "2026-12-08T01:56:55.000Z" }),
+      ],
+      waves: [["plan"], ["build", "survey"], ["ship"]],
+    };
+
+    it("says what runs a running step, how long it has run, and its latest output", () => {
+      render(<LaneDag dag={{ at: now, runs: [polishing] }} />);
+      const build = box("Build the view")!;
+
+      expect(build).toHaveTextContent("Running · 19m 43s");
+      expect(within(build).getByText("category:visual-engineering · anthropic/claude-opus-4-5")).toBeInTheDocument();
+      expect(within(build).getByText("Rendering the step boxes")).toBeInTheDocument();
+      expect(build).toHaveAttribute(
+        "title",
+        "Build the view\nRunning · 19m 43s\ncategory:visual-engineering · anthropic/claude-opus-4-5\nRendering the step boxes",
+      );
+      expect(box("survey")).toHaveTextContent("Running · 42s");
+      expect(within(box("survey")!).getByText("explore · openai/gpt-5.2")).toBeInTheDocument();
+      expect(stepsOf("Polish").slice(1, 3)).toEqual([
+        "Build the view: Running · 19m 43s, category:visual-engineering · anthropic/claude-opus-4-5, after plan, Rendering the step boxes",
+        "survey: Running · 42s, explore · openai/gpt-5.2, after plan",
+      ]);
+    });
+
+    it("counts the steps' times on as the clock ticks, without fitting the view again", () => {
+      render(<LaneDag dag={{ at: now, runs: [polishing] }} />);
+      const fitted = fits.later.length;
+
+      act(() => {
+        vi.advanceTimersByTime(5_000);
+      });
+
+      expect(box("Build the view")).toHaveTextContent("Running · 19m 48s");
+      expect(box("ship")).toHaveTextContent("Pending · waiting 3m 10s");
+      expect(fits.later).toHaveLength(fitted);
+    });
+
+    it("says how long a step that ran took", () => {
+      render(<LaneDag dag={{ at: now, runs: [polishing] }} />);
+
+      expect(box("plan")).toHaveTextContent("Completed · 1h 5m");
+      expect(stepsOf("Polish")[0]).toBe("plan: Completed · 1h 5m, category:quick, Wrote the plan");
+    });
+
+    it("says how long a step yet to start has waited", () => {
+      render(<LaneDag dag={{ at: now, runs: [polishing] }} />);
+
+      expect(box("ship")).toHaveTextContent(/^shipPending · waiting 3m 5s$/);
+      expect(box("ship")).toHaveAttribute("title", "ship\nPending · waiting 3m 5s");
+      expect(stepsOf("Polish")[3]).toBe("ship: Pending · waiting 3m 5s, after Build the view, survey");
+    });
+
+    it("draws a step without a runner, times, or output in its two lines, as before", () => {
+      render(<LaneDag dag={{ at: now, runs: [shipping] }} />);
+
+      expect(box("plan")).toHaveTextContent(/^planCompleted$/);
+      expect(box("plan")).toHaveAttribute("title", "plan\nCompleted");
+      expect(box("Build the view")).toHaveTextContent(/^Build the viewRunning · Attempt 2$/);
+      expect(stepsOf("Ship the view")[0]).toBe("plan: Completed");
     });
   });
 });

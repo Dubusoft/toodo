@@ -235,6 +235,11 @@ export const details = {
       reported: (age: string) => `Reported ${age} ago`,
       attempt: (n: number) => `Attempt ${n}`,
       paused: "Paused",
+      // How long a step has run, ran, or waited, as omo's workflow list says it: "1h 5m", "19m 43s", "42s".
+      duration: (hours: number, minutes: number, seconds: number) =>
+        hours > 0 ? `${hours}h ${minutes}m` : minutes > 0 ? `${minutes}m ${seconds}s` : `${seconds}s`,
+      waiting: (duration: string) => `waiting ${duration}`,
+      category: (category: string) => `category:${category}`,
       after: (steps: string) => `after ${steps}`,
       wave: (n: number) => `Wave ${n}`,
       waveProgress: (waves: readonly number[], total: number) =>
