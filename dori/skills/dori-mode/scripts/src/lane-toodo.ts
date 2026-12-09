@@ -238,6 +238,26 @@ export const laneTaskFiles = (stateDir: string, key: string): ToodoFile[] =>
   outputFiles(stateDir, key, (path, contentType) => REPORT_FILES.has(path) || isReviewMedia(contentType));
 
 /**
+ * Attaches `files` to task `task` of lane `key`. A file the task has already, by name and size, is not attached again.
+ * A file whose upload fails is logged as TOODO_TASK_UPLOAD_FAILED and left out; reading the task or attaching throws.
+ */
+const attachTaskFiles = async (deps: Pick<FlowDeps, "tunables">, task: number, key: string, files: readonly ToodoFile[]): Promise<void> => {
+  const mcp = new ToodoMcp(deps.tunables.toodoWriter);
+  const read = await mcp.call("get_task", { id: task });
+  const listed = isRecord(read) && Array.isArray(read.attachments) ? read.attachments : [];
+  const kept = new Set(listed.flatMap((raw) => { const a = toAttachment(raw); return a ? [`${a.size} ${a.name}`] : []; }));
+  const ids: number[] = [];
+  for (const file of files.filter((f) => !kept.has(`${f.data.byteLength} ${f.name}`))) {
+    try { ids.push((await mcp.uploadAttachment(file)).id); } catch (e) {
+      console.error(`TOODO_TASK_UPLOAD_FAILED ${key} ${file.name}: ${toodoErrorText(e)}`);
+    }
+  }
+  for (let i = 0; i < ids.length; i += TOODO_FILES_MAX) {
+    await mcp.call("attach_to_task", { task_id: task, attachments: ids.slice(i, i + TOODO_FILES_MAX) });
+  }
+};
+
+/**
  * Attaches lane `lane`'s outputs (laneTaskFiles) to its task. A file the task has already, by name and size, is not
  * attached again, so a report posted again adds nothing twice. A file whose upload fails is logged as
  * TOODO_TASK_UPLOAD_FAILED and left out; any other failure is logged as TOODO_TASK_ATTACH_FAILED. Never throws.
@@ -247,21 +267,32 @@ export const attachLaneOutput = async (deps: Pick<FlowDeps, "config" | "tunables
   const files = laneTaskFiles(deps.config.stateDir, lane.key);
   if (files.length === 0) return;
   try {
-    const mcp = new ToodoMcp(deps.tunables.toodoWriter);
-    const task = await mcp.call("get_task", { id: lane.task });
-    const listed = isRecord(task) && Array.isArray(task.attachments) ? task.attachments : [];
-    const kept = new Set(listed.flatMap((raw) => { const a = toAttachment(raw); return a ? [`${a.size} ${a.name}`] : []; }));
-    const ids: number[] = [];
-    for (const file of files.filter((f) => !kept.has(`${f.data.byteLength} ${f.name}`))) {
-      try { ids.push((await mcp.uploadAttachment(file)).id); } catch (e) {
-        console.error(`TOODO_TASK_UPLOAD_FAILED ${lane.key} ${file.name}: ${toodoErrorText(e)}`);
-      }
-    }
-    for (let i = 0; i < ids.length; i += TOODO_FILES_MAX) {
-      await mcp.call("attach_to_task", { task_id: lane.task, attachments: ids.slice(i, i + TOODO_FILES_MAX) });
-    }
+    await attachTaskFiles(deps, lane.task, lane.key, files);
   } catch (e) {
     console.error(`TOODO_TASK_ATTACH_FAILED ${lane.key}: ${toodoErrorText(e)}`);
+  }
+};
+
+/** The name of the task attachment that keeps lane `key`'s last workflow DAG after the lane closes (attachLaneDag). */
+export const laneDagAttachmentName = (key: string): string => `lane-dag-${key}.json`;
+
+/**
+ * Attaches lane `lane`'s last workflow DAG, as its runner reads it (`ops.dag`, so a remote-runner lane's too), to its
+ * task as `lane-dag-<key>.json` (application/json, the DAG's JSON), so the app still shows the graph once the lane is
+ * closed and its DAG file is gone. Called by the close before the runner retires the lane's files. Nothing is written
+ * for a lane without a task or a DAG with no run and no task; the same file, by name and size, is not attached again,
+ * and a re-run's newer DAG is attached beside the older one (the app shows the newest). Any failure is logged as
+ * TOODO_LANE_DAG_ATTACH_FAILED. Never throws.
+ */
+export const attachLaneDag = async (deps: Pick<FlowDeps, "tunables" | "ops">, lane: Lane): Promise<void> => {
+  if (lane.task === undefined) return;
+  try {
+    const dag = await deps.ops.dag(lane);
+    if (dag === undefined || (dag.runs.length === 0 && !dag.tasks?.length)) return;
+    const file: ToodoFile = { name: laneDagAttachmentName(lane.key), data: new TextEncoder().encode(JSON.stringify(dag)), contentType: "application/json" };
+    await attachTaskFiles(deps, lane.task, lane.key, [file]);
+  } catch (e) {
+    console.error(`TOODO_LANE_DAG_ATTACH_FAILED ${lane.key}: ${toodoErrorText(e)}`);
   }
 };
 

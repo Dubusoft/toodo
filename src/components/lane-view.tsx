@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { useMutationState, type MutationState } from "@tanstack/react-query";
+import { useMutationState, useQueries, type MutationState } from "@tanstack/react-query";
 import { Keyboard, Power, RefreshCw, SquareTerminal, XIcon } from "lucide-react";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Badge } from "@astryxdesign/core/Badge";
@@ -13,21 +13,21 @@ import { Progress } from "@/components/progress";
 import { toneBadges } from "@/components/task-common";
 import { TerminalScreen } from "@/components/terminal-screen";
 import type { LaneTerminalCloseReason, ManualLaneEndReply } from "@/lib/api";
-import type { TaskId } from "@/lib/bindings";
+import type { ChatAttachment, ChatAttachmentId, TaskId } from "@/lib/bindings";
 import { errorMessage } from "@/lib/error-messages";
 import { bringToFront } from "@/lib/front-panel";
 import { useMessages } from "@/lib/i18n";
 import { belowLg, useNarrow } from "@/lib/narrow";
-import { startTaskKey, type TaskStart, type TaskStartVariables } from "@/lib/queries";
+import { queryKeys, startTaskKey, useTaskAttachments, type TaskStart, type TaskStartVariables } from "@/lib/queries";
 import type { Tone } from "@/lib/status-styles";
-import type { SupervisorLane, SupervisorLaneStatus, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
+import type { SupervisorLane, SupervisorLaneDag, SupervisorLaneStatus, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 import { TERMINAL_BACKGROUND } from "@/lib/terminal-screen";
 import { cn } from "@/lib/utils";
 import type { Messages } from "@/locales/en";
 import { endManualLane } from "@/web/lane-terminal";
 import { openUrl } from "@/web/opener";
 import { SessionClosed } from "@/lib/relay/session";
-import { ApiFailure } from "@/web/session";
+import { ApiFailure, apiRequest } from "@/web/session";
 import { openLanes, useSupervisorStatus } from "@/web/supervisor-status";
 
 // xterm.js loads with the first lane terminal shown live or taken control of.
@@ -744,9 +744,88 @@ function LaneStartFailed({ error }: { error: Error }) {
 }
 
 /**
+ * A closed lane's workflow runs and the subagents its omo spawned outside them, `dag`, as the lane last reported them,
+ * read only: its key, a note that it is closed, and the graph and the subagents an open lane's view shows (`LaneDag`,
+ * `LaneSubagents`), with no terminal and no controls. They take the view's height, scrolling within it.
+ */
+function ClosedLane({ laneKey, dag }: { laneKey: string; dag: SupervisorLaneDag }) {
+  const t = useMessages().details.lane;
+  return (
+    <section role="region" aria-label={t.label(laneKey)} className="flex min-h-0 flex-1 flex-col gap-4 text-sm">
+      <div className="flex shrink-0 flex-col gap-2">
+        <h4 className="font-medium wrap-anywhere">{laneKey}</h4>
+        <p className="break-words-keep text-muted-foreground">{t.closedNote}</p>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto [scrollbar-gutter:stable]">
+        <Suspense fallback={null}>
+          {dag.runs.length > 0 && <LaneDag dag={dag} />}
+          {dag.tasks !== undefined && dag.tasks.length > 0 && <LaneSubagents dag={dag} />}
+        </Suspense>
+      </div>
+    </section>
+  );
+}
+
+/** The name the supervisor saves a closed lane's last workflow under on the lane's task, `lane-dag-<key>.json`. */
+const SAVED_DAG_NAME = /^lane-dag-(.+)\.json$/;
+
+/** Of a task's files, the newest (the highest id) that saves a closed lane's workflow (`SAVED_DAG_NAME`), with the lane's key. */
+function newestSavedDag(files: readonly ChatAttachment[]): { id: ChatAttachmentId; laneKey: string } | null {
+  let newest: { id: ChatAttachmentId; laneKey: string } | null = null;
+  for (const { id, name } of files) {
+    const laneKey = SAVED_DAG_NAME.exec(name)?.[1];
+    if (laneKey !== undefined && (newest === null || id > newest.id)) newest = { id, laneKey };
+  }
+  return newest;
+}
+
+/**
+ * The lane workflow a saved file's `text` holds, or `null` for one that does not read as one: anyone may attach a file
+ * of its name, so it is taken only with the `at`, `runs` and (when present) `tasks` the views read.
+ */
+function readSavedDag(text: string): SupervisorLaneDag | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch (error) {
+    console.warn("toodo: a saved lane workflow is not JSON", error);
+    return null;
+  }
+  const dag = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+  if (typeof dag.at === "number" && Array.isArray(dag.runs) && (dag.tasks === undefined || Array.isArray(dag.tasks))) {
+    return value as SupervisorLaneDag;
+  }
+  console.warn("toodo: a saved lane workflow lacks the time or the runs it is drawn from");
+  return null;
+}
+
+/**
+ * The workflow a lane of task `task` last reported, with the lane's key, which the supervisor saves on the task as the
+ * lane closes, on this host or a runner alike: the task's newest saved workflow (`newestSavedDag`), read once, as its
+ * file never changes. `null` while the task has none or it loads, and for one that does not read as a lane's workflow
+ * (`readSavedDag`) or holds neither a run nor a subagent to draw.
+ */
+function useSavedLaneDag(task: TaskId): { laneKey: string; dag: SupervisorLaneDag } | null {
+  const newest = newestSavedDag(useTaskAttachments(task).data ?? []);
+  // Its text is kept as the file's other reads keep it (`useChatAttachmentText`), and read as a workflow from there.
+  const [saved] = useQueries({
+    queries: (newest === null ? [] : [newest.id]).map((id) => ({
+      queryKey: queryKeys.chatAttachmentText(id),
+      queryFn: async () => (await apiRequest(`/api/chat/attachments/${id}`)).text(),
+      staleTime: Infinity,
+      select: readSavedDag,
+    })),
+  });
+  const dag = saved?.data ?? null;
+  if (newest === null || dag === null || (dag.runs.length === 0 && (dag.tasks ?? []).length === 0)) return null;
+  return { laneKey: newest.laneKey, dag };
+}
+
+/**
  * A task's details, `children` (the task's row in a task details sheet's list), with the task's lane from the moment
  * it opens until it closes: a working lane, else another open one (paused, claimed done, verified or not done). While
- * `task` has no open lane, and no Start of it from this app is under way or failed, it is the details alone.
+ * `task` has no open lane, and no Start of it from this app is under way or failed, it is the details alone, unless a
+ * lane of the task saved its workflow as it closed (below).
  *
  * From `lg` up the lane is a full view of its own: it fills the window from the navigation sidebar's
  * edge to the details sheet, top to bottom, covering the list or timeline, and does not scroll: the
@@ -770,8 +849,14 @@ function LaneStartFailed({ error }: { error: Error }) {
  * Start this view opens, or one it sees pending, drives it: a settled one an earlier view opened, which the mutation
  * cache still keeps, does not reopen the lane area of details opened later.
  *
- * The status is followed with `watch` only while the lane is shown, so the supervisor reads the
- * lane's screen just then. Callers key it by task, so another task opens on the Task tab, and a view
+ * Once the task's lanes have closed, the lane's place offers the workflow runs and subagents the last of them reported,
+ * read only (`ClosedLane`): the supervisor saves them on the task as a lane closes, on this host or a runner alike, and
+ * the newest saved shows (`useSavedLaneDag`). An open lane, or a Start, always takes its place. From `lg` up its view
+ * starts closed, so that a finished task does not cover the window: Show lane details opens it, in the view an open
+ * lane takes, and its close button closes it again. Below `lg` the tabs show, opening on the Task tab as for an open lane.
+ *
+ * The status is followed with `watch` only while an open lane is shown (a closed one has no screen to read), so the
+ * supervisor reads the lane's screen just then. Callers key it by task, so another task opens on the Task tab, and a view
  * closed for one task shows again for the next.
  */
 export function TaskWithLane({ task, children }: { task: TaskId; children: ReactNode }) {
@@ -780,10 +865,14 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
   const id = useId();
   const narrow = useNarrow(belowLg);
   const [dismissed, setDismissed] = useState(false);
+  // From `lg` up a closed lane's saved workflow shows only once asked for, rather than cover the window for every
+  // finished task.
+  const [savedShown, setSavedShown] = useState(false);
   const [laneTab, setLaneTab] = useState(false);
   // Whether the lane showed last render, which decides `watch` before the snapshot is read.
   const [watching, setWatching] = useState(false);
   const { snapshot, error } = useSupervisorStatus(true, { watch: watching });
+  const saved = useSavedLaneDag(task);
   const latest = useManualStart(task);
   // The Start this view opens (none opened it yet) or sees pending, followed once settled; a settled one an earlier
   // view opened, which the mutation cache still keeps, is left alone.
@@ -824,7 +913,9 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
     if (ended) seen.ended = true;
     if (takeControl) seen.controlled = true;
   }, [seen, arrived, ended, takeControl]);
-  if (!area) return children;
+  // Else the workflow the task's last lane saved as it closed, read only.
+  const closed = area ? null : saved;
+  if (!area && closed === null) return children;
   const failure = startError !== null && <LaneStartFailed error={startError} />;
   const lane =
     shownLane !== undefined ? (
@@ -836,10 +927,19 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
       <LaneStarting laneKey={startedKey} />
     ) : ended && startedKey !== null ? (
       <LaneEnded laneKey={startedKey} />
+    ) : closed !== null ? (
+      <ClosedLane laneKey={closed.laneKey} dag={closed.dag} />
     ) : (
       failure
     );
-  const laneLabel = shownLane !== undefined ? t.label(shownLane.key) : startedKey !== null ? t.label(startedKey) : m.details.sheet.laneTitle;
+  const laneLabel =
+    shownLane !== undefined
+      ? t.label(shownLane.key)
+      : closed !== null
+        ? t.label(closed.laneKey)
+        : startedKey !== null
+          ? t.label(startedKey)
+          : m.details.sheet.laneTitle;
   if (narrow) {
     const taskPanel = `${id}-task`;
     const lanePanel = `${id}-lane`;
@@ -868,15 +968,22 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
       </li>
     );
   }
+  const viewShown = area ? !dismissed : savedShown;
   return (
     <>
-      {dismissed && (
+      {!viewShown && (
         <li className="flex justify-end px-4 pt-2">
-          <Button size="sm" variant="secondary" icon={<SquareTerminal />} label={t.show} onClick={() => setDismissed(false)} />
+          <Button
+            size="sm"
+            variant="secondary"
+            icon={<SquareTerminal />}
+            label={t.show}
+            onClick={() => (area ? setDismissed(false) : setSavedShown(true))}
+          />
         </li>
       )}
       {children}
-      {!dismissed &&
+      {viewShown &&
         createPortal(
           <aside
             aria-label={laneLabel}
@@ -898,7 +1005,7 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
                 label={t.close}
                 tooltip={t.close}
                 icon={<XIcon />}
-                onClick={() => setDismissed(true)}
+                onClick={() => (area ? setDismissed(true) : setSavedShown(false))}
               />
             </div>
             {/* A column that does not scroll: the lane fills it and its terminal takes the room left. */}

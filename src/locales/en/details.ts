@@ -193,6 +193,7 @@ export const details = {
     screenAge: (age: string) => `Screen as of ${age} ago`,
     statusAge: (age: string) => `Status as of ${age} ago`,
     gone: "This lane is no longer open.",
+    closedNote: "This lane is closed. This is the workflow it last reported.",
     preparing: "Starting a lane for this task...",
     preparingHint: "Its terminal opens here once the lane is working.",
     startFailed: (reason: string) => `The lane did not start: ${reason}`,
