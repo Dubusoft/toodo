@@ -160,6 +160,15 @@ function narrowWindow() {
   }));
 }
 
+/** Lays the window out as a phone's, below every breakpoint, where a lane's view shows one of its panels at a time. */
+function phoneWindow() {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query.startsWith("(max-width:"),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+}
+
 afterEach(() => {
   liveWatch.on = false;
   taskFiles.list = [];
@@ -837,6 +846,18 @@ function reporting(dag: SupervisorLaneDag): SupervisorStatusSnapshot {
   return { ...shown, lanes: shown.lanes.map((lane) => (lane.key === "ap-7-1" ? { ...lane, dag } : lane)) };
 }
 
+/** Serves the status stream with `shown` and the task's files (`taskFiles`), and refuses to let a lane be watched live. */
+function serveStatus(shown: SupervisorStatusSnapshot) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async (path: string) =>
+        taskFilesReply(path) ??
+        (path.startsWith("/api/lanes/") ? new Response("Toodo API: not found.\n", { status: 404 }) : streamOf(shown)),
+    ),
+  );
+}
+
 describe("LaneView workflow and subagents", () => {
   // React Flow loads with the first lane workflow or subagents shown; load it once here, outside any test's wait.
   beforeAll(() => import("@/components/lane-dag"));
@@ -848,14 +869,7 @@ describe("LaneView workflow and subagents", () => {
       runs: [],
       tasks: [{ id: "st_1", label: "Survey the code", state: "running", agent: "explore", output: "Reading lane-view.tsx" }],
     };
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(
-        async (path: string) =>
-          taskFilesReply(path) ??
-          (path.startsWith("/api/lanes/") ? new Response("Toodo API: not found.\n", { status: 404 }) : streamOf(reporting(dag))),
-      ),
-    );
+    serveStatus(reporting(dag));
     render(<Details task={7} />);
     const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
 
@@ -889,18 +903,89 @@ describe("LaneView workflow and subagents", () => {
       ...shown,
       lanes: shown.lanes.map((lane) => (lane.key === "ap-7-1" ? { ...lane, status: "done-claimed", screen: null } : lane)),
     };
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(
-        async (path: string) =>
-          taskFilesReply(path) ??
-          (path.startsWith("/api/lanes/") ? new Response("Toodo API: not found.\n", { status: 404 }) : streamOf(claimed)),
-      ),
-    );
+    serveStatus(claimed);
     render(<Details task={7} />);
     const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
 
     expect(await lane.findByRole("button", { name: "Workflow" })).toBeInTheDocument();
+  });
+
+  it("maximizes the workflow in the terminal's place, keeping the terminal mounted behind it, and restores both", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    serveStatus(reporting(lastWorkflow));
+    render(<Details task={7} />);
+    const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
+    const maximize = await lane.findByRole("button", { name: "Maximize workflow" });
+    const terminal = lane.getByLabelText("Recent screen of ap-7-1");
+    // The graph's panel, which the Workflow heading folds: sized by its width, or by CSS to fill the room it is given.
+    const graph = document.getElementById(lane.getByRole("button", { name: "Workflow" }).getAttribute("aria-controls")!)!;
+    expect(maximize).toHaveAttribute("aria-pressed", "false");
+    expect(lane.getByRole("button", { name: "Maximize terminal" })).toHaveAttribute("aria-pressed", "false");
+    expect(graph.style.height).not.toBe("");
+
+    fireEvent.click(maximize);
+    expect(maximize).toHaveAttribute("aria-pressed", "true");
+    expect(terminal).toBeInTheDocument();
+    expect(terminal).not.toBeVisible();
+    expect(lane.queryByRole("button", { name: "Maximize terminal" })).toBeNull();
+    expect(graph.style.height).toBe("");
+    expect(localStorage.getItem("toodo-lane-maximized")).toBe("workflow");
+
+    fireEvent.click(maximize);
+    expect(maximize).toHaveAttribute("aria-pressed", "false");
+    expect(terminal).toBeVisible();
+    expect(graph.style.height).not.toBe("");
+    expect(localStorage.getItem("toodo-lane-maximized")).toBeNull();
+  });
+
+  it("opens with the panel this browser maximized last, and toggles a panel on a double-click on its heading", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    localStorage.setItem("toodo-lane-maximized", "workflow");
+    serveStatus(reporting(lastWorkflow));
+    render(<Details task={7} />);
+    const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
+    const maximize = await lane.findByRole("button", { name: "Maximize workflow" });
+    const terminal = lane.getByLabelText("Recent screen of ap-7-1");
+    expect(maximize).toHaveAttribute("aria-pressed", "true");
+    expect(terminal).not.toBeVisible();
+
+    // A double-click on a button in the heading's line is left to the button.
+    fireEvent.doubleClick(lane.getByRole("button", { name: "Workflow" }));
+    expect(maximize).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.doubleClick(lane.getByText(/^Reported /));
+    expect(maximize).toHaveAttribute("aria-pressed", "false");
+    expect(terminal).toBeVisible();
+    expect(localStorage.getItem("toodo-lane-maximized")).toBeNull();
+
+    fireEvent.doubleClick(lane.getByText("ap-7-1", { selector: "h5" }));
+    expect(lane.getByRole("button", { name: "Maximize terminal" })).toHaveAttribute("aria-pressed", "true");
+    expect(terminal).toBeVisible();
+    expect(lane.queryByRole("button", { name: "Workflow" })).toBeNull();
+    expect(localStorage.getItem("toodo-lane-maximized")).toBe("terminal");
+  });
+
+  it("on a phone shows the terminal or, once chosen, the workflow, one at a time and with nothing to maximize", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    phoneWindow();
+    serveStatus(reporting(lastWorkflow));
+    render(<Details task={7} />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Lane" }));
+    const lane = within(screen.getByRole("region", { name: "Lane ap-7-1" }));
+    const workflow = await lane.findByRole("radio", { name: "Workflow" });
+    const terminal = lane.getByLabelText("Recent screen of ap-7-1");
+    expect(lane.getByRole("radio", { name: "Terminal" })).toBeChecked();
+    expect(terminal).toBeVisible();
+    expect(lane.queryByRole("button", { name: "Workflow" })).toBeNull();
+    expect(lane.queryByRole("button", { name: /^Maximize/ })).toBeNull();
+
+    fireEvent.click(workflow);
+    expect(workflow).toBeChecked();
+    expect(await lane.findByRole("button", { name: "Workflow" })).toBeVisible();
+    expect(terminal).toBeInTheDocument();
+    expect(terminal).not.toBeVisible();
+    expect(lane.queryByRole("button", { name: /^Maximize/ })).toBeNull();
+    expect(localStorage.getItem("toodo-lane-narrow-panel")).toBe("workflow");
   });
 });
 

@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   Ban,
   Circle,
@@ -16,6 +16,7 @@ import { Badge } from "@astryxdesign/core/Badge";
 import { Handle, MarkerType, Position, ReactFlow, useReactFlow, useStore, type Edge, type Node, type NodeProps } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { Collapse, CollapseChevron } from "@/components/collapse";
+import { headingToggle, MaximizeButton, usePanelControl, type PanelControl } from "@/components/lane-view";
 import { age, useNow } from "@/components/supervisor-status-panel";
 import { toneBadges } from "@/components/task-common";
 import { panDuration } from "@/components/timeline/geometry";
@@ -90,7 +91,8 @@ const MAX_ZOOM = 1;
 const FIT_PADDING = 0.1;
 /**
  * The least and the most height of the graph's panel, in pixels: room for one row of steps, and a limit past which a
- * tall graph is drawn smaller rather than push the lane's terminal below it out of view.
+ * tall graph is drawn smaller rather than push the lane's terminal below it out of view. A panel that fills the room it
+ * is given (`RunGraph`'s `fill`) keeps its least height within them, and grows past the most with its room.
  */
 const MIN_GRAPH_HEIGHT = 96;
 const MAX_GRAPH_HEIGHT = 480;
@@ -939,8 +941,9 @@ function stepText({ step, name, detail, duration, runner, meta, after }: StepDat
  * The nodes to fit the view to in a panel `width` pixels wide: when the whole graph, at the least zoom, is wider than
  * the panel, the waves the run in focus is working on, or that run's box when it is at none, and undefined (the whole
  * graph) otherwise. A wave and a box span the graph's full height, so fitting them keeps the zoom the panel's height
- * was sized for and centers them, what the run in focus has passed to their left and what is still to come to their
- * right, instead of centering a graph whose current waves may be off screen.
+ * was sized for (in a panel that fills a taller room, the zoom that fits their width) and centers them, what the run in
+ * focus has passed to their left and what is still to come to their right, instead of centering a graph whose current
+ * waves may be off screen.
  */
 function focusOf(layout: GraphLayout, width: number): { id: string }[] | undefined {
   if (layout.width * (1 + FIT_PADDING) * MIN_ZOOM <= width) return undefined;
@@ -971,47 +974,70 @@ function FitOnChange({ layout, focus, nodes }: { layout: string; focus: string; 
 }
 
 /**
- * The height of the panel `layout` is drawn in when the panel is `width` pixels wide: the graph's height at the zoom
- * that fits its width, with the margin around it, kept within the panel's least and most height.
+ * How wide `nodes` of `layout` are together, from the left of the first to the right of the last, or the whole graph
+ * when undefined.
  */
-function panelHeight(layout: GraphLayout, width: number): number {
-  const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, width / ((1 + FIT_PADDING) * layout.width)));
+function spanOf(layout: GraphLayout, nodes: { id: string }[] | undefined): number {
+  if (nodes === undefined) return layout.width;
+  const ids = new Set(nodes.map(({ id }) => id));
+  const placed = layout.nodes.filter(({ id }) => ids.has(id));
+  const right = Math.max(...placed.map(({ position, width = 0 }) => position.x + width));
+  return right - Math.min(...placed.map(({ position }) => position.x));
+}
+
+/**
+ * The height of the panel `layout` is drawn in when the panel is `width` pixels wide: the graph's height at the zoom
+ * that fits its width, with the margin around it, kept within the panel's least and most height. Given the nodes in
+ * focus (`focusOf`), the zoom fits them to the width instead: the least height of a panel that fills its room, so that
+ * they are drawn as large as its width lets them be, never smaller than in a panel its width sizes.
+ */
+function panelHeight(layout: GraphLayout, width: number, focus?: { id: string }[]): number {
+  const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, width / ((1 + FIT_PADDING) * spanOf(layout, focus))));
   return Math.min(MAX_GRAPH_HEIGHT, Math.max(MIN_GRAPH_HEIGHT, Math.ceil(layout.height * zoom * (1 + FIT_PADDING))));
 }
 
 /**
  * The graph of a lane's runs, laid out as `layout`, in a panel as tall as the graph is at the zoom that fits it to the
- * panel's width (`panelHeight`), fitted to it (to the waves the run in focus is working on, or that run's box, when
- * the whole graph is too wide for the panel, `focusOf`), which React Flow draws read-only: nothing is dragged,
- * connected, selected, or deleted, and dragging pans the view. The graph is drawn for the eye: a screen reader cannot
- * read inside React Flow's application role, so a list for each run that it reads says the same of the run's steps,
- * and the line above the graph says which waves the run in focus is working on.
+ * panel's width (`panelHeight`), or, filling (`fill`), as tall as the room it is given; fitted to it (to the waves the
+ * run in focus is working on, or that run's box, when the whole graph is too wide for the panel, `focusOf`). A panel
+ * that fills its room is never less tall than those waves need to fit its width (`panelHeight` of them), whatever else
+ * shares the room, so their steps are drawn as large as the panel's width lets them be, rather than small between
+ * empty margins; what does not fit then scrolls with the room. React Flow draws the graph read-only: nothing is
+ * dragged, connected, selected, or deleted, and dragging pans the view. The graph is drawn for the eye: a screen reader
+ * cannot read inside React Flow's application role, so a list for each run that it reads says the same of the run's
+ * steps, and the line above the graph says which waves the run in focus is working on.
  */
-function RunGraph({ id, layout }: { id: string; layout: GraphLayout }) {
+function RunGraph({ id, layout, fill }: { id: string; layout: GraphLayout; fill: boolean }) {
   const t = useMessages().details.lane.dag;
   const box = useRef<HTMLDivElement>(null);
   // The panel's width, read before the first paint so that React Flow draws the graph fitted from the start, and again
-  // whenever the panel changes size; its height follows from it.
+  // whenever the panel changes size; its height follows from it, unless the panel fills its room: CSS sets the height
+  // of such a panel, read with its width (`roomHeight`).
   const [width, setWidth] = useState<number | null>(null);
+  const [roomHeight, setRoomHeight] = useState(0);
   useLayoutEffect(() => {
     const element = box.current;
     if (element === null) return;
     // Sized at once, not at the next render, so that a fold opening around the panel slides to the height it ends at.
-    element.style.height = `${panelHeight(layout, element.clientWidth)}px`;
-    setWidth(element.clientWidth);
-    const observer = new ResizeObserver(() => setWidth(element.clientWidth));
+    if (!fill) element.style.height = `${panelHeight(layout, element.clientWidth)}px`;
+    const measure = () => {
+      setWidth(element.clientWidth);
+      if (fill) setRoomHeight(element.clientHeight);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, []);
-  const height = panelHeight(layout, width ?? 0);
+  }, [fill]);
+  const height = fill ? roomHeight : panelHeight(layout, width ?? 0);
   const focus = focusOf(layout, width ?? 0);
   return (
     <div
       id={id}
       ref={box}
-      // The height inside the border, where React Flow draws.
-      style={{ height }}
-      className="relative box-content overflow-hidden rounded-md border"
+      // The height inside the border, where React Flow draws: the panel's own, or the least of one that fills its room.
+      style={fill ? { minHeight: panelHeight(layout, width ?? 0, focus) } : { height }}
+      className={cn("relative box-content overflow-hidden rounded-md border", fill && "flex-1")}
     >
       <div aria-hidden className="size-full">
         {width !== null && (
@@ -1076,25 +1102,52 @@ function FoldHeading({ title, open, controls, onToggle }: { title: string; open:
 }
 
 /**
+ * The end of a section's heading line, `children`, and, where the lane's view lets the panel the section heads be
+ * maximized (`control`), the button that does it, named `label`.
+ */
+function HeadingEnd({ control, label, children }: { control: PanelControl | null; label: string; children: ReactNode }) {
+  if (control === null) return children;
+  return (
+    <div className="flex items-center gap-x-2">
+      {children}
+      <MaximizeButton control={control} label={label} />
+    </div>
+  );
+}
+
+/**
  * A lane's workflow (mass-ulw) runs, `dag`, which holds at least one, as it last reported them (live while it works),
  * drawn as one graph: each run in a box of its own, oldest first, with a labeled column for each of its waves and the waves it is working on set apart
  * while it is running or paused (`RunGraph`). Above it a line says the name, status, and progress of the run in
  * focus, the newest one running or paused, else the newest, which of its waves it is working on when it has more than
  * one, and how long ago the lane reported its runs; when the graph is wider than its panel, those waves, or that run's
  * box, are kept in view. The graph folds away under its heading, which keeps that line.
+ * Filling (`fill`), as the lane's view has it while its workflow takes the view's room (`LaneView`), it takes the
+ * height it is given while the graph is open, and the graph's panel takes all of it the heading leaves. Where the
+ * lane's view lets its workflow be maximized (`usePanelControl`), the heading's line ends with the button that does
+ * it, and a double-click on the line does it too.
  */
-export function LaneDag({ dag }: { dag: SupervisorLaneDag }) {
+export function LaneDag({ dag, fill = false }: { dag: SupervisorLaneDag; fill?: boolean }) {
   const m = useMessages();
   const t = m.details.lane.dag;
   const now = useNow();
   const graphId = useId();
   const [open, setOpen] = useState(true);
+  const control = usePanelControl();
   const measure = useTextMeasure();
   const layout = layoutRuns(dag.runs.map(shownRun), now, t, measure);
   const { run, name, waves, active } = layout.runs[layout.focus];
+  // Folded, it keeps to its heading's line, so that what is below it moves up.
+  const filled = fill && open;
   return (
-    <div className="flex min-w-0 flex-col gap-2">
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+    <div
+      className={cn(
+        "flex min-w-0 flex-col gap-2",
+        // The fold's box (`Collapse`), last, takes the room the heading leaves, so that the graph's panel can.
+        filled && "flex-1 [&>:last-child]:flex [&>:last-child]:flex-1 [&>:last-child]:flex-col",
+      )}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1" {...headingToggle(control)}>
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <FoldHeading title={t.title} open={open} controls={graphId} onToggle={() => setOpen(!open)} />
           <span className="min-w-0 truncate text-xs font-medium" title={name}>
@@ -1108,10 +1161,12 @@ export function LaneDag({ dag }: { dag: SupervisorLaneDag }) {
             </span>
           )}
         </div>
-        <span className="text-xs text-muted-foreground">{t.reported(age(now - dag.at, m.settings.supervisorPanel))}</span>
+        <HeadingEnd control={control} label={m.details.lane.maximizeWorkflow}>
+          <span className="text-xs text-muted-foreground">{t.reported(age(now - dag.at, m.settings.supervisorPanel))}</span>
+        </HeadingEnd>
       </div>
-      <Collapse open={open}>
-        <RunGraph id={graphId} layout={layout} />
+      <Collapse open={open} className={filled ? "flex flex-1 flex-col" : undefined}>
+        <RunGraph id={graphId} layout={layout} fill={filled} />
       </Collapse>
     </div>
   );
@@ -1225,7 +1280,10 @@ const subagentGrid = {
  * last reported them (live while it works), oldest first: each in a box as a workflow step's is drawn (`StepBox`), filling a cell of a grid of columns a step's
  * box wide (`subagentGrid`). Its heading says how many of them run, out of how many, and how long ago the lane reported
  * them when it has no workflow runs, whose graph says that (`LaneDag`). The boxes are drawn for the eye: a list the
- * screen reader reads says the same of each. They fold away under the heading, which keeps its line.
+ * screen reader reads says the same of each. They fold away under the heading, which keeps its line. With no workflow
+ * runs its heading heads the lane view's panel: where the view lets that panel be maximized (`usePanelControl`), the
+ * heading's line ends with the button that does it, and a double-click on the line does it too, as the workflow's
+ * heading does when there is one.
  */
 export function LaneSubagents({ dag }: { dag: SupervisorLaneDag }) {
   const m = useMessages();
@@ -1234,17 +1292,21 @@ export function LaneSubagents({ dag }: { dag: SupervisorLaneDag }) {
   const now = useNow();
   const listId = useId();
   const [open, setOpen] = useState(true);
+  const panel = usePanelControl();
+  const control = dag.runs.length === 0 ? panel : null;
   const subagents = (dag.tasks ?? []).map((task) => subagentData(task, now, t, s));
   const running = subagents.filter(({ task }) => task.state === "running").length;
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1" {...headingToggle(control)}>
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <FoldHeading title={s.title} open={open} controls={listId} onToggle={() => setOpen(!open)} />
           <span className="text-xs tabular-nums text-muted-foreground">{s.summary(running, subagents.length)}</span>
         </div>
         {dag.runs.length === 0 && (
-          <span className="text-xs text-muted-foreground">{t.reported(age(now - dag.at, m.settings.supervisorPanel))}</span>
+          <HeadingEnd control={control} label={m.details.lane.maximizeSubagents}>
+            <span className="text-xs text-muted-foreground">{t.reported(age(now - dag.at, m.settings.supervisorPanel))}</span>
+          </HeadingEnd>
         )}
       </div>
       <Collapse open={open}>
