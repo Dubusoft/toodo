@@ -31,31 +31,42 @@ type SubagentMessages = Messages["details"]["lane"]["subagents"];
 /**
  * A step's box, and the room between the columns (waves), between the runs' boxes, and between the steps of a column,
  * in pixels at zoom 1. A box is `STEP_WIDTH` wide. Its height is one for the whole lane (`layoutRuns`): the most room
- * any step's text needs (`stepTextHeight`), but never less than `MIN_STEP_LINES` lines, so that every step is as tall
- * and the columns line up. Lines are `STEP_LINE_HEIGHT` tall, and a box takes `STEP_PADDING` more for its padding,
- * border, and slack.
+ * any step's text needs as it wraps in the box (`stepTextHeight`), but never less than `MIN_STEP_LINES` lines, so that
+ * every step is as tall and the columns line up. Lines are `STEP_LINE_HEIGHT` tall, and a box takes `STEP_PADDING` more
+ * for its padding, border, and slack.
  */
 const STEP_WIDTH = 256;
 const STEP_LINE_HEIGHT = 16;
 const STEP_PADDING = 12;
 const MIN_STEP_LINES = 4;
-/** The lines of a step's name and state, which every box has and never wraps. */
-const STEP_FIXED_LINES = 2;
+/**
+ * The width of a line of a step's text, in pixels: the box's width less its padding (`px-2`) and border. A line of the
+ * chip that says what runs the step is narrower by the chip's own padding (`px-1`) and border.
+ */
+const STEP_TEXT_WIDTH = STEP_WIDTH - 2 * 8 - 2;
+const CHIP_TEXT_WIDTH = STEP_TEXT_WIDTH - 2 * 4 - 2;
 /**
  * The room the rule above a step's output takes, in pixels: the margin above the rule and the padding below it (`mt-1`,
  * `pt-1`), and the rule itself.
  */
 const OUTPUT_RULE = 2 * 4 + 1;
 /**
- * How a step's output, the only text of its box that wraps, is sized: a character is 6.5 pixels per width unit at the
- * most (a wide character, such as Hangul, is two units), the text has the box's width less its padding (`px-2`) and
- * border, and a few units of every line are lost to word wrap. Overestimating only leaves room; underestimating would
- * clip.
+ * The text of the boxes, which the graph measures to lay them out (`TextMeasure`): extra-small (`text-xs`, 12 pixels),
+ * in the weight of a name (`font-medium`) or of the rest. It is measured against a line `TEXT_SLACK` pixels narrower
+ * than its own: overestimating its lines only leaves room, while underestimating them would clip. A canvas measures the
+ * text within a tenth of a pixel of how it is drawn, and a slack of more would wrap the many lines that fill to within
+ * it of their end a line early.
+ */
+const TEXT_SIZE = 12;
+const fontWeights = { normal: 400, medium: 500 } as const;
+type Weight = keyof typeof fontWeights;
+const TEXT_SLACK = 1;
+/**
+ * How text is sized where there is no canvas to measure it on (jsdom): a character is 6.5 pixels per width unit at the
+ * most (a wide character, such as Hangul, is two units), and a few units of every line are lost to word wrap.
  */
 const UNIT_WIDTH = 6.5;
-const STEP_TEXT_WIDTH = STEP_WIDTH - 2 * 8 - 2;
 const WRAP_WASTE_UNITS = 3;
-const LINE_UNITS = Math.floor(STEP_TEXT_WIDTH / UNIT_WIDTH) - WRAP_WASTE_UNITS;
 const COLUMN_GAP = 40;
 const ROW_GAP = 12;
 /** The row above the columns where each wave's label sits, and the room around its label and steps, in pixels at zoom 1. */
@@ -63,11 +74,14 @@ const WAVE_LABEL_HEIGHT = 20;
 const WAVE_INSET = 8;
 /**
  * The room a run's box leaves around its waves, and the row at the top of the box where the run's label sits, in pixels
- * at zoom 1: the run's waves start `RUN_TOP` below the top of its box.
+ * at zoom 1. The row is `RUN_LABEL_HEIGHT` tall for a label of one line, and a line taller for each more line the label
+ * with the most lines wraps to, so that every run's waves start as far below the top of its box (`runTopOf`). The
+ * label's name, status, and progress are set apart by a space and, after the name and the status, a margin of
+ * `RUN_LABEL_GAP` (`me-1`).
  */
 const RUN_INSET = 8;
 const RUN_LABEL_HEIGHT = 20;
-const RUN_TOP = RUN_INSET + RUN_LABEL_HEIGHT;
+const RUN_LABEL_GAP = 4;
 /** The zoom the graph is fitted within, never larger than life nor too small to read, and the margin around it. */
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 1;
@@ -171,8 +185,9 @@ const lessMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)")
 /**
  * A step with its name (label or id), its state line, how long it has run, ran, or waited (`stepDuration`), what runs
  * it (`stepRunner`), how far it has got (`stepMeta`), its look, the names of the steps it runs after, and whether it is
- * dimmed, as a step of a wave its run has passed is while the run goes on. `outputLines` is the lines of its box that
- * its output is given (`outputLinesOf`), which `StepView` clamps it to.
+ * dimmed, as a step of a wave its run has passed is while the run goes on. `outputLines` is the most lines of its box
+ * its output may take, all the room the box has left below its other lines (`outputRoom`), which `StepView` clamps it
+ * to.
  */
 type StepData = {
   readonly step: SupervisorDagNode;
@@ -190,7 +205,8 @@ type StepNode = Node<StepData, "step">;
 
 /**
  * A wave's column: its index among its run's columns, its label and the label's color, whether the run is working on
- * it, and whether it is done, each of its steps settled.
+ * it, whether it is done, each of its steps settled, and `top`, how far below the top of its run's box the run's waves
+ * start (`runTopOf`).
  */
 type WaveData = {
   readonly index: number;
@@ -198,6 +214,7 @@ type WaveData = {
   readonly text: string;
   readonly current: boolean;
   readonly done: boolean;
+  readonly top: number;
 };
 type WaveNode = Node<WaveData, "wave">;
 
@@ -326,30 +343,170 @@ const isWide = (code: number) =>
   (code >= 0xff00 && code <= 0xff60) ||
   (code >= 0xffe0 && code <= 0xffe6);
 
-/** How many lines of a step's box `text` needs, wrapped: two width units for a wide character, one for any other. */
-function wrappedLines(text: string): number {
-  let units = 0;
-  for (const char of text) units += isWide(char.codePointAt(0)!) ? 2 : 1;
-  return Math.max(1, Math.ceil(units / LINE_UNITS));
-}
-
-/** The lines of its box `step`'s output needs, wrapped; none until omo has said it. */
-const outputLinesOf = (step: SupervisorDagNode) => (step.output === undefined ? 0 : wrappedLines(step.output));
+/**
+ * A piece of a box's text: `text` in `weight`, and the margin after it, `end` pixels, which with a space sets the next
+ * piece apart, as a run's label sets its name, status, and progress apart (`RunView`).
+ */
+type Piece = { readonly text: string; readonly weight?: Weight; readonly end?: number };
 
 /**
- * The room the text of `step`'s box needs, in pixels: its name and state lines, a line each for how far it has got and
- * what runs it once omo has said them, which never wrap, and its output's lines with the rule above them.
+ * Counts the lines the pieces of a box's text wrap to in lines `width` pixels wide: the pieces one after another, a
+ * space apart, as text of `white-space: normal` is laid out.
  */
-function stepTextHeight(step: SupervisorDagNode, t: DagMessages): number {
-  const output = outputLinesOf(step);
-  const lines = STEP_FIXED_LINES + (stepMeta(step, t) === null ? 0 : 1) + (stepRunner(step, t) === null ? 0 : 1) + output;
-  return lines * STEP_LINE_HEIGHT + (output === 0 ? 0 : OUTPUT_RULE);
+type TextMeasure = { readonly lines: (pieces: readonly Piece[], width: number) => number };
+
+/**
+ * How many lines `pieces` wrap to in `room` pixels, each measured as `widthIn` its weight measures text: greedily at
+ * their spaces, as a browser wraps them, a word wider than a line starting a line of its own and broken anywhere
+ * (`overflow-wrap: anywhere`), as many of its characters to each line as fit.
+ */
+function wrapLines(
+  pieces: readonly Piece[],
+  room: number,
+  widthIn: (weight: Weight) => (text: string) => number,
+): number {
+  let lines = 1;
+  // The width of the text on the line so far, none at the start of a line.
+  let line = 0;
+  for (const { text, weight = "normal", end = 0 } of pieces) {
+    const width = widthIn(weight);
+    const space = width(" ");
+    const words = text.split(/\s+/).filter((word) => word !== "");
+    for (const [index, word] of words.entries()) {
+      // A piece's margin stays on the line of its last word.
+      const margin = index === words.length - 1 ? end : 0;
+      const size = width(word) + margin;
+      if (line > 0 && line + space + size <= room) {
+        line += space + size;
+        continue;
+      }
+      if (line > 0) lines += 1;
+      if (size <= room) {
+        line = size;
+        continue;
+      }
+      line = 0;
+      for (const char of word) {
+        const glyph = width(char);
+        if (line > 0 && line + glyph > room) {
+          lines += 1;
+          line = 0;
+        }
+        line += glyph;
+      }
+      line += margin;
+    }
+  }
+  return lines;
 }
 
-/** The height of the boxes of `steps`: the most room any of their text needs, never less than `MIN_STEP_LINES` lines. */
-function stepHeightOf(steps: readonly SupervisorDagNode[], t: DagMessages): number {
-  return Math.max(MIN_STEP_LINES * STEP_LINE_HEIGHT, ...steps.map((step) => stepTextHeight(step, t))) + STEP_PADDING;
+/**
+ * How many lines `pieces` wrap to in `width` pixels by an estimate (`UNIT_WIDTH`): two width units for a wide
+ * character, one for any other and for the space between two pieces, and as many as a margin is wide.
+ */
+function estimatedLines(pieces: readonly Piece[], width: number): number {
+  let units = pieces.length - 1;
+  for (const { text, end = 0 } of pieces) {
+    units += Math.ceil(end / UNIT_WIDTH);
+    for (const char of text) units += isWide(char.codePointAt(0)!) ? 2 : 1;
+  }
+  return Math.max(1, Math.ceil(units / (Math.floor(width / UNIT_WIDTH) - WRAP_WASTE_UNITS)));
 }
+
+/**
+ * Measures the boxes' text (`TextMeasure`) on a canvas, in the font the page's body is set in, the app's, at
+ * `TEXT_SIZE` (`wrapLines`). Where there is no `OffscreenCanvas` (jsdom), it estimates the text's lines by its
+ * characters instead (`estimatedLines`).
+ */
+function textMeasure(): TextMeasure {
+  const context = typeof OffscreenCanvas === "undefined" ? null : new OffscreenCanvas(1, 1).getContext("2d");
+  if (context === null) return { lines: estimatedLines };
+  const family = getComputedStyle(document.body).fontFamily;
+  const widthIn = (weight: Weight) => {
+    const font = `${fontWeights[weight]} ${TEXT_SIZE}px ${family}`;
+    return (text: string) => {
+      context.font = font;
+      return context.measureText(text).width;
+    };
+  };
+  return { lines: (pieces, width) => wrapLines(pieces, width - TEXT_SLACK, widthIn) };
+}
+
+/**
+ * The measure of the boxes' text (`textMeasure`), made again each time the document's fonts finish loading, which lays
+ * the graph out again: the app's font is a web font (Geist, `src/index.css`), and text measured before it loaded was
+ * measured in a fallback.
+ */
+function useTextMeasure(): TextMeasure {
+  const [measure, setMeasure] = useState(textMeasure);
+  useEffect(() => {
+    // jsdom has no font set.
+    const fonts = document.fonts as FontFaceSet | undefined;
+    if (fonts === undefined) return;
+    let mounted = true;
+    const remeasure = () => {
+      if (mounted) setMeasure(textMeasure());
+    };
+    void fonts.ready.then(remeasure);
+    fonts.addEventListener("loadingdone", remeasure);
+    return () => {
+      mounted = false;
+      fonts.removeEventListener("loadingdone", remeasure);
+    };
+  }, []);
+  return measure;
+}
+
+/**
+ * The lines of a step's box, measured as they wrap in it (`TextMeasure`): `text`, those of its name, of its state line
+ * and of how far it has got once omo has said it, which keep to a line each, and of what runs it (`runnerLines`); and
+ * `output`, those of its output, none until omo has said it.
+ */
+type StepLines = { readonly text: number; readonly output: number };
+
+/** The lines what runs a step takes in its box (`Runner`): its chip on a line of its own, then its model's lines. */
+function runnerLines({ kind, model }: Runner, measure: TextMeasure): number {
+  return (
+    (kind === null ? 0 : measure.lines([{ text: kind, weight: "medium" }], CHIP_TEXT_WIDTH)) +
+    (model === null ? 0 : measure.lines([{ text: model }], STEP_TEXT_WIDTH))
+  );
+}
+
+/** The lines of `step`'s box (`StepLines`). */
+function stepLines(step: SupervisorDagNode, t: DagMessages, measure: TextMeasure): StepLines {
+  const runner = stepRunner(step, t);
+  return {
+    text:
+      measure.lines([{ text: stepName(step), weight: "medium" }], STEP_TEXT_WIDTH) +
+      1 +
+      (stepMeta(step, t) === null ? 0 : 1) +
+      (runner === null ? 0 : runnerLines(runner, measure)),
+    output: step.output === undefined ? 0 : measure.lines([{ text: step.output }], STEP_TEXT_WIDTH),
+  };
+}
+
+/** The room the text of a step's box needs, in pixels: its lines, and the rule above its output when it has one. */
+const stepTextHeight = ({ text, output }: StepLines) =>
+  (text + output) * STEP_LINE_HEIGHT + (output === 0 ? 0 : OUTPUT_RULE);
+
+/**
+ * The height of the boxes of steps whose lines are `lines`: the most room any of their text needs, never less than
+ * `MIN_STEP_LINES` lines.
+ */
+function stepHeightOf(lines: readonly StepLines[]): number {
+  return Math.max(MIN_STEP_LINES * STEP_LINE_HEIGHT, ...lines.map(stepTextHeight)) + STEP_PADDING;
+}
+
+/**
+ * The most lines the output of a step whose lines are `lines` may take in a box `height` pixels tall: all the room the
+ * box has left below its other lines and the rule, so that the output is cut short (`clamp`) only where the box has no
+ * more room.
+ */
+const outputRoom = ({ text }: StepLines, height: number) =>
+  Math.floor((height - STEP_PADDING - text * STEP_LINE_HEIGHT - OUTPUT_RULE) / STEP_LINE_HEIGHT);
+
+/** The classes that wrap text to its box, breaking a word wider than a line anywhere, so that it reads in full. */
+const wrapText = "whitespace-normal break-words [overflow-wrap:anywhere]";
 
 /** The style that cuts text short past `lines` lines, as a safety net where the box has no more room. */
 const clamp = (lines: number) => ({
@@ -359,11 +516,15 @@ const clamp = (lines: number) => ({
   overflow: "hidden",
 });
 
-/** `step` as its box and the screen reader's list say it at `now`, `byId` holding the steps of its run. */
+/**
+ * `step` as its box and the screen reader's list say it at `now`, `byId` holding the steps of its run, its output given
+ * at most `outputLines` lines of its box.
+ */
 function stepData(
   step: SupervisorDagNode,
   byId: ReadonlyMap<string, SupervisorDagNode>,
   dimmed: boolean,
+  outputLines: number,
   now: number,
   t: DagMessages,
 ): StepData {
@@ -386,7 +547,7 @@ function stepData(
       return prerequisite === undefined ? [] : [stepName(prerequisite)];
     }),
     dimmed,
-    outputLines: outputLinesOf(step),
+    outputLines,
   };
 }
 
@@ -428,32 +589,65 @@ function columnsOf(run: SupervisorDagRun): RunColumns {
   return { byId, columns, waves, active: isLive(run) ? active : [] };
 }
 
+/** The pieces of a run's label (`RunView`): its name, then its status and its progress, each set apart. */
+const labelPieces = ({ name, status, progress }: RunData): Piece[] => [
+  { text: name, weight: "medium", end: RUN_LABEL_GAP },
+  { text: status, end: RUN_LABEL_GAP },
+  { text: progress },
+];
+
+/**
+ * How far below the top of their boxes the runs' waves start: below the row of the runs' labels (`RunView`), as tall as
+ * the label that wraps to the most lines needs, `labels[r]` wrapping in a box `widths[r]` pixels wide, so that every
+ * run's waves and steps line up.
+ */
+function runTopOf(labels: readonly RunData[], widths: readonly number[], measure: TextMeasure): number {
+  // A label has its box's width less the box's border and the label's inset on each side.
+  const lines = labels.map((label, r) => measure.lines(labelPieces(label), widths[r] - 2 * (1 + RUN_INSET)));
+  return RUN_INSET + RUN_LABEL_HEIGHT + (Math.max(1, ...lines) - 1) * STEP_LINE_HEIGHT;
+}
+
 /**
  * Lays the lane's `runs` out left to right, oldest first, each in a box with a row at its top that says its name,
- * status, and progress. Inside its box a run is laid out left to right too: a column for each wave, in order, its steps
+ * status, and progress, wrapped to the box's width: the row is as tall in every box as the label with the most lines
+ * needs (`runTopOf`). Inside its box a run is laid out left to right too: a column for each wave, in order, its steps
  * stacked and centred on the tallest column of any run, then a column of the steps no wave names. An edge leads into
  * each step from each step it depends on. A row above the columns labels each wave with how many of its steps are
  * completed, out of how many, and each wave a running or paused run is working on (`RunColumns`) has its label marked.
  * A wave whose steps have all settled is done: its label starts with a check, and while its run goes on its steps are
  * dimmed, so that the steps still running stand out. The column of the steps no wave names is no wave: it gets no
  * label. Every box is as tall as the graph, so that the runs' steps line up. Every step box is as tall as the lane's
- * steps need (`stepHeightOf`): the room of the step with the most to say, never less than `MIN_STEP_LINES` lines, so
- * that the columns line up; the box's height is part of the layout's `key`.
+ * steps need (`stepHeightOf`): the room of the step with the most to say, its text measured as it wraps in the box
+ * (`measure`), never less than `MIN_STEP_LINES` lines, so that the columns line up; the box's height, and the height of
+ * the row of the runs' labels, are part of the layout's `key`.
  * Each step says how long it has run, ran, or waited at `now`, which moves no box: the layout's `key` leaves it out.
  */
-function layoutRuns(runs: readonly SupervisorDagRun[], now: number, t: DagMessages): GraphLayout {
+function layoutRuns(runs: readonly SupervisorDagRun[], now: number, t: DagMessages, measure: TextMeasure): GraphLayout {
   const sorted = runs.map(columnsOf);
   // A run with no steps yet keeps the room of one, so that its box still holds its label.
   const tallest = Math.max(1, ...sorted.flatMap(({ columns }) => columns.map((column) => column.length)));
-  const stepHeight = stepHeightOf(
-    sorted.flatMap(({ columns }) => columns.flat()),
-    t,
-  );
+  // Each step's lines, measured once for the height of every box and for the room each box leaves its output.
+  const lines = sorted.map(({ columns }) => columns.map((column) => column.map((step) => stepLines(step, t, measure))));
+  const stepHeight = stepHeightOf(lines.flat(2));
   const handles = stepHandles(stepHeight);
+  const labels = runs.map(
+    (run, r): RunData => ({
+      index: r,
+      name: runName(run),
+      status: runStatus(run.status, t),
+      text: toneText[runTone(run.status)],
+      progress: runProgress(run, t),
+    }),
+  );
+  const widths = sorted.map(({ columns, waves }) => {
+    const inset = waves > 0 ? WAVE_INSET : 0;
+    return 2 * (RUN_INSET + inset) + Math.max(1, columns.length) * (STEP_WIDTH + COLUMN_GAP) - COLUMN_GAP;
+  });
+  const runTop = runTopOf(labels, widths, measure);
   // Waves take a row above the columns for their labels, and room around the columns. Every run keeps that room when
   // any run has a wave, so that the runs' steps line up.
   const framed = sorted.some(({ waves }) => waves > 0);
-  const top = RUN_TOP + (framed ? WAVE_INSET + WAVE_LABEL_HEIGHT : 0);
+  const top = runTop + (framed ? WAVE_INSET + WAVE_LABEL_HEIGHT : 0);
   const height = top + tallest * (stepHeight + ROW_GAP) - ROW_GAP + (framed ? WAVE_INSET : 0) + RUN_INSET;
   const still = lessMotion();
   const nodes: (RunNode | WaveNode | StepNode)[] = [];
@@ -462,21 +656,15 @@ function layoutRuns(runs: readonly SupervisorDagRun[], now: number, t: DagMessag
   let origin = 0;
   for (const [r, { byId, columns, waves, active }] of sorted.entries()) {
     const run = runs[r];
-    const name = runName(run);
+    const { name } = labels[r];
+    const width = widths[r];
     const inset = waves > 0 ? WAVE_INSET : 0;
-    const width = 2 * (RUN_INSET + inset) + Math.max(1, columns.length) * (STEP_WIDTH + COLUMN_GAP) - COLUMN_GAP;
     const left = (x: number) => origin + RUN_INSET + x * (STEP_WIDTH + COLUMN_GAP);
     const runBox: RunNode = {
       id: runNodeId(r),
       type: "run",
       position: { x: origin, y: 0 },
-      data: {
-        index: r,
-        name,
-        status: runStatus(run.status, t),
-        text: toneText[runTone(run.status)],
-        progress: runProgress(run, t),
-      },
+      data: labels[r],
       width,
       height,
       measured: { width, height },
@@ -505,6 +693,7 @@ function layoutRuns(runs: readonly SupervisorDagRun[], now: number, t: DagMessag
           text: current ? toneText.info : done[x] ? doneWaveText : later ? laterWaveText : toneText.neutral,
           current,
           done: done[x],
+          top: runTop,
         },
         width: STEP_WIDTH + 2 * WAVE_INSET,
         height,
@@ -521,7 +710,7 @@ function layoutRuns(runs: readonly SupervisorDagRun[], now: number, t: DagMessag
           id: stepNodeId(r, step.id),
           type: "step",
           position: { x: inset + left(x), y: top + ((tallest - column.length) / 2 + y) * (stepHeight + ROW_GAP) },
-          data: stepData(step, byId, isLive(run) && done[x], now, t),
+          data: stepData(step, byId, isLive(run) && done[x], outputRoom(lines[r][x][y], stepHeight), now, t),
           width: STEP_WIDTH,
           height: stepHeight,
           measured: { width: STEP_WIDTH, height: stepHeight },
@@ -553,9 +742,10 @@ function layoutRuns(runs: readonly SupervisorDagRun[], now: number, t: DagMessag
   const live = runs.map(isLive).lastIndexOf(true);
   return {
     // A run's box, waves, and steps are placed by its columns, how many of them are waves, and the runs before it; the
-    // waves' row of labels moves every step when the first wave comes or the last goes, and so does a step height that
-    // grows or shrinks with the room a step's text needs.
-    key: `${stepHeight}:${sorted
+    // waves' row of labels moves every step when the first wave comes or the last goes, and so do a step height that
+    // grows or shrinks with the room a step's text needs and a row of run labels that grows or shrinks with the lines
+    // a label wraps to.
+    key: `${runTop}:${stepHeight}:${sorted
       .map(({ columns, waves }) => [waves, ...columns.map((column) => column.map((step) => step.id).join(","))].join("|"))
       .join("/")}`,
     nodes,
@@ -572,13 +762,15 @@ const nodeTypes = { run: RunView, step: StepView, wave: WaveView };
 /**
  * The box of a step, or of a subagent, in parts that read apart: its name; its state line, which starts with its
  * state's icon and ends with how long it has run, ran, or waited; then, each once omo has said it, how far it has
- * got, muted (`stepMeta`); what runs it, its category or agent as a chip and its model muted beside it (`Runner`);
- * and, below a rule, its latest line of output. Every line but the output is cut short to the box: the state line
- * before its time, and the runner at its model, the chip kept whole unless it alone is wider than the box. The output
- * wraps, breaking long unbroken words, and is cut at `outputLines` lines, when given, only as a safety net where the
- * box has no more room. The box's title says it all in full, the runner in one line (`Runner.text`), and `error`, why
- * it failed. A dimmed box is faded, so that the steps still running stand out. The box fills its slot: the node React
- * Flow places a step in, with the points the graph's edges meet it at (`handles`), or a cell of the subagents' grid.
+ * got, muted (`stepMeta`); what runs it, its category or agent as a chip on a line of its own and its model muted on
+ * the lines below (`Runner`); and, below a rule, its latest line of output. The name, the chip, the model, and the
+ * output wrap, breaking long unbroken words, so that each reads in full; the graph measures the lines they take
+ * (`stepLines`) and makes the box as tall. The state line and how far the step has got are short and keep to a line
+ * each, cut short to the box only were they wider than it, the state line before its time. The output is cut at
+ * `outputLines` lines, when given, only as a safety net where the box has no more room. The box's title says it all,
+ * the runner in one line (`Runner.text`), and `error`, why it failed. A dimmed box is faded, so that the steps still
+ * running stand out. The box fills its slot: the node React Flow places a step in, with the points the graph's edges
+ * meet it at (`handles`), or a cell of the subagents' grid, whose rows grow with their boxes' text.
  */
 function StepBox({
   state,
@@ -622,7 +814,7 @@ function StepBox({
       )}
     >
       {handles && <Handle type="target" position={Position.Left} isConnectable={false} style={pointHandle} />}
-      <span className="truncate font-medium">{name}</span>
+      <span className={cn("font-medium", wrapText)}>{name}</span>
       <span className={cn("flex min-w-0 items-center gap-1", look.text)}>
         <Icon aria-hidden className={cn("size-3 shrink-0", state === "running" && "motion-safe:animate-spin")} />
         <span className="flex min-w-0">
@@ -632,20 +824,21 @@ function StepBox({
       </span>
       {meta !== null && <span className="truncate tabular-nums text-muted-foreground">{meta}</span>}
       {runner !== null && (
-        <span className="flex min-w-0 items-center gap-1">
+        <>
           {runner.kind !== null && (
-            // Its text's line is 14 pixels, so that with its border the chip is no taller than the line it sits on.
-            <span className={cn("max-w-full shrink-0 truncate rounded-sm border px-1 leading-3.5 font-medium", typeChip)}>
+            // Its text's line is 14 pixels, so that with its border the chip is no taller than a line. It starts a
+            // line of its own, as wide as its text.
+            <span className={cn("self-start rounded-sm border px-1 leading-3.5 font-medium", typeChip, wrapText)}>
               {runner.kind}
             </span>
           )}
-          {runner.model !== null && <span className="min-w-0 truncate text-muted-foreground">{runner.model}</span>}
-        </span>
+          {runner.model !== null && <span className={cn("text-muted-foreground", wrapText)}>{runner.model}</span>}
+        </>
       )}
       {output !== undefined && (
         <span
           style={outputLines === undefined ? undefined : clamp(outputLines)}
-          className="mt-1 whitespace-normal break-words border-t border-border pt-1 text-foreground/80 [overflow-wrap:anywhere]"
+          className={cn("mt-1 border-t border-border pt-1 text-foreground/80", wrapText)}
         >
           {output}
         </span>
@@ -656,8 +849,8 @@ function StepBox({
 }
 
 /**
- * A step's box (`StepBox`) in the node React Flow places it in, its output cut at the lines the layout reserved for it,
- * and its title saying why the step failed when it did.
+ * A step's box (`StepBox`) in the node React Flow places it in, its output cut short only past the room its box has
+ * left for it (`outputLines`), and its title saying why the step failed when it did.
  */
 function StepView({ data: { step, name, detail, duration, runner, meta, look, dimmed, outputLines } }: NodeProps<StepNode>) {
   return (
@@ -680,17 +873,17 @@ function StepView({ data: { step, name, detail, duration, runner, meta, look, di
 
 /**
  * A wave's column, as tall as the graph: its label, in the row above its steps, marked when the run is working on that
- * wave, and after a check when the wave is done. The label sits below the row of the run's label, where the other
- * waves' labels do.
+ * wave, and after a check when the wave is done. The label sits below the row of the run's label, at `top`, where the
+ * other waves' labels do.
  */
-function WaveView({ data: { index, label, text, current, done } }: NodeProps<WaveNode>) {
+function WaveView({ data: { index, label, text, current, done, top } }: NodeProps<WaveNode>) {
   return (
     <div className="relative size-full">
       <span
         data-wave={index}
         data-current={current ? "true" : undefined}
         data-done={done ? "true" : undefined}
-        style={{ left: WAVE_INSET, top: RUN_TOP + WAVE_INSET }}
+        style={{ left: WAVE_INSET, top: top + WAVE_INSET }}
         className={cn("absolute flex items-center gap-1 whitespace-nowrap text-xs leading-none font-medium", text)}
       >
         {done && <CircleCheck aria-hidden className="size-3 shrink-0" />}
@@ -702,18 +895,22 @@ function WaveView({ data: { index, label, text, current, done } }: NodeProps<Wav
 
 /**
  * A run's box around its waves and steps, with a row at its top that says the run's name, its status in the status's
- * color, and its progress. The name is cut short when the box is too narrow for the row.
+ * color, and its progress, one after another. The row wraps, breaking long unbroken words, so that the name reads in
+ * full however narrow the box is; the graph measures the lines it takes and starts the run's waves below them
+ * (`runTopOf`).
  */
 function RunView({ data: { index, name, status, text, progress } }: NodeProps<RunNode>) {
   return (
     <div data-run={index} className="relative size-full rounded-lg border bg-muted/40">
       <div
         style={{ left: RUN_INSET, right: RUN_INSET, top: RUN_INSET }}
-        className="absolute flex items-center gap-2 whitespace-nowrap text-xs leading-none"
+        // Its lines are 16 pixels, as a step's are, and it is pulled up by their half-leading (`-mt-0.5`), so that a
+        // label of one line sits where the label of a line of 12 pixels did.
+        className={cn("absolute -mt-0.5 text-xs leading-4", wrapText)}
       >
-        <span className="min-w-0 truncate font-medium text-foreground">{name}</span>
-        <span className={cn("shrink-0", text)}>{status}</span>
-        <span className="shrink-0 tabular-nums text-muted-foreground">{progress}</span>
+        <span className="me-1 font-medium text-foreground">{name}</span>{" "}
+        <span className={cn("me-1", text)}>{status}</span>{" "}
+        <span className="tabular-nums text-muted-foreground">{progress}</span>
       </div>
     </div>
   );
@@ -890,7 +1087,8 @@ export function LaneDag({ dag }: { dag: SupervisorLaneDag }) {
   const now = useNow();
   const graphId = useId();
   const [open, setOpen] = useState(true);
-  const layout = layoutRuns(dag.runs.map(shownRun), now, t);
+  const measure = useTextMeasure();
+  const layout = layoutRuns(dag.runs.map(shownRun), now, t, measure);
   const { run, name, waves, active } = layout.runs[layout.focus];
   return (
     <div className="flex min-w-0 flex-col gap-2">
