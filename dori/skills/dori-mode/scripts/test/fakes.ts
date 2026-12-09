@@ -282,6 +282,8 @@ export const fakeLaneOps = (w: World): LaneOps => {
     runnerUpgrade: async (machine) => { record("runnerUpgrade", undefined, { machine }); down(machine); throw new LaneOpsError("LANE_OP_FAILED", machine, "no runner upgrades in the fake World"); },
     toolAnswer: async (machine, job) => { record("toolAnswer", undefined, { machine, job }); down(machine); throw new LaneOpsError("LANE_OP_FAILED", machine, "no tool jobs in the fake World"); },
     toolCancel: async (machine, job) => { record("toolCancel", undefined, { machine, job }); down(machine); throw new LaneOpsError("LANE_OP_FAILED", machine, "no tool jobs in the fake World"); },
+    omoConfig: async (machine) => { record("omoConfig", undefined, { machine }); down(machine); throw new LaneOpsError("LANE_OP_FAILED", machine, "no omo config in the fake World"); },
+    omoConfigSet: async (machine, body) => { record("omoConfigSet", undefined, { machine, body }); down(machine); throw new LaneOpsError("LANE_OP_FAILED", machine, "no omo config in the fake World"); },
     send: async (lane, text, opts) => {
       record("send", lane.key, { text, ...(opts ? { opts } : {}) });
       if (w.runnerDown) return "failed";

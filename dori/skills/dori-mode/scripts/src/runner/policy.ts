@@ -29,7 +29,10 @@ export type RunnerPolicy = {
    * the start `sandbox-unavailable` with its stderr, so a host whose wrapper cannot sandbox never opens the lane's pane.
    */
   readonly sandboxCheck?: readonly string[];
-  /** `deny` refuses `job.run`, `wait.check`, `lane.git`, `tool.job` and a `q.lane.inspect` with a `done` section. */
+  /**
+   * `deny` refuses `job.run`, `wait.check`, `lane.git`, `tool.job`, `omo.config.set` and a `q.lane.inspect` with a `done`
+   * section.
+   */
   readonly jobs: "allow" | "deny";
   /** Guard thresholds for this host; each one absent falls back to the runner's config defaults. */
   readonly guard?: Readonly<Partial<Record<GuardKey, number>>>;
@@ -497,7 +500,8 @@ export function checkCommand(
     frame = { ...frame, body: { ...frame.body, cwd: laneDir } };
   }
   const body = frame.body as Record<string, unknown>;
-  if ((frame.type === "job.run" || frame.type === "wait.check" || frame.type === "lane.git" || frame.type === "tool.job") && policy.jobs === "deny") {
+  if ((frame.type === "job.run" || frame.type === "wait.check" || frame.type === "lane.git" || frame.type === "tool.job" || frame.type === "omo.config.set")
+    && policy.jobs === "deny") {
     return reject("jobs-denied", frame.type);
   }
   if (frame.type === "lane.start") {

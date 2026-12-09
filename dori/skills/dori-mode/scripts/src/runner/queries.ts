@@ -22,6 +22,7 @@ import type {
   AnySupervisorControl, JsonValue, LaneInspection, MachineObservation, QueryBodies, QueryResults, QueryType, RunnerControlBodies, WebTerminalAttestation,
 } from "./protocol.ts";
 import { laneStatus } from "./serve.ts";
+import type { RunnerOmoConfig } from "./omo-config.ts";
 import type { RunnerToolJobs } from "./tool-jobs.ts";
 import { checkLaneFilesBody, LaneFileError } from "../lane-file-contract.ts";
 import type { LaneOutputFiles } from "./protocol.ts";
@@ -66,6 +67,8 @@ export type QueryDeps = {
   readonly profiles?: readonly string[];
   /** The runner's tool jobs, read by `q.tool.job`; with them `q.machine.observe` with `tools` reports `toolJobs`. */
   readonly toolJobs?: Pick<RunnerToolJobs, "read">;
+  /** This host's omo.jsonc categories, read by `q.omo.config`; with it `q.machine.observe` reports `omoConfig`. */
+  readonly omoConfig?: Pick<RunnerOmoConfig, "read">;
   /** The home directory `q.lane.dag` reads lane DAG files under (lane-dag.ts laneDagFile; default the runner user's). */
   readonly home?: string;
 };
@@ -196,7 +199,7 @@ export const queryWebTerminal = async (deps: Pick<QueryDeps, "run" | "lane" | "c
  * the guard thresholds its runner-config.json sets (`guard`, only when it sets any), its agent profiles (`profiles`), and
  * hc's and omo's versions and git's and gh's (`git`) when the query asks for `tools` (Settings > Dori), with `toolJobs` and the
  * providers omo signs in with their sign-ins (`accounts`) when this runner can install, update and sign in through
- * `tool.job`.
+ * `tool.job`, and `omoConfig` (asked for `tools` or not) when it reads and sets omo's category models itself.
  */
 export const observeMachine = async (deps: QueryDeps, body: Body<"q.machine.observe"> = {}): Promise<MachineObservation> => {
   let panes: Pane[] | undefined;
@@ -212,7 +215,10 @@ export const observeMachine = async (deps: QueryDeps, body: Body<"q.machine.obse
       ...(deps.toolJobs ? { toolJobs: true as const, accounts: await readProviderAccounts(deps.run) } : {}),
     }
     : {};
-  return { os: deps.os ?? platform(), sampledAt: deps.clock.now(), sample, panes: listed ?? [], ...guard, ...(deps.profiles ? { profiles: deps.profiles } : {}), ...tools };
+  return {
+    os: deps.os ?? platform(), sampledAt: deps.clock.now(), sample, panes: listed ?? [], ...guard, ...(deps.profiles ? { profiles: deps.profiles } : {}), ...tools,
+    ...(deps.omoConfig ? { omoConfig: true as const } : {}),
+  };
 };
 
 /** Runs one checked query and resolves to its result. */
@@ -235,6 +241,10 @@ export const answerQuery = async (deps: QueryDeps, query: AnySupervisorControl):
       case "q.tool.job": {
         if (!deps.toolJobs) throw new Error("RUNNER_QUERY_UNSUPPORTED q.tool.job");
         return deps.toolJobs.read((body as Body<"q.tool.job">).job);
+      }
+      case "q.omo.config": {
+        if (!deps.omoConfig) throw new Error("RUNNER_QUERY_UNSUPPORTED q.omo.config");
+        return deps.omoConfig.read();
       }
       case "q.lane.web-terminal": return queryWebTerminal(deps, body as Body<"q.lane.web-terminal">);
       default: throw new Error(`RUNNER_QUERY_UNSUPPORTED ${query.type}`);

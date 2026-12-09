@@ -252,6 +252,10 @@ export function createHandler(options: RouterOptions): Handler {
       const decoded = segment(label!);
       return decoded === null ? NOT_FOUND() : machines.config(machineBridge, decoded);
     }],
+    ["GET", /^\/api\/machines\/([^/]+)\/omo$/, (_request, _caller, [label]) => {
+      const decoded = segment(label!);
+      return decoded === null ? NOT_FOUND() : machines.omoModels(machineBridge, decoded);
+    }],
     ["GET", /^\/api\/server-update$/, () => serverUpdate.status(serverUpdateBridge)],
     ["POST", /^\/api\/server-update$/, async (request) =>
       serverUpdate.start(serverUpdateBridge, await smallBody(request, serverUpdate.START_BODY_LIMIT))],

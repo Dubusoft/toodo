@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 
-import type { MachineJob, MachineReply, MachineRequest } from "../../../src/lib/machines.ts";
-import { AGENT, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
+import type { MachineJob, MachineReply, MachineRequest, OmoModelsView } from "../../../src/lib/machines.ts";
+import { AGENT, signInDevice, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
 import { type MachineBridge, MachineJobFeed, serverAddresses } from "./machines.ts";
 import type { RemoteBridge } from "./remote.ts";
 
@@ -58,6 +58,30 @@ describe("machines", () => {
     ]);
   });
 
+  test("reads a machine's omo category models to any device and sets one only from a device with full access", async () => {
+    const seen: MachineRequest[] = [];
+    const omo: OmoModelsView = {
+      machine: "mac-mini", where: "mac-mini:~/.omo/omo.jsonc", present: true, error: null,
+      categories: [{ category: "quick", model: "p/q", reasoning: "high", extraModels: 0, builtIn: true }], models: ["p/q"], modelsError: null,
+    };
+    const server = await start({ machines: async (request): Promise<MachineReply> => { seen.push(request); return { ok: true, omo }; } });
+    const reader = (await signInDevice(server, { label: "Reader", scope: "read" })).body.token as string;
+    const set = { op: "omo-model-set", machine: "mac-mini", category: "quick", model: "p/q", reasoning: "high" } as const;
+
+    expect(await server.send("GET", "/api/machines/mac-mini/omo", WEB, undefined)).toEqual({ status: 200, body: { ok: true, omo } });
+    expect((await server.fetch("GET", "/api/machines/mac-mini/omo", { token: reader })).status).toBe(200);
+    expect(await server.send("POST", "/api/machines", WEB, set)).toEqual({ status: 200, body: { ok: true, omo } });
+    expect((await server.send("POST", "/api/machines", WEB, { ...set, model: "", reasoning: "" })).status).toBe(200);
+    expect((await server.send("POST", "/api/machines", reader, set)).status).toBe(403);
+    expect((await server.send("POST", "/api/machines", reader, { op: "omo-models", machine: "mac-mini" })).status).toBe(403);
+    expect(seen).toEqual([
+      { op: "omo-models", machine: "mac-mini" },
+      { op: "omo-models", machine: "mac-mini" },
+      set,
+      { ...set, model: "", reasoning: "" },
+    ]);
+  });
+
   test("moves a removed machine's workspaces to no machine, and keeps them where a removal is refused", async () => {
     const server = await start({
       machines: async (request): Promise<MachineReply> =>
@@ -87,6 +111,10 @@ describe("machines", () => {
       { op: "install" },
       { op: "config-set", machine: "local", key: "reposRoot" },
       { op: "config", machine: "" },
+      { op: "omo-models" },
+      { op: "omo-model-set", machine: "local", category: "quick", model: "p/q" },
+      { op: "omo-model-set", machine: "local", category: "../quick", model: "p/q", reasoning: "" },
+      { op: "omo-model-set", machine: "local", category: "quick", model: 1, reasoning: "" },
       { op: "login", machine: "local" },
       { op: "login", machine: "local", provider: "gemini" },
       { op: "login", machine: "local", provider: "gemini", authType: "password" },

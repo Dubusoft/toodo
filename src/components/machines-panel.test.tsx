@@ -3,17 +3,17 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
 import { MachinesPanel } from "@/components/machines-panel";
-import type { MachineAccount, MachineGit, MachineJob, MachineRequest, MachineRow } from "@/lib/machines";
+import type { MachineAccount, MachineGit, MachineJob, MachineRequest, MachineRow, OmoCategoryModel, OmoModelsView } from "@/lib/machines";
 
 const TOKEN_KEY = "toodo-server-token";
 
 const host: MachineRow = {
   label: "local", name: null, state: "connected", version: "137aa4c", os: "linux", tools: { hc: "0.1.22", omo: null }, toolsError: null, git: { git: "2.47.1", gh: "2.63.0", ghAuth: true }, jobsUnavailable: null,
-  accounts: null, config: true,
+  accounts: null, config: true, omo: true,
 };
 const mini: MachineRow = {
   label: "mac-mini", name: null, state: "connected", version: "1e37e35", os: "darwin", tools: null,
-  toolsError: "the runner does not report tool versions yet; update it (dori update)", git: null, jobsUnavailable: null, accounts: null, config: false,
+  toolsError: "the runner does not report tool versions yet; update it (dori update)", git: null, jobsUnavailable: null, accounts: null, config: false, omo: false,
 };
 /** A connected runner on `os` with hc alone, and git and gh as `git` says. */
 const runner = (label: string, os: string, git: MachineGit): MachineRow => ({ ...mini, label, os, tools: { hc: "0.1.22", omo: null }, toolsError: null, git });
@@ -36,6 +36,23 @@ const login: MachineJob = {
   signIn: { url: "https://claude.com/cai/oauth/authorize?code=true", ask: "Paste the code Anthropic shows after you sign in:", options: null, secret: false },
   problem: null,
 };
+const category = (name: string, more: Partial<OmoCategoryModel> = {}): OmoCategoryModel => ({
+  category: name, model: null, reasoning: null, extraModels: 0, builtIn: true, ...more,
+});
+const omo: OmoModelsView = {
+  machine: "local",
+  where: "/home/owner/.omo/omo.jsonc",
+  present: true,
+  error: null,
+  categories: [
+    category("architect", { model: "anthropic/claude-opus-4-5", reasoning: "high" }),
+    category("quick"),
+    category("deep-high", { model: "openai/gpt-5.2", reasoning: "xhigh", extraModels: 2 }),
+    category("docs", { model: "ollama/qwen3-coder", builtIn: false }),
+  ],
+  models: ["anthropic/claude-opus-4-5", "anthropic/claude-sonnet-4-5", "openai/gpt-5.2"],
+  modelsError: "github-copilot: the auth check failed",
+};
 
 afterEach(() => {
   vi.useRealTimers();
@@ -44,17 +61,27 @@ afterEach(() => {
   localStorage.clear();
 });
 
-/** The server: lists `machines` and `jobs`; a POST is recorded and answered with a started job. The job stream stays open and quiet. */
-function serve(machines: readonly MachineRow[], jobs: readonly MachineJob[] = []) {
+/**
+ * The server: lists `machines` and `jobs`, and answers the GET of `omo`'s machine with it; a POST is recorded and
+ * answered with a started job, or with `omo` as a category model change leaves it. The job stream stays open and quiet.
+ */
+function serve(machines: readonly MachineRow[], jobs: readonly MachineJob[] = [], omo?: OmoModelsView) {
   localStorage.setItem(TOKEN_KEY, "secret");
   const posted: MachineRequest[] = [];
   vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
     expect(new Headers(init?.headers).get("authorization")).toBe("Bearer secret");
     if (path === "/api/machines/jobs") return new Response(new ReadableStream(), { headers: { "content-type": "text/event-stream" } });
+    if (omo && path === `/api/machines/${omo.machine}/omo`) return Response.json({ ok: true, omo });
     expect(path).toBe("/api/machines");
     if (init?.method !== "POST") return Response.json({ ok: true, machines, jobs });
     const request = JSON.parse(String(init.body)) as MachineRequest;
     posted.push(request);
+    if (omo && request.op === "omo-model-set") {
+      const { category: name, model, reasoning } = request;
+      const set = (entry: OmoCategoryModel) =>
+        entry.category === name ? { ...entry, model: model || null, reasoning: reasoning || null, extraModels: 0 } : entry;
+      return Response.json({ ok: true, omo: { ...omo, categories: omo.categories.map(set) } });
+    }
     return Response.json({ ok: true, job: { ...login, id: "job-2", kind: "install", tool: "hc", provider: null, command: "hc update", signIn: null } });
   }));
   return posted;
@@ -71,6 +98,32 @@ function renderPanel() {
     </I18nProvider>,
   );
 }
+
+/** Opens the AI models by category on the card of `machine` and answers its list of built-in categories. */
+async function openModels(machine: string) {
+  const card = await screen.findByRole("listitem", { name: `Work computer ${machine}` });
+  fireEvent.click(within(card).getByText("AI models by category"));
+  return within(card).findByRole("list", { name: `AI model categories on ${machine}` });
+}
+
+function openOptions(picker: HTMLElement) {
+  if (picker.getAttribute("aria-expanded") !== "true") fireEvent.click(picker);
+  return document.getElementById(picker.getAttribute("aria-controls")!)!;
+}
+
+function optionNames(picker: HTMLElement) {
+  const names = within(openOptions(picker)).getAllByRole("option").map((option) => option.textContent);
+  fireEvent.click(picker);
+  return names;
+}
+
+function chooseOption(picker: HTMLElement, name: string) {
+  fireEvent.click(within(openOptions(picker)).getByRole("option", { name }));
+}
+
+/** A category's model picker, a Selector with a search field labeled with the category's name, and its reasoning level picker. */
+const modelPicker = (row: HTMLElement) => within(row).getByRole("button", { name: new RegExp(`^${row.getAttribute("aria-label")}`) });
+const reasoningPicker = (row: HTMLElement) => within(row).getByRole("combobox", { name: "Reasoning" });
 
 describe("MachinesPanel", () => {
   it("lists the server host with a missing tool in the open and its versions in its details, and updates a tool only after the confirm step", async () => {
@@ -260,5 +313,73 @@ describe("MachinesPanel", () => {
     const server = await screen.findByRole("listitem", { name: "Work computer This server" });
     expect(within(server).getByText(/No AI account is signed in on this computer yet/)).toBeInTheDocument();
     expect(within(server).getByText("All AI providers (3)").closest("details")).toHaveAttribute("open");
+  });
+
+  it("asks for a computer's AI models by category only once they are opened, the built-in categories first", async () => {
+    serve([host, mini], [], omo);
+    renderPanel();
+
+    const runner = await screen.findByRole("listitem", { name: "Work computer mac-mini" });
+    // The host reads the omo.jsonc of no runner it cannot reach over ssh.
+    expect(within(runner).queryByText("AI models by category")).not.toBeInTheDocument();
+    expect(vi.mocked(fetch).mock.calls.map(([path]) => path)).not.toContain("/api/machines/local/omo");
+
+    const builtIn = await openModels("This server");
+    expect(within(builtIn).getAllByRole("listitem").map((row) => row.getAttribute("aria-label"))).toEqual(["architect", "quick", "deep-high"]);
+    const added = screen.getByRole("list", { name: "Other categories in this file" });
+    expect(within(added).getAllByRole("listitem").map((row) => row.getAttribute("aria-label"))).toEqual(["docs"]);
+    expect(screen.getByText("/home/owner/.omo/omo.jsonc")).toBeInTheDocument();
+    expect(screen.getByText("The model list may be incomplete: github-copilot: the auth check failed")).toBeInTheDocument();
+
+    const architect = within(builtIn).getByRole("listitem", { name: "architect" });
+    expect(modelPicker(architect)).toHaveTextContent("anthropic/claude-opus-4-5");
+    expect(reasoningPicker(architect)).toHaveTextContent("High");
+    expect(optionNames(reasoningPicker(architect))).toEqual(["Default", "Minimal", "Low", "Medium", "High", "Extra high", "Max"]);
+    expect(modelPicker(within(builtIn).getByRole("listitem", { name: "quick" }))).toHaveTextContent("Not set (built-in default)");
+    expect(within(builtIn).getByRole("listitem", { name: "deep-high" })).toHaveTextContent("The file also lists 2 fallback models for this category.");
+    // A model set in the file by hand stays offered though the computer does not list it.
+    expect(optionNames(modelPicker(within(added).getByRole("listitem", { name: "docs" })))).toEqual([
+      "Not set (built-in default)", "anthropic/claude-opus-4-5", "anthropic/claude-sonnet-4-5", "openai/gpt-5.2", "ollama/qwen3-coder",
+    ]);
+  });
+
+  it("saves a category's model and reasoning level together", async () => {
+    const posted = serve([host], [], omo);
+    renderPanel();
+
+    const quick = within(await openModels("This server")).getByRole("listitem", { name: "quick" });
+    chooseOption(modelPicker(quick), "anthropic/claude-sonnet-4-5");
+    chooseOption(reasoningPicker(quick), "Medium");
+    expect(posted).toEqual([]);
+    fireEvent.click(within(quick).getByRole("button", { name: "Save quick" }));
+    await vi.waitFor(() => expect(posted).toEqual([
+      { op: "omo-model-set", machine: "local", category: "quick", model: "anthropic/claude-sonnet-4-5", reasoning: "medium" },
+    ]));
+    expect(await within(quick).findByText("Saved.")).toBeInTheDocument();
+    expect(modelPicker(quick)).toHaveTextContent("anthropic/claude-sonnet-4-5");
+    expect(reasoningPicker(quick)).toHaveTextContent("Medium");
+  });
+
+  it("clears a category's model, and its reasoning level with it", async () => {
+    const posted = serve([host], [], omo);
+    renderPanel();
+
+    const deep = within(await openModels("This server")).getByRole("listitem", { name: "deep-high" });
+    chooseOption(modelPicker(deep), "Not set (built-in default)");
+    expect(reasoningPicker(deep)).toHaveTextContent("Default");
+    fireEvent.click(within(deep).getByRole("button", { name: "Save deep-high" }));
+    await vi.waitFor(() => expect(posted).toEqual([{ op: "omo-model-set", machine: "local", category: "deep-high", model: "", reasoning: "" }]));
+    expect(await within(deep).findByText("Saved.")).toBeInTheDocument();
+    expect(within(deep).queryByText(/fallback models/)).not.toBeInTheDocument();
+  });
+
+  it("says why a computer's omo.jsonc cannot be read, with nothing to change", async () => {
+    serve([host], [], { ...omo, error: "/home/owner/.omo/omo.jsonc: omo.jsonc is not a JSONC object", categories: [category("architect")] });
+    renderPanel();
+
+    const builtIn = await openModels("This server");
+    const server = screen.getByRole("listitem", { name: "Work computer This server" });
+    expect(within(server).getByRole("alert")).toHaveTextContent("omo.jsonc is not a JSONC object");
+    expect(modelPicker(within(builtIn).getByRole("listitem", { name: "architect" }))).toHaveAttribute("aria-disabled", "true");
   });
 });

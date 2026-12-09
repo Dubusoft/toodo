@@ -1,12 +1,17 @@
 import { type FormEvent, useState } from "react";
+import { useMutation } from "@tanstack/react-query";
 import { Badge } from "@astryxdesign/core/Badge";
+import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
+import { InternationalizationProvider } from "@astryxdesign/core/i18n";
+import koKR from "@astryxdesign/core/locales/ko-KR.generated.js";
 import { ProblemText } from "@/components/add-machine";
 import { Button } from "@/components/button";
-import { ConfigEntryRow } from "@/components/dori-config-panel";
+import { type ChoiceOption, ConfigEntryRow } from "@/components/dori-config-panel";
 import { JobCard, JobConfirm } from "@/components/job-controls";
 import { MachineStateIcon } from "@/components/machine-state";
-import { fill, useMessages } from "@/lib/i18n";
+import { DORI_THINKING_LEVELS } from "@/lib/dori-config";
+import { fill, useI18n, useMessages } from "@/lib/i18n";
 import {
   HOST_MACHINE,
   MACHINE_TOOLS,
@@ -15,11 +20,21 @@ import {
   type MachineJob,
   type MachineRow,
   type MachineTool,
+  type OmoCategoryModel,
+  type OmoModelsView,
   type RunnerConfigView,
   type SignInPrompt,
 } from "@/lib/machines";
 import type { Messages } from "@/locales/en";
-import { useMachineJobAction, useMachineJobs, useMachines, useRunnerConfig, useSaveRunnerConfig } from "@/web/machines";
+import {
+  useMachineJobAction,
+  useMachineJobs,
+  useMachines,
+  useOmoModels,
+  useRunnerConfig,
+  useSaveOmoModel,
+  useSaveRunnerConfig,
+} from "@/web/machines";
 
 type Texts = Messages["settings"]["machines"];
 
@@ -258,10 +273,171 @@ export function RunnerSettings({ active }: { active: boolean }) {
   );
 }
 
+const controlMessages = { "ko-KR": koKR };
+
+/** A category's model or reasoning level that the file leaves unset: the AI agent tool's own default applies. */
+const UNSET = "";
+
+type ThinkingLevel = (typeof DORI_THINKING_LEVELS)[number];
+
+const isThinkingLevel = (value: string): value is ThinkingLevel => (DORI_THINKING_LEVELS as readonly string[]).includes(value);
+
+/** The reasoning levels a category is offered beside leaving it unset: the thinking levels but `off`. */
+const OMO_REASONING_LEVELS = DORI_THINKING_LEVELS.filter((level) => level !== "off");
+
+/** `options`, with `value` added last when none of them is it: a value set in the file by hand stays shown and kept. */
+const withSaved = (options: readonly ChoiceOption[], value: string, label = value): ChoiceOption[] =>
+  options.some((option) => option.value === value) ? [...options] : [...options, { value, label }];
+
+type OmoChoice = { readonly model: string; readonly reasoning: string };
+
+/**
+ * One category of a machine's omo.jsonc: its model, picked from those the AI agent tool there can run (a saved one the
+ * list lacks stays offered), and its reasoning level, saved together. Leaving the model unset unsets the level with it,
+ * since a level needs a model; saving that unsets the category's models.
+ */
+function OmoCategoryRow({ entry, models, editable, save, t }: {
+  entry: OmoCategoryModel;
+  models: readonly string[];
+  editable: boolean;
+  save: (category: string, model: string, reasoning: string) => Promise<OmoModelsView>;
+  t: Texts;
+}) {
+  const m = useMessages();
+  const { notSet, thinkingLevels } = m.settings.doriConfig;
+  const saved: OmoChoice = { model: entry.model ?? UNSET, reasoning: entry.reasoning ?? UNSET };
+  const [draft, setDraft] = useState(saved);
+  const [base, setBase] = useState(saved);
+  // A saved or refetched value replaces the draft.
+  if (saved.model !== base.model || saved.reasoning !== base.reasoning) {
+    setBase(saved);
+    setDraft(saved);
+  }
+  const store = useMutation({ mutationFn: (choice: OmoChoice) => save(entry.category, choice.model, choice.reasoning) });
+  const changed = draft.model !== saved.model || draft.reasoning !== saved.reasoning;
+  const edit = (choice: OmoChoice) => {
+    setDraft(choice);
+    store.reset();
+  };
+  const locked = !editable || store.isPending;
+  const noModel = draft.model === UNSET;
+  const modelOptions = withSaved([{ value: UNSET, label: notSet }, ...models.map((model) => ({ value: model, label: model }))], saved.model);
+  const reasoningOptions = withSaved(
+    [{ value: UNSET, label: t.omoModels.defaultLevel }, ...OMO_REASONING_LEVELS.map((level) => ({ value: level, label: thinkingLevels[level] }))],
+    saved.reasoning,
+    isThinkingLevel(saved.reasoning) ? thinkingLevels[saved.reasoning] : saved.reasoning,
+  );
+  return (
+    <li aria-label={entry.category} className="flex flex-col gap-2 border-b pb-3 last:border-b-0">
+      <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,10rem)]">
+        <Selector
+          size="sm"
+          label={entry.category}
+          options={modelOptions}
+          hasSearch
+          value={draft.model}
+          placeholder={notSet}
+          isDisabled={locked}
+          onChange={(value) => {
+            const model = value ?? UNSET;
+            edit({ model, reasoning: model === UNSET ? UNSET : draft.reasoning });
+          }}
+        />
+        <Selector
+          size="sm"
+          label={t.omoModels.reasoning}
+          options={reasoningOptions}
+          value={draft.reasoning}
+          placeholder={t.omoModels.defaultLevel}
+          isDisabled={locked || noModel}
+          disabledMessage={noModel ? t.omoModels.reasoningNeedsModel : undefined}
+          onChange={(value) => edit({ ...draft, reasoning: value ?? UNSET })}
+        />
+      </div>
+      {entry.extraModels > 0 && <p className="text-muted-foreground">{t.omoModels.fallbacks(entry.extraModels)}</p>}
+      {changed && (
+        <div className="flex gap-1">
+          <Button
+            changesData
+            size="sm"
+            variant="primary"
+            label={m.settings.saveKey(entry.category)}
+            isDisabled={locked}
+            onClick={() => store.mutate(draft)}
+          >
+            {m.common.save}
+          </Button>
+          <Button size="sm" variant="ghost" label={m.settings.revertKey(entry.category)} isDisabled={store.isPending} onClick={() => edit(saved)}>
+            {m.settings.revert}
+          </Button>
+        </div>
+      )}
+      {store.isSuccess && !changed && <p role="status" className="text-muted-foreground">{t.omoModels.saved}</p>}
+      {store.error && <p role="alert" className="break-words text-destructive">{store.error.message}</p>}
+    </li>
+  );
+}
+
+/**
+ * The models a machine's AI agent tool gives each category of work it delegates, from its ~/.omo/omo.jsonc: the
+ * built-in categories, then those the file adds, each with its model and reasoning level.
+ */
+function OmoModels({ machine, name, t }: { machine: string; name: string; t: Texts }) {
+  const { locale, m } = useI18n();
+  const omo = useOmoModels(machine, true);
+  const save = useSaveOmoModel(machine);
+  const view = omo.data;
+  const list = (shown: OmoModelsView, label: string, builtIn: boolean) => (
+    <ul aria-label={label} className="flex flex-col gap-3">
+      {shown.categories.filter((entry) => entry.builtIn === builtIn).map((entry) => (
+        <OmoCategoryRow key={entry.category} entry={entry} models={shown.models} editable={shown.error === null} save={save} t={t} />
+      ))}
+    </ul>
+  );
+  return (
+    <InternationalizationProvider locale={locale === "ko" ? "ko-KR" : locale} messages={controlMessages}>
+      <div className="flex flex-col gap-3 pt-2">
+        {omo.isPending && <p role="status" className="text-muted-foreground">{t.omoModels.loading}</p>}
+        {omo.error && <p role="alert" className="break-words text-destructive">{omo.error.message}</p>}
+        {view && (
+          <>
+            <p className="text-muted-foreground">{t.omoModels.intro}</p>
+            <p className="text-muted-foreground">{fill(t.omoModels.where, { path: <code className="break-all">{view.where}</code> })}</p>
+            {view.error !== null && <p role="alert" className="break-words text-destructive">{view.error}</p>}
+            {!view.present && <p>{t.omoModels.absent}</p>}
+            {view.modelsError !== null && (
+              <p role="status" className="break-words text-warning">{m.settings.doriConfig.modelsIncomplete(view.modelsError)}</p>
+            )}
+            {list(view, t.omoModels.listOf(name), true)}
+            {view.categories.some((entry) => !entry.builtIn) && (
+              <div className="flex flex-col gap-2">
+                <h5 className="text-xs font-medium text-muted-foreground">{t.omoModels.added}</h5>
+                {list(view, t.omoModels.added, false)}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </InternationalizationProvider>
+  );
+}
+
+/** A machine's AI models by category, asked for only once opened: listing the models it can run takes a while. */
+function OmoModelsDetails({ row, t }: { row: MachineRow; t: Texts }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.omoModels.title}</summary>
+      {open && <OmoModels machine={row.label} name={machineName(row, t)} t={t} />}
+    </details>
+  );
+}
+
 /**
  * One machine: its name, state and OS, then only what needs the owner (tools that could not be asked, a missing tool
- * with its Install button, git or gh missing or signed out, tool jobs this runner cannot run) and the AI sign-ins.
- * The runner and tool versions, the GitHub sign-in and the Update buttons are folded into Technical details.
+ * with its Install button, git or gh missing or signed out, tool jobs this runner cannot run), the AI sign-ins, and,
+ * where its omo.jsonc can be reached (the host, a connected runner, or one over ssh), its AI models by category. The runner and tool versions, the GitHub sign-in
+ * and the Update buttons are folded into Technical details.
  */
 function MachineCard({ row, jobs, t }: { row: MachineRow; jobs: readonly MachineJob[]; t: Texts }) {
   const host = row.label === HOST_MACHINE;
@@ -301,6 +477,7 @@ function MachineCard({ row, jobs, t }: { row: MachineRow; jobs: readonly Machine
         </div>
       )}
       {tools?.omo != null && runsJobs && <AgentAccounts row={row} busy={busy("omo")} t={t} />}
+      {row.omo && <OmoModelsDetails row={row} t={t} />}
       {hasDetails && (
         <details>
           <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.details}</summary>

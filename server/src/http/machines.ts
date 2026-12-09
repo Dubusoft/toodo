@@ -1,6 +1,6 @@
 // Settings > Dori on the core (src/lib/machines.ts): `GET /api/machines` lists
 // the machines and the latest jobs, `GET /api/machines/<label>/config` reads a runner's
-// runner-config.json, and `POST /api/machines` makes one change or starts a job. The core runs
+// runner-config.json, `GET /api/machines/<label>/omo` a machine's omo category models, and `POST /api/machines` makes one change or starts a job. The core runs
 // no command for any of them: the host hands each request to the supervisor Worker, which runs
 // it and sends each job's state back while it runs; the core keeps the latest of those in memory
 // and streams them (`GET /api/machines/jobs`). A server without the supervisor answers 503. A
@@ -14,6 +14,7 @@ import {
   MACHINE_NAME_LIMIT,
   MACHINE_OPS,
   MACHINE_TOOLS,
+  OMO_CATEGORY_PATTERN,
   type MachineJob,
   type MachineReply,
   type MachineRequest,
@@ -52,11 +53,17 @@ export function parseMachineRequest(value: unknown): MachineRequest | null {
     case "list":
       return { op };
     case "config":
+    case "omo-models":
     case "revoke":
       return isName(value.machine) ? { op, machine: value.machine } : null;
     case "config-set":
       return isName(value.machine) && isName(value.key) && typeof value.value === "string"
         ? { op, machine: value.machine, key: value.key, value: value.value }
+        : null;
+    case "omo-model-set":
+      return isName(value.machine) && typeof value.category === "string" && OMO_CATEGORY_PATTERN.test(value.category)
+        && typeof value.model === "string" && value.model.length <= 256 && typeof value.reasoning === "string" && value.reasoning.length <= 32
+        ? { op, machine: value.machine, category: value.category, model: value.model, reasoning: value.reasoning }
         : null;
     case "install":
       return isName(value.machine) && (MACHINE_TOOLS as readonly unknown[]).includes(value.tool)
@@ -150,6 +157,11 @@ export function list(bridge: MachineBridge | null): Promise<Response> {
 /** `GET /api/machines/<label>/config`: that runner's runner-config.json. */
 export function config(bridge: MachineBridge | null, machine: string): Promise<Response> {
   return relay(bridge, { op: "config", machine });
+}
+
+/** `GET /api/machines/<label>/omo`: that machine's ~/.omo/omo.jsonc categories and the models omo there can run. */
+export function omoModels(bridge: MachineBridge | null, machine: string): Promise<Response> {
+  return relay(bridge, { op: "omo-models", machine });
 }
 
 /**
