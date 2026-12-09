@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ReactFlowProps } from "@xyflow/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TaskGraph } from "@/components/task-graph";
+import { barHeight, rowHeight, rowsTop } from "@/components/timeline/geometry";
 import { commands, type DependencyOutcome, type Task } from "@/lib/bindings";
 
 vi.mock("@/lib/bindings", () => ({
@@ -70,7 +71,7 @@ function task(id: number, dependsOn: number[] = []): Task {
   };
 }
 
-function renderGraph(tasks: Task[]) {
+function renderGraph(tasks: Task[], selectedTaskId: number | null = null) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
@@ -84,12 +85,24 @@ function renderGraph(tasks: Task[]) {
         ready={() => true}
         scale="day"
         onScaleChange={() => {}}
-        selectedTaskId={null}
+        selectedTaskId={selectedTaskId}
         onSelectedTaskChange={() => {}}
         renderDetail={() => null}
       />
     </QueryClientProvider>,
   );
+}
+
+/** The rows of the bars handed to React Flow, by task ID. */
+function drawnRows(): Map<string, number> {
+  return new Map(
+    (flow.nodes ?? []).map((node) => [node.id, (node.position.y - rowsTop - (rowHeight - barHeight) / 2) / rowHeight]),
+  );
+}
+
+/** Tasks 1 to `count`, with no dependencies but those given; task N takes row N - 1. */
+function manyTasks(count: number, dependsOn: Record<number, number[]> = {}): Task[] {
+  return Array.from({ length: count }, (_, index) => task(index + 1, dependsOn[index + 1]));
 }
 
 function deferred<T>() {
@@ -152,5 +165,36 @@ describe("TaskGraph", () => {
     expect(await screen.findByRole("group", { name: "Confirm prerequisite of #4" })).toBeInTheDocument();
     expect(mocked.addDependency).toHaveBeenCalledWith(3, 1, true);
     expect(screen.queryByRole("group", { name: "Confirm prerequisite of #3" })).not.toBeInTheDocument();
+  });
+
+  it("hands React Flow only the bars of the rows near the opening view, and the last row", () => {
+    renderGraph(manyTasks(300));
+
+    const rows = drawnRows();
+    // jsdom measures no height, so the band is the least one: four chunks of 20 rows.
+    expect([...rows.values()].sort((a, b) => a - b)).toEqual([...Array.from({ length: 80 }, (_, row) => row), 299]);
+    expect(rows.get("1")).toBe(0);
+    expect(rows.get("300")).toBe(299);
+  });
+
+  it("keeps both ends of a line that crosses the band, however far off screen", () => {
+    renderGraph(manyTasks(300, { 251: [1] }));
+
+    const rows = drawnRows();
+    expect(rows.get("1")).toBe(0);
+    expect(rows.get("251")).toBe(250);
+    expect(flow.edges?.map((edge) => edge.id)).toEqual(["1->251"]);
+    expect(rows.has("200")).toBe(false);
+  });
+
+  it("always hands React Flow the selected bar and its neighbors", () => {
+    renderGraph(manyTasks(300), 200);
+
+    const rows = drawnRows();
+    expect(rows.get("200")).toBe(199);
+    expect(flow.nodes?.find((node) => node.id === "200")?.selected).toBe(true);
+    expect(rows.has("199")).toBe(true);
+    expect(rows.has("201")).toBe(true);
+    expect(rows.has("150")).toBe(false);
   });
 });
