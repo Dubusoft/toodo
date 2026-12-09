@@ -52,6 +52,10 @@ export const chat = {
   threadClosed: "This thread is closed. Reopen it to write in it.",
   taskFinished: "This task is done. Follow it up in the channel.",
   mentionInChannel: "Mention in channel",
+  accountGate: {
+    title: "Dori can't start yet",
+    body: "Dori's lead and lanes cannot start until an AI account is signed in on this server.",
+  },
   decision: "Decision",
   decisionHint: ", waiting on your answer",
   threadStatus: { closed: "Closed" },

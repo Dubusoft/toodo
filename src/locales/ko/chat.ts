@@ -53,6 +53,10 @@ export const chat: Partial<Messages["chat"]> = {
   threadClosed: "닫힌 주제입니다. 메시지를 쓰려면 다시 여세요.",
   taskFinished: "완료된 작업입니다. 후속 요청은 대화에서 이어 가세요.",
   mentionInChannel: "대화에서 이어 가기",
+  accountGate: {
+    title: "Dori가 아직 시작하지 못합니다",
+    body: "이 서버에 AI 계정이 로그인되기 전까지 Dori의 리드와 레인은 시작할 수 없습니다.",
+  },
   decision: "답변 필요",
   decisionHint: ", 답변 대기 중",
   threadStatus: { closed: "닫힘" },

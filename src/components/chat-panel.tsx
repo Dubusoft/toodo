@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, MessageCircle, Search, X } from "lucide-react";
+import { AgentAccountGate } from "@/components/agent-account-gate";
 import { IconButton } from "@/components/button";
 import { detailsSheet } from "@/components/details-sheet";
 import {
@@ -374,6 +375,7 @@ function ChatPanel({
                 onOpenWaiting={(waited) => select({ channel: waited.channelId, thread: waited.id })}
                 onShowTask={onShowTask}
               />
+              <AgentAccountGate active={open} />
               {(!listShown || columnShown) && (
                 <Conversation
                   key={`${JSON.stringify(place)} ${mentions}`}
