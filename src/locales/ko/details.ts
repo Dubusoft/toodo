@@ -241,8 +241,8 @@ export const details: Partial<Messages["details"]> = {
       paused: "일시 중지됨",
       after: (steps) => `${steps} 다음`,
       wave: (n) => `웨이브 ${n}`,
-      now: "진행 중",
-      waveProgress: (n, total) => `웨이브 ${n}/${total}`,
+      waveProgress: (waves, total) =>
+        waves.length === 1 ? `웨이브 ${waves[0]}/${total}` : `웨이브 ${waves.join(", ")} (전체 ${total})`,
       runStatus: {
         running: "실행 중",
         paused: "일시 중지됨",

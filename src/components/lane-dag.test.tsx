@@ -53,6 +53,26 @@ const releasing: SupervisorDagRun = {
   waves: [["scan"], ["build-a", "build-b"], ["ship"]],
 };
 
+/**
+ * A run of three waves, the first done and the second and third running at once: a step starts once the steps it
+ * depends on finish, and the third wave's step runs after a step of the second that has finished.
+ */
+const overlapping: SupervisorDagRun = {
+  runId: "dag_7",
+  name: "Overlap",
+  status: "running",
+  createdAt: "2026-12-08T01:50:00.000Z",
+  updatedAt: "2026-12-08T01:51:00.000Z",
+  counts: { total: 4, running: 2, completed: 2 },
+  nodes: [
+    step("scan", "completed"),
+    step("f", "running", ["scan"]),
+    step("g", "completed", ["scan"]),
+    step("e", "running", ["g"]),
+  ],
+  waves: [["scan"], ["f", "g"], ["e"]],
+};
+
 /** A run of a single wave of `count` steps, none of them started yet. */
 function fanOut(count: number): SupervisorDagRun {
   const ids = Array.from({ length: count }, (_, index) => `check-${index + 1}`);
@@ -168,24 +188,44 @@ describe("LaneDag", () => {
     expect(header().getByText("1/3 done")).toBeInTheDocument();
   });
 
-  it("labels each wave's column and sets apart the wave a running run is at", () => {
+  it("labels each wave's column with its completed steps and sets apart the wave a running run is at", () => {
     render(<LaneDag dag={{ at: Date.now(), runs: [releasing] }} />);
 
     expect(screen.getByText("Wave 2 of 3")).toBeInTheDocument();
     const current = document.querySelectorAll('[data-current="true"]');
     expect(current).toHaveLength(1);
     expect(current[0]).toHaveAttribute("data-wave", "1");
-    expect(screen.getByText("Wave 1")).toHaveAttribute("data-wave", "0");
-    expect(screen.getByText("Wave 2 · Now")).toHaveAttribute("data-wave", "1");
-    expect(screen.getByText("Wave 3")).toHaveAttribute("data-wave", "2");
+    expect(screen.getByText("Wave 1 · 1/1")).toHaveAttribute("data-wave", "0");
+    expect(screen.getByText("Wave 2 · 0/2")).toHaveAttribute("data-wave", "1");
+    expect(screen.getByText("Wave 3 · 0/1")).toHaveAttribute("data-wave", "2");
   });
 
-  it("sets apart no wave of a run that has ended", () => {
+  it("sets apart every wave with a running step, since a step starts once the steps it depends on finish", () => {
+    render(<LaneDag dag={{ at: Date.now(), runs: [overlapping] }} />);
+
+    expect(header().getByText("Waves 2, 3 of 3")).toBeInTheDocument();
+    const current = document.querySelectorAll('[data-current="true"]');
+    expect(Array.from(current, (band) => band.getAttribute("data-wave"))).toEqual(["1", "2"]);
+    expect(screen.getByText("Wave 2 · 1/2")).toHaveAttribute("data-wave", "1");
+    expect(screen.getByText("Wave 3 · 0/1")).toHaveAttribute("data-wave", "2");
+  });
+
+  it("marks a wave whose steps have all settled as done and dims its steps while the run goes on", () => {
+    render(<LaneDag dag={{ at: Date.now(), runs: [overlapping] }} />);
+
+    expect(screen.getByText("Wave 1 · 1/1")).toHaveAttribute("data-done", "true");
+    expect(box("scan")).toHaveClass("opacity-60");
+    expect(screen.getByText("Wave 2 · 1/2")).not.toHaveAttribute("data-done");
+    expect(box("g")).not.toHaveClass("opacity-60");
+  });
+
+  it("sets apart no wave of a run that has ended, nor dims its steps", () => {
     render(<LaneDag dag={{ at: Date.now(), runs: [probe] }} />);
 
-    expect(screen.queryByText(/^Wave \d+ of \d+$/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Waves? [\d, ]+ of \d+$/)).not.toBeInTheDocument();
     expect(document.querySelector("[data-current]")).toBeNull();
-    expect(screen.getByText("Wave 2")).toHaveAttribute("data-wave", "1");
+    expect(screen.getByText("Wave 2 · 1/1")).toHaveAttribute("data-wave", "1");
+    expect(box("b")).not.toHaveClass("opacity-60");
   });
 
   it("folds the graph away under its heading, keeping the run's line", () => {
@@ -227,6 +267,13 @@ describe("LaneDag", () => {
       rerender(<LaneDag dag={{ at: Date.now(), runs: [chain(8, 6)] }} />);
 
       expect(fits.later.at(-1)).toMatchObject({ padding: 0.1, nodes: [{ id: "wave:0:6" }] });
+    });
+
+    it("fits every wave the run in focus is working on", () => {
+      narrow();
+      render(<LaneDag dag={{ at: Date.now(), runs: [probe, overlapping] }} />);
+
+      expect(fits.first.at(-1)).toEqual({ padding: 0.1, nodes: [{ id: "wave:1:1" }, { id: "wave:1:2" }] });
     });
 
     it("fits the whole graph when it fits the panel", () => {
