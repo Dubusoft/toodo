@@ -370,6 +370,8 @@ the hello `unknown-field`, so update the supervisor before its runners.
 
 ## Runner-owned waits and jobs
 
+Worktree setup is a `job.run` on the **placed machine**, not part of `lane.git worktree-add` or `lane.start`. The lead checks for supported lockfiles or `.dori-lane-install` with `q.stat`, submits the setup with the worktree as `cwd`, and waits for a successful result before admitting the lane. This uses existing runner messages. The job has 15 minutes total, plus 30 seconds for its reply. A web-manual request instead budgets its remaining time up to 95 seconds from request start, reserving the rest of the host's 150-second window for agent startup. See [Sessions](sessions.md#launching) for directory selection and retries.
+
 A wait (`dori wait --machine`), poll source or command schedule (`--machine`) that names a runner is carried out on
 it. The supervisor keeps the scheduling, dedupe and journal; it sends each check or run over `RunnerCall` and waits
 for the `cmd.result`. A runner that is not connected fails the call at once with `RUNNER_UNAVAILABLE`. Both commands

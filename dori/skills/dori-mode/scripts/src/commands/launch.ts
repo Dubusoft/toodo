@@ -4,6 +4,7 @@ import { LANE_MODES, type LaneMode } from "../registry.ts";
 import { verdictLine } from "../placement.ts";
 import { openOperations } from "../operations.ts";
 import { doneRepos } from "../signals.ts";
+import { WorktreeInstallError } from "../worktree-install.ts";
 import { type CliCommand, die } from "./context.ts";
 
 /** `dori launch <key> ...`: start a lane. */
@@ -72,11 +73,12 @@ export const launchCommand: CliCommand = {
     // --worktree: the lane's own worktree on the machine it was placed on, which becomes its cwd (and a held launch's).
     const made = worktree === undefined ? undefined : await (async () => {
       try { return await createLaunchWorktree(deps, input, placement, { repo: worktree, base: opt("base") ?? await defaultWorktreeBase(deps, worktree, input.done) }); } catch (e) {
-        if (doneRepo === undefined) throw e;
+        if (doneRepo === undefined || e instanceof WorktreeInstallError) throw e;
         return die(`LAUNCH_REPO_WORKTREE_FAILED ${input.key}: Done names ${doneRepo} but its worktree could not be made (${e instanceof Error ? e.message : String(e)}); fix the cause, or launch with --cwd <directory> to choose the lane's directory yourself`);
       }
     })();
     if (made) console.log(made.line);
+    if (made?.installNote) console.log(made.installNote);
     const placed = made ? { ...placement, cwd: made.path } : placement;
     const r = await admitLaunch(deps, made ? { ...input, cwd: made.path } : input, placed, (line) => { console.error(line); }).catch(async (e: unknown) => {
       if (made && !(await deps.registry.read(input.key))) console.error(await removeLaunchWorktree(deps, input, placed, made.path, made.checkout));

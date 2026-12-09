@@ -86,6 +86,29 @@ test("a repository whose worktree cannot be made fails with the next step and la
   expect(await h.deps.registry.read(manualLaneKey(42, REQUEST))).toBeNull();
 });
 
+test("a manual worktree reports the dependency error instead of staging an idle agent", async () => {
+  const h = repoWorld(true);
+  const reply = await startManualLane({ ...h.deps, ops: {
+    ...h.deps.ops, exists: async (_m, paths) => paths.map((p) => p.endsWith("bun.lock")),
+    worktreeJob: () => async () => ({ code: 1, out: "", err: "frozen lockfile mismatch" }),
+  } }, { task: 42, requestId: REQUEST });
+  expect(reply).toMatchObject({ outcome: "failed", detail: expect.stringContaining("frozen lockfile mismatch") });
+  expect(h.starts()).toEqual([]);
+});
+
+test("manual dependency setup uses the time remaining after placement, not the unattended job budget", async () => {
+  const h = repoWorld(true);
+  const reply = await startManualLane({ ...h.deps, ops: {
+    ...h.deps.ops, exists: async (_m, paths) => {
+      if (paths.some((p) => p.endsWith("package-lock.json"))) h.clock.at += 30_000;
+      return paths.map((p) => p.endsWith("package-lock.json"));
+    },
+    worktreeJob: () => async () => ({ code: 124, out: "", err: "", timedOut: true }),
+  } }, { task: 42, requestId: REQUEST });
+  expect(reply).toMatchObject({ outcome: "failed", detail: expect.stringContaining("timed out after 65 seconds") });
+  expect(h.starts()).toEqual([]);
+});
+
 test("an admission failure with no lane registered removes the worktree this call made", async () => {
   const h = repoWorld(true);
   const key = manualLaneKey(42, REQUEST);

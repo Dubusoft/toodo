@@ -1,7 +1,8 @@
 import type { Pane } from "./panes.ts";
 import type { KilledProc } from "./pressure.ts";
 import type { Lane, Objection } from "./registry.ts";
-import type { Ran } from "./run.ts";
+import type { Ran, Runner } from "./run.ts";
+import { remoteRunner } from "./remote-jobs.ts";
 import type { RunnerCall } from "./runner/call.ts";
 import type {
   CommandResults, DurableCommandType, JsonValue, LaneInspection, LaneStatus, MachineObservation, QueryBodies, QueryResults, QueryType,
@@ -87,6 +88,7 @@ export const machineRunner = (machine: string | undefined): string => machine ??
 
 /** Every lane and host-pane operation the supervisor and the CLI need. Supervisor modules import only this; this module imports only RunnerCall. */
 export type LaneOps = {
+  readonly worktreeJob: (lane: LaneRef) => Runner;
   readonly files: (lane: LaneRef) => Promise<LaneOutputFiles | undefined>;
   /**
    * The lane's workflow runs as its runner reads them (`q.lane.dag`); undefined when its DAG bridge wrote none, or its
@@ -426,6 +428,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
     }, opts.cmdId),
     // Worktree checks are the supervisor's (q.lane.inspect before the close, D10), never the runner's.
     close: (lane, opts = {}) => effect(runnerOf(lane), "lane.close", { key: lane.key, worktreeChecks: false }, opts.cmdId),
+    worktreeJob: (lane) => remoteRunner(call, runnerOf(lane), { opKey: `worktree-install:${lane.key}`, name: "worktree-install" }),
     git: async (lane, op, opts = {}) => {
       const label = runnerOf(lane);
       let r;
