@@ -237,8 +237,8 @@ export const details = {
       paused: "Paused",
       after: (steps: string) => `after ${steps}`,
       wave: (n: number) => `Wave ${n}`,
-      now: "Now",
-      waveProgress: (n: number, total: number) => `Wave ${n} of ${total}`,
+      waveProgress: (waves: readonly number[], total: number) =>
+        waves.length === 1 ? `Wave ${waves[0]} of ${total}` : `Waves ${waves.join(", ")} of ${total}`,
       runStatus: {
         running: "Running",
         paused: "Paused",
