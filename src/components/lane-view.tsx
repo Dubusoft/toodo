@@ -1,9 +1,22 @@
-import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  lazy,
+  Suspense,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
 import { useMutationState, useQueries, type MutationState } from "@tanstack/react-query";
-import { Keyboard, Power, RefreshCw, SquareTerminal, XIcon } from "lucide-react";
+import { Keyboard, Maximize2, Minimize2, Power, RefreshCw, SquareTerminal, XIcon } from "lucide-react";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Badge } from "@astryxdesign/core/Badge";
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { Button, IconButton } from "@/components/button";
 import type { TerminalEnding } from "@/components/lane-xterm";
@@ -302,25 +315,122 @@ function ManualLaneScreen({
   );
 }
 
+/** The two panels of an open lane's view: its workflow, which holds its workflow runs and subagents, and its terminal. */
+type LanePanel = "workflow" | "terminal";
+
+/** The key that keeps in this browser the panel lanes' views maximize on a wide window; none is not kept. */
+const maximizedKey = "toodo-lane-maximized";
+/** The key that keeps in this browser the panel lanes' views show on a narrow window; the terminal is not kept. */
+const narrowPanelKey = "toodo-lane-narrow-panel";
+
+/** The panel lanes' views maximize on a wide window, as kept in this browser: none, unless a panel's name is kept. */
+function storedMaximized(): LanePanel | null {
+  const stored = localStorage.getItem(maximizedKey);
+  return stored === "workflow" || stored === "terminal" ? stored : null;
+}
+
+/** Keeps the panel lanes' views maximize on a wide window; none is not kept. */
+function storeMaximized(panel: LanePanel | null): void {
+  if (panel === null) localStorage.removeItem(maximizedKey);
+  else localStorage.setItem(maximizedKey, panel);
+}
+
+/** The panel lanes' views show on a narrow window, as kept in this browser: the terminal, unless the workflow is kept. */
+function storedNarrowPanel(): LanePanel {
+  return localStorage.getItem(narrowPanelKey) === "workflow" ? "workflow" : "terminal";
+}
+
+/** Keeps the panel lanes' views show on a narrow window; the terminal, shown by default, is not kept. */
+function storeNarrowPanel(panel: LanePanel): void {
+  if (panel === "terminal") localStorage.removeItem(narrowPanelKey);
+  else localStorage.setItem(narrowPanelKey, panel);
+}
+
+/**
+ * What the heading of a panel of a lane's view offers to maximize the panel and restore the view's two panels: whether
+ * the panel is maximized, and the toggle. `LaneView` gives each of its panels one while it shows both on a wide window;
+ * anywhere else a heading reads none (`usePanelControl`), so a closed lane's workflow, shown alone, offers no such
+ * control.
+ */
+export type PanelControl = { readonly maximized: boolean; readonly toggle: () => void };
+
+const PanelControlContext = createContext<PanelControl | null>(null);
+
+/** What the heading of the panel of a lane's view it is in offers (`PanelControl`), or null where it offers nothing. */
+export function usePanelControl(): PanelControl | null {
+  return useContext(PanelControlContext);
+}
+
+/**
+ * The button that ends a panel's heading and maximizes the panel, or restores the view's two panels once it is
+ * maximized (`control`). Its name, `label`, says what it maximizes whatever the state, which it tells by being pressed
+ * (`aria-pressed`); its icon and tooltip say what a click does.
+ */
+export function MaximizeButton({ control, label }: { control: PanelControl; label: string }) {
+  const t = useMessages().details.lane;
+  return (
+    <IconButton
+      size="sm"
+      variant="ghost"
+      label={label}
+      tooltip={control.maximized ? t.restorePanels : label}
+      icon={control.maximized ? <Minimize2 /> : <Maximize2 />}
+      aria-pressed={control.maximized}
+      onClick={control.toggle}
+    />
+  );
+}
+
+/**
+ * The handlers by which a double-click on a panel's heading line does what its button does (`control`), or none where
+ * the heading offers nothing. A double-click on a button or a link in the line is left to it, and one elsewhere selects
+ * no word of the line's text.
+ */
+export function headingToggle(control: PanelControl | null) {
+  if (control === null) return {};
+  const onControl = (event: MouseEvent) => event.target instanceof Element && event.target.closest("button, a") !== null;
+  return {
+    onMouseDown: (event: MouseEvent) => {
+      if (event.detail > 1 && !onControl(event)) event.preventDefault();
+    },
+    onDoubleClick: (event: MouseEvent) => {
+      if (!onControl(event)) control.toggle();
+    },
+  };
+}
+
 /**
  * A lane's screen as one terminal window: a title bar with the lane's key and the screen's state over the screen, in
  * the terminal's colors. The window is dark in either theme, so it takes the dark theme's tokens (`scheme-dark`): its
  * text, badges, border and scrollbars are a dark terminal's. It takes the height the lane's view leaves it, never less
- * than 10rem, so the view around it does not scroll: only the screen in it does.
+ * than 10rem, so the view around it does not scroll: only the screen in it does. Where the lane's view lets its
+ * terminal be maximized (`usePanelControl`), the title bar ends with the button that does it, and a double-click on the
+ * bar does it too.
  */
 function ScreenSection({ laneKey, status, children }: { laneKey: string; status: ReactNode; children: ReactNode }) {
   const t = useMessages().details.lane;
+  const control = usePanelControl();
   return (
     <div
       className="flex min-h-40 min-w-0 flex-1 basis-0 flex-col overflow-hidden rounded-md border scheme-dark"
       style={{ backgroundColor: TERMINAL_BACKGROUND }}
     >
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b bg-muted px-2 py-1">
+      <div
+        className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b bg-muted px-2 py-1"
+        {...headingToggle(control)}
+      >
         <h5 className="min-w-0 truncate text-xs font-medium text-muted-foreground">
           <span className="sr-only">{t.screen} </span>
           {laneKey}
         </h5>
-        {status}
+        {control === null ? (
+          status
+        ) : (
+          <div className="flex min-w-0 items-center gap-x-2">
+            {status}
+            <MaximizeButton control={control} label={t.maximizeTerminal} />
+          </div>
+        )}
       </div>
       {children}
     </div>
@@ -527,6 +637,14 @@ function LiveLaneScreen({
  * The view fills its container's height and does not scroll: the lane's facts, details, workflow and subagents keep
  * their height (a tall workflow or a long list of subagents scrolls within a share of the view), and the terminal's
  * window takes the rest, its controls under it.
+ * With a workflow or subagents to show beside the terminal, either panel can take the room of both. On a wide window
+ * each panel's heading offers to maximize it and to restore both (`PanelControl`: a button at the heading's end, or a
+ * double-click on it), and the panel maximized is kept in this browser (`toodo-lane-maximized`). On a narrow window
+ * (`useNarrow`) a switch above them shows one panel at a time, at the view's full height: the terminal, unless the
+ * workflow was chosen last in this browser (`toodo-lane-narrow-panel`). A workflow that takes the room fills it
+ * (`LaneDag`'s `fill`), still scrolling past subagents taller than it. The terminal, while it does not show, stays
+ * mounted, hidden, so that its watch and any control of it go on; the workflow is drawn only while it shows, as a
+ * graph laid out with no room would have to fit itself to the room all over again once it shows.
  */
 export function LaneView({
   laneKey,
@@ -543,6 +661,9 @@ export function LaneView({
   const t = m.details.lane;
   const now = useNow();
   const machineName = useMachineName();
+  const narrow = useNarrow();
+  const [maximized, setMaximized] = useState(storedMaximized);
+  const [narrowPanel, setNarrowPanel] = useState(storedNarrowPanel);
   if (snapshot === null) {
     return (
       <section role="region" aria-label={t.label(laneKey)} className="flex flex-col gap-2 text-sm">
@@ -581,6 +702,27 @@ export function LaneView({
   const dag = lane.dag !== undefined && lane.dag !== null && !("error" in lane.dag) ? lane.dag : null;
   const runs = dag !== null && dag.runs.length > 0;
   const subagents = dag !== null && dag.tasks !== undefined && dag.tasks.length > 0;
+  // Beside a workflow, or subagents, the terminal can give up its room or take theirs: on a narrow window one panel shows
+  // at a time, the one chosen above them, and on a wide one either may be maximized.
+  const twoPanels = runs || subagents;
+  const alone = !twoPanels ? null : narrow ? narrowPanel : maximized;
+  /** What `panel`'s heading offers (`PanelControl`): nothing on a narrow window, which shows the panels one at a time. */
+  const controlOf = (panel: LanePanel): PanelControl | null =>
+    !twoPanels || narrow
+      ? null
+      : {
+          maximized: maximized === panel,
+          toggle: () => {
+            const next = maximized === panel ? null : panel;
+            storeMaximized(next);
+            setMaximized(next);
+          },
+        };
+  const showNarrow = (value: string) => {
+    const panel = value === "workflow" ? "workflow" : "terminal";
+    storeNarrowPanel(panel);
+    setNarrowPanel(panel);
+  };
   const updated = statusLine(stale ? panel.stale(snapshotAge) : (recentScreen ? t.screenAge : t.statusAge)(snapshotAge));
   const warning = stale || error !== null ? statusLine(stale ? panel.stale(snapshotAge) : null) : null;
   // The snapshot reads the screen of a working lane only.
@@ -639,32 +781,57 @@ export function LaneView({
           {lane.model !== null && <Fact label={t.model}>{lane.model}</Fact>}
         </dl>
       </details>
-      {(runs || subagents) && (
-        // At most a share of the view, and less when the terminal's window and its controls need the room, so a tall
-        // workflow or a long list of subagents scrolls in place rather than push the terminal out of the view.
-        <div className="flex max-h-[35%] min-h-0 flex-col gap-4 overflow-y-auto [scrollbar-gutter:stable]">
-          <Suspense fallback={null}>
-            {runs && <LaneDag dag={dag} />}
-            {subagents && <LaneSubagents dag={dag} />}
-          </Suspense>
-        </div>
+      {twoPanels && narrow && (
+        <SegmentedControl
+          label={t.panelShown}
+          size="sm"
+          layout="fill"
+          className="shrink-0 max-md:[&_[role=radio]]:min-h-11"
+          value={narrowPanel}
+          onChange={showNarrow}
+        >
+          <SegmentedControlItem value="workflow" label={runs ? t.dag.title : t.subagents.title} />
+          <SegmentedControlItem value="terminal" label={t.terminal} />
+        </SegmentedControl>
       )}
-      <div className="flex min-w-0 flex-1 flex-col">
-        {working ? (
-          <ManualLaneScreen
-            key={lane.key}
-            laneKey={lane.key}
-            task={lane.task}
-            takeover={lane.webManual !== true}
-            takenOver={lane.takeover === true}
-            takeControl={lane.webManual === true && takeControl}
+      {twoPanels && alone !== "terminal" && (
+        <PanelControlContext.Provider value={controlOf("workflow")}>
+          {/* At most a share of the view, and less when the terminal's window and its controls need the room, so a tall
+              workflow or a long list of subagents scrolls in place rather than push the terminal out of the view. Alone,
+              it takes the view's room, its workflow filling it. Positioned, so that it clips the screen reader's lists
+              of steps and subagents, which are positioned in it, whatever holds the view. */}
+          <div
+            className={cn(
+              "relative flex min-h-0 flex-col gap-4 overflow-y-auto [scrollbar-gutter:stable]",
+              alone === "workflow" ? "flex-1" : "max-h-[35%]",
+            )}
           >
-            {screen}
-          </ManualLaneScreen>
-        ) : (
-          screen
-        )}
-      </div>
+            <Suspense fallback={null}>
+              {runs && <LaneDag dag={dag} fill={alone === "workflow"} />}
+              {subagents && <LaneSubagents dag={dag} />}
+            </Suspense>
+          </div>
+        </PanelControlContext.Provider>
+      )}
+      <PanelControlContext.Provider value={controlOf("terminal")}>
+        {/* Hidden rather than unmounted while the workflow is alone, so that its watch and any control of it go on. */}
+        <div hidden={alone === "workflow"} className="flex min-w-0 flex-1 flex-col">
+          {working ? (
+            <ManualLaneScreen
+              key={lane.key}
+              laneKey={lane.key}
+              task={lane.task}
+              takeover={lane.webManual !== true}
+              takenOver={lane.takeover === true}
+              takeControl={lane.webManual === true && takeControl}
+            >
+              {screen}
+            </ManualLaneScreen>
+          ) : (
+            screen
+          )}
+        </div>
+      </PanelControlContext.Provider>
     </section>
   );
 }
