@@ -53,6 +53,11 @@ const CHIP_TEXT_WIDTH = STEP_TEXT_WIDTH - 2 * 4 - 2;
  */
 const OUTPUT_RULE = 2 * 4 + 1;
 /**
+ * The most lines a step's latest output takes in its box: a longer output is cut short there and ends with an ellipsis
+ * (`clamp`), so that one long line of output does not make every box as tall as itself.
+ */
+const OUTPUT_LINES = 2;
+/**
  * The text of the boxes, which the graph measures to lay them out (`TextMeasure`): extra-small (`text-xs`, 12 pixels),
  * in the weight of a name (`font-medium`) or of the rest. It is measured against a line `TEXT_SLACK` pixels narrower
  * than its own: overestimating its lines only leaves room, while underestimating them would clip. A canvas measures the
@@ -190,8 +195,8 @@ const lessMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)")
  * A step with its name (label or id), its state line, how long it has run, ran, or waited (`stepDuration`), what runs
  * it (`stepRunner`), how far it has got (`stepMeta`), its look, the names of the steps it runs after, and whether it is
  * dimmed, as a step of a wave its run has passed is while the run goes on. `outputLines` is the most lines of its box
- * its output may take, all the room the box has left below its other lines (`outputRoom`), which `StepView` clamps it
- * to.
+ * its output may take: at most `OUTPUT_LINES`, and no more than the room the box has left below its other lines
+ * (`outputRoom`), which `StepView` clamps it to.
  */
 type StepData = {
   readonly step: SupervisorDagNode;
@@ -464,7 +469,7 @@ function useTextMeasure(): TextMeasure {
 /**
  * The lines of a step's box, measured as they wrap in it (`TextMeasure`): `text`, those of its name, of its state line
  * and of how far it has got once omo has said it, which keep to a line each, and of what runs it (`runnerLines`); and
- * `output`, those of its output, none until omo has said it.
+ * `output`, those of its output, none until omo has said it, and at most `OUTPUT_LINES`, the lines it is cut to.
  */
 type StepLines = { readonly text: number; readonly output: number };
 
@@ -485,7 +490,8 @@ function stepLines(step: SupervisorDagNode, t: DagMessages, measure: TextMeasure
       1 +
       (stepMeta(step, t) === null ? 0 : 1) +
       (runner === null ? 0 : runnerLines(runner, measure)),
-    output: step.output === undefined ? 0 : measure.lines([{ text: step.output }], STEP_TEXT_WIDTH),
+    output:
+      step.output === undefined ? 0 : Math.min(OUTPUT_LINES, measure.lines([{ text: step.output }], STEP_TEXT_WIDTH)),
   };
 }
 
@@ -502,17 +508,20 @@ function stepHeightOf(lines: readonly StepLines[]): number {
 }
 
 /**
- * The most lines the output of a step whose lines are `lines` may take in a box `height` pixels tall: all the room the
- * box has left below its other lines and the rule, so that the output is cut short (`clamp`) only where the box has no
- * more room.
+ * The most lines the output of a step whose lines are `lines` may take in a box `height` pixels tall: `OUTPUT_LINES`,
+ * or fewer where the room the box has left below its other lines and the rule is less, so that a step in a box made
+ * tall by another step's text still has its output cut to `OUTPUT_LINES` (`clamp`).
  */
 const outputRoom = ({ text }: StepLines, height: number) =>
-  Math.floor((height - STEP_PADDING - text * STEP_LINE_HEIGHT - OUTPUT_RULE) / STEP_LINE_HEIGHT);
+  Math.min(
+    OUTPUT_LINES,
+    Math.floor((height - STEP_PADDING - text * STEP_LINE_HEIGHT - OUTPUT_RULE) / STEP_LINE_HEIGHT),
+  );
 
-/** The classes that wrap text to its box, breaking a word wider than a line anywhere, so that it reads in full. */
+/** The classes that wrap text to its box, breaking a word wider than a line anywhere, so that a word never overflows. */
 const wrapText = "whitespace-normal break-words [overflow-wrap:anywhere]";
 
-/** The style that cuts text short past `lines` lines, as a safety net where the box has no more room. */
+/** The style that cuts text short past `lines` lines, ending the last with an ellipsis. */
 const clamp = (lines: number) => ({
   display: "-webkit-box",
   WebkitBoxOrient: "vertical" as const,
@@ -522,7 +531,7 @@ const clamp = (lines: number) => ({
 
 /**
  * `step` as its box and the screen reader's list say it at `now`, `byId` holding the steps of its run, its output given
- * at most `outputLines` lines of its box.
+ * at most `outputLines` lines of its box (`outputRoom`).
  */
 function stepData(
   step: SupervisorDagNode,
@@ -622,8 +631,8 @@ function runTopOf(labels: readonly RunData[], widths: readonly number[], measure
  * dimmed, so that the steps still running stand out. The column of the steps no wave names is no wave: it gets no
  * label. Every box is as tall as the graph, so that the runs' steps line up. Every step box is as tall as the lane's
  * steps need (`stepHeightOf`): the room of the step with the most to say, its text measured as it wraps in the box
- * (`measure`), never less than `MIN_STEP_LINES` lines, so that the columns line up; the box's height, and the height of
- * the row of the runs' labels, are part of the layout's `key`.
+ * (`measure`), its output at most `OUTPUT_LINES` lines, never less than `MIN_STEP_LINES` lines, so that the columns
+ * line up; the box's height, and the height of the row of the runs' labels, are part of the layout's `key`.
  * Each step says how long it has run, ran, or waited at `now`, which moves no box: the layout's `key` leaves it out.
  */
 function layoutRuns(runs: readonly SupervisorDagRun[], now: number, t: DagMessages, measure: TextMeasure): GraphLayout {
@@ -768,11 +777,11 @@ const nodeTypes = { run: RunView, step: StepView, wave: WaveView };
  * state's icon and ends with how long it has run, ran, or waited; then, each once omo has said it, how far it has
  * got, muted (`stepMeta`); what runs it, its category or agent as a chip on a line of its own and its model muted on
  * the lines below (`Runner`); and, below a rule, its latest line of output. The name, the chip, the model, and the
- * output wrap, breaking long unbroken words, so that each reads in full; the graph measures the lines they take
- * (`stepLines`) and makes the box as tall. The state line and how far the step has got are short and keep to a line
- * each, cut short to the box only were they wider than it, the state line before its time. The output is cut at
- * `outputLines` lines, when given, only as a safety net where the box has no more room. The box's title says it all,
- * the runner in one line (`Runner.text`), and `error`, why it failed. A dimmed box is faded, so that the steps still
+ * output wrap, breaking long unbroken words; the name, the chip, and the model read in full, and the graph measures
+ * the lines they take (`stepLines`) and makes the box as tall. The state line and how far the step has got are short
+ * and keep to a line each, cut short to the box only were they wider than it, the state line before its time. The
+ * output is cut at `outputLines` lines, `OUTPUT_LINES` when not given, ending with an ellipsis. The box's title says it
+ * all, the full output too, the runner in one line (`Runner.text`), and `error`, why it failed. A dimmed box is faded, so that the steps still
  * running stand out. The box fills its slot: the node React Flow places a step in, with the points the graph's edges
  * meet it at (`handles`), or a cell of the subagents' grid, whose rows grow with their boxes' text.
  */
@@ -787,7 +796,7 @@ function StepBox({
   error,
   look,
   dimmed = false,
-  outputLines,
+  outputLines = OUTPUT_LINES,
   handles = false,
 }: {
   state: string;
@@ -841,7 +850,7 @@ function StepBox({
       )}
       {output !== undefined && (
         <span
-          style={outputLines === undefined ? undefined : clamp(outputLines)}
+          style={clamp(outputLines)}
           className={cn("mt-1 border-t border-border pt-1 text-foreground/80", wrapText)}
         >
           {output}
@@ -853,8 +862,8 @@ function StepBox({
 }
 
 /**
- * A step's box (`StepBox`) in the node React Flow places it in, its output cut short only past the room its box has
- * left for it (`outputLines`), and its title saying why the step failed when it did.
+ * A step's box (`StepBox`) in the node React Flow places it in, its output cut to the lines its box has
+ * left for it (`outputLines`, at most `OUTPUT_LINES`), and its title saying why the step failed when it did.
  */
 function StepView({ data: { step, name, detail, duration, runner, meta, look, dimmed, outputLines } }: NodeProps<StepNode>) {
   return (
