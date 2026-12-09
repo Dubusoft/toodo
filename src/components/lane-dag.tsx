@@ -35,10 +35,7 @@ const STEP_WIDTH = 224;
 const STEP_HEIGHT = 76;
 const COLUMN_GAP = 40;
 const ROW_GAP = 12;
-/**
- * The row above the columns where each wave's label sits, and the room a wave's band leaves around its label and steps,
- * in pixels at zoom 1.
- */
+/** The row above the columns where each wave's label sits, and the room around its label and steps, in pixels at zoom 1. */
 const WAVE_LABEL_HEIGHT = 20;
 const WAVE_INSET = 8;
 /**
@@ -106,12 +103,6 @@ const settledStates: ReadonlySet<string> = new Set<StepState>(["completed", "fai
  */
 const doneWaveText = "text-muted-foreground";
 const laterWaveText = "text-muted-foreground/70";
-
-/**
- * The band behind each wave the run is working on: an info banner's border and tint, the tint halved in the dark
- * theme, where the full one would outweigh the running steps on it.
- */
-const currentWaveBand = cn(tonePanel.info, "dark:bg-sky-950/50");
 
 /** The run statuses omo names and the tone of each; a run in any other status is neutral. */
 const runTones: Record<"running" | "paused" | "completed" | "failed" | "cancelled", Tone> = {
@@ -349,18 +340,18 @@ function columnsOf(run: SupervisorDagRun): RunColumns {
  * status, and progress. Inside its box a run is laid out left to right too: a column for each wave, in order, its steps
  * stacked and centred on the tallest column of any run, then a column of the steps no wave names. An edge leads into
  * each step from each step it depends on. A row above the columns labels each wave with how many of its steps are
- * completed, out of how many, and each wave a running or paused run is working on (`RunColumns`) gets a band behind
- * its label and steps. A wave whose steps have all settled is done: its label starts with a check, and while its run
- * goes on its steps are dimmed, so that the steps still running stand out. The column of the steps no wave names is
- * no wave: it gets neither a label nor a band. Every box is as tall as the graph, so that the runs' steps line up.
+ * completed, out of how many, and each wave a running or paused run is working on (`RunColumns`) has its label marked.
+ * A wave whose steps have all settled is done: its label starts with a check, and while its run goes on its steps are
+ * dimmed, so that the steps still running stand out. The column of the steps no wave names is no wave: it gets no
+ * label. Every box is as tall as the graph, so that the runs' steps line up.
  * Each step says how long it has run, ran, or waited at `now`, which moves no box: the layout's `key` leaves it out.
  */
 function layoutRuns(runs: readonly SupervisorDagRun[], now: number, t: DagMessages): GraphLayout {
   const sorted = runs.map(columnsOf);
   // A run with no steps yet keeps the room of one, so that its box still holds its label.
   const tallest = Math.max(1, ...sorted.flatMap(({ columns }) => columns.map((column) => column.length)));
-  // Waves take a row above the columns for their labels, and room around the columns for the bands of those a run is
-  // working on. Every run keeps that room when any run has a wave, so that the runs' steps line up.
+  // Waves take a row above the columns for their labels, and room around the columns. Every run keeps that room when
+  // any run has a wave, so that the runs' steps line up.
   const framed = sorted.some(({ waves }) => waves > 0);
   const top = RUN_TOP + (framed ? WAVE_INSET + WAVE_LABEL_HEIGHT : 0);
   const height = top + tallest * (STEP_HEIGHT + ROW_GAP) - ROW_GAP + (framed ? WAVE_INSET : 0) + RUN_INSET;
@@ -399,7 +390,7 @@ function layoutRuns(runs: readonly SupervisorDagRun[], now: number, t: DagMessag
     const done = columns.map((column, x) => x < waves && column.every((step) => settledStates.has(step.state)));
     const last = active.at(-1);
     // A wave spans the graph's full height, its run's row of labels too, so that fitting the view to it keeps that row
-    // in view (`focusOf`); it draws its label and band below the row.
+    // in view (`focusOf`); its label sits below the row.
     const waveNodes = Array.from({ length: waves }, (_, x): WaveNode => {
       const current = active.includes(x);
       const later = last !== undefined && x > last;
@@ -516,23 +507,16 @@ function StepView({ data: { step, name, detail, duration, runner, look, dimmed }
 }
 
 /**
- * A wave's column, as tall as the graph: its label, in the row above its steps, after a check when the wave is done,
- * and when the run is working on that wave a band behind the label and the steps in the info tone. Both sit below the
- * row of the run's label, and the label is placed apart from the band, so that it sits where the other waves' do.
+ * A wave's column, as tall as the graph: its label, in the row above its steps, marked when the run is working on that
+ * wave, and after a check when the wave is done. The label sits below the row of the run's label, where the other
+ * waves' labels do.
  */
 function WaveView({ data: { index, label, text, current, done } }: NodeProps<WaveNode>) {
   return (
     <div className="relative size-full">
-      {current && (
-        <div
-          data-wave={index}
-          data-current="true"
-          style={{ top: RUN_TOP, bottom: RUN_INSET }}
-          className={cn("absolute inset-x-0 rounded-lg", currentWaveBand)}
-        />
-      )}
       <span
         data-wave={index}
+        data-current={current ? "true" : undefined}
         data-done={done ? "true" : undefined}
         style={{ left: WAVE_INSET, top: RUN_TOP + WAVE_INSET }}
         className={cn("absolute flex items-center gap-1 whitespace-nowrap text-xs leading-none font-medium", text)}
