@@ -5,7 +5,7 @@ import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { AddMachineDialog } from "@/components/add-machine";
 import { Button } from "@/components/button";
-import { MachineSelector, MachineTree, WorkingCount } from "@/components/machine-tree";
+import { MachineSelector, MachineTree, WorkingCount, type Viewing } from "@/components/machine-tree";
 import { MoreMenu } from "@/components/more-menu";
 import { useServerDown } from "@/components/task-common";
 import type { NewWorkspace, Workspace, WorkspaceId } from "@/lib/bindings";
@@ -24,6 +24,8 @@ export const inputClass =
 type WorkspaceListProps = {
   selectedId: WorkspaceId | null;
   onSelect: (id: WorkspaceId) => void;
+  /** What is shown now, so the machine tree highlights its lane; none when absent. */
+  viewing?: Viewing | null;
   /** Shows a lane, from the machine tree. */
   onShowLane: (lane: SupervisorLane) => void;
   /** Set while Dori is not set up on the server: Add machine opens its setup, which a machine needs first. */
@@ -34,7 +36,7 @@ type WorkspaceListProps = {
  * The machines, each with its workspaces (see `MachineTree`): the heading's button adds a machine
  * and each machine's button adds a workspace on it.
  */
-export function WorkspaceList({ selectedId, onSelect, onShowLane, onSetUpDori }: WorkspaceListProps) {
+export function WorkspaceList({ selectedId, onSelect, viewing, onShowLane, onSetUpDori }: WorkspaceListProps) {
   const m = useMessages();
   const copy = m.app.workspace;
   const t = m.app.machines;
@@ -80,6 +82,7 @@ export function WorkspaceList({ selectedId, onSelect, onShowLane, onSetUpDori }:
       {workspaces.data && (
         <MachineTree
           workspaces={workspaces.data}
+          viewing={viewing}
           onShowLane={onShowLane}
           onAddWorkspace={(machine, button) => {
             opener.current = button;
