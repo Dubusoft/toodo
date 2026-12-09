@@ -514,8 +514,8 @@ function LiveLaneScreen({
 
 /**
  * One lane as the Dori status snapshot shows it: its live status, machine, model and age, its last
- * progress line, its thread and pull request, its workflow runs and the subagents its omo spawned outside them while
- * it works (`LaneDag`, `LaneSubagents`), and its terminal, live until the lane closes (`LiveLaneScreen`), though the
+ * progress line, its thread and pull request, its workflow runs and the subagents its omo spawned outside them, as
+ * last reported and live while it works, whatever its status (`LaneDag`, `LaneSubagents`), and its terminal, live until the lane closes (`LiveLaneScreen`), though the
  * snapshot reads its recent screen only while it works.
  * The terminal's status line says how old the snapshot is: of the screen it read when that is what shows, of the
  * status otherwise; a stale snapshot or an error shows in its place, and beside the Live badge too, which states
@@ -576,9 +576,9 @@ export function LaneView({
     </p>
   );
   const recentScreen = working && lane.screen !== null && !("error" in lane.screen);
-  // A working lane's workflow runs and the subagents its omo spawned outside them, once it reported any; a read that
-  // failed shows nothing.
-  const dag = working && lane.dag !== undefined && lane.dag !== null && !("error" in lane.dag) ? lane.dag : null;
+  // A lane's workflow runs and the subagents its omo spawned outside them, once it reported any, whatever its status;
+  // a read that failed shows nothing.
+  const dag = lane.dag !== undefined && lane.dag !== null && !("error" in lane.dag) ? lane.dag : null;
   const runs = dag !== null && dag.runs.length > 0;
   const subagents = dag !== null && dag.tasks !== undefined && dag.tasks.length > 0;
   const updated = statusLine(stale ? panel.stale(snapshotAge) : (recentScreen ? t.screenAge : t.statusAge)(snapshotAge));
