@@ -8,6 +8,7 @@ import {
   TYPING_FOR,
   createChatChannel,
   createChatThread,
+  getChatMessage,
   listChat,
   reorderChatChannels,
   sendChatMessage,
@@ -34,6 +35,20 @@ describe("chat commands", () => {
     const earlier = listChat(storage, chat, GENERAL, latest.messages[0]?.id ?? null);
     expect([earlier.messages.length, earlier.hasEarlier]).toEqual([1, false]);
     expect(earlier.messages[0]?.body).toBe("m0");
+  });
+
+  test("a message is read by id with its channel and thread, and a missing id is not found", () => {
+    const storage = memoryStorage();
+    const task = storage.createTask(newTask(workspace(storage), "Ship"));
+    const thread = createChatThread(storage, { title: "Ship", taskId: task.id });
+    const inChannel = sendChatMessage(storage, GENERAL, "Hello", "c1", []);
+    const inThread = sendChatMessage(storage, { thread: thread.id }, "Hi", "c2", []);
+
+    const first = getChatMessage(storage, inChannel.id);
+    expect([first.body, first.channelId, first.threadId]).toEqual(["Hello", 1, null]);
+    const second = getChatMessage(storage, inThread.id);
+    expect([second.channelId, second.threadId]).toEqual([thread.channelId, thread.id]);
+    expect(failure(() => getChatMessage(storage, 9999)).code).toBe("chatMessageNotFound");
   });
 
   test("typing lasts until it runs out or is turned off", () => {
