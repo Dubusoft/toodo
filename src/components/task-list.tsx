@@ -247,8 +247,8 @@ export function TaskList({
   const clearOfDetails = "lg:details-open:pr-(--details-alone-width,var(--details-width))";
   const timelineTasks = numbered === undefined ? (filtered ?? []) : [numbered, ...(filtered ?? [])];
   // Older finished tasks load as the user scrolls toward them, wherever finished tasks are shown:
-  // up to the top of the list, or into the past on the timeline. Hidden again, they are dropped,
-  // so showing them later loads the newest page only.
+  // down to the bottom of the list, up to the top of the plan, or into the past on the timeline.
+  // Hidden again, they are dropped, so showing them later loads the newest page only.
   const finishedShown = narrowable
     ? taskFilter.statuses.length === 0
       ? !hidesFinished
@@ -259,10 +259,17 @@ export function TaskList({
     finishedShown && allTasks.hasNextPage
       ? () => void allTasks.fetchNextPage({ cancelRefetch: false })
       : undefined;
-  // The oldest work comes first, so older finished tasks go on top of the list.
-  const olderLoader = loadOlder && (
-    <OlderTasksLoader loading={allTasks.isFetchingNextPage} failed={allTasks.isFetchNextPageError} onLoad={loadOlder} />
-  );
+  // The list shows the newest work first, so older finished tasks go below it; the plan shows the
+  // oldest work first, so they go on top of it.
+  const olderLoader = (edge: "top" | "bottom") =>
+    loadOlder && (
+      <OlderTasksLoader
+        edge={edge}
+        loading={allTasks.isFetchingNextPage}
+        failed={allTasks.isFetchNextPageError}
+        onLoad={loadOlder}
+      />
+    );
   const shownTaskData = shownTask === null ? undefined : context.byId.get(shownTask.id);
   // The filters a shown task cleared to come into view, and what it left in their place:
   // closing its details puts them back, unless the user changed them while the details were open.
@@ -326,15 +333,16 @@ export function TaskList({
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   });
-  // The list runs top to bottom like the timeline's rows, oldest work first, except that ready
-  // tasks alone come in the order of what finishing them frees, counted over every workspace,
-  // since a task waiting on one may be in another. Done tasks are folded away until asked for,
-  // or while a search or filter is narrowing the list.
+  // The list runs in the reverse of the timeline's rows, the newest work first and older work
+  // further down, where older finished tasks load, except that ready tasks alone come in the order
+  // of what finishing them frees, counted over every workspace, since a task waiting on one may be
+  // in another. Done tasks are folded away until asked for, or while a search or filter is
+  // narrowing the list.
   const doneListed = doneShown ?? isFilterActive(activeFilter);
   const readyOnly = taskFilter.statuses.length === 1 && taskFilter.statuses[0] === "ready";
   const ordered = readyOnly
     ? unblocksOrder(filtered ?? [], allTasks.data ?? [])
-    : timelineOrder(filtered ?? [], Date.now() / 1000);
+    : timelineOrder(filtered ?? [], Date.now() / 1000).reverse();
   const doneCount = ordered.filter(finished).length;
   const listed = doneListed ? ordered : ordered.filter((task) => !finished(task));
   // Prerequisites in other workspaces are drawn too, dimmed, so the wait is visible.
@@ -469,7 +477,7 @@ export function TaskList({
             <>
             {showPlan ? (
               <>
-                {olderLoader}
+                {olderLoader("top")}
                 <PlanView tasks={timelineTasks} onShowTask={setDetailId} />
               </>
             ) : (
@@ -510,7 +518,6 @@ export function TaskList({
                   {workspace && <DeleteDoneTasks workspace={workspace} />}
                 </div>
               )}
-              {olderLoader}
               {listed.length > 0 && (
                 <ul aria-label={m.tasks.taskList} className="flex flex-col divide-y rounded-xl border bg-card shadow-xs">
                   {listed.map((task) => (
@@ -525,6 +532,7 @@ export function TaskList({
                   ))}
                 </ul>
               )}
+              {olderLoader("bottom")}
             </div>
             )}
               {detailsOpen && <TaskDetails task={context.byId.get(detailId)!} tasks={allTasks.data ?? []} context={context} onSelect={setDetailId} />}
@@ -584,28 +592,40 @@ function scrollerOf(element: Element): Element {
 }
 
 /**
- * Sits on top of the list, where older finished tasks go, and loads the next page of them each
- * time the user scrolls up while it is on screen or close to it. Showing the finished tasks
- * alone loads none, and a page coming in above the rows on screen pushes it away until the user
- * scrolls up to it again, so one move loads one page. After a failed page it waits for the user
- * to try again, instead of asking the server over and over.
+ * Sits at the `edge` of a view where older finished tasks go, below the list or on top of the
+ * plan, and loads the next page of them each time the user scrolls toward that edge while it is
+ * on screen or close to it. Showing the finished tasks alone loads none, and a page coming in
+ * between the rows on screen and the loader pushes it away until the user scrolls to it again,
+ * so one move loads one page. After a failed page it waits for the user to try again, instead of
+ * asking the server over and over.
  */
-function OlderTasksLoader({ loading, failed, onLoad }: { loading: boolean; failed: boolean; onLoad: () => void }) {
+function OlderTasksLoader({
+  edge,
+  loading,
+  failed,
+  onLoad,
+}: {
+  edge: "top" | "bottom";
+  loading: boolean;
+  failed: boolean;
+  onLoad: () => void;
+}) {
   const m = useMessages();
-  const top = useRef<HTMLDivElement>(null);
+  const loader = useRef<HTMLDivElement>(null);
   const latest = useRef({ loading, failed, onLoad });
   useEffect(() => {
     latest.current = { loading, failed, onLoad };
   });
   useEffect(() => {
-    const element = top.current!;
-    // Measured when the user moves rather than observed, since a jump to the top fires a single
+    const element = loader.current!;
+    const down = edge === "bottom";
+    // Measured when the user moves rather than observed, since a jump to either end fires a single
     // scroll event, before an observer would report the change.
     const near = () => {
       const { top, bottom } = element.getBoundingClientRect();
-      return bottom > -600 && top < window.innerHeight;
+      return down ? top < window.innerHeight + 600 && bottom > 0 : bottom > -600 && top < window.innerHeight;
     };
-    const scrolledUp = () => {
+    const scrolledToward = () => {
       const { loading, failed, onLoad } = latest.current;
       if (!loading && !failed && near()) onLoad();
     };
@@ -618,11 +638,15 @@ function OlderTasksLoader({ loading, failed, onLoad }: { loading: boolean; faile
       if (!(scroller instanceof Element) || !scroller.contains(element)) return;
       const previous = positions.get(scroller) ?? scroller.scrollTop;
       positions.set(scroller, scroller.scrollTop);
-      if (scroller.scrollTop < previous) scrolledUp();
+      if (down ? scroller.scrollTop > previous : scroller.scrollTop < previous) scrolledToward();
     };
-    // At the top nothing scrolls any more, but the wheel still turns.
+    // At the end nothing scrolls any more, but the wheel still turns.
     const onWheel = (event: WheelEvent) => {
-      if (event.deltaY < 0 && scrollerOf(element).scrollTop <= 0) scrolledUp();
+      const scroller = scrollerOf(element);
+      const atEnd = down
+        ? scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1
+        : scroller.scrollTop <= 0;
+      if ((down ? event.deltaY > 0 : event.deltaY < 0) && atEnd) scrolledToward();
     };
     document.addEventListener("scroll", onScroll, { capture: true, passive: true });
     document.addEventListener("wheel", onWheel, { passive: true });
@@ -630,9 +654,9 @@ function OlderTasksLoader({ loading, failed, onLoad }: { loading: boolean; faile
       document.removeEventListener("scroll", onScroll, { capture: true });
       document.removeEventListener("wheel", onWheel);
     };
-  }, []);
+  }, [edge]);
   return (
-    <div ref={top} className="flex min-h-8 items-center gap-2 text-sm text-muted-foreground">
+    <div ref={loader} className="flex min-h-8 items-center gap-2 text-sm text-muted-foreground">
       <span role="status">{loading ? m.tasks.loadingOlder : ""}</span>
       {failed && !loading && (
         <>

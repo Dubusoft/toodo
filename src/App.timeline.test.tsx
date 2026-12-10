@@ -471,7 +471,7 @@ describe("App: timeline", () => {
     expect(within(screen.getByRole("group", { name: "Status filter" })).queryAllByRole("button", { pressed: true })).toHaveLength(0);
   });
 
-  it("lists tasks in the timeline's order, oldest first, with done work folded away", async () => {
+  it("lists tasks in the reverse of the timeline's order, newest first, with done work folded away", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 5, 15));
     const day = (n: number) => new Date(2026, 5, n).getTime() / 1000;
@@ -500,13 +500,13 @@ describe("App: timeline", () => {
       within(within(tasks).getByRole("list", { name: "Task list" }))
         .getAllByRole("listitem")
         .map((item) => item.querySelector("[data-task-row] button")?.textContent);
-    // Plan docs waits on Build API, which is in progress, so it follows it.
-    expect(titles()).toEqual(["Build API", "Plan docs", "Add UI", "Fix crash", "Add search"]);
+    // Plan docs waits on Build API, which is in progress, so it comes just above it.
+    expect(titles()).toEqual(["Add search", "Fix crash", "Add UI", "Plan docs", "Build API"]);
 
     const done = within(tasks).getByRole("button", { name: "Done 1" });
     expect(done).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(done);
     expect(done).toHaveAttribute("aria-expanded", "true");
-    expect(titles()).toEqual(["Ship v1", "Build API", "Plan docs", "Add UI", "Fix crash", "Add search"]);
+    expect(titles()).toEqual(["Add search", "Fix crash", "Add UI", "Plan docs", "Build API", "Ship v1"]);
   });
 });
