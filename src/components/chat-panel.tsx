@@ -16,13 +16,14 @@ import { decisionFill, DecisionFlag, pastThreads, PlaceList } from "@/components
 import { PlaceHeader } from "@/components/chat/place-header";
 import { ChatSearch } from "@/components/chat/chat-search";
 import { taskName } from "@/components/chat/composer";
-import { Conversation, LoadFailed } from "@/components/chat/conversation";
+import { Conversation, LoadFailed, type MessageJump } from "@/components/chat/conversation";
 import { settingsShown } from "@/components/settings-shown";
 import { ResizeHandle } from "@/components/resize-handle";
 import { loadMarkdown } from "@/components/task-common";
 import doriAvatar from "@/web/dori-avatar.png";
 import {
   type ChatChannelId,
+  type ChatMessageId,
   type ChatPlace,
   type ChatThread,
   type ChatThreadId,
@@ -43,8 +44,16 @@ import { belowLg, useNarrow } from "@/lib/narrow";
 import { bringToFront } from "@/lib/front-panel";
 import { showChat } from "@/web/activity";
 
-/** Where the chat opens from outside: a channel or thread, or a channel with a finished task mentioned. */
-export type ChatOpening = Selection | { mention: TaskId; channel: ChatChannelId } | { list: true };
+/**
+ * Where the chat opens from outside: a channel or thread, at the message `message` names there; a channel with a
+ * finished task mentioned; the list of conversations; or the conversation shown, with a note that a message a
+ * reference named could not be found.
+ */
+export type ChatOpening =
+  | (Selection & { message?: ChatMessageId | null })
+  | { mention: TaskId; channel: ChatChannelId }
+  | { list: true }
+  | { missingMessage: ChatMessageId };
 
 function placeOf(selection: Selection): ChatPlace {
   return selection.thread === null ? { channel: selection.channel } : { thread: selection.thread };
@@ -95,9 +104,13 @@ function ChatPanel({
 }) {
   const m = useMessages();
   const channels = useChatChannels();
-  const [selection, setSelection] = useState(() =>
-    target === null || "mention" in target || "list" in target ? storedSelection() : target,
+  const [selection, setSelection] = useState<Selection>(() =>
+    target === null || "mention" in target || "list" in target || "missingMessage" in target
+      ? storedSelection()
+      : { channel: target.channel, thread: target.thread },
   );
+  // The message a link asked the conversation shown to show.
+  const [jump, setJump] = useState<MessageJump | null>(null);
   const [searching, setSearching] = useState(false);
   useLayoutEffect(() => {
     if (open) bringToFront("chat");
@@ -161,6 +174,7 @@ function ChatPanel({
     setListShown(false);
     setSearching(false);
     setComposerFocused(false);
+    setJump(null);
   };
 
   // A finished task is followed up in a channel: its number starts the draft there, after anything
@@ -175,12 +189,18 @@ function ChatPanel({
     setMentions((count) => count + 1);
   };
 
-  // A clicked notification shows its channel or thread, once.
+  // A clicked notification shows its channel or thread, and a link to a message that message, once.
   useEffect(() => {
     if (target === null) return;
     if ("mention" in target) mention(target.mention, target.channel);
     else if ("list" in target) setListShown(true);
-    else select(target);
+    else if ("missingMessage" in target) {
+      select(selection);
+      setJump({ message: target.missingMessage, missing: true });
+    } else {
+      select({ channel: target.channel, thread: target.thread });
+      if (target.message != null) setJump({ message: target.message, missing: false });
+    }
     onTargetShown();
   }, [target]);
 
@@ -384,6 +404,7 @@ function ChatPanel({
                   open={thread === undefined || (thread.status === "open" && finishedTask === undefined)}
                   onMention={finishedTask === undefined ? undefined : (channel) => mention(finishedTask.id, channel)}
                   focused={composerFocused}
+                  jump={jump}
                   onShowTask={onShowTask}
                 />
               )}
