@@ -544,8 +544,8 @@ function dependencyOrder(placed: Placed[]): Placed[] {
 
 /**
  * `tasks` in the order of the timeline's rows, top to bottom: the bars of `layoutTimeline`
- * without a period, then the tasks it cannot place. The task list follows this order, so it
- * reads like the timeline: the oldest work first.
+ * without a period, then the tasks it cannot place: the oldest work first. The task list shows
+ * this order reversed, the newest work first.
  */
 export function timelineOrder(tasks: Task[], now: Timestamp): Task[] {
   const placed: Placed[] = [];
