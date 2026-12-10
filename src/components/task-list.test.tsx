@@ -440,27 +440,49 @@ describe("TaskList of a workspace", () => {
     expect(await screen.findByRole("group", { name: "Delete 2 done tasks?" })).toBeInTheDocument();
   });
 
-  it("loads older done tasks when scrolling up to the top of the list, and only the newest page once Done is folded", async () => {
-    // Where the top of the list is on screen: far above it at first.
-    let rect = { top: -5000, bottom: -4968 };
+  it("loads one page of older done tasks per move down to the bottom of the list, and only the newest page once Done is folded", async () => {
+    // Where the bottom of the list is on screen: far below it at first.
+    let rect = { top: 5000, bottom: 5032 };
     const measured = vi
       .spyOn(HTMLElement.prototype, "getBoundingClientRect")
       .mockImplementation(() => rect as DOMRect);
-    const done = Array.from({ length: 150 }, (_, index) => task(index + 1, app, `Finished ${index + 1}`, { status: "done" }));
-    renderTasks(app, [...done, task(200, app, "Plan launch")]);
+    // How far the page is scrolled; jsdom lays nothing out, so the page is always at its end.
+    let scrollTop = 500;
+    const page = document.documentElement;
+    Object.defineProperty(page, "scrollTop", { configurable: true, get: () => scrollTop });
+    const scrollTo = (top: number) => {
+      scrollTop = top;
+      fireEvent.scroll(page);
+    };
+    const done = Array.from({ length: 250 }, (_, index) => task(index + 1, app, `Finished ${index + 1}`, { status: "done" }));
+    renderTasks(app, [...done, task(300, app, "Plan launch")]);
     const olderPages = () => mocked.listTasks.mock.calls.filter(([filter]) => filter?.before != null).length;
 
     fireEvent.click(await screen.findByRole("button", { name: "Done 100" }));
-    fireEvent.wheel(document, { deltaY: -100 });
-    rect = { top: 100, bottom: 132 };
+    const list = screen.getByRole("list", { name: "Task list" });
+    // The loader sits below the list.
+    const loader = list.parentElement!.querySelector(":scope > div > span[role=status]")!;
+    expect(list.compareDocumentPosition(loader) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.wheel(document, { deltaY: 100 });
+    scrollTo(600);
     expect(olderPages()).toBe(0);
+
+    rect = { top: 600, bottom: 632 };
     fireEvent.wheel(document, { deltaY: -100 });
-    fireEvent.click(await screen.findByRole("button", { name: "Done 150" }));
+    scrollTo(550);
+    expect(olderPages()).toBe(0);
+    scrollTo(560);
+    await screen.findByRole("button", { name: "Done 200" });
     expect(olderPages()).toBe(1);
 
+    fireEvent.wheel(document, { deltaY: 100 });
+    await screen.findByRole("button", { name: "Done 250" });
+    expect(olderPages()).toBe(2);
+
+    fireEvent.click(screen.getByRole("button", { name: "Done 250" }));
     fireEvent.click(await screen.findByRole("button", { name: "Done 100" }));
-    expect(olderPages()).toBe(1);
+    expect(olderPages()).toBe(2);
+    delete (page as { scrollTop?: number }).scrollTop;
     measured.mockRestore();
   });
 
