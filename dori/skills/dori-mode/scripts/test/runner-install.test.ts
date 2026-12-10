@@ -526,7 +526,7 @@ test("a Linux reinstall over a complete sandbox policy prints no missing-key lin
   const host = fakeHost();
   expect((await runScript(host, linuxScript())).code).toBe(0);
   const wrapper = readFileSync(join(host.home, ".toodo/runner/bin/lane-sandbox"), "utf8");
-  expect(wrapper).toContain('keep --ro-bind "$R/briefs/$key.files"');
+  expect(wrapper).toContain('keep "$input_bind" "$R/briefs/$key.files"');
   expect(wrapper).toContain('keep --bind "$R/briefs/$key.out"');
   expect(wrapper).toContain('echo "DORI_LANE_FILES=1"');
   const again = await runScript(host, linuxScript());

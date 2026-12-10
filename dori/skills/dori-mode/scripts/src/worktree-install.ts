@@ -36,7 +36,7 @@ export const installWorktree = async (deps: FlowDeps, lane: LaneRef & { readonly
     const wrapper = lane.machine ? [] : (deps.config.laneSandbox ?? DEFAULT_LANE_SANDBOX).command;
     const prelude = [
       'test ! -L "$1" && test -f .git || { echo "not a linked worktree: $1" >&2; exit 1; }',
-      'worktree=$1; export DORI_LANE_KEY="$2"; shift 2',
+      'worktree=$1; export DORI_LANE_KEY="$2"; export LANE_SANDBOX_INPUT=optional; shift 2',
       ...(lane.machine ? [RUNNER_DIR_SH, 'cd "$R" || exit 1', 'launcher=$1; shift; set -- "$launcher" "$worktree" "$@"', evalArgv] : []),
       'exec "$@"',
     ].join("\n");
