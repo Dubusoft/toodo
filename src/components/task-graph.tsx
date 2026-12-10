@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { Bot, ChevronLeft, ChevronsLeft, Search, TriangleAlert } from "lucide-react";
 import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { Selector } from "@astryxdesign/core/Selector";
+import { Spinner } from "@astryxdesign/core/Spinner";
 import { ToggleButton, ToggleButtonGroup } from "@astryxdesign/core/ToggleButton";
 import { EmptyState } from "@/components/task-common";
 import {
@@ -160,6 +161,7 @@ export function TaskGraph({
   searchMatchId,
   onTaskShown,
   onNearPast,
+  loadingPast,
   renderDetail,
 }: {
   /** Tasks drawn on the timeline. */
@@ -191,6 +193,11 @@ export function TaskGraph({
    * tasks; left out when there are none to load.
    */
   onNearPast?: () => void;
+  /**
+   * Whether a page of the older tasks `onNearPast` asks for is loading, which a pill at the chart's
+   * past edge tells; left out when there are none to load.
+   */
+  loadingPast?: boolean;
   /** Details of the task selected on the timeline, with its actions. */
   renderDetail: (task: Task, navigation: SheetNavigation) => ReactNode;
 }) {
@@ -542,6 +549,26 @@ export function TaskGraph({
               </ReactFlow>
             )}
           </div>
+          {loadingPast !== undefined && (
+            // Older tasks come in at the past edge, earlier in time and in the rows on top, so a page
+            // of them loading is told in the chart's top left corner, below the time axis, as the
+            // edit notice floats in the top right. It lets the pointer through, so the chart pans on
+            // under it. Like the list's loader, its status stays mounted, empty and without the pill,
+            // while more can be loaded, so screen readers hear each page start loading; the spinner
+            // is for the eye only.
+            <div
+              className={cn(
+                "pointer-events-none absolute left-2 flex max-w-[calc(100%-1rem)] items-center gap-1.5 text-xs text-muted-foreground",
+                loadingPast && "rounded-full border bg-card px-2.5 py-1 shadow-xs",
+              )}
+              style={{ top: axisHeight + 8, zIndex: 10 }}
+            >
+              {loadingPast && <Spinner size="sm" aria-hidden className="shrink-0" />}
+              <span role="status" className="truncate">
+                {loadingPast ? m.tasks.loadingOlder : ""}
+              </span>
+            </div>
+          )}
           {editNotice && (
             // Removing a selected line, confirming a new prerequisite, and their errors float over the
             // chart's top right, below the time axis and above its header, so they never push it down.

@@ -560,6 +560,7 @@ export function TaskList({
                   searchMatchId={numbered?.id}
                   onTaskShown={() => onTaskShown?.()}
                   onNearPast={allTasks.isFetchingNextPage || allTasks.isFetchNextPageError ? undefined : loadOlder}
+                  loadingPast={loadOlder === undefined ? undefined : allTasks.isFetchingNextPage}
                   renderDetail={(selected, navigation) => (
                     <TaskWithLane key={selected.id} task={selected.id}>
                       <TaskRow
