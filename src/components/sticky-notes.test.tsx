@@ -301,7 +301,15 @@ describe("StickyNotes", () => {
         [19, [past(18), past(17)]],
         [17, []],
       ]);
+      const pendingPages = new Map<number, (result: Awaited<ReturnType<typeof commands.listStickyNotes>>) => void>();
       renderBoard([note(1, "Fix the login page")], true, (before) => pages.get(before) ?? []);
+      mocked.listStickyNotes.mockImplementation((filter) => {
+        if (filter.open) return Promise.resolve(ok([note(1, "Fix the login page")]));
+        if (filter.before === 19 || filter.before === 17) {
+          return new Promise((resolve) => pendingPages.set(filter.before!, resolve));
+        }
+        return Promise.resolve(ok(pages.get(filter.before ?? null) ?? []));
+      });
 
       const list = await screen.findByRole("list", { name: "Past notes" });
       const open = screen.getByRole("list", { name: "Open notes" });
@@ -321,9 +329,23 @@ describe("StickyNotes", () => {
         watch.callback([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
       };
       await reachEnd();
+      await waitFor(() => expect(pendingPages.has(19)).toBe(true));
+      const loading = await screen.findByText("Loading earlier notes...");
+      const loadingStatus = loading.closest('[role="status"]');
+      expect(loadingStatus).not.toBeNull();
+      expect(loadingStatus?.querySelector('[aria-hidden="true"]')).toBeInTheDocument();
+      pendingPages.get(19)!(ok(pages.get(19)!));
       await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(4));
+      expect(screen.queryByText("Loading earlier notes...")).not.toBeInTheDocument();
       await reachEnd();
-      await waitFor(() => expect(watches.filter((watch) => watch.live)).toHaveLength(0));
+      await waitFor(() => expect(pendingPages.has(17)).toBe(true));
+      const finalPageLoading = await screen.findByText("Loading earlier notes...");
+      expect(finalPageLoading.closest('[role="status"]')?.querySelector('[aria-hidden="true"]')).toBeInTheDocument();
+      pendingPages.get(17)!(ok(pages.get(17)!));
+      await waitFor(() => {
+        expect(watches.filter((watch) => watch.live)).toHaveLength(0);
+        expect(screen.queryByText("Loading earlier notes...")).not.toBeInTheDocument();
+      });
 
       expect(within(list).getAllByRole("listitem").map((item) => item.getAttribute("aria-label"))).toEqual([
         "Note #20",

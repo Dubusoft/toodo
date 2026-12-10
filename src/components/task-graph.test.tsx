@@ -71,9 +71,13 @@ function task(id: number, dependsOn: number[] = []): Task {
   };
 }
 
-function renderGraph(tasks: Task[], selectedTaskId: number | null = null) {
+/**
+ * Renders the timeline of `tasks` while a page of older tasks loads (`loadingPast`), or does not,
+ * or none are left to load (left out); `setLoadingPast` renders it again as that changes.
+ */
+function renderGraph(tasks: Task[], selectedTaskId: number | null = null, loadingPast?: boolean) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
+  const graph = (loading: boolean | undefined) => (
     <QueryClientProvider client={queryClient}>
       <TaskGraph
         tasks={tasks}
@@ -87,10 +91,26 @@ function renderGraph(tasks: Task[], selectedTaskId: number | null = null) {
         onScaleChange={() => {}}
         selectedTaskId={selectedTaskId}
         onSelectedTaskChange={() => {}}
+        loadingPast={loading}
         renderDetail={() => null}
       />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const { rerender } = render(graph(loadingPast));
+  return { setLoadingPast: (loading: boolean | undefined) => rerender(graph(loading)) };
+}
+
+/**
+ * The status telling older tasks are loading. Each Astryx toggle button, such as the scale's,
+ * announces its own state through a status inside it; this one is outside every button.
+ */
+function pastStatus(): HTMLElement | undefined {
+  return screen.queryAllByRole("status").find((status) => status.closest("button") === null);
+}
+
+/** The spinner beside `status`, hidden from screen readers, which hear the status alone. */
+function spinnerBeside(status: HTMLElement): Element | null {
+  return status.parentElement!.querySelector('[aria-hidden="true"]');
 }
 
 /** The rows of the bars handed to React Flow, by task ID. */
@@ -196,5 +216,37 @@ describe("TaskGraph", () => {
     expect(rows.has("199")).toBe(true);
     expect(rows.has("201")).toBe(true);
     expect(rows.has("150")).toBe(false);
+  });
+
+  it("shows a spinner beside the older tasks status only while a page of them loads", () => {
+    const { setLoadingPast } = renderGraph(manyTasks(3), null, false);
+    // Mounted, empty, while more can be loaded, so screen readers hear the next page start loading.
+    const status = pastStatus()!;
+    expect(status).toBeEmptyDOMElement();
+    expect(spinnerBeside(status)).toBeNull();
+
+    setLoadingPast(true);
+    expect(status).toHaveTextContent("Loading older finished tasks...");
+    expect(spinnerBeside(status)).toBeInTheDocument();
+
+    setLoadingPast(false);
+    expect(status).toBeInTheDocument();
+    expect(status).toBeEmptyDOMElement();
+    expect(spinnerBeside(status)).toBeNull();
+  });
+
+  it("mounts no older tasks status while there are none to load", () => {
+    const { setLoadingPast } = renderGraph(manyTasks(3));
+    expect(pastStatus()).toBeUndefined();
+
+    // The page loading turns out to be the last one.
+    setLoadingPast(true);
+    const status = pastStatus()!;
+    const spinner = spinnerBeside(status);
+    expect(spinner).toBeInTheDocument();
+    setLoadingPast(undefined);
+    expect(status).not.toBeInTheDocument();
+    expect(spinner).not.toBeInTheDocument();
+    expect(pastStatus()).toBeUndefined();
   });
 });
