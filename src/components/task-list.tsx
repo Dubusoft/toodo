@@ -1,5 +1,5 @@
 import { fill, useMessages } from "@/lib/i18n";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Bot, Check, ChevronDown, CircleCheck, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Selector } from "@astryxdesign/core/Selector";
@@ -14,7 +14,7 @@ import { errorMessage } from "@/lib/error-messages";
 import type { Task, TaskId, TaskType, Workspace, WorkspaceId } from "@/lib/bindings";
 import { useDeleteDoneTasks, useDoneTaskCount, useOlderTasksWhileShown, useTasks, useWorkspaces } from "@/lib/queries";
 import { timelineOrder, type TimelineScale } from "@/lib/task-graph";
-import { compareUnblocks, unblocksOf } from "@/lib/unblocks";
+import { compareUnblocks, sharedUnblocksOf } from "@/lib/unblocks";
 import {
   emptyTaskFilter,
   isFilterActive,
@@ -131,7 +131,7 @@ function sameFilters(a: ShownFilters, b: ShownFilters): boolean {
 
 /** `tasks` in the order of `compareUnblocks`, by what finishing each frees among `graph`. */
 function unblocksOrder(tasks: Task[], graph: Task[]): Task[] {
-  const unblocks = unblocksOf(graph);
+  const unblocks = sharedUnblocksOf(graph);
   return tasks
     .map((task) => ({ task, id: task.id, unblocks: unblocks(task.id) }))
     .sort(compareUnblocks)
@@ -188,7 +188,15 @@ export function TaskList({
   const wide = !useNarrow(belowLg);
   // Done tasks are folded away until asked for, or while a search or filter is narrowing the list.
   const [doneShown, setDoneShown] = useState<boolean | null>(null);
-  const context = taskContext(allTasks.data, workspaces.data, m);
+  // Kept while the tasks and workspaces are, so list rows given it can skip rendering again.
+  const context = useMemo(() => taskContext(allTasks.data, workspaces.data, m), [allTasks.data, workspaces.data, m]);
+  // One function opens any row's details, whatever `setDetailId` the caller passed this render,
+  // so the rows' props stay the same from one render to the next.
+  const selectTask = useRef(setDetailId);
+  useEffect(() => {
+    selectTask.current = setDetailId;
+  });
+  const showDetails = useCallback((id: TaskId) => selectTask.current(id), []);
   const tasks =
     workspace === null ? allTasks.data : allTasks.data?.filter((task) => task.workspaceId === workspace.id);
   // The plan sums estimates, so it is offered only once a loaded task has one, and a link to it
@@ -496,7 +504,7 @@ export function TaskList({
                       tasks={allTasks.data}
                       context={context}
                       showWorkspace={workspace === null || numbered.workspaceId !== workspace.id}
-                      onShowDetails={() => setDetailId(numbered.id)}
+                      onShowDetails={showDetails}
                     />
                   </ul>
                 </section>
@@ -528,7 +536,7 @@ export function TaskList({
                       tasks={allTasks.data}
                       context={context}
                       showWorkspace={workspace === null}
-                      onShowDetails={() => setDetailId(task.id)}
+                      onShowDetails={showDetails}
                     />
                   ))}
                 </ul>

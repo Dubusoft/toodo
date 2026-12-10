@@ -1,7 +1,7 @@
 import { errorMessage } from "@/lib/error-messages";
 import { useI18n } from "@/lib/i18n";
 import { serverText } from "@/lib/server-text";
-import { lazy, Suspense, useState } from "react";
+import { lazy, memo, Suspense, useState } from "react";
 import { AlarmClock, AlarmClockOff, Check, CircleSlash, Flag, GitMerge, PanelRight, Pause, Pencil, Play, RotateCcw, StickyNote, Trash2, X } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Selector } from "@astryxdesign/core/Selector";
@@ -33,7 +33,7 @@ import {
   waitingPrerequisites,
 } from "@/lib/task-graph";
 import { shownStatus } from "@/lib/task-filter";
-import { unblocksOf } from "@/lib/unblocks";
+import { sharedUnblocksOf } from "@/lib/unblocks";
 import { openBlocker } from "@/lib/attention";
 import { hasAutopilotLane } from "@/lib/task-chats";
 import { reachedMilestones } from "@/lib/timeline";
@@ -77,7 +77,11 @@ const TaskWorkspace = lazy(() => taskDetails().then((module) => ({ default: modu
 /** Statuses whose task is not being worked on, so it can be deleted. */
 const deletableStatuses: TaskStatus[] = ["planned", "done"];
 
-export function TaskRow({
+/**
+ * A task as a row of the list, or `detailed` on its own in the details sheet. A list renders
+ * thousands of them, so a row whose props are unchanged skips rendering again with its list.
+ */
+export const TaskRow = memo(function TaskRow({
   task,
   tasks,
   context,
@@ -95,8 +99,11 @@ export function TaskRow({
   detailed?: boolean;
   /** Opens another task in the sheet; lets related-task chips jump to their task. */
   navigation?: SheetNavigation;
-  /** Opens the details sheet of the task; rows show only a summary. Starting a manual lane opens it too. */
-  onShowDetails?: () => void;
+  /**
+   * Opens the details sheet of the task with this ID; rows show only a summary. Starting a manual
+   * lane opens it too. It takes the ID so a list can hand every row the same function.
+   */
+  onShowDetails?: (id: TaskId) => void;
 }) {
   const { m, locale } = useI18n();
   // The agent auto-start mark matters only while Dori can act on it.
@@ -141,7 +148,7 @@ export function TaskRow({
   const roots = detailed && waitingOn.length > 0 ? rootBlockers(task, context.byId) : [];
   const showRoots = roots.some((id) => !task.dependsOn.includes(id));
   // What finishing a ready task frees, by which the Ready list orders it; other rows skip the walk.
-  const unblocks = shownStatus(task, context.byId) === "ready" ? unblocksOf(tasks)(task.id) : null;
+  const unblocks = shownStatus(task, context.byId) === "ready" ? sharedUnblocksOf(tasks)(task.id) : null;
   const unblocksDue =
     unblocks === null || unblocks.due === null
       ? undefined
@@ -158,8 +165,10 @@ export function TaskRow({
     deleteTask.error ??
     addDependency.error ??
     removeDependency.error;
-  // Tasks that would close a cycle are not offered.
-  const candidates = tasks.filter((other) => canAddDependency(tasks, other.id, task.id));
+  const showDetails = onShowDetails && (() => onShowDetails(task.id));
+  // Tasks that would close a cycle are not offered. Only the details sheet offers them, and the
+  // check walks the whole graph for each task, so list rows skip it.
+  const candidates = detailed ? tasks.filter((other) => canAddDependency(tasks, other.id, task.id)) : [];
   // Candidates grouped by workspace, the task's own workspace first.
   const candidateGroups = [...new Set([task.workspaceId, ...candidates.map((other) => other.workspaceId)])]
     .map((workspaceId) => ({
@@ -169,7 +178,7 @@ export function TaskRow({
     .filter((group) => group.tasks.length > 0);
   const prerequisitesShown = task.dependsOn.length > 0 || (dependenciesEditable && candidates.length > 0);
   // Related links can be added to any other task, so they show whenever another task exists.
-  const relatedShown = tasks.some((other) => other.id !== task.id);
+  const relatedShown = detailed && tasks.some((other) => other.id !== task.id);
   const linkedShown =
     confirmingPrerequisite !== null || prerequisitesShown || showRoots || dependents.length > 0 || relatedShown;
 
@@ -191,7 +200,7 @@ export function TaskRow({
             const resumeInPlace = paused && hasAutopilotLane(task);
             startTask.mutate({ resumeInPlace });
             // A manual lane opens for the task: its details show the lane as it starts (`TaskWithLane`).
-            if (!resumeInPlace) onShowDetails?.();
+            if (!resumeInPlace) showDetails?.();
           },
         }
       : null;
@@ -326,13 +335,13 @@ export function TaskRow({
       : null,
   ];
   const secondary = secondaryActions.filter((action): action is Action => action !== null);
-  const details: Action | null = onShowDetails
+  const details: Action | null = showDetails
     ? {
         key: "details",
         label: m.tasks.details,
         ariaLabel: m.tasks.showDetails(task.id),
         icon: <PanelRight />,
-        onSelect: onShowDetails,
+        onSelect: showDetails,
       }
     : null;
   // In the details sheet the main actions are buttons; in a row only the next action is.
@@ -367,7 +376,14 @@ export function TaskRow({
   return (
     <li
       data-task-row={detailed ? undefined : task.id}
-      className={cn("flex flex-col", detailed ? "gap-3 p-4" : "gap-1.5 px-4 py-3 max-md:gap-2")}
+      // A row off screen stays in the page, for find in page and j and k, but the browser skips its
+      // layout and paint, keeping the size it last had (a typical row's until it was on screen).
+      className={cn(
+        "flex flex-col",
+        detailed
+          ? "gap-3 p-4"
+          : "gap-1.5 px-4 py-3 [contain-intrinsic-size:auto_96px] [content-visibility:auto] max-md:gap-2",
+      )}
     >
       {editing ? (
         <div className="flex min-w-0 flex-col gap-1.5">
@@ -443,7 +459,7 @@ export function TaskRow({
                 className="relative min-w-0 cursor-pointer rounded-sm text-left text-base font-semibold hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:order-last max-md:basis-full max-md:before:absolute max-md:before:inset-x-0 max-md:before:-inset-y-2.5 max-md:before:content-[''] md:min-w-32 md:flex-1 md:text-sm"
                 title={task.title}
                 data-task-title
-                onClick={onShowDetails}
+                onClick={showDetails}
               >
                 <span className="break-words-keep line-clamp-2">{task.title}</span>
               </button>
@@ -742,4 +758,4 @@ export function TaskRow({
       )}
     </li>
   );
-}
+});
