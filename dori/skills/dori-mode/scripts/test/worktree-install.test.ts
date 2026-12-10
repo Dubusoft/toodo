@@ -23,7 +23,7 @@ const fixture = () => {
     writeFileSync(join(bin, program), `#!/bin/sh\n${runtime}[ "$*" = "${args}" ] && [ -z "$FIXTURE_SECRET" ] || exit 4\nmkdir -p node_modules && echo ready >node_modules/receipt\n`, { mode: 0o700 });
   }
   const wrapper = join(bin, "sandbox");
-  writeFileSync(wrapper, '#!/bin/sh\n[ "$DORI_LANE_KEY" = fixture ] || exit 3\nexport FIXTURE_SECRET=private\nexport PATH="$(dirname "$0"):$PATH"\nexec "$@"\n', { mode: 0o700 });
+  writeFileSync(wrapper, '#!/bin/sh\n[ "$DORI_LANE_KEY" = fixture ] && [ "$LANE_SANDBOX_INPUT" = optional ] || exit 3\nexport FIXTURE_SECRET=private\nexport PATH="$(dirname "$0"):$PATH"\nexec "$@"\n', { mode: 0o700 });
   const deps = { ...base, config: { ...base.config, laneSandbox: { command: [wrapper] } }, ops: {
     ...base.ops, exists: async (_m: string | undefined, paths: readonly string[]) => paths.map((p) => existsSync(p)), worktreeJob: () => run,
   } };
