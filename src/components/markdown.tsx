@@ -1,20 +1,24 @@
 import { openUrl } from "@/web/opener";
 import { Square, SquareCheck } from "lucide-react";
 import type { Parent, Root, RootContent } from "mdast";
-import { memo, type ReactNode } from "react";
+import { memo, useContext, type ReactNode } from "react";
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-import { TaskLinks, TaskNumberLink } from "@/components/task-links";
+import { ShowMessageInChat } from "@/components/chat/conversation";
+import { MessageRefLink, TaskLinks, TaskNumberLink } from "@/components/task-links";
 import type { TaskId } from "@/lib/bindings";
 import { useMessages } from "@/lib/i18n";
-import { taskIdsOf, taskTextParts } from "@/lib/task-links";
+import { isMessageRef, messageLinkAt, taskIdsOf, taskTextParts } from "@/lib/task-links";
 import { cn } from "@/lib/utils";
 
 // Only these open in the system browser; anything else (relative paths) stays plain text.
 const external = /^(https?:|mailto:)/i;
 
 function Link({ href, children }: { href?: string; children: ReactNode }) {
+  // This app's own address of a chat message opens the chat at it, in place, while there is a chat to open.
+  const message = useContext(ShowMessageInChat) === null || href === undefined ? null : messageLinkAt(href);
+  if (message !== null) return <MessageRefLink reference={message}>{children}</MessageRefLink>;
   if (!href || !external.test(href)) return <span>{children}</span>;
   // The WebView must never navigate away from the app, so clicks go to the opener plugin.
   const open = (event: { preventDefault: () => void }) => {
@@ -100,10 +104,15 @@ const components: Components = {
   th: ({ children }) => <th className="border px-2 py-1 text-left font-medium [overflow-wrap:break-word]">{children}</th>,
   td: ({ children }) => <td className="border px-2 py-1 [overflow-wrap:break-word]">{children}</td>,
   hr: () => <hr className="border-border" />,
-  // Only `remarkTaskNumbers` makes spans, each holding one task number.
-  span: ({ node, children }) => (
-    <TaskNumberLink number={{ id: Number(node?.properties.dataTaskId), text: String(children) }} />
-  ),
+  // Only `remarkTaskNumbers` makes spans, each holding one task number or one chat message's token.
+  span: ({ node, children }) => {
+    const message = node?.properties.dataMessageId;
+    return message === undefined ? (
+      <TaskNumberLink number={{ id: Number(node?.properties.dataTaskId), text: String(children) }} />
+    ) : (
+      <MessageRefLink reference={{ message: Number(message), place: null, text: String(children) }} />
+    );
+  },
 };
 
 // Code and links keep their text as written, so a URL's #fragment is never a task number.
@@ -115,7 +124,11 @@ function linkTaskNumbers(parent: Parent) {
       return taskTextParts(child.value).map((part) =>
         typeof part === "string"
           ? { type: "text", value: part }
-          : { type: "text", value: part.text, data: { hName: "span", hProperties: { dataTaskId: part.id } } },
+          : {
+              type: "text",
+              value: part.text,
+              data: { hName: "span", hProperties: isMessageRef(part) ? { dataMessageId: part.message } : { dataTaskId: part.id } },
+            },
       );
     }
     if ("children" in child && !keepsText.has(child.type)) linkTaskNumbers(child);
@@ -123,7 +136,10 @@ function linkTaskNumbers(parent: Parent) {
   }) as Parent["children"];
 }
 
-/** Turns each task number in the text into a span `components.span` renders as a `TaskNumberLink`. */
+/**
+ * Turns each task number and chat message's token in the text into a span `components.span` renders as a
+ * `TaskNumberLink` or a `MessageRefLink`.
+ */
 function remarkTaskNumbers() {
   return linkTaskNumbers;
 }
@@ -200,7 +216,8 @@ const gfmTaskNumberPlugins: Options["remarkPlugins"] = [
 /**
  * GitHub-flavored Markdown: a task description, note, or message, or with `variant="document"` a
  * Markdown file read on its own. With `onShowTask`, each task number in its text (`#12`) of a task
- * that exists links to that task.
+ * that exists links to that task. Where the app provides a chat, each chat message's token (`msg:1485`)
+ * and this app's own address of a message link to that message (see `ShowMessageInChat`).
  */
 export default memo(function Markdown({
   source,
@@ -213,12 +230,15 @@ export default memo(function Markdown({
   variant?: "text" | "document";
   onShowTask?: (id: TaskId) => void;
 }) {
+  const linksMessages = useContext(ShowMessageInChat) !== null;
   // A number in code or a link is resolved too, though never shown as a link: cheaper than parsing twice.
-  const ids = onShowTask === undefined ? [] : taskIdsOf(taskTextParts(source));
+  const parts = onShowTask === undefined && !linksMessages ? [] : taskTextParts(source);
+  const ids = onShowTask === undefined ? [] : taskIdsOf(parts);
+  const linked = ids.length > 0 || (linksMessages && parts.some(isMessageRef));
   const markdown = (
     <div className={cn("flex min-w-0 flex-col gap-2 break-words-keep text-muted-foreground", body, className)}>
       <ReactMarkdown
-        remarkPlugins={ids.length > 0 ? gfmTaskNumberPlugins : gfmPlugins}
+        remarkPlugins={linked ? gfmTaskNumberPlugins : gfmPlugins}
         components={variant === "document" ? documentComponents : components}
       >
         {source}

@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ShowMessageInChat } from "@/components/chat/conversation";
 import { commands, type Task } from "@/lib/bindings";
 import Markdown from "./markdown";
 
@@ -99,6 +100,38 @@ describe("Markdown", () => {
       expect(container).toHaveTextContent("not #99.");
       fireEvent.click(link);
       expect(onShowTask).toHaveBeenCalledWith(12);
+    });
+  });
+
+  describe("chat message references", () => {
+    const address = `${location.origin}${location.pathname}?chat=2&thread=5&message=9`;
+    const source = `Asked in msg:1485에서, not \`msg:7\` or [msg:8](https://example.com/a), and [there](${address}) or [docs](https://example.com/docs)`;
+
+    it("stay as written where the app provides no chat", () => {
+      const { container } = render(<Markdown source={source} />);
+
+      expect(screen.queryByRole("button")).toBeNull();
+      expect(container).toHaveTextContent("Asked in msg:1485에서, not msg:7");
+      expect(screen.getByRole("link", { name: "there" })).toHaveAttribute("href", address);
+    });
+
+    it("open the chat at their message, outside code and link text", () => {
+      const showMessage = vi.fn();
+      const { container } = render(
+        <ShowMessageInChat value={showMessage}>
+          <Markdown source={source} />
+        </ShowMessageInChat>,
+      );
+
+      expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["msg:1485", "there"]);
+      fireEvent.click(screen.getByRole("button", { name: "msg:1485" }));
+      expect(showMessage).toHaveBeenLastCalledWith({ message: 1485, place: null, text: "msg:1485" });
+      fireEvent.click(screen.getByRole("button", { name: "there" }));
+      expect(showMessage).toHaveBeenLastCalledWith({ message: 9, place: { channel: 2, thread: 5 }, text: address });
+      expect(openUrl).not.toHaveBeenCalled();
+      expect(container.querySelector("code")).toHaveTextContent("msg:7");
+      expect(screen.getByRole("link", { name: "msg:8" })).toHaveAttribute("href", "https://example.com/a");
+      expect(screen.getByRole("link", { name: "docs" })).toHaveAttribute("href", "https://example.com/docs");
     });
   });
 });

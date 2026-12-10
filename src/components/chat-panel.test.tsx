@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { Chat } from "@/components/chat-panel";
+import { Chat, type ChatOpening } from "@/components/chat-panel";
 import { commands, type ChatMessage, type ChatTyping } from "@/lib/bindings";
 import { flushChatOutbox } from "@/lib/chat-outbox";
 import { bringToFront } from "@/lib/front-panel";
@@ -328,7 +328,9 @@ describe("Chat", () => {
     renderChat();
     fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
 
-    fireEvent.click(await screen.findByRole("button", { name: "Message actions" }));
+    const own = (await screen.findByText("Rename the weekly report")).closest("article");
+    expect(own).not.toBeNull();
+    fireEvent.click(within(own!).getByRole("button", { name: "Message actions" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Delete message" }));
     const confirm = await screen.findByRole("dialog", { name: "Delete this message?" });
     expect(within(confirm).getByText("Rename the weekly report")).toBeInTheDocument();
@@ -342,7 +344,7 @@ describe("Chat", () => {
     expect(mocked.deleteChatMessage.mock.calls).toEqual([[2]]);
   });
 
-  it("offers the message menu on the person's own message alone, not on the agent's, Toodo's, or one recording a choice", async () => {
+  it("offers the message menu on the agent's messages and every one of the person's, not on Toodo's", async () => {
     serve([
       message(1, "agent", "Which week?", {
         actions: [{ key: "this", label: "This week" }],
@@ -357,9 +359,8 @@ describe("Chat", () => {
 
     expect(await screen.findByText("Thanks")).toBeInTheDocument();
     expect(screen.getByText("The thread was closed.")).toBeInTheDocument();
-    // One button alone: getByRole throws on a second.
-    const more = screen.getByRole("button", { name: "Message actions" });
-    expect(screen.getByText("Thanks").closest("article")).toContainElement(more);
+    const menus = screen.getAllByRole("button", { name: "Message actions" });
+    expect(menus.map((more) => more.closest("[data-message-id]")?.getAttribute("data-message-id"))).toEqual(["1", "2", "4"]);
   });
 
   it("opens the message menu by a long-press on the person's own message, and copies its text", async () => {
@@ -386,12 +387,30 @@ describe("Chat", () => {
     vi.useRealTimers();
 
     const menu = await screen.findByRole("menu");
-    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Copy", "Delete message"]);
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Copy", "Copy link", "Delete message"]);
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Copy" }));
     expect(writeText).toHaveBeenCalledWith("Rename the weekly report");
   });
 
-  it("opens no menu on a message recording a choice", async () => {
+  it("copies a link that opens the chat at the agent's message, while a link in the message keeps the browser's own menu", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    serve([message(5, "agent", "Merged in [the PR](https://example.com/pr/1).")]);
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+
+    const link = await screen.findByRole("link", { name: "the PR" });
+    expect(fireEvent.contextMenu(link)).toBe(true);
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+
+    fireEvent.contextMenu(link.closest("article")!);
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Copy", "Copy link"]);
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Copy link" }));
+    expect(writeText).toHaveBeenCalledWith(`${location.origin}${location.pathname}?chat=1&message=5`);
+  });
+
+  it("offers no Delete on a message recording a choice", async () => {
     serve([
       message(1, "agent", "Which week?", {
         actions: [{ key: "this", label: "This week" }],
@@ -405,8 +424,8 @@ describe("Chat", () => {
     const choice = (await screen.findByText("Chose", { exact: false })).closest("article");
     expect(choice).not.toBeNull();
     fireEvent.contextMenu(choice!);
-    expect(screen.queryByRole("button", { name: "Message actions" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Copy", "Copy link"]);
   });
 
   it("keeps the confirmation open with the reason when the server refuses the deletion", async () => {
@@ -1145,6 +1164,68 @@ describe("Chat", () => {
       [{ channel: 1 }, 3],
       [{ channel: 1 }, 3],
     ]);
+  });
+
+  it("opens at a message on an earlier page, loading pages until it is there, and highlights it", async () => {
+    // The highlight lasts a moment, so each row is caught as it is highlighted rather than looked for afterwards.
+    const highlighted: (string | undefined)[] = [];
+    const rows = new MutationObserver((records) => {
+      for (const { target } of records) {
+        if (target instanceof HTMLElement && target.hasAttribute("data-highlighted")) highlighted.push(target.dataset.messageId);
+      }
+    });
+    rows.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["data-highlighted"] });
+    onTestFinished(() => rows.disconnect());
+    serve([]);
+    mocked.listChat.mockClear();
+    mocked.listChat.mockImplementation(async (_place, before) =>
+      before === null
+        ? chatPage([message(3, "user", "Third"), message(4, "user", "Fourth")], true)
+        : chatPage([message(1, "user", "First"), message(2, "user", "Second")], true),
+    );
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <Chat open onOpenChange={() => {}} onShowTask={() => {}} target={{ channel: 1, thread: null, message: 2 }} />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(highlighted).toEqual(["2"]));
+    expect(screen.getByLabelText("Messages in #general").textContent).toMatch(/First.*Second.*Third.*Fourth/s);
+    // Found on the second page, it asks for none before it, though one is left.
+    expect(mocked.listChat.mock.calls).toEqual([
+      [{ channel: 1 }, null],
+      [{ channel: 1 }, 3],
+    ]);
+  });
+
+  it("notes a message it cannot find once the pages loaded start before it, and one whose lookup found nothing", async () => {
+    serve([]);
+    mocked.listChat.mockClear();
+    mocked.listChat.mockImplementation(async (_place, before) =>
+      before === null
+        ? chatPage([message(5, "user", "Fifth"), message(6, "user", "Sixth")], true)
+        : chatPage([message(2, "user", "Second"), message(3, "user", "Third")], true),
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const chatAt = (target: ChatOpening) => (
+      <QueryClientProvider client={queryClient}>
+        <Chat open onOpenChange={() => {}} onShowTask={() => {}} target={target} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(chatAt({ channel: 1, thread: null, message: 4 }));
+
+    expect(await screen.findByText("Message msg:4 could not be found.")).toHaveAttribute("role", "status");
+    expect(screen.getByText("Second")).toBeInTheDocument();
+    // The second page starts before it, so no page before that is asked for.
+    expect(mocked.listChat.mock.calls).toEqual([
+      [{ channel: 1 }, null],
+      [{ channel: 1 }, 5],
+    ]);
+
+    rerender(chatAt({ missingMessage: 1485 }));
+    expect(await screen.findByText("Message msg:1485 could not be found.")).toHaveAttribute("role", "status");
+    expect(screen.queryByText("Message msg:4 could not be found.")).not.toBeInTheDocument();
+    expect(mocked.listChat).toHaveBeenCalledTimes(2);
   });
 
   it("closes the shown thread and keeps a closed one from taking messages", async () => {

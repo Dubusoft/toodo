@@ -48,7 +48,15 @@ import {
   useTriggerMenuAboveComposer,
   type Upload,
 } from "@/components/chat/composer";
-import { type ChatChannelId, type ChatMessage, type ChatPlace, type ChatThread, type Task, type TaskId } from "@/lib/bindings";
+import {
+  type ChatChannelId,
+  type ChatMessage,
+  type ChatMessageId,
+  type ChatPlace,
+  type ChatThread,
+  type Task,
+  type TaskId,
+} from "@/lib/bindings";
 import { chatOutbox, queueChatMessage, samePlace, subscribeChatOutbox } from "@/lib/chat-outbox";
 import { randomId } from "@/lib/random-id";
 import {
@@ -63,13 +71,29 @@ import {
 import { errorMessage } from "@/lib/error-messages";
 import { useI18n, useMessages } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import type { MessageRef } from "@/lib/task-links";
 import { setVoiceAutoSend, useVoiceAutoSend, useVoiceInput } from "@/lib/voice";
 
 /** Opens the chat with `thread` selected. Null where the app provides no chat. */
 export const ShowThreadInChat = createContext<((thread: ChatThread) => void) | null>(null);
 
+/**
+ * Opens the chat at the message a reference in text names. Null where the app provides no chat: references stay
+ * text there.
+ */
+export const ShowMessageInChat = createContext<((reference: MessageRef) => void) | null>(null);
+
 /** How far above the top of a conversation's view its earlier messages start loading. */
 const earlierPrefetchMargin = "400px 0px 0px 0px";
+
+/**
+ * A message a conversation is asked to show, by a link to it: a new one for each time it is asked, the same message
+ * too. `missing` when looking the message up found it gone already.
+ */
+export type MessageJump = { message: ChatMessageId; missing: boolean };
+
+/** How long a message a link jumped to stays highlighted. */
+const HIGHLIGHT_MS = 2000;
 
 /**
  * The messages of one channel or thread with a composer, which a closed thread replaces
@@ -77,7 +101,8 @@ const earlierPrefetchMargin = "400px 0px 0px 0px";
  * a channel, picked from a menu when there are several. `focused` focuses the composer, its caret
  * after the draft, as it opens. What it shows counts as read. Earlier messages load once the start
  * of those loaded comes within `earlierPrefetchMargin` of the top of the view, before the reader
- * reaches it, and the messages in view stay where they are. Give it a `key` per place.
+ * reaches it, and the messages in view stay where they are. `jump` shows the message a link asked for (see
+ * `MessageJump`). Give it a `key` per place.
  */
 export function Conversation({
   place,
@@ -85,6 +110,7 @@ export function Conversation({
   label,
   onMention,
   focused = false,
+  jump = null,
   onShowTask,
 }: {
   place: ChatPlace;
@@ -92,6 +118,7 @@ export function Conversation({
   label: string;
   onMention?: (channel: ChatChannelId) => void;
   focused?: boolean;
+  jump?: MessageJump | null;
   onShowTask?: (id: TaskId) => void;
 }) {
   const { locale, m } = useI18n();
@@ -175,6 +202,56 @@ export function Conversation({
     element.scrollTop = element.scrollHeight - fromEnd.current;
     fromEnd.current = null;
   }, [pages]);
+
+  // The message a link asked for loads with the earlier pages, one after another, while it is not drawn and the
+  // oldest loaded is newer than it (ids grow with time). Once drawn, the conversation stops following its end and
+  // scrolls the message to the middle of the view, or to its start when it is taller, and highlights it for
+  // HIGHLIGHT_MS. One no earlier page can hold any more, or `missing` already, gets a note instead.
+  const [seeking, setSeeking] = useState<ChatMessageId | null>(null);
+  const [highlight, setHighlight] = useState<{ message: ChatMessageId } | null>(null);
+  const [missing, setMissing] = useState<ChatMessageId | null>(null);
+  useEffect(() => {
+    if (jump === null) return;
+    setSeeking(jump.missing ? null : jump.message);
+    setMissing(jump.missing ? jump.message : null);
+  }, [jump]);
+  const oldest = messages[0]?.id;
+  useLayoutEffect(() => {
+    if (seeking === null) return;
+    const element = scroller.current;
+    const row = element?.querySelector<HTMLElement>(`[data-message-id="${seeking}"]`);
+    if (element && row) {
+      const view = element.getBoundingClientRect();
+      // Bounding boxes take in the zoom the chat opens with, which scroll positions do not.
+      const zoom = view.height / element.offsetHeight || 1;
+      const top = (row.getBoundingClientRect().top - view.top) / zoom;
+      const middle = element.scrollTop + top - Math.max(0, (element.clientHeight - row.offsetHeight) / 2);
+      // Too near the start of what is loaded to reach the middle while an earlier page remains, the message
+      // would sit at the top, where that page then loads above it and leaves it there; it loads first instead.
+      if (middle < 0 && chat.hasNextPage && !chat.isError) {
+        if (!chat.isFetching) loadEarlier();
+        return;
+      }
+      atBottom.current = false;
+      element.scrollTop = middle;
+      setSeeking(null);
+      setHighlight({ message: seeking });
+      return;
+    }
+    // It waits for the first page, a page on its way, or the retry of one that failed.
+    if (chat.data === undefined || chat.isFetching || chat.isError) return;
+    if (chat.hasNextPage && oldest !== undefined && oldest > seeking) {
+      loadEarlier();
+    } else {
+      setSeeking(null);
+      setMissing(seeking);
+    }
+  }, [seeking, oldest, chat.data, chat.isFetching, chat.isError, chat.hasNextPage]);
+  useEffect(() => {
+    if (highlight === null) return;
+    const timer = setTimeout(() => setHighlight(null), HIGHLIGHT_MS);
+    return () => clearTimeout(timer);
+  }, [highlight]);
 
   // Watched again after each page, so a start still within reach loads the page before it too. A page that
   // failed to load is asked for again only from its retry button.
@@ -305,6 +382,7 @@ export function Conversation({
                 messages={messages}
                 reply={reply}
                 growReply={growReply}
+                highlighted={highlight?.message ?? null}
                 onShowTask={onShowTask}
                 onDelete={setDeleting}
               />
@@ -337,6 +415,11 @@ export function Conversation({
         )}
       </div>
       <div className="border-t p-2">
+        {missing !== null && (
+          <p role="status" className="px-1 pb-1.5 text-xs text-muted-foreground">
+            {m.chat.messageNotFound(missing)}
+          </p>
+        )}
         {open ? (
           <>
             <input
