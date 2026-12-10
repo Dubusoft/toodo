@@ -87,8 +87,8 @@ export const ShowMessageInChat = createContext<((reference: MessageRef) => void)
 const earlierPrefetchMargin = "400px 0px 0px 0px";
 
 /**
- * A message a conversation is asked to show, by a link to it: a new one for each time it is asked, the same message
- * too. `missing` when looking the message up found it gone already.
+ * A message a conversation is asked to show, by a link to it or a search result (both count as a link below): a new
+ * one for each time it is asked, the same message too. `missing` when looking the message up found it gone already.
  */
 export type MessageJump = { message: ChatMessageId; missing: boolean };
 

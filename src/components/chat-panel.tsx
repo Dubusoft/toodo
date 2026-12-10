@@ -109,7 +109,7 @@ function ChatPanel({
       ? storedSelection()
       : { channel: target.channel, thread: target.thread },
   );
-  // The message a link asked the conversation shown to show.
+  // The message a link or a search result asked the conversation shown to show.
   const [jump, setJump] = useState<MessageJump | null>(null);
   const [searching, setSearching] = useState(false);
   useLayoutEffect(() => {
@@ -174,6 +174,14 @@ function ChatPanel({
     setListShown(false);
     setSearching(false);
     setComposerFocused(false);
+    setJump(null);
+  };
+
+  // Opening or closing the search beside the conversation draws it anew, which must not repeat a jump
+  // it already made.
+  const showSearch = (shown: boolean) => {
+    setSearching(shown);
+    setListShown(false);
     setJump(null);
   };
 
@@ -325,10 +333,7 @@ function ChatPanel({
               label={searching ? m.chat.closeSearch : m.chat.searchMessages}
               icon={<Search />}
               aria-pressed={searching}
-              onClick={() => {
-                setSearching(!searching);
-                setListShown(false);
-              }}
+              onClick={() => showSearch(!searching)}
             />
             {/* Beside a conversation its header has the close button. */}
             <span className="flex @2xl:hidden">{close}</span>
@@ -380,7 +385,13 @@ function ChatPanel({
                 <h3 className="min-w-0 flex-1 truncate px-1 text-sm font-semibold">{m.chat.searchMessages}</h3>
                 {close}
               </div>
-              <ChatSearch onOpen={select} threadLabel={searchLabel} />
+              <ChatSearch
+                onOpen={(found, message) => {
+                  select(found);
+                  setJump({ message, missing: false });
+                }}
+                threadLabel={searchLabel}
+              />
             </>
           ) : (
             <>
@@ -391,6 +402,7 @@ function ChatPanel({
                 threadLabel={threadLabel}
                 waiting={waiting.filter((candidate) => candidate.id !== selection.thread)}
                 onBack={() => setListShown(true)}
+                onSearch={() => showSearch(true)}
                 onClose={onClose}
                 onOpenWaiting={(waited) => select({ channel: waited.channelId, thread: waited.id })}
                 onShowTask={onShowTask}

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowLeft, Lock, RotateCcw, X } from "lucide-react";
+import { ArrowLeft, Lock, RotateCcw, Search, X } from "lucide-react";
 import { IconButton } from "@/components/button";
 import { decisionFill, DecisionFlag, NameForm, ThreadStatusBadge } from "@/components/chat/place-list";
 import { ChannelActions } from "@/components/chat/dialogs";
@@ -31,7 +31,8 @@ export function ThreadActions({ thread }: { thread: ChatThread }) {
 
 /**
  * The conversation's header, one row: back to the list (narrow), the name of the shown channel or
- * thread, what can be done to it, and the chat's close button.
+ * thread, the search of every message (narrow, where the list hides with the search button of its
+ * header), what can be done to the channel or thread, and the chat's close button.
  */
 export function PlaceHeader({
   channel,
@@ -39,6 +40,7 @@ export function PlaceHeader({
   threadLabel,
   waiting,
   onBack,
+  onSearch,
   onClose,
   onOpenWaiting,
   onShowTask,
@@ -49,6 +51,7 @@ export function PlaceHeader({
   /** The threads other than the shown one that wait on an answer, the longest waiting first. */
   waiting: readonly ChatThread[];
   onBack: () => void;
+  onSearch: () => void;
   onClose: () => void;
   onOpenWaiting: (thread: ChatThread) => void;
   onShowTask: (id: TaskId) => void;
@@ -146,6 +149,9 @@ export function PlaceHeader({
           </p>
         )}
       </div>
+      <span className="flex @2xl:hidden">
+        <IconButton variant="ghost" size="sm" label={m.chat.searchMessages} icon={<Search />} onClick={onSearch} />
+      </span>
       {thread !== undefined ? (
         <ThreadActions thread={thread} />
       ) : (
