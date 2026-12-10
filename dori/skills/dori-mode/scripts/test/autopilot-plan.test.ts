@@ -150,12 +150,44 @@ test("no repo ref, two repos, a malformed repo, branch or mode, or two different
   expect(reasons(plan(task(1, { refs: ["repo:a/b", "oracle:required", "oracle:none"] })))).toEqual(["ref-conflict"]);
 });
 
-test("a base other than autopilot.mergeBase goes to review base-not-allowed", () => {
+test("a deployment branch as base goes to review base-not-allowed", () => {
   expect(reasons(plan(task(1, { refs: ["repo:a/b", "base:main"] })))).toEqual(["base-not-allowed"]);
 });
 
 const facts = (over: Partial<RepoFacts> = {}): RepoFacts =>
   ({ repo: "dubusoft/dori-mode", defaultBranch: "main", mergeBase: "dev", hasMergeBase: true, hasCi: true, ...over });
+
+test("a feature base is allowed: the lane starts from it, opens its PR into it, and the owner merges it", () => {
+  const { contract, brief } = ready(plan(task(1, { refs: ["repo:dubusoft/dori-mode", "base:feature/x"] }), { repoFacts: facts() }));
+  expect(contract).toMatchObject({ base: "feature/x", branch: "autopilot/1" });
+  expect(brief).toContain("- 저장소 dubusoft/dori-mode. origin/feature/x에서 브랜치 autopilot/1를 만들어 feature/x 브랜치로 PR을 연다. PR 전에 origin/feature/x 위로 리베이스한다.");
+  expect(brief).toContain("- 이 태스크의 대상 브랜치는 feature/x다(base:feature/x). 푸터 규칙이 dev 브랜치를 말하면 이 레인에서는 feature/x 브랜치를 뜻한다. 슈퍼바이저는 dev 브랜치로 가는 PR만 머지하므로 이 PR은 오너가 머지한다: PR을 열고 done을 보고한다.");
+  expect(brief).not.toContain("브랜치가 없어");
+});
+
+test("deployment branches are refused as base, including a default branch whose name is one", () => {
+  for (const base of ["main", "master", "release/1.2", "production", "Prod", "release-2", "releases/3", "stable"]) {
+    expect(reasons(plan(task(1, { refs: ["repo:dubusoft/dori-mode", `base:${base}`] }), { repoFacts: facts() }))).toEqual(["base-not-allowed"]);
+  }
+  expect(reasons(plan(task(1, { refs: ["repo:dubusoft/dori-mode", "base:main"] }), { repoFacts: facts({ defaultBranch: "main", hasMergeBase: true }) }))).toEqual(["base-not-allowed"]);
+});
+
+test("an integration branch named develop is a feature base whether or not it is the default branch", () => {
+  const noMergeBase = ready(plan(task(1, { refs: ["repo:dubusoft/dori-mode", "base:develop"] }), { repoFacts: facts({ defaultBranch: "main", hasMergeBase: false }) }));
+  expect(noMergeBase.contract.base).toBe("develop");
+  expect(noMergeBase.brief).toContain("- 이 태스크의 대상 브랜치는 develop다(base:develop).");
+  const asDefault = ready(plan(task(1, { refs: ["repo:dubusoft/dori-mode", "base:develop"] }), { repoFacts: facts({ defaultBranch: "develop", hasMergeBase: true }) }));
+  expect(asDefault.contract.base).toBe("develop");
+});
+
+test("a branch equal to the chosen feature base is ref-invalid", () => {
+  expect(reasons(plan(task(1, { refs: ["repo:dubusoft/dori-mode", "base:feature/x", "branch:feature/x"] }), { repoFacts: facts() }))).toEqual(["ref-invalid"]);
+});
+
+test("without repo facts a feature base is allowed and main is refused", () => {
+  expect(ready(plan(task(1, { refs: ["repo:a/b", "base:feature/x"] }))).contract.base).toBe("feature/x");
+  expect(reasons(plan(task(1, { refs: ["repo:a/b", "base:main"] })))).toEqual(["base-not-allowed"]);
+});
 
 test("a repo without the merge base runs on its default branch and the brief says so; base: must then name that branch", () => {
   const { contract, brief } = ready(plan(task(1), { repoFacts: facts({ hasMergeBase: false }) }));

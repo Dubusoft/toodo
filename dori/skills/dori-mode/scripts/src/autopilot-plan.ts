@@ -20,9 +20,11 @@ import type { ToodoGuideline } from "./toodo-client.ts";
  *   `repository` is used when it names a GitHub repository (`owner/name` or a github.com URL); with neither the task
  *   runs repo-less: in a plain work folder, no branch or PR, and its Done is the report file its claim installs on the
  *   lead host (`reportFile`).
- * - `base:<branch>` (optional, default the repo's base): the branch the lane starts from and opens its PR into; it must
- *   be the repo's base: `autopilot.mergeBase`, or the repository's default branch when its RepoFacts show it has no
- *   branch of that name (without facts, `autopilot.mergeBase` as before).
+ * - `base:<branch>` (optional, default the repo's base): the branch the lane starts from and opens its PR into. The
+ *   repo's base (`autopilot.mergeBase`, or the repository's default branch when its RepoFacts show it has no branch of
+ *   that name; without facts, `autopilot.mergeBase`) is always allowed. Any other valid branch is a feature or
+ *   integration base and is allowed too, unless it is a deployment branch (deployBranch): those go to review. The
+ *   supervisor merges lane PRs only into the CI merge base, so a PR into a feature base is merged by the owner.
  * - `branch:<name>` (optional, default `autopilot/<taskId>`): the lane's branch; Done is `pr <repo> <branch>`.
  * - `mode:<ulw|mass-ulw>` (optional; without it judgeMode picks the mode from the task's content) and `model:<id>`
  *   (optional; absent, the lane runs on laneModel's fallback, the config's defaultModel).
@@ -36,6 +38,19 @@ import type { ToodoGuideline } from "./toodo-client.ts";
  * A task whose contract is missing, invalid or carries a stale approval is not planned: planTask returns `review` with
  * the reasons, for the lead.
  */
+
+/** Branch names that deploy when merged, whatever the repository calls its default branch. */
+const DEPLOY_BRANCH = /^(main|master|production|prod|stable|release|release[/-].*|releases\/.*)$/i;
+
+/**
+ * Whether merging into `name` deploys: a name matching DEPLOY_BRANCH, or the configured `mergeBase` when the repository
+ * has no branch of that name. The repository's default branch is not a deployment branch by itself (many repos integrate
+ * on `develop` as their default); it is refused only when its name matches DEPLOY_BRANCH. Deployment branches merge only
+ * on the owner's explicit word, so a task may not name one as its base (the repo's own base is exempt; planTask checks
+ * it first).
+ */
+export const deployBranch = (name: string, mergeBase: string, repoFacts?: RepoFacts): boolean =>
+  DEPLOY_BRANCH.test(name) || (repoFacts !== undefined && !repoFacts.hasMergeBase && name === mergeBase);
 
 export const CONTRACT_REF_KEYS = ["repo", "base", "branch", "mode", "model", "machine", "oracle"] as const;
 type ContractKey = (typeof CONTRACT_REF_KEYS)[number];
@@ -246,8 +261,8 @@ export const planTask = (input: PlanInput): Plan => {
   };
   const allowedBase = repoFacts ? repoBase(repoFacts) : config.mergeBase;
   const base = pick("base", validBranch) ?? allowedBase;
-  if (base !== allowedBase) reasons.add("base-not-allowed");
-  const branch = pick("branch", (v) => validBranch(v) && v !== allowedBase) ?? `autopilot/${task.id}`;
+  if (base !== allowedBase && deployBranch(base, config.mergeBase, repoFacts)) reasons.add("base-not-allowed");
+  const branch = pick("branch", (v) => validBranch(v) && v !== base) ?? `autopilot/${task.id}`;
   const modeRef = pick("mode", (v) => (LANE_MODES as readonly string[]).includes(v)) as LaneMode | undefined;
   const { mode, reason: modeReason } = modeRef ? { mode: modeRef, reason: `mode:${modeRef} ref` } : judgeMode(task);
   const model = pick("model", (v) => MODEL.test(v));
@@ -269,7 +284,7 @@ export const planTask = (input: PlanInput): Plan => {
     ...(oracle.applies ? { oracle: oracle.reason } : {}),
     guidelines: snapshotGuidelines(task.workspaceId, input.guidelines), approvedVersion,
   };
-  return { kind: "ready", contract, brief: renderBrief(task, contract, input.tasks, config.mergeBase) };
+  return { kind: "ready", contract, brief: renderBrief(task, contract, input.tasks, config.mergeBase, allowedBase) };
 };
 
 const bullet = (text: string): string => `- ${text.trim().replace(/\n/g, "\n  ")}`;
@@ -277,10 +292,13 @@ const bullet = (text: string): string => `- ${text.trim().replace(/\n/g, "\n  ")
 /**
  * The lane brief for a ready contract: the task's title and description as written, its criteria, dependencies,
  * other refs, the workspace guidelines, and the execution contract. `dori launch` appends the common lane footer
- * (reporting, Done, worktree rules), so the brief does not repeat it. `mergeBase` is the configured one: a contract
- * on another base (a repo without it) and one without CI get a line saying so.
+ * (reporting, Done, worktree rules), so the brief does not repeat it. `mergeBase` is the configured one and `ownBase`
+ * the repo's own base: a contract on the repo's default branch (a repo without the merge base), one on a feature base
+ * (the owner merges its PR) and one without CI each get a line saying so.
  */
-export const renderBrief = (task: ToodoTask, contract: AutopilotContract, tasks: ReadonlyMap<number, ToodoTask>, mergeBase: string): string => {
+export const renderBrief = (
+  task: ToodoTask, contract: AutopilotContract, tasks: ReadonlyMap<number, ToodoTask>, mergeBase: string, ownBase: string = mergeBase,
+): string => {
   const out: string[] = [`# ${task.title.trim()} (Toodo #${task.id})`, "", task.description.trim(), "", "## 완료 기준"];
   out.push(...task.criteria.map((c) => bullet(`${c.text} (${c.kind}${c.target ? `: ${c.target}` : ""})`)));
   const deps = [...new Set(task.dependsOn)].sort((a, b) => a - b);
@@ -314,7 +332,10 @@ export const renderBrief = (task: ToodoTask, contract: AutopilotContract, tasks:
   } else {
     out.push(
       bullet(`저장소 ${contract.repo}. origin/${contract.base}에서 브랜치 ${contract.branch}를 만들어 ${contract.base} 브랜치로 PR을 연다. PR 전에 origin/${contract.base} 위로 리베이스한다.`),
-      ...(contract.base === mergeBase ? [] : [bullet(`이 저장소에는 ${mergeBase} 브랜치가 없어 기본 브랜치(${contract.base})를 쓴다. 푸터 규칙이 ${mergeBase} 브랜치를 말하면 이 레인에서는 ${contract.base} 브랜치를 뜻한다.`)]),
+      ...(contract.base !== ownBase
+        ? [bullet(`이 태스크의 대상 브랜치는 ${contract.base}다(base:${contract.base}). 푸터 규칙이 ${mergeBase} 브랜치를 말하면 이 레인에서는 ${contract.base} 브랜치를 뜻한다. 슈퍼바이저는 ${mergeBase} 브랜치로 가는 PR만 머지하므로 이 PR은 오너가 머지한다: PR을 열고 done을 보고한다.`)]
+        : contract.base === mergeBase ? []
+        : [bullet(`이 저장소에는 ${mergeBase} 브랜치가 없어 기본 브랜치(${contract.base})를 쓴다. 푸터 규칙이 ${mergeBase} 브랜치를 말하면 이 레인에서는 ${contract.base} 브랜치를 뜻한다.`)]),
       ...(contract.ci === false ? [bullet(`이 저장소에는 CI 워크플로가 없어 PR에 체크가 붙지 않는다. 열린 PR이면 PR 신호가 충족된다. 체크를 만들려고 CI 워크플로나 테스트를 추가하지 않는다. 슈퍼바이저는 체크가 통과한 PR만 ${mergeBase} 브랜치에 머지하므로 이 PR은 오너가 머지한다.`)] : []),
       bullet(`PR 없이 끝나는 일(보고서·조사 등)을 다 했으면 PR을 열지 않고 브랜치도 푸시하지 않는다. DORI_LANE_OUT/${LANE_REPORT_NAME}에 완료 기준마다 기준 문구를 그대로 목록 항목이나 제목으로 쓰고 바로 뒤에 결과와 근거(링크, 파일, 확인한 내용)를 붙인 뒤 done을 보고한다. 그 파일이 있고 ${contract.branch}에서 연 PR이 없으면 레인은 Done의 PR 대신 그 보고서로 닫히고, 태스크는 근거가 있는 기준만 체크되어 모든 기준에 근거가 있을 때 완료(completed)된다. 근거가 없는 기준은 체크되지 않고 리드에게 남는다. 이때 ${LANE_NOT_ADOPTED_NAME}는 쓰지 않는다.`),
       bullet(`조사 결과 수정할 것이 없거나 채택하지 않기로 했으면(not adopted) PR을 열지 않고 브랜치도 푸시하지 않는다. DORI_LANE_OUT/${LANE_NOT_ADOPTED_NAME}에 결론과 근거(확인한 내용, 파일, 링크)를 쓰고 done을 보고한다. 그 파일이 있고 ${contract.branch}에서 연 PR이 없으면 레인은 Done의 PR 대신 그 결론으로 닫히고 태스크는 not_adopted로 마무리된다(${LANE_REPORT_NAME}가 함께 있어도 not_adopted).`),

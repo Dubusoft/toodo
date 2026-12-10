@@ -357,10 +357,10 @@ test("footer corrects the owner's rules with each deviating repo's facts, and a 
   const rules = ["Branch from origin/dev and open the PR into dev."];
   const lane = footerLane({ done: "pr acme/app feat/x" });
   const noDev = footerDoneRules(lane, undefined, rules, [{ ...facts, hasMergeBase: false, hasCi: false }]);
-  expect(noDev).toContain("- Repo facts for acme/app (read at launch): default branch main; no dev branch; no CI workflows, so its PRs get no checks. These facts override any rule above that names dev or CI: branch from origin/main and open the PR into main; an open PR is this repo's finished state (do not add CI workflows or tests to create checks; the owner merges it).");
+  expect(noDev).toContain("- Repo facts for acme/app (read at launch): default branch main; no dev branch; no CI workflows, so its PRs get no checks. These facts override any rule above that names dev or CI: branch from origin/main and open the PR into main unless the brief's execution contract names another base branch; an open PR is this repo's finished state (do not add CI workflows or tests to create checks; the owner merges it).");
   expect(noDev.indexOf("Repo facts")).toBeGreaterThan(noDev.indexOf(rules[0]!));
-  expect(footerDoneRules(lane, undefined, rules, [{ ...facts, hasCi: false }])).toContain("default branch main; no CI workflows, so its PRs get no checks. These facts override any rule above that names CI: branch from origin/dev and open the PR into dev; an open PR");
-  expect(footerDoneRules(lane, undefined, rules, [{ ...facts, hasMergeBase: false }])).toContain("default branch main; no dev branch. These facts override any rule above that names dev: branch from origin/main and open the PR into main.");
+  expect(footerDoneRules(lane, undefined, rules, [{ ...facts, hasCi: false }])).toContain("default branch main; no CI workflows, so its PRs get no checks. These facts override any rule above that names CI: branch from origin/dev and open the PR into dev unless the brief's execution contract names another base branch; an open PR");
+  expect(footerDoneRules(lane, undefined, rules, [{ ...facts, hasMergeBase: false }])).toContain("default branch main; no dev branch. These facts override any rule above that names dev: branch from origin/main and open the PR into main unless the brief's execution contract names another base branch.");
   expect(footerDoneRules(lane, undefined, rules, [facts])).toBe(footerDoneRules(lane, undefined, rules));
   expect(footer(lane, undefined, rules, undefined, [{ ...facts, hasCi: false }])).toContain("Repo facts for acme/app");
   const none = "- This lane's Done names no PR: the PR, merge and CI rules above do not apply to it; open no PR.";

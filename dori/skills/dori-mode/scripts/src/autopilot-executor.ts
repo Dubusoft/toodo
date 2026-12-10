@@ -12,7 +12,7 @@ import { laneReportFile, missingLaneFiles } from "./lane-files.ts";
 import { admitLaunch, createLaunchWorktree, type LaunchOutcome, placeLaunch, type PlacedLaunch } from "./launch-service.ts";
 import { type Observed, type Operation, type OperationSpec, type OperationStore, perform, plan, reconcile, settleOperation } from "./operations.ts";
 import type { Lane } from "./registry.ts";
-import { type RepoFacts, readRepoFacts } from "./repo-facts.ts";
+import { type RepoFacts, readRepoFacts, repoBase } from "./repo-facts.ts";
 import { dequeueLaunch, launchQueue, type QueuedLaunch } from "./routing.ts";
 import { ensureRunnerSubdir } from "./runner/fs-safety.ts";
 import { runnerWorktreeRoot } from "./runner/hub.ts";
@@ -161,8 +161,11 @@ const prepare = async (deps: ExecutorDeps, taskId: number, attempt: number) => {
   if (planned.kind === "review") return planned;
   const reasons: string[] = [];
   // A repo without the merge base runs on its default branch; the supervisor then never merges its PR (the owner does).
+  // A feature base the task chose (planTask already refused deployment branches) is merged by the owner too, so the
+  // mismatch applies only to the repo's own base.
   const { base } = planned.contract;
-  if (base !== deps.ciMergeBase && !(repoFacts && !repoFacts.hasMergeBase && base === repoFacts.defaultBranch)) reasons.push("merge-base-mismatch");
+  const ownBase = repoFacts ? repoBase(repoFacts) : deps.config.mergeBase;
+  if (base === ownBase && base !== deps.ciMergeBase && !(repoFacts && !repoFacts.hasMergeBase && base === repoFacts.defaultBranch)) reasons.push("merge-base-mismatch");
   if (!task.autopilot) reasons.push("not-flagged");
   if (!task.refs.some((ref) => OWNER_REF.test(ref))) reasons.push("owner-ref-missing");
   if (!task.criteria.length) reasons.push("criteria-missing");
