@@ -1349,7 +1349,7 @@ function LaneGraph({ id, layout, fill }: { id: string; layout: GraphLayout; fill
       ref={box}
       // The height inside the border, where React Flow draws: the panel's own, or the least of one that fills its room.
       style={fill ? { minHeight: panelHeight(layout, width ?? 0, focus) } : { height }}
-      className={cn("relative box-content overflow-hidden rounded-md border", fill && "flex-1")}
+      className={cn("relative box-content overflow-hidden border-t", fill && "flex-1")}
     >
       <div aria-hidden className="size-full">
         {width !== null && (
@@ -1444,6 +1444,9 @@ function HeadingEnd({ control, label, children }: { control: PanelControl | null
  * its panel, those waves, or that run's box, are kept in view. With no runs, the line says how many of the subagents
  * run, out of how many, instead, and their box is kept in view. The graph folds away under its heading, which keeps
  * that line.
+ * Like the lane's terminal beside it (`ScreenSection` in `lane-view.tsx`), the workflow is one window: a bordered box
+ * whose title bar holds that heading's line over the graph. It keeps the app's theme rather than the terminal's dark
+ * one, so the graph's boxes and badges read as they do elsewhere in the app.
  * Filling (`fill`), as the lane's view has it while its workflow takes the view's room (`LaneView`), it takes the
  * height it is given while the graph is open, and the graph's panel takes all of it the heading leaves. Where the
  * lane's view lets its workflow be maximized (`usePanelControl`), the heading's line ends with the button that does
@@ -1465,12 +1468,17 @@ export function LaneDag({ dag, fill = false }: { dag: SupervisorLaneDag; fill?: 
   return (
     <div
       className={cn(
-        "flex min-w-0 flex-col gap-2",
+        // Clipped to its rounded border without becoming a scroll container (`overflow-clip`), so that it keeps the
+        // height of its content and a graph taller than the room scrolls with the room rather than being cut off.
+        "flex min-w-0 flex-col overflow-clip rounded-md border",
         // The fold's box (`Collapse`), last, takes the room the heading leaves, so that the graph's panel can.
         filled && "flex-1 [&>:last-child]:flex [&>:last-child]:flex-1 [&>:last-child]:flex-col",
       )}
     >
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1" {...headingToggle(control)}>
+      <div
+        className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 bg-muted px-2 py-1"
+        {...headingToggle(control)}
+      >
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <FoldHeading
             title={focused === null ? s.title : t.title}
