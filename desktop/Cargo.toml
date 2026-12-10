@@ -3,6 +3,7 @@ name = "toodo-desktop"
 # Never read: the app's version comes from the repository's package.json (tauri.conf.json "version").
 version = "0.0.0"
 description = "The Toodo desktop shell for Windows, macOS, and Linux"
+license = "MIT"
 edition = "2024"
 publish = false
 

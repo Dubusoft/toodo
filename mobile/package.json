@@ -1,6 +1,7 @@
 {
   "name": "toodo-mobile",
   "version": "1.0.1",
+  "license": "MIT",
   "private": true,
   "description": "Capacitor 8 shell (iOS and Android) for the bundled Toodo web app",
   "scripts": {
