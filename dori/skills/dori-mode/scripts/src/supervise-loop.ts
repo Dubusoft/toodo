@@ -734,6 +734,10 @@ export const supervise = async (
     const tellLanesLanguage = async (language: string | undefined): Promise<void> => {
       for (const lane of await deps.registry.open()) {
         if (lane.webManual) continue;
+        if (lane.ownerTakeover) {
+          console.error(`LANE_LANGUAGE_SKIPPED ${lane.key}: the owner took it over in the web terminal; tell it the new language with dori lane send ${lane.key} after the owner releases it`);
+          continue;
+        }
         try {
           console.error(`LANE_LANGUAGE_SENT ${lane.key} ${await deps.ops.send(lane, laneLanguageChange(language), { refuseWhileAsking: true })}`);
         } catch (e) {

@@ -1,5 +1,6 @@
 {
   "name": "toodo-desktop",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "scripts": {

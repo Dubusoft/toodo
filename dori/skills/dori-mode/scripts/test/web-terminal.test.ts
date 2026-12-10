@@ -10,7 +10,7 @@ import { laneOps } from "../src/lane-ops.ts";
 import { Registry, type Lane } from "../src/registry.ts";
 import { HC_INITIAL_CREDIT, HcTerminalConnection } from "../src/runtime/hc-terminal.ts";
 import { watchRunnerScreen } from "../src/runner-screen-watch.ts";
-import { WebTerminals } from "../src/web-terminal.ts";
+import { clearOwnerTakeovers, WebTerminals } from "../src/web-terminal.ts";
 
 // Separate process speaking hc's captured wire contract, including paint before
 // the attach reply and multiple frames in the same write.
@@ -77,9 +77,9 @@ for await (const bytes of Bun.stdin.stream()) {
         if (rpc.method !== "terminal.attach" || typeof observe !== "boolean" ||
             rpc.params.history !== (wheel ? 0 : ${LANE_TERMINAL_SCROLLBACK_LINES}) ||
             (wheel && rpc.params.resumed !== true) ||
-            (mode === "observe-only" && !observe) ||
+            (mode === "observe-only" && !observe && !wheel) ||
             (observe && (rpc.params.resize_notifications !== true || rpc.params.resumed !== true ||
-              rpc.params.cols !== 80 || rpc.params.rows !== 24))) process.exit(4);
+              !Number.isInteger(rpc.params.cols) || !Number.isInteger(rpc.params.rows)))) process.exit(4);
       }
       const result = get ? (mode === "wrong-label" ? {...facts, labels: {}} : facts)
         : {channel: 7, terminal: mode === "changed-label" ? {...facts, labels: {}} :
@@ -106,7 +106,7 @@ for await (const bytes of Bun.stdin.stream()) {
         process.stdout.write(Buffer.concat([paint, reply, secondPaint.subarray(0, 4)]));
       }
     } else if (ch === 7) {
-      if (wheel) tell({ kind, text: data.toString() });
+      if (wheel || kind === 3 || kind === 0) tell({ kind, text: data.toString(), ...(kind === 3 ? { size: [data.readUInt16LE(0), data.readUInt16LE(2)] } : {}) });
       if (kind === 2) process.exit(0);
       if (wheel) continue;
       if (observe && (kind === 0 || kind === 3)) process.exit(5);
@@ -145,7 +145,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-const setup = async (options: { lane?: Lane; mode?: string; binding?: string; now?: () => number; address?: string; laneEnded?: (key: string, task: number) => Promise<boolean> } = {}) => {
+const setup = async (options: { lane?: Lane; mode?: string; binding?: string; now?: () => number; address?: string; laneEnded?: (key: string, task: number) => Promise<boolean>; log?: (line: string) => void } = {}) => {
   const address = options.address ?? "t7";
   const dir = mkdtempSync(join(tmpdir(), "dori-web-terminal-"));
   dirs.push(dir);
@@ -164,7 +164,7 @@ const setup = async (options: { lane?: Lane; mode?: string; binding?: string; no
   // `hold` delays a connection the test is not ready for; `connections` are the opened connections in order.
   const control: { hold?: () => Promise<void> } = {};
   const connections: HcTerminalConnection[] = [];
-  type Report = { attach?: { cols: number; rows: number }; kind?: number; text?: string };
+  type Report = { attach?: { cols: number; rows: number }; kind?: number; text?: string; size?: number[] };
   const reports: Report[] = [];
   const reportListeners = new Set<() => void>();
   const partial = new WeakMap<object, string>();
@@ -197,6 +197,7 @@ const setup = async (options: { lane?: Lane; mode?: string; binding?: string; no
   const terminals = new WebTerminals({
     registry, ops, now: options.now ?? Date.now, hcMachine: () => options.binding,
     laneEnded: options.laneEnded ?? (async () => false),
+    ...(options.log ? { log: options.log } : {}),
     connect: async (machine) => {
       connects++;
       machines.push(machine);
@@ -267,14 +268,80 @@ test("confirmed disappearance closes the writer and watcher once and reports one
   expect(ended).toEqual([[manual.key, 42]]);
 });
 
-test("an autopilot lane cannot start transport, take a writer, write DATA or resize", async () => {
-  const f = await setup({ lane: { ...manual, webManual: undefined } });
+// An autopilot lane: the same hc terminal as the fixture, opened by the supervisor instead of the owner.
+const autopilot: Lane = { ...manual, webManual: undefined, manualRequest: undefined, task: 2535 };
+// Collects the takeover log lines and resolves `released` on the first release line.
+const takeoverLog = () => {
+  const lines: string[] = [];
+  const released = Promise.withResolvers<void>();
+  const log = (line: string) => {
+    lines.push(line);
+    if (line.startsWith("LANE_OWNER_RELEASED") || line.startsWith("LANE_OWNER_RELEASE_FAILED")) released.resolve();
+  };
+  return { lines, released: released.promise, log };
+};
+
+test("the owner's writer takes over an autopilot lane until it detaches", async () => {
+  const log = takeoverLog();
+  const f = await setup({ lane: autopilot, log: log.log, now: () => 1_000_000 });
+  expect(await f.terminals.handle({ op: "check", laneKey: manual.key })).toEqual({ ok: true, gen: 9 });
+  expect((await f.registry.read(manual.key))?.ownerTakeover).toBeUndefined();
+  expect(text(await f.open())).toBe("\u20ac paint");
+  expect((await f.registry.read(manual.key))?.ownerTakeover).toEqual({ since: new Date(1_000_000).toISOString(), lease: attach.lease });
+  const echo = f.next((event) => event.type === "data");
+  expect(await f.input(1, "typed")).toEqual({ ok: true });
+  expect(JSON.parse(text(await echo)).text).toBe("typed");
+  expect(await f.terminals.handle({ op: "close", lease: attach.lease })).toEqual({ ok: true });
+  await log.released;
+  const released = await f.registry.read(manual.key);
+  expect(released?.ownerTakeover).toBeUndefined();
+  // Its silence counts from the release, not from before the takeover.
+  expect(released?.lastReplyAt).toBe(1_000_000);
+  expect(log.lines.map((line) => line.split(" ")[0])).toEqual(["LANE_OWNER_TAKEOVER", "LANE_OWNER_RELEASED"]);
+});
+
+test("a lease's release never clears a takeover recorded by another lease", async () => {
+  const log = takeoverLog();
+  const f = await setup({ lane: autopilot, log: log.log });
+  await f.open();
+  await f.registry.patch(manual.key, { ownerTakeover: { since: "2026-12-09T00:00:00.000Z", lease: "newer" } });
+  expect(await f.terminals.handle({ op: "close", lease: attach.lease })).toEqual({ ok: true });
+  await log.released;
+  expect((await f.registry.read(manual.key))?.ownerTakeover).toEqual({ since: "2026-12-09T00:00:00.000Z", lease: "newer" });
+});
+
+test.each([
+  ["a review lane", { ...autopilot, review: true as const }],
+  ["a lane without an hc terminal", { ...autopilot, pane: undefined }],
+  ["a recovering lane", { ...autopilot, recoveryPending: true }],
+])("%s cannot be taken over, nor write DATA or resize", async (_, lane) => {
+  const f = await setup({ lane });
   expect(await f.terminals.handle({ op: "check", laneKey: manual.key })).toMatchObject({ ok: false, code: "not-eligible" });
   expect(await f.terminals.handle(attach)).toMatchObject({ ok: false, code: "not-eligible" });
   expect(await f.input(1, "x")).toMatchObject({ ok: false, code: "stale" });
   expect(await f.terminals.handle({ op: "resize", lease: attach.lease, seq: 1, cols: 90, rows: 30 }))
     .toMatchObject({ ok: false, code: "stale" });
   expect(f.connects()).toBe(0);
+  expect((await f.registry.read(manual.key))?.ownerTakeover).toBeUndefined();
+});
+
+test("a web-manual lane's writer records no takeover", async () => {
+  const f = await setup();
+  await f.open();
+  expect((await f.registry.read(manual.key))?.ownerTakeover).toBeUndefined();
+});
+
+test("clearOwnerTakeovers releases every takeover a previous worker left", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "dori-web-terminal-"));
+  dirs.push(dir);
+  const registry = new Registry(dir);
+  await registry.write({ ...autopilot, key: "ap-1-1", ownerTakeover: { since: "2026-12-09T00:00:00.000Z", lease: "old" }, lastReplyAt: 5 });
+  await registry.write({ ...autopilot, key: "ap-2-1" });
+  expect(await clearOwnerTakeovers(registry, 77)).toEqual(["ap-1-1"]);
+  const cleared = await registry.read("ap-1-1");
+  expect(cleared?.ownerTakeover).toBeUndefined();
+  expect(cleared?.lastReplyAt).toBe(77);
+  expect((await registry.read("ap-2-1"))?.version).toBe(1);
 });
 
 test.each(["wrong-label", "changed"])("refuses unverifiable hc identity (%s) without posting paint", async (mode) => {
@@ -388,8 +455,7 @@ test("watches an autopilot lane without attestation and emits sizes before their
   expect(await f.terminals.handle({ op: "credit", lease: watch.lease, through: 14 })).toEqual({ ok: true });
   expect(await f.terminals.handle({ op: "input", lease: watch.lease, seq: 1, bytes: new Uint8Array([120]) }))
     .toMatchObject({ ok: false, code: "stale" });
-  expect(await f.terminals.handle({ op: "resize", lease: watch.lease, seq: 1, cols: 90, rows: 30 }))
-    .toMatchObject({ ok: false, code: "stale" });
+  expect(await f.terminals.handle({ op: "resize", lease: watch.lease, seq: 1, cols: 90, rows: 30 })).toEqual({ ok: true });
   f.terminals.closeAll();
   expect(f.output.at(-1)).toEqual({ type: "end", lease: watch.lease, reason: "lost" });
 });
@@ -439,7 +505,7 @@ test("watches a remote autopilot lane through the bound hc machine", async () =>
   const paint = bound.next((event) => text(event) === "replacement");
   expect(await bound.terminals.handle(watch)).toEqual({ ok: true });
   await paint;
-  expect(bound.machines).toEqual(["mini"]);
+  expect(bound.machines).toEqual(["mini", "mini"]);
 });
 
 const screenSetup = async (lane: Lane = { ...manual, runner: "remote", webManual: undefined, task: undefined }) => {
@@ -606,15 +672,15 @@ const watchAlternate = async (f: Setup, request: Omit<typeof watch, "lease"> & {
 };
 const wheelData = (reports: Setup["reports"]) => reports.filter((report) => report.kind === 0).map((report) => report.text);
 
-test("scrolls a watch switched to the alternate screen across two chunks through one wheel-only attach at the pane size", async () => {
+test("scrolls a watch switched to the alternate screen across two chunks through one watch control at the room size", async () => {
   const f = await setup({ mode: "alt" });
   await watchAlternate(f);
   expect(await f.terminals.handle(scroll(-3))).toEqual({ ok: true });
   expect(await f.terminals.handle(scroll(2))).toEqual({ ok: true });
   await f.reported((reports) => wheelData(reports).length === 2);
   expect(wheelData(f.reports)).toEqual([wheelUp.repeat(3), wheelDown.repeat(2)]);
-  // Attached once, at the size hc last notified (not the browser's 80x24), and never resized.
-  expect(f.reports.filter((report) => report.attach)).toEqual([{ attach: { cols: 101, rows: 33 } }]);
+  // Scrolling does not change the size set by the room.
+  expect(f.reports.filter((report) => report.attach)).toEqual([{ attach: { cols: 80, rows: 24 } }]);
   expect(f.reports.some((report) => report.kind === 3)).toBe(false);
   expect(f.connects()).toBe(2);
 });
@@ -625,7 +691,7 @@ test("refuses to scroll a watch whose pane shows the main screen", async () => {
   expect(await f.terminals.handle(watch)).toEqual({ ok: true });
   await painted;
   expect(await f.terminals.handle(scroll(-1))).toMatchObject({ ok: false, code: "not-eligible" });
-  expect(f.connects()).toBe(1);
+  expect(f.connects()).toBe(2);
 });
 
 test("a lane's manual writer turns the wheel for its watches, and a writer lease cannot scroll", async () => {
@@ -644,23 +710,27 @@ test.each([0, 1.5, Number.NaN, LANE_WATCH_SCROLL_MAX_LINES + 1, -LANE_WATCH_SCRO
     const f = await setup({ mode: "alt" });
     await watchAlternate(f);
     expect(await f.terminals.handle(scroll(lines))).toMatchObject({ ok: false, code: "unavailable" });
-    expect(f.connects()).toBe(1);
+    expect(f.connects()).toBe(2);
   },
 );
 
-test("refuses a scroll as busy while the lane's scroller is still opening", async () => {
+test("a writer reservation cancels a watch control still opening", async () => {
   const f = await setup({ mode: "alt" });
-  await watchAlternate(f);
   const entered = Promise.withResolvers<void>();
   const gate = Promise.withResolvers<void>();
-  f.control.hold = () => { entered.resolve(); return gate.promise; };
-  const first = f.terminals.handle(scroll(-LANE_WATCH_SCROLL_MAX_LINES));
+  f.control.hold = async () => {
+    if (f.connects() === 2) { entered.resolve(); await gate.promise; }
+  };
+  const watching = f.terminals.handle(watch);
   await entered.promise;
-  expect(await f.terminals.handle(scroll(-1))).toMatchObject({ ok: false, code: "busy" });
+  const writerConnected = Promise.withResolvers<void>();
+  f.control.hold = async () => { writerConnected.resolve(); };
+  const writing = f.terminals.handle(attach);
+  await writerConnected.promise;
   gate.resolve();
-  expect(await first).toEqual({ ok: true });
-  await f.reported((reports) => wheelData(reports).length === 1);
-  expect(wheelData(f.reports)).toEqual([wheelUp.repeat(LANE_WATCH_SCROLL_MAX_LINES)]);
+  expect(await watching).toEqual({ ok: true });
+  expect(await writing).toEqual({ ok: true });
+  expect(f.reports.filter(report => report.attach)).toEqual([]);
 });
 
 test("closes the lane's scroller when its last watch ends", async () => {
@@ -668,7 +738,7 @@ test("closes the lane's scroller when its last watch ends", async () => {
   await watchAlternate(f);
   await watchAlternate(f, { ...watch, lease: "second" });
   expect(await f.terminals.handle(scroll(-1))).toEqual({ ok: true });
-  const scroller = f.connections[2];
+  const scroller = f.connections[1];
   if (!scroller) throw new Error("The scroll opened no hc connection");
   let ended = false;
   scroller.onEnd(() => { ended = true; });
@@ -676,4 +746,35 @@ test("closes the lane's scroller when its last watch ends", async () => {
   expect(ended).toBe(false);
   expect(await f.terminals.handle({ op: "close", lease: "second" })).toEqual({ ok: true });
   expect(ended).toBe(true);
+});
+
+test("only the last settled watch sizes the pane, with RESIZE frames and no DATA; a released writer keeps its size", async () => {
+  const f = await setup();
+  const phone = { ...watch, lease: "phone", cols: 42, rows: 36 };
+  expect(await f.terminals.handle(watch)).toEqual({ ok: true });
+  expect(await f.terminals.handle(phone)).toEqual({ ok: true });
+  const resize = (lease: string, seq: number, cols: number, rows: number) => f.terminals.handle({ op: "resize", lease, seq, cols, rows });
+  const expectSize = (cols: number, rows: number) => f.reported(reports => reports.some(r => r.size?.[0] === cols && r.size[1] === rows));
+  await expectSize(42, 36);
+  expect(await Promise.all([resize(watch.lease, 1, 95, 30), resize(phone.lease, 1, 49, 40)])).toEqual([{ ok: true }, { ok: true }]);
+  await expectSize(49, 40);
+  expect(await f.terminals.handle({ ...attach, cols: 112, rows: 45 })).toEqual({ ok: true });
+  await expectSize(112, 45);
+  expect(await resize(phone.lease, 2, 41, 26)).toEqual({ ok: true });
+  expect(await resize(attach.lease, 1, 125, 48)).toEqual({ ok: true });
+  await expectSize(125, 48);
+  const writerConnection = f.connections.at(-1);
+  let detached = false;
+  writerConnection?.onEnd(() => { detached = true; });
+  expect(await f.terminals.handle({ op: "close", lease: attach.lease })).toEqual({ ok: true });
+  expect(detached).toBe(false);
+  expect(await f.input(2, "revoked input")).toMatchObject({ ok: false, code: "stale" });
+  expect(await resize(watch.lease, 2, 101, 34)).toEqual({ ok: true });
+  await expectSize(101, 34);
+  expect(f.reports.flatMap(r => r.attach ? [r.attach] : [])).toEqual([{ cols: 80, rows: 24 }]);
+  expect(f.reports.flatMap(r => r.size ? [r.size] : [])).toEqual([[42, 36], [49, 40], [112, 45], [125, 48], [101, 34]]);
+  expect(wheelData(f.reports)).toEqual([]);
+  await f.terminals.handle({ op: "close", lease: phone.lease });
+  await f.terminals.handle({ op: "close", lease: watch.lease });
+  expect(detached).toBe(true);
 });

@@ -176,6 +176,21 @@ describe("supervisor status", () => {
     };
     expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, withDag(dag))).status).toBe(200);
     expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, withDag({ ...dag, runs: "invalid" }))).status).toBe(400);
+    const task = { id: "st_1", label: "Probe", state: "running", createdAt: "2026-12-08T01:00:00.000Z", category: "quick", model: "Claude X" };
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, withDag({ ...dag, tasks: [task] }))).status).toBe(200);
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, withDag({ ...dag, tasks: [{ id: "st_1" }] }))).status).toBe(400);
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, withDag({ ...dag, tasks: Array(13).fill(task) }))).status).toBe(400);
+    const totals = { turns: 24, toolCalls: 70, costUsd: 1.5 };
+    const withTotals = (extra: unknown) => ({
+      ...dag,
+      runs: [{ ...dag.runs[0]!, nodes: [{ ...dag.runs[0]!.nodes[0]!, ...totals, ...(extra as object) }] }],
+      tasks: [{ ...task, ...totals, ...(extra as object) }],
+    });
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, withDag(withTotals({})))).status).toBe(200);
+    for (const bad of [{ turns: "24" }, { toolCalls: 1.5 }, { costUsd: -1 }, { costUsd: "1" }]) {
+      expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, withDag(withTotals(bad)))).status).toBe(400);
+      expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, withDag({ ...dag, tasks: [{ ...task, ...bad }] }))).status).toBe(400);
+    }
     expect(
       (await server.send("PUT", "/mcp/supervisor-status", AGENT, withDag({
         ...dag,
@@ -187,6 +202,14 @@ describe("supervisor status", () => {
   test("a lane may be marked webManual, only as true", async () => {
     const server = await start();
     const marked = (webManual: unknown) => ({ ...snapshot(1), lanes: [{ ...snapshot(1).lanes[0]!, webManual }] });
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, marked(true))).status).toBe(200);
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, marked(false))).status).toBe(400);
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, marked("yes"))).status).toBe(400);
+  });
+
+  test("a lane may be marked taken over, only as true", async () => {
+    const server = await start();
+    const marked = (takeover: unknown) => ({ ...snapshot(1), lanes: [{ ...snapshot(1).lanes[0]!, takeover }] });
     expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, marked(true))).status).toBe(200);
     expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, marked(false))).status).toBe(400);
     expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, marked("yes"))).status).toBe(400);

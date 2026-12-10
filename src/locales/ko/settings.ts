@@ -700,6 +700,20 @@ export const settings: Partial<Messages["settings"]> = {
     savedApplied: "저장했습니다. 러너가 재시작 없이 바로 적용합니다.",
     machineOnly: "그 컴퓨터에서 dori runner setup으로만 바꿉니다.",
     machineOnlyKeys: (count: number) => `그 컴퓨터에서만 바꾸는 키 (${count})`,
+    omoModels: {
+      title: "카테고리별 AI 모델",
+      listOf: (machine: string) => `${machine}의 AI 모델 카테고리`,
+      loading: "카테고리와 이 컴퓨터에서 쓸 수 있는 모델을 묻는 중입니다. 시간이 좀 걸릴 수 있습니다...",
+      intro: "AI 에이전트 도구가 작업을 맡길 때 카테고리마다 쓰는 모델입니다. 설정하지 않은 카테고리는 도구의 기본값을 씁니다.",
+      where: "{path}. 저장하면 그 카테고리의 모델만 바꾸고, 바꾸기 전 파일의 사본을 같은 폴더에 남깁니다.",
+      absent: "파일이 아직 없습니다. 모델을 저장하면 파일이 만들어집니다.",
+      added: "이 파일의 다른 카테고리",
+      reasoning: "추론 수준",
+      defaultLevel: "기본값",
+      reasoningNeedsModel: "먼저 모델을 고르세요.",
+      fallbacks: (count: number) => `파일에는 이 카테고리의 대체 모델이 ${count}개 더 있습니다. 여기서 저장하면 목록 전체가 위의 모델로 바뀝니다.`,
+      saved: "저장했습니다.",
+    },
     runnerAdded: (label: string) => `${label}에 러너를 설치했습니다. 이 서버가 연결하면 목록에 나타납니다.`,
     add: {
       remoteNeeded:

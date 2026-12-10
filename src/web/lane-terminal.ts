@@ -3,11 +3,12 @@
  * them, the owner's control of such a lane's terminal, and the watch-only view of any working lane's terminal. Start
  * asks the server to open a manual lane for a planned task (`POST /api/tasks/:id/manual-start`), and End lane to close
  * one for good (`POST /api/lanes/:key/end`): its agent stops and its task pauses, its work kept. Taking control
- * reserves the terminal's one writer (`POST /api/lanes/:key/terminal`), and watching opens a viewer that never types or
- * resizes (`POST /api/lanes/:key/terminal/watch`); either lease's single-use ticket opens the terminal's output as
- * server-sent events (`GET`, the ticket in a header, never in the address); input, resizes, credit for rendered output
- * and the close go to the lease's action route (`POST /api/lanes/:key/terminal/:lease/actions`), a watch taking only
- * credit, scrolls of the agent's own history on the alternate screen, and the close. Every request is signed in (`apiRequest`), and a refused one throws with the server's reason.
+ * reserves the terminal's one writer (`POST /api/lanes/:key/terminal`), and watching opens a viewer that never types
+ * (`POST /api/lanes/:key/terminal/watch`); either lease's single-use ticket opens the terminal's output as server-sent
+ * events (`GET`, the ticket in a header, never in the address); input, resizes, credit for rendered output and the
+ * close go to the lease's action route (`POST /api/lanes/:key/terminal/:lease/actions`), a watch taking only resizes
+ * (ignored while a writer holds the lane), credit, scrolls of the agent's own history on the alternate screen, and the
+ * close. Every request is signed in (`apiRequest`), and a refused one throws with the server's reason.
  */
 import {
   LANE_TERMINAL_INPUT_MAX_BYTES,
@@ -61,8 +62,9 @@ export async function openLaneTerminal(key: string, size: LaneTerminalOpen): Pro
 }
 
 /**
- * Opens a watch-only viewer of lane `key`'s terminal for a view of `size`, which the terminal keeps its own size
- * against: the stream reports that size instead. The lease's ticket opens its stream as a writer's does.
+ * Opens a watch-only viewer of lane `key`'s terminal for a view of `size`, which the terminal is fitted to unless a
+ * writer holds the lane; the stream reports the terminal's size. The lease's ticket opens its stream as a writer's
+ * does.
  */
 export async function openLaneWatch(key: string, size: LaneTerminalOpen): Promise<LaneTerminalLease> {
   return (await (await post(`${terminalPath(key)}/watch`, size)).json()) as LaneTerminalLease;
@@ -118,7 +120,8 @@ type Queued = { type: "input"; bytes: Uint8Array } | { type: "resize"; cols: num
  * `INPUT_BATCH_MS` (or while a request is out) goes in one `input` of at most `LANE_TERMINAL_INPUT_MAX_BYTES`, and a
  * resize replaces one not sent yet. Credit for rendered output goes on its own, one request at a time with the newest
  * offset. A send that fails is not retried, since the server may have applied it: the session stops and `onFailure`
- * is told, once, and control has to be taken afresh. A watch lease uses only `rendered`, `scroll` and `close`.
+ * is told, once, and control has to be taken afresh. A watch lease uses only `resize`, `rendered`, `scroll` and
+ * `close`.
  */
 export class LaneTerminalSession {
   readonly #queue: Queued[] = [];

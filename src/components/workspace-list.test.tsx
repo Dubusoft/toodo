@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render as renderInto, screen, within } from "@testing-library/react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkspaceList, WorkspaceLoadError } from "@/components/workspace-list";
-import type { Task, Workspace } from "@/lib/bindings";
+import type { Task, TaskId, Workspace } from "@/lib/bindings";
 import type { SupervisorLane, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 
 const mutation = { mutate: vi.fn(), isPending: false, isError: false };
@@ -223,6 +223,38 @@ describe("Workspace list", () => {
     const paused = screen.getByRole("button", { name: "Show lane b" });
     expect(within(paused).getByText("Paused")).toBeInTheDocument();
     expect(within(paused).queryByRole("img", { name: "Working" })).toBeNull();
+  });
+
+  it("marks the lane being viewed, by its key or by its task, as current and no other", () => {
+    workspaces = [{ id: 1, name: "toodo", description: null, repository: null, machine: "local", archivedAt: null }];
+    tasks = [{ id: 10, workspaceId: 1 }, { id: 11, workspaceId: 1 }] as Task[];
+    const lane = (key: string, task: number): SupervisorLane => ({
+      key, status: "paused", task, machine: "local", model: null, ageMin: 1, progress: null, screen: null,
+    });
+    snapshot = {
+      at: Date.now(),
+      status: [],
+      quota: null,
+      lanes: [lane("a", 10), lane("b", 11)],
+      machines: [{ label: "local", state: "connected", version: null, sample: null }],
+    };
+    const current = () => screen.queryAllByRole("button", { name: /^Show lane/ }).filter((b) => b.getAttribute("aria-current") === "true").map((b) => b.getAttribute("aria-label"));
+    const { rerender } = render(<WorkspaceList selectedId={null} onSelect={() => {}} onShowLane={() => {}} viewing={{ lane: "b" }} />);
+    expect(current()).toEqual(["Show lane b"]);
+
+    rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <WorkspaceList selectedId={null} onSelect={() => {}} onShowLane={() => {}} viewing={{ task: 10 as TaskId }} />
+      </QueryClientProvider>,
+    );
+    expect(current()).toEqual(["Show lane a"]);
+
+    rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <WorkspaceList selectedId={null} onSelect={() => {}} onShowLane={() => {}} />
+      </QueryClientProvider>,
+    );
+    expect(current()).toEqual([]);
   });
 
   it("shows each workspace with its repository reference", () => {

@@ -33,7 +33,7 @@ function cssOf(style: TerminalStyle): CSSProperties {
 type Fit = { readonly scale: number; readonly height: number; readonly wrap: number | null };
 
 /**
- * A lane's terminal lines as its terminal shows them: its colors and styles on the terminal's background, at the
+ * A lane's terminal lines as its terminal shows them: its font, colors and styles on the terminal's background, at the
  * terminal's width in cells, scaled down to the width it is given (and to most of the window's height) instead of
  * scrolling sideways. A screen too wide to stay readable that way is folded at the width that does, as a terminal
  * made that narrow would show it.
@@ -96,13 +96,13 @@ export function TerminalScreen({ screen, label }: { screen: SupervisorScreen; la
     <figure
       ref={frame}
       aria-label={label}
-      className="m-0 overflow-hidden rounded-md px-2 py-1.5"
+      className="m-0 overflow-hidden px-2 py-1.5"
       style={{ backgroundColor: TERMINAL_BACKGROUND, color: TERMINAL_FOREGROUND }}
     >
       <div style={fit === null ? undefined : { height: fit.height }}>
         <div
           ref={content}
-          className="origin-top-left font-mono text-xs leading-snug whitespace-pre"
+          className="origin-top-left font-terminal text-xs leading-snug whitespace-pre"
           style={{ width: `${width}ch`, ...(fit !== null && { transform: `scale(${fit.scale})` }) }}
         >
           {shown.map((row, index) => (

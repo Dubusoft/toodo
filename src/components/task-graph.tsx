@@ -1,8 +1,9 @@
 import { useI18n, useMessages } from "@/lib/i18n";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Bot, ChevronLeft, ChevronsLeft, Search, TriangleAlert } from "lucide-react";
 import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { Selector } from "@astryxdesign/core/Selector";
+import { Spinner } from "@astryxdesign/core/Spinner";
 import { ToggleButton, ToggleButtonGroup } from "@astryxdesign/core/ToggleButton";
 import { EmptyState } from "@/components/task-common";
 import {
@@ -34,6 +35,8 @@ import {
   sheetMinWidth,
   sheetShare,
   sheetWidth,
+  timelineRowBand,
+  type RowBand,
 } from "@/components/timeline/geometry";
 import { useDependencyEditing } from "@/components/timeline/use-dependency-editing";
 import { useHoverCard } from "@/components/timeline/use-hover-card";
@@ -158,6 +161,7 @@ export function TaskGraph({
   searchMatchId,
   onTaskShown,
   onNearPast,
+  loadingPast,
   renderDetail,
 }: {
   /** Tasks drawn on the timeline. */
@@ -189,6 +193,11 @@ export function TaskGraph({
    * tasks; left out when there are none to load.
    */
   onNearPast?: () => void;
+  /**
+   * Whether a page of the older tasks `onNearPast` asks for is loading, which a pill at the chart's
+   * past edge tells; left out when there are none to load.
+   */
+  loadingPast?: boolean;
   /** Details of the task selected on the timeline, with its actions. */
   renderDetail: (task: Task, navigation: SheetNavigation) => ReactNode;
 }) {
@@ -200,17 +209,28 @@ export function TaskGraph({
   const [year, setYear] = useState<number | null>(null);
   const colorMode = useThemePreference();
   const now = useNow();
-  const layout = layoutTimeline(tasks, { now, scale, period: year === null ? null : yearPeriod(year) });
-  const placed = new Set(layout.bars.map((bar) => bar.task.id));
-  const byId = new Map(allTasks.map((task) => [task.id, task]));
-  const dependencies = dependencyEdges(tasks).filter((edge) => placed.has(edge.source) && placed.has(edge.target));
-  const prerequisites = new Set(dependencies.map((edge) => edge.source));
+  // The layout and everything derived from it are kept between renders: with a thousand bars,
+  // laying them out and routing every line again for a hover card or a pan is what made it slow.
+  const layout = useMemo(
+    () => layoutTimeline(tasks, { now, scale, period: year === null ? null : yearPeriod(year) }),
+    [tasks, now, scale, year],
+  );
+  const placed = useMemo(() => new Set(layout.bars.map((bar) => bar.task.id)), [layout]);
+  const byId = useMemo(() => new Map(allTasks.map((task) => [task.id, task])), [allTasks]);
+  const dependencies = useMemo(
+    () => dependencyEdges(tasks).filter((edge) => placed.has(edge.source) && placed.has(edge.target)),
+    [tasks, placed],
+  );
+  const prerequisites = useMemo(() => new Set(dependencies.map((edge) => edge.source)), [dependencies]);
   // A deleted task is no longer selected. One that left the timeline through a filter, such as
   // a completed task, stays selected, so its details stay open.
   const selectedTask = byId.get(selectedTaskId ?? -1);
+  const selectedId = selectedTask?.id;
   // While a task on the timeline is selected, everything outside its dependency chain fades.
-  const chain = selectedTask === undefined || !placed.has(selectedTask.id) ? null : relatedTasks(tasks, selectedTask.id);
-  const inChain = (id: TaskId) => chain === null || chain.has(id);
+  const chain = useMemo(
+    () => (selectedId === undefined || !placed.has(selectedId) ? null : relatedTasks(tasks, selectedId)),
+    [tasks, placed, selectedId],
+  );
   const chart = `${scale}-${year ?? "all"}`;
   const searchBarId = searchMatchId !== undefined && placed.has(searchMatchId) ? searchMatchId : undefined;
   const viewport = useTimelineViewport<BarNode>({ layout, chart, onNearPast, searchBarId });
@@ -228,56 +248,125 @@ export function TaskGraph({
   });
   const { changeSelection } = selection;
 
-  const nodes: BarNode[] = layout.bars.map((bar) => ({
-    id: String(bar.task.id),
-    type: "bar",
-    domAttributes: { "aria-roledescription": m.details.graph.nodeRole },
-    position: { x: bar.x, y: rowsTop + bar.row * rowHeight + (rowHeight - barHeight) / 2 },
-    data: {
-      bar,
-      statusLabel: statusLabel(bar.task),
-      statusStyle: statusStyle(bar.task),
-      ready: ready(bar.task),
-      workspace: workspaceLabel(bar.task),
-      dimmed: dimmed.has(bar.task.id) || !inChain(bar.task.id),
-      waitingOn: waitingPrerequisites(bar.task, byId),
-      notAdopted:
-        bar.task.status === "planned" ? bar.task.dependsOn.filter((id) => isNotAdopted(byId.get(id))) : [],
-      hasDependents: prerequisites.has(bar.task.id),
-    },
-    selected: bar.task.id === selectedTask?.id,
-    deletable: false,
-    width: bar.width,
-    height: barHeight,
-  }));
-  const rowOfTask = new Map(layout.bars.map((bar) => [bar.task.id, bar.row]));
-  const edges: Edge[] = dependencies.map((edge) => {
-    const sourceRow = rowOfTask.get(edge.source);
-    const targetRow = rowOfTask.get(edge.target);
-    const related = inChain(edge.source) && inChain(edge.target);
-    // The lines of the selected task's chain stand out along with its bars.
-    const highlighted = chain !== null && related;
-    return {
-      id: edge.id,
-      source: String(edge.source),
-      target: String(edge.target),
-      type: "timeline",
-      ariaLabel: m.details.graph.edgeLabel(edge.source, edge.target),
-      domAttributes: { "aria-roledescription": m.details.graph.edgeRole },
-      selected: edits.selectedEdgeIds.has(edge.id),
-      deletable: edits.editable(edge.target),
-      markerEnd: highlighted
-        ? { type: MarkerType.ArrowClosed, color: "var(--foreground)", width: 8, height: 8 }
-        : { type: MarkerType.ArrowClosed },
-      style: highlighted ? highlightedEdgeStyle : related ? undefined : { opacity: 0.2 },
-      data: {
-        clearance:
-          sourceRow === undefined || targetRow === undefined
-            ? Infinity
-            : timelineEdgeClearance(layout.bars, sourceRow, targetRow),
-      },
-    };
-  });
+  // The node of every bar, one per bar in `layout.bars` order. Built once for what it shows, so
+  // a band change only picks among them and React Flow sees the same node objects again.
+  const allNodes = useMemo(
+    () =>
+      layout.bars.map(
+        (bar): BarNode => ({
+          id: String(bar.task.id),
+          type: "bar",
+          domAttributes: { "aria-roledescription": m.details.graph.nodeRole },
+          position: { x: bar.x, y: rowsTop + bar.row * rowHeight + (rowHeight - barHeight) / 2 },
+          data: {
+            bar,
+            statusLabel: statusLabel(bar.task),
+            statusStyle: statusStyle(bar.task),
+            ready: ready(bar.task),
+            workspace: workspaceLabel(bar.task),
+            dimmed: dimmed.has(bar.task.id) || (chain !== null && !chain.has(bar.task.id)),
+            waitingOn: waitingPrerequisites(bar.task, byId),
+            notAdopted:
+              bar.task.status === "planned" ? bar.task.dependsOn.filter((id) => isNotAdopted(byId.get(id))) : [],
+            hasDependents: prerequisites.has(bar.task.id),
+          },
+          selected: bar.task.id === selectedId,
+          deletable: false,
+          width: bar.width,
+          height: barHeight,
+        }),
+      ),
+    [layout, m, statusLabel, statusStyle, ready, workspaceLabel, dimmed, chain, byId, prerequisites, selectedId],
+  );
+  // Each line's rows and its clearance, which looks at every bar between its ends; routed again
+  // only when the bars or the lines change.
+  const routes = useMemo(() => {
+    const rowOfTask = new Map(layout.bars.map((bar) => [bar.task.id, bar.row]));
+    return dependencies.map((edge) => {
+      // Both ends have a row: `dependencies` keeps only the lines between placed tasks.
+      const sourceRow = rowOfTask.get(edge.source)!;
+      const targetRow = rowOfTask.get(edge.target)!;
+      return {
+        edge,
+        top: Math.min(sourceRow, targetRow),
+        bottom: Math.max(sourceRow, targetRow),
+        clearance: timelineEdgeClearance(layout.bars, sourceRow, targetRow),
+      };
+    });
+  }, [layout, dependencies]);
+  // The edge of every line, in `routes` order. Whether a line can be removed depends only on
+  // `tasks`, which `edits.editable` reads, so the edges are not rebuilt for a new `editable`.
+  const allEdges = useMemo(
+    () =>
+      routes.map(({ edge, clearance }): Edge => {
+        const related = chain === null || (chain.has(edge.source) && chain.has(edge.target));
+        // The lines of the selected task's chain stand out along with its bars.
+        const highlighted = chain !== null && related;
+        return {
+          id: edge.id,
+          source: String(edge.source),
+          target: String(edge.target),
+          type: "timeline",
+          ariaLabel: m.details.graph.edgeLabel(edge.source, edge.target),
+          domAttributes: { "aria-roledescription": m.details.graph.edgeRole },
+          selected: edits.selectedEdgeIds.has(edge.id),
+          deletable: edits.editable(edge.target),
+          markerEnd: highlighted
+            ? { type: MarkerType.ArrowClosed, color: "var(--foreground)", width: 8, height: 8 }
+            : { type: MarkerType.ArrowClosed },
+          style: highlighted ? highlightedEdgeStyle : related ? undefined : { opacity: 0.2 },
+          data: { clearance },
+        };
+      }),
+    [routes, chain, m, edits.selectedEdgeIds, tasks],
+  );
+
+  // The rows drawn (see `timelineRowBand`), reported by `RowBandTracker` as the view moves. Until
+  // it reports for the chart drawn, the band is the one the chart opens on.
+  const [trackedBand, setTrackedBand] = useState<(RowBand & { chart: string }) | null>(null);
+  const { first, last } =
+    trackedBand?.chart === chart
+      ? trackedBand
+      : timelineRowBand(viewport.opening().y, viewport.container.current?.clientHeight ?? 0);
+  function trackBand(band: RowBand) {
+    setTrackedBand((current) =>
+      current?.chart === chart && current.first === band.first && current.last === band.last
+        ? current
+        : { chart, ...band },
+    );
+  }
+  const crossesBand = (route: { top: number; bottom: number }) => route.top < last && route.bottom >= first;
+  // React Flow draws a line only when both its bars are drawn, so a line that crosses the band
+  // brings both of its bars along, however far off screen. Bars are not culled horizontally: a
+  // bar off screen to the left still pins its label to the panel's left edge.
+  const nodes = useMemo(() => {
+    const kept = new Set<TaskId>();
+    for (const route of routes) {
+      if (crossesBand(route)) {
+        kept.add(route.edge.source);
+        kept.add(route.edge.target);
+      }
+    }
+    // The bars a selection, a search, or a shown task pans to, and those the row keys move the
+    // focus to (the selected bar's neighbors, the first and last rows), which must exist before
+    // the view gets there.
+    const selectedRow = layout.bars.find((bar) => bar.task.id === selectedId)?.row;
+    const keptRows = new Set([0, layout.rows - 1]);
+    if (selectedRow !== undefined) {
+      keptRows.add(selectedRow - 1).add(selectedRow + 1);
+    }
+    for (const id of [selectedId, searchBarId, shownTaskId]) {
+      if (id !== undefined && id !== null) kept.add(id);
+    }
+    return allNodes.filter((_, index) => {
+      const { row, task } = layout.bars[index];
+      return (row >= first && row < last) || keptRows.has(row) || kept.has(task.id);
+    });
+  }, [allNodes, routes, layout, first, last, selectedId, searchBarId, shownTaskId]);
+  const edges = useMemo(
+    () => allEdges.filter((_, index) => crossesBand(routes[index])),
+    [allEdges, routes, first, last],
+  );
 
   // Like opening a task link, an exact ID search reaches beyond the selected year.
   useEffect(() => {
@@ -454,11 +543,32 @@ export function TaskGraph({
                 colorMode={colorMode}
                 proOptions={{ hideAttribution: true }}
               >
+                <RowBandTracker onChange={trackBand} />
                 <TimelineGrid layout={layout} />
                 <TimelineHeader layout={layout} now={now} />
               </ReactFlow>
             )}
           </div>
+          {loadingPast !== undefined && (
+            // Older tasks come in at the past edge, earlier in time and in the rows on top, so a page
+            // of them loading is told in the chart's top left corner, below the time axis, as the
+            // edit notice floats in the top right. It lets the pointer through, so the chart pans on
+            // under it. Like the list's loader, its status stays mounted, empty and without the pill,
+            // while more can be loaded, so screen readers hear each page start loading; the spinner
+            // is for the eye only.
+            <div
+              className={cn(
+                "pointer-events-none absolute left-2 flex max-w-[calc(100%-1rem)] items-center gap-1.5 text-xs text-muted-foreground",
+                loadingPast && "rounded-full border bg-card px-2.5 py-1 shadow-xs",
+              )}
+              style={{ top: axisHeight + 8, zIndex: 10 }}
+            >
+              {loadingPast && <Spinner size="sm" aria-hidden className="shrink-0" />}
+              <span role="status" className="truncate">
+                {loadingPast ? m.tasks.loadingOlder : ""}
+              </span>
+            </div>
+          )}
           {editNotice && (
             // Removing a selected line, confirming a new prerequisite, and their errors float over the
             // chart's top right, below the time axis and above its header, so they never push it down.
@@ -633,6 +743,18 @@ function UnplacedTasks({
       </ul>
     </aside>
   );
+}
+
+/**
+ * Reports the rows to draw as the view pans vertically or the panel is resized. Its selectors
+ * yield the band's ends, not the translation, so it renders only when the view crosses a chunk
+ * boundary, and it reports in a layout effect, so the new rows are drawn before that frame paints.
+ */
+function RowBandTracker({ onChange }: { onChange: (band: RowBand) => void }) {
+  const first = useStore((state) => timelineRowBand(state.transform[1], state.height).first);
+  const last = useStore((state) => timelineRowBand(state.transform[1], state.height).last);
+  useLayoutEffect(() => onChange({ first, last }), [first, last]);
+  return null;
 }
 
 /** Left and right ends, in flow coordinates, of the part of the timeline that is on screen. */

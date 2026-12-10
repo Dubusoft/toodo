@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, MessageCircle, Search, X } from "lucide-react";
+import { AgentAccountGate } from "@/components/agent-account-gate";
 import { IconButton } from "@/components/button";
 import { detailsSheet } from "@/components/details-sheet";
 import {
@@ -38,7 +39,7 @@ import { awaitsAnswer, taskChats, waitingThreads, type TaskChat } from "@/lib/ta
 import { useMessages } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { useCloseOnBack } from "@/lib/close-on-back";
-import { useNarrow } from "@/lib/narrow";
+import { belowLg, useNarrow } from "@/lib/narrow";
 import { bringToFront } from "@/lib/front-panel";
 import { showChat } from "@/web/activity";
 
@@ -73,7 +74,8 @@ function inModal(target: EventTarget | null): boolean {
  * From `md` up it is a popup above the floating button, and it stays open with a task's details,
  * floating over them like a sticky note with its own size and place (see `src/index.css`): it opens
  * on top, a pointer press or the focus inside the details brings them to the front, and one inside
- * the popup brings it back. On a phone it fills the screen. Narrower than `@2xl` it shows either the
+ * the popup brings it back. From `lg` up, once a task's lane view covers the popup with the details
+ * in front, `Chat` closes it instead. On a phone it fills the screen. Narrower than `@2xl` it shows either the
  * channels or one conversation.
  */
 function ChatPanel({
@@ -373,6 +375,7 @@ function ChatPanel({
                 onOpenWaiting={(waited) => select({ channel: waited.channelId, thread: waited.id })}
                 onShowTask={onShowTask}
               />
+              <AgentAccountGate active={open} />
               {(!listShown || columnShown) && (
                 <Conversation
                   key={`${JSON.stringify(place)} ${mentions}`}
@@ -398,7 +401,8 @@ function ChatPanel({
  * phone, where the chat fills the screen, the button is hidden then and the chat's own close button
  * closes it.
  * While threads wait on the owner's decision it rings in amber and carries a flag with their
- * count, which stays until they are answered; the chat never opens by itself.
+ * count, which stays until they are answered; the chat never opens by itself. From `lg` up it
+ * closes when a task's lane view and its details are brought in front of it, which hide it entirely.
  * The chat opens and closes with an animation. `open` is kept by the app so a clicked notification can open it too, at the channel
  * or thread in `target` (or the default room with a task mentioned), which `onTargetShown` reports the chat took.
  */
@@ -424,6 +428,23 @@ export function Chat({
   const button = useRef<HTMLButtonElement>(null);
   // On a phone the button is hidden while the chat is open, so closing the chat focuses it once it shows again.
   const refocus = useRef(false);
+  // From `lg` up a task's lane view and its details, in front, cover the whole popup, which would stay
+  // open but unseen: close it without moving the focus off the details just pressed.
+  const wide = !useNarrow(belowLg);
+  useEffect(() => {
+    if (!open || !wide) return;
+    const root = document.documentElement;
+    const closeIfCovered = () => {
+      if (root.dataset.frontPanel === "details" && document.querySelector('[data-lane-panel="view"]') !== null) {
+        onOpenChange(false);
+      }
+    };
+    closeIfCovered();
+    const observer = new MutationObserver(closeIfCovered);
+    observer.observe(root, { attributes: true, attributeFilter: ["data-front-panel"] });
+    observer.observe(document.body, { childList: true });
+    return () => observer.disconnect();
+  }, [open, wide, onOpenChange]);
   const close = () => {
     refocus.current = true;
     onOpenChange(false);

@@ -2,13 +2,26 @@ import { useEffect, useState, type ReactElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render as renderBare, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { LANE_SCROLLBACK } from "@/components/lane-xterm";
 import { LaneWatch } from "@/components/lane-watch";
 import { LoneLane, TaskWithLane } from "@/components/lane-view";
-import { commands, type LaneTerminalCloseReason, type ManualLaneEndReply, type ManualLaneStartReply, type Task, type TaskId } from "@/lib/bindings";
+import {
+  commands,
+  type ChatAttachment,
+  type LaneTerminalCloseReason,
+  type ManualLaneEndReply,
+  type ManualLaneStartReply,
+  type Task,
+  type TaskId,
+} from "@/lib/bindings";
 import { belowLg } from "@/lib/narrow";
-import { useStartTask } from "@/lib/queries";
-import type { SupervisorLane, SupervisorLaneStatus, SupervisorScreen, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
+import { useStartTask, useTaskAttachments } from "@/lib/queries";
+import type {
+  SupervisorLane,
+  SupervisorLaneDag,
+  SupervisorLaneStatus,
+  SupervisorScreen,
+  SupervisorStatusSnapshot,
+} from "@/lib/supervisor-status";
 import { en } from "@/locales/en";
 import { FakeTerminal, FakeWebglAddon } from "@/test/fake-xterm";
 import { useSupervisorStatus } from "@/web/supervisor-status";
@@ -49,6 +62,31 @@ function streamOf(snapshot: SupervisorStatusSnapshot): Response {
   );
 }
 
+/**
+ * The files attached to the task as the server lists them, and the content of each by id: none, unless a test saves a
+ * closed lane's workflow there as the supervisor does (`saveWorkflow`).
+ */
+const taskFiles: { list: ChatAttachment[]; contents: Record<number, string> } = { list: [], contents: {} };
+
+/** Saves `dag` on the task as file `id`, as the supervisor saves the workflow lane `laneKey` last reported as it closes. */
+function saveWorkflow(id: number, laneKey: string, dag: SupervisorLaneDag) {
+  const content = JSON.stringify(dag);
+  taskFiles.list.push({ id, name: `lane-dag-${laneKey}.json`, contentType: "application/json", size: content.length });
+  taskFiles.contents[id] = content;
+}
+
+/**
+ * Answers a request for the task's files, or for the content of one of them, from `taskFiles`, as a task's lane view
+ * reads its closed lanes' saved workflows; `undefined` for any other request.
+ */
+function taskFilesReply(path: string): Response | undefined {
+  if (path === "/api/rpc/list_task_attachments") return Response.json(taskFiles.list);
+  const id = /^\/api\/chat\/attachments\/(\d+)$/.exec(path)?.[1];
+  if (id === undefined) return undefined;
+  const content = taskFiles.contents[Number(id)];
+  return content === undefined ? new Response("Toodo API: not found.\n", { status: 404 }) : new Response(content);
+}
+
 type LaneScreen = SupervisorScreen | { error: string };
 
 const snapshot = (screen: LaneScreen = { text: "$ npm test" }, at = Date.now()): SupervisorStatusSnapshot => ({
@@ -80,8 +118,9 @@ function listed(status: SupervisorLaneStatus): SupervisorStatusSnapshot {
 }
 
 /**
- * Serves the status stream with `snapshot(screen)`, and refuses to let a lane be watched live, as a server that cannot
- * do so answers; returns the paths of the status requests and of the watches asked for.
+ * Serves the status stream with `snapshot(screen)` and the task's files (`taskFiles`), and refuses to let a lane be
+ * watched live, as a server that cannot do so answers; returns the paths of the status requests and of the watches
+ * asked for.
  */
 function followStatusRecordingPaths(screen?: LaneScreen, at?: number): { paths: string[]; watches: string[] } {
   const paths: string[] = [];
@@ -89,6 +128,8 @@ function followStatusRecordingPaths(screen?: LaneScreen, at?: number): { paths: 
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: string) => {
+      const files = taskFilesReply(path);
+      if (files !== undefined) return files;
       if (path.startsWith("/api/lanes/")) {
         watches.push(path);
         return new Response("Toodo API: not found.\n", { status: 404 });
@@ -119,8 +160,19 @@ function narrowWindow() {
   }));
 }
 
+/** Lays the window out as a phone's, below every breakpoint, where a lane's view shows one of its panels at a time. */
+function phoneWindow() {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query.startsWith("(max-width:"),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+}
+
 afterEach(() => {
   liveWatch.on = false;
+  taskFiles.list = [];
+  taskFiles.contents = {};
   vi.unstubAllGlobals();
   localStorage.clear();
 });
@@ -293,11 +345,12 @@ const startedLane: SupervisorLane = {
 
 /**
  * Signs in and serves the status stream, which starts with no lane and sends each snapshot `publish` is given; answers
- * task 7's web Start once `answer` is called, refuses a watch, grants control with a lease whose stream stays open until
- * `closeControl` closes it, and answers End lane with `ends` in turn, then as a lane that ended. Returns the control and
- * end requests made.
+ * task 7's web Start once `answer` is called, serves the task's files (`taskFiles`), refuses a watch, answers a request
+ * for control with `controls` in turn, then with a lease whose stream stays open, saying it attached on `readyControl`
+ * and closing on `closeControl`, and answers End lane with `ends` in turn, then as a lane that ended. Returns the
+ * control, action and end requests made.
  */
-function serveStart({ ends = [] }: { ends?: Response[] } = {}) {
+function serveStart({ ends = [], controls: replies = [] }: { ends?: Response[]; controls?: Response[] } = {}) {
   localStorage.setItem("toodo-server-token", "secret");
   const encoder = new TextEncoder();
   const streams = new Set<ReadableStreamDefaultController<Uint8Array>>();
@@ -307,6 +360,7 @@ function serveStart({ ends = [] }: { ends?: Response[] } = {}) {
   let answer!: (reply: Response) => void;
   const started = new Promise<Response>((resolve) => (answer = resolve));
   const controls: string[] = [];
+  const actions: { path: string; body: unknown }[] = [];
   const endings: { path: string; body: unknown }[] = [];
   let control: ReadableStreamDefaultController<Uint8Array> | undefined;
   vi.stubGlobal(
@@ -325,6 +379,8 @@ function serveStart({ ends = [] }: { ends?: Response[] } = {}) {
           }),
           { status: 200, headers: { "content-type": "text/event-stream" } },
         );
+      const files = taskFilesReply(path);
+      if (files !== undefined) return files;
       if (path.startsWith("/api/supervisor/status")) {
         return open((stream) => {
           streams.add(stream);
@@ -333,14 +389,17 @@ function serveStart({ ends = [] }: { ends?: Response[] } = {}) {
       }
       if (path === "/api/tasks/7/manual-start") return started;
       if (path.endsWith("/watch")) return new Response("Toodo API: not found.\n", { status: 404 });
-      if (path.endsWith("/actions")) return new Response(null, { status: 204 });
+      if (path.endsWith("/actions")) {
+        actions.push({ path, body: JSON.parse(String(init.body)) });
+        return new Response(null, { status: 204 });
+      }
       if (path.endsWith("/end")) {
         endings.push({ path, body: JSON.parse(String(init.body)) });
         return ends.shift() ?? Response.json({ outcome: "ended" } satisfies ManualLaneEndReply);
       }
       controls.push(`${init.method ?? "GET"} ${path}`);
       return init.method === "POST"
-        ? Response.json(LEASE)
+        ? (replies.shift() ?? Response.json(LEASE))
         : open((stream) => {
             control = stream;
           });
@@ -349,10 +408,15 @@ function serveStart({ ends = [] }: { ends?: Response[] } = {}) {
   return {
     answer,
     controls,
+    actions,
     endings,
     publish(next: SupervisorStatusSnapshot) {
       latest = next;
       for (const stream of streams) send(stream);
+    },
+    /** Says the control taken last attached, as the server does once its terminal is. */
+    readyControl() {
+      control?.enqueue(encoder.encode(`event: ready\ndata: ${JSON.stringify({ type: "ready" })}\n\n`));
     },
     /** Closes the stream of the control taken last as the server does, saying `reason`. */
     closeControl(reason: LaneTerminalCloseReason) {
@@ -561,18 +625,20 @@ function showStartedLane(ends?: Response[]) {
   return lane;
 }
 
+/** Gives jsdom the modal dialogs it lacks: Astryx AlertDialog opens its <dialog> with showModal. */
+function modalDialogs() {
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+    this.setAttribute("open", "");
+  };
+  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
+    this.removeAttribute("open");
+  };
+}
+
 describe("LaneView end of a web-manual lane", () => {
   // xterm.js loads with the first lane terminal shown; load it once here, outside any test's wait.
   beforeAll(() => Promise.all([import("@/components/lane-watch"), import("@/components/manual-terminal")]));
-  beforeAll(() => {
-    // jsdom has no modal dialogs; Astryx AlertDialog opens its <dialog> with showModal.
-    HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
-      this.setAttribute("open", "");
-    };
-    HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
-      this.removeAttribute("open");
-    };
-  });
+  beforeAll(modalDialogs);
 
   const ended = en.details.lane.controlEnded.ended;
 
@@ -630,6 +696,136 @@ describe("LaneView end of a web-manual lane", () => {
   });
 });
 
+/** `snapshot()` with lane ap-7-1 listed taken over, as while the owner types in it from some browser. */
+function takenOver(): SupervisorStatusSnapshot {
+  const shown = snapshot();
+  return { ...shown, lanes: shown.lanes.map((lane) => (lane.key === "ap-7-1" ? { ...lane, takeover: true } : lane)) };
+}
+
+/**
+ * Says whether the status lists lane ap-7-1 taken over, from a stream of its own opened before the lane's: once it says
+ * so of a snapshot, the lane's view has rendered that snapshot too (see `StartedStatus`).
+ */
+function TakeoverStatus() {
+  const { snapshot } = useSupervisorStatus(true, { watch: false });
+  const lane = snapshot?.lanes.find((candidate) => candidate.key === "ap-7-1");
+  return <p>{lane?.takeover === true ? "listed taken over" : "listed free"}</p>;
+}
+
+/** Serves autopilot lane ap-7-1 working, watched live (`serveStart`, control answered with `controls`), and shows it alone. */
+function showAutopilotLane(controls?: Response[]) {
+  liveWatch.on = true;
+  const lane = serveStart({ controls });
+  lane.publish(snapshot());
+  render(
+    <>
+      <TakeoverStatus />
+      <ul>
+        <LoneLane laneKey="ap-7-1" />
+      </ul>
+    </>,
+  );
+  return lane;
+}
+
+describe("LaneView takeover of an autopilot lane", () => {
+  // xterm.js loads with the first lane terminal shown; load it once here, outside any test's wait.
+  beforeAll(() => Promise.all([import("@/components/lane-watch"), import("@/components/manual-terminal")]));
+  beforeAll(modalDialogs);
+
+  const t = en.details.lane;
+
+  /** Takes the shown lane over, confirming it, and waits for its control to be asked for. */
+  async function takeOver(lane: ReturnType<typeof serveStart>) {
+    fireEvent.click(await screen.findByRole("button", { name: t.takeOver }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: t.takeOver }));
+    await vi.waitFor(() => expect(lane.controls).toEqual(["POST /api/lanes/ap-7-1/terminal", "GET /api/lanes/ap-7-1/terminal"]));
+  }
+
+  it("takes over only once confirmed, typing in its live screen's place, and releases control back to the watch", async () => {
+    const lane = showAutopilotLane();
+    expect(await screen.findByRole("group", { name: "Live screen of ap-7-1" })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: t.takeOver }));
+    const asked = screen.getByRole("alertdialog");
+    expect(asked).toHaveTextContent(t.takeOverQuestion);
+    fireEvent.click(within(asked).getByRole("button", { name: en.common.cancel }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(lane.controls).toEqual([]);
+    expect(screen.queryByRole("button", { name: t.takeControl })).toBeNull();
+    expect(screen.queryByRole("button", { name: t.endLane })).toBeNull();
+
+    await takeOver(lane);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.getByRole("group", { name: "Terminal of ap-7-1" })).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Live screen of ap-7-1" })).toBeNull();
+    lane.readyControl();
+    expect(await screen.findByText(t.inControl)).toBeInTheDocument();
+    expect(screen.getByText(t.takenOverNote)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: t.endLane })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: t.releaseTakeover }));
+    expect(await screen.findByRole("group", { name: "Live screen of ap-7-1" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: t.takeOver })).toBeInTheDocument();
+    await vi.waitFor(() => expect(lane.actions.at(-1)).toEqual({ path: `/api/lanes/ap-7-1/terminal/${LEASE.id}/actions`, body: { type: "close" } }));
+    expect(lane.controls).toHaveLength(2);
+  });
+
+  it("shows Owner in control in Take over's place while another browser holds the lane", async () => {
+    const lane = showAutopilotLane();
+    await screen.findByRole("button", { name: t.takeOver });
+    lane.publish(takenOver());
+    expect(await screen.findByText(t.ownerInControl)).toBeInTheDocument();
+    expect(screen.getByText(t.ownerInControlHint)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: t.takeOver })).toBeNull();
+
+    lane.publish(snapshot());
+    expect(await screen.findByRole("button", { name: t.takeOver })).toBeInTheDocument();
+    expect(screen.queryByText(t.ownerInControl)).toBeNull();
+  });
+
+  it("takes its own takeover, still listed once it released control, for no other browser's", async () => {
+    const lane = showAutopilotLane();
+    await takeOver(lane);
+    lane.readyControl();
+    await screen.findByText(t.inControl);
+    lane.publish(takenOver());
+    await screen.findByText("listed taken over");
+
+    fireEvent.click(screen.getByRole("button", { name: t.releaseTakeover }));
+    expect(await screen.findByRole("button", { name: t.takeOver })).toBeInTheDocument();
+    expect(screen.queryByText(t.ownerInControl)).toBeNull();
+
+    // Once the status lists the lane free, a takeover it lists again is another browser's.
+    lane.publish(snapshot());
+    await screen.findByText("listed free");
+    lane.publish(takenOver());
+    expect(await screen.findByText(t.ownerInControl)).toBeInTheDocument();
+  });
+
+  it("says why a takeover was refused, and offers it again", async () => {
+    const detail = "Toodo API: the lane terminal refused (not-eligible): a review lane; try again once it shows a terminal";
+    const lane = showAutopilotLane([new Response(`${detail}\n`, { status: 404 })]);
+    fireEvent.click(await screen.findByRole("button", { name: t.takeOver }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: t.takeOver }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(t.controlRefused(detail));
+    expect(screen.getByRole("button", { name: t.takeOver })).toBeInTheDocument();
+    expect(screen.queryByText(t.ownerInControl)).toBeNull();
+    expect(lane.controls).toEqual(["POST /api/lanes/ap-7-1/terminal"]);
+  });
+
+  it("shows Owner in control once a takeover refused for another browser's control finds the lane listed taken over", async () => {
+    const detail = "Toodo API: someone controls this lane's terminal already; release control in that browser, then take control again.";
+    const lane = showAutopilotLane([new Response(`${detail}\n`, { status: 409 })]);
+    fireEvent.click(await screen.findByRole("button", { name: t.takeOver }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: t.takeOver }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(t.controlRefused(detail));
+
+    lane.publish(takenOver());
+    expect(await screen.findByText(t.ownerInControl)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: t.takeOver })).toBeNull();
+  });
+});
+
 describe("LaneView screen", () => {
   it("shows a styled screen with the terminal's colors and styles on its background", async () => {
     localStorage.setItem("toodo-server-token", "secret");
@@ -644,16 +840,295 @@ describe("LaneView screen", () => {
   });
 });
 
+/** `snapshot()` with lane ap-7-1's workflow runs and subagents as its omo reported them, `dag`. */
+function reporting(dag: SupervisorLaneDag): SupervisorStatusSnapshot {
+  const shown = snapshot();
+  return { ...shown, lanes: shown.lanes.map((lane) => (lane.key === "ap-7-1" ? { ...lane, dag } : lane)) };
+}
+
+/** Serves the status stream with `shown` and the task's files (`taskFiles`), and refuses to let a lane be watched live. */
+function serveStatus(shown: SupervisorStatusSnapshot) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async (path: string) =>
+        taskFilesReply(path) ??
+        (path.startsWith("/api/lanes/") ? new Response("Toodo API: not found.\n", { status: 404 }) : streamOf(shown)),
+    ),
+  );
+}
+
+describe("LaneView workflow and subagents", () => {
+  // React Flow loads with the first lane workflow or subagents shown; load it once here, outside any test's wait.
+  beforeAll(() => import("@/components/lane-dag"));
+
+  it("draws a working lane's subagents in its graph, headed Subagents, when its omo has run no workflow", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    const dag: SupervisorLaneDag = {
+      at: Date.now(),
+      runs: [],
+      tasks: [{ id: "st_1", label: "Survey the code", state: "running", agent: "explore", output: "Reading lane-view.tsx" }],
+    };
+    serveStatus(reporting(dag));
+    render(<Details task={7} />);
+    const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
+
+    expect(await lane.findByRole("button", { name: "Subagents" })).toHaveAttribute("aria-expanded", "true");
+    expect(lane.getByText("Survey the code").closest(".react-flow__node-subagent")).not.toBeNull();
+    expect(within(lane.getByRole("list", { name: "Subagents of this lane" })).getByRole("listitem")).toHaveTextContent(
+      "Survey the code: Running, explore, Reading lane-view.tsx",
+    );
+    expect(lane.getByRole("button", { name: "Maximize subagents" })).toHaveAttribute("aria-pressed", "false");
+    expect(lane.queryByRole("button", { name: "Workflow" })).toBeNull();
+  });
+
+  it("keeps a done-claimed lane's workflow graph", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    const dag: SupervisorLaneDag = {
+      at: Date.now(),
+      runs: [
+        {
+          runId: "dag_1",
+          name: "Ship it",
+          status: "completed",
+          createdAt: "2026-12-08T01:06:13.112Z",
+          updatedAt: "2026-12-08T01:06:43.464Z",
+          completedAt: "2026-12-08T01:06:43.464Z",
+          counts: { total: 1, completed: 1 },
+          nodes: [{ id: "build", state: "completed", dependsOn: [], attempt: 1 }],
+          waves: [["build"]],
+        },
+      ],
+    };
+    const shown = reporting(dag);
+    const claimed: SupervisorStatusSnapshot = {
+      ...shown,
+      lanes: shown.lanes.map((lane) => (lane.key === "ap-7-1" ? { ...lane, status: "done-claimed", screen: null } : lane)),
+    };
+    serveStatus(claimed);
+    render(<Details task={7} />);
+    const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
+
+    expect(await lane.findByRole("button", { name: "Workflow" })).toBeInTheDocument();
+  });
+
+  it("maximizes the workflow in the terminal's place, keeping the terminal mounted behind it, and restores both", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    serveStatus(reporting(lastWorkflow));
+    render(<Details task={7} />);
+    const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
+    const maximize = await lane.findByRole("button", { name: "Maximize workflow" });
+    const terminal = lane.getByLabelText("Recent screen of ap-7-1");
+    // The graph's panel, which the Workflow heading folds: sized by its width, or by CSS to fill the room it is given.
+    const graph = document.getElementById(lane.getByRole("button", { name: "Workflow" }).getAttribute("aria-controls")!)!;
+    expect(maximize).toHaveAttribute("aria-pressed", "false");
+    expect(lane.getByRole("button", { name: "Maximize terminal" })).toHaveAttribute("aria-pressed", "false");
+    expect(graph.style.height).not.toBe("");
+
+    fireEvent.click(maximize);
+    expect(maximize).toHaveAttribute("aria-pressed", "true");
+    expect(terminal).toBeInTheDocument();
+    expect(terminal).not.toBeVisible();
+    expect(lane.queryByRole("button", { name: "Maximize terminal" })).toBeNull();
+    expect(graph.style.height).toBe("");
+    expect(localStorage.getItem("toodo-lane-maximized")).toBe("workflow");
+
+    fireEvent.click(maximize);
+    expect(maximize).toHaveAttribute("aria-pressed", "false");
+    expect(terminal).toBeVisible();
+    expect(graph.style.height).not.toBe("");
+    expect(localStorage.getItem("toodo-lane-maximized")).toBeNull();
+  });
+
+  it("opens with the panel this browser maximized last, and toggles a panel on a double-click on its heading", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    localStorage.setItem("toodo-lane-maximized", "workflow");
+    serveStatus(reporting(lastWorkflow));
+    render(<Details task={7} />);
+    const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
+    const maximize = await lane.findByRole("button", { name: "Maximize workflow" });
+    const terminal = lane.getByLabelText("Recent screen of ap-7-1");
+    expect(maximize).toHaveAttribute("aria-pressed", "true");
+    expect(terminal).not.toBeVisible();
+
+    // A double-click on a button in the heading's line is left to the button.
+    fireEvent.doubleClick(lane.getByRole("button", { name: "Workflow" }));
+    expect(maximize).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.doubleClick(lane.getByText(/^Reported /));
+    expect(maximize).toHaveAttribute("aria-pressed", "false");
+    expect(terminal).toBeVisible();
+    expect(localStorage.getItem("toodo-lane-maximized")).toBeNull();
+
+    fireEvent.doubleClick(lane.getByText("ap-7-1", { selector: "h5" }));
+    expect(lane.getByRole("button", { name: "Maximize terminal" })).toHaveAttribute("aria-pressed", "true");
+    expect(terminal).toBeVisible();
+    expect(lane.queryByRole("button", { name: "Workflow" })).toBeNull();
+    expect(localStorage.getItem("toodo-lane-maximized")).toBe("terminal");
+  });
+
+  it("on a phone shows the terminal or, once chosen, the workflow, one at a time and with nothing to maximize", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    phoneWindow();
+    serveStatus(reporting(lastWorkflow));
+    render(<Details task={7} />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Lane" }));
+    const lane = within(screen.getByRole("region", { name: "Lane ap-7-1" }));
+    const workflow = await lane.findByRole("radio", { name: "Workflow" });
+    const terminal = lane.getByLabelText("Recent screen of ap-7-1");
+    expect(lane.getByRole("radio", { name: "Terminal" })).toBeChecked();
+    expect(terminal).toBeVisible();
+    expect(lane.queryByRole("button", { name: "Workflow" })).toBeNull();
+    expect(lane.queryByRole("button", { name: /^Maximize/ })).toBeNull();
+
+    fireEvent.click(workflow);
+    expect(workflow).toBeChecked();
+    expect(await lane.findByRole("button", { name: "Workflow" })).toBeVisible();
+    expect(terminal).toBeInTheDocument();
+    expect(terminal).not.toBeVisible();
+    expect(lane.queryByRole("button", { name: /^Maximize/ })).toBeNull();
+    expect(localStorage.getItem("toodo-lane-narrow-panel")).toBe("workflow");
+  });
+});
+
+/** The workflow a closed lane last reported, as the supervisor saves it on the lane's task: a run done and a subagent. */
+const lastWorkflow: SupervisorLaneDag = {
+  at: Date.now() - 60 * 60_000,
+  runs: [
+    {
+      runId: "dag_1",
+      name: "Ship it",
+      status: "completed",
+      createdAt: "2026-12-08T01:06:13.112Z",
+      updatedAt: "2026-12-08T01:06:43.464Z",
+      completedAt: "2026-12-08T01:06:43.464Z",
+      counts: { total: 1, completed: 1 },
+      nodes: [{ id: "build", state: "completed", dependsOn: [], attempt: 1 }],
+      waves: [["build"]],
+    },
+  ],
+  tasks: [{ id: "st_1", label: "Survey the code", state: "completed", agent: "explore", output: "Read lane-view.tsx" }],
+};
+
+/** Says how many files task `task` has once the server listed them, from the list its lane view reads as well. */
+function FilesListed({ task }: { task: number }) {
+  const files = useTaskAttachments(task as TaskId);
+  return files.data === undefined ? null : <p>{files.data.length} files listed</p>;
+}
+
+describe("TaskWithLane of a closed lane", () => {
+  // React Flow loads with the first lane workflow or subagents shown; load it once here, outside any test's wait.
+  beforeAll(() => import("@/components/lane-dag"));
+
+  it("offers the workflow the task's closed lane saved, read only, showing it only once asked", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    const { paths, watches } = followStatusRecordingPaths();
+    // The task's lane ran before, saving a workflow then too: the newest saved shows.
+    saveWorkflow(3, "ap-9-0", {
+      at: Date.now() - 2 * 60 * 60_000,
+      runs: [],
+      tasks: [{ id: "st_0", label: "Earlier survey", state: "completed" }],
+    });
+    saveWorkflow(5, "ap-9-1", lastWorkflow);
+    render(<Details task={9} />);
+
+    // From lg up its view starts closed, so that a finished task does not cover the window.
+    const show = await screen.findByRole("button", { name: "Show lane details" });
+    expect(screen.queryByRole("complementary")).toBeNull();
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.getByText("task details")).toBeVisible();
+
+    fireEvent.click(show);
+    const panel = await screen.findByRole("complementary", { name: "Lane ap-9-1" });
+    const lane = within(within(panel).getByRole("region", { name: "Lane ap-9-1" }));
+    expect(lane.getByText(en.details.lane.closedNote)).toBeInTheDocument();
+    expect(await lane.findByRole("button", { name: "Workflow" })).toBeInTheDocument();
+    expect(within(lane.getByRole("list", { name: "Subagents of this lane" })).getByRole("listitem")).toHaveTextContent(
+      "Survey the code: Completed, explore, Read lane-view.tsx",
+    );
+    expect(lane.queryByText(/Earlier survey/)).toBeNull();
+    // Read only: no terminal is watched, nor the status for the screens a closed lane has none of.
+    expect(watches).toEqual([]);
+    expect(paths).toEqual(["/api/supervisor/status?watch=0"]);
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Close lane" }));
+    expect(screen.queryByRole("complementary")).toBeNull();
+    expect(screen.getByRole("button", { name: "Show lane details" })).toBeInTheDocument();
+  });
+
+  it("below lg offers the saved workflow in a Lane tab, opening on the Task tab", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    narrowWindow();
+    followStatusRecordingPaths();
+    saveWorkflow(5, "ap-9-1", lastWorkflow);
+    render(<Details task={9} />);
+    const laneTab = await screen.findByRole("tab", { name: "Lane" });
+    expect(screen.getByRole("tab", { name: "Task" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("task details")).toBeVisible();
+
+    fireEvent.click(laneTab);
+    const lane = within(within(screen.getByRole("tabpanel", { name: "Lane" })).getByRole("region", { name: "Lane ap-9-1" }));
+    expect(lane.getByText(en.details.lane.closedNote)).toBeInTheDocument();
+    // Its run and its subagent are drawn in one graph, under the workflow's heading alone.
+    expect(await lane.findByRole("button", { name: "Workflow" })).toBeInTheDocument();
+    expect(lane.getByRole("list", { name: "Subagents of this lane" })).toBeInTheDocument();
+    expect(lane.queryByRole("button", { name: "Subagents" })).toBeNull();
+  });
+
+  it("gives an open lane of the task the saved workflow's place, and offers that again once the lane closes", async () => {
+    const server = serveStart();
+    saveWorkflow(4, "ap-7-0", lastWorkflow);
+    render(<Details task={7} />);
+    expect(await screen.findByRole("button", { name: "Show lane details" })).toBeInTheDocument();
+
+    // A lane opens for the task: its view shows at once, in the saved workflow's place.
+    server.publish(snapshot());
+    const panel = await screen.findByRole("complementary", { name: "Lane ap-7-1" });
+    expect(within(panel).getByText("writing the view")).toBeInTheDocument();
+    expect(within(panel).queryByText(en.details.lane.closedNote)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Show lane details" })).toBeNull();
+
+    // Once it closes, the saved workflow is offered again, its view closed.
+    server.publish(listed("closed"));
+    expect(await screen.findByRole("button", { name: "Show lane details" })).toBeInTheDocument();
+    expect(screen.queryByRole("complementary")).toBeNull();
+  });
+
+  it("shows nothing beside a task none of whose files is a saved workflow", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    followStatusRecordingPaths();
+    taskFiles.list = [
+      { id: 2, name: "report.md", contentType: "text/markdown", size: 2048 },
+      { id: 3, name: "lane-dag-ap-9-1.md", contentType: "text/markdown", size: 64 },
+    ];
+    render(
+      <>
+        <FilesListed task={9} />
+        <Details task={9} />
+      </>,
+    );
+    // Its lane view reads the same list, so once the files are listed it has read them too.
+    await screen.findByText("2 files listed");
+    expect(screen.queryByRole("button", { name: "Show lane details" })).toBeNull();
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.queryByRole("complementary")).toBeNull();
+  });
+});
+
 describe("LaneView status line", () => {
+  // xterm.js loads with the first lane terminal shown; load it once here, outside any test's wait.
+  beforeAll(() => import("@/components/lane-watch"));
+
   const ageText = /^(Updated|Screen as of|Status as of)/;
 
-  it("shows only the Live badge, with no age, while the stream is live and the status fresh", async () => {
+  it("shows the Live badge and that the view only watches, with no age, while the stream is live and the status fresh", async () => {
     localStorage.setItem("toodo-server-token", "secret");
     liveWatch.on = true;
     followStatusRecordingPaths();
     render(<Details task={7} />);
     const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
     expect(await lane.findByText("Live")).toBeInTheDocument();
+    expect(lane.getByText(en.details.lane.watchOnly)).toBeInTheDocument();
     expect(lane.queryByText(ageText)).toBeNull();
     expect(lane.queryByText(/^Dori has not reported/)).toBeNull();
   });
@@ -679,6 +1154,19 @@ describe("LaneView status line", () => {
     expect(await lane.findByText(/^Screen as of .* ago$/)).toBeInTheDocument();
   });
 
+  it("marks the recent screen as connecting, beside its age, until the watch goes live", async () => {
+    const watch = serveWatches();
+    render(<Details task={7} />);
+    const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
+    await vi.waitFor(() => expect(watch.streams).toHaveLength(1));
+    expect(lane.getByText(en.details.lane.connecting)).toBeInTheDocument();
+    expect(lane.getByText(/^Screen as of .* ago$/)).toBeInTheDocument();
+
+    watch.send({ type: "ready" });
+    expect(await lane.findByText("Live")).toBeInTheDocument();
+    expect(lane.queryByText(en.details.lane.connecting)).toBeNull();
+  });
+
   it("labels the age of a screen not yet read as the status's", async () => {
     localStorage.setItem("toodo-server-token", "secret");
     followStatusRecordingPaths({ error: "no pane" });
@@ -699,44 +1187,7 @@ describe("LaneView status line", () => {
   });
 });
 
-describe("LaneWatch history", () => {
-  it("leaves the wheel to the room and maps the room's scroll position to scrollback", () => {
-    localStorage.setItem("toodo-server-token", "secret");
-    followStatusRecordingPaths();
-    render(<LaneWatch laneKey="ap-7-1" label="Live screen" onReady={() => {}} onEnd={() => {}} />);
-    const terminal = FakeTerminal.last;
-    const view = screen.getByRole("group", { name: "Live screen" });
-    const room = view.parentElement;
-    if (terminal === undefined || room === null) throw new Error("Missing live terminal room");
-    expect(terminal.options.scrollback).toBe(LANE_SCROLLBACK);
-
-    const terminalScreen = document.createElement("div");
-    terminalScreen.className = "xterm-screen";
-    vi.spyOn(terminalScreen, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 240));
-    const innerWheel = vi.fn();
-    terminalScreen.addEventListener("wheel", innerWheel);
-    view.append(terminalScreen);
-    terminal.buffer.active.baseY = 40;
-    terminal.buffer.active.viewportY = 40;
-    terminal.write(new Uint8Array(), () => {});
-    expect(room.scrollTop).toBe(400);
-
-    expect(fireEvent.wheel(terminalScreen, { deltaY: -3, deltaMode: WheelEvent.DOM_DELTA_LINE })).toBe(true);
-    expect(innerWheel).not.toHaveBeenCalled();
-    room.scrollTop = 374;
-    fireEvent.scroll(room);
-    expect(terminal.buffer.active.viewportY).toBe(37);
-    expect(room.scrollTop).toBe(374);
-
-    room.scrollTop = 450;
-    fireEvent.scroll(room);
-    expect(terminal.buffer.active.viewportY).toBe(40);
-    terminal.buffer.active.baseY = 42;
-    terminal.buffer.active.viewportY = 42;
-    terminal.write(new Uint8Array(), () => {});
-    expect(room.scrollTop).toBe(470);
-  });
-
+describe("LaneWatch", () => {
   it("measures its cell again once its font loaded, unless it was closed first", async () => {
     localStorage.setItem("toodo-server-token", "secret");
     followStatusRecordingPaths();
@@ -780,40 +1231,11 @@ describe("LaneWatch history", () => {
   });
 });
 
-describe("LaneWatch font", () => {
-  it("draws the lane's screen in the largest font that fits the room's width, growing past its own font", async () => {
-    const { streams, send } = serveWatches();
-    render(<LaneWatch laneKey="ap-7-1" label="Live screen" onReady={() => {}} onEnd={() => {}} />);
-    const terminal = FakeTerminal.last;
-    const view = screen.getByRole("group", { name: "Live screen" });
-    const room = view.parentElement;
-    if (terminal === undefined || room === null) throw new Error("Missing live terminal room");
-    Object.defineProperty(room, "clientWidth", { configurable: true, value: 656 });
-    // A cell is a whole number of pixels, three fifths of the font, as a monospace font draws at one device pixel per CSS pixel.
-    const terminalScreen = document.createElement("div");
-    terminalScreen.className = "xterm-screen";
-    vi.spyOn(terminalScreen, "getBoundingClientRect").mockImplementation(
-      () => new DOMRect(0, 0, terminal.cols * Math.floor(0.6 * Number(terminal.options.fontSize)), 240),
-    );
-    view.append(terminalScreen);
-    await vi.waitFor(() => expect(streams).toHaveLength(1));
-
-    send({ type: "size", cols: 82, rows: 24 });
-    await vi.waitFor(() => expect(terminal.cols).toBe(82));
-    // 8-pixel cells fill the 656 pixels; the 9-pixel cells of a 15-pixel font would overflow them.
-    expect(terminal.options.fontSize).toBe(14.75);
-
-    send({ type: "size", cols: 200, rows: 50 });
-    await vi.waitFor(() => expect(terminal.cols).toBe(200));
-    expect(terminal.options.fontSize).toBe(7);
-  });
-});
-
 describe("LaneWatch on the alternate screen", () => {
   /**
    * Shows lane ap-7-1's watch with a drawn screen of ten-pixel lines once its lease is granted, its scroll actions
-   * answered by `reply`; returns the terminal, its screen and room, the lines of each scroll posted, and how often the
-   * watch ended.
+   * answered by `reply`; returns the terminal, its screen, the lines of each scroll posted, and how often the watch
+   * ended.
    */
   async function watchScrolls(reply: () => Response | Promise<Response> = () => new Response(null, { status: 204 })) {
     localStorage.setItem("toodo-server-token", "secret");
@@ -843,15 +1265,14 @@ describe("LaneWatch on the alternate screen", () => {
     render(<LaneWatch laneKey="ap-7-1" label="Live screen" onReady={() => {}} onEnd={onEnd} />);
     const terminal = FakeTerminal.last;
     const view = screen.getByRole("group", { name: "Live screen" });
-    const room = view.parentElement;
-    if (terminal === undefined || room === null) throw new Error("Missing live terminal room");
+    if (terminal === undefined) throw new Error("Missing live terminal");
     const terminalScreen = document.createElement("div");
     terminalScreen.className = "xterm-screen";
     vi.spyOn(terminalScreen, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 240));
     view.append(terminalScreen);
     // The stream is asked for once the lease was granted, and so its session exists.
     await vi.waitFor(() => expect(streams).toBe(1));
-    return { terminal, terminalScreen, room, scrolls, onEnd };
+    return { terminal, terminalScreen, scrolls, onEnd };
   }
 
   const wheel = (target: Element, deltaY: number, deltaX = 0) =>
@@ -883,28 +1304,6 @@ describe("LaneWatch on the alternate screen", () => {
     terminal.switchBuffer("normal");
     expect(wheel(terminalScreen, -3)).toBe(true);
     expect(scrolls).toEqual([-3, 1, 1]);
-  });
-
-  it("lets the room reveal a screen taller than it before the wheel scrolls the agent's history", async () => {
-    const { terminal, terminalScreen, room, scrolls } = await watchScrolls();
-    Object.defineProperty(room, "clientHeight", { configurable: true, value: 200 });
-    Object.defineProperty(room, "scrollHeight", { configurable: true, value: 300 });
-    terminal.switchBuffer("alternate");
-
-    room.scrollTop = 40;
-    expect(wheel(terminalScreen, -3)).toBe(true);
-    expect(wheel(terminalScreen, 3)).toBe(true);
-    expect(scrolls).toEqual([]);
-
-    room.scrollTop = 0;
-    expect(wheel(terminalScreen, 3)).toBe(true);
-    expect(wheel(terminalScreen, -3)).toBe(false);
-    await vi.waitFor(() => expect(scrolls).toEqual([-3]));
-
-    room.scrollTop = 100;
-    expect(wheel(terminalScreen, -3)).toBe(true);
-    expect(wheel(terminalScreen, 3)).toBe(false);
-    await vi.waitFor(() => expect(scrolls).toEqual([-3, 3]));
   });
 
   it("gathers the wheel's steps while a scroll is out, dropping those queued the other way on a turn", async () => {
@@ -975,8 +1374,9 @@ describe("LaneWatch on the alternate screen", () => {
 });
 
 /**
- * Signs in and serves the status stream with lane ap-7-1 working, and grants each watch of it a lease of its own whose
- * stream stays open until `send` writes to it; returns the watches asked for and the streams opened.
+ * Signs in and serves the status stream with lane ap-7-1 working and the task's files (`taskFiles`), and grants each
+ * watch of it a lease of its own whose stream stays open until `send` writes to it; returns the watches asked for and
+ * the streams opened.
  */
 function serveWatches() {
   localStorage.setItem("toodo-server-token", "secret");
@@ -985,6 +1385,8 @@ function serveWatches() {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: string, init: RequestInit = {}) => {
+      const files = taskFilesReply(path);
+      if (files !== undefined) return files;
       if (path.startsWith("/api/supervisor/status")) return streamOf(snapshot());
       if (path.endsWith("/actions")) return new Response(null, { status: 204 });
       if (path.endsWith("/watch")) {

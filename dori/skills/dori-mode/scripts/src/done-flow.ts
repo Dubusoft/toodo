@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { ManualLaneEnd } from "../../../../../src/lib/api.ts";
 import { type DoriConfig, reportQuietLane } from "./config.ts";
 import { githubTargets } from "./github-events.ts";
-import { type Claim, type ClaimedPull, type Lane, type Registry, statusOf, withStatus } from "./registry.ts";
+import { type Claim, type ClaimedPull, type Lane, ownerDriven, type Registry, statusOf, withStatus } from "./registry.ts";
 import { ghJson } from "./gh-json.ts";
 import { type Clock, iso, type Ran, type Runner } from "./run.ts";
 import { OPEN_STATES, openOperations, type Operation, operationId, type OperationStore, plan, type ReadBack, settleOperation } from "./operations.ts";
@@ -28,7 +28,7 @@ import { isLaneOutcomeLine, LANE_FAILED_EVENT, laneAttempt, laneOutcomeEventId, 
 import { OUTCOME_LINE_MAX, recordReported } from "./lane-outcomes.ts";
 import { type AutoReportPost, openAsks, QUIET_REPORT, writtenIn } from "./auto-report.ts";
 import { latestChecks, type RollupCheck } from "./check-rollup.ts";
-import { type LaneTaskWriter, recordLaneTransition } from "./lane-toodo.ts";
+import { attachLaneDag, type LaneTaskWriter, recordLaneTransition } from "./lane-toodo.ts";
 
 export type FlowDeps = {
   readonly manualLaneEnded?: (end: ManualLaneEnd, cause: "owner" | "exited") => void;
@@ -411,6 +411,8 @@ export const closeLane = async (deps: FlowDeps, lane: Lane, note: string, opts: 
 const closePreservingWork = async (
   deps: FlowDeps, lane: Lane, note: string, cancelled: CloseOptions["cancelled"], attempt: number,
 ): Promise<{ readonly closed: boolean; readonly lines: string[] }> => {
+  // The lane's last workflow graph goes to its task before the runner close retires the DAG file (never fails the close).
+  await attachLaneDag(deps, lane);
   const result = await closeEffect(deps, lane)(`manual-end:${lane.key}:${attempt}`);
   if (result.code !== 0) return { closed: false, lines: [`REFUSED ${lane.key}: ${result.err}; the lane is left open`] };
   const at = iso(deps.clock);
@@ -603,6 +605,9 @@ const closeSequence = async (
   // to close again. The failed close operation stays retryable, so the next close tries it again.
   const stillListed = (what: string, detail: string) => ({ closed: false, lines: [...lines, ...cleanup,
     `REFUSED ${lane.key}: ${what} is still listed after its close (${detail.slice(0, 120)}); the lane is left open, close it again`] });
+  // Nothing refuses the close before its runner effect: the lane's last workflow graph goes to its task now, while the
+  // runner still has the DAG file the close retires (attachLaneDag never fails the close).
+  await attachLaneDag(deps, lane);
   // The lane's thread stays open: only the owner closes it, with the button on the lead's report.
   if (lane.tab) {
     const tab = lane.tab;
@@ -933,8 +938,9 @@ const watchLane = async (deps: FlowDeps, listed: Lane, push: Emit): Promise<void
   let claim = lane.claim;
   if (statusOf(lane) !== "done-claimed" || !claim) return;
   // A review lane's claim is the review gate's to take in and close (D7); the done watcher never settles it. Nor a
-  // web-manual lane's: its owner drives it and completes its task.
-  if (lane.review || lane.webManual) return;
+  // web-manual lane's: its owner drives it and completes its task. A lane the owner took over keeps its claim as it is
+  // (not announced, objected to, settled or closed) until the owner releases it; the next pass after that goes on.
+  if (lane.review || ownerDriven(lane)) return;
   const machine = machineClose(lane);
   if (!claim.emitted) {
     // Enqueued before the emitted mark is saved: a crash in between repeats the announcement instead of losing it

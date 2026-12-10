@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LANE_DAG_ENV, LANE_DAG_ERROR_CHARS, LANE_DAG_MAX_RUNS, parseLaneDag } from "../src/lane-dag.ts";
+import { LANE_DAG_ENV, LANE_DAG_ERROR_CHARS, LANE_DAG_MAX_RUNS, LANE_DAG_MAX_TASKS, LANE_DAG_OUTPUT_CHARS, parseLaneDag } from "../src/lane-dag.ts";
 import { installOmoDagBridge, OMO_DAG_BRIDGE_SOURCE } from "../src/omo-dag-bridge.ts";
 import { omoBridgeArgv } from "../src/runner/lane-launch.ts";
 
@@ -37,7 +37,8 @@ const startBridge = async () => {
   const startSession = (id: string, path = `/home/u/.omo/sessions/${id}.jsonl`) =>
     emit("session_start", { type: "session_start" }, { sessionManager: { getSessionId: () => id, getSessionFile: () => path } });
   const dagUpdated = (data: unknown) => emit("senpi:extension-rpc-event", { name: "omo.dag.updated", data });
-  return { file, startSession, dagUpdated };
+  const taskUpdated = (data: unknown) => emit("senpi:extension-rpc-event", { name: "omo.task.updated", data });
+  return { file, startSession, dagUpdated, taskUpdated };
 };
 
 const SESSION = "01a2532f-0000-4000-8000-000000000001";
@@ -71,7 +72,7 @@ test("the bridge writes the lane session's runs as the panel reads them, without
     createdAt: "2026-12-08T01:06:13.112Z", updatedAt: "2026-12-08T01:06:43.464Z", completedAt: "2026-12-08T01:06:43.464Z",
     counts: { total: 2, pending: 0, blocked: 0, scheduled: 0, running: 0, completed: 2, failed: 0, cancelled: 0, skipped: 0 },
     nodes: [
-      { id: "a", state: "completed", dependsOn: [], attempt: 1, startedAt: "2026-12-08T01:06:13.741Z", completedAt: "2026-12-08T01:06:41.744Z" },
+      { id: "a", state: "completed", dependsOn: [], attempt: 1, createdAt: "2026-12-08T01:06:13.112Z", startedAt: "2026-12-08T01:06:13.741Z", completedAt: "2026-12-08T01:06:41.744Z" },
       { id: "b", state: "completed", dependsOn: ["a"], attempt: 1, startedAt: "2026-12-08T01:06:41.800Z", completedAt: "2026-12-08T01:06:43.400Z" },
     ],
     waves: [["a"], ["b"]],
@@ -118,6 +119,155 @@ test("the bridge keeps the newest runs oldest first, with labels, paused nodes a
 
   t.dagUpdated({ parent_session_id: SESSION, runs: [runs[0]] });
   expect(parseLaneDag(readFileSync(t.file, "utf8"))?.runs.map((run) => run.runId)).toEqual(["r0"]);
+});
+
+/** An `omo.task.updated` task in the shape omo sends; "st_01a2532f" is node a's task. */
+const omoTask = (over: Record<string, unknown> = {}) => ({
+  task_id: "st_01a2532f", status: "running", name: "a", category: "deep-low", agent_type: "task", model: "anthropic/claude-x",
+  effective_model: { provider: "anthropic", model_id: "claude-x", display: "Claude X" },
+  live_progress: {
+    activity: "Probe · category:deep-low(Claude X:high) · turn 2 (5 tools) · running bash", current_tool: "bash",
+    started_at: "2026-12-08T01:06:13.741Z", last_assistant_line: "  Checking\n the   build ", turns: 2, tool_calls: 5,
+  },
+  ...over,
+});
+
+test("a node whose task is in omo.task.updated gets its category, agent, model, output and creation time", async () => {
+  const t = await startBridge();
+  t.startSession(SESSION);
+  t.dagUpdated({ parent_session_id: SESSION, runs: [omoRun()] });
+  t.taskUpdated({ parent_session_id: SESSION, tasks: [omoTask(), omoTask({ task_id: "st_other" })] });
+  const nodes = parseLaneDag(readFileSync(t.file, "utf8"))?.runs[0]?.nodes;
+  expect(nodes?.[0]).toMatchObject({
+    id: "a", createdAt: "2026-12-08T01:06:13.112Z", category: "deep-low", agent: "task", model: "Claude X", output: "Checking the build",
+  });
+  expect(nodes?.[1]?.category).toBeUndefined();
+
+  t.taskUpdated({ parent_session_id: SESSION, tasks: [omoTask({ effective_model: undefined, live_progress: { last_assistant_line: "y".repeat(400) } })] });
+  const next = parseLaneDag(readFileSync(t.file, "utf8"))?.runs[0]?.nodes[0];
+  expect(next).toMatchObject({ model: "anthropic/claude-x", output: "y".repeat(LANE_DAG_OUTPUT_CHARS) });
+});
+
+test("a node's output is the latest assistant line or current tool, never omo's composite activity line", async () => {
+  const t = await startBridge();
+  t.startSession(SESSION);
+  t.dagUpdated({ parent_session_id: SESSION, runs: [omoRun()] });
+  const output = () => parseLaneDag(readFileSync(t.file, "utf8"))?.runs[0]?.nodes[0]?.output;
+  t.taskUpdated({ parent_session_id: SESSION, tasks: [omoTask()] });
+  expect(output()).toBe("Checking the build");
+  t.taskUpdated({ parent_session_id: SESSION, tasks: [omoTask({ live_progress: { activity: "Probe · turn 3 · running eval js", current_tool: "eval js" } })] });
+  expect(output()).toBe("eval js");
+  t.taskUpdated({ parent_session_id: SESSION, tasks: [omoTask({ live_progress: { activity: "Probe · turn 3 · running eval js" } })] });
+  expect(output()).toBeUndefined();
+  expect(readFileSync(t.file, "utf8")).not.toContain("turn 3");
+});
+
+test("nodes and subagents carry their turns, tool calls and cost, kept after live progress ends", async () => {
+  const t = await startBridge();
+  t.startSession(SESSION);
+  t.dagUpdated({ parent_session_id: SESSION, runs: [omoRun()] });
+  const plain = (over: Record<string, unknown> = {}) => omoTask({ task_id: "st_plain", created_at: "2026-12-08T01:00:00.000Z", ...over });
+  t.taskUpdated({ parent_session_id: SESSION, tasks: [omoTask({ run_stats: { turns: 9, tool_calls: 9, cost_usd: 0.25 } }), plain()] });
+  const read = () => parseLaneDag(readFileSync(t.file, "utf8"));
+  // Live progress wins for the counts; the cost comes from the run stats; a task without them omits them.
+  expect(read()?.runs[0]?.nodes[0]).toMatchObject({ turns: 2, toolCalls: 5, costUsd: 0.25 });
+  expect(read()?.runs[0]?.nodes[1]).not.toHaveProperty("turns");
+  expect(read()?.tasks?.[0]).toMatchObject({ id: "st_plain", turns: 2, toolCalls: 5 });
+  expect(read()?.tasks?.[0]).not.toHaveProperty("costUsd");
+
+  // Without live progress the run stats count, and a bad number is dropped.
+  t.taskUpdated({ parent_session_id: SESSION, tasks: [
+    omoTask({ status: "completed", live_progress: undefined, run_stats: { turns: 12, tool_calls: -1, cost_usd: 0.5 } }),
+    plain({ status: "completed", live_progress: undefined, run_stats: { turns: 1.5, cost_usd: Number.NaN } }),
+  ] });
+  expect(read()?.runs[0]?.nodes[0]).toMatchObject({ turns: 12, toolCalls: 5, costUsd: 0.5 });
+  expect(read()?.tasks?.[0]).toMatchObject({ turns: 2, toolCalls: 5 });
+  expect(read()?.tasks?.[0]).not.toHaveProperty("costUsd");
+
+  // With neither, the last totals stay.
+  t.taskUpdated({ parent_session_id: SESSION, tasks: [omoTask({ status: "completed", live_progress: undefined })] });
+  expect(read()?.runs[0]?.nodes[0]).toMatchObject({ turns: 12, toolCalls: 5, costUsd: 0.5 });
+});
+
+test("a node keeps its last output line after its task's update stops carrying live progress", async () => {
+  const t = await startBridge();
+  t.taskUpdated({ parent_session_id: SESSION, tasks: [omoTask()] });
+  t.dagUpdated({ parent_session_id: SESSION, runs: [omoRun()] });
+  t.startSession(SESSION);
+  expect(parseLaneDag(readFileSync(t.file, "utf8"))?.runs[0]?.nodes[0]?.output).toBe("Checking the build");
+  t.taskUpdated({ parent_session_id: SESSION, tasks: [omoTask({ status: "completed", live_progress: undefined })] });
+  expect(parseLaneDag(readFileSync(t.file, "utf8"))?.runs[0]?.nodes[0]).toMatchObject({ category: "deep-low", output: "Checking the build" });
+});
+
+test("an omo.task.updated of another parent session is ignored", async () => {
+  const t = await startBridge();
+  t.startSession(SESSION);
+  t.dagUpdated({ parent_session_id: SESSION, runs: [omoRun()] });
+  t.taskUpdated({ parent_session_id: "another-session", tasks: [omoTask()] });
+  const node = parseLaneDag(readFileSync(t.file, "utf8"))?.runs[0]?.nodes[0];
+  expect(node?.category).toBeUndefined();
+  expect(node?.output).toBeUndefined();
+});
+
+test("a task no workflow node runs is written as a plain subagent with its state, label, times, error and output", async () => {
+  const t = await startBridge();
+  t.startSession(SESSION);
+  t.dagUpdated({ parent_session_id: SESSION, runs: [omoRun()] });
+  t.taskUpdated({ parent_session_id: SESSION, tasks: [omoTask(), omoTask({
+    task_id: "st_plain", status: "error", name: "probe", task_summary: "  Probe\n the  relay ", created_at: "2026-12-08T01:00:00.000Z",
+    updated_at: "2026-12-08T01:02:00.000Z", error_message: "e".repeat(LANE_DAG_ERROR_CHARS + 20),
+  })] });
+  const dag = parseLaneDag(readFileSync(t.file, "utf8"));
+  expect(dag?.tasks).toEqual([{
+    id: "st_plain", label: "Probe the relay", state: "error", createdAt: "2026-12-08T01:00:00.000Z",
+    startedAt: "2026-12-08T01:06:13.741Z", completedAt: "2026-12-08T01:02:00.000Z", error: "e".repeat(LANE_DAG_ERROR_CHARS),
+    category: "deep-low", agent: "task", model: "Claude X", output: "Checking the build", turns: 2, toolCalls: 5,
+  }]);
+  expect(dag?.runs[0]?.nodes[0]).toMatchObject({ category: "deep-low", output: "Checking the build" });
+
+  t.taskUpdated({ parent_session_id: SESSION, tasks: [omoTask()] });
+  const text = readFileSync(t.file, "utf8");
+  expect(JSON.parse(text)).not.toHaveProperty("tasks");
+  expect(parseLaneDag(text)?.tasks).toBeUndefined();
+});
+
+test("plain subagents are written before any workflow run, the newest kept oldest first", async () => {
+  const t = await startBridge();
+  t.startSession(SESSION);
+  const plain = Array.from({ length: LANE_DAG_MAX_TASKS + 3 }, (_, i) =>
+    omoTask({ task_id: `st_${i}`, status: "running", created_at: `2026-12-08T01:${String(i).padStart(2, "0")}:00.000Z`, updated_at: "2026-12-08T02:00:00.000Z" }));
+  t.taskUpdated({ parent_session_id: SESSION, tasks: plain.slice().reverse() });
+  const dag = parseLaneDag(readFileSync(t.file, "utf8"));
+  expect(dag?.runs).toEqual([]);
+  expect(dag?.tasks?.map((task) => task.id)).toEqual(plain.slice(3).map((task) => task.task_id));
+  expect(dag?.tasks?.[0]).not.toHaveProperty("completedAt");
+
+  // A task a node of any run of the session runs, even one past the kept runs, is no plain subagent.
+  t.dagUpdated({ parent_session_id: SESSION, runs: [omoRun({ nodes: [{ id: "a", depends_on: [], state: "running", attempt: 1, task_id: "st_14" }] })] });
+  expect(parseLaneDag(readFileSync(t.file, "utf8"))?.tasks?.map((task) => task.id)).toEqual(plain.slice(2, -1).map((task) => task.task_id));
+});
+
+test("parseLaneDag rejects a tasks list that is too long or holds a task without a state", () => {
+  const task = { id: "st_1", state: "running" };
+  const file = (tasks: unknown) => JSON.stringify({ v: 1, session: SESSION, at: 1, runs: [], tasks });
+  expect(parseLaneDag(file([task]))?.tasks).toEqual([task]);
+  expect(parseLaneDag(file(Array.from({ length: LANE_DAG_MAX_TASKS + 1 }, () => task)))).toBeUndefined();
+  expect(parseLaneDag(file([{ id: "st_1" }]))).toBeUndefined();
+  expect(parseLaneDag(file([{ ...task, model: 7 }]))).toBeUndefined();
+  expect(parseLaneDag(file([{ ...task, turns: 3, toolCalls: 0, costUsd: 0.1 }]))?.tasks).toHaveLength(1);
+  for (const bad of [{ turns: "3" }, { toolCalls: 1.5 }, { turns: -1 }, { costUsd: -0.1 }, { costUsd: "1" }]) {
+    expect(parseLaneDag(file([{ ...task, ...bad }]))).toBeUndefined();
+  }
+});
+
+test("parseLaneDag rejects a node whose model is not text", async () => {
+  const t = await startBridge();
+  t.startSession(SESSION);
+  t.dagUpdated({ parent_session_id: SESSION, runs: [omoRun()] });
+  const file = JSON.parse(readFileSync(t.file, "utf8"));
+  expect(parseLaneDag(JSON.stringify(file))).toBeDefined();
+  file.runs[0].nodes[0].model = 7;
+  expect(parseLaneDag(JSON.stringify(file))).toBeUndefined();
 });
 
 test("installOmoDagBridge writes the bridge into the runner's bin directory and restores a changed copy", () => {

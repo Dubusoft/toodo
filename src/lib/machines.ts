@@ -105,6 +105,12 @@ export type MachineRow = {
   readonly accounts: readonly MachineAccount[] | null;
   /** Whether the host can read its runner-config.json: the host's own, or a runner it reaches over ssh. */
   readonly config: boolean;
+  /**
+   * Whether its omo category models can be read and changed from here (`omo-models`, `omo-model-set`): the host's own,
+   * a connected runner that edits its omo.jsonc itself (a runner older than that cannot), or a runner the host reaches
+   * over ssh.
+   */
+  readonly omo: boolean;
 };
 
 /** A runner's runner-config.json, its keys in the shape of the Dori config entries. */
@@ -114,6 +120,45 @@ export type RunnerConfigView = {
   readonly where: string;
   readonly present: boolean;
   readonly entries: readonly DoriConfigEntry[];
+};
+
+/** omo's built-in categories (omo 5.1.92), shown on every machine; a file may add others under `categories`. */
+export const OMO_BUILT_IN_CATEGORIES = [
+  "architect", "visual-engineering", "artistry", "writing", "ultrabrain", "deep-low", "deep-high", "quick", "unspecified-low", "unspecified-high",
+] as const;
+
+/** The name a category takes in omo.jsonc. */
+export const OMO_CATEGORY_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+/**
+ * One category of a machine's ~/.omo/omo.jsonc: the first model of its `models` list and that model's reasoning level
+ * (`null` when the file sets none, so omo's own default applies), how many fallback models follow it (`extraModels`;
+ * setting a model replaces the whole list), and whether it is one of OMO_BUILT_IN_CATEGORIES.
+ */
+export type OmoCategoryModel = {
+  readonly category: string;
+  readonly model: string | null;
+  readonly reasoning: string | null;
+  readonly extraModels: number;
+  readonly builtIn: boolean;
+};
+
+/** A machine's ~/.omo/omo.jsonc categories, and the models omo there can run now. */
+export type OmoModelsView = {
+  readonly machine: string;
+  /**
+   * Where the file is: a path on the host; for another machine `label:<its path there>` when its runner reads it, or
+   * `label:~/.omo/omo.jsonc` over ssh.
+   */
+  readonly where: string;
+  readonly present: boolean;
+  /** Why the file could not be read as a JSONC object; `categories` then lists the built-in ones unset. */
+  readonly error: string | null;
+  /** The built-in categories in OMO_BUILT_IN_CATEGORIES order, then the file's other categories in file order. */
+  readonly categories: readonly OmoCategoryModel[];
+  /** The `provider/model` ids omo on that machine can run, sorted; empty when they could not be listed. */
+  readonly models: readonly string[];
+  readonly modelsError: string | null;
 };
 
 export type MachineJobState = "running" | "succeeded" | "failed" | "cancelled";
@@ -259,7 +304,7 @@ export const MACHINE_JOB_EVENT = "job";
 
 /** The requests the web app makes (`POST /api/machines`). */
 export const MACHINE_OPS = [
-  "list", "config", "config-set", "install", "login", "login-answer", "cancel", "precheck", "add-ssh", "enroll-code", "revoke", "rename",
+  "list", "config", "config-set", "omo-models", "omo-model-set", "install", "login", "login-answer", "cancel", "precheck", "add-ssh", "enroll-code", "revoke", "rename",
 ] as const;
 
 /**
@@ -294,6 +339,13 @@ export type MachineRequest =
   | { readonly op: "config"; readonly machine: string }
   /** One key's new value as text, "" to unset it. */
   | { readonly op: "config-set"; readonly machine: string; readonly key: string; readonly value: string }
+  /** `machine`'s ~/.omo/omo.jsonc categories and the models omo there can run; read where `MachineRow.omo` is true. */
+  | { readonly op: "omo-models"; readonly machine: string }
+  /**
+   * Sets `category`'s model in `machine`'s ~/.omo/omo.jsonc to `model` (`provider/model`) with `reasoning` (a
+   * DORI_THINKING_LEVELS value, "" for none), replacing its whole `models` list; `model` "" unsets the category's models.
+   */
+  | { readonly op: "omo-model-set"; readonly machine: string; readonly category: string; readonly model: string; readonly reasoning: string }
   /** `machine`: the host (`HOST_MACHINE`) or a runner's label. */
   | { readonly op: "install"; readonly machine: string; readonly tool: MachineTool }
   /**
@@ -330,6 +382,8 @@ export type MachineResults = {
   readonly list: { readonly machines: readonly MachineRow[]; readonly jobs: readonly MachineJob[] };
   readonly config: { readonly config: RunnerConfigView };
   readonly "config-set": { readonly config: RunnerConfigView };
+  readonly "omo-models": { readonly omo: OmoModelsView };
+  readonly "omo-model-set": { readonly omo: OmoModelsView };
   readonly install: { readonly job: MachineJob };
   readonly login: { readonly job: MachineJob };
   readonly "login-answer": { readonly job: MachineJob };

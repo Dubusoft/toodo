@@ -130,6 +130,14 @@ test("a lane's latest report is sent as kind, text, and epoch milliseconds, and 
   expect("report" in snapshot.lanes[1]!).toBe(false);
 });
 
+test("only a lane the owner took over is sent with takeover", async () => {
+  const snapshot = await collectPanel(deps({
+    status: async () => ({ ...status, lanes: [{ ...status.lanes[0]!, takeover: true as const }, status.lanes[1]!] }),
+  }), false);
+  expect(snapshot.lanes.map((lane) => [lane.key, lane.takeover])).toEqual([["ap-1-1", true], ["ap-2-1", undefined]]);
+  expect("takeover" in snapshot.lanes[1]!).toBe(false);
+});
+
 test("only a lane with an owner/name repo links its pull request", async () => {
   const snapshot = await collectPanel(deps({
     status: async () => ({
@@ -178,11 +186,12 @@ const run = (state: string): SupervisorDagRun => ({
   counts: { total: 1, [state]: 1 }, nodes: [{ id: "a", state, dependsOn: [], attempt: 1 }], waves: [["a"]],
 });
 
-test("a watched snapshot carries each working lane's dag (none as null, a failed read as its error); an unwatched one reads none", async () => {
+test("a watched snapshot carries each listed lane's dag, a done-claimed one included (none as null, a failed read as its error); an unwatched one reads none", async () => {
   const reads: string[] = [];
   const dag: StatusPanelDeps["dag"] = async (key) => {
     reads.push(key);
     if (key === "ap-2-1") throw new Error("RUNNER_UNAVAILABLE runner=mac-mini");
+    if (key === "ap-3-1") return { at: AT, runs: [run("completed")] };
     return key === "ap-1-1" ? { at: AT, runs: [run("running")] } : undefined;
   };
   const withOther = async (): Promise<Status> => ({
@@ -195,13 +204,37 @@ test("a watched snapshot carries each working lane's dag (none as null, a failed
     ["ap-1-1", { at: AT, runs: [run("running")] }],
     ["ap-2-1", { error: "RUNNER_UNAVAILABLE runner=mac-mini" }],
     ["ap-4-1", null],
-    ["ap-3-1", null],
+    ["ap-3-1", { at: AT, runs: [run("completed")] }],
   ]);
-  expect(reads).toEqual(["ap-1-1", "ap-2-1", "ap-4-1"]);
+  expect(watched.lanes.map((lane) => lane.screen === null)).toEqual([false, false, false, true]);
+  expect(reads).toEqual(["ap-1-1", "ap-2-1", "ap-4-1", "ap-3-1"]);
   const unwatched = await collectPanel(deps({ status: withOther, dag }), false);
   expect(unwatched.lanes.map((lane) => lane.dag)).toEqual([null, null, null, null]);
-  expect(reads).toHaveLength(3);
+  expect(reads).toHaveLength(4);
   expect((await collectPanel(deps(), true)).lanes.some((lane) => "dag" in lane)).toBe(false);
+});
+
+test("while a panel watches, a done-claimed lane's changed runs are pushed on the next pass too", async () => {
+  let now = AT;
+  let dag = { at: AT, runs: [run("running")] };
+  const server = core(() => 1);
+  const withOther = async (): Promise<Status> => ({ ...status, otherLanes: [{ key: "ap-3-1", ageMin: 50, machine: "local", status: "done-claimed" }] });
+  const pass = statusPanelPass(deps({ now: () => now, fetch: server.fetch, status: withOther, dag: async (key) => (key === "ap-3-1" ? dag : undefined) }));
+
+  await pass();
+  expect(server.calls.map((call) => call.method)).toEqual(["PUT", "PUT"]);
+  expect(server.calls[1]?.body?.lanes.find((lane) => lane.key === "ap-3-1")?.dag).toEqual(dag);
+
+  dag = { at: AT + 4_000, runs: [run("running")] };
+  now += 1_000;
+  await pass();
+  expect(server.calls).toHaveLength(2);
+
+  dag = { at: AT + 6_000, runs: [run("completed")] };
+  now += 1_000;
+  await pass();
+  expect(server.calls).toHaveLength(3);
+  expect(server.calls[2]?.body?.lanes.find((lane) => lane.key === "ap-3-1")?.dag).toEqual(dag);
 });
 
 type Call = { readonly method: string; readonly url: string; readonly auth: string | null; readonly body?: SupervisorStatusSnapshot };
@@ -306,12 +339,20 @@ test("while a panel watches, a lane's changed runs are pushed on the next pass, 
   expect(server.calls).toHaveLength(3);
   expect(server.calls[2]?.body?.lanes[0]?.dag).toEqual({ at: AT + 6_000, runs: [run("completed")] });
 
-  now += 5_000;
-  await pass();
-  expect(server.calls).toHaveLength(3);
-  now += STATUS_PANEL_WATCHED_MS - 5_000;
+  // A change of the lane's subagents alone is pushed too.
+  const tasks = [{ id: "st_1", state: "running" }];
+  dag = { at: AT + 7_000, runs: [run("completed")], tasks } as typeof dag;
+  now += 1_000;
   await pass();
   expect(server.calls).toHaveLength(4);
+  expect(server.calls[3]?.body?.lanes[0]?.dag).toEqual({ at: AT + 7_000, runs: [run("completed")], tasks });
+
+  now += 5_000;
+  await pass();
+  expect(server.calls).toHaveLength(4);
+  now += STATUS_PANEL_WATCHED_MS - 5_000;
+  await pass();
+  expect(server.calls).toHaveLength(5);
 });
 
 test("a runner that joins or leaves is pushed on the next pass, ahead of the schedule", async () => {

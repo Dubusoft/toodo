@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ReactFlowProps } from "@xyflow/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TaskGraph } from "@/components/task-graph";
+import { barHeight, rowHeight, rowsTop } from "@/components/timeline/geometry";
 import { commands, type DependencyOutcome, type Task } from "@/lib/bindings";
 
 vi.mock("@/lib/bindings", () => ({
@@ -70,9 +71,13 @@ function task(id: number, dependsOn: number[] = []): Task {
   };
 }
 
-function renderGraph(tasks: Task[]) {
+/**
+ * Renders the timeline of `tasks` while a page of older tasks loads (`loadingPast`), or does not,
+ * or none are left to load (left out); `setLoadingPast` renders it again as that changes.
+ */
+function renderGraph(tasks: Task[], selectedTaskId: number | null = null, loadingPast?: boolean) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
+  const graph = (loading: boolean | undefined) => (
     <QueryClientProvider client={queryClient}>
       <TaskGraph
         tasks={tasks}
@@ -84,12 +89,40 @@ function renderGraph(tasks: Task[]) {
         ready={() => true}
         scale="day"
         onScaleChange={() => {}}
-        selectedTaskId={null}
+        selectedTaskId={selectedTaskId}
         onSelectedTaskChange={() => {}}
+        loadingPast={loading}
         renderDetail={() => null}
       />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const { rerender } = render(graph(loadingPast));
+  return { setLoadingPast: (loading: boolean | undefined) => rerender(graph(loading)) };
+}
+
+/**
+ * The status telling older tasks are loading. Each Astryx toggle button, such as the scale's,
+ * announces its own state through a status inside it; this one is outside every button.
+ */
+function pastStatus(): HTMLElement | undefined {
+  return screen.queryAllByRole("status").find((status) => status.closest("button") === null);
+}
+
+/** The spinner beside `status`, hidden from screen readers, which hear the status alone. */
+function spinnerBeside(status: HTMLElement): Element | null {
+  return status.parentElement!.querySelector('[aria-hidden="true"]');
+}
+
+/** The rows of the bars handed to React Flow, by task ID. */
+function drawnRows(): Map<string, number> {
+  return new Map(
+    (flow.nodes ?? []).map((node) => [node.id, (node.position.y - rowsTop - (rowHeight - barHeight) / 2) / rowHeight]),
+  );
+}
+
+/** Tasks 1 to `count`, with no dependencies but those given; task N takes row N - 1. */
+function manyTasks(count: number, dependsOn: Record<number, number[]> = {}): Task[] {
+  return Array.from({ length: count }, (_, index) => task(index + 1, dependsOn[index + 1]));
 }
 
 function deferred<T>() {
@@ -152,5 +185,68 @@ describe("TaskGraph", () => {
     expect(await screen.findByRole("group", { name: "Confirm prerequisite of #4" })).toBeInTheDocument();
     expect(mocked.addDependency).toHaveBeenCalledWith(3, 1, true);
     expect(screen.queryByRole("group", { name: "Confirm prerequisite of #3" })).not.toBeInTheDocument();
+  });
+
+  it("hands React Flow only the bars of the rows near the opening view, and the last row", () => {
+    renderGraph(manyTasks(300));
+
+    const rows = drawnRows();
+    // jsdom measures no height, so the band is the least one: four chunks of 20 rows.
+    expect([...rows.values()].sort((a, b) => a - b)).toEqual([...Array.from({ length: 80 }, (_, row) => row), 299]);
+    expect(rows.get("1")).toBe(0);
+    expect(rows.get("300")).toBe(299);
+  });
+
+  it("keeps both ends of a line that crosses the band, however far off screen", () => {
+    renderGraph(manyTasks(300, { 251: [1] }));
+
+    const rows = drawnRows();
+    expect(rows.get("1")).toBe(0);
+    expect(rows.get("251")).toBe(250);
+    expect(flow.edges?.map((edge) => edge.id)).toEqual(["1->251"]);
+    expect(rows.has("200")).toBe(false);
+  });
+
+  it("always hands React Flow the selected bar and its neighbors", () => {
+    renderGraph(manyTasks(300), 200);
+
+    const rows = drawnRows();
+    expect(rows.get("200")).toBe(199);
+    expect(flow.nodes?.find((node) => node.id === "200")?.selected).toBe(true);
+    expect(rows.has("199")).toBe(true);
+    expect(rows.has("201")).toBe(true);
+    expect(rows.has("150")).toBe(false);
+  });
+
+  it("shows a spinner beside the older tasks status only while a page of them loads", () => {
+    const { setLoadingPast } = renderGraph(manyTasks(3), null, false);
+    // Mounted, empty, while more can be loaded, so screen readers hear the next page start loading.
+    const status = pastStatus()!;
+    expect(status).toBeEmptyDOMElement();
+    expect(spinnerBeside(status)).toBeNull();
+
+    setLoadingPast(true);
+    expect(status).toHaveTextContent("Loading older finished tasks...");
+    expect(spinnerBeside(status)).toBeInTheDocument();
+
+    setLoadingPast(false);
+    expect(status).toBeInTheDocument();
+    expect(status).toBeEmptyDOMElement();
+    expect(spinnerBeside(status)).toBeNull();
+  });
+
+  it("mounts no older tasks status while there are none to load", () => {
+    const { setLoadingPast } = renderGraph(manyTasks(3));
+    expect(pastStatus()).toBeUndefined();
+
+    // The page loading turns out to be the last one.
+    setLoadingPast(true);
+    const status = pastStatus()!;
+    const spinner = spinnerBeside(status);
+    expect(spinner).toBeInTheDocument();
+    setLoadingPast(undefined);
+    expect(status).not.toBeInTheDocument();
+    expect(spinner).not.toBeInTheDocument();
+    expect(pastStatus()).toBeUndefined();
   });
 });

@@ -20,7 +20,7 @@ import { readHcMachines } from "./runner/hc-machines.ts";
 import { hcExecutable } from "./runtime/hc.ts";
 import { HcTerminalConnection } from "./runtime/hc-terminal.ts";
 import { convertJsonState } from "./store-convert.ts";
-import { WebTerminals } from "./web-terminal.ts";
+import { clearOwnerTakeovers, WebTerminals } from "./web-terminal.ts";
 
 declare const self: Worker;
 
@@ -94,6 +94,8 @@ const config = await configured;
 await convertJsonState(config.stateDir);
 setDefaultRunTimeout(config.runTimeoutMs);
 const registry = new Registry(config.stateDir);
+// No web terminal lease outlives the worker: an owner takeover a previous worker left recorded is over.
+for (const key of await clearOwnerTakeovers(registry, realClock.now())) console.error(`LANE_OWNER_RELEASED ${key} (supervisor restarted): automatic input resumes`);
 const context = leadContext(config, registry, "supervise", [], { values: {}, positionals: [] });
 const deps: Parameters<typeof endManualLane>[0] = {
   ...context.deps,

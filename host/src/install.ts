@@ -10,10 +10,10 @@
 // other machines (host/src/machine-uninstall.ts), and with --purge the data and Dori's state too.
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, renameSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 
-import { channelOf, checkNpm, PACKAGE } from "../../server/src/commands/updates.ts";
+import { channelOf, checkNpm, npmPackageOf, PACKAGE } from "../../server/src/commands/updates.ts";
 import { configFromEnv, DEFAULT_PORT, type Listen, listensBeyondLoopback, PLAIN_HTTP_WARNING } from "../../server/src/http/config.ts";
 import { DATABASE_FILE } from "../../server/src/home/data-files.ts";
 import { localUrl } from "../../server/src/home/install-record.ts";
@@ -299,14 +299,6 @@ const status = async (d: Deps): Promise<number> => {
   d.log(`  ${problem === undefined ? `running on ${base}` : `not answering: ${problem}`}`);
   d.log(`  data: ${install.dataDir}`);
   return problem === undefined ? 0 : 3;
-};
-
-/** The root of the npm package `@dubusoft/toodo` when `exe` is the binary its launcher fetched (vendor/bin/toodo), else undefined. */
-const npmPackageOf = (exe: string): string | undefined => {
-  const vendor = resolve(dirname(exe), "..");
-  const manifest = readText(join(vendor, "..", "package.json"));
-  if (basename(vendor) !== "vendor" || manifest === undefined) return undefined;
-  return (JSON.parse(manifest) as { name?: unknown }).name === PACKAGE ? resolve(vendor, "..") : undefined;
 };
 
 /**

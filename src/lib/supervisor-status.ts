@@ -28,11 +28,30 @@ export type SupervisorDagNode = {
   readonly attempt: number;
   /** The node is held by a paused run. */
   readonly paused?: true;
+  /** ISO time the node was created: a node not started yet has waited since then. */
+  readonly createdAt?: string;
   /** ISO times the node started and settled, when it has. */
   readonly startedAt?: string;
   readonly completedAt?: string;
   /** The last error's message, cut short. */
   readonly error?: string;
+  /**
+   * What runs the node, from its child task as omo's `omo.task.updated` reports it: the category it was routed to
+   * (`visual-engineering`), or the agent it was given (`explore`), and the model it runs on (`provider/model`). Absent
+   * until omo has spawned the node's task.
+   */
+  readonly category?: string;
+  readonly agent?: string;
+  readonly model?: string;
+  /** The task's latest line of output while it ran, cut short: the last one it reported, kept once it settles. */
+  readonly output?: string;
+  /**
+   * How far the task has got, from its child task as omo reports it: the turns it has taken, the tool calls it has made,
+   * and what it has cost in US dollars, each absent until omo has said it. Kept once it settles.
+   */
+  readonly turns?: number;
+  readonly toolCalls?: number;
+  readonly costUsd?: number;
 };
 
 /** One workflow (mass-ulw) run of a lane's omo session, as omo's `omo.dag.updated` projects it, without prompts. */
@@ -53,10 +72,45 @@ export type SupervisorDagRun = {
 };
 
 /**
- * A lane's workflow runs, newest last, and `at`, the epoch milliseconds the lane's omo last reported them. Empty `runs`
- * when its session has started none.
+ * A subagent a lane's omo session spawned outside its workflow runs (a `task` child that no workflow step runs), as
+ * omo's `omo.task.updated` reports it.
  */
-export type SupervisorLaneDag = { readonly at: number; readonly runs: readonly SupervisorDagRun[] };
+export type SupervisorLaneTask = {
+  /** omo's task id (`st_...`). */
+  readonly id: string;
+  /** The task's summary, or else its name, cut short. */
+  readonly label?: string;
+  /**
+   * The task's status as omo names it: `pending`, `running`, `paused`, `completed`, `error`, `cancelled`, `interrupted`
+   * or `lost`. A string, so a status a newer omo adds still reaches the app, which draws it as unknown.
+   */
+  readonly state: string;
+  /** ISO times the task was created and started, and the last time it changed once it settled. */
+  readonly createdAt?: string;
+  readonly startedAt?: string;
+  readonly completedAt?: string;
+  /** The error's message, cut short. */
+  readonly error?: string;
+  /** What runs it, its latest line of output, and how far it has got, as for a workflow step (`SupervisorDagNode`). */
+  readonly category?: string;
+  readonly agent?: string;
+  readonly model?: string;
+  readonly output?: string;
+  readonly turns?: number;
+  readonly toolCalls?: number;
+  readonly costUsd?: number;
+};
+
+/**
+ * A lane's workflow runs, newest last, and `at`, the epoch milliseconds the lane's omo last reported them. Empty `runs`
+ * when its session has started none. `tasks` are the subagents it spawned outside its runs, oldest first (at most
+ * LANE_DAG_MAX_TASKS, the newest); absent from an older bridge or runner.
+ */
+export type SupervisorLaneDag = {
+  readonly at: number;
+  readonly runs: readonly SupervisorDagRun[];
+  readonly tasks?: readonly SupervisorLaneTask[];
+};
 
 /** One open lane as the panel shows it. */
 export type SupervisorLane = {
@@ -84,6 +138,12 @@ export type SupervisorLane = {
    * input (the core decides each attempt). Absent on every other lane, and from an older supervisor.
    */
   readonly webManual?: true;
+  /**
+   * The owner took this lane (not web-manual) over as the writer of its web terminal: while this is set no automatic input
+   * (steering, nudges, goal resume, claim settlement or merges) reaches it, and the lane goes back to its automatic flow
+   * once the writer detaches. Absent on every other lane, and from an older supervisor.
+   */
+  readonly takeover?: true;
   /**
    * The last lines of the lane's terminal, read when the snapshot was taken; `null` when
    * nobody was watching the panel then, an error when the screen could not be read.

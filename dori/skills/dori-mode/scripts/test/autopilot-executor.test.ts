@@ -276,22 +276,20 @@ test("remote placement drops its declared checkout and starts in the worktree ma
   expect(JSON.parse(row("admit").data!).input.cwd).toBe(`/remote/wt/repo-${KEY}`);
 });
 
-test("a local worktree that cannot be made falls back to the empty lane directory and says why", async () => {
+test("a local worktree that cannot be made goes to review before any lane directory or launch", async () => {
   const h = harness();
   h.failWorktree(new Error("LAUNCH_WORKTREE_NO_CHECKOUT ap-12-1: no checkout of owner/repo"));
-  expect(await runExecutor(h.fresh(), [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
-  expect(h.inputs[0]!.cwd).toBe(`/wt/repo-${KEY}`);
-  expect(h.dirs).toEqual([`/wt/repo-${KEY}`]);
-  expect(h.logs).toContain(`AUTOPILOT_WORKTREE_FALLBACK ${KEY}: LAUNCH_WORKTREE_NO_CHECKOUT ap-12-1: no checkout of owner/repo`);
+  expect(await runExecutor(h.fresh(), [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "review", reasons: ["worktree-failed: LAUNCH_WORKTREE_NO_CHECKOUT ap-12-1: no checkout of owner/repo"] }]);
+  expect([h.inputs.length, h.dirs.length, h.calls.admit, h.calls.launch]).toEqual([0, 0, 0, 0]);
+  expect(h.logs).toContain(`AUTOPILOT_WORKTREE_FAILED ${KEY}: LAUNCH_WORKTREE_NO_CHECKOUT ap-12-1: no checkout of owner/repo`);
 });
 
-test("a remote worktree that cannot be made falls back to the runner's per-key cwd", async () => {
+test("a remote worktree that cannot be made goes to review instead of a cwd-less start", async () => {
   const h = harness(); h.remote();
   h.failWorktree(new Error("LAUNCH_WORKTREE_FAILED ap-12-1: git fetch failed"));
-  expect(await runExecutor(h.fresh(), [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
-  expect(h.inputs[0]!.cwd).toBeUndefined();
-  expect(h.placements[0]!.cwd).toBeUndefined();
-  expect(h.dirs).toEqual([]);
+  expect(await runExecutor(h.fresh(), [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "review", reasons: ["worktree-failed: LAUNCH_WORKTREE_FAILED ap-12-1: git fetch failed"] }]);
+  expect([h.inputs.length, h.dirs.length, h.calls.admit, h.calls.launch]).toEqual([0, 0, 0, 0]);
+  expect(h.logs).toContain(`AUTOPILOT_WORKTREE_FAILED ${KEY}: LAUNCH_WORKTREE_FAILED ap-12-1: git fetch failed`);
 });
 
 test("local placement without a known worktree root goes to review before any lane directory or admission", async () => {

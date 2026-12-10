@@ -2,7 +2,7 @@ import { askedThisSession, directAnswer, type OwnerDecision, patchOne, readDecis
 import type { FlowDeps, LaneReads } from "./done-flow.ts";
 import { type LaneMessage, openLaneMessages } from "./lane-messages.ts";
 import { LaneOpsError } from "./lane-ops.ts";
-import { type Lane, statusOf } from "./registry.ts";
+import { type Lane, ownerDriven, statusOf } from "./registry.ts";
 import type { SweepView } from "./sweep-view.ts";
 
 /**
@@ -42,8 +42,9 @@ const laneSends = (deps: FlowDeps, lanes: readonly Lane[]): Send[] => {
 };
 
 export const resumeAnsweredGoals = async (deps: FlowDeps, view?: SweepView, admitted: (machine?: string) => boolean = () => true): Promise<string[]> => {
-  // A web-manual lane runs no goal to resume: its owner drives it.
-  const lanes = (await deps.registry.open()).filter((l) => statusOf(l) === "working" && l.pane && !l.recoveryPending && !l.webManual && admitted(l.machine));
+  // A web-manual lane runs no goal to resume: its owner drives it. One the owner took over keeps its answered asks
+  // pending (goalResume unset), so the first tick after the release resumes its goal.
+  const lanes = (await deps.registry.open()).filter((l) => statusOf(l) === "working" && l.pane && !l.recoveryPending && !ownerDriven(l) && admitted(l.machine));
   const decisions = readDecisions(deps.config.stateDir).decisions;
   const asksOf = (lane: Lane) => decisions.filter((d) => d.source === "lane" && d.blocking && d.lane === lane.key && d.goalResume === undefined && askedThisSession(d, lane));
   const asking = lanes.filter((l) => asksOf(l).length);

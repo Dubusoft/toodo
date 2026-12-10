@@ -36,6 +36,7 @@ import { enrollOverStdio, enrollRunner, RunnerAuth } from "./auth.ts";
 import { GUARD_SAMPLE_MS, RunnerGuard } from "./guard.ts";
 import { jobRunEffect, waitCheckEffect } from "./jobs.ts";
 import { RunnerToolJobs } from "./tool-jobs.ts";
+import { RunnerOmoConfig } from "./omo-config.ts";
 import type { CommandResults, SupervisorCommandBodies } from "./protocol.ts";
 import { stageBundlePart } from "./self-upgrade.ts";
 import { sessionRuntime } from "../runtime/index.ts";
@@ -96,6 +97,8 @@ export const runnerEffects = (deps: {
   readonly publish?: ConstructorParameters<typeof RunnerLanes>[0]["publish"];
   /** Runs tool.job, tool.answer and tool.cancel; a caller that never receives those commands may omit it. */
   readonly toolJobs?: RunnerToolJobs;
+  /** Runs omo.config.set; a caller that never receives it may omit it. */
+  readonly omoConfig?: Pick<RunnerOmoConfig, "set">;
   /** Takes one runner.upgrade part (a worker's runner only); without it the command is refused. */
   readonly upgrade?: (part: Omit<SupervisorCommandBodies["runner.upgrade"], "cmdId">) => { detail: string; result: CommandResults["runner.upgrade"] };
 }): DispatchDeps["effects"] => {
@@ -131,6 +134,10 @@ export const runnerEffects = (deps: {
   "tool.job": async (command) => toolJobs().start(command.body),
   "tool.answer": async (command) => toolJobs().answer(command.body.job, command.body.value),
   "tool.cancel": async (command) => toolJobs().cancel(command.body.job),
+  "omo.config.set": async (command) => {
+    if (!deps.omoConfig) throw new Error("runner omo config is not wired");
+    return deps.omoConfig.set(command.body);
+  },
   "runner.upgrade": async (command) => {
     if (!deps.upgrade) throw new Error("the local runner runs the supervisor's own source; dori update restarts it instead");
     return deps.upgrade(command.body);
@@ -288,11 +295,12 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
       publish: (type, body) => { client?.publish(type, body); },
     });
     const toolJobs = new RunnerToolJobs({ env: process.env, home: homedir() });
+    const omoConfig = new RunnerOmoConfig({ env: process.env, home: homedir(), now: realClock.now });
     const dispatch = commandDispatcher({
       state, policy, realpath: realpathSync, runnerDir, log,
       publish: (body) => { client?.publish("cmd.result", body); },
       effects: runnerEffects({
-        lanes: runnerLanes, guard, run, publish, toolJobs, worktreeRoot: () => effectiveWorktreeRoot(policy),
+        lanes: runnerLanes, guard, run, publish, toolJobs, omoConfig, worktreeRoot: () => effectiveWorktreeRoot(policy),
         // A worker's service starts bin/dori.js again once this process exits, so the new bundle runs after the last part.
         ...(remote ? {
           upgrade: (part: Omit<SupervisorCommandBodies["runner.upgrade"], "cmdId">) => {
@@ -309,7 +317,7 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
     // Read-only q.* control frames: answered on this host, never queued or recorded.
     const onQuery = queryDispatcher({
       files: (key) => runnerLanes.reportFiles(key),
-      run, clock: realClock, policy, log, dataPath, os: process.platform, toolJobs,
+      run, clock: realClock, policy, log, dataPath, os: process.platform, toolJobs, omoConfig,
       lane: (key) => {
         const r = runnerLanes.records()[key];
         return r ? { pane: r.pane, cwd: r.cwd, ...(r.webManual ? { webManual: r.webManual } : {}), ...(r.gen !== undefined ? { gen: r.gen } : {}) } : undefined;

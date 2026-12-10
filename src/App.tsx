@@ -40,6 +40,7 @@ import { EmptyState, useServerDown } from "@/components/task-common";
 import { SettingsDialog, type SettingsSection } from "@/components/settings-dialog";
 import { StickyNotes } from "@/components/sticky-notes";
 import { Button, IconButton } from "@/components/button";
+import type { Viewing } from "@/components/machine-tree";
 import { NewWorkspaceDialog, WorkspaceList, WorkspaceLoadError } from "@/components/workspace-list";
 import { WorkScreen } from "@/components/work-screen";
 import type { ChatThread, Task, TaskId, WorkspaceId } from "@/lib/bindings";
@@ -178,6 +179,9 @@ export default function App() {
     }
   };
   const routeTask = "task" in route ? route.task : null;
+  // What the navigation highlights: the lane on screen, else the lane of the task whose details are open.
+  const viewedLane = loneLane ?? (route.page === "work" ? route.lane : null);
+  const viewing: Viewing | null = viewedLane !== null ? { lane: viewedLane } : routeTask !== null ? { task: routeTask } : null;
   // A task shown closes a lone lane.
   useEffect(() => {
     if (routeTask !== null) setLoneLane(null);
@@ -435,6 +439,7 @@ export default function App() {
               <WorkspaceList
                 selectedId={selectedId === null ? null : (selected?.id ?? null)}
                 onSelect={(id) => openPage({ page: "workspace", workspace: id, task: null })}
+                viewing={viewing}
                 onShowLane={showLane}
                 onSetUpDori={doriConnected === false ? () => openSettings("advanced") : undefined}
               />

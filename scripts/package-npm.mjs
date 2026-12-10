@@ -56,7 +56,7 @@ writeFileSync(
       name: '@dubusoft/toodo',
       version: args.version,
       description: 'Toodo: a task tracker for planned work, used by people and coding agents',
-      license: 'AGPL-3.0-only',
+      license: 'MIT',
       homepage: HOMEPAGE,
       repository: { type: 'git', url: 'git+https://github.com/Dubusoft/toodo.git' },
       bin: { toodo: 'bin/toodo.js' },

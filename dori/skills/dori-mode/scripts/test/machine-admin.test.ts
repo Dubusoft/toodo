@@ -1,16 +1,18 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
 
 import type { MachineJob, MachineReply } from "../../../../../src/lib/machines.ts";
+import { LaneOpsError } from "../src/lane-ops.ts";
 import { MachineAdmin } from "../src/machine-admin.ts";
 import { MACHINE_NAMES_FILE, machineLabelOf } from "../src/machine-names.ts";
 import type { Lane } from "../src/registry.ts";
 import { HUB_FILE } from "../src/runner/hub.ts";
 import { readProviderAccounts } from "../src/provider-login.ts";
 import { envRunner } from "../src/tool-jobs.ts";
+import { RunnerOmoConfig } from "../src/runner/omo-config.ts";
 import { RunnerToolJobs } from "../src/runner/tool-jobs.ts";
 
 const dirs: string[] = [];
@@ -74,8 +76,13 @@ for await (const chunk of Bun.stdin.stream()) {
  * A host whose PATH holds fake `hc` and `omo` scripts (`omo update` given as a shell body, `omo auth check` with a
  * signed-in Claude account and no Codex one, `omo --mode rpc` the FAKE_RPC sign-in), and a runner `mac-mini` whose
  * tool jobs run with the same scripts (`oldRunner`: one that predates the provider list, reporting no `accounts`).
+ * `connected` runners have a fresh heartbeat in the hub, each one editing omo.jsonc itself (`omo`, in `runnerHome`, with
+ * the same scripts) or too old for it (`old`); `ssh` gives the host ssh targets, every ssh command recorded in `ssh`.
  */
-const world = (omo: { readonly update?: string; readonly oldRunner?: boolean; readonly lanes?: readonly Partial<Lane>[] } = {}) => {
+const world = (omo: {
+  readonly update?: string; readonly oldRunner?: boolean; readonly lanes?: readonly Partial<Lane>[];
+  readonly connected?: Readonly<Record<string, "omo" | "old">>; readonly ssh?: Readonly<Record<string, string>>;
+} = {}) => {
   const root = mkdtempSync(join(tmpdir(), "machine-admin-"));
   dirs.push(root);
   const bin = join(root, "bin");
@@ -91,6 +98,7 @@ const world = (omo: { readonly update?: string; readonly oldRunner?: boolean; re
   script("omo", [
     'case "$1" in',
     '  --version) echo "omo 5.1.84 (engine: senpi 2026.11.23; scheme nodef)" ;;',
+    "  --list-models) printf 'provider model\\nanthropic-subscription claude-opus-5-5\\nchatgpt-subscription gpt-6.2\\n' ;;",
     `  --mode) exec "${process.execPath}" "${join(root, "rpc.mjs")}" ;;`,
     `  update) ${omo.update ?? "exit 1"} ;;`,
     '  auth) case "$4" in',
@@ -106,14 +114,46 @@ const world = (omo: { readonly update?: string; readonly oldRunner?: boolean; re
   const rpcLog = join(root, "rpc.log");
   const env = { PATH: `${bin}:/usr/bin:/bin`, FAKE_RPC_LOG: rpcLog };
   const runnerJobs = new RunnerToolJobs({ env, home: root, platform: "darwin" });
+  const runnerHome = join(root, "runner-home");
+  mkdirSync(runnerHome);
+  const runnerOmo = new RunnerOmoConfig({ env, home: runnerHome, now: () => Date.now(), platform: "darwin" });
+  const stateDir = join(root, "state");
+  const connected = omo.connected ?? {};
+  if (Object.keys(connected).length) {
+    mkdirSync(stateDir);
+    const hub = new Database(join(stateDir, HUB_FILE), { create: true });
+    hub.run("CREATE TABLE runners (label TEXT PRIMARY KEY, hostId TEXT, maxGen INTEGER NOT NULL DEFAULT 0, lastHeartbeatAt INTEGER)");
+    for (const label of Object.keys(connected)) hub.query("INSERT INTO runners (label, hostId, lastHeartbeatAt) VALUES (?, 'h', ?)").run(label, Date.now());
+    hub.close();
+  }
+  // A POSIX machine over ssh whose ~/.omo/omo.jsonc is missing and whose omo cannot list models.
+  const ssh: string[] = [];
+  const sshRun = async (argv: readonly string[], opts: { readonly stdin?: string } = {}) => {
+    const command = argv.at(-1) ?? "";
+    ssh.push(command === "sh -s" ? `sh -s ${opts.stdin?.includes("base64 -d") ? "write" : "read"}` : command);
+    if (command.includes("DORI_POSIX_")) return { code: 0, out: "DORI_POSIX_42\n", err: "" };
+    if (command === "uname -s") return { code: 0, out: "Linux\n", err: "" };
+    if (command === "sh -s") return { code: 0, out: "DORI_OMO_CONFIG_ABSENT\n", err: "" };
+    return { code: 1, out: "", err: "omo: not found" };
+  };
   const admin = new MachineAdmin({
-    stateDir: join(root, "state"), guardMachines: {}, runnerDir, home: root, env,
-    run: async () => ({ code: 1, out: "", err: "no ssh in this test" }), now: () => Date.now(), agentCommand: [],
+    stateDir, guardMachines: omo.ssh ?? {}, runnerDir, home: root, env,
+    run: sshRun, now: () => Date.now(), agentCommand: [],
     runners: {
-      observeMachine: async () => ({
+      observeMachine: async (machine) => ({
         os: "darwin", sampledAt: 0, sample: {} as never, panes: [], tools: { hc: "0.1.22", omo: "5.1.84" }, toolJobs: true,
         ...(omo.oldRunner ? {} : { accounts: await readProviderAccounts(envRunner(env)) }),
+        ...(machine !== undefined && connected[machine] === "omo" ? { omoConfig: true as const } : {}),
       }),
+      omoConfig: async () => runnerOmo.read(),
+      // As lane-ops reports a runner's failed command: LANE_OP_FAILED with `omo.config.set RUNNER_CMD_FAILED <message>`.
+      omoConfigSet: async (machine, body) => {
+        try {
+          return (await runnerOmo.set(body)).result;
+        } catch (e) {
+          throw new LaneOpsError("LANE_OP_FAILED", machine, `omo.config.set RUNNER_CMD_FAILED ${(e as Error).message}`);
+        }
+      },
       toolJob: async (_machine, body) => (await runnerJobs.start(body)).result,
       toolJobState: async (_machine, job) => runnerJobs.read(job),
       toolAnswer: async (_machine, job, value) => { runnerJobs.answer(job, value); },
@@ -136,7 +176,7 @@ const world = (omo: { readonly update?: string; readonly oldRunner?: boolean; re
     waiters.push({ match: (job) => job.id === id && match(job), resolve: (job) => { clearTimeout(timer); resolve(job); } });
   });
   const answers = (): string => { try { return readFileSync(rpcLog, "utf8"); } catch { return ""; } };
-  return { admin, runnerDir, root, next, answers };
+  return { admin, runnerDir, root, runnerHome, ssh, next, answers };
 };
 
 const ok = <T extends MachineReply>(reply: T): Extract<T, { ok: true }> => {
@@ -217,7 +257,7 @@ test("lists the server host with hc's and omo's versions, the providers omo sign
   const { machines, jobs } = ok(await admin.handle({ op: "list" }));
   expect(jobs).toEqual([]);
   expect(machines).toHaveLength(1);
-  expect(machines[0]).toMatchObject({ label: "local", tools: { hc: "0.1.22", omo: "5.1.84" }, toolsError: null, config: true });
+  expect(machines[0]).toMatchObject({ label: "local", tools: { hc: "0.1.22", omo: "5.1.84" }, toolsError: null, config: true, omo: true });
   expect(machines[0]?.git).toEqual({ git: "2.39.5", gh: "2.63.0", ghAuth: true });
   const none = { configured: false, source: null, envName: null, accounts: null, blocked: null };
   expect(machines[0]?.accounts).toEqual([
@@ -337,4 +377,76 @@ test("stores an API key only once the provider accepts it, never logging it, and
   expect(await old.handle({ op: "login", machine: "mac-mini", provider: "openai", authType: "api_key" })).toEqual({
     ok: false, error: "the runner on mac-mini cannot sign omo's providers in yet; update it on that machine (dori update)",
   });
+});
+
+test("reads the host's omo category models and sets one, keeping the file's comments and a backup of it", async () => {
+  const { admin, root } = world();
+  const file = join(root, ".omo", "omo.jsonc");
+  mkdirSync(join(root, ".omo"));
+  const before = '// mine\n{\n  "categories": {\n    "quick": { "models": [{ "model": "a/b" }, { "model": "c/d" }] }\n  },\n  "_migrations": ["x"]\n}\n';
+  writeFileSync(file, before, { mode: 0o600 });
+
+  const read = ok(await admin.handle({ op: "omo-models", machine: "local" })).omo;
+  expect(read).toMatchObject({ machine: "local", where: file, present: true, error: null, models: ["anthropic-subscription/claude-opus-5-5"], modelsError: null });
+  expect(read.categories.find((c) => c.category === "quick")).toEqual({ category: "quick", model: "a/b", reasoning: null, extraModels: 1, builtIn: true });
+
+  const set = ok(await admin.handle({ op: "omo-model-set", machine: "local", category: "quick", model: "anthropic-subscription/claude-opus-5-5", reasoning: "high" })).omo;
+  expect(set.categories.find((c) => c.category === "quick")).toEqual({
+    category: "quick", model: "anthropic-subscription/claude-opus-5-5", reasoning: "high", extraModels: 0, builtIn: true,
+  });
+  expect(readFileSync(file, "utf8")).toBe(before.replace('[{ "model": "a/b" }, { "model": "c/d" }]', '[{"model":"anthropic-subscription/claude-opus-5-5","reasoning":"high"}]'));
+  expect(readFileSync(join(root, ".omo", "omo.jsonc.bak.dori-settings"), "utf8")).toBe(before);
+  expect(statSync(file).mode & 0o777).toBe(0o600);
+
+  expect(await admin.handle({ op: "omo-model-set", machine: "local", category: "quick", model: "no-slash", reasoning: "" }))
+    .toEqual({ ok: false, error: `${file}: "no-slash" is not a provider/model id` });
+  expect(await admin.handle({ op: "omo-models", machine: "studio" }))
+    .toEqual({ ok: false, error: "studio is not connected and the host has no ssh target for it" });
+});
+
+test("edits a connected runner's omo category models through its runner, not over ssh, even with an ssh target for it", async () => {
+  const { admin, runnerHome, ssh } = world({ connected: { "mac-mini": "omo" }, ssh: { "mac-mini": "u@mac-mini-omo" } });
+  const file = join(runnerHome, ".omo", "omo.jsonc");
+  mkdirSync(join(runnerHome, ".omo"));
+  const before = '{\n  // fallbacks\n  "categories": { "quick": { "models": [{ "model": "a/b" }, { "model": "c/d" }] } }\n}\n';
+  writeFileSync(file, before);
+
+  const row = ok(await admin.handle({ op: "list" })).machines.find((m) => m.label === "mac-mini");
+  expect(row).toMatchObject({ state: "connected", config: true, omo: true });
+  const read = ok(await admin.handle({ op: "omo-models", machine: "mac-mini" })).omo;
+  expect(read).toMatchObject({ machine: "mac-mini", where: `mac-mini:${file}`, present: true, error: null, models: ["anthropic-subscription/claude-opus-5-5"] });
+  expect(read.categories.find((c) => c.category === "quick")).toMatchObject({ model: "a/b", extraModels: 1 });
+
+  const set = ok(await admin.handle({ op: "omo-model-set", machine: "mac-mini", category: "deep-low", model: "anthropic-subscription/claude-opus-5-5", reasoning: "" })).omo;
+  expect(set.where).toBe(`mac-mini:${file}`);
+  expect(set.categories.find((c) => c.category === "deep-low")).toMatchObject({ model: "anthropic-subscription/claude-opus-5-5", reasoning: null });
+  expect(JSON.parse(readFileSync(file, "utf8").replace(/\/\/.*\n/, "")).categories["deep-low"]).toEqual({ models: [{ model: "anthropic-subscription/claude-opus-5-5" }] });
+  expect(readFileSync(file, "utf8")).toContain("// fallbacks");
+  expect(readFileSync(join(runnerHome, ".omo", "omo.jsonc.bak.dori-settings"), "utf8")).toBe(before);
+
+  expect(await admin.handle({ op: "omo-model-set", machine: "mac-mini", category: "quick", model: "no-slash", reasoning: "" }))
+    .toEqual({ ok: false, error: `mac-mini:${file}: "no-slash" is not a provider/model id` });
+  expect(ssh).toEqual([]);
+});
+
+test("falls back to ssh for a runner too old to edit omo's models, and refuses one with no ssh target or no connection", async () => {
+  const { admin, ssh } = world({ connected: { "mac-mini": "old", studio: "old" }, ssh: { studio: "u@studio-omo", attic: "u@attic-omo" } });
+  const rows = ok(await admin.handle({ op: "list" })).machines;
+  expect(rows.find((m) => m.label === "mac-mini")).toMatchObject({ state: "connected", config: false, omo: false });
+  expect(rows.find((m) => m.label === "studio")).toMatchObject({ state: "connected", config: true, omo: true });
+
+  const studio = ok(await admin.handle({ op: "omo-models", machine: "studio" })).omo;
+  expect(studio).toMatchObject({ machine: "studio", where: "studio:~/.omo/omo.jsonc", present: false, error: null, models: [] });
+  expect(studio.modelsError).toStartWith("omo --list-models failed");
+  expect(ssh).toContain("sh -s read");
+
+  expect(await admin.handle({ op: "omo-models", machine: "mac-mini" })).toEqual({
+    ok: false, error: "the runner on mac-mini cannot edit omo's category models yet; update it on that machine (dori update)",
+  });
+  expect(await admin.handle({ op: "omo-model-set", machine: "mac-mini", category: "quick", model: "a/b", reasoning: "" })).toEqual({
+    ok: false, error: "the runner on mac-mini cannot edit omo's category models yet; update it on that machine (dori update)",
+  });
+  // A runner that is not connected but has an ssh target is still reached over ssh.
+  expect(ok(await admin.handle({ op: "omo-models", machine: "attic" })).omo.where).toBe("attic:~/.omo/omo.jsonc");
+  expect(await admin.handle({ op: "omo-models", machine: "gone" })).toEqual({ ok: false, error: "gone is not connected and the host has no ssh target for it" });
 });

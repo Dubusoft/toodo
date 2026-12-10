@@ -180,11 +180,10 @@ bunx tsc --noEmit  # 型チェック
 
 ## ライセンス
 
-Dori モードは Toodo の一部で、Toodo と同じ
-[GNU Affero General Public License v3.0 only](../LICENSE)(`AGPL-3.0-only`)で提供されます。
-コントリビューションは Toodo の[コントリビューターライセンス契約](../CLA.md)に従います。詳しくは
+Dori モードは Toodo の一部で、Toodo と同じ [MIT ライセンス](../LICENSE)(`MIT`)で提供されます。
+コントリビューションも同じライセンスで受け付けます。詳しくは
 [`CONTRIBUTING.md`](../CONTRIBUTING.md) を参照してください。アーカイブ済みの
-[Dubusoft/dori-mode](https://github.com/Dubusoft/dori-mode) リポジトリで公開されたコードは引き続き
+[Dubusoft/dori-mode](https://github.com/Dubusoft/dori-mode) リポジトリで公開されたコードも
 MIT ライセンスです。
 
 ## OmOMeow からの移行

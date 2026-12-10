@@ -1,7 +1,11 @@
-// Whether a newer Toodo is released on GitHub: the web app shows it in its settings, and Dori's
-// supervisor updates a release install from it.
+// Whether a newer Toodo is released: the web app shows it in its settings. Each install kind reads the source its
+// update installs from: an npm install reads the npm registry (npm publishes a version only after its GitHub
+// release, so GitHub may name one npm does not have yet), any other install reads GitHub's releases, and Dori's
+// supervisor updates a release install from them.
 
+import { readFileSync } from "node:fs";
 import { STATUS_CODES } from "node:http";
+import { basename, dirname, join, resolve } from "node:path";
 
 // The reply type straight from the shared API, which imports nothing: Dori's update imports this module too.
 import type { UpdateCheck } from "../../../src/lib/api.ts";
@@ -198,12 +202,61 @@ export async function checkNpm(
   return { current, channel, latest, newer: order > 0, error: null };
 }
 
-/** The update check the web app shows for `current`. A dev checkout's version carries its commit
- * as build metadata (`2.0.1-dev+2dc7be1`, server/src/http/version.ts), which no release is built
- * from, so there is nothing released to compare it with: git updates it. Any other version asks
- * GitHub's releases. */
-export async function appUpdateCheck(current: string): Promise<UpdateCheck> {
-  if (!current.includes("+")) return checkUpdate(current);
+/** The root of the npm package `@dubusoft/toodo` when `exe` is the binary its launcher fetched (vendor/bin/toodo), else undefined. */
+export function npmPackageOf(exe: string): string | undefined {
+  const vendor = resolve(dirname(exe), "..");
+  let manifest: string;
+  try {
+    manifest = readFileSync(join(vendor, "..", "package.json"), "utf8");
+  } catch {
+    return undefined;
+  }
+  if (basename(vendor) !== "vendor") return undefined;
+  return (JSON.parse(manifest) as { name?: unknown }).name === PACKAGE ? resolve(vendor, "..") : undefined;
+}
+
+/** Asks the npm registry (`TOODO_NPM_REGISTRY`, else registry.npmjs.org) over HTTP for the dist-tag of the channel of
+ * `current`, the same version `dori update` installs for an npm install (the server runs no npm). */
+export async function checkNpmRegistry(
+  current: string,
+  registry = process.env.TOODO_NPM_REGISTRY || "https://registry.npmjs.org",
+): Promise<UpdateCheck> {
+  const channel = channelOf(current);
+  const url = `${registry.replace(/\/+$/, "")}/-/package/${PACKAGE.replace("/", "%2f")}/dist-tags`;
+  const failed = (error: string): UpdateCheck => ({ current, channel, latest: null, newer: false, error });
+  let body: string;
+  try {
+    const response = await fetch(url, {
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      redirect: "follow",
+      headers: { Accept: "application/json", "User-Agent": "toodo" },
+    });
+    if (!response.ok) {
+      return failed(`cannot reach the npm registry ${registry}: GET ${url} answered ${response.status} ${STATUS_CODES[response.status] ?? "<unknown status code>"}; check the server's network`);
+    }
+    body = await response.text();
+  } catch (cause) {
+    return failed(`cannot reach the npm registry ${registry}: ${cause instanceof Error ? cause.message : String(cause)}; check the server's network`);
+  }
+  let tags: unknown;
+  try {
+    tags = JSON.parse(body);
+  } catch (error) {
+    return failed(`cannot reach the npm registry ${registry}: GET ${url} sent no JSON: ${error instanceof Error ? error.message : String(error)}; check the server's network`);
+  }
+  const latest = typeof tags === "object" && tags !== null ? (tags as Record<string, unknown>)[channel] : undefined;
+  const order = typeof latest === "string" ? compareVersions(latest, current) : null;
+  if (typeof latest !== "string" || order === null) return failed(`npm has no ${channel} version of ${PACKAGE}; see ${url}`);
+  return { current, channel, latest, newer: order > 0, error: null };
+}
+
+/** The update check the web app shows for `current`, from the source the update button installs from. A dev
+ * checkout's version carries its commit as build metadata (`2.0.1-dev+2dc7be1`, server/src/surface/version.ts), which no
+ * release is built from, so there is nothing released to compare it with: git updates it. An npm install (`exe` is
+ * the binary its launcher fetched) reads the npm registry: npm publishes a version only after its GitHub release, so
+ * GitHub may announce one npm cannot install yet. Any other install reads GitHub's releases. */
+export async function appUpdateCheck(current: string, exe = process.execPath): Promise<UpdateCheck> {
+  if (!current.includes("+")) return npmPackageOf(exe) !== undefined ? checkNpmRegistry(current) : checkUpdate(current);
   return {
     current,
     channel: channelOf(current),

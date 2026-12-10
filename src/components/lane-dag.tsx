@@ -1,9 +1,11 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   Ban,
+  Bot,
   Circle,
   CircleCheck,
   CircleHelp,
+  CirclePause,
   CircleX,
   Clock,
   LoaderCircle,
@@ -15,58 +17,115 @@ import { Badge } from "@astryxdesign/core/Badge";
 import { Handle, MarkerType, Position, ReactFlow, useReactFlow, useStore, type Edge, type Node, type NodeProps } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { Collapse, CollapseChevron } from "@/components/collapse";
+import { headingToggle, MaximizeButton, usePanelControl, type PanelControl } from "@/components/lane-view";
 import { age, useNow } from "@/components/supervisor-status-panel";
 import { toneBadges } from "@/components/task-common";
 import { panDuration } from "@/components/timeline/geometry";
 import { useMessages } from "@/lib/i18n";
-import { barStyles, toneOutline, tonePanel, toneText, type Tone } from "@/lib/status-styles";
-import type { SupervisorDagNode, SupervisorDagRun, SupervisorLaneDag } from "@/lib/supervisor-status";
+import { barStyles, toneOutline, tonePanel, toneText, typeChip, type Tone } from "@/lib/status-styles";
+import type { SupervisorDagNode, SupervisorDagRun, SupervisorLaneDag, SupervisorLaneTask } from "@/lib/supervisor-status";
 import { cn } from "@/lib/utils";
 import type { Messages } from "@/locales/en";
 
 type DagMessages = Messages["details"]["lane"]["dag"];
+type SubagentMessages = Messages["details"]["lane"]["subagents"];
 
 /**
- * A step's box, and the room between the columns (waves), between the runs' boxes, and between the steps of a column,
- * in pixels at zoom 1.
+ * A step's box, and the room between the columns (waves) of a run (`WAVE_GAP`), between the boxes of the runs and of the
+ * subagents (`RUN_GAP`), and between the boxes of a column (`ROW_GAP`), which the subagents' columns, joined by no edges,
+ * keep between them too, in pixels at zoom 1. `WAVE_GAP` is wider than `RUN_GAP` so that the edges from the steps of
+ * one wave into a step of the next have room to read between the waves' frames. A box, a step's or a subagent's, is
+ * `STEP_WIDTH` wide. Its height is one for the whole lane (`layoutGraph`): the most room the text of any box needs as
+ * it wraps in the box (`stepTextHeight`), but never less than `MIN_STEP_LINES` lines, so that every box is as tall and
+ * the columns line up. Lines are `STEP_LINE_HEIGHT` tall, and a box takes `STEP_PADDING` more for its padding, border,
+ * and slack.
  */
-const STEP_WIDTH = 176;
-const STEP_HEIGHT = 44;
-const COLUMN_GAP = 40;
+const STEP_WIDTH = 256;
+const STEP_LINE_HEIGHT = 16;
+const STEP_PADDING = 12;
+const MIN_STEP_LINES = 4;
+/**
+ * The width of a line of a step's text, in pixels: the box's width less its padding (`px-2`) and border. A line of the
+ * chip that says what runs the step is narrower by the chip's own padding (`px-1`) and border.
+ */
+const STEP_TEXT_WIDTH = STEP_WIDTH - 2 * 8 - 2;
+const CHIP_TEXT_WIDTH = STEP_TEXT_WIDTH - 2 * 4 - 2;
+/**
+ * The room the tag of a subagent's box (`StepBox`'s `tag`) takes on the first line of its name besides its text, in
+ * pixels: its icon and the gap after it (`size-3`, `gap-0.5`), its padding and border (`px-1`), and the margin that sets
+ * it apart from the name (`ms-1`).
+ */
+const TAG_ROOM = 12 + 2 + 2 * 4 + 2 + 4;
+/**
+ * The room the rule above a step's output takes, in pixels: the margin above the rule and the padding below it (`mt-1`,
+ * `pt-1`), and the rule itself.
+ */
+const OUTPUT_RULE = 2 * 4 + 1;
+/**
+ * The most lines a step's latest output takes in its box: a longer output is cut short there and ends with an ellipsis
+ * (`clamp`), so that one long line of output does not make every box as tall as itself.
+ */
+const OUTPUT_LINES = 2;
+/**
+ * The text of the boxes, which the graph measures to lay them out (`TextMeasure`): extra-small (`text-xs`, 12 pixels),
+ * in the weight of a name (`font-medium`) or of the rest. It is measured against a line `TEXT_SLACK` pixels narrower
+ * than its own: overestimating its lines only leaves room, while underestimating them would clip. A canvas measures the
+ * text within a tenth of a pixel of how it is drawn, and a slack of more would wrap the many lines that fill to within
+ * it of their end a line early.
+ */
+const TEXT_SIZE = 12;
+const fontWeights = { normal: 400, medium: 500 } as const;
+type Weight = keyof typeof fontWeights;
+const TEXT_SLACK = 1;
+/**
+ * How text is sized where there is no canvas to measure it on (jsdom): a character is 6.5 pixels per width unit at the
+ * most (a wide character, such as Hangul, is two units), and a few units of every line are lost to word wrap.
+ */
+const UNIT_WIDTH = 6.5;
+const WRAP_WASTE_UNITS = 3;
+const WAVE_GAP = 96;
+const RUN_GAP = 40;
 const ROW_GAP = 12;
 /**
- * The row above the columns where each wave's label sits, and the room a wave's band leaves around its label and steps,
- * in pixels at zoom 1.
+ * The most rows the subagents' boxes take in the graph of a lane with no runs: a row for each three of them, up to this
+ * many, so that the graph is wider than tall. Beside runs they take the rows of the runs' tallest column.
  */
+const SUBAGENT_ROWS = 3;
+/** The row above the columns where each wave's label sits, and the room around its label and steps, in pixels at zoom 1. */
 const WAVE_LABEL_HEIGHT = 20;
 const WAVE_INSET = 8;
 /**
  * The room a run's box leaves around its waves, and the row at the top of the box where the run's label sits, in pixels
- * at zoom 1: the run's waves start `RUN_TOP` below the top of its box.
+ * at zoom 1. The row is `RUN_LABEL_HEIGHT` tall for a label of one line, and a line taller for each more line the label
+ * with the most lines wraps to, so that every run's waves start as far below the top of its box (`runTopOf`). The
+ * label's name, status, and progress are set apart by a space and, after the name and the status, a margin of
+ * `RUN_LABEL_GAP` (`me-1`).
  */
 const RUN_INSET = 8;
 const RUN_LABEL_HEIGHT = 20;
-const RUN_TOP = RUN_INSET + RUN_LABEL_HEIGHT;
+const RUN_LABEL_GAP = 4;
 /** The zoom the graph is fitted within, never larger than life nor too small to read, and the margin around it. */
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 1;
 const FIT_PADDING = 0.1;
 /**
  * The least and the most height of the graph's panel, in pixels: room for one row of steps, and a limit past which a
- * tall graph is drawn smaller rather than push the lane's terminal below it out of view.
+ * tall graph is drawn smaller rather than push the lane's terminal below it out of view. A panel that fills the room it
+ * is given (`LaneGraph`'s `fill`) keeps its least height within them, and grows past the most with its room.
  */
 const MIN_GRAPH_HEIGHT = 96;
 const MAX_GRAPH_HEIGHT = 480;
 
 /**
- * Where edges meet a step: the middle of its left side, where they come in, and of its right side, where they leave.
- * Given with each step's size, they let React Flow draw the edges without measuring the steps, and keep the edges in
- * place while each new snapshot draws the graph again. Each step also draws them as handles of no size (`pointHandle`):
- * React Flow measures a step's handles again whenever it observes the step, and finds them at the same points.
+ * Where edges meet a step `height` pixels tall: the middle of its left side, where they come in, and of its right side,
+ * where they leave. Given with each step's size, they let React Flow draw the edges without measuring the steps, and
+ * keep the edges in place while each new snapshot draws the graph again. Each step also draws them as handles of no
+ * size (`pointHandle`): React Flow measures a step's handles again whenever it observes the step, and finds them at
+ * the same points.
  */
-const STEP_HANDLES = [
-  { type: "target" as const, position: Position.Left, x: 0, y: STEP_HEIGHT / 2, width: 0, height: 0 },
-  { type: "source" as const, position: Position.Right, x: STEP_WIDTH, y: STEP_HEIGHT / 2, width: 0, height: 0 },
+const stepHandles = (height: number) => [
+  { type: "target" as const, position: Position.Left, x: 0, y: height / 2, width: 0, height: 0 },
+  { type: "source" as const, position: Position.Right, x: STEP_WIDTH, y: height / 2, width: 0, height: 0 },
 ];
 const pointHandle = { width: 0, height: 0, minWidth: 0, minHeight: 0, border: 0 };
 
@@ -99,14 +158,12 @@ const unknownLook: StepLook = { box: cn(toneOutline.neutral, "bg-card"), text: t
 /** The states of a step that has run its course: the run is past a wave once each of its steps is in one of them. */
 const settledStates: ReadonlySet<string> = new Set<StepState>(["completed", "failed", "cancelled", "skipped"]);
 
-/** A wave the run has yet to reach is labeled fainter than the waves it has passed, as a step not run yet is dashed. */
-const laterWaveText = "text-muted-foreground/70";
-
 /**
- * The band behind the wave the run is at: an info banner's border and tint, the tint halved in the dark theme, where
- * the full one would outweigh the running steps on it.
+ * A wave the run has passed, each of its steps settled, is labeled muted after a check, and a wave it has yet to reach
+ * fainter still, as a step not run yet is dashed.
  */
-const currentWaveBand = cn(tonePanel.info, "dark:bg-sky-950/50");
+const doneWaveText = "text-muted-foreground";
+const laterWaveText = "text-muted-foreground/70";
 
 /** The run statuses omo names and the tone of each; a run in any other status is neutral. */
 const runTones: Record<"running" | "paused" | "completed" | "failed" | "cancelled", Tone> = {
@@ -132,21 +189,56 @@ const runProgress = (run: SupervisorDagRun, t: DagMessages) =>
 /** Whether omo is still working through `run`: it is running, or paused to go on later. */
 const isLive = (run: SupervisorDagRun) => run.status === "running" || run.status === "paused";
 
+/**
+ * `run` with the status the graph draws it with. omo settles a run as failed or cancelled once, and a step it revives
+ * afterwards (`send` to a failed step) runs and completes without settling the run again: the run keeps that status
+ * with no step failed or cancelled any more, and a step skipped for the failure stays skipped. Such a run has got past
+ * its failure, so it is drawn by its steps: running while one of them runs or is scheduled, and completed once none
+ * is, its skipped steps still drawn as skipped and counted as not done in its progress.
+ */
+function shownRun(run: SupervisorDagRun): SupervisorDagRun {
+  const { failed = 0, cancelled = 0, running = 0, scheduled = 0 } = run.counts;
+  if ((run.status !== "failed" && run.status !== "cancelled") || failed + cancelled > 0) return run;
+  return { ...run, status: running + scheduled > 0 ? "running" : "completed" };
+}
+
 /** Whether the user asks for less motion: the edges into a running step then stay still. */
 const lessMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
-/** A step with its name (label or id), its state line, its look, and the names of the steps it runs after. */
+/**
+ * A step with its name (label or id), its state line, how long it has run, ran, or waited (`stepDuration`), what runs
+ * it (`stepRunner`), how far it has got (`stepMeta`), its look, the names of the steps it runs after, and whether it is
+ * dimmed, as a step of a wave its run has passed is while the run goes on. `outputLines` is the most lines of its box
+ * its output may take: at most `OUTPUT_LINES`, and no more than the room the box has left below its other lines
+ * (`outputRoom`), which `StepView` clamps it to.
+ */
 type StepData = {
   readonly step: SupervisorDagNode;
   readonly name: string;
   readonly detail: string;
+  readonly duration: string | null;
+  readonly runner: Runner | null;
+  readonly meta: string | null;
   readonly look: StepLook;
   readonly after: readonly string[];
+  readonly dimmed: boolean;
+  readonly outputLines: number;
 };
 type StepNode = Node<StepData, "step">;
 
-/** A wave's column: its index among its run's columns, its label and the label's color, and whether the run is at it. */
-type WaveData = { readonly index: number; readonly label: string; readonly text: string; readonly current: boolean };
+/**
+ * A wave's column: its index among its run's columns, its label and the label's color, whether the run is working on
+ * it, whether it is done, each of its steps settled, and `top`, how far below the top of its run's box the run's waves
+ * start (`runTopOf`).
+ */
+type WaveData = {
+  readonly index: number;
+  readonly label: string;
+  readonly text: string;
+  readonly current: boolean;
+  readonly done: boolean;
+  readonly top: number;
+};
 type WaveNode = Node<WaveData, "wave">;
 
 /**
@@ -162,37 +254,46 @@ type RunData = {
 };
 type RunNode = Node<RunData, "run">;
 
+/** The subagents' box: what the row at its top says, their title and how many of them run, out of how many. */
+type SubagentsData = { readonly title: string; readonly summary: string };
+type SubagentsNode = Node<SubagentsData, "subagents">;
+
 /**
- * The ids React Flow knows a run's box, a wave, and a step by, `run` being the run's index among the lane's runs: they
- * stay apart from each other whatever id omo gave a step, and from another run's when two runs name their steps alike.
+ * The ids React Flow knows a run's box, a wave, and a step by, `run` being the run's index among the lane's runs, and
+ * the subagents' box and a subagent's, `id` being its task's: they stay apart from each other whatever id omo gave a
+ * step or a task, and from another run's when two runs name their steps alike.
  */
 const runNodeId = (run: number) => `run:${run}`;
 const waveNodeId = (run: number, wave: number) => `wave:${run}:${wave}`;
 const stepNodeId = (run: number, id: string) => `step:${run}:${id}`;
+const subagentsNodeId = "subagents";
+const subagentNodeId = (id: string) => `subagent:${id}`;
 
 /**
  * A run as the graph draws it: the run and its name, its steps column by column, how many of its columns are waves, and
- * the index of the wave it is at, or null when it is at none.
+ * the indexes of the waves it is working on (`RunColumns`).
  */
 type RunLayout = {
   readonly run: SupervisorDagRun;
   readonly name: string;
   readonly steps: readonly StepData[];
   readonly waves: number;
-  readonly current: number | null;
+  readonly active: readonly number[];
 };
 
 /**
- * A lane's runs laid out for React Flow: `key` changes only when a run comes or a step moves, `runs` lists the runs in
- * the order they are drawn, left to right, `focus` is the index of the run in focus, the newest one running or paused,
- * else the newest, and `width` and `height` are the graph's size at zoom 1.
+ * A lane's runs and subagents laid out for React Flow: `key` changes only when a run or a subagent comes or goes or a
+ * step moves, `runs` lists the runs in the order they are drawn, left to right, `subagents` the subagents, oldest first,
+ * `focus` is the index of the run in focus, the newest one running or paused, else the newest, or null when the lane
+ * has no runs, its subagents' box being in focus then, and `width` and `height` are the graph's size at zoom 1.
  */
 type GraphLayout = {
   readonly key: string;
-  readonly nodes: (RunNode | WaveNode | StepNode)[];
+  readonly nodes: (RunNode | WaveNode | StepNode | SubagentsNode | SubagentNode)[];
   readonly edges: Edge[];
   readonly runs: readonly RunLayout[];
-  readonly focus: number;
+  readonly subagents: readonly SubagentData[];
+  readonly focus: number | null;
   readonly width: number;
   readonly height: number;
 };
@@ -200,8 +301,294 @@ type GraphLayout = {
 /** A step's name: its label, or its id when it has none. */
 const stepName = (step: SupervisorDagNode) => step.label ?? step.id;
 
-/** `step` as its box and the screen reader's list say it, `byId` holding the steps of its run. */
-function stepData(step: SupervisorDagNode, byId: ReadonlyMap<string, SupervisorDagNode>, t: DagMessages): StepData {
+/** The time from ISO time `from` to `to`, epoch milliseconds, as omo says a duration (`t.duration`); null without `from`. */
+function span(from: string | undefined, to: number, t: DagMessages): string | null {
+  if (from === undefined) return null;
+  // A clock behind the one that stamped `from` counts no time rather than less than none.
+  const seconds = Math.max(0, Math.floor((to - Date.parse(from)) / 1000));
+  return Number.isNaN(seconds) ? null : t.duration(Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60);
+}
+
+/** A state line as a box and the screen reader's lists say it: the state, then how long, when there is a time to say. */
+const stateLine = (detail: string, duration: string | null) => (duration === null ? detail : `${detail} · ${duration}`);
+
+/**
+ * How long `step` has run, ran, or waited at `now`: a running step since it started, a step that ran (completed,
+ * failed, or cancelled) from its start to its end, and a step yet to start (pending, blocked, or scheduled) since omo
+ * created it, said as a wait. Null for a step in any other state, or without those times.
+ */
+function stepDuration(step: SupervisorDagNode, now: number, t: DagMessages): string | null {
+  switch (step.state) {
+    case "running":
+      return span(step.startedAt, now, t);
+    case "completed":
+    case "failed":
+    case "cancelled":
+      return step.completedAt === undefined ? null : span(step.startedAt, Date.parse(step.completedAt), t);
+    case "pending":
+    case "blocked":
+    case "scheduled": {
+      const waited = span(step.createdAt, now, t);
+      return waited === null ? null : t.waiting(waited);
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * What runs a step, or a subagent: the category its task was routed to, or else the agent it was given (`kind`), and
+ * the model it runs on, each null until omo has said it. `text` says them in one line, a category as omo writes it
+ * (`t.category`), for the box's title and the screen reader's lists.
+ */
+type Runner = { readonly kind: string | null; readonly model: string | null; readonly text: string };
+
+/** What runs `step`, or a subagent (`Runner`); null until omo has said any of it. */
+function stepRunner(step: Pick<SupervisorDagNode, "category" | "agent" | "model">, t: DagMessages): Runner | null {
+  const kind = step.category ?? step.agent ?? null;
+  const model = step.model ?? null;
+  if (kind === null && model === null) return null;
+  const named = step.category === undefined ? kind : t.category(step.category);
+  return { kind, model, text: [named, model].filter((part) => part !== null).join(" · ") };
+}
+
+/**
+ * How far `step`, or a subagent, has got, in one line: the turns its task has taken, the tool calls it has made, and
+ * what it has cost, each once omo has said it; null until omo has said any of them.
+ */
+function stepMeta(step: Pick<SupervisorDagNode, "turns" | "toolCalls" | "costUsd">, t: DagMessages): string | null {
+  const parts = [
+    step.turns === undefined ? null : t.turns(step.turns),
+    step.toolCalls === undefined ? null : t.toolCalls(step.toolCalls),
+    step.costUsd === undefined ? null : t.cost(step.costUsd),
+  ].filter((part) => part !== null);
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+/** Whether code point `code` is drawn wide: Hangul, CJK, and fullwidth characters. */
+const isWide = (code: number) =>
+  (code >= 0x1100 && code <= 0x115f) ||
+  (code >= 0x2e80 && code <= 0xa4cf) ||
+  (code >= 0xac00 && code <= 0xd7a3) ||
+  (code >= 0xf900 && code <= 0xfaff) ||
+  (code >= 0xfe30 && code <= 0xfe4f) ||
+  (code >= 0xff00 && code <= 0xff60) ||
+  (code >= 0xffe0 && code <= 0xffe6);
+
+/**
+ * A piece of a box's text: `text` in `weight`, and the margin after it, `end` pixels, which with a space sets the next
+ * piece apart, as a run's label sets its name, status, and progress apart (`RunView`).
+ */
+type Piece = { readonly text: string; readonly weight?: Weight; readonly end?: number };
+
+/**
+ * Counts the lines the pieces of a box's text wrap to in lines `width` pixels wide: the pieces one after another, a
+ * space apart, as text of `white-space: normal` is laid out.
+ */
+type TextMeasure = { readonly lines: (pieces: readonly Piece[], width: number) => number };
+
+/**
+ * How many lines `pieces` wrap to in `room` pixels, each measured as `widthIn` its weight measures text: greedily at
+ * their spaces, as a browser wraps them, a word wider than a line starting a line of its own and broken anywhere
+ * (`overflow-wrap: anywhere`), as many of its characters to each line as fit.
+ */
+function wrapLines(
+  pieces: readonly Piece[],
+  room: number,
+  widthIn: (weight: Weight) => (text: string) => number,
+): number {
+  let lines = 1;
+  // The width of the text on the line so far, none at the start of a line.
+  let line = 0;
+  for (const { text, weight = "normal", end = 0 } of pieces) {
+    const width = widthIn(weight);
+    const space = width(" ");
+    const words = text.split(/\s+/).filter((word) => word !== "");
+    for (const [index, word] of words.entries()) {
+      // A piece's margin stays on the line of its last word.
+      const margin = index === words.length - 1 ? end : 0;
+      const size = width(word) + margin;
+      if (line > 0 && line + space + size <= room) {
+        line += space + size;
+        continue;
+      }
+      if (line > 0) lines += 1;
+      if (size <= room) {
+        line = size;
+        continue;
+      }
+      line = 0;
+      for (const char of word) {
+        const glyph = width(char);
+        if (line > 0 && line + glyph > room) {
+          lines += 1;
+          line = 0;
+        }
+        line += glyph;
+      }
+      line += margin;
+    }
+  }
+  return lines;
+}
+
+/**
+ * How many lines `pieces` wrap to in `width` pixels by an estimate (`UNIT_WIDTH`): two width units for a wide
+ * character, one for any other and for the space between two pieces, and as many as a margin is wide.
+ */
+function estimatedLines(pieces: readonly Piece[], width: number): number {
+  let units = pieces.length - 1;
+  for (const { text, end = 0 } of pieces) {
+    units += Math.ceil(end / UNIT_WIDTH);
+    for (const char of text) units += isWide(char.codePointAt(0)!) ? 2 : 1;
+  }
+  return Math.max(1, Math.ceil(units / (Math.floor(width / UNIT_WIDTH) - WRAP_WASTE_UNITS)));
+}
+
+/**
+ * Measures the boxes' text (`TextMeasure`) on a canvas, in the font the page's body is set in, the app's, at
+ * `TEXT_SIZE` (`wrapLines`). Where there is no `OffscreenCanvas` (jsdom), it estimates the text's lines by its
+ * characters instead (`estimatedLines`).
+ */
+function textMeasure(): TextMeasure {
+  const context = typeof OffscreenCanvas === "undefined" ? null : new OffscreenCanvas(1, 1).getContext("2d");
+  if (context === null) return { lines: estimatedLines };
+  const family = getComputedStyle(document.body).fontFamily;
+  const widthIn = (weight: Weight) => {
+    const font = `${fontWeights[weight]} ${TEXT_SIZE}px ${family}`;
+    return (text: string) => {
+      context.font = font;
+      return context.measureText(text).width;
+    };
+  };
+  return { lines: (pieces, width) => wrapLines(pieces, width - TEXT_SLACK, widthIn) };
+}
+
+/**
+ * The measure of the boxes' text (`textMeasure`), made again each time the document's fonts finish loading, which lays
+ * the graph out again: the app's font is a web font (Geist, `src/index.css`), and text measured before it loaded was
+ * measured in a fallback.
+ */
+function useTextMeasure(): TextMeasure {
+  const [measure, setMeasure] = useState(textMeasure);
+  useEffect(() => {
+    // jsdom has no font set.
+    const fonts = document.fonts as FontFaceSet | undefined;
+    if (fonts === undefined) return;
+    let mounted = true;
+    const remeasure = () => {
+      if (mounted) setMeasure(textMeasure());
+    };
+    void fonts.ready.then(remeasure);
+    fonts.addEventListener("loadingdone", remeasure);
+    return () => {
+      mounted = false;
+      fonts.removeEventListener("loadingdone", remeasure);
+    };
+  }, []);
+  return measure;
+}
+
+/**
+ * The lines of the box of a step, or of a subagent, measured as they wrap in it (`TextMeasure`): `text`, those of its
+ * name, beside the tag of a subagent's box, of its state line and of how far it has got once omo has said it, which keep
+ * to a line each, and of what runs it (`runnerLines`); and `output`, those of its output, none until omo has said it,
+ * and at most `OUTPUT_LINES`, the lines it is cut to.
+ */
+type StepLines = { readonly text: number; readonly output: number };
+
+/** The lines what runs a step takes in its box (`Runner`): its chip on a line of its own, then its model's lines. */
+function runnerLines({ kind, model }: Runner, measure: TextMeasure): number {
+  return (
+    (kind === null ? 0 : measure.lines([{ text: kind, weight: "medium" }], CHIP_TEXT_WIDTH)) +
+    (model === null ? 0 : measure.lines([{ text: model }], STEP_TEXT_WIDTH))
+  );
+}
+
+/** The lines of the box of `step`, or of a subagent, the first line of whose name holds `name` (`StepLines`). */
+function boxLines(
+  step: SupervisorDagNode | SupervisorLaneTask,
+  name: readonly Piece[],
+  t: DagMessages,
+  measure: TextMeasure,
+): StepLines {
+  const runner = stepRunner(step, t);
+  return {
+    text:
+      measure.lines(name, STEP_TEXT_WIDTH) +
+      1 +
+      (stepMeta(step, t) === null ? 0 : 1) +
+      (runner === null ? 0 : runnerLines(runner, measure)),
+    output:
+      step.output === undefined ? 0 : Math.min(OUTPUT_LINES, measure.lines([{ text: step.output }], STEP_TEXT_WIDTH)),
+  };
+}
+
+/** The lines of `step`'s box (`StepLines`). */
+const stepLines = (step: SupervisorDagNode, t: DagMessages, measure: TextMeasure) =>
+  boxLines(step, [{ text: stepName(step), weight: "medium" }], t, measure);
+
+/**
+ * The lines of subagent `task`'s box (`StepLines`): the first line of its name holds the box's tag, `tag`, too, which
+ * takes as much of it as its text and the room around it (`TAG_ROOM`), wherever on the line it sits.
+ */
+const subagentLines = (task: SupervisorLaneTask, tag: string, t: DagMessages, measure: TextMeasure) =>
+  boxLines(
+    task,
+    [
+      { text: tag, weight: "medium", end: TAG_ROOM },
+      { text: subagentName(task), weight: "medium" },
+    ],
+    t,
+    measure,
+  );
+
+/** The room the text of a step's box needs, in pixels: its lines, and the rule above its output when it has one. */
+const stepTextHeight = ({ text, output }: StepLines) =>
+  (text + output) * STEP_LINE_HEIGHT + (output === 0 ? 0 : OUTPUT_RULE);
+
+/**
+ * The height of the boxes of steps whose lines are `lines`: the most room any of their text needs, never less than
+ * `MIN_STEP_LINES` lines.
+ */
+function stepHeightOf(lines: readonly StepLines[]): number {
+  return Math.max(MIN_STEP_LINES * STEP_LINE_HEIGHT, ...lines.map(stepTextHeight)) + STEP_PADDING;
+}
+
+/**
+ * The most lines the output of a step whose lines are `lines` may take in a box `height` pixels tall: `OUTPUT_LINES`,
+ * or fewer where the room the box has left below its other lines and the rule is less, so that a step in a box made
+ * tall by another step's text still has its output cut to `OUTPUT_LINES` (`clamp`).
+ */
+const outputRoom = ({ text }: StepLines, height: number) =>
+  Math.min(
+    OUTPUT_LINES,
+    Math.floor((height - STEP_PADDING - text * STEP_LINE_HEIGHT - OUTPUT_RULE) / STEP_LINE_HEIGHT),
+  );
+
+/** The classes that wrap text to its box, breaking a word wider than a line anywhere, so that a word never overflows. */
+const wrapText = "whitespace-normal break-words [overflow-wrap:anywhere]";
+
+/** The style that cuts text short past `lines` lines, ending the last with an ellipsis. */
+const clamp = (lines: number) => ({
+  display: "-webkit-box",
+  WebkitBoxOrient: "vertical" as const,
+  WebkitLineClamp: lines,
+  overflow: "hidden",
+});
+
+/**
+ * `step` as its box and the screen reader's list say it at `now`, `byId` holding the steps of its run, its output given
+ * at most `outputLines` lines of its box (`outputRoom`).
+ */
+function stepData(
+  step: SupervisorDagNode,
+  byId: ReadonlyMap<string, SupervisorDagNode>,
+  dimmed: boolean,
+  outputLines: number,
+  now: number,
+  t: DagMessages,
+): StepData {
   return {
     step,
     name: stepName(step),
@@ -212,25 +599,133 @@ function stepData(step: SupervisorDagNode, byId: ReadonlyMap<string, SupervisorD
     ]
       .filter((part) => part !== null)
       .join(" · "),
+    duration: stepDuration(step, now, t),
+    runner: stepRunner(step, t),
+    meta: stepMeta(step, t),
     look: own(stepLooks, step.state) ? stepLooks[step.state] : unknownLook,
     after: step.dependsOn.flatMap((id) => {
       const prerequisite = byId.get(id);
       return prerequisite === undefined ? [] : [stepName(prerequisite)];
     }),
+    dimmed,
+    outputLines,
   };
 }
 
+/** The task states omo names; a subagent in any other state is drawn as unknown. */
+type TaskState = "pending" | "running" | "paused" | "completed" | "error" | "cancelled" | "interrupted" | "lost";
+
+/** A paused subagent, held until it goes on, is set apart as a paused run's status is (`runTones`). */
+const pausedLook: StepLook = { box: tonePanel.attention, text: toneText.attention, icon: CirclePause };
+
+/**
+ * A subagent's look by its state: the look of the step state that says the same, or the paused look. An interrupted
+ * task was stopped before it finished, not failed by an error of its own, so it is drawn as a cancelled step is:
+ * stopped rather than failed. A lost task is one whose session omo lost: it never settled and never comes back, its
+ * work as undone as a failed task's, so it is drawn failed.
+ */
+const taskLooks: Record<TaskState, StepLook> = {
+  pending: stepLooks.pending,
+  running: stepLooks.running,
+  paused: pausedLook,
+  completed: stepLooks.completed,
+  error: stepLooks.failed,
+  cancelled: stepLooks.cancelled,
+  interrupted: stepLooks.cancelled,
+  lost: stepLooks.failed,
+};
+
+/**
+ * How long subagent `task` has run, ran, or waited at `now`, as a step's time is said (`stepDuration`): a running task
+ * since it started, and a paused one too, which has not settled; a task that settled (completed, failed, cancelled,
+ * interrupted, or lost) from its start, or from its creation when it has none, to the last time it changed; and a
+ * pending task since omo created it, said as a wait. Null for a task in any other state, or without those times.
+ */
+function taskDuration(task: SupervisorLaneTask, now: number, t: DagMessages): string | null {
+  switch (task.state) {
+    case "running":
+    case "paused":
+      return span(task.startedAt, now, t);
+    case "completed":
+    case "error":
+    case "cancelled":
+    case "interrupted":
+    case "lost":
+      // A task that settled before the bridge saw it running has no start: its creation is the latest time known to come
+      // before its run, so its time counts from there, its wait to start included, rather than not at all.
+      return task.completedAt === undefined ? null : span(task.startedAt ?? task.createdAt, Date.parse(task.completedAt), t);
+    case "pending": {
+      const waited = span(task.createdAt, now, t);
+      return waited === null ? null : t.waiting(waited);
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * A subagent as its box and the screen reader's list say it: the task, its name (label or id), its state, how long it
+ * has run, ran, or waited, what runs it, how far it has got, its look, and why it failed when it is drawn failed, as a
+ * failed step's box says it. `outputLines` is the most lines of its box its output may take: at most `OUTPUT_LINES`,
+ * and no more than the room the box has left below its other lines (`outputRoom`), which `SubagentView` clamps it to.
+ */
+type SubagentData = {
+  readonly task: SupervisorLaneTask;
+  readonly name: string;
+  readonly detail: string;
+  readonly duration: string | null;
+  readonly runner: Runner | null;
+  readonly meta: string | null;
+  readonly look: StepLook;
+  readonly error: string | undefined;
+  readonly outputLines: number;
+};
+type SubagentNode = Node<SubagentData, "subagent">;
+
+/** A subagent's name: its task's label, or its id when it has none. */
+const subagentName = (task: SupervisorLaneTask) => task.label ?? task.id;
+
+/**
+ * Subagent `task` as its box and the screen reader's list say it at `now` (`SubagentData`), its output given at most
+ * `outputLines` lines of its box (`outputRoom`).
+ */
+function subagentData(
+  task: SupervisorLaneTask,
+  outputLines: number,
+  now: number,
+  t: DagMessages,
+  s: SubagentMessages,
+): SubagentData {
+  const look = own(taskLooks, task.state) ? taskLooks[task.state] : unknownLook;
+  return {
+    task,
+    name: subagentName(task),
+    detail: own(s.state, task.state) ? s.state[task.state] : task.state,
+    duration: taskDuration(task, now, t),
+    runner: stepRunner(task, t),
+    meta: stepMeta(task, t),
+    look,
+    error: look === stepLooks.failed ? task.error : undefined,
+    outputLines,
+  };
+}
+
+/** How many of `subagents` run, out of how many, as their box's label, and the heading of a lane with no runs, say it. */
+const subagentSummary = (subagents: readonly SubagentData[], s: SubagentMessages) =>
+  s.summary(subagents.filter(({ task }) => task.state === "running").length, subagents.length);
+
 /**
  * A run's steps by id, and sorted into columns: a column for each wave, in order, then a column of the steps no wave
- * names. `waves` counts the columns that are waves, and `current` is the index of the wave the run is at while it is
- * running or paused, the first with a step that has not settled (completed, failed, cancelled, or skipped), or null
- * when it is at none.
+ * names. `waves` counts the columns that are waves, and `active` lists, in order, the indexes of the waves the run is
+ * working on while it is running or paused: each wave with a running step, since a step starts as soon as the steps
+ * it depends on finish, whatever its wave, or else the first wave with a step that has not settled (completed,
+ * failed, cancelled, or skipped). It is empty when the run is at no wave.
  */
 type RunColumns = {
   readonly byId: ReadonlyMap<string, SupervisorDagNode>;
   readonly columns: readonly (readonly SupervisorDagNode[])[];
   readonly waves: number;
-  readonly current: number | null;
+  readonly active: readonly number[];
 };
 
 /** Sorts `run`'s steps into its columns (`RunColumns`). */
@@ -250,49 +745,122 @@ function columnsOf(run: SupervisorDagRun): RunColumns {
   const waves = columns.length;
   const unplaced = run.nodes.filter((step) => !placed.has(step.id));
   if (unplaced.length > 0) columns.push(unplaced);
-  const at = columns.slice(0, waves).findIndex((column) => column.some((step) => !settledStates.has(step.state)));
-  return { byId, columns, waves, current: isLive(run) && at !== -1 ? at : null };
+  const indexes = Array.from({ length: waves }, (_, x) => x);
+  const running = indexes.filter((x) => columns[x].some((step) => step.state === "running"));
+  const at = indexes.find((x) => columns[x].some((step) => !settledStates.has(step.state)));
+  const active = running.length > 0 ? running : at === undefined ? [] : [at];
+  return { byId, columns, waves, active: isLive(run) ? active : [] };
+}
+
+/** The pieces of a run's label (`RunView`): its name, then its status and its progress, each set apart. */
+const labelPieces = ({ name, status, progress }: RunData): Piece[] => [
+  { text: name, weight: "medium", end: RUN_LABEL_GAP },
+  { text: status, end: RUN_LABEL_GAP },
+  { text: progress },
+];
+
+/** The pieces of the subagents' label (`SubagentsView`): their title, then how many of them run, set apart. */
+const subagentsPieces = ({ title, summary }: SubagentsData): Piece[] => [
+  { text: title, weight: "medium", end: RUN_LABEL_GAP },
+  { text: summary },
+];
+
+/**
+ * How far below the top of their boxes the runs' waves, and the subagents, start: below the row of the boxes' labels
+ * (`GroupLabel`), as tall as the label that wraps to the most lines needs, each label's `pieces` wrapping in a box
+ * `width` pixels wide, so that every run's waves and steps, and the subagents, line up.
+ */
+function runTopOf(
+  labels: readonly { readonly pieces: readonly Piece[]; readonly width: number }[],
+  measure: TextMeasure,
+): number {
+  // A label has its box's width less the box's border and the label's inset on each side.
+  const lines = labels.map(({ pieces, width }) => measure.lines(pieces, width - 2 * (1 + RUN_INSET)));
+  return RUN_INSET + RUN_LABEL_HEIGHT + (Math.max(1, ...lines) - 1) * STEP_LINE_HEIGHT;
 }
 
 /**
  * Lays the lane's `runs` out left to right, oldest first, each in a box with a row at its top that says its name,
- * status, and progress. Inside its box a run is laid out left to right too: a column for each wave, in order, its steps
- * stacked and centred on the tallest column of any run, then a column of the steps no wave names. An edge leads into
- * each step from each step it depends on. A row above the columns labels each wave, and the wave a running or paused
- * run is at (`RunColumns`) gets a band behind its label and steps. The column of the steps no wave names is no wave: it
- * gets neither a label nor a band. Every box is as tall as the graph, so that the runs' steps line up.
+ * status, and progress, and after them its subagents, `tasks`, in a box with a row at its top that says how many of
+ * them run, out of how many: each row is wrapped to its box's width, and as tall in every box as the label with the
+ * most lines needs (`runTopOf`). Inside its box a run is laid out left to right too: a column for each wave, in order,
+ * its steps stacked and centred on the graph's rows, then a column of the steps no wave names. An edge leads into each
+ * step from each step it depends on. A row above the columns labels each wave with how many of its steps are
+ * completed, out of how many, and each wave a running or paused run is working on (`RunColumns`) has its label marked.
+ * A wave whose steps have all settled is done: its label starts with a check, and while its run goes on its steps are
+ * dimmed, so that the steps still running stand out. The column of the steps no wave names is no wave: it gets no
+ * label. The subagents, which no edge joins, fill columns oldest first, each from the top down: their columns are as
+ * far apart as the boxes of a column, and their rows are the graph's, in line with the runs' steps. The graph has as
+ * many rows as the tallest column of any run has steps, or, with no runs, a row for each three subagents, up to
+ * `SUBAGENT_ROWS`, so that a graph of subagents alone is wider than tall. Every group's box, a run's or the subagents',
+ * is as tall as the graph, so that the boxes in them line up. Every box of a step or a subagent is as tall as the
+ * lane's boxes need (`stepHeightOf`): the room of the one with the most to say, its text measured as it wraps in the
+ * box (`measure`), its output at most `OUTPUT_LINES` lines, never less than `MIN_STEP_LINES` lines, so that the columns
+ * line up; the box's height, and the height of the row of labels, are part of the layout's `key`.
+ * Each box says how long its step or subagent has run, ran, or waited at `now`, which moves no box: the layout's `key`
+ * leaves it out.
  */
-function layoutRuns(runs: readonly SupervisorDagRun[], t: DagMessages): GraphLayout {
+function layoutGraph(
+  runs: readonly SupervisorDagRun[],
+  tasks: readonly SupervisorLaneTask[],
+  now: number,
+  t: DagMessages,
+  s: SubagentMessages,
+  measure: TextMeasure,
+): GraphLayout {
   const sorted = runs.map(columnsOf);
-  // A run with no steps yet keeps the room of one, so that its box still holds its label.
-  const tallest = Math.max(1, ...sorted.flatMap(({ columns }) => columns.map((column) => column.length)));
-  // Waves take a row above the columns for their labels, and room around the columns for the band of the one a run is
-  // at. Every run keeps that room when any run has a wave, so that the runs' steps line up.
+  // The graph's rows: a run with no steps yet keeps the room of one, so that its box still holds its label, and a lane
+  // with no runs has a row for each three subagents, up to `SUBAGENT_ROWS`.
+  const rows =
+    sorted.length > 0
+      ? Math.max(1, ...sorted.flatMap(({ columns }) => columns.map((column) => column.length)))
+      : Math.min(SUBAGENT_ROWS, Math.ceil(tasks.length / SUBAGENT_ROWS));
+  // Each box's lines, measured once for the height of every box and for the room each box leaves its output.
+  const lines = sorted.map(({ columns }) => columns.map((column) => column.map((step) => stepLines(step, t, measure))));
+  const taskLines = tasks.map((task) => subagentLines(task, s.tag, t, measure));
+  const stepHeight = stepHeightOf([...lines.flat(2), ...taskLines]);
+  const handles = stepHandles(stepHeight);
+  const labels = runs.map(
+    (run, r): RunData => ({
+      index: r,
+      name: runName(run),
+      status: runStatus(run.status, t),
+      text: toneText[runTone(run.status)],
+      progress: runProgress(run, t),
+    }),
+  );
+  const widths = sorted.map(({ columns, waves }) => {
+    const inset = waves > 0 ? WAVE_INSET : 0;
+    return 2 * (RUN_INSET + inset) + Math.max(1, columns.length) * (STEP_WIDTH + WAVE_GAP) - WAVE_GAP;
+  });
+  const subagents = tasks.map((task, i) => subagentData(task, outputRoom(taskLines[i], stepHeight), now, t, s));
+  const subagentsLabel: SubagentsData = { title: s.title, summary: subagentSummary(subagents, s) };
+  // The subagents' box holds as many columns as their boxes fill.
+  const subagentsWidth = 2 * RUN_INSET + Math.ceil(tasks.length / rows) * (STEP_WIDTH + ROW_GAP) - ROW_GAP;
+  const groupLabels = labels.map((label, r) => ({ pieces: labelPieces(label), width: widths[r] }));
+  if (tasks.length > 0) groupLabels.push({ pieces: subagentsPieces(subagentsLabel), width: subagentsWidth });
+  const runTop = runTopOf(groupLabels, measure);
+  // Waves take a row above the columns for their labels, and room around the columns. Every run, and the subagents,
+  // keep that room when any run has a wave, so that the boxes line up.
   const framed = sorted.some(({ waves }) => waves > 0);
-  const top = RUN_TOP + (framed ? WAVE_INSET + WAVE_LABEL_HEIGHT : 0);
-  const height = top + tallest * (STEP_HEIGHT + ROW_GAP) - ROW_GAP + (framed ? WAVE_INSET : 0) + RUN_INSET;
+  const top = runTop + (framed ? WAVE_INSET + WAVE_LABEL_HEIGHT : 0);
+  const height = top + rows * (stepHeight + ROW_GAP) - ROW_GAP + (framed ? WAVE_INSET : 0) + RUN_INSET;
   const still = lessMotion();
-  const nodes: (RunNode | WaveNode | StepNode)[] = [];
+  const nodes: GraphLayout["nodes"] = [];
   const edges: Edge[] = [];
   const laid: RunLayout[] = [];
   let origin = 0;
-  for (const [r, { byId, columns, waves, current }] of sorted.entries()) {
+  for (const [r, { byId, columns, waves, active }] of sorted.entries()) {
     const run = runs[r];
-    const name = runName(run);
+    const { name } = labels[r];
+    const width = widths[r];
     const inset = waves > 0 ? WAVE_INSET : 0;
-    const width = 2 * (RUN_INSET + inset) + Math.max(1, columns.length) * (STEP_WIDTH + COLUMN_GAP) - COLUMN_GAP;
-    const left = (x: number) => origin + RUN_INSET + x * (STEP_WIDTH + COLUMN_GAP);
+    const left = (x: number) => origin + RUN_INSET + x * (STEP_WIDTH + WAVE_GAP);
     const runBox: RunNode = {
       id: runNodeId(r),
       type: "run",
       position: { x: origin, y: 0 },
-      data: {
-        index: r,
-        name,
-        status: runStatus(run.status, t),
-        text: toneText[runTone(run.status)],
-        progress: runProgress(run, t),
-      },
+      data: labels[r],
       width,
       height,
       measured: { width, height },
@@ -301,19 +869,27 @@ function layoutRuns(runs: readonly SupervisorDagRun[], t: DagMessages): GraphLay
       draggable: false,
       focusable: false,
     };
+    // A wave is done once each of its steps has settled, and the waves past the last one the run is working on are
+    // still to come.
+    const done = columns.map((column, x) => x < waves && column.every((step) => settledStates.has(step.state)));
+    const last = active.at(-1);
     // A wave spans the graph's full height, its run's row of labels too, so that fitting the view to it keeps that row
-    // in view (`focusOf`); it draws its label and band below the row.
+    // in view (`focusOf`); its label sits below the row.
     const waveNodes = Array.from({ length: waves }, (_, x): WaveNode => {
-      const now = x === current;
+      const current = active.includes(x);
+      const later = last !== undefined && x > last;
+      const completed = columns[x].filter((step) => step.state === "completed").length;
       return {
         id: waveNodeId(r, x),
         type: "wave",
         position: { x: left(x), y: 0 },
         data: {
           index: x,
-          label: now ? `${t.wave(x + 1)} · ${t.now}` : t.wave(x + 1),
-          text: now ? toneText.info : current !== null && x > current ? laterWaveText : toneText.neutral,
-          current: now,
+          label: `${t.wave(x + 1)} · ${completed}/${columns[x].length}`,
+          text: current ? toneText.info : done[x] ? doneWaveText : later ? laterWaveText : toneText.neutral,
+          current,
+          done: done[x],
+          top: runTop,
         },
         width: STEP_WIDTH + 2 * WAVE_INSET,
         height,
@@ -329,12 +905,12 @@ function layoutRuns(runs: readonly SupervisorDagRun[], t: DagMessages): GraphLay
         (step, y): StepNode => ({
           id: stepNodeId(r, step.id),
           type: "step",
-          position: { x: inset + left(x), y: top + ((tallest - column.length) / 2 + y) * (STEP_HEIGHT + ROW_GAP) },
-          data: stepData(step, byId, t),
+          position: { x: inset + left(x), y: top + ((rows - column.length) / 2 + y) * (stepHeight + ROW_GAP) },
+          data: stepData(step, byId, isLive(run) && done[x], outputRoom(lines[r][x][y], stepHeight), now, t),
           width: STEP_WIDTH,
-          height: STEP_HEIGHT,
-          measured: { width: STEP_WIDTH, height: STEP_HEIGHT },
-          handles: STEP_HANDLES,
+          height: stepHeight,
+          measured: { width: STEP_WIDTH, height: stepHeight },
+          handles,
         }),
       ),
     );
@@ -356,98 +932,304 @@ function layoutRuns(runs: readonly SupervisorDagRun[], t: DagMessages): GraphLay
           );
       }),
     );
-    laid.push({ run, name, steps: stepNodes.map((node) => node.data), waves, current });
-    origin += width + COLUMN_GAP;
+    laid.push({ run, name, steps: stepNodes.map((node) => node.data), waves, active });
+    origin += width + RUN_GAP;
+  }
+  if (tasks.length > 0) {
+    const subagentsBox: SubagentsNode = {
+      id: subagentsNodeId,
+      type: "subagents",
+      position: { x: origin, y: 0 },
+      data: subagentsLabel,
+      width: subagentsWidth,
+      height,
+      measured: { width: subagentsWidth, height },
+      zIndex: -2,
+      selectable: false,
+      draggable: false,
+      focusable: false,
+    };
+    const subagentNodes = subagents.map(
+      (data, i): SubagentNode => ({
+        id: subagentNodeId(data.task.id),
+        type: "subagent",
+        position: {
+          x: origin + RUN_INSET + Math.floor(i / rows) * (STEP_WIDTH + ROW_GAP),
+          y: top + (i % rows) * (stepHeight + ROW_GAP),
+        },
+        data,
+        width: STEP_WIDTH,
+        height: stepHeight,
+        measured: { width: STEP_WIDTH, height: stepHeight },
+      }),
+    );
+    nodes.push(subagentsBox, ...subagentNodes);
+    origin += subagentsWidth + RUN_GAP;
   }
   const live = runs.map(isLive).lastIndexOf(true);
   return {
-    // A run's box, waves, and steps are placed by its columns, how many of them are waves, and the runs before it; the
-    // waves' row of labels moves every step when the first wave comes or the last goes.
-    key: sorted
+    // A run's box, waves, and steps are placed by its columns, how many of them are waves, and the runs before it, and
+    // the subagents' boxes by their order, the graph's rows, and the runs; the waves' row of labels moves every box when
+    // the first wave comes or the last goes, and so do a box height that grows or shrinks with the room a box's text
+    // needs and a row of labels that grows or shrinks with the lines a label wraps to.
+    key: `${runTop}:${stepHeight}:${sorted
       .map(({ columns, waves }) => [waves, ...columns.map((column) => column.map((step) => step.id).join(","))].join("|"))
-      .join("/"),
+      .join("/")}:${tasks.map((task) => task.id).join(",")}`,
     nodes,
     edges,
     runs: laid,
-    focus: live === -1 ? runs.length - 1 : live,
-    width: origin - COLUMN_GAP,
+    subagents,
+    focus: runs.length === 0 ? null : live === -1 ? runs.length - 1 : live,
+    width: origin - RUN_GAP,
     height,
   };
 }
 
-const nodeTypes = { run: RunView, step: StepView, wave: WaveView };
+const nodeTypes = { run: RunView, step: StepView, wave: WaveView, subagents: SubagentsView, subagent: SubagentView };
 
-/** A step's box: its name, then its state line, which starts with its state's icon. A failed step says why on hover. */
-function StepView({ data: { step, name, detail, look } }: NodeProps<StepNode>) {
+/**
+ * The box of a step, or of a subagent, in parts that read apart: its name, the first line of which a subagent's box
+ * ends with a tag, `tag`, that tells it from a step's: an outlined chip, as a type is drawn (`typeChip`), with an
+ * agent's icon; its state line, which starts with its state's icon and ends with how long it has run, ran, or waited;
+ * then, each once omo has said it, how far it has got, muted (`stepMeta`); what runs it, its category or agent as a
+ * chip on a line of its own and its model muted on the lines below (`Runner`); and, below a rule, its latest line of
+ * output. The name, the chip, the model, and the output wrap, breaking long unbroken words; the name, the chip, and the
+ * model read in full, and the graph measures the lines they take (`boxLines`) and makes the box as tall. The state
+ * line and how far the step has got are short and keep to a line each, cut short to the box only were they wider than
+ * it, the state line before its time. The output is cut at `outputLines` lines, ending with an ellipsis. The box's
+ * title says it all, the full output too, the runner in one line (`Runner.text`), and `error`, why it failed. A dimmed
+ * box is faded, so that the steps still running stand out. The box fills the node React Flow places it in, a step's
+ * with the points the graph's edges meet it at (`handles`).
+ */
+function StepBox({
+  state,
+  name,
+  detail,
+  duration,
+  runner,
+  meta,
+  output,
+  error,
+  look,
+  dimmed = false,
+  outputLines,
+  handles = false,
+  tag,
+}: {
+  state: string;
+  name: string;
+  detail: string;
+  duration: string | null;
+  runner: Runner | null;
+  meta: string | null;
+  output: string | undefined;
+  error: string | undefined;
+  look: StepLook;
+  dimmed?: boolean;
+  outputLines: number;
+  handles?: boolean;
+  tag?: string;
+}) {
   const Icon = look.icon;
+  const title = [name, stateLine(detail, duration), runner?.text ?? null, meta, output ?? null, error ?? null]
+    .filter((line) => line !== null)
+    .join("\n");
   return (
     <div
-      data-state={step.state}
-      title={step.state === "failed" && step.error !== undefined ? `${name}\n${step.error}` : name}
-      className={cn("flex size-full flex-col justify-center rounded-md border bg-card px-2 py-1 text-xs text-foreground", look.box)}
+      data-state={state}
+      title={title}
+      className={cn(
+        "flex size-full flex-col justify-center rounded-md border bg-card px-2 py-1 text-xs text-foreground",
+        look.box,
+        dimmed && "opacity-60",
+      )}
     >
-      <Handle type="target" position={Position.Left} isConnectable={false} style={pointHandle} />
-      <span className="truncate font-medium">{name}</span>
-      <span className={cn("flex min-w-0 items-center gap-1", look.text)}>
-        <Icon aria-hidden className={cn("size-3 shrink-0", step.state === "running" && "motion-safe:animate-spin")} />
-        <span className="truncate">{detail}</span>
+      {handles && <Handle type="target" position={Position.Left} isConnectable={false} style={pointHandle} />}
+      {/* Its lines are exactly a step's line (`STEP_LINE_HEIGHT`): `text-xs`'s own line is a hair short of it, which
+          WebKit rounds down, so that a tag as tall as a line would reach into the name's second line and narrow it too. */}
+      <span className={cn("font-medium leading-4", wrapText)}>
+        {tag !== undefined && (
+          // Its text's line is 14 pixels, so that with its border the tag is no taller than a line. It floats at the end
+          // of the name's first line, which the graph measures as narrower by the room it takes (`subagentLines`).
+          <span
+            className={cn(
+              "float-end ms-1 flex items-center gap-0.5 rounded-sm border px-1 leading-3.5 whitespace-nowrap",
+              typeChip,
+            )}
+          >
+            <Bot aria-hidden className="size-3 shrink-0" />
+            {tag}
+          </span>
+        )}
+        {name}
       </span>
-      <Handle type="source" position={Position.Right} isConnectable={false} style={pointHandle} />
+      <span className={cn("flex min-w-0 items-center gap-1", look.text)}>
+        <Icon aria-hidden className={cn("size-3 shrink-0", state === "running" && "motion-safe:animate-spin")} />
+        <span className="flex min-w-0">
+          <span className="truncate">{detail}</span>
+          {duration !== null && <span className="shrink-0 whitespace-pre tabular-nums">{` · ${duration}`}</span>}
+        </span>
+      </span>
+      {meta !== null && <span className="truncate tabular-nums text-muted-foreground">{meta}</span>}
+      {runner !== null && (
+        <>
+          {runner.kind !== null && (
+            // Its text's line is 14 pixels, so that with its border the chip is no taller than a line. It starts a
+            // line of its own, as wide as its text.
+            <span className={cn("self-start rounded-sm border px-1 leading-3.5 font-medium", typeChip, wrapText)}>
+              {runner.kind}
+            </span>
+          )}
+          {runner.model !== null && <span className={cn("text-muted-foreground", wrapText)}>{runner.model}</span>}
+        </>
+      )}
+      {output !== undefined && (
+        <span
+          style={clamp(outputLines)}
+          className={cn("mt-1 border-t border-border pt-1 text-foreground/80", wrapText)}
+        >
+          {output}
+        </span>
+      )}
+      {handles && <Handle type="source" position={Position.Right} isConnectable={false} style={pointHandle} />}
     </div>
   );
 }
 
 /**
- * A wave's column, as tall as the graph: its label, in the row above its steps, and when the run is at that wave a band
- * behind the label and the steps in the info tone. Both sit below the row of the run's label, and the label is placed
- * apart from the band, so that it sits where the other waves' do.
+ * A step's box (`StepBox`) in the node React Flow places it in, its output cut to the lines its box has
+ * left for it (`outputLines`, at most `OUTPUT_LINES`), and its title saying why the step failed when it did.
  */
-function WaveView({ data: { index, label, text, current } }: NodeProps<WaveNode>) {
+function StepView({ data: { step, name, detail, duration, runner, meta, look, dimmed, outputLines } }: NodeProps<StepNode>) {
+  return (
+    <StepBox
+      state={step.state}
+      name={name}
+      detail={detail}
+      duration={duration}
+      runner={runner}
+      meta={meta}
+      output={step.output}
+      error={step.state === "failed" ? step.error : undefined}
+      look={look}
+      dimmed={dimmed}
+      outputLines={outputLines}
+      handles
+    />
+  );
+}
+
+/**
+ * A subagent's box (`StepBox`) in the node React Flow places it in, with the tag that tells it from a step's, its
+ * output cut to the lines its box has left for it (`outputLines`, at most `OUTPUT_LINES`), and its title saying why it
+ * failed when it is drawn failed.
+ */
+function SubagentView({
+  data: { task, name, detail, duration, runner, meta, look, error, outputLines },
+}: NodeProps<SubagentNode>) {
+  const tag = useMessages().details.lane.subagents.tag;
+  return (
+    <StepBox
+      state={task.state}
+      name={name}
+      detail={detail}
+      duration={duration}
+      runner={runner}
+      meta={meta}
+      output={task.output}
+      error={error}
+      look={look}
+      outputLines={outputLines}
+      tag={tag}
+    />
+  );
+}
+
+/**
+ * A wave's column, as tall as the graph: its label, in the row above its steps, marked when the run is working on that
+ * wave, and after a check when the wave is done. The label sits below the row of the run's label, at `top`, where the
+ * other waves' labels do.
+ */
+function WaveView({ data: { index, label, text, current, done, top } }: NodeProps<WaveNode>) {
   return (
     <div className="relative size-full">
-      {current && (
-        <div
-          data-wave={index}
-          data-current="true"
-          style={{ top: RUN_TOP, bottom: RUN_INSET }}
-          className={cn("absolute inset-x-0 rounded-lg", currentWaveBand)}
-        />
-      )}
       <span
         data-wave={index}
-        style={{ left: WAVE_INSET, top: RUN_TOP + WAVE_INSET }}
-        className={cn("absolute whitespace-nowrap text-xs leading-none font-medium", text)}
+        data-current={current ? "true" : undefined}
+        data-done={done ? "true" : undefined}
+        style={{ left: WAVE_INSET, top: top + WAVE_INSET }}
+        className={cn("absolute flex items-center gap-1 whitespace-nowrap text-xs leading-none font-medium", text)}
       >
+        {done && <CircleCheck aria-hidden className="size-3 shrink-0" />}
         {label}
       </span>
     </div>
   );
 }
 
+/** The box around a group of the graph's boxes, a run's or the subagents', as tall as the graph. */
+const groupBox = "relative size-full rounded-lg border bg-muted/40";
+
 /**
- * A run's box around its waves and steps, with a row at its top that says the run's name, its status in the status's
- * color, and its progress. The name is cut short when the box is too narrow for the row.
+ * The row at the top of a group's box that says what the group is, `children`, one piece after another. The row wraps,
+ * breaking long unbroken words, so that a name reads in full however narrow the box is; the graph measures the lines
+ * it takes and starts every group's boxes below the row with the most (`runTopOf`).
  */
-function RunView({ data: { index, name, status, text, progress } }: NodeProps<RunNode>) {
+function GroupLabel({ children }: { children: ReactNode }) {
   return (
-    <div data-run={index} className="relative size-full rounded-lg border bg-muted/40">
-      <div
-        style={{ left: RUN_INSET, right: RUN_INSET, top: RUN_INSET }}
-        className="absolute flex items-center gap-2 whitespace-nowrap text-xs leading-none"
-      >
-        <span className="min-w-0 truncate font-medium text-foreground">{name}</span>
-        <span className={cn("shrink-0", text)}>{status}</span>
-        <span className="shrink-0 tabular-nums text-muted-foreground">{progress}</span>
-      </div>
+    <div
+      style={{ left: RUN_INSET, right: RUN_INSET, top: RUN_INSET }}
+      // Its lines are 16 pixels, as a step's are, and it is pulled up by their half-leading (`-mt-0.5`), so that a
+      // label of one line sits where the label of a line of 12 pixels did.
+      className={cn("absolute -mt-0.5 text-xs leading-4", wrapText)}
+    >
+      {children}
     </div>
   );
 }
 
-/** A step as the screen reader's list of a run's steps says it: its name and state line, what it runs after, and why it failed. */
-function stepText({ step, name, detail, after }: StepData, t: DagMessages): string {
+/**
+ * A run's box around its waves and steps, with a row at its top that says the run's name, its status in the status's
+ * color, and its progress (`GroupLabel`).
+ */
+function RunView({ data: { index, name, status, text, progress } }: NodeProps<RunNode>) {
+  return (
+    <div data-run={index} className={groupBox}>
+      <GroupLabel>
+        <span className="me-1 font-medium text-foreground">{name}</span>{" "}
+        <span className={cn("me-1", text)}>{status}</span>{" "}
+        <span className="tabular-nums text-muted-foreground">{progress}</span>
+      </GroupLabel>
+    </div>
+  );
+}
+
+/**
+ * The subagents' box around their boxes, with a row at its top that says their title and how many of them run, out of
+ * how many (`GroupLabel`).
+ */
+function SubagentsView({ data: { title, summary } }: NodeProps<SubagentsNode>) {
+  return (
+    <div data-subagents="true" className={groupBox}>
+      <GroupLabel>
+        <span className="me-1 font-medium text-foreground">{title}</span>{" "}
+        <span className="tabular-nums text-muted-foreground">{summary}</span>
+      </GroupLabel>
+    </div>
+  );
+}
+
+/**
+ * A step as the screen reader's list of a run's steps says it: its name, its state line with how long it has run, ran,
+ * or waited, what runs it, how far it has got, what it runs after, its latest line of output, and why it failed.
+ */
+function stepText({ step, name, detail, duration, runner, meta, after }: StepData, t: DagMessages): string {
   return [
-    `${name}: ${detail}`,
+    `${name}: ${stateLine(detail, duration)}`,
+    runner?.text ?? null,
+    meta,
     after.length > 0 ? t.after(after.join(", ")) : null,
+    step.output ?? null,
     step.state === "failed" ? (step.error ?? null) : null,
   ]
     .filter((part) => part !== null)
@@ -455,23 +1237,37 @@ function stepText({ step, name, detail, after }: StepData, t: DagMessages): stri
 }
 
 /**
- * The nodes to fit the view to in a panel `width` pixels wide: when the whole graph, at the least zoom, is wider than
- * the panel, the wave the run in focus is at, or that run's box when it is at none, and undefined (the whole graph)
- * otherwise. A wave and a box span the graph's full height, so fitting one keeps the zoom the panel's height was sized
- * for and centers it, what the run in focus has passed to its left and what is still to come to its right, instead of
- * centering a graph whose current wave may be off screen.
+ * A subagent as the screen reader's list of a lane's subagents says it: its name, its state line with how long it has
+ * run, ran, or waited, what runs it, how far it has got, its latest line of output, and why it failed.
  */
-function focusOf(layout: GraphLayout, width: number): { id: string }[] | undefined {
-  if (layout.width * (1 + FIT_PADDING) * MIN_ZOOM <= width) return undefined;
-  const { current } = layout.runs[layout.focus];
-  return [{ id: current === null ? runNodeId(layout.focus) : waveNodeId(layout.focus, current) }];
+function subagentText({ task, name, detail, duration, runner, meta, error }: SubagentData): string {
+  return [`${name}: ${stateLine(detail, duration)}`, runner?.text ?? null, meta, task.output ?? null, error ?? null]
+    .filter((part) => part !== null)
+    .join(", ");
 }
 
 /**
- * Fits the graph to its panel again when a run comes or a step moves, the panel changes size, or the node in focus
- * changes, the view moving there as the timeline pans. A run's current wave advances, and another run comes into focus,
- * without any step moving, so `focus` names the node in focus (or is empty for the whole graph) to refit then. The
- * first fit is React Flow's own, drawn before the first paint.
+ * The nodes to fit the view to in a panel `width` pixels wide: when the whole graph, at the least zoom, is wider than
+ * the panel, the waves the run in focus is working on, or that run's box when it is at none, or the subagents' box when
+ * the lane has no runs, and undefined (the whole graph) otherwise. A wave and a box span the graph's full height, so
+ * fitting them keeps the zoom the panel's height was sized for (in a panel that fills a taller room, the zoom that fits
+ * their width) and centers them, what the run in focus has passed to their left and what is still to come to their
+ * right, instead of centering a graph whose current waves may be off screen.
+ */
+function focusOf(layout: GraphLayout, width: number): { id: string }[] | undefined {
+  if (layout.width * (1 + FIT_PADDING) * MIN_ZOOM <= width) return undefined;
+  const { focus } = layout;
+  if (focus === null) return [{ id: subagentsNodeId }];
+  const { active } = layout.runs[focus];
+  if (active.length === 0) return [{ id: runNodeId(focus) }];
+  return active.map((x) => ({ id: waveNodeId(focus, x) }));
+}
+
+/**
+ * Fits the graph to its panel again when a run or a subagent comes or goes or a step moves, the panel changes size, or
+ * the nodes in focus change, the view moving there as the timeline pans. The waves a run is working on change, and
+ * another run comes into focus, without any step moving, so `focus` names the nodes in focus (or is empty for the whole
+ * graph) to refit then. The first fit is React Flow's own, drawn before the first paint.
  */
 function FitOnChange({ layout, focus, nodes }: { layout: string; focus: string; nodes: { id: string }[] | undefined }) {
   const { fitView } = useReactFlow();
@@ -489,47 +1285,71 @@ function FitOnChange({ layout, focus, nodes }: { layout: string; focus: string; 
 }
 
 /**
- * The height of the panel `layout` is drawn in when the panel is `width` pixels wide: the graph's height at the zoom
- * that fits its width, with the margin around it, kept within the panel's least and most height.
+ * How wide `nodes` of `layout` are together, from the left of the first to the right of the last, or the whole graph
+ * when undefined.
  */
-function panelHeight(layout: GraphLayout, width: number): number {
-  const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, width / ((1 + FIT_PADDING) * layout.width)));
+function spanOf(layout: GraphLayout, nodes: { id: string }[] | undefined): number {
+  if (nodes === undefined) return layout.width;
+  const ids = new Set(nodes.map(({ id }) => id));
+  const placed = layout.nodes.filter(({ id }) => ids.has(id));
+  const right = Math.max(...placed.map(({ position, width = 0 }) => position.x + width));
+  return right - Math.min(...placed.map(({ position }) => position.x));
+}
+
+/**
+ * The height of the panel `layout` is drawn in when the panel is `width` pixels wide: the graph's height at the zoom
+ * that fits its width, with the margin around it, kept within the panel's least and most height. Given the nodes in
+ * focus (`focusOf`), the zoom fits them to the width instead: the least height of a panel that fills its room, so that
+ * they are drawn as large as its width lets them be, never smaller than in a panel its width sizes.
+ */
+function panelHeight(layout: GraphLayout, width: number, focus?: { id: string }[]): number {
+  const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, width / ((1 + FIT_PADDING) * spanOf(layout, focus))));
   return Math.min(MAX_GRAPH_HEIGHT, Math.max(MIN_GRAPH_HEIGHT, Math.ceil(layout.height * zoom * (1 + FIT_PADDING))));
 }
 
 /**
- * The graph of a lane's runs, laid out as `layout`, in a panel as tall as the graph is at the zoom that fits it to the
- * panel's width (`panelHeight`), fitted to it (to the wave the run in focus is at, or that run's box, when the whole
- * graph is too wide for the panel, `focusOf`), which React Flow draws read-only: nothing is dragged, connected,
- * selected, or deleted, and dragging pans the view. The graph is drawn for the eye: a screen reader cannot read inside
- * React Flow's application role, so a list for each run that it reads says the same of the run's steps, and the line
- * above the graph says which wave the run in focus is at.
+ * The graph of a lane's runs and subagents, laid out as `layout`, in a panel as tall as the graph is at the zoom that
+ * fits it to the panel's width (`panelHeight`), or, filling (`fill`), as tall as the room it is given; fitted to it (to
+ * the waves the run in focus is working on, or that run's box, or the subagents' box of a lane with no runs, when the
+ * whole graph is too wide for the panel, `focusOf`). A panel that fills its room is never less tall than those nodes
+ * need to fit its width (`panelHeight` of them), whatever else shares the room, so their boxes are drawn as large as
+ * the panel's width lets them be, rather than small between empty margins; what does not fit then scrolls with the
+ * room. React Flow draws the graph read-only: nothing is dragged, connected, selected, or deleted, and dragging pans
+ * the view. The graph is drawn for the eye: a screen reader cannot read inside React Flow's application role, so a
+ * list for each run that it reads says the same of the run's steps, a list of the subagents says the same of them,
+ * and the line above the graph says which waves the run in focus is working on.
  */
-function RunGraph({ id, layout }: { id: string; layout: GraphLayout }) {
-  const t = useMessages().details.lane.dag;
+function LaneGraph({ id, layout, fill }: { id: string; layout: GraphLayout; fill: boolean }) {
+  const { dag: t, subagents: s } = useMessages().details.lane;
   const box = useRef<HTMLDivElement>(null);
   // The panel's width, read before the first paint so that React Flow draws the graph fitted from the start, and again
-  // whenever the panel changes size; its height follows from it.
+  // whenever the panel changes size; its height follows from it, unless the panel fills its room: CSS sets the height
+  // of such a panel, read with its width (`roomHeight`).
   const [width, setWidth] = useState<number | null>(null);
+  const [roomHeight, setRoomHeight] = useState(0);
   useLayoutEffect(() => {
     const element = box.current;
     if (element === null) return;
     // Sized at once, not at the next render, so that a fold opening around the panel slides to the height it ends at.
-    element.style.height = `${panelHeight(layout, element.clientWidth)}px`;
-    setWidth(element.clientWidth);
-    const observer = new ResizeObserver(() => setWidth(element.clientWidth));
+    if (!fill) element.style.height = `${panelHeight(layout, element.clientWidth)}px`;
+    const measure = () => {
+      setWidth(element.clientWidth);
+      if (fill) setRoomHeight(element.clientHeight);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, []);
-  const height = panelHeight(layout, width ?? 0);
+  }, [fill]);
+  const height = fill ? roomHeight : panelHeight(layout, width ?? 0);
   const focus = focusOf(layout, width ?? 0);
   return (
     <div
       id={id}
       ref={box}
-      // The height inside the border, where React Flow draws.
-      style={{ height }}
-      className="relative box-content overflow-hidden rounded-md border"
+      // The height inside the border, where React Flow draws: the panel's own, or the least of one that fills its room.
+      style={fill ? { minHeight: panelHeight(layout, width ?? 0, focus) } : { height }}
+      className={cn("relative box-content overflow-hidden rounded-md border", fill && "flex-1")}
     >
       <div aria-hidden className="size-full">
         {width !== null && (
@@ -560,7 +1380,7 @@ function RunGraph({ id, layout }: { id: string; layout: GraphLayout }) {
             preventScrolling={false}
             proOptions={{ hideAttribution: true }}
           >
-            <FitOnChange layout={layout.key} focus={focus?.[0].id ?? ""} nodes={focus} />
+            <FitOnChange layout={layout.key} focus={focus?.map((node) => node.id).join(",") ?? ""} nodes={focus} />
           </ReactFlow>
         )}
       </div>
@@ -571,55 +1391,119 @@ function RunGraph({ id, layout }: { id: string; layout: GraphLayout }) {
           ))}
         </ol>
       ))}
+      {layout.subagents.length > 0 && (
+        <ol aria-label={s.list} className="sr-only">
+          {layout.subagents.map((subagent) => (
+            <li key={subagent.task.id}>{subagentText(subagent)}</li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
+/** A section's heading, which folds the section's content, `controls`, away and opens it again. */
+function FoldHeading({ title, open, controls, onToggle }: { title: string; open: boolean; controls: string; onToggle: () => void }) {
+  return (
+    <h5 className="text-xs font-medium text-muted-foreground">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={controls}
+        className="-mx-1 flex items-center gap-1 rounded-sm px-1 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring max-md:min-h-11"
+        onClick={onToggle}
+      >
+        <CollapseChevron open={open} className="size-3.5" />
+        {title}
+      </button>
+    </h5>
+  );
+}
+
+/**
+ * The end of a section's heading line, `children`, and, where the lane's view lets the panel the section heads be
+ * maximized (`control`), the button that does it, named `label`.
+ */
+function HeadingEnd({ control, label, children }: { control: PanelControl | null; label: string; children: ReactNode }) {
+  if (control === null) return children;
+  return (
+    <div className="flex items-center gap-x-2">
+      {children}
+      <MaximizeButton control={control} label={label} />
     </div>
   );
 }
 
 /**
- * A working lane's workflow (mass-ulw) runs, `dag`, which holds at least one, drawn live as one graph: each run in a box
- * of its own, oldest first, with a labeled column for each of its waves and the wave it is at set apart while it is
- * running or paused (`RunGraph`). Above it a line says the name, status, and progress of the run in focus, the newest
- * one running or paused, else the newest, which of its waves it is at when it has more than one, and how long ago the
- * lane reported its runs; when the graph is wider than its panel, that run's wave, or its box, is kept in view. The
- * graph folds away under its heading, which keeps that line.
+ * A lane's workflow: its workflow (mass-ulw) runs and the subagents its omo spawned outside them, `dag`, which holds
+ * at least one of either, as it last reported them (live while it works), drawn as one graph: each run in a box of its
+ * own, oldest first, with a labeled column for each of its waves and the waves it is working on set apart while it is
+ * running or paused, and the subagents in a box after the runs' (`LaneGraph`). Above it a line says the name, status,
+ * and progress of the run in focus, the newest one running or paused, else the newest, which of its waves it is
+ * working on when it has more than one, and how long ago the lane reported its workflow; when the graph is wider than
+ * its panel, those waves, or that run's box, are kept in view. With no runs, the line says how many of the subagents
+ * run, out of how many, instead, and their box is kept in view. The graph folds away under its heading, which keeps
+ * that line.
+ * Filling (`fill`), as the lane's view has it while its workflow takes the view's room (`LaneView`), it takes the
+ * height it is given while the graph is open, and the graph's panel takes all of it the heading leaves. Where the
+ * lane's view lets its workflow be maximized (`usePanelControl`), the heading's line ends with the button that does
+ * it, and a double-click on the line does it too.
  */
-export function LaneDag({ dag }: { dag: SupervisorLaneDag }) {
+export function LaneDag({ dag, fill = false }: { dag: SupervisorLaneDag; fill?: boolean }) {
   const m = useMessages();
   const t = m.details.lane.dag;
+  const s = m.details.lane.subagents;
   const now = useNow();
   const graphId = useId();
   const [open, setOpen] = useState(true);
-  const layout = layoutRuns(dag.runs, t);
-  const { run, name, waves, current } = layout.runs[layout.focus];
+  const control = usePanelControl();
+  const measure = useTextMeasure();
+  const layout = layoutGraph(dag.runs.map(shownRun), dag.tasks ?? [], now, t, s, measure);
+  const focused = layout.focus === null ? null : layout.runs[layout.focus];
+  // Folded, it keeps to its heading's line, so that what is below it moves up.
+  const filled = fill && open;
   return (
-    <div className="flex min-w-0 flex-col gap-2">
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+    <div
+      className={cn(
+        "flex min-w-0 flex-col gap-2",
+        // The fold's box (`Collapse`), last, takes the room the heading leaves, so that the graph's panel can.
+        filled && "flex-1 [&>:last-child]:flex [&>:last-child]:flex-1 [&>:last-child]:flex-col",
+      )}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1" {...headingToggle(control)}>
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <h5 className="text-xs font-medium text-muted-foreground">
-            <button
-              type="button"
-              aria-expanded={open}
-              aria-controls={graphId}
-              className="-mx-1 flex items-center gap-1 rounded-sm px-1 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring max-md:min-h-11"
-              onClick={() => setOpen(!open)}
-            >
-              <CollapseChevron open={open} className="size-3.5" />
-              {t.title}
-            </button>
-          </h5>
-          <span className="min-w-0 truncate text-xs font-medium" title={name}>
-            {name}
-          </span>
-          <Badge variant={toneBadges[runTone(run.status)]} label={runStatus(run.status, t)} />
-          <span className="text-xs tabular-nums text-muted-foreground">{runProgress(run, t)}</span>
-          {current !== null && waves > 1 && (
-            <span className="text-xs tabular-nums text-muted-foreground">{t.waveProgress(current + 1, waves)}</span>
+          <FoldHeading
+            title={focused === null ? s.title : t.title}
+            open={open}
+            controls={graphId}
+            onToggle={() => setOpen(!open)}
+          />
+          {focused === null ? (
+            <span className="text-xs tabular-nums text-muted-foreground">{subagentSummary(layout.subagents, s)}</span>
+          ) : (
+            <>
+              <span className="min-w-0 truncate text-xs font-medium" title={focused.name}>
+                {focused.name}
+              </span>
+              <Badge variant={toneBadges[runTone(focused.run.status)]} label={runStatus(focused.run.status, t)} />
+              <span className="text-xs tabular-nums text-muted-foreground">{runProgress(focused.run, t)}</span>
+              {focused.active.length > 0 && focused.waves > 1 && (
+                <span className="text-xs tabular-nums text-muted-foreground">
+                  {t.waveProgress(focused.active.map((x) => x + 1), focused.waves)}
+                </span>
+              )}
+            </>
           )}
         </div>
-        <span className="text-xs text-muted-foreground">{t.reported(age(now - dag.at, m.settings.supervisorPanel))}</span>
+        <HeadingEnd
+          control={control}
+          label={focused === null ? m.details.lane.maximizeSubagents : m.details.lane.maximizeWorkflow}
+        >
+          <span className="text-xs text-muted-foreground">{t.reported(age(now - dag.at, m.settings.supervisorPanel))}</span>
+        </HeadingEnd>
       </div>
-      <Collapse open={open}>
-        <RunGraph id={graphId} layout={layout} />
+      <Collapse open={open} className={filled ? "flex flex-1 flex-col" : undefined}>
+        <LaneGraph id={graphId} layout={layout} fill={filled} />
       </Collapse>
     </div>
   );

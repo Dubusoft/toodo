@@ -159,7 +159,7 @@ export type DoriConfig = {
    * supervisor creates and records it.
    */
   readonly leadPane: string;
-  /** The lead session's working directory (config key `leadCwd`, formerly `defaultCwd`); local lanes started without --cwd start here too. */
+  /** The lead session's working directory (config key `leadCwd`, formerly `defaultCwd`); never a lane's directory. */
   readonly leadCwd: string;
   readonly agentCommand: ArgvTemplate;
   readonly defaultModel: string;

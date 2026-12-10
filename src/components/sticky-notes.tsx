@@ -3,6 +3,7 @@ import { Pencil, StickyNote as StickyNoteIcon, Trash2, X } from "lucide-react";
 import { Badge, type BadgeVariant } from "@astryxdesign/core/Badge";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { Selector } from "@astryxdesign/core/Selector";
+import { Spinner } from "@astryxdesign/core/Spinner";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { Button, IconButton } from "@/components/button";
 import { DiscardConfirm, useDiscardGuard } from "@/components/discard-guard";
@@ -608,7 +609,8 @@ function PastNotes({
       )}
       {watching && <div ref={end} aria-hidden className="h-px" />}
       {isFetchingNextPage && (
-        <p role="status" className="text-center text-xs text-muted-foreground">
+        <p role="status" className="flex items-center justify-center gap-2 text-xs text-muted-foreground">
+          <Spinner size="sm" aria-hidden className="shrink-0" />
           {t.loadingEarlier}
         </p>
       )}

@@ -139,9 +139,15 @@ export function DetailsSheet({
         />
       </div>
       {banner}
-      {/* The bottom padding lets the end scroll clear of the chat button floating over this corner. A full sheet's
-          list is a column, so the lane in it grows to its foot (`LoneLane`). */}
-      <ul className={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain pb-20", full && "lg:flex lg:flex-col")}>
+      {/* The bottom padding lets the end scroll clear of the chat button floating over this corner. While a lane's
+          panel shows in it (a task's Lane tab, or a lane alone), the list is a column that does not scroll: the lane
+          fills it and only its terminal scrolls. */}
+      <ul
+        className={cn(
+          "min-h-0 flex-1 overflow-y-auto overscroll-contain pb-20",
+          "has-[[data-lane-panel]:not([hidden])]:flex has-[[data-lane-panel]:not([hidden])]:flex-col has-[[data-lane-panel]:not([hidden])]:overflow-hidden",
+        )}
+      >
         <ErrorBoundary label="the task details" as="li" className="m-4">
           {children}
         </ErrorBoundary>

@@ -58,6 +58,30 @@ export function unblocksOf(tasks: Iterable<GraphTask>): (id: number) => Unblocks
   };
 }
 
+const shared = new WeakMap<readonly GraphTask[], (id: number) => Unblocks>();
+
+/**
+ * `unblocksOf(tasks)`, indexed once per array, so the Ready list's order and each of its rows
+ * share one index instead of each building their own. The array must not change once asked
+ * about, as the web app's loaded tasks do not: a change arrives as a new array.
+ */
+export function sharedUnblocksOf(tasks: readonly GraphTask[]): (id: number) => Unblocks {
+  let unblocks = shared.get(tasks);
+  if (unblocks === undefined) {
+    const calculate = unblocksOf(tasks);
+    const results = new Map<number, Unblocks>();
+    unblocks = (id) => {
+      const cached = results.get(id);
+      if (cached !== undefined) return cached;
+      const result = calculate(id);
+      results.set(id, result);
+      return result;
+    };
+    shared.set(tasks, unblocks);
+  }
+  return unblocks;
+}
+
 /**
  * The order of "what to start next": tasks freeing work with the nearest due date first, then
  * those freeing the most tasks, then by ascending ID.

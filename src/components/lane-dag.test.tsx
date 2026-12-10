@@ -1,8 +1,8 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { FitViewOptions } from "@xyflow/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { LaneDag } from "@/components/lane-dag";
-import type { SupervisorDagNode, SupervisorDagRun } from "@/lib/supervisor-status";
+import type { SupervisorDagNode, SupervisorDagRun, SupervisorLaneTask } from "@/lib/supervisor-status";
 
 function step(id: string, state: string, dependsOn: string[] = [], more: Partial<SupervisorDagNode> = {}): SupervisorDagNode {
   return { id, state, dependsOn, attempt: 1, ...more };
@@ -53,6 +53,26 @@ const releasing: SupervisorDagRun = {
   waves: [["scan"], ["build-a", "build-b"], ["ship"]],
 };
 
+/**
+ * A run of three waves, the first done and the second and third running at once: a step starts once the steps it
+ * depends on finish, and the third wave's step runs after a step of the second that has finished.
+ */
+const overlapping: SupervisorDagRun = {
+  runId: "dag_7",
+  name: "Overlap",
+  status: "running",
+  createdAt: "2026-12-08T01:50:00.000Z",
+  updatedAt: "2026-12-08T01:51:00.000Z",
+  counts: { total: 4, running: 2, completed: 2 },
+  nodes: [
+    step("scan", "completed"),
+    step("f", "running", ["scan"]),
+    step("g", "completed", ["scan"]),
+    step("e", "running", ["g"]),
+  ],
+  waves: [["scan"], ["f", "g"], ["e"]],
+};
+
 /** A run of a single wave of `count` steps, none of them started yet. */
 function fanOut(count: number): SupervisorDagRun {
   const ids = Array.from({ length: count }, (_, index) => `check-${index + 1}`);
@@ -69,7 +89,7 @@ function fanOut(count: number): SupervisorDagRun {
 }
 
 /** The box the graph draws for the step named `name`. */
-const box = (name: string) => screen.getByText(name).closest("[data-state]");
+const box = (name: string) => screen.getByText(name).closest<HTMLElement>("[data-state]");
 
 /** What the screen reader's list of the run named `run` says of each of its steps. */
 const stepsOf = (run: string) =>
@@ -131,6 +151,7 @@ describe("LaneDag", () => {
     fits.first.length = 0;
     fits.later.length = 0;
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
   it("draws the newest run's steps wave by wave with their states, and says the run's status and progress", () => {
     render(<LaneDag dag={{ at: Date.now() - 12_000, runs: [probe, shipping] }} />);
@@ -143,7 +164,7 @@ describe("LaneDag", () => {
     expect(box("Build the view")).toHaveAttribute("data-state", "running");
     expect(box("Build the view")).toHaveTextContent("Running · Attempt 2");
     expect(box("lint")).toHaveAttribute("data-state", "failed");
-    expect(box("lint")).toHaveAttribute("title", "lint\n2 lint errors");
+    expect(box("lint")).toHaveAttribute("title", "lint\nFailed\n2 lint errors");
     expect(stepsOf("Ship the view")).toEqual([
       "plan: Completed",
       "Build the view: Running · Attempt 2, after plan",
@@ -168,24 +189,96 @@ describe("LaneDag", () => {
     expect(header().getByText("1/3 done")).toBeInTheDocument();
   });
 
-  it("labels each wave's column and sets apart the wave a running run is at", () => {
+  it("wraps each run's label in its box and starts every run's waves below the label with the most lines", () => {
+    const named = (runId: string, name: string): SupervisorDagRun => ({ ...fanOut(1), runId, name });
+    const long = "Keep a closed lane's last workflow graph";
+    const { rerender } = render(<LaneDag dag={{ at: Date.now(), runs: [named("dag_a", "Probe")] }} />);
+
+    // A label of one line keeps its row 20 pixels tall, the wave's label 8 pixels below it.
+    expect(screen.getByText("Wave 1 · 0/1")).toHaveStyle({ top: "36px" });
+
+    rerender(<LaneDag dag={{ at: Date.now(), runs: [named("dag_a", "Probe"), named("dag_b", long)] }} />);
+
+    expect(within(document.querySelector<HTMLElement>('[data-run="1"]')!).getByText(long)).not.toHaveClass("truncate");
+    // The long name wraps its label to two lines in a box a column wide, by the estimate jsdom falls back to: both
+    // runs' waves start a line lower.
+    for (const label of screen.getAllByText("Wave 1 · 0/1")) expect(label).toHaveStyle({ top: "52px" });
+  });
+
+  it("draws a run omo still calls failed by its steps once its failed step was revived", () => {
+    // omo keeps the run failed after `send` revives its failed step, and the step skipped for the failure stays skipped.
+    const revived: SupervisorDagRun = {
+      runId: "dag_9",
+      name: "Export",
+      status: "failed",
+      createdAt: "2026-12-08T02:10:00.000Z",
+      updatedAt: "2026-12-08T02:40:00.000Z",
+      completedAt: "2026-12-08T02:20:00.000Z",
+      counts: { total: 3, running: 1, completed: 1, failed: 0, cancelled: 0, skipped: 1 },
+      nodes: [step("build", "completed"), step("test", "running", ["build"]), step("integrate", "skipped", ["test"])],
+      waves: [["build"], ["test"], ["integrate"]],
+    };
+    const { rerender } = render(<LaneDag dag={{ at: Date.now(), runs: [probe, revived] }} />);
+
+    expect(header().getByText("Export")).toBeInTheDocument();
+    expect(header().getByText("Running")).toBeInTheDocument();
+    expect(document.querySelector('[data-current="true"]')).toHaveAttribute("data-wave", "1");
+
+    const settled = {
+      ...revived,
+      counts: { ...revived.counts, running: 0, completed: 2 },
+      nodes: [step("build", "completed"), step("test", "completed", ["build"]), step("integrate", "skipped", ["test"])],
+    };
+    rerender(<LaneDag dag={{ at: Date.now(), runs: [probe, settled] }} />);
+
+    expect(header().getByText("Completed")).toBeInTheDocument();
+    expect(header().getByText("2/3 done")).toBeInTheDocument();
+    expect(document.querySelector('[data-run="1"]')).toHaveTextContent("Export Completed 2/3 done");
+    expect(box("integrate")).toHaveAttribute("data-state", "skipped");
+
+    rerender(<LaneDag dag={{ at: Date.now(), runs: [probe, { ...settled, counts: { ...settled.counts, failed: 1, completed: 1 } }] }} />);
+
+    expect(header().getByText("Failed")).toBeInTheDocument();
+  });
+
+  it("labels each wave's column with its completed steps and sets apart the wave a running run is at", () => {
     render(<LaneDag dag={{ at: Date.now(), runs: [releasing] }} />);
 
     expect(screen.getByText("Wave 2 of 3")).toBeInTheDocument();
     const current = document.querySelectorAll('[data-current="true"]');
     expect(current).toHaveLength(1);
     expect(current[0]).toHaveAttribute("data-wave", "1");
-    expect(screen.getByText("Wave 1")).toHaveAttribute("data-wave", "0");
-    expect(screen.getByText("Wave 2 · Now")).toHaveAttribute("data-wave", "1");
-    expect(screen.getByText("Wave 3")).toHaveAttribute("data-wave", "2");
+    expect(screen.getByText("Wave 1 · 1/1")).toHaveAttribute("data-wave", "0");
+    expect(screen.getByText("Wave 2 · 0/2")).toHaveAttribute("data-wave", "1");
+    expect(screen.getByText("Wave 3 · 0/1")).toHaveAttribute("data-wave", "2");
   });
 
-  it("sets apart no wave of a run that has ended", () => {
+  it("sets apart every wave with a running step, since a step starts once the steps it depends on finish", () => {
+    render(<LaneDag dag={{ at: Date.now(), runs: [overlapping] }} />);
+
+    expect(header().getByText("Waves 2, 3 of 3")).toBeInTheDocument();
+    const current = document.querySelectorAll('[data-current="true"]');
+    expect(Array.from(current, (label) => label.getAttribute("data-wave"))).toEqual(["1", "2"]);
+    expect(screen.getByText("Wave 2 · 1/2")).toHaveAttribute("data-wave", "1");
+    expect(screen.getByText("Wave 3 · 0/1")).toHaveAttribute("data-wave", "2");
+  });
+
+  it("marks a wave whose steps have all settled as done and dims its steps while the run goes on", () => {
+    render(<LaneDag dag={{ at: Date.now(), runs: [overlapping] }} />);
+
+    expect(screen.getByText("Wave 1 · 1/1")).toHaveAttribute("data-done", "true");
+    expect(box("scan")).toHaveClass("opacity-60");
+    expect(screen.getByText("Wave 2 · 1/2")).not.toHaveAttribute("data-done");
+    expect(box("g")).not.toHaveClass("opacity-60");
+  });
+
+  it("sets apart no wave of a run that has ended, nor dims its steps", () => {
     render(<LaneDag dag={{ at: Date.now(), runs: [probe] }} />);
 
-    expect(screen.queryByText(/^Wave \d+ of \d+$/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Waves? [\d, ]+ of \d+$/)).not.toBeInTheDocument();
     expect(document.querySelector("[data-current]")).toBeNull();
-    expect(screen.getByText("Wave 2")).toHaveAttribute("data-wave", "1");
+    expect(screen.getByText("Wave 2 · 1/1")).toHaveAttribute("data-wave", "1");
+    expect(box("b")).not.toHaveClass("opacity-60");
   });
 
   it("folds the graph away under its heading, keeping the run's line", () => {
@@ -229,6 +322,13 @@ describe("LaneDag", () => {
       expect(fits.later.at(-1)).toMatchObject({ padding: 0.1, nodes: [{ id: "wave:0:6" }] });
     });
 
+    it("fits every wave the run in focus is working on", () => {
+      narrow();
+      render(<LaneDag dag={{ at: Date.now(), runs: [probe, overlapping] }} />);
+
+      expect(fits.first.at(-1)).toEqual({ padding: 0.1, nodes: [{ id: "wave:1:1" }, { id: "wave:1:2" }] });
+    });
+
     it("fits the whole graph when it fits the panel", () => {
       narrow();
       render(<LaneDag dag={{ at: Date.now(), runs: [chain(2, 1)] }} />);
@@ -241,6 +341,512 @@ describe("LaneDag", () => {
       render(<LaneDag dag={{ at: Date.now(), runs: [probe, { ...probe, runId: "dag_6" }] }} />);
 
       expect(fits.first.at(-1)).toEqual({ padding: 0.1, nodes: [{ id: "run:1" }] });
+    });
+
+    it("keeps the wave the run is at in focus beside the lane's subagents", () => {
+      narrow();
+      render(<LaneDag dag={{ at: Date.now(), runs: [chain(8, 5)], tasks: [{ id: "st_1", state: "running" }] }} />);
+
+      expect(fits.first.at(-1)).toEqual({ padding: 0.1, nodes: [{ id: "wave:0:5" }] });
+    });
+
+    it("fits the subagents' box when the lane has no runs and the graph is wider than the panel", () => {
+      narrow();
+      const tasks = Array.from({ length: 9 }, (_, index) => ({ id: `st_${index + 1}`, state: "running" }));
+      render(<LaneDag dag={{ at: Date.now(), runs: [], tasks }} />);
+
+      expect(fits.first.at(-1)).toEqual({ padding: 0.1, nodes: [{ id: "subagents" }] });
+    });
+  });
+
+  describe("each step's runner, time, and output", () => {
+    // The steps' run and wait times count to this time, and the clock moves only when a test moves it.
+    const now = Date.parse("2026-12-08T02:00:00.000Z");
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+      vi.setSystemTime(now);
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /**
+     * A run of three waves: a step that ran, then two running, one routed to a category, which says how far it has got,
+     * and one given an agent, and a step waiting on both.
+     */
+    const polishing: SupervisorDagRun = {
+      runId: "dag_8",
+      name: "Polish",
+      status: "running",
+      createdAt: "2026-12-08T00:40:00.000Z",
+      updatedAt: "2026-12-08T01:59:30.000Z",
+      counts: { total: 4, pending: 1, running: 2, completed: 1 },
+      nodes: [
+        step("plan", "completed", [], {
+          startedAt: "2026-12-08T00:41:00.000Z",
+          completedAt: "2026-12-08T01:46:30.000Z",
+          category: "quick",
+          output: "Wrote the plan",
+        }),
+        step("build", "running", ["plan"], {
+          label: "Build the view",
+          startedAt: "2026-12-08T01:40:17.000Z",
+          category: "visual-engineering",
+          model: "anthropic/claude-opus-4-5",
+          output: "Rendering the step boxes",
+          turns: 24,
+          toolCalls: 70,
+          costUsd: 1.234,
+        }),
+        step("survey", "running", ["plan"], { startedAt: "2026-12-08T01:59:18.000Z", agent: "explore", model: "openai/gpt-5.2" }),
+        step("ship", "pending", ["build", "survey"], { createdAt: "2026-12-08T01:56:55.000Z" }),
+      ],
+      waves: [["plan"], ["build", "survey"], ["ship"]],
+    };
+
+    it("says what runs a running step, how far it has got, how long it has run, and its latest output, each on its own", () => {
+      render(<LaneDag dag={{ at: now, runs: [polishing] }} />);
+      const build = box("Build the view")!;
+
+      expect(build).toHaveTextContent("Running · 19m 43s");
+      expect(within(build).getByText("24 turns · 70 tools · $1.23")).toBeInTheDocument();
+      // The category shows once, by its name alone, and the model apart from it.
+      expect(within(build).getByText("visual-engineering")).toBeInTheDocument();
+      expect(build.textContent!.match(/visual-engineering/g)).toHaveLength(1);
+      expect(build).not.toHaveTextContent("category:");
+      expect(within(build).getByText("anthropic/claude-opus-4-5")).toBeInTheDocument();
+      expect(within(build).getByText("Rendering the step boxes")).toBeInTheDocument();
+      expect(build).toHaveAttribute(
+        "title",
+        "Build the view\nRunning · 19m 43s\ncategory:visual-engineering · anthropic/claude-opus-4-5\n24 turns · 70 tools · $1.23\nRendering the step boxes",
+      );
+      expect(box("survey")).toHaveTextContent("Running · 42s");
+      expect(within(box("survey")!).getByText("explore")).toBeInTheDocument();
+      expect(within(box("survey")!).getByText("openai/gpt-5.2")).toBeInTheDocument();
+      expect(stepsOf("Polish").slice(1, 3)).toEqual([
+        "Build the view: Running · 19m 43s, category:visual-engineering · anthropic/claude-opus-4-5, 24 turns · 70 tools · $1.23, after plan, Rendering the step boxes",
+        "survey: Running · 42s, explore · openai/gpt-5.2, after plan",
+      ]);
+    });
+
+    it("says a step's turns, tool calls, and cost as far as omo has said them, and a cost under a cent as such", () => {
+      const counting: SupervisorDagRun = {
+        ...polishing,
+        nodes: [
+          step("plan", "completed", [], { turns: 1, toolCalls: 1, costUsd: 0.004 }),
+          step("build", "running", ["plan"], { toolCalls: 3 }),
+          step("survey", "running", ["plan"], { costUsd: 0 }),
+          step("ship", "pending", ["build", "survey"]),
+        ],
+      };
+      render(<LaneDag dag={{ at: now, runs: [counting] }} />);
+
+      expect(within(box("plan")!).getByText("1 turn · 1 tool · <$0.01")).toBeInTheDocument();
+      expect(within(box("build")!).getByText("3 tools")).toBeInTheDocument();
+      expect(within(box("survey")!).getByText("$0.00")).toBeInTheDocument();
+      expect(box("ship")).toHaveTextContent(/^shipPending$/);
+    });
+
+    it("counts the steps' times on as the clock ticks, without fitting the view again", () => {
+      render(<LaneDag dag={{ at: now, runs: [polishing] }} />);
+      const fitted = fits.later.length;
+
+      act(() => {
+        vi.advanceTimersByTime(5_000);
+      });
+
+      expect(box("Build the view")).toHaveTextContent("Running · 19m 48s");
+      expect(box("ship")).toHaveTextContent("Pending · waiting 3m 10s");
+      expect(fits.later).toHaveLength(fitted);
+    });
+
+    it("says how long a step that ran took", () => {
+      render(<LaneDag dag={{ at: now, runs: [polishing] }} />);
+
+      expect(box("plan")).toHaveTextContent("Completed · 1h 5m");
+      expect(stepsOf("Polish")[0]).toBe("plan: Completed · 1h 5m, category:quick, Wrote the plan");
+    });
+
+    it("says how long a step yet to start has waited", () => {
+      render(<LaneDag dag={{ at: now, runs: [polishing] }} />);
+
+      expect(box("ship")).toHaveTextContent(/^shipPending · waiting 3m 5s$/);
+      expect(box("ship")).toHaveAttribute("title", "ship\nPending · waiting 3m 5s");
+      expect(stepsOf("Polish")[3]).toBe("ship: Pending · waiting 3m 5s, after Build the view, survey");
+    });
+
+    /** The height, in pixels, React Flow gives the node of the step box named `name`. */
+    const nodeHeight = (name: string) => Number.parseFloat(box(name)!.closest<HTMLElement>(".react-flow__node")!.style.height);
+
+    /** `shipping` with what omo said of its `build` step, `more`. */
+    const building = (more: Partial<SupervisorDagNode>): SupervisorDagRun => ({
+      ...shipping,
+      nodes: [step("plan", "completed"), step("build", "running", ["plan"], more), step("lint", "failed", ["plan"])],
+    });
+
+    /** Measures text on a canvas whose every character is as many pixels wide as `width` says when asked. */
+    const canvasOf = (width: () => number) =>
+      vi.stubGlobal(
+        "OffscreenCanvas",
+        class {
+          getContext() {
+            return { font: "", measureText: (text: string) => ({ width: width() * text.length }) };
+          }
+        },
+      );
+
+    it("makes every step box as tall as the step with the most to say needs, its output at most two lines, and keeps 76 pixels for short ones", () => {
+      const output = "Rendering the step boxes with their runner and the latest line of output cut to two lines ".repeat(2).slice(0, 160);
+      const wordy: SupervisorDagRun = {
+        ...shipping,
+        nodes: [
+          step("plan", "completed"),
+          step("build", "running", ["plan"], {
+            category: "unspecified-high",
+            model: "anthropic/claude-opus-4-5",
+            output,
+          }),
+          step("lint", "failed", ["plan"], { error: "2 lint errors" }),
+        ],
+      };
+      const { unmount } = render(<LaneDag dag={{ at: now, runs: [wordy] }} />);
+
+      expect(output).toHaveLength(160);
+      expect(nodeHeight("build")).toBeGreaterThan(76);
+      // Its name, state line, chip, and model take four lines and its output two, whatever the output's length.
+      expect(nodeHeight("build")).toBe(6 * 16 + 9 + 12);
+      expect(nodeHeight("plan")).toBe(nodeHeight("build"));
+      expect(nodeHeight("lint")).toBe(nodeHeight("build"));
+      unmount();
+
+      const terse: SupervisorDagRun = {
+        ...shipping,
+        nodes: [
+          step("plan", "completed", [], { output: "Done" }),
+          step("build", "running", ["plan"], { agent: "explore", model: "openai/gpt-5.2" }),
+          step("lint", "failed", ["plan"]),
+        ],
+      };
+      const short = render(<LaneDag dag={{ at: now, runs: [terse] }} />);
+
+      for (const name of ["plan", "build", "lint"]) expect(nodeHeight(name)).toBe(76);
+      short.unmount();
+
+      // The rule above an output takes room of its own: five lines, the output's among them, need more than five lines
+      // of 16 pixels and the box's 12.
+      const ruled: SupervisorDagRun = {
+        ...shipping,
+        nodes: [
+          step("plan", "completed"),
+          step("build", "running", ["plan"], { agent: "explore", model: "openai/gpt-5.2", output: "Building" }),
+          step("lint", "failed", ["plan"]),
+        ],
+      };
+      render(<LaneDag dag={{ at: now, runs: [ruled] }} />);
+
+      expect(nodeHeight("build")).toBeGreaterThan(5 * 16 + 12);
+    });
+
+    it("wraps a long name and model in full, the model on lines of its own below its chip, and makes the box as tall", () => {
+      const label = "Keep a closed lane's last workflow graph on its task";
+      const model = "anthropic-subscription/claude-opus-4-5-20251101";
+      render(<LaneDag dag={{ at: now, runs: [building({ label, category: "unspecified-high", model })] }} />);
+      const build = box(label)!;
+
+      for (const text of [label, "unspecified-high", model]) {
+        expect(within(build).getByText(text)).not.toHaveClass("truncate");
+        expect(within(build).getByText(text).parentElement).toBe(build);
+      }
+      // Two lines of name, the state line, the chip, and two lines of model, by the estimate jsdom falls back to.
+      expect(nodeHeight(label)).toBe(6 * 16 + 12);
+    });
+
+    it("measures the text on a canvas where there is one, wrapped at its spaces, a word wider than a line broken anywhere", () => {
+      // A line of a box, 238 pixels less 1 of slack, holds 39 characters 6 pixels wide.
+      canvasOf(() => 6);
+      const words = ["a", "b"].map((char) => char.repeat(20)).join(" ");
+      const { unmount } = render(<LaneDag dag={{ at: now, runs: [building({ output: words })] }} />);
+
+      // Two words of 20 characters and the space between them are wider than a line, so each word takes a line of its
+      // own: two, where the estimate by characters would give the output one.
+      expect(nodeHeight("build")).toBe(4 * 16 + 9 + 12);
+      unmount();
+
+      render(<LaneDag dag={{ at: now, runs: [building({ model: "z".repeat(100) })] }} />);
+
+      // A model of 100 characters breaks after every 39: three lines, where the estimate would give it four.
+      expect(nodeHeight("build")).toBe(5 * 16 + 12);
+    });
+
+    it("reserves two lines for a long output, however many lines it measures, and cuts it there with an ellipsis", () => {
+      // A line holds 39 characters, so 200 of them take six lines.
+      canvasOf(() => 6);
+      const output = "word ".repeat(40).trim();
+      render(<LaneDag dag={{ at: now, runs: [building({ output })] }} />);
+
+      expect(nodeHeight("build")).toBe(4 * 16 + 9 + 12);
+      const span = within(box("build")!).getByText(output);
+      expect(span.style.display).toBe("-webkit-box");
+      expect(span.style.webkitLineClamp).toBe("2");
+      expect(box("build")).toHaveAttribute("title", expect.stringContaining(output));
+    });
+
+    it("lays the graph out again once the document's fonts have loaded", () => {
+      // Text is measured in a fallback 4 pixels a character wide until the app's font, 6 pixels wide, has loaded.
+      let loaded = false;
+      canvasOf(() => (loaded ? 6 : 4));
+      const fonts = Object.assign(new EventTarget(), { ready: new Promise<never>(() => {}) });
+      Object.defineProperty(document, "fonts", { configurable: true, value: fonts });
+      onTestFinished(() => {
+        Reflect.deleteProperty(document, "fonts");
+      });
+      render(<LaneDag dag={{ at: now, runs: [building({ output: "x".repeat(50) })] }} />);
+
+      expect(nodeHeight("build")).toBe(76);
+
+      loaded = true;
+      act(() => {
+        fonts.dispatchEvent(new Event("loadingdone"));
+      });
+
+      // The output, 200 pixels in the fallback, is 300 in the app's font and takes two lines.
+      expect(nodeHeight("build")).toBe(4 * 16 + 9 + 12);
+    });
+
+    it("draws a step without a runner, times, or output in its two lines, as before", () => {
+      render(<LaneDag dag={{ at: now, runs: [shipping] }} />);
+
+      expect(box("plan")).toHaveTextContent(/^planCompleted$/);
+      expect(box("plan")).toHaveAttribute("title", "plan\nCompleted");
+      expect(box("Build the view")).toHaveTextContent(/^Build the viewRunning · Attempt 2$/);
+      expect(stepsOf("Ship the view")[0]).toBe("plan: Completed");
+    });
+  });
+
+  describe("the subagents its omo spawned outside its runs", () => {
+    // The subagents' run and wait times count to this time, and the clock moves only when a test moves it.
+    const now = Date.parse("2026-12-08T02:00:00.000Z");
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+      vi.setSystemTime(now);
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /** A subagent omo reports in `state`, with what else it said of it, `more`. */
+    const task = (id: string, state: string, more: Partial<SupervisorLaneTask> = {}): SupervisorLaneTask => ({ id, state, ...more });
+
+    /** Four subagents, oldest first: one that ran, one running, one that failed, and one yet to start. */
+    const tasks = [
+      task("st_1", "completed", {
+        label: "Survey the code",
+        startedAt: "2026-12-08T01:00:00.000Z",
+        completedAt: "2026-12-08T01:12:30.000Z",
+        agent: "explore",
+        model: "openai/gpt-5.2",
+        output: "Found 3 call sites",
+      }),
+      task("st_2", "running", {
+        label: "Build the subagent boxes",
+        startedAt: "2026-12-08T01:40:17.000Z",
+        category: "visual-engineering",
+        model: "anthropic/claude-opus-4-5",
+        output: "Rendering the boxes",
+        turns: 12,
+        toolCalls: 31,
+        costUsd: 0.5,
+      }),
+      task("st_3", "error", { startedAt: "2026-12-08T01:50:00.000Z", completedAt: "2026-12-08T01:51:05.000Z", error: "Lint failed" }),
+      task("st_4", "pending", { label: "Write the docs", createdAt: "2026-12-08T01:56:55.000Z" }),
+    ];
+
+    /** The names the boxes of `tasks` say, oldest first. */
+    const names = ["Survey the code", "Build the subagent boxes", "st_3", "Write the docs"];
+
+    /** What the screen reader's list of the lane's subagents says of each. */
+    const subagents = () =>
+      within(screen.getByRole("list", { name: "Subagents of this lane" }))
+        .getAllByRole("listitem")
+        .map((item) => item.textContent);
+
+    /** Where React Flow places the node `element` is drawn in, and the node's size, in pixels at zoom 1. */
+    function placed(element: Element) {
+      const node = element.closest<HTMLElement>(".react-flow__node")!;
+      const [, x, y] = /translate\((-?[\d.]+)px, ?(-?[\d.]+)px\)/.exec(node.style.transform)!;
+      return { x: Number(x), y: Number(y), width: Number.parseFloat(node.style.width), height: Number.parseFloat(node.style.height) };
+    }
+
+    it("draws each subagent, oldest first, in a box as a step's with a tag: its name, state, time, progress, runner, and output", () => {
+      render(<LaneDag dag={{ at: now, runs: [], tasks }} />);
+      const build = box("Build the subagent boxes")!;
+
+      expect(build).toHaveAttribute("data-state", "running");
+      expect(build).toHaveTextContent("Running · 19m 43s");
+      expect(within(build).getByText("12 turns · 31 tools · $0.50")).toBeInTheDocument();
+      expect(within(build).getByText("visual-engineering")).toBeInTheDocument();
+      expect(within(build).getByText("anthropic/claude-opus-4-5")).toBeInTheDocument();
+      expect(build).not.toHaveTextContent("category:");
+      expect(within(build).getByText("Rendering the boxes")).toBeInTheDocument();
+      expect(box("Survey the code")).toHaveTextContent("Completed · 12m 30s");
+      expect(box("st_3")).toHaveAttribute("title", "st_3\nFailed · 1m 5s\nLint failed");
+      // Each box has the tag that tells it from a step's, ahead of its name in the box's text.
+      for (const name of names) expect(within(box(name)!).getByText("Subagent")).toBeInTheDocument();
+      expect(box("Write the docs")).toHaveTextContent(/^SubagentWrite the docsPending · waiting 3m 5s$/);
+      expect(Array.from(document.querySelectorAll("[data-state]"), (element) => element.getAttribute("data-state"))).toEqual([
+        "completed",
+        "running",
+        "error",
+        "pending",
+      ]);
+      expect(subagents()).toEqual([
+        "Survey the code: Completed · 12m 30s, explore · openai/gpt-5.2, Found 3 call sites",
+        "Build the subagent boxes: Running · 19m 43s, category:visual-engineering · anthropic/claude-opus-4-5, 12 turns · 31 tools · $0.50, Rendering the boxes",
+        "st_3: Failed · 1m 5s, Lint failed",
+        "Write the docs: Pending · waiting 3m 5s",
+      ]);
+    });
+
+    it("cuts a subagent's output to two lines, and keeps all of it in its title and the screen reader's list", () => {
+      const output = "Rendering the subagent boxes with their runner and the latest line of output cut short ".repeat(3).trim();
+      render(<LaneDag dag={{ at: now, runs: [], tasks: [task("st_12", "running", { label: "Wordy", output })] }} />);
+
+      const span = within(box("Wordy")!).getByText(output);
+      expect(span.style.display).toBe("-webkit-box");
+      expect(span.style.webkitLineClamp).toBe("2");
+      expect(box("Wordy")).toHaveAttribute("title", expect.stringContaining(output));
+      expect(subagents()[0]).toContain(output);
+    });
+
+    it("says the state omo names a subagent in, draws one it does not name as unknown, and says why a lost one failed", () => {
+      const settled = [
+        task("st_5", "paused", { startedAt: "2026-12-08T01:59:00.000Z" }),
+        task("st_6", "cancelled"),
+        task("st_7", "interrupted", { error: "Interrupted by the lead" }),
+        task("st_8", "lost", { error: "Session not found" }),
+        task("st_9", "mystery"),
+      ];
+      render(<LaneDag dag={{ at: now, runs: [], tasks: settled }} />);
+
+      expect(box("st_5")).toHaveTextContent(/^Subagentst_5Paused · 1m 0s$/);
+      expect(box("st_6")).toHaveTextContent(/^Subagentst_6Cancelled$/);
+      expect(box("st_7")).toHaveAttribute("title", "st_7\nInterrupted");
+      expect(box("st_8")).toHaveAttribute("title", "st_8\nLost\nSession not found");
+      expect(box("st_9")).toHaveTextContent(/^Subagentst_9mystery$/);
+    });
+
+    it("counts a settled subagent's time from its start, or from its creation when the bridge never saw it start", () => {
+      const settled = [
+        task("st_10", "completed", {
+          label: "Seen running",
+          createdAt: "2026-12-08T01:50:00.000Z",
+          startedAt: "2026-12-08T01:55:00.000Z",
+          completedAt: "2026-12-08T01:56:00.000Z",
+        }),
+        task("st_11", "completed", { label: "Settled unseen", createdAt: "2026-12-08T01:58:00.000Z", completedAt: "2026-12-08T01:58:45.000Z" }),
+      ];
+      render(<LaneDag dag={{ at: now, runs: [], tasks: settled }} />);
+
+      expect(box("Seen running")).toHaveTextContent(/^SubagentSeen runningCompleted · 1m 0s$/);
+      expect(box("Settled unseen")).toHaveTextContent(/^SubagentSettled unseenCompleted · 45s$/);
+    });
+
+    it("heads a lane with no runs with its subagents and how many run, as their box's label says, folding the graph away", () => {
+      render(<LaneDag dag={{ at: now, runs: [], tasks }} />);
+      const heading = screen.getByRole("button", { name: "Subagents" });
+
+      expect(
+        within(screen.getByRole("heading", { name: "Subagents" }).parentElement!).getByText("1 running · 4 total"),
+      ).toBeInTheDocument();
+      expect(document.querySelector("[data-subagents]")).toHaveTextContent("Subagents 1 running · 4 total");
+      expect(screen.queryByRole("button", { name: "Workflow" })).not.toBeInTheDocument();
+
+      fireEvent.click(heading);
+
+      expect(heading).toHaveAttribute("aria-expanded", "false");
+      expect(screen.queryByRole("list", { name: "Subagents of this lane" })).not.toBeInTheDocument();
+      expect(screen.queryByText("Build the subagent boxes")).not.toBeInTheDocument();
+      expect(screen.getByText("1 running · 4 total")).toBeInTheDocument();
+    });
+
+    it("says how long ago the lane reported its subagents in their heading, and in the workflow's once it has runs", () => {
+      const { rerender } = render(<LaneDag dag={{ at: now - 12_000, runs: [], tasks }} />);
+
+      expect(screen.getByText("Reported 12 s ago")).toBeInTheDocument();
+
+      rerender(<LaneDag dag={{ at: now - 12_000, runs: [probe], tasks }} />);
+
+      expect(screen.getByRole("button", { name: "Workflow" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Subagents" })).not.toBeInTheDocument();
+      expect(screen.getByText("Reported 12 s ago")).toBeInTheDocument();
+    });
+
+    it("draws the subagents in the runs' graph, in a box after the runs' boxes, with no section of their own", () => {
+      render(<LaneDag dag={{ at: now, runs: [probe, shipping], tasks }} />);
+      const graph = box("plan")!.closest(".react-flow");
+
+      expect(graph).not.toBeNull();
+      for (const name of names) expect(box(name)!.closest(".react-flow")).toBe(graph);
+      expect(screen.getByRole("button", { name: "Workflow" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Subagents" })).not.toBeInTheDocument();
+      expect(within(box("plan")!).queryByText("Subagent")).not.toBeInTheDocument();
+      expect(document.querySelector("[data-subagents]")).toHaveTextContent("Subagents 1 running · 4 total");
+      // The subagents' box is as tall as a run's, and as far after the last run's box as the runs' boxes are apart.
+      const [probeBox, shippingBox] = [0, 1].map((run) => placed(document.querySelector(`[data-run="${run}"]`)!));
+      const subagentsBox = placed(document.querySelector("[data-subagents]")!);
+      expect(subagentsBox.height).toBe(shippingBox.height);
+      expect(subagentsBox.x - (shippingBox.x + shippingBox.width)).toBe(shippingBox.x - (probeBox.x + probeBox.width));
+      // Their boxes, as tall as the steps' and in line with their rows, fill columns of two, as the run's tallest has
+      // steps, oldest first and from the top down, the columns as far apart as the boxes of a column.
+      const [first, second, third, fourth] = names.map((name) => placed(box(name)!));
+      const gap = second.y - (first.y + first.height);
+      expect(first).toMatchObject({ y: placed(box("Build the view")!).y, height: placed(box("plan")!).height });
+      expect(gap).toBeGreaterThan(0);
+      expect(second.x).toBe(first.x);
+      expect(third).toMatchObject({ x: first.x + first.width + gap, y: first.y });
+      expect(fourth).toMatchObject({ x: third.x, y: second.y });
+      expect(stepsOf("Ship the view")).toHaveLength(3);
+      expect(subagents()).toHaveLength(4);
+    });
+
+    it("lays the subagents of a lane with no runs out in a row for each three, up to three rows, wider than tall", () => {
+      const many = Array.from({ length: 12 }, (_, index) => task(`st_${index + 1}`, "completed"));
+      /** How many columns and rows the subagents' boxes fill, and whether their box is wider than tall. */
+      const grid = () => {
+        const boxes = Array.from(document.querySelectorAll(".react-flow__node-subagent"), placed);
+        const group = placed(document.querySelector("[data-subagents]")!);
+        return {
+          columns: new Set(boxes.map(({ x }) => x)).size,
+          rows: new Set(boxes.map(({ y }) => y)).size,
+          wide: group.width > group.height,
+        };
+      };
+      const { rerender } = render(<LaneDag dag={{ at: now, runs: [], tasks: many.slice(0, 3) }} />);
+
+      expect(grid()).toEqual({ columns: 3, rows: 1, wide: true });
+
+      rerender(<LaneDag dag={{ at: now, runs: [], tasks: many.slice(0, 4) }} />);
+
+      expect(grid()).toEqual({ columns: 2, rows: 2, wide: true });
+
+      rerender(<LaneDag dag={{ at: now, runs: [], tasks: many }} />);
+
+      expect(grid()).toEqual({ columns: 4, rows: 3, wide: true });
+    });
+
+    it("fits the graph again when a subagent comes or goes", () => {
+      const { rerender } = render(<LaneDag dag={{ at: now, runs: [shipping] }} />);
+      const fitted = fits.later.length;
+
+      // A subagent with little to say makes no box taller and the graph no taller: only the layout's key says it came.
+      rerender(<LaneDag dag={{ at: now, runs: [shipping], tasks: [task("st_1", "running")] }} />);
+
+      expect(fits.later.length).toBeGreaterThan(fitted);
+      const refitted = fits.later.length;
+
+      rerender(<LaneDag dag={{ at: now, runs: [shipping], tasks: [] }} />);
+
+      expect(fits.later.length).toBeGreaterThan(refitted);
     });
   });
 });

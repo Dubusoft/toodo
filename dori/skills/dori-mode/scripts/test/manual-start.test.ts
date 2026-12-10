@@ -1,5 +1,7 @@
+import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { deliverLaneMessage, queueSteering } from "../src/ci-follow.ts";
 import { closeLane } from "../src/done-flow.ts";
@@ -10,9 +12,11 @@ import { openLaneMessages } from "../src/lane-messages.ts";
 import { discardManualLane, endManualLane, manualLaneKey, type ManualStartDeps, startManualLane, sweepManualLanes } from "../src/manual-start.ts";
 import { SqliteOperations } from "../src/operations.ts";
 import type { Lane } from "../src/registry.ts";
+import { HUB_FILE } from "../src/runner/hub.ts";
 import { closedLanesOf } from "../src/runner/cleanup.ts";
 import { launchQueue } from "../src/routing.ts";
 import { depsFor, fakeClock, newWorld, storePath, withState } from "./fakes.ts";
+import { enrollRunners } from "./runner-guard-world.ts";
 
 const T0 = Date.parse("2026-12-03T09:00:00Z");
 const REQUEST = "req-0001-abcdef", OTHER = "req-0002-abcdef";
@@ -44,6 +48,80 @@ test("a manual start launches one sandboxed lane with no keywords or session, re
   expect(lane).toMatchObject({ webManual: true, manualRequest: REQUEST, task: 42, done: "", pane: `w-${key}:p1` });
   expect(lane?.taskCreated).toBeUndefined();
   expect(readFileSync(lane!.brief, "utf8")).toContain("Toodo task #42");
+});
+
+/** The world with a workspace repository; with `checkout`, the local runner reports a checkout of acme/app and the worktree root /wt. */
+const repoWorld = (checkout: boolean) => {
+  const h = world();
+  if (checkout) {
+    enrollRunners(h.state.dir, "local");
+    const db = new Database(join(h.state.dir, HUB_FILE));
+    db.query("UPDATE runners SET workspaces = ? WHERE label = ?").run(JSON.stringify({ declared: [{ repo: "acme/app", path: "/repos/app" }], detected: [], worktreeRoot: "/wt" }), "local");
+    db.close();
+  }
+  // `exists` answers no path, so the worktree is made fresh.
+  const deps: ManualStartDeps = { ...h.deps, ops: { ...h.deps.ops, exists: async (_m, paths) => paths.map(() => false) }, manualTask: async () => ({ title: "Fix the login form", machine: null, repository: "https://github.com/acme/app" }) };
+  const git = () => h.w.ops.filter((o) => o.op === "git").map((o) => o.args);
+  return { ...h, deps, git };
+};
+
+test("a workspace with a repository starts the lane in its own worktree on the placed machine", async () => {
+  const h = repoWorld(true);
+  const key = manualLaneKey(42, REQUEST);
+  expect(await startManualLane(h.deps, { task: 42, requestId: REQUEST })).toEqual({ outcome: "staged", laneKey: key });
+  expect(h.git()).toEqual([
+    { op: "fetch-branch", root: "/repos/app", remote: "origin", branch: "dev" },
+    { op: "worktree-add", root: "/repos/app", path: `/wt/app-${key}`, ref: "refs/remotes/origin/dev" },
+  ]);
+  expect(h.starts().map((s) => s.cwd)).toEqual([`/wt/app-${key}`]);
+});
+
+test("a repository whose worktree cannot be made fails with the next step and launches nothing", async () => {
+  const h = repoWorld(false);
+  const reply = await startManualLane(h.deps, { task: 42, requestId: REQUEST });
+  expect(reply.outcome).toBe("failed");
+  expect(reply).toMatchObject({ detail: expect.stringContaining("add a checkout of acme/app to machine local's runner (dori placement lists them) or clear the workspace repository, then start the task again") });
+  expect(h.starts()).toEqual([]);
+  expect(h.git()).toEqual([]);
+  expect(await h.deps.registry.read(manualLaneKey(42, REQUEST))).toBeNull();
+});
+
+test("a manual worktree reports the dependency error instead of staging an idle agent", async () => {
+  const h = repoWorld(true);
+  const reply = await startManualLane({ ...h.deps, ops: {
+    ...h.deps.ops, exists: async (_m, paths) => paths.map((p) => p.endsWith("bun.lock")),
+    worktreeJob: () => async () => ({ code: 1, out: "", err: "frozen lockfile mismatch" }),
+  } }, { task: 42, requestId: REQUEST });
+  expect(reply).toMatchObject({ outcome: "failed", detail: expect.stringContaining("frozen lockfile mismatch") });
+  expect(h.starts()).toEqual([]);
+});
+
+test("manual dependency setup uses the time remaining after placement, not the unattended job budget", async () => {
+  const h = repoWorld(true);
+  const reply = await startManualLane({ ...h.deps, ops: {
+    ...h.deps.ops, exists: async (_m, paths) => {
+      if (paths.some((p) => p.endsWith("package-lock.json"))) h.clock.at += 30_000;
+      return paths.map((p) => p.endsWith("package-lock.json"));
+    },
+    worktreeJob: () => async () => ({ code: 124, out: "", err: "", timedOut: true }),
+  } }, { task: 42, requestId: REQUEST });
+  expect(reply).toMatchObject({ outcome: "failed", detail: expect.stringContaining("timed out after 65 seconds") });
+  expect(h.starts()).toEqual([]);
+});
+
+test("an admission failure with no lane registered removes the worktree this call made", async () => {
+  const h = repoWorld(true);
+  const key = manualLaneKey(42, REQUEST);
+  expect((await startManualLane({ ...h.deps, which: () => null }, { task: 42, requestId: REQUEST })).outcome).toBe("failed");
+  expect(h.git().map((g) => (g as { op: string }).op)).toEqual(["fetch-branch", "worktree-add", "worktree-remove"]);
+  expect(h.git().at(-1)).toMatchObject({ path: `/wt/app-${key}` });
+});
+
+test("a workspace without a repository starts in the runner's default folder, with no worktree", async () => {
+  const h = world();
+  await startManualLane(h.deps, { task: 42, requestId: REQUEST });
+  expect(h.starts().map((s) => s.cwd)).toEqual([undefined]);
+  expect(h.w.ops.some((o) => o.op === "git")).toBe(false);
 });
 
 test("a retry of the same request answers its lane again, and a new request reuses the live lane and owns its discard", async () => {

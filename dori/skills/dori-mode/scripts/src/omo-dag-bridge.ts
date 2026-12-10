@@ -2,11 +2,23 @@
 // omo publishes each change of a session's workflow runs as the `omo.dag.updated` extension event, which a TUI session's
 // control socket does not forward but its own extensions hear on the in-process bus (`senpi:extension-rpc-event`). The
 // bridge keeps the lane session's runs, projected as the app draws them (lane-dag.ts) and without prompts, in the file
-// `DORI_LANE_DAG` names, which the runner reads for `q.lane.dag`. omo loads the extension in workflow child sessions too;
-// those write nothing. The extension never throws into omo and never prints: output would garble the lane's TUI.
+// `DORI_LANE_DAG` names, which the runner reads for `q.lane.dag`. Each node also carries its creation time and, from the
+// `omo.task.updated` event, its current task's category, agent, model, last assistant line, and turn, tool call and cost
+// totals. The same event's tasks that no workflow node runs, the subagents the session spawned with the task tool itself,
+// are written beside the runs as `tasks`, each with its state, times, error, category, agent, model, last assistant line,
+// and turn, tool call and cost totals. The output is never omo's composite activity line, which repeats the other
+// fields. omo loads the extension in workflow child sessions too; those write nothing. The extension never throws into omo and never prints: output would garble the lane's TUI.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { LANE_DAG_ENV, LANE_DAG_ERROR_CHARS, LANE_DAG_MAX_NODES, LANE_DAG_MAX_RUNS, LANE_DAG_VERSION } from "./lane-dag.ts";
+import {
+  LANE_DAG_ENV,
+  LANE_DAG_ERROR_CHARS,
+  LANE_DAG_MAX_NODES,
+  LANE_DAG_MAX_RUNS,
+  LANE_DAG_MAX_TASKS,
+  LANE_DAG_OUTPUT_CHARS,
+  LANE_DAG_VERSION,
+} from "./lane-dag.ts";
 import { ensureRunnerSubdir, RUNNER_PATHS, writeRunnerFile } from "./runner/fs-safety.ts";
 
 /** The bridge's file name in the runner's `bin` directory. */
@@ -20,13 +32,51 @@ import { dirname } from "node:path";
 const VERSION = ${LANE_DAG_VERSION};
 const MAX_RUNS = ${LANE_DAG_MAX_RUNS};
 const MAX_NODES = ${LANE_DAG_MAX_NODES};
+const MAX_TASKS = ${LANE_DAG_MAX_TASKS};
 const ERROR_CHARS = ${LANE_DAG_ERROR_CHARS};
+const OUTPUT_CHARS = ${LANE_DAG_OUTPUT_CHARS};
+const LABEL_CHARS = 100;
 const CHILD_SESSION = "/senpi-task/children/";
+// The task states that have not settled; a task in any other state last changed when it settled.
+const UNSETTLED = new Set(["pending", "running", "paused"]);
 
 const isText = (v) => typeof v === "string";
 const isCount = (v) => Number.isSafeInteger(v);
+// A turn or tool call total, or a cost in dollars: undefined for anything else, so an absent number is left out of the file.
+const total = (v) => (isCount(v) && v >= 0 ? v : undefined);
+const cost = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined);
+const TOTALS = ["turns", "toolCalls", "costUsd"];
 
-const projectNode = (n) => {
+// One line of text, cut to \`max\` characters; "" for anything else.
+const line = (v, max) => (isText(v) ? v.replace(/\\s+/g, " ").trim().slice(0, max) : "");
+
+// What the bridge keeps of an \`omo.task.updated\` task, "" for what it lacks; \`prev\` is what it kept of the task before,
+// whose output, start time and totals a task without live progress keeps. Nodes take only its category, agent, model,
+// output and totals. A total comes from the live progress while the task has it, else from omo's run stats, else from \`prev\`.
+// The output is the task's latest assistant line, else its current tool: never omo's composite activity line.
+const projectTask = (t, prev) => {
+  const live = t.live_progress && typeof t.live_progress === "object" ? t.live_progress : undefined;
+  const effective = t.effective_model && typeof t.effective_model === "object" ? t.effective_model : undefined;
+  const stats = t.run_stats && typeof t.run_stats === "object" ? t.run_stats : undefined;
+  const state = isText(t.status) ? t.status : "";
+  return {
+    state,
+    label: line(t.task_summary, LABEL_CHARS) || line(t.name, LABEL_CHARS),
+    createdAt: isText(t.created_at) ? t.created_at : "",
+    startedAt: live && isText(live.started_at) ? live.started_at : prev ? prev.startedAt : "",
+    completedAt: state && !UNSETTLED.has(state) && isText(t.updated_at) ? t.updated_at : "",
+    error: isText(t.error_message) ? t.error_message.slice(0, ERROR_CHARS) : "",
+    category: line(t.category, LABEL_CHARS),
+    agent: line(t.agent_type, LABEL_CHARS),
+    model: line(effective && isText(effective.display) ? effective.display : t.model, LABEL_CHARS),
+    output: live ? line(live.last_assistant_line, OUTPUT_CHARS) || line(live.current_tool, OUTPUT_CHARS) : prev ? prev.output : "",
+    turns: total(live && live.turns) ?? total(stats && stats.turns) ?? (prev ? prev.turns : undefined),
+    toolCalls: total(live && live.tool_calls) ?? total(stats && stats.tool_calls) ?? (prev ? prev.toolCalls : undefined),
+    costUsd: cost(stats && stats.cost_usd) ?? (prev ? prev.costUsd : undefined),
+  };
+};
+
+const projectNode = (n, tasks) => {
   if (!n || !isText(n.id) || !isText(n.state)) return undefined;
   const node = {
     id: n.id,
@@ -35,6 +85,12 @@ const projectNode = (n) => {
     attempt: isCount(n.attempt) ? n.attempt : 0,
   };
   if (isText(n.label)) node.label = n.label;
+  if (isText(n.created_at)) node.createdAt = n.created_at;
+  const task = isText(n.task_id) ? tasks.get(n.task_id) : undefined;
+  if (task) {
+    for (const key of ["category", "agent", "model", "output"]) if (task[key]) node[key] = task[key];
+    for (const key of TOTALS) if (task[key] !== undefined) node[key] = task[key];
+  }
   if (n.paused === true) node.paused = true;
   if (isText(n.started_at)) node.startedAt = n.started_at;
   if (isText(n.completed_at)) node.completedAt = n.completed_at;
@@ -42,9 +98,9 @@ const projectNode = (n) => {
   return node;
 };
 
-const projectRun = (r) => {
+const projectRun = (r, tasks) => {
   if (!r || !isText(r.run_id) || !isText(r.status) || !isText(r.created_at)) return undefined;
-  const nodes = (Array.isArray(r.nodes) ? r.nodes : []).map(projectNode).filter(Boolean).slice(0, MAX_NODES);
+  const nodes = (Array.isArray(r.nodes) ? r.nodes : []).map((n) => projectNode(n, tasks)).filter(Boolean).slice(0, MAX_NODES);
   const kept = new Set(nodes.map((n) => n.id));
   const counts = {};
   for (const [state, count] of Object.entries(r.counts && typeof r.counts === "object" ? r.counts : {})) if (isCount(count)) counts[state] = count;
@@ -70,24 +126,56 @@ export default function doriDagBridge(pi) {
   if (!file) return;
   let session;
   let runs = new Map();
+  let tasks = new Map();
+  // The ids of the tasks a node of any of the session's runs runs, kept or not: every other task is a plain subagent.
+  let workflowTasks = new Set();
+  // Whether an update of the session has been heard, so the file is written even before its first workflow run.
+  let heard = false;
   let written = "";
+  const byCreation = (a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0);
   const write = () => {
-    const kept = [...runs.values()].sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0)).slice(-MAX_RUNS);
-    const shown = JSON.stringify([session, kept]);
+    const kept = [...runs.values()].sort(byCreation).slice(-MAX_RUNS);
+    const subagents = [];
+    for (const [id, t] of tasks) {
+      if (workflowTasks.has(id) || !t.state) continue;
+      const task = { id };
+      for (const key of ["label", "state", "createdAt", "startedAt", "completedAt", "error", "category", "agent", "model", "output"]) if (t[key]) task[key] = t[key];
+      for (const key of TOTALS) if (t[key] !== undefined) task[key] = t[key];
+      subagents.push(task);
+    }
+    const shownTasks = subagents.sort(byCreation).slice(-MAX_TASKS);
+    const shown = JSON.stringify([session, kept, shownTasks]);
     if (shown === written) return;
     mkdirSync(dirname(file), { recursive: true });
     const temp = file + "." + process.pid + ".tmp";
-    writeFileSync(temp, JSON.stringify({ v: VERSION, session, at: Date.now(), runs: kept }));
+    const body = { v: VERSION, session, at: Date.now(), runs: kept };
+    if (shownTasks.length > 0) body.tasks = shownTasks;
+    writeFileSync(temp, JSON.stringify(body));
     renameSync(temp, file);
     written = shown;
   };
   // The last update heard: a resumed session publishes its recovered runs before session_start names the session.
   let latest;
+  // The last task update heard and not yet folded into \`tasks\`, held the same way.
+  let pendingTasks;
   const apply = () => {
-    if (!session || !latest || latest.parent_session_id !== session || !Array.isArray(latest.runs)) return;
-    // Each update carries every run of the session, so it replaces the last one whole.
-    runs = new Map(latest.runs.map(projectRun).filter(Boolean).map((run) => [run.runId, run]));
-    write();
+    if (!session) return;
+    if (pendingTasks && pendingTasks.parent_session_id === session && Array.isArray(pendingTasks.tasks)) {
+      // Each update lists every child task, so it replaces the last one whole; a task without live progress keeps its output.
+      const next = new Map();
+      for (const t of pendingTasks.tasks) if (t && isText(t.task_id)) next.set(t.task_id, projectTask(t, tasks.get(t.task_id)));
+      tasks = next;
+      pendingTasks = undefined;
+      heard = true;
+    }
+    if (latest && latest.parent_session_id === session && Array.isArray(latest.runs)) {
+      // Each update carries every run of the session, so it replaces the last one whole.
+      workflowTasks = new Set();
+      for (const r of latest.runs) if (r && Array.isArray(r.nodes)) for (const n of r.nodes) if (n && isText(n.task_id)) workflowTasks.add(n.task_id);
+      runs = new Map(latest.runs.map((r) => projectRun(r, tasks)).filter(Boolean).map((run) => [run.runId, run]));
+      heard = true;
+    }
+    if (heard) write();
   };
   try {
     pi.on("session_start", (_event, ctx) => {
@@ -97,7 +185,12 @@ export default function doriDagBridge(pi) {
         const id = manager ? manager.getSessionId() : undefined;
         const child = isText(path) && path.replaceAll("\\\\", "/").includes(CHILD_SESSION);
         const next = !child && isText(id) && id !== "" ? id : undefined;
-        if (next !== session) runs = new Map();
+        if (next !== session) {
+          runs = new Map();
+          tasks = new Map();
+          workflowTasks = new Set();
+          heard = false;
+        }
         session = next;
       } catch {
         session = undefined;
@@ -110,8 +203,10 @@ export default function doriDagBridge(pi) {
     });
     pi.events.on("senpi:extension-rpc-event", (event) => {
       try {
-        if (!event || event.name !== "omo.dag.updated" || !event.data) return;
-        latest = event.data;
+        if (!event || !event.data) return;
+        if (event.name === "omo.dag.updated") latest = event.data;
+        else if (event.name === "omo.task.updated") pendingTasks = event.data;
+        else return;
         apply();
       } catch {
         // A failed write keeps the last file; the next update tries again.

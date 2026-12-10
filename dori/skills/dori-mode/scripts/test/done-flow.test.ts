@@ -7,13 +7,15 @@ import type { LaneOutputFiles } from "../src/runner/protocol.ts";
 
 import { claimDone, claimEventId, closeLane, type FlowDeps, objectDone, watchTick } from "../src/done-flow.ts";
 import type { AutoReportPost } from "../src/auto-report.ts";
+import type { LaneOps } from "../src/lane-ops.ts";
+import { laneDagAttachmentName } from "../src/lane-toodo.ts";
 import type { DoriConfig } from "../src/config.ts";
 import { UNRESOLVED_FILE } from "../src/decision-obligations.ts";
 import { claimGate } from "../src/ci-follow.ts";
 import { eventClass, resolveEventPolicy } from "../src/event-policy.ts";
 import { OUTCOME_LINE_MAX, pendingReported } from "../src/lane-outcomes.ts";
 import { sendVerified, UnsafeTextError } from "../src/panes.ts";
-import { type Lane, Registry, statusOf, withStatus } from "../src/registry.ts";
+import { type Lane, Registry, statusOf, takeoverReleased, withStatus } from "../src/registry.ts";
 import { LAUNCH_ACTION, ledgerRows, ledgerState } from "../src/autopilot.ts";
 import { openOperations, plan, settleOperation } from "../src/operations.ts";
 import { depsFor, fakeClock, fakeLaneTaskWriter, newWorld, sent, withState, type World, WT, withSqliteStore } from "./fakes.ts";
@@ -206,6 +208,35 @@ test("five quiet minutes after a claim is handed over the lane is closed, and th
   expect(prunes()).toEqual(["/repo"]);
   expect(await watchTick(at(T0 + 10 * MIN))).toEqual([]);
   expect(prunes()).toEqual(["/repo"]);
+});
+
+const TAKEOVER = { since: new Date(T0).toISOString(), lease: "lease-1" };
+
+test("a claim made while the owner took the lane over is kept unannounced and unsettled; after the release it is announced and closes on its window", async () => {
+  livePane();
+  await at(T0).registry.patch(lane.key, { ownerTakeover: TAKEOVER });
+  await claimDone(at(T0), lane, "merged acme/app#1 abc123");
+  for (const min of [0, 10]) expect(await watchTick(at(T0 + min * MIN))).toEqual([]);
+  const held = await at(T0).registry.read(lane.key);
+  expect(held && statusOf(held)).toBe("done-claimed");
+  expect(held?.claim?.emitted).toBe(false);
+  expect(closedVia()).toEqual([]);
+  await at(T0).registry.patch(lane.key, (current) => takeoverReleased(current, T0 + 11 * MIN));
+  expect(await watchTick(at(T0 + 11 * MIN))).toEqual(["LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1 abc123 | verified: pr=none sig=ok"]);
+  expect(await watchTick(at(T0 + 15 * MIN))).toEqual([]);
+  expect((await watchTick(at(T0 + 16 * MIN + 1)))[0]).toBe("LANE_CLOSED demo-lane closed seen-claim");
+});
+
+test("an announced claim is not settled while the owner has the lane taken over, even past its window; the first pass after the release closes it", async () => {
+  livePane();
+  await claimDone(at(T0), lane, "merged acme/app#1 abc123");
+  expect(await watchTick(at(T0))).toHaveLength(1);
+  await at(T0).registry.patch(lane.key, { ownerTakeover: TAKEOVER });
+  expect(await watchTick(at(T0 + 10 * MIN))).toEqual([]);
+  expect(closedVia()).toEqual([]);
+  await at(T0).registry.patch(lane.key, (current) => takeoverReleased(current, T0 + 11 * MIN));
+  expect((await watchTick(at(T0 + 11 * MIN)))[0]).toBe("LANE_CLOSED demo-lane closed seen-claim");
+  expect(closedVia()).toEqual(["demo-lane"]);
 });
 
 test("a second done with the same evidence keeps the first claim: one LANE_DONE_CLAIMED, one notice, the window unmoved", async () => {
@@ -1108,4 +1139,117 @@ test("autoReport all covers any lane: a clean PR snapshot is auto-reported, pend
   await claimDone(reporting(pending.deps(T0 + MIN), post, { autoReport: "all" }), pending.bound, "PR acme/app#1 pushed", undefined, KO_TEXT);
   expect(await watchTick(reporting(pending.deps(T0 + MIN), post, { autoReport: "all" }))).toEqual(["LANE_DONE_CLAIMED demo-lane w:p1 PR acme/app#1 pushed | verified: pr=#1 head=aaaaaaa checks=pending conflict=no sig=0/1"]);
   expect(posts).toHaveLength(1);
+});
+
+type LaneDag = NonNullable<Awaited<ReturnType<LaneOps["dag"]>>>;
+
+const laneDag: LaneDag = {
+  at: T0,
+  runs: [{ runId: "run-1", name: "fix", status: "completed", createdAt: new Date(T0 - MIN).toISOString(), updatedAt: new Date(T0).toISOString(), counts: { completed: 1, total: 1 }, nodes: [], waves: [["n1"]] }],
+  tasks: [{ id: "st_1", state: "completed" }],
+};
+
+/**
+ * A toodo-server MCP endpoint for one task (#12) that already has `attachments`: records every request, each upload
+ * with its name, content type and body, and each `attach_to_task`.
+ */
+const fakeToodo = (attachments: unknown[] = []) => {
+  const tokenFile = join(state.dir, "mcp-token");
+  writeFileSync(tokenFile, "mcp-1\n");
+  const requests: string[] = [];
+  const uploads: { name: string; contentType: string | null; body: string }[] = [];
+  const attached: unknown[] = [];
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
+    const url = new URL(req.url);
+    if (url.pathname === "/mcp/attachments") {
+      const name = url.searchParams.get("name") ?? "";
+      const body = await req.text();
+      requests.push("upload");
+      uploads.push({ name, contentType: req.headers.get("content-type"), body });
+      return Response.json({ id: uploads.length, name, contentType: req.headers.get("content-type"), size: Buffer.byteLength(body) }, { status: 201 });
+    }
+    const rpc = (await req.json()) as { id: number; params: { name: string; arguments: Record<string, unknown> } };
+    const { name, arguments: args } = rpc.params;
+    requests.push(name);
+    let result: unknown;
+    if (name === "get_task" && args.id === 12) result = { task: { id: 12 }, attachments };
+    else if (name === "attach_to_task") { attached.push(args); result = { task: { id: 12 }, attachments: [] }; }
+    else return new Response(null, { status: 400 });
+    return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { content: [{ type: "text", text: JSON.stringify(result) }] } });
+  } });
+  return { toodoWriter: { url: server.url.href, tokenFile }, requests, uploads, attached, [Symbol.dispose]: () => { void server.stop(true); } };
+};
+
+/** Deps whose lane runner answers `dag` with `read`, recording how many lanes the runner had closed at that moment. */
+const withDag = (toodoWriter: { url: string; tokenFile: string }, read: () => Promise<LaneDag | undefined>) => {
+  const base = depsFor(world, fakeClock(T0), state.dir, { toodoWriter });
+  const closesAtRead: number[] = [];
+  const deps: FlowDeps = { ...base, ops: { ...base.ops, dag: async () => { closesAtRead.push(closedVia().length); return read(); } } };
+  return { deps, closesAtRead };
+};
+
+const taskLane: Lane = { ...lane, task: 12 };
+
+test("a close attaches the lane's last workflow DAG to its task as lane-dag-<key>.json before its runner closes the lane", async () => {
+  livePane();
+  await at(T0).registry.write(taskLane);
+  using toodo = fakeToodo();
+  const { deps, closesAtRead } = withDag(toodo.toodoWriter, async () => laneDag);
+  const r = await closeLane(deps, taskLane, "manual");
+  expect(r.closed).toBe(true);
+  expect(closesAtRead).toEqual([0]);
+  expect(closedVia()).toEqual(["demo-lane"]);
+  expect(laneDagAttachmentName("demo-lane")).toBe("lane-dag-demo-lane.json");
+  expect(toodo.uploads).toEqual([{ name: "lane-dag-demo-lane.json", contentType: "application/json", body: JSON.stringify(laneDag) }]);
+  expect(toodo.attached).toEqual([{ task_id: 12, attachments: [1] }]);
+});
+
+test("a close that preserves the lane's work attaches its DAG before the runner close too", async () => {
+  await at(T0).registry.write(taskLane);
+  using toodo = fakeToodo();
+  const { deps, closesAtRead } = withDag(toodo.toodoWriter, async () => laneDag);
+  const r = await closeLane(deps, taskLane, "ended", { preserveWork: true, cancelled: { reason: "ended by hand" } });
+  expect(r.closed).toBe(true);
+  expect(closesAtRead).toEqual([0]);
+  expect(toodo.uploads.map((u) => u.name)).toEqual(["lane-dag-demo-lane.json"]);
+  expect(toodo.attached).toEqual([{ task_id: 12, attachments: [1] }]);
+});
+
+test("a close writes no DAG attachment for a DAG with no run and no task, or for a lane without a task", async () => {
+  livePane();
+  await at(T0).registry.write(taskLane);
+  using toodo = fakeToodo();
+  const empty = withDag(toodo.toodoWriter, async () => ({ at: T0, runs: [], tasks: [] }));
+  expect((await closeLane(empty.deps, taskLane, "manual")).closed).toBe(true);
+  expect(empty.closesAtRead).toEqual([0]);
+  livePane();
+  const untasked = withDag(toodo.toodoWriter, async () => laneDag);
+  expect((await closeLane(untasked.deps, lane, "manual")).closed).toBe(true);
+  expect(untasked.closesAtRead).toEqual([]);
+  expect(toodo.requests).toEqual([]);
+});
+
+test("a close does not attach a DAG file the task already has by name and size", async () => {
+  livePane();
+  await at(T0).registry.write(taskLane);
+  const size = Buffer.byteLength(JSON.stringify(laneDag));
+  using toodo = fakeToodo([{ id: 90, name: "lane-dag-demo-lane.json", contentType: "application/json", size }]);
+  const { deps } = withDag(toodo.toodoWriter, async () => laneDag);
+  expect((await closeLane(deps, taskLane, "manual")).closed).toBe(true);
+  expect(toodo.requests).toEqual(["get_task"]);
+});
+
+test("a DAG read that fails is logged and does not stop the close", async () => {
+  livePane();
+  await at(T0).registry.write(taskLane);
+  using toodo = fakeToodo();
+  const logged = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const { deps } = withDag(toodo.toodoWriter, async () => { throw new Error("runner went away"); });
+    const r = await closeLane(deps, taskLane, "manual");
+    expect(r.closed).toBe(true);
+    expect(closedVia()).toEqual(["demo-lane"]);
+    expect(toodo.requests).toEqual([]);
+    expect(logged.mock.calls.map((c) => String(c[0]))).toContain("TOODO_LANE_DAG_ATTACH_FAILED demo-lane: runner went away");
+  } finally { logged.mockRestore(); }
 });

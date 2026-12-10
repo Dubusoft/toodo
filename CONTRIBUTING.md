@@ -1,29 +1,14 @@
 # Contributing to Toodo
 
 Thank you for considering a contribution. Toodo is licensed under the
-[GNU Affero General Public License v3.0 only](LICENSE) (`AGPL-3.0-only`). The license
-and this guide cover the whole repository, Dori mode under `dori/` included.
+[MIT License](LICENSE) (`MIT`). The license and this guide cover the whole repository,
+Dori mode under `dori/` included.
 
-## Contributor License Agreement
+## License of contributions
 
-Every outside contribution, to any part of the repository, needs a signed
-[Individual Contributor License Agreement](CLA.md) (CLA). The CLA lets the project owner
-distribute your contribution under the AGPL and under other licenses, including
-commercial ones, while you keep the copyright to your work.
-
-To sign it, add this sentence, with your GitHub username, to the description of your pull
-request:
-
-```text
-I have read the Toodo Individual Contributor License Agreement (CLA.md, version 1.0) and I agree to its terms. Signed: @<your-github-username>
-```
-
-- Add the sentence to every pull request you open; a pull request without it is not
-  merged until the sentence is added.
-- If you contribute on behalf of your employer, make sure you are allowed to sign the CLA
-  for that work (section 5 of the CLA).
-- There is no bot or GitHub Action for the CLA; maintainers check the pull request
-  description by hand before merging.
+When you contribute to any part of the repository, your contribution is licensed under the
+MIT License, the same license as the project. You keep the copyright to your work, and
+there's no separate agreement to sign or sign-off to add.
 
 ## Pull Requests
 

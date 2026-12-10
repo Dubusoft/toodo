@@ -1,11 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ReactFlowProps } from "@xyflow/react";
 import { useState } from "react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { TaskList, type ShownTask, type TaskDraft } from "@/components/task-list";
 import { commands, type Task, type TaskId, type TaskListFilter, type Workspace } from "@/lib/bindings";
 import { apiRequest } from "@/web/session";
 import { useDoriConnected } from "@/components/dori-config-panel";
+import { queryKeys } from "@/lib/queries";
 
 vi.mock("@/lib/bindings", () => ({
   commands: {
@@ -30,6 +32,17 @@ vi.mock("@/web/session", async (importOriginal) => ({
 vi.mock("@/components/dori-config-panel", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/components/dori-config-panel")>()),
   useDoriConnected: vi.fn(),
+}));
+
+// jsdom cannot lay out the React Flow canvas, so the timeline's stands in empty, and a test pans it
+// through the props it was given, the way a drag on the canvas would.
+let flow: ReactFlowProps;
+vi.mock("@xyflow/react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@xyflow/react")>()),
+  ReactFlow: (props: ReactFlowProps) => {
+    flow = props;
+    return null;
+  },
 }));
 
 const mocked = vi.mocked(commands);
@@ -135,6 +148,7 @@ function renderTasks(workspace: Workspace, tasks: Task[]) {
       <Page />
     </QueryClientProvider>,
   );
+  return queryClient;
 }
 
 beforeAll(() => {
@@ -176,6 +190,19 @@ describe("TaskList of a workspace", () => {
     mocked.listTaskRelations.mockResolvedValue(ok([]));
     mocked.listEffectiveGuidelines.mockResolvedValue(ok([]));
     vi.mocked(useDoriConnected).mockReturnValue(false);
+  });
+
+  it("enables Start when a prerequisite finishes without changing the dependent task", async () => {
+    const prerequisite = task(1, app, "Draft outline", { status: "in_progress" });
+    const dependent = task(2, app, "Publish outline", { dependsOn: [1] });
+    const tasks = [prerequisite, dependent];
+    const queryClient = renderTasks(app, tasks);
+
+    expect(await screen.findByRole("button", { name: "Start #2" })).toHaveAttribute("aria-disabled", "true");
+    tasks[0] = { ...prerequisite, status: "done", resolution: "completed" };
+    await act(() => queryClient.invalidateQueries({ queryKey: queryKeys.tasks }));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Start #2" })).not.toHaveAttribute("aria-disabled", "true"));
   });
 
   it("shows a message of the app instead of the error of a reply it could not read", async () => {
@@ -440,28 +467,100 @@ describe("TaskList of a workspace", () => {
     expect(await screen.findByRole("group", { name: "Delete 2 done tasks?" })).toBeInTheDocument();
   });
 
-  it("loads older done tasks when scrolling up to the top of the list, and only the newest page once Done is folded", async () => {
-    // Where the top of the list is on screen: far above it at first.
-    let rect = { top: -5000, bottom: -4968 };
+  it("loads one page of older done tasks per move down to the bottom of the list, and only the newest page once Done is folded", async () => {
+    // Where the bottom of the list is on screen: far below it at first.
+    let rect = { top: 5000, bottom: 5032 };
     const measured = vi
       .spyOn(HTMLElement.prototype, "getBoundingClientRect")
       .mockImplementation(() => rect as DOMRect);
-    const done = Array.from({ length: 150 }, (_, index) => task(index + 1, app, `Finished ${index + 1}`, { status: "done" }));
-    renderTasks(app, [...done, task(200, app, "Plan launch")]);
+    // How far the page is scrolled; jsdom lays nothing out, so the page is always at its end.
+    let scrollTop = 500;
+    const page = document.documentElement;
+    Object.defineProperty(page, "scrollTop", { configurable: true, get: () => scrollTop });
+    const scrollTo = (top: number) => {
+      scrollTop = top;
+      fireEvent.scroll(page);
+    };
+    const done = Array.from({ length: 250 }, (_, index) => task(index + 1, app, `Finished ${index + 1}`, { status: "done" }));
+    renderTasks(app, [...done, task(300, app, "Plan launch")]);
     const olderPages = () => mocked.listTasks.mock.calls.filter(([filter]) => filter?.before != null).length;
 
     fireEvent.click(await screen.findByRole("button", { name: "Done 100" }));
-    fireEvent.wheel(document, { deltaY: -100 });
-    rect = { top: 100, bottom: 132 };
+    const list = screen.getByRole("list", { name: "Task list" });
+    // The loader sits below the list.
+    const loader = list.parentElement!.querySelector(":scope > div > span[role=status]")!;
+    expect(list.compareDocumentPosition(loader) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.wheel(document, { deltaY: 100 });
+    scrollTo(600);
     expect(olderPages()).toBe(0);
+
+    rect = { top: 600, bottom: 632 };
     fireEvent.wheel(document, { deltaY: -100 });
-    fireEvent.click(await screen.findByRole("button", { name: "Done 150" }));
+    scrollTo(550);
+    expect(olderPages()).toBe(0);
+    scrollTo(560);
+    await screen.findByRole("button", { name: "Done 200" });
     expect(olderPages()).toBe(1);
 
+    fireEvent.wheel(document, { deltaY: 100 });
+    await screen.findByRole("button", { name: "Done 250" });
+    expect(olderPages()).toBe(2);
+
+    fireEvent.click(screen.getByRole("button", { name: "Done 250" }));
     fireEvent.click(await screen.findByRole("button", { name: "Done 100" }));
-    expect(olderPages()).toBe(1);
+    expect(olderPages()).toBe(2);
+    delete (page as { scrollTop?: number }).scrollTop;
     measured.mockRestore();
+  });
+
+  it("shows the older tasks loading indicator only while another page is loading", async () => {
+    const done = Array.from({ length: 100 }, (_, index) => task(index + 1, app, `Finished ${index + 1}`, { status: "done" }));
+    const older = Array.from({ length: 100 }, (_, index) => task(index - 99, app, `Finished ${index - 99}`, { status: "done" }));
+    let resolveOlder!: (result: ReturnType<typeof ok<Task[]>>) => void;
+    let rect = { top: 5000, bottom: 5032 };
+    const measured = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(() => rect as DOMRect);
+    renderTasks(app, done);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Done 100" }));
+    mocked.listTasks.mockImplementation(async (filter) => {
+      if (filter?.before != null) {
+        return new Promise((resolve) => {
+          resolveOlder = resolve;
+        });
+      }
+      return ok(listed(done, filter));
+    });
+    const list = screen.getByRole("list", { name: "Task list" });
+    const loader = list.parentElement!.querySelector(":scope > div > span[role=status]")!;
+    expect(loader).toBeEmptyDOMElement();
+    const page = document.documentElement;
+    let scrollTop = 500;
+    Object.defineProperty(page, "scrollTop", { configurable: true, get: () => scrollTop });
+    rect = { top: 600, bottom: 632 };
+    scrollTop = 560;
+    fireEvent.scroll(page);
+
+    await waitFor(() => expect(loader).toHaveTextContent("Loading older finished tasks..."));
+    expect(loader.parentElement!.querySelector('[aria-hidden="true"].shrink-0')).toBeInTheDocument();
+
+    resolveOlder(ok(older));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Done 200" })).toBeInTheDocument();
+      expect(loader).toBeEmptyDOMElement();
+      expect(loader.parentElement!.querySelector('[aria-hidden="true"].shrink-0')).toBeNull();
+    });
+    measured.mockRestore();
+    delete (page as { scrollTop?: number }).scrollTop;
+  });
+
+  it("does not mount the older tasks loader when there is no next page", async () => {
+    renderTasks(app, [task(1, app, "Finished 1", { status: "done" })]);
+    fireEvent.click(await screen.findByRole("button", { name: "Done 1" }));
+    expect(
+      screen.getByRole("list", { name: "Task list" }).parentElement!.querySelector(":scope > div > span[role=status]"),
+    ).toBeNull();
   });
 
   it("marks agent auto-start on the row, filters by it and offers it for a new task while Dori is connected", async () => {
@@ -569,5 +668,79 @@ describe("TaskList of every workspace showing a task", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close #5" }));
     await waitFor(() => expect(screen.queryByRole("complementary", { name: "Task details" })).toBeNull());
     expect(search()).toHaveValue("release");
+  });
+});
+
+describe("TaskList of every workspace on the timeline", () => {
+  // The timeline is lazy-loaded; transform it once here so no test pays for that within its timeout.
+  beforeAll(() => import("@/components/task-graph"));
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    mocked.listTaskRelations.mockResolvedValue(ok([]));
+    mocked.listEffectiveGuidelines.mockResolvedValue(ok([]));
+  });
+
+  /**
+   * The timeline's status telling older tasks are loading. Each Astryx toggle button announces its
+   * own state through a status inside it; this one is outside every button.
+   */
+  const pastStatus = (timeline: HTMLElement) =>
+    within(timeline).queryAllByRole("status").find((status) => status.closest("button") === null);
+
+  it("shows the older tasks loading indicator at the past edge only while another page loads, and none once no page is left", async () => {
+    // A full page of finished tasks, so an older one may follow, and an open task the timeline shows meanwhile.
+    const tasks = [
+      task(300, app, "Plan launch"),
+      ...Array.from({ length: 100 }, (_, index) => task(index + 101, app, `Finished ${index + 101}`, { status: "done" })),
+    ];
+    const older = Array.from({ length: 50 }, (_, index) => task(index + 51, app, `Finished ${index + 51}`, { status: "done" }));
+    let resolveOlder!: (result: ReturnType<typeof ok<Task[]>>) => void;
+    mocked.listWorkspaces.mockResolvedValue(ok([app]));
+    mocked.listTasks.mockImplementation(async (filter) => {
+      if (filter?.before != null) {
+        return new Promise((resolve) => {
+          resolveOlder = resolve;
+        });
+      }
+      return ok(listed(tasks, filter));
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TaskList
+          workspace={null}
+          view="timeline"
+          selectedTask={null}
+          onSelectTask={() => {}}
+          timelineScale="week"
+          onTimelineScaleChange={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+
+    // While finished tasks are hidden, none load.
+    const timeline = await screen.findByRole("region", { name: "Task timeline" });
+    expect(pastStatus(timeline)).toBeUndefined();
+    fireEvent.click(screen.getByRole("button", { name: "Show finished" }));
+    await waitFor(() => expect(pastStatus(timeline)).toBeEmptyDOMElement());
+    const status = pastStatus(timeline)!;
+
+    act(() => flow.onMove?.(null, { x: 1, y: 0, zoom: 1 }));
+    await waitFor(() => expect(status).toHaveTextContent("Loading older finished tasks..."));
+    const spinner = status.parentElement!.querySelector('[aria-hidden="true"]');
+    expect(spinner).toBeInTheDocument();
+
+    // Short of a full page, the page that came in is the last one.
+    resolveOlder(ok(older));
+    await waitFor(() => expect(status).not.toBeInTheDocument());
+    expect(spinner).not.toBeInTheDocument();
+    expect(pastStatus(timeline)).toBeUndefined();
   });
 });

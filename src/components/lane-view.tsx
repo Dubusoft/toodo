@@ -1,9 +1,22 @@
-import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  lazy,
+  Suspense,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
-import { useMutationState, type MutationState } from "@tanstack/react-query";
-import { Power, RefreshCw, SquareTerminal, XIcon } from "lucide-react";
+import { useMutationState, useQueries, type MutationState } from "@tanstack/react-query";
+import { Keyboard, Maximize2, Minimize2, Power, RefreshCw, SquareTerminal, XIcon } from "lucide-react";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Badge } from "@astryxdesign/core/Badge";
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { Button, IconButton } from "@/components/button";
 import type { TerminalEnding } from "@/components/lane-xterm";
@@ -13,45 +26,32 @@ import { Progress } from "@/components/progress";
 import { toneBadges } from "@/components/task-common";
 import { TerminalScreen } from "@/components/terminal-screen";
 import type { LaneTerminalCloseReason, ManualLaneEndReply } from "@/lib/api";
-import type { TaskId } from "@/lib/bindings";
+import type { ChatAttachment, ChatAttachmentId, TaskId } from "@/lib/bindings";
 import { errorMessage } from "@/lib/error-messages";
 import { bringToFront } from "@/lib/front-panel";
 import { useMessages } from "@/lib/i18n";
 import { belowLg, useNarrow } from "@/lib/narrow";
-import { startTaskKey, type TaskStart, type TaskStartVariables } from "@/lib/queries";
+import { queryKeys, startTaskKey, useTaskAttachments, type TaskStart, type TaskStartVariables } from "@/lib/queries";
 import type { Tone } from "@/lib/status-styles";
-import type { SupervisorLane, SupervisorLaneStatus, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
+import type { SupervisorLane, SupervisorLaneDag, SupervisorLaneStatus, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 import { TERMINAL_BACKGROUND } from "@/lib/terminal-screen";
 import { cn } from "@/lib/utils";
 import type { Messages } from "@/locales/en";
 import { endManualLane } from "@/web/lane-terminal";
 import { openUrl } from "@/web/opener";
 import { SessionClosed } from "@/lib/relay/session";
-import { ApiFailure } from "@/web/session";
+import { ApiFailure, apiRequest } from "@/web/session";
 import { openLanes, useSupervisorStatus } from "@/web/supervisor-status";
 
 // xterm.js loads with the first lane terminal shown live or taken control of.
 const LaneWatch = lazy(() => import("@/components/lane-watch").then((module) => ({ default: module.LaneWatch })));
 const ManualTerminal = lazy(() => import("@/components/manual-terminal").then((module) => ({ default: module.ManualTerminal })));
-// React Flow loads with the first lane workflow shown.
+// React Flow loads with the first lane workflow shown: its workflow runs, or the subagents its omo spawned outside them.
 const LaneDag = lazy(() => import("@/components/lane-dag").then((module) => ({ default: module.LaneDag })));
 
-/** The live terminal's height: the share of the window a lane's recent screen may take (`terminal-screen.tsx`). */
-const LIVE_TERMINAL_HEIGHT = "60dvh";
-
-/**
- * The room a live terminal fits itself to: `LIVE_TERMINAL_HEIGHT` high, or in a lane's full view, where the lane's
- * column reaches the view's foot, as high as the room left there, never lower.
- */
+/** The room a live terminal fits itself to: all its window (`ScreenSection`) has left under the title bar. */
 function LiveTerminalBox({ className, children }: { className?: string; children: ReactNode }) {
-  return (
-    <div
-      className={cn("shrink-0 grow overflow-hidden rounded-md px-2 py-1.5", className)}
-      style={{ backgroundColor: TERMINAL_BACKGROUND, height: LIVE_TERMINAL_HEIGHT }}
-    >
-      {children}
-    </div>
-  );
+  return <div className={cn("min-h-0 flex-1 basis-0 overflow-hidden px-2 py-1.5", className)}>{children}</div>;
 }
 
 export const laneTones: Record<SupervisorLaneStatus, Tone> = {
@@ -128,25 +128,33 @@ function endFailedText(failure: EndFailure, m: Messages): string {
 }
 
 /**
- * The screen of a lane the owner started from the web app (`webManual`): `children`, its screen as every open lane
- * shows it (`LiveLaneScreen`), and Take control, which puts the lane's terminal in its place to type into, closing
- * that screen's watch. Only that click takes control, or `takeControl`, which its view passes once for a lane the owner
- * just started there; never a render, a reconnect or a view that does not show, and the server decides each attempt.
+ * The screen of a working lane the owner may type into: `children`, its screen as every open lane shows it
+ * (`LiveLaneScreen`), and a button that puts the lane's terminal in its place to type into, closing that screen's
+ * watch. A lane the owner started from the web app (`webManual`) offers Take control. An autopilot lane (`takeover`)
+ * offers Take over, which asks first: while the owner holds its terminal, Dori sends the lane none of its automatic
+ * input and holds any done claim, and Release control hands the lane back to its automatic flow. Only that click (once
+ * confirmed) takes control, or `takeControl`, which its view passes once for a web-manual lane the owner just started
+ * there; never a render, a reconnect or a view that does not show, and the server decides each attempt.
  * Release, closing the lane's view, or the server ending control brings the screen back, watching anew, and says why
- * control ended.
- * End lane, beside either button, ends the lane of task `task` once the owner confirms it: its agent stops, the task
- * pauses, and the lane's worktree and branch stay. An end the server refused or could not confirm says why, and may be
- * tried again. Once the lane ended, by End lane or as the server ended control saying its agent exited (`ended`), the
- * screen says so and offers neither control nor End lane again.
+ * control ended. While the status lists the lane taken over (`takenOver`) and this view neither holds it nor held it
+ * since the status last listed it free, another browser does: Owner in control shows in Take over's place.
+ * End lane, beside a web-manual lane's buttons, ends the lane of task `task` once the owner confirms it: its agent
+ * stops, the task pauses, and the lane's worktree and branch stay. An end the server refused or could not confirm says
+ * why, and may be tried again. Once the lane ended, by End lane or as the server ended control saying its agent exited
+ * (`ended`), the screen says so and offers neither control nor End lane again.
  */
 function ManualLaneScreen({
   laneKey,
   task,
+  takeover,
+  takenOver,
   takeControl,
   children,
 }: {
   laneKey: string;
   task: number | null;
+  takeover: boolean;
+  takenOver: boolean;
   takeControl: boolean;
   children: ReactNode;
 }) {
@@ -154,6 +162,15 @@ function ManualLaneScreen({
   const t = m.details.lane;
   const [control, setControl] = useState<"connecting" | "live" | null>(takeControl ? "connecting" : null);
   const [ending, setEnding] = useState<TerminalEnding | null>(null);
+  const [confirmingTakeover, setConfirmingTakeover] = useState(false);
+  // Whether a takeover the status lists may be this view's own: from its control going live until the status lists none.
+  const [held, setHeld] = useState(false);
+  if (held && control === null && !takenOver) setHeld(false);
+  const elsewhere = takeover && takenOver && !held;
+  const take = () => {
+    setEnding(null);
+    setControl("connecting");
+  };
   const [confirmingEnd, setConfirmingEnd] = useState(false);
   const [endPending, setEndPending] = useState(false);
   const [endFailure, setEndFailure] = useState<EndFailure | null>(null);
@@ -176,7 +193,7 @@ function ManualLaneScreen({
       setConfirmingEnd(false);
     }
   };
-  const endButton = task !== null && !ended && (
+  const endButton = !takeover && task !== null && !ended && (
     <Button
       size="sm"
       variant="destructive"
@@ -196,22 +213,25 @@ function ManualLaneScreen({
   return (
     <>
       {control === null ? (
-        <div className="flex min-w-0 grow flex-col gap-2">
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
           {children}
           {!ended && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <Button
-                size="sm"
-                variant="secondary"
-                label={t.takeControl}
-                icon={<SquareTerminal />}
-                changesData
-                onClick={() => {
-                  setEnding(null);
-                  setControl("connecting");
-                }}
-              />
-              <p className="min-w-0 flex-1 basis-48 text-xs text-muted-foreground">{t.takeControlHint}</p>
+            <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2">
+              {elsewhere ? (
+                <Badge variant={toneBadges.attention} label={t.ownerInControl} />
+              ) : (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  label={takeover ? t.takeOver : t.takeControl}
+                  icon={takeover ? <Keyboard /> : <SquareTerminal />}
+                  changesData
+                  onClick={takeover ? () => setConfirmingTakeover(true) : take}
+                />
+              )}
+              <p className="min-w-0 flex-1 basis-48 text-xs break-words-keep text-muted-foreground">
+                {elsewhere ? t.ownerInControlHint : takeover ? t.takeOverHint : t.takeControlHint}
+              </p>
               {endButton}
             </div>
           )}
@@ -226,31 +246,39 @@ function ManualLaneScreen({
           {endFailed}
         </div>
       ) : (
-        <div className="flex min-w-0 grow flex-col gap-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <h5 className="text-xs font-medium text-muted-foreground">{t.terminal}</h5>
-              <Badge variant={toneBadges[live ? "success" : "neutral"]} label={live ? t.inControl : t.connecting} />
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button size="sm" variant="secondary" label={t.releaseControl} onClick={() => setControl(null)} />
-              {endButton}
-            </div>
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
+          <ScreenSection
+            laneKey={laneKey}
+            status={<Badge variant={toneBadges[live ? "success" : "neutral"]} label={live ? t.inControl : t.connecting} />}
+          >
+            <LiveTerminalBox>
+              <Suspense fallback={null}>
+                <ManualTerminal
+                  laneKey={laneKey}
+                  label={t.terminalOf(laneKey)}
+                  onReady={() => {
+                    setControl("live");
+                    setHeld(true);
+                  }}
+                  onEnd={(next) => {
+                    setEnding(next);
+                    setControl(null);
+                  }}
+                />
+              </Suspense>
+            </LiveTerminalBox>
+          </ScreenSection>
+          <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              label={takeover ? t.releaseTakeover : t.releaseControl}
+              onClick={() => setControl(null)}
+            />
+            {takeover && <p className="min-w-0 flex-1 basis-48 text-xs break-words-keep text-muted-foreground">{t.takenOverNote}</p>}
+            {endButton}
           </div>
           {endFailed}
-          <LiveTerminalBox>
-            <Suspense fallback={null}>
-              <ManualTerminal
-                laneKey={laneKey}
-                label={t.terminalOf(laneKey)}
-                onReady={() => setControl("live")}
-                onEnd={(next) => {
-                  setEnding(next);
-                  setControl(null);
-                }}
-              />
-            </Suspense>
-          </LiveTerminalBox>
         </div>
       )}
       {/* Mounted only while shown, and beside both screens so that control ending keeps it open: a closed dialog stays
@@ -267,17 +295,141 @@ function ManualLaneScreen({
           onAction={() => void endLane(task)}
         />
       )}
+      {confirmingTakeover && (
+        <AlertDialog
+          isOpen
+          onOpenChange={(isOpen) => !isOpen && setConfirmingTakeover(false)}
+          title={t.takeOverTitle}
+          description={t.takeOverQuestion}
+          actionLabel={t.takeOver}
+          actionVariant="primary"
+          cancelLabel={m.common.cancel}
+          onAction={() => {
+            setConfirmingTakeover(false);
+            take();
+          }}
+        />
+      )}
     </>
   );
 }
 
-function ScreenSection({ status, children }: { status: ReactNode; children: ReactNode }) {
+/** The two panels of an open lane's view: its workflow, which holds its workflow runs and subagents, and its terminal. */
+type LanePanel = "workflow" | "terminal";
+
+/** The key that keeps in this browser the panel lanes' views maximize on a wide window; none is not kept. */
+const maximizedKey = "toodo-lane-maximized";
+/** The key that keeps in this browser the panel lanes' views show on a narrow window; the terminal is not kept. */
+const narrowPanelKey = "toodo-lane-narrow-panel";
+
+/** The panel lanes' views maximize on a wide window, as kept in this browser: none, unless a panel's name is kept. */
+function storedMaximized(): LanePanel | null {
+  const stored = localStorage.getItem(maximizedKey);
+  return stored === "workflow" || stored === "terminal" ? stored : null;
+}
+
+/** Keeps the panel lanes' views maximize on a wide window; none is not kept. */
+function storeMaximized(panel: LanePanel | null): void {
+  if (panel === null) localStorage.removeItem(maximizedKey);
+  else localStorage.setItem(maximizedKey, panel);
+}
+
+/** The panel lanes' views show on a narrow window, as kept in this browser: the terminal, unless the workflow is kept. */
+function storedNarrowPanel(): LanePanel {
+  return localStorage.getItem(narrowPanelKey) === "workflow" ? "workflow" : "terminal";
+}
+
+/** Keeps the panel lanes' views show on a narrow window; the terminal, shown by default, is not kept. */
+function storeNarrowPanel(panel: LanePanel): void {
+  if (panel === "terminal") localStorage.removeItem(narrowPanelKey);
+  else localStorage.setItem(narrowPanelKey, panel);
+}
+
+/**
+ * What the heading of a panel of a lane's view offers to maximize the panel and restore the view's two panels: whether
+ * the panel is maximized, and the toggle. `LaneView` gives each of its panels one while it shows both on a wide window;
+ * anywhere else a heading reads none (`usePanelControl`), so a closed lane's workflow, shown alone, offers no such
+ * control.
+ */
+export type PanelControl = { readonly maximized: boolean; readonly toggle: () => void };
+
+const PanelControlContext = createContext<PanelControl | null>(null);
+
+/** What the heading of the panel of a lane's view it is in offers (`PanelControl`), or null where it offers nothing. */
+export function usePanelControl(): PanelControl | null {
+  return useContext(PanelControlContext);
+}
+
+/**
+ * The button that ends a panel's heading and maximizes the panel, or restores the view's two panels once it is
+ * maximized (`control`). Its name, `label`, says what it maximizes whatever the state, which it tells by being pressed
+ * (`aria-pressed`); its icon and tooltip say what a click does.
+ */
+export function MaximizeButton({ control, label }: { control: PanelControl; label: string }) {
   const t = useMessages().details.lane;
   return (
-    <div className="flex min-w-0 grow flex-col gap-2">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-2">
-        <h5 className="text-xs font-medium text-muted-foreground">{t.screen}</h5>
-        {status}
+    <IconButton
+      size="sm"
+      variant="ghost"
+      label={label}
+      tooltip={control.maximized ? t.restorePanels : label}
+      icon={control.maximized ? <Minimize2 /> : <Maximize2 />}
+      aria-pressed={control.maximized}
+      onClick={control.toggle}
+    />
+  );
+}
+
+/**
+ * The handlers by which a double-click on a panel's heading line does what its button does (`control`), or none where
+ * the heading offers nothing. A double-click on a button or a link in the line is left to it, and one elsewhere selects
+ * no word of the line's text.
+ */
+export function headingToggle(control: PanelControl | null) {
+  if (control === null) return {};
+  const onControl = (event: MouseEvent) => event.target instanceof Element && event.target.closest("button, a") !== null;
+  return {
+    onMouseDown: (event: MouseEvent) => {
+      if (event.detail > 1 && !onControl(event)) event.preventDefault();
+    },
+    onDoubleClick: (event: MouseEvent) => {
+      if (!onControl(event)) control.toggle();
+    },
+  };
+}
+
+/**
+ * A lane's screen as one terminal window: a title bar with the lane's key and the screen's state over the screen, in
+ * the terminal's colors. The window is dark in either theme, so it takes the dark theme's tokens (`scheme-dark`): its
+ * text, badges, border and scrollbars are a dark terminal's. It takes the height the lane's view leaves it, never less
+ * than 10rem, so the view around it does not scroll: only the screen in it does. Where the lane's view lets its
+ * terminal be maximized (`usePanelControl`), the title bar ends with the button that does it, and a double-click on the
+ * bar does it too.
+ */
+function ScreenSection({ laneKey, status, children }: { laneKey: string; status: ReactNode; children: ReactNode }) {
+  const t = useMessages().details.lane;
+  const control = usePanelControl();
+  return (
+    <div
+      className="flex min-h-40 min-w-0 flex-1 basis-0 flex-col overflow-hidden rounded-md border scheme-dark"
+      style={{ backgroundColor: TERMINAL_BACKGROUND }}
+    >
+      <div
+        className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b bg-muted px-2 py-1"
+        {...headingToggle(control)}
+      >
+        <h5 className="min-w-0 truncate text-xs font-medium text-muted-foreground">
+          <span className="sr-only">{t.screen} </span>
+          {laneKey}
+        </h5>
+        {control === null ? (
+          status
+        ) : (
+          <div className="flex min-w-0 items-center gap-x-2">
+            {status}
+            <MaximizeButton control={control} label={t.maximizeTerminal} />
+          </div>
+        )}
       </div>
       {children}
     </div>
@@ -334,10 +486,11 @@ type WatchState = {
 };
 
 /**
- * An open lane's screen: its terminal live and watch-only (`LaneWatch`), marked Live; or else `recent`, the screen
- * the status snapshot read, or why it read none, with `updated`, how old that is. While the watch connects its
- * terminal lies hidden over the recent screen, laid out so xterm.js can measure its room. Live, the stream has no age
- * to state, so only `warning`, the stale or error line when there is one, shows beside the badge.
+ * An open lane's screen: its terminal live and watch-only (`LaneWatch`), marked Live and Watch only; or else `recent`,
+ * the screen the status snapshot read, or why it read none, with `updated`, how old that is, marked Connecting while
+ * the watch connects. Meanwhile its terminal lies hidden under the recent screen, laid out in the room it goes live in
+ * so xterm.js can measure it. A recent screen taller than that room scrolls in it. Live, the stream has no age to
+ * state, so only `warning`, the stale or error line when there is one, shows beside the badge.
  * A watch that ends for a reason that may pass (`TransientReason`: a dropped stream, one that fell behind, a server
  * that could not answer, or no `ready` within `WATCH_READY_MS`) is asked for anew, with a fresh terminal, after
  * `WATCH_RETRY_MS` and at once when the page shows again or the browser comes back online; meanwhile the recent screen
@@ -403,7 +556,7 @@ function LiveLaneScreen({
   const { problem } = watch;
   const notice =
     problem === null || live ? null : phase === "stopped" ? (
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-2 pt-1.5">
         <p role="status" className="min-w-0 flex-1 basis-48 text-xs break-words-keep text-muted-foreground">
           {problem.reason === "refused" ? t.watchRefused(failureReason(problem.error, m)) : t.watchEnded[problem.reason]}
         </p>
@@ -411,29 +564,35 @@ function LiveLaneScreen({
       </div>
     ) : (
       isTransient(problem.reason) && (
-        <p role="status" className="text-xs text-muted-foreground">
+        <p role="status" className="px-2 pt-1.5 text-xs text-muted-foreground">
           {t.watchRetrying[problem.reason]}
         </p>
       )
     );
   return (
     <ScreenSection
+      laneKey={laneKey}
       status={
-        live ? (
-          <div className="flex flex-wrap items-baseline gap-x-2">
-            <Badge variant={toneBadges.success} label={t.live} />
-            {warning}
-          </div>
-        ) : (
-          updated
-        )
+        <div className="flex flex-wrap items-center gap-x-2">
+          {live ? (
+            <>
+              <Badge variant={toneBadges.success} label={t.live} />
+              <span className="text-xs text-muted-foreground">{t.watchOnly}</span>
+              {warning}
+            </>
+          ) : (
+            <>
+              {phase === "connecting" && <Badge variant={toneBadges.neutral} label={t.connecting} />}
+              {updated}
+            </>
+          )}
+        </div>
       }
     >
       {notice}
-      <div className="relative flex grow flex-col overflow-clip">
-        {!live && recent}
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-clip">
         {(phase === "connecting" || live) && (
-          <LiveTerminalBox className={cn(!live && "invisible absolute inset-x-0 top-0")}>
+          <LiveTerminalBox className={cn(!live && "invisible")}>
             <Suspense fallback={null}>
               <LaneWatch
                 key={attempt}
@@ -452,21 +611,44 @@ function LiveLaneScreen({
             </Suspense>
           </LiveTerminalBox>
         )}
+        {!live && (
+          <div className={cn("min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]", phase === "connecting" && "absolute inset-0")}>
+            {recent}
+          </div>
+        )}
       </div>
     </ScreenSection>
   );
 }
 
+/** Whether a lane's workflow, `dag`, has anything to draw: a workflow run, or a subagent its omo spawned outside them. */
+function hasWorkflow(dag: SupervisorLaneDag): boolean {
+  return dag.runs.length > 0 || (dag.tasks?.length ?? 0) > 0;
+}
+
 /**
  * One lane as the Dori status snapshot shows it: its live status, machine, model and age, its last
- * progress line, its thread and pull request, its workflow runs while it works (`LaneDag`), and its terminal, live
- * until the lane closes (`LiveLaneScreen`), though the snapshot reads its recent screen only while it works.
+ * progress line, its thread and pull request, its workflow, its workflow runs and the subagents its omo spawned outside
+ * them drawn as one graph, as last reported and live while it works, whatever its status (`LaneDag`), and its terminal,
+ * live until the lane closes (`LiveLaneScreen`), though the snapshot reads its recent screen only while it works.
  * The terminal's status line says how old the snapshot is: of the screen it read when that is what shows, of the
  * status otherwise; a stale snapshot or an error shows in its place, and beside the Live badge too, which states
  * no age.
  * The supervisor reads screens only while a panel follows the status with `watch`, so whoever shows
- * this view follows it so (see `useSupervisorStatus`). `takeControl` takes control of a web-manual lane's terminal as
- * the view first shows it (`ManualLaneScreen`).
+ * this view follows it so (see `useSupervisorStatus`). A working lane's terminal can be typed into (`ManualLaneScreen`):
+ * a web-manual lane's, or an autopilot lane's once the owner takes it over. `takeControl` takes control of a web-manual
+ * lane's terminal as the view first shows it.
+ * The view fills its container's height and does not scroll: the lane's facts, details, and workflow keep their
+ * height (a tall workflow scrolls within a share of the view), and the terminal's window takes the rest, its controls
+ * under it.
+ * With a workflow to show beside the terminal, either panel can take the room of both. On a wide window
+ * each panel's heading offers to maximize it and to restore both (`PanelControl`: a button at the heading's end, or a
+ * double-click on it), and the panel maximized is kept in this browser (`toodo-lane-maximized`). On a narrow window
+ * (`useNarrow`) a switch above them shows one panel at a time, at the view's full height: the terminal, unless the
+ * workflow was chosen last in this browser (`toodo-lane-narrow-panel`). A workflow that takes the room fills it
+ * (`LaneDag`'s `fill`). The terminal, while it does not show, stays mounted, hidden, so that its watch and any control
+ * of it go on; the workflow is drawn only while it shows, as a graph laid out with no room would have to fit itself to
+ * the room all over again once it shows.
  */
 export function LaneView({
   laneKey,
@@ -483,6 +665,9 @@ export function LaneView({
   const t = m.details.lane;
   const now = useNow();
   const machineName = useMachineName();
+  const narrow = useNarrow();
+  const [maximized, setMaximized] = useState(storedMaximized);
+  const [narrowPanel, setNarrowPanel] = useState(storedNarrowPanel);
   if (snapshot === null) {
     return (
       <section role="region" aria-label={t.label(laneKey)} className="flex flex-col gap-2 text-sm">
@@ -516,20 +701,40 @@ export function LaneView({
     </p>
   );
   const recentScreen = working && lane.screen !== null && !("error" in lane.screen);
-  // A working lane's workflow runs, once its omo reported any; a read that failed shows nothing.
+  // A lane's workflow, its workflow runs and the subagents its omo spawned outside them, once it reported any of either,
+  // whatever its status; a read that failed shows nothing.
   const dag =
-    working && lane.dag !== undefined && lane.dag !== null && !("error" in lane.dag) && lane.dag.runs.length > 0
-      ? lane.dag
-      : null;
+    lane.dag !== undefined && lane.dag !== null && !("error" in lane.dag) && hasWorkflow(lane.dag) ? lane.dag : null;
+  // Beside a workflow the terminal can give up its room or take the workflow's: on a narrow window one panel shows at a
+  // time, the one chosen above them, and on a wide one either may be maximized.
+  const twoPanels = dag !== null;
+  const alone = !twoPanels ? null : narrow ? narrowPanel : maximized;
+  /** What `panel`'s heading offers (`PanelControl`): nothing on a narrow window, which shows the panels one at a time. */
+  const controlOf = (panel: LanePanel): PanelControl | null =>
+    !twoPanels || narrow
+      ? null
+      : {
+          maximized: maximized === panel,
+          toggle: () => {
+            const next = maximized === panel ? null : panel;
+            storeMaximized(next);
+            setMaximized(next);
+          },
+        };
+  const showNarrow = (value: string) => {
+    const panel = value === "workflow" ? "workflow" : "terminal";
+    storeNarrowPanel(panel);
+    setNarrowPanel(panel);
+  };
   const updated = statusLine(stale ? panel.stale(snapshotAge) : (recentScreen ? t.screenAge : t.statusAge)(snapshotAge));
   const warning = stale || error !== null ? statusLine(stale ? panel.stale(snapshotAge) : null) : null;
   // The snapshot reads the screen of a working lane only.
   const recent = !working ? (
-    <p className="text-muted-foreground">{t.noScreen}</p>
+    <p className="px-2 py-1.5 text-muted-foreground">{t.noScreen}</p>
   ) : lane.screen === null ? (
-    <p className="text-muted-foreground">{panel.readingScreen}</p>
+    <p className="px-2 py-1.5 text-muted-foreground">{panel.readingScreen}</p>
   ) : "error" in lane.screen ? (
-    <p role="alert" className="break-words-keep text-destructive">
+    <p role="alert" className="px-2 py-1.5 break-words-keep text-destructive">
       {panel.screenFailure(lane.screen.error)}
     </p>
   ) : (
@@ -538,17 +743,19 @@ export function LaneView({
   // Its terminal can be watched live until the lane closes.
   const screen =
     status === "closed" ? (
-      <ScreenSection status={updated}>{recent}</ScreenSection>
+      <ScreenSection laneKey={lane.key} status={updated}>
+        <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">{recent}</div>
+      </ScreenSection>
     ) : (
       <LiveLaneScreen key={lane.key} laneKey={lane.key} updated={updated} warning={warning} recent={recent} />
     );
   return (
-    <section role="region" aria-label={t.label(lane.key)} className="flex grow flex-col gap-4 text-sm">
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
+    <section role="region" aria-label={t.label(lane.key)} className="flex min-h-0 flex-1 flex-col gap-4 text-sm">
+      <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-2">
         <h4 className="min-w-0 font-medium wrap-anywhere">{m.details.sheet.laneTitle}</h4>
         <LaneStatusBadge lane={lane} className="shrink-0" />
       </div>
-      <dl className="flex flex-col gap-1 text-xs">
+      <dl className="flex shrink-0 flex-col gap-1 text-xs">
         <Fact label={t.opened}>{t.ago(age(lane.ageMin * 60_000, panel))}</Fact>
         {lane.progress !== null && <Fact label={t.progress}>{lane.progress}</Fact>}
         {lane.prUrl !== undefined && (
@@ -559,7 +766,7 @@ export function LaneView({
           </Fact>
         )}
       </dl>
-      <details>
+      <details className="shrink-0">
         <summary className="cursor-pointer rounded-sm text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11 max-md:py-3">{t.details}</summary>
         <dl className="mt-1 flex flex-col gap-1 text-xs">
           <Fact label={t.key}>{lane.key}</Fact>
@@ -577,30 +784,68 @@ export function LaneView({
           {lane.model !== null && <Fact label={t.model}>{lane.model}</Fact>}
         </dl>
       </details>
-      {dag !== null && (
-        <Suspense fallback={null}>
-          <LaneDag dag={dag} />
-        </Suspense>
+      {twoPanels && narrow && (
+        <SegmentedControl
+          label={t.panelShown}
+          size="sm"
+          layout="fill"
+          className="shrink-0 max-md:[&_[role=radio]]:min-h-11"
+          value={narrowPanel}
+          onChange={showNarrow}
+        >
+          <SegmentedControlItem value="workflow" label={dag.runs.length > 0 ? t.dag.title : t.subagents.title} />
+          <SegmentedControlItem value="terminal" label={t.terminal} />
+        </SegmentedControl>
       )}
-      {working && lane.webManual === true ? (
-        <ManualLaneScreen key={lane.key} laneKey={lane.key} task={lane.task} takeControl={takeControl}>
-          {screen}
-        </ManualLaneScreen>
-      ) : (
-        screen
+      {twoPanels && alone !== "terminal" && (
+        <PanelControlContext.Provider value={controlOf("workflow")}>
+          {/* At most a share of the view, and less when the terminal's window and its controls need the room, so a tall
+              workflow scrolls in place rather than push the terminal out of the view. Alone, it takes the view's room,
+              its workflow filling it. Positioned, so that it clips the screen reader's lists of steps and subagents,
+              which are positioned in it, whatever holds the view. */}
+          <div
+            className={cn(
+              "relative flex min-h-0 flex-col overflow-y-auto [scrollbar-gutter:stable]",
+              alone === "workflow" ? "flex-1" : "max-h-[35%]",
+            )}
+          >
+            <Suspense fallback={null}>
+              <LaneDag dag={dag} fill={alone === "workflow"} />
+            </Suspense>
+          </div>
+        </PanelControlContext.Provider>
       )}
+      <PanelControlContext.Provider value={controlOf("terminal")}>
+        {/* Hidden rather than unmounted while the workflow is alone, so that its watch and any control of it go on. */}
+        <div hidden={alone === "workflow"} className="flex min-w-0 flex-1 flex-col">
+          {working ? (
+            <ManualLaneScreen
+              key={lane.key}
+              laneKey={lane.key}
+              task={lane.task}
+              takeover={lane.webManual !== true}
+              takenOver={lane.takeover === true}
+              takeControl={lane.webManual === true && takeControl}
+            >
+              {screen}
+            </ManualLaneScreen>
+          ) : (
+            screen
+          )}
+        </div>
+      </PanelControlContext.Provider>
     </section>
   );
 }
 
 /**
- * A lane with no task, shown alone: it follows the status with `watch` while it is open. In a full sheet
- * (`details-sheet.tsx`) it reaches the sheet's foot, and its terminal grows into the room left.
+ * A lane with no task, shown alone: it follows the status with `watch` while it is open. Its sheet (`details-sheet.tsx`)
+ * does not scroll around it (`data-lane-panel`): it fills the sheet, and its terminal takes the room left.
  */
 export function LoneLane({ laneKey }: { laneKey: string }) {
   const { snapshot, error } = useSupervisorStatus(true);
   return (
-    <li className="flex grow flex-col p-4">
+    <li data-lane-panel="lone" className="flex min-h-0 flex-1 flex-col p-4">
       <LaneView laneKey={laneKey} snapshot={snapshot} error={error} />
     </li>
   );
@@ -668,20 +913,100 @@ function LaneStartFailed({ error }: { error: Error }) {
 }
 
 /**
+ * A closed lane's workflow, its workflow runs and the subagents its omo spawned outside them, `dag`, which holds at
+ * least one of either (`useSavedLaneDag`), as the lane last reported them, read only: its key, a note that it is
+ * closed, and the graph an open lane's view shows (`LaneDag`), with no terminal and no controls. The graph takes the
+ * view's height, scrolling within it.
+ */
+function ClosedLane({ laneKey, dag }: { laneKey: string; dag: SupervisorLaneDag }) {
+  const t = useMessages().details.lane;
+  return (
+    <section role="region" aria-label={t.label(laneKey)} className="flex min-h-0 flex-1 flex-col gap-4 text-sm">
+      <div className="flex shrink-0 flex-col gap-2">
+        <h4 className="font-medium wrap-anywhere">{laneKey}</h4>
+        <p className="break-words-keep text-muted-foreground">{t.closedNote}</p>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-gutter:stable]">
+        <Suspense fallback={null}>
+          <LaneDag dag={dag} />
+        </Suspense>
+      </div>
+    </section>
+  );
+}
+
+/** The name the supervisor saves a closed lane's last workflow under on the lane's task, `lane-dag-<key>.json`. */
+const SAVED_DAG_NAME = /^lane-dag-(.+)\.json$/;
+
+/** Of a task's files, the newest (the highest id) that saves a closed lane's workflow (`SAVED_DAG_NAME`), with the lane's key. */
+function newestSavedDag(files: readonly ChatAttachment[]): { id: ChatAttachmentId; laneKey: string } | null {
+  let newest: { id: ChatAttachmentId; laneKey: string } | null = null;
+  for (const { id, name } of files) {
+    const laneKey = SAVED_DAG_NAME.exec(name)?.[1];
+    if (laneKey !== undefined && (newest === null || id > newest.id)) newest = { id, laneKey };
+  }
+  return newest;
+}
+
+/**
+ * The lane workflow a saved file's `text` holds, or `null` for one that does not read as one: anyone may attach a file
+ * of its name, so it is taken only with the `at`, `runs` and (when present) `tasks` the views read.
+ */
+function readSavedDag(text: string): SupervisorLaneDag | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch (error) {
+    console.warn("toodo: a saved lane workflow is not JSON", error);
+    return null;
+  }
+  const dag = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+  if (typeof dag.at === "number" && Array.isArray(dag.runs) && (dag.tasks === undefined || Array.isArray(dag.tasks))) {
+    return value as SupervisorLaneDag;
+  }
+  console.warn("toodo: a saved lane workflow lacks the time or the runs it is drawn from");
+  return null;
+}
+
+/**
+ * The workflow a lane of task `task` last reported, with the lane's key, which the supervisor saves on the task as the
+ * lane closes, on this host or a runner alike: the task's newest saved workflow (`newestSavedDag`), read once, as its
+ * file never changes. `null` while the task has none or it loads, and for one that does not read as a lane's workflow
+ * (`readSavedDag`) or holds neither a run nor a subagent to draw.
+ */
+function useSavedLaneDag(task: TaskId): { laneKey: string; dag: SupervisorLaneDag } | null {
+  const newest = newestSavedDag(useTaskAttachments(task).data ?? []);
+  // Its text is kept as the file's other reads keep it (`useChatAttachmentText`), and read as a workflow from there.
+  const [saved] = useQueries({
+    queries: (newest === null ? [] : [newest.id]).map((id) => ({
+      queryKey: queryKeys.chatAttachmentText(id),
+      queryFn: async () => (await apiRequest(`/api/chat/attachments/${id}`)).text(),
+      staleTime: Infinity,
+      select: readSavedDag,
+    })),
+  });
+  const dag = saved?.data ?? null;
+  if (newest === null || dag === null || !hasWorkflow(dag)) return null;
+  return { laneKey: newest.laneKey, dag };
+}
+
+/**
  * A task's details, `children` (the task's row in a task details sheet's list), with the task's lane from the moment
  * it opens until it closes: a working lane, else another open one (paused, claimed done, verified or not done). While
- * `task` has no open lane, and no Start of it from this app is under way or failed, it is the details alone.
+ * `task` has no open lane, and no Start of it from this app is under way or failed, it is the details alone, unless a
+ * lane of the task saved its workflow as it closed (below).
  *
  * From `lg` up the lane is a full view of its own: it fills the window from the navigation sidebar's
- * edge to the details sheet, top to bottom, covering the list or timeline, and its terminal grows to
- * the view's foot. While it shows, the details float no more and dock against the window's right
+ * edge to the details sheet, top to bottom, covering the list or timeline, and does not scroll: the
+ * lane fills it, its terminal taking the room left. While it shows, the details float no more and dock against the window's right
  * edge at full height (`lane-view-open` in `src/index.css`). It takes the details' place in the
  * sticky-note layering, so a pointer press or the focus in it brings both above the chat, which
- * still floats over them. Its close button hides it, leaving the details floating as before, and a
+ * they cover whole, so the chat closes. Its close button hides it, leaving the details floating as before, and a
  * "Show lane details" button above the task in the details brings it back.
  * Below `lg`, where the room left of the details is too narrow for a lane's screen, the details get
  * a Task tab and a Lane tab instead. They open on the Task tab (unless a Start brings the lane into view, below), and the task stays mounted behind
- * the Lane tab, so an edit in progress survives a look at the lane.
+ * the Lane tab, so an edit in progress survives a look at the lane. The Lane tab fills the details' body, which does not
+ * scroll while it shows (`details-sheet.tsx`); the Task tab scrolls as the details do.
  *
  * A Start that opens a manual lane (`useStartTask`) shows in the lane's place at once, whichever row started it: the
  * lane is brought into view once per Start (the view undismissed, or the Lane tab selected), says it is starting
@@ -693,8 +1018,14 @@ function LaneStartFailed({ error }: { error: Error }) {
  * Start this view opens, or one it sees pending, drives it: a settled one an earlier view opened, which the mutation
  * cache still keeps, does not reopen the lane area of details opened later.
  *
- * The status is followed with `watch` only while the lane is shown, so the supervisor reads the
- * lane's screen just then. Callers key it by task, so another task opens on the Task tab, and a view
+ * Once the task's lanes have closed, the lane's place offers the workflow runs and subagents the last of them reported,
+ * read only (`ClosedLane`): the supervisor saves them on the task as a lane closes, on this host or a runner alike, and
+ * the newest saved shows (`useSavedLaneDag`). An open lane, or a Start, always takes its place. From `lg` up its view
+ * starts closed, so that a finished task does not cover the window: Show lane details opens it, in the view an open
+ * lane takes, and its close button closes it again. Below `lg` the tabs show, opening on the Task tab as for an open lane.
+ *
+ * The status is followed with `watch` only while an open lane is shown (a closed one has no screen to read), so the
+ * supervisor reads the lane's screen just then. Callers key it by task, so another task opens on the Task tab, and a view
  * closed for one task shows again for the next.
  */
 export function TaskWithLane({ task, children }: { task: TaskId; children: ReactNode }) {
@@ -703,10 +1034,14 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
   const id = useId();
   const narrow = useNarrow(belowLg);
   const [dismissed, setDismissed] = useState(false);
+  // From `lg` up a closed lane's saved workflow shows only once asked for, rather than cover the window for every
+  // finished task.
+  const [savedShown, setSavedShown] = useState(false);
   const [laneTab, setLaneTab] = useState(false);
   // Whether the lane showed last render, which decides `watch` before the snapshot is read.
   const [watching, setWatching] = useState(false);
   const { snapshot, error } = useSupervisorStatus(true, { watch: watching });
+  const saved = useSavedLaneDag(task);
   const latest = useManualStart(task);
   // The Start this view opens (none opened it yet) or sees pending, followed once settled; a settled one an earlier
   // view opened, which the mutation cache still keeps, is left alone.
@@ -747,11 +1082,13 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
     if (ended) seen.ended = true;
     if (takeControl) seen.controlled = true;
   }, [seen, arrived, ended, takeControl]);
-  if (!area) return children;
+  // Else the workflow the task's last lane saved as it closed, read only.
+  const closed = area ? null : saved;
+  if (!area && closed === null) return children;
   const failure = startError !== null && <LaneStartFailed error={startError} />;
   const lane =
     shownLane !== undefined ? (
-      <div className="flex grow flex-col gap-4">
+      <div className="flex min-h-0 flex-1 flex-col gap-4">
         {failure}
         <LaneView laneKey={shownLane.key} snapshot={snapshot} error={error} takeControl={takeControl} />
       </div>
@@ -759,15 +1096,24 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
       <LaneStarting laneKey={startedKey} />
     ) : ended && startedKey !== null ? (
       <LaneEnded laneKey={startedKey} />
+    ) : closed !== null ? (
+      <ClosedLane laneKey={closed.laneKey} dag={closed.dag} />
     ) : (
       failure
     );
-  const laneLabel = shownLane !== undefined ? t.label(shownLane.key) : startedKey !== null ? t.label(startedKey) : m.details.sheet.laneTitle;
+  const laneLabel =
+    shownLane !== undefined
+      ? t.label(shownLane.key)
+      : closed !== null
+        ? t.label(closed.laneKey)
+        : startedKey !== null
+          ? t.label(startedKey)
+          : m.details.sheet.laneTitle;
   if (narrow) {
     const taskPanel = `${id}-task`;
     const lanePanel = `${id}-lane`;
     return (
-      <li className="flex flex-col">
+      <li className="flex min-h-0 flex-1 flex-col">
         {/* The tabs stay in view while the details scroll under them. */}
         <div className="sticky top-0 z-10 bg-card px-4 pt-2">
           <TabList
@@ -785,21 +1131,28 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
         <div id={taskPanel} role="tabpanel" aria-label={t.taskTab} hidden={laneTab}>
           <ul>{children}</ul>
         </div>
-        <div id={lanePanel} role="tabpanel" aria-label={t.laneTab} data-lane-panel="tab" hidden={!laneTab} className="p-4">
+        <div id={lanePanel} role="tabpanel" aria-label={t.laneTab} data-lane-panel="tab" hidden={!laneTab} className="flex min-h-0 flex-1 flex-col p-4">
           {laneTab && lane}
         </div>
       </li>
     );
   }
+  const viewShown = area ? !dismissed : savedShown;
   return (
     <>
-      {dismissed && (
+      {!viewShown && (
         <li className="flex justify-end px-4 pt-2">
-          <Button size="sm" variant="secondary" icon={<SquareTerminal />} label={t.show} onClick={() => setDismissed(false)} />
+          <Button
+            size="sm"
+            variant="secondary"
+            icon={<SquareTerminal />}
+            label={t.show}
+            onClick={() => (area ? setDismissed(false) : setSavedShown(true))}
+          />
         </li>
       )}
       {children}
-      {!dismissed &&
+      {viewShown &&
         createPortal(
           <aside
             aria-label={laneLabel}
@@ -821,11 +1174,11 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
                 label={t.close}
                 tooltip={t.close}
                 icon={<XIcon />}
-                onClick={() => setDismissed(true)}
+                onClick={() => (area ? setDismissed(true) : setSavedShown(false))}
               />
             </div>
-            {/* A column, so the lane in it reaches the view's foot and its terminal grows into the room left. */}
-            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain p-4">{lane}</div>
+            {/* A column that does not scroll: the lane fills it and its terminal takes the room left. */}
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-4">{lane}</div>
           </aside>,
           document.body,
         )}

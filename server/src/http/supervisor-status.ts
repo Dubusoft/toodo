@@ -82,6 +82,11 @@ const isMachine = (value: unknown): boolean =>
 const isReport = (value: unknown): boolean =>
   value === undefined || (isObject(value) && isText(value.kind) && isText(value.text) && Number.isFinite(value.at));
 
+const isOptionalTotal = (value: unknown): boolean => value === undefined || (Number.isSafeInteger(value) && (value as number) >= 0);
+
+const isOptionalCost = (value: unknown): boolean =>
+  value === undefined || (typeof value === "number" && Number.isFinite(value) && value >= 0);
+
 const isDagNode = (value: unknown): boolean =>
   isObject(value) &&
   isText(value.id) &&
@@ -93,7 +98,10 @@ const isDagNode = (value: unknown): boolean =>
   (value.paused === undefined || value.paused === true) &&
   (value.startedAt === undefined || isText(value.startedAt)) &&
   (value.completedAt === undefined || isText(value.completedAt)) &&
-  (value.error === undefined || isText(value.error));
+  (value.error === undefined || isText(value.error)) &&
+  isOptionalTotal(value.turns) &&
+  isOptionalTotal(value.toolCalls) &&
+  isOptionalCost(value.costUsd);
 
 const isDagRun = (value: unknown): boolean =>
   isObject(value) &&
@@ -111,6 +119,17 @@ const isDagRun = (value: unknown): boolean =>
   Array.isArray(value.waves) &&
   value.waves.every((wave) => Array.isArray(wave) && wave.every(isText));
 
+const isOptionalText = (value: unknown): boolean => value === undefined || isText(value);
+
+const isLaneTask = (value: unknown): boolean =>
+  isObject(value) &&
+  isText(value.id) &&
+  isText(value.state) &&
+  ["label", "createdAt", "startedAt", "completedAt", "error", "category", "agent", "model", "output"].every((key) => isOptionalText(value[key])) &&
+  isOptionalTotal(value.turns) &&
+  isOptionalTotal(value.toolCalls) &&
+  isOptionalCost(value.costUsd);
+
 const isDag = (value: unknown): boolean =>
   value === undefined ||
   value === null ||
@@ -119,7 +138,8 @@ const isDag = (value: unknown): boolean =>
     Number.isFinite(value.at) &&
     Array.isArray(value.runs) &&
     value.runs.length <= 5 &&
-    value.runs.every(isDagRun));
+    value.runs.every(isDagRun) &&
+    (value.tasks === undefined || (Array.isArray(value.tasks) && value.tasks.length <= 12 && value.tasks.every(isLaneTask))));
 
 const isLane = (value: unknown): boolean =>
   isObject(value) &&
@@ -133,6 +153,7 @@ const isLane = (value: unknown): boolean =>
   isReport(value.report) &&
   isOptionalLink(value.prUrl) &&
   (value.webManual === undefined || value.webManual === true) &&
+  (value.takeover === undefined || value.takeover === true) &&
   isDag(value.dag) &&
   isScreen(value.screen);
 

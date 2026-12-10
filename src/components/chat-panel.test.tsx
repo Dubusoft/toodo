@@ -4,6 +4,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { Chat } from "@/components/chat-panel";
 import { commands, type ChatMessage, type ChatTyping } from "@/lib/bindings";
 import { flushChatOutbox } from "@/lib/chat-outbox";
+import { bringToFront } from "@/lib/front-panel";
 import { apiRequest } from "@/web/session";
 import { channel, message, mocked, mockedEvents, renderChat, serve, serveTasks, setupChatTests, task, thread } from "@/components/chat/test-fixtures";
 
@@ -40,6 +41,39 @@ vi.mock("@/lib/bindings", () => ({
 
 setupChatTests();
 
+type Watch = { options?: IntersectionObserverInit; live: boolean; see: () => void };
+
+/**
+ * Stands in for IntersectionObserver for the rest of the test and returns the observers made meanwhile,
+ * each live until it is disconnected; `see` brings its element into view.
+ */
+function watchIntersections(): Watch[] {
+  const watches: Watch[] = [];
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      private readonly watch: Watch;
+      constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+        this.watch = { options, live: true, see: () => callback([{ isIntersecting: true } as IntersectionObserverEntry], this as never) };
+        watches.push(this.watch);
+      }
+      observe() {}
+      disconnect() {
+        this.watch.live = false;
+      }
+    },
+  );
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  return watches;
+}
+
+/** A page of a conversation as the server answers it, with earlier messages left before it or none. */
+function chatPage(messages: ChatMessage[], hasEarlier: boolean) {
+  return { status: "ok" as const, data: { agent: { name: "Helper", avatarUrl: null }, messages, hasEarlier, typingUntil: null } };
+}
+
 describe("Chat", () => {
   it("opens over a task's details and comes back to the front on a pointer press", async () => {
     const root = document.documentElement;
@@ -57,6 +91,36 @@ describe("Chat", () => {
     root.dataset.frontPanel = "details";
     fireEvent.pointerDown(chat);
     expect(root.dataset.frontPanel).toBeUndefined();
+  });
+
+  it("closes when a task's lane view and its details come in front of it, from lg up", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    const root = document.documentElement;
+    const lane = document.createElement("aside");
+    lane.dataset.lanePanel = "view";
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+      lane.remove();
+      delete root.dataset.frontPanel;
+    });
+    serve([], [channel(1, "general")]);
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+    await screen.findByRole("dialog", { name: "Chat" });
+
+    // The details in front without a lane view leave the chat open and visible beside them.
+    act(() => bringToFront("details"));
+    expect(screen.getByRole("dialog", { name: "Chat" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open chat" })).not.toBeInTheDocument();
+
+    document.body.append(lane);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Open chat" })).toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Chat" })).not.toBeInTheDocument());
   });
 
   it("badges every channel's unread messages and marks the shown one read", async () => {
@@ -991,6 +1055,96 @@ describe("Chat", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Archived/, expanded: true }));
     expect(screen.queryByRole("list", { name: "Archived" })).not.toBeInTheDocument();
     expect(localStorage.getItem("toodo-chat-completed-shown")).toBeNull();
+  });
+
+  it("loads earlier messages as the conversation is scrolled near its start, keeping the ones in view in place", async () => {
+    const watches = watchIntersections();
+    let answerEarlier = () => {};
+    const earlier = new Promise<Awaited<ReturnType<typeof commands.listChat>>>((resolve) => {
+      answerEarlier = () => resolve(chatPage([message(1, "user", "First"), message(2, "user", "Second")], false));
+    });
+    serve([]);
+    mocked.listChat.mockClear();
+    mocked.listChat.mockImplementation(async (_place, before) =>
+      before === null ? chatPage([message(3, "user", "Third"), message(4, "user", "Fourth")], true) : earlier,
+    );
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+    const scroller = await screen.findByLabelText("Messages in #general");
+    await within(scroller).findByText("Fourth");
+    expect(screen.queryByRole("button", { name: "Show earlier messages" })).not.toBeInTheDocument();
+
+    // jsdom lays nothing out: each message stands 300px tall in a 400px view scrolled 100px down.
+    let top = 100;
+    const shown = () => ["First", "Second", "Third", "Fourth"].filter((body) => within(scroller).queryByText(body) !== null);
+    Object.defineProperties(scroller, {
+      clientHeight: { configurable: true, get: () => 400 },
+      scrollHeight: { configurable: true, get: () => 300 * shown().length },
+      scrollTop: {
+        configurable: true,
+        get: () => top,
+        set: (value: number) => {
+          top = value;
+        },
+      },
+    });
+    fireEvent.scroll(scroller);
+    const fromEnd = () => scroller.scrollHeight - scroller.scrollTop;
+    expect(fromEnd()).toBe(500);
+
+    const startWatches = () => watches.filter((watch) => watch.live && watch.options?.root === scroller);
+    expect(startWatches()).toHaveLength(1);
+    expect(startWatches()[0].options?.rootMargin).toBe("400px 0px 0px 0px");
+    act(() => startWatches()[0].see());
+    expect(await within(scroller).findByText("Loading earlier messages...")).toHaveAttribute("role", "status");
+    expect(mocked.listChat).toHaveBeenLastCalledWith({ channel: 1 }, 3);
+
+    await act(async () => answerEarlier());
+    expect(await within(scroller).findByText("First")).toBeInTheDocument();
+    expect(scroller.textContent).toMatch(/First.*Second.*Third.*Fourth/s);
+    expect(fromEnd()).toBe(500);
+    // With no earlier messages left, nothing watches for the start and nothing more is asked for.
+    expect(startWatches()).toHaveLength(0);
+    expect(within(scroller).queryByText("Loading earlier messages...")).not.toBeInTheDocument();
+    expect(mocked.listChat.mock.calls).toEqual([
+      [{ channel: 1 }, null],
+      [{ channel: 1 }, 3],
+    ]);
+  });
+
+  it("keeps the conversation when its earlier messages fail to load, and asks for them again only on retry", async () => {
+    const watches = watchIntersections();
+    const latest = chatPage([message(3, "user", "Third"), message(4, "user", "Fourth")], true);
+    serve([]);
+    mocked.listChat.mockClear();
+    mocked.listChat.mockImplementation(async (_place, before) =>
+      before === null ? latest : { status: "error", error: { code: "internal", kind: "internal", message: "database is locked" } },
+    );
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+    const scroller = await screen.findByLabelText("Messages in #general");
+    await within(scroller).findByText("Fourth");
+    const startWatches = () => watches.filter((watch) => watch.live && watch.options?.root === scroller);
+    expect(startWatches()).toHaveLength(1);
+
+    act(() => startWatches()[0].see());
+    const failed = await within(scroller).findByRole("alert");
+    expect(failed).toHaveTextContent("database is locked");
+    expect(within(scroller).getByText("Fourth")).toBeInTheDocument();
+    // The start is not watched while the page before it has failed, so it is not asked for again by itself.
+    expect(startWatches()).toHaveLength(0);
+
+    mocked.listChat.mockImplementation(async (_place, before) =>
+      before === null ? latest : chatPage([message(1, "user", "First"), message(2, "user", "Second")], false),
+    );
+    fireEvent.click(within(failed).getByRole("button", { name: "Retry now" }));
+    expect(await within(scroller).findByText("First")).toBeInTheDocument();
+    expect(within(scroller).queryByRole("alert")).not.toBeInTheDocument();
+    expect(mocked.listChat.mock.calls).toEqual([
+      [{ channel: 1 }, null],
+      [{ channel: 1 }, 3],
+      [{ channel: 1 }, 3],
+    ]);
   });
 
   it("closes the shown thread and keeps a closed one from taking messages", async () => {

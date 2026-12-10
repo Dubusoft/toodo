@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-import { appUpdateCheck, channelOf, checkUpdate, compareVersions, fromReleases } from "./updates.ts";
+import { appUpdateCheck, channelOf, checkNpmRegistry, checkUpdate, compareVersions, fromReleases, npmPackageOf } from "./updates.ts";
 
 describe("update check", () => {
   test("prereleases follow dev and releases latest", () => {
@@ -116,5 +119,91 @@ describe("update check", () => {
     expect(closed.error).toBe(
       `cannot reach GitHub releases ${url}: error sending request for url (${url}/releases/latest); check the server's network`,
     );
+  });
+
+  /** A local npm registry answering the dist-tags of the package, and recording how it was asked. */
+  const registry = (tags: Record<string, string>) => {
+    const seen: { path: string; accept: string | null; agent: string | null }[] = [];
+    const server = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: (request) => {
+        const path = new URL(request.url).pathname;
+        seen.push({ path, accept: request.headers.get("accept"), agent: request.headers.get("user-agent") });
+        return path === "/-/package/@dubusoft%2ftoodo/dist-tags" ? Response.json(tags) : new Response("missing", { status: 404 });
+      },
+    });
+    return { server, seen, url: `http://127.0.0.1:${server.port}` };
+  };
+
+  test("the npm registry's dist-tag of the channel decides, newer or not", async () => {
+    const npm = registry({ latest: "1.4.0", dev: "2.0.2-dev.770" });
+    try {
+      expect(await checkNpmRegistry("1.3.2", `${npm.url}/`)).toEqual({ current: "1.3.2", channel: "latest", latest: "1.4.0", newer: true, error: null });
+      expect(await checkNpmRegistry("1.4.0", npm.url)).toEqual({ current: "1.4.0", channel: "latest", latest: "1.4.0", newer: false, error: null });
+      expect(await checkNpmRegistry("2.0.2-dev.769", npm.url)).toEqual({ current: "2.0.2-dev.769", channel: "dev", latest: "2.0.2-dev.770", newer: true, error: null });
+      expect((await checkNpmRegistry("2.0.2-dev.771", npm.url)).newer).toBe(false);
+      expect(npm.seen.at(-1)).toEqual({ path: "/-/package/@dubusoft%2ftoodo/dist-tags", accept: "application/json", agent: "toodo" });
+    } finally {
+      await npm.server.stop(true);
+    }
+  });
+
+  test("a missing tag, an HTTP error, and a closed host are errors with no version", async () => {
+    const npm = registry({ latest: "1.4.0" });
+    try {
+      const noDev = await checkNpmRegistry("2.0.2-dev.1", npm.url);
+      expect([noDev.latest, noDev.newer]).toEqual([null, false]);
+      expect(noDev.error).toBe(`npm has no dev version of @dubusoft/toodo; see ${npm.url}/-/package/@dubusoft%2ftoodo/dist-tags`);
+      const missing = await checkNpmRegistry("1.3.2", `${npm.url}/nested`);
+      expect([missing.latest, missing.newer]).toEqual([null, false]);
+      expect(missing.error).toBe(
+        `cannot reach the npm registry ${npm.url}/nested: GET ${npm.url}/nested/-/package/@dubusoft%2ftoodo/dist-tags answered 404 Not Found; check the server's network`,
+      );
+    } finally {
+      await npm.server.stop(true);
+    }
+    const closed = await checkNpmRegistry("1.3.2", npm.url);
+    expect([closed.latest, closed.newer]).toEqual([null, false]);
+    expect(closed.error).toStartWith(`cannot reach the npm registry ${npm.url}: `);
+    expect(closed.error).toEndWith("; check the server's network");
+  });
+
+  test("an npm install reads npm, any other install reads GitHub", async () => {
+    const npm = registry({ dev: "2.0.2-dev.770" });
+    const github = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: () => Response.json([release("v2.0.2-dev.771")]),
+    });
+    const root = mkdtempSync(join(tmpdir(), "toodo-updates-"));
+    const saved = { npm: process.env.TOODO_NPM_REGISTRY, releases: process.env.TOODO_RELEASES_API };
+    process.env.TOODO_NPM_REGISTRY = npm.url;
+    process.env.TOODO_RELEASES_API = `http://127.0.0.1:${github.port}`;
+    try {
+      mkdirSync(join(root, "pkg", "vendor", "bin"), { recursive: true });
+      writeFileSync(join(root, "pkg", "package.json"), JSON.stringify({ name: "@dubusoft/toodo" }));
+      const exe = join(root, "pkg", "vendor", "bin", "toodo");
+      expect(npmPackageOf(exe)).toBe(join(root, "pkg"));
+      // GitHub already has .771, npm's dev tag is still .770: the npm answer wins.
+      expect(await appUpdateCheck("2.0.2-dev.770", exe)).toEqual({
+        current: "2.0.2-dev.770", channel: "dev", latest: "2.0.2-dev.770", newer: false, error: null,
+      });
+      // A binary outside the npm package layout reads GitHub.
+      const other = join(root, "lib", "bin", "toodo");
+      mkdirSync(join(root, "lib", "bin"), { recursive: true });
+      expect(npmPackageOf(other)).toBeUndefined();
+      expect(await appUpdateCheck("2.0.2-dev.770", other)).toEqual({
+        current: "2.0.2-dev.770", channel: "dev", latest: "2.0.2-dev.771", newer: true, error: null,
+      });
+    } finally {
+      for (const [name, value] of [["TOODO_NPM_REGISTRY", saved.npm], ["TOODO_RELEASES_API", saved.releases]] as const) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+      rmSync(root, { recursive: true, force: true });
+      await npm.server.stop(true);
+      await github.stop(true);
+    }
   });
 });

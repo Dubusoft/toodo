@@ -18,6 +18,7 @@
 
 import type { GuardThresholds } from "../config.ts";
 import type { HostSample } from "../host-guard.ts";
+import type { OmoConfigView } from "../omo-config.ts";
 import type { Pane } from "../panes.ts";
 import type { ProviderAccount, SignIn } from "../provider-login.ts";
 import type { Check } from "../signals.ts";
@@ -248,6 +249,8 @@ export type CommandResults = {
   readonly "tool.job": { readonly command: string };
   readonly "tool.answer": Record<never, never>;
   readonly "tool.cancel": Record<never, never>;
+  /** The runner host's omo.jsonc categories after the change, with the models omo there can run. */
+  readonly "omo.config.set": OmoConfigView;
   /** The bytes of the new bundle the runner holds so far; `installed` once the last part replaced its bundle. */
   readonly "runner.upgrade": { readonly received: number; readonly installed: boolean };
 };
@@ -306,6 +309,11 @@ export type MachineObservation = {
    * only and reported them as `logins`.
    */
   readonly accounts?: readonly ProviderAccount[] | null;
+  /**
+   * `true` from a runner that reads and sets omo's per-category models in its host's ~/.omo/omo.jsonc itself
+   * (`q.omo.config`, `omo.config.set`), whether or not the query asked for `tools`; absent from an older one.
+   */
+  readonly omoConfig?: true;
 };
 
 /**
@@ -334,13 +342,16 @@ export type QueryResults = {
   /** Since proto 14 (LANE_DAG_PROTO); `dag` is absent for a lane whose DAG bridge has written no readable file. */
   readonly "q.lane.dag": { readonly dag?: SupervisorLaneDag };
   readonly "q.tool.job": ToolJobView;
+  /** The runner host's omo.jsonc categories and the models omo there can run (`where` is the file's path there). */
+  readonly "q.omo.config": OmoConfigView;
   /** Since proto 13 (WEB_MANUAL_PROTO). */
   readonly "q.lane.web-terminal": WebTerminalAttestation;
 };
 
 /**
- * A web-manual lane's terminal as its runner verified it now (`q.lane.web-terminal` on lane `key`): `gen` the lane's
- * launch generation, `pane` its hc terminal and `terminalId` that terminal's hc identity. Any other lane is refused
+ * A lane's terminal as its runner verified it now (`q.lane.web-terminal` on lane `key`): `gen` the lane's launch
+ * generation, `pane` its hc terminal and `terminalId` that terminal's hc identity. A lane the runner has no record of
+ * (with a generation and pane) is refused; a runner before the owner takeover refuses every lane that is not web-manual
  * (`ok: false`), and the query never types into, resizes or attaches to the pane.
  */
 export type WebTerminalAttestation = { readonly gen: number; readonly pane: string; readonly terminalId: string };
@@ -587,6 +598,13 @@ const COMMAND_SCHEMAS = {
   /** Stops the runner's running tool job `job`. */
   "tool.cancel": cmd({ job: req("string") }),
   /**
+   * Sets omo category `category`'s model in the runner host's ~/.omo/omo.jsonc to `model` (`provider/model`, "" unsets
+   * the category's models) with `reasoning` ("" for none), changing only that span (omo-config.ts setCategoryModel),
+   * for Settings > Dori. A runner reports it can with `q.machine.observe` `omoConfig`, so no proto bump: an older runner
+   * refuses it `RUNNER_CMD_REJECTED unknown-type`.
+   */
+  "omo.config.set": cmd({ category: req("string"), model: req("string"), reasoning: req("string") }),
+  /**
    * One part of a new runner bundle, sent over the link to a worker the supervisor reaches no other way (one added by
    * a pasted command or over the relay): `data` is the base64 of the `total`-byte bundle's bytes from `offset`. The
    * last part is checked against `sha256` and replaces the runner's bundle, then the runner exits so its service
@@ -672,6 +690,11 @@ const QUERY_SCHEMAS = {
   "q.lane.dag": query({ key: req("string") }),
   /** The state and log so far of the runner's tool job `job` (`tool.job`). */
   "q.tool.job": query({ job: req("string") }),
+  /**
+   * omo's per-category models in the runner host's ~/.omo/omo.jsonc and the models omo there can run (`omo.config.set`
+   * changes one). Reported with `q.machine.observe` `omoConfig`, so no proto bump: an older runner refuses it.
+   */
+  "q.omo.config": query({}),
   /** Since proto 13: lane `key`'s generation and live hc terminal, attested only for a web-manual lane (`WebTerminalAttestation`). */
   "q.lane.web-terminal": query({ key: req("string"), expectedPane: opt("string") }),
 } satisfies Readonly<Record<string, Shape>>;

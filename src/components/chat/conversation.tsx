@@ -12,6 +12,7 @@ import { Plus, SendHorizontal, Settings2 } from "lucide-react";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { Popover } from "@astryxdesign/core/Popover";
 import { InternationalizationProvider } from "@astryxdesign/core/i18n";
+import { Spinner } from "@astryxdesign/core/Spinner";
 import { Thumbnail } from "@astryxdesign/core/Thumbnail";
 import { Token } from "@astryxdesign/core/Token";
 import {
@@ -59,6 +60,7 @@ import {
   showChatRead,
   useTasks,
 } from "@/lib/queries";
+import { errorMessage } from "@/lib/error-messages";
 import { useI18n, useMessages } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { setVoiceAutoSend, useVoiceAutoSend, useVoiceInput } from "@/lib/voice";
@@ -66,11 +68,16 @@ import { setVoiceAutoSend, useVoiceAutoSend, useVoiceInput } from "@/lib/voice";
 /** Opens the chat with `thread` selected. Null where the app provides no chat. */
 export const ShowThreadInChat = createContext<((thread: ChatThread) => void) | null>(null);
 
+/** How far above the top of a conversation's view its earlier messages start loading. */
+const earlierPrefetchMargin = "400px 0px 0px 0px";
+
 /**
  * The messages of one channel or thread with a composer, which a closed thread replaces
  * with a note, or, given `onMention`, with a button that follows the thread's finished task up in
  * a channel, picked from a menu when there are several. `focused` focuses the composer, its caret
- * after the draft, as it opens. What it shows counts as read. Give it a `key` per place.
+ * after the draft, as it opens. What it shows counts as read. Earlier messages load once the start
+ * of those loaded comes within `earlierPrefetchMargin` of the top of the view, before the reader
+ * reaches it, and the messages in view stay where they are. Give it a `key` per place.
  */
 export function Conversation({
   place,
@@ -133,6 +140,18 @@ export function Conversation({
     const element = scroller.current;
     if (element !== null && atBottom.current) element.scrollTop = element.scrollHeight;
   };
+  const pages = chat.data?.pages.length ?? 0;
+  const start = useRef<HTMLDivElement>(null);
+  const watching = chat.hasNextPage && !chat.isFetchingNextPage && !chat.isFetchNextPageError;
+  // How far the end of the messages was below the top of the view as earlier ones were asked for. They load
+  // above the ones in view, which WebKit does not hold in place by itself, so the view is put back that far
+  // from the end once they show.
+  const fromEnd = useRef<number | null>(null);
+  const loadEarlier = () => {
+    const element = scroller.current;
+    if (element !== null) fromEnd.current = element.scrollHeight - element.scrollTop;
+    void chat.fetchNextPage();
+  };
   // The dots' bubble as last shown, which the reply grows out of.
   const dotsBubble = useRef<Size | null>(null);
   const measureDots = (bubble: HTMLDivElement | null) => {
@@ -147,6 +166,30 @@ export function Conversation({
 
   // It follows new messages while it is scrolled to the bottom, as it opens.
   useLayoutEffect(followBottom, [newest, outgoing.length, dots]);
+
+  // The messages in view stay where they were as earlier ones load above them, and a conversation scrolled
+  // to its end stays there, following new messages.
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (element === null || fromEnd.current === null) return;
+    element.scrollTop = element.scrollHeight - fromEnd.current;
+    fromEnd.current = null;
+  }, [pages]);
+
+  // Watched again after each page, so a start still within reach loads the page before it too. A page that
+  // failed to load is asked for again only from its retry button.
+  useEffect(() => {
+    const element = start.current;
+    if (!watching || element === null) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) loadEarlier();
+      },
+      { root: scroller.current, rootMargin: earlierPrefetchMargin },
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [watching, pages]);
 
   // Opening it clears its unread count at once, before its messages load to mark them read.
   useEffect(() => void showChatRead(queryClient, [place]), []);
@@ -220,21 +263,7 @@ export function Conversation({
           atBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 40;
         }}
       >
-        {chat.hasNextPage && (
-          <div className="flex justify-center pb-2">
-            <Button
-              variant="ghost"
-              size="sm"
-              label={m.chat.earlierMessages}
-              isDisabled={chat.isFetchingNextPage}
-              onClick={() => {
-                atBottom.current = false;
-                void chat.fetchNextPage();
-              }}
-            />
-          </div>
-        )}
-        {chat.isError ? (
+        {chat.isError && !chat.isFetchNextPageError ? (
           <LoadFailed message={m.chat.loadFailed(chat.error.message)} onRetry={() => void chat.refetch()} />
         ) : messages.length === 0 && outgoing.length === 0 && !dots ? (
           <p className="m-auto max-w-64 text-center text-sm text-muted-foreground">
@@ -250,6 +279,26 @@ export function Conversation({
         ) : (
           // New messages start at the bottom, as in other chats.
           <div className="mt-auto">
+            {chat.hasNextPage && (
+              // As tall as the loading line, so the line comes and goes without moving the messages below it.
+              <div className="flex min-h-6 flex-col items-center justify-center pb-2">
+                {watching && <div ref={start} aria-hidden className="h-px self-stretch" />}
+                {chat.isFetchingNextPage && (
+                  <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <Spinner size="sm" aria-hidden className="shrink-0" />
+                    {m.chat.loadingEarlier}
+                  </p>
+                )}
+                {chat.isFetchNextPageError && (
+                  <div role="alert" className="flex flex-wrap items-center justify-center gap-2 text-xs text-destructive">
+                    <p className="break-words-keep text-xs text-destructive">
+                      {m.chat.loadEarlierFailed(errorMessage(chat.error, m))}
+                    </p>
+                    <Button size="sm" variant="secondary" label={m.app.retryNow} onClick={loadEarlier} />
+                  </div>
+                )}
+              </div>
+            )}
             <ChatMessageList density="compact">
               <Messages
                 agent={agent}

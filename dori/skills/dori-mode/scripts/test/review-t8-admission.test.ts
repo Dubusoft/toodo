@@ -119,6 +119,12 @@ const autopilot = (h: World, count: number) => {
       },
     },
     worktreeRoot: () => worktrees.dir,
+    // The fake runners report no checkout: stand in for the worktree a repo task starts in.
+    makeWorktree: async (input, _placed, repo) => {
+      const path = join(worktrees.dir, `${repo.split("/").pop()}-${input.key}`);
+      mkdirSync(path, { recursive: true });
+      return path;
+    },
   };
   return { deps, run: (ids: readonly number[]) => runExecutor(deps, ids), notices };
 };

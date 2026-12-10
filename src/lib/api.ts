@@ -851,9 +851,11 @@ export type GuidelinesChanged = {
  *  each next one adds 1; the one just applied may come again (answered without applying it
  *  twice), any other number closes the lease. `bytesB64` is base64 of at most
  *  `LANE_TERMINAL_INPUT_MAX_BYTES` bytes; `through` is the offset just past the last
- *  output byte rendered (see `LaneTerminalEvent` `data`). `scroll`, the one action a watch
- *  lease takes besides `credit` and `close`, scrolls the agent's own history while its
- *  terminal is on the alternate screen: `lines` (a nonzero integer of at most
+ *  output byte rendered (see `LaneTerminalEvent` `data`). A watch lease never sends input.
+ *  Its `resize`, like the size it opened at, fits the pane to the watch's room, the latest
+ *  room winning; while a writer holds the lane it is ignored, not applied later. `scroll`
+ *  scrolls the agent's own history while its terminal is on the alternate screen: `lines`
+ *  (a nonzero integer of at most
  *  `LANE_WATCH_SCROLL_MAX_LINES`) wheel steps toward older output when negative, newer when
  *  positive. It is not part of the input sequence.
  */
@@ -1613,10 +1615,11 @@ export type ManualLaneEndReply = { readonly outcome: "ended" } | { readonly outc
  * A web terminal operation on a manual lane. `check` attests lane `laneKey` (a web-manual lane, its runner and hc
  * terminal verified now) without attaching, and names its generation; `attach` makes lease `lease` the lane's one
  * writer at generation `gen`; `watch` opens a watch-only viewer of lane `laneKey`'s hc terminal as lease `lease`,
- * without a generation or runner attestation. After either opens, output comes as `LaneTerminalOutput`; only `scroll`,
- * `credit` and `close` act on a watch lease (`input` and `resize` are refused as `stale`). `scroll` turns the mouse
- * wheel `lines` steps (see `LaneTerminalAction`) over the agent's screen, and only while it is on the alternate screen;
- * the supervisor writes the wheel reports itself, so a watcher never chooses a byte.
+ * without a generation or runner attestation. After either opens, output comes as `LaneTerminalOutput`. A watch lease
+ * takes `resize`, `scroll`, `credit` and `close` but never `input` (refused as `stale`); its `resize` fits an hc pane
+ * to its room unless a writer holds the lane, and a watch through its runner's screen reads never resizes. `scroll`
+ * turns the mouse wheel `lines` steps (see `LaneTerminalAction`) over the agent's screen, and only while it is on the
+ * alternate screen; the supervisor writes the wheel reports itself, so a watcher never chooses a byte.
  */
 export type LaneTerminalRequest =
 	| { op: "check", laneKey: string }
@@ -1631,8 +1634,8 @@ export type LaneTerminalRequest =
 /**
  * Why a terminal operation was refused: `not-eligible` (no such lane, or, for a watch, no hc pane), `busy` (another
  * writer, a watch cap reached, or a scroll still under way), `stale` (the lane's generation or terminal changed, or the
- * lease is gone; watch leases also refuse `input` and `resize` as stale, and writer leases `scroll`), `not-eligible` for
- * a `scroll` while the screen is not the alternate one or the watch has no hc terminal, `sequence` (a `seq` out of
+ * lease is gone; watch leases also refuse `input` as stale, and writer leases `scroll`), `not-eligible` for a `scroll`
+ * while the screen is not the alternate one or the watch has no hc terminal, `sequence` (a `seq` out of
  * order; the lease is closed), `unavailable` (the runner or hc cannot be reached or verified).
  */
 export type LaneTerminalRefusal = "not-eligible" | "busy" | "stale" | "sequence" | "unavailable";

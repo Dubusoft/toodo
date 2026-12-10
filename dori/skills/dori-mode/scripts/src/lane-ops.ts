@@ -1,7 +1,8 @@
 import type { Pane } from "./panes.ts";
 import type { KilledProc } from "./pressure.ts";
 import type { Lane, Objection } from "./registry.ts";
-import type { Ran } from "./run.ts";
+import type { Ran, Runner } from "./run.ts";
+import { remoteRunner } from "./remote-jobs.ts";
 import type { RunnerCall } from "./runner/call.ts";
 import type {
   CommandResults, DurableCommandType, JsonValue, LaneInspection, LaneStatus, MachineObservation, QueryBodies, QueryResults, QueryType,
@@ -87,6 +88,7 @@ export const machineRunner = (machine: string | undefined): string => machine ??
 
 /** Every lane and host-pane operation the supervisor and the CLI need. Supervisor modules import only this; this module imports only RunnerCall. */
 export type LaneOps = {
+  readonly worktreeJob: (lane: LaneRef) => Runner;
   readonly files: (lane: LaneRef) => Promise<LaneOutputFiles | undefined>;
   /**
    * The lane's workflow runs as its runner reads them (`q.lane.dag`); undefined when its DAG bridge wrote none, or its
@@ -110,8 +112,14 @@ export type LaneOps = {
   /** The state and log so far of tool job `job` on that machine's runner. */
   readonly toolJobState: (machine: string, job: string) => Promise<ToolJobView>;
   /**
-   * A web-manual lane's generation and live hc terminal as its runner verifies them now (`q.lane.web-terminal`);
-   * RUNNER_OUTDATED below WEB_MANUAL_PROTO, LANE_OP_FAILED with the runner's detail for any other lane.
+   * omo's category models in that machine's ~/.omo/omo.jsonc and the models omo there can run, read by its runner
+   * (`q.omo.config`); a runner without `omoConfig` in its observation refuses it.
+   */
+  readonly omoConfig: (machine: string) => Promise<QueryResults["q.omo.config"]>;
+  /**
+   * A lane's generation and live hc terminal as its runner verifies them now (`q.lane.web-terminal`), for the owner's
+   * web terminal writer; RUNNER_OUTDATED below WEB_MANUAL_PROTO, LANE_OP_FAILED with the runner's detail for a lane it
+   * did not start (an older runner refuses every lane that is not web-manual).
    */
   readonly webTerminal: (lane: LaneRef, expectedPane?: string) => Promise<WebTerminalAttestation>;
   // effects (durable commands)
@@ -122,6 +130,11 @@ export type LaneOps = {
   /** Passes the owner's answer to sign-in `job` on that machine's runner. */
   readonly toolAnswer: (machine: string, job: string, value: string) => Promise<void>;
   readonly toolCancel: (machine: string, job: string) => Promise<void>;
+  /**
+   * Sets one omo category's model in that machine's ~/.omo/omo.jsonc through its runner (`omo.config.set`), answered
+   * with the categories after the change; throws like `start` (an older runner: RUNNER_CMD_REJECTED unknown-type).
+   */
+  readonly omoConfigSet: (machine: string, body: Omit<SupervisorCommandBodies["omo.config.set"], "cmdId">) => Promise<CommandResults["omo.config.set"]>;
   /** Never throws: an unreachable runner and a failed result are "failed" (logged once per lane per minute); a timed-out or ambiguous result is "unconfirmed". */
   readonly send: (lane: LaneRef, text: string, opts?: SendOptions) => Promise<Delivery>;
   readonly pause: (lane: LaneRef, step?: "goal" | "stop" | "both") => Promise<CommandResults["lane.pause"]>;
@@ -177,6 +190,11 @@ const isProviderAccount = (v: unknown): boolean => isObj(v) && isStr(v.id) && is
   && (v.needsSignIn === undefined || listOf(v.needsSignIn, isStr));
 const isSignIn = (v: unknown): boolean => isObj(v) && (v.url === null || isStr(v.url)) && (v.ask === null || isStr(v.ask))
   && (v.options === null || listOf(v.options, isStr)) && isBool(v.secret);
+const isOmoCategory = (v: unknown): boolean => isObj(v) && isStr(v.category) && (v.model === null || isStr(v.model))
+  && (v.reasoning === null || isStr(v.reasoning)) && isNum(v.extraModels) && isBool(v.builtIn);
+/** A runner's OmoConfigView (omo-config.ts). */
+const isOmoConfig = (v: unknown): boolean => isObj(v) && isStr(v.where) && isBool(v.present) && (v.error === null || isStr(v.error))
+  && listOf(v.categories, isOmoCategory) && listOf(v.models, isStr) && (v.modelsError === null || isStr(v.modelsError));
 const isStartup = (v: unknown): boolean => isObj(v) && oneOf(["ok", "error", "unconfirmed"])(v.verdict) && isStr(v.detail);
 const isCheck = (v: unknown): boolean => isObj(v) && isStr(v.signal) && isBool(v.ok) && isStr(v.detail);
 const isWorktree = (v: unknown): boolean => isObj(v) && isStr(v.path) && isBool(v.exists);
@@ -186,7 +204,7 @@ const isTurn = (v: unknown): boolean => isObj(v) && isNum(v.gen) && isNum(v.stop
 
 /** A runner's lane DAG, checked by the rules the runner read the bridge's file with (lane-dag.ts parseLaneDag). */
 const isLaneDag = (v: unknown): boolean =>
-  isObj(v) && parseLaneDag(JSON.stringify({ v: LANE_DAG_VERSION, session: "", at: v.at, runs: v.runs })) !== undefined;
+  isObj(v) && parseLaneDag(JSON.stringify({ v: LANE_DAG_VERSION, session: "", at: v.at, runs: v.runs, tasks: v.tasks })) !== undefined;
 
 const QUERY_GUARDS: { readonly [T in QueryType]: (v: unknown) => boolean } = {
   "q.lane.dag": (v) => isObj(v) && Object.keys(v).every((k) => k === "dag") && (v.dag === undefined || isLaneDag(v.dag)),
@@ -205,10 +223,12 @@ const QUERY_GUARDS: { readonly [T in QueryType]: (v: unknown) => boolean } = {
     && (v.profiles === undefined || listOf(v.profiles, isStr))
     && (v.tools === undefined || (isObj(v.tools) && [v.tools.hc, v.tools.omo].every((t) => t === null || isStr(t))))
     && (v.toolJobs === undefined || v.toolJobs === true)
-    && (v.accounts === undefined || v.accounts === null || listOf(v.accounts, isProviderAccount)),
+    && (v.accounts === undefined || v.accounts === null || listOf(v.accounts, isProviderAccount))
+    && (v.omoConfig === undefined || v.omoConfig === true),
   "q.tool.job": (v) => isObj(v) && oneOf(["running", "succeeded", "failed", "cancelled"])(v.state) && isStr(v.log)
     && (v.exitCode === null || isNum(v.exitCode)) && (v.version === null || isStr(v.version))
     && (v.signIn === null || isSignIn(v.signIn)),
+  "q.omo.config": isOmoConfig,
   "q.lane.web-terminal": (v) => isObj(v) && Object.keys(v).every((k) => k === "gen" || k === "pane" || k === "terminalId")
     && Number.isSafeInteger(v.gen) && (v.gen as number) >= 0 && isStr(v.pane) && v.pane !== "" && isStr(v.terminalId) && v.terminalId !== "",
 };
@@ -232,6 +252,7 @@ export const RESULT_GUARDS: { readonly [T in DurableCommandType]: (v: unknown) =
   "tool.job": (v) => isObj(v) && isStr(v.command),
   "tool.answer": (v) => v === undefined || isObj(v),
   "tool.cancel": (v) => v === undefined || isObj(v),
+  "omo.config.set": isOmoConfig,
   "runner.upgrade": (v) => isObj(v) && isNum(v.received) && isBool(v.installed),
 };
 
@@ -373,6 +394,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
     },
     observeMachine: (machine, opts = {}) => query(machineRunner(machine), "q.machine.observe", opts.tools ? { tools: true } : {}),
     toolJobState: (machine, job) => query(machine, "q.tool.job", { job }),
+    omoConfig: (machine) => query(machine, "q.omo.config", {}),
     webTerminal: (lane, expectedPane) => query(runnerOf(lane), "q.lane.web-terminal", {
       key: lane.key, ...(expectedPane !== undefined ? { expectedPane } : {}),
     }),
@@ -380,6 +402,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
     runnerUpgrade: (machine, body) => effect(machine, "runner.upgrade", body),
     toolAnswer: async (machine, job, value) => { await effect(machine, "tool.answer", { job, value }); },
     toolCancel: async (machine, job) => { await effect(machine, "tool.cancel", { job }); },
+    omoConfigSet: (machine, body) => effect(machine, "omo.config.set", body),
 
     send: async (lane, text, opts = {}) => {
       const label = runnerOf(lane);
@@ -425,6 +448,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
     }, opts.cmdId),
     // Worktree checks are the supervisor's (q.lane.inspect before the close, D10), never the runner's.
     close: (lane, opts = {}) => effect(runnerOf(lane), "lane.close", { key: lane.key, worktreeChecks: false }, opts.cmdId),
+    worktreeJob: (lane) => remoteRunner(call, runnerOf(lane), { opKey: `worktree-install:${lane.key}`, name: "worktree-install" }),
     git: async (lane, op, opts = {}) => {
       const label = runnerOf(lane);
       let r;

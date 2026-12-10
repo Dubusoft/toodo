@@ -24,7 +24,7 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { useMessages } from "@/lib/i18n";
 import { useBackupStatus } from "@/lib/queries";
 import { devicesKey } from "@/lib/queries/keys";
-import { listDevices, signOutThisDevice } from "@/web/devices";
+import { listDevices, localizeDeviceLabel, signOutThisDevice } from "@/web/devices";
 import { useSupervisorNotice } from "@/web/host-status";
 import { useRemoteAccess } from "@/web/remote-access";
 import { forgetToken } from "@/web/session";
@@ -36,7 +36,8 @@ function useAccount() {
   const remote = useRemoteAccess(true);
   const devices = useQuery({ queryKey: devicesKey, queryFn: listDevices });
   const handle = remote.data && "handle" in remote.data ? remote.data.handle : null;
-  const device = devices.data?.find((entry) => entry.current)?.label ?? null;
+  const label = devices.data?.find((entry) => entry.current)?.label;
+  const device = label === undefined ? null : localizeDeviceLabel(label, m);
   return { name: handle ?? device ?? m.app.account.fallbackName, device: handle === null ? null : device };
 }
 
