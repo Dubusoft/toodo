@@ -486,6 +486,56 @@ describe("TaskList of a workspace", () => {
     measured.mockRestore();
   });
 
+  it("shows the older tasks loading indicator only while another page is loading", async () => {
+    const done = Array.from({ length: 100 }, (_, index) => task(index + 1, app, `Finished ${index + 1}`, { status: "done" }));
+    const older = Array.from({ length: 100 }, (_, index) => task(index - 99, app, `Finished ${index - 99}`, { status: "done" }));
+    let resolveOlder!: (result: ReturnType<typeof ok<Task[]>>) => void;
+    let rect = { top: 5000, bottom: 5032 };
+    const measured = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(() => rect as DOMRect);
+    renderTasks(app, done);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Done 100" }));
+    mocked.listTasks.mockImplementation(async (filter) => {
+      if (filter?.before != null) {
+        return new Promise((resolve) => {
+          resolveOlder = resolve;
+        });
+      }
+      return ok(listed(done, filter));
+    });
+    const list = screen.getByRole("list", { name: "Task list" });
+    const loader = list.parentElement!.querySelector(":scope > div > span[role=status]")!;
+    expect(loader).toBeEmptyDOMElement();
+    const page = document.documentElement;
+    let scrollTop = 500;
+    Object.defineProperty(page, "scrollTop", { configurable: true, get: () => scrollTop });
+    rect = { top: 600, bottom: 632 };
+    scrollTop = 560;
+    fireEvent.scroll(page);
+
+    await waitFor(() => expect(loader).toHaveTextContent("Loading older finished tasks..."));
+    expect(loader.parentElement!.querySelector('[aria-hidden="true"].shrink-0')).toBeInTheDocument();
+
+    resolveOlder(ok(older));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Done 200" })).toBeInTheDocument();
+      expect(loader).toBeEmptyDOMElement();
+      expect(loader.parentElement!.querySelector('[aria-hidden="true"].shrink-0')).toBeNull();
+    });
+    measured.mockRestore();
+    delete (page as { scrollTop?: number }).scrollTop;
+  });
+
+  it("does not mount the older tasks loader when there is no next page", async () => {
+    renderTasks(app, [task(1, app, "Finished 1", { status: "done" })]);
+    fireEvent.click(await screen.findByRole("button", { name: "Done 1" }));
+    expect(
+      screen.getByRole("list", { name: "Task list" }).parentElement!.querySelector(":scope > div > span[role=status]"),
+    ).toBeNull();
+  });
+
   it("marks agent auto-start on the row, filters by it and offers it for a new task while Dori is connected", async () => {
     vi.mocked(useDoriConnected).mockReturnValue(true);
     renderTasks(app, [task(3, app, "Write outline", { autopilot: true, autopilotAt: 1_794_441_600 }), task(4, app, "Draft summary")]);

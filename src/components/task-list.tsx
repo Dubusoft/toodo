@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Bot, Check, ChevronDown, CircleCheck, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Selector } from "@astryxdesign/core/Selector";
+import { Spinner } from "@astryxdesign/core/Spinner";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { ToggleButton, ToggleButtonGroup } from "@astryxdesign/core/ToggleButton";
 import { Button } from "@/components/button";
@@ -596,8 +597,8 @@ function scrollerOf(element: Element): Element {
  * plan, and loads the next page of them each time the user scrolls toward that edge while it is
  * on screen or close to it. Showing the finished tasks alone loads none, and a page coming in
  * between the rows on screen and the loader pushes it away until the user scrolls to it again,
- * so one move loads one page. After a failed page it waits for the user to try again, instead of
- * asking the server over and over.
+ * so one move loads one page. While a page loads, a spinner accompanies the status text. After a
+ * failed page it waits for the user to try again, instead of asking the server over and over.
  */
 function OlderTasksLoader({
   edge,
@@ -656,7 +657,8 @@ function OlderTasksLoader({
     };
   }, [edge]);
   return (
-    <div ref={loader} className="flex min-h-8 items-center gap-2 text-sm text-muted-foreground">
+    <div ref={loader} className="flex min-h-8 items-center gap-2 text-sm">
+      {loading && <Spinner aria-hidden className="shrink-0" />}
       <span role="status">{loading ? m.tasks.loadingOlder : ""}</span>
       {failed && !loading && (
         <>
