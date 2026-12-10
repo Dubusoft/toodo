@@ -196,8 +196,8 @@ All repository content (docs, code, comments, commits, PRs) is written in Englis
 
 ## Contributing
 
-Outside contributions are accepted under the [Contributor License Agreement](CLA.md).
-See [`CONTRIBUTING.md`](CONTRIBUTING.md) for how to sign it in a pull request.
+Contributions are welcome and are accepted under the MIT License, the project's own
+license. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for how to open a pull request.
 
 ## Sponsoring
 
@@ -208,17 +208,14 @@ If Toodo is useful to you, you can support its development through
 
 Copyright (C) 2026 dev-bokdong
 
-Toodo is licensed under the [GNU Affero General Public License v3.0 only](LICENSE)
-(`AGPL-3.0-only`). If you run a modified Toodo for users over a network, the AGPL requires
-you to offer those users the source of your modified version.
+Toodo is licensed under the [MIT License](LICENSE) (`MIT`).
 
-Versions released before this license change, up to and including v1.3.1, were released
-under the MIT License and remain available under it. Releases after v1.3.1 are
-`AGPL-3.0-only`.
+Releases up to and including v1.3.1 were MIT. Releases after v1.3.1 up to and including
+v2.0.0 were released under `AGPL-3.0-only` and remain available under it. Releases after
+v2.0.0 are MIT.
 
 The license covers the whole repository, `dori/` included. Dori mode was developed in the
 now archived [Dubusoft/dori-mode](https://github.com/Dubusoft/dori-mode) repository under
-the MIT License, which still applies to the code published there; in this repository it is
-`AGPL-3.0-only` like the rest of Toodo. Parts of it derive from YeonGyu Kim's MIT-licensed
+the MIT License. Parts of it derive from YeonGyu Kim's MIT-licensed
 Dori mode in [sisyphuslabs/dori-superagent](https://github.com/sisyphuslabs/dori-superagent);
 [`dori/NOTICE.md`](dori/NOTICE.md) keeps that copyright and permission notice.
