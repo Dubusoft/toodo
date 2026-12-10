@@ -7,6 +7,7 @@ import { TaskList, type ShownTask, type TaskDraft } from "@/components/task-list
 import { commands, type Task, type TaskId, type TaskListFilter, type Workspace } from "@/lib/bindings";
 import { apiRequest } from "@/web/session";
 import { useDoriConnected } from "@/components/dori-config-panel";
+import { queryKeys } from "@/lib/queries";
 
 vi.mock("@/lib/bindings", () => ({
   commands: {
@@ -147,6 +148,7 @@ function renderTasks(workspace: Workspace, tasks: Task[]) {
       <Page />
     </QueryClientProvider>,
   );
+  return queryClient;
 }
 
 beforeAll(() => {
@@ -188,6 +190,19 @@ describe("TaskList of a workspace", () => {
     mocked.listTaskRelations.mockResolvedValue(ok([]));
     mocked.listEffectiveGuidelines.mockResolvedValue(ok([]));
     vi.mocked(useDoriConnected).mockReturnValue(false);
+  });
+
+  it("enables Start when a prerequisite finishes without changing the dependent task", async () => {
+    const prerequisite = task(1, app, "Draft outline", { status: "in_progress" });
+    const dependent = task(2, app, "Publish outline", { dependsOn: [1] });
+    const tasks = [prerequisite, dependent];
+    const queryClient = renderTasks(app, tasks);
+
+    expect(await screen.findByRole("button", { name: "Start #2" })).toHaveAttribute("aria-disabled", "true");
+    tasks[0] = { ...prerequisite, status: "done", resolution: "completed" };
+    await act(() => queryClient.invalidateQueries({ queryKey: queryKeys.tasks }));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Start #2" })).not.toHaveAttribute("aria-disabled", "true"));
   });
 
   it("shows a message of the app instead of the error of a reply it could not read", async () => {
