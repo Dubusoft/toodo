@@ -1,5 +1,6 @@
 import { fill, useMessages } from "@/lib/i18n";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { replaceEqualDeep } from "@tanstack/react-query";
 import { Bot, Check, ChevronDown, CircleCheck, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Selector } from "@astryxdesign/core/Selector";
@@ -38,7 +39,7 @@ import {
   statusStyle,
   type TaskContext,
 } from "@/components/task-common";
-import { TaskRow } from "@/components/task-row";
+import { ListTaskGraph, TaskRow } from "@/components/task-row";
 import { useDoriConnected } from "@/components/dori-config-panel";
 import { TaskWithLane } from "@/components/lane-view";
 import { WorkspaceDetails } from "@/components/workspace-settings";
@@ -188,8 +189,18 @@ export function TaskList({
   const wide = !useNarrow(belowLg);
   // Done tasks are folded away until asked for, or while a search or filter is narrowing the list.
   const [doneShown, setDoneShown] = useState<boolean | null>(null);
-  // Kept while the tasks and workspaces are, so list rows given it can skip rendering again.
-  const context = useMemo(() => taskContext(allTasks.data, workspaces.data, m), [allTasks.data, workspaces.data, m]);
+  // The query shares raw pages, but shares the flattened result by array position. Older tasks
+  // shift those positions, so reuse unchanged task objects by ID at the list boundary.
+  const previousById = useRef<ReadonlyMap<TaskId, Task>>(new Map());
+  const stableTasks = useMemo(() => {
+    const previous = previousById.current;
+    return allTasks.data?.map((task) => replaceEqualDeep(previous.get(task.id), task));
+  }, [allTasks.data]);
+  const context = useMemo(() => taskContext(stableTasks, workspaces.data, m), [stableTasks, workspaces.data, m]);
+  useLayoutEffect(() => {
+    previousById.current = context.byId;
+  }, [context.byId]);
+  const graph = useMemo(() => ({ tasks: stableTasks ?? [], context }), [stableTasks, context]);
   // One function opens any row's details, whatever `setDetailId` the caller passed this render,
   // so the rows' props stay the same from one render to the next.
   const selectTask = useRef(setDetailId);
@@ -198,7 +209,7 @@ export function TaskList({
   });
   const showDetails = useCallback((id: TaskId) => selectTask.current(id), []);
   const tasks =
-    workspace === null ? allTasks.data : allTasks.data?.filter((task) => task.workspaceId === workspace.id);
+    workspace === null ? stableTasks : stableTasks?.filter((task) => task.workspaceId === workspace.id);
   // The plan sums estimates, so it is offered only once a loaded task has one, and a link to it
   // shows the timeline until then. While the tasks load, the view asked for stands.
   const planOffered = allTasks.data === undefined || allTasks.data.some((task) => task.estimate !== null);
@@ -264,21 +275,11 @@ export function TaskList({
       : taskFilter.statuses.some((status) => status === "done" || status === "not_adopted")
     : (doneShown ?? isFilterActive(activeFilter));
   useOlderTasksWhileShown(finishedShown);
-  const loadOlder =
-    finishedShown && allTasks.hasNextPage
+  const loadOlderOnTimeline =
+    showTimeline && finishedShown && allTasks.hasNextPage &&
+    !allTasks.isFetchingNextPage && !allTasks.isFetchNextPageError
       ? () => void allTasks.fetchNextPage({ cancelRefetch: false })
       : undefined;
-  // The list shows the newest work first, so older finished tasks go below it; the plan shows the
-  // oldest work first, so they go on top of it.
-  const olderLoader = (edge: "top" | "bottom") =>
-    loadOlder && (
-      <OlderTasksLoader
-        edge={edge}
-        loading={allTasks.isFetchingNextPage}
-        failed={allTasks.isFetchNextPageError}
-        onLoad={loadOlder}
-      />
-    );
   const shownTaskData = shownTask === null ? undefined : context.byId.get(shownTask.id);
   // The filters a shown task cleared to come into view, and what it left in their place:
   // closing its details puts them back, unless the user changed them while the details were open.
@@ -350,7 +351,7 @@ export function TaskList({
   const doneListed = doneShown ?? isFilterActive(activeFilter);
   const readyOnly = taskFilter.statuses.length === 1 && taskFilter.statuses[0] === "ready";
   const ordered = readyOnly
-    ? unblocksOrder(filtered ?? [], allTasks.data ?? [])
+    ? unblocksOrder(filtered ?? [], graph.tasks)
     : timelineOrder(filtered ?? [], Date.now() / 1000).reverse();
   const doneCount = ordered.filter(finished).length;
   const listed = doneListed ? ordered : ordered.filter((task) => !finished(task));
@@ -486,12 +487,13 @@ export function TaskList({
             <>
             {showPlan ? (
               <>
-                {olderLoader("top")}
+                {finishedShown && <OlderTasksLoader edge="top" />}
                 <PlanView tasks={timelineTasks} onShowTask={setDetailId} />
               </>
             ) : (
             // The bottom padding lets the last row scroll clear of the floating chat button. On a phone the
             // top margin leaves the touch areas of the filter row and the Done toggle their full 44px.
+            <ListTaskGraph.Provider value={graph}>
             <div role="region" aria-label={m.tasks.region} className="flex flex-col gap-4 pb-14 max-md:mt-2">
               {numbered && (
                 <section aria-label={m.tasks.numberMatch} className="flex flex-col gap-2">
@@ -501,8 +503,9 @@ export function TaskList({
                   <ul aria-label={m.tasks.numberMatch} className="flex flex-col divide-y rounded-xl border bg-card shadow-xs">
                     <TaskRow
                       task={numbered}
-                      tasks={allTasks.data}
+                      tasks={graph.tasks}
                       context={context}
+                      doriConnected={doriConnected}
                       showWorkspace={workspace === null || numbered.workspaceId !== workspace.id}
                       onShowDetails={showDetails}
                     />
@@ -533,16 +536,18 @@ export function TaskList({
                     <TaskRow
                       key={task.id}
                       task={task}
-                      tasks={allTasks.data}
+                      tasks={graph.tasks}
                       context={context}
+                      doriConnected={doriConnected}
                       showWorkspace={workspace === null}
                       onShowDetails={showDetails}
                     />
                   ))}
                 </ul>
               )}
-              {olderLoader("bottom")}
+              {finishedShown && <OlderTasksLoader edge="bottom" />}
             </div>
+            </ListTaskGraph.Provider>
             )}
               {detailsOpen && <TaskDetails task={context.byId.get(detailId)!} tasks={allTasks.data ?? []} context={context} onSelect={setDetailId} />}
             </>
@@ -567,8 +572,8 @@ export function TaskList({
                   shownTaskId={shownTask?.id ?? null}
                   searchMatchId={numbered?.id}
                   onTaskShown={() => onTaskShown?.()}
-                  onNearPast={allTasks.isFetchingNextPage || allTasks.isFetchNextPageError ? undefined : loadOlder}
-                  loadingPast={loadOlder === undefined ? undefined : allTasks.isFetchingNextPage}
+                  onNearPast={loadOlderOnTimeline}
+                  loadingPast={finishedShown && allTasks.hasNextPage ? allTasks.isFetchingNextPage : undefined}
                   renderDetail={(selected, navigation) => (
                     <TaskWithLane key={selected.id} task={selected.id}>
                       <TaskRow
@@ -609,7 +614,21 @@ function scrollerOf(element: Element): Element {
  * so one move loads one page. While a page loads, a spinner accompanies the status text. After a
  * failed page it waits for the user to try again, instead of asking the server over and over.
  */
-function OlderTasksLoader({
+function OlderTasksLoader({ edge }: { readonly edge: "top" | "bottom" }) {
+  // Pending-page notifications only drive the loader, not the rows above or below it.
+  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = useTasks();
+  if (!hasNextPage) return null;
+  return (
+    <OlderTasksSentinel
+      edge={edge}
+      loading={isFetchingNextPage}
+      failed={isFetchNextPageError}
+      onLoad={() => void fetchNextPage({ cancelRefetch: false })}
+    />
+  );
+}
+
+function OlderTasksSentinel({
   edge,
   loading,
   failed,

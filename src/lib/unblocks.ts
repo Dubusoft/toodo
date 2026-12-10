@@ -68,7 +68,15 @@ const shared = new WeakMap<readonly GraphTask[], (id: number) => Unblocks>();
 export function sharedUnblocksOf(tasks: readonly GraphTask[]): (id: number) => Unblocks {
   let unblocks = shared.get(tasks);
   if (unblocks === undefined) {
-    unblocks = unblocksOf(tasks);
+    const calculate = unblocksOf(tasks);
+    const results = new Map<number, Unblocks>();
+    unblocks = (id) => {
+      const cached = results.get(id);
+      if (cached !== undefined) return cached;
+      const result = calculate(id);
+      results.set(id, result);
+      return result;
+    };
     shared.set(tasks, unblocks);
   }
   return unblocks;

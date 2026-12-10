@@ -1,7 +1,7 @@
 import { errorMessage } from "@/lib/error-messages";
 import { useI18n } from "@/lib/i18n";
 import { serverText } from "@/lib/server-text";
-import { lazy, memo, Suspense, useState } from "react";
+import { createContext, lazy, memo, Suspense, useContext, useState } from "react";
 import { AlarmClock, AlarmClockOff, Check, CircleSlash, Flag, GitMerge, PanelRight, Pause, Pencil, Play, RotateCcw, StickyNote, Trash2, X } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Selector } from "@astryxdesign/core/Selector";
@@ -56,7 +56,6 @@ import {
   Markdown,
 } from "@/components/task-common";
 import { TaskEditForm } from "@/components/task-edit-form";
-import { useDoriConnected } from "@/components/dori-config-panel";
 import { ConcludeForm, ReopenForm, OutcomeForm, ShippedByForm, CompletionNote } from "@/components/task-outcome-forms";
 import { TaskIssue } from "@/components/task-issue";
 import { WaitForm, waitLabel } from "@/components/task-wait";
@@ -77,6 +76,67 @@ const TaskWorkspace = lazy(() => taskDetails().then((module) => ({ default: modu
 /** Statuses whose task is not being worked on, so it can be deleted. */
 const deletableStatuses: TaskStatus[] = ["planned", "done"];
 
+type TaskGraphProps = {
+  readonly tasks: Task[];
+  readonly context: TaskContext;
+};
+
+/** The shipped-by picker is the only list-row child that needs to follow the whole task graph. */
+export const ListTaskGraph = createContext<TaskGraphProps | null>(null);
+
+function LiveShippedByForm({ task, onDone, fallback }: {
+  readonly task: Task;
+  readonly onDone: () => void;
+  readonly fallback: TaskGraphProps;
+}) {
+  const graph = useContext(ListTaskGraph) ?? fallback;
+  return <ShippedByForm task={task} tasks={graph.tasks} context={graph.context} onDone={onDone} />;
+}
+
+type TaskRowProps = TaskGraphProps & {
+  readonly task: Task;
+  readonly showWorkspace: boolean;
+  readonly doriConnected?: boolean;
+  /** Shown on its own, as in the details sheet: nothing is cut off and fields are labeled. */
+  readonly detailed?: boolean;
+  /** Opens another task in the sheet; lets related-task chips jump to their task. */
+  readonly navigation?: SheetNavigation;
+  /** Opens the named task's details, including when a manual lane starts. */
+  readonly onShowDetails?: (id: TaskId) => void;
+};
+
+function sameTaskRow(a: TaskRowProps, b: TaskRowProps): boolean {
+  const { task } = a;
+  if (
+    task !== b.task || a.showWorkspace !== b.showWorkspace ||
+    a.doriConnected !== b.doriConnected || a.detailed !== b.detailed ||
+    a.navigation !== b.navigation || a.onShowDetails !== b.onShowDetails
+  ) return false;
+
+  if (a.context === b.context && a.tasks === b.tasks) return true;
+  if (a.detailed) return false;
+
+  // List status, blocker and waiting labels only read direct prerequisites and their
+  // workspace names. The ready badge additionally reads the transitive unblocks summary;
+  // the shipped-by picker follows the full graph independently while it's open.
+  if (a.showWorkspace && a.context.workspaceName(task.workspaceId) !== b.context.workspaceName(task.workspaceId)) {
+    return false;
+  }
+  if (task.status !== "planned") return true;
+  for (const id of task.dependsOn) {
+    const prerequisite = a.context.byId.get(id);
+    if (prerequisite !== b.context.byId.get(id)) return false;
+    if (prerequisite !== undefined && prerequisite.workspaceId !== task.workspaceId &&
+      a.context.workspaceName(prerequisite.workspaceId) !== b.context.workspaceName(prerequisite.workspaceId)) {
+      return false;
+    }
+  }
+  if (a.tasks === b.tasks || shownStatus(task, b.context.byId) !== "ready") return true;
+  const before = sharedUnblocksOf(a.tasks)(task.id);
+  const after = sharedUnblocksOf(b.tasks)(task.id);
+  return before.count === after.count && before.due === after.due && before.dueTask === after.dueTask;
+}
+
 /**
  * A task as a row of the list, or `detailed` on its own in the details sheet. A list renders
  * thousands of them, so a row whose props are unchanged skips rendering again with its list.
@@ -86,28 +146,12 @@ export const TaskRow = memo(function TaskRow({
   tasks,
   context,
   showWorkspace,
+  doriConnected = false,
   detailed = false,
   navigation,
   onShowDetails,
-}: {
-  task: Task;
-  /** Tasks of every workspace; any of them can become a prerequisite. */
-  tasks: Task[];
-  context: TaskContext;
-  showWorkspace: boolean;
-  /** Shown on its own, as in the details sheet: nothing is cut off and fields are labeled. */
-  detailed?: boolean;
-  /** Opens another task in the sheet; lets related-task chips jump to their task. */
-  navigation?: SheetNavigation;
-  /**
-   * Opens the details sheet of the task with this ID; rows show only a summary. Starting a manual
-   * lane opens it too. It takes the ID so a list can hand every row the same function.
-   */
-  onShowDetails?: (id: TaskId) => void;
-}) {
+}: TaskRowProps) {
   const { m, locale } = useI18n();
-  // The agent auto-start mark matters only while Dori can act on it.
-  const doriConnected = useDoriConnected() === true;
   const startTask = useStartTask(task.id);
   const completeTask = useCompleteTask();
   const pauseTask = usePauseTask();
@@ -170,7 +214,7 @@ export const TaskRow = memo(function TaskRow({
   // check walks the whole graph for each task, so list rows skip it.
   const candidates = detailed ? tasks.filter((other) => canAddDependency(tasks, other.id, task.id)) : [];
   // Candidates grouped by workspace, the task's own workspace first.
-  const candidateGroups = [...new Set([task.workspaceId, ...candidates.map((other) => other.workspaceId)])]
+  const candidateGroups = candidates.length === 0 ? [] : [...new Set([task.workspaceId, ...candidates.map((other) => other.workspaceId)])]
     .map((workspaceId) => ({
       workspaceId,
       tasks: candidates.filter((other) => other.workspaceId === workspaceId),
@@ -710,7 +754,7 @@ export const TaskRow = memo(function TaskRow({
         />
       )}
       {correcting === "shipped" && !editing && (
-        <ShippedByForm task={task} tasks={tasks} context={context} onDone={() => setCorrecting(null)} />
+        <LiveShippedByForm task={task} fallback={{ tasks, context }} onDone={() => setCorrecting(null)} />
       )}
       {correcting === "outcome" && !editing && <OutcomeForm task={task} onDone={() => setCorrecting(null)} />}
       {correcting === "reopen" && !editing && (
@@ -758,4 +802,4 @@ export const TaskRow = memo(function TaskRow({
       )}
     </li>
   );
-});
+}, sameTaskRow);
