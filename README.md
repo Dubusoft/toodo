@@ -211,8 +211,8 @@ Copyright (C) 2026 dev-bokdong
 Toodo is licensed under the [MIT License](LICENSE) (`MIT`).
 
 Releases up to and including v1.3.1 were MIT. Releases after v1.3.1 up to and including
-v2.0.0 were released under `AGPL-3.0-only` and remain available under it. Releases after
-v2.0.0 are MIT.
+v2.0.1 were released under `AGPL-3.0-only` and remain available under it. Releases after
+v2.0.1 are MIT.
 
 The license covers the whole repository, `dori/` included. Dori mode was developed in the
 now archived [Dubusoft/dori-mode](https://github.com/Dubusoft/dori-mode) repository under
