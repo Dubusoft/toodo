@@ -112,7 +112,7 @@ const harness = (initial = task(), attempt = 1) => {
       const row = ops.get(`toodo:12/autopilot-${placed.plan.check.verdict.ok ? "admit" : "hold"}/${attempt}`)!;
       expect(row.state).toBe("attempted");
       expect(JSON.parse(row.data!).input.key).toBe(autopilotLaneKey(12, attempt));
-      expect(JSON.parse(row.data!).base).toBe(facts ? repoBase(facts) : "dev");
+      expect(JSON.parse(row.data!).base).toBe(current.refs.find((r) => r.startsWith("base:"))?.slice("base:".length) ?? (facts ? repoBase(facts) : "dev"));
       if (!placed.plan.check.verdict.ok) {
         const queue = enqueueLaunch(dir, { ...input, mode: undefined, queuedAt: new Date(T0).toISOString(), reasons: ["no room"] });
         return { kind: "held", target: placed.target, verdict: placed.plan.check.verdict, queued: queue.length };
@@ -258,6 +258,22 @@ test("a repo that has the merge base still refuses a merge base other than the C
   h.repoFacts(facts({}));
   expect(await runExecutor({ ...h.fresh(), ciMergeBase: "main" }, [12])).toEqual([{ taskId: 12, kind: "review", reasons: ["merge-base-mismatch"] }]);
   expect(store.list()).toEqual([]);
+});
+
+test("a task that names a feature base plans and launches from it, not merge-base-mismatch", async () => {
+  const h = harness(task({ refs: ["owner:discord:c/m", "repo:owner/repo", "base:feature/x"] }));
+  h.repoFacts(facts({}));
+  expect(await runExecutor({ ...h.fresh(), ciMergeBase: "main" }, [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
+  expect(h.worktrees).toEqual([{ repo: "owner/repo", base: "origin/feature/x" }]);
+  expect(JSON.parse(row("execute").data!).contract).toMatchObject({ base: "feature/x" });
+  expect([...h.files.values()][0]).toContain("origin/feature/x에서 브랜치 autopilot/12를 만들어 feature/x 브랜치로 PR을 연다");
+});
+
+test("a repo without the merge base launches a task that names develop from origin/develop", async () => {
+  const h = harness(task({ refs: ["owner:discord:c/m", "repo:owner/repo", "base:develop"] }));
+  h.repoFacts(facts({ defaultBranch: "main", hasMergeBase: false }));
+  expect(await runExecutor({ ...h.fresh(), ciMergeBase: "main" }, [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
+  expect(h.worktrees).toEqual([{ repo: "owner/repo", base: "origin/develop" }]);
 });
 
 test("unreadable repo facts keep the configured base", async () => {
