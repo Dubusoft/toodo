@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
 import type { FitViewOptions } from "@xyflow/react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { LaneDag } from "@/components/lane-dag";
@@ -123,6 +123,32 @@ const header = () => within(screen.getByRole("heading", { name: "Workflow" }).pa
 
 /** What the graph asked React Flow to fit: its first fit, as the `fitViewOptions` it was drawn with, and each later fit. */
 const fits = vi.hoisted(() => ({ first: [] as FitViewOptions[], later: [] as FitViewOptions[] }));
+
+/** A fit as the graph asks for it: to `nodes`, or the whole graph, with a margin, within a zoom of 0.5 to 1. */
+const fitTo = (nodes?: { id: string }[]) => ({ padding: 0.1, nodes, minZoom: 0.5, maxZoom: 1 });
+
+/** The scale React Flow draws the graph at. */
+const zoomOf = () => Number(/scale\(([\d.]+)\)/.exec(document.querySelector<HTMLElement>(".react-flow__viewport")!.style.transform)![1]);
+
+/**
+ * Drags the mouse `dx` pixels across `pane`, and lets the moment after it pass. React Flow follows a drag on the window
+ * its press came from (`view`), which jsdom takes from no test's event, so it is set on each; and it swallows the
+ * page's clicks after a drag until a timer of no delay runs, which would swallow the clicks of the tests that follow.
+ */
+function drag(pane: Element, dx: number) {
+  const view = document.defaultView!;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    for (const [target, type, clientX] of [[pane, "mouseDown", 0], [view, "mouseMove", dx], [view, "mouseUp", dx]] as const) {
+      const event = createEvent[type](target, { clientX });
+      Object.defineProperty(event, "view", { value: view });
+      fireEvent(target, event);
+    }
+    vi.runOnlyPendingTimers();
+  } finally {
+    vi.useRealTimers();
+  }
+}
 
 // jsdom cannot pan or zoom, so the viewport is not drawn: the tests read what the graph asks React Flow for instead.
 vi.mock("@xyflow/react", async (importOriginal) => {
@@ -307,6 +333,52 @@ describe("LaneDag", () => {
     expect(panelHeight()).toBe(480);
   });
 
+  it("groups buttons that zoom the graph in and out and fit it, outside the drawing a screen reader skips", () => {
+    render(<LaneDag dag={{ at: Date.now(), runs: [shipping] }} />);
+    const zoom = screen.getByRole("group", { name: "Zoom" });
+
+    for (const name of ["Zoom in", "Zoom out", "Fit to view"]) expect(within(zoom).getByRole("button", { name })).toBeEnabled();
+    expect(zoom.closest("[aria-hidden]")).toBeNull();
+  });
+
+  it("holds the zoom the user chose with the buttons through the lane's updates, until they fit the view again", () => {
+    const { rerender } = render(<LaneDag dag={{ at: Date.now(), runs: [chain(4, 1)] }} />);
+    const fitted = fits.later.length;
+
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    rerender(<LaneDag dag={{ at: Date.now(), runs: [chain(4, 2)] }} />);
+
+    // The run moved on a step, which fits the view again unless the user zoomed it.
+    expect(fits.later).toHaveLength(fitted);
+
+    fireEvent.click(screen.getByRole("button", { name: "Fit to view" }));
+    rerender(<LaneDag dag={{ at: Date.now(), runs: [chain(4, 3)] }} />);
+
+    // The button's fit, and the next step's.
+    expect(fits.later).toHaveLength(fitted + 2);
+  });
+
+  it("holds a zoom the user pinched to as well, but not a pan", () => {
+    const { rerender } = render(<LaneDag dag={{ at: Date.now(), runs: [chain(4, 1)] }} />);
+    const pane = document.querySelector(".react-flow__pane")!;
+    const fitted = fits.later.length;
+    const zoom = zoomOf();
+
+    drag(pane, 50);
+    rerender(<LaneDag dag={{ at: Date.now(), runs: [chain(4, 2)] }} />);
+
+    // The drag panned the view at its zoom, and the next step fit it again.
+    expect(zoomOf()).toBe(zoom);
+    expect(fits.later).toHaveLength(fitted + 1);
+
+    // A trackpad's pinch arrives as the wheel with Ctrl held.
+    fireEvent.wheel(pane, { ctrlKey: true, deltaY: -50 });
+    rerender(<LaneDag dag={{ at: Date.now(), runs: [chain(4, 3)] }} />);
+
+    expect(zoomOf()).toBeGreaterThan(zoom);
+    expect(fits.later).toHaveLength(fitted + 1);
+  });
+
   describe("in a 375 pixel panel", () => {
     // jsdom lays nothing out: give the panel the width of a phone.
     const narrow = () => vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(375);
@@ -315,39 +387,39 @@ describe("LaneDag", () => {
       narrow();
       const { rerender } = render(<LaneDag dag={{ at: Date.now(), runs: [chain(8, 5)] }} />);
 
-      expect(fits.first.at(-1)).toEqual({ padding: 0.1, nodes: [{ id: "wave:0:5" }] });
+      expect(fits.first.at(-1)).toEqual(fitTo([{ id: "wave:0:5" }]));
 
       rerender(<LaneDag dag={{ at: Date.now(), runs: [chain(8, 6)] }} />);
 
-      expect(fits.later.at(-1)).toMatchObject({ padding: 0.1, nodes: [{ id: "wave:0:6" }] });
+      expect(fits.later.at(-1)).toMatchObject(fitTo([{ id: "wave:0:6" }]));
     });
 
     it("fits every wave the run in focus is working on", () => {
       narrow();
       render(<LaneDag dag={{ at: Date.now(), runs: [probe, overlapping] }} />);
 
-      expect(fits.first.at(-1)).toEqual({ padding: 0.1, nodes: [{ id: "wave:1:1" }, { id: "wave:1:2" }] });
+      expect(fits.first.at(-1)).toEqual(fitTo([{ id: "wave:1:1" }, { id: "wave:1:2" }]));
     });
 
     it("fits the whole graph when it fits the panel", () => {
       narrow();
       render(<LaneDag dag={{ at: Date.now(), runs: [chain(2, 1)] }} />);
 
-      expect(fits.first.at(-1)).toEqual({ padding: 0.1, nodes: undefined });
+      expect(fits.first.at(-1)).toEqual(fitTo());
     });
 
     it("fits the newest run's box when no run is running or paused and the graph is wider than the panel", () => {
       narrow();
       render(<LaneDag dag={{ at: Date.now(), runs: [probe, { ...probe, runId: "dag_6" }] }} />);
 
-      expect(fits.first.at(-1)).toEqual({ padding: 0.1, nodes: [{ id: "run:1" }] });
+      expect(fits.first.at(-1)).toEqual(fitTo([{ id: "run:1" }]));
     });
 
     it("keeps the wave the run is at in focus beside the lane's subagents", () => {
       narrow();
       render(<LaneDag dag={{ at: Date.now(), runs: [chain(8, 5)], tasks: [{ id: "st_1", state: "running" }] }} />);
 
-      expect(fits.first.at(-1)).toEqual({ padding: 0.1, nodes: [{ id: "wave:0:5" }] });
+      expect(fits.first.at(-1)).toEqual(fitTo([{ id: "wave:0:5" }]));
     });
 
     it("fits the subagents' box when the lane has no runs and the graph is wider than the panel", () => {
@@ -355,7 +427,18 @@ describe("LaneDag", () => {
       const tasks = Array.from({ length: 9 }, (_, index) => ({ id: `st_${index + 1}`, state: "running" }));
       render(<LaneDag dag={{ at: Date.now(), runs: [], tasks }} />);
 
-      expect(fits.first.at(-1)).toEqual({ padding: 0.1, nodes: [{ id: "subagents" }] });
+      expect(fits.first.at(-1)).toEqual(fitTo([{ id: "subagents" }]));
+    });
+
+    it("fits the wave the run is at again when the fit button is pressed", () => {
+      narrow();
+      render(<LaneDag dag={{ at: Date.now(), runs: [chain(8, 5)] }} />);
+      const fitted = fits.later.length;
+
+      fireEvent.click(screen.getByRole("button", { name: "Fit to view" }));
+
+      expect(fits.later).toHaveLength(fitted + 1);
+      expect(fits.later.at(-1)).toMatchObject(fitTo([{ id: "wave:0:5" }]));
     });
   });
 

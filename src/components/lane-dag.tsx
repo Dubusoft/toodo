@@ -1,4 +1,5 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import {
   Ban,
   Bot,
@@ -10,12 +11,17 @@ import {
   Clock,
   LoaderCircle,
   Lock,
+  Scan,
   SkipForward,
+  ZoomIn,
+  ZoomOut,
   type LucideIcon,
 } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
+import { ButtonGroup } from "@astryxdesign/core/ButtonGroup";
 import { Handle, MarkerType, Position, ReactFlow, useReactFlow, useStore, type Edge, type Node, type NodeProps } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
+import { IconButton } from "@/components/button";
 import { Collapse, CollapseChevron } from "@/components/collapse";
 import { headingToggle, MaximizeButton, usePanelControl, type PanelControl } from "@/components/lane-view";
 import { age, useNow } from "@/components/supervisor-status-panel";
@@ -108,6 +114,14 @@ const RUN_LABEL_GAP = 4;
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 1;
 const FIT_PADDING = 0.1;
+/**
+ * The zoom the user may take the graph to with its zoom buttons or a pinch (`ZoomControls`): further out than a fit
+ * goes, to take in a wide graph whole, and further in, to read a box's small text.
+ */
+const MIN_USER_ZOOM = 0.2;
+const MAX_USER_ZOOM = 2;
+/** A zoom button, as large as a fingertip on a phone. */
+const ZOOM_BUTTON = "max-md:min-h-11 max-md:min-w-11";
 /**
  * The least and the most height of the graph's panel, in pixels: room for one row of steps, and a limit past which a
  * tall graph is drawn smaller rather than push the lane's terminal below it out of view. A panel that fills the room it
@@ -1264,12 +1278,32 @@ function focusOf(layout: GraphLayout, width: number): { id: string }[] | undefin
 }
 
 /**
+ * How the graph is fitted to `nodes`, those in focus or the whole graph (`focusOf`): with the margin around them, and
+ * within the zoom of a fit (`MIN_ZOOM`, `MAX_ZOOM`), however far the user may zoom (`MIN_USER_ZOOM`, `MAX_USER_ZOOM`).
+ */
+function fitOptions(nodes: { id: string }[] | undefined) {
+  return { padding: FIT_PADDING, nodes, minZoom: MIN_ZOOM, maxZoom: MAX_ZOOM };
+}
+
+/**
  * Fits the graph to its panel again when a run or a subagent comes or goes or a step moves, the panel changes size, or
  * the nodes in focus change, the view moving there as the timeline pans. The waves a run is working on change, and
  * another run comes into focus, without any step moving, so `focus` names the nodes in focus (or is empty for the whole
- * graph) to refit then. The first fit is React Flow's own, drawn before the first paint.
+ * graph) to refit then. The first fit is React Flow's own, drawn before the first paint. Once the user has zoomed
+ * (`held`), it fits nothing, so that the lane's live updates do not snap their zoom back, until they fit the view again
+ * (`ZoomControls`).
  */
-function FitOnChange({ layout, focus, nodes }: { layout: string; focus: string; nodes: { id: string }[] | undefined }) {
+function FitOnChange({
+  layout,
+  focus,
+  nodes,
+  held,
+}: {
+  layout: string;
+  focus: string;
+  nodes: { id: string }[] | undefined;
+  held: RefObject<boolean>;
+}) {
   const { fitView } = useReactFlow();
   const width = useStore((state) => state.width);
   const height = useStore((state) => state.height);
@@ -1279,9 +1313,37 @@ function FitOnChange({ layout, focus, nodes }: { layout: string; focus: string; 
       first.current = false;
       return;
     }
-    void fitView({ padding: FIT_PADDING, nodes, duration: panDuration() });
+    if (!held.current) void fitView({ ...fitOptions(nodes), duration: panDuration() });
   }, [layout, width, height, focus]);
   return null;
+}
+
+/**
+ * The buttons that zoom the graph in and out and fit it to its panel again, a group drawn in `host`, the panel's top
+ * right corner, through a portal: outside the graph, which screen readers skip, yet within React Flow's context.
+ * Zooming holds the zoom the user chose (`held`) against the fits that follow the lane's live updates (`FitOnChange`);
+ * fitting the view as those fits do, to `nodes` (`focusOf`), lets them fit it again. None of them changes data
+ * (`changesData`), so they stay enabled while the server is unreachable.
+ */
+function ZoomControls({ host, nodes, held }: { host: HTMLElement; nodes: { id: string }[] | undefined; held: RefObject<boolean> }) {
+  const t = useMessages().details.lane.dag;
+  const { zoomIn, zoomOut, fitView } = useReactFlow();
+  const zoom = (by: typeof zoomIn) => () => {
+    held.current = true;
+    void by({ duration: panDuration() });
+  };
+  const fit = () => {
+    held.current = false;
+    void fitView({ ...fitOptions(nodes), duration: panDuration() });
+  };
+  return createPortal(
+    <ButtonGroup label={t.zoom} size="sm" elevation="low">
+      <IconButton label={t.zoomIn} tooltip={t.zoomIn} icon={<ZoomIn />} className={ZOOM_BUTTON} onClick={zoom(zoomIn)} />
+      <IconButton label={t.zoomOut} tooltip={t.zoomOut} icon={<ZoomOut />} className={ZOOM_BUTTON} onClick={zoom(zoomOut)} />
+      <IconButton label={t.fitView} tooltip={t.fitView} icon={<Scan />} className={ZOOM_BUTTON} onClick={fit} />
+    </ButtonGroup>,
+    host,
+  );
 }
 
 /**
@@ -1315,13 +1377,25 @@ function panelHeight(layout: GraphLayout, width: number, focus?: { id: string }[
  * need to fit its width (`panelHeight` of them), whatever else shares the room, so their boxes are drawn as large as
  * the panel's width lets them be, rather than small between empty margins; what does not fit then scrolls with the
  * room. React Flow draws the graph read-only: nothing is dragged, connected, selected, or deleted, and dragging pans
- * the view. The graph is drawn for the eye: a screen reader cannot read inside React Flow's application role, so a
- * list for each run that it reads says the same of the run's steps, a list of the subagents says the same of them,
- * and the line above the graph says which waves the run in focus is working on.
+ * the view. Buttons at the panel's top right zoom the view in and out, as a pinch does, from `MIN_USER_ZOOM` to
+ * `MAX_USER_ZOOM`, past the zoom a fit keeps to, and fit it again (`ZoomControls`); a zoom the user chose holds until
+ * they fit the view again (`FitOnChange`), while the wheel alone scrolls past the graph. The graph is drawn for the
+ * eye: a screen reader cannot read inside React Flow's application role, so a list for each run that it reads says the
+ * same of the run's steps, a list of the subagents says the same of them, and the line above the graph says which
+ * waves the run in focus is working on.
  */
 function LaneGraph({ id, layout, fill }: { id: string; layout: GraphLayout; fill: boolean }) {
   const { dag: t, subagents: s } = useMessages().details.lane;
   const box = useRef<HTMLDivElement>(null);
+  // The panel's top right corner, where the zoom buttons are drawn (`ZoomControls`): the top of a panel taller than the
+  // window's body is in view until the body is scrolled, its bottom only after. It lays the app's background under the
+  // buttons, whose own fill would let the graph show through.
+  const [zoomHost, setZoomHost] = useState<HTMLDivElement | null>(null);
+  // Whether the user has zoomed the view, which holds their zoom until they fit the view again, and the zoom the view
+  // had when their latest gesture started: a gesture that leaves it at another zoom was a pinch, and holds it, while a
+  // drag only pans, and leaves the view to be fitted as before.
+  const held = useRef(false);
+  const gestureZoom = useRef(0);
   // The panel's width, read before the first paint so that React Flow draws the graph fitted from the start, and again
   // whenever the panel changes size; its height follows from it, unless the panel fills its room: CSS sets the height
   // of such a panel, read with its width (`roomHeight`).
@@ -1363,9 +1437,9 @@ function LaneGraph({ id, layout, fill }: { id: string; layout: GraphLayout; fill
             width={width}
             height={height}
             fitView
-            fitViewOptions={{ padding: FIT_PADDING, nodes: focus }}
-            minZoom={MIN_ZOOM}
-            maxZoom={MAX_ZOOM}
+            fitViewOptions={fitOptions(focus)}
+            minZoom={MIN_USER_ZOOM}
+            maxZoom={MAX_USER_ZOOM}
             nodesDraggable={false}
             nodesConnectable={false}
             nodesFocusable={false}
@@ -1375,13 +1449,27 @@ function LaneGraph({ id, layout, fill }: { id: string; layout: GraphLayout; fill
             deleteKeyCode={null}
             selectionKeyCode={null}
             multiSelectionKeyCode={null}
-            // The wheel scrolls the lane's view past the graph, as it would past a picture.
+            // The wheel scrolls the lane's view past the graph, as it would past a picture. A pinch zooms it
+            // (`zoomOnPinch`), and so does the wheel with Ctrl held, as a trackpad's pinch arrives.
             zoomOnScroll={false}
             zoomOnDoubleClick={false}
             preventScrolling={false}
             proOptions={{ hideAttribution: true }}
+            // A gesture of the user's comes with its event; a fit, or a zoom button's zoom, with none.
+            onMoveStart={(event, { zoom }) => {
+              if (event !== null) gestureZoom.current = zoom;
+            }}
+            onMove={(event, { zoom }) => {
+              if (event !== null && zoom !== gestureZoom.current) held.current = true;
+            }}
           >
-            <FitOnChange layout={layout.key} focus={focus?.map((node) => node.id).join(",") ?? ""} nodes={focus} />
+            <FitOnChange
+              layout={layout.key}
+              focus={focus?.map((node) => node.id).join(",") ?? ""}
+              nodes={focus}
+              held={held}
+            />
+            {zoomHost !== null && <ZoomControls host={zoomHost} nodes={focus} held={held} />}
           </ReactFlow>
         )}
       </div>
@@ -1399,6 +1487,7 @@ function LaneGraph({ id, layout, fill }: { id: string; layout: GraphLayout; fill
           ))}
         </ol>
       )}
+      <div ref={setZoomHost} className="absolute end-2 top-2 flex rounded-lg bg-background" />
     </div>
   );
 }
@@ -1443,8 +1532,9 @@ function HeadingEnd({ control, label, children }: { control: PanelControl | null
  * and progress of the run in focus, the newest one running or paused, else the newest, which of its waves it is
  * working on when it has more than one, and how long ago the lane reported its workflow; when the graph is wider than
  * its panel, those waves, or that run's box, are kept in view. With no runs, the line says how many of the subagents
- * run, out of how many, instead, and their box is kept in view. The graph folds away under its heading, which keeps
- * that line.
+ * run, out of how many, instead, and their box is kept in view. The user may zoom the graph with the buttons at its
+ * top right or a pinch, a zoom that holds through the lane's live updates until they fit the view again. The graph
+ * folds away under its heading, which keeps that line.
  * Like the lane's terminal beside it (`ScreenSection` in `lane-view.tsx`), the workflow is one window: a bordered box
  * whose title bar holds that heading's line over the graph. It keeps the app's theme rather than the terminal's dark
  * one, so the graph's boxes and badges read as they do elsewhere in the app. Given less height than the graph needs,
