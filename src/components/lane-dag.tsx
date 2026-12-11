@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import {
+  ArrowRight,
   Ban,
   Bot,
   Circle,
@@ -19,7 +20,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { ButtonGroup } from "@astryxdesign/core/ButtonGroup";
-import { Handle, MarkerType, Position, ReactFlow, useReactFlow, useStore, type Edge, type Node, type NodeProps } from "@xyflow/react";
+import { ReactFlow, useReactFlow, useStore, type Node, type NodeProps } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { IconButton } from "@/components/button";
 import { headingToggle, MaximizeButton, usePanelControl, type PanelControl } from "@/components/lane-view";
@@ -36,14 +37,15 @@ type DagMessages = Messages["details"]["lane"]["dag"];
 type SubagentMessages = Messages["details"]["lane"]["subagents"];
 
 /**
- * A step's box, and the room between the columns (waves) of a run (`WAVE_GAP`), between the boxes of the runs and of the
- * subagents (`RUN_GAP`), and between the boxes of a column (`ROW_GAP`), which the subagents' columns, joined by no edges,
- * keep between them too, in pixels at zoom 1. `WAVE_GAP` is wider than `RUN_GAP` so that the edges from the steps of
- * one wave into a step of the next have room to read between the waves' frames. A box, a step's or a subagent's, is
- * `STEP_WIDTH` wide. Its height is one for the whole lane (`layoutGraph`): the most room the text of any box needs as
- * it wraps in the box (`stepTextHeight`), but never less than `MIN_STEP_LINES` lines, so that every box is as tall and
- * the columns line up. Lines are `STEP_LINE_HEIGHT` tall, and a box takes `STEP_PADDING` more for its padding, border,
- * and slack.
+ * A step's box, and the room between the columns (waves) of a run (`WAVE_GAP`), between the boxes of the runs and of
+ * the subagents (`RUN_GAP`), and between the boxes of a column (`ROW_GAP`), side by side in its grid (`gridColumns`) as
+ * well as one above another, which the subagents' columns keep between them too, in pixels at zoom 1. `WAVE_GAP` leaves
+ * room between two waves' frames, `WAVE_GAP - 2 * WAVE_INSET`, for the arrow in the row of their labels that says the
+ * later wave runs after the earlier (`WaveView`), and is wider than `ROW_GAP`, so that two waves read apart from the
+ * columns of one wave's grid. A box, a step's or a subagent's, is `STEP_WIDTH` wide. Its height is one for the whole
+ * lane (`layoutGraph`): the most room the text of any box needs as it wraps in the box (`stepTextHeight`), but never
+ * less than `MIN_STEP_LINES` lines, so that every box is as tall and the rows line up. Lines are `STEP_LINE_HEIGHT`
+ * tall, and a box takes `STEP_PADDING` more for its padding, border, and slack.
  */
 const STEP_WIDTH = 256;
 const STEP_LINE_HEIGHT = 16;
@@ -88,12 +90,22 @@ const TEXT_SLACK = 1;
  */
 const UNIT_WIDTH = 6.5;
 const WRAP_WASTE_UNITS = 3;
-const WAVE_GAP = 96;
+const WAVE_GAP = 40;
 const RUN_GAP = 40;
 const ROW_GAP = 12;
 /**
+ * The most boxes a column sets side by side. A column of `n` steps, a wave's or that of the steps no wave names, lays
+ * them out in a grid `gridColumns(n)` boxes wide, the square root of `n` rounded up but no more than this, filled row
+ * by row in the column's order: one step takes one column, two to four take two, five to nine three, and ten or more
+ * four. The grid grows about as wide as it grows tall, so that a wave of many steps stretches the graph neither down,
+ * as a single column would, nor across, as a single row would. Past this many columns a wave would push the waves after
+ * it out of view, so a wider wave's grid grows only taller (`gridRows`).
+ */
+const MAX_WAVE_COLUMNS = 4;
+/**
  * The most rows the subagents' boxes take in the graph of a lane with no runs: a row for each three of them, up to this
- * many, so that the graph is wider than tall. Beside runs they take the rows of the runs' tallest column.
+ * many, so that the graph is wider than tall. Beside runs they take the rows of the column whose grid has the most
+ * rows.
  */
 const SUBAGENT_ROWS = 3;
 /** The row above the columns where each wave's label sits, and the room around its label and steps, in pixels at zoom 1. */
@@ -128,24 +140,6 @@ const ZOOM_BUTTON = "max-md:min-h-11 max-md:min-w-11";
  */
 const MIN_GRAPH_HEIGHT = 96;
 const MAX_GRAPH_HEIGHT = 480;
-
-/**
- * Where edges meet a step `height` pixels tall: the middle of its left side, where they come in, and of its right side,
- * where they leave. Given with each step's size, they let React Flow draw the edges without measuring the steps, and
- * keep the edges in place while each new snapshot draws the graph again. Each step also draws them as handles of no
- * size (`pointHandle`): React Flow measures a step's handles again whenever it observes the step, and finds them at
- * the same points.
- */
-const stepHandles = (height: number) => [
-  { type: "target" as const, position: Position.Left, x: 0, y: height / 2, width: 0, height: 0 },
-  { type: "source" as const, position: Position.Right, x: STEP_WIDTH, y: height / 2, width: 0, height: 0 },
-];
-const pointHandle = { width: 0, height: 0, minWidth: 0, minHeight: 0, border: 0 };
-
-const arrow = { type: MarkerType.ArrowClosed };
-/** The edges into a running step stand out, as the timeline's chain of a selected task does. */
-const activeArrow = { type: MarkerType.ArrowClosed, color: "var(--foreground)" };
-const activeEdgeStyle = { stroke: "var(--foreground)", strokeWidth: 1.5 };
 
 /** The step states omo names; a step in any other state is drawn as unknown. */
 type StepState = "pending" | "blocked" | "scheduled" | "running" | "completed" | "failed" | "cancelled" | "skipped";
@@ -215,9 +209,6 @@ function shownRun(run: SupervisorDagRun): SupervisorDagRun {
   return { ...run, status: running + scheduled > 0 ? "running" : "completed" };
 }
 
-/** Whether the user asks for less motion: the edges into a running step then stay still. */
-const lessMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-
 /**
  * A step with its name (label or id), its state line, how long it has run, ran, or waited (`stepDuration`), what runs
  * it (`stepRunner`), how far it has got (`stepMeta`), its look, the names of the steps it runs after, and whether it is
@@ -241,8 +232,9 @@ type StepNode = Node<StepData, "step">;
 
 /**
  * A wave's column: its index among its run's columns, its label and the label's color, whether the run is working on
- * it, whether it is done, each of its steps settled, and `top`, how far below the top of its run's box the run's waves
- * start (`runTopOf`).
+ * it, whether it is done, each of its steps settled, `top`, how far below the top of its run's box the run's waves
+ * start (`runTopOf`), and `after`, the title of the arrow before its label that says it runs after the wave before it,
+ * null for the run's first wave, which has none.
  */
 type WaveData = {
   readonly index: number;
@@ -251,6 +243,7 @@ type WaveData = {
   readonly current: boolean;
   readonly done: boolean;
   readonly top: number;
+  readonly after: string | null;
 };
 type WaveNode = Node<WaveData, "wave">;
 
@@ -296,14 +289,14 @@ type RunLayout = {
 
 /**
  * A lane's runs and subagents laid out for React Flow: `key` changes only when a run or a subagent comes or goes or a
- * step moves, `runs` lists the runs in the order they are drawn, left to right, `subagents` the subagents, oldest first,
- * `focus` is the index of the run in focus, the newest one running or paused, else the newest, or null when the lane
- * has no runs, its subagents' box being in focus then, and `width` and `height` are the graph's size at zoom 1.
+ * box moves or changes size, `runs` lists the runs in the order they are drawn, left to right, `subagents` the
+ * subagents, oldest first, `focus` is the index of the run in focus, the newest one running or paused, else the newest,
+ * or null when the lane has no runs, its subagents' box being in focus then, and `width` and `height` are the graph's
+ * size at zoom 1.
  */
 type GraphLayout = {
   readonly key: string;
   readonly nodes: (RunNode | WaveNode | StepNode | SubagentsNode | SubagentNode)[];
-  readonly edges: Edge[];
   readonly runs: readonly RunLayout[];
   readonly subagents: readonly SubagentData[];
   readonly focus: number | null;
@@ -324,6 +317,12 @@ function span(from: string | undefined, to: number, t: DagMessages): string | nu
 
 /** A state line as a box and the screen reader's lists say it: the state, then how long, when there is a time to say. */
 const stateLine = (detail: string, duration: string | null) => (duration === null ? detail : `${detail} · ${duration}`);
+
+/**
+ * What a step runs after, `after` being the names of the steps it depends on, as its box's title and the screen
+ * reader's list say it; null when it depends on none.
+ */
+const afterText = (after: readonly string[], t: DagMessages) => (after.length > 0 ? t.after(after.join(", ")) : null);
 
 /**
  * How long `step` has run, ran, or waited at `now`: a running step since it started, a step that ran (completed,
@@ -569,6 +568,21 @@ function stepHeightOf(lines: readonly StepLines[]): number {
 }
 
 /**
+ * How many boxes the grid of a column of `count` steps sets side by side: the square root of `count` rounded up, so
+ * that the grid is about as wide as tall, but no more than `MAX_WAVE_COLUMNS`.
+ */
+const gridColumns = (count: number) => Math.min(MAX_WAVE_COLUMNS, Math.ceil(Math.sqrt(count)));
+
+/** How many rows the grid of a column of `count` steps takes (`gridColumns`). */
+const gridRows = (count: number) => Math.ceil(count / gridColumns(count));
+
+/**
+ * How wide the grid of a column of `count` steps is, in pixels: its boxes side by side (`gridColumns`), `ROW_GAP`
+ * apart.
+ */
+const columnWidth = (count: number) => gridColumns(count) * (STEP_WIDTH + ROW_GAP) - ROW_GAP;
+
+/**
  * The most lines the output of a step whose lines are `lines` may take in a box `height` pixels tall: `OUTPUT_LINES`,
  * or fewer where the room the box has left below its other lines and the rule is less, so that a step in a box made
  * tall by another step's text still has its output cut to `OUTPUT_LINES` (`clamp`).
@@ -797,21 +811,27 @@ function runTopOf(
  * status, and progress, and after them its subagents, `tasks`, in a box with a row at its top that says how many of
  * them run, out of how many: each row is wrapped to its box's width, and as tall in every box as the label with the
  * most lines needs (`runTopOf`). Inside its box a run is laid out left to right too: a column for each wave, in order,
- * its steps stacked and centred on the graph's rows, then a column of the steps no wave names. An edge leads into each
- * step from each step it depends on. A row above the columns labels each wave with how many of its steps are
- * completed, out of how many, and each wave a running or paused run is working on (`RunColumns`) has its label marked.
- * A wave whose steps have all settled is done: its label starts with a check, and while its run goes on its steps are
- * dimmed, so that the steps still running stand out. The column of the steps no wave names is no wave: it gets no
- * label. The subagents, which no edge joins, fill columns oldest first, each from the top down: their columns are as
- * far apart as the boxes of a column, and their rows are the graph's, in line with the runs' steps. The graph has as
- * many rows as the tallest column of any run has steps, or, with no runs, a row for each three subagents, up to
- * `SUBAGENT_ROWS`, so that a graph of subagents alone is wider than tall. Every group's box, a run's or the subagents',
- * is as tall as the graph, so that the boxes in them line up. Every box of a step or a subagent is as tall as the
- * lane's boxes need (`stepHeightOf`): the room of the one with the most to say, its text measured as it wraps in the
- * box (`measure`), its output at most `OUTPUT_LINES` lines, never less than `MIN_STEP_LINES` lines, so that the columns
- * line up; the box's height, and the height of the row of labels, are part of the layout's `key`.
- * Each box says how long its step or subagent has run, ran, or waited at `now`, which moves no box: the layout's `key`
- * leaves it out.
+ * then a column of the steps no wave names. A column lays its steps out in a grid about as wide as tall, row by row in
+ * the column's order, its boxes `ROW_GAP` apart (`gridColumns`, `MAX_WAVE_COLUMNS`); a column of one step is one box
+ * wide. Each column starts `WAVE_GAP` after the one before it ends, and its first row right below the row of the waves'
+ * labels, so that every column starts where the others do, however many steps it has. The row above the columns labels
+ * each wave with how many of its steps are completed, out of how many, marks the label of each wave a running or paused
+ * run is working on (`RunColumns`), and says the order of the waves: one thin arrow at each boundary between two waves
+ * of a run, and none before the first (`WaveView`). No line joins two steps: what a step runs after is said in its
+ * box's title and the screen reader's list, and nothing joins the steps of a wave, which run side by side. Nothing is
+ * drawn between two runs' boxes either: omo reports no run as depending on another (`SupervisorDagRun`), and runs may
+ * go on side by side. A wave whose steps have all settled is done: its label starts with a check, and while its run
+ * goes on its steps are dimmed, so that the steps still running stand out. The column of the steps no wave names is no
+ * wave: it gets no label and no arrow. The subagents fill columns oldest first, each from the top down: their columns
+ * are as far apart as the boxes of a column, and their rows are the graph's, in line with the runs' steps. The graph
+ * has as many rows as the column of any run whose grid has the most (`gridRows`), or, with no runs, a row for each
+ * three subagents, up to `SUBAGENT_ROWS`, so that a graph of subagents alone is wider than tall. Every group's box, a
+ * run's or the subagents', is as tall as the graph, so that the boxes in them line up. Every box of a step or a
+ * subagent is as tall as the lane's boxes need (`stepHeightOf`): the room of the one with the most to say, its text
+ * measured as it wraps in the box (`measure`), its output at most `OUTPUT_LINES` lines, never less than
+ * `MIN_STEP_LINES` lines, so that the rows line up; the box's height, and the height of the row of labels, are part of
+ * the layout's `key`. Each box says how long its step or subagent has run, ran, or waited at `now`, which moves no box:
+ * the layout's `key` leaves it out.
  */
 function layoutGraph(
   runs: readonly SupervisorDagRun[],
@@ -822,17 +842,21 @@ function layoutGraph(
   measure: TextMeasure,
 ): GraphLayout {
   const sorted = runs.map(columnsOf);
-  // The graph's rows: a run with no steps yet keeps the room of one, so that its box still holds its label, and a lane
-  // with no runs has a row for each three subagents, up to `SUBAGENT_ROWS`.
+  // The graph's rows: the most any column's grid takes (`gridRows`), a run with no steps yet keeping the room of one,
+  // so that its box still holds its label, and a lane with no runs has a row for each three subagents, up to
+  // `SUBAGENT_ROWS`.
   const rows =
     sorted.length > 0
-      ? Math.max(1, ...sorted.flatMap(({ columns }) => columns.map((column) => column.length)))
+      ? Math.max(1, ...sorted.flatMap(({ columns }) => columns.map((column) => gridRows(column.length))))
       : Math.min(SUBAGENT_ROWS, Math.ceil(tasks.length / SUBAGENT_ROWS));
   // Each box's lines, measured once for the height of every box and for the room each box leaves its output.
   const lines = sorted.map(({ columns }) => columns.map((column) => column.map((step) => stepLines(step, t, measure))));
   const taskLines = tasks.map((task) => subagentLines(task, s.tag, t, measure));
   const stepHeight = stepHeightOf([...lines.flat(2), ...taskLines]);
-  const handles = stepHandles(stepHeight);
+  // Each run's columns, as wide as their grids (`columnWidth`), a run with no steps yet keeping the room of a box.
+  const columnWidths = sorted.map(({ columns }) =>
+    columns.length > 0 ? columns.map((column) => columnWidth(column.length)) : [STEP_WIDTH],
+  );
   const labels = runs.map(
     (run, r): RunData => ({
       index: r,
@@ -842,9 +866,10 @@ function layoutGraph(
       progress: runProgress(run, t),
     }),
   );
-  const widths = sorted.map(({ columns, waves }) => {
+  // A run's box holds its columns, each after the first `WAVE_GAP` after the one before it, and the room around them.
+  const widths = sorted.map(({ waves }, r) => {
     const inset = waves > 0 ? WAVE_INSET : 0;
-    return 2 * (RUN_INSET + inset) + Math.max(1, columns.length) * (STEP_WIDTH + WAVE_GAP) - WAVE_GAP;
+    return 2 * (RUN_INSET + inset) + columnWidths[r].reduce((total, width) => total + WAVE_GAP + width);
   });
   const subagents = tasks.map((task, i) => subagentData(task, outputRoom(taskLines[i], stepHeight), now, t, s));
   const subagentsLabel: SubagentsData = { title: s.title, summary: subagentSummary(subagents, s) };
@@ -858,9 +883,7 @@ function layoutGraph(
   const framed = sorted.some(({ waves }) => waves > 0);
   const top = runTop + (framed ? WAVE_INSET + WAVE_LABEL_HEIGHT : 0);
   const height = top + rows * (stepHeight + ROW_GAP) - ROW_GAP + (framed ? WAVE_INSET : 0) + RUN_INSET;
-  const still = lessMotion();
   const nodes: GraphLayout["nodes"] = [];
-  const edges: Edge[] = [];
   const laid: RunLayout[] = [];
   let origin = 0;
   for (const [r, { byId, columns, waves, active }] of sorted.entries()) {
@@ -868,7 +891,10 @@ function layoutGraph(
     const { name } = labels[r];
     const width = widths[r];
     const inset = waves > 0 ? WAVE_INSET : 0;
-    const left = (x: number) => origin + RUN_INSET + x * (STEP_WIDTH + WAVE_GAP);
+    // Where each column starts: `WAVE_GAP` after the one before it ends.
+    const lefts = columnWidths[r].map((_, x) =>
+      columnWidths[r].slice(0, x).reduce((left, width) => left + width + WAVE_GAP, origin + RUN_INSET),
+    );
     const runBox: RunNode = {
       id: runNodeId(r),
       type: "run",
@@ -892,10 +918,12 @@ function layoutGraph(
       const current = active.includes(x);
       const later = last !== undefined && x > last;
       const completed = columns[x].filter((step) => step.state === "completed").length;
+      // A wave's frame is as wide as its column's grid and the room around it.
+      const frame = columnWidths[r][x] + 2 * WAVE_INSET;
       return {
         id: waveNodeId(r, x),
         type: "wave",
-        position: { x: left(x), y: 0 },
+        position: { x: lefts[x], y: 0 },
         data: {
           index: x,
           label: `${t.wave(x + 1)} · ${completed}/${columns[x].length}`,
@@ -903,48 +931,37 @@ function layoutGraph(
           current,
           done: done[x],
           top: runTop,
+          after: x > 0 ? t.waveAfter(x) : null,
         },
-        width: STEP_WIDTH + 2 * WAVE_INSET,
+        width: frame,
         height,
-        measured: { width: STEP_WIDTH + 2 * WAVE_INSET, height },
+        measured: { width: frame, height },
         zIndex: -1,
         selectable: false,
         draggable: false,
         focusable: false,
       };
     });
-    const stepNodes = columns.flatMap((column, x) =>
-      column.map(
-        (step, y): StepNode => ({
+    // Each column's steps fill its grid row by row from its top, right below the waves' labels, whatever the other
+    // columns hold.
+    const stepNodes = columns.flatMap((column, x) => {
+      const across = gridColumns(column.length);
+      return column.map(
+        (step, i): StepNode => ({
           id: stepNodeId(r, step.id),
           type: "step",
-          position: { x: inset + left(x), y: top + ((rows - column.length) / 2 + y) * (stepHeight + ROW_GAP) },
-          data: stepData(step, byId, isLive(run) && done[x], outputRoom(lines[r][x][y], stepHeight), now, t),
+          position: {
+            x: inset + lefts[x] + (i % across) * (STEP_WIDTH + ROW_GAP),
+            y: top + Math.floor(i / across) * (stepHeight + ROW_GAP),
+          },
+          data: stepData(step, byId, isLive(run) && done[x], outputRoom(lines[r][x][i], stepHeight), now, t),
           width: STEP_WIDTH,
           height: stepHeight,
           measured: { width: STEP_WIDTH, height: stepHeight },
-          handles,
         }),
-      ),
-    );
+      );
+    });
     nodes.push(runBox, ...waveNodes, ...stepNodes);
-    edges.push(
-      ...run.nodes.flatMap((step) => {
-        const running = step.state === "running";
-        return step.dependsOn
-          .filter((id) => byId.has(id))
-          .map(
-            (id): Edge => ({
-              id: `${r}:${id}->${step.id}`,
-              source: stepNodeId(r, id),
-              target: stepNodeId(r, step.id),
-              animated: running && !still,
-              markerEnd: running ? activeArrow : arrow,
-              style: running ? activeEdgeStyle : undefined,
-            }),
-          );
-      }),
-    );
     laid.push({ run, name, steps: stepNodes.map((node) => node.data), waves, active });
     origin += width + RUN_GAP;
   }
@@ -982,14 +999,15 @@ function layoutGraph(
   const live = runs.map(isLive).lastIndexOf(true);
   return {
     // A run's box, waves, and steps are placed by its columns, how many of them are waves, and the runs before it, and
-    // the subagents' boxes by their order, the graph's rows, and the runs; the waves' row of labels moves every box when
-    // the first wave comes or the last goes, and so do a box height that grows or shrinks with the room a box's text
-    // needs and a row of labels that grows or shrinks with the lines a label wraps to.
+    // the subagents' boxes by their order, the graph's rows, and the runs. A column's ids say how many steps it has,
+    // and so how wide its grid is and how many rows it takes, which set where the columns after it and the runs after
+    // its run start and how tall the graph is. The waves' row of labels moves every box when the first wave comes or
+    // the last goes, and so do a box height that grows or shrinks with the room a box's text needs and a row of labels
+    // that grows or shrinks with the lines a label wraps to.
     key: `${runTop}:${stepHeight}:${sorted
       .map(({ columns, waves }) => [waves, ...columns.map((column) => column.map((step) => step.id).join(","))].join("|"))
       .join("/")}:${tasks.map((task) => task.id).join(",")}`,
     nodes,
-    edges,
     runs: laid,
     subagents,
     focus: runs.length === 0 ? null : live === -1 ? runs.length - 1 : live,
@@ -1010,9 +1028,9 @@ const nodeTypes = { run: RunView, step: StepView, wave: WaveView, subagents: Sub
  * model read in full, and the graph measures the lines they take (`boxLines`) and makes the box as tall. The state
  * line and how far the step has got are short and keep to a line each, cut short to the box only were they wider than
  * it, the state line before its time. The output is cut at `outputLines` lines, ending with an ellipsis. The box's
- * title says it all, the full output too, the runner in one line (`Runner.text`), and `error`, why it failed. A dimmed
- * box is faded, so that the steps still running stand out. The box fills the node React Flow places it in, a step's
- * with the points the graph's edges meet it at (`handles`).
+ * title says it all, the full output too, the runner in one line (`Runner.text`), what the step runs after (`after`),
+ * and `error`, why it failed. A dimmed box is faded, so that the steps still running stand out. The box fills the node
+ * React Flow places it in.
  */
 function StepBox({
   state,
@@ -1026,7 +1044,7 @@ function StepBox({
   look,
   dimmed = false,
   outputLines,
-  handles = false,
+  after = null,
   tag,
 }: {
   state: string;
@@ -1040,11 +1058,11 @@ function StepBox({
   look: StepLook;
   dimmed?: boolean;
   outputLines: number;
-  handles?: boolean;
+  after?: string | null;
   tag?: string;
 }) {
   const Icon = look.icon;
-  const title = [name, stateLine(detail, duration), runner?.text ?? null, meta, output ?? null, error ?? null]
+  const title = [name, stateLine(detail, duration), runner?.text ?? null, meta, after, output ?? null, error ?? null]
     .filter((line) => line !== null)
     .join("\n");
   return (
@@ -1052,12 +1070,14 @@ function StepBox({
       data-state={state}
       title={title}
       className={cn(
+        // React Flow takes pointer events from a node that can be neither selected nor dragged, as none of the graph's
+        // can: the box takes them back, so that its title shows when the pointer rests on it. A drag on it still pans.
+        "pointer-events-auto",
         "flex size-full flex-col justify-center rounded-md border bg-card px-2 py-1 text-xs text-foreground",
         look.box,
         dimmed && "opacity-60",
       )}
     >
-      {handles && <Handle type="target" position={Position.Left} isConnectable={false} style={pointHandle} />}
       {/* Its lines are exactly a step's line (`STEP_LINE_HEIGHT`): `text-xs`'s own line is a hair short of it, which
           WebKit rounds down, so that a tag as tall as a line would reach into the name's second line and narrow it too. */}
       <span className={cn("font-medium leading-4", wrapText)}>
@@ -1104,16 +1124,19 @@ function StepBox({
           {output}
         </span>
       )}
-      {handles && <Handle type="source" position={Position.Right} isConnectable={false} style={pointHandle} />}
     </div>
   );
 }
 
 /**
- * A step's box (`StepBox`) in the node React Flow places it in, its output cut to the lines its box has
- * left for it (`outputLines`, at most `OUTPUT_LINES`), and its title saying why the step failed when it did.
+ * A step's box (`StepBox`) in the node React Flow places it in, its output cut to the lines its box has left for it
+ * (`outputLines`, at most `OUTPUT_LINES`), and its title saying what the step runs after (`afterText`), and why it
+ * failed when it did.
  */
-function StepView({ data: { step, name, detail, duration, runner, meta, look, dimmed, outputLines } }: NodeProps<StepNode>) {
+function StepView({
+  data: { step, name, detail, duration, runner, meta, look, after, dimmed, outputLines },
+}: NodeProps<StepNode>) {
+  const t = useMessages().details.lane.dag;
   return (
     <StepBox
       state={step.state}
@@ -1127,7 +1150,7 @@ function StepView({ data: { step, name, detail, duration, runner, meta, look, di
       look={look}
       dimmed={dimmed}
       outputLines={outputLines}
-      handles
+      after={afterText(after, t)}
     />
   );
 }
@@ -1159,13 +1182,28 @@ function SubagentView({
 }
 
 /**
- * A wave's column, as tall as the graph: its label, in the row above its steps, marked when the run is working on that
- * wave, and after a check when the wave is done. The label sits below the row of the run's label, at `top`, where the
- * other waves' labels do.
+ * A wave's column, as tall as the graph and as wide as its grid of steps and the room around it (`columnWidth`): its
+ * label, in the row above its steps, marked when the run is working on that wave, and after a check when the wave is
+ * done. The label sits below the row of the run's label, at `top`, where the other waves' labels do. Every wave but its
+ * run's first has a thin arrow in that row too, one at each boundary between two waves, in the middle of the gap
+ * between the frame of the wave before it and its own, that says it runs after that wave, as its title does (`after`).
  */
-function WaveView({ data: { index, label, text, current, done, top } }: NodeProps<WaveNode>) {
+function WaveView({ data: { index, label, text, current, done, top, after } }: NodeProps<WaveNode>) {
   return (
     <div className="relative size-full">
+      {after !== null && (
+        <span
+          data-wave-order={index}
+          title={after}
+          // Two waves' frames are the room between their steps (`WAVE_GAP`) less the frames' insets apart. The arrow
+          // takes back the pointer events React Flow takes from its node, as a step's box does (`StepBox`), so that
+          // its title shows.
+          style={{ left: -(WAVE_GAP - 2 * WAVE_INSET) / 2, top: top + WAVE_INSET }}
+          className="pointer-events-auto absolute flex -translate-x-1/2 text-muted-foreground"
+        >
+          <ArrowRight aria-hidden strokeWidth={1.5} className="size-3" />
+        </span>
+      )}
       <span
         data-wave={index}
         data-current={current ? "true" : undefined}
@@ -1241,7 +1279,7 @@ function stepText({ step, name, detail, duration, runner, meta, after }: StepDat
     `${name}: ${stateLine(detail, duration)}`,
     runner?.text ?? null,
     meta,
-    after.length > 0 ? t.after(after.join(", ")) : null,
+    afterText(after, t),
     step.output ?? null,
     step.state === "failed" ? (step.error ?? null) : null,
   ]
@@ -1428,10 +1466,7 @@ function LaneGraph({ layout, fill }: { layout: GraphLayout; fill: boolean }) {
         {width !== null && (
           <ReactFlow
             nodes={layout.nodes}
-            edges={layout.edges}
             nodeTypes={nodeTypes}
-            // Arrowheads take the line color (`--xy-edge-stroke`) instead of a fixed light gray.
-            defaultMarkerColor={null}
             width={width}
             height={height}
             fitView
@@ -1441,7 +1476,6 @@ function LaneGraph({ layout, fill }: { layout: GraphLayout; fill: boolean }) {
             nodesDraggable={false}
             nodesConnectable={false}
             nodesFocusable={false}
-            edgesFocusable={false}
             elementsSelectable={false}
             disableKeyboardA11y
             deleteKeyCode={null}
