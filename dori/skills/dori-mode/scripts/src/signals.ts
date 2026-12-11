@@ -220,7 +220,20 @@ export const checkSignal = async (signal: string, run: Runner, io: SignalIo = {}
       if (!r.ok) return failed(s, r.error);
       // The newest PR decides, so an older merged PR from a reused branch name never counts for new work.
       const latest = [...r.value].sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""))[0];
-      if (!latest) return { signal: s, ok: false, detail: `no PR from ${sig.branch}` };
+      if (!latest) {
+        const plain = { signal: s, ok: false, detail: `no PR from ${sig.branch}` };
+        if (!io.cwd) return plain;
+        // A lane that opened its PR from another branch must see it rather than open a second one for the same commit.
+        const head = await run(["git", "-C", io.cwd, "rev-parse", "HEAD"]);
+        const sha = head.out.trim();
+        if (head.code !== 0 || !/^[0-9a-f]{40}$/.test(sha)) return plain;
+        type Open = { url?: string; headRefName?: string; headRefOid?: string; isCrossRepository?: boolean };
+        const open = await ghJson<Open[]>(run, ["gh", "pr", "list", "--repo", sig.repo, "--state", "open", "--limit", "100", "--json", "number,url,headRefName,headRefOid,isCrossRepository"], "array");
+        if (!open.ok) return plain;
+        const same = open.value.filter((p) => !p.isCrossRepository && p.headRefOid === sha);
+        if (!same.length) return plain;
+        return { ...plain, detail: `${plain.detail}; open at this worktree's head from another branch: ${same.map((p) => `${p.url ?? ""} (${p.headRefName ?? ""})`).join(", ")}` };
+      }
       const url = latest.url ?? "";
       if (latest.isCrossRepository) {
         const detail = `${url} comes from a fork; pr signals support same-repo branches only`;

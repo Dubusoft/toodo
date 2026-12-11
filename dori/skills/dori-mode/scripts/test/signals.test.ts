@@ -173,6 +173,38 @@ test("a pr signal is not live while a check is pending, before any check exists,
   }
 });
 
+const HEAD_SHA = "0123456789abcdef0123456789abcdef01234567";
+/** A runner for a branch with no PR: `git rev-parse` answers HEAD_SHA, and the open-PR list answers `open`. */
+const noPrFromBranch = (open: unknown) => {
+  const calls: (readonly string[])[] = [];
+  const fake: Runner = async (argv) => {
+    calls.push(argv);
+    if (argv[0] === "git") return { code: 0, out: `${HEAD_SHA}\n`, err: "" };
+    return { code: 0, out: argv.includes("--head") ? "[]" : JSON.stringify(open), err: "" };
+  };
+  return { calls, fake };
+};
+const openPr = (p: Record<string, unknown>) => ({ number: 9, url: "https://github.com/acme/app/pull/9", headRefName: "other-branch", headRefOid: HEAD_SHA, isCrossRepository: false, ...p });
+
+test("a pr signal with no PR from the branch names the open PRs at the worktree head from other branches", async () => {
+  const { calls, fake } = noPrFromBranch([openPr({}), openPr({ number: 10, url: "https://github.com/acme/app/pull/10", headRefName: "third" }), openPr({ number: 11, headRefOid: "f".repeat(40) }), openPr({ number: 12, isCrossRepository: true })]);
+  const c = await checkSignal("pr acme/app feat/x", fake, { ...io, cwd: "/work/lane" });
+  expect(c).toEqual({ signal: "pr acme/app feat/x", ok: false, detail: "no PR from feat/x; open at this worktree's head from another branch: https://github.com/acme/app/pull/9 (other-branch), https://github.com/acme/app/pull/10 (third)" });
+  expect(calls[1]).toEqual(["git", "-C", "/work/lane", "rev-parse", "HEAD"]);
+});
+
+test("a pr signal with no PR from the branch keeps the plain detail when no open PR is at the worktree head", async () => {
+  const c = await checkSignal("pr acme/app feat/x", noPrFromBranch([openPr({ headRefOid: "f".repeat(40) })]).fake, { ...io, cwd: "/work/lane" });
+  expect(c).toEqual({ signal: "pr acme/app feat/x", ok: false, detail: "no PR from feat/x" });
+});
+
+test("a pr signal with no PR from the branch and no cwd keeps the plain detail and runs no git", async () => {
+  const { calls, fake } = noPrFromBranch([openPr({})]);
+  const c = await checkSignal("pr acme/app feat/x", fake, { home: io.home });
+  expect(c).toEqual({ signal: "pr acme/app feat/x", ok: false, detail: "no PR from feat/x" });
+  expect(calls.some((argv) => argv[0] === "git")).toBe(false);
+});
+
 test("a pr signal passes without checks when the repo has no active CI workflows", async () => {
   expect(await checkSignal("pr acme/app feat/x", ghPrsNoCi([pr({ statusCheckRollup: [] })]).fake, io)).toEqual({
     signal: "pr acme/app feat/x",
