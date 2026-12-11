@@ -260,7 +260,7 @@ test("an objection tells a remote lane to read the reasons with its runner's dor
   await claimDone(d, lane(), "closed acme/app#3");
   await objectDone(d, (await d.registry.read("remote-lane")) ?? lane(), ["changelog missing"]);
   const objection = sent(world).at(-1) ?? "";
-  expect(objection).toBe("[LEAD] not done: the Done check of remote-lane did not pass; the lead has the reasons. Read them with ~/.toodo/runner/bin/dori lane status remote-lane, keep working, and claim again when fixed. Confirm you got this message: ~/.toodo/runner/bin/dori report ack not-done-remote-lane-1767268800000");
+  expect(objection).toBe("[LEAD] not done: the Done check of remote-lane did not pass; the lead has the reasons. Read them with ~/.toodo/runner/bin/dori lane status remote-lane, keep working on the PR you already opened, and claim again when fixed; never open a second PR for the same work: if your PR is from a branch other than the one a `pr` Done signal names, report blocked with its link instead. Confirm you got this message: ~/.toodo/runner/bin/dori report ack not-done-remote-lane-1767268800000");
   expectRemote();
 });
 

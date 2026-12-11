@@ -352,6 +352,12 @@ test("only a lane whose Done names a merged PR is told to claim while its CI is 
   expect(footerDoneRules(footerLane())).not.toContain(line);
 });
 
+test("only a lane whose Done names a PR signal is told to open it from that exact branch", () => {
+  const line = "A `pr <repo> <branch>` signal counts only a PR from that exact branch: push your work to it and open the PR from it";
+  expect(footerDoneRules(footerLane({ done: "pr acme/app feature/branch" }))).toContain(line);
+  expect(footerDoneRules(footerLane({ done: "command test" }))).not.toContain(line);
+});
+
 test("footer corrects the owner's rules with each deviating repo's facts, and a lane with no PR signal is told to open none", () => {
   const facts = { repo: "acme/app", defaultBranch: "main", mergeBase: "dev", hasMergeBase: true, hasCi: true };
   const rules = ["Branch from origin/dev and open the PR into dev."];
