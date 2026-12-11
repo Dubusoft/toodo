@@ -91,6 +91,13 @@ function fanOut(count: number): SupervisorDagRun {
 /** The box the graph draws for the step named `name`. */
 const box = (name: string) => screen.getByText(name).closest<HTMLElement>("[data-state]");
 
+/** Where React Flow places the node `element` is drawn in, and the node's size, in pixels at zoom 1. */
+function placed(element: Element) {
+  const node = element.closest<HTMLElement>(".react-flow__node")!;
+  const [, x, y] = /translate\((-?[\d.]+)px, ?(-?[\d.]+)px\)/.exec(node.style.transform)!;
+  return { x: Number(x), y: Number(y), width: Number.parseFloat(node.style.width), height: Number.parseFloat(node.style.height) };
+}
+
 /** What the screen reader's list of the run named `run` says of each of its steps. */
 const stepsOf = (run: string) =>
   within(screen.getByRole("list", { name: `Steps of ${run}` }))
@@ -195,7 +202,7 @@ describe("LaneDag", () => {
     expect(box("Build the view")).toHaveAttribute("data-state", "running");
     expect(box("Build the view")).toHaveTextContent("Running · Attempt 2");
     expect(box("lint")).toHaveAttribute("data-state", "failed");
-    expect(box("lint")).toHaveAttribute("title", "lint\nFailed\n2 lint errors");
+    expect(box("lint")).toHaveAttribute("title", "lint\nFailed\nafter plan\n2 lint errors");
     expect(stepsOf("Ship the view")).toEqual([
       "plan: Completed",
       "Build the view: Running · Attempt 2, after plan",
@@ -312,6 +319,75 @@ describe("LaneDag", () => {
     expect(box("b")).not.toHaveClass("opacity-60");
   });
 
+  it("starts every column's steps at its top, right below the waves' labels, however many steps it has", () => {
+    const tidying = { ...releasing, nodes: [...releasing.nodes, step("tidy", "pending")] };
+    render(<LaneDag dag={{ at: Date.now(), runs: [tidying, fanOut(5)] }} />);
+
+    // The runs' labels take a row of 28 pixels and the waves' labels 28 more. Columns of one step, of two, of the steps
+    // no wave names, and of five, whose grid takes two rows, all start there.
+    expect(["scan", "build-a", "build-b", "ship", "tidy", "check-1"].map((name) => placed(box(name)!).y)).toEqual([
+      56, 56, 56, 56, 56, 56,
+    ]);
+  });
+
+  it("lays a wave's steps out row by row in a grid about as wide as tall, and keeps a wave of one step one box wide", () => {
+    const ids = (prefix: string, count: number) => Array.from({ length: count }, (_, index) => `${prefix}${index + 1}`);
+    const fanned: SupervisorDagRun = {
+      ...releasing,
+      nodes: [step("scan", "completed"), ...[...ids("f", 5), ...ids("e", 11)].map((id) => step(id, "pending", ["scan"]))],
+      waves: [["scan"], ids("f", 5), ids("e", 11)],
+    };
+    render(<LaneDag dag={{ at: Date.now(), runs: [fanned] }} />);
+    /** Where the steps named `names` sit in their wave's grid: the box column and row of each, from the first's. */
+    const cells = (names: string[]) => {
+      const boxes = names.map((name) => placed(box(name)!));
+      return boxes.map(({ x, y }) => [(x - boxes[0].x) / (256 + 12), (y - boxes[0].y) / (76 + 12)]);
+    };
+
+    // Five steps fill three columns and two rows in the wave's order, and eleven fill four columns and three rows.
+    expect(cells(ids("f", 5))).toEqual([[0, 0], [1, 0], [2, 0], [0, 1], [1, 1]]);
+    expect(cells(ids("e", 11))).toEqual([
+      [0, 0], [1, 0], [2, 0], [3, 0],
+      [0, 1], [1, 1], [2, 1], [3, 1],
+      [0, 2], [1, 2], [2, 2],
+    ]);
+    // Each wave's frame is as wide as its grid and the room around it, one box wide for the wave of one step, and each
+    // wave starts 40 pixels after the one before it ends.
+    expect(["Wave 1 · 1/1", "Wave 2 · 0/5", "Wave 3 · 0/11"].map((label) => placed(screen.getByText(label)).width)).toEqual([
+      256 + 2 * 8,
+      3 * 256 + 2 * 12 + 2 * 8,
+      4 * 256 + 3 * 12 + 2 * 8,
+    ]);
+    const [scan, f1, f3, e1] = ["scan", "f1", "f3", "e1"].map((name) => placed(box(name)!));
+    expect([f1.x - (scan.x + 256), e1.x - (f3.x + 256)]).toEqual([40, 40]);
+    // The run's box holds the three columns and the gaps between them, and the tallest grid's three rows.
+    const run = placed(document.querySelector('[data-run="0"]')!);
+    expect(run.width).toBe(2 * (8 + 8) + 256 + (3 * 256 + 2 * 12) + (4 * 256 + 3 * 12) + 2 * 40);
+    expect(run.height).toBe(placed(box("e9")!).y + 76 + 8 + 8);
+  });
+
+  it("joins no two steps with a line, and draws one thin arrow at each boundary between two waves of a run, none between runs", () => {
+    render(<LaneDag dag={{ at: Date.now(), runs: [probe, releasing] }} />);
+
+    expect(document.querySelectorAll(".react-flow__edge")).toHaveLength(0);
+    // Runs of two waves and of three: one arrow and two, none before a run's first wave nor between the runs' boxes,
+    // each titled with the wave the one it leads to runs after.
+    const arrows = Array.from(document.querySelectorAll<HTMLElement>("[data-wave-order]"));
+    expect(arrows.map((arrow) => [arrow.dataset.waveOrder, arrow.title])).toEqual([
+      ["1", "After wave 1"],
+      ["1", "After wave 1"],
+      ["2", "After wave 2"],
+    ]);
+    for (const arrow of arrows) expect(arrow.querySelector("svg")).toHaveAttribute("stroke-width", "1.5");
+    // The last arrow sits in the middle of the gap between the second wave's frame and the third's, in line with the
+    // third wave's label.
+    const [second, third] = ["Wave 2 · 0/2", "Wave 3 · 0/1"].map((label) => placed(screen.getByText(label)));
+    expect(arrows[2]).toHaveStyle({
+      left: `${-(third.x - (second.x + second.width)) / 2}px`,
+      top: screen.getByText("Wave 3 · 0/1").style.top,
+    });
+  });
+
   it("sizes the graph's panel to the graph: a taller wave gets a taller panel, up to 480 pixels", () => {
     const { rerender } = render(<LaneDag dag={{ at: Date.now(), runs: [shipping] }} />);
     const twoWaves = panelHeight();
@@ -319,7 +395,8 @@ describe("LaneDag", () => {
     rerender(<LaneDag dag={{ at: Date.now(), runs: [shipping, fanOut(6)] }} />);
     const sixSteps = panelHeight();
 
-    rerender(<LaneDag dag={{ at: Date.now(), runs: [shipping, fanOut(6), fanOut(20)] }} />);
+    // A wave's grid is at most four boxes wide: forty steps take ten rows, more than the panel's most height holds.
+    rerender(<LaneDag dag={{ at: Date.now(), runs: [shipping, fanOut(6), fanOut(40)] }} />);
 
     expect(sixSteps).toBeGreaterThan(twoWaves);
     expect(panelHeight()).toBe(480);
@@ -493,7 +570,7 @@ describe("LaneDag", () => {
       expect(within(build).getByText("Rendering the step boxes")).toBeInTheDocument();
       expect(build).toHaveAttribute(
         "title",
-        "Build the view\nRunning · 19m 43s\ncategory:visual-engineering · anthropic/claude-opus-4-5\n24 turns · 70 tools · $1.23\nRendering the step boxes",
+        "Build the view\nRunning · 19m 43s\ncategory:visual-engineering · anthropic/claude-opus-4-5\n24 turns · 70 tools · $1.23\nafter plan\nRendering the step boxes",
       );
       expect(box("survey")).toHaveTextContent("Running · 42s");
       expect(within(box("survey")!).getByText("explore")).toBeInTheDocument();
@@ -546,7 +623,7 @@ describe("LaneDag", () => {
       render(<LaneDag dag={{ at: now, runs: [polishing] }} />);
 
       expect(box("ship")).toHaveTextContent(/^shipPending · waiting 3m 5s$/);
-      expect(box("ship")).toHaveAttribute("title", "ship\nPending · waiting 3m 5s");
+      expect(box("ship")).toHaveAttribute("title", "ship\nPending · waiting 3m 5s\nafter Build the view, survey");
       expect(stepsOf("Polish")[3]).toBe("ship: Pending · waiting 3m 5s, after Build the view, survey");
     });
 
@@ -745,13 +822,6 @@ describe("LaneDag", () => {
         .getAllByRole("listitem")
         .map((item) => item.textContent);
 
-    /** Where React Flow places the node `element` is drawn in, and the node's size, in pixels at zoom 1. */
-    function placed(element: Element) {
-      const node = element.closest<HTMLElement>(".react-flow__node")!;
-      const [, x, y] = /translate\((-?[\d.]+)px, ?(-?[\d.]+)px\)/.exec(node.style.transform)!;
-      return { x: Number(x), y: Number(y), width: Number.parseFloat(node.style.width), height: Number.parseFloat(node.style.height) };
-    }
-
     it("draws each subagent, oldest first, in a box as a step's with a tag: its name, state, time, progress, runner, and output", () => {
       render(<LaneDag dag={{ at: now, runs: [], tasks }} />);
       const build = box("Build the subagent boxes")!;
@@ -850,7 +920,9 @@ describe("LaneDag", () => {
     });
 
     it("draws the subagents in the runs' graph, in a box after the runs' boxes, with no section of their own", () => {
-      render(<LaneDag dag={{ at: now, runs: [probe, shipping], tasks }} />);
+      // A second wave of three steps takes two rows of its grid.
+      const widened = { ...shipping, nodes: [...shipping.nodes, step("docs", "pending", ["plan"])], waves: [["plan"], ["build", "lint", "docs"]] };
+      render(<LaneDag dag={{ at: now, runs: [probe, widened], tasks }} />);
       const graph = box("plan")!.closest(".react-flow");
 
       expect(graph).not.toBeNull();
@@ -864,8 +936,9 @@ describe("LaneDag", () => {
       const subagentsBox = placed(document.querySelector("[data-subagents]")!);
       expect(subagentsBox.height).toBe(shippingBox.height);
       expect(subagentsBox.x - (shippingBox.x + shippingBox.width)).toBe(shippingBox.x - (probeBox.x + probeBox.width));
-      // Their boxes, as tall as the steps' and in line with their rows, fill columns of two, as the run's tallest has
-      // steps, oldest first and from the top down, the columns as far apart as the boxes of a column.
+      // Their boxes, as tall as the steps' and in line with their rows, fill columns of two, the rows of the run's
+      // column whose grid has the most, oldest first and from the top down, the columns as far apart as the boxes of a
+      // column.
       const [first, second, third, fourth] = names.map((name) => placed(box(name)!));
       const gap = second.y - (first.y + first.height);
       expect(first).toMatchObject({ y: placed(box("Build the view")!).y, height: placed(box("plan")!).height });
@@ -873,7 +946,7 @@ describe("LaneDag", () => {
       expect(second.x).toBe(first.x);
       expect(third).toMatchObject({ x: first.x + first.width + gap, y: first.y });
       expect(fourth).toMatchObject({ x: third.x, y: second.y });
-      expect(stepsOf("Ship the view")).toHaveLength(3);
+      expect(stepsOf("Ship the view")).toHaveLength(4);
       expect(subagents()).toHaveLength(4);
     });
 

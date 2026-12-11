@@ -254,6 +254,7 @@ export const details: Partial<Messages["details"]> = {
       cost: (usd) => (usd > 0 && usd < 0.01 ? "<$0.01" : `$${usd.toFixed(2)}`),
       after: (steps) => `${steps} 다음`,
       wave: (n) => `웨이브 ${n}`,
+      waveAfter: (n) => `웨이브 ${n} 다음`,
       waveProgress: (waves, total) =>
         waves.length === 1 ? `웨이브 ${waves[0]}/${total}` : `웨이브 ${waves.join(", ")} (전체 ${total})`,
       runStatus: {
