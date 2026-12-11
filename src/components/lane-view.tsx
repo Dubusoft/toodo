@@ -641,7 +641,7 @@ function hasWorkflow(dag: SupervisorLaneDag): boolean {
  * The view fills its container's height and does not scroll: the lane's facts and details keep their height, and the
  * terminal's window takes the rest, its controls under it.
  * With a workflow to show beside the terminal, a wide window sets the two side by side in that room, each as tall as
- * it: the workflow on the left in two fifths of the width, and the terminal on the right in the rest, so that neither
+ * it: the terminal on the left in the rest of the width, and the workflow on the right in two fifths, so that neither
  * takes the other's height and a workflow taller than the room scrolls in its window's body. Either panel can take the
  * room of both. On a wide window each panel's heading offers to maximize it and to restore both (`PanelControl`: a
  * button at the heading's end, or a double-click on it), and the panel maximized is kept in this browser
@@ -798,20 +798,9 @@ export function LaneView({
           <SegmentedControlItem value="terminal" label={t.terminal} />
         </SegmentedControl>
       )}
-      {/* The panels side by side, each as tall as the room the details leave them: the workflow on the left, when it
-          shows, and the terminal on the right. A panel alone takes the whole row. */}
+      {/* The panels side by side, each as tall as the room the details leave them: the terminal on the left, and the
+          workflow on the right when it shows. A panel alone takes the whole row. */}
       <div className="flex min-h-0 flex-1 gap-4">
-        {twoPanels && alone !== "terminal" && (
-          <PanelControlContext.Provider value={controlOf("workflow")}>
-            {/* Beside the terminal, a fixed share of the row's width; alone, all of it. Its workflow fills its height
-                either way, and one taller than that scrolls in its window's body, as the view does not scroll. */}
-            <div className={cn("flex min-h-0 min-w-0 flex-col", alone === "workflow" ? "flex-1" : "w-2/5 shrink-0")}>
-              <Suspense fallback={null}>
-                <LaneDag dag={dag} fill />
-              </Suspense>
-            </div>
-          </PanelControlContext.Provider>
-        )}
         <PanelControlContext.Provider value={controlOf("terminal")}>
           {/* Hidden rather than unmounted while the workflow is alone, so that its watch and any control of it
               go on. */}
@@ -832,6 +821,17 @@ export function LaneView({
             )}
           </div>
         </PanelControlContext.Provider>
+        {twoPanels && alone !== "terminal" && (
+          <PanelControlContext.Provider value={controlOf("workflow")}>
+            {/* Beside the terminal, a fixed share of the row's width; alone, all of it. Its workflow fills its height
+                either way, and one taller than that scrolls in its window's body, as the view does not scroll. */}
+            <div className={cn("flex min-h-0 min-w-0 flex-col", alone === "workflow" ? "flex-1" : "w-2/5 shrink-0")}>
+              <Suspense fallback={null}>
+                <LaneDag dag={dag} fill />
+              </Suspense>
+            </div>
+          </PanelControlContext.Provider>
+        )}
       </div>
     </section>
   );
