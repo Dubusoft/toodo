@@ -800,12 +800,11 @@ export function LaneView({
       {twoPanels && alone !== "terminal" && (
         <PanelControlContext.Provider value={controlOf("workflow")}>
           {/* At most a share of the view, and less when the terminal's window and its controls need the room, so a tall
-              workflow scrolls in place rather than push the terminal out of the view. Alone, it takes the view's room,
-              its workflow filling it. Positioned, so that it clips the screen reader's lists of steps and subagents,
-              which are positioned in it, whatever holds the view. */}
+              workflow scrolls in its window's body rather than push the terminal out of the view. Alone, it takes the
+              view's room, its workflow filling it. */}
           <div
             className={cn(
-              "relative flex min-h-0 flex-col overflow-y-auto [scrollbar-gutter:stable]",
+              "flex min-h-0 flex-col",
               alone === "workflow" ? "flex-1" : "max-h-[35%]",
             )}
           >
@@ -926,7 +925,7 @@ function ClosedLane({ laneKey, dag }: { laneKey: string; dag: SupervisorLaneDag 
         <h4 className="font-medium wrap-anywhere">{laneKey}</h4>
         <p className="break-words-keep text-muted-foreground">{t.closedNote}</p>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-gutter:stable]">
+      <div className="flex min-h-0 flex-1 flex-col">
         <Suspense fallback={null}>
           <LaneDag dag={dag} />
         </Suspense>
