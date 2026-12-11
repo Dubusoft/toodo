@@ -922,6 +922,7 @@ describe("LaneView workflow and subagents", () => {
     // The graph's panel, which the Workflow heading folds: sized by CSS to fill the room it is given, beside the
     // terminal as in its place, rather than by its width.
     const graph = document.getElementById(lane.getByRole("button", { name: "Workflow" }).getAttribute("aria-controls")!)!;
+    expect(terminal.compareDocumentPosition(graph) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(maximize).toHaveAttribute("aria-pressed", "false");
     expect(lane.getByRole("button", { name: "Maximize terminal" })).toHaveAttribute("aria-pressed", "false");
     expect(graph.style.height).toBe("");
