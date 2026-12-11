@@ -97,10 +97,15 @@ const stepsOf = (run: string) =>
     .getAllByRole("listitem")
     .map((item) => item.textContent);
 
-/** The height, in pixels, of the panel the graph is drawn in: the one the Workflow heading folds. */
+/**
+ * The height, in pixels, of the panel the graph is drawn in: the first child of the body that follows the heading's
+ * line. The heading is plain text, not a toggle.
+ */
 function panelHeight(): number {
-  const heading = screen.getByRole("button", { name: "Workflow" });
-  return Number.parseFloat(document.getElementById(heading.getAttribute("aria-controls")!)!.style.height);
+  const heading = screen.getByRole("heading", { name: "Workflow" });
+  expect(screen.queryByRole("button", { name: "Workflow" })).not.toBeInTheDocument();
+  const panel = heading.parentElement!.parentElement!.nextElementSibling!.firstElementChild as HTMLElement;
+  return Number.parseFloat(panel.style.height);
 }
 
 /** A run of `count` waves of one step each: the first `done` completed, the next running, the rest waiting. */
@@ -305,19 +310,6 @@ describe("LaneDag", () => {
     expect(document.querySelector("[data-current]")).toBeNull();
     expect(screen.getByText("Wave 2 · 1/1")).toHaveAttribute("data-wave", "1");
     expect(box("b")).not.toHaveClass("opacity-60");
-  });
-
-  it("folds the graph away under its heading, keeping the run's line", () => {
-    render(<LaneDag dag={{ at: Date.now(), runs: [shipping] }} />);
-    const heading = screen.getByRole("button", { name: "Workflow" });
-
-    fireEvent.click(heading);
-
-    expect(heading).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByRole("list", { name: "Steps of Ship the view" })).not.toBeInTheDocument();
-    expect(screen.queryByText("Build the view")).not.toBeInTheDocument();
-    expect(screen.getByText("Ship the view")).toBeInTheDocument();
-    expect(screen.getByText("1/3 done")).toBeInTheDocument();
   });
 
   it("sizes the graph's panel to the graph: a taller wave gets a taller panel, up to 480 pixels", () => {
@@ -834,22 +826,15 @@ describe("LaneDag", () => {
       expect(box("Settled unseen")).toHaveTextContent(/^SubagentSettled unseenCompleted · 45s$/);
     });
 
-    it("heads a lane with no runs with its subagents and how many run, as their box's label says, folding the graph away", () => {
+    it("heads a lane with no runs with its subagents and how many run, as their box's label says", () => {
       render(<LaneDag dag={{ at: now, runs: [], tasks }} />);
-      const heading = screen.getByRole("button", { name: "Subagents" });
 
+      expect(screen.queryByRole("button", { name: "Subagents" })).not.toBeInTheDocument();
       expect(
         within(screen.getByRole("heading", { name: "Subagents" }).parentElement!).getByText("1 running · 4 total"),
       ).toBeInTheDocument();
       expect(document.querySelector("[data-subagents]")).toHaveTextContent("Subagents 1 running · 4 total");
       expect(screen.queryByRole("button", { name: "Workflow" })).not.toBeInTheDocument();
-
-      fireEvent.click(heading);
-
-      expect(heading).toHaveAttribute("aria-expanded", "false");
-      expect(screen.queryByRole("list", { name: "Subagents of this lane" })).not.toBeInTheDocument();
-      expect(screen.queryByText("Build the subagent boxes")).not.toBeInTheDocument();
-      expect(screen.getByText("1 running · 4 total")).toBeInTheDocument();
     });
 
     it("says how long ago the lane reported its subagents in their heading, and in the workflow's once it has runs", () => {
@@ -859,8 +844,8 @@ describe("LaneDag", () => {
 
       rerender(<LaneDag dag={{ at: now - 12_000, runs: [probe], tasks }} />);
 
-      expect(screen.getByRole("button", { name: "Workflow" })).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: "Subagents" })).not.toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: "Workflow" })).toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "Subagents" })).not.toBeInTheDocument();
       expect(screen.getByText("Reported 12 s ago")).toBeInTheDocument();
     });
 
@@ -870,8 +855,8 @@ describe("LaneDag", () => {
 
       expect(graph).not.toBeNull();
       for (const name of names) expect(box(name)!.closest(".react-flow")).toBe(graph);
-      expect(screen.getByRole("button", { name: "Workflow" })).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: "Subagents" })).not.toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: "Workflow" })).toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "Subagents" })).not.toBeInTheDocument();
       expect(within(box("plan")!).queryByText("Subagent")).not.toBeInTheDocument();
       expect(document.querySelector("[data-subagents]")).toHaveTextContent("Subagents 1 running · 4 total");
       // The subagents' box is as tall as a run's, and as far after the last run's box as the runs' boxes are apart.

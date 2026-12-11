@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import {
   Ban,
@@ -22,7 +22,6 @@ import { ButtonGroup } from "@astryxdesign/core/ButtonGroup";
 import { Handle, MarkerType, Position, ReactFlow, useReactFlow, useStore, type Edge, type Node, type NodeProps } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { IconButton } from "@/components/button";
-import { Collapse, CollapseChevron } from "@/components/collapse";
 import { headingToggle, MaximizeButton, usePanelControl, type PanelControl } from "@/components/lane-view";
 import { age, useNow } from "@/components/supervisor-status-panel";
 import { toneBadges } from "@/components/task-common";
@@ -1384,7 +1383,7 @@ function panelHeight(layout: GraphLayout, width: number, focus?: { id: string }[
  * same of the run's steps, a list of the subagents says the same of them, and the line above the graph says which
  * waves the run in focus is working on.
  */
-function LaneGraph({ id, layout, fill }: { id: string; layout: GraphLayout; fill: boolean }) {
+function LaneGraph({ layout, fill }: { layout: GraphLayout; fill: boolean }) {
   const { dag: t, subagents: s } = useMessages().details.lane;
   const box = useRef<HTMLDivElement>(null);
   // The panel's top right corner, where the zoom buttons are drawn (`ZoomControls`): the top of a panel taller than the
@@ -1404,7 +1403,7 @@ function LaneGraph({ id, layout, fill }: { id: string; layout: GraphLayout; fill
   useLayoutEffect(() => {
     const element = box.current;
     if (element === null) return;
-    // Sized at once, not at the next render, so that a fold opening around the panel slides to the height it ends at.
+    // Sized at once, not at the next render, so that the panel is at its height from its first paint.
     if (!fill) element.style.height = `${panelHeight(layout, element.clientWidth)}px`;
     const measure = () => {
       setWidth(element.clientWidth);
@@ -1419,7 +1418,6 @@ function LaneGraph({ id, layout, fill }: { id: string; layout: GraphLayout; fill
   const focus = focusOf(layout, width ?? 0);
   return (
     <div
-      id={id}
       ref={box}
       // The height inside the border, where React Flow draws: the panel's own, or the least of one that fills its room.
       style={fill ? { minHeight: panelHeight(layout, width ?? 0, focus) } : { height }}
@@ -1492,24 +1490,6 @@ function LaneGraph({ id, layout, fill }: { id: string; layout: GraphLayout; fill
   );
 }
 
-/** A section's heading, which folds the section's content, `controls`, away and opens it again. */
-function FoldHeading({ title, open, controls, onToggle }: { title: string; open: boolean; controls: string; onToggle: () => void }) {
-  return (
-    <h5 className="text-xs font-medium text-muted-foreground">
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-controls={controls}
-        className="-mx-1 flex items-center gap-1 rounded-sm px-1 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring max-md:min-h-11"
-        onClick={onToggle}
-      >
-        <CollapseChevron open={open} className="size-3.5" />
-        {title}
-      </button>
-    </h5>
-  );
-}
-
 /**
  * The end of a section's heading line, `children`, and, where the lane's view lets the panel the section heads be
  * maximized (`control`), the button that does it, named `label`.
@@ -1533,40 +1513,35 @@ function HeadingEnd({ control, label, children }: { control: PanelControl | null
  * working on when it has more than one, and how long ago the lane reported its workflow; when the graph is wider than
  * its panel, those waves, or that run's box, are kept in view. With no runs, the line says how many of the subagents
  * run, out of how many, instead, and their box is kept in view. The user may zoom the graph with the buttons at its
- * top right or a pinch, a zoom that holds through the lane's live updates until they fit the view again. The graph
- * folds away under its heading, which keeps that line.
+ * top right or a pinch, a zoom that holds through the lane's live updates until they fit the view again.
  * Like the lane's terminal beside it (`ScreenSection` in `lane-view.tsx`), the workflow is one window: a bordered box
  * whose title bar holds that heading's line over the graph. It keeps the app's theme rather than the terminal's dark
  * one, so the graph's boxes and badges read as they do elsewhere in the app. Given less height than the graph needs,
  * the window keeps its title bar and its bottom edge in view and its body scrolls the graph, as the terminal's window
  * scrolls its screen.
  * Filling (`fill`), as the lane's view has it while its workflow takes the view's room (`LaneView`), it takes the
- * height it is given while the graph is open, and the graph's panel takes all of it the heading leaves. Where the
- * lane's view lets its workflow be maximized (`usePanelControl`), the heading's line ends with the button that does
- * it, and a double-click on the line does it too.
+ * height it is given, and the graph's panel takes all of it the heading leaves. Where the lane's view lets its workflow
+ * be maximized (`usePanelControl`), the heading's line ends with the button that does it, and a double-click on the
+ * line does it too.
  */
 export function LaneDag({ dag, fill = false }: { dag: SupervisorLaneDag; fill?: boolean }) {
   const m = useMessages();
   const t = m.details.lane.dag;
   const s = m.details.lane.subagents;
   const now = useNow();
-  const graphId = useId();
-  const [open, setOpen] = useState(true);
   const control = usePanelControl();
   const measure = useTextMeasure();
   const layout = layoutGraph(dag.runs.map(shownRun), dag.tasks ?? [], now, t, s, measure);
   const focused = layout.focus === null ? null : layout.runs[layout.focus];
-  // Folded, it keeps to its heading's line, so that what is below it moves up.
-  const filled = fill && open;
   return (
     <div
       className={cn(
-        // Clipped to its rounded border, and no taller than the room it is given (`min-h-0`): the fold's box
-        // (`Collapse`), last, holds the body, which scrolls what does not fit under the title bar.
+        // Clipped to its rounded border, and no taller than the room it is given (`min-h-0`): the body, last,
+        // holds the graph's panel, which scrolls what does not fit under the title bar.
         "flex min-h-0 min-w-0 flex-col overflow-clip rounded-md border",
         "[&>:last-child]:flex [&>:last-child]:min-h-0 [&>:last-child]:flex-col",
-        // Filling, the fold's box takes the room the heading leaves, so that the graph's panel can.
-        filled && "flex-1 [&>:last-child]:flex-1",
+        // Filling, the body takes the room the heading leaves, so that the graph's panel can.
+        fill && "flex-1 [&>:last-child]:flex-1",
       )}
     >
       <div
@@ -1574,12 +1549,7 @@ export function LaneDag({ dag, fill = false }: { dag: SupervisorLaneDag; fill?: 
         {...headingToggle(control)}
       >
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <FoldHeading
-            title={focused === null ? s.title : t.title}
-            open={open}
-            controls={graphId}
-            onToggle={() => setOpen(!open)}
-          />
+          <h5 className="text-xs font-medium text-muted-foreground">{focused === null ? s.title : t.title}</h5>
           {focused === null ? (
             <span className="text-xs tabular-nums text-muted-foreground">{subagentSummary(layout.subagents, s)}</span>
           ) : (
@@ -1604,12 +1574,9 @@ export function LaneDag({ dag, fill = false }: { dag: SupervisorLaneDag; fill?: 
           <span className="text-xs text-muted-foreground">{t.reported(age(now - dag.at, m.settings.supervisorPanel))}</span>
         </HeadingEnd>
       </div>
-      <Collapse
-        open={open}
-        className={cn("flex min-h-0 flex-col overflow-y-auto [scrollbar-gutter:stable]", filled && "flex-1")}
-      >
-        <LaneGraph id={graphId} layout={layout} fill={filled} />
-      </Collapse>
+      <div className={cn("flex min-h-0 flex-col overflow-y-auto [scrollbar-gutter:stable]", fill && "flex-1")}>
+        <LaneGraph layout={layout} fill={fill} />
+      </div>
     </div>
   );
 }
