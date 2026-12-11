@@ -407,7 +407,7 @@ export class LeadLifecycle {
       ? `then your memory file ${join(repo, MEMORY_FILE)} in full: it holds the owner's standing instructions (how to work, how to speak)`
       : `then your memory's human.md in full: it holds the owner's standing instructions (how to work, how to speak); its path could not be resolved (memoryCheck.repo is unset and no omo memory repo exists for ${this.deps.config.leadCwd} under ${join(home, ".omo", "memory", "agents")}), so find it through your memory tool`;
     const head = [
-      `Dori mode. Before your first reply, read ${LEAD_SKILL} in full (open a reference file only when it points you to one), ${memory}. Order: dori inbox take, dori ack for the owner messages it prints, read both files, then reply.`,
+      `Dori mode. Before your first reply, read ${LEAD_SKILL} in full with the Read tool, not a printed eval output (eval output clamps long lines): when Read stops before the file's last line, read on with offset until you reach it (open a reference file only when it points you to one), ${memory}. Order: dori inbox take, dori ack for the owner messages it prints, read both files, then reply.`,
       "Supervised mode: do not start inbound pollers or sweeps.",
       "Never run a foreground wait, watch, sleep or polling loop (gh pr checks --watch, gh run watch, sleep): register every follow-up with dori wait and end the turn, so owner messages reach you.",
     ];
