@@ -638,17 +638,18 @@ function hasWorkflow(dag: SupervisorLaneDag): boolean {
  * this view follows it so (see `useSupervisorStatus`). A working lane's terminal can be typed into (`ManualLaneScreen`):
  * a web-manual lane's, or an autopilot lane's once the owner takes it over. `takeControl` takes control of a web-manual
  * lane's terminal as the view first shows it.
- * The view fills its container's height and does not scroll: the lane's facts, details, and workflow keep their
- * height (a tall workflow scrolls within a share of the view), and the terminal's window takes the rest, its controls
- * under it.
- * With a workflow to show beside the terminal, either panel can take the room of both. On a wide window
- * each panel's heading offers to maximize it and to restore both (`PanelControl`: a button at the heading's end, or a
- * double-click on it), and the panel maximized is kept in this browser (`toodo-lane-maximized`). On a narrow window
- * (`useNarrow`) a switch above them shows one panel at a time, at the view's full height: the terminal, unless the
- * workflow was chosen last in this browser (`toodo-lane-narrow-panel`). A workflow that takes the room fills it
- * (`LaneDag`'s `fill`). The terminal, while it does not show, stays mounted, hidden, so that its watch and any control
- * of it go on; the workflow is drawn only while it shows, as a graph laid out with no room would have to fit itself to
- * the room all over again once it shows.
+ * The view fills its container's height and does not scroll: the lane's facts and details keep their height, and the
+ * terminal's window takes the rest, its controls under it.
+ * With a workflow to show beside the terminal, a wide window sets the two side by side in that room, each as tall as
+ * it: the workflow on the left in two fifths of the width, and the terminal on the right in the rest, so that neither
+ * takes the other's height and a workflow taller than the room scrolls in its window's body. Either panel can take the
+ * room of both. On a wide window each panel's heading offers to maximize it and to restore both (`PanelControl`: a
+ * button at the heading's end, or a double-click on it), and the panel maximized is kept in this browser
+ * (`toodo-lane-maximized`). On a narrow window (`useNarrow`) a switch above them shows one panel at a time, at the
+ * view's full height: the terminal, unless the workflow was chosen last in this browser (`toodo-lane-narrow-panel`).
+ * Wherever the workflow shows, it fills the room it is given (`LaneDag`'s `fill`). The terminal, while it does not
+ * show, stays mounted, hidden, so that its watch and any control of it go on; the workflow is drawn only while it
+ * shows, as a graph laid out with no room would have to fit itself to the room all over again once it shows.
  */
 export function LaneView({
   laneKey,
@@ -797,42 +798,41 @@ export function LaneView({
           <SegmentedControlItem value="terminal" label={t.terminal} />
         </SegmentedControl>
       )}
-      {twoPanels && alone !== "terminal" && (
-        <PanelControlContext.Provider value={controlOf("workflow")}>
-          {/* At most a share of the view, and less when the terminal's window and its controls need the room, so a tall
-              workflow scrolls in its window's body rather than push the terminal out of the view. Alone, it takes the
-              view's room, its workflow filling it. */}
-          <div
-            className={cn(
-              "flex min-h-0 flex-col",
-              alone === "workflow" ? "flex-1" : "max-h-[35%]",
+      {/* The panels side by side, each as tall as the room the details leave them: the workflow on the left, when it
+          shows, and the terminal on the right. A panel alone takes the whole row. */}
+      <div className="flex min-h-0 flex-1 gap-4">
+        {twoPanels && alone !== "terminal" && (
+          <PanelControlContext.Provider value={controlOf("workflow")}>
+            {/* Beside the terminal, a fixed share of the row's width; alone, all of it. Its workflow fills its height
+                either way, and one taller than that scrolls in its window's body, as the view does not scroll. */}
+            <div className={cn("flex min-h-0 min-w-0 flex-col", alone === "workflow" ? "flex-1" : "w-2/5 shrink-0")}>
+              <Suspense fallback={null}>
+                <LaneDag dag={dag} fill />
+              </Suspense>
+            </div>
+          </PanelControlContext.Provider>
+        )}
+        <PanelControlContext.Provider value={controlOf("terminal")}>
+          {/* Hidden rather than unmounted while the workflow is alone, so that its watch and any control of it
+              go on. */}
+          <div hidden={alone === "workflow"} className="flex min-w-0 flex-1 flex-col">
+            {working ? (
+              <ManualLaneScreen
+                key={lane.key}
+                laneKey={lane.key}
+                task={lane.task}
+                takeover={lane.webManual !== true}
+                takenOver={lane.takeover === true}
+                takeControl={lane.webManual === true && takeControl}
+              >
+                {screen}
+              </ManualLaneScreen>
+            ) : (
+              screen
             )}
-          >
-            <Suspense fallback={null}>
-              <LaneDag dag={dag} fill={alone === "workflow"} />
-            </Suspense>
           </div>
         </PanelControlContext.Provider>
-      )}
-      <PanelControlContext.Provider value={controlOf("terminal")}>
-        {/* Hidden rather than unmounted while the workflow is alone, so that its watch and any control of it go on. */}
-        <div hidden={alone === "workflow"} className="flex min-w-0 flex-1 flex-col">
-          {working ? (
-            <ManualLaneScreen
-              key={lane.key}
-              laneKey={lane.key}
-              task={lane.task}
-              takeover={lane.webManual !== true}
-              takenOver={lane.takeover === true}
-              takeControl={lane.webManual === true && takeControl}
-            >
-              {screen}
-            </ManualLaneScreen>
-          ) : (
-            screen
-          )}
-        </div>
-      </PanelControlContext.Provider>
+      </div>
     </section>
   );
 }

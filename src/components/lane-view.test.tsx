@@ -919,11 +919,12 @@ describe("LaneView workflow and subagents", () => {
     const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
     const maximize = await lane.findByRole("button", { name: "Maximize workflow" });
     const terminal = lane.getByLabelText("Recent screen of ap-7-1");
-    // The graph's panel, which the Workflow heading folds: sized by its width, or by CSS to fill the room it is given.
+    // The graph's panel, which the Workflow heading folds: sized by CSS to fill the room it is given, beside the
+    // terminal as in its place, rather than by its width.
     const graph = document.getElementById(lane.getByRole("button", { name: "Workflow" }).getAttribute("aria-controls")!)!;
     expect(maximize).toHaveAttribute("aria-pressed", "false");
     expect(lane.getByRole("button", { name: "Maximize terminal" })).toHaveAttribute("aria-pressed", "false");
-    expect(graph.style.height).not.toBe("");
+    expect(graph.style.height).toBe("");
 
     fireEvent.click(maximize);
     expect(maximize).toHaveAttribute("aria-pressed", "true");
@@ -936,7 +937,7 @@ describe("LaneView workflow and subagents", () => {
     fireEvent.click(maximize);
     expect(maximize).toHaveAttribute("aria-pressed", "false");
     expect(terminal).toBeVisible();
-    expect(graph.style.height).not.toBe("");
+    expect(graph.style.height).toBe("");
     expect(localStorage.getItem("toodo-lane-maximized")).toBeNull();
   });
 
