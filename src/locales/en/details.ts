@@ -272,6 +272,11 @@ export const details = {
         cancelled: "Cancelled",
         skipped: "Skipped",
       },
+      // The buttons at the graph's top right, and the name of their group.
+      zoom: "Zoom",
+      zoomIn: "Zoom in",
+      zoomOut: "Zoom out",
+      fitView: "Fit to view",
     },
     subagents: {
       title: "Subagents",

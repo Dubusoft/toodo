@@ -273,6 +273,10 @@ export const details: Partial<Messages["details"]> = {
         cancelled: "취소됨",
         skipped: "건너뜀",
       },
+      zoom: "확대/축소",
+      zoomIn: "확대",
+      zoomOut: "축소",
+      fitView: "화면에 맞추기",
     },
     subagents: {
       title: "서브에이전트",
