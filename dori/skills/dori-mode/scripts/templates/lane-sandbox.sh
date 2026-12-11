@@ -23,10 +23,10 @@
 #                        and an ssh agent socket under $HOME are hidden, GH_TOKEN/GITHUB_TOKEN (and the enterprise ones) are
 #                        unset, git ignores global and system config and never prompts. Nothing under the cwd is
 #                        writable, so omo cannot back up <cwd>/.omo/omo.jsonc there; omo tolerates that failure.
-#   LANE_SANDBOX_INPUT   empty (the default: the lane's briefs/<key>.files input directory must exist, else bwrap refuses to
-#                        start) or "optional" (a missing input directory is skipped); any other value exits 2. The worktree
-#                        dependency install runs behind this wrapper before the runner creates that directory, so it sets
-#                        optional; lanes keep the strict bind.
+#   LANE_SANDBOX_INPUT   empty (the default: the lane's briefs/<key>.files input and briefs/<key>.out output directories must
+#                        exist, else bwrap refuses to start) or "optional" (a missing one is skipped); any other value
+#                        exits 2. The worktree dependency install runs behind this wrapper before the runner creates
+#                        those directories, so it sets optional; lanes keep the strict binds.
 # Each existing top-level entry of $HOME is bound read-write; $HOME itself stays read-only, so no new
 # top-level entry (a missing shell startup file such as ~/.bash_profile) can be created there. What the host runs outside
 # the sandbox stays read-only: the shell startup files, ~/.gitconfig, the Toodo root (T in the ROOT block below: ~/.toodo,
@@ -110,10 +110,11 @@ case "$profile" in
     exit 2
     ;;
 esac
-# The lane's input directory is bound strictly unless the caller says it may be missing (see LANE_SANDBOX_INPUT above).
+# The lane's input and output directories are bound strictly unless the caller says they may be missing (see
+# LANE_SANDBOX_INPUT above).
 case "${LANE_SANDBOX_INPUT:-}" in
-  "") input_bind=--ro-bind ;;
-  optional) input_bind=--ro-bind-try ;;
+  "") input_bind=--ro-bind output_bind=--bind ;;
+  optional) input_bind=--ro-bind-try output_bind=--bind-try ;;
   *)
     echo "lane-sandbox: unknown LANE_SANDBOX_INPUT '$LANE_SANDBOX_INPUT' (expected empty or optional)" >&2
     exit 2
@@ -448,7 +449,7 @@ if [ -n "${DORI_LANE_TOKEN_FILE:-}" ]; then keep --ro-bind-try "$DORI_LANE_TOKEN
 # <root>/runner/lanes/<key> is in the lanes dir bound above.
 opts+=(--dir "$R/briefs/$key.out")
 opts+=(--remount-ro "$R")
-keep --bind "$R/briefs/$key.out"
+keep "$output_bind" "$R/briefs/$key.out"
 if [ "$runner_cwd" = 1 ]; then
   if [ "$review" = 1 ]; then keep --ro-bind "$C"; else keep --bind "$C"; fi
 fi

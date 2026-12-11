@@ -96,11 +96,12 @@ test("a sandboxed lane reads the runner dir read-only, its own token and the lan
   expect(argv.indexOf(env)).toBeGreaterThan(runnerRo);
 });
 
-test("the install wrapper's optional input binds a missing managed source with --ro-bind-try, and an unknown LANE_SANDBOX_INPUT is refused", async () => {
+test("the install wrapper's optional input binds the missing input and output directories with the -try forms, and an unknown LANE_SANDBOX_INPUT is refused", async () => {
   const home = tempDir(), work = join(home, "work");
   mkdirSync(work);
   const argvFile = join(home, "argv");
-  const bin = fakeBwrap(home, `printf '%s\\n' "$@" > "${argvFile}"; while [ "$#" -gt 0 ]; do case "$1" in --ro-bind) case "$2" in *.files) [ -d "$2" ] || exit 9 ;; esac ;; esac; shift; done`);
+  // Like real bwrap, refuse a strict bind (--bind, --ro-bind) whose source is missing; the -try forms skip it.
+  const bin = fakeBwrap(home, `printf '%s\\n' "$@" > "${argvFile}"; while [ "$#" -gt 0 ]; do case "$1" in --bind | --ro-bind) [ -e "$2" ] || exit 9 ;; esac; shift; done`);
   const run = async (input: string) => {
     const child = Bun.spawn(["bash", LANE_SANDBOX_TEMPLATE, "true"], {
       cwd: work, env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, DORI_LANE_KEY: "lane-a", LANE_SANDBOX_INPUT: input }, stdin: "ignore", stdout: "pipe", stderr: "pipe",
@@ -110,6 +111,7 @@ test("the install wrapper's optional input binds a missing managed source with -
   expect(await run("optional")).toEqual({ code: 0, err: "" });
   const argv = readFileSync(argvFile, "utf8").split("\n");
   expect(argv.flatMap((a, i) => (a.startsWith("--") && argv[i + 1]?.endsWith("/briefs/lane-a.files") && argv[i + 2] === argv[i + 1] ? [a] : []))).toEqual(["--ro-bind-try"]);
+  expect(argv.flatMap((a, i) => (a.startsWith("--") && argv[i + 1]?.endsWith("/briefs/lane-a.out") && argv[i + 2] === argv[i + 1] ? [a] : []))).toEqual(["--bind-try"]);
   expect(await run("maybe")).toEqual({ code: 2, err: "lane-sandbox: unknown LANE_SANDBOX_INPUT 'maybe' (expected empty or optional)\n" });
 });
 
