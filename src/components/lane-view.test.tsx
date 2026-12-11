@@ -873,13 +873,14 @@ describe("LaneView workflow and subagents", () => {
     render(<Details task={7} />);
     const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
 
-    expect(await lane.findByRole("button", { name: "Subagents" })).toHaveAttribute("aria-expanded", "true");
+    expect(await lane.findByRole("heading", { name: "Subagents" })).toBeInTheDocument();
+    expect(lane.queryByRole("button", { name: "Subagents" })).toBeNull();
     expect(lane.getByText("Survey the code").closest(".react-flow__node-subagent")).not.toBeNull();
     expect(within(lane.getByRole("list", { name: "Subagents of this lane" })).getByRole("listitem")).toHaveTextContent(
       "Survey the code: Running, explore, Reading lane-view.tsx",
     );
     expect(lane.getByRole("button", { name: "Maximize subagents" })).toHaveAttribute("aria-pressed", "false");
-    expect(lane.queryByRole("button", { name: "Workflow" })).toBeNull();
+    expect(lane.queryByRole("heading", { name: "Workflow" })).toBeNull();
   });
 
   it("keeps a done-claimed lane's workflow graph", async () => {
@@ -909,7 +910,7 @@ describe("LaneView workflow and subagents", () => {
     render(<Details task={7} />);
     const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
 
-    expect(await lane.findByRole("button", { name: "Workflow" })).toBeInTheDocument();
+    expect(await lane.findByRole("heading", { name: "Workflow" })).toBeInTheDocument();
   });
 
   it("maximizes the workflow in the terminal's place, keeping the terminal mounted behind it, and restores both", async () => {
@@ -919,9 +920,10 @@ describe("LaneView workflow and subagents", () => {
     const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
     const maximize = await lane.findByRole("button", { name: "Maximize workflow" });
     const terminal = lane.getByLabelText("Recent screen of ap-7-1");
-    // The graph's panel, which the Workflow heading folds: sized by CSS to fill the room it is given, beside the
-    // terminal as in its place, rather than by its width.
-    const graph = document.getElementById(lane.getByRole("button", { name: "Workflow" }).getAttribute("aria-controls")!)!;
+    // The graph's panel, the first child of the body that follows the Workflow heading's line: sized by CSS to fill
+    // the room it is given, beside the terminal as in its place, rather than by its width.
+    const graph = lane.getByRole("heading", { name: "Workflow" }).parentElement!.parentElement!.nextElementSibling!
+      .firstElementChild as HTMLElement;
     expect(terminal.compareDocumentPosition(graph) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(maximize).toHaveAttribute("aria-pressed", "false");
     expect(lane.getByRole("button", { name: "Maximize terminal" })).toHaveAttribute("aria-pressed", "false");
@@ -954,7 +956,7 @@ describe("LaneView workflow and subagents", () => {
     expect(terminal).not.toBeVisible();
 
     // A double-click on a button in the heading's line is left to the button.
-    fireEvent.doubleClick(lane.getByRole("button", { name: "Workflow" }));
+    fireEvent.doubleClick(maximize);
     expect(maximize).toHaveAttribute("aria-pressed", "true");
 
     fireEvent.doubleClick(lane.getByText(/^Reported /));
@@ -965,7 +967,7 @@ describe("LaneView workflow and subagents", () => {
     fireEvent.doubleClick(lane.getByText("ap-7-1", { selector: "h5" }));
     expect(lane.getByRole("button", { name: "Maximize terminal" })).toHaveAttribute("aria-pressed", "true");
     expect(terminal).toBeVisible();
-    expect(lane.queryByRole("button", { name: "Workflow" })).toBeNull();
+    expect(lane.queryByRole("heading", { name: "Workflow" })).toBeNull();
     expect(localStorage.getItem("toodo-lane-maximized")).toBe("terminal");
   });
 
@@ -980,12 +982,12 @@ describe("LaneView workflow and subagents", () => {
     const terminal = lane.getByLabelText("Recent screen of ap-7-1");
     expect(lane.getByRole("radio", { name: "Terminal" })).toBeChecked();
     expect(terminal).toBeVisible();
-    expect(lane.queryByRole("button", { name: "Workflow" })).toBeNull();
+    expect(lane.queryByRole("heading", { name: "Workflow" })).toBeNull();
     expect(lane.queryByRole("button", { name: /^Maximize/ })).toBeNull();
 
     fireEvent.click(workflow);
     expect(workflow).toBeChecked();
-    expect(await lane.findByRole("button", { name: "Workflow" })).toBeVisible();
+    expect(await lane.findByRole("heading", { name: "Workflow" })).toBeVisible();
     expect(terminal).toBeInTheDocument();
     expect(terminal).not.toBeVisible();
     expect(lane.queryByRole("button", { name: /^Maximize/ })).toBeNull();
@@ -1044,7 +1046,7 @@ describe("TaskWithLane of a closed lane", () => {
     const panel = await screen.findByRole("complementary", { name: "Lane ap-9-1" });
     const lane = within(within(panel).getByRole("region", { name: "Lane ap-9-1" }));
     expect(lane.getByText(en.details.lane.closedNote)).toBeInTheDocument();
-    expect(await lane.findByRole("button", { name: "Workflow" })).toBeInTheDocument();
+    expect(await lane.findByRole("heading", { name: "Workflow" })).toBeInTheDocument();
     expect(within(lane.getByRole("list", { name: "Subagents of this lane" })).getByRole("listitem")).toHaveTextContent(
       "Survey the code: Completed, explore, Read lane-view.tsx",
     );
@@ -1072,9 +1074,9 @@ describe("TaskWithLane of a closed lane", () => {
     const lane = within(within(screen.getByRole("tabpanel", { name: "Lane" })).getByRole("region", { name: "Lane ap-9-1" }));
     expect(lane.getByText(en.details.lane.closedNote)).toBeInTheDocument();
     // Its run and its subagent are drawn in one graph, under the workflow's heading alone.
-    expect(await lane.findByRole("button", { name: "Workflow" })).toBeInTheDocument();
+    expect(await lane.findByRole("heading", { name: "Workflow" })).toBeInTheDocument();
     expect(lane.getByRole("list", { name: "Subagents of this lane" })).toBeInTheDocument();
-    expect(lane.queryByRole("button", { name: "Subagents" })).toBeNull();
+    expect(lane.queryByRole("heading", { name: "Subagents" })).toBeNull();
   });
 
   it("gives an open lane of the task the saved workflow's place, and offers that again once the lane closes", async () => {
