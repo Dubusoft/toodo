@@ -2,6 +2,7 @@ import type { HostSummary } from "./autopilot.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { type LaunchInput, LaunchError, launchLane, SandboxRefusal } from "./launch.ts";
 import { machineRunner } from "./lane-ops.ts";
+import { workspaceRepo } from "./autopilot-plan.ts";
 import { runnerWorktreeRoot } from "./runner/hub.ts";
 import { doneRepos } from "./signals.ts";
 import { readRepoFacts, repoBase } from "./repo-facts.ts";
@@ -60,8 +61,10 @@ export type PlacedLaunch = {
   readonly lines: readonly string[];
 };
 
+type TaskWorkspace = { readonly machine: string | null; readonly repository: string | null };
+
 /** Reads the Toodo workspace of task `task`: its machine and repository; undefined when the task or workspace is missing. */
-export type WorkspaceLookup = (task: number) => Promise<{ readonly machine: string | null; readonly repository: string | null } | undefined>;
+export type WorkspaceLookup = (task: number) => Promise<TaskWorkspace | undefined>;
 
 /** The WorkspaceLookup over toodo-server's read API (the autopilot reader's url and token). */
 export const toodoWorkspaceLookup = (deps: Pick<FlowDeps, "tunables">): WorkspaceLookup => async (task) => {
@@ -74,24 +77,66 @@ export const toodoWorkspaceLookup = (deps: Pick<FlowDeps, "tunables">): Workspac
  * The workspace machine placement considers for a launch with a task: the machine the task's workspace names, else
  * nothing. A failed read never fails the launch: it places as if no machine were named and says so in `note`.
  */
-export const taskWorkspaceHome = async (lookup: WorkspaceLookup, task: number | undefined): Promise<{ readonly home?: WorkspaceHome; readonly note?: string }> => {
-  if (task === undefined) return {};
-  try {
-    const workspace = await lookup(task);
-    const machine = workspace?.machine?.trim();
-    return machine ? { home: { machine, repository: workspace!.repository } } : {};
-  } catch (e) {
-    return { note: `PLACEMENT_WORKSPACE_UNREAD #${task}: ${e instanceof Error ? e.message : String(e)} (placed without the workspace machine)` };
-  }
+export const taskWorkspaceHome = async (lookup: WorkspaceLookup, task: number | undefined): Promise<{ readonly home?: WorkspaceHome; readonly note?: string }> =>
+  task === undefined ? {} : workspaceHome(task, await readTaskWorkspace(lookup, task));
+
+/** One read of the task's workspace: `error` when Toodo could not be read, else the workspace (undefined when missing). */
+type TaskWorkspaceRead = { readonly workspace?: TaskWorkspace; readonly error?: string };
+
+const readTaskWorkspace = async (lookup: WorkspaceLookup, task: number): Promise<TaskWorkspaceRead> => {
+  try { return { workspace: await lookup(task) }; } catch (e) { return { error: e instanceof Error ? e.message : String(e) }; }
 };
 
-/** Places `input` (planLaunch over the runners' reports and its task's workspace machine) and checks the machine it lands on. */
+const workspaceHome = (task: number, read: TaskWorkspaceRead): { readonly home?: WorkspaceHome; readonly note?: string } => {
+  if (read.error !== undefined) return { note: `PLACEMENT_WORKSPACE_UNREAD #${task}: ${read.error} (placed without the workspace machine)` };
+  const machine = read.workspace?.machine?.trim();
+  return machine ? { home: { machine, repository: read.workspace!.repository } } : {};
+};
+
+/** Starts the refusal of a launch whose repos are not its task workspace's repository. */
+export const LAUNCH_TASK_REPO_MISMATCH = "LAUNCH_TASK_REPO_MISMATCH";
+
+/**
+ * A launch with a task works only in its task workspace's repository: every repo it names (the Done line's, and
+ * `--worktree`, owner/repo or a bare repo name) must be workspaceRepo(<workspace repository>), compared case-insensitively.
+ * Returns the refusal, or a warning when the workspace could not be read (an unreachable Toodo never fails a launch).
+ * A launch naming no repo (e.g. a file signal) is not checked.
+ */
+const taskRepoCheck = (input: LaunchInput, task: number, read: TaskWorkspaceRead, worktree: string | undefined): { readonly refusal?: string; readonly warning?: string } => {
+  const named = doneRepos(input.done);
+  const tree = worktree?.trim().toLowerCase();
+  if (tree && !named.includes(tree) && !named.some((r) => r.split("/").pop() === tree)) named.push(tree);
+  if (!named.length) return {};
+  const unchecked = (why: string) => ({ warning: `LAUNCH_TASK_REPO_UNCHECKED #${task}: ${why} (the launch's repos ${named.join(", ")} were not checked against the task workspace's repository)` });
+  if (read.error !== undefined) return unchecked(read.error);
+  if (!read.workspace) return unchecked("the task or its workspace is not in Toodo");
+  const repo = workspaceRepo(read.workspace.repository);
+  const other = named.filter((r) => r.includes("/") ? r !== repo : r !== repo?.split("/").pop());
+  if (!other.length) return {};
+  const names = other.join(", ");
+  return {
+    refusal: repo
+      ? `${LAUNCH_TASK_REPO_MISMATCH} ${input.key}: task #${task}'s workspace repository is ${repo}, but the launch names ${names}; launch with a Done line (and --worktree) for ${repo}, or move task #${task} to the workspace of ${other[0]} in Toodo`
+      : `${LAUNCH_TASK_REPO_MISMATCH} ${input.key}: task #${task}'s workspace has no GitHub repository, but the launch names ${names}; set that workspace's repository to ${other[0]} in Toodo, or move task #${task} to the workspace of ${other[0]}`,
+  };
+};
+
+/**
+ * Places `input` (planLaunch over the runners' reports and its task's workspace machine) and checks the machine it lands on.
+ * A launch with a task is first refused (LaunchError, LAUNCH_TASK_REPO_MISMATCH) when the Done line or `worktree` names a
+ * repo other than its task workspace's repository.
+ */
 export const placeLaunch = async (
   deps: Pick<FlowDeps, "ops" | "config" | "tunables"> & Partial<Pick<FlowDeps, "clock">> & { readonly workspaceLookup?: WorkspaceLookup },
   input: LaunchInput,
+  worktree?: string,
 ): Promise<PlacedLaunch> => {
   const { config } = deps;
-  const { home, note } = await taskWorkspaceHome(deps.workspaceLookup ?? toodoWorkspaceLookup(deps), input.task);
+  const task = input.task;
+  const read = task === undefined ? undefined : await readTaskWorkspace(deps.workspaceLookup ?? toodoWorkspaceLookup(deps), task);
+  const { home, note } = task === undefined || !read ? {} : workspaceHome(task, read);
+  const { refusal, warning } = task === undefined || !read ? {} : taskRepoCheck(input, task, read, worktree);
+  if (refusal) throw new LaunchError(refusal);
   const plan = await planLaunch({ ...input, ...(home ? { home } : {}) }, config.placement, async (machine) => {
     const check = await checkMachine(deps.ops, config, machine);
     if (!check.verdict.ok) return check;
@@ -106,7 +151,7 @@ export const placeLaunch = async (
   const warn = !machine && config.guard.panesMax <= 0
     ? [`LAUNCH_WARN guard.panesMax is ${config.guard.panesMax}: the pane-count limit is off, so nothing caps concurrent lanes; set guard.panesMax to re-enable it`]
     : [];
-  return { plan, target, ...(machine ? { machine } : {}), ...(cwd ? { cwd } : {}), lines: [...(note ? [note] : []), ...plan.lines, ...warn] };
+  return { plan, target, ...(machine ? { machine } : {}), ...(cwd ? { cwd } : {}), lines: [...(note ? [note] : []), ...(warning ? [warning] : []), ...plan.lines, ...warn] };
 };
 
 /** `dori launch --worktree <repo>`'s base when `--base` is not given. */

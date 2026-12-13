@@ -7,6 +7,7 @@ import { autopilotLaneKey, DEFAULT_AUTOPILOT, ledgerRows, type ToodoTask } from 
 import {
   type ExecutorDeps, type ExecutorResult, LAUNCH_READBACK_GRACE_MS, reconcileExecutions, runExecutor, SANDBOX_RETRY_DELAY_MS, SANDBOX_START_ATTEMPTS,
 } from "../src/autopilot-executor.ts";
+import { REPO_MISMATCH_FIX } from "../src/autopilot-plan.ts";
 import { AutopilotTick } from "../src/autopilot-tick.ts";
 import { type LaunchInput, SandboxRefusal } from "../src/launch.ts";
 import type { PlacedLaunch } from "../src/launch-service.ts";
@@ -58,7 +59,7 @@ const harness = (initial = task(), attempt = 1) => {
   const placements: PlacedLaunch[] = [];
   let guidelines: ToodoGuideline[] = [];
   let dependencies: ToodoTask[] = [];
-  let workspaceRepository: string | null = null;
+  let workspaceRepository: string | null = "owner/repo";
   let facts: RepoFacts | undefined;
   const factsAsked: string[] = [];
   const checkpoint = () => {
@@ -190,11 +191,28 @@ test("a task without a mode: ref launches in the mode judged from its content an
 });
 
 test("review contract has no reservations, writes, or admission", async () => {
-  const h = harness(task({ refs: ["owner:discord:c/m", "repo:a/b", "repo:a/c"] }));
-  expect(await runExecutor(h.fresh(), [12])).toEqual([{ taskId: 12, kind: "review", reasons: ["repo-ambiguous"] }]);
+  const h = harness(task({ refs: ["owner:discord:c/m", "repo:a/b"] }));
+  expect(await runExecutor(h.fresh(), [12])).toEqual([{ taskId: 12, kind: "review", reasons: ["repo-mismatch"] }]);
   expect(store.list()).toEqual([]);
   expect(Object.values(h.calls).every((n) => n === 0)).toBe(true);
-  expect(h.logs[0]).toContain("repo-ambiguous");
+  expect(h.worktrees).toEqual([]);
+  expect(h.logs[0]).toBe(`AUTOPILOT_EXECUTOR_REVIEW #12 repo-mismatch (${REPO_MISMATCH_FIX})`);
+});
+
+test("a repo: ref in a workspace without a GitHub repository goes to review repo-mismatch and launches nothing", async () => {
+  const h = harness(task({ refs: ["owner:discord:c/m", "repo:owner/repo"] }));
+  h.workspaceRepository("discord:tasks");
+  expect(await runExecutor(h.fresh(), [12])).toEqual([{ taskId: 12, kind: "review", reasons: ["repo-mismatch"] }]);
+  expect(store.list()).toEqual([]);
+  expect(h.inputs).toEqual([]);
+  expect(h.dirs).toEqual([]);
+});
+
+test("a repo: ref matching the workspace's repository in another case launches into the workspace repository", async () => {
+  const h = harness(task({ refs: ["owner:discord:c/m", "repo:Owner/Tool"] }));
+  h.workspaceRepository("https://github.com/owner/tool.git");
+  expect(await runExecutor(h.fresh(), [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
+  expect(h.inputs[0]).toMatchObject({ done: "pr owner/tool autopilot/12" });
 });
 
 test("a task with no repo ref takes its workspace's GitHub repository", async () => {

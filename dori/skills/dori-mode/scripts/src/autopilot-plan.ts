@@ -16,10 +16,11 @@ import type { ToodoGuideline } from "./toodo-client.ts";
  * guidelines (ToodoClient) and pass them in; nothing here reads toodo, writes a file or launches.
  *
  * The contract is read from task refs, which toodo stores without interpreting them:
- * - `repo:<owner>/<name>` (optional, at most one repo): the repository the lane works in. Without it the workspace's
- *   `repository` is used when it names a GitHub repository (`owner/name` or a github.com URL); with neither the task
- *   runs repo-less: in a plain work folder, no branch or PR, and its Done is the report file its claim installs on the
- *   lead host (`reportFile`).
+ * - The repository the lane works in is always the workspace's `repository`, when it names a GitHub repository
+ *   (`owner/name` or a github.com URL); without one the task runs repo-less: in a plain work folder, no branch or PR,
+ *   and its Done is the report file its claim installs on the lead host (`reportFile`). A `repo:<owner>/<name>` ref
+ *   never chooses the repo: one naming the workspace's repo (any case) changes nothing, one naming another repo, or any
+ *   `repo:` ref while the workspace has no GitHub repo, sends the task to review `repo-mismatch`.
  * - `base:<branch>` (optional, default the repo's base): the branch the lane starts from and opens its PR into. The
  *   repo's base (`autopilot.mergeBase`, or the repository's default branch when its RepoFacts show it has no branch of
  *   that name; without facts, `autopilot.mergeBase`) is always allowed. Any other valid branch is a feature or
@@ -101,8 +102,11 @@ export const judgeMode = (task: Pick<ToodoTask, "title" | "description" | "crite
 /** Hex digits of a contract version and of a guideline snapshot hash. */
 const VERSION_LENGTH = 12;
 
-export const REVIEW_REASONS = ["repo-missing", "repo-ambiguous", "ref-invalid", "ref-conflict", "base-not-allowed", "approval-stale"] as const;
+export const REVIEW_REASONS = ["repo-missing", "repo-mismatch", "ref-invalid", "ref-conflict", "base-not-allowed", "approval-stale"] as const;
 export type ReviewReason = (typeof REVIEW_REASONS)[number];
+/** What the lead does about `repo-mismatch`, shown beside the reason. */
+export const REPO_MISMATCH_FIX =
+  "the task's repo: ref names a repository other than its workspace's; remove the repo: ref, or move the task to the workspace whose repository is that repo";
 
 export type GuidelineSnapshot = {
   readonly workspaceId: number;
@@ -198,7 +202,7 @@ const contractRefs = (task: ToodoTask): Map<ContractKey, string[]> => {
  * and the contract refs). Notes, status, `lane:`/`owner:`/`approved:` and other refs are left out, so starting the task
  * or approving it does not change the version, while a scope change does. A task without a `repo:` ref also hashes the
  * repo its workspace gives it (or none), so changing the workspace's repository moves it; a task with one hashes as
- * before.
+ * before (approvals stay valid), and a workspace change there shows as `repo-mismatch` instead.
  */
 export const contractVersion = (task: ToodoTask, workspaceRepository?: string | null): string => {
   const contract = contractRefs(task);
@@ -228,18 +232,8 @@ export const machinePin = (task: ToodoTask): string | undefined => {
   return value !== undefined && value !== "conflict" && LABEL_PATTERN.test(value) ? value : undefined;
 };
 
-/** The repos the task names (`repo:` refs, lowercase), else its workspace's GitHub repository; empty for neither. */
-const taskRepos = (refs: Map<ContractKey, string[]>, workspaceRepository: string | null | undefined): string[] => {
-  const named = [...new Set((refs.get("repo") ?? []).map((r) => r.toLowerCase()))];
-  const fallback = named.length ? undefined : workspaceRepo(workspaceRepository);
-  return fallback ? [fallback] : named;
-};
-
-/** The one valid repo planTask would give the task, or undefined (repo-less, ambiguous or malformed). */
-export const taskRepo = (task: ToodoTask, workspaceRepository?: string | null): string | undefined => {
-  const repos = taskRepos(contractRefs(task), workspaceRepository);
-  return repos.length === 1 && REPO.test(repos[0]!) ? repos[0] : undefined;
-};
+/** The repo a task's lane works in: its workspace's GitHub repository, whatever its `repo:` refs say; undefined for none. */
+export const taskRepo = (workspaceRepository?: string | null): string | undefined => workspaceRepo(workspaceRepository);
 
 /** Reads the task's contract, or the reasons it needs the lead's review. */
 export const planTask = (input: PlanInput): Plan => {
@@ -248,10 +242,13 @@ export const planTask = (input: PlanInput): Plan => {
   const refs = contractRefs(task);
   const reasons = new Set<ReviewReason>();
 
-  const repos = taskRepos(refs, input.workspaceRepository);
-  if (repos.length === 0) { if (input.reportFile === undefined) reasons.add("repo-missing"); }
-  else if (repos.length > 1) reasons.add("repo-ambiguous");
-  else if (!REPO.test(repos[0]!)) reasons.add("ref-invalid");
+  const repo = taskRepo(input.workspaceRepository) ?? null;
+  const named = (refs.get("repo") ?? []).map((r) => r.toLowerCase());
+  for (const value of named) {
+    if (!REPO.test(value)) reasons.add("ref-invalid");
+    else if (value !== repo) reasons.add("repo-mismatch");
+  }
+  if (repo === null && named.length === 0 && input.reportFile === undefined) reasons.add("repo-missing");
 
   const pick = (key: ContractKey, valid: (v: string) => boolean): string | undefined => {
     const value = single(refs, key);
@@ -275,7 +272,6 @@ export const planTask = (input: PlanInput): Plan => {
   if (approvals.length > 0 && approvedVersion === null) reasons.add("approval-stale");
 
   if (reasons.size > 0) return { kind: "review", taskId: task.id, version, reasons: REVIEW_REASONS.filter((r) => reasons.has(r)) };
-  const repo = repos[0] ?? null;
   const done = repo === null ? `file ${JSON.stringify(input.reportFile)}` : `pr ${repo} ${branch}`;
   parseSignal(done); // a valid repo and branch (or a quoted path) always parse; a throw here is a bug, not a review case
   const contract: AutopilotContract = {

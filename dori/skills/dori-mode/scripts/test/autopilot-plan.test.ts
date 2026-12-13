@@ -25,7 +25,7 @@ type Over = { tasks?: ToodoTask[]; guidelines?: ToodoGuideline[]; mergeBase?: st
 const plan = (t: ToodoTask, over: Over = {}): Plan => planTask({
   task: t, tasks: new Map((over.tasks ?? [t]).map((x) => [x.id, x])), guidelines: over.guidelines ?? [rule, memory],
   config: { mergeBase: over.mergeBase ?? DEFAULT_AUTOPILOT.mergeBase },
-  ...(over.workspaceRepository === undefined ? {} : { workspaceRepository: over.workspaceRepository }),
+  workspaceRepository: over.workspaceRepository === undefined ? "dubusoft/dori-mode" : over.workspaceRepository,
   ...(over.reportFile === undefined ? {} : { reportFile: over.reportFile }),
   ...(over.repoFacts === undefined ? {} : { repoFacts: over.repoFacts }),
 });
@@ -87,7 +87,7 @@ test("a mode: ref wins over the judged mode either way", () => {
 });
 
 test("a machine: ref pins the contract and the brief to that machine; without one the contract names none", () => {
-  const pinned = ready(plan(task(1951, { refs: ["owner:discord:c/m", "machine:home-server"] }), { reportFile: REPORT }));
+  const pinned = ready(plan(task(1951, { refs: ["owner:discord:c/m", "machine:home-server"] }), { workspaceRepository: null, reportFile: REPORT }));
   expect(pinned.contract).toMatchObject({ repo: null, machine: "home-server" });
   expect(pinned.brief).toContain("- 실행 머신 home-server");
   expect(pinned.brief).not.toContain("- machine:home-server");
@@ -110,7 +110,7 @@ test("a task without a repo ref takes the workspace's GitHub repository, as owne
     expect(ready(plan(task(1, { refs: ["owner:discord:c/m"] }), { workspaceRepository: ws, reportFile: REPORT })).contract)
       .toMatchObject({ repo: "dubusoft/toodo", branch: "autopilot/1", done: "pr dubusoft/toodo autopilot/1" });
   }
-  expect(ready(plan(task(1), { workspaceRepository: "dubusoft/toodo" })).contract.repo).toBe("dubusoft/dori-mode");
+  expect(reasons(plan(task(1), { workspaceRepository: "dubusoft/toodo" }))).toEqual(["repo-mismatch"]);
 });
 
 test("a task with no repo anywhere runs repo-less: no branch, its report file as Done, the report deliverable in its brief", () => {
@@ -135,23 +135,36 @@ test("the workspace repository moves the version of a task without a repo ref on
 
 // Review
 
-test("no repo ref, two repos, a malformed repo, branch or mode, or two different branches go to review", () => {
-  expect(reasons(plan(task(1, { refs: ["owner:discord:c/m"] })))).toEqual(["repo-missing"]);
-  expect(reasons(plan(task(1, { refs: ["repo:a/b", "repo:a/c"] })))).toEqual(["repo-ambiguous"]);
-  expect(reasons(plan(task(1, { refs: ["repo:A/b", "repo:a/B"] })))).toEqual([]);
+test("a repo: ref matching the workspace's repository in any case changes nothing", () => {
+  const { contract } = ready(plan(task(1, { refs: ["owner:discord:c/m", "repo:A/b", "repo:a/B"] }), { workspaceRepository: "https://github.com/a/B" }));
+  expect(contract).toMatchObject({ repo: "a/b", done: "pr a/b autopilot/1" });
+});
+
+test("a repo: ref naming another repo, or any repo: ref without a workspace repository, goes to review repo-mismatch", () => {
+  expect(reasons(plan(task(1, { refs: ["repo:a/c"] }), { workspaceRepository: "a/b" }))).toEqual(["repo-mismatch"]);
+  expect(reasons(plan(task(1, { refs: ["repo:a/b", "repo:a/c"] }), { workspaceRepository: "a/b" }))).toEqual(["repo-mismatch"]);
+  for (const ws of [null, "discord:tasks"]) {
+    expect(reasons(plan(task(1, { refs: ["repo:a/b"] }), { workspaceRepository: ws, reportFile: REPORT }))).toEqual(["repo-mismatch"]);
+    expect(reasons(plan(task(1, { refs: ["repo:a/b"] }), { workspaceRepository: ws }))).toEqual(["repo-mismatch"]);
+  }
+  expect(reasons(plan(task(1, { refs: ["repo:a/c", "repo:not a repo"] }), { workspaceRepository: "a/b" }))).toEqual(["repo-mismatch", "ref-invalid"]);
+});
+
+test("no repo, a malformed repo, branch or mode, or two different branches go to review", () => {
+  expect(reasons(plan(task(1, { refs: ["owner:discord:c/m"] }), { workspaceRepository: null }))).toEqual(["repo-missing"]);
   expect(reasons(plan(task(1, { refs: ["repo:not a repo"] })))).toEqual(["ref-invalid"]);
-  expect(reasons(plan(task(1, { refs: ["repo:a/b", "branch:bad..name"] })))).toEqual(["ref-invalid"]);
-  expect(reasons(plan(task(1, { refs: ["repo:a/b", "branch:dev"] })))).toEqual(["ref-invalid"]);
-  expect(reasons(plan(task(1, { refs: ["repo:a/b", "mode:fast"] })))).toEqual(["ref-invalid"]);
-  expect(reasons(plan(task(1, { refs: ["repo:a/b", "branch:x", "branch:y"] })))).toEqual(["ref-conflict"]);
-  expect(reasons(plan(task(1, { refs: ["repo:a/b", "machine:not a label"] })))).toEqual(["ref-invalid"]);
-  expect(reasons(plan(task(1, { refs: ["repo:a/b", "machine:mac-mini", "machine:home-server"] })))).toEqual(["ref-conflict"]);
-  expect(reasons(plan(task(1, { refs: ["repo:a/b", "oracle:bogus"] })))).toEqual(["ref-invalid"]);
-  expect(reasons(plan(task(1, { refs: ["repo:a/b", "oracle:required", "oracle:none"] })))).toEqual(["ref-conflict"]);
+  expect(reasons(plan(task(1, { refs: ["branch:bad..name"] })))).toEqual(["ref-invalid"]);
+  expect(reasons(plan(task(1, { refs: ["branch:dev"] })))).toEqual(["ref-invalid"]);
+  expect(reasons(plan(task(1, { refs: ["mode:fast"] })))).toEqual(["ref-invalid"]);
+  expect(reasons(plan(task(1, { refs: ["branch:x", "branch:y"] })))).toEqual(["ref-conflict"]);
+  expect(reasons(plan(task(1, { refs: ["machine:not a label"] })))).toEqual(["ref-invalid"]);
+  expect(reasons(plan(task(1, { refs: ["machine:mac-mini", "machine:home-server"] })))).toEqual(["ref-conflict"]);
+  expect(reasons(plan(task(1, { refs: ["oracle:bogus"] })))).toEqual(["ref-invalid"]);
+  expect(reasons(plan(task(1, { refs: ["oracle:required", "oracle:none"] })))).toEqual(["ref-conflict"]);
 });
 
 test("a deployment branch as base goes to review base-not-allowed", () => {
-  expect(reasons(plan(task(1, { refs: ["repo:a/b", "base:main"] })))).toEqual(["base-not-allowed"]);
+  expect(reasons(plan(task(1, { refs: ["base:main"] })))).toEqual(["base-not-allowed"]);
 });
 
 const facts = (over: Partial<RepoFacts> = {}): RepoFacts =>
@@ -185,8 +198,8 @@ test("a branch equal to the chosen feature base is ref-invalid", () => {
 });
 
 test("without repo facts a feature base is allowed and main is refused", () => {
-  expect(ready(plan(task(1, { refs: ["repo:a/b", "base:feature/x"] }))).contract.base).toBe("feature/x");
-  expect(reasons(plan(task(1, { refs: ["repo:a/b", "base:main"] })))).toEqual(["base-not-allowed"]);
+  expect(ready(plan(task(1, { refs: ["base:feature/x"] }))).contract.base).toBe("feature/x");
+  expect(reasons(plan(task(1, { refs: ["base:main"] })))).toEqual(["base-not-allowed"]);
 });
 
 test("a repo without the merge base runs on its default branch and the brief says so; base: must then name that branch", () => {
@@ -214,11 +227,10 @@ test("without repo facts the contract keeps the configured base and names no CI 
   expect(brief).not.toContain("브랜치가 없어");
 });
 
-test("taskRepo is the one valid repo a task names or its workspace gives, else undefined", () => {
-  expect(taskRepo(task(1))).toBe("dubusoft/dori-mode");
-  expect(taskRepo(task(1, { refs: [] }), "https://github.com/A/B.git")).toBe("a/b");
-  expect(taskRepo(task(1, { refs: ["repo:a/b", "repo:a/c"] }))).toBeUndefined();
-  expect(taskRepo(task(1, { refs: [] }))).toBeUndefined();
+test("taskRepo is the workspace's GitHub repository, else undefined", () => {
+  expect(taskRepo("https://github.com/A/B.git")).toBe("a/b");
+  expect(taskRepo("discord:tasks")).toBeUndefined();
+  expect(taskRepo(null)).toBeUndefined();
 });
 
 test("an approval binds to its version: it holds while the content does and is stale once the scope changes", () => {
@@ -295,7 +307,7 @@ test("a task that needs its oracle gets the oracle bullet in its contract; a pla
 });
 
 test("a brief without dependencies, other refs or guidelines leaves those sections out", () => {
-  const { brief } = ready(plan(task(1, { refs: ["repo:a/b"] }), { guidelines: [] }));
+  const { brief } = ready(plan(task(1, { refs: [] }), { guidelines: [] }));
   expect(brief).not.toContain("## 의존성");
   expect(brief).not.toContain("## 참조");
   expect(brief).not.toContain("## 워크스페이스 가이드라인");

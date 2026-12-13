@@ -11,7 +11,8 @@ export const USAGE = `dori <command> [options]
   launch <key> --title T --brief FILE --done "merged o/r#N; closed o/r#M" [--thread REF] [--model M] [--cwd DIR]
                 [--mode ulw|mass-ulw]   ulw (default): clear, contained work; mass-ulw: wide changes or vague instructions that need investigation
                 [--task ID]   the Toodo task the lane works on (a positive integer, not looked up), recorded on the lane and shown by status;
-                                       an autopilot lane gets its reservation's task without it
+                                       an autopilot lane gets its reservation's task without it; a Done repo or --worktree other than
+                                       the task workspace's repository is LAUNCH_TASK_REPO_MISMATCH (not bypassed by --allow-repo-mismatch)
                 [--workspace ID]   without --task, on the Toodo chat: the workspace the lane's new task goes to; without it the workspace whose
                                        repository names a Done repo, else LAUNCH_WORKSPACE_REQUIRED (exit 1, never the first workspace)
                 [--share-thread] [--allow-repo-mismatch]   refused when another open lane has the thread or the git checkout, or cwd's repo is not in Done
