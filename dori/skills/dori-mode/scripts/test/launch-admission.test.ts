@@ -9,7 +9,7 @@ import { judgeCandidates, liveJudgeDeps } from "../src/autopilot-cli.ts";
 import { defaultConfig } from "../src/config.ts";
 import { admissionSlots, claimSlot, importLaunchSlots, LAUNCH_SLOT_TTL_MS, type LaunchSlot, precheckSlots, readLaunchSlotRows } from "../src/launch-admission.ts";
 import type { LaunchInput } from "../src/launch.ts";
-import { admitLaunch, hostSummary, placeLaunch } from "../src/launch-service.ts";
+import { admitLaunch, hostSummary, LAUNCH_TASK_REPO_MISMATCH, placeLaunch, type WorkspaceLookup } from "../src/launch-service.ts";
 import { SqliteOperations, plan } from "../src/operations.ts";
 import { checkMachine, type MachineCheck, verdictLine } from "../src/placement.ts";
 import type { Lane } from "../src/registry.ts";
@@ -273,4 +273,40 @@ test("without placement.maxLanes this host holds open lanes at its cores: slots 
   for (let n = 1; n <= room + 3; n++) kinds.push((await h.launch(h.input(`ap-${n}-1`))).kind);
   expect(kinds).toEqual([...Array(room).fill("launched"), ...Array(3).fill("held")]);
   expect(launchQueue(h.state.dir).map((q) => q.reasons)).toEqual(Array(3).fill([`lanes ${cores} >= maxLanes ${cores} on machine local`]));
+});
+
+test("a launch with a task works only in its task workspace's repository", async () => {
+  const h = world();
+  const withWorkspace = (repository: string | null): typeof h.deps & { workspaceLookup: WorkspaceLookup } =>
+    ({ ...h.deps, workspaceLookup: async () => ({ machine: null, repository }) });
+  const launchIn = async (repository: string | null, input: LaunchInput, worktree?: string) => {
+    const deps = withWorkspace(repository);
+    return admitLaunch(deps, input, await placeLaunch(deps, input, worktree), () => {});
+  };
+  // Same repo, compared case-insensitively (a github.com URL in the workspace counts).
+  expect((await launchIn("https://github.com/Acme/App", { ...h.input("same-repo"), done: "closed Acme/App#1", task: 7 })).kind).toBe("launched");
+  // A different repo is refused before anything starts.
+  const other = { ...h.input("other-repo"), done: "closed acme/other#1", task: 7 };
+  await expect(launchIn("acme/app", other)).rejects.toThrow(
+    `${LAUNCH_TASK_REPO_MISMATCH} other-repo: task #7's workspace repository is acme/app, but the launch names acme/other; launch with a Done line (and --worktree) for acme/app, or move task #7 to the workspace of acme/other in Toodo`);
+  expect(await h.deps.registry.read("other-repo")).toBeNull();
+  // --worktree naming another repo is refused too, even when the Done line matches.
+  await expect(launchIn("acme/app", { ...h.input("other-tree"), task: 7 }, "acme/other")).rejects.toThrow(`${LAUNCH_TASK_REPO_MISMATCH} other-tree:`);
+  // A workspace without a GitHub repository refuses a launch that names one.
+  await expect(launchIn("our blog", { ...h.input("no-repo"), task: 8 })).rejects.toThrow(
+    `${LAUNCH_TASK_REPO_MISMATCH} no-repo: task #8's workspace has no GitHub repository, but the launch names acme/app; set that workspace's repository to acme/app in Toodo, or move task #8 to the workspace of acme/app`);
+  expect(await h.deps.registry.read("no-repo")).toBeNull();
+  // A Done line naming no repo is not checked.
+  expect((await launchIn(null, { ...h.input("file-signal"), done: `file ${join(h.state.dir, "out.txt")}`, task: 9 })).kind).toBe("launched");
+  // No task, no check.
+  expect((await launchIn("acme/blog", h.input("no-task"))).kind).toBe("launched");
+});
+
+test("an unreadable task workspace never fails the launch and names the skipped repo check", async () => {
+  const h = world();
+  const deps = { ...h.deps, workspaceLookup: async () => { throw new Error("toodo down"); } };
+  const input = { ...h.input("toodo-down"), task: 7 };
+  const placed = await placeLaunch(deps, input);
+  expect(placed.lines).toContain("LAUNCH_TASK_REPO_UNCHECKED #7: toodo down (the launch's repos acme/app were not checked against the task workspace's repository)");
+  expect((await admitLaunch(deps, input, placed, () => {})).kind).toBe("launched");
 });

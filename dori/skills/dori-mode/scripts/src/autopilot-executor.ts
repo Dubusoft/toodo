@@ -5,7 +5,7 @@ import { autopilotLaneKey, depSatisfied, laneKeyOf, LAUNCH_ACTION, ledgerRows, l
 import { isRecord } from "./guards.ts";
 import { oracleCheck } from "./autopilot-oracle.ts";
 import { type AutopilotDeps, EXECUTE_ACTION as EXECUTE, liveJudgeDeps, readPause, reserveAutopilot } from "./autopilot-cli.ts";
-import { type AutopilotContract, planTask, taskRepo } from "./autopilot-plan.ts";
+import { type AutopilotContract, planTask, REPO_MISMATCH_FIX, taskRepo } from "./autopilot-plan.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { type LaunchInput, SandboxRefusal, validateLaunch } from "./launch.ts";
 import { laneReportFile, missingLaneFiles } from "./lane-files.ts";
@@ -152,7 +152,7 @@ const prepare = async (deps: ExecutorDeps, taskId: number, attempt: number) => {
     reader.tasksByIds(task.dependsOn), reader.guidelines(task.workspaceId), reader.workspaceRepository(task.workspaceId),
   ]);
   const reportFile = laneReportFile(deps.stateDir, autopilotLaneKey(taskId, attempt));
-  const repo = taskRepo(task, workspaceRepository);
+  const repo = taskRepo(workspaceRepository);
   const repoFacts = repo && deps.repoFacts ? await deps.repoFacts(repo) : undefined;
   const planned = planTask({
     task, tasks: new Map(tasks.map((t) => [t.id, t])), guidelines, config: deps.config, workspaceRepository, reportFile,
@@ -432,7 +432,8 @@ export const runExecutor = async (deps: ExecutorDeps, taskIds: readonly number[]
       const attempt = Math.max(state.through, ...executions.map((op) => Number(op.target))) + 1;
       const ready = await prepare(deps, taskId, attempt);
       if (ready.kind === "review") {
-        deps.out(`AUTOPILOT_EXECUTOR_REVIEW #${taskId} ${ready.reasons.join(", ")}`);
+        const fix = ready.reasons.includes("repo-mismatch") ? ` (${REPO_MISMATCH_FIX})` : "";
+        deps.out(`AUTOPILOT_EXECUTOR_REVIEW #${taskId} ${ready.reasons.join(", ")}${fix}`);
         results.push({ taskId, kind: "review", reasons: ready.reasons });
         continue;
       }
