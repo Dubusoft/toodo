@@ -920,14 +920,14 @@ describe("LaneView workflow and subagents", () => {
     const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
     const maximize = await lane.findByRole("button", { name: "Maximize workflow" });
     const terminal = lane.getByLabelText("Recent screen of ap-7-1");
-    // The graph's panel, the first child of the body that follows the Workflow heading's line: sized by CSS to fill
-    // the room it is given, beside the terminal as in its place, rather than by its width.
+    // The graph's panel, the first child of the body that follows the Workflow heading's line: sized by its width above
+    // the terminal, or by CSS to fill the room it is given.
     const graph = lane.getByRole("heading", { name: "Workflow" }).parentElement!.parentElement!.nextElementSibling!
       .firstElementChild as HTMLElement;
-    expect(terminal.compareDocumentPosition(graph) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(terminal.compareDocumentPosition(graph) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
     expect(maximize).toHaveAttribute("aria-pressed", "false");
     expect(lane.getByRole("button", { name: "Maximize terminal" })).toHaveAttribute("aria-pressed", "false");
-    expect(graph.style.height).toBe("");
+    expect(graph.style.height).not.toBe("");
 
     fireEvent.click(maximize);
     expect(maximize).toHaveAttribute("aria-pressed", "true");
@@ -940,7 +940,7 @@ describe("LaneView workflow and subagents", () => {
     fireEvent.click(maximize);
     expect(maximize).toHaveAttribute("aria-pressed", "false");
     expect(terminal).toBeVisible();
-    expect(graph.style.height).toBe("");
+    expect(graph.style.height).not.toBe("");
     expect(localStorage.getItem("toodo-lane-maximized")).toBeNull();
   });
 
