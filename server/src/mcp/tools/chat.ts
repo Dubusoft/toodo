@@ -5,6 +5,7 @@
 
 import type * as B from "../../../../src/lib/api.ts";
 import { bodyWithFiles } from "../../commands/chat.ts";
+import { invalidInput } from "../../commands/errors.ts";
 import {
   SEARCH_LIMIT,
   attachmentIds,
@@ -35,6 +36,24 @@ import type * as R from "./requests.ts";
 const DEFAULT_SEARCH = 20;
 /** How many messages `list_chat` returns without a limit. */
 const DEFAULT_LIST = 50;
+/** The longest `question` a waiting thread keeps, in characters. */
+const QUESTION_MAX = 500;
+
+/** `question` on one line, refused when it does not go with `awaiting: true`, is blank, or
+ * is longer than `QUESTION_MAX`. */
+function awaitingQuestion(question: string, awaiting: boolean | undefined): string {
+  if (awaiting !== true) {
+    throw invalidInput("question names what a waiting thread waits on; send it with awaiting true");
+  }
+  const line = question.replace(/\s+/g, " ").trim();
+  if (line === "") {
+    throw invalidInput("question is blank; send the question the thread waits on, or leave question out");
+  }
+  if (line.length > QUESTION_MAX) {
+    throw invalidInput(`question is ${line.length} characters; shorten it to ${QUESTION_MAX} or fewer, such as its first sentence`);
+  }
+  return line;
+}
 
 export function pendingChat(storage: Storage, take: boolean): B.ChatMessage[] {
   const now = storage.now();
@@ -157,6 +176,7 @@ export function updateThread(
     unlinkTask: request.unlink_task,
   });
   const { awaiting } = request;
+  const question = request.question === null ? undefined : awaitingQuestion(request.question, awaiting);
   const id = chatThreadId(request.id);
   const waited = storage.db
     .query<{ waited: number }, [number]>("SELECT awaiting_at IS NOT NULL AS waited FROM chat_threads WHERE id = ?1")
@@ -164,7 +184,7 @@ export function updateThread(
   const updated = threads.updateChatThread(
     storage.db,
     id,
-    awaiting === undefined ? edit : { ...edit, awaiting },
+    awaiting === undefined ? edit : { ...edit, awaiting, ...(question === undefined ? {} : { question }) },
     storage.now(),
   );
   const notice = awaiting === true && !waited ? channels.chatNotice(storage.db, updated.channelId, id) : null;

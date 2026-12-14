@@ -360,6 +360,9 @@ export const MIGRATIONS: readonly string[] = [
   DROP TABLE chat_choices;
   ALTER TABLE chat_choices_rebuilt RENAME TO chat_choices;
   CREATE INDEX chat_choices_message ON chat_choices (message_id, id);`,
+  // 77: what the agent waits on in a waiting thread, such as the question of the decision it
+  // asked there, on one line; unset while it says nothing or waits on nobody.
+  "ALTER TABLE chat_threads ADD COLUMN awaiting_question TEXT",
 ];
 
 /** The schema version this server reads and writes. */

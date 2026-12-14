@@ -63,6 +63,7 @@ const question: ChatThread = {
   createdAt: 1,
   closedAt: null,
   awaitingAt: 2,
+  awaitingQuestion: null,
   unread: 0,
   lastMessageAt: 2,
   lastMessage: "Which repository?",

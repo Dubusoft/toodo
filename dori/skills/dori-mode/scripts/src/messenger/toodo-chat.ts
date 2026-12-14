@@ -104,8 +104,11 @@ const toDeletions = (raw: unknown, tool: string): ToodoChatDeletion[] => {
 
 const TITLE_MAX = 100;
 
-/** A chat thread as the server holds it: `awaiting` is its waiting mark (`awaitingAt` set). */
-export type ToodoThreadState = { readonly id: number; readonly status: string; readonly awaiting: boolean };
+/**
+ * A chat thread as the server holds it: `awaiting` is its waiting mark (`awaitingAt` set), and `question` what it waits
+ * on (`awaitingQuestion`), absent from a server that keeps none.
+ */
+export type ToodoThreadState = { readonly id: number; readonly status: string; readonly awaiting: boolean; readonly question?: string | null };
 
 /** The chat tools Dori calls, over one MCP connection; tests give the connection a fake fetch. */
 export class ToodoChat {
@@ -157,9 +160,12 @@ export class ToodoChat {
     return this.mcp.attachment(id);
   }
 
-  /** Marks thread `thread` as waiting on the people's answer (its task listed under Needs answer) or clears the mark. */
-  async awaiting(thread: number, on: boolean): Promise<void> {
-    await this.mcp.call("update_thread", { id: thread, awaiting: on });
+  /**
+   * Marks thread `thread` as waiting on the people's answer (its task listed under Needs answer) or clears the mark;
+   * `question`, with the mark, is what it waits on, which the app shows under it.
+   */
+  async awaiting(thread: number, on: boolean, question?: string): Promise<void> {
+    await this.mcp.call("update_thread", { id: thread, awaiting: on, ...(on && question !== undefined ? { question } : {}) });
   }
 
   async ack(ids: readonly number[]): Promise<void> {
@@ -181,7 +187,10 @@ export class ToodoChat {
     const threads = await this.mcp.call("list_threads", {});
     if (!Array.isArray(threads)) throw new ToodoChatError("toodo-server list_threads did not answer a thread list");
     return threads.filter((t): t is Record<string, unknown> => isRecord(t) && isId(t.id))
-      .map((t) => ({ id: t.id as number, status: String(t.status), awaiting: t.awaitingAt !== null && t.awaitingAt !== undefined }));
+      .map((t) => ({
+        id: t.id as number, status: String(t.status), awaiting: t.awaitingAt !== null && t.awaitingAt !== undefined,
+        ...(t.awaitingQuestion === undefined ? {} : { question: typeof t.awaitingQuestion === "string" ? t.awaitingQuestion : null }),
+      }));
   }
 
   /** Reopens thread `thread` unless it is open, so a card posted there is not left in a closed thread. */

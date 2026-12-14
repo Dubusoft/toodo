@@ -397,4 +397,5 @@ export const updateThread = struct("UpdateThread", {
   task_id: optional(i64),
   unlink_task: flag,
   awaiting: defaulted<boolean | undefined>(bool, () => undefined),
+  question: optional(string),
 });

@@ -16,6 +16,7 @@ function thread(id: number, unread: number): ChatThread {
     createdAt: 1,
     closedAt: null,
     awaitingAt: null,
+    awaitingQuestion: null,
     unread,
     lastMessageAt: null,
     lastMessage: null,

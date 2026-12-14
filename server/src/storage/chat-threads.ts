@@ -19,7 +19,7 @@ import { channelExists, taskExists, threadPlace, threadStatus } from "./chat-pla
 import { StorageError } from "./errors.ts";
 
 const THREAD_SELECT = `SELECT t.id, t.channel_id, t.title, t.task_id, t.status,
-         t.created_at, t.closed_at, t.awaiting_at,
+         t.created_at, t.closed_at, t.awaiting_at, t.awaiting_question,
          (SELECT count(*) FROM chat_messages m
           WHERE m.thread_id = t.id AND m.author <> 'user' AND m.id > t.read_id) AS unread,
          (SELECT max(m.at) FROM chat_messages m WHERE m.thread_id = t.id) AS last_at,
@@ -46,6 +46,7 @@ interface ThreadRow {
   created_at: number;
   closed_at: number | null;
   awaiting_at: number | null;
+  awaiting_question: string | null;
   unread: number;
   last_at: number | null;
   last_body: string | null;
@@ -62,6 +63,7 @@ function thread(row: ThreadRow): ChatThread {
     createdAt: row.created_at,
     closedAt: row.closed_at,
     awaitingAt: row.awaiting_at,
+    awaitingQuestion: row.awaiting_at === null ? null : row.awaiting_question,
     unread: row.unread,
     lastMessageAt: row.last_at,
     lastMessage: row.last_body === null ? null : oneLine(row.last_body),
@@ -89,6 +91,9 @@ export interface ThreadEdit {
   status?: ThreadStatus;
   task?: TaskId | null;
   awaiting?: boolean;
+  /** What it waits on, kept while it waits: set with `awaiting: true`, which keeps the one
+   * stored when left out; clearing the wait clears it. */
+  question?: string;
 }
 
 /** A thread to open. */
@@ -146,7 +151,8 @@ export function createChatThread(db: Database, created: NewChatThread, at: numbe
  * no other thread. Closing keeps the first closed time, and reopening clears it. Marking a
  * thread as waiting keeps its first waiting time until the mark is cleared. A waiting thread
  * is always open: asking to close it leaves it open (unless the same edit clears the wait),
- * and marking a closed thread waiting reopens it. The other edits still apply.
+ * and marking a closed thread waiting reopens it. A `question` goes with `awaiting: true` and
+ * replaces the one stored; clearing the wait clears it. The other edits still apply.
  */
 export function updateChatThread(db: Database, id: ChatThreadId, edit: ThreadEdit, at: number): ChatThread {
   return db.transaction(() => {
@@ -166,6 +172,12 @@ export function updateChatThread(db: Database, id: ChatThreadId, edit: ThreadEdi
         "UPDATE chat_threads SET awaiting_at = CASE WHEN ?2 THEN coalesce(awaiting_at, ?3) END WHERE id = ?1",
         [id, edit.awaiting, at],
       );
+      if (!edit.awaiting || edit.question !== undefined) {
+        db.run("UPDATE chat_threads SET awaiting_question = ?2 WHERE id = ?1", [
+          id,
+          edit.awaiting ? (edit.question ?? null) : null,
+        ]);
+      }
     }
     if (edit.status !== undefined) {
       db.run(

@@ -599,6 +599,7 @@ describe("App: search, command palette, and navigation", () => {
           lastMessageAt: null,
           lastMessage: null,
           awaitingAt: null,
+          awaitingQuestion: null,
           stickyNoteId: null,
         },
       ],

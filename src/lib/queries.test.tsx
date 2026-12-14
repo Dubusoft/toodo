@@ -106,7 +106,7 @@ test.each([
   ];
   const thread = {
     id: 5, channelId: 2, taskId: 7, title: "Ship", status: "open" as const, createdAt: 1, closedAt: null,
-    unread: 0, lastMessageAt: 1, lastMessage: "Earlier", awaitingAt: null, stickyNoteId: null,
+    unread: 0, lastMessageAt: 1, lastMessage: "Earlier", awaitingAt: null, awaitingQuestion: null, stickyNoteId: null,
   };
   mocked.listChat.mockClear().mockResolvedValue({ status: "ok", data: page });
   mocked.markChatRead.mockClear();
