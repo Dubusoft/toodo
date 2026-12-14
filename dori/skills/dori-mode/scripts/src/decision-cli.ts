@@ -5,7 +5,7 @@ import type { FlowDeps } from "./done-flow.ts";
 import { TOODO_THREAD_REF, toodoChat } from "./messenger/toodo-chat.ts";
 import { realClock } from "./run.ts";
 import { oneLine } from "./line-text.ts";
-import { ToodoWriter } from "./toodo-client.ts";
+import { ToodoClient, ToodoWriter } from "./toodo-client.ts";
 
 export type DecisionCliDeps = {
   readonly flow: FlowDeps;
@@ -25,7 +25,9 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
   const { toodoAnswerReceipts } = await import("./decision-toodo-cards.ts");
   const [sub, ...subArgs] = rest;
   const chat = () => toodoChat(deps.tunables.toodoWriter);
-  const context: import("./owner-decisions.ts").DecisionContext = { config, now: realClock.now, home: homedir(), toodo: chat, taskNotes: new ToodoWriter(deps.tunables.toodoWriter) };
+  const context: import("./owner-decisions.ts").DecisionContext = { config, now: realClock.now, home: homedir(), toodo: chat, taskNotes: new ToodoWriter(deps.tunables.toodoWriter),
+    taskTitle: async (task) => (await new ToodoClient(deps.tunables.toodoEvents).task(task))?.title,
+  };
   if (sub === "open") {
     const usage = "usage: dori decision open --question TEXT --option TEXT --option TEXT [...] --recommend N --reason TEXT --waiting TEXT [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin] [--nonblocking] [--from-event EVENT_ID]\n       dori decision open --request --question \"<what is needed>\" --reason TEXT --waiting TEXT [--secret NAME | --file PATH] [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin] [--nonblocking] [--from-event EVENT_ID]";
     const refuse = (reason: string): never => {

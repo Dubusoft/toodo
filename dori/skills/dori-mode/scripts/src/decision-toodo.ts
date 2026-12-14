@@ -29,10 +29,16 @@ const tag = (d: Pick<OwnerDecision, "kind">): string => (d.kind === "request" ? 
 /**
  * The decision card's text. The
  * app renders it as Markdown, so its parts are paragraphs and the options one numbered list; the head stays plain, since
- * the chat list shows a thread's latest message as raw text.
+ * the chat list shows a thread's latest message as raw text. The head names the task by `title` when it is known (the
+ * chat list and the push show only the message's start), else by its number.
  */
-export const toodoCardText = (d: OwnerDecision, home: string): string => {
-  const head = [`[${tag(d)} ${d.id}]`, d.task !== undefined ? `Toodo #${d.task}` : undefined, d.lane ? `레인 ${d.lane}` : undefined].filter(Boolean).join(" · ");
+export const toodoCardText = (d: OwnerDecision, home: string, title?: string): string => {
+  const named = d.task !== undefined && title?.trim();
+  const head = [
+    named ? `[${tag(d)} ${d.id}] ${buttonLabel(title ?? "")}` : `[${tag(d)} ${d.id}]`,
+    d.task !== undefined && !named ? `Toodo #${d.task}` : undefined,
+    d.lane ? `레인 ${d.lane}` : undefined,
+  ].filter(Boolean).join(" · ");
   if (d.kind === "request") return scrubForThread([
     head,
     `필요한 것: ${d.question}`,
@@ -58,9 +64,11 @@ export const toodoCardText = (d: OwnerDecision, home: string): string => {
  * Posts `d`'s card at `place`: its text and buttons. The buttons stay changeable, so the owner may pick another option
  * until the supervisor locks the card (decision-toodo-cards.ts) once the lane acked the answer or the decision closed.
  */
-export const postToodoCard = (chat: Pick<ToodoChat, "reply">, place: ToodoPlace, d: OwnerDecision, home: string): Promise<ToodoChatMessage> => {
+export const postToodoCard = (
+  chat: Pick<ToodoChat, "reply">, place: ToodoPlace, d: OwnerDecision, home: string, title?: string,
+): Promise<ToodoChatMessage> => {
   const actions = toodoCardActions(d);
-  return chat.reply(place, toodoCardText(d, home), [], [], actions, actions.length > 0);
+  return chat.reply(place, toodoCardText(d, home, title), [], [], actions, actions.length > 0);
 };
 
 /** The `channel` a decision on the Toodo chat is recorded with (its thread is the place's chat ref). */
