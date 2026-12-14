@@ -523,7 +523,6 @@ const ownerNotices = (p: NoticeParts): (() => Promise<void>) => {
     // Each decision's card on the Toodo chat, its close line, and its thread's waiting mark.
     await isolate("TOODO_DECISION_ERROR", () => toodoDecisionTick({
       stateDir: deps.config.stateDir, chat: () => toodoChat(deps.tunables.toodoWriter), home: decisions.home, log: (line) => { console.error(line); },
-      threadTitle: async (d) => (await deps.registry.list()).find((lane) => lane.key === d.lane)?.title ?? `#${d.task ?? ""}`,
     }));
 
   };
@@ -725,7 +724,10 @@ export const supervise = async (
     const reportStore = reports = probe.step("lane-reports", () => openLaneReports(deps.config));
     // A lane question with choices opens an owner decision on the Toodo chat (owner-approved exception to the supervisor
     // never talking to the owner), and the decision tick runs with the report checks.
-    const decisionCtx: DecisionContext = { config: deps.config, toodo: chat, now: deps.clock.now, home, taskNotes: new ToodoWriter(deps.tunables.toodoWriter) };
+    const decisionCtx: DecisionContext = {
+      config: deps.config, toodo: chat, now: deps.clock.now, home, taskNotes: new ToodoWriter(deps.tunables.toodoWriter),
+      taskTitle: async (task) => (await new ToodoClient(deps.tunables.toodoEvents).task(task))?.title,
+    };
     const routeLaneReports = laneReportsPass({
       deps, ops, reports: reportStore, review, decisions: decisionCtx, home, enqueue: enqueueSweep, watchdog,
     });

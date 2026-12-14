@@ -14,8 +14,6 @@ export type ToodoDecisionDeps = {
   readonly stateDir: string;
   readonly chat: () => ToodoChat;
   readonly home: string;
-  /** The title a task gets for its thread when it has none yet (its lane's title). */
-  readonly threadTitle: (d: OwnerDecision) => Promise<string>;
   readonly log: (line: string) => void;
 };
 

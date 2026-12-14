@@ -27,6 +27,11 @@ export type DecisionContext = {
   readonly receipts?: DecisionReceipts;
   /** Where a closed decision is recorded on its task; absent, nothing is recorded. */
   readonly taskNotes?: Pick<ToodoWriter, "addProgressNote">;
+  /**
+   * A task's title, for the head of its decision card and the title of a thread opened for it; absent, or when it fails,
+   * the card names the task `Toodo #N` and a new thread is titled `#N`.
+   */
+  readonly taskTitle?: (task: number) => Promise<string | undefined>;
   readonly toodo: () => Pick<ToodoChat, "taskThread" | "ensureOpen" | "awaiting" | "reply">;
 };
 
@@ -79,9 +84,11 @@ export const openOwnerDecision = async (ctx: DecisionContext, spec: DecisionSpec
   if (reserved.duplicateOf || d.state !== "posting" || d.channel !== TOODO_DECISION_CHANNEL) return reserved;
   try {
     const chat = ctx.toodo();
-    const place = d.thread ? parseToodoRef(d.thread) : await toodoDecisionPlace(chat, d);
+    // The title only names the task: a failed lookup falls back to its number rather than holding the card back.
+    const title = d.task === undefined || !ctx.taskTitle ? undefined : await ctx.taskTitle(d.task).catch(() => undefined);
+    const place = d.thread ? parseToodoRef(d.thread) : await toodoDecisionPlace(chat, d, title);
     if (d.thread && place.kind === "thread") await chat.ensureOpen(place.id);
-    const card = await postToodoCard(chat, place, d, ctx.home);
+    const card = await postToodoCard(chat, place, d, ctx.home, title);
     const thread = toodoRef(place);
     // A card in a thread marks it waiting at once; a failed mark leaves awaiting unset and the tick retries it.
     const awaiting = place.kind === "thread" ? await chat.awaiting(place.id, true).then(() => true, () => false) : false;

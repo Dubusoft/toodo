@@ -18,7 +18,7 @@ type Posted = { id: number; threadId: number | null; body: string; actions: { ke
 
 /** toodo-server's chat tools as Dori calls them, in memory: task threads, posts, the waiting marks, receipts. */
 const fakeToodo = () => {
-  const threads: { id: number; taskId: number; status: string; awaitingAt: number | null }[] = [];
+  const threads: { id: number; taskId: number; status: string; awaitingAt: number | null; title?: string }[] = [];
   const events: string[] = [];
   const fail = { mark: false, close: false };
   const closed: number[] = [];
@@ -30,7 +30,7 @@ const fakeToodo = () => {
     call: async (name: string, args: Record<string, unknown> = {}) => {
       switch (name) {
         case "list_threads": return args.task_id === undefined ? threads : threads.filter((t) => t.taskId === args.task_id);
-        case "create_thread": { const t = { id: threads.length + 1, taskId: args.task_id as number, status: "open", awaitingAt: null }; threads.push(t); return t; }
+        case "create_thread": { const t = { id: threads.length + 1, taskId: args.task_id as number, status: "open", awaitingAt: null, title: args.title as string }; threads.push(t); return t; }
         case "reply_in_chat": {
           const post: Posted = { id: ++ids, threadId: (args.thread_id as number | undefined) ?? null, body: args.body as string, actions: (args.actions as Posted["actions"] | undefined) ?? [], handles: args.handles as number[], changeable: args.changeable === true };
           posts.push(post);
@@ -79,7 +79,7 @@ const world = () => {
     return opened.decision;
   };
   const logs: string[] = [];
-  const tick = () => toodoDecisionTick({ stateDir: state.dir, chat: () => toodo.chat, home: "/home/test", threadTitle: async (d) => `lane ${d.lane}`, log: (line) => { logs.push(line); } });
+  const tick = () => toodoDecisionTick({ stateDir: state.dir, chat: () => toodo.chat, home: "/home/test", log: (line) => { logs.push(line); } });
   const store = new SqliteLaneMessages(storePath(state.dir));
   const emitted: string[] = [];
   const routing: DirectRouting = { stateDir: state.dir, store: () => store, lanes: async () => lanes, now: () => 2_000, emit: async (_id, line) => { emitted.push(line); }, log: () => {} };
@@ -111,6 +111,19 @@ test("each open decision gets one card in its task's thread: a question's number
   expect(request?.body.split("\n\n")[1]).toBe("필요한 것: the 2FA code");
   expect(w.decision(question.id)?.toodo).toEqual({ place: "toodo:thread/1", message: card?.id ?? 0, awaiting: true });
   expect([...w.toodo.awaiting]).toEqual([[1, true], [2, true]]);
+});
+
+test("a card names its task by title in its head and a new task thread takes that title; a failed lookup falls back to the number", async () => {
+  const w = world();
+  const titles = new Map([[1731, "Fix the\nlogin page"]]);
+  const ctx: DecisionContext = {
+    ...w.ctx,
+    taskTitle: async (task) => { const title = titles.get(task); if (title === undefined) throw new Error("toodo-server unreachable"); return title; },
+  };
+  await openOwnerDecision(ctx, { ...choices, source: "lane", task: 1731, lane: "ap-1731-1" });
+  await openOwnerDecision(ctx, { ...choices, source: "lead", task: 1732 });
+  expect(w.toodo.posts.map((p) => p.body.split("\n\n")[0])).toEqual(["[결정 d1] Fix the login page · 레인 ap-1731-1", "[결정 d2] · Toodo #1732"]);
+  expect(w.toodo.threads.map((t) => [t.taskId, t.title])).toEqual([[1731, "Fix the\nlogin page"], [1732, "#1732"]]);
 });
 
 test("a request card names its file as written, outside the supervisor's home too, while a secret beside it stays masked", async () => {
