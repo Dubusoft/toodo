@@ -8,6 +8,7 @@ import { runnerEffects } from "../src/runner/main.ts";
 import { RunnerOmoConfig } from "../src/runner/omo-config.ts";
 import type { OmoConfigView } from "../src/omo-config.ts";
 import { answerQuery, observeMachine } from "../src/runner/queries.ts";
+import { withLocalBin } from "../src/tool-jobs.ts";
 import { fakeClock } from "./fakes.ts";
 
 const dirs: string[] = [];
@@ -78,6 +79,33 @@ test("omo.config.set changes only that category's models span, keeps a backup, a
   const unset = await set({ category: "quick", model: "", reasoning: "" }) as { detail: string };
   expect(unset.detail).toBe("categories.quick.models unset");
   expect(readFileSync(file, "utf8")).toBe('// mine\n{\n  "categories": {},\n  "_migrations": ["x"]\n}\n');
+});
+
+test("withLocalBin puts %USERPROFILE%\\.local\\bin on the Windows Path variable without adding a PATH one", () => {
+  const env = withLocalBin({ Path: "C:\\Windows;C:\\bin", USERPROFILE: "C:\\Users\\me" }, "C:\\Users\\me", "win32");
+  expect(env).toEqual({ Path: "C:\\Users\\me\\.local\\bin;C:\\Windows;C:\\bin", USERPROFILE: "C:\\Users\\me", HOME: "C:\\Users\\me" });
+  expect("PATH" in env).toBe(false);
+  expect(withLocalBin({}, "C:\\Users\\me", "win32")).toEqual({ Path: "C:\\Users\\me\\.local\\bin", HOME: "C:\\Users\\me" });
+});
+
+test("withLocalBin does not repeat a Windows Path entry that differs only in case", () => {
+  const env = withLocalBin({ PATH: "C:\\x;c:\\users\\ME\\.LOCAL\\bin" }, "C:\\Users\\me", "win32");
+  expect(env.PATH).toBe("C:\\x;c:\\users\\ME\\.LOCAL\\bin");
+});
+
+test("withLocalBin keeps the ':'-joined PATH of other platforms", () => {
+  for (const platform of ["darwin", "linux"] as const) {
+    expect(withLocalBin({ PATH: "/usr/bin", A: "1" }, "/h", platform)).toEqual({ PATH: "/h/.local/bin:/usr/bin", A: "1", HOME: "/h" });
+    expect(withLocalBin({ PATH: "/h/.local/bin:/usr/bin" }, "/h", platform).PATH).toBe("/h/.local/bin:/usr/bin");
+  }
+});
+
+test("a Windows runner runs omo to list its models instead of answering a fixed error", async () => {
+  const { root } = home();
+  // Bun.which splits a path with this host's delimiter, so on POSIX the ';'-joined Path finds no omo and the listing
+  // reports the spawn failure: the point is that it ran.
+  const omoConfig = new RunnerOmoConfig({ env: { Path: join(root, "bin") }, home: root, now: () => T0, platform: "win32" });
+  expect((await omoConfig.read()).modelsError).toStartWith("omo --list-models failed: ");
 });
 
 test("q.machine.observe advertises omoConfig, with or without tools, only from a runner wired to answer it", async () => {

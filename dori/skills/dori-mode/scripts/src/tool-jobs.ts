@@ -2,7 +2,7 @@
 // them: the command each one runs, and the process that runs it with its output masked and kept as it arrives (the
 // sign-in of omo's agent accounts is provider-login.ts). The supervisor runs them on its own host (machine-admin.ts) and a runner on its host (runner/tool-jobs.ts,
 // `tool.job`), so both run the same commands the same way. omo is updated only by its own `omo update`.
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 
 import { redactSecrets } from "./redact.ts";
 import type { Ran, Runner } from "./run.ts";
@@ -21,10 +21,25 @@ export const OMO_WINDOWS_INSTALL_URL = "https://get.omo.dev/install.ps1";
 export const TOOL_INSTALL_TIMEOUT_MS = 10 * 60_000;
 const VERSION_TIMEOUT_MS = 10_000;
 
-/** `env` with ~/.local/bin, where hc and omo install, on its PATH and HOME set to `home`. */
-export const withLocalBin = (env: Readonly<Record<string, string | undefined>>, home: string): Record<string, string> => {
+/**
+ * `env` with ~/.local/bin, where hc and omo install, on its PATH and HOME set to `home`. On Windows (`platform`) the
+ * directory is `home`\.local\bin, which omo's installer uses, and it goes on the PATH variable the environment already
+ * has under its own spelling (usually `Path`; names are case-insensitive there), joined with ';' and compared without
+ * regard to case, so no second `PATH` variable appears.
+ */
+export const withLocalBin = (
+  env: Readonly<Record<string, string | undefined>>, home: string, platform: NodeJS.Platform = process.platform,
+): Record<string, string> => {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(env)) if (v !== undefined) out[k] = v;
+  if (platform === "win32") {
+    const bin = win32.join(home, ".local", "bin");
+    const key = Object.keys(out).find((k) => k.toUpperCase() === "PATH") ?? "Path";
+    const path = out[key] ?? "";
+    if (!path.split(";").some((entry) => entry.toLowerCase() === bin.toLowerCase())) out[key] = path ? `${bin};${path}` : bin;
+    out.HOME = home;
+    return out;
+  }
   const bin = join(home, ".local", "bin");
   const path = out.PATH ?? "";
   if (!path.split(":").includes(bin)) out.PATH = path ? `${bin}:${path}` : bin;
