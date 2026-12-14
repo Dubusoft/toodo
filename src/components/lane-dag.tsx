@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { ButtonGroup } from "@astryxdesign/core/ButtonGroup";
-import { ReactFlow, useReactFlow, useStore, type Node, type NodeProps } from "@xyflow/react";
+import { Handle, MarkerType, Position, ReactFlow, useReactFlow, useStore, type Edge, type Node, type NodeProps } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { IconButton } from "@/components/button";
 import { headingToggle, MaximizeButton, usePanelControl, type PanelControl } from "@/components/lane-view";
@@ -39,13 +39,14 @@ type SubagentMessages = Messages["details"]["lane"]["subagents"];
 /**
  * A step's box, and the room between the columns (waves) of a run (`WAVE_GAP`), between the boxes of the runs and of
  * the subagents (`RUN_GAP`), and between the boxes of a column (`ROW_GAP`), side by side in its grid (`gridColumns`) as
- * well as one above another, which the subagents' columns keep between them too, in pixels at zoom 1. `WAVE_GAP` leaves
- * room between two waves' frames, `WAVE_GAP - 2 * WAVE_INSET`, for the arrow in the row of their labels that says the
- * later wave runs after the earlier (`WaveView`), and is wider than `ROW_GAP`, so that two waves read apart from the
- * columns of one wave's grid. A box, a step's or a subagent's, is `STEP_WIDTH` wide. Its height is one for the whole
- * lane (`layoutGraph`): the most room the text of any box needs as it wraps in the box (`stepTextHeight`), but never
- * less than `MIN_STEP_LINES` lines, so that every box is as tall and the rows line up. Lines are `STEP_LINE_HEIGHT`
- * tall, and a box takes `STEP_PADDING` more for its padding, border, and slack.
+ * well as one above another, which the subagents' columns, joined by no edges, keep between them too, in pixels at
+ * zoom 1. `WAVE_GAP` is wider than `RUN_GAP` and `ROW_GAP` so that the edges from the steps of one wave into the steps
+ * of a later one have room to read between the waves' frames, `WAVE_GAP - 2 * WAVE_INSET` apart, and two waves read
+ * apart from the columns of one wave's grid; the arrow in the row of their labels that says the later wave runs after
+ * the earlier sits in the middle of that room (`WaveView`). A box, a step's or a subagent's, is `STEP_WIDTH` wide. Its
+ * height is one for the whole lane (`layoutGraph`): the most room the text of any box needs as it wraps in the box
+ * (`stepTextHeight`), but never less than `MIN_STEP_LINES` lines, so that every box is as tall and the rows line up.
+ * Lines are `STEP_LINE_HEIGHT` tall, and a box takes `STEP_PADDING` more for its padding, border, and slack.
  */
 const STEP_WIDTH = 256;
 const STEP_LINE_HEIGHT = 16;
@@ -90,7 +91,7 @@ const TEXT_SLACK = 1;
  */
 const UNIT_WIDTH = 6.5;
 const WRAP_WASTE_UNITS = 3;
-const WAVE_GAP = 40;
+const WAVE_GAP = 96;
 const RUN_GAP = 40;
 const ROW_GAP = 12;
 /**
@@ -140,6 +141,24 @@ const ZOOM_BUTTON = "max-md:min-h-11 max-md:min-w-11";
  */
 const MIN_GRAPH_HEIGHT = 96;
 const MAX_GRAPH_HEIGHT = 480;
+
+/**
+ * Where edges meet a step `height` pixels tall: the middle of its left side, where they come in, and of its right side,
+ * where they leave. Given with each step's size, they let React Flow draw the edges without measuring the steps, and
+ * keep the edges in place while each new snapshot draws the graph again. Each step also draws them as handles of no
+ * size (`pointHandle`): React Flow measures a step's handles again whenever it observes the step, and finds them at
+ * the same points.
+ */
+const stepHandles = (height: number) => [
+  { type: "target" as const, position: Position.Left, x: 0, y: height / 2, width: 0, height: 0 },
+  { type: "source" as const, position: Position.Right, x: STEP_WIDTH, y: height / 2, width: 0, height: 0 },
+];
+const pointHandle = { width: 0, height: 0, minWidth: 0, minHeight: 0, border: 0 };
+
+const arrow = { type: MarkerType.ArrowClosed };
+/** The edges into a running step stand out, as the timeline's chain of a selected task does. */
+const activeArrow = { type: MarkerType.ArrowClosed, color: "var(--foreground)" };
+const activeEdgeStyle = { stroke: "var(--foreground)", strokeWidth: 1.5 };
 
 /** The step states omo names; a step in any other state is drawn as unknown. */
 type StepState = "pending" | "blocked" | "scheduled" | "running" | "completed" | "failed" | "cancelled" | "skipped";
@@ -208,6 +227,9 @@ function shownRun(run: SupervisorDagRun): SupervisorDagRun {
   if ((run.status !== "failed" && run.status !== "cancelled") || failed + cancelled > 0) return run;
   return { ...run, status: running + scheduled > 0 ? "running" : "completed" };
 }
+
+/** Whether the user asks for less motion: the edges into a running step then stay still. */
+const lessMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
 /**
  * A step with its name (label or id), its state line, how long it has run, ran, or waited (`stepDuration`), what runs
@@ -297,6 +319,7 @@ type RunLayout = {
 type GraphLayout = {
   readonly key: string;
   readonly nodes: (RunNode | WaveNode | StepNode | SubagentsNode | SubagentNode)[];
+  readonly edges: Edge[];
   readonly runs: readonly RunLayout[];
   readonly subagents: readonly SubagentData[];
   readonly focus: number | null;
@@ -817,13 +840,15 @@ function runTopOf(
  * labels, so that every column starts where the others do, however many steps it has. The row above the columns labels
  * each wave with how many of its steps are completed, out of how many, marks the label of each wave a running or paused
  * run is working on (`RunColumns`), and says the order of the waves: one thin arrow at each boundary between two waves
- * of a run, and none before the first (`WaveView`). No line joins two steps: what a step runs after is said in its
- * box's title and the screen reader's list, and nothing joins the steps of a wave, which run side by side. Nothing is
- * drawn between two runs' boxes either: omo reports no run as depending on another (`SupervisorDagRun`), and runs may
- * go on side by side. A wave whose steps have all settled is done: its label starts with a check, and while its run
- * goes on its steps are dimmed, so that the steps still running stand out. The column of the steps no wave names is no
- * wave: it gets no label and no arrow. The subagents fill columns oldest first, each from the top down: their columns
- * are as far apart as the boxes of a column, and their rows are the graph's, in line with the runs' steps. The graph
+ * of a run, and none before the first (`WaveView`). An edge leads into each step from each step it depends on, from
+ * the middle of the one's right side to the middle of the other's left, across the room between their waves; the edges
+ * into a running step stand out and, unless the user asks for less motion, move. What a step runs after is said in its
+ * box's title and the screen reader's list too. Nothing joins the steps of a wave, which run side by side, nor two
+ * runs' boxes: omo reports no run as depending on another (`SupervisorDagRun`), and runs may go on side by side. A
+ * wave whose steps have all settled is done: its label starts with a check, and while its run goes on its steps are
+ * dimmed, so that the steps still running stand out. The column of the steps no wave names is no wave: it gets no
+ * label and no arrow. The subagents, which no edge joins, fill columns oldest first, each from the top down: their
+ * columns are as far apart as the boxes of a column, and their rows are the graph's, in line with the runs' steps. The graph
  * has as many rows as the column of any run whose grid has the most (`gridRows`), or, with no runs, a row for each
  * three subagents, up to `SUBAGENT_ROWS`, so that a graph of subagents alone is wider than tall. Every group's box, a
  * run's or the subagents', is as tall as the graph, so that the boxes in them line up. Every box of a step or a
@@ -853,6 +878,7 @@ function layoutGraph(
   const lines = sorted.map(({ columns }) => columns.map((column) => column.map((step) => stepLines(step, t, measure))));
   const taskLines = tasks.map((task) => subagentLines(task, s.tag, t, measure));
   const stepHeight = stepHeightOf([...lines.flat(2), ...taskLines]);
+  const handles = stepHandles(stepHeight);
   // Each run's columns, as wide as their grids (`columnWidth`), a run with no steps yet keeping the room of a box.
   const columnWidths = sorted.map(({ columns }) =>
     columns.length > 0 ? columns.map((column) => columnWidth(column.length)) : [STEP_WIDTH],
@@ -883,7 +909,9 @@ function layoutGraph(
   const framed = sorted.some(({ waves }) => waves > 0);
   const top = runTop + (framed ? WAVE_INSET + WAVE_LABEL_HEIGHT : 0);
   const height = top + rows * (stepHeight + ROW_GAP) - ROW_GAP + (framed ? WAVE_INSET : 0) + RUN_INSET;
+  const still = lessMotion();
   const nodes: GraphLayout["nodes"] = [];
+  const edges: Edge[] = [];
   const laid: RunLayout[] = [];
   let origin = 0;
   for (const [r, { byId, columns, waves, active }] of sorted.entries()) {
@@ -958,10 +986,28 @@ function layoutGraph(
           width: STEP_WIDTH,
           height: stepHeight,
           measured: { width: STEP_WIDTH, height: stepHeight },
+          handles,
         }),
       );
     });
     nodes.push(runBox, ...waveNodes, ...stepNodes);
+    edges.push(
+      ...run.nodes.flatMap((step) => {
+        const running = step.state === "running";
+        return step.dependsOn
+          .filter((id) => byId.has(id))
+          .map(
+            (id): Edge => ({
+              id: `${r}:${id}->${step.id}`,
+              source: stepNodeId(r, id),
+              target: stepNodeId(r, step.id),
+              animated: running && !still,
+              markerEnd: running ? activeArrow : arrow,
+              style: running ? activeEdgeStyle : undefined,
+            }),
+          );
+      }),
+    );
     laid.push({ run, name, steps: stepNodes.map((node) => node.data), waves, active });
     origin += width + RUN_GAP;
   }
@@ -1008,6 +1054,7 @@ function layoutGraph(
       .map(({ columns, waves }) => [waves, ...columns.map((column) => column.map((step) => step.id).join(","))].join("|"))
       .join("/")}:${tasks.map((task) => task.id).join(",")}`,
     nodes,
+    edges,
     runs: laid,
     subagents,
     focus: runs.length === 0 ? null : live === -1 ? runs.length - 1 : live,
@@ -1030,7 +1077,7 @@ const nodeTypes = { run: RunView, step: StepView, wave: WaveView, subagents: Sub
  * it, the state line before its time. The output is cut at `outputLines` lines, ending with an ellipsis. The box's
  * title says it all, the full output too, the runner in one line (`Runner.text`), what the step runs after (`after`),
  * and `error`, why it failed. A dimmed box is faded, so that the steps still running stand out. The box fills the node
- * React Flow places it in.
+ * React Flow places it in, a step's with the points the graph's edges meet it at (`handles`).
  */
 function StepBox({
   state,
@@ -1045,6 +1092,7 @@ function StepBox({
   dimmed = false,
   outputLines,
   after = null,
+  handles = false,
   tag,
 }: {
   state: string;
@@ -1059,6 +1107,7 @@ function StepBox({
   dimmed?: boolean;
   outputLines: number;
   after?: string | null;
+  handles?: boolean;
   tag?: string;
 }) {
   const Icon = look.icon;
@@ -1078,6 +1127,7 @@ function StepBox({
         dimmed && "opacity-60",
       )}
     >
+      {handles && <Handle type="target" position={Position.Left} isConnectable={false} style={pointHandle} />}
       {/* Its lines are exactly a step's line (`STEP_LINE_HEIGHT`): `text-xs`'s own line is a hair short of it, which
           WebKit rounds down, so that a tag as tall as a line would reach into the name's second line and narrow it too. */}
       <span className={cn("font-medium leading-4", wrapText)}>
@@ -1124,6 +1174,7 @@ function StepBox({
           {output}
         </span>
       )}
+      {handles && <Handle type="source" position={Position.Right} isConnectable={false} style={pointHandle} />}
     </div>
   );
 }
@@ -1151,6 +1202,7 @@ function StepView({
       dimmed={dimmed}
       outputLines={outputLines}
       after={afterText(after, t)}
+      handles
     />
   );
 }
@@ -1466,7 +1518,10 @@ function LaneGraph({ layout, fill }: { layout: GraphLayout; fill: boolean }) {
         {width !== null && (
           <ReactFlow
             nodes={layout.nodes}
+            edges={layout.edges}
             nodeTypes={nodeTypes}
+            // Arrowheads take the line color (`--xy-edge-stroke`) instead of a fixed light gray.
+            defaultMarkerColor={null}
             width={width}
             height={height}
             fitView
@@ -1476,6 +1531,7 @@ function LaneGraph({ layout, fill }: { layout: GraphLayout; fill: boolean }) {
             nodesDraggable={false}
             nodesConnectable={false}
             nodesFocusable={false}
+            edgesFocusable={false}
             elementsSelectable={false}
             disableKeyboardA11y
             deleteKeyCode={null}

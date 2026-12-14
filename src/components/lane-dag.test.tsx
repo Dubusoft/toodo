@@ -352,24 +352,35 @@ describe("LaneDag", () => {
       [0, 2], [1, 2], [2, 2],
     ]);
     // Each wave's frame is as wide as its grid and the room around it, one box wide for the wave of one step, and each
-    // wave starts 40 pixels after the one before it ends.
+    // wave starts 96 pixels after the one before it ends, room for the edges between them.
     expect(["Wave 1 · 1/1", "Wave 2 · 0/5", "Wave 3 · 0/11"].map((label) => placed(screen.getByText(label)).width)).toEqual([
       256 + 2 * 8,
       3 * 256 + 2 * 12 + 2 * 8,
       4 * 256 + 3 * 12 + 2 * 8,
     ]);
     const [scan, f1, f3, e1] = ["scan", "f1", "f3", "e1"].map((name) => placed(box(name)!));
-    expect([f1.x - (scan.x + 256), e1.x - (f3.x + 256)]).toEqual([40, 40]);
+    expect([f1.x - (scan.x + 256), e1.x - (f3.x + 256)]).toEqual([96, 96]);
     // The run's box holds the three columns and the gaps between them, and the tallest grid's three rows.
     const run = placed(document.querySelector('[data-run="0"]')!);
-    expect(run.width).toBe(2 * (8 + 8) + 256 + (3 * 256 + 2 * 12) + (4 * 256 + 3 * 12) + 2 * 40);
+    expect(run.width).toBe(2 * (8 + 8) + 256 + (3 * 256 + 2 * 12) + (4 * 256 + 3 * 12) + 2 * 96);
     expect(run.height).toBe(placed(box("e9")!).y + 76 + 8 + 8);
   });
 
-  it("joins no two steps with a line, and draws one thin arrow at each boundary between two waves of a run, none between runs", () => {
+  it("joins each step to the steps that depend on it, and draws one thin arrow at each boundary between two waves of a run, none between runs", () => {
     render(<LaneDag dag={{ at: Date.now(), runs: [probe, releasing] }} />);
 
-    expect(document.querySelectorAll(".react-flow__edge")).toHaveLength(0);
+    // An edge leads into each step from each step it depends on, across waves, within its run alone; the edges into a
+    // running step move and stand out.
+    const edges = Array.from(document.querySelectorAll<SVGGElement>(".react-flow__edge"));
+    expect(edges.map((edge) => [edge.dataset.id, edge.classList.contains("animated")])).toEqual([
+      ["0:a->b", false],
+      ["1:scan->build-a", true],
+      ["1:scan->build-b", true],
+      ["1:build-a->ship", false],
+      ["1:build-b->ship", false],
+    ]);
+    expect(edges[1].querySelector("path")).toHaveStyle({ stroke: "var(--foreground)" });
+    expect(edges[3].querySelector("path")).not.toHaveStyle({ stroke: "var(--foreground)" });
     // Runs of two waves and of three: one arrow and two, none before a run's first wave nor between the runs' boxes,
     // each titled with the wave the one it leads to runs after.
     const arrows = Array.from(document.querySelectorAll<HTMLElement>("[data-wave-order]"));
