@@ -37,9 +37,11 @@ export const toodoCardText = (d: OwnerDecision, home: string): string => {
     head,
     `필요한 것: ${d.question}`,
     `이유: ${d.reason}`,
-    d.file
-      ? `보내는 곳: 파일 \`${d.file}\`에 넣고 권한을 600으로 맞춰 주세요(\`chmod 600 ${d.file}\`). 값은 여기에 붙여넣지 마시고, 넣은 뒤 이 대화에 "완료"라고만 답해 주세요.`
-      : "보내는 곳: 이 대화에 답으로 보내 주세요(인증코드처럼 한 번 쓰고 끝나는 값만). 비밀번호나 API 키 같은 오래 쓰는 비밀은 여기에 올리지 마세요.",
+    d.secret
+      ? `보내는 곳: Toodo 설정 > Dori > 자세히 > 작업용 비밀 키에서 이름 \`${d.secret}\`으로 값을 추가해 주세요(같은 이름이 있으면 교체). 값은 여기에 붙여넣지 마시고, 넣은 뒤 이 대화에 "완료"라고만 답해 주세요.`
+      : d.file
+      ? `보내는 곳: 파일 \`${d.file}\`에 넣어 주세요. 넣은 뒤 이 대화에 "완료"라고만 답해 주세요.`
+      : "보내는 곳: 이 대화에 답으로 보내 주세요(인증코드처럼 한 번 쓰고 끝나는 값만). 비밀번호나 API 키 같은 오래 쓰는 비밀은 여기에 올리지 마시고 Toodo 설정 > Dori > 자세히 > 작업용 비밀 키에 넣어 주세요.",
     d.blocking ? `기다리는 쪽: ${d.lane ? `레인 ${d.lane}, ` : ""}${d.waiting}` : `먼저 진행 중: ${d.lane ? `레인 ${d.lane}, ` : ""}${d.waiting}`,
   ].join("\n\n"), home);
   return scrubForThread([

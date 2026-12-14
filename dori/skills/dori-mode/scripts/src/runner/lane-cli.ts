@@ -164,7 +164,7 @@ const SECRET_EXEC_USAGE = "usage: dori secret exec -- <command> [<arg> ...]";
 
 const TOODO_USAGE = "usage: dori toodo get [<task id>] | dori toodo search <query> | dori toodo guidelines (read-only: Toodo writes go through dori report)";
 
-const REPORT_USAGE = "usage: dori report <key> <progress|blocked|milestone|done> --text \"...\" [--evidence \"...\"] | dori report <key> question --text \"<question>\" --option \"<A>\" --option \"<B>\" --recommend N --reason \"<why>\" [--waiting \"<what is paused>\"] [--nonblocking] | dori report <key> request --text \"<what you need from the owner>\" --reason \"<why>\" [--file <path>] [--waiting \"<what is paused>\"] [--nonblocking]";
+const REPORT_USAGE = "usage: dori report <key> <progress|blocked|milestone|done> --text \"...\" [--evidence \"...\"] | dori report <key> question --text \"<question>\" --option \"<A>\" --option \"<B>\" --recommend N --reason \"<why>\" [--waiting \"<what is paused>\"] [--nonblocking] | dori report <key> request --text \"<what you need from the owner>\" --reason \"<why>\" [--secret NAME | --file <path>] [--waiting \"<what is paused>\"] [--nonblocking]";
 const CLAIM_DONE_USAGE = "usage: dori claim-done <key> --evidence \"<merge SHA, ...>\"";
 
 /** What `--help` (or `-h`) prints for each lane command. */
@@ -174,8 +174,10 @@ const LANE_HELP: Record<(typeof LANE_CLI_COMMANDS)[number], string> = {
     "  question needs 2-9 --option values, --recommend N (1-based, in range) and --reason; --waiting names what is paused",
     "  (with --nonblocking: what goes ahead on the recommendation). An open-ended blocker without choices is: blocked --text ...",
     "  request asks the owner for input only they can give (a one-time code such as 2FA, login or device codes, a file or a value)",
-    "  in its own thread; the owner replies there. A long-lived secret (password, API key, token) is never asked for in the chat:",
-    "  --file <path> names where the owner writes it (chmod 600), and a request naming one without --file is refused",
+    "  in its own thread; the owner replies there. A long-lived secret (password, API key, token) is never asked for in the chat",
+    "  or a file: --secret NAME names it, the owner enters it in Toodo Settings > Dori > Details > Work secret keys under NAME,",
+    "  and the lane uses it only through dori secret exec -- <command>; a request naming one without --secret is refused.",
+    "  --file <path> is only for a non-secret file the owner gives, and cannot go with --secret",
     "usage: dori report ack <id>",
   ].join("\n"),
   "claim-done": CLAIM_DONE_USAGE,
@@ -336,7 +338,7 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
   const parsed = parseArgs({ args: [...rest], allowPositionals: true, options: {
     text: { type: "string" }, evidence: { type: "string" },
     option: { type: "string", multiple: true }, recommend: { type: "string" }, reason: { type: "string" }, waiting: { type: "string" }, nonblocking: { type: "boolean" },
-    file: { type: "string" },
+    file: { type: "string" }, secret: { type: "string" },
   } });
   const [key, kindArg, ...extra] = parsed.positionals;
   // A request travels as a question report in the REQUEST v1 text form, so the runner protocol is unchanged.
@@ -353,11 +355,13 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
   const text = parsed.values.text ?? (kind === "done" ? parsed.values.evidence ?? "" : "");
   if (!text) { deps.err("--text is required"); return 2; }
   const { option, recommend, reason, waiting, nonblocking, file } = parsed.values;
+  const secret = parsed.values.secret?.trim();
   let sentText = text;
   if (file !== undefined && !isRequest) { deps.err("usage: --file goes only with the request kind"); return 2; }
+  if (secret !== undefined && !isRequest) { deps.err("usage: --secret goes only with the request kind"); return 2; }
   if (isRequest) {
     if (option !== undefined || recommend !== undefined) { deps.err("usage: a request takes no --option or --recommend; to ask the owner to choose use the question kind"); return 2; }
-    const asked = { need: text, reason, waiting: waiting ?? `레인 ${key} 진행`, ...(file !== undefined ? { file } : {}) };
+    const asked = { need: text, reason, waiting: waiting ?? `레인 ${key} 진행`, ...(file !== undefined ? { file } : {}), ...(secret !== undefined ? { secret } : {}) };
     const problem = inputRequestProblem(asked);
     if (problem) {
       deps.err(`REPORT_REFUSED request needs --text (what is needed) and --reason; not sent (${problem})`);

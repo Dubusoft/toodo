@@ -396,6 +396,18 @@ test("routing: a nonblocking input request opens no owner decision and reaches t
   expect(eventClass(journal[0]?.[1] ?? "", DEFAULT_EVENT_POLICY)).toBe("lead-digest");
 });
 
+test("routing: a nonblocking request for a secret names the secret in its digest event", async () => {
+  const dir = stateDir();
+  const deps = depsFor(newWorld(), fakeClock(T0), dir);
+  await deps.registry.write(lane(dir));
+  const store = new SqliteLaneReports(storePath(dir));
+  const text = serializeRequestText({ need: "the npm API token", reason: "publish later", secret: "NPM_TOKEN", waiting: "the build", blocking: false });
+  store.append({ lane: "local-lane", generation: 0, kind: "question", text, at: T0 });
+  const journal: [string, string][] = [];
+  await routeReports(deps, store, (id, line) => { journal.push([id, line]); }, "/home/test", async () => undefined);
+  expect(journal[0]?.[1]).toContain("(why: publish later; going ahead: the build; secret NPM_TOKEN)");
+});
+
 test("routing: a free-text question the opener declines is journaled as a LANE_REPORT question as before", async () => {
   const dir = stateDir();
   const deps = depsFor(newWorld(), fakeClock(T0), dir);
