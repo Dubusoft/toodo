@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 
-import { closeOwnerDecision, type DecisionContext, openLaneDecision, openOwnerDecision } from "../src/owner-decisions.ts";
+import { closeOwnerDecision, closeStaleDecisions, type DecisionContext, openLaneDecision, openOwnerDecision } from "../src/owner-decisions.ts";
 import { type DirectRouting } from "../src/decision-inbound.ts";
 import { patchOne, readDecisions, type TargetLane } from "../src/decision-store.ts";
 import { SqliteLaneMessages } from "../src/lane-messages.ts";
@@ -377,4 +377,19 @@ test("a failed lock is logged and retried next round", async () => {
   await w.tick();
   expect(w.toodo.closed).toEqual([w.toodo.posts[0]!.id]);
   expect(w.decision(decision.id)?.toodo?.actionsClosed).toBe(true);
+});
+
+test("a waiting card of a lane that closed is closed by the supervisor: its buttons lock and its thread stops waiting", async () => {
+  const w = world();
+  const d = await w.ask("ap-1731-1", 1731, serializeDecisionText({ ...choices, blocking: false }));
+  await w.tick();
+  expect(w.toodo.awaiting.get(1)).toBe(true);
+  await closeStaleDecisions({
+    ...w.ctx, log: (line) => { w.logs.push(line); }, lanes: async () => [{ key: "ap-1731-1", closedAt: "2026-12-01T00:00:00.000Z" }],
+    tasks: async () => [],
+  });
+  await w.tick();
+  expect(w.decision(d.id)?.state).toBe("closed");
+  expect(w.toodo.closed).toEqual([w.toodo.posts[0]?.id ?? 0]);
+  expect(w.toodo.awaiting.get(1)).toBe(false);
 });

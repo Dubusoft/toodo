@@ -28,10 +28,11 @@ export const closeCommand: CliCommand = {
     const blockTask = taskBlocker(new ToodoWriter(deps.tunables.toodoWriter));
     const r = await closeLane({ ...deps, blockTask }, target, note, { force: Boolean(flags.values.force), ...(cancelled ? { cancelled } : {}) });
     for (const line of r.lines) console.log(line);
-    // Owner decisions still open for this lane never block the close; they are named so the lead closes or keeps them.
+    // Owner decisions still open for this lane never block the close; the supervisor closes the ones still waiting on
+    // the owner next round (closeStaleDecisions), and the lead closes any it holds an answer for.
     const { openOwnerDecisions } = await import("../owner-decisions.ts");
     const pending = openOwnerDecisions(config.stateDir).filter((d) => d.lane === target.key).map((d) => d.id);
-    if (pending.length) console.log(`CLOSE_NOTE open decisions: ${pending.join(" ")}`);
+    if (pending.length) console.log(`CLOSE_NOTE open decisions: ${pending.join(" ")} (the supervisor closes those still waiting on the owner next round)`);
     process.exit(r.closed ? 0 : 2);
   },
 };

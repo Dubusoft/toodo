@@ -90,6 +90,11 @@ export type CloseOptions = {
   /** `<channel>/<message>` of an answer the owner gave outside the decision thread. */
   readonly from?: string;
   readonly cancel?: boolean;
+  /**
+   * The supervisor closed a nonblocking decision nobody will answer any more (closeStaleDecisions) on its `choice`, the
+   * recommendation the work already went ahead on: the confirmation says so, not that the lead decided it.
+   */
+  readonly proceeded?: boolean;
   /** The tasks each covered answer message holds; the close covers one of them (the rest go to `dori handled --lane`). */
   readonly tasks?: number;
 };
@@ -107,9 +112,10 @@ export const decisionCloseText = (d: OwnerDecision, options: CloseOptions, home:
   const from = options.from !== undefined && isAnswerRef(options.from);
   const picked = options.choice !== undefined ? ` ${options.choice}번(${cut(d.options[options.choice - 1] ?? "", 60)})` : "";
   // An owner message the close covered (`--from`, kept as coveredAnswers for the Toodo close line) is the owner's answer.
-  const by = d.answeredAt === undefined && !d.revisions?.length && !from && !d.coveredAnswers?.length && !options.cancel ? " (리드가 정함)" : "";
+  const by = d.answeredAt === undefined && !d.revisions?.length && !from && !d.coveredAnswers?.length && !options.cancel && !options.proceeded
+    ? " (리드가 정함)" : "";
   const note = (options.ownerText ?? (relaysToLane(d) ? `레인 ${d.lane}에 전달합니다` : options.text)).replace(/\s+/g, " ").trim();
-  const outcome = options.cancel ? "취소" : d.kind === "request" ? "요청 처리" : `결정 반영:${picked}`;
+  const outcome = options.cancel ? "취소" : d.kind === "request" ? "요청 처리" : options.proceeded ? `추천안으로 진행됨:${picked}` : `결정 반영:${picked}`;
   return scrubForThread(`${d.id} ${outcome}${d.kind === "request" ? "" : by}. ${note}${/[.!?。]$/.test(note) ? "" : "."}`, home);
 };
 

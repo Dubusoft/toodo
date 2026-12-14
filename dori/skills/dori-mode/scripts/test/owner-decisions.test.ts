@@ -9,6 +9,7 @@ import {
   answeredLine,
   answerOutcomeLines,
   closeOwnerDecision,
+  closeStaleDecisions,
   openedLine,
   openLaneDecision,
   openOwnerDecision,
@@ -311,4 +312,55 @@ test("a failing note writer does not fail the close", async () => {
   const ctx = { ...context(stateDir()), taskNotes: fakeNotes(true).writer };
   const { decision } = await open(ctx, { task: 77 });
   expect((await closeOwnerDecision(ctx, decision.id, { text: "Go", choice: 1 })).decision.state).toBe("closed");
+});
+
+test("a closed lane's waiting decisions close: a nonblocking one on its recommendation, a blocking one cancelled; open lanes and answered ones stay", async () => {
+  const dir = stateDir();
+  const fake = fakeChat();
+  const ctx = context(dir, fake.chat);
+  await open(ctx, { source: "lane", lane: "ap-5-1", blocking: false });
+  await open(ctx, { source: "lane", lane: "ap-5-1", question: "Which name?" });
+  await open(ctx, { source: "lane", lane: "ap-6-1", blocking: false });
+  await open(ctx, { source: "lane", lane: "ap-5-1", task: 77, question: "Which port?" });
+  recordOwnerAnswer(dir, "toodo:thread/42", "41", 1_800_000_000_100);
+  const logs: string[] = [];
+  await closeStaleDecisions({
+    ...ctx, log: (line) => { logs.push(line); },
+    lanes: async () => [{ key: "ap-5-1", closedAt: "2026-12-01T00:00:00.000Z" }, { key: "ap-6-1" }],
+    tasks: async () => { throw new Error("unexpected task read"); },
+  });
+  const [d1, d2, d3, d4] = readDecisions(dir).decisions;
+  expect(d1).toMatchObject({ state: "closed", choice: 1, closeText: "레인 ap-5-1이 끝나 닫습니다." });
+  expect(d1?.cancelled).toBeUndefined();
+  expect(d1?.relay).toMatchObject({ state: "skipped", lane: "ap-5-1", reason: "lane ap-5-1 is closed" });
+  expect(d2).toMatchObject({ state: "closed", cancelled: true, relay: { state: "skipped" } });
+  expect(d3?.state).toBe("open");
+  expect(d4?.state).toBe("answered");
+  expect(fake.posts.slice(4).map((p) => p.body)).toEqual([
+    "d1 추천안으로 진행됨: 1번(Use the existing API). 레인 ap-5-1이 끝나 닫습니다.",
+    "d2 취소. 레인 ap-5-1이 끝나 닫습니다.",
+  ]);
+  expect(logs).toEqual(["DECISION_AUTO_CLOSED d1 lane ap-5-1 closed proceeded", "DECISION_AUTO_CLOSED d2 lane ap-5-1 closed cancelled"]);
+});
+
+test("a laneless decision closes once its task is done, stays open while it is in progress, and a failed task read only logs", async () => {
+  const dir = stateDir();
+  const fake = fakeChat();
+  const ctx = context(dir, fake.chat);
+  await open(ctx, { task: 77, blocking: false });
+  await open(ctx, { task: 88, question: "Which name?" });
+  const logs: string[] = [];
+  const deps = { ...ctx, log: (line: string) => { logs.push(line); }, lanes: async () => [] };
+  await closeStaleDecisions({ ...deps, tasks: async () => { throw new Error("toodo down"); } });
+  expect(readDecisions(dir).decisions.map((d) => d.state)).toEqual(["open", "open"]);
+  expect(logs).toEqual(["DECISION_AUTO_CLOSE_FAILED cannot read the tasks: toodo down; retried next round"]);
+  const asked: number[][] = [];
+  await closeStaleDecisions({
+    ...deps, tasks: async (ids) => { asked.push([...ids]); return [{ id: 77, status: "done" }, { id: 88, status: "in_progress" }]; },
+  });
+  expect(asked).toEqual([[77, 88]]);
+  expect(readDecisions(dir).decisions.map((d) => d.state)).toEqual(["closed", "open"]);
+  expect(readDecisions(dir).decisions[0]?.relay).toBeUndefined();
+  expect(fake.posts.at(-1)).toMatchObject({ place: { kind: "thread", id: 42 }, body: "d1 추천안으로 진행됨: 1번(Use the existing API). Toodo #77가 완료되어 닫습니다." });
+  expect(logs.at(-1)).toBe("DECISION_AUTO_CLOSED d1 task #77 done proceeded");
 });

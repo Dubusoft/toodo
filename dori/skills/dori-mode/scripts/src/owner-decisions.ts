@@ -3,12 +3,14 @@ import {
   answerOutcomeLines, type AnswerOutcome, type AnswerRef, answerTargets, type CloseOptions, decisionCloseText, type DecisionReceipts,
   cut, postToodoCard, recordAnswersHandled, refOf, relaysToLane, TOODO_DECISION_CHANNEL, toodoDecisionPlace,
 } from "./decision-toodo.ts";
+import type { ToodoTask } from "./autopilot.ts";
 import {
-  clickMessageId, DECISION_KEEP_CLOSED_MS, DECISION_RELAY_ATTEMPTS, type DecisionTarget, type OwnerDecision,
+  clickMessageId, DECISION_KEEP_CLOSED_MS, DECISION_RELAY_ATTEMPTS, type DecisionTarget, directAnswer, type OwnerDecision,
   OwnerDecisionError, patchOne, readDecisions, removeOne, type ReviewCapDecision, type TargetLane, decisionTargetOf, updateDecisions,
 } from "./decision-store.ts";
 import type { ToodoWriter } from "./toodo-client.ts";
 import { recordResolved } from "./decision-obligations.ts";
+import { type Lane, statusOf } from "./registry.ts";
 import { errLine } from "./line-text.ts";
 import { parseToodoRef, TOODO_THREAD_REF, type ToodoChat, toodoRef } from "./messenger/toodo-chat.ts";
 import { type DecisionChoices, parseDecisionText, parseRequestText } from "./runner/decision-text.ts";
@@ -164,6 +166,7 @@ export const closeOwnerDecision = async (ctx: DecisionContext, id: string, optio
  * an owner message the close covered; none of them means the lead decided it before the owner answered.
  */
 const answeredBy = (d: OwnerDecision, options: CloseOptions): string => {
+  if (options.proceeded) return "no one: the work went ahead on the recommendation";
   const owner = d.revisions?.at(-1) ?? d.answers?.[0];
   if (owner) return `the owner via ${owner.message.startsWith(clickMessageId("")) ? "button" : "reply"}`;
   return options.from !== undefined || d.coveredAnswers?.length ? "the owner via reply" : "the lead";
@@ -276,6 +279,73 @@ export const ownerDecisionTick = async (deps: TickDeps): Promise<void> => {
   }
   if (readDecisions(stateDir).decisions.some((d) => d.state === "closed" && now - (d.closedAt ?? now) >= DECISION_KEEP_CLOSED_MS)) {
     updateDecisions(stateDir, (f) => ({ file: { ...f, decisions: f.decisions.filter((d) => !(d.state === "closed" && now - (d.closedAt ?? now) >= DECISION_KEEP_CLOSED_MS)) }, result: undefined }));
+  }
+};
+
+export type StaleCloseDeps = DecisionContext & {
+  /** Every registry lane, open and archived (registry.list): a closed one ends the wait of its decisions. */
+  readonly lanes: () => Promise<readonly Pick<Lane, "key" | "closedAt" | "status">[]>;
+  /** The Toodo tasks with these ids that still exist, in one batched read (ToodoClient.tasksByIds). */
+  readonly tasks: (ids: readonly number[]) => Promise<readonly Pick<ToodoTask, "id" | "status">[]>;
+  readonly log: (line: string) => void;
+};
+
+/** Open and waiting on the owner: no direct answer on its way to the lane, and the lead holds no answer. */
+const waitsOnOwner = (d: OwnerDecision): boolean => d.state === "open" && directAnswer(d) === undefined;
+
+/** Why a waiting decision will get no answer any more, with the Korean note its close posts in the card's thread. */
+type Stale = { readonly why: string; readonly note: string; readonly closedLane?: string };
+
+/**
+ * Closes the decisions nobody will answer any more: open and waiting on the owner (waitsOnOwner), and either their
+ * lane is closed (closed or archived) or, for one without a lane, its task is done. Left open, a nonblocking one stays
+ * "waiting" forever, keeping its thread marked waiting and its buttons live. Each closes through closeOwnerDecision, so
+ * its card's thread gets the confirmation and toodoDecisionTick then locks the buttons and clears the waiting mark: a
+ * nonblocking decision closes on its recommendation (the work already went ahead on it), a blocking one or a request is
+ * cancelled. A decision that relays to its closed lane gets a skipped relay, so nothing tries to type into that lane and
+ * decision-resume.ts counts it as settled. The task statuses are one batched read, made only when a laneless decision
+ * with a task waits; a failed read, like a failed close, is logged and retried next round.
+ */
+export const closeStaleDecisions = async (deps: StaleCloseDeps): Promise<void> => {
+  const { stateDir } = deps.config;
+  const waiting = readDecisions(stateDir).decisions.filter(waitsOnOwner);
+  if (!waiting.length) return;
+  const stale = new Map<string, Stale>();
+  if (waiting.some((d) => d.lane !== undefined)) {
+    try {
+      const closed = new Set((await deps.lanes()).filter((l) => statusOf(l) === "closed").map((l) => l.key));
+      for (const d of waiting) {
+        if (d.lane !== undefined && closed.has(d.lane)) {
+          stale.set(d.id, { why: `lane ${d.lane} closed`, note: `레인 ${d.lane}이 끝나 닫습니다.`, closedLane: d.lane });
+        }
+      }
+    } catch (e) { deps.log(`DECISION_AUTO_CLOSE_FAILED cannot read the lanes: ${errLine(e)}; retried next round`); }
+  }
+  const laneless = waiting.filter((d) => d.lane === undefined && d.task !== undefined);
+  if (laneless.length) {
+    try {
+      const done = new Set((await deps.tasks(laneless.map((d) => d.task ?? 0))).filter((t) => t.status === "done").map((t) => t.id));
+      for (const d of laneless) {
+        if (d.task !== undefined && done.has(d.task)) {
+          stale.set(d.id, { why: `task #${d.task} done`, note: `Toodo #${d.task}가 완료되어 닫습니다.` });
+        }
+      }
+    } catch (e) { deps.log(`DECISION_AUTO_CLOSE_FAILED cannot read the tasks: ${errLine(e)}; retried next round`); }
+  }
+  for (const d of readDecisions(stateDir).decisions) {
+    const s = stale.get(d.id);
+    // Read again after the reads above: an answer that came meanwhile keeps the decision for the lead.
+    if (!s || !waitsOnOwner(d)) continue;
+    const proceed = !d.blocking && d.kind !== "request" && !d.reviewCap
+      && Number.isInteger(d.recommend) && d.recommend >= 1 && d.recommend <= d.options.length;
+    try {
+      await closeOwnerDecision(deps, d.id, { text: s.note, ownerText: s.note, ...(proceed ? { choice: d.recommend, proceeded: true } : { cancel: true }) });
+      const lane = s.closedLane;
+      if (lane !== undefined && relaysToLane(d)) {
+        patchOne(stateDir, d.id, (x) => (x.relay ? undefined : { ...x, relay: { state: "skipped", lane, at: deps.now(), reason: `lane ${lane} is closed` } }));
+      }
+      deps.log(`DECISION_AUTO_CLOSED ${d.id} ${s.why} ${proceed ? "proceeded" : "cancelled"}`);
+    } catch (e) { deps.log(`DECISION_AUTO_CLOSE_FAILED ${d.id} (${s.why}): ${errLine(e)}; retried next round`); }
   }
 };
 

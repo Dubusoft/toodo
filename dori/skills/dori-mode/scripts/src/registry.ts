@@ -181,7 +181,7 @@ export type Lane = {
   readonly version?: number;
 };
 
-export const statusOf = (lane: Lane): LaneStatus => (lane.closedAt ? "closed" : (lane.status ?? "working"));
+export const statusOf = (lane: Pick<Lane, "closedAt" | "status">): LaneStatus => (lane.closedAt ? "closed" : (lane.status ?? "working"));
 
 /** Driven by its owner, so no automatic input reaches it: a web-manual lane, or one the owner took over (ownerTakeover). */
 export const ownerDriven = (lane: Pick<Lane, "webManual" | "ownerTakeover">): boolean => lane.webManual === true || lane.ownerTakeover !== undefined;
