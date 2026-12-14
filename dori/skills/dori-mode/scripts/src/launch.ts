@@ -8,7 +8,7 @@ import { LaneOpsError, machineRunner, type StartInput } from "./lane-ops.ts";
 import { linkLaneTask } from "./lane-toodo.ts";
 import { LANE_KEY, type Lane, type LaneMode } from "./registry.ts";
 import { iso } from "./run.ts";
-import { runnerWorktreeRoot } from "./runner/hub.ts";
+import { browserMachines, runnerBrowser, runnerWorktreeRoot } from "./runner/hub.ts";
 import { laneCwdRefusal, laneRoot } from "./runner/policy.ts";
 import { runnerOs } from "./runner-sandbox.ts";
 import type { StartupVerdict } from "./runner/protocol.ts";
@@ -198,9 +198,13 @@ export const prepareLeadLaneBrief = async (deps: FlowDeps, lane: Lane, runId?: s
   const forFooter = { ...lane, autoClose, fileRun: { id: runId ?? deps.newFileRunId?.() ?? randomUUID(), requiredReport } };
   const worktreeRoot = (deps.runnerWorktreeRoot ?? ((label) => runnerWorktreeRoot(deps.config.stateDir, label)))(machineRunner(lane.machine))
     || (lane.machine ? undefined : deps.config.worktreeRoot || undefined);
+  const browser = {
+    here: (deps.runnerBrowser ?? ((label) => runnerBrowser(deps.config.stateDir, label)))(machineRunner(lane.machine)),
+    machines: (deps.browserMachines ?? (() => browserMachines(deps.config.stateDir)))(),
+  };
   // A failed read leaves a repo out: the owner's rules then stand as configured.
   const repoFacts = (await Promise.all(doneRepos(lane.done).map((repo) => readRepoFacts(deps.run, repo, deps.config.ciMergeBase).catch(() => undefined)))).filter((f): f is RepoFacts => f !== undefined);
-  const briefText = `${body.replace(/\s*$/, "")}\n${footer(forFooter, deps.config.ownerLanguage, deps.config.laneRules, worktreeRoot, repoFacts)}`;
+  const briefText = `${body.replace(/\s*$/, "")}\n${footer(forFooter, deps.config.ownerLanguage, deps.config.laneRules, worktreeRoot, repoFacts, browser)}`;
   const prepare = (allowed?: readonly string[]) => {
     const { files, notes, sources, skipped } = prepareLaneBrief({
       key: lane.key, stateDir: deps.config.stateDir, briefText, rawBriefText: body, requiredReport, runId: forFooter.fileRun.id, ...(allowed ? { allowed } : {}),

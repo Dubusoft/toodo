@@ -84,8 +84,13 @@ export type RunnerRow = {
   readonly workspaces?: RunnerWorkspaces;
 };
 
-/** `worktreeRoot`: the runner's effective lane worktree root, when its hello reported one. */
-export type RunnerWorkspaces = { readonly declared: readonly WorkspaceEntry[]; readonly detected: readonly WorkspaceEntry[]; readonly worktreeRoot?: string };
+/**
+ * `worktreeRoot`: the runner's effective lane worktree root, when its hello reported one. `browser`: whether its host can
+ * drive a browser with BrowserSkill, when its hello reported it.
+ */
+export type RunnerWorkspaces = {
+  readonly declared: readonly WorkspaceEntry[]; readonly detected: readonly WorkspaceEntry[]; readonly worktreeRoot?: string; readonly browser?: boolean;
+};
 
 const entries = (v: unknown): WorkspaceEntry[] =>
   Array.isArray(v) ? v.filter((e): e is WorkspaceEntry => typeof e?.repo === "string" && typeof e?.path === "string").map((e) => ({ repo: e.repo, path: e.path })) : [];
@@ -96,7 +101,10 @@ const parseWorkspaces = (text: string | null): RunnerWorkspaces | undefined => {
   try {
     const v = JSON.parse(text) as Record<string, unknown> | null;
     return v && typeof v === "object"
-      ? { declared: entries(v.declared), detected: entries(v.detected), ...(typeof v.worktreeRoot === "string" ? { worktreeRoot: v.worktreeRoot } : {}) }
+      ? {
+        declared: entries(v.declared), detected: entries(v.detected), ...(typeof v.worktreeRoot === "string" ? { worktreeRoot: v.worktreeRoot } : {}),
+        ...(typeof v.browser === "boolean" ? { browser: v.browser } : {}),
+      }
       : undefined;
   } catch { return undefined; }
 };
@@ -321,9 +329,11 @@ export class RunnerHub {
     ).run(label, body.hostId, body.cmdAck, maxGen, body.cmdAck, body.proto, body.version ?? null, this.deps.now());
     this.db.query("UPDATE runners SET lanes = ? WHERE label = ?").run(body.inventory ? body.inventory.length : null, label);
     // A runner that predates placement reports sends none of these fields; its last report (if any) stays.
-    if (body.workspaces !== undefined || body.detected !== undefined || body.worktreeRoot !== undefined) {
-      this.db.query("UPDATE runners SET workspaces = ? WHERE label = ?")
-        .run(JSON.stringify({ declared: body.workspaces ?? [], detected: body.detected ?? [], ...(body.worktreeRoot !== undefined ? { worktreeRoot: body.worktreeRoot } : {}) }), label);
+    if (body.workspaces !== undefined || body.detected !== undefined || body.worktreeRoot !== undefined || body.browser !== undefined) {
+      this.db.query("UPDATE runners SET workspaces = ? WHERE label = ?").run(JSON.stringify({
+        declared: body.workspaces ?? [], detected: body.detected ?? [], ...(body.worktreeRoot !== undefined ? { worktreeRoot: body.worktreeRoot } : {}),
+        ...(body.browser !== undefined ? { browser: body.browser } : {}),
+      }), label);
     }
     this.lockDown();
     this.live.set(label, { ...(this.live.get(label) ?? {}), lastSeen: this.deps.monotonic() });
@@ -499,6 +509,14 @@ export const forgetRunner = (stateDir: string, label: string): boolean => {
 /** The lane worktree root runner `label` last reported (hub `workspaces` column), if any. */
 export const runnerWorktreeRoot = (stateDir: string, label: string): string | undefined =>
   readRunnerRows(stateDir).find((row) => row.label === label)?.workspaces?.worktreeRoot;
+
+/** Whether runner `label`'s host can drive a browser with BrowserSkill, as its last hello reported; undefined: never reported. */
+export const runnerBrowser = (stateDir: string, label: string): boolean | undefined =>
+  readRunnerRows(stateDir).find((row) => row.label === label)?.workspaces?.browser;
+
+/** The labels of the runners whose last hello reported a browser (`browser` true), sorted. */
+export const browserMachines = (stateDir: string): string[] =>
+  readRunnerRows(stateDir).filter((row) => row.workspaces?.browser === true).map((row) => row.label).sort();
 
 /** The checkouts runner `label` last reported (hub `workspaces` column), declared then detected; [] when none. */
 export const runnerCheckouts = (stateDir: string, label: string): readonly WorkspaceEntry[] => {

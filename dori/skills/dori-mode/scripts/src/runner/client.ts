@@ -100,7 +100,9 @@ export type ClientDeps = {
   /** The lanes the runner sees, sent with each hello (its inventory). */
   readonly inventory?: () => readonly InventoryLane[];
   /** The repos the runner declares and detects (workspaces.ts), sent with each hello. */
-  readonly workspaces?: () => { readonly workspaces: readonly WorkspaceEntry[]; readonly detected: readonly WorkspaceEntry[] };
+  readonly workspaces?: () => {
+    readonly workspaces: readonly WorkspaceEntry[]; readonly detected: readonly WorkspaceEntry[]; readonly worktreeRoot?: string; readonly browser?: boolean;
+  };
   /** Receives commands; when unset, commands are ignored. */
   readonly onCommand?: (command: AnySupervisorCommand) => void;
   /**

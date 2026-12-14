@@ -13,7 +13,7 @@ import {
 } from "../src/placement.ts";
 import { taskWorkspaceHome } from "../src/launch-service.ts";
 import type { MachineSample, SampleResult } from "../src/remote-guard.ts";
-import { readRunnerRows, RunnerHub, runnerWorktreeRoot } from "../src/runner/hub.ts";
+import { browserMachines, readRunnerRows, RunnerHub, runnerBrowser, runnerWorktreeRoot } from "../src/runner/hub.ts";
 import { type MachineObservation, PROTO, runnerControl, validateFrame } from "../src/runner/protocol.ts";
 
 const config = (p: Partial<PlacementConfig> = {}): PlacementConfig => ({ defaultMachine: "local", fallback: [], ...p });
@@ -329,6 +329,39 @@ test("a hello's worktreeRoot validates, is stored with its workspaces, kept acro
     expect(runnerPlacements(readRunnerRows(dir), () => true)).toEqual([{ machine: "mini", online: true, declared: [], detected: [], worktreeRoot: "/w/other" }]);
     expect(runnerWorktreeRoot(dir, "mini")).toBe("/w/other");
     expect(runnerWorktreeRoot(dir, "local")).toBeUndefined();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("placementTable prints one BROWSER line per runner that reported browser, by machine, before DEFAULT", () => {
+  const rows = [{ ...runner("mini", []), browser: true }, runner("big", []), { ...runner("apple", []), browser: false }];
+  expect(placementTable(rows, config())).toEqual([
+    "BROWSER machine=apple browser=no",
+    "BROWSER machine=mini browser=yes",
+    "DEFAULT machine=local fallback=-",
+  ]);
+});
+
+test("a hello's browser validates, is stored even without workspaces, kept across a bare hello, and read back by runner", () => {
+  const dir = mkdtempSync(join(tmpdir(), "placement-hub-"));
+  try {
+    const hub = new RunnerHub({ stateDir: dir, commit: () => true, now: () => 1000, monotonic: () => 1000, epoch: 1 });
+    const body = (label: string, gen: number) => ({ proto: PROTO, gen, label, hostId: `h-${label}`, cmdAck: 0 });
+    const hello = (label: string, gen: number, extra: { browser?: boolean } = {}) =>
+      runnerControl({ runner: label, gen, epoch: 0 }, "hello", { ...body(label, gen), ...extra });
+    expect(() => validateFrame(JSON.parse(JSON.stringify({ ...hello("mini", 1), body: { ...body("mini", 1), browser: "yes" } })), "runner")).toThrow();
+    expect(hub.hello(hello("mini", 1, { browser: true })).ok).toBe(true);
+    expect(hub.runner("mini")?.workspaces).toEqual({ declared: [], detected: [], browser: true });
+    expect(hub.hello(hello("mini", 2)).ok).toBe(true);
+    expect(hub.runner("mini")?.workspaces?.browser).toBe(true);
+    expect(hub.hello(hello("apple", 1, { browser: true })).ok).toBe(true);
+    expect(hub.hello(hello("linux", 1, { browser: false })).ok).toBe(true);
+    expect(hub.hello(hello("old", 1)).ok).toBe(true);
+    hub.close();
+    expect(runnerPlacements(readRunnerRows(dir), () => true).find((r) => r.machine === "linux")).toEqual({ machine: "linux", online: true, declared: [], detected: [], browser: false });
+    expect([runnerBrowser(dir, "mini"), runnerBrowser(dir, "linux"), runnerBrowser(dir, "old")]).toEqual([true, false, undefined]);
+    expect(browserMachines(dir)).toEqual(["apple", "mini"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -51,6 +51,10 @@ export type FlowDeps = {
   readonly runnerOs?: (label: string) => string | undefined;
   /** The lane worktree root runner `label` last reported; absent reads the hub's runners table. */
   readonly runnerWorktreeRoot?: (label: string) => string | undefined;
+  /** Whether runner `label` last reported it can drive a browser (undefined: never reported); absent reads the hub's runners table. */
+  readonly runnerBrowser?: (label: string) => boolean | undefined;
+  /** The runner labels whose last report says they can drive a browser; absent reads the hub's runners table. */
+  readonly browserMachines?: () => readonly string[];
   /** The checkouts runner `label` last reported (declared, then detected); absent reads the hub's runners table. */
   readonly runnerCheckouts?: (label: string) => readonly WorkspaceEntry[];
   readonly signalIo?: SignalIo;

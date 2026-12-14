@@ -64,6 +64,11 @@ export type RunnerPolicy = {
    * already run on its host.
    */
   readonly hostCommands?: Readonly<Record<string, SecretCommand>>;
+  /**
+   * Whether this host can drive a browser with BrowserSkill (bsk) for lanes that need a web sign-in; sent in the hello
+   * so the lead sends such work to a machine that can. Absent: true on macOS, false elsewhere (effectiveBrowser).
+   */
+  readonly browser?: boolean;
 };
 
 /** One named entry of runner-config `grants`. */
@@ -82,6 +87,10 @@ export const runnerPaths = (platform: NodeJS.Platform = process.platform): typeo
 export const effectiveWorktreeRoot = (policy: Pick<RunnerPolicy, "reposRoot" | "worktreeRoot">, platform?: NodeJS.Platform): string | undefined =>
   policy.worktreeRoot ?? (policy.reposRoot !== undefined ? runnerPaths(platform).join(policy.reposRoot, "worktrees") : undefined);
 
+/** `browser`, else true on macOS (darwin) and false on every other platform. */
+export const effectiveBrowser = (policy: Pick<RunnerPolicy, "browser">, platform: NodeJS.Platform = process.platform): boolean =>
+  policy.browser ?? platform === "darwin";
+
 /** owner/repo as GitHub spells it. */
 export const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
@@ -93,7 +102,7 @@ export const laneCwd = (runnerDir: string, key: string): string => join(lanesDir
 
 /** The top-level keys runner-config.json may hold; parsePolicy throws on any other (RETIRED_POLICY_KEYS aside). */
 export const RUNNER_POLICY_KEYS = [
-  "agents", "allowedRoots", "sandbox", "jobs", "guard", "heavyKill", "sandboxCheck", "workspaces", "detectWorkspaces", "reposRoot", "worktreeRoot", "grants", "hostCommands",
+  "agents", "allowedRoots", "sandbox", "jobs", "guard", "heavyKill", "sandboxCheck", "workspaces", "detectWorkspaces", "reposRoot", "worktreeRoot", "grants", "hostCommands", "browser",
 ] as const;
 
 /**
@@ -242,6 +251,7 @@ export function parsePolicy(value: unknown, home: string = homedir(), tmp: strin
     }
   }
   if (value.detectWorkspaces !== undefined && typeof value.detectWorkspaces !== "boolean") throw new Error("runner-config: detectWorkspaces must be true|false");
+  if (value.browser !== undefined && typeof value.browser !== "boolean") throw new Error("runner-config: browser must be true|false");
   const rootPath = (key: "reposRoot" | "worktreeRoot"): string | undefined => {
     const raw = value[key];
     if (raw === undefined) return undefined;
@@ -316,6 +326,7 @@ export function parsePolicy(value: unknown, home: string = homedir(), tmp: strin
     ...(worktreeRoot !== undefined ? { worktreeRoot } : {}),
     ...(grants ? { grants } : {}),
     ...(hostCommands ? { hostCommands } : {}),
+    ...(value.browser !== undefined ? { browser: value.browser as boolean } : {}),
     agents,
     allowedRoots,
     sandbox: (value.sandbox as RunnerPolicy["sandbox"] | undefined) ?? DEFAULT_POLICY.sandbox,

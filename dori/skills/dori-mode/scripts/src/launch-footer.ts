@@ -73,6 +73,7 @@ export const footerDoneRules = (lane: Lane, ownerLanguage?: string, laneRules: r
   ...(languageInstruction(ownerLanguage) ? [`- ${languageInstruction(ownerLanguage)}`] : []),
   `- Run emulators, simulators and heavy builds (expo export, gradle, xcodebuild) only through \`${laneCli(lane)} heavy <label> -- <command>\` (one per machine; it waits for the slot). On macOS a SwiftPM build (an xcodebuild that resolves packages) needs \`-IDEPackageSupportDisableManifestSandbox=YES -IDEPackageSupportDisablePluginExecutionSandbox=YES\` (swift build/test/run: \`--disable-sandbox\`): the lane sandbox cannot nest the sandbox SwiftPM applies to manifests and plugins, and it still encloses them.`,
   `- BrowserSkill (bsk) on macOS connects only while a Chrome window is open in the extension's profile. Before using it, and again after a \`bsk close\` that may have closed the last window, run \`bsk browsers\`; if it shows no browser, open a window yourself with \`open -b com.google.Chrome\` (no URL) and recheck for up to about 10 seconds. If it still shows none and \`pgrep -f -- --extension-process\` finds nothing, Chrome's profile or extension is at fault: send \`${laneCli(lane)} report <key> question\` asking the owner to check the Chrome sign-in and the BrowserSkill extension on that Mac. Never kill or restart Chrome, never use osascript, never open Chrome with a URL. Open every bsk session with its page: make the first action \`bsk open <url>\` or a \`session.navigate(url)\` without a context, never a sync on the new session's blank tab. A \`Page frames cannot be observed: 0 (about:)\` (frame_unobservable) error is that blank tab, not Chrome or the extension: do not reload or ask the owner or the lead; stop the session and open a new one with the URL.`,
+  `- Logins (web consoles, dashboards, stores): follow this order. (1) Reuse a browser session that is already signed in; if the page shows you signed in, do not sign in again. (2) When a sign-in is needed and this machine runs BrowserSkill, open the login page with bsk, use computer use to focus the username or password field, pick the saved account from Chrome's password manager, and take a passkey or code that arrives on that Mac yourself. (3) On a machine without a browser (a headless Linux host, a Windows runner) do not attempt a login: send \`${laneCli(lane)} report <key> blocked --text "<what is needed>"\` naming a machine with a browser (this lane's Browser line lists them), and the lead re-runs the work there. (4) When only the owner can do a remaining step (a code that arrives only on the owner's phone, a new-device approval), bring the login up to the screen right before that step and send \`${laneCli(lane)} report <key> request --text "<the screen is ready and what the owner must do>"\`; never ask for a password, and take any long-lived value through \`request --secret NAME\`.`,
   ...laneRules.map((rule) => `- ${rule}`),
   ...factLines(lane, laneRules, repoFacts),
   ...(lane.autoClose === "machine" ? ["- autoClose: machine. When the Done signals read back live the lane closes on its own; the lead is not woken for the claim or the close."] : []),
@@ -111,11 +112,22 @@ const grantLine = (grants: readonly string[]): string =>
 /** The kinds of a `dori report` footer and where each goes. */
 const REPORT_KINDS_TEXT = "milestone = what landed, standing vs Done, scope change; progress = 1-2 lines (updates the thread status; send the first one as soon as the brief is read and the goal set); question (with --option choices, see the owner-decision rule above), request (owner input, see the owner-input rule above) and blocked wake the lead.";
 
+/** What a lane's runner reports about driving a browser: `here` (undefined: never reported) and the machines that can. */
+export type BrowserSupport = { readonly here?: boolean; readonly machines: readonly string[] };
+
+/** The footer line naming whether this lane's machine can run BrowserSkill, and which machines can when it cannot. */
+const browserLine = ({ here, machines }: BrowserSupport): string => {
+  const list = machines.length ? machines.join(", ") : "none reported";
+  if (here === true) return "- Browser: this machine runs BrowserSkill (runner-config browser), so step 2 of the login order applies here.";
+  if (here === false) return `- Browser: this machine has no browser (runner-config browser is false): never try to sign in here; for a login, report blocked naming a machine with a browser: ${list}.`;
+  return `- Browser: this machine's runner has not reported browser support; run \`bsk browsers\` before a login and treat no answer as no browser (machines with a browser: ${list}).`;
+};
+
 /**
  * The footer every lane brief gets: the shared done rules, then this lane's values and how it reports through its runner.
  * `worktreeRoot`, the lane worktree root its machine's runner reported, adds where the lane creates its git worktrees.
  */
-export const footer = (lane: Lane, ownerLanguage?: string, laneRules?: readonly string[], worktreeRoot?: string, repoFacts?: readonly RepoFacts[]): string => [
+export const footer = (lane: Lane, ownerLanguage?: string, laneRules?: readonly string[], worktreeRoot?: string, repoFacts?: readonly RepoFacts[], browser: BrowserSupport = { machines: [] }): string => [
   "",
   FOOTER_HEADING.slice(1),
   footerDoneRules(lane, ownerLanguage, laneRules, repoFacts),
@@ -125,6 +137,7 @@ export const footer = (lane: Lane, ownerLanguage?: string, laneRules?: readonly 
   ...(lane.webManual ? [] : [`- Done = ${lane.done}`]),
   ...(worktreeRoot ? [worktreeLine(worktreeRoot.replace(/\/+$/, ""), lane.key)] : []),
   sandboxLine(lane),
+  browserLine(browser),
   ...(lane.grants?.length ? [grantLine(lane.grants)] : []),
   ...(lane.fileRun?.requiredReport ? ["- This lane declares deliverable: report. Write at least one regular report file in DORI_LANE_OUT before claiming done."] : []),
   ...(lane.machine
