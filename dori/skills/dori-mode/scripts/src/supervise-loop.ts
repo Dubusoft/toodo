@@ -57,7 +57,7 @@ import { PACKAGE_DIR, type Sweep, supervisorSweeps, runSweeps } from "./supervis
 import type { AutoUpdate } from "./auto-update.ts";
 import { watchSecretStore } from "./supervise-secrets.ts";
 import { decisionDeliveryTick, reconcileDecisionsAtStart } from "./decision-delivery.ts";
-import { type DecisionContext, openLaneDecision, ownerDecisionTick } from "./owner-decisions.ts";
+import { closeStaleDecisions, type DecisionContext, openLaneDecision, ownerDecisionTick } from "./owner-decisions.ts";
 import { relayLine, retryDecisionRelays } from "./decision-relay.ts";
 
 export { RUNNER_HUB_RETRY_MS } from "./supervise-runners.ts";
@@ -512,6 +512,12 @@ const ownerNotices = (p: NoticeParts): (() => Promise<void>) => {
     await isolate("DECISION_RELAY_RETRY_ERROR", async () => {
       for (const d of await retryDecisionRelays(deps)) { const line = relayLine(d); if (line) console.error(line); }
     });
+    // Decisions nobody will answer any more (their lane closed or their task is done) close before the card tick below
+    // locks their buttons and clears their thread's waiting mark in this same round.
+    await isolate("DECISION_AUTO_CLOSE_ERROR", () => closeStaleDecisions({
+      ...decisions, log: (line) => { console.error(line); }, lanes: () => deps.registry.list(),
+      tasks: (ids) => new ToodoClient(deps.tunables.toodoEvents).tasksByIds(ids),
+    }));
     // Owner decisions: a stuck post, a missing link line, a pending archive, a queued secret request.
     await isolate("OWNER_DECISION_CHECK_ERROR", () => ownerDecisionTick({ ...decisions, enqueue: (id, line) => supervisor.enqueue(id, line), log: (line) => { console.error(line); } }));
     // Each decision's card on the Toodo chat, its close line, and its thread's waiting mark.
