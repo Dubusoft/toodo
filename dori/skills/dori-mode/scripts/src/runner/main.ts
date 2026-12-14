@@ -50,7 +50,7 @@ import { defaultRunnerDir, ENROLL_DIR_UNSAFE_EXIT, holdServeLock, runStartupChec
 import { probe, startHealth } from "./health.ts";
 import { observeHost } from "./observe.ts";
 import { Outbox, OUTBOX_MAINTENANCE_MS, outboxMaintenance } from "./outbox.ts";
-import { effectiveWorktreeRoot, POLICY_FILE } from "./policy.ts";
+import { effectiveBrowser, effectiveWorktreeRoot, POLICY_FILE } from "./policy.ts";
 import { commandDispatcher, type DispatchDeps, LOCAL_RUNNER, loadIdentity, parseEnrollInput, realEvery, serveRunner, trackedConnector } from "./serve.ts";
 import { RunnerState } from "./state.ts";
 import { connectUnix, controlSocketPath } from "./unix-transport.ts";
@@ -276,8 +276,9 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
       if (!client) throw new Error("runner client is not initialized");
       client.publish(type, body);
     };
-    // Every runner owns its host's lanes: the local runner on the lead host as well as a worker's.
-    const browserCheck = browserWindowCheck(platform.os, { run, clock: realClock, log });
+    // Every runner owns its host's lanes: the local runner on the lead host as well as a worker's. A host whose
+    // runner-config sets `browser` to false runs no BrowserSkill window check.
+    const browserCheck = effectiveBrowser(policy) ? browserWindowCheck(platform.os, { run, clock: realClock, log }) : undefined;
     const runnerLanes = new RunnerLanes({
       runnerDir, run, clock: realClock, policy, publish, remote,
       laneSandboxRoot: cleanupPaths(process.platform, process.env, homedir()).laneSandbox,

@@ -346,6 +346,31 @@ test("footer places the lane's git worktrees under its machine's reported worktr
   }
 });
 
+test("every lane carries the login order, and its Browser line names the machine's capability and the machines that have a browser", () => {
+  const browserLine = (text: string): string => text.split("\n").filter((l) => l.startsWith("- Browser: ")).join("\n");
+  for (const lane of [footerLane(), footerLane({ machine: "m1", runner: "m1" }), footerLane({ webManual: true })]) {
+    const rule = footerDoneRules(lane).split("\n").filter((l) => l.startsWith("- Logins (web consoles, dashboards, stores): follow this order."));
+    expect(rule).toHaveLength(1);
+    expect(rule[0]).toContain(`${laneCli(lane)} report <key> blocked --text`);
+    expect(rule[0]).toContain(`${laneCli(lane)} report <key> request`);
+    expect(rule[0]).toContain("request --secret NAME");
+    const text = footer(lane, undefined, [], undefined, [], { here: true, machines: ["mini"] });
+    expect(text.indexOf("- Browser: ")).toBeGreaterThan(text.indexOf("### This lane"));
+  }
+  const lane = footerLane();
+  const yes = browserLine(footer(lane, undefined, [], undefined, [], { here: true, machines: ["mini"] }));
+  expect(yes).toContain("this machine runs BrowserSkill");
+  expect(yes).not.toContain("mini");
+  const no = browserLine(footer(lane, undefined, [], undefined, [], { here: false, machines: ["mini", "studio"] }));
+  expect(no).toContain("this machine has no browser");
+  expect(no).toContain("a machine with a browser: mini, studio.");
+  expect(browserLine(footer(lane, undefined, [], undefined, [], { here: false, machines: [] }))).toContain("a machine with a browser: none reported.");
+  const unknown = browserLine(footer(lane, undefined, [], undefined, [], { machines: ["mini"] }));
+  expect(unknown).toContain("has not reported browser support");
+  expect(unknown).toContain("(machines with a browser: mini)");
+  expect(browserLine(footer(lane))).toContain("(machines with a browser: none reported)");
+});
+
 test("only a lane whose Done names a merged PR is told to claim while its CI is still running", () => {
   const line = "claim done once the PR is pushed and its CI is running or green";
   expect(footerDoneRules(footerLane({ done: "merged acme/app#1; closed acme/app#3" }))).toContain(line);

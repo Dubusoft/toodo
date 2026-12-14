@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { defaultConfig } from "../src/config.ts";
 import { readRunnerRows, RunnerHub } from "../src/runner/hub.ts";
 import { localPolicy, localRunnerPolicy } from "../src/runner/local-policy.ts";
-import { effectiveWorktreeRoot, parsePolicy, POLICY_FILE } from "../src/runner/policy.ts";
+import { effectiveBrowser, effectiveWorktreeRoot, parsePolicy, POLICY_FILE } from "../src/runner/policy.ts";
 import { PROTO, runnerControl, validateFrame } from "../src/runner/protocol.ts";
 import { discoverRepos, realScanFs, repoFromRemote, type ScanFs, workspaceReport } from "../src/runner/workspaces.ts";
 
@@ -31,6 +31,18 @@ test("parsePolicy reads workspaces as owner/repo -> absolute path, expanding ~, 
   expect(() => parsePolicy({ workspaces: { "acme/app": "relative/app" } })).toThrow("workspaces.acme/app must be an absolute path");
   expect(() => parsePolicy({ workspaces: ["acme/app"] })).toThrow("workspaces must be an object");
   expect(() => parsePolicy({ detectWorkspaces: "no" })).toThrow("detectWorkspaces must be true|false");
+});
+
+test("parsePolicy reads browser as a boolean; effectiveBrowser defaults it to true on macOS only, and the hello report carries it", () => {
+  expect(parsePolicy({ browser: false }).browser).toBe(false);
+  expect(parsePolicy({})).not.toHaveProperty("browser");
+  expect(() => parsePolicy({ browser: "yes" })).toThrow("runner-config: browser must be true|false");
+  expect([effectiveBrowser({}, "darwin"), effectiveBrowser({}, "linux"), effectiveBrowser({}, "win32")]).toEqual([true, false, false]);
+  expect([effectiveBrowser({ browser: false }, "darwin"), effectiveBrowser({ browser: true }, "linux")]).toEqual([false, true]);
+  const deps = { realpath: realpathSync, log: () => {}, fs: { ...realScanFs, readdir: () => [] } };
+  expect(workspaceReport(parsePolicy({}), { ...deps, os: "darwin" }).browser).toBe(true);
+  expect(workspaceReport(parsePolicy({}), { ...deps, os: "linux" }).browser).toBe(false);
+  expect(workspaceReport(parsePolicy({ browser: true }), { ...deps, os: "win32" }).browser).toBe(true);
 });
 
 test("repoFromRemote reads ssh, https and ssh:// remotes", () => {
@@ -77,7 +89,7 @@ test("workspaceReport detects a sandboxReposRoot checkout ahead of a scanned clo
   checkout(join(sandbox, "app"), "https://github.com/Acme/App");
   checkout(join(sandbox, "declared"), "git@github.com:acme/declared.git");
   const base = parsePolicy({ allowedRoots: [root], workspaces: { "acme/declared": join(root, "scratch", "declared-clone") } });
-  const deps = { realpath: realpathSync, log: () => {}, os: "linux" };
+  const deps = { realpath: realpathSync, log: () => {}, os: "linux" as const };
   const withSandbox = workspaceReport({ ...base, sandboxReposRoot: sandbox }, deps);
   expect(withSandbox.workspaces).toEqual([{ repo: "acme/declared", path: join(root, "scratch", "declared-clone") }]);
   expect(withSandbox.detected).toEqual([
@@ -91,8 +103,8 @@ test("a local runner-config.json with only placement keys layers them on the der
   const dir = scratch();
   const cfg = { ...defaultConfig("/home/u"), leadCwd: "/data/dori" };
   const env = { home: "/home/u", tmp: "/tmp" };
-  writeFileSync(join(dir, POLICY_FILE), JSON.stringify({ workspaces: { "acme/app": "~/repos/app" }, detectWorkspaces: false }));
-  expect(localRunnerPolicy(dir, cfg, env)).toEqual({ ...localPolicy(cfg, env), workspaces: { "acme/app": "/home/u/repos/app" }, detectWorkspaces: false });
+  writeFileSync(join(dir, POLICY_FILE), JSON.stringify({ workspaces: { "acme/app": "~/repos/app" }, detectWorkspaces: false, browser: false }));
+  expect(localRunnerPolicy(dir, cfg, env)).toEqual({ ...localPolicy(cfg, env), workspaces: { "acme/app": "/home/u/repos/app" }, detectWorkspaces: false, browser: false });
   writeFileSync(join(dir, POLICY_FILE), JSON.stringify({ allowedRoots: ["/srv"], workspaces: { "acme/app": "/srv/app" } }));
   const whole = localRunnerPolicy(dir, cfg, env);
   expect(whole.agents).toEqual({});
