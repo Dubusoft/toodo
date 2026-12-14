@@ -2663,6 +2663,14 @@
             "string"
           ]
         },
+        "question": {
+          "default": null,
+          "description": "With awaiting true: what the thread waits on, such as the question of the decision asked there, on one line of at most 500 characters. The app shows it under the thread in Needs attention until the wait is cleared, whatever is posted after it; a later call replaces it, and awaiting true without question keeps it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "status": {
           "anyOf": [
             {

@@ -47,6 +47,7 @@ export function thread(id: number, title: string, overrides: Partial<ChatThread>
     createdAt: 1,
     closedAt: null,
     awaitingAt: null,
+    awaitingQuestion: null,
     unread: 0,
     lastMessageAt: null,
     lastMessage: null,

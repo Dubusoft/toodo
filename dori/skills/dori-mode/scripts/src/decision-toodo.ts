@@ -26,6 +26,18 @@ export const toodoCardActions = (d: Pick<OwnerDecision, "id" | "kind" | "options
 
 const tag = (d: Pick<OwnerDecision, "kind">): string => (d.kind === "request" ? "요청" : "결정");
 
+/** The longest line toodo-server keeps for what a thread waits on (update_thread `question`). */
+const WAIT_LINE_MAX = 500;
+
+/**
+ * What `d`'s thread waits on, as toodo-server keeps it (update_thread `question`, one line of whitespace collapsed),
+ * so the app's Needs attention names the question whatever is posted after the card: `[결정 d1] <question>`.
+ */
+export const toodoWaitLine = (d: Pick<OwnerDecision, "id" | "kind" | "question">, home: string): string => {
+  const line = scrubForThread(`[${tag(d)} ${d.id}] ${d.question}`, home).replace(/\s+/g, " ").trim();
+  return line.length <= WAIT_LINE_MAX ? line : `${line.slice(0, WAIT_LINE_MAX - 3)}...`;
+};
+
 /**
  * The decision card's text. The
  * app renders it as Markdown, so its parts are paragraphs and the options one numbered list; the head stays plain, since

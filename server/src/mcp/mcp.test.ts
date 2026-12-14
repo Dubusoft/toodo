@@ -507,6 +507,24 @@ test("Thread tools set, list, and clear the waiting mark and announce both chang
   expect(chat).toEqual(["changed", "awaiting in Deploy after nothing", "changed", "changed", "changed"]);
 });
 
+test("update_thread keeps the question a thread waits on, on one line, and refuses one without the wait", async () => {
+  const [storage, task] = storageWithTask();
+  const { served } = endpoint(storage);
+  const created = await value(served, "create_thread", { title: "Deploy", task_id: task.id });
+  const marked = await value(served, "update_thread", { id: created.id, awaiting: true, question: " [decision d1]\n Which path? " });
+  expect(marked.awaitingQuestion).toBe("[decision d1] Which path?");
+  await value(served, "reply_in_chat", { body: "Still working on the rest", thread_id: created.id });
+  expect(await value(served, "list_threads")).toEqual([
+    expect.objectContaining({ awaitingQuestion: "[decision d1] Which path?", lastMessage: "Still working on the rest" }),
+  ]);
+
+  for (const args of [{ question: "Which path?" }, { awaiting: false, question: "Which path?" }, { awaiting: true, question: " " }, { awaiting: true, question: "x".repeat(501) }]) {
+    const refused = await call(served, "update_thread", { id: created.id, ...args });
+    expect([refused.isError, refused.content[0].text]).toEqual([true, expect.stringContaining("question")]);
+  }
+  expect((await value(served, "update_thread", { id: created.id, awaiting: false })).awaitingQuestion).toBeNull();
+});
+
 test("update_thread leaves a waiting thread open and reopens a closed one marked waiting", async () => {
   const [storage, task] = storageWithTask();
   const { served } = endpoint(storage);

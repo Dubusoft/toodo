@@ -27,6 +27,7 @@ function thread(id: number, taskId: number | null, overrides: Partial<ChatThread
     createdAt: 1,
     closedAt: null,
     awaitingAt: null,
+    awaitingQuestion: null,
     unread: 0,
     lastMessageAt: null,
     lastMessage: null,

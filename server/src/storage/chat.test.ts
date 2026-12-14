@@ -413,6 +413,26 @@ describe("chat channels and threads", () => {
     say(db, place, "Back", "c3");
   });
 
+  test("a waiting thread keeps its question past later messages until the wait is cleared", () => {
+    const db = openMemoryDatabase();
+    const thread = createChatThread(db, { channel: FIRST_CHANNEL, title: "Deploy", task: null }, 100);
+    const place: ChatPlace = { kind: "thread", id: thread.id };
+    const question = () => listChatThreads(db, {}).map((t) => [t.awaitingQuestion, t.lastMessage]);
+    updateChatThread(db, thread.id, { awaiting: true, question: "Which path?" }, 150);
+    say(db, place, "Still working on the rest", "c1");
+    expect(question()).toEqual([["Which path?", "Still working on the rest"]]);
+    // Marking it waiting again without a question keeps it; a new question replaces it.
+    updateChatThread(db, thread.id, { awaiting: true }, 160);
+    expect(question()).toEqual([["Which path?", "Still working on the rest"]]);
+    updateChatThread(db, thread.id, { awaiting: true, question: "Which name?" }, 170);
+    expect(question()).toEqual([["Which name?", "Still working on the rest"]]);
+    // Clearing the wait clears the question, and a later wait without one names nothing.
+    updateChatThread(db, thread.id, { awaiting: false }, 180);
+    expect(question()).toEqual([[null, "Still working on the rest"]]);
+    updateChatThread(db, thread.id, { awaiting: true }, 190);
+    expect(question()).toEqual([[null, "Still working on the rest"]]);
+  });
+
   test("unread counts the agent's messages after the last read one", () => {
     const db = openMemoryDatabase();
     const thread = createChatThread(db, { channel: FIRST_CHANNEL, title: "Deploy", task: null }, 100);

@@ -193,12 +193,12 @@ function titleCut(row: HTMLElement): boolean {
   return shown !== null && shown.scrollWidth > shown.clientWidth;
 }
 
-/** A listed task: its number and title, and under them the latest message of its thread. */
+/** A listed task: its number and title, and under them what its thread waits on, else its latest message. */
 function TaskPlace({ chat, selected, onOpen }: { chat: TaskChat; selected: boolean; onOpen: () => void }) {
   const m = useMessages();
   const { task, thread } = chat;
   const supervisorAwaited = task.status === "in_review" && (thread === null || !awaitsAnswer(thread)) && awaitsSupervisor(task, Date.now() / 1000);
-  const status = thread?.lastMessage ?? (task.status === "in_review" && !supervisorAwaited ? m.tasks.statuses.in_review : "");
+  const status = thread?.awaitingQuestion ?? thread?.lastMessage ?? (task.status === "in_review" && !supervisorAwaited ? m.tasks.statuses.in_review : "");
   return (
     <li>
       <PlaceButton
@@ -603,7 +603,7 @@ function PastChats({
   );
 }
 
-/** A listed thread: its name and latest message, then its status and what it waits on. */
+/** A listed thread: its name and what it waits on, else its latest message, then its status and marks. */
 function ThreadPlace({
   thread,
   nameOf,
@@ -616,6 +616,7 @@ function ThreadPlace({
   onSelect: (selection: Selection) => void;
 }) {
   const selected = selection.thread === thread.id;
+  const preview = thread.awaitingQuestion ?? thread.lastMessage;
   return (
     <li>
       <PlaceButton
@@ -628,8 +629,8 @@ function ThreadPlace({
           <span data-place-title className="min-w-0 truncate">
             {nameOf(thread)}
           </span>
-          {thread.lastMessage !== null && (
-            <span className="truncate text-xs font-normal text-muted-foreground"><ReportPreview text={thread.lastMessage} /></span>
+          {preview !== null && (
+            <span className="truncate text-xs font-normal text-muted-foreground"><ReportPreview text={preview} /></span>
           )}
         </span>
         <ThreadStatusBadge status={thread.status} />

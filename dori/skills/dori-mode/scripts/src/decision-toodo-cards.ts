@@ -1,7 +1,7 @@
 import { decisionNoticeText } from "./decision-delivery.ts";
 import { answeredEventId, type DirectRouting, recordOwnerAnswer, routeDecisionClick, routeOwnerMessage } from "./decision-inbound.ts";
 import { directAnswer, type OwnerDecision, patchOne, readDecisions } from "./decision-store.ts";
-import { TOODO_CHOICE_KEY, toodoCardActions } from "./decision-toodo.ts";
+import { TOODO_CHOICE_KEY, toodoCardActions, toodoWaitLine } from "./decision-toodo.ts";
 import {
   parseToodoRef, type ToodoChat, type ToodoChatMessage, type ToodoThreadState, toodoErrorText, toodoRef,
 } from "./messenger/toodo-chat.ts";
@@ -37,7 +37,8 @@ const lockSettledCards = async (deps: ToodoDecisionDeps, chat: ToodoChat): Promi
 
 /**
  * Locks each settled card's buttons (lockSettledCards), and keeps each card thread's waiting mark in sync with its decisions, judged on the thread's real state from the server
- * (one read per round): a mark wiped there, or a waiting thread closed there, is set again (the server reopens it).
+ * (one read per round): a mark wiped there, or a waiting thread closed there, is set again (the server reopens it). On a server that keeps
+ * what a thread waits on, the mark carries the question of its newest decision waiting on the owner, so Needs attention names it.
  */
 export const toodoDecisionTick = async (deps: ToodoDecisionDeps): Promise<void> => {
   const chat = deps.chat();
@@ -51,14 +52,17 @@ export const toodoDecisionTick = async (deps: ToodoDecisionDeps): Promise<void> 
   try { real = new Map((await chat.threads()).map((t) => [t.id, t])); }
   catch (e) { deps.log(`TOODO_DECISION_AWAITING_FAILED cannot read the threads: ${toodoErrorText(e)}; retried next round`); return; }
   for (const [place, decisions] of threads) {
-    const want = decisions.some(waitsOnOwner);
+    const newest = decisions.findLast(waitsOnOwner);
+    const want = newest !== undefined;
     const state = real.get(parseToodoRef(place).id);
+    // An older server lists no question and refuses one, so the question is synced only where the server keeps it.
+    const question = newest !== undefined && state?.question !== undefined ? toodoWaitLine(newest, deps.home) : undefined;
     const differs = state
-      ? want ? !state.awaiting || state.status !== "open" : state.awaiting
+      ? want ? !state.awaiting || state.status !== "open" || (question !== undefined && state.question !== question) : state.awaiting
       : want !== decisions.some((d) => d.toodo?.awaiting === true);
     if (!differs) continue;
     try {
-      await chat.awaiting(parseToodoRef(place).id, want);
+      await chat.awaiting(parseToodoRef(place).id, want, question);
       for (const d of decisions) patchOne(deps.stateDir, d.id, (x) => (x.toodo ? { ...x, toodo: { ...x.toodo, awaiting: want } } : x));
       deps.log(`TOODO_DECISION_AWAITING ${place} ${want ? "on" : "off"}`);
     } catch (e) { deps.log(`TOODO_DECISION_AWAITING_FAILED ${place}: ${toodoErrorText(e)}; retried next round`); }

@@ -410,16 +410,16 @@ describe("App: timeline", () => {
     );
   });
 
-  it("lists the threads waiting on a decision first under Needs attention and opens one in the chat", async () => {
-    const waiting = { id: 5, channelId: 1, title: "#3 Add UI", taskId: 3, status: "open" as const, createdAt: 1, closedAt: null, awaitingAt: 10, unread: 0, lastMessageAt: 10, lastMessage: "Which path?", stickyNoteId: null };
+  it("lists the threads waiting on a decision first under Needs attention with the question they wait on, and opens one in the chat", async () => {
+    const waiting = { id: 5, channelId: 1, title: "#3 Add UI", taskId: 3, status: "open" as const, createdAt: 1, closedAt: null, awaitingAt: 10, awaitingQuestion: "[decision d1] Which path?", unread: 0, lastMessageAt: 12, lastMessage: "[progress] Still building", stickyNoteId: null };
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(3, 1, "Add UI", { status: "in_progress" })] });
-    mocked.listChatThreads.mockResolvedValue({ status: "ok", data: [waiting, { ...waiting, id: 6, title: "#4 Answered", awaitingAt: null }] });
+    mocked.listChatThreads.mockResolvedValue({ status: "ok", data: [waiting, { ...waiting, id: 6, title: "#4 Answered", awaitingAt: null, awaitingQuestion: null }] });
     renderApp();
 
     const attention = await screen.findByRole("region", { name: /Needs attention/ });
     const decisions = await within(attention).findByRole("list", { name: "Waiting on your decision" });
-    expect(within(decisions).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["#3Add UIDecision, waiting on your answer"]);
+    expect(within(decisions).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["#3Add UIDecision, waiting on your answer[decision d1] Which path?"]);
     expect(screen.queryByRole("dialog", { name: "Chat" })).not.toBeInTheDocument();
 
     fireEvent.click(within(decisions).getByRole("button", { name: /Add UI/ }));

@@ -1,7 +1,7 @@
 import type { DoriConfig } from "./config.ts";
 import {
   answerOutcomeLines, type AnswerOutcome, type AnswerRef, answerTargets, type CloseOptions, decisionCloseText, type DecisionReceipts,
-  cut, postToodoCard, recordAnswersHandled, refOf, relaysToLane, TOODO_DECISION_CHANNEL, toodoDecisionPlace,
+  cut, postToodoCard, recordAnswersHandled, refOf, relaysToLane, TOODO_DECISION_CHANNEL, toodoDecisionPlace, toodoWaitLine,
 } from "./decision-toodo.ts";
 import type { ToodoTask } from "./autopilot.ts";
 import {
@@ -90,8 +90,11 @@ export const openOwnerDecision = async (ctx: DecisionContext, spec: DecisionSpec
     if (d.thread && place.kind === "thread") await chat.ensureOpen(place.id);
     const card = await postToodoCard(chat, place, d, ctx.home, title);
     const thread = toodoRef(place);
-    // A card in a thread marks it waiting at once; a failed mark leaves awaiting unset and the tick retries it.
-    const awaiting = place.kind === "thread" ? await chat.awaiting(place.id, true).then(() => true, () => false) : false;
+    // A card in a thread marks it waiting on its question at once; a failed mark (an older server refuses the question)
+    // leaves awaiting unset and the tick retries it as that server takes it.
+    const awaiting = place.kind === "thread"
+      ? await chat.awaiting(place.id, true, toodoWaitLine(d, ctx.home)).then(() => true, () => false)
+      : false;
     const posted = { state: "open", thread, message: String(card.id), toodo: { place: thread, message: card.id, ...(awaiting ? { awaiting } : {}) } } as const;
     return { decision: patchOne(stateDir, d.id, (x) => ({ ...x, ...posted })) ?? { ...d, ...posted } };
   } catch (e) {
