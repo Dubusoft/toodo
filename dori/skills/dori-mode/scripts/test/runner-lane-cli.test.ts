@@ -301,7 +301,7 @@ test("a valid question is sent in the fixed DECISION v1 text and round-trips", a
   expect(parseDecisionText(sent)).toEqual({ question: "Which db?", options: ["sqlite", "postgres"], recommend: 2, reason: "scales", waiting: "레인 lane-a 진행", blocking: false });
 });
 
-test("a request is sent as a question in the fixed REQUEST v1 text; a long-lived secret without --file is refused", async () => {
+test("a request is sent as a question in the fixed REQUEST v1 text; a long-lived secret goes only with --secret NAME", async () => {
   const sock = laneSocket();
   const ok = io();
   const args = ["report", "lane-a", "request", "--text", "Login code for the staging console", "--reason", "Sign in to deploy"];
@@ -311,9 +311,26 @@ test("a request is sent as a question in the fixed REQUEST v1 text; a long-lived
   expect(parseRequestText(String(sock.requests[0]?.text))).toEqual({ need: "Login code for the staging console", reason: "Sign in to deploy", waiting: "레인 lane-a 진행", blocking: true });
   const refused = io();
   expect(await laneCliMain(["report", "lane-a", "request", "--text", "The deploy API key", "--reason", "Deploy"], { env, connect: sock.connect, ...refused.deps })).toBe(2);
-  expect(refused.err[0]).toMatch(/^REPORT_REFUSED request .*long-lived secret/);
+  expect(refused.err[0]).toMatch(/^REPORT_REFUSED request .*long-lived secret .*--secret NAME so the owner enters it in Toodo Settings > Dori > Details > Work secret keys\)$/);
   const filed = io();
-  expect(await laneCliMain(["report", "lane-a", "request", "--text", "The deploy API key", "--reason", "Deploy", "--file", "~/.secrets/deploy-key"], { env, connect: sock.connect, ...filed.deps })).toBe(0);
-  expect(parseRequestText(String(sock.requests[1]?.text))?.file).toBe("~/.secrets/deploy-key");
-  expect(sock.requests).toHaveLength(2);
+  expect(await laneCliMain(["report", "lane-a", "request", "--text", "The deploy API key", "--reason", "Deploy", "--file", "~/.secrets/deploy-key"], { env, connect: sock.connect, ...filed.deps })).toBe(2);
+  expect(filed.err[0]).toMatch(/--secret NAME/);
+  expect(filed.err[0]).not.toContain("chmod");
+  const both = io();
+  expect(await laneCliMain(["report", "lane-a", "request", "--text", "The deploy API key", "--reason", "Deploy", "--secret", "DEPLOY_KEY", "--file", "~/.secrets/deploy-key"], { env, connect: sock.connect, ...both.deps })).toBe(2);
+  expect(both.err[0]).toMatch(/--secret and --file cannot go together/);
+  const badName = io();
+  expect(await laneCliMain(["report", "lane-a", "request", "--text", "The deploy API key", "--reason", "Deploy", "--secret", "deploy-key"], { env, connect: sock.connect, ...badName.deps })).toBe(2);
+  expect(badName.err[0]).toMatch(/--secret must be a secret name/);
+  const notRequest = io();
+  expect(await laneCliMain(["report", "lane-a", "progress", "--text", "x", "--secret", "DEPLOY_KEY"], { env, connect: sock.connect, ...notRequest.deps })).toBe(2);
+  expect(notRequest.err).toEqual(["usage: --secret goes only with the request kind"]);
+  const named = io();
+  expect(await laneCliMain(["report", "lane-a", "request", "--text", "The deploy API key", "--reason", "Deploy", "--secret", "DEPLOY_KEY"], { env, connect: sock.connect, ...named.deps })).toBe(0);
+  expect(String(sock.requests[1]?.text).split("\n")[3]).toBe("SEND: secret DEPLOY_KEY");
+  expect(parseRequestText(String(sock.requests[1]?.text))?.secret).toBe("DEPLOY_KEY");
+  const nonSecretFile = io();
+  expect(await laneCliMain(["report", "lane-a", "request", "--text", "The signed keystore", "--reason", "Release", "--file", "~/.config/release.jks"], { env, connect: sock.connect, ...nonSecretFile.deps })).toBe(0);
+  expect(parseRequestText(String(sock.requests[2]?.text))?.file).toBe("~/.config/release.jks");
+  expect(sock.requests).toHaveLength(3);
 });

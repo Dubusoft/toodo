@@ -88,18 +88,27 @@ test("decision open rejects conflicting or invalid Toodo origins", async () => {
   expect((await cli([...base, "--thread", "toodo:channel/1"])).err).toStartWith("DECISION_REFUSED --thread toodo:channel/1 is not a thread ref");
 });
 
-test("decision open --request refuses options and a long-lived secret without --file (exit 2)", async () => {
+test("decision open --request refuses options, a bad --secret name, --secret with --file, and a long-lived secret without --secret (exit 2)", async () => {
   const base = ["decision", "open", "--request", "--reason", "r", "--waiting", "w"];
+  const secretNeeded = "DECISION_REFUSED a long-lived secret (password, API key, token) is never asked for in chat: name it with --secret NAME so the owner enters it in Toodo Settings > Dori > Details > Work secret keys";
   for (const [extra, reason] of [
     [["--question", "login code", "--option", "a"], "DECISION_REFUSED a --request takes no --option or --recommend"],
-    [["--question", "the npm API token"], "DECISION_REFUSED a long-lived secret"],
-    [["--question", "the npm API token", "--file", "secrets/npm"], "DECISION_REFUSED --file must be an absolute"],
+    [["--question", "the npm API token"], secretNeeded],
+    [["--question", "the npm API token", "--file", "~/.config/npm-token"], secretNeeded],
+    [["--question", "the npm API token", "--secret", "npm_token"], "DECISION_REFUSED --secret must be a secret name"],
+    [["--question", "the npm API token", "--secret", "NPM_TOKEN", "--file", "~/.config/npm-token"], "DECISION_REFUSED --secret and --file cannot go together"],
+    [["--question", "the signed APK", "--file", "apks/app.apk"], "DECISION_REFUSED --file must be an absolute"],
   ] as const) {
     const r = await cli([...base, ...extra]);
     expect(r.code).toBe(2);
     expect(r.err).toStartWith(reason);
+    expect(r.err).not.toContain("chmod");
   }
-  const noToken = await cli([...base, "--question", "the npm API token", "--file", "~/.config/npm-token", "--thread", "toodo:thread/2"]);
+  const notRequest = await cli(["decision", "open", "--question", "q", "--option", "a", "--option", "b", "--recommend", "1", "--reason", "r", "--waiting", "w", "--secret", "NPM_TOKEN"]);
+  expect(notRequest.code).toBe(2);
+  expect(notRequest.err).toStartWith("DECISION_REFUSED --secret goes only with --request");
+  // An accepted request gets past every check and stops only at the missing Toodo token.
+  const noToken = await cli([...base, "--question", "the npm API token", "--secret", "NPM_TOKEN", "--thread", "toodo:thread/2"]);
   expect(noToken.code).toBe(1);
   expect(noToken.err).toContain("cannot read the token file");
 });

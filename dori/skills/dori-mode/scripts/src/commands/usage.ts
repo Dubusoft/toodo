@@ -161,10 +161,12 @@ export const USAGE = `dori <command> [options]
                                        recommendation; --from-event resolves that decision event (DECISION_SOURCE_RESOLVED);
                                        --relay-to KEY: --lane KEY, and the close types --text into that lane;
                                        a bad or missing field exits 2 DECISION_REFUSED
-  decision open --request --question "<what is needed>" --reason TEXT --waiting TEXT [--file PATH] [...]
+  decision open --request --question "<what is needed>" --reason TEXT --waiting TEXT [--secret NAME | --file PATH] [...]
                                        lead-only: ask the owner for input only they can give (a one-time code, a file or value) as a
                                        [요청] card, answered and closed like a decision; a long-lived secret (password, API key,
-                                       token) needs --file, the path the owner writes it to (chmod 600), never a chat reply
+                                       token) needs --secret NAME, which the owner enters in Toodo Settings > Dori > Details >
+                                       Work secret keys and lanes use only through dori secret exec, never a chat reply or a
+                                       file; --file PATH is only for a non-secret file and cannot go with --secret
   decision close <id> --text TEXT [--choice N] [--from REF/MESSAGE] [--cancel] [--tasks N] [--owner-text TEXT]
                                        lead-only, the first call on the owner's answer: ack the answer messages, post the outcome
                                        where the card was posted (the reply; no separate dori send there), resolve its

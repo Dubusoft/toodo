@@ -116,11 +116,12 @@ test("each open decision gets one card in its task's thread: a question's number
 test("a request card names its file as written, outside the supervisor's home too, while a secret beside it stays masked", async () => {
   const w = world();
   const token = `ghp_${"a1B2".repeat(9)}`;
-  const file = "/Users/mini/.config/cloudflare/api-token";
-  await w.ask("ap-1733-1", 1733, serializeRequestText({ need: "a Cloudflare API token", reason: `the old ${token} was revoked`, file, waiting: "deploy", blocking: true }));
+  const file = "/Users/mini/.config/android/release.jks";
+  await w.ask("ap-1733-1", 1733, serializeRequestText({ need: "the signed release keystore", reason: `the old ${token} was revoked`, file, waiting: "deploy", blocking: true }));
   await w.tick();
   const body = w.toodo.posts[0]?.body ?? "";
-  expect(body).toContain(`chmod 600 ${file}`);
+  expect(body).toContain(`보내는 곳: 파일 '${file}'에 넣어 주세요.`);
+  expect(body).not.toContain("chmod");
   expect(body).toContain("이유: the old [REDACTED] was revoked");
   expect(body).not.toContain(token);
 });

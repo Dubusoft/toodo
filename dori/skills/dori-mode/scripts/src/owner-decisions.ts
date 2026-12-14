@@ -46,6 +46,7 @@ export type OpenResult = {
 export type DecisionSpec = DecisionChoices & {
   readonly kind?: "request";
   readonly file?: string;
+  readonly secret?: string;
   readonly task?: number;
   readonly lane?: string;
   readonly origin?: string;
@@ -203,7 +204,7 @@ export const answeredLine = (d: OwnerDecision): string => {
   // A button press the lane could not take directly supplies the choice to the lead.
   const button = answer?.choice;
   const value = d.kind === "request"
-    ? `; ${d.file ? `the owner says the value is in ${d.file}` : `the owner's reply is message ${answer?.channel ?? "?"}/${answer?.message ?? "?"}`} (never into a report, the repo or another thread)`
+    ? `; ${d.secret ? `the owner says the value is stored as Dori secret ${d.secret}, used only through dori secret exec` : d.file ? `the owner says the value is in ${d.file}` : `the owner's reply is message ${answer?.channel ?? "?"}/${answer?.message ?? "?"}`} (never into a report, the repo or another thread)`
     : "";
   const close = `dori decision close ${d.id}${button !== undefined ? ` --choice ${button}` : ""} --text "..."`;
   const head = `OWNER_DECISION_ANSWERED ${d.lane ?? "-"} ${d.id} ${d.blocking ? "blocking" : "nonblocking"} ${decisionRef(d)}: ${subject(d)}`
@@ -279,9 +280,11 @@ export const ownerDecisionTick = async (deps: TickDeps): Promise<void> => {
 };
 
 /** A request as a decision spec: what is needed as its question, no options. */
-export const requestSpec = (request: { readonly need: string; readonly reason: string; readonly file?: string; readonly waiting: string; readonly blocking: boolean }): DecisionChoices & Pick<DecisionSpec, "kind" | "file"> => ({
+export const requestSpec = (request: {
+  readonly need: string; readonly reason: string; readonly file?: string; readonly secret?: string; readonly waiting: string; readonly blocking: boolean;
+}): DecisionChoices & Pick<DecisionSpec, "kind" | "file" | "secret"> => ({
   kind: "request", question: request.need, options: [], recommend: 0, reason: request.reason, waiting: request.waiting, blocking: request.blocking,
-  ...(request.file ? { file: request.file } : {}),
+  ...(request.file ? { file: request.file } : {}), ...(request.secret ? { secret: request.secret } : {}),
 });
 
 /**
