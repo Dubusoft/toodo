@@ -921,10 +921,10 @@ describe("LaneView workflow and subagents", () => {
     const maximize = await lane.findByRole("button", { name: "Maximize workflow" });
     const terminal = lane.getByLabelText("Recent screen of ap-7-1");
     // The graph's panel, the first child of the body that follows the Workflow heading's line: sized by CSS to fill
-    // the room it is given, beside the terminal as in its place, rather than by its width.
+    // the room it is given, above the terminal as in its place, rather than by its width.
     const graph = lane.getByRole("heading", { name: "Workflow" }).parentElement!.parentElement!.nextElementSibling!
       .firstElementChild as HTMLElement;
-    expect(terminal.compareDocumentPosition(graph) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(terminal.compareDocumentPosition(graph) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
     expect(maximize).toHaveAttribute("aria-pressed", "false");
     expect(lane.getByRole("button", { name: "Maximize terminal" })).toHaveAttribute("aria-pressed", "false");
     expect(graph.style.height).toBe("");
