@@ -38,13 +38,14 @@ type SubagentMessages = Messages["details"]["lane"]["subagents"];
 
 /**
  * A step's box, and the room between the columns (waves) of a run (`WAVE_GAP`), between the boxes of the runs and of
- * the subagents (`RUN_GAP`), and between the boxes of a column (`ROW_GAP`), side by side in its grid (`gridColumns`) as
- * well as one above another, which the subagents' columns, joined by no edges, keep between them too, in pixels at
- * zoom 1. `WAVE_GAP` is wider than `RUN_GAP` and `ROW_GAP` so that the edges from the steps of one wave into the steps
- * of a later one have room to read between the waves' frames, `WAVE_GAP - 2 * WAVE_INSET` apart, and two waves read
- * apart from the columns of one wave's grid; the arrow in the row of their labels that says the later wave runs after
- * the earlier sits in the middle of that room (`WaveView`). A box, a step's or a subagent's, is `STEP_WIDTH` wide. Its
- * height is one for the whole lane (`layoutGraph`): the most room the text of any box needs as it wraps in the box
+ * the subagents (`RUN_GAP`), and between the boxes of a column, one above another (`ROW_GAP`), which the subagents'
+ * columns, joined by no edges, keep between them too, in pixels at zoom 1. `WAVE_GAP` is wider than `RUN_GAP` and
+ * `ROW_GAP` so that the edges from the steps of one wave into the steps of a later one have room to read between the
+ * waves' frames, `WAVE_GAP - 2 * WAVE_INSET` apart; the arrow in the row of their labels that says the later wave runs
+ * after the earlier sits in the middle of that room (`WaveView`). A box, a step's or a subagent's, is `STEP_WIDTH`
+ * wide, and so is each column of a run: a wave's steps stand one above another in a single column, so that the edges
+ * between the steps of two waves cross no other box of either. A box's height is one for the whole lane
+ * (`layoutGraph`): the most room the text of any box needs as it wraps in the box
  * (`stepTextHeight`), but never less than `MIN_STEP_LINES` lines, so that every box is as tall and the rows line up.
  * Lines are `STEP_LINE_HEIGHT` tall, and a box takes `STEP_PADDING` more for its padding, border, and slack.
  */
@@ -95,18 +96,8 @@ const WAVE_GAP = 96;
 const RUN_GAP = 40;
 const ROW_GAP = 12;
 /**
- * The most boxes a column sets side by side. A column of `n` steps, a wave's or that of the steps no wave names, lays
- * them out in a grid `gridColumns(n)` boxes wide, the square root of `n` rounded up but no more than this, filled row
- * by row in the column's order: one step takes one column, two to four take two, five to nine three, and ten or more
- * four. The grid grows about as wide as it grows tall, so that a wave of many steps stretches the graph neither down,
- * as a single column would, nor across, as a single row would. Past this many columns a wave would push the waves after
- * it out of view, so a wider wave's grid grows only taller (`gridRows`).
- */
-const MAX_WAVE_COLUMNS = 4;
-/**
  * The most rows the subagents' boxes take in the graph of a lane with no runs: a row for each three of them, up to this
- * many, so that the graph is wider than tall. Beside runs they take the rows of the column whose grid has the most
- * rows.
+ * many, so that the graph is wider than tall. Beside runs they take the rows of the column with the most steps.
  */
 const SUBAGENT_ROWS = 3;
 /** The row above the columns where each wave's label sits, and the room around its label and steps, in pixels at zoom 1. */
@@ -591,21 +582,6 @@ function stepHeightOf(lines: readonly StepLines[]): number {
 }
 
 /**
- * How many boxes the grid of a column of `count` steps sets side by side: the square root of `count` rounded up, so
- * that the grid is about as wide as tall, but no more than `MAX_WAVE_COLUMNS`.
- */
-const gridColumns = (count: number) => Math.min(MAX_WAVE_COLUMNS, Math.ceil(Math.sqrt(count)));
-
-/** How many rows the grid of a column of `count` steps takes (`gridColumns`). */
-const gridRows = (count: number) => Math.ceil(count / gridColumns(count));
-
-/**
- * How wide the grid of a column of `count` steps is, in pixels: its boxes side by side (`gridColumns`), `ROW_GAP`
- * apart.
- */
-const columnWidth = (count: number) => gridColumns(count) * (STEP_WIDTH + ROW_GAP) - ROW_GAP;
-
-/**
  * The most lines the output of a step whose lines are `lines` may take in a box `height` pixels tall: `OUTPUT_LINES`,
  * or fewer where the room the box has left below its other lines and the rule is less, so that a step in a box made
  * tall by another step's text still has its output cut to `OUTPUT_LINES` (`clamp`).
@@ -834,10 +810,10 @@ function runTopOf(
  * status, and progress, and after them its subagents, `tasks`, in a box with a row at its top that says how many of
  * them run, out of how many: each row is wrapped to its box's width, and as tall in every box as the label with the
  * most lines needs (`runTopOf`). Inside its box a run is laid out left to right too: a column for each wave, in order,
- * then a column of the steps no wave names. A column lays its steps out in a grid about as wide as tall, row by row in
- * the column's order, its boxes `ROW_GAP` apart (`gridColumns`, `MAX_WAVE_COLUMNS`); a column of one step is one box
- * wide. Each column starts `WAVE_GAP` after the one before it ends, and its first row right below the row of the waves'
- * labels, so that every column starts where the others do, however many steps it has. The row above the columns labels
+ * then a column of the steps no wave names. A column is one box wide and stacks its steps one above another in the
+ * column's order, its boxes `ROW_GAP` apart, so that an edge into a step crosses no other box of its wave. Each column
+ * starts `WAVE_GAP` after the one before it ends, and its first step right below the row of the waves' labels, so
+ * that every column starts where the others do, however many steps it has. The row above the columns labels
  * each wave with how many of its steps are completed, out of how many, marks the label of each wave a running or paused
  * run is working on (`RunColumns`), and says the order of the waves: one thin arrow at each boundary between two waves
  * of a run, and none before the first (`WaveView`). An edge leads into each step from each step it depends on, from
@@ -848,9 +824,9 @@ function runTopOf(
  * wave whose steps have all settled is done: its label starts with a check, and while its run goes on its steps are
  * dimmed, so that the steps still running stand out. The column of the steps no wave names is no wave: it gets no
  * label and no arrow. The subagents, which no edge joins, fill columns oldest first, each from the top down: their
- * columns are as far apart as the boxes of a column, and their rows are the graph's, in line with the runs' steps. The graph
- * has as many rows as the column of any run whose grid has the most (`gridRows`), or, with no runs, a row for each
- * three subagents, up to `SUBAGENT_ROWS`, so that a graph of subagents alone is wider than tall. Every group's box, a
+ * columns are as far apart as the boxes of a column, and their rows are the graph's, in line with the runs' steps.
+ * The graph has as many rows as the column of any run with the most steps, or, with no runs, a row for each three
+ * subagents, up to `SUBAGENT_ROWS`, so that a graph of subagents alone is wider than tall. Every group's box, a
  * run's or the subagents', is as tall as the graph, so that the boxes in them line up. Every box of a step or a
  * subagent is as tall as the lane's boxes need (`stepHeightOf`): the room of the one with the most to say, its text
  * measured as it wraps in the box (`measure`), its output at most `OUTPUT_LINES` lines, never less than
@@ -867,22 +843,19 @@ function layoutGraph(
   measure: TextMeasure,
 ): GraphLayout {
   const sorted = runs.map(columnsOf);
-  // The graph's rows: the most any column's grid takes (`gridRows`), a run with no steps yet keeping the room of one,
-  // so that its box still holds its label, and a lane with no runs has a row for each three subagents, up to
-  // `SUBAGENT_ROWS`.
+  // The graph's rows: the most steps any column has, a run with no steps yet keeping the room of one, so that its box
+  // still holds its label, and a lane with no runs has a row for each three subagents, up to `SUBAGENT_ROWS`.
   const rows =
     sorted.length > 0
-      ? Math.max(1, ...sorted.flatMap(({ columns }) => columns.map((column) => gridRows(column.length))))
+      ? Math.max(1, ...sorted.flatMap(({ columns }) => columns.map((column) => column.length)))
       : Math.min(SUBAGENT_ROWS, Math.ceil(tasks.length / SUBAGENT_ROWS));
   // Each box's lines, measured once for the height of every box and for the room each box leaves its output.
   const lines = sorted.map(({ columns }) => columns.map((column) => column.map((step) => stepLines(step, t, measure))));
   const taskLines = tasks.map((task) => subagentLines(task, s.tag, t, measure));
   const stepHeight = stepHeightOf([...lines.flat(2), ...taskLines]);
   const handles = stepHandles(stepHeight);
-  // Each run's columns, as wide as their grids (`columnWidth`), a run with no steps yet keeping the room of a box.
-  const columnWidths = sorted.map(({ columns }) =>
-    columns.length > 0 ? columns.map((column) => columnWidth(column.length)) : [STEP_WIDTH],
-  );
+  // How many columns each run has, each one box wide, a run with no steps yet keeping the room of one.
+  const columnCounts = sorted.map(({ columns }) => Math.max(1, columns.length));
   const labels = runs.map(
     (run, r): RunData => ({
       index: r,
@@ -895,7 +868,7 @@ function layoutGraph(
   // A run's box holds its columns, each after the first `WAVE_GAP` after the one before it, and the room around them.
   const widths = sorted.map(({ waves }, r) => {
     const inset = waves > 0 ? WAVE_INSET : 0;
-    return 2 * (RUN_INSET + inset) + columnWidths[r].reduce((total, width) => total + WAVE_GAP + width);
+    return 2 * (RUN_INSET + inset) + columnCounts[r] * (STEP_WIDTH + WAVE_GAP) - WAVE_GAP;
   });
   const subagents = tasks.map((task, i) => subagentData(task, outputRoom(taskLines[i], stepHeight), now, t, s));
   const subagentsLabel: SubagentsData = { title: s.title, summary: subagentSummary(subagents, s) };
@@ -920,9 +893,7 @@ function layoutGraph(
     const width = widths[r];
     const inset = waves > 0 ? WAVE_INSET : 0;
     // Where each column starts: `WAVE_GAP` after the one before it ends.
-    const lefts = columnWidths[r].map((_, x) =>
-      columnWidths[r].slice(0, x).reduce((left, width) => left + width + WAVE_GAP, origin + RUN_INSET),
-    );
+    const left = (x: number) => origin + RUN_INSET + x * (STEP_WIDTH + WAVE_GAP);
     const runBox: RunNode = {
       id: runNodeId(r),
       type: "run",
@@ -946,12 +917,12 @@ function layoutGraph(
       const current = active.includes(x);
       const later = last !== undefined && x > last;
       const completed = columns[x].filter((step) => step.state === "completed").length;
-      // A wave's frame is as wide as its column's grid and the room around it.
-      const frame = columnWidths[r][x] + 2 * WAVE_INSET;
+      // A wave's frame is as wide as its column of steps and the room around it.
+      const frame = STEP_WIDTH + 2 * WAVE_INSET;
       return {
         id: waveNodeId(r, x),
         type: "wave",
-        position: { x: lefts[x], y: 0 },
+        position: { x: left(x), y: 0 },
         data: {
           index: x,
           label: `${t.wave(x + 1)} · ${completed}/${columns[x].length}`,
@@ -970,26 +941,22 @@ function layoutGraph(
         focusable: false,
       };
     });
-    // Each column's steps fill its grid row by row from its top, right below the waves' labels, whatever the other
+    // Each column's steps stand one above another from its top, right below the waves' labels, whatever the other
     // columns hold.
-    const stepNodes = columns.flatMap((column, x) => {
-      const across = gridColumns(column.length);
-      return column.map(
+    const stepNodes = columns.flatMap((column, x) =>
+      column.map(
         (step, i): StepNode => ({
           id: stepNodeId(r, step.id),
           type: "step",
-          position: {
-            x: inset + lefts[x] + (i % across) * (STEP_WIDTH + ROW_GAP),
-            y: top + Math.floor(i / across) * (stepHeight + ROW_GAP),
-          },
+          position: { x: inset + left(x), y: top + i * (stepHeight + ROW_GAP) },
           data: stepData(step, byId, isLive(run) && done[x], outputRoom(lines[r][x][i], stepHeight), now, t),
           width: STEP_WIDTH,
           height: stepHeight,
           measured: { width: STEP_WIDTH, height: stepHeight },
           handles,
         }),
-      );
-    });
+      ),
+    );
     nodes.push(runBox, ...waveNodes, ...stepNodes);
     edges.push(
       ...run.nodes.flatMap((step) => {
@@ -1046,10 +1013,10 @@ function layoutGraph(
   return {
     // A run's box, waves, and steps are placed by its columns, how many of them are waves, and the runs before it, and
     // the subagents' boxes by their order, the graph's rows, and the runs. A column's ids say how many steps it has,
-    // and so how wide its grid is and how many rows it takes, which set where the columns after it and the runs after
-    // its run start and how tall the graph is. The waves' row of labels moves every box when the first wave comes or
-    // the last goes, and so do a box height that grows or shrinks with the room a box's text needs and a row of labels
-    // that grows or shrinks with the lines a label wraps to.
+    // and so how many rows it takes, which sets how tall the graph is and where the subagents' columns break. The
+    // waves' row of labels moves every box when the first wave comes or the last goes, and so do a box height that
+    // grows or shrinks with the room a box's text needs and a row of labels that grows or shrinks with the lines a
+    // label wraps to.
     key: `${runTop}:${stepHeight}:${sorted
       .map(({ columns, waves }) => [waves, ...columns.map((column) => column.map((step) => step.id).join(","))].join("|"))
       .join("/")}:${tasks.map((task) => task.id).join(",")}`,
@@ -1234,7 +1201,7 @@ function SubagentView({
 }
 
 /**
- * A wave's column, as tall as the graph and as wide as its grid of steps and the room around it (`columnWidth`): its
+ * A wave's column, as tall as the graph and as wide as a step's box and the room around it (`STEP_WIDTH`): its
  * label, in the row above its steps, marked when the run is working on that wave, and after a check when the wave is
  * done. The label sits below the row of the run's label, at `top`, where the other waves' labels do. Every wave but its
  * run's first has a thin arrow in that row too, one at each boundary between two waves, in the middle of the gap

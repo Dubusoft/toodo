@@ -324,13 +324,14 @@ describe("LaneDag", () => {
     render(<LaneDag dag={{ at: Date.now(), runs: [tidying, fanOut(5)] }} />);
 
     // The runs' labels take a row of 28 pixels and the waves' labels 28 more. Columns of one step, of two, of the steps
-    // no wave names, and of five, whose grid takes two rows, all start there.
+    // no wave names, and of five, which takes five rows, all start there; a column's second step stands a box and a
+    // row's gap of 12 pixels below its first.
     expect(["scan", "build-a", "build-b", "ship", "tidy", "check-1"].map((name) => placed(box(name)!).y)).toEqual([
-      56, 56, 56, 56, 56, 56,
+      56, 56, 56 + 76 + 12, 56, 56, 56,
     ]);
   });
 
-  it("lays a wave's steps out row by row in a grid about as wide as tall, and keeps a wave of one step one box wide", () => {
+  it("stacks a wave's steps one above another in a single column one box wide, however many steps it has", () => {
     const ids = (prefix: string, count: number) => Array.from({ length: count }, (_, index) => `${prefix}${index + 1}`);
     const fanned: SupervisorDagRun = {
       ...releasing,
@@ -338,32 +339,28 @@ describe("LaneDag", () => {
       waves: [["scan"], ids("f", 5), ids("e", 11)],
     };
     render(<LaneDag dag={{ at: Date.now(), runs: [fanned] }} />);
-    /** Where the steps named `names` sit in their wave's grid: the box column and row of each, from the first's. */
+    /** Where the steps named `names` sit in their wave's column: the box column and row of each, from the first's. */
     const cells = (names: string[]) => {
       const boxes = names.map((name) => placed(box(name)!));
       return boxes.map(({ x, y }) => [(x - boxes[0].x) / (256 + 12), (y - boxes[0].y) / (76 + 12)]);
     };
 
-    // Five steps fill three columns and two rows in the wave's order, and eleven fill four columns and three rows.
-    expect(cells(ids("f", 5))).toEqual([[0, 0], [1, 0], [2, 0], [0, 1], [1, 1]]);
-    expect(cells(ids("e", 11))).toEqual([
-      [0, 0], [1, 0], [2, 0], [3, 0],
-      [0, 1], [1, 1], [2, 1], [3, 1],
-      [0, 2], [1, 2], [2, 2],
-    ]);
-    // Each wave's frame is as wide as its grid and the room around it, one box wide for the wave of one step, and each
-    // wave starts 96 pixels after the one before it ends, room for the edges between them.
+    // Five steps take five rows of one column in the wave's order, and eleven take eleven.
+    expect(cells(ids("f", 5))).toEqual([[0, 0], [0, 1], [0, 2], [0, 3], [0, 4]]);
+    expect(cells(ids("e", 11))).toEqual(ids("e", 11).map((_, row) => [0, row]));
+    // Each wave's frame is one box wide and the room around it, however many steps it has, and each wave starts 96
+    // pixels after the one before it ends, room for the edges between them.
     expect(["Wave 1 · 1/1", "Wave 2 · 0/5", "Wave 3 · 0/11"].map((label) => placed(screen.getByText(label)).width)).toEqual([
       256 + 2 * 8,
-      3 * 256 + 2 * 12 + 2 * 8,
-      4 * 256 + 3 * 12 + 2 * 8,
+      256 + 2 * 8,
+      256 + 2 * 8,
     ]);
-    const [scan, f1, f3, e1] = ["scan", "f1", "f3", "e1"].map((name) => placed(box(name)!));
-    expect([f1.x - (scan.x + 256), e1.x - (f3.x + 256)]).toEqual([96, 96]);
-    // The run's box holds the three columns and the gaps between them, and the tallest grid's three rows.
+    const [scan, f1, e1] = ["scan", "f1", "e1"].map((name) => placed(box(name)!));
+    expect([f1.x - (scan.x + 256), e1.x - (f1.x + 256)]).toEqual([96, 96]);
+    // The run's box holds the three columns and the gaps between them, and the tallest column's eleven rows.
     const run = placed(document.querySelector('[data-run="0"]')!);
-    expect(run.width).toBe(2 * (8 + 8) + 256 + (3 * 256 + 2 * 12) + (4 * 256 + 3 * 12) + 2 * 96);
-    expect(run.height).toBe(placed(box("e9")!).y + 76 + 8 + 8);
+    expect(run.width).toBe(2 * (8 + 8) + 3 * 256 + 2 * 96);
+    expect(run.height).toBe(placed(box("e11")!).y + 76 + 8 + 8);
   });
 
   it("joins each step to the steps that depend on it, and draws one thin arrow at each boundary between two waves of a run, none between runs", () => {
@@ -406,7 +403,7 @@ describe("LaneDag", () => {
     rerender(<LaneDag dag={{ at: Date.now(), runs: [shipping, fanOut(6)] }} />);
     const sixSteps = panelHeight();
 
-    // A wave's grid is at most four boxes wide: forty steps take ten rows, more than the panel's most height holds.
+    // A wave's steps stand in one column: forty steps take forty rows, more than the panel's most height holds.
     rerender(<LaneDag dag={{ at: Date.now(), runs: [shipping, fanOut(6), fanOut(40)] }} />);
 
     expect(sixSteps).toBeGreaterThan(twoWaves);
@@ -931,7 +928,7 @@ describe("LaneDag", () => {
     });
 
     it("draws the subagents in the runs' graph, in a box after the runs' boxes, with no section of their own", () => {
-      // A second wave of three steps takes two rows of its grid.
+      // A second wave of three steps takes three rows of its column.
       const widened = { ...shipping, nodes: [...shipping.nodes, step("docs", "pending", ["plan"])], waves: [["plan"], ["build", "lint", "docs"]] };
       render(<LaneDag dag={{ at: now, runs: [probe, widened], tasks }} />);
       const graph = box("plan")!.closest(".react-flow");
@@ -947,16 +944,16 @@ describe("LaneDag", () => {
       const subagentsBox = placed(document.querySelector("[data-subagents]")!);
       expect(subagentsBox.height).toBe(shippingBox.height);
       expect(subagentsBox.x - (shippingBox.x + shippingBox.width)).toBe(shippingBox.x - (probeBox.x + probeBox.width));
-      // Their boxes, as tall as the steps' and in line with their rows, fill columns of two, the rows of the run's
-      // column whose grid has the most, oldest first and from the top down, the columns as far apart as the boxes of a
+      // Their boxes, as tall as the steps' and in line with their rows, fill columns of three, the rows of the run's
+      // column with the most steps, oldest first and from the top down, the columns as far apart as the boxes of a
       // column.
       const [first, second, third, fourth] = names.map((name) => placed(box(name)!));
       const gap = second.y - (first.y + first.height);
       expect(first).toMatchObject({ y: placed(box("Build the view")!).y, height: placed(box("plan")!).height });
       expect(gap).toBeGreaterThan(0);
       expect(second.x).toBe(first.x);
-      expect(third).toMatchObject({ x: first.x + first.width + gap, y: first.y });
-      expect(fourth).toMatchObject({ x: third.x, y: second.y });
+      expect(third).toMatchObject({ x: first.x, y: second.y + second.height + gap });
+      expect(fourth).toMatchObject({ x: first.x + first.width + gap, y: first.y });
       expect(stepsOf("Ship the view")).toHaveLength(4);
       expect(subagents()).toHaveLength(4);
     });
