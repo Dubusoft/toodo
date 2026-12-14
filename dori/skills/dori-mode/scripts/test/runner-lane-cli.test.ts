@@ -301,6 +301,23 @@ test("a valid question is sent in the fixed DECISION v1 text and round-trips", a
   expect(parseDecisionText(sent)).toEqual({ question: "Which db?", options: ["sqlite", "postgres"], recommend: 2, reason: "scales", waiting: "레인 lane-a 진행", blocking: false });
 });
 
+test("a question with --doc is sent as DECISION v2 carrying it; --doc goes with no other kind", async () => {
+  const sock = laneSocket();
+  const ok = io();
+  const args = ["report", "lane-a", "question", "--text", "Which db?", "--option", "sqlite", "--option", "postgres", "--recommend", "2", "--reason", "scales", "--doc", "plan.md §9 D3"];
+  expect(await laneCliMain(args, { env, connect: sock.connect, ...ok.deps })).toBe(0);
+  const sent = String(sock.requests[0]?.text);
+  expect(sent.startsWith("DECISION v2\n")).toBe(true);
+  expect(parseDecisionText(sent)).toEqual({ question: "Which db?", doc: "plan.md §9 D3", options: ["sqlite", "postgres"], recommend: 2, reason: "scales", waiting: "레인 lane-a 진행", blocking: true });
+  for (const kind of ["blocked", "request"]) {
+    const refused = io();
+    const extra = kind === "request" ? ["--reason", "r"] : [];
+    expect(await laneCliMain(["report", "lane-a", kind, "--text", "x", ...extra, "--doc", "plan.md"], { env, connect: sock.connect, ...refused.deps })).toBe(2);
+    expect(refused.err).toEqual(["usage: --doc goes only with the question kind"]);
+  }
+  expect(sock.requests).toHaveLength(1);
+});
+
 test("a request is sent as a question in the fixed REQUEST v1 text; a long-lived secret goes only with --secret NAME", async () => {
   const sock = laneSocket();
   const ok = io();

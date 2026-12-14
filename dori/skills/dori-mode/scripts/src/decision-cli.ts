@@ -29,7 +29,7 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
     taskTitle: async (task) => (await new ToodoClient(deps.tunables.toodoEvents).task(task))?.title,
   };
   if (sub === "open") {
-    const usage = "usage: dori decision open --question TEXT --option TEXT --option TEXT [...] --recommend N --reason TEXT --waiting TEXT [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin] [--nonblocking] [--from-event EVENT_ID]\n       dori decision open --request --question \"<what is needed>\" --reason TEXT --waiting TEXT [--secret NAME | --file PATH] [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin] [--nonblocking] [--from-event EVENT_ID]";
+    const usage = "usage: dori decision open --question TEXT --option TEXT --option TEXT [...] --recommend N --reason TEXT --waiting TEXT [--doc \"<document and item>\"] [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin] [--nonblocking] [--from-event EVENT_ID]\n       dori decision open --request --question \"<what is needed>\" --reason TEXT --waiting TEXT [--secret NAME | --file PATH] [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin] [--nonblocking] [--from-event EVENT_ID]";
     const refuse = (reason: string): never => {
       console.error(`DECISION_REFUSED ${reason}`);
       return die(usage, 2);
@@ -42,7 +42,7 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
             question: { type: "string" }, option: { type: "string", multiple: true }, recommend: { type: "string" }, reason: { type: "string" },
             waiting: { type: "string" }, task: { type: "string" }, lane: { type: "string" }, thread: { type: "string" },
             nonblocking: { type: "boolean" }, "from-event": { type: "string" }, request: { type: "boolean" }, file: { type: "string" }, secret: { type: "string" },
-            "no-origin": { type: "boolean" }, "relay-to": { type: "string" },
+            "no-origin": { type: "boolean" }, "relay-to": { type: "string" }, doc: { type: "string" },
           },
         });
       } catch (e) { return refuse(e instanceof Error ? e.message : String(e)); }
@@ -52,10 +52,11 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
     if (request && (v.option !== undefined || v.recommend !== undefined)) refuse("a --request takes no --option or --recommend");
     if (!request && v.file !== undefined) refuse("--file goes only with --request");
     if (!request && v.secret !== undefined) refuse("--secret goes only with --request");
+    if (request && v.doc !== undefined) refuse("--doc goes only with a decision (--option), not with --request");
     const secret = v.secret?.trim();
     const problem = request
       ? inputRequestProblem({ need: v.question, reason: v.reason, waiting: v.waiting, ...(v.file !== undefined ? { file: v.file } : {}), ...(secret !== undefined ? { secret } : {}) })
-      : decisionChoicesProblem({ question: v.question, options: v.option, recommend: v.recommend, reason: v.reason, waiting: v.waiting });
+      : decisionChoicesProblem({ question: v.question, options: v.option, recommend: v.recommend, reason: v.reason, waiting: v.waiting, ...(v.doc !== undefined ? { doc: v.doc } : {}) });
     if (problem) refuse(problem);
     let task: number | undefined;
     if (v.task !== undefined) {
@@ -83,7 +84,7 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
     const asked = request
       ? od.requestSpec({ need: oneLine(v.question ?? ""), reason: oneLine(v.reason ?? ""), waiting: oneLine(v.waiting ?? ""), blocking: v.nonblocking !== true, ...(v.file !== undefined ? { file: oneLine(v.file) } : {}), ...(secret !== undefined ? { secret } : {}) })
       : { question: oneLine(v.question ?? ""), options: (v.option ?? []).map((text) => oneLine(text)), recommend: Number((v.recommend ?? "").trim()),
-        reason: oneLine(v.reason ?? ""), waiting: oneLine(v.waiting ?? ""), blocking: v.nonblocking !== true };
+        reason: oneLine(v.reason ?? ""), waiting: oneLine(v.waiting ?? ""), blocking: v.nonblocking !== true, ...(v.doc !== undefined ? { doc: oneLine(v.doc) } : {}) };
     const opened = await od.openOwnerDecision(context, {
       ...asked, source: "lead",
       ...(task !== undefined ? { task } : {}), ...(laneKey ? { lane: laneKey } : {}), ...(relayTo ? { relayTo } : {}), ...(origin ? { origin } : {}),

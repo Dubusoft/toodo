@@ -71,15 +71,20 @@ test("decision open refuses bad input with DECISION_REFUSED and a usage line (ex
     [["--option", "a", "--option", "b", "--lane", "nope"], "DECISION_REFUSED unknown --lane nope"],
     [["--option", "a", "--option", "b", "--relay-to", "nope"], "DECISION_REFUSED unknown --relay-to nope"],
     [["--option", "a", "--option", "b", "--lane", "ap-7-1", "--relay-to", "ap-8-1"], "DECISION_REFUSED --lane ap-7-1 and --relay-to ap-8-1 name different lanes"],
+    [["--option", "a", "--option", "b", "--doc", " "], "DECISION_REFUSED needs --doc (the document and item, such as plan.md §9 D3)"],
+    [["--option", "a", "--option", "b", "--doc", "x".repeat(201)], "DECISION_REFUSED --doc (the document and item, such as plan.md §9 D3) is longer than 200 characters"],
   ] as const) {
     const r = await cli([...base, ...extra]);
     expect(r.code).toBe(2);
     expect(r.err).toStartWith(reason);
     expect(r.err).toContain("usage: dori decision open");
   }
-  const noToken = await cli([...base, "--option", "a", "--option", "b"]);
-  expect(noToken.code).toBe(1);
-  expect(noToken.err).toContain("cannot read the token file");
+  // A valid decision, with or without --doc, gets past every check and stops only at the missing Toodo token.
+  for (const doc of [[], ["--doc", "plan.md §9 D3"]]) {
+    const noToken = await cli([...base, "--option", "a", "--option", "b", ...doc]);
+    expect(noToken.code).toBe(1);
+    expect(noToken.err).toContain("cannot read the token file");
+  }
 });
 
 test("decision open rejects conflicting or invalid Toodo origins", async () => {
@@ -107,6 +112,9 @@ test("decision open --request refuses options, a bad --secret name, --secret wit
   const notRequest = await cli(["decision", "open", "--question", "q", "--option", "a", "--option", "b", "--recommend", "1", "--reason", "r", "--waiting", "w", "--secret", "NPM_TOKEN"]);
   expect(notRequest.code).toBe(2);
   expect(notRequest.err).toStartWith("DECISION_REFUSED --secret goes only with --request");
+  const docRequest = await cli([...base, "--question", "login code", "--doc", "plan.md"]);
+  expect(docRequest.code).toBe(2);
+  expect(docRequest.err).toStartWith("DECISION_REFUSED --doc goes only with a decision (--option), not with --request");
   // An accepted request gets past every check and stops only at the missing Toodo token.
   const noToken = await cli([...base, "--question", "the npm API token", "--secret", "NPM_TOKEN", "--thread", "toodo:thread/2"]);
   expect(noToken.code).toBe(1);

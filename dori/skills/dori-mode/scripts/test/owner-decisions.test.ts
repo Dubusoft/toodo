@@ -78,6 +78,26 @@ test("decision text serializes and parses, rejecting free text and one option", 
   expect(decisionChoicesProblem({ ...choices, recommend: 3 })).toBe("--recommend must be 1-2");
 });
 
+test("a question with a doc travels as DECISION v2 and shows its source on the card; one without stays DECISION v1", async () => {
+  const withDoc = { ...choices, doc: "plan.md §9 D3" };
+  const v2 = serializeDecisionText(withDoc);
+  expect(v2.split("\n").slice(0, 3)).toEqual(["DECISION v2", "Q: Which path should we take?", "DOC: plan.md §9 D3"]);
+  expect(parseDecisionText(v2)).toEqual(withDoc);
+  expect(parseDecisionText(v2.replace("DOC: plan.md §9 D3\n", ""))).toBeUndefined();
+  expect(parseDecisionText(serializeDecisionText(choices).replace("Q: ", "DOC: plan.md\nQ: "))).toBeUndefined();
+  expect(decisionChoicesProblem({ ...choices, doc: " " })).toBe("needs --doc (the document and item, such as plan.md §9 D3)");
+  const dir = stateDir();
+  const fake = fakeChat();
+  const ctx = context(dir, fake.chat);
+  await openLaneDecision(ctx, { key: "ap-77-1", thread: "none" }, { id: "row-1", text: v2 });
+  await openLaneDecision(ctx, { key: "ap-78-1", thread: "none" }, { id: "row-2", text: serializeDecisionText({ ...choices, question: "Which name?" }) });
+  const [sourced, plain] = fake.posts.map((p) => p.body.split("\n\n"));
+  expect(sourced?.slice(1, 3)).toEqual(["질문: Which path should we take?", "출처: plan.md §9 D3"]);
+  expect(readDecisions(dir).decisions[0]).toMatchObject({ doc: "plan.md §9 D3" });
+  expect(plain?.slice(1, 3)).toEqual(["질문: Which name?", "1. Use the existing API ← 추천\n2. Build a replacement"]);
+  expect(readDecisions(dir).decisions[1]?.doc).toBeUndefined();
+});
+
 test("request text round-trips with SEND: secret, and a long-lived secret is refused unless a secret name is given", () => {
   const code = { need: "Device code for gh auth login", reason: "To push the branch", waiting: "Push of the PR", blocking: true };
   expect(parseRequestText(serializeRequestText(code))).toEqual(code);

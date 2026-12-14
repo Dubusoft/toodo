@@ -16,15 +16,20 @@ import { SECRET_NAME } from "../secret-name.ts";
  * WAIT: <what is paused, or what goes ahead on the recommendation>
  * MODE: blocking|nonblocking
  * ```
+ *
+ * A question that names the document and item it decides (`--doc`, such as `plan.md §9 D3`) is sent as `DECISION v2`: the
+ * same lines with `DOC: <doc>` after `Q:`. A question without one stays DECISION v1, so an older supervisor still reads it.
  */
 
 export const DECISION_TEXT_HEAD = "DECISION v1";
+export const DECISION_DOC_TEXT_HEAD = "DECISION v2";
 export const DECISION_OPTIONS_MIN = 2;
 export const DECISION_OPTIONS_MAX = 9;
 export const DECISION_QUESTION_MAX = 300;
 export const DECISION_OPTION_MAX = 200;
 export const DECISION_REASON_MAX = 300;
 export const DECISION_WAITING_MAX = 300;
+export const DECISION_DOC_MAX = 200;
 
 export type DecisionChoices = {
   readonly question: string;
@@ -35,16 +40,19 @@ export type DecisionChoices = {
   readonly waiting: string;
   /** false: the asker goes ahead on the recommendation while it waits. */
   readonly blocking: boolean;
+  /** The document and item the question decides, such as `plan.md §9 D3`; absent when it names none. */
+  readonly doc?: string;
 };
 
 
 /**
  * Why `choices` cannot become a decision (one line), or undefined when it can: 2-9 options, a recommendation in range, and
- * a question, reason and waiting text, each within its length. Texts are read as one line (whitespace collapsed).
+ * a question, reason and waiting text, each within its length, and a non-empty `--doc` within its length when given. Texts
+ * are read as one line (whitespace collapsed).
  */
 export const decisionChoicesProblem = (choices: {
   readonly question?: string; readonly options?: readonly string[]; readonly recommend?: number | string;
-  readonly reason?: string; readonly waiting?: string;
+  readonly reason?: string; readonly waiting?: string; readonly doc?: string;
 }): string | undefined => {
   const options = (choices.options ?? []).map((text) => oneLine(text));
   if (options.length < DECISION_OPTIONS_MIN || options.length > DECISION_OPTIONS_MAX) return `needs ${DECISION_OPTIONS_MIN}-${DECISION_OPTIONS_MAX} --option values, got ${options.length}`;
@@ -61,13 +69,15 @@ export const decisionChoicesProblem = (choices: {
     return v.length > max ? `${name} is longer than ${max} characters` : undefined;
   };
   return text("a question", choices.question, DECISION_QUESTION_MAX) ?? text("--reason", choices.reason, DECISION_REASON_MAX)
-    ?? text("--waiting", choices.waiting, DECISION_WAITING_MAX);
+    ?? text("--waiting", choices.waiting, DECISION_WAITING_MAX)
+    ?? (choices.doc === undefined ? undefined : text("--doc (the document and item, such as plan.md §9 D3)", choices.doc, DECISION_DOC_MAX));
 };
 
-/** `choices` (already checked with decisionChoicesProblem) in the fixed text form. */
+/** `choices` (already checked with decisionChoicesProblem) in the fixed text form: DECISION v2 with a doc, else v1. */
 export const serializeDecisionText = (choices: DecisionChoices): string => [
-  DECISION_TEXT_HEAD,
+  choices.doc === undefined ? DECISION_TEXT_HEAD : DECISION_DOC_TEXT_HEAD,
   `Q: ${oneLine(choices.question)}`,
+  ...(choices.doc === undefined ? [] : [`DOC: ${oneLine(choices.doc)}`]),
   ...choices.options.map((option, i) => `${i + 1}) ${oneLine(option)}`),
   `REC ${choices.recommend}: ${oneLine(choices.reason)}`,
   `WAIT: ${oneLine(choices.waiting)}`,
@@ -80,10 +90,13 @@ export const serializeDecisionText = (choices: DecisionChoices): string => [
  */
 export const parseDecisionText = (text: string): DecisionChoices | undefined => {
   const lines = text.trim().split("\n").map((line) => line.trimEnd());
-  if (lines[0]?.trim() !== DECISION_TEXT_HEAD) return undefined;
+  const head = lines[0]?.trim();
+  if (head !== DECISION_TEXT_HEAD && head !== DECISION_DOC_TEXT_HEAD) return undefined;
   const question = /^Q: (.+)$/.exec(lines[1] ?? "")?.[1];
+  const doc = head === DECISION_DOC_TEXT_HEAD ? /^DOC: (.+)$/.exec(lines[2] ?? "")?.[1] : undefined;
+  if (head === DECISION_DOC_TEXT_HEAD && !doc) return undefined;
   const options: string[] = [];
-  let i = 2;
+  let i = doc === undefined ? 2 : 3;
   for (; i < lines.length; i++) {
     const m = /^(\d+)\) (.+)$/.exec(lines[i] ?? "");
     if (!m || Number(m[1]) !== options.length + 1) break;
@@ -93,7 +106,8 @@ export const parseDecisionText = (text: string): DecisionChoices | undefined => 
   const wait = /^WAIT: (.+)$/.exec(lines[i + 1] ?? "")?.[1];
   const mode = /^MODE: (blocking|nonblocking)$/.exec(lines[i + 2] ?? "")?.[1];
   if (!question || !rec || !wait || !mode || lines.length !== i + 3) return undefined;
-  const choices: DecisionChoices = { question, options, recommend: Number(rec[1]), reason: rec[2] as string, waiting: wait, blocking: mode === "blocking" };
+  const choices: DecisionChoices = { question, options, recommend: Number(rec[1]), reason: rec[2] as string, waiting: wait, blocking: mode === "blocking",
+    ...(doc !== undefined ? { doc } : {}) };
   return decisionChoicesProblem(choices) === undefined ? choices : undefined;
 };
 

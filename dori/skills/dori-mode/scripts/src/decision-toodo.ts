@@ -42,7 +42,8 @@ export const toodoWaitLine = (d: Pick<OwnerDecision, "id" | "kind" | "question">
  * The decision card's text. The
  * app renders it as Markdown, so its parts are paragraphs and the options one numbered list; the head stays plain, since
  * the chat list shows a thread's latest message as raw text. The head names the task by `title` when it is known (the
- * chat list and the push show only the message's start), else by its number.
+ * chat list and the push show only the message's start), else by its number. A question that names its document and item
+ * (`doc`) shows it on a `출처:` line under the question.
  */
 export const toodoCardText = (d: OwnerDecision, home: string, title?: string): string => {
   const named = d.task !== undefined && title?.trim();
@@ -65,6 +66,7 @@ export const toodoCardText = (d: OwnerDecision, home: string, title?: string): s
   return scrubForThread([
     head,
     `질문: ${d.question}`,
+    ...(d.doc ? [`출처: ${d.doc}`] : []),
     d.options.map((option, i) => `${i + 1}. ${option}${i + 1 === d.recommend ? " ← 추천" : ""}`).join("\n"),
     `추천 이유: ${d.reason}`,
     d.blocking ? `기다리는 동안 멈춘 것: ${d.waiting}` : `먼저 진행 중: 추천안(${d.recommend}번)으로 진행하고 있습니다(${d.waiting}). 다르게 정하시면 되돌립니다.`,
