@@ -590,6 +590,59 @@ describe("LaneDag", () => {
     expect(fits.later).toHaveLength(fitted + 1);
   });
 
+  it("scrolls as far as the zoomed graph reaches past the panel's view, and pans the view as it scrolls", () => {
+    // jsdom lays nothing out: give the panel's view, and the box React Flow measures itself by, the same size.
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(600);
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(300);
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(600);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(300);
+    // React Flow fits the view on the frame after it is asked to, and with less motion asked for, at once.
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(prefers-reduced-motion: reduce)",
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+    }));
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    render(<LaneDag dag={{ at: Date.now(), runs: [chain(2, 1)] }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Fit to view" }));
+    act(() => {
+      vi.advanceTimersToNextFrame();
+    });
+    // The scroller holds the spacer, which holds React Flow in the view's corner.
+    const spacer = document.querySelector(".react-flow")!.parentElement!.parentElement!;
+    const scroller = spacer.parentElement!;
+    /** Where React Flow draws the graph's origin in the view, in pixels. */
+    const pan = () => {
+      const viewport = document.querySelector<HTMLElement>(".react-flow__viewport")!;
+      const [, x, y] = /translate\((-?[\d.]+)px, ?(-?[\d.]+)px\)/.exec(viewport.style.transform)!;
+      return { x: Number(x), y: Number(y) };
+    };
+
+    // Fitted, the graph keeps to the view with its margin: the spacer reaches no further, and starts where it does.
+    expect(Number.parseFloat(spacer.style.width)).toBeLessThanOrEqual(600);
+    expect(Number.parseFloat(spacer.style.height)).toBeLessThanOrEqual(300);
+    expect([spacer.style.minWidth, spacer.style.minHeight]).toEqual(["calc(100% + 0px)", "calc(100% + 0px)"]);
+
+    fireEvent.wheel(document.querySelector(".react-flow__pane")!, { ctrlKey: true, deltaY: -500 });
+
+    // Zoomed in, the graph reaches past the view's right and bottom ends.
+    expect(Number.parseFloat(spacer.style.width)).toBeGreaterThan(600);
+    expect(Number.parseFloat(spacer.style.height)).toBeGreaterThan(300);
+
+    const before = pan();
+    scroller.scrollLeft += 40;
+    scroller.scrollTop += 30;
+    fireEvent.scroll(scroller);
+
+    expect(pan().x).toBeCloseTo(before.x - 40);
+    expect(pan().y).toBeCloseTo(before.y - 30);
+  });
+
   describe("in a 375 pixel panel", () => {
     // jsdom lays nothing out: give the panel the width of a phone.
     const narrow = () => vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(375);
