@@ -3,7 +3,10 @@
  * in front of it answering for it) starts a check: the app probes the server, and while the
  * server does not answer, the offline screen shows (see `src/components/offline-screen.tsx`)
  * and the probe repeats after a growing delay, and at once when the browser comes back
- * online or the page is shown again. Any answer of the server ends it. A proxy that wants the
+ * online or the page is shown again. When the app returns from the background, a probe that
+ * still runs may wait on a socket the OS cut, so a new one replaces it at once with the delay
+ * back at its first; an app that counted the server reachable checks it at once instead.
+ * Any answer of the server ends it. A proxy that wants the
  * browser to sign in to it again counts as
  * unreachable too, but only a reload that signs in again ends that; see `signInExpired`. The
  * app reloads itself for it: the service worker loads pages from the network, so the reload
@@ -39,6 +42,8 @@ let state: Reachability = "reachable";
 let delay = FIRST_RETRY_MS;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let recoveries = 0;
+/** Counts the probes started: only the latest one decides what its answer means. */
+let attempt = 0;
 type Failure =
   | { readonly kind: "gateway"; readonly status: number }
   | { readonly kind: "signInAgain" | "timedOut" | "disconnected" };
@@ -112,13 +117,14 @@ function unreachable() {
 }
 
 async function probe(running: "checking" | "retrying") {
+  const mine = ++attempt;
   clearTimeout(timer);
   timer = undefined;
   set(running);
   const failure = await ask(PROBE_TIMEOUT_MS);
   const answered = failure === null;
-  if (state !== running) {
-    // Another request reached the server meanwhile.
+  if (mine !== attempt || state !== running) {
+    // A newer probe replaced this one, or another request reached the server meanwhile.
     return;
   }
   if (answered) {
@@ -174,9 +180,28 @@ function giveUp() {
 
 /** A quiet check of an app that sends no requests: an outage shows without waiting for one. */
 async function heartbeat() {
-  if (state !== "reachable" || document.visibilityState !== "visible") return;
+  if (document.visibilityState === "visible") await check();
+}
+
+/** Asks a server counted reachable for an answer, and starts the probe when it gives none. */
+async function check() {
+  if (state !== "reachable") return;
   const failure = await ask(HEARTBEAT_TIMEOUT_MS);
   if (failure !== null) unreachable();
+}
+
+/**
+ * The app returned from the background, where the OS may have cut its socket without telling it: a server counted
+ * reachable is checked at once, as the heartbeat does, since none ran while the app was frozen. Otherwise a new probe
+ * starts at once and replaces one still running on the cut socket, and the delay grown in the background starts over.
+ */
+function resumed() {
+  if (state === "reachable") {
+    void check();
+    return;
+  }
+  delay = FIRST_RETRY_MS;
+  void probe(state === "checking" ? "checking" : "retrying");
 }
 
 export function retryNow(): void {
@@ -207,9 +232,9 @@ export async function serverFetch(path: string, init?: RequestInit): Promise<Res
   return response;
 }
 
-/** Checks the server when the device goes offline, and probes again when it comes back or the app resumes. */
+/** Checks the server when the device goes offline, and again when it comes back or the app resumes (`resumed`). */
 export function watchConnection(): void {
   platform.onNetwork((online) => (online ? retryNow() : unreachable()));
   setInterval(() => void heartbeat(), HEARTBEAT_MS);
-  platform.onResume(retryNow);
+  platform.onResume(resumed);
 }

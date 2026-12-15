@@ -4,25 +4,17 @@ import { followOpenedLinks, hostIn, openedLinkHash, relayedServer } from "@/web/
 
 const HOST = "abcdefghijklmnopqrstuvwxya";
 
-type FakeSession = ClientSession & { close: () => void; answers: boolean };
+type FakeSession = ClientSession & { close: () => void };
 
-/**
- * A session that answers each request with its method and path, until `close` ends it. Its `verify` closes it once it
- * stops `answers`, as a socket that died silently fails the check.
- */
+/** A session that answers each request with its method and path, until `close` ends it. */
 function fakeSession(seen: SessionRequest[]) {
   let closed: SessionClosed | undefined;
   const session = {
-    answers: true,
     get closed() {
       return closed;
     },
     close: () => {
       closed = new SessionClosed(1000, "");
-    },
-    verify: async () => {
-      if (!session.answers) closed = new SessionClosed(4408, "");
-      return closed === undefined;
     },
     fetch: async (request: SessionRequest) => {
       seen.push(request);
@@ -97,7 +89,7 @@ describe("relayedServer", () => {
     expect(sessions[1]!.closed).toBeUndefined();
   });
 
-  it("checks its session when the app returns, keeping one that answers and replacing one that does not", async () => {
+  it("drops its session when the app returns and opens a new one for the next request", async () => {
     const sessions: FakeSession[] = [];
     let resume = () => {};
     const server = relayedServer(
@@ -115,19 +107,51 @@ describe("relayedServer", () => {
       },
     );
     expect((await server.fetch("/api")).ok).toBe(true);
-    const verify = vi.spyOn(sessions[0]!, "verify");
 
     resume();
-    await vi.waitFor(() => expect(verify).toHaveBeenCalledOnce());
     expect((await server.fetch("/api")).ok).toBe(true);
-    expect(sessions).toHaveLength(1);
 
-    sessions[0]!.answers = false;
-    resume();
-    await vi.waitFor(() => expect(sessions[0]!.closed?.code).toBe(4408));
-    expect((await server.fetch("/api")).ok).toBe(true);
     expect(sessions).toHaveLength(2);
+    expect(sessions[0]!.closed).toBeDefined();
     expect(sessions[1]!.closed).toBeUndefined();
+  });
+
+  it("fails what waits for a session still opening when the app returns, and closes that session once it comes", async () => {
+    vi.useFakeTimers();
+    try {
+      let arrive!: (session: ClientSession) => void;
+      const hung = new Promise<ClientSession>((resolve) => (arrive = resolve));
+      const sessions: FakeSession[] = [];
+      let resume = () => {};
+      const server = relayedServer(
+        "wss://relay.test",
+        HOST,
+        async () => {
+          const session = fakeSession([]);
+          sessions.push(session);
+          return sessions.length === 1 ? hung : session;
+        },
+        () => () => {},
+        (cb) => {
+          resume = cb;
+          return () => {};
+        },
+      );
+      const waiting = server.fetch("/api");
+
+      resume();
+      // At once: no timer had to run out.
+      await expect(waiting).rejects.toBeInstanceOf(TypeError);
+      expect((await server.fetch("/api")).ok).toBe(true);
+      expect(sessions).toHaveLength(2);
+
+      arrive(sessions[0]!);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sessions[0]!.closed).toBeDefined();
+      expect(sessions[1]!.closed).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps each host's local storage apart", () => {
