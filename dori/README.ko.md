@@ -157,7 +157,7 @@ CLI에는 Dori에게 필요한 메신저 기능도 들어 있습니다. `scripts
 
 | 명령 | 하는 일 |
 |---|---|
-| `dori send --to REF\|alerts --text X [--file PATH ...]` | Toodo 채팅에 글을 올립니다(`--to alerts`는 기본 방). `$(`가 들어간 글은 거부합니다 |
+| `dori send --to REF\|alerts --text X [--file PATH ...]` | Toodo 채팅에 글을 올립니다(`--to alerts`는 기본 방). 글은 쓴 그대로 올리고 비밀값만 가립니다 |
 | `dori typing REF [--off]` | Toodo 채팅 채널이나 스레드에 입력 중 표시를 켜거나 끕니다 |
 | `dori transcribe <file>` | `hooks.transcribe` 명령으로 음성 메시지를 글로 변환 |
 | `dori can-launch` | 레인을 하나 더 열 여유가 있는지 확인 |

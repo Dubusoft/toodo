@@ -159,7 +159,7 @@ The CLI also carries the messenger pieces a Dori needs. You can import them as t
 
 | Command | What it does |
 |---|---|
-| `dori send --to REF\|alerts --text X [--file PATH ...]` | post on the Toodo chat (`--to alerts` is its default room); text containing `$(` is refused |
+| `dori send --to REF\|alerts --text X [--file PATH ...]` | post on the Toodo chat (`--to alerts` is its default room); the text is posted as written, with secrets masked |
 | `dori typing REF [--off]` | show or clear the typing dots in a Toodo chat channel or thread |
 | `dori transcribe <file>` | turn a voice note into text through your `hooks.transcribe` command |
 | `dori can-launch` | tell whether there's room for another lane |
