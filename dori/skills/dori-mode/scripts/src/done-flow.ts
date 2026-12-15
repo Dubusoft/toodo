@@ -122,6 +122,7 @@ const cwdFallbackLine = (deps: FlowDeps, lane: Lane, read: LaneRead): string | u
     ? `SIGNAL_CWD ${lane.key}: lane cwd ${lane.cwd} no longer exists; Done signals and git ran in leadCwd ${deps.config.leadCwd}`
     : undefined;
 
+/** The objection window of a claim that waits for the lead's judgment (claimWaitsForLead); other claims settle at once. */
 const windowMs = (deps: FlowDeps): number => deps.tunables.closeAfterMin * 60_000;
 
 /** Free text in an event line (evidence, reasons) is capped; the registry keeps it whole. */
@@ -144,10 +145,11 @@ export const closedEvent = (key: string, note: string, lines: readonly string[])
 const machineClose = (lane: Lane): boolean => lane.autoClose === "machine";
 
 /**
- * Whether the claim's window waits for the lead to receive it: when the policy makes LANE_DONE_CLAIMED wake the lead
- * (the default), so the later close finds the claim delivered and is marked seen-claim. A policy that makes the claim
- * digest leaves it to the supervisor (live re-check, then close or LANE_NOT_DONE), so the window runs from the hand-over;
- * so does a claim the supervisor auto-reported (`claim.autoReported`), whose close counts as seen.
+ * Whether the claim waits for the lead's judgment: when the policy makes LANE_DONE_CLAIMED wake the lead (the default),
+ * its closeAfterMin window starts once the lead receives it, so the later close finds the claim delivered and is marked
+ * seen-claim. Every other claim is the supervisor's alone and has no window: a machine-closed lane, a policy that makes
+ * the claim digest, and a claim the supervisor auto-reported (`claim.autoReported`, whose close counts as seen) are
+ * settled on the pass that hands them over (live re-check, then close, LANE_NOT_DONE, or a wait for the merge).
  */
 const claimWaitsForLead = (deps: FlowDeps, lane: Lane, claim?: Claim): boolean =>
   !machineClose(lane) && !claim?.autoReported && eventClass(`LANE_DONE_CLAIMED ${lane.key}`, deps.tunables.eventPolicy) === "lead-urgent";
@@ -231,10 +233,10 @@ export const claimDone = async (deps: FlowDeps, lane: Lane, evidence: string, fi
   // `dori lane status` inside the lane answers from what its runner was told (D16).
   await deps.ops.notify(lane, { status: "done-claimed", claim: { at, evidence } });
   if (lane.pane) {
-    const closesAt = new Date(deps.clock.now() + windowMs(deps)).toISOString().slice(11, 16);
+    // Sent before the supervisor knows whether it reports the claim itself, so a lead-woken claim names both outcomes.
     const when = claimWaitsForLead(deps, lane)
-      ? `${deps.tunables.closeAfterMin} minutes after the lead receives this claim`
-      : `at ${closesAt}Z (${deps.tunables.closeAfterMin} minutes) once its Done signals read back live`;
+      ? `as soon as its Done signals read back live when the supervisor settles this claim itself, else ${deps.tunables.closeAfterMin} minutes after the lead receives it,`
+      : "as soon as its Done signals read back live";
     await steerLane(deps, lane, "claim", `[LEAD] done claim recorded for ${lane.key}: this lane closes automatically ${when} unless the lead objects with reasons; a PR the claim recorded is merged by the supervisor first. Stop here and stay idle: do not watch or wait for the merge. An objection arrives here as [LEAD] not done.`);
   }
   return `LANE_DONE_CLAIMED ${lane.key} ${lane.pane ?? "-"} ${eventText(evidence)}`;
@@ -935,6 +937,10 @@ export const laneMeta = (lane: Lane): EventMeta => ({
   ...(lane.cwd ? { cwd: lane.cwd } : {}),
 });
 
+/**
+ * One lane's pass: announces a new claim, then settles it. A claim the lead is asked to judge closes closeAfterMin after
+ * the lead receives it (sooner once its PR is merged); any other claim is settled on the pass that announced it.
+ */
 const watchLane = async (deps: FlowDeps, listed: Lane, push: Emit): Promise<void> => {
   const status = statusOf(listed);
   if (status === "closed") {
@@ -975,7 +981,8 @@ const watchLane = async (deps: FlowDeps, listed: Lane, push: Emit): Promise<void
   }
   const start = await windowStart(deps, lane, claim);
   let evidence = claim.evidence;
-  if (start === undefined || deps.clock.now() - start < windowMs(deps)) {
+  // Only a claim the lead is asked to judge waits out its window; any other is settled on the pass that announced it.
+  if (claimWaitsForLead(deps, lane, claim) && (start === undefined || deps.clock.now() - start < windowMs(deps))) {
     // A merged PR settles the claim: nothing is left to object to, so the lane closes now (its signals still re-read).
     const merged = await mergeConfirmed(deps, lane);
     if (!merged) return;
@@ -1172,7 +1179,8 @@ export const finishedReason = async (deps: FlowDeps, lane: Lane): Promise<string
 /**
  * When a claim's objection window starts, or undefined while the lead has not received it yet. For a machine-closed
  * lane, or a claim announced by an older dori (no event id), it is the claim itself. Otherwise it
- * is the first watcher pass that reads the announcement delivered, recorded on the claim so a restart keeps it.
+ * is the first watcher pass that reads the announcement delivered, recorded on the claim so a restart keeps it. A
+ * claim that does not wait for the lead (claimWaitsForLead) has no window; its start still bounds the merge wait.
  */
 const windowStart = async (deps: FlowDeps, lane: Lane, claim: NonNullable<Lane["claim"]>): Promise<number | undefined> => {
   if (!claim.event) return Date.parse(claim.at);
