@@ -49,6 +49,32 @@ A lookup or queue failure is logged and the message stays with the lead. A messa
 
 **The lead.** No `INBOUND` for the message. It gets the digest line `OWNER_MESSAGE_TO_LANE <key> <ref> <messageId> <laneMessageId> owner <text on one line>`. It's woken only when delivery goes wrong: `LANE_MESSAGE_UNCONFIRMED` (urgent) when the live lane hasn't confirmed after `ciConfirmMin`, and `OWNER_MESSAGE_UNDELIVERED <key> <laneMessageId>: lane closed|lane record gone; owner text follows: ...` (urgent) when the lane closes or disappears before confirming, so the owner's text is never lost: answer it as if it had come as `INBOUND`. Edits and deletes still reach the lead as `INBOUND_EDIT` and `INBOUND_DELETE`.
 
+## Lane conversation (laneConversation)
+
+Status: built (`owner-questions.ts`, `lane-thread-inbound.ts`, `lane-reports.ts`). Off by default. The config key `laneConversation` lists lane key patterns (matched like `reportQuietLanes`, default `[]`); `laneQuestionAckMs` (default 120000) and `laneQuestionAnswerMs` (default 300000) set the question timers. Legacy lanes, which is every lane whose key doesn't match, behave exactly as the section above describes.
+
+**First launch.** The mode is decided once, at a lane's first `dori launch`, and stored on the lane as `conversation: "c"`. A lane gets C only when its key matches, the server passed the capability probe (`reply_in_chat` has `effect_key`, `update_thread` has `status_line`, `take_pending` has `ids`; `dori doctor` names what's missing), and its runner is connected right now with proto 15 and the hello feature `lane-answer-v1`. Otherwise it's legacy for life. Every C rule reads the lane's stored mode, never the live config, so a config edit only affects later launches.
+
+**Recovery.** Recovery or relaunch never clears C, even onto a runner without the feature: the lane keeps private reporting, and late rows from an earlier run follow the private rules too. What a missing feature turns off is the direct question route. An owner question is assigned to a lane only while its runner announces `lane-answer-v1` live; otherwise it goes to the lead.
+
+**Questions.** An owner message in the task thread of exactly one open lane, when that lane is C, working, has a pane, isn't owner-driven and its runner is connected, is assigned to it: the supervisor stores the question with a token, queues the lane message `owner-q-<messageId>`, acks the owner message and journals `OWNER_QUESTION_ASSIGNED` (engine-only). Nothing is posted. Any other set of lanes that includes a C lane (two lanes, a paused or manual one, mixed modes) sends the message to the lead. The lane acks with `dori report ack owner-q-<messageId>` and answers once:
+
+```
+dori report <key> reply --to <messageId> --token <token> --text - <<'EOF'
+```
+
+or hands it back with `dori report <key> blocked --to <messageId> --token <token> --text "<why>"`. Progress and milestone never answer a question. The answer is reserved before it's posted with the effect key `c-answer:<server>:<thread>:<message>:r1`, so a retry, a handover and a lead answer can't post twice.
+
+**Handover.** No ack within `laneQuestionAckMs`, no answer within `laneQuestionAnswerMs` after the ack, a `blocked --to`, or the lane closing, pausing, being taken over or recovered hands the question to the lead in one urgent `OWNER_QUESTION_HANDOVER <lane> <thread ref> <messageId> <reason> <body>`. Answer it once with `dori send toodo --to <thread ref> --handles <messageId> --text "..."`. A lane answer that arrives after the handover (or with a stale token or run) posts nothing and journals `OWNER_QUESTION_LATE_ANSWER <lane> <messageId> <why>`, its text kept as a report body. A reserved answer the server stops accepting raises urgent `OWNER_QUESTION_STUCK`; it's never retried unkeyed.
+
+**Lead sends.** `--handles` on a tracked question takes exactly one handle in that question's thread, and only once it's handed. A send without handles into a thread with an open question (assigned, publishing or handed) is refused with `SEND_REFUSED` and the next step. `--force` overrides neither. Re-sending the same content returns the stored receipt; other content is refused. Threads with no open C question, and channels, are unchanged.
+
+**Private progress.** Progress, milestone and done of a C lane post nothing to the chat and relay no hook. They set the thread's status line (`update_thread status_line`, source = lane key, version = the row's seq) from a fixed vocabulary in the owner's language, never the lane's text, and their events are engine-only. Milestones stay task progress notes. The auto report of a clean claim posts one fixed sentence with the claim's PR links only; a claim without a PR goes to the lead as `LANE_DONE_CLAIMED`.
+
+**Lane skill.** At a C lane's start or recovery the runner writes `<runnerDir>/lane-skill.md` with these rules; the footer is short and opens with the instruction to read it first. A runner that can't write it gets the full footer with the same rules inline.
+
+**Deploy and rollback.** Run `dori doctor` first (no runner below proto 14), then upgrade the server, the supervisor, the local runner and the mac-mini runner, in that order. Rollback: empty `laneConversation`, so new lanes are legacy. In-flight C lanes keep C until they close. Schemas stay upgraded; a binary downgrade isn't supported.
+
 ## Decision answers straight to the lane
 
 Status: built. The supervisor records a lane decision's target when it opens, stores answer revisions with their delivery intent (`owner-decisions.ts`), and routes each owner message to one side as below, edits and deletes included (`decision-inbound.ts`): a direct answer is queued for the lane and the lead gets `DECISION_ANSWER_DIRECT` (digest) or `DECISION_ANSWER_CORRECTED` (urgent) instead of `INBOUND`. The delivery round checks the target again right before typing (`ci-follow.ts`), and every supervisor round (`decisionDeliveryTick`) reconciles intents with the queue, keeps the owner's status line current, closes a decision on its lane's ack (`DECISION_ANSWER_ACKED`, digest), and hands an answer whose lane session went away to the lead once (`DECISION_ANSWER_UNDELIVERED`). This section is what the routing has to do, and the one place it is defined.

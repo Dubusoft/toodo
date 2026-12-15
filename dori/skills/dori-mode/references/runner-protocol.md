@@ -884,9 +884,13 @@ in the schema and bump `PROTO`. The hub accepts runners at its own protocol vers
 so a supervisor can be upgraded before its runners. An older runner never sends the new field, and code reading it
 must handle its absence. On disk, new hub columns are added with `ALTER TABLE` and read back as optional.
 
-The current protocol is 14, so a supervisor accepts runners at 14 and 13 (`checkProto`). Any other runner is refused at
-hello with `RUNNER_PROTO_MISMATCH`: one at 12 or below as too old (`dori runner update` upgrades it), one at 15 or
-above as newer than the supervisor. Protocol 14 adds `q.lane.dag`; the supervisor shows a proto 13 runner's lanes
+The current protocol is 15, so a supervisor accepts runners at 15 and 14 (`checkProto`). Any other runner is refused at
+hello with `RUNNER_PROTO_MISMATCH`: one at 13 or below as too old (`dori runner update` upgrades it), one at 16 or
+above as newer than the supervisor. Protocol 15 adds the `reply` report kind and the optional `replyTo` and `token` of
+`lane.report` (a lane's linked answer to an owner question), the hello's optional `features`, and `conversation` on
+`lane.start` and `lane.recover`. A runner announces `lane-answer-v1` in `features`; the supervisor reads it from the live
+connection only, and gives a lane the conversation mode of `references/messaging.md` (Lane conversation) only while its
+runner announces it, so a runner without it never sees the new fields. Protocol 14 added `q.lane.dag`; the supervisor shows a proto 13 runner's lanes
 without their workflow graphs (`RUNNER_UNAVAILABLE outdated` from the call, see `LANE_DAG_PROTO`). Protocol 13 added
 the web-manual lane (`lane.start` `webManual`, `q.lane.web-terminal`); a current runner attests `q.lane.web-terminal` for any lane it started (the owner's takeover of a lane), while an older one refuses every lane that is not web-manual, so its lanes cannot be taken over. Protocol 12 added the `styled` source of `q.screen`; the supervisor asks a proto 11
 runner for the plain `recent` screen instead (`RUNNER_UNAVAILABLE outdated` from the call, see `STYLED_SCREEN_PROTO`),
@@ -894,10 +898,10 @@ since that runner would drop the query unanswered. Protocol 11 added `cmdAck` to
 `lanes.closed` / `lanes.closed.result` (the cleanup sweep's closed lanes). Protocol 8 added `secret.put` (since
 removed; the protocol number stays).
 
-**Upgrade the supervisor before its runners**: a proto 13 runner still connects to a proto 14 supervisor, but a proto 14
-runner is refused by a proto 13 supervisor (`RUNNER_PROTO_MISMATCH`, newer than the supervisor). Bring every runner
-to the supervisor's version before the next bump: a supervisor at protocol 15 would accept 15 and 14 and refuse a
-runner still at 13.
+**Upgrade the supervisor before its runners**: a proto 14 runner still connects to a proto 15 supervisor, but a proto 15
+runner is refused by a proto 14 supervisor (`RUNNER_PROTO_MISMATCH`, newer than the supervisor). Bring every runner
+to the supervisor's version before the next bump: a supervisor at protocol 16 would accept 16 and 15 and refuse a
+runner still at 14.
 
 Historical note (runners below protocol 8 can no longer connect): protocol 3 added the queries, the `cmd.result`
 `result` and the other protocol 3 fields above, and the runner's `state.sqlite` gained the nullable
