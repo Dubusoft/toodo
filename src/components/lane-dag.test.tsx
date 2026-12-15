@@ -406,22 +406,10 @@ describe("LaneDag", () => {
     expect(edges[0].querySelector("path")).toHaveStyle({ strokeWidth: "2" });
     expect(edges[1].querySelector("path")).toHaveStyle({ strokeWidth: "2.5" });
     expect(dependencyPath("a", "b")).toMatch(/^M [\d.,]+ L [\d.,]+$/);
-    // Runs of two waves and of three: one arrow and two, none before a run's first wave nor between the runs' boxes,
-    // each titled with the wave the one it leads to runs after.
-    const arrows = Array.from(document.querySelectorAll<HTMLElement>("[data-wave-order]"));
-    expect(arrows.map((arrow) => [arrow.dataset.waveOrder, arrow.title])).toEqual([
-      ["1", "After wave 1"],
-      ["1", "After wave 1"],
-      ["2", "After wave 2"],
-    ]);
-    for (const arrow of arrows) expect(arrow.querySelector("svg")).toHaveAttribute("stroke-width", "1.5");
-    // The last arrow sits in the middle of the gap between the second wave's frame and the third's, in line with the
-    // third wave's label.
-    const [second, third] = ["Wave 2 · 0/2", "Wave 3 · 0/1"].map((label) => placed(screen.getByText(label)));
-    expect(arrows[2]).toHaveStyle({
-      left: `${-(third.x - (second.x + second.width)) / 2}px`,
-      top: screen.getByText("Wave 3 · 0/1").style.top,
-    });
+    // No arrow stands between the waves' labels; the labels themselves still render.
+    expect(document.querySelector("[data-wave-order]")).toBeNull();
+    expect(screen.getByText("Wave 2 · 0/2")).toBeInTheDocument();
+    expect(screen.getByText("Wave 3 · 0/1")).toBeInTheDocument();
   });
 
   it("spreads three incoming edges down the target's left face in source row order", () => {

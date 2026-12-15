@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import {
-  ArrowRight,
   Ban,
   Bot,
   Circle,
@@ -44,8 +43,7 @@ type SubagentMessages = Messages["details"]["lane"]["subagents"];
  * the subagents (`RUN_GAP`), and between the boxes of a column, one above another (`ROW_GAP`), which the subagents'
  * columns, joined by no edges, keep between them too, in pixels at zoom 1. `WAVE_GAP` is wider than `RUN_GAP` and
  * `ROW_GAP` so that the edges from the steps of one wave into the steps of a later one have room to read between the
- * waves' frames, `WAVE_GAP - 2 * WAVE_INSET` apart; the arrow in the row of their labels that says the later wave runs
- * after the earlier sits in the middle of that room (`WaveView`). A box, a step's or a subagent's, is `STEP_WIDTH`
+ * waves' frames, `WAVE_GAP - 2 * WAVE_INSET` apart. A box, a step's or a subagent's, is `STEP_WIDTH`
  * wide, and so is each column of a run: a wave's steps stand one above another in a single column, so that the edges
  * between the steps of two waves cross no other box of either. A box's height is one for the whole lane
  * (`layoutGraph`): the most room the text of any box needs as it wraps in the box
@@ -250,8 +248,7 @@ type StepNode = Node<StepData, "step">;
 /**
  * A wave's column: its index among its run's columns, its label and the label's color, whether the run is working on
  * it, whether it is done, each of its steps settled, `top`, how far below the top of its run's box the run's waves
- * start (`runTopOf`), and `after`, the title of the arrow before its label that says it runs after the wave before it,
- * null for the run's first wave, which has none.
+ * start (`runTopOf`).
  */
 type WaveData = {
   readonly index: number;
@@ -260,7 +257,6 @@ type WaveData = {
   readonly current: boolean;
   readonly done: boolean;
   readonly top: number;
-  readonly after: string | null;
 };
 type WaveNode = Node<WaveData, "wave">;
 
@@ -1087,7 +1083,6 @@ function layoutGraph(
           current,
           done: done[x],
           top: runTop,
-          after: x > 0 ? t.waveAfter(x) : null,
         },
         width: frame,
         height,
@@ -1358,26 +1353,11 @@ function SubagentView({
 /**
  * A wave's column, as tall as the graph and as wide as a step's box and the room around it (`STEP_WIDTH`): its
  * label, in the row above its steps, marked when the run is working on that wave, and after a check when the wave is
- * done. The label sits below the row of the run's label, at `top`, where the other waves' labels do. Every wave but its
- * run's first has a thin arrow in that row too, one at each boundary between two waves, in the middle of the gap
- * between the frame of the wave before it and its own, that says it runs after that wave, as its title does (`after`).
+ * done. The label sits below the row of the run's label, at `top`, where the other waves' labels do.
  */
-function WaveView({ data: { index, label, text, current, done, top, after } }: NodeProps<WaveNode>) {
+function WaveView({ data: { index, label, text, current, done, top } }: NodeProps<WaveNode>) {
   return (
     <div className="relative size-full">
-      {after !== null && (
-        <span
-          data-wave-order={index}
-          title={after}
-          // Two waves' frames are the room between their steps (`WAVE_GAP`) less the frames' insets apart. The arrow
-          // takes back the pointer events React Flow takes from its node, as a step's box does (`StepBox`), so that
-          // its title shows.
-          style={{ left: -(WAVE_GAP - 2 * WAVE_INSET) / 2, top: top + WAVE_INSET }}
-          className="pointer-events-auto absolute flex -translate-x-1/2 text-muted-foreground"
-        >
-          <ArrowRight aria-hidden strokeWidth={1.5} className="size-3" />
-        </span>
-      )}
       <span
         data-wave={index}
         data-current={current ? "true" : undefined}
