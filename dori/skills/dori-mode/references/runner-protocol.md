@@ -90,7 +90,7 @@ with `LANE_ATTACH_UNMANAGED`.
 A verified `cmd.result` carries `result` per command type: `lane.start` and `lane.recover` `{pane, tab, startup?:
 {verdict, detail}}` (plus `relaunched`, `resumed` for recover), `lane.adopt` `{pane, tab, tokenFile}`, `lane.stop` and
 `lane.close` `{closed: pane|none, gone}`, `lane.pause` `{goal?, working?, stopped?}`, `lane.resume` `{goal, execution?}` (`/goal resume`, then `/resume` when the pane shows omo's Esc-paused footer, then the turn read back: `running` or `held`),
-`lane.send` `{delivery, refusal?}`, `lane.notify` `{}`, `lane.attach` `{dir}`, `lane.git` `{code, out, err}` (each capped at 4 KiB),
+`lane.send` `{delivery, refusal?}` (a lane whose pane runs an omo session gets the text through `omo thread send --mode auto` in the lane's cwd first, unchanged byte for byte and keyed by `cmdId` less its `:<attempt>`, so a retry delivers once: `delivered` when omo takes it; any failure, a timeout or `host_unavailable` on a host with no omo session included, or `DORI_LANE_SEND_RPC=off` on the runner, types it into the pane as before), `lane.notify` `{}`, `lane.attach` `{dir}`, `lane.git` `{code, out, err}` (each capped at 4 KiB),
 `lane.observe` `{status}`, `guard.kill` `{killed [{pid, lane?, comm, rssKb}]}`. A runner effect that only returns a
 detail sends no `result`.
 

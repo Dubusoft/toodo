@@ -2,13 +2,14 @@ import { afterEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { ATTEMPT_IN_FLIGHT_MS, deliverLaneMessages, OWNER_TAKEOVER_REFUSAL, queueSteering } from "../src/ci-follow.ts";
+import { ATTEMPT_IN_FLIGHT_MS, deliverDecisionAnswerNow, deliverLaneMessages, OWNER_TAKEOVER_REFUSAL, queueSteering } from "../src/ci-follow.ts";
 import { claimDone, type FlowDeps, objectDone } from "../src/done-flow.ts";
 import { laneOps } from "../src/lane-ops.ts";
 import { ackLaneMessage, openLaneMessages } from "../src/lane-messages.ts";
 import { openOperations, operationId, plan, settleOperation } from "../src/operations.ts";
 import { decisionTargetOf, type OwnerDecision, readDecisions, updateDecisions } from "../src/decision-store.ts";
 import { queueDecisionAnswer } from "../src/decision-delivery.ts";
+import { routeOwnerMessage } from "../src/decision-inbound.ts";
 import { relayDecisionClose, relayLine, retryDecisionRelays } from "../src/decision-relay.ts";
 import { sendToLane } from "../src/lane-send.ts";
 import { answeredLine, ownerDecisionTick, type TickDeps } from "../src/owner-decisions.ts";
@@ -462,4 +463,59 @@ test("a direct decision answer is typed only into the lane session that asked; a
   await t.pass();
   expect(t.messages.get("decision-d1-r1")).toMatchObject({ state: "superseded", blocked: "lane demo-lane was relaunched, replaced or moved" });
   expect(t.typed).toHaveLength(1);
+});
+
+/** Routing's owner message "1" to lane decision d1 asked by `lane`, with the immediate attempt wired as the supervisor does. */
+const routeDirectAnswer = async (t: Awaited<ReturnType<typeof setup>>, attempts: string[]) => {
+  let finished!: () => void;
+  const settled = new Promise<void>((resolve) => { finished = resolve; });
+  const target = decisionTargetOf(lane);
+  seedDecision(t.deps.config.stateDir, {
+    id: "d1", state: "open", source: "lane", lane: lane.key, channel: "555", thread: "1000", question: "Which?", options: ["a", "b"], recommend: 1,
+    reason: "r", waiting: "w", blocking: true, openedAt: T0, target,
+  });
+  const routing = {
+    stateDir: t.deps.config.stateDir, store: () => t.messages, lanes: async () => [lane], now: () => T0, emit: async () => {}, log: () => {},
+    attempt: async (message: { readonly id: string }) => {
+      attempts.push(message.id);
+      try { await deliverDecisionAnswerNow(t.deps, t.ops, t.messages, t.messages.get(message.id)!); } finally { finished(); }
+    },
+  };
+  return { side: await routeOwnerMessage(routing, "1000", { id: "m1", content: "1", attachments: [] }), settled };
+};
+
+test("recording a direct decision answer makes one immediate delivery attempt, typed without waiting for a pass", async () => {
+  const t = await setup();
+  t.control.pane = "take";
+  const attempts: string[] = [];
+  const routed = await routeDirectAnswer(t, attempts);
+  expect(routed.side).toBe("direct");
+  await routed.settled;
+  expect(t.messages.get("decision-d1-r1")?.state).toBe("delivered");
+  expect(attempts).toEqual(["decision-d1-r1"]);
+  expect(t.typed).toHaveLength(1);
+  await t.pass();
+  expect(t.typed).toHaveLength(1);
+});
+
+test("a refused immediate attempt leaves the direct answer queued for the pass, and a superseded revision is never typed", async () => {
+  const t = await setup();
+  t.control.pane = "refuse";
+  const attempts: string[] = [];
+  const routed = await routeDirectAnswer(t, attempts);
+  expect(routed.side).toBe("direct");
+  await routed.settled;
+  expect(attempts).toEqual(["decision-d1-r1"]);
+  expect(t.messages.get("decision-d1-r1")?.blocked).toContain("send failed");
+  expect(t.messages.get("decision-d1-r1")?.state).toBe("queued");
+  expect(t.typed).toEqual([]);
+
+  // The decision closes before another attempt: the guard refuses, nothing is typed, the message stays for the pass to supersede.
+  updateDecisions(t.deps.config.stateDir, (file) => ({ file: { ...file, decisions: file.decisions.map((x) => ({ ...x, state: "closed" as const })) }, result: undefined }));
+  t.control.pane = "take";
+  await deliverDecisionAnswerNow(t.deps, t.ops, t.messages, t.messages.get("decision-d1-r1")!);
+  expect(t.typed).toEqual([]);
+  expect(t.messages.get("decision-d1-r1")?.state).toBe("queued");
+  await t.pass();
+  expect(t.messages.get("decision-d1-r1")).toMatchObject({ state: "superseded", blocked: "decision closed" });
 });

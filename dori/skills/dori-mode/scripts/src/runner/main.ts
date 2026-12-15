@@ -3,7 +3,8 @@ import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { laneCliMain } from "./lane-cli.ts";
 import { type LaneSighting, pruneCommandRecords, resolveInterrupted } from "./durability.ts";
-import { REVIEW_PROFILE, RunnerLanes, type LaneRecord } from "./lanes.ts";
+import { laneSendRpc, REVIEW_PROFILE, RunnerLanes, type LaneRecord } from "./lanes.ts";
+import { sendMessageId } from "./omo-send.ts";
 import { browserWindowCheck } from "./browser-window.ts";
 import { connectLaneSocket, LANE_SOCKET_DIR, laneSocketPath, type LaneSocketLanes, serveLaneSocket } from "./lane-socket.ts";
 import { laneRepoOf, maskStoreSecrets, ruleMatches, secretGranter } from "./secret-grant.ts";
@@ -118,6 +119,7 @@ export const runnerEffects = (deps: {
   "lane.close": async (command) => deps.lanes.close(command.body.key),
   "lane.send": async (command) => deps.lanes.send(command.body.key, command.body.text, command.body.verify, {
     ...(command.body.mode ? { mode: command.body.mode } : {}), ...(command.body.refuseWhileAsking !== undefined ? { refuseWhileAsking: command.body.refuseWhileAsking } : {}),
+    messageId: sendMessageId(command.body.cmdId),
   }),
   "lane.pause": async (command) => deps.lanes.pause(command.body.key, command.body.step),
   "lane.resume": async (command) => deps.lanes.resume(command.body.key),
@@ -280,7 +282,7 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
     // runner-config sets `browser` to false runs no BrowserSkill window check.
     const browserCheck = effectiveBrowser(policy) ? browserWindowCheck(platform.os, { run, clock: realClock, log }) : undefined;
     const runnerLanes = new RunnerLanes({
-      runnerDir, run, clock: realClock, policy, publish, remote,
+      runnerDir, run, clock: realClock, policy, publish, remote, sendRpc: laneSendRpc(process.env),
       laneSandboxRoot: cleanupPaths(process.platform, process.env, homedir()).laneSandbox,
       ...(winSample ? { procs: hostProcs } : {}), ...(browserCheck ? { browserCheck } : {}),
     });
