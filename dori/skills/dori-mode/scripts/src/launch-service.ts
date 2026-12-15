@@ -1,6 +1,6 @@
 import type { HostSummary } from "./autopilot.ts";
 import type { FlowDeps } from "./done-flow.ts";
-import { type LaunchInput, LaunchError, launchLane, SandboxRefusal } from "./launch.ts";
+import { type LaunchInput, LaunchError, launchLane, launchReview, launchTask, SandboxRefusal } from "./launch.ts";
 import { machineRunner } from "./lane-ops.ts";
 import { workspaceRepo } from "./autopilot-plan.ts";
 import { runnerWorktreeRoot } from "./runner/hub.ts";
@@ -132,7 +132,7 @@ export const placeLaunch = async (
   worktree?: string,
 ): Promise<PlacedLaunch> => {
   const { config } = deps;
-  const task = input.task;
+  const task = launchTask(input);
   const read = task === undefined ? undefined : await readTaskWorkspace(deps.workspaceLookup ?? toodoWorkspaceLookup(deps), task);
   const { home, note } = task === undefined || !read ? {} : workspaceHome(task, read);
   const { refusal, warning } = task === undefined || !read ? {} : taskRepoCheck(input, task, read, worktree);
@@ -140,7 +140,7 @@ export const placeLaunch = async (
   const plan = await planLaunch({ ...input, ...(home ? { home } : {}) }, config.placement, async (machine) => {
     const check = await checkMachine(deps.ops, config, machine);
     if (!check.verdict.ok) return check;
-    const refusal = input.review ? await reviewRefusal(deps.ops, machine) : undefined;
+    const refusal = launchReview(input) ? await reviewRefusal(deps.ops, machine) : undefined;
     if (refusal) return { ...check, verdict: { ok: false, reasons: [refusal] } };
     return { ...check, verdict: precheckSlots(config.stateDir, check, deps.clock?.now() ?? Date.now(), input.key).verdict };
   }, await placementReports(config.stateDir));
@@ -232,7 +232,9 @@ export type LaunchOutcome =
 
 /**
  * Admits a placed launch: a held machine queues it in launch-hold.json (a web-manual launch is answered held and never
- * queued: its owner starts it again); otherwise it launches there and leaves the queue. A sandbox refusal reaches the owner (its notice lines go to `err`) before it is rethrown.
+ * queued: its owner starts it again); otherwise it launches there and leaves the queue. A held task lane keeps its task
+ * and flags, not a brief: `dori launch <key> --task <id>` renders it again from the task when there is room. A held
+ * internal lane keeps its brief file, its parent task and its review profile. A sandbox refusal reaches the owner (its notice lines go to `err`) before it is rethrown.
  */
 export const admitLaunch = async (deps: FlowDeps, input: LaunchInput, placed: PlacedLaunch, err: (line: string) => void): Promise<LaunchOutcome> => {
   const { stateDir } = deps.config;
@@ -240,15 +242,18 @@ export const admitLaunch = async (deps: FlowDeps, input: LaunchInput, placed: Pl
     ? claimSlot(stateDir, placed.plan.check, input.key, deps.clock.now())
     : placed.plan.check.verdict;
   if (!verdict.ok) {
-    if (input.webManual) return { kind: "held", target: placed.target, verdict, queued: 0 };
+    if (input.kind === "manual") return { kind: "held", target: placed.target, verdict, queued: 0 };
     const repos = doneRepos(input.done);
+    const task = launchTask(input);
     const queue = enqueueLaunch(stateDir, {
-      key: input.key, title: input.title, done: input.done, brief: input.brief, queuedAt: new Date().toISOString(), reasons: [verdict.reasons.join(" | ")],
+      key: input.key, title: input.title, done: input.done, queuedAt: new Date().toISOString(), reasons: [verdict.reasons.join(" | ")],
+      ...(input.kind === "task" ? {} : { brief: input.brief }),
       ...(placed.cwd ? { cwd: placed.cwd } : {}), ...(repos.length ? { repos } : {}), ...(input.thread ? { thread: input.thread } : {}), ...(input.model ? { model: input.model } : {}),
-      ...(input.mode === "mass-ulw" ? { mode: input.mode } : {}), ...(input.task !== undefined ? { task: input.task } : {}),
+      ...(input.mode === "mass-ulw" ? { mode: input.mode } : {}), ...(task !== undefined ? { task } : {}),
+      ...(input.kind === "internal" && input.parentTask !== undefined ? { parentTask: input.parentTask } : {}),
       ...(placed.machine ? { machine: placed.machine } : {}),
       ...(input.grants?.length ? { grants: input.grants } : {}),
-      ...(input.review ? { review: true as const } : {}),
+      ...(launchReview(input) ? { review: true as const } : {}),
     });
     return { kind: "held", target: placed.target, verdict, queued: queue.length };
   }

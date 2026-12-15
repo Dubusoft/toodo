@@ -1,0 +1,68 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+
+import type { ToodoTask } from "../src/autopilot.ts";
+import { laneBriefPath } from "../src/launch.ts";
+import { doneSyntaxErrors } from "../src/signals.ts";
+import { taskLaunch, type TaskLaunchDeps } from "../src/task-launch.ts";
+import { ToodoUnreadable } from "../src/toodo-client.ts";
+import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
+
+let state: ReturnType<typeof withState>;
+beforeEach(() => { state = withState(); });
+afterEach(() => state.done());
+
+const task = (id: number, over: Partial<ToodoTask> = {}): ToodoTask => ({
+  id, workspaceId: 1, title: `Task ${id}`, description: `## Purpose\nDo ${id}.`, status: "planned", resolution: null,
+  dependsOn: [], refs: [], criteria: [{ text: "report written", kind: "manual" }], wait: null, autopilot: false,
+  dueDate: null, pausedAt: null, waitSetAt: null, ...over,
+});
+
+/** Deps whose Toodo holds `tasks` in workspace 1 with `repository`; `fail` makes every read throw. */
+const deps = (tasks: readonly ToodoTask[], repository: string | null = null, fail?: Error): TaskLaunchDeps => ({
+  ...depsFor(newWorld(), fakeClock(0), state.dir),
+  toodo: () => ({
+    task: async (id) => { if (fail) throw fail; return tasks.find((t) => t.id === id); },
+    tasksByIds: async (ids) => tasks.filter((t) => ids.includes(t.id)),
+    guidelines: async () => [],
+    workspaceRepository: async () => repository,
+  }),
+});
+
+test("a task renders its brief in memory with the policy from its refs, and nothing is written", async () => {
+  const dep = task(2, { title: "Prerequisite", status: "done", resolution: "merged" });
+  const t = task(5, { dependsOn: [2], refs: ["autoClose:machine"], description: "## Purpose\nDo 5.\n\n- deliverable: report\n" });
+  const { launch, base } = await taskLaunch(deps([t, dep]), { key: "work-5", task: 5 });
+  expect(launch).toMatchObject({ kind: "task", key: "work-5", task: 5, title: "Task 5", mode: "ulw" });
+  expect(launch.briefText).toStartWith("# Task 5 (Toodo #5)\n");
+  expect(launch.briefText).toContain("- #2 Prerequisite (done, merged)");
+  expect(launch.briefText).not.toContain("## Lane footer");
+  // Repo-less: the report is owed and is the Done; the description's deliverable line is not what decides it.
+  expect(launch.policy).toEqual({ autoClose: "machine", requiredReport: true });
+  expect(launch.done).toBe(`file ${JSON.stringify(join(state.dir, "..", "research", "work-5", "report.md"))}`);
+  expect(base).toBeUndefined();
+  expect(existsSync(laneBriefPath(state.dir, "work-5"))).toBe(false);
+});
+
+test("an issue: ref on a repo task gives ghIssue and a Done that closes the issue too", async () => {
+  const t = task(6, { refs: ["issue:acme/app#3"] });
+  const { launch, base } = await taskLaunch(deps([t], "acme/app"), { key: "work-6", task: 6, title: "Fix it" });
+  expect(launch.policy).toEqual({ ghIssue: "acme/app#3", requiredReport: false });
+  expect(launch.done).toBe("pr acme/app task/6; closed acme/app#3");
+  expect(doneSyntaxErrors(launch.done)).toEqual([]);
+  expect(launch.title).toBe("Fix it");
+  expect(base).toBe("dev");
+});
+
+test("a done, missing or unreadable task, bad refs and a missing lead file are refused, each with its next step", async () => {
+  const closed = task(7, { status: "done", resolution: "not_adopted" });
+  await expect(taskLaunch(deps([closed]), { key: "k-7", task: 7 })).rejects.toThrow("LAUNCH_TASK_CLOSED k-7: task #7 is done (not_adopted); reopen it in Toodo, or create a new task and launch with --task <its id>");
+  await expect(taskLaunch(deps([]), { key: "k-8", task: 8 })).rejects.toThrow("LAUNCH_TASK_NOT_FOUND k-8: task #8 is not in Toodo (missing or archived); create the task in Toodo and launch with --task <its id>");
+  await expect(taskLaunch(deps([], null, new ToodoUnreadable("toodo-server get_task failed")), { key: "k-9", task: 9 }))
+    .rejects.toThrow("LAUNCH_TASK_UNREADABLE k-9: task #9 could not be read from Toodo (toodo-server get_task failed); check toodo-server with dori doctor and launch again");
+  await expect(taskLaunch(deps([task(10, { refs: ["issue:#3"] })]), { key: "k-10", task: 10 })).rejects.toThrow("LAUNCH_TASK_REF_INVALID k-10: task #10's refs are not a valid contract (ref-invalid); fix the refs in Toodo and launch again");
+  const missing = join(state.dir, "briefs", "absent.png");
+  await expect(taskLaunch(deps([task(11, { description: `See ${missing}.` })]), { key: "k-11", task: 11 })).rejects.toThrow(`LAUNCH_FILE_MISSING k-11: task #11 names lead files that do not exist (${missing})`);
+  await expect(taskLaunch(deps([task(12, { description: "x".repeat(70_000) })]), { key: "k-12", task: 12 })).rejects.toThrow("LANE_FILES_LIMIT k-12: briefBytes is");
+});

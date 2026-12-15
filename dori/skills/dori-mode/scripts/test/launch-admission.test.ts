@@ -8,14 +8,14 @@ import { type ToodoTask, LAUNCH_ACTION } from "../src/autopilot.ts";
 import { judgeCandidates, liveJudgeDeps } from "../src/autopilot-cli.ts";
 import { defaultConfig } from "../src/config.ts";
 import { admissionSlots, claimSlot, importLaunchSlots, LAUNCH_SLOT_TTL_MS, type LaunchSlot, precheckSlots, readLaunchSlotRows } from "../src/launch-admission.ts";
-import type { LaunchInput } from "../src/launch.ts";
+import type { LaunchInput, TaskLaunch } from "../src/launch.ts";
 import { admitLaunch, hostSummary, LAUNCH_TASK_REPO_MISMATCH, placeLaunch, type WorkspaceLookup } from "../src/launch-service.ts";
 import { SqliteOperations, plan } from "../src/operations.ts";
 import { checkMachine, type MachineCheck, verdictLine } from "../src/placement.ts";
 import type { Lane } from "../src/registry.ts";
 import { launchQueue } from "../src/routing.ts";
 import { openStateDb } from "../src/store.ts";
-import { depsFor, fakeClock, newWorld, withState, storePath } from "./fakes.ts";
+import { depsFor, fakeClock, newWorld, withState, storePath, taskInput } from "./fakes.ts";
 import { enrollRunners } from "./runner-guard-world.ts";
 
 const T0 = Date.parse("2026-11-14T12:00:00Z");
@@ -41,11 +41,7 @@ const world = (cap = 20, maxLanes: Record<string, number> | null = { local: cap 
     guard: { ...defaultConfig("/home/test").guard, panesMax: cap },
     ...(maxLanes ? { placement: { defaultMachine: "local", fallback: [], maxLanes } } : {}),
   });
-  const input = (key: string): LaunchInput => {
-    const brief = join(state.dir, `${key}.md`);
-    writeFileSync(brief, "Do the task.\n");
-    return { key, brief, title: key, done: "closed acme/app#1" };
-  };
+  const input = (key: string): TaskLaunch => taskInput({ key, title: key, done: "closed acme/app#1", briefText: "Do the task.\n" });
   const launch = async (i: LaunchInput) => admitLaunch(deps, i, await placeLaunch(deps, i), () => {});
   return { state, w, deps, clock, input, launch };
 };
@@ -191,8 +187,9 @@ test("disabled pane cap keeps launches unlimited", async () => {
 });
 
 test("launch failure releases the slot and a later launch can claim it", async () => {
-  const h = world(3), missing = { ...h.input("missing-brief"), brief: join(h.state.dir, "absent.md") };
-  const failure = await h.launch(missing).catch((e: unknown) => e);
+  // A brief over the lane size limit fails the launch after its slot was claimed.
+  const h = world(3), oversized = { ...h.input("oversized-brief"), briefText: "x".repeat(70_000) };
+  const failure = await h.launch(oversized).catch((e: unknown) => e);
   expect(failure).toBeInstanceOf(Error);
   expect(slots(h.state.dir)).toEqual([]);
   expect((await h.launch(h.input("after-failure"))).kind).toBe("launched");
@@ -298,8 +295,10 @@ test("a launch with a task works only in its task workspace's repository", async
   expect(await h.deps.registry.read("no-repo")).toBeNull();
   // A Done line naming no repo is not checked.
   expect((await launchIn(null, { ...h.input("file-signal"), done: `file ${join(h.state.dir, "out.txt")}`, task: 9 })).kind).toBe("launched");
-  // No task, no check.
-  expect((await launchIn("acme/blog", h.input("no-task"))).kind).toBe("launched");
+  // An internal lane has no task of its own: no check.
+  const brief = join(h.state.dir, "no-task.md");
+  writeFileSync(brief, "Resolve the conflict.\n");
+  expect((await launchIn("acme/blog", { kind: "internal", internal: "merge", key: "no-task", title: "no-task", brief, done: "closed acme/app#1" })).kind).toBe("launched");
 });
 
 test("an unreadable task workspace never fails the launch and names the skipped repo check", async () => {

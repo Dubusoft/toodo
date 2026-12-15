@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { type DoriConfig, defaultConfig } from "../src/config.ts";
 import type { FlowDeps } from "../src/done-flow.ts";
 import type { LaneTaskWriter } from "../src/lane-toodo.ts";
+import type { TaskLaunch } from "../src/launch.ts";
 import type { ToodoWrite } from "../src/toodo-client.ts";
 import { Registry } from "../src/registry.ts";
 import type { Clock, Ran, Runner } from "../src/run.ts";
@@ -22,6 +23,10 @@ import { SQLITE_FILE, SqliteStore } from "../src/store.ts";
 import type { Journal } from "../src/supervise.ts";
 import type { Wake } from "../src/lead-wakes.ts";
 import { BUILT_IN, builtInTunables, type Tunables } from "../src/tunables.ts";
+
+/** A task lane launch as taskLaunch hands it to launchLane: the brief rendered in memory, the policy from the task's refs. */
+export const taskInput = (fields: Pick<TaskLaunch, "key" | "done"> & Partial<Omit<TaskLaunch, "kind">>): TaskLaunch =>
+  ({ kind: "task", title: fields.key, task: 1, briefText: "goal: do it\n", policy: { requiredReport: false }, ...fields });
 
 /** `text` as the owner sees it: without the invisible appendMarker tags (thread-followup.ts). */
 export const visible = (text: string): string => text.replace(/\u2060[\u200b\u200c]{32}\u2060/g, "");

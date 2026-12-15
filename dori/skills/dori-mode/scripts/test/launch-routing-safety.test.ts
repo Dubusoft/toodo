@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { adoptLane, launchLane, remoteRepo, type SharedThreadLane } from "../src/launch.ts";
+import { adoptLane, laneBriefPath, launchLane, remoteRepo, type SharedThreadLane, type TaskLaunch } from "../src/launch.ts";
 import { readLaneAttachmentPin, writeLaneAttachmentPin } from "../src/lane-files.ts";
 import { type LaneOps, LaneOpsError, laneOps } from "../src/lane-ops.ts";
 import { type RunnerCall, RunnerCalls, RunnerUnavailable } from "../src/runner/call.ts";
@@ -11,7 +11,8 @@ import {
   clearLaunchHold, dequeueLaunch, enqueueLaunch, launchHeld, launchQueue, launchQueueText,
   type QueuedLaunch, recordLaunchVerdict,
 } from "../src/routing.ts";
-import { depsFor, fakeClock, newWorld, withState, type World } from "./fakes.ts";
+import { depsFor, fakeClock, newWorld, taskInput, withState, type World } from "./fakes.ts";
+import { recordToodoInstall, serveToodo } from "./support/toodo-server.ts";
 
 const T0 = Date.parse("2026-01-01T12:00:00.000Z");
 let state: ReturnType<typeof withState>;
@@ -81,16 +82,14 @@ const deps = (repos: Record<string, readonly [string, string]> = {}) => {
   };
   return { ...base, ops };
 };
-const brief = () => { const b = join(state.dir, `brief-${Math.random()}.md`); writeFileSync(b, "goal\n"); return b; };
-const input = (key: string, extra: Record<string, unknown> = {}) => ({ key, title: key, brief: brief(), done: "merged acme/app#1", ...extra });
+const input = (key: string, extra: Partial<TaskLaunch> = {}) => taskInput({ key, title: key, done: "merged acme/app#1", briefText: "goal\n", ...extra });
 const tabs = () => world.ops.filter((e) => e.op === "start");
 
 test("attachment preparation refuses before reservation, start or lead brief rewrite", async () => {
   const base = deps();
-  const entry = input("bad-files", { cwd: "/scratch" });
-  writeFileSync(entry.brief, "x".repeat(70_000));
+  const entry = input("bad-files", { cwd: "/scratch", briefText: "x".repeat(70_000) });
   await expect(launchLane(base, entry)).rejects.toThrow("LANE_FILES_LIMIT bad-files:");
-  expect(readFileSync(entry.brief, "utf8")).toBe("x".repeat(70_000));
+  expect(existsSync(laneBriefPath(state.dir, "bad-files"))).toBe(false);
   expect(await base.registry.open()).toEqual([]);
   expect(tabs()).toEqual([]);
   expect(world.calls.filter((c) => c[0] === "hc")).toEqual([]);
@@ -124,8 +123,10 @@ test("local and remote launch carry the same binary attachment tree and retain l
   const base = deps(); mkdirSync(join(state.dir, "briefs"));
   const source = join(state.dir, "briefs", "data");
   writeFileSync(source, Buffer.from([0, 255]));
-  const entries = [input("payload-local", { cwd: "/scratch" }), input("payload-remote", { cwd: "/srv", machine: "box" })];
-  for (const entry of entries) { writeFileSync(entry.brief, `deliverable: report\nupdate ${source}:12`); await launchLane(base, entry); }
+  // The required report comes from the task's deliverable:report ref (the policy), never from the brief text.
+  const task = { briefText: `update ${source}:12`, policy: { requiredReport: true } };
+  const entries = [input("payload-local", { cwd: "/scratch", ...task }), input("payload-remote", { cwd: "/srv", machine: "box", ...task })];
+  for (const entry of entries) await launchLane(base, entry);
   const starts = tabs().map((e) => e.args as Parameters<LaneOps["start"]>[0]);
   expect(starts[0]!.files!.tree).toEqual(starts[1]!.files!.tree);
   expect(starts[0]!.files!.references).toEqual(starts[1]!.files!.references);
@@ -135,7 +136,7 @@ test("local and remote launch carry the same binary attachment tree and retain l
     writeLaneAttachmentPin(state.dir, entry.key, []);
   }
   for (const entry of entries) {
-    expect(readFileSync(entry.brief, "utf8")).toContain(`update ${source}:12`);
+    expect(readFileSync(laneBriefPath(state.dir, entry.key), "utf8")).toContain(`update ${source}:12`);
     expect((await base.registry.read(entry.key))?.fileRun?.requiredReport).toBe(true);
   }
 });
@@ -221,6 +222,17 @@ for (const conflict of ["key", "thread", "checkout"] as const) {
   });
 }
 
+test("a launch refused for an open lane's key leaves that lane's brief snapshot byte for byte", async () => {
+  const d = deps();
+  await launchLane(d, input("open-lane", { cwd: "/scratch", briefText: "first goal\n" }));
+  const snapshot = readFileSync(laneBriefPath(state.dir, "open-lane"));
+  expect(snapshot.toString()).toContain("first goal");
+  await expect(launchLane(d, input("open-lane", { cwd: "/scratch2", briefText: "second goal\n" }))).rejects.toThrow("lane open-lane is already registered");
+  await expect(adoptLane(d, { ...input("open-lane", { briefText: "third goal\n" }), pane: "w:p40" })).rejects.toThrow("already registered");
+  expect(readFileSync(laneBriefPath(state.dir, "open-lane")).equals(snapshot)).toBe(true);
+  expect(tabs()).toHaveLength(1);
+});
+
 test("a failed launch releases only its reservation and allows retrying the key", async () => {
   const base = deps();
   const entry = input("retry-lane", { cwd: "/scratch" });
@@ -262,15 +274,23 @@ test("a lane.start whose relay closed after sending keeps its reservation, marke
   expect(await d.registry.read("lost-lane")).toMatchObject({ status: "paused", launchReservation: expect.any(String), launchUnconfirmed: true });
 });
 
-// The CLI paths that need no host or network
+// The CLI paths that need no host or network: Toodo is a fake server the CLI reaches through its install record.
+const TODO_TASKS = [
+  { id: 7, workspaceId: 1, title: "Open work", description: "goal", status: "planned" as const, criteria: [{ text: "report written", kind: "manual" }] },
+  { id: 8, workspaceId: 1, title: "Finished work", description: "goal", status: "done" as const, resolution: "merged" },
+];
+let toodo: ReturnType<typeof serveToodo> | undefined;
+afterEach(() => { toodo?.stop(); toodo = undefined; });
 const cli = async (args: string[], held = false) => {
+  toodo ??= serveToodo(TODO_TASKS, { 1: { repository: null } });
   const proc = Bun.spawn(["bun", ...(held ? ["--preload", join(import.meta.dir, "fixtures/held-cli-preload.ts")] : []), join(import.meta.dir, "..", "src", "cli.ts"), ...args], {
-    env: { ...process.env, DORI_CONFIG: join(state.dir, "no-config.json"), DORI_STATE_DIR: state.dir, HOME: state.dir },
+    env: { ...process.env, DORI_CONFIG: join(state.dir, "no-config.json"), DORI_STATE_DIR: state.dir, ...recordToodoInstall(state.dir, toodo.port) },
     stdout: "pipe", stderr: "pipe",
   });
   const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   return { out, err, code };
 };
+const READS = ["get_task", "list_tasks", "list_guidelines", "get_workspace"];
 
 test("dori hold list prints the queue and dori hold drop removes one item", async () => {
   enqueueLaunch(state.dir, queued("lane-a"));
@@ -285,7 +305,7 @@ test("dori hold list prints the queue and dori hold drop removes one item", asyn
 });
 
 test("dori launch validates Done before a host HOLD can enqueue it", async () => {
-  const r = await cli(["launch", "bad-done", "--title", "t", "--brief", "/b.md", "--done", "just do it"], true);
+  const r = await cli(["launch", "bad-done", "--task", "7", "--done", "just do it"], true);
   expect(r.code).toBe(1);
   expect(r.err).toContain("Done line is not checkable");
   expect(launchQueue(state.dir)).toEqual([]);
@@ -294,29 +314,60 @@ test("dori launch validates Done before a host HOLD can enqueue it", async () =>
 
 test("dori launch refuses an existing key before a host HOLD can enqueue it", async () => {
   await adoptLane(deps(), { ...input("existing-lane", { cwd: "/scratch" }), pane: "w:p1" });
-  const r = await cli(["launch", "existing-lane", "--title", "t", "--brief", "/b.md", "--done", "merged acme/app#1"], true);
+  const r = await cli(["launch", "existing-lane", "--task", "7"], true);
   expect(r.code).toBe(1);
   expect(r.err).toContain("already registered");
   expect(launchQueue(state.dir)).toEqual([]);
   expect(launchHeld(state.dir)).toBe(false);
 });
 
-test("dori launch atomically queues a valid launch with its host HOLD", async () => {
-  const r = await cli(["launch", "held-lane", "--title", "t", "--brief", "/b.md", "--done", "merged acme/app#1", "--cwd", "/scratch"], true);
+test("dori launch atomically queues a valid launch with its host HOLD, keeping its task and no brief", async () => {
+  const r = await cli(["launch", "held-lane", "--task", "7", "--cwd", "/scratch"], true);
   expect(r.code).toBe(4);
   expect(launchQueue(state.dir).map((q) => q.key)).toEqual(["held-lane"]);
+  expect(launchQueue(state.dir)[0]).toMatchObject({ task: 7, title: "Open work", cwd: "/scratch" });
+  expect(launchQueue(state.dir)[0]).not.toHaveProperty("brief");
   expect(launchHeld(state.dir)).toBe(true);
+  // A held launch writes no snapshot: the launch out of the queue renders the task again.
+  expect(existsSync(laneBriefPath(state.dir, "held-lane"))).toBe(false);
 });
 
-test("a brief declaring autoClose: machine is recorded on the lane and in its footer; an unknown value is refused", async () => {
-  const declared = (text: string) => { const b = join(state.dir, `brief-${Math.random()}.md`); writeFileSync(b, text); return b; };
-  const machine = declared("goal\n\n- autoClose: machine\n");
-  const launched = await launchLane(deps(), { ...input("auto-lane"), brief: machine });
+test("dori launch refuses --brief, --workspace and a missing --task by name, and a done task, before anything is queued or written", async () => {
+  const brief = await cli(["launch", "k-lane", "--title", "t", "--brief", "/b.md", "--done", "merged acme/app#1"]);
+  expect(brief.code).toBe(1);
+  expect(brief.err).toContain("LAUNCH_BRIEF_REMOVED --brief was removed: write the work into a Toodo task and launch with --task <id>");
+  const workspace = await cli(["launch", "k-lane", "--task", "7", "--workspace", "1"]);
+  expect(workspace.code).toBe(1);
+  expect(workspace.err).toContain("LAUNCH_WORKSPACE_REMOVED --workspace was removed: create the task in its Toodo workspace and launch with --task <id>");
+  const none = await cli(["launch", "k-lane", "--title", "t", "--done", "merged acme/app#1"]);
+  expect(none.code).toBe(1);
+  expect(none.err).toContain("LAUNCH_TASK_REQUIRED k-lane: every lane works on a Toodo task; create the task in Toodo and launch with --task <id>");
+  const closed = await cli(["launch", "k-lane", "--task", "8"]);
+  expect(closed.code).toBe(1);
+  expect(closed.err).toContain("LAUNCH_TASK_CLOSED k-lane: task #8 is done (merged)");
+  const missing = await cli(["launch", "k-lane", "--task", "99"]);
+  expect(missing.code).toBe(1);
+  expect(missing.err).toContain("LAUNCH_TASK_NOT_FOUND k-lane: task #99 is not in Toodo");
+  const adopt = await cli(["adopt", "k-lane", "--pane", "w:p1", "--brief", "/b.md"]);
+  expect(adopt.code).toBe(1);
+  expect(adopt.err).toContain("LAUNCH_BRIEF_REMOVED");
+  expect(launchQueue(state.dir)).toEqual([]);
+  expect(await deps().registry.read("k-lane")).toBeNull();
+  expect(existsSync(laneBriefPath(state.dir, "k-lane"))).toBe(false);
+  // Toodo was only read: no task was created or started.
+  expect(toodo?.commands.filter((c) => !READS.includes(c))).toEqual([]);
+});
+
+test("a task lane's autoClose comes from its task's refs only: a description line declaring it changes nothing", async () => {
+  const machine = { policy: { autoClose: "machine" as const, requiredReport: false } };
+  const launched = await launchLane(deps(), input("auto-lane", machine));
   expect(launched.lane.autoClose).toBe("machine");
-  expect(readFileSync(machine, "utf8")).toContain("- autoClose: machine. When the Done signals read back live the lane closes on its own");
-  const adopted = await adoptLane(deps(), { ...input("auto-adopted", { cwd: "/scratch" }), brief: declared("autoClose: machine\n"), pane: "w:p5" });
+  expect(readFileSync(laneBriefPath(state.dir, "auto-lane"), "utf8")).toContain("- autoClose: machine. When the Done signals read back live the lane closes on its own");
+  const adopted = await adoptLane(deps(), { ...input("auto-adopted", { cwd: "/scratch", ...machine }), pane: "w:p5" });
   expect(adopted.autoClose).toBe("machine");
-  expect((await launchLane(deps(), { ...input("lead-lane", { cwd: "/scratch2" }), brief: declared("autoClose: lead\n") })).lane.autoClose).toBeUndefined();
-  await expect(launchLane(deps(), { ...input("odd-lane", { cwd: "/scratch3" }), brief: declared("autoClose: sometimes\n") })).rejects.toThrow("autoClose: sometimes");
-  expect(await deps().registry.read("odd-lane")).toBeNull();
+  // The description says autoClose: machine, the task has no autoClose: ref: the lane is the lead's to close.
+  const described = await launchLane(deps(), input("described-lane", { cwd: "/scratch2", briefText: "goal\n\n- autoClose: machine\nissue: acme/app#4\n" }));
+  expect(described.lane.autoClose).toBeUndefined();
+  expect(described.lane.ghIssue).toBeUndefined();
+  expect(await deps().registry.read("described-lane")).not.toHaveProperty("autoClose");
 });

@@ -616,6 +616,7 @@ export class ReviewGate {
       result = await this.io.launch({
         key: r.job.reviewerLaneKey, title: `review ${s.repo}#${s.prNumber}@${short(s.headSha)}`, brief: this.briefPath(r.job.reviewerLaneKey),
         cwd: r.snapshotPath, ...(author.thread ? { thread: author.thread } : {}),
+        ...((author.task ?? author.parentTask) !== undefined ? { parentTask: author.task ?? author.parentTask } : {}),
       });
     } catch (e) {
       const reason = `launch error: ${errLine(e)}`;

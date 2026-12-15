@@ -177,7 +177,7 @@ test("a lane registered on the old [REPORT] footer moves onto dori report when i
   // The brief as an older dori wrote it: its footer told the lane to type [REPORT] lines into the lead's pane.
   await Bun.write(brief, "do the thing\n\n## Lane footer (written by dori launch)\n- Report: print one line [REPORT] old-lane | <milestone|blocker|question|done> | <what, with links>, sent to pane w:lead as an argv array\n");
   await deps.registry.write(old);
-  const { lane: relaunched } = await launchLane(deps, { key: "old-lane", title: "t", brief, done: old.done, thread: old.thread, cwd: join(dir, "nogit") }, old);
+  const { lane: relaunched } = await launchLane(deps, { kind: "relaunch", key: "old-lane", title: "t", brief, done: old.done, thread: old.thread, cwd: join(dir, "nogit") }, old);
   expect(relaunched.reportVia).toBe("cli");
   const text = await Bun.file(brief).text();
   expect(text).toContain("dori report old-lane <milestone|progress|question|request|blocked>");

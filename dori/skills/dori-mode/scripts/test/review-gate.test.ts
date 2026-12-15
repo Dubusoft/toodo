@@ -809,3 +809,14 @@ describe("review fix loop: per-PR limits", () => {
     expect(h.objections.map(([k]) => k)).toEqual(["author"]);
   });
 });
+
+test("a review lane serves the author's task: the author's own task, else the task a merge-lane author serves", async () => {
+  for (const [patch, want] of [[{ task: 42 }, 42], [{ parentTask: 51 }, 51], [{}, undefined]] as const) {
+    const h = harness();
+    await h.registered;
+    const g = h.gate();
+    const res = await g.ensureJob(h.author(undefined, patch), h.pull(), await h.observe(g), h.emit);
+    expect(res.kind).toBe("started");
+    expect(h.launches[0]?.parentTask).toBe(want);
+  }
+});

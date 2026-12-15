@@ -465,7 +465,10 @@ const noPrYet = (check: Check): boolean => {
   } catch { return false; }
 };
 
-/** How an autopilot lane with no PR closes: not adopted on its conclusion, or completed on its report. */
+/** A manual task lane: launched on a Toodo task of its own, not a review lane and not a merge lane (which only records its parent task). */
+const taskLane = (lane: Lane): boolean => lane.task !== undefined && !lane.review && lane.parentTask === undefined;
+
+/** How a lane with no PR closes: not adopted on its conclusion, or completed on its report. */
 type NoPrClose = Pick<CloseOptions, "notAdopted" | "reported">;
 
 /**
@@ -482,7 +485,7 @@ const noPrClose = async (deps: FlowDeps, lane: Lane, checks: readonly Check[]): 
   const report = laneReportFile(deps.config.stateDir, lane.key);
   const close: NoPrClose | undefined = existsSync(conclusion) ? { notAdopted: { conclusion } } : existsSync(report) ? { reported: { report } } : undefined;
   if (!close) return undefined;
-  return (await withOperations(deps, async (store) => laneAttempt(store, lane.key) !== undefined)) ? close : undefined;
+  return taskLane(lane) || (await withOperations(deps, async (store) => laneAttempt(store, lane.key) !== undefined)) ? close : undefined;
 };
 
 /** The path a closed lane's receipt records under `field.key` (`notAdopted.conclusion`, `reported.report`), else undefined. */
@@ -1116,13 +1119,14 @@ export const finishClosedTask = async (deps: FlowDeps, lane: Lane): Promise<Task
   try {
     // A lane closed not adopted concludes its task with its conclusion, one closed on its report (or repo-less) finishes it
     // on that report, criterion by criterion (task-finish.ts reportFinish); the lane passed in may predate its close receipt.
-    const closed = attempt || lane.taskCreated ? ((await deps.registry.read(lane.key)) ?? lane) : undefined;
-    const notAdopted = attempt && closed ? receiptPath(closed, "notAdopted", "conclusion") : undefined;
-    const reported = attempt && closed ? receiptPath(closed, "reported", "report") !== undefined : false;
-    let read = notAdopted ? { notAdopted } : attempt && (reported || !doneRepos(lane.done).length) ? laneReport(deps, lane) : await laneMerges(deps, lane);
+    const byReport = attempt !== undefined || taskLane(lane);
+    const closed = byReport || lane.taskCreated ? ((await deps.registry.read(lane.key)) ?? lane) : undefined;
+    const notAdopted = byReport && closed ? receiptPath(closed, "notAdopted", "conclusion") : undefined;
+    const reported = byReport && closed ? receiptPath(closed, "reported", "report") !== undefined : false;
+    let read = notAdopted ? { notAdopted } : byReport && (reported || !doneRepos(lane.done).length) ? laneReport(deps, lane) : await laneMerges(deps, lane);
     // A task opened for the lane at its launch stands for that lane alone: a close with no PR at all (not cancelled)
     // finishes it on the lane's report when one is installed, else on the close note, which cites no criterion.
-    if (!attempt && closed?.taskCreated && "noPr" in read && cancelledReason(closed) === undefined) {
+    if (!byReport && closed?.taskCreated && "noPr" in read && cancelledReason(closed) === undefined) {
       const report = laneReport(deps, lane);
       read = "report" in report ? report : { closed: closeNote(closed) ?? "closed" };
     }

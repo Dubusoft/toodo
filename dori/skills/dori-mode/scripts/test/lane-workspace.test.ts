@@ -1,23 +1,30 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { FlowDeps } from "../src/done-flow.ts";
-import { laneWorkspace, LaneWorkspaceRefused, linkLaneTask } from "../src/lane-toodo.ts";
+import { startLaneTask } from "../src/lane-toodo.ts";
 import type { Lane } from "../src/registry.ts";
+import { recordToodoInstall, serveToodo } from "./support/toodo-server.ts";
 
-type Workspace = { id: number; name: string; repository: string | null; archivedAt: string | null };
+// The CLI case spawns `bun src/cli.ts`; process startup under a loaded full run outgrows bun's default 5 s.
+setDefaultTimeout(30_000);
 
-/** A fake toodo MCP endpoint answering `list_workspaces` with `workspaces` and recording every tool called. */
-const fakeToodo = (workspaces: Workspace[]) => {
+/**
+ * A fake toodo MCP endpoint holding task #42, planned until `start_task` starts it with its refs, and answering any
+ * other tool with `{ id: 99 }`; every tool called is recorded.
+ */
+const fakeMcp = () => {
   const calls: string[] = [];
+  let task = { id: 42, workspaceId: 1, title: "Research", description: "", status: "planned", resolution: null, refs: [] as string[], notes: [], criteria: [], dependsOn: [] };
   const server = Bun.serve({
     port: 0,
     async fetch(req) {
-      const rpc = await req.json() as { id: unknown; params: { name: string } };
+      const rpc = await req.json() as { id: unknown; params: { name: string; arguments?: { refs?: string[] } } };
       calls.push(rpc.params.name);
-      const value = rpc.params.name === "list_workspaces" ? workspaces : { id: 99 };
+      if (rpc.params.name === "start_task") task = { ...task, status: "in_progress", refs: [...task.refs, ...(rpc.params.arguments?.refs ?? [])] };
+      const value = rpc.params.name === "get_task" || rpc.params.name === "start_task" ? task : { id: 99 };
       return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { content: [{ type: "text", text: JSON.stringify(value) }] } });
     },
   });
@@ -33,44 +40,27 @@ beforeEach(() => {
 });
 afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
 
-const workspaces: Workspace[] = [
-  { id: 1, name: "toodo", repository: null, archivedAt: null },
-  { id: 2, name: "old", repository: "dubusoft/site", archivedAt: "2026-01-01T00:00:00Z" },
-  { id: 3, name: "site", repository: "https://github.com/dubusoft/site", archivedAt: null },
-];
-
-const depsFor = (url: string) => ({
-  config: {},
-  tunables: { toodoWriter: { url, tokenFile } },
-  registry: { patch: async () => { throw new Error("no task may be recorded"); } },
-}) as unknown as Pick<FlowDeps, "config" | "tunables" | "registry">;
-
-test("a lane without a task gets the workspace whose repository names a Done repo, or the --workspace it names", async () => {
-  const toodo = fakeToodo(workspaces);
+test("a task lane's start starts its own task and never creates one", async () => {
+  const toodo = fakeMcp();
   try {
-    const deps = depsFor(toodo.url);
-    expect(await laneWorkspace(deps, "pr dubusoft/site autopilot/1")).toBe(3);
-    expect(await laneWorkspace(deps, "file report.md", 1)).toBe(1);
-  } finally { toodo.stop(); }
-});
-
-test("no repo match and no --workspace refuses instead of taking the first workspace; an archived or unknown --workspace is refused", async () => {
-  const toodo = fakeToodo(workspaces);
-  try {
-    const deps = depsFor(toodo.url);
-    await expect(laneWorkspace(deps, "file report.md")).rejects.toThrow(LaneWorkspaceRefused);
-    await expect(laneWorkspace(deps, "pr dubusoft/other autopilot/1")).rejects.toThrow("no unarchived Toodo workspace's repository names a repo of the Done line (dubusoft/other)");
-    await expect(laneWorkspace(deps, "file report.md", 2)).rejects.toThrow("--workspace 2 is not an unarchived Toodo workspace (open: 1, 3)");
-  } finally { toodo.stop(); }
-});
-
-test("linkLaneTask creates no task when no workspace matches and says why", async () => {
-  const toodo = fakeToodo(workspaces);
-  try {
+    const deps = { tunables: { toodoWriter: { url: toodo.url, tokenFile } } } as unknown as Pick<FlowDeps, "tunables">;
     const lane = { key: "research-1", title: "Research", done: "file report.md" } as Lane;
-    const line = await linkLaneTask(depsFor(toodo.url), lane);
-    expect(line).toStartWith("LANE_TASK_LINK_FAILED research-1: ");
-    expect(line).toContain("launch with --task ID or --workspace ID");
-    expect(toodo.calls).toEqual(["list_workspaces"]);
+    await startLaneTask(deps, lane, 42);
+    expect(toodo.calls).toContain("start_task");
+    expect(toodo.calls).not.toContain("create_task");
+  } finally { toodo.stop(); }
+});
+
+test("dori launch without a task is refused before Toodo is asked, so no task is created", async () => {
+  const toodo = serveToodo([], {});
+  try {
+    const p = Bun.spawn(["bun", join(import.meta.dir, "..", "src", "cli.ts"), "launch", "research-1", "--title", "Research", "--done", "file report.md"], {
+      env: { ...process.env, DORI_CONFIG: join(dir, "no-config.json"), DORI_STATE_DIR: dir, ...recordToodoInstall(dir, toodo.port) },
+      stdout: "pipe", stderr: "pipe",
+    });
+    const [err, code] = await Promise.all([new Response(p.stderr).text(), p.exited]);
+    expect(code).toBe(1);
+    expect(err).toContain("LAUNCH_TASK_REQUIRED research-1: every lane works on a Toodo task; create the task in Toodo and launch with --task <id>");
+    expect(toodo.commands).toEqual([]);
   } finally { toodo.stop(); }
 });

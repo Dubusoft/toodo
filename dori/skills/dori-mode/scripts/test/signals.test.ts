@@ -79,8 +79,8 @@ test("a Done line with a malformed signal is refused at launch, with the reason"
   const deps = depsFor(newWorld(), fakeClock(0), state.dir);
   const bad = ["two clean QA passes", "command bun test", 'command ["bun", 3]', "file x.json sha256=abc", "url ftp://host", 'command ["x"] stdout="y"', "file a.json json:.v~1"];
   for (const done of bad) expect(doneSyntaxErrors(done)).toHaveLength(1);
-  await expect(adoptLane(deps, { key: "qa-lane", title: "qa", brief: "/b.md", done: "command bun test", pane: "w:p9" })).rejects.toBeInstanceOf(LaunchError);
-  const lane = await adoptLane(deps, { key: "qa-lane", title: "qa", brief: "/b.md", done: 'command ["bun","test"] stdout~"0 fail"; file ~/qa/report.json json:.passed=true; url http://localhost:3000/health', pane: "w:p9" });
+  await expect(adoptLane(deps, { key: "qa-lane", title: "qa", kind: "task", task: 1, briefText: "goal\n", policy: { requiredReport: false }, done: "command bun test", pane: "w:p9" })).rejects.toBeInstanceOf(LaunchError);
+  const lane = await adoptLane(deps, { key: "qa-lane", title: "qa", kind: "task", task: 1, briefText: "goal\n", policy: { requiredReport: false }, done: 'command ["bun","test"] stdout~"0 fail"; file ~/qa/report.json json:.passed=true; url http://localhost:3000/health', pane: "w:p9" });
   expect(lane.done).toContain("command");
 });
 
@@ -100,7 +100,7 @@ test("a QA-only lane's claim is re-checked at close time: the lane says done, bu
   };
   const deps = { ...fake, run, ops };
   // Adoption goes to the lane's runner (the fake facade), so the test never reaches the host's hc.
-  const lane = await adoptLane(fake, { key: "local-setup", title: "setup", brief: "/b.md", done: `command ["test","-f","${flag}"]`, pane: "w:p3", cwd: state.dir });
+  const lane = await adoptLane(fake, { key: "local-setup", title: "setup", kind: "task", task: 1, briefText: "goal\n", policy: { requiredReport: false }, done: `command ["test","-f","${flag}"]`, pane: "w:p3", cwd: state.dir });
   await claimDone(deps, lane, "I ran the setup and it works");
   // The first pass hands the claim over; its window runs from there.
   await watchTick(deps);
@@ -255,8 +255,8 @@ test("a pr Done line is accepted at launch, and a pr signal without a repo is re
   // Its own state: the earlier qa-lane already holds the fake checkout in the shared one.
   const own = withState();
   const deps = depsFor(newWorld(), fakeClock(0), own.dir);
-  await expect(adoptLane(deps, { key: "pr-lane", title: "pr", brief: "/b.md", done: "pr feat/x", pane: "w:p9" })).rejects.toBeInstanceOf(LaunchError);
-  const lane = await adoptLane(deps, { key: "pr-lane", title: "pr", brief: "/b.md", done: "pr acme/app feat/x; closed acme/app#2", pane: "w:p9" });
+  await expect(adoptLane(deps, { key: "pr-lane", title: "pr", kind: "task", task: 1, briefText: "goal\n", policy: { requiredReport: false }, done: "pr feat/x", pane: "w:p9" })).rejects.toBeInstanceOf(LaunchError);
+  const lane = await adoptLane(deps, { key: "pr-lane", title: "pr", kind: "task", task: 1, briefText: "goal\n", policy: { requiredReport: false }, done: "pr acme/app feat/x; closed acme/app#2", pane: "w:p9" });
   expect(lane.done).toBe("pr acme/app feat/x; closed acme/app#2");
   own.done();
 });

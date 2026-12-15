@@ -6,12 +6,12 @@ import { loadConfig } from "../src/config.ts";
 import { DEFAULT_EVENT_POLICY, eventClass } from "../src/event-policy.ts";
 import { routeReports } from "../src/lane-reports.ts";
 import { type LaneReportStore, putReportRows, readReportRows, SqliteLaneReports } from "../src/lane-report-store.ts";
-import { launchLane } from "../src/launch.ts";
+import { laneBriefPath, launchLane } from "../src/launch.ts";
 import { footer } from "../src/launch-footer.ts";
 import { watchTick } from "../src/done-flow.ts";
 import { type Lane, statusOf } from "../src/registry.ts";
 import { SQLITE_FILE, SqliteStore } from "../src/store.ts";
-import { depsFor, fakeClock, newWorld, withState, storePath } from "./fakes.ts";
+import { depsFor, fakeClock, newWorld, withState, storePath, taskInput } from "./fakes.ts";
 import { fakeLaneSocket } from "./fake-lane-socket.ts";
 import { BUILT_IN } from "../src/tunables.ts";
 import { type OwnerDecision } from "../src/decision-store.ts";
@@ -283,10 +283,8 @@ test("dori report: a lane sends a report for its own key only, through its runne
 const launchLocal = async (dir: string, key = "cli-lane") => {
   const world = newWorld();
   const deps = depsFor(world, fakeClock(T0), dir, { leadPane: "w:lead" });
-  const brief = join(dir, `${key}.md`);
-  await Bun.write(brief, "do the thing\n");
-  const { lane: launched } = await launchLane(deps, { key, title: "t", brief, done: "merged acme/app#1", thread: `discord:1/${key}`, cwd: join(dir, "nogit") });
-  return { lane: launched, brief: await Bun.file(brief).text() };
+  const { lane: launched } = await launchLane(deps, taskInput({ key, title: "t", briefText: "do the thing\n", done: "merged acme/app#1", thread: `discord:1/${key}`, cwd: join(dir, "nogit") }));
+  return { lane: launched, brief: await Bun.file(laneBriefPath(dir, key)).text() };
 };
 
 test("footer: every lane is told to use dori report and never a pane; a remote lane uses its runner's dori", async () => {

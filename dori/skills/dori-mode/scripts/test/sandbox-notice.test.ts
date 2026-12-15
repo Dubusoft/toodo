@@ -6,7 +6,7 @@ import { admitLaunch, type PlacedLaunch } from "../src/launch-service.ts";
 import type { ToodoPlace } from "../src/messenger/toodo-chat.ts";
 import { postSandboxNotice, postSkippedNotices } from "../src/sandbox-notice.ts";
 import type { Ran } from "../src/run.ts";
-import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
+import { depsFor, fakeClock, newWorld, taskInput, withState } from "./fakes.ts";
 
 let state: ReturnType<typeof withState>;
 beforeEach(() => { state = withState(); });
@@ -94,10 +94,8 @@ test("an autopilot launch (a task, no thread) on an unsandboxed machine posts SA
     world.startResult = { pane: "w:p3", tab: "w:t7", startup: { verdict: "ok", detail: "ready" } };
     const base = depsFor(world, fakeClock(T0), state.dir, { runners: { m2: { allowUnsandboxed: true } } });
     const deps = { ...base, tunables: { ...base.tunables, toodoWriter: { url: `http://127.0.0.1:${server.port}`, tokenFile: join(state.dir, "mcp-token") } } };
-    const brief = join(state.dir, "brief.md");
-    writeFileSync(brief, "goal: do it\n");
     // The input autopilot-executor.ts builds: the task, and no thread.
-    const input = { key: "ap-951-1", title: "t", brief, done: "closed acme/app#3", task: 951, thread: "none", machine: "m2", cwd: "/home/u/app" };
+    const input = taskInput({ key: "ap-951-1", title: "t", done: "closed acme/app#3", task: 951, thread: "none", machine: "m2", cwd: "/home/u/app" });
     const placed = { target: "m2", machine: "m2", cwd: "/home/u/app", lines: [], plan: { check: { machine: "m2", verdict: { ok: true, reasons: [] }, summary: "" } } } as unknown as PlacedLaunch;
     const out = await admitLaunch(deps, input, placed, () => {});
     expect(out.kind === "launched" && out.notes).toContain("SANDBOX_SKIPPED ap-951-1: machine m2 is opted in with runners.m2.allowUnsandboxed; this lane runs WITHOUT a sandbox");

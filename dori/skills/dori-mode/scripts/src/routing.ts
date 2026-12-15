@@ -19,14 +19,19 @@ export const canLaunch = (s: HostSample, t: GuardThresholds): LaunchVerdict => {
 
 const holdFile = (stateDir: string): string => join(stateDir, "launch-hold.json");
 
-/** A launch that `dori launch` answered HOLD for; it waits in launch-hold.json until it launches or is dropped. */
+/**
+ * A launch that `dori launch` answered HOLD for; it waits in launch-hold.json until it launches or is dropped. A task
+ * lane keeps its task and flags but no brief (it is rendered again from the task when launched); an internal lane keeps
+ * the brief file its generator wrote.
+ */
 export type QueuedLaunch = {
   /** Internal review launch, preserved while it waits for room. */
   readonly review?: true;
   readonly key: string;
   readonly title: string;
   readonly done: string;
-  readonly brief: string;
+  /** An internal lane's brief file; absent for a task lane. */
+  readonly brief?: string;
   readonly cwd?: string;
   /** owner/repo names from the Done line's merged/closed signals. */
   readonly repos?: readonly string[];
@@ -36,6 +41,8 @@ export type QueuedLaunch = {
   readonly mode?: "mass-ulw";
   /** The launch's `--task` (Toodo task id). */
   readonly task?: number;
+  /** The task an internal lane serves. */
+  readonly parentTask?: number;
   readonly machine?: string;
   /** The launch's `--grant` names. */
   readonly grants?: readonly string[];
@@ -81,9 +88,9 @@ const conforms = (value: unknown, fields: Fields): value is Record<string, unkno
 const FLAG_FIELDS: Fields = { blocked: ["boolean", false], at: ["finite", false], reasons: ["strings", false] };
 const MACHINE_FLAG_FIELDS: Fields = { ...FLAG_FIELDS, blocked: ["boolean", true] };
 const LAUNCH_FIELDS: Fields = {
-  key: ["string", true], title: ["string", true], done: ["string", true], brief: ["string", true],
+  key: ["string", true], title: ["string", true], done: ["string", true], brief: ["string", false],
   cwd: ["string", false], repos: ["strings", false], thread: ["string", false], model: ["string", false], mode: ["mass-ulw", false],
-  task: ["posint", false], machine: ["string", false], grants: ["strings", false],
+  task: ["posint", false], parentTask: ["posint", false], machine: ["string", false], grants: ["strings", false],
   queuedAt: ["string", true], reasons: ["strings", true],
 };
 
@@ -196,7 +203,7 @@ export const launchQueueText = (queue: readonly QueuedLaunch[]): string =>
       ...(q.task !== undefined ? [`task=${q.task}`] : []),
       ...(q.grants?.length ? [`grant=${q.grants.join(",")}`] : []),
       `done=${JSON.stringify(q.done)}`,
-      `brief=${q.brief}`,
+      ...(q.brief !== undefined ? [`brief=${q.brief}`] : []),
       `queued ${q.queuedAt}`,
     ].join(" ")).join("; ")} (dori hold list)`
     : "";
