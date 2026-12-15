@@ -515,6 +515,13 @@ test("a lead file the description names but cannot ship stops the task before it
   expect([h.calls.start, h.calls.admit]).toEqual([0, 0]);
 });
 
+test("an unmatched research glob in the description does not hold the task", async () => {
+  const path = join(dirname(dir), "research", "ap-999-*");
+  const h = harness(task({ description: `Use any reports at \`${path}\`.` }));
+  expect(await runExecutor(h.fresh(), [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
+  expect([h.calls.start, h.calls.admit]).toEqual([1, 1]);
+});
+
 for (const boundary of ["prepare", "reserve", "start-task", "brief", "admit", "settle"]) {
   test(`crash after ${boundary}: fresh executor resumes each effect once`, async () => {
     const h = harness(); h.crashAfter(boundary);
