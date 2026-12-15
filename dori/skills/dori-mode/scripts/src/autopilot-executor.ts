@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
 
 import { autopilotLaneKey, depSatisfied, laneKeyOf, LAUNCH_ACTION, ledgerRows, ledgerState, OWNER_REF, rearmedThrough } from "./autopilot.ts";
@@ -18,7 +18,6 @@ import { ensureRunnerSubdir } from "./runner/fs-safety.ts";
 import { runnerWorktreeRoot } from "./runner/hub.ts";
 import { laneEventsAfter } from "./runner/lanes-hub.ts";
 import { machineRunner } from "./lane-ops.ts";
-import { writeFileAtomic } from "./durable-write.ts";
 import { acquireStateLock } from "./state-lock.ts";
 import { ToodoClient, ToodoWriter } from "./toodo-client.ts";
 
@@ -42,7 +41,8 @@ import { ToodoClient, ToodoWriter } from "./toodo-client.ts";
  * missing explicit cwd, so
  * the directory is created first (parents recursively, then the leaf by ensureRunnerSubdir: idempotent, refuses a
  * symlink). No known root is review, never a launch.
- * The brief stays under stateDir: only the lead reads it; the runner writes the lane's own copy from briefText.
+ * The executor writes no brief file: the lane launches from the brief journaled at plan time (briefText), and launchLane
+ * writes the lane's snapshot once the key is reserved.
  */
 
 type Terminal = "launched" | "review" | "failed" | "ambiguous";
@@ -89,14 +89,12 @@ export type ExecutorDeps = Omit<AutopilotDeps, "toodo"> & {
   readonly admit: (input: LaunchInput, placed: PlacedLaunch) => Promise<LaunchOutcome>;
   readonly queue: () => readonly QueuedLaunch[];
   readonly dropQueued: (key: string) => void;
-  readonly writeBrief: (path: string, brief: string) => Promise<void>;
   /** Runner `label`'s reported worktree root (runner/hub.ts runnerWorktreeRoot); undefined for the local runner refuses local placement. */
   readonly worktreeRoot: (label: string) => string | undefined;
   /** Creates the empty local lane directory and its parents; an existing directory is fine. */
   readonly makeLaneDir: (path: string) => Promise<void>;
   /** Makes (or, already there, reuses) the lane's worktree of `repo` at `base` (`origin/<branch>`) on its placed machine; returns its path. */
   readonly makeWorktree: (input: LaunchInput, placed: PlacedLaunch, repo: string, base: string) => Promise<string>;
-  readonly readBrief: (path: string) => Promise<string | undefined>;
   readonly notify: (id: string, line: string) => void;
   /** The repo's real base branch and CI (readRepoFacts); absent or undefined keeps the configured merge base. */
   readonly repoFacts?: (repo: string) => Promise<RepoFacts | undefined>;
@@ -271,7 +269,7 @@ const launchReadback = async (deps: ExecutorDeps, row: Operation): Promise<Obser
 /**
  * Runs or resumes one execution. The contract is read again (guard) before each effect others can see: the reservation,
  * start-task, the thread and the launch. `prepared` means the caller read it under this same lock with only local writes
- * since, so the first check is that read. The brief is lead-local, so the check before the launch covers it too.
+ * since, so the first check is that read.
  */
 const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Promise<ExecutorResult> => {
   let data = dataOf(deps.store.get(row.id)!);
@@ -337,12 +335,6 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
     done: data.contract.done, mode: data.contract.mode, ...(data.contract.model ? { model: data.contract.model } : {}),
     ...(machine ? { machine } : {}), task: data.taskId, thread: "none",
   };
-  const briefPath = join(deps.stateDir, "autopilot", data.laneKey, "brief.md");
-  const written = await perform(deps.store, deps.now, step(row, "brief", { path: briefPath, base: data.contract.base, version: data.contract.version }),
-    async () => { await deps.writeBrief(briefPath, data.brief); return { ok: true, detail: "brief written" }; },
-    async () => (await deps.readBrief(briefPath))?.startsWith(data.brief.trimEnd()) ? "done" : "not-done");
-  if (written.op.state !== "verified") return resultOf(data, "held");
-
   const beforeLaunch = await guard(deps, row);
   if (beforeLaunch) return beforeLaunch;
   if (readPause(deps.pauseFile)) return resultOf(data, "paused");
@@ -534,7 +526,6 @@ export const liveExecutorDeps = (
     place: (input) => placeLaunch(flow, input), validate: (input) => validateLaunch(flow, input),
     admit: (input, placed) => admitLaunch(flow, input, placed, log),
     queue: () => launchQueue(flow.config.stateDir), dropQueued: (key) => { dequeueLaunch(flow.config.stateDir, key); },
-    writeBrief: async (path, brief) => { mkdirSync(dirname(path), { recursive: true }); writeFileAtomic(path, brief, 0o600); },
     // The local runner's own report first; config.worktreeRoot is the lead's fallback for that host (ci-follow.ts does the same).
     worktreeRoot: (label) => (flow.runnerWorktreeRoot ?? ((l) => runnerWorktreeRoot(flow.config.stateDir, l)))(label) || flow.config.worktreeRoot || undefined,
     makeLaneDir: async (path) => { mkdirSync(dirname(path), { recursive: true }); ensureRunnerSubdir(dirname(path), basename(path)); },
@@ -543,12 +534,6 @@ export const liveExecutorDeps = (
       log(made.line);
       if (made.installNote) log(made.installNote);
       return made.path;
-    },
-    readBrief: async (path) => {
-      try { return readFileSync(path, "utf8"); } catch (e) {
-        if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-        throw e;
-      }
     },
   };
 };
