@@ -157,7 +157,8 @@ export const USAGE = `dori <command> [options]
                                        --lane's, else the Toodo chat's default room); with no task and neither --thread nor --lane
                                        it is refused (DECISION_REFUSED no origin) unless --no-origin says the question came from
                                        no thread;
-                                       --task defaults to the ap-<task>-<n> lane's task; --nonblocking: work goes ahead on the
+                                       --task defaults to the lane's recorded task (the ap-<task>-<n> key number for older
+                                       lanes); --nonblocking: work goes ahead on the
                                        recommendation; --from-event resolves that decision event (DECISION_SOURCE_RESOLVED);
                                        --relay-to KEY: --lane KEY, and the close types --text into that lane;
                                        a bad or missing field exits 2 DECISION_REFUSED

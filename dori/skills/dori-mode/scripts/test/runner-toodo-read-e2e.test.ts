@@ -77,7 +77,7 @@ const remote = async () => {
     laneOwner: (key) => OWNERS[key],
     runnerUnsandboxed: () => false,
     granter: supervisorGranter({ store: { readAll: async () => new Map(), read: async () => "" } }),
-    toodoReader: laneToodoReader({ client: toodo.client, log }),
+    toodoReader: laneToodoReader({ client: toodo.client, taskOf: async () => undefined, log }),
     log,
   });
   const stopAccept = acceptRunners(hub, listener, { auth, log, onSecret: (label, frame, ctx) => { void handler(label, frame, ctx); } });
@@ -106,7 +106,7 @@ const local = () => {
   const toodo = toodoOf();
   const lanePath = join(tmp.dir, "local-lane.sock");
   const listener = listenUnix(lanePath);
-  const stop = serveLaneSocket(listener, { tokenFor: (key, token) => TOKENS[key] === token, toodoRead: laneToodoReader({ client: toodo.client, log: () => {} }) },
+  const stop = serveLaneSocket(listener, { tokenFor: (key, token) => TOKENS[key] === token, toodoRead: laneToodoReader({ client: toodo.client, taskOf: async () => undefined, log: () => {} }) },
     () => { throw new Error("nothing is published in this test"); }, () => {});
   cleanups.push(() => { stop(); listener.close(); });
   return { lanePath, toodo };

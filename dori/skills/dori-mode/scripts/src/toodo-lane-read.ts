@@ -8,11 +8,12 @@ import type { ToodoReadCommand } from "./toodo-client.ts";
  * a remote runner's sealed `toodo.read`. A lane never holds a Toodo token, and only the read commands below reach
  * toodo-server; Toodo writes stay with `dori report` and the supervisor.
  *
- * Scope: a lane reads through its own task, the task of its autopilot key `ap-<task>-<n>`. It may read that task, the
- * tasks it depends on or is related to (in any workspace), every task of the same workspace (`get` and `search`), and
- * that workspace's guidelines. Any other task is TOODO_LANE_OUT_OF_SCOPE, so the other workspaces (personal ones too)
- * stay closed, and a lane without a task (not an autopilot key) is TOODO_LANE_NO_TASK. A linked task outside that scope
- * shows only its id. The answer is JSON text through redactSecrets, cut at LANE_TOODO_OUTPUT_CAP bytes.
+ * Scope: a lane reads through its own task, the one its registry record names (`task`, else `parentTask`: an internal
+ * lane reads through the task of the lane it works for), else the number of an older lane's autopilot key
+ * `ap-<task>-<n>`. It may read that task, the tasks it depends on or is related to (in any workspace), every task of the
+ * same workspace (`get` and `search`), and that workspace's guidelines. Any other task is TOODO_LANE_OUT_OF_SCOPE, so
+ * the other workspaces (personal ones too) stay closed, and a lane without a task is TOODO_LANE_NO_TASK. A linked task
+ * outside that scope shows only its id. The answer is JSON text through redactSecrets, cut at LANE_TOODO_OUTPUT_CAP bytes.
  */
 
 export type LaneToodoRequest =
@@ -57,6 +58,13 @@ export const laneTaskId = (key: string): number | undefined => {
   return isId(id) ? id : undefined;
 };
 
+/** The task a lane's registry record names: its own `task`, else the `parentTask` it works for. */
+export const registryTaskOf = (registry: { read(key: string): Promise<{ readonly task?: number; readonly parentTask?: number } | null> }) =>
+  async (key: string): Promise<number | undefined> => {
+    const lane = await registry.read(key);
+    return lane?.task ?? lane?.parentTask;
+  };
+
 type Task = Record<string, unknown> & { readonly id: number; readonly workspaceId: number; readonly dependsOn: readonly number[] };
 
 class Unreadable extends Error {}
@@ -94,14 +102,19 @@ const capText = (text: string, cap: number): { text: string; truncated: boolean 
   return { text: new TextDecoder().decode(bytes.subarray(0, cap)).replace(/\uFFFD$/, ""), truncated: true };
 };
 
-export const laneToodoReader = (deps: { readonly client: () => ToodoRawReader; readonly log: (line: string) => void }): LaneToodoReader => async (key, request) => {
+export const laneToodoReader = (deps: {
+  readonly client: () => ToodoRawReader;
+  /** The lane's recorded task (registryTaskOf); undefined falls back to an `ap-<task>-<n>` key. */
+  readonly taskOf: (key: string) => Promise<number | undefined>;
+  readonly log: (line: string) => void;
+}): LaneToodoReader => async (key, request) => {
   const refuse = (code: string, detail: string): LaneToodoResult => {
     deps.log(`TOODO_LANE_READ_DENIED lane=${key} op=${request.op} code=${code}`);
     return { ok: false, code, detail };
   };
-  const ownId = laneTaskId(key);
-  if (ownId === undefined) return refuse("TOODO_LANE_NO_TASK", `${key} is not an autopilot lane (ap-<task>-<n>), so it has no Toodo task to read through`);
   try {
+    const ownId = (await deps.taskOf(key)) ?? laneTaskId(key);
+    if (ownId === undefined) return refuse("TOODO_LANE_NO_TASK", `${key} has no recorded Toodo task (dori launch --task <id> records one), so it has no task to read through`);
     const api = deps.client();
     const ownRaw = await api.raw("get_task", { id: ownId });
     if (ownRaw === undefined) return refuse("TOODO_LANE_NO_TASK", `toodo has no task #${ownId} (archived or deleted)`);

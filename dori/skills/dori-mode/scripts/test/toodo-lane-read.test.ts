@@ -2,20 +2,20 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { laneTaskId, laneToodoReader, laneToodoRequest, type LaneToodoResult } from "../src/toodo-lane-read.ts";
+import { laneTaskId, laneToodoReader, laneToodoRequest, type LaneToodoResult, registryTaskOf } from "../src/toodo-lane-read.ts";
 import { fakeToodo } from "./support/fake-toodo.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
-const setup = () => {
+const setup = (taskOf: (key: string) => Promise<number | undefined> = async () => undefined) => {
   const dir = mkdtempSync(join(tmpdir(), "toodo-lane-read-"));
   dirs.push(dir);
   const tokenFile = join(dir, "web-token");
   writeFileSync(tokenFile, "web-token-value\n");
   const toodo = fakeToodo(tokenFile);
   const logs: string[] = [];
-  return { toodo, logs, read: laneToodoReader({ client: toodo.client, log: (line) => { logs.push(line); } }) };
+  return { toodo, logs, read: laneToodoReader({ client: toodo.client, taskOf, log: (line) => { logs.push(line); } }) };
 };
 
 const json = (result: LaneToodoResult): Record<string, unknown> => {
@@ -64,6 +64,22 @@ test("a lane without a task reads nothing, and only read commands ever reach too
   expect(await s.read("ap-77-1", { op: "get" })).toMatchObject({ ok: false, code: "TOODO_LANE_NO_TASK" });
   for (const request of [{ op: "get" }, { op: "get", id: 20 }, { op: "search", query: "x" }, { op: "guidelines" }] as const) await s.read("ap-10-1", request);
   expect(new Set(s.toodo.paths)).toEqual(new Set(["/api/rpc/get_task", "/api/rpc/list_task_relations", "/api/rpc/list_tasks", "/api/rpc/list_guidelines"]));
+});
+
+test("a lane reads through the task its registry record names, else its parentTask, else its ap- key", async () => {
+  expect((json(await setup(async () => 10).read("plan-qa-1", { op: "get" })).task as { id: number }).id).toBe(10);
+  const parent = setup(registryTaskOf({ read: async () => ({ parentTask: 10 }) }));
+  expect((json(await parent.read("plan-qa-1", { op: "get" })).task as { id: number }).id).toBe(10);
+  expect((json(await setup().read("ap-10-1", { op: "get" })).task as { id: number }).id).toBe(10);
+  expect((json(await setup(async () => 12).read("ap-10-1", { op: "get" })).task as { id: number }).id).toBe(12);
+});
+
+test("a lane with no recorded task and no ap- key reads nothing, and a recorded task keeps the scope", async () => {
+  const none = await setup(registryTaskOf({ read: async () => null })).read("plan-qa-1", { op: "get" });
+  expect(none).toMatchObject({ ok: false, code: "TOODO_LANE_NO_TASK" });
+  expect(await setup(async () => 10).read("plan-qa-1", { op: "get", id: 30 })).toMatchObject({ ok: false, code: "TOODO_LANE_OUT_OF_SCOPE" });
+  expect(await setup(async () => { throw new Error("registry unreadable"); }).read("plan-qa-1", { op: "get" }))
+    .toMatchObject({ ok: false, code: "TOODO_LANE_UNREADABLE", detail: "registry unreadable" });
 });
 
 test("only the three read requests parse, and only autopilot keys name a task", () => {
