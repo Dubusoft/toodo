@@ -3,7 +3,8 @@ import { mkdtempSync, readdirSync, rmSync, readFileSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { recordOwnerAnswer } from "../src/decision-inbound.ts";
+import { decisionMain } from "../src/decision-cli.ts";
+import { recordOwnerAnswer, routeFormSubmission } from "../src/decision-inbound.ts";
 import { type OwnerDecision, readDecisions, updateDecisions } from "../src/decision-store.ts";
 import {
   answeredLine,
@@ -21,15 +22,18 @@ import {
 import {
   decisionChoicesProblem,
   inputRequestProblem,
+  interviewChoices,
   parseDecisionText,
   parseRequestText,
   serializeDecisionText,
   serializeRequestText,
   type DecisionChoices,
 } from "../src/runner/decision-text.ts";
+import { encodeFormValue } from "../src/runner/interview-form.ts";
 import { eventClass } from "../src/event-policy.ts";
 import type { ToodoWrite } from "../src/toodo-client.ts";
 import type { ToodoChat, ToodoPlace } from "../src/messenger/toodo-chat.ts";
+import { depsFor, fakeClock, newWorld } from "./fakes.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -69,6 +73,86 @@ const context = (dir: string, chat = fakeChat().chat): DecisionContext => ({
 
 const open = (ctx: DecisionContext, extra: Partial<Parameters<typeof openOwnerDecision>[1]> = {}) =>
   openOwnerDecision(ctx, { ...choices, source: "lead", ...extra });
+
+test("a lead interview holds a corrected form submission and closes without a numbered choice", async () => {
+  const state = stateDir();
+  const fake = fakeChat();
+  const notes = fakeNotes();
+  const taken: string[] = [];
+  const ctx = { ...context(state, fake.chat), taskNotes: notes.writer, receipts: {
+    ack: async (_place: string, id: string) => { taken.push(`ack ${id}`); },
+    handled: async (_place: string, id: string) => { taken.push(`handled ${id}`); },
+  } };
+  const form = interviewChoices({ path: "plans/migration.md",
+    items: ["D1", "D2", "D3"].map((id) => ({ id, question: `Question ${id}?`, details: [],
+      options: ["Keep", "Replace"], recommend: 1, allowText: true })),
+  }, choices);
+  const { decision } = await open(ctx, { ...form, task: 77 });
+  const events = new Map<string, string>();
+  const routing = { stateDir: state, store: () => { throw new Error("not a lane"); }, lanes: async () => [],
+    now: ctx.now, emit: async (id: string, text: string) => { events.set(id, text); }, log: () => {} };
+  for (const [id, text] of [["100", "Original"], ["101", "Corrected"]] as const) {
+    const result = await routeFormSubmission(routing, "toodo:thread/42", { id, content: text, attachments: [] }, {
+      messageId: decision.toodo?.message ?? 0,
+      answers: [{ item: "D1", choice: 1 }, { item: "D2", choice: 2 }, { item: "D3", text }],
+    });
+    expect(result.side).toBe("lead");
+  }
+  expect([...events.values()].at(-1)).toContain('직접 입력 "Corrected"');
+  const result = await closeOwnerDecision(ctx, decision.id, { text: "Recorded." });
+  expect(result.decision.state).toBe("closed");
+  expect(result.decision.choice).toBeUndefined();
+  expect(taken).toEqual(["ack 101", "ack 100", "handled 101"]);
+  expect(notes.notes[0]?.note).toContain('직접 입력 "Corrected"');
+});
+
+test("the lead interview CLI opens a form for two items, records it, and posts the summary in the task thread", async () => {
+  const dir = stateDir();
+  const tokenFile = join(dir, "mcp-token");
+  const path = join(dir, "plan.md");
+  writeFileSync(tokenFile, "test-mcp");
+  writeFileSync(path, ["## Decisions", ...["D1", "D2"].flatMap((id) => [
+    `### ${id}. Question ${id}?`, "1. Keep", "2. Replace", "Recommend: 1", "Reason: Less work",
+  ])].join("\n"));
+  const notes: { kind: string; body: string }[] = [];
+  const task = { id: 77, title: "Cache", workspaceId: 7, status: "in_progress", refs: [], criteria: [], notes };
+  const posts: { body: string; thread: unknown }[] = [];
+  using server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
+    if (new URL(req.url).pathname === "/api/rpc/get_task") return Response.json(task);
+    const { id, params } = await req.json() as { id: number; params: { name: string; arguments: Record<string, unknown> } };
+    const args = params.arguments;
+    let payload: unknown;
+    switch (params.name) {
+      case "list_threads": payload = [{ id: 42, status: "open", taskId: 77, awaitingAt: null }]; break;
+      case "update_thread": payload = {}; break;
+      case "get_task": payload = task; break;
+      case "add_progress_note": notes.push({ kind: String(args.kind), body: String(args.note) }); payload = task; break;
+      case "reply_in_chat": {
+        const body = String(args.body);
+        posts.push({ body, thread: args.thread_id });
+        payload = { id: posts.length, channelId: 1, threadId: args.thread_id, body, author: "agent" };
+        break;
+      }
+      default: return new Response(`Unexpected MCP tool ${params.name}`, { status: 400 });
+    }
+    return Response.json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(payload) }] } });
+  } });
+  const toodoWriter = { url: server.url.origin, tokenFile };
+  const flow = depsFor(newWorld(), fakeClock(0), dir, { toodoWriter });
+  const interview = (extra: string[] = []) => decisionMain(["interview", "--doc", path, "--task", "77", ...extra],
+    { flow: { ...flow, tunables: { ...flow.tunables, toodoEvents: { ...flow.tunables.toodoEvents, ...toodoWriter } } },
+      die: (message) => { throw new Error(message); } });
+  expect(await interview()).toBe(0);
+  expect(readDecisions(dir).decisions[0]?.form?.items.map((item) => item.id)).toEqual(["D1", "D2"]);
+  const token = encodeFormValue([{ item: "D1", choice: 1 }, { item: "D2", text: "Three days" }]);
+  expect(await interview(["--answer", `d1=@${token}`])).toBe(0);
+  expect(readFileSync(path, "utf8").match(/^결정: .+$/gm)).toEqual([
+    expect.stringMatching(/^결정: 1번 \(d1,/),
+    expect.stringMatching(/^결정: 직접 입력 \(d1, \d{4}-\d{2}-\d{2}\): Three days$/),
+  ]);
+  expect(readDecisions(dir).decisions).toMatchObject([{ id: "d1", state: "closed" }]);
+  expect(posts.at(-1)).toMatchObject({ thread: 42, body: expect.stringContaining('- D2 Question D2?: 직접 입력 "Three days" (d1)') });
+});
 
 test("decision text serializes and parses, rejecting free text and one option", () => {
   expect(parseDecisionText(serializeDecisionText(choices))).toEqual(choices);

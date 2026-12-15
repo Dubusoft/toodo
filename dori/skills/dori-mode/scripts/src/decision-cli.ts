@@ -142,7 +142,7 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
     return 0;
   }
   if (sub === "interview") {
-    const usage = "usage: dori decision interview --doc PATH (--task N | --lane KEY) [--answer dN=K]";
+    const usage = "usage: dori decision interview --doc PATH (--task N | --lane KEY) [--answer dN=K|dN=@TOKEN]";
     const parsed = (() => {
       try {
         return parseArgs({ args: subArgs, allowPositionals: false, strict: true, options: { doc: { type: "string" }, task: { type: "string" }, lane: { type: "string" }, answer: { type: "string" } } });
@@ -164,27 +164,36 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
       catch (e) { return die(`INTERVIEW_REFUSED cannot read ${path} (${e instanceof Error ? e.message : String(e)}); pass the document's path with --doc`, 2); }
     })();
     if (answer !== undefined) {
-      const m = /^(d\d{1,9})=(\d{1,2})$/i.exec(answer.trim());
-      if (!m) die(`--answer takes the answered decision and option as dN=K, got "${answer}"\n${usage}`, 2);
-      const id = (m?.[1] ?? "").toLowerCase();
-      const choice = Number(m?.[2]);
-      const applied = dd.applyInterviewAnswer(text, { decision: id, choice, date: dd.decidedDate(realClock.now()) });
+      const parsedAnswer = dd.parseInterviewAnswer(answer, realClock.now())
+        ?? die(`--answer takes dN=K for a card or dN=@TOKEN for a form\n${usage}`, 2);
+      const { decision: id, choice } = parsedAnswer;
+      const applied = dd.applyInterviewAnswer(text, parsedAnswer);
       if ("problem" in applied) return die(`INTERVIEW_REFUSED ${applied.problem}; nothing written to ${path}`, 2);
-      // The lead holds a lead decision's answer: the interview closes it with that choice (noted on the task) before going on.
+      // A form's document is written before closing its card, so a failed write cannot lock the owner's answers.
+      if (parsedAnswer.form) writeFileSync(path, applied.text);
       if (ds.readDecisions(config.stateDir).decisions.some((d) => d.id === id && d.state !== "closed")) {
         const receipts = toodoAnswerReceipts(config.stateDir, chat);
         await od.closeOwnerDecision({ ...context, receipts: { ack: (_channel, message) => receipts.ack(message), handled: receipts.handled } }, id, {
-          text: `${basename(path)}에 기록하고 다음 항목으로 넘어갑니다.`, choice,
+          text: `${basename(path)}에 기록하고 다음 항목으로 넘어갑니다.`, ...(choice === undefined ? {} : { choice }),
         }).catch((e: unknown) => { if (e instanceof ds.OwnerDecisionError) die(e.message, 1); throw e; });
         console.log(`DECISION_CLOSED ${id}`);
       }
-      writeFileSync(path, applied.text);
+      if (!parsedAnswer.form) writeFileSync(path, applied.text);
       text = applied.text;
       console.log(`INTERVIEW_RECORDED ${id} ${applied.closed.map((i) => i.id).join(",")} in ${path}`);
     }
     const items = dd.parseDecisionDoc(text);
     if (items.problems.length) die(`INTERVIEW_REFUSED ${path}: ${items.problems.join("; ")}. Fix the decision section (its form: references/scripts.md, dori report <key> interview), or ask a single decision with dori decision open --doc`, 2);
     const name = basename(path);
+    const form = dd.interviewForm(items, path);
+    if (form) {
+      if ("problem" in form) return die(`INTERVIEW_REFUSED ${path}: ${form.problem}`, 2);
+      const opened = await od.openOwnerDecision(context, { ...form, source: "lead", task, ...(laneKey ? { lane: laneKey } : {}) })
+        .catch((e: unknown) => { if (e instanceof ds.OwnerDecisionError) die(e.message, 1); throw e; });
+      console.log(`DECISION_OPENED ${opened.decision.id} ${od.decisionRef(opened.decision)}`);
+      console.log(`INTERVIEW_ASKED form ${form.form.items.length} items: once the owner submits, run the recording command in the answer`);
+      return 0;
+    }
     const next = dd.interviewQuestion(items, name);
     if (next) {
       const opened = await od.openOwnerDecision(context, { ...next.choices, source: "lead", task, ...(laneKey ? { lane: laneKey } : {}) })

@@ -62,6 +62,99 @@ export type ChoiceOf = {
   readonly key: string;
 };
 
+/** A labelled paragraph that explains a form item, such as its background or impact. */
+export type ChatFormDetail = {
+  readonly label: string;
+  readonly text: string;
+};
+
+/** One question of a form: numbered options, the suggested one (1-based), and whether a free-text answer is
+ * taken in place of an option. */
+export type ChatFormItem = {
+  /** Unique in the form, such as `D1`. */
+  readonly id: string;
+  readonly question: string;
+  readonly details: readonly ChatFormDetail[];
+  readonly options: readonly string[];
+  readonly recommend: number | null;
+  readonly allowText: boolean;
+};
+
+/** Questions the agent asks together on its message, answered in one dialog. */
+export type ChatForm = {
+  readonly title: string;
+  readonly items: readonly ChatFormItem[];
+};
+
+/** One answer on a form: the 1-based `choice` of an option, or the free `text`; never both. */
+export type ChatFormAnswer = {
+  readonly item: string;
+  readonly choice: number | null;
+  readonly text: string | null;
+};
+
+/** The form on the agent's message, with the draft people saved and their newest submission. */
+export type ChatFormState = {
+  readonly form: ChatForm;
+  readonly draft: readonly ChatFormAnswer[];
+  readonly draftAt: number | null;
+  readonly submitted: {
+    readonly at: number;
+    /** The person's message that records the submission. */
+    readonly answerId: ChatMessageId;
+    readonly answers: readonly ChatFormAnswer[];
+  } | null;
+};
+
+/** The agent's message a person's message submitted a form on, and the answers. */
+export type ChatFormOf = {
+  readonly messageId: ChatMessageId;
+  readonly answers: readonly ChatFormAnswer[];
+};
+
+/**
+ * What is wrong with `answers` to `form`, or `null` when nothing is: each must name an item of the form at
+ * most once, choose one of its options or, where the item takes it, give text; `complete` asks for an answer
+ * to every item. Returns the answers in the form's order otherwise.
+ */
+export function checkFormAnswers(
+  form: ChatForm,
+  answers: readonly ChatFormAnswer[],
+  complete: boolean,
+): { problem: string } | { answers: ChatFormAnswer[] } {
+  const byItem = new Map<string, ChatFormAnswer>();
+  for (const answer of answers) {
+    const item = form.items.find((candidate) => candidate.id === answer.item);
+    if (item === undefined) return { problem: `the form has no item ${JSON.stringify(answer.item)}` };
+    if (byItem.has(item.id)) return { problem: `item ${item.id} is answered twice; give one answer per item` };
+    if (answer.choice !== null && (answer.choice < 1 || answer.choice > item.options.length)) {
+      return { problem: `item ${item.id} has options 1 to ${item.options.length}, not ${answer.choice}` };
+    }
+    if (answer.text !== null && !item.allowText) {
+      return { problem: `item ${item.id} takes one of its options, not text` };
+    }
+    byItem.set(item.id, answer);
+  }
+  if (complete) {
+    const missing = form.items.filter((item) => !byItem.has(item.id)).map((item) => item.id);
+    if (missing.length > 0) return { problem: `every item needs an answer; ${missing.join(", ")} has none` };
+  }
+  return { answers: form.items.flatMap((item) => byItem.get(item.id) ?? []) };
+}
+
+/** The body of a person's message that submits `answers` to `form`, in the form's order: one line per item,
+ * `D1 → 2. <option>` for a choice or `D3 → "<text>"` for text, so it reads in any language. */
+export function formSummary(form: ChatForm, answers: readonly ChatFormAnswer[]): string {
+  return answers
+    .map((answer) => {
+      const item = form.items.find((candidate) => candidate.id === answer.item);
+      const given =
+        answer.choice !== null ? `${answer.choice}. ${item?.options[answer.choice - 1] ?? ""}` : `"${answer.text}"`;
+      return `${answer.item} → ${given}`;
+    })
+    .join("\n");
+}
+
 /** A file uploaded to the chat, attached to a message once it is sent with one. */
 export type ChatAttachment = {
   readonly id: ChatAttachmentId;
@@ -190,6 +283,10 @@ export type ChatMessage = {
   readonly changeable: boolean;
   /** When the agent closed the actions; a closed message takes no choice. */
   readonly actionsClosed: { readonly at: number } | null;
+  /** The form the agent asks on its message; it takes answers until the actions are closed. */
+  readonly form: ChatFormState | null;
+  /** On a person's message that submits a form: the agent's message and the answers. */
+  readonly formOf: ChatFormOf | null;
   /** On a person's message that records a choice: what it chose. */
   readonly choiceOf: ChoiceOf | null;
   readonly attachments: readonly ChatAttachment[];

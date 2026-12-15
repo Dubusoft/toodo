@@ -895,6 +895,18 @@ on `chat-changed`, and any further choice on the message is refused with HTTP 40
 `chat_actions_closed` storage failure. Without `changeable` a second choice is refused as
 before.
 
+**Forms.** `reply_in_chat` also takes a `form`, `{ "title", "items" }`, with 1 to 30
+items, each `{ "id", "question", "details", "options", "recommend", "allow_text" }`:
+questions a person answers together in one dialog of the app, each by choosing an option
+or, where `allow_text` is set, by writing an answer. The app saves the answers as a draft
+every device shares (`save_chat_form_draft`, the message's `form.draft`) and submits them
+all at once (`submit_chat_form`). A submission reaches the agent as a person's message in
+the same place, one line per item as its body and `formOf: { messageId, answers }`, each
+answer `{ item, choice, text }`; the agent's message shows it in `form.submitted`. Both
+commands announce `chat-changed`. A later submission with other answers is a new message
+that replaces it, until the agent calls `close_chat_actions` on the message, which closes
+the form as it closes actions.
+
 **Attachments.** People attach files in the app and the agent with
 `POST /mcp/attachments?name=<file name>` (the file as the body, its `Content-Type`, and the
 MCP token), each at most 25 MB. An upload returns `{ id, name, contentType, size }`, and a

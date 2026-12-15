@@ -17,6 +17,7 @@ import { PlaceHeader } from "@/components/chat/place-header";
 import { ChatSearch } from "@/components/chat/chat-search";
 import { taskName } from "@/components/chat/composer";
 import { Conversation, LoadFailed, type MessageJump } from "@/components/chat/conversation";
+import { inModal } from "@/components/chat/message-menu";
 import { settingsShown } from "@/components/settings-shown";
 import { ResizeHandle } from "@/components/resize-handle";
 import { loadMarkdown } from "@/components/task-common";
@@ -66,14 +67,6 @@ function placeOf(selection: Selection): ChatPlace {
 export function threadName(thread: Pick<ChatThread, "title" | "taskId">, tasks: readonly Task[]): string {
   const task = thread.taskId === null ? undefined : tasks.find((candidate) => candidate.id === thread.taskId);
   return task === undefined ? thread.title : taskName(task);
-}
-
-/**
- * Whether a key press comes from a modal open over the chat, such as the photo viewer. Its Escape
- * closes that modal alone, which Astryx handles on the document after the chat's handlers.
- */
-function inModal(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest("dialog[open]") !== null;
 }
 
 /**

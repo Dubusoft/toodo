@@ -12,6 +12,8 @@ import {
   type ChatAttachmentId,
   type ChatAuthor,
   type ChatChannelId,
+  type ChatForm,
+  type ChatFormAnswer,
   type ChatMessage,
   type ChatMessageId,
   type ChatPlace,
@@ -21,6 +23,8 @@ import {
   chatChannelId,
   chatMessageId,
   chatThreadId,
+  checkFormAnswers,
+  formSummary,
 } from "../domain/chat.ts";
 import type { TaskId } from "../domain/model.ts";
 import { attach } from "./chat-attachments.ts";
@@ -130,6 +134,8 @@ export interface AgentPost {
   actions: readonly ChatAction[];
   /** Whether a person may change the choice until the agent closes the actions. */
   changeable: boolean;
+  /** The questions it asks together, answered in one dialog. */
+  form: ChatForm | null;
   /** The agent's free uploads. */
   attachments: readonly ChatAttachmentId[];
 }
@@ -138,7 +144,7 @@ export interface AgentPost {
  * Stores the agent's message, with the actions it offers and its free uploads, and marks
  * the person's messages it answers handled by it, all or nothing. Without a place it goes
  * where the first message it answers is, or to the first channel. Action keys are unique
- * within the message.
+ * within the message; a form is stored as checked by the caller.
  */
 export function postAgentMessage(db: Database, post: AgentPost, at: number): ChatMessage {
   return db.transaction(() => {
@@ -162,6 +168,9 @@ export function postAgentMessage(db: Database, post: AgentPost, at: number): Cha
         [id, position, action.key, action.label, action.style],
       );
     });
+    if (post.form !== null) {
+      db.run("INSERT INTO chat_forms (message_id, form) VALUES (?1, ?2)", [id, JSON.stringify(post.form)]);
+    }
     attach(db, id, "agent", post.attachments);
     for (const answered of post.handles) {
       handle(db, { message: answered, reply: id, task: null }, at);
@@ -232,9 +241,109 @@ export function chooseChatAction(db: Database, click: ChatClick, at: number): Ch
   })();
 }
 
+/** The agent's message `id` with the form it asks, while it takes answers: not once its actions are closed. */
+function openForm(db: Database, id: ChatMessageId): ChatMessage & { form: NonNullable<ChatMessage["form"]> } {
+  const offered = agentMessage(db, id);
+  if (offered.form === null) {
+    throw new StorageError({ kind: "chat_form_not_found", message: id });
+  }
+  if (offered.actionsClosed !== null) {
+    throw new StorageError({ kind: "chat_actions_closed", message: id, at: offered.actionsClosed.at });
+  }
+  return { ...offered, form: offered.form };
+}
+
+/** `answers` in the form's order, refused unless they fit the form on message `id`. */
+function fitAnswers(
+  id: ChatMessageId,
+  form: ChatForm,
+  answers: readonly ChatFormAnswer[],
+  complete: boolean,
+): ChatFormAnswer[] {
+  const checked = checkFormAnswers(form, answers, complete);
+  if ("problem" in checked) {
+    throw new StorageError({ kind: "chat_form_answers_invalid", message: id, problem: checked.problem });
+  }
+  return checked.answers;
+}
+
 /**
- * Closes the actions of the agent's message `id`, so it takes no further choice; closing
- * them again keeps the first time.
+ * Saves `answers` (any of the form's items, one answer each) as the draft of the form on the agent's message
+ * `id`, replacing the earlier draft, while the form takes answers. Returns the agent's message.
+ */
+export function saveChatFormDraft(
+  db: Database,
+  id: ChatMessageId,
+  answers: readonly ChatFormAnswer[],
+  at: number,
+): ChatMessage {
+  return db.transaction(() => {
+    const offered = openForm(db, id);
+    const draft = fitAnswers(id, offered.form.form, answers, false);
+    db.run("UPDATE chat_forms SET draft = ?2, draft_at = ?3 WHERE message_id = ?1", [id, JSON.stringify(draft), at]);
+    return storedMessage(db, id);
+  })();
+}
+
+/** A person's submission of a form on the agent's message. */
+export interface FormSubmission {
+  /** The agent's message. */
+  message: ChatMessageId;
+  /** One answer for every item. */
+  answers: readonly ChatFormAnswer[];
+  /** Names the submission, so sending it again returns the stored one. */
+  clientId: string;
+}
+
+/** The person's message that records a form's submission, and the agent's message with the form. */
+export interface SubmittedForm {
+  answer: ChatMessage;
+  offered: ChatMessage;
+}
+
+/**
+ * Records a person's answers to every item of the form on the agent's message, as a person's message in the
+ * same place whose body sums them up (`formSummary`), so the agent receives it like any other message; the
+ * answers become the form's draft too. The form takes a new submission, which replaces the earlier one,
+ * until the agent closes the message's actions; submitting the current answers again returns their message.
+ * `submission.clientId` names the submission, so sending it again returns the stored one.
+ */
+export function submitChatForm(db: Database, submission: FormSubmission, at: number): SubmittedForm {
+  return db.transaction(() => {
+    let answerId = messageWithClientId(db, submission.clientId);
+    if (answerId === null) {
+      const offered = openForm(db, submission.message);
+      const answers = fitAnswers(submission.message, offered.form.form, submission.answers, true);
+      const stored = JSON.stringify(answers);
+      const { submitted } = offered.form;
+      if (submitted !== null && JSON.stringify(submitted.answers) === stored) {
+        return { answer: storedMessage(db, submitted.answerId), offered };
+      }
+      const body = formSummary(offered.form.form, answers);
+      answerId = insert(db, openPlace(db, messagePlace(offered)), "user", body, at);
+      setClientId(db, answerId, submission.clientId);
+      db.run("INSERT INTO chat_form_answers (answer_id, message_id, answers, at) VALUES (?1, ?2, ?3, ?4)", [
+        answerId,
+        submission.message,
+        stored,
+        at,
+      ]);
+      db.run("UPDATE chat_forms SET draft = ?2, draft_at = ?3 WHERE message_id = ?1", [submission.message, stored, at]);
+    }
+    const answer = storedMessage(db, answerId);
+    if (answer.formOf === null) {
+      throw new StorageError({
+        kind: "invalid_data",
+        reason: `client id ${debugString(submission.clientId)} names a message, not a form's answers`,
+      });
+    }
+    return { answer, offered: storedMessage(db, answer.formOf.messageId) };
+  })();
+}
+
+/**
+ * Closes the actions of the agent's message `id`, so it takes no further choice and its form no further
+ * answers; closing them again keeps the first time.
  */
 export function closeChatActions(db: Database, id: ChatMessageId, at: number): ChatMessage {
   return db.transaction(() => {
@@ -287,6 +396,9 @@ export function deleteUserMessage(db: Database, id: ChatMessageId, at: number): 
     }
     if (found.choiceOf !== null) {
       throw new StorageError({ kind: "chat_message_not_deletable", message: id, why: "choice" });
+    }
+    if (found.formOf !== null) {
+      throw new StorageError({ kind: "chat_message_not_deletable", message: id, why: "form" });
     }
     const files = db
       .query<{ file_key: string }, [number]>("SELECT file_key FROM chat_attachments WHERE message_id = ?1")

@@ -32,7 +32,13 @@ The supervisor forwards no owner answer to a lane by itself, except for one kind
 
 Status: built. The supervisor records a lane decision's target when it opens, stores answer revisions with their delivery intent (`owner-decisions.ts`), and routes each owner message to one side as below, edits and deletes included (`decision-inbound.ts`): a direct answer is queued for the lane and the lead gets `DECISION_ANSWER_DIRECT` (digest) or `DECISION_ANSWER_CORRECTED` (urgent) instead of `INBOUND`. The delivery round checks the target again right before typing (`ci-follow.ts`), and every supervisor round (`decisionDeliveryTick`) reconciles intents with the queue, keeps the owner's status line current, closes a decision on its lane's ack (`DECISION_ANSWER_ACKED`, digest), and hands an answer whose lane session went away to the lead once (`DECISION_ANSWER_UNDELIVERED`). This section is what the routing has to do, and the one place it is defined.
 
-The idea: when a lane asked the owner a question with choices and the owner answers with nothing but a choice, the answer goes to the lane through the lane message queue and the lead is not woken for it. Anything else goes to the lead, whole.
+A numbered choice or a submitted interview form can go directly to the lane that asked, through the lane message
+queue. Two or more undecided items open one form; exactly one opens a card. A form submission names its card, not the
+latest question in the thread. Its delivery lists every answer and
+includes the exact `dori report <key> interview --doc PATH --answer dN=@TOKEN` command. A resubmission before the
+lane's ack is a correction; after the ack Dori tells the owner to write any further change in the thread. If the
+lane cannot take it directly, or the lead opened the form, the lead receives `OWNER_DECISION_ANSWERED` with the
+`dori decision interview` command instead. Other answers still go to the lead.
 
 ### What is delegated
 

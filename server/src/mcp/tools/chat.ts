@@ -12,6 +12,7 @@ import {
   channel,
   channelName,
   chatActions,
+  chatForm,
   message,
   placeOf,
   searchHit,
@@ -74,19 +75,28 @@ export function replyInChat(
 ): { message: B.ChatMessage; notice: ChatNotice | null } {
   const place = placeOf(request.channel_id, request.thread_id);
   const actions = chatActions(request.actions);
+  const form = request.form === null ? null : chatForm(request.form);
   const attachments = attachmentIds(request.attachments);
   const body = bodyWithFiles(storage, request.body, attachments);
   const now = storage.now();
   const posted = posts.postAgentMessage(
     storage.db,
-    { place, body, handles: request.handles.map(chatMessageId), actions, changeable: request.changeable, attachments },
+    {
+      place,
+      body,
+      handles: request.handles.map(chatMessageId),
+      actions,
+      changeable: request.changeable,
+      form,
+      attachments,
+    },
     now,
   );
   const notice = channels.chatNotice(storage.db, posted.channelId, posted.threadId);
   return { message: message(posted, now), notice };
 }
 
-/** Closes the actions of the agent's message, so people choose no further. */
+/** Closes the actions of the agent's message, so people choose and answer its form no further. */
 export function closeChatActions(storage: Storage, request: ReturnType<typeof R.closeChatActions>): B.ChatMessage {
   const now = storage.now();
   return message(posts.closeChatActions(storage.db, chatMessageId(request.id), now), now);

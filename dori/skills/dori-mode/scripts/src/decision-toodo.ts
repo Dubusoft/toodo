@@ -20,8 +20,8 @@ const buttonLabel = (text: string): string => {
 };
 
 /** The card's buttons: one per option labelled `N. <option>`, the recommended one primary; none for a request. */
-export const toodoCardActions = (d: Pick<OwnerDecision, "id" | "kind" | "options" | "recommend">): ToodoAction[] =>
-  d.kind !== "request" && d.options.length > 0
+export const toodoCardActions = (d: Pick<OwnerDecision, "id" | "kind" | "options" | "recommend" | "form">): ToodoAction[] =>
+  d.kind !== "request" && !d.form && d.options.length > 0
     ? d.options.map((option, i) => ({ key: toodoChoiceKey(d.id, i + 1), label: buttonLabel(`${i + 1}. ${option}`), style: i + 1 === d.recommend ? "primary" : "default" }))
     : [];
 
@@ -34,8 +34,8 @@ const WAIT_LINE_MAX = 500;
  * What `d`'s thread waits on, as toodo-server keeps it (update_thread `question`, one line of whitespace collapsed),
  * so the app's Needs attention names the question whatever is posted after the card: `[결정 d1] <question>`.
  */
-export const toodoWaitLine = (d: Pick<OwnerDecision, "id" | "kind" | "question" | "interview">, home: string): string => {
-  const label = d.interview ? `인터뷰 ${d.interview.step}/${d.interview.total} ${d.id}` : `${tag(d)} ${d.id}`;
+export const toodoWaitLine = (d: Pick<OwnerDecision, "id" | "kind" | "question" | "interview" | "form">, home: string): string => {
+  const label = d.form ? `인터뷰 ${d.id}` : d.interview ? `인터뷰 ${d.interview.step}/${d.interview.total} ${d.id}` : `${tag(d)} ${d.id}`;
   const line = scrubForThread(`[${label}] ${d.question}`, home).replace(/\s+/g, " ").trim();
   return line.length <= WAIT_LINE_MAX ? line : `${line.slice(0, WAIT_LINE_MAX - 3)}...`;
 };
@@ -50,6 +50,9 @@ export const toodoWaitLine = (d: Pick<OwnerDecision, "id" | "kind" | "question" 
  * the remaining items.
  */
 export const toodoCardText = (d: OwnerDecision, home: string, title?: string): string => {
+  if (d.form) return scrubForThread(
+    `[인터뷰] ${formTitle(d, title)} · ${d.doc} · 결정 ${d.form.items.length}개\n폼을 열어 모든 항목에 답한 뒤 제출해 주세요.`, home,
+  );
   const named = d.task !== undefined && title?.trim();
   const interview = d.kind !== "request" ? d.interview : undefined;
   const head = interview ? [
@@ -83,6 +86,9 @@ export const toodoCardText = (d: OwnerDecision, home: string, title?: string): s
   ].join("\n\n"), home);
 };
 
+const formTitle = (d: OwnerDecision, title?: string): string =>
+  Array.from(title?.replace(/\s+/g, " ").trim() || (d.task !== undefined ? `Toodo #${d.task}` : d.id)).slice(0, 190).join("");
+
 /**
  * Posts `d`'s card at `place`: its text and buttons. The buttons stay changeable, so the owner may pick another option
  * until the supervisor locks the card (decision-toodo-cards.ts) once the lane acked the answer or the decision closed.
@@ -91,6 +97,13 @@ export const postToodoCard = (
   chat: Pick<ToodoChat, "reply">, place: ToodoPlace, d: OwnerDecision, home: string, title?: string,
 ): Promise<ToodoChatMessage> => {
   const actions = toodoCardActions(d);
+  if (d.form) return chat.reply(place, toodoCardText(d, home, title), [], [], [], false, {
+    title: scrubForThread(`[인터뷰] ${formTitle(d, title)}`, home),
+    items: d.form.items.map((i) => ({ ...i, question: scrubForThread(i.question, home),
+      options: i.options.map((o) => scrubForThread(o, home)),
+      details: i.details.map((detail) => ({ ...detail, text: scrubForThread(detail.text, home) })),
+    })),
+  });
   return chat.reply(place, toodoCardText(d, home, title), [], [], actions, actions.length > 0);
 };
 
@@ -185,7 +198,8 @@ export const answerTargets = (d: OwnerDecision, from: string | undefined): { rea
   // A card choice gets its own status reply rather than close receipts.
   const recorded = (d.answers ?? []).filter((a) => a.choice === undefined).map(refKey).filter(isAnswerRef);
   const fromKey = from && isAnswerRef(from) ? [from] : [];
-  const covered = [...new Set([...recorded.slice(0, 1), ...fromKey])];
+  const form = d.answers?.findLast((a) => a.form !== undefined);
+  const covered = [...new Set([...(form ? [refKey(form)] : recorded.slice(0, 1)), ...fromKey])];
   return { covered, left: [...new Set(recorded)].filter((key) => !covered.includes(key)) };
 };
 

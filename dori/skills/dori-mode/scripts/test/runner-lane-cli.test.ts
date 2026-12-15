@@ -1,4 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
+import { encodeFormValue } from "../src/runner/interview-form.ts";
+import { parseInterviewText } from "../src/runner/decision-text.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -326,44 +328,80 @@ const PLAN = [
   "## Next", "",
 ].join("\n");
 
-test("an interview asks a document's decisions one card at a time, writes each answer under its item, and ends with the summary", async () => {
+test("an interview keeps the card flow when correcting a legacy rest answer leaves exactly one item undecided", async () => {
   const dir = mkdtempSync(join(tmpdir(), "lane-interview-"));
   dirs.push(dir);
   const doc = join(dir, "plan.md");
-  writeFileSync(doc, PLAN);
+  writeFileSync(doc, PLAN
+    .replace("근거: no new service.", "근거: no new service.\n결정: 2번 (d7, 2026-12-15)")
+    .replace("의존: D1", "의존: D1\n결정: 1번 (d8, 2026-12-15)")
+    .replace("근거: fewer misses.", "근거: fewer misses.\n결정: 2번 (d8, 2026-12-15, 나머지는 추천대로)"));
   const sock = laneSocket();
   const run = async (...extra: string[]) => {
     const o = io();
     const code = await laneCliMain(["report", "lane-a", "interview", "--doc", doc, ...extra], { env, connect: sock.connect, clock: { now: () => Date.UTC(2026, 11, 15, 3), sleep: async () => {} }, ...o.deps });
     return { code, ...o, sent: sock.requests.at(-1) };
   };
-  const first = await run();
+  const first = await run("--answer", "d8=2");
   expect(first.code).toBe(0);
-  expect(first.out[1]).toStartWith("INTERVIEW_ASKED lane-a D1 1/3: ");
+  expect(first.out[0]).toBe(`INTERVIEW_RECORDED lane-a d8 D2 in ${doc}`);
+  expect(first.out[2]).toStartWith("INTERVIEW_ASKED lane-a D3 3/3: ");
   expect(first.sent?.kind).toBe("question");
-  expect(parseDecisionText(String(first.sent?.text))).toMatchObject({
-    question: "Which store should the cache use?", doc: "plan.md D1", recommend: 1, blocking: true,
-    options: ["sqlite", "redis", "나머지는 추천대로 (이 항목 포함 남은 3개)"], interview: { step: 1, total: 3, rest: 3, context: "배경: reads are slow." },
+  const card = parseDecisionText(String(first.sent?.text));
+  expect(card).toMatchObject({
+    question: "How long should entries live?", doc: "plan.md D3", recommend: 2, blocking: true,
+    options: ["a day", "a week"],
   });
-  // The owner picks 2 (against the recommendation): D2 builds on it.
-  const second = await run("--answer", "d7=2");
-  expect(second.out[0]).toBe(`INTERVIEW_RECORDED lane-a d7 D1 in ${doc}`);
-  expect(readFileSync(doc, "utf8")).toContain("근거: no new service.\n결정: 2번 (d7, 2026-12-15)\n\n### D2.");
-  expect(parseDecisionText(String(second.sent?.text))?.interview).toEqual({ step: 2, total: 3, rest: 3, context: "D1에서 2번(redis)을 골랐으므로 그것을 전제로 묻습니다." });
-  // The rest option closes D2 and D3 on their recommendations, and the summary goes out as a milestone.
-  const last = await run("--answer", "d8=3");
+  expect(card?.interview).toEqual({ step: 3, total: 3 });
+  expect(readFileSync(doc, "utf8")).not.toContain("나머지는 추천대로");
+  const last = await run("--answer", "d9=2");
   expect(last.out).toEqual([
-    `INTERVIEW_RECORDED lane-a d8 D2,D3 in ${doc}`, "LANE_REPORTED lane-a milestone (through the runner)",
+    `INTERVIEW_RECORDED lane-a d9 D3 in ${doc}`, "LANE_REPORTED lane-a milestone (through the runner)",
     "INTERVIEW_DONE lane-a plan.md 3 items: the summary goes to the task thread; apply the decisions to the plan",
   ]);
-  expect(readFileSync(doc, "utf8")).toContain("의존: D1\n결정: 1번 (d8, 2026-12-15)\n");
-  expect(readFileSync(doc, "utf8")).toContain("결정: 2번 (d8, 2026-12-15, 나머지는 추천대로)\n\n## Next");
+  expect(readFileSync(doc, "utf8")).toContain("의존: D1\n결정: 2번 (d8, 2026-12-15)\n");
+  expect(readFileSync(doc, "utf8")).toContain("결정: 2번 (d9, 2026-12-15)\n\n## Next");
   expect(last.sent).toMatchObject({ kind: "milestone", text: [
-    "[인터뷰 결과] plan.md · 항목 3개, 추천과 다른 항목 1개",
+    "[인터뷰 결과] plan.md · 항목 3개, 추천과 다른 항목 2개",
     "- D1 Which store should the cache use?: 2번 redis (d7) · 추천 1번과 다름",
-    "- D2 Where should the cache live?: 1번 beside the db (d8)",
-    "- D3 How long should entries live?: 2번 a week (d8, 나머지는 추천대로)",
+    "- D2 Where should the cache live?: 2번 in tmp (d8) · 추천 1번과 다름",
+    "- D3 How long should entries live?: 2번 a week (d9)",
   ].join("\n") });
+  expect(sock.requests).toHaveLength(2);
+});
+
+test("the lane opens one form for two undecided items and posts the mixed submission and its correction as summaries", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "lane-interview-form-"));
+  dirs.push(dir);
+  const doc = join(dir, "cache plan.md");
+  writeFileSync(doc, PLAN.replace("의존: D1", "의존: D1\n결정: 1번 (d8, 2026-12-15)"));
+  const sock = laneSocket();
+  const run = (...extra: string[]) => laneCliMain(["report", "lane-a", "interview", "--doc", doc, ...extra], {
+    env, connect: sock.connect, clock: { now: () => Date.UTC(2026, 11, 15, 12), sleep: async () => {} }, ...io().deps,
+  });
+  expect(await run()).toBe(0);
+  expect(sock.requests.map((r) => r.kind)).toEqual(["question"]);
+  const form = parseInterviewText(String(sock.requests[0]?.text))?.form;
+  expect(form?.items.map((i) => i.id)).toEqual(["D1", "D3"]);
+  expect(form).toMatchObject({
+    path: doc, items: [
+      { id: "D1", allowText: true, details: [{ label: "배경", text: "reads are slow." }, { label: "근거", text: "no new service." }] },
+      { id: "D3", allowText: true, recommend: 2 },
+    ],
+  });
+  const choice = [{ item: "D1", choice: 2 }];
+  expect(await run("--answer", `d9=@${encodeFormValue([...choice, { item: "D3", text: "three days" }])}`)).toBe(0);
+  expect(readFileSync(doc, "utf8").match(/^결정: .+$/gm)).toEqual([
+    "결정: 2번 (d9, 2026-12-15)", "결정: 1번 (d8, 2026-12-15)", "결정: 직접 입력 (d9, 2026-12-15): three days",
+  ]);
+  expect(sock.requests[1]).toMatchObject({ kind: "milestone" });
+  expect(sock.requests[1]?.text).toContain('- D3 How long should entries live?: 직접 입력 "three days" (d9) · 추천 2번과 다름');
+  expect(await run("--answer", `d9=@${encodeFormValue([...choice, { item: "D3", choice: 2 }])}`)).toBe(0);
+  expect(readFileSync(doc, "utf8").match(/^결정: .+$/gm)).toEqual([
+    "결정: 2번 (d9, 2026-12-15)", "결정: 1번 (d8, 2026-12-15)", "결정: 2번 (d9, 2026-12-15)",
+  ]);
+  expect(sock.requests[2]).toMatchObject({ kind: "milestone" });
+  expect(sock.requests[2]?.text).toContain("- D3 How long should entries live?: 2번 a week (d9)");
   expect(sock.requests).toHaveLength(3);
 });
 

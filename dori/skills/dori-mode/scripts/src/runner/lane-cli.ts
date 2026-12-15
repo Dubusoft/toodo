@@ -6,8 +6,8 @@ import { resolveToodoHome } from "../../../../../../server/src/home/root.ts";
 import { acquireSlot, pidAlive } from "../heavy-slot.ts";
 import { watchSimulators } from "../heavy-simulators.ts";
 import { sampleLoad1 } from "../host-guard.ts";
-import { applyInterviewAnswer, decidedDate, interviewQuestion, interviewSummary, parseDecisionDoc } from "./decision-doc.ts";
-import { decisionChoicesProblem, inputRequestProblem, serializeDecisionText, serializeRequestText } from "./decision-text.ts";
+import { applyInterviewAnswer, interviewForm, interviewQuestion, interviewSummary, parseDecisionDoc, parseInterviewAnswer } from "./decision-doc.ts";
+import { decisionChoicesProblem, inputRequestProblem, serializeDecisionText, serializeInterviewText, serializeRequestText } from "./decision-text.ts";
 import { isReportKind } from "./report-kinds.ts";
 import { laneSecretExec, SECRET_NAMES_ENV, type ExecGrant } from "./lane-secret-exec.ts";
 import { realClock, run as realRun, type Clock, type Runner } from "../run.ts";
@@ -182,10 +182,10 @@ const LANE_HELP: Record<(typeof LANE_CLI_COMMANDS)[number], string> = {
     "  or a file: --secret NAME names it, the owner enters it in Toodo Settings > Dori > Details > Work secret keys under NAME,",
     "  and the lane uses it only through dori secret exec -- <command>; a request naming one without --secret is refused.",
     "  --file <path> is only for a non-secret file the owner gives, and cannot go with --secret",
-    "  interview asks the owner a document's decisions one card at a time (2 or more items in its decision section: a heading",
+    "  interview asks the owner a document's decisions (2 or more items in its decision section: a heading",
     "  naming 결정, then per item a heading `### D1. <question>` with numbered options, `추천: N`, `근거: ...` and optional",
-    "  `배경:`, `영향:`, `의존: D1`). It opens the next undecided item; once its answer reaches you, run it again with",
-    "  --answer dN=K: it writes `결정: K번 (dN, date)` under the item and opens the next, and after the last posts the summary",
+    "  `배경:`, `영향:`, `의존: D1`). It opens one form for 2 or more undecided items, or a card for exactly one.",
+    "  Record the reply with --answer dN=@TOKEN (form) or --answer dN=K (card). The last answer posts the summary.",
     "usage: dori report ack <id>",
   ].join("\n"),
   "claim-done": CLAIM_DONE_USAGE,
@@ -363,20 +363,19 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
   }
   if (isInterview) {
     const { doc, answer, ...others } = parsed.values;
-    if (!doc || Object.values(others).some((v) => v !== undefined)) { deps.err("usage: dori report <key> interview --doc <path> [--answer dN=K] (no other options)"); return 2; }
+    if (!doc || Object.values(others).some((v) => v !== undefined)) { deps.err("usage: dori report <key> interview --doc <path> [--answer dN=K|dN=@TOKEN] (no other options)"); return 2; }
     // The interview's state is the document: its 결정 lines say which items are answered (decision-doc.ts).
     let text: string;
     try { text = (deps.readFile ?? ((p: string) => readFileSync(p, "utf8")))(doc); }
     catch (e) { deps.err(`INTERVIEW_REFUSED cannot read ${doc} (${e instanceof Error ? e.message : String(e)}); pass the document's path with --doc`); return 2; }
     if (answer !== undefined) {
-      const m = /^(d\d{1,9})=(\d{1,2})$/i.exec(answer.trim());
-      if (!m) { deps.err(`usage: --answer takes the answered decision and option as dN=K (from "[dori] Owner answered dN ...: K. ..."), got "${answer}"`); return 2; }
-      const decision = (m[1] as string).toLowerCase();
-      const applied = applyInterviewAnswer(text, { decision, choice: Number(m[2]), date: decidedDate((deps.clock ?? realClock).now()) });
+      const parsedAnswer = parseInterviewAnswer(answer, (deps.clock ?? realClock).now());
+      if (!parsedAnswer) { deps.err("usage: --answer takes dN=K for a card or dN=@TOKEN for a form"); return 2; }
+      const applied = applyInterviewAnswer(text, parsedAnswer);
       if ("problem" in applied) { deps.err(`INTERVIEW_REFUSED ${applied.problem}; nothing written to ${doc}`); return 2; }
       (deps.writeFile ?? ((p: string, t: string) => writeFileSync(p, t)))(doc, applied.text);
       text = applied.text;
-      deps.out(`INTERVIEW_RECORDED ${key} ${decision} ${applied.closed.map((i) => i.id).join(",")} in ${doc}`);
+      deps.out(`INTERVIEW_RECORDED ${key} ${parsedAnswer.decision} ${applied.closed.map((i) => i.id).join(",")} in ${doc}`);
     }
     const items = parseDecisionDoc(text);
     if (items.problems.length) {
@@ -384,6 +383,14 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
       return 2;
     }
     const name = basename(doc);
+    const form = interviewForm(items, doc);
+    if (form) {
+      if ("problem" in form) { deps.err(`INTERVIEW_REFUSED ${doc}: ${form.problem}`); return 2; }
+      return send({ kind: "question", text: serializeInterviewText(form) }, () => {
+        deps.out(`LANE_REPORTED ${key} question (through the runner)`);
+        deps.out(`INTERVIEW_ASKED ${key} form ${form.form.items.length} items: park on the answer, then run the recording command it gives you`);
+      });
+    }
     const next = interviewQuestion(items, name);
     if (next) {
       const step = next.choices.interview;

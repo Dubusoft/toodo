@@ -13,6 +13,7 @@ import {
   type ChatChannel,
   type ChatChannelEdit,
   type ChatChannelId,
+  type ChatFormAnswer,
   type ChatMessage,
   type ChatMessageId,
   type ChatPlace,
@@ -294,6 +295,32 @@ export function useChooseChatAction() {
   return useMutation({
     mutationFn: ({ messageId, key, clientId }: { messageId: ChatMessageId; key: string; clientId: string }) =>
       unwrap(commands.chooseChatAction(messageId, key, clientId)),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.chat }),
+  });
+}
+
+/**
+ * Saves the answers given so far on the form of the agent's message as its draft, replacing the earlier one, so
+ * every device opens the form with them.
+ */
+export function useSaveChatFormDraft() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ messageId, answers }: { messageId: ChatMessageId; answers: ChatFormAnswer[] }) =>
+      unwrap(commands.saveChatFormDraft(messageId, answers)),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.chat }),
+  });
+}
+
+/**
+ * Submits an answer to every item of the form on the agent's message, which the agent receives as the person's
+ * message; `clientId` names the submission, so a retry stores it once.
+ */
+export function useSubmitChatForm() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ messageId, answers, clientId }: { messageId: ChatMessageId; answers: ChatFormAnswer[]; clientId: string }) =>
+      unwrap(commands.submitChatForm(messageId, answers, clientId)),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.chat }),
   });
 }

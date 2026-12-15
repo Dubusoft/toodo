@@ -361,7 +361,7 @@
   },
   {
     "name": "close_chat_actions",
-    "description": "Close the actions of your chat message by ID once you acted on the choice, so people can no longer choose or change it; the app shows the choice as applied. Closing again keeps the first time. Returns the message with actionsClosed {at}.",
+    "description": "Close the actions of your chat message by ID once you acted on the choice, so people can no longer choose or change it, nor answer its form; the app shows the choice as applied. Closing again keeps the first time. Returns the message with actionsClosed {at}.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1837,7 +1837,7 @@
   },
   {
     "name": "reply_in_chat",
-    "description": "Post a message to the people in the Toodo app chat; they get it at once and as a push notification unless its channel's notifications are off. handles lists the IDs of their messages it answers, which are marked handled by it. channel_id or thread_id (an open thread) says where to post; without them it goes where the first answered message is, else to the first channel. actions adds up to 10 buttons ({key, label, style default|primary|danger}); a person may choose one, which take_pending then returns as their message with choiceOf. With changeable true a person may change the choice until you call close_chat_actions; each change reaches you as a new choice message. attachments lists files you uploaded with POST /mcp/attachments?name=<file name> (the raw bytes as the body, Content-Type set, same bearer token; it returns the attachment with its id). Returns the posted message. Write msg:<id> in text to link an earlier message (its message ID) in the app; #N stays a task number.",
+    "description": "Post a message to the people in the Toodo app chat; they get it at once and as a push notification unless its channel's notifications are off. handles lists the IDs of their messages it answers, which are marked handled by it. channel_id or thread_id (an open thread) says where to post; without them it goes where the first answered message is, else to the first channel. actions adds up to 10 buttons ({key, label, style default|primary|danger}); a person may choose one, which take_pending then returns as their message with choiceOf. With changeable true a person may change the choice until you call close_chat_actions; each change reaches you as a new choice message. form asks several questions in one dialog; the person's answers come back from take_pending as their message with formOf. attachments lists files you uploaded with POST /mcp/attachments?name=<file name> (the raw bytes as the body, Content-Type set, same bearer token; it returns the attachment with its id). Returns the posted message. Write msg:<id> in text to link an earlier message (its message ID) in the app; #N stays a task number.",
     "inputSchema": {
       "$defs": {
         "ChatAction": {
@@ -1871,6 +1871,96 @@
             "danger"
           ],
           "type": "string"
+        },
+        "ChatForm": {
+          "additionalProperties": false,
+          "description": "Questions asked together on the agent's message, answered in one dialog with a tab per item.",
+          "properties": {
+            "items": {
+              "description": "1 to 30 items, in the order they are asked.",
+              "items": {
+                "$ref": "#/$defs/ChatFormItem"
+              },
+              "type": "array"
+            },
+            "title": {
+              "description": "What the form is about, one line of up to 200 characters; shown on its card and dialog.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "title",
+            "items"
+          ],
+          "type": "object"
+        },
+        "ChatFormDetail": {
+          "additionalProperties": false,
+          "description": "A labelled paragraph that explains an item, such as its background or impact.",
+          "properties": {
+            "label": {
+              "description": "One line of up to 40 characters.",
+              "type": "string"
+            },
+            "text": {
+              "description": "Up to 1000 characters.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "label",
+            "text"
+          ],
+          "type": "object"
+        },
+        "ChatFormItem": {
+          "additionalProperties": false,
+          "description": "One question of a form.",
+          "properties": {
+            "allow_text": {
+              "default": false,
+              "description": "true takes a free-text answer in place of an option.",
+              "type": "boolean"
+            },
+            "details": {
+              "default": [],
+              "description": "Up to 6 labelled paragraphs shown under the question.",
+              "items": {
+                "$ref": "#/$defs/ChatFormDetail"
+              },
+              "type": "array"
+            },
+            "id": {
+              "description": "Unique in the form, e.g. `D1`: 1 to 16 letters, digits, `_`, or `-`. Answers name the item by it.",
+              "type": "string"
+            },
+            "options": {
+              "description": "1 to 9 options, each one line of up to 200 characters; answers choose them by number from 1.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "question": {
+              "description": "Up to 300 characters.",
+              "type": "string"
+            },
+            "recommend": {
+              "default": null,
+              "description": "The suggested option, numbered from 1.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "question",
+            "options"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1912,6 +2002,18 @@
             "string",
             "null"
           ]
+        },
+        "form": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatForm"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Questions to ask together: the app shows one card that opens a dialog with a tab per item, saves people's drafts, and submits every answer at once. You receive a submission from take_pending as their message with formOf {messageId, answers: [{item, choice, text}]} (choice numbered from 1, or text); a later submission corrects it. Close the form with close_chat_actions once you acted on the answers."
         },
         "handles": {
           "default": [],
@@ -2329,7 +2431,7 @@
   },
   {
     "name": "take_pending",
-    "description": "Take the chat messages people sent in the Toodo app that you have not received yet, oldest first, and mark them received, so the next call returns only newer ones. Then ack_chat them, answer with reply_in_chat (handles marks them handled), or mark_chat_handled them with the task you made. A message not handled within 10 minutes shows overdue. A message with choiceOf records a person's click on an action of your message (choiceOf.messageId, choiceOf.key; the body is the action's label). Files on a message are listed in attachments; read each with GET /mcp/attachments/<id> on this server and the same bearer token.",
+    "description": "Take the chat messages people sent in the Toodo app that you have not received yet, oldest first, and mark them received, so the next call returns only newer ones. Then ack_chat them, answer with reply_in_chat (handles marks them handled), or mark_chat_handled them with the task you made. A message not handled within 10 minutes shows overdue. A message with choiceOf records a person's click on an action of your message (choiceOf.messageId, choiceOf.key; the body is the action's label). A message with formOf records a person's answers to the form on your message (formOf.messageId, formOf.answers [{item, choice, text}], choice numbered from 1 or text; the body sums them up); a later one corrects it. Files on a message are listed in attachments; read each with GET /mcp/attachments/<id> on this server and the same bearer token.",
     "inputSchema": {
       "properties": {},
       "type": "object"

@@ -1,14 +1,19 @@
 import { oneLine } from "../line-text.ts";
 import {
   DECISION_CONTEXT_MAX, DECISION_OPTION_MAX, DECISION_OPTIONS_MAX, DECISION_OPTIONS_MIN, DECISION_QUESTION_MAX, DECISION_REASON_MAX,
-  type DecisionChoices,
+  interviewChoices, type DecisionChoices, type InterviewChoices,
 } from "./decision-text.ts";
+import {
+  decodeFormValue, formAnswerFits, formTextLine, INTERVIEW_FORM_MAX_ITEMS, INTERVIEW_FORM_MIN_ITEMS,
+  parseFormAnswers, type FormAnswer,
+} from "./interview-form.ts";
+import { basename } from "node:path";
 
 /*
  * A decision interview (`dori report <key> interview --doc <path>`, the lead's `dori decision interview`): the owner
  * decisions a plan or design document lists are read from its decision section by parsing, never by a model's summary,
- * and asked one card at a time. The document itself holds the interview's state: an answered item carries a
- * `결정: K번 (dN, YYYY-MM-DD)` line, and the next card is the first item without one.
+ * and asked as one form or as individual cards. The document itself holds the interview's state: an answered item
+ * carries a `결정:` line naming the decision that answered it.
  *
  * ```
  * ## 결정 사항            (any heading naming 결정 or Decisions)
@@ -28,6 +33,7 @@ import {
 
 export type DocDecided = {
   readonly choice: number;
+  readonly text?: string;
   /** The decision id that answered it (`d42`), or `리드` for an item the lead settled in the document. */
   readonly by: string;
   readonly date?: string;
@@ -64,6 +70,7 @@ const ITEM = /^([A-Z]{1,3}\d{1,3})[.:)]?\s+(.+)$/;
 const FIELD = /^\s*(?:[-*]\s+)?(배경|background|추천|recommend(?:ation)?|근거|reason|영향|impact|의존|depends(?: on)?|결정|decided)\s*[:：]\s*(.*)$/i;
 const OPTION = /^\s*(\d{1,2})[.)]\s+(.+)$/;
 const DECIDED = /^(\d{1,2})번 \((d\d{1,9}|리드)(?:, (\d{4}-\d{2}-\d{2}))?(, 나머지는 추천대로)?\)\s*$/;
+const DECIDED_TEXT = /^직접 입력 \((d\d{1,9}), (\d{4}-\d{2}-\d{2})\): (.+)$/;
 
 const KEYS: Record<string, "background" | "recommend" | "reason" | "impact" | "depends" | "decided"> = {
   배경: "background", background: "background", 추천: "recommend", recommend: "recommend", recommendation: "recommend",
@@ -84,7 +91,8 @@ export const decidedDate = (now: number): string => {
 
 /** The `결정:` line dori writes under an answered item. */
 export const decidedLine = (d: DocDecided): string =>
-  `결정: ${d.choice}번 (${d.by}${d.date ? `, ${d.date}` : ""}${d.rest ? `, ${REST_LABEL}` : ""})`;
+  d.text !== undefined ? `결정: 직접 입력 (${d.by}, ${d.date}): ${formTextLine(d.text)}`
+    : `결정: ${d.choice}번 (${d.by}${d.date ? `, ${d.date}` : ""}${d.rest ? `, ${REST_LABEL}` : ""})`;
 
 const itemProblems = (item: DocItem): string[] => {
   const p: string[] = [];
@@ -96,7 +104,7 @@ const itemProblems = (item: DocItem): string[] => {
   if (item.recommend === undefined || item.recommend < 1 || item.recommend > item.options.length) p.push(`${at}: needs a line "추천: N" naming one of its options`);
   if (!item.reason) p.push(`${at}: needs a line "근거: <why the recommendation>"`);
   else if (item.reason.length > DECISION_REASON_MAX) p.push(`${at}: 근거 is longer than ${DECISION_REASON_MAX} characters`);
-  if (item.decided && (item.decided.choice < 1 || item.decided.choice > item.options.length)) p.push(`${at}: its 결정 line names option ${item.decided.choice}, which it does not have`);
+  if (item.decided && item.decided.text === undefined && (item.decided.choice < 1 || item.decided.choice > item.options.length)) p.push(`${at}: its 결정 line names option ${item.decided.choice}, which it does not have`);
   return p;
 };
 
@@ -144,8 +152,10 @@ export const parseDecisionDoc = (text: string): DecisionDoc => {
         const value = oneLine(f[2] as string);
         if (key === "decided") {
           const d = DECIDED.exec(value);
-          if (!d) problems.push(`${h.id}: its 결정 line "${value}" is not in dori's form "결정: K번 (dN, YYYY-MM-DD)"`);
-          else decided = { choice: Number(d[1]), by: d[2] as string, ...(d[3] ? { date: d[3] } : {}), rest: d[4] !== undefined };
+          const free = DECIDED_TEXT.exec((f[2] ?? "").trim());
+          if (d) decided = { choice: Number(d[1]), by: d[2] as string, ...(d[3] ? { date: d[3] } : {}), rest: d[4] !== undefined };
+          else if (free?.[1] && free[2] && free[3]) decided = { choice: 0, by: free[1], date: free[2], text: free[3], rest: false };
+          else problems.push(`${h.id}: its decision line "${value}" is not in dori's numbered or free-text format`);
         } else if (key) fields[key] = value;
         continue;
       }
@@ -192,6 +202,24 @@ export const interviewOrder = (items: readonly DocItem[]): DocItem[] => {
 const optionText = (item: DocItem, choice: number): string => item.options[choice - 1] ?? "";
 const cutTo = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max - 3)}...`);
 
+/** Groups all remaining items when there are enough to use a form instead of cards. */
+export const interviewForm = (parsed: DecisionDoc, path: string): InterviewChoices | { readonly problem: string } | undefined => {
+  const order = interviewOrder(parsed.items);
+  if (order.length < INTERVIEW_FORM_MIN_ITEMS) return undefined;
+  if (order.length > INTERVIEW_FORM_MAX_ITEMS) return { problem: `an interview form takes at most ${INTERVIEW_FORM_MAX_ITEMS} undecided items` };
+  if (/[\r\n\0]/.test(path)) return { problem: "the document path must be on one line" };
+  const name = basename(path);
+  const items = order.map((item) => ({
+    id: item.id, question: item.question, options: [...item.options], recommend: item.recommend ?? null, allowText: true,
+    details: Object.entries({ 배경: item.background, 근거: item.reason, 영향: item.impact, 의존: item.depends.join(", ") })
+      .flatMap(([label, text]) => text ? [{ label, text: cutTo(text, 1000) }] : []),
+  }));
+  return interviewChoices({ path, items }, {
+    question: cutTo(`${name}의 결정 ${items.length}개를 어떻게 정할까요?`, DECISION_QUESTION_MAX),
+    waiting: cutTo(`인터뷰 응답(${name})`, 300),
+  });
+};
+
 /**
  * The card for the interview's next item (the first of interviewOrder), or undefined when every item is decided. `doc`
  * names the document on the card (its file name). The card's last option takes the recommendation for this and every
@@ -205,7 +233,10 @@ export const interviewQuestion = (parsed: DecisionDoc, doc: string): { readonly 
   const byId = new Map(parsed.items.map((i) => [i.id, i]));
   const builds = item.depends.flatMap((id) => {
     const dep = byId.get(id);
-    return dep?.decided ? [`${id}에서 ${dep.decided.choice}번(${cutTo(optionText(dep, dep.decided.choice), 60)})을 골랐으므로 그것을 전제로 묻습니다.`] : [];
+    if (!dep?.decided) return [];
+    const d = dep.decided;
+    const picked = d.text !== undefined ? `직접 입력(${cutTo(d.text, 60)})` : `${d.choice}번(${cutTo(optionText(dep, d.choice), 60)})`;
+    return [`${id}에서 ${picked}을 골랐으므로 그것을 전제로 묻습니다.`];
   });
   const context = oneLine([...builds, item.background ? `배경: ${item.background}` : "", item.impact ? `영향: ${item.impact}` : ""].filter(Boolean).join(" "));
   const rest = order.length > 1 ? item.options.length + 1 : undefined;
@@ -227,7 +258,21 @@ export const interviewQuestion = (parsed: DecisionDoc, doc: string): { readonly 
   };
 };
 
-export type InterviewAnswer = { readonly decision: string; readonly choice: number; readonly date: string };
+export type InterviewAnswer = { readonly decision: string; readonly date: string } & (
+  | { readonly choice: number; readonly form?: never }
+  | { readonly form: readonly FormAnswer[]; readonly choice?: never }
+);
+
+export const parseInterviewAnswer = (arg: string, now: number): InterviewAnswer | undefined => {
+  const match = /^(d\d{1,9})=(\d{1,2}|@[A-Za-z0-9_-]+)$/i.exec(arg.trim());
+  if (!match?.[1] || !match[2]) return undefined;
+  const decision = match[1].toLowerCase();
+  const date = decidedDate(now);
+  const value = match[2];
+  if (!value.startsWith("@")) return { decision, date, choice: Number(value) };
+  const form = parseFormAnswers(decodeFormValue(value.slice(1)));
+  return form && form.length >= INTERVIEW_FORM_MIN_ITEMS ? { decision, date, form } : undefined;
+};
 
 /**
  * `text` with the owner's answer written in: decision `decision` answered the interview's next item (or, when a
@@ -242,16 +287,31 @@ export const applyInterviewAnswer = (text: string, answer: InterviewAnswer): { r
   // A correction reopens what the earlier answer closed, so it is asked from the item that answer's card asked.
   const reopened = parsed.items.map((i) => (earlier.includes(i) ? { ...i, decided: undefined } : i));
   const order = interviewOrder(reopened);
-  const target = earlier.length ? reopened.find((i) => i.id === earlier.find((e) => !e.decided?.rest)?.id) ?? order[0] : order[0];
-  if (!target) return { problem: "every item is already decided" };
-  const rest = order.length > 1 ? target.options.length + 1 : undefined;
-  if (!Number.isInteger(answer.choice) || answer.choice < 1 || answer.choice > (rest ?? target.options.length)) {
-    return { problem: `${target.id} takes 1-${rest ?? target.options.length}, got ${answer.choice}` };
-  }
+  const marker = { by: answer.decision, date: answer.date, rest: false };
   const writes = new Map<string, DocDecided>();
-  if (answer.choice === rest) {
-    for (const item of order) writes.set(item.id, { choice: item.recommend ?? 1, by: answer.decision, date: answer.date, rest: item.id !== target.id });
-  } else writes.set(target.id, { choice: answer.choice, by: answer.decision, date: answer.date, rest: false });
+  if (answer.form) {
+    if (earlier.length && (answer.form.length !== earlier.length || earlier.some((i) => !answer.form.some((a) => a.item === i.id)))) {
+      return { problem: `a correction to ${answer.decision} must answer the same items` };
+    }
+    for (const submitted of answer.form) {
+      const item = order.find((i) => i.id === submitted.item);
+      if (!item || !formAnswerFits(submitted, { options: [...item.options], allowText: true })) {
+        return { problem: `answer for ${submitted.item} does not fit an open item` };
+      }
+      writes.set(item.id, submitted.choice === undefined ? { ...marker, choice: 0, text: submitted.text }
+        : { ...marker, choice: submitted.choice });
+    }
+  } else {
+    const target = earlier.length ? reopened.find((i) => i.id === earlier.find((e) => !e.decided?.rest)?.id) ?? order[0] : order[0];
+    if (!target) return { problem: "every item is already decided" };
+    const rest = order.length > 1 ? target.options.length + 1 : undefined;
+    if (!Number.isInteger(answer.choice) || answer.choice < 1 || answer.choice > (rest ?? target.options.length)) {
+      return { problem: `${target.id} takes 1-${rest ?? target.options.length}, got ${answer.choice}` };
+    }
+    if (answer.choice === rest) {
+      for (const item of order) writes.set(item.id, { ...marker, choice: item.recommend ?? 1, rest: item.id !== target.id });
+    } else writes.set(target.id, { ...marker, choice: answer.choice });
+  }
   const lines = text.split("\n");
   // From the bottom up, so earlier indexes stay valid.
   for (const item of [...reopened].sort((a, b) => b.head - a.head)) {
@@ -281,7 +341,8 @@ export const interviewSummary = (parsed: DecisionDoc, doc: string): string | und
     `${SUMMARY_HEAD} ${doc} · 항목 ${parsed.items.length}개, 추천과 다른 항목 ${parsed.items.filter(differs).length}개`,
     ...parsed.items.map((i) => {
       const d = i.decided as DocDecided;
-      return `- ${i.id} ${cutTo(i.question, 120)}: ${d.choice}번 ${cutTo(optionText(i, d.choice), 80)} (${d.by}${d.rest ? `, ${REST_LABEL}` : ""})${differs(i) ? ` · 추천 ${i.recommend}번과 다름` : ""}`;
+      const picked = d.text !== undefined ? `직접 입력 ${JSON.stringify(d.text)}` : `${d.choice}번 ${cutTo(optionText(i, d.choice), 80)}`;
+      return `- ${i.id} ${cutTo(i.question, 120)}: ${picked} (${d.by}${d.rest ? `, ${REST_LABEL}` : ""})${differs(i) ? ` · 추천 ${i.recommend}번과 다름` : ""}`;
     }),
   ].join("\n");
 };

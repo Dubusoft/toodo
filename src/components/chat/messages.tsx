@@ -14,6 +14,7 @@ import {
 import { Button, IconButton } from "@/components/button";
 import { isMarkdown, MarkdownAttachmentViewer } from "@/components/markdown-viewer";
 import { downloadLogged, formatSize } from "@/components/chat/attachments";
+import { FormCard } from "@/components/chat/form-dialog";
 import { MessageMenu, useMessageMenu } from "@/components/chat/message-menu";
 import { Markdown } from "@/components/task-common";
 import { PlainTaskText } from "@/components/task-links";
@@ -352,9 +353,9 @@ export function TypingMessage({ agent, bubbleRef }: { agent: ChatAgent; bubbleRe
 }
 
 /**
- * A message the person sent, with a menu to copy it or a link to it, and to delete it unless it records a choice,
- * which stays as the agent's message shows it chosen. The menu opens from its "More" button, a right-click, or a
- * long-press.
+ * A message the person sent, with a menu to copy it or a link to it, and to delete it unless it records a choice or a
+ * form's answers, which stay as the agent's message shows them. The menu opens from its "More" button, a right-click,
+ * or a long-press.
  */
 function UserMessage({
   message,
@@ -378,7 +379,7 @@ function UserMessage({
     />
   );
   const text = copyText(message);
-  const deletable = message.choiceOf === null;
+  const deletable = message.choiceOf === null && message.formOf === null;
   return (
     <Message
       sender="user"
@@ -389,7 +390,7 @@ function UserMessage({
     >
       <Bubbles
         content={
-          !deletable ? (
+          message.choiceOf !== null ? (
             <span className="whitespace-pre-wrap break-words-keep">
               {fill(m.chat.chose, { choice: <strong>{message.body}</strong> })}
             </span>
@@ -411,7 +412,10 @@ function UserMessage({
   );
 }
 
-/** A message of the agent, with a menu to copy it or a link to it, opened as the person's own messages' is. */
+/**
+ * A message of the agent, with a menu to copy it or a link to it, opened as the person's own messages' is. A message
+ * with a form shows the form's card in place of its text and choices.
+ */
 function AgentMessage({
   message,
   agent,
@@ -437,7 +441,9 @@ function AgentMessage({
     >
       <Bubbles
         content={
-          (message.body === "" || photosAlone(message)) && message.actions.length === 0 ? null : (
+          message.form !== null ? (
+            <FormCard message={message} state={message.form} />
+          ) : (message.body === "" || photosAlone(message)) && message.actions.length === 0 ? null : (
             <>
               {!photosAlone(message) && (
                 <Suspense fallback={<span className="whitespace-pre-wrap break-words-keep">{message.body}</span>}>
