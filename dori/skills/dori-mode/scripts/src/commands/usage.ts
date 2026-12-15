@@ -123,7 +123,7 @@ export const USAGE = `dori <command> [options]
   secret env                          inside a lane: lists the stored names; only the launch line (DORI_SECRET_ENV_LOAD=1) gets values, and only GH_TOKEN/GITHUB_TOKEN, as POSIX export lines
   secret exec -- <command>            inside a lane: dori secret exec -- <command> runs it with fresh secrets in the child environment and redacts its output
   secret run <op> | host <op>          inside a lane: the supervisor host runs config secretCommands.<op> (a worker runs its runner-config hostCommands.<op> itself) and prints its redacted output
-  freshness [--loop MIN]               nudge silent lanes, post their last report via hooks.threadReply
+  freshness [--loop MIN]               nudge silent lanes
   dead-panes [--loop MIN]              print DEAD_PANE <id> for stopped agent panes
   guard [--loop MIN]                   host load, memory, disk and pane-count alerts
   heavy <label> -- <command ...>       run a heavy command when a slot is free and load is low

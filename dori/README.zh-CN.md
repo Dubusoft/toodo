@@ -77,7 +77,7 @@ Dori 会跟着你的说话方式走。你写得简短、随意、用小写，它
 |---|---|
 | `leadCwd` | lane 的起始目录，也是 lane 创建 worktree 的仓库 |
 | `agentCommand` | 启动智能体的命令，写成含 `{model}` 和 `{prompt}` 的 argv 列表 |
-| `hooks.threadReply` | 你的消息 CLI,写成含 `{thread}` 和 `{text}` 的 argv 列表，用于 `dori freshness` 以及没有 Toodo 任务的 lane 的隔离通知 |
+| `hooks.threadReply` | 可选的消息 CLI，写成含 `{thread}` 和 `{text}` 的 argv 列表；仅用于没有 Toodo 任务的 lane 的沙箱通知。未配置时，通知会发到 Toodo 聊天的默认房间 |
 
 其余项(时间、阈值、heavy 槽位数)用默认值就够了。完整表格见 [`references/scripts.md`](skills/dori-mode/references/scripts.md)。环境变量 `DORI_CONFIG`、`DORI_STATE_DIR`、`DORI_LEAD_PANE` 优先于配置文件。
 

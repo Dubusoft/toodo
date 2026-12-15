@@ -77,7 +77,7 @@ Dori はあなたの話し方に合わせます。短く、くだけた調子で
 |---|---|
 | `leadCwd` | レーンが始まるディレクトリで、レーンが worktree を作るリポジトリ |
 | `agentCommand` | エージェントの起動コマンド。`{model}` と `{prompt}` を含む argv のリスト |
-| `hooks.threadReply` | メッセンジャー CLI を `{thread}` と `{text}` を含む argv のリストで。`dori freshness` と、Toodo タスクのないレーンの隔離通知に使います。 |
+| `hooks.threadReply` | 任意のメッセンジャー CLI（`{thread}` と `{text}` を含む argv リスト）。Toodo タスクのないレーンのサンドボックス通知にのみ使い、設定されていない場合は Toodo チャットのデフォルトルームに通知します。 |
 
 残り(時間、しきい値、heavy スロット数)は既定値で十分です。全項目の表は [`references/scripts.md`](skills/dori-mode/references/scripts.md) にあります。環境変数 `DORI_CONFIG`、`DORI_STATE_DIR`、`DORI_LEAD_PANE` はファイルより優先されます。
 

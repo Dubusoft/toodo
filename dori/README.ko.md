@@ -77,7 +77,7 @@ Dori는 사용자의 말투를 따라갑니다. 짧고 편하게, 소문자로 �
 |---|---|
 | `leadCwd` | 레인이 시작하는 디렉터리이자, 레인이 worktree를 만드는 저장소 |
 | `agentCommand` | 에이전트 실행 명령. `{model}`, `{prompt}`가 들어간 argv 목록 |
-| `hooks.threadReply` | 메신저 CLI를 `{thread}`, `{text}`가 들어간 argv 목록으로. `dori freshness`와, Toodo 작업이 없는 레인의 격리 안내를 올릴 때 씁니다. |
+| `hooks.threadReply` | 선택 사항인 메신저 CLI로, `{thread}`, `{text}`가 들어간 argv 목록입니다. Toodo 작업이 없는 레인의 샌드박스 안내에만 쓰며, 설정하지 않으면 Toodo 채팅의 기본 방에 안내를 보냅니다. |
 
 나머지(시간, 임계값, heavy 슬롯 수)는 기본값으로 충분합니다. 전체 표는 [`references/scripts.md`](skills/dori-mode/references/scripts.md)에 있습니다. `DORI_CONFIG`, `DORI_STATE_DIR`, `DORI_LEAD_PANE` 환경변수를 주면 파일 값 대신 그 값을 씁니다.
 
