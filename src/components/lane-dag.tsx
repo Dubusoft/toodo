@@ -20,7 +20,7 @@ import {
 import { Badge } from "@astryxdesign/core/Badge";
 import { ButtonGroup } from "@astryxdesign/core/ButtonGroup";
 import {
-  BaseEdge, Handle, MarkerType, Position, ReactFlow, useReactFlow, useStore,
+  BaseEdge, Handle, MarkerType, Position, ReactFlow, useReactFlow, useStore, useStoreApi,
   type Edge, type EdgeProps, type Node, type NodeProps, type XYPosition,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
@@ -118,6 +118,13 @@ const RUN_LABEL_GAP = 4;
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 1;
 const FIT_PADDING = 0.1;
+/**
+ * How far short of the margin a fit leaves the panel's scroll range stops on each side of the graph, in pixels
+ * (`scrollAxis`): React Flow rounds a fit's margin down to whole pixels, and moves the graph a pixel over where its
+ * arithmetic leaves the margin on one side a hair short, so that the margin of a fitted graph may reach up to two
+ * pixels past the view. Stopping short of it, a fit shows no scrollbars.
+ */
+const FIT_SLACK = 2;
 /**
  * The zoom the user may take the graph to with its zoom buttons or a pinch (`ZoomControls`): further out than a fit
  * goes, to take in a wide graph whole, and further in, to read a box's small text.
@@ -1552,6 +1559,72 @@ function FitOnChange({
 }
 
 /**
+ * Where the panel's view is in its scroll range along one axis, `offset`, and how far from the range's start the graph
+ * reaches, `reach`, in pixels, where React Flow draws the graph from `start` for `length` pixels in a view `view`
+ * pixels long. The range spans the view and the graph with the margin a fit leaves around it, the view less the share a
+ * fitted graph takes of it split between its two sides (`FIT_PADDING`), short of it by `FIT_SLACK`. A graph fitted or
+ * zoomed out keeps to the view with its margin: the view is at the range's start, and the graph reaches no further.
+ */
+function scrollAxis(start: number, length: number, view: number): { offset: number; reach: number } {
+  const margin = (view - view / (1 + FIT_PADDING)) / 2 - FIT_SLACK;
+  const offset = Math.max(0, margin - start);
+  return { offset, reach: offset + start + length + margin };
+}
+
+/**
+ * Keeps the panel's scroller (`scroller`) and React Flow's view of the graph (`layout`) in step, both ways. As the view
+ * zooms or pans, the scroller's spacer (`spacer`) spans the view and the graph at its zoom with the margin around it
+ * (`scrollAxis`), and the scroller is scrolled to where the view is in that span: zoomed in, its scrollbars reach each
+ * end of the graph, and fitted or zoomed out, with nothing past the view, they are gone. The span takes the view's
+ * size from CSS (`100%`) rather than from React Flow's, so that a scrollbar that narrows the view as it comes adds
+ * nothing to scroll of its own. As the scroller scrolls, the view pans as far, with no event, so that, as a drag's pan
+ * does, it holds no zoom (`held`). A difference of less than a pixel either way is left alone, so that neither undoes
+ * the other's rounding.
+ */
+function ScrollSync({
+  layout: { width: graphWidth, height: graphHeight },
+  scroller,
+  spacer,
+}: {
+  layout: GraphLayout;
+  scroller: RefObject<HTMLDivElement | null>;
+  spacer: RefObject<HTMLDivElement | null>;
+}) {
+  const store = useStoreApi();
+  const { setViewport } = useReactFlow();
+  const transform = useStore((state) => state.transform);
+  const width = useStore((state) => state.width);
+  const height = useStore((state) => state.height);
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    const space = spacer.current;
+    if (element === null || space === null) return;
+    const [x, y, zoom] = transform;
+    const across = scrollAxis(x, graphWidth * zoom, width);
+    const down = scrollAxis(y, graphHeight * zoom, height);
+    space.style.width = `${across.reach}px`;
+    space.style.minWidth = `calc(100% + ${across.offset}px)`;
+    space.style.height = `${down.reach}px`;
+    space.style.minHeight = `calc(100% + ${down.offset}px)`;
+    if (Math.abs(element.scrollLeft - across.offset) >= 1) element.scrollLeft = across.offset;
+    if (Math.abs(element.scrollTop - down.offset) >= 1) element.scrollTop = down.offset;
+  }, [transform, width, height, graphWidth, graphHeight]);
+  useEffect(() => {
+    const element = scroller.current;
+    if (element === null) return;
+    const pan = () => {
+      const { transform: [x, y, zoom], width, height } = store.getState();
+      const dx = element.scrollLeft - scrollAxis(x, graphWidth * zoom, width).offset;
+      const dy = element.scrollTop - scrollAxis(y, graphHeight * zoom, height).offset;
+      if (Math.abs(dx) >= 1 || Math.abs(dy) >= 1) void setViewport({ x: x - dx, y: y - dy, zoom });
+    };
+    element.addEventListener("scroll", pan, { passive: true });
+    return () => element.removeEventListener("scroll", pan);
+  }, [graphWidth, graphHeight]);
+  return null;
+}
+
+/**
  * The buttons that zoom the graph in and out and fit it to its panel again, a group drawn in `host`, the panel's top
  * right corner, through a portal: outside the graph, which screen readers skip, yet within React Flow's context.
  * Zooming holds the zoom the user chose (`held`) against the fits that follow the lane's live updates (`FitOnChange`);
@@ -1612,99 +1685,124 @@ function panelHeight(layout: GraphLayout, width: number, focus?: { id: string }[
  * room. React Flow draws the graph read-only: nothing is dragged, connected, selected, or deleted, and dragging pans
  * the view. Buttons at the panel's top right zoom the view in and out, as a pinch does, from `MIN_USER_ZOOM` to
  * `MAX_USER_ZOOM`, past the zoom a fit keeps to, and fit it again (`ZoomControls`); a zoom the user chose holds until
- * they fit the view again (`FitOnChange`), while the wheel alone scrolls past the graph. The graph is drawn for the
- * eye: a screen reader cannot read inside React Flow's application role, so a list for each run that it reads says the
- * same of the run's steps, a list of the subagents says the same of them, and the line above the graph says which
- * waves the run in focus is working on.
+ * they fit the view again (`FitOnChange`). The panel scrolls as far as the graph reaches past its view at its zoom, a
+ * scroll panning the view as a drag does (`ScrollSync`): zoomed in, its scrollbars and the wheel reach each end of the
+ * graph, and fitted or zoomed out, the graph keeps to the view, the panel has nothing to scroll, and the wheel scrolls
+ * past the graph. The graph is drawn for the eye: a screen reader cannot read inside React Flow's application role, so
+ * a list for each run that it reads says the same of the run's steps, a list of the subagents says the same of them,
+ * and the line above the graph says which waves the run in focus is working on.
  */
 function LaneGraph({ layout, fill }: { layout: GraphLayout; fill: boolean }) {
   const { dag: t, subagents: s } = useMessages().details.lane;
   const box = useRef<HTMLDivElement>(null);
-  // The panel's top right corner, where the zoom buttons are drawn (`ZoomControls`): the top of a panel taller than the
-  // window's body is in view until the body is scrolled, its bottom only after. It lays the app's background under the
-  // buttons, whose own fill would let the graph show through.
+  // The panel's scroller, which scrolls as far as the graph reaches past its view, and the scroller's spacer, which
+  // spans as far (`ScrollSync`).
+  const scroller = useRef<HTMLDivElement>(null);
+  const spacer = useRef<HTMLDivElement>(null);
+  // The panel's top right corner, where the zoom buttons are drawn (`ZoomControls`), clear of the scroller's vertical
+  // scrollbar: the top of a panel taller than the window's body is in view until the body is scrolled, its bottom only
+  // after. It lays the app's background under the buttons, whose own fill would let the graph show through.
   const [zoomHost, setZoomHost] = useState<HTMLDivElement | null>(null);
   // Whether the user has zoomed the view, which holds their zoom until they fit the view again, and the zoom the view
   // had when their latest gesture started: a gesture that leaves it at another zoom was a pinch, and holds it, while a
-  // drag only pans, and leaves the view to be fitted as before.
+  // drag only pans, as a scroll does (`ScrollSync`), and leaves the view to be fitted as before.
   const held = useRef(false);
   const gestureZoom = useRef(0);
-  // The panel's width, read before the first paint so that React Flow draws the graph fitted from the start, and again
-  // whenever the panel changes size; its height follows from it, unless the panel fills its room: CSS sets the height
-  // of such a panel, read with its width (`roomHeight`).
+  // The size of the scroller's view, where React Flow draws: the panel's, less the scroller's scrollbars, read before
+  // the first paint so that React Flow draws the graph fitted from the start, and again whenever it changes, as when a
+  // scrollbar comes or goes; and the width of the vertical scrollbar, which the zoom buttons keep clear of. The panel's
+  // height follows from the view's width, unless the panel fills its room: CSS sets the height of such a panel.
   const [width, setWidth] = useState<number | null>(null);
-  const [roomHeight, setRoomHeight] = useState(0);
-  useLayoutEffect(() => {
-    const element = box.current;
+  const [viewHeight, setViewHeight] = useState(0);
+  const [scrollbar, setScrollbar] = useState(0);
+  const measure = () => {
+    const element = scroller.current;
     if (element === null) return;
+    setWidth(element.clientWidth);
+    setViewHeight(element.clientHeight);
+    setScrollbar(element.offsetWidth - element.clientWidth);
+  };
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (box.current === null || element === null) return;
     // Sized at once, not at the next render, so that the panel is at its height from its first paint.
-    if (!fill) element.style.height = `${panelHeight(layout, element.clientWidth)}px`;
-    const measure = () => {
-      setWidth(element.clientWidth);
-      if (fill) setRoomHeight(element.clientHeight);
-    };
+    if (!fill) box.current.style.height = `${panelHeight(layout, element.clientWidth)}px`;
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
   }, [fill]);
-  const height = fill ? roomHeight : panelHeight(layout, width ?? 0);
   const focus = focusOf(layout, width ?? 0);
+  // The height inside the panel's border, where the scroller is: the panel's own, or the least of one that fills its
+  // room. The view is measured again as soon as a new layout changes it, so that React Flow takes the view's height
+  // before the panel is drawn, rather than once the resize is observed.
+  const height = panelHeight(layout, width ?? 0, fill ? focus : undefined);
+  useLayoutEffect(measure, [height]);
   return (
     <div
       ref={box}
-      // The height inside the border, where React Flow draws: the panel's own, or the least of one that fills its room.
-      style={fill ? { minHeight: panelHeight(layout, width ?? 0, focus) } : { height }}
+      style={fill ? { minHeight: height } : { height }}
       // Kept at its height in the window's body, which scrolls it, or filling the room the body has.
       className={cn("relative box-content overflow-hidden border-t", fill ? "flex-1" : "shrink-0")}
     >
-      <div aria-hidden className="size-full">
-        {width !== null && (
-          <ReactFlow
-            nodes={layout.nodes}
-            edges={layout.edges}
-            nodeTypes={nodeTypes}
-            edgeTypes={edgeTypes}
-            // Arrowheads take the line color (`--xy-edge-stroke`) instead of a fixed light gray.
-            defaultMarkerColor={null}
-            width={width}
-            height={height}
-            fitView
-            fitViewOptions={fitOptions(focus)}
-            minZoom={MIN_USER_ZOOM}
-            maxZoom={MAX_USER_ZOOM}
-            nodesDraggable={false}
-            nodesConnectable={false}
-            nodesFocusable={false}
-            edgesFocusable={false}
-            elementsSelectable={false}
-            disableKeyboardA11y
-            deleteKeyCode={null}
-            selectionKeyCode={null}
-            multiSelectionKeyCode={null}
-            // The wheel scrolls the lane's view past the graph, as it would past a picture. A pinch zooms it
-            // (`zoomOnPinch`), and so does the wheel with Ctrl held, as a trackpad's pinch arrives.
-            zoomOnScroll={false}
-            zoomOnDoubleClick={false}
-            preventScrolling={false}
-            proOptions={{ hideAttribution: true }}
-            // A gesture of the user's comes with its event; a fit, or a zoom button's zoom, with none.
-            onMoveStart={(event, { zoom }) => {
-              if (event !== null) gestureZoom.current = zoom;
-            }}
-            onMove={(event, { zoom }) => {
-              if (event !== null && zoom !== gestureZoom.current) held.current = true;
-            }}
-          >
-            <FitOnChange
-              layout={layout.key}
-              focus={focus?.map((node) => node.id).join(",") ?? ""}
-              nodes={focus}
-              held={held}
-            />
-            {zoomHost !== null && <ZoomControls host={zoomHost} nodes={focus} held={held} />}
-          </ReactFlow>
-        )}
+      {/* The scroller fills the panel, and its spacer spans as far as the graph reaches past the view (`ScrollSync`).
+          React Flow, as large as the view, sticks to the view's top left corner however far the scroller scrolls, and
+          the spacer clips it, so that only that reach scrolls, even while React Flow is still as large as a view that
+          a scrollbar has just narrowed. Screen readers skip the graph, and the keyboard skips the scroller. */}
+      <div ref={scroller} aria-hidden tabIndex={-1} className="absolute inset-0 overflow-auto">
+        <div ref={spacer} className="overflow-clip">
+          {width !== null && (
+            <div style={{ width, height: viewHeight }} className="sticky top-0 left-0">
+              <ReactFlow
+                nodes={layout.nodes}
+                edges={layout.edges}
+                nodeTypes={nodeTypes}
+                edgeTypes={edgeTypes}
+                // Arrowheads take the line color (`--xy-edge-stroke`) instead of a fixed light gray.
+                defaultMarkerColor={null}
+                width={width}
+                height={viewHeight}
+                fitView
+                fitViewOptions={fitOptions(focus)}
+                minZoom={MIN_USER_ZOOM}
+                maxZoom={MAX_USER_ZOOM}
+                nodesDraggable={false}
+                nodesConnectable={false}
+                nodesFocusable={false}
+                edgesFocusable={false}
+                elementsSelectable={false}
+                disableKeyboardA11y
+                deleteKeyCode={null}
+                selectionKeyCode={null}
+                multiSelectionKeyCode={null}
+                // The wheel scrolls the panel while the graph reaches past its view (`ScrollSync`), and otherwise
+                // the lane's view past the graph, as it would past a picture. A pinch zooms it (`zoomOnPinch`), and
+                // so does the wheel with Ctrl held, as a trackpad's pinch arrives.
+                zoomOnScroll={false}
+                zoomOnDoubleClick={false}
+                preventScrolling={false}
+                proOptions={{ hideAttribution: true }}
+                // A gesture of the user's comes with its event; a fit, a zoom button's zoom, or the pan of a scroll
+                // with none.
+                onMoveStart={(event, { zoom }) => {
+                  if (event !== null) gestureZoom.current = zoom;
+                }}
+                onMove={(event, { zoom }) => {
+                  if (event !== null && zoom !== gestureZoom.current) held.current = true;
+                }}
+              >
+                <FitOnChange
+                  layout={layout.key}
+                  focus={focus?.map((node) => node.id).join(",") ?? ""}
+                  nodes={focus}
+                  held={held}
+                />
+                <ScrollSync layout={layout} scroller={scroller} spacer={spacer} />
+                {zoomHost !== null && <ZoomControls host={zoomHost} nodes={focus} held={held} />}
+              </ReactFlow>
+            </div>
+          )}
+        </div>
       </div>
       {layout.runs.map(({ run, name, steps }) => (
         <ol key={run.runId} aria-label={t.steps(name)} className="sr-only">
@@ -1720,7 +1818,11 @@ function LaneGraph({ layout, fill }: { layout: GraphLayout; fill: boolean }) {
           ))}
         </ol>
       )}
-      <div ref={setZoomHost} className="absolute end-2 top-2 flex rounded-lg bg-background" />
+      <div
+        ref={setZoomHost}
+        style={{ marginInlineEnd: scrollbar }}
+        className="absolute end-2 top-2 flex rounded-lg bg-background"
+      />
     </div>
   );
 }
@@ -1748,7 +1850,8 @@ function HeadingEnd({ control, label, children }: { control: PanelControl | null
  * working on when it has more than one, and how long ago the lane reported its workflow; when the graph is wider than
  * its panel, those waves, or that run's box, are kept in view. With no runs, the line says how many of the subagents
  * run, out of how many, instead, and their box is kept in view. The user may zoom the graph with the buttons at its
- * top right or a pinch, a zoom that holds through the lane's live updates until they fit the view again.
+ * top right or a pinch, a zoom that holds through the lane's live updates until they fit the view again, and scroll it
+ * to each of its ends where it reaches past its panel at that zoom.
  * Like the lane's terminal beside it (`ScreenSection` in `lane-view.tsx`), the workflow is one window: a bordered box
  * whose title bar holds that heading's line over the graph. It keeps the app's theme rather than the terminal's dark
  * one, so the graph's boxes and badges read as they do elsewhere in the app. Given less height than the graph needs,
