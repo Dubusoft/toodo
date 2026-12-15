@@ -555,7 +555,10 @@ const COMMAND_SCHEMAS = {
   }),
   /** Since proto 7: add `tree` to the running lane's input directory, in place, under a fresh `a<NNNN>` group. */
   "lane.attach": cmd({ key: req("string"), tree: req({ object: LANE_FILE_TREE }) }),
-  /** `mode` and `refuseWhileAsking` since proto 3. */
+  /**
+   * `mode` and `refuseWhileAsking` since proto 3. The runner keys its `omo thread send` by `cmdId` less a trailing
+   * `:<attempt>` (runner/omo-send.ts `sendMessageId`), so every attempt of one lane message reaches the omo session once.
+   */
   "lane.send": cmd({
     key: req("string"), text: req("string"), verify: req("bool"), mode: opt({ enum: ["verified", "guarded"] }), refuseWhileAsking: opt("bool"),
   }),

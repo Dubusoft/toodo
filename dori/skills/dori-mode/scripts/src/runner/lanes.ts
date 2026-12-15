@@ -15,6 +15,9 @@ import { pause, resume, resumeArgv, startupPoll } from "./lane-control.ts";
 import { SECRET_ENV_LOAD } from "./lane-cli.ts";
 import { checkCwd, effectiveWorktreeRoot, laneCwd, laneRoot, rejectionText, resolveGrants, runnerPaths, runtimeDirOption, type RunnerPolicy } from "./policy.ts";
 import { infoOf, sessionRuntime } from "../runtime/index.ts";
+import { omoSessionsDir } from "../config.ts";
+import { procTable, resolveSession } from "../session-id.ts";
+import { omoSendKey, omoThreadSend } from "./omo-send.ts";
 import { hcPaneAbsent } from "../runtime/hc.ts";
 import { addInput, captureOutput, laneFilePaths, prepareInput, removeLaneTree, validateBriefFiles, type FileReaders } from "./lane-files.ts";
 import { checkLaneFilesBody, LaneFileError, treeDigest } from "../lane-file-contract.ts";
@@ -137,7 +140,14 @@ export type RunnerLanesDeps = {
   readonly browserCheck?: (key: string) => Promise<void>;
   /** This host's OS (default `process.platform`): on win32 a lane's terminal runs Windows PowerShell, which gets `powershellLaunchLine`. */
   readonly platform?: NodeJS.Platform;
+  /** Whether `send` tries the lane's omo session over `omo thread send` before typing (default on; see `laneSendRpc`). */
+  readonly sendRpc?: boolean;
+  /** omo's sessions directory, where `send` finds a lane's session by its start time (default `omoSessionsDir()`). */
+  readonly sessionsDir?: string;
 };
+
+/** Whether lane sends go over omo's thread RPC first: on unless `DORI_LANE_SEND_RPC` is `off`. */
+export const laneSendRpc = (env: Readonly<Record<string, string | undefined>>): boolean => env.DORI_LANE_SEND_RPC !== "off";
 
 export type Effect<T extends keyof CommandResults> = { readonly detail: string; readonly result: CommandResults[T] };
 
@@ -647,24 +657,40 @@ export class RunnerLanes {
   }
 
   /**
-   * Types `text` into the lane. `verified` (the default) confirms delivery from the pane (`sendVerified`); `guarded`
-   * types through the same guard without waiting (`sendGuarded`, delivery `sent`). With `refuseWhileAsking` a lane
-   * showing a question prompt (`lastAsk`) gets nothing: `{delivery: "failed", refusal}`. A send the pane did not take
-   * throws `RUNNER_LANE_SEND_FAILED` with the reason the pane gave (other text in its input line, no prompt, ...).
+   * Delivers `text` to the lane. A lane whose pane runs an omo session gets it over omo's thread RPC first
+   * (omo-send.ts `omoThreadSend`, unchanged byte for byte, idempotency key `omoSendKey` of `messageId`, else of the
+   * text): taken reads `delivered`. Any failure (no omo session, an omo error such as `host_unavailable`, a timeout,
+   * ...), or `sendRpc` off, types it instead: `verified` (the default) confirms delivery from the pane
+   * (`sendVerified`); `guarded` types through the same guard without waiting (`sendGuarded`, delivery `sent`). With
+   * `refuseWhileAsking` a lane showing a question prompt (`lastAsk`) gets nothing: `{delivery: "failed", refusal}`. A
+   * send the pane did not take throws `RUNNER_LANE_SEND_FAILED` with the reason the pane gave (other text in its input
+   * line, no prompt, ...).
    */
-  async send(key: string, text: string, verify: boolean, opts: { readonly mode?: "verified" | "guarded"; readonly refuseWhileAsking?: boolean } = {}): Promise<Effect<"lane.send">> {
+  async send(
+    key: string, text: string, verify: boolean,
+    opts: { readonly mode?: "verified" | "guarded"; readonly refuseWhileAsking?: boolean; readonly messageId?: string } = {},
+  ): Promise<Effect<"lane.send">> {
     const record = this.record(key);
     if (record.webManual) return { detail: "refused web-manual", result: { delivery: "failed", refusal: webManualRefusal(key, "typing") } };
     if (opts.refuseWhileAsking && record.lastAsk) {
       return { detail: `refused asking`, result: { delivery: "failed", refusal: `RUNNER_LANE_ASKING ${key} shows a question prompt; not typed` } };
     }
     await this.requirePane(record);
+    let rpc: string | undefined;
+    if (this.deps.sendRpc ?? true) {
+      const hit = await resolveSession(record.pane, record.cwd, await procTable(this.deps.run), { run: this.deps.run, sessionsDir: this.deps.sessionsDir ?? omoSessionsDir() });
+      const sent = hit.id
+        ? await omoThreadSend(this.deps.run, { session: hit.id, cwd: record.cwd, text, key: omoSendKey(key, text, opts.messageId) })
+        : { kind: "unavailable" as const, reason: "no omo session" };
+      if (sent.kind === "delivered") return { detail: `sent rpc ${sent.delivery}${sent.deduplicated ? " deduplicated" : ""}`, result: { delivery: "delivered" } };
+      rpc = `rpc unavailable: ${sent.reason}`;
+    }
     let refusal: string | undefined;
     const delivery = opts.mode === "guarded"
       ? await sendGuarded(this.deps.run, record.pane, text)
       : await sendVerified(this.deps.run, this.deps.clock, record.pane, text, verify, (why) => { refusal = why; });
-    if (delivery === "failed") throw new Error(`RUNNER_LANE_SEND_FAILED ${key}${refusal ? `: ${refusal}` : ""}`);
-    return { detail: `sent ${delivery}`, result: { delivery } };
+    if (delivery === "failed") throw new Error(`RUNNER_LANE_SEND_FAILED ${key}${refusal ? `: ${refusal}` : ""}${rpc ? ` (${rpc})` : ""}`);
+    return { detail: `sent ${delivery}${rpc ? `; ${rpc}` : ""}`, result: { delivery } };
   }
 
   /** `lane.pause` on the lane's pane (lane-control.ts `pause`). */
