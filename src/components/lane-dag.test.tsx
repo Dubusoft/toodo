@@ -388,23 +388,56 @@ describe("LaneDag", () => {
     expect(run.height).toBe(placed(box("e11")!).y + 76 + 8 + 8);
   });
 
+  it("leaves an edge out of a pending step gray and plain, and one out of a running step dashed but still with reduced motion", () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(prefers-reduced-motion: reduce)",
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+    }));
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const run: SupervisorDagRun = {
+      ...releasing,
+      nodes: [step("wait", "pending"), step("go", "running"), step("after-wait", "pending", ["wait"]), step("after-go", "pending", ["go"])],
+      waves: [["wait", "go"], ["after-wait", "after-go"]],
+    };
+    render(<LaneDag dag={{ at: Date.now(), runs: [run] }} />);
+
+    const edge = (id: string) => document.querySelector<SVGGElement>(`.react-flow__edge[data-id="0:${id}"]`)!;
+    const pending = edge("wait->after-wait");
+    expect(pending.classList.contains("animated")).toBe(false);
+    expect(pending.querySelector("path")).toHaveStyle({ strokeWidth: "2" });
+    expect(pending.querySelector("path")).not.toHaveStyle({ stroke: "var(--foreground)" });
+    expect(pending.querySelector("path")?.style.strokeDasharray).toBe("");
+    const running = edge("go->after-go");
+    expect(running.classList.contains("animated")).toBe(false);
+    expect(running.querySelector("path")).toHaveStyle({ stroke: "var(--foreground)", strokeDasharray: "5" });
+  });
+
   it("joins each step to the steps that depend on it, and draws one thin arrow at each boundary between two waves of a run, none between runs", () => {
     render(<LaneDag dag={{ at: Date.now(), runs: [probe, releasing] }} />);
 
-    // An edge leads into each step from each step it depends on, across waves, within its run alone; the edges into a
-    // running step move and stand out.
+    // An edge leads into each step from each step it depends on, across waves, within its run alone; the edges out of a
+    // running step move.
     const edges = Array.from(document.querySelectorAll<SVGGElement>(".react-flow__edge"));
     expect(edges.map((edge) => [edge.dataset.id, edge.classList.contains("animated")])).toEqual([
       ["0:a->b", false],
-      ["1:scan->build-a", true],
-      ["1:scan->build-b", true],
-      ["1:build-a->ship", false],
-      ["1:build-b->ship", false],
+      ["1:scan->build-a", false],
+      ["1:scan->build-b", false],
+      ["1:build-a->ship", true],
+      ["1:build-b->ship", true],
     ]);
-    expect(edges[1].querySelector("path")).toHaveStyle({ stroke: "var(--foreground)" });
-    expect(edges[3].querySelector("path")).not.toHaveStyle({ stroke: "var(--foreground)" });
-    expect(edges[0].querySelector("path")).toHaveStyle({ strokeWidth: "2" });
-    expect(edges[1].querySelector("path")).toHaveStyle({ strokeWidth: "2.5" });
+    // An edge out of a completed step is solid and stands out; one out of a running step is dashed, and moves.
+    for (const edge of [edges[0], edges[1], edges[2]]) {
+      expect(edge.querySelector("path")).toHaveStyle({ stroke: "var(--foreground)", strokeWidth: "2" });
+      expect(edge.querySelector("path")?.style.strokeDasharray).toBe("");
+    }
+    for (const edge of [edges[3], edges[4]]) {
+      expect(edge.querySelector("path")).toHaveStyle({ stroke: "var(--foreground)", strokeWidth: "2.5", strokeDasharray: "5" });
+    }
     expect(dependencyPath("a", "b")).toMatch(/^M [\d.,]+ L [\d.,]+$/);
     // No arrow stands between the waves' labels; the labels themselves still render.
     expect(document.querySelector("[data-wave-order]")).toBeNull();
