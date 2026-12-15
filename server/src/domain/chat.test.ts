@@ -57,6 +57,8 @@ describe("chat", () => {
       choices: [],
       changeable: false,
       actionsClosed: null,
+      form: null,
+      formOf: null,
       choiceOf: null,
       attachments: [],
     };

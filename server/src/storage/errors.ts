@@ -44,7 +44,7 @@ export type StorageFailure =
   | { readonly kind: "chat_message_not_found"; readonly message: number }
   /** Only a person's own message is deleted, not the agent's or the system's, nor one that
    * records a choice. */
-  | { readonly kind: "chat_message_not_deletable"; readonly message: number; readonly why: "agent" | "system" | "choice" }
+  | { readonly kind: "chat_message_not_deletable"; readonly message: number; readonly why: "agent" | "system" | "choice" | "form" }
   /** Only a person's message gets receipts. */
   | { readonly kind: "not_a_persons_message"; readonly message: number }
   /** Only the agent's message can be the reply that handled a person's message. */
@@ -65,6 +65,10 @@ export type StorageFailure =
   | { readonly kind: "chat_action_chosen"; readonly message: number; readonly key: string }
   /** The agent closed the message's actions at `at`; it takes no choice since. */
   | { readonly kind: "chat_actions_closed"; readonly message: number; readonly at: number }
+  /** The agent's message asks no form. */
+  | { readonly kind: "chat_form_not_found"; readonly message: number }
+  /** The answers do not fit the form on the message, as `problem` says. */
+  | { readonly kind: "chat_form_answers_invalid"; readonly message: number; readonly problem: string }
   | { readonly kind: "chat_attachment_not_found"; readonly attachment: number }
   /** The upload is on a message or a task already, or was uploaded by the other side of the chat. */
   | { readonly kind: "chat_attachment_not_free"; readonly attachment: number }
@@ -151,9 +155,13 @@ function describe(failure: StorageFailure): string {
     case "chat_message_not_found":
       return `chat message ${failure.message} does not exist; take message ids from peek_pending, take_pending or list_chat`;
     case "chat_message_not_deletable":
-      return failure.why === "choice"
-        ? `chat message ${failure.message} records a choice on an action, which stays; only a person's own messages can be deleted`
-        : `chat message ${failure.message} was written by the ${failure.why}; only a person's own messages can be deleted`;
+      if (failure.why === "choice") {
+        return `chat message ${failure.message} records a choice on an action, which stays; only a person's own messages can be deleted`;
+      }
+      if (failure.why === "form") {
+        return `chat message ${failure.message} records the answers to a form, which stay; only a person's own messages can be deleted`;
+      }
+      return `chat message ${failure.message} was written by the ${failure.why}; only a person's own messages can be deleted`;
     case "not_a_persons_message":
       return `chat message ${failure.message} was not written by a person; only people's messages are acknowledged and handled`;
     case "not_an_agents_message":
@@ -176,6 +184,10 @@ function describe(failure: StorageFailure): string {
       return `action ${debugString(failure.key)} was chosen on chat message ${failure.message} already; a message takes one choice`;
     case "chat_actions_closed":
       return `the actions of chat message ${failure.message} were closed at ${failure.at}; it takes no other choice`;
+    case "chat_form_not_found":
+      return `chat message ${failure.message} asks no form; list_chat shows a message's form`;
+    case "chat_form_answers_invalid":
+      return `the answers do not fit the form on chat message ${failure.message}: ${failure.problem}`;
     case "chat_attachment_not_found":
       return `chat attachment ${failure.attachment} does not exist; upload the file first and pass the id it returns`;
     case "chat_attachment_not_free":

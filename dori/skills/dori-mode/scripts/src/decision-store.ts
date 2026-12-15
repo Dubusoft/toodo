@@ -4,6 +4,7 @@ import { Database } from "bun:sqlite";
 
 import { runnerOf } from "./lane-ops.ts";
 import { type DecisionChoices } from "./runner/decision-text.ts";
+import type { FormAnswer, InterviewForm } from "./runner/interview-form.ts";
 import { immediate, openStateDb, openStoreReader, SQLITE_FILE } from "./store.ts";
 
 /**
@@ -26,12 +27,17 @@ export type OwnerDecisionState = "posting" | "open" | "answered" | "closed";
  * An owner answer the lead holds: a message in the decision's thread or channel, or an answer-button click the lane could
  * not take directly (`message` `click:<interaction id>`, `choice` the button's option).
  */
-export type OwnerAnswer = { readonly channel: string; readonly message: string; readonly at: number; readonly choice?: number };
+export type DecisionAnswerValue = { readonly choice?: number; readonly form?: readonly FormAnswer[] };
+export const hasAnswer = (answer: DecisionAnswerValue | undefined): boolean =>
+  answer?.choice !== undefined || answer?.form !== undefined;
+
+export type OwnerAnswer = DecisionAnswerValue & { readonly channel: string; readonly message: string; readonly at: number };
 
 /** The owner "message" of an answer-button click (decision-inbound.ts routeDecisionClick): one per choice message. */
 export const clickMessageId = (interaction: string): string => `click:${interaction}`;
 
 export type OwnerDecision = DecisionChoices & {
+  readonly form?: InterviewForm;
   /** `d<n>`. */
   readonly id: string;
   /** Absent: a decision. `request`: owner input; `options` is empty and `question` names what is needed. */
@@ -136,7 +142,7 @@ export type DeliveryState = "intended" | "queued" | "acked" | "superseded" | "ca
 
 export type AnswerDelivery = { readonly id: string; readonly state: DeliveryState; readonly updatedAt: number; readonly reason?: string };
 
-export type AnswerRevision = {
+export type AnswerRevision = DecisionAnswerValue & {
   readonly rev: number;
   /** The owner message (`channel`/`message`) and its edit revision (0 for the message as first posted). */
   readonly channel: string;
@@ -144,8 +150,6 @@ export type AnswerRevision = {
   readonly edit: number;
   /** answerContentHash of the message text. */
   readonly hash: string;
-  /** The chosen option; absent when this revision withdraws the answer (an edit out of the answer form, or a delete). */
-  readonly choice?: number;
   readonly target: DecisionTarget;
   readonly at: number;
   readonly delivery: AnswerDelivery;
@@ -299,7 +303,7 @@ export type LaneOwnerWait = { readonly waiting: ReadonlySet<string>; readonly re
 
 export const directAnswer = (d: OwnerDecision): AnswerDelivery | undefined => {
   const r = d.revisions?.at(-1);
-  return r && r.choice !== undefined && (r.delivery.state === "queued" || r.delivery.state === "acked") ? r.delivery : undefined;
+  return r && hasAnswer(r) && (r.delivery.state === "queued" || r.delivery.state === "acked") ? r.delivery : undefined;
 };
 
 /** Whether lane decision `d` was asked by `lane`'s current session (a request has no target: asked after its last recovery). */

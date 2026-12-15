@@ -4,7 +4,7 @@ import { FIRST_CHANNEL, chatMessageId } from "../domain/chat.ts";
 import type { Task } from "../domain/model.ts";
 import { POSTED_HOLD } from "../domain/sticky.ts";
 import { createChatAttachment } from "../storage/chat-attachments.ts";
-import { chooseChatAction, deleteUserMessage, postUserMessage } from "../storage/chat.ts";
+import { chooseChatAction, deleteUserMessage, postUserMessage, submitChatForm } from "../storage/chat.ts";
 import type { Storage } from "../storage/storage.ts";
 import { memoryStorage, newTask, workspace } from "../storage/storage-fixtures.ts";
 import { rustJson } from "../commands/review.ts";
@@ -403,6 +403,45 @@ test("The agent offers a changeable choice and closes its actions", async () => 
   expect(chat.length).toBe(before + 1);
   const missing = await call(served, "close_chat_actions", { id: 999 });
   expect(missing.isError).toBe(true);
+});
+
+test("The agent asks a form, receives its answers, and closes it", async () => {
+  const storage = memoryStorage();
+  const { served } = endpoint(storage);
+  const item = { id: "D1", question: "Which?", options: ["A", "B"], recommend: 2, allow_text: true };
+  const asked = await value(served, "reply_in_chat", {
+    body: "Questions",
+    form: { title: "Plan", items: [{ ...item, details: [{ label: "Why", text: "Because" }] }, { id: "D2", question: "How?", options: ["Fast"] }] },
+  });
+  expect(asked.actions).toEqual([]);
+  expect(asked.form).toEqual({
+    form: {
+      title: "Plan",
+      items: [
+        { id: "D1", question: "Which?", details: [{ label: "Why", text: "Because" }], options: ["A", "B"], recommend: 2, allowText: true },
+        { id: "D2", question: "How?", details: [], options: ["Fast"], recommend: null, allowText: false },
+      ],
+    },
+    draft: [],
+    draftAt: null,
+    submitted: null,
+  });
+  for (const form of [
+    { title: "Plan", items: [] },
+    { title: "Plan", items: [item, item] },
+    { title: "Plan", items: [{ ...item, recommend: 3 }] },
+    { title: "Plan", items: [{ ...item, id: "D 1" }] },
+    { title: "Plan", items: [{ ...item, options: [] }] },
+  ]) {
+    expect((await call(served, "reply_in_chat", { body: "Bad", form })).isError).toBe(true);
+  }
+  const answers = [{ item: "D1", choice: null, text: "Mine" }, { item: "D2", choice: 1, text: null }];
+  submitChatForm(storage.db, { message: chatMessageId(asked.id), answers, clientId: "f1" }, storage.now());
+  const taken = await value(served, "take_pending");
+  expect([taken[0].body, taken[0].formOf]).toEqual(['D1 → "Mine"\nD2 → 1. Fast', { messageId: asked.id, answers }]);
+  const closed = await value(served, "close_chat_actions", { id: asked.id });
+  expect(closed.actionsClosed).toEqual({ at: storage.now() });
+  expect(closed.form.submitted.answerId).toBe(taken[0].id);
 });
 
 test("The agent peeks and takes the messages people deleted", async () => {

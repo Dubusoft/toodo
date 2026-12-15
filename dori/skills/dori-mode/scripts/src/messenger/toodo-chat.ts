@@ -5,6 +5,8 @@ import {
   type ToodoAttachment, type ToodoClientConfig, type ToodoFetch, type ToodoFile, ToodoMcp, TOODO_TOOL_NOT_FOUND, ToodoWriteFailed, toAttachment,
 } from "../toodo-client.ts";
 import { isRecord } from "../guards.ts";
+import type { ChatForm, ChatFormState } from "../../../../../../src/lib/api.ts";
+import { parseFormAnswers, parseFormItems, type FormAnswer } from "../runner/interview-form.ts";
 import { guardText } from "./http.ts";
 
 /*
@@ -55,6 +57,8 @@ export type ToodoChatMessage = {
   readonly body: string;
   readonly attachments: readonly ToodoAttachment[];
   readonly choiceOf?: { readonly message: number; readonly key: string };
+  readonly form?: ChatFormState;
+  readonly formOf?: { readonly messageId: number; readonly answers: readonly FormAnswer[] };
 };
 
 /** The most files one message takes (`attachments` of `reply_in_chat`). */
@@ -64,6 +68,23 @@ export const TOODO_FILES_MAX = 10;
 export type ToodoAction = { readonly key: string; readonly label: string; readonly style?: "default" | "primary" | "danger" };
 
 const isId = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0;
+
+const wireAnswers = (answers: FormAnswer[]): ChatFormState["draft"] =>
+  answers.map(({ item, choice, text }) => ({ item, choice: choice ?? null, text: text ?? null }));
+
+const parseFormState = (raw: unknown): ChatFormState | undefined => {
+  if (!isRecord(raw) || !isRecord(raw.form) || typeof raw.form.title !== "string"
+    || (raw.draftAt !== null && typeof raw.draftAt !== "number")) return undefined;
+  const items = parseFormItems(raw.form.items);
+  const draft = parseFormAnswers(raw.draft);
+  if (!items || !draft) return undefined;
+  const form = { title: raw.form.title, items };
+  if (raw.submitted === null) return { form, draft: wireAnswers(draft), draftAt: raw.draftAt, submitted: null };
+  if (!isRecord(raw.submitted) || typeof raw.submitted.at !== "number" || !isId(raw.submitted.answerId)) return undefined;
+  const answers = parseFormAnswers(raw.submitted.answers);
+  return answers ? { form, draft: wireAnswers(draft), draftAt: raw.draftAt,
+    submitted: { at: raw.submitted.at, answerId: raw.submitted.answerId, answers: wireAnswers(answers) } } : undefined;
+};
 
 const toMessage = (raw: unknown, tool: string): ToodoChatMessage => {
   const bad = (what: string): never => { throw new ToodoChatError(`toodo-server ${tool} returned a message with ${what}`); };
@@ -75,11 +96,17 @@ const toMessage = (raw: unknown, tool: string): ToodoChatMessage => {
   const files = Array.isArray(raw.attachments) ? raw.attachments : [];
   const choice = raw.choiceOf;
   if (choice !== null && choice !== undefined && !(isRecord(choice) && isId(choice.messageId) && typeof choice.key === "string")) return bad(`an unreadable choiceOf (${raw.id})`);
+  const form = raw.form == null ? undefined : parseFormState(raw.form) ?? bad(`an unreadable form (${raw.id})`);
+  const formOf = raw.formOf;
+  const submission = formOf == null ? undefined : isRecord(formOf) && isId(formOf.messageId)
+    ? { messageId: formOf.messageId, answers: parseFormAnswers(formOf.answers) ?? bad(`unreadable form answers (${raw.id})`) }
+    : bad(`an unreadable formOf (${raw.id})`);
   return {
     id: raw.id, author: raw.author, body: raw.body,
     place: isId(raw.threadId) ? { kind: "thread", id: raw.threadId } : { kind: "channel", id: raw.channelId },
     attachments: files.map((f) => toAttachment(f) ?? bad(`an unreadable attachment (${raw.id})`)),
     ...(isRecord(choice) ? { choiceOf: { message: choice.messageId as number, key: choice.key as string } } : {}),
+    ...(form ? { form } : {}), ...(submission ? { formOf: submission } : {}),
   };
 };
 
@@ -134,7 +161,7 @@ export class ToodoChat {
    */
   async reply(
     place: ToodoPlace, body: string, handles: readonly number[] = [], attachments: readonly number[] = [], actions: readonly ToodoAction[] = [],
-    changeable = false,
+    changeable = false, form?: ChatForm,
   ): Promise<ToodoChatMessage> {
     const text = guardText(body).trim();
     if (!text && !attachments.length) throw new ToodoChatError("a Toodo chat message needs text or a file");
@@ -142,6 +169,7 @@ export class ToodoChat {
     return toMessage(await this.mcp.call("reply_in_chat", {
       body: text, ...placeArgs(place), handles: [...handles], ...(attachments.length ? { attachments: [...attachments] } : {}),
       ...(actions.length ? { actions: actions.map((a) => ({ ...a })) } : {}), ...(changeable ? { changeable: true } : {}),
+      ...(form ? { form: { title: form.title, items: form.items.map(({ allowText, ...item }) => ({ ...item, allow_text: allowText })) } } : {}),
     }), "reply_in_chat");
   }
 

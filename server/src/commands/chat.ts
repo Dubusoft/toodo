@@ -23,6 +23,7 @@ import {
   channelOrder,
   chatBody,
   clientId,
+  formAnswers,
   message,
   place,
   searchHit,
@@ -143,6 +144,28 @@ export const chooseChatAction: Command<"chooseChatAction"> = command((storage, m
     storage.now(),
   );
   return message(choice, storage.now());
+});
+
+/** Saves `answers` as the draft of the form on the agent's message `messageId`, replacing the earlier draft,
+ * so every device reopens the form with them. Fails once the agent closed the message's actions. Returns the
+ * agent's message. */
+export const saveChatFormDraft: Command<"saveChatFormDraft"> = command((storage, messageId, answers) => {
+  const saved = posts.saveChatFormDraft(storage.db, chatMessageId(messageId), formAnswers(answers), storage.now());
+  return message(saved, storage.now());
+});
+
+/** Submits `answers`, one for every item, to the form on the agent's message `messageId`: the agent gets them
+ * as a person's message with `formOf`. A new submission replaces the earlier one until the agent closes the
+ * message's actions. `clientId` names the submission, so sending it again stores it once. Returns the
+ * person's message. */
+export const submitChatForm: Command<"submitChatForm"> = command((storage, messageId, answers, client) => {
+  const id = clientId(client);
+  const { answer } = posts.submitChatForm(
+    storage.db,
+    { message: chatMessageId(messageId), answers: formAnswers(answers), clientId: id },
+    storage.now(),
+  );
+  return message(answer, storage.now());
 });
 
 /** Deletes a person's own message for good with its attachments; the agent learns of it

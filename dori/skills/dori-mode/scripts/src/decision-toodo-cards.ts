@@ -1,5 +1,5 @@
 import { decisionNoticeText } from "./decision-delivery.ts";
-import { answeredEventId, type DirectRouting, recordOwnerAnswer, routeDecisionClick, routeOwnerMessage } from "./decision-inbound.ts";
+import { answeredEventId, type DirectRouting, recordOwnerAnswer, routeDecisionClick, routeFormSubmission, routeOwnerMessage } from "./decision-inbound.ts";
 import { directAnswer, type OwnerDecision, patchOne, readDecisions } from "./decision-store.ts";
 import { TOODO_CHOICE_KEY, toodoCardActions, toodoWaitLine } from "./decision-toodo.ts";
 import {
@@ -26,7 +26,7 @@ const settled = (d: OwnerDecision): boolean => d.state === "closed" || d.revisio
  */
 const lockSettledCards = async (deps: ToodoDecisionDeps, chat: ToodoChat): Promise<void> => {
   for (const d of readDecisions(deps.stateDir).decisions) {
-    if (!d.toodo || d.toodo.actionsClosed || !settled(d) || !toodoCardActions(d).length) continue;
+    if (!d.toodo || d.toodo.actionsClosed || !settled(d) || (!d.form && !toodoCardActions(d).length)) continue;
     try {
       await chat.closeActions(d.toodo.message);
       patchOne(deps.stateDir, d.id, (x) => (x.toodo ? { ...x, toodo: { ...x.toodo, actionsClosed: true } } : x));
@@ -89,6 +89,14 @@ const directNotice = (stateDir: string, place: string, message: string): string 
 /** Routes Toodo card choices and replies before unmatched messages are journaled for the lead. */
 export const routeToodoOwnerMessage = async (routing: DirectRouting, chat: () => ToodoChat, m: ToodoChatMessage): Promise<"direct" | "lead"> => {
   const place = toodoRef(m.place);
+  const id = String(m.id);
+  if (m.formOf) {
+    const seen = recorded(routing.stateDir, place, id);
+    const result = await routeFormSubmission(routing, place, { id, content: m.body, attachments: m.attachments }, m.formOf);
+    const notice = result.notice ?? (!seen && result.side === "direct" ? directNotice(routing.stateDir, place, id) : undefined);
+    if (notice) await chat().reply(m.place, notice, [m.id]);
+    return result.side;
+  }
   if (m.choiceOf) {
     const pick = TOODO_CHOICE_KEY.exec(m.choiceOf.key);
     if (!pick) return "lead";
@@ -99,7 +107,6 @@ export const routeToodoOwnerMessage = async (routing: DirectRouting, chat: () =>
     if (line) await chat().reply(m.place, line, [m.id]);
     return "direct";
   }
-  const id = String(m.id);
   const seen = recorded(routing.stateDir, place, id);
   if (await routeOwnerMessage(routing, place, { id, content: m.body, attachments: m.attachments }) === "direct") {
     const line = seen ? undefined : directNotice(routing.stateDir, place, id);

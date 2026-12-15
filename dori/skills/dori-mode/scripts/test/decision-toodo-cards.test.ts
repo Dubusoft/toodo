@@ -2,10 +2,12 @@ import { afterEach, expect, test } from "bun:test";
 
 import { closeOwnerDecision, closeStaleDecisions, type DecisionContext, openLaneDecision, openOwnerDecision } from "../src/owner-decisions.ts";
 import { type DirectRouting } from "../src/decision-inbound.ts";
+import { decisionDeliveryTick } from "../src/decision-delivery.ts";
 import { patchOne, readDecisions, type TargetLane } from "../src/decision-store.ts";
-import { SqliteLaneMessages } from "../src/lane-messages.ts";
+import { SqliteLaneMessages, updateLaneMessage } from "../src/lane-messages.ts";
 import { ToodoChat, type ToodoChatMessage } from "../src/messenger/toodo-chat.ts";
-import { serializeDecisionText, serializeRequestText } from "../src/runner/decision-text.ts";
+import { interviewChoices, serializeDecisionText, serializeInterviewText, serializeRequestText } from "../src/runner/decision-text.ts";
+import { decodeFormValue } from "../src/runner/interview-form.ts";
 import { routeToodoOwnerMessage, toodoAnswerReceipts, toodoDecisionTick } from "../src/decision-toodo-cards.ts";
 import { storePath, withState } from "./fakes.ts";
 
@@ -14,7 +16,7 @@ afterEach(() => { for (const done of cleanups.splice(0)) done(); });
 
 const choices = { question: "Which path?", options: ["Keep", "Replace", "Drop"], recommend: 2, reason: "smaller", waiting: "the choice", blocking: true };
 
-type Posted = { id: number; threadId: number | null; body: string; actions: { key: string; label: string; style?: string }[]; handles: number[]; changeable: boolean };
+type Posted = { id: number; threadId: number | null; body: string; actions: { key: string; label: string; style?: string }[]; handles: number[]; changeable: boolean; form?: unknown };
 
 /**
  * toodo-server's chat tools as Dori calls them, in memory: task threads, posts, the waiting marks with their questions,
@@ -28,10 +30,12 @@ const fakeToodo = ({ keepsQuestion = true } = {}) => {
   const posts: Posted[] = [];
   const awaiting = new Map<number, boolean>();
   const receipts: string[] = [];
+  const pending: unknown[] = [];
   let ids = 100;
   const chat = new ToodoChat({
     call: async (name: string, args: Record<string, unknown> = {}) => {
       switch (name) {
+        case "peek_pending": return pending;
         case "list_threads": return args.task_id === undefined ? threads : threads.filter((t) => t.taskId === args.task_id);
         case "create_thread": {
           const t = {
@@ -43,6 +47,7 @@ const fakeToodo = ({ keepsQuestion = true } = {}) => {
         }
         case "reply_in_chat": {
           const post: Posted = { id: ++ids, threadId: (args.thread_id as number | undefined) ?? null, body: args.body as string, actions: (args.actions as Posted["actions"] | undefined) ?? [], handles: args.handles as number[], changeable: args.changeable === true };
+          if (args.form !== undefined) post.form = args.form;
           posts.push(post);
           events.push("reply");
           return { id: post.id, channelId: 1, threadId: post.threadId, author: "agent", body: post.body, attachments: [] };
@@ -70,7 +75,7 @@ const fakeToodo = ({ keepsQuestion = true } = {}) => {
     uploadAttachment: async () => { throw new Error("unexpected upload"); },
     attachment: async () => { throw new Error("unexpected download"); },
   });
-  return { chat, threads, posts, awaiting, receipts, events, fail, closed };
+  return { chat, threads, posts, awaiting, receipts, events, fail, closed, pending };
 };
 
 /** Lane decisions opened as the supervisor opens them. */
@@ -100,8 +105,85 @@ const world = (server: { keepsQuestion?: boolean } = {}) => {
     ({ id: ++owner, place: { kind: "thread", id: thread }, author: "user", body, attachments: [], ...(choiceOf ? { choiceOf } : {}) });
   const route = (m: ToodoChatMessage) => routeToodoOwnerMessage(routing, () => toodo.chat, m);
   const decision = (id: string) => readDecisions(state.dir).decisions.find((d) => d.id === id);
-  return { ctx, toodo, ask, tick, logs, store, emitted, say, route, decision, dir: state.dir };
+  const deliveryTick = () => decisionDeliveryTick({ ...ctx, enqueue: () => {}, log: () => {} }, store, async () => lanes);
+  return { ctx, toodo, ask, tick, deliveryTick, logs, store, emitted, say, route, decision, lanes, dir: state.dir };
 };
+
+const interviewFixture = () => interviewChoices({
+  path: "notes/cache plan.md",
+  items: ["D1", "D2", "D3"].map((id) => ({ id, question: `Question ${id}?`, options: ["Keep", "Replace"], recommend: 1,
+    details: [{ label: "근거", text: "Less work" }], allowText: true })),
+}, { question: "How should we configure the cache?", waiting: "Implementation" });
+
+test("a lane interview posts one titled MCP form without actions and names the form in the thread's waiting mark", async () => {
+  const w = world();
+  const fixture = interviewFixture();
+  await openLaneDecision({ ...w.ctx, taskTitle: async () => "Cache setup" },
+    { key: "ap-1731-1", task: 1731, thread: "toodo:thread/99" }, { id: "form", text: serializeInterviewText(fixture) });
+  expect(w.toodo.posts).toHaveLength(1);
+  expect(w.toodo.posts[0]).toMatchObject({ actions: [], changeable: false, form: { title: "[인터뷰] Cache setup", items: [
+    { id: "D1", question: "Question D1?", allow_text: true, options: ["Keep", "Replace"], recommend: 1,
+      details: [{ label: "근거", text: "Less work" }] },
+    { id: "D2", allow_text: true }, { id: "D3", allow_text: true },
+  ] } });
+  expect(w.toodo.posts[0]?.form).not.toHaveProperty("items.0.allowText");
+  expect(w.toodo.posts[0]?.body).toStartWith("[인터뷰] Cache setup · cache plan.md · 결정 3개\n");
+  expect(w.toodo.threads[0]?.awaitingQuestion).toBe("[인터뷰 d1] How should we configure the cache?");
+});
+
+const mcpFormSubmission = (id: number, messageId: number, text: string) => ({
+  id, messageId, channelId: 1, threadId: 1, author: "user", body: "Form submitted", attachments: [],
+  formOf: { messageId, answers: [
+    { item: "D1", choice: 2, text: null }, { item: "D2", choice: 1, text: null }, { item: "D3", choice: null, text },
+  ] },
+});
+
+test("formOf reaches the delegated lane, supersedes the delivered answer before ack, and locks on ack", async () => {
+  const w = world();
+  const d = await w.ask("ap-1731-1", 1731, serializeInterviewText(interviewFixture()));
+  const submit = async (id: number, text: string) => {
+    w.toodo.pending.splice(0, 1, mcpFormSubmission(id, d.toodo?.message ?? 0, text));
+    const [message] = await w.toodo.chat.pending(false);
+    if (!message) throw new Error("missing submission");
+    return w.route(message);
+  };
+  expect(await submit(501, "three days")).toBe("direct");
+  const first = w.store.get("decision-d1-r1");
+  expect(first?.text).toContain('- D3 Question D3?: 직접 입력 "three days"');
+  if (!first) throw new Error("missing lane revision");
+  updateLaneMessage(w.store, first, { state: "delivered" }, 2_001);
+  expect(await submit(502, "one day")).toBe("direct");
+  const corrected = w.store.get("decision-d1-r2");
+  expect(corrected?.text).toContain("Revision r2 replaces r1");
+  const command = corrected?.text.match(/dori report ap-1731-1 interview --doc 'notes\/cache plan.md' --answer d1=@([\w-]+)/);
+  expect(decodeFormValue(command?.[1] ?? "")).toEqual([
+    { item: "D1", choice: 2 }, { item: "D2", choice: 1 }, { item: "D3", text: "one day" },
+  ]);
+  if (!corrected) throw new Error("missing correction");
+  updateLaneMessage(w.store, corrected, { state: "acked" }, 2_002);
+  expect(await submit(503, "two days")).toBe("direct");
+  expect(w.store.get("decision-d1-r3")).toBeUndefined();
+  expect(w.toodo.posts.at(-1)?.handles).toEqual([503]);
+  await w.deliveryTick();
+  await w.tick();
+  expect(w.decision(d.id)?.state).toBe("closed");
+  expect(w.toodo.closed).toEqual([d.toodo?.message ?? 0]);
+});
+
+test("a formOf message goes to the lead when the lane's session cannot take it", async () => {
+  const w = world();
+  const d = await w.ask("ap-1731-1", 1731, serializeInterviewText(interviewFixture()));
+  w.lanes.length = 0;
+  w.toodo.pending.push(mcpFormSubmission(501, d.toodo?.message ?? 0, "one day"));
+  const [message] = await w.toodo.chat.pending(false);
+  if (!message) throw new Error("missing submission");
+  expect(await w.route(message)).toBe("lead");
+  expect(w.store.get("decision-d1-r1")).toBeUndefined();
+  expect(w.decision(d.id)).toMatchObject({ state: "answered", answers: [{ message: "501", form: [{ item: "D1", choice: 2 },
+    { item: "D2", choice: 1 }, { item: "D3", text: "one day" }] }] });
+  expect(w.emitted[0]).toStartWith("OWNER_DECISION_ANSWERED ");
+  expect(w.emitted[0]).toContain("dori decision interview --doc 'notes/cache plan.md' --task 1731 --answer d1=@");
+});
 
 test("each open decision gets one card in its task's thread: a question's numbered buttons, a request's none; the thread is marked waiting", async () => {
   const w = world();

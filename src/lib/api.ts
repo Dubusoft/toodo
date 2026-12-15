@@ -271,6 +271,19 @@ export function makeCommands(invoke: Invoke) {
 		 */
 		chooseChatAction: (messageId: ChatMessageId, key: string, clientId: string) => typedError<ChatMessage, CommandError>(invoke("choose_chat_action", { messageId, key, clientId })),
 		/**
+		 *  Saves `answers` as the draft of the form on the agent's message `message_id`, replacing
+		 *  the earlier draft, so every device reopens the form with them. Fails once the agent
+		 *  closed the message's actions. Returns the agent's message.
+		 */
+		saveChatFormDraft: (messageId: ChatMessageId, answers: ChatFormAnswer[]) => typedError<ChatMessage, CommandError>(invoke("save_chat_form_draft", { messageId, answers })),
+		/**
+		 *  Submits `answers`, one for every item, to the form on the agent's message `message_id`:
+		 *  the agent gets them as a person's message with `formOf`. A form takes a new submission,
+		 *  which replaces the earlier one, until the agent closes the message's actions. `client_id`
+		 *  names the submission, so sending it again stores it once. Returns the person's message.
+		 */
+		submitChatForm: (messageId: ChatMessageId, answers: ChatFormAnswer[], clientId: string) => typedError<ChatMessage, CommandError>(invoke("submit_chat_form", { messageId, answers, clientId })),
+		/**
 		 *  The messages matching `query` (every word, as a case-insensitive substring), best match
 		 *  first; `place` keeps to a channel with its threads, or one thread.
 		 */
@@ -502,6 +515,68 @@ export type ChatChoice = {
 	choiceId: ChatMessageId,
 };
 
+/**
+ *  Questions the agent asks together on its message, answered in one dialog: each item is a
+ *  question with numbered options, the suggested one, and optionally a free-text answer.
+ */
+export type ChatForm = {
+	/**  What the form is about, shown on its card and at the head of its dialog. */
+	title: string,
+	/**  1 to 30 items, in the order they are asked. */
+	items: ChatFormItem[],
+};
+
+/**  One answer on a form: the 1-based `choice` of an option, or the free `text`; never both. */
+export type ChatFormAnswer = {
+	/**  The item's `id`. */
+	item: string,
+	choice: number | null,
+	text: string | null,
+};
+
+/**  A labelled paragraph that explains a form item, such as its background or impact. */
+export type ChatFormDetail = {
+	label: string,
+	text: string,
+};
+
+/**  One question of a form. */
+export type ChatFormItem = {
+	/**  Unique in the form, such as `D1`: 1 to 16 letters, digits, `_`, or `-`. */
+	id: string,
+	question: string,
+	details: ChatFormDetail[],
+	/**  1 to 9 options. */
+	options: string[],
+	/**  The suggested option, 1-based. */
+	recommend: number | null,
+	/**  Whether a free-text answer is taken in place of an option. */
+	allowText: boolean,
+};
+
+/**  The form on the agent's message, with what people saved and submitted on it. */
+export type ChatFormState = {
+	form: ChatForm,
+	/**  The answers saved and not necessarily submitted, shared by every device. */
+	draft: ChatFormAnswer[],
+	draftAt: Timestamp | null,
+	/**  The newest submission and the person's message recording it. */
+	submitted: ChatFormSubmission | null,
+};
+
+/**  A person's message that submitted a form: the agent's message and the answers. */
+export type ChatFormOf = {
+	messageId: ChatMessageId,
+	answers: ChatFormAnswer[],
+};
+
+/**  A submission of a form. */
+export type ChatFormSubmission = {
+	at: Timestamp,
+	answerId: ChatMessageId,
+	answers: ChatFormAnswer[],
+};
+
 /**  The agent's message and the key of the action a person's message chose. */
 export type ChatChoiceOf = {
 	messageId: ChatMessageId,
@@ -542,6 +617,10 @@ export type ChatMessage = {
 	changeable: boolean,
 	/**  When the agent closed the actions: the message takes no choice since. */
 	actionsClosed: { at: Timestamp } | null,
+	/**  The form the agent asks on its message; it takes answers until the actions are closed. */
+	form: ChatFormState | null,
+	/**  On a person's message that submits a form: the agent's message and the answers. */
+	formOf: ChatFormOf | null,
 	/**  On a person's message that records a choice: the agent's message and the action. */
 	choiceOf: ChatChoiceOf | null,
 	attachments: ChatAttachment[],

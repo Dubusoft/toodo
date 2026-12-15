@@ -363,6 +363,21 @@ export const MIGRATIONS: readonly string[] = [
   // 77: what the agent waits on in a waiting thread, such as the question of the decision it
   // asked there, on one line; unset while it says nothing or waits on nobody.
   "ALTER TABLE chat_threads ADD COLUMN awaiting_question TEXT",
+  // 78: the form the agent asks on its message (JSON), with the draft people saved (JSON answers), and each
+  // submission of it: the person's message that records it, with its answers.
+  `CREATE TABLE chat_forms (
+      message_id INTEGER PRIMARY KEY REFERENCES chat_messages (id) ON DELETE CASCADE,
+      form TEXT NOT NULL,
+      draft TEXT,
+      draft_at INTEGER
+  );
+  CREATE TABLE chat_form_answers (
+      answer_id INTEGER PRIMARY KEY REFERENCES chat_messages (id) ON DELETE CASCADE,
+      message_id INTEGER NOT NULL REFERENCES chat_messages (id) ON DELETE CASCADE,
+      answers TEXT NOT NULL,
+      at INTEGER NOT NULL
+  );
+  CREATE INDEX chat_form_answers_message ON chat_form_answers (message_id, answer_id);`,
 ];
 
 /** The schema version this server reads and writes. */

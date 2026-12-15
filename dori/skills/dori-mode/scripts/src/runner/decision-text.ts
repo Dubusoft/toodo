@@ -1,5 +1,7 @@
+import { basename } from "node:path";
 import { oneLine } from "../line-text.ts";
 import { SECRET_NAME } from "../secret-name.ts";
+import { decodeFormValue, encodeFormValue, INTERVIEW_FORM_MIN_ITEMS, parseFormItems, type InterviewForm } from "./interview-form.ts";
 
 /**
  * The fixed text form of a lane question that asks the owner to choose (owner decision channel). The lane CLI checks
@@ -34,6 +36,9 @@ export const DECISION_REASON_MAX = 300;
 export const DECISION_WAITING_MAX = 300;
 export const DECISION_DOC_MAX = 200;
 export const DECISION_CONTEXT_MAX = 500;
+export const INTERVIEW_TEXT_HEAD = "INTERVIEW v1";
+
+export type InterviewChoices = DecisionChoices & { readonly form: InterviewForm };
 
 /** Where a question stands in a decision interview: item `step` of `total`, `rest` the option that takes the recommendation for it and every remaining item. */
 export type InterviewStep = {
@@ -147,6 +152,31 @@ export const parseDecisionText = (text: string): DecisionChoices | undefined => 
     ...(doc !== undefined ? { doc } : {}), ...(interview ? { interview } : {}) };
   return decisionChoicesProblem(choices) === undefined ? choices : undefined;
 };
+
+/** A whole interview travels as one question report without changing the runner's report protocol. */
+export const serializeInterviewText = (choices: InterviewChoices): string => [
+  INTERVIEW_TEXT_HEAD, `Q: ${choices.question}`, `DOC: ${JSON.stringify(choices.form.path)}`,
+  `ITEMS: ${encodeFormValue(choices.form.items)}`, `WAIT: ${choices.waiting}`, "MODE: blocking",
+].join("\n");
+
+export const parseInterviewText = (text: string): InterviewChoices | undefined => {
+  const match = /^INTERVIEW v1\r?\nQ: ([^\r\n]+)\r?\nDOC: ("[^\r\n]*")\r?\nITEMS: ([\w-]+)\r?\nWAIT: ([^\r\n]+)\r?\nMODE: blocking$/
+    .exec(text.trim());
+  if (!match) return undefined;
+  const [, question = "", doc = "", token = "", waiting = ""] = match;
+  if (!question.trim() || question.length > DECISION_QUESTION_MAX || !waiting.trim() || waiting.length > DECISION_WAITING_MAX) return undefined;
+  let path: unknown;
+  try { path = JSON.parse(doc); }
+  catch (e) { if (e instanceof SyntaxError) return undefined; throw e; }
+  if (typeof path !== "string" || !path.trim() || /[\r\n\0]/.test(path)) return undefined;
+  const items = parseFormItems(decodeFormValue(token));
+  if (!items || items.length < INTERVIEW_FORM_MIN_ITEMS || items.some((i) => !i.allowText)) return undefined;
+  return interviewChoices({ path, items }, { question, waiting });
+};
+
+export const interviewChoices = (
+  form: InterviewForm, context: Pick<DecisionChoices, "question" | "waiting">,
+): InterviewChoices => ({ ...context, form, doc: basename(form.path), options: [], recommend: 0, reason: "", blocking: true });
 
 /**
  * The fixed text form of a lane request for owner input (a one-time code, a file or value only the owner can give), carried

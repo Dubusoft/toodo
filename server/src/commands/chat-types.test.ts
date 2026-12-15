@@ -72,6 +72,8 @@ describe("chat shapes", () => {
       choices: [{ key: "ok", at: 6, choiceId: chatMessageId(4) }],
       changeable: true,
       actionsClosed: { at: 8 },
+      form: null,
+      formOf: null,
       choiceOf: null,
       attachments: [{
         id: chatAttachmentId(7),
@@ -93,6 +95,8 @@ describe("chat shapes", () => {
       choices: [{ key: "ok", at: 6, choiceId: 4 }],
       changeable: true,
       actionsClosed: { at: 8 },
+      form: null,
+      formOf: null,
       choiceOf: null,
       attachments: [{ id: 7, name: "log.txt", contentType: "text/plain", size: 12 }],
     });

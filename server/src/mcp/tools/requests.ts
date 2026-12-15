@@ -69,6 +69,25 @@ const taskIds: Decoder<number[]> = untagged<number[]>(
 const list = <T>(item: Decoder<T>) => defaulted(vec(item), () => [] as T[]);
 const flag = defaulted(bool, () => false);
 
+const chatFormDetail = struct("ChatFormDetail", { label: required(string), text: required(string) });
+
+const chatFormItemFields = struct("ChatFormItem", {
+  id: required(string),
+  question: required(string),
+  details: list(chatFormDetail),
+  options: required(vec(string)),
+  recommend: optional(i64),
+  allow_text: flag,
+});
+
+/** A form item as `reply_in_chat` takes it, with `allow_text` in snake case. */
+const chatFormItem: Decoder<B.ChatFormItem> = (value) => {
+  const { allow_text, ...item } = chatFormItemFields(value);
+  return { ...item, allowText: allow_text };
+};
+
+const chatForm = struct("ChatForm", { title: required(string), items: required(vec(chatFormItem)) });
+
 export const listTasks = struct("ListTasks", {
   workspace_id: optional(i64),
   status: optional(vec(taskStatus)),
@@ -301,6 +320,7 @@ export const replyInChat = struct("ReplyInChat", {
   thread_id: optional(i64),
   actions: list(chatAction),
   changeable: defaulted(bool, () => false),
+  form: optional(chatForm),
   attachments: list(i64),
 });
 

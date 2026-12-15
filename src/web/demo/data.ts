@@ -290,6 +290,8 @@ export function sampleData(now: Timestamp): DemoData {
         choices: [],
         changeable: false,
         actionsClosed: null,
+        form: null,
+        formOf: null,
         choiceOf: null,
         attachments: [],
       },
