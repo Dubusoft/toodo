@@ -42,7 +42,7 @@ The lead pane is not config: the supervisor owns it and records it in `<stateDir
 | `guard` | load 150/80, 20% memory, 50 GB disk, 20 panes; critical at 5% memory free (`memFreeCritPct`) or 5% swap free (`swapFreeCritPct`) | `guard` |
 | `heavyKill` | `["qemu-system", "emulator", "expo export"]` | `supervise`: substrings of a full command line that the critical memory stage kills |
 | `progressTemplate` | removed | ignored (`CONFIG_KEYS_IGNORED`); working lanes' todo items are no longer posted |
-| `hooks.threadReply` | none | `freshness`, and the sandbox notice of a lane with no Toodo task (lane reports and `recover` no longer post through it) |
+| `hooks.threadReply` | none | only the sandbox notice of a lane with no Toodo task (lane reports, `recover` and `freshness` do not post through it) |
 | `hooks.transcribe` | none | `transcribe` (argv with `{file}`, prints the text) |
 | `leadDiet` | `true` | `supervise`: start the lead with a slimmer omo context. Adds `--no-skills`, `--exclude-tools <tools the lead never uses: task*, workpool, goals, codegraph_*, lsp_*, mcp resources, show_html_page, ask_user_question>` (after `leadArgs`) and `SENPI_PROMPT_SURFACE=chat` to the lead launch only; lanes are unchanged. |
 | `leadArgs` | `[]` | `supervise`: extra argv for the lead session only, placed right after `omo`. `["--approve"]` trusts the lead folder's `.omo/` files; `assets/lead-mcp.json` is an optional project file that keeps the Figma MCP on with search exposure |
