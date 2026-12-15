@@ -78,9 +78,10 @@ for await (const chunk of Bun.stdin.stream()) {
  * tool jobs run with the same scripts (`oldRunner`: one that predates the provider list, reporting no `accounts`).
  * `connected` runners have a fresh heartbeat in the hub, each one editing omo.jsonc itself (`omo`, in `runnerHome`, with
  * the same scripts) or too old for it (`old`); `ssh` gives the host ssh targets, every ssh command recorded in `ssh`.
+ * `windows` makes every runner a Windows one that runs tool jobs there (`new`) or predates that (`old`).
  */
 const world = (omo: {
-  readonly update?: string; readonly oldRunner?: boolean; readonly lanes?: readonly Partial<Lane>[];
+  readonly update?: string; readonly oldRunner?: boolean; readonly lanes?: readonly Partial<Lane>[]; readonly windows?: "new" | "old";
   readonly connected?: Readonly<Record<string, "omo" | "old">>; readonly ssh?: Readonly<Record<string, string>>;
 } = {}) => {
   const root = mkdtempSync(join(tmpdir(), "machine-admin-"));
@@ -141,7 +142,8 @@ const world = (omo: {
     run: sshRun, now: () => Date.now(), agentCommand: [],
     runners: {
       observeMachine: async (machine) => ({
-        os: "darwin", sampledAt: 0, sample: {} as never, panes: [], tools: { hc: "0.1.22", omo: "5.1.84" }, toolJobs: true,
+        os: omo.windows ? "win32" : "darwin", sampledAt: 0, sample: {} as never, panes: [], tools: { hc: "0.1.22", omo: "5.1.84" }, toolJobs: true,
+        ...(omo.windows !== "old" ? { windowsToolJobs: true as const } : {}),
         ...(omo.oldRunner ? {} : { accounts: await readProviderAccounts(envRunner(env)) }),
         ...(machine !== undefined && connected[machine] === "omo" ? { omoConfig: true as const } : {}),
       }),
@@ -266,6 +268,23 @@ test("lists the server host with hc's and omo's versions, the providers omo sign
     { id: "github-copilot", name: "GitHub Copilot", authType: "oauth", ...none, blocked: "device-code-hidden" },
     { id: "openai", name: "OpenAI", authType: "api_key", ...none },
   ]);
+});
+
+test("offers tool jobs on a Windows runner that runs them there, and asks an older one to be updated", async () => {
+  for (const [windows, jobsUnavailable] of [["new", null], ["old", "runner-outdated"]] as const) {
+    const { admin } = world({ connected: { "mac-mini": "omo" }, windows });
+    const { machines } = ok(await admin.handle({ op: "list" }));
+    expect(machines.find((m) => m.label === "mac-mini")).toMatchObject({ os: "win32", jobsUnavailable });
+    expect(machines.find((m) => m.label === "local")?.jobsUnavailable).toBeNull();
+  }
+});
+
+test("a Windows runner starts a tool job instead of refusing it", async () => {
+  const { root } = world({ update: 'echo "omo updated"' });
+  // withLocalBin puts its ';'-joined Windows entry first; the leading ':' keeps the fake bin its own entry on POSIX.
+  const jobs = new RunnerToolJobs({ env: { PATH: `:${join(root, "bin")}:/usr/bin:/bin` }, home: root, platform: "win32" });
+  expect(await jobs.start({ job: "j1", tool: "omo", kind: "install" })).toEqual({ detail: "started omo update", result: { command: "omo update" } });
+  jobs.cancel("j1");
 });
 
 test("edits only the placement keys of the host's runner-config.json, and refuses the rest unwritten", async () => {

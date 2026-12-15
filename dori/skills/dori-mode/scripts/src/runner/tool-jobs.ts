@@ -1,7 +1,7 @@
 import { type AuthType, loginCommand, type Provider, PROVIDER_ID, readProviderAccounts, startProviderLogin } from "../provider-login.ts";
 import type { Runner } from "../run.ts";
 import {
-  envRunner, installCommand, jobLog, runStreamedJob, type Tool, type ToolJobKind, toolJobsUnsupported, withLocalBin,
+  envRunner, installCommand, jobLog, runStreamedJob, type Tool, type ToolJobKind, withLocalBin,
 } from "../tool-jobs.ts";
 import { toolVersions } from "../tool-versions.ts";
 import type { CommandResults, ToolJobView } from "./protocol.ts";
@@ -32,10 +32,10 @@ export class RunnerToolJobs {
   readonly #jobs = new Map<string, Held>();
 
   constructor(deps: { readonly env: Readonly<Record<string, string | undefined>>; readonly home: string; readonly platform?: NodeJS.Platform }) {
-    this.#env = withLocalBin(deps.env, deps.home);
-    this.#run = envRunner(this.#env);
-    this.#home = deps.home;
     this.#platform = deps.platform ?? process.platform;
+    this.#env = withLocalBin(deps.env, deps.home, this.#platform);
+    this.#run = envRunner(this.#env, this.#platform);
+    this.#home = deps.home;
   }
 
   async start(body: {
@@ -43,8 +43,6 @@ export class RunnerToolJobs {
   }): Promise<{ detail: string; result: CommandResults["tool.job"] }> {
     const held = this.#jobs.get(body.job);
     if (held) return { detail: `already ${held.view.state}`, result: { command: held.command } };
-    const unsupported = toolJobsUnsupported(this.#platform);
-    if (unsupported) throw new Error(unsupported);
     if (body.kind === "login") {
       const { provider, auth } = body;
       if (provider === undefined || !PROVIDER_ID.test(provider) || auth === undefined) {
@@ -59,9 +57,9 @@ export class RunnerToolJobs {
     const installed = (await toolVersions(this.#run))[body.tool] !== null;
     // Checked after the version read, so two jobs that arrive together cannot both start.
     this.#refuseBusy(body.tool);
-    const { argv, command, timeoutMs } = installCommand(body.tool, installed);
+    const { argv, command, timeoutMs } = installCommand(body.tool, installed, this.#platform);
     const job = runStreamedJob({
-      argv, env: this.#env, cwd: this.#home, timeoutMs,
+      argv, env: this.#env, cwd: this.#home, timeoutMs, platform: this.#platform,
       onOutput: (output) => { entry.view = { ...entry.view, log: jobLog(command, output, TOOL_JOB_LOG_LIMIT) }; },
       onEnd: ({ exitCode, output, cancelled }) => {
         void toolVersions(this.#run).catch(() => undefined).then((versions) => {

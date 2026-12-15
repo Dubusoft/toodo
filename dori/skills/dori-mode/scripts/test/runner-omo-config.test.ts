@@ -8,7 +8,7 @@ import { runnerEffects } from "../src/runner/main.ts";
 import { RunnerOmoConfig } from "../src/runner/omo-config.ts";
 import type { OmoConfigView } from "../src/omo-config.ts";
 import { answerQuery, observeMachine } from "../src/runner/queries.ts";
-import { withLocalBin } from "../src/tool-jobs.ts";
+import { installCommand, withLocalBin } from "../src/tool-jobs.ts";
 import { fakeClock } from "./fakes.ts";
 
 const dirs: string[] = [];
@@ -97,6 +97,29 @@ test("withLocalBin keeps the ':'-joined PATH of other platforms", () => {
   for (const platform of ["darwin", "linux"] as const) {
     expect(withLocalBin({ PATH: "/usr/bin", A: "1" }, "/h", platform)).toEqual({ PATH: "/h/.local/bin:/usr/bin", A: "1", HOME: "/h" });
     expect(withLocalBin({ PATH: "/h/.local/bin:/usr/bin" }, "/h", platform).PATH).toBe("/h/.local/bin:/usr/bin");
+  }
+});
+
+test("installCommand installs a missing tool with its install.ps1 under Windows PowerShell on Windows, and updates an installed one", () => {
+  const ps = (url: string) => ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", `irm ${url} | iex`];
+  expect(installCommand("hc", false, "win32")).toEqual({
+    argv: ps("https://releases.herdr.dev/core/install.ps1"), command: "irm https://releases.herdr.dev/core/install.ps1 | iex", timeoutMs: 600_000,
+  });
+  expect(installCommand("omo", false, "win32")).toEqual({
+    argv: ps("https://get.omo.dev/install.ps1"), command: "irm https://get.omo.dev/install.ps1 | iex", timeoutMs: 600_000,
+  });
+  expect(installCommand("hc", true, "win32")).toEqual({ argv: ["hc", "update"], command: "hc update", timeoutMs: 600_000 });
+  expect(installCommand("omo", true, "win32")).toEqual({ argv: ["omo", "update"], command: "omo update", timeoutMs: 600_000 });
+});
+
+test("installCommand pipes each tool's install.sh to the shell on other platforms", () => {
+  for (const platform of ["darwin", "linux"] as const) {
+    const hcScript = "curl -fsSL https://releases.herdr.dev/core/install.sh | sh";
+    const omoScript = "curl -fsSL https://get.omo.dev/install.sh | bash";
+    expect(installCommand("hc", false, platform)).toEqual({ argv: ["sh", "-c", hcScript], command: hcScript, timeoutMs: 600_000 });
+    expect(installCommand("omo", false, platform)).toEqual({ argv: ["sh", "-c", omoScript], command: omoScript, timeoutMs: 600_000 });
+    expect(installCommand("hc", true, platform).command).toBe("hc update");
+    expect(installCommand("omo", true, platform).command).toBe("omo update");
   }
 });
 

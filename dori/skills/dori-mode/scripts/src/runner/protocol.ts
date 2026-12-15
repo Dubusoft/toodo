@@ -313,6 +313,11 @@ export type MachineObservation = {
   /** With `tools`: `true` from a runner that installs and updates hc and omo (`tool.job`); absent from an older one. */
   readonly toolJobs?: true;
   /**
+   * With `toolJobs`: `true` from a runner that runs `tool.job` on Windows too (each tool's install.ps1); a Windows
+   * runner without it refuses every tool job, so the supervisor offers none there until it is updated.
+   */
+  readonly windowsToolJobs?: true;
+  /**
    * With `tools`, from a runner that signs in any provider omo lists (`tool.job` `login` with `auth`): those providers
    * and their sign-ins (`null`: omo could not be asked); absent from an older runner, which signed in Claude and Codex
    * only and reported them as `logins`.

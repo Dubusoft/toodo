@@ -185,6 +185,11 @@ test("observeMachine reports hc's and omo's versions only when the query asks fo
   expect("tools" in (await observeMachine(depsOf(installed, { os: "linux", readMemInfo: mem })))).toBe(false);
   const missing = versions({ code: 127, out: "", err: "omo: not found" });
   expect((await observeMachine(depsOf(missing, { os: "linux", readMemInfo: mem }), { tools: true })).tools).toEqual({ hc: "0.1.22", omo: null });
+  const jobs = { read: () => { throw new Error("no job"); } };
+  const withJobs = await observeMachine(depsOf(installed, { os: "win32", readMemInfo: mem, toolJobs: jobs }), { tools: true });
+  expect(withJobs).toMatchObject({ toolJobs: true, windowsToolJobs: true });
+  const asked = await observeMachine(depsOf(installed, { os: "win32", readMemInfo: mem, toolJobs: jobs }));
+  expect("toolJobs" in asked || "windowsToolJobs" in asked).toBe(false);
 });
 
 test("q.machine.observe reports the guard thresholds runner-config.json sets (policy.guard), none when it sets none, and the agent profiles", async () => {
