@@ -15,6 +15,8 @@ export type LaneMode = (typeof LANE_MODES)[number];
 export type LaneStatus = "working" | "paused" | "done-claimed" | "verified-done" | "not-done" | "closed";
 export type Claim = {
   readonly at: string;
+  /** Unique per claim, so two claims made in the same millisecond stay two (claimVersion). Absent on an older claim. */
+  readonly id?: string;
   readonly evidence: string;
   readonly emitted?: boolean;
   /** The journal id its LANE_DONE_CLAIMED was enqueued under, so its delivery can be read back. */
@@ -30,10 +32,12 @@ export type Claim = {
   readonly text?: string;
   /**
    * The message id of the supervisor's auto report of this claim: the claim was reported to the owner without the lead.
-   * `quiet` (auto-report.ts QUIET_REPORT): recorded reported with no post, the lane posts its own results.
    */
   readonly autoReported?: string;
 };
+/** Which claim a lane holds: its id, else its time (an older claim), null with none. A report receipt answers one version. */
+export const claimVersion = (claim: Pick<Claim, "at" | "id"> | undefined): string | null => claim?.id ?? claim?.at ?? null;
+
 export type ClaimedPull = { readonly repo: string; readonly number: number; readonly sha: string };
 export type Objection = { readonly at: string; readonly reasons: readonly string[] };
 export type HistoryEntry = { readonly at: string; readonly status: LaneStatus; readonly note: string };
@@ -148,6 +152,12 @@ export type Lane = {
    * its task thread itself; every conversation rule reads this, never the live config. Absent: legacy for its whole life.
    */
   readonly conversation?: "c";
+  /**
+   * What the owner sees as the lane's state, in one place: its task thread's status line and the status panel both read
+   * it (lane-toodo.ts). `kind` is the report kind that set it, or `result` for a published result post; `version` only
+   * grows (the status line's version); `claimAt` is the claim a result post answered (null: none).
+   */
+  readonly publicStatus?: { readonly text: string; readonly kind: string; readonly at: number; readonly version: number; readonly claimAt?: string | null };
   /** Launched behind `laneSandbox.command` (every local `dori launch` that the sandbox fits, or `--sandbox`); recovery relaunches it the same way. */
   readonly sandbox?: true;
   /** The runner-config `grants` names the lane was launched with (`--grant`); recovery relaunches it with the same ones. */

@@ -49,6 +49,8 @@ export type LaneOutcome = {
   readonly line?: string;
   readonly events?: readonly string[];
   readonly reportedAt?: number;
+  /** The claim (its `at`) the report answered, when its receipt named one: another claim opens the obligation again. */
+  readonly reportedClaim?: string;
   readonly note?: string;
   /** When an outcome first reached the lead's delivery log (after a cold restart, only once confirmed). */
   readonly deliveredAt?: number;

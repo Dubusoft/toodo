@@ -106,6 +106,8 @@ export type StatusLane = {
   readonly recovery?: "pending" | "exhausted";
   /** The lane's latest `dori report` row (highest seq), routed or not. */
   readonly report?: LaneReport;
+  /** What the owner sees as the lane's state (registry `publicStatus`): the status panel shows it, never the lane's words. */
+  readonly publicStatus?: Lane["publicStatus"];
   /** The owner started the lane from the web app (Lane.webManual); absent on every other lane. */
   readonly webManual?: true;
   /** The owner took the lane over in its web terminal (Lane.ownerTakeover): no automatic input reaches it. Absent otherwise. */
@@ -412,6 +414,7 @@ export const collectStatus = async (d: StatusDeps): Promise<Status> => {
     ...(l.lastProgressPost ? { progress: l.lastProgressPost } : {}),
     ...(l.recoveryPending ? { recovery: (l as RecoveryLane).recoveryExhausted ? "exhausted" as const : "pending" as const } : {}),
     ...(reports.has(l.key) ? { report: reports.get(l.key) } : {}),
+    ...(l.publicStatus ? { publicStatus: l.publicStatus } : {}),
     ...(l.webManual ? { webManual: true as const } : {}),
     ...(l.ownerTakeover ? { takeover: true as const } : {}),
     // The same owner rule as runnerLaneCount: the owning runner, else the unowned lane's machine, else local.
@@ -617,7 +620,7 @@ const problems = (s: Status, now: number): Problem[] => {
   if (owed.length) {
     out.push({
       label: `미보고 레인 ${owed.length}`,
-      line: `끝났지만 오너에게 아직 보고 안 한 레인 (dori reported <key> --text TEXT): ${list(owed.map((o) => `${o.lane} ${ago(o.since, now)}`), 6, 300)}`,
+      line: `끝났지만 오너에게 아직 보고 안 한 레인 (dori reported <key> --text SUBJECT --owner ... --next ...): ${list(owed.map((o) => `${o.lane} ${ago(o.since, now)}`), 6, 300)}`,
     });
   }
   const decisions = s.decisions ?? [];

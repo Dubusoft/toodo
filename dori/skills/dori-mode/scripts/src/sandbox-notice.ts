@@ -2,9 +2,7 @@ import { fillHook } from "./config.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { errLine, oneLine } from "./line-text.ts";
 import { TOODO_DEFAULT_ROOM, type ToodoChat, toodoChat } from "./messenger/toodo-chat.ts";
-
-/** Marks every sandbox notice so the owner reads it as a warning about the lane's isolation, not as lane output. */
-export const SANDBOX_NOTICE_PREFIX = "[sandbox] ";
+import { sandboxNoticeText } from "./owner-post.ts";
 
 const failure = (prefix: string, error: unknown): string => `${prefix}: ${errLine(error, 160)}`;
 
@@ -22,7 +20,8 @@ export const postSandboxNotice = async (
   deps: FlowDeps, lane: NoticeLane, text: string,
   chat: Pick<ToodoChat, "taskThread" | "reply"> = toodoChat(deps.tunables.toodoWriter),
 ): Promise<string[]> => {
-  const body = text.startsWith(SANDBOX_NOTICE_PREFIX) ? text : `${SANDBOX_NOTICE_PREFIX}${text}`;
+  // The owner reads the fact in fixed words (owner-post.ts sandboxNoticeText); the event line `text` stays the lead's.
+  const body = sandboxNoticeText(text.startsWith("SANDBOX_SKIPPED") ? "unsandboxed" : "refused", deps.config.ownerLanguage);
   const failures: string[] = [];
   if (lane.task !== undefined) {
     try {
@@ -42,7 +41,7 @@ export const postSandboxNotice = async (
     await chat.reply(TOODO_DEFAULT_ROOM, body);
     return failures.length ? [`SANDBOX_NOTICE_FALLBACK ${lane.key} posted to the Toodo chat's default room (${failures.join("; ")})`] : [];
   } catch (error) { failures.push(failure("Toodo chat post failed", error)); }
-  return [`SANDBOX_NOTICE_ERROR ${lane.key} (${failures.join("; ")}): ${body}`];
+  return [`SANDBOX_NOTICE_ERROR ${lane.key} (${failures.join("; ")}): ${text}`];
 };
 
 /** Posts each SANDBOX_SKIPPED note of a launch (an allowed unsandboxed run) as a sandbox notice; returns the notices' event lines. */

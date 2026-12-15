@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { SupervisorDagRun, SupervisorStatusSnapshot } from "../../../../../src/lib/supervisor-status.ts";
 import { quotaReportText, type UsageLookup } from "../src/claude-quota.ts";
 import { collectPanel, STATUS_PANEL_IDLE_MS, STATUS_PANEL_WATCHED_MS, type StatusPanelDeps, statusPanelPass } from "../src/status-panel.ts";
+import { kindStatusText } from "../src/owner-post.ts";
 import { type Status, statusPages } from "../src/status.ts";
 
 const AT = Date.parse("2026-10-21T00:53:36.000Z");
@@ -81,7 +82,7 @@ test("a watched snapshot holds the /status pages and the /quota text of the same
   });
   expect(snapshot.quota).toMatchObject({ text: expect.stringContaining("QUOTA | cached read from 40s ago") });
   expect(snapshot.lanes).toEqual([
-    { key: "ap-1-1", status: "working", task: 1, machine: "local", model: "anthropic-subscription/claude-opus-5-5", ageMin: 27, progress: "porting the panel", screen: { text: "screen of ap-1-1" } },
+    { key: "ap-1-1", status: "working", task: 1, machine: "local", model: "anthropic-subscription/claude-opus-5-5", ageMin: 27, progress: null, screen: { text: "screen of ap-1-1" } },
     { key: "ap-2-1", status: "working", task: null, machine: "mac-mini", model: null, ageMin: 3, progress: null, screen: { text: "screen of ap-2-1" } },
   ]);
   expect(snapshot.machines).toEqual([]);
@@ -113,8 +114,8 @@ test("every open lane comes with its status, only working lanes' screens are rea
   ]);
 });
 
-test("a lane's latest report is sent as kind, text, and epoch milliseconds, and a lane without one sends none", async () => {
-  const report = { id: "ap-3-1:0:1", lane: "ap-3-1", generation: 0, seq: 1, kind: "milestone" as const, text: "tests green", at: AT - 60_000 };
+test("a lane's latest report is sent as kind, fixed status text, and epoch milliseconds, never the lane's own words; a lane without one sends none", async () => {
+  const report = { id: "ap-3-1:0:1", lane: "ap-3-1", generation: 0, seq: 1, kind: "milestone" as const, text: "synthetic lane words", at: AT - 60_000 };
   const snapshot = await collectPanel(deps({
     status: async () => ({
       ...status,
@@ -122,11 +123,26 @@ test("a lane's latest report is sent as kind, text, and epoch milliseconds, and 
       otherLanes: [{ key: "ap-3-1", ageMin: 50, machine: "local", status: "done-claimed" as const, report }],
     }),
   }), false);
+  const fixed = { kind: "milestone", text: kindStatusText("milestone", undefined), at: AT - 60_000 };
   expect(snapshot.lanes.map((lane) => [lane.key, lane.report])).toEqual([
-    ["ap-1-1", { kind: "milestone", text: "tests green", at: AT - 60_000 }],
+    ["ap-1-1", fixed],
     ["ap-2-1", undefined],
-    ["ap-3-1", { kind: "milestone", text: "tests green", at: AT - 60_000 }],
+    ["ap-3-1", fixed],
   ]);
+  expect(snapshot.lanes.every((lane) => lane.progress === null)).toBe(true);
+  expect("report" in snapshot.lanes[1]!).toBe(false);
+});
+
+test("a lane's public status wins over its last report row, and a report kind outside the four status kinds sends none", async () => {
+  const row = (kind: string) => ({ id: "ap-2-1:0:1", lane: "ap-2-1", generation: 0, seq: 1, kind, text: "synthetic", at: AT - 60_000 }) as never;
+  const publicStatus = { text: "public words", kind: "progress", at: AT - 5_000, version: 1 } as never;
+  const snapshot = await collectPanel(deps({
+    status: async () => ({
+      ...status,
+      lanes: [{ ...status.lanes[0]!, report: row("milestone"), publicStatus }, { ...status.lanes[1]!, report: row("question") }],
+    }),
+  }), false);
+  expect(snapshot.lanes[0]!.report).toEqual({ kind: "progress", text: "public words", at: AT - 5_000 });
   expect("report" in snapshot.lanes[1]!).toBe(false);
 });
 

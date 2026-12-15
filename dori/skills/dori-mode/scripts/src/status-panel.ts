@@ -18,7 +18,8 @@
 import type { SupervisorLane, SupervisorLaneDag, SupervisorMachine, SupervisorScreen, SupervisorStatusSnapshot, SupervisorStatusWatchers } from "../../../../../src/lib/supervisor-status.ts";
 import { quotaAccounts, quotaReportText, type UsageLookup } from "./claude-quota.ts";
 import type { QuotaPeek } from "./quota-cache.ts";
-import type { RunnerView, Status } from "./status.ts";
+import { kindStatusText } from "./owner-post.ts";
+import type { RunnerView, Status, StatusLane } from "./status.ts";
 import { statusPages } from "./status.ts";
 import { readToken, TOODO_TIMEOUT_MS, type ToodoClientConfig, type ToodoFetch } from "./toodo-client.ts";
 
@@ -36,6 +37,8 @@ export type StatusPanelDeps = {
   readonly endpoint: ToodoClientConfig;
   readonly now: () => number;
   readonly timeZone?: string;
+  /** The owner's language (config ownerLanguage) a lane's fixed status text is in, read at each pass. */
+  readonly language?: () => string | undefined;
   /** What the status pages read (status.ts collectStatus, with the live lead pane). */
   readonly status: () => Promise<Status>;
   /** The shared quota read of `dori quota` (quota-cache.ts sharedQuotaLookup). */
@@ -88,6 +91,14 @@ const panelMachine = (runner: RunnerView): SupervisorMachine => {
   };
 };
 
+/** The panel's report of `lane`: its public status, else its last report's kind as a fixed text (owner-post.ts), else none. */
+const publicReport = (lane: Partial<Pick<StatusLane, "report" | "publicStatus">>, language: string | undefined): { report?: { kind: string; text: string; at: number } } => {
+  if (lane.publicStatus) return { report: { kind: lane.publicStatus.kind, text: lane.publicStatus.text, at: lane.publicStatus.at } };
+  const kind = lane.report?.kind;
+  if (!lane.report || (kind !== "progress" && kind !== "milestone" && kind !== "blocked" && kind !== "done")) return {};
+  return { report: { kind, text: kindStatusText(kind, language), at: lane.report.at } };
+};
+
 /**
  * The snapshot of now: the status pages, every open lane with its status, and the runner machines always; the quota
  * as last cached (null while nothing is) when not `watched`, and a live quota read, the working lanes' screens, and
@@ -114,8 +125,9 @@ export const collectPanel = async (deps: StatusPanelDeps, watched: boolean): Pro
       machine: lane.machine ?? "local",
       model: lane.model ?? null,
       ageMin: lane.ageMin,
-      progress: lane.progress ?? null,
-      ...(lane.report ? { report: { kind: lane.report.kind, text: lane.report.text, at: lane.report.at } } : {}),
+      // The owner sees the lane's public status, never its own words: no progress text, the report's kind and time with a fixed text.
+      progress: null,
+      ...publicReport(lane, deps.language?.()),
       // A repo guessed from a worktree directory is no owner/name, so it makes no link.
       ...(lane.repo?.includes("/") && lane.pr !== undefined ? { prUrl: `https://github.com/${lane.repo}/pull/${lane.pr}` } : {}),
       ...(lane.webManual ? { webManual: true as const } : {}),

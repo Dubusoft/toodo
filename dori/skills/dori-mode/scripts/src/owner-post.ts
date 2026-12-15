@@ -1,0 +1,381 @@
+import { guardText } from "./messenger/http.ts";
+
+/*
+ * The owner post contract: every result and status text Dori shows the owner about a lane (its task thread's result
+ * posts and status line, the status panel) is an OwnerPost, checked by checkOwnerPost and drawn by renderOwnerPost. The
+ * state is never the writer's word: lane-state.ts derives it from the lane's records. A post that fails the check is
+ * not shown; the writer gets the problems back. Plain conversation (an answer to an owner message) is free text and only
+ * passes leakProblems.
+ */
+
+/** The languages Dori writes fixed text in. */
+export type Language = "ko" | "ja" | "zh" | "en";
+
+/** The owner's language (config ownerLanguage) as one of the languages Dori writes fixed text in; anything else is English. */
+export const factLanguage = (language: string | undefined): Language => {
+  const l = (language ?? "").trim().toLowerCase();
+  if (/^ko\b|korean|한국/.test(l)) return "ko";
+  if (/^ja\b|japanese|日本/.test(l)) return "ja";
+  if (/^zh\b|chinese|中文|汉语|漢語/.test(l)) return "zh";
+  return "en";
+};
+
+export type Stage =
+  | "working" | "paused" | "claimed" | "pr-open" | "merged" | "report" | "review-failed" | "not-adopted" | "cancelled" | "unknown";
+export type Checks = "pending" | "passed" | "failed";
+export type TaskState = "open" | "done" | "unknown";
+
+/** What the lane's records show, as lane-state.ts reads them. */
+export type PostState = {
+  readonly stage: Stage;
+  /** For `pr-open`: the checks of the claimed PRs. */
+  readonly checks?: Checks;
+  readonly task: TaskState;
+  /** For `cancelled`: a claimed PR still reads open. */
+  readonly openPr?: boolean;
+  /** For `report` and `review-failed`: the report is attached to the task (read back). */
+  readonly reportAttached?: boolean;
+};
+
+/** The stages whose post settles the lane's report obligation (lane-outcomes.ts); the rest only show where it stands. */
+export const RESULT_STAGES: ReadonlySet<Stage> = new Set<Stage>(["pr-open", "merged", "report", "review-failed", "not-adopted", "cancelled"]);
+export const isResultStage = (stage: Stage): boolean => RESULT_STAGES.has(stage);
+
+export type NextBy = "lead" | "lane" | "auto";
+
+export type OwnerPost = {
+  /** What changes for the owner: one sentence, or the task's title (`form: "title"`). */
+  readonly subject: string;
+  readonly form: "sentence" | "title";
+  readonly state: PostState;
+  /** One short line of grounds. */
+  readonly reason?: string;
+  /** https links, shown after the text (at most MAX_LINKS, then "and N more"). */
+  readonly links: readonly string[];
+  /** What the owner must do; null is "nothing". */
+  readonly owner: string | null;
+  /** What happens next and who does it; null is "nothing". */
+  readonly next: { readonly by: NextBy; readonly what: string } | null;
+};
+
+export const SLOT_MAX = 140;
+export const NOTE_MAX = 1000;
+export const MAX_LINKS = 3;
+
+export type ProblemCode =
+  | "EMPTY" | "MULTILINE" | "TOO_LONG" | "ESCAPED" | "LABEL_FORGED" | "EXEC_DETAIL" | "URL_IN_TEXT" | "BAD_LINK" | "DEPLOY_CLAIM"
+  | "STATE_UNKNOWN";
+export type Problem = { readonly slot: string; readonly code: ProblemCode; readonly detail: string };
+
+/** What the check knows about the lane beyond the text: its key (and other lane keys), and the commits its PRs name. */
+export type CheckContext = { readonly laneKeys?: readonly string[]; readonly shas?: readonly string[] };
+
+const ESCAPES = /\\u[0-9a-fA-F]{4}|\\[ntr]|\\x[0-9a-fA-F]{2}|\uFFFD/;
+
+/** Execution details: each with what it names, so a refusal can say what to rewrite. */
+const EXEC_RULES: readonly (readonly [string, RegExp])[] = [
+  ["lane key", /\bap-\d+-\d+\b/],
+  ["commit", /\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/],
+  ["commit", /(?:커밋|commit|sha|head|해시)\s*[:#]?\s*[0-9a-f]{7,40}\b/i],
+  ["path", /(?:^|[\s("'])(?:\/[\w.@-]+){2,}/],
+  ["path", /(?:^|[\s("'])~\//],
+  ["file name", /\b[\w-]+\.(?:ts|tsx|js|mjs|cjs|json|md|log|sh|py|sql|ya?ml|toml|txt|lock)\b/],
+  ["command", /\b(?:dori|git|gh|npm|npx|bun|cargo|curl|ssh|systemctl|docker|pytest|make|kubectl)\s+(?:-{1,2}[A-Za-z][\w-]*|[a-z][\w-]*\b)/],
+  ["command flag", /(?:^|\s)--[a-z][\w-]*/],
+  ["code", /`/],
+  ["event name", /\b[A-Z]{2,}(?:[_-][A-Z]{2,})+\b/],
+  ["event name", /\b[A-Z]{8,}\b/],
+  ["key=value", /\b[a-z][\w.-]*=[\w./:-]+/],
+  ["label", /\[[a-z][a-z-]*\]/],
+  ["identifier", /\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/],
+  ["repository", /\b[\w.-]+\/[\w.-]+#\d+\b/],
+  ["branch", /\b[a-z][\w-]*\/(?:\d+|[\w]*-[\w-]*)\b/],
+  ["variable", /\$[A-Z_][A-Z0-9_]*/],
+];
+/** Product names shaped like a file name. */
+const NAMES = /^(?:node|next|vue|nuxt|three|express|react|deno)\.js$/i;
+
+const words = (text: string): string[] => text.match(/\b[\w-]+\.(?:js)\b/gi) ?? [];
+
+/** The execution details in `text`, by what they name (empty: none). */
+const execDetails = (text: string, ctx: CheckContext): string[] => {
+  const found: string[] = [];
+  for (const [what, rule] of EXEC_RULES) {
+    const m = rule.exec(text);
+    if (!m) continue;
+    if (what === "file name" && words(text).length && words(text).every((w) => NAMES.test(w)) && !/\.(?!js\b)\w+\b/.test(m[0])) continue;
+    found.push(`${what} "${m[0].trim()}"`);
+  }
+  for (const key of ctx.laneKeys ?? []) if (key.length >= 3 && text.includes(key)) found.push(`lane key "${key}"`);
+  for (const sha of ctx.shas ?? []) {
+    const m = new RegExp(`\\b${sha.slice(0, 7)}[0-9a-f]*\\b`, "i").exec(text);
+    if (sha.length >= 7 && m) found.push(`commit "${m[0]}"`);
+  }
+  return [...new Set(found)];
+};
+
+/** A clause that plans, checks, negates or conditions a deployment says nothing about one having happened. */
+const HEDGED = /않았|않습|않은|않고|안 했|못했|전입니다|전이|전에|해야|는지|되면|하면|예정|확인합니다|확인하겠|확인할|할게|하겠|아직|not\b|n't\b|\bbefore\b|\bwill\b|\bpending\b|\byet\b|\bonce\b|\bafter\b|まだ|予定|未|尚未|将/i;
+const DEPLOYED = [
+  /배포(?:했|됐|되었|를 마쳤|를 완료|\s*완료)/,
+  /(?:운영|프로덕션|서비스|사이트|앱|서버)[^.,;。]{0,12}?(?:반영|적용)(?:됐|되었|했|\s*완료)/,
+  /(?:운영|프로덕션|서비스|사이트|앱|서버)[^.,;。]{0,12}?(?:올렸|올라갔)/,
+  /(?:반영|출시|릴리스)\s*완료/, /출시(?:했|됐|되었)/, /릴리스(?:했|됐|되었)/,
+  /사용할 수 있|사용 가능|쓸 수 있|라이브(?:에|로|입니다)/,
+  /\b(?:deployed|released|rolled out|shipped|in prod(?:uction)?|live now|now (?:live|available)|users can now)\b/i,
+  /デプロイしました|リリースしました|公開しました|利用できます/,
+  /已部署|已发布|已上线|可以使用/,
+];
+
+/** The clause of `text` that claims a deployment or availability outright, if any. */
+const deployClaim = (text: string): string | undefined => {
+  for (const clause of text.split(/[.。!?;,，、]/)) {
+    if (HEDGED.test(clause)) continue;
+    const m = DEPLOYED.map((rule) => rule.exec(clause)).find(Boolean);
+    if (m) return m[0];
+  }
+  return undefined;
+};
+
+/** The renderer's line labels, in every language: a slot holding one would forge a line. */
+const LABELS = ["오너 할 일", "리드 할 일", "작업 담당 할 일", "자동 처리 할 일", "담당 할 일", "결과 보기",
+  "オーナーのやること", "リードのやること", "担当のやること", "自動処理", "結果を見る",
+  "负责人待办", "所有者待办", "自动处理", "查看结果", "Owner to do", "Lead to do", "Lane to do", "Automatic", "See the result"];
+
+/**
+ * The leaks a free text Dori posts (an answer, a `dori send`) must not carry: a literal escape, an execution detail the
+ * owner would have to decode (lane key, commit, path, event name). Checked on the text as written and as posted.
+ */
+export const leakProblems = (text: string, ctx: CheckContext = {}, slot = "text"): Problem[] => {
+  const problems: Problem[] = [];
+  if (ESCAPES.test(text)) problems.push({ slot, code: "ESCAPED", detail: "a literal escape (\\u, \\n, \\t, \\x) or a broken character; write the characters themselves" });
+  const posted = guardText(text);
+  const strict = execDetails(posted, ctx).filter((d) => /^(?:lane key|commit|path|event name)/.test(d));
+  if (strict.length) problems.push({ slot, code: "EXEC_DETAIL", detail: `${strict.join(", ")}; say what changed in plain words` });
+  return problems;
+};
+
+const checkSlot = (slot: string, text: string, ctx: CheckContext, opts: { readonly multiline?: boolean; readonly max?: number } = {}): Problem[] => {
+  const problems: Problem[] = [];
+  const posted = guardText(text).trim();
+  const max = opts.max ?? SLOT_MAX;
+  if (!posted) return [{ slot, code: "EMPTY", detail: "it is empty" }];
+  if (ESCAPES.test(text)) problems.push({ slot, code: "ESCAPED", detail: "a literal escape (\\u, \\n, \\t, \\x) or a broken character; write the characters themselves" });
+  if (!opts.multiline && /\n/.test(posted)) problems.push({ slot, code: "MULTILINE", detail: "it must be one line" });
+  if (posted.length > max) problems.push({ slot, code: "TOO_LONG", detail: `${posted.length} characters, at most ${max}` });
+  const label = LABELS.find((l) => posted.includes(`${l}:`));
+  if (label) problems.push({ slot, code: "LABEL_FORGED", detail: `it holds the line label "${label}:"` });
+  if (/https?:\/\/|\bwww\./i.test(posted)) problems.push({ slot, code: "URL_IN_TEXT", detail: "links go in --link, not in the text" });
+  const details = execDetails(posted, ctx);
+  if (details.length) problems.push({ slot, code: "EXEC_DETAIL", detail: `${details.join(", ")}; say what changed in plain words` });
+  const claim = deployClaim(posted);
+  if (claim) problems.push({ slot, code: "DEPLOY_CLAIM", detail: `"${claim}" claims a deployment Dori has not verified; say what was verified (the state line says the rest)` });
+  return problems;
+};
+
+/** The problems of one public slot's text (a title, a sentence), as checkOwnerPost judges each slot. */
+export const slotProblems = (text: string, ctx: CheckContext = {}): Problem[] => checkSlot("text", text, ctx);
+
+/** Every problem of `post`; empty means it may be shown. */
+export const checkOwnerPost = (post: OwnerPost, ctx: CheckContext = {}): Problem[] => {
+  const problems: Problem[] = [];
+  if (post.state.stage === "unknown") problems.push({ slot: "state", code: "STATE_UNKNOWN", detail: "the lane's records do not show where it stands" });
+  problems.push(...checkSlot("subject", post.subject, ctx));
+  if (post.reason !== undefined) problems.push(...checkSlot("reason", post.reason, ctx));
+  if (post.owner !== null) problems.push(...checkSlot("owner", post.owner, ctx));
+  if (post.next !== null) problems.push(...checkSlot("next", post.next.what, ctx));
+  for (const link of post.links) if (!/^https:\/\/[^\s<>"]+$/.test(link)) problems.push({ slot: "link", code: "BAD_LINK", detail: `"${link}" is not one https link` });
+  return problems;
+};
+
+/** The problems of a multi-line text Dori keeps on the task (a milestone note, a criterion's evidence). */
+export const checkNote = (text: string, ctx: CheckContext = {}): Problem[] => checkSlot("note", text, ctx, { multiline: true, max: NOTE_MAX });
+
+/** One problem per line, for a refusal. */
+export const problemText = (problems: readonly Problem[]): string => problems.map((p) => `${p.slot} ${p.code}: ${p.detail}`).join("; ");
+
+type Sentences = {
+  readonly stage: Readonly<Record<Exclude<Stage, "pr-open">, string>>;
+  readonly pr: Readonly<Record<Checks, string>>;
+  readonly taskDone: string;
+  readonly taskUnknown: string;
+  readonly openPr: string;
+  readonly reportAttached: string;
+  readonly owner: string;
+  readonly by: Readonly<Record<NextBy | "none", string>>;
+  readonly todo: (who: string, what: string) => string;
+  readonly none: string;
+  readonly links: string;
+  readonly more: (n: number) => string;
+  readonly kinds: Readonly<Record<StatusKind, string>>;
+};
+
+/** The report kinds whose status line is a fixed text. */
+export type StatusKind = "progress" | "milestone" | "blocked" | "done";
+
+const SENTENCES: Readonly<Record<Language, Sentences>> = {
+  ko: {
+    stage: {
+      working: "작업 중입니다.", paused: "잠시 멈췄습니다.", claimed: "완료 확인 중입니다.",
+      merged: "병합했습니다. 배포·반영은 확인하지 않았습니다.", report: "조사를 마쳤습니다.",
+      "review-failed": "검토 결과가 통과하지 못했습니다.", "not-adopted": "채택하지 않기로 했습니다.", cancelled: "작업을 취소했습니다.",
+      unknown: "상태를 확인하지 못했습니다.",
+    },
+    pr: { pending: "수정안을 올렸고 자동 검사 중입니다. 아직 병합 전입니다.", passed: "수정안이 자동 검사를 통과했습니다. 아직 병합 전입니다.", failed: "수정안의 자동 검사가 실패했습니다." },
+    taskDone: "작업을 완료로 기록했습니다.", taskUnknown: "작업 완료 기록은 확인하지 못했습니다.",
+    openPr: "수정안은 닫히지 않은 채 남아 있습니다.", reportAttached: "보고서는 작업의 첨부에 있습니다.",
+    owner: "오너", by: { lead: "리드", lane: "작업 담당", auto: "자동 처리", none: "담당" },
+    todo: (who, what) => `${who} 할 일: ${what}`, none: "없습니다", links: "결과 보기", more: (n) => `외 ${n}건`,
+    kinds: { progress: "작업 중", milestone: "진행 단계 갱신", blocked: "리드 확인 중", done: "완료 확인 대기" },
+  },
+  ja: {
+    stage: {
+      working: "作業中です。", paused: "一時停止しています。", claimed: "完了を確認しています。",
+      merged: "マージしました。デプロイ・反映はまだ確認していません。", report: "調査を終えました。",
+      "review-failed": "レビューは通りませんでした。", "not-adopted": "採用しないことにしました。", cancelled: "作業を取り消しました。",
+      unknown: "状態を確認できませんでした。",
+    },
+    pr: { pending: "修正案を出し、自動チェック中です。まだマージしていません。", passed: "修正案は自動チェックを通りました。まだマージしていません。", failed: "修正案の自動チェックが失敗しました。" },
+    taskDone: "タスクを完了として記録しました。", taskUnknown: "タスクの完了記録は確認できませんでした。",
+    openPr: "修正案は閉じられずに残っています。", reportAttached: "報告書はタスクに添付されています。",
+    owner: "オーナー", by: { lead: "リード", lane: "担当", auto: "自動処理", none: "担当" },
+    todo: (who, what) => `${who}のやること: ${what}`, none: "ありません", links: "結果を見る", more: (n) => `ほか${n}件`,
+    kinds: { progress: "作業中", milestone: "進捗を更新", blocked: "リードが確認中", done: "完了確認待ち" },
+  },
+  zh: {
+    stage: {
+      working: "正在进行。", paused: "已暂停。", claimed: "正在确认完成。",
+      merged: "已合并。尚未确认部署或上线。", report: "调查已完成。",
+      "review-failed": "审查未通过。", "not-adopted": "决定不采纳。", cancelled: "工作已取消。",
+      unknown: "无法确认状态。",
+    },
+    pr: { pending: "已提交修改，自动检查进行中。尚未合并。", passed: "修改已通过自动检查。尚未合并。", failed: "修改的自动检查失败了。" },
+    taskDone: "任务已记录为完成。", taskUnknown: "无法确认任务的完成记录。",
+    openPr: "修改仍处于打开状态。", reportAttached: "报告附在任务中。",
+    owner: "所有者", by: { lead: "负责人", lane: "执行者", auto: "自动处理", none: "负责人" },
+    todo: (who, what) => `${who}待办: ${what}`, none: "无", links: "查看结果", more: (n) => `等${n}项`,
+    kinds: { progress: "进行中", milestone: "进度已更新", blocked: "负责人确认中", done: "等待完成确认" },
+  },
+  en: {
+    stage: {
+      working: "Work is in progress.", paused: "It is paused.", claimed: "Completion is being checked.",
+      merged: "Merged. Deployment is not verified.", report: "The investigation is finished.",
+      "review-failed": "The review did not pass.", "not-adopted": "It was not adopted.", cancelled: "The work was cancelled.",
+      unknown: "Its state could not be read.",
+    },
+    pr: { pending: "The fix is up and its checks are running. Not merged yet.", passed: "The fix passed its checks. Not merged yet.", failed: "The fix failed its checks." },
+    taskDone: "The task is recorded done.", taskUnknown: "The task's completion could not be read back.",
+    openPr: "Its pull request is still open.", reportAttached: "The report is attached to the task.",
+    owner: "Owner", by: { lead: "Lead", lane: "Lane", auto: "Automatic", none: "Next" },
+    todo: (who, what) => `${who} to do: ${what}`, none: "nothing", links: "See the result", more: (n) => `and ${n} more`,
+    kinds: { progress: "Working", milestone: "Progress updated", blocked: "Lead is checking", done: "Waiting for completion check" },
+  },
+};
+
+/** The sentence `state` reads as, in `language`. */
+export const stateSentence = (state: PostState, language: string | undefined): string => {
+  const s = SENTENCES[factLanguage(language)];
+  const head = state.stage === "pr-open" ? s.pr[state.checks ?? "pending"] : s.stage[state.stage];
+  const extra = [
+    ...(state.stage === "cancelled" && state.openPr ? [s.openPr] : []),
+    ...((state.stage === "report" || state.stage === "review-failed") && state.reportAttached ? [s.reportAttached] : []),
+    ...(state.task === "done" && state.stage !== "working" ? [s.taskDone] : []),
+    ...(state.task === "unknown" && isResultStage(state.stage) ? [s.taskUnknown] : []),
+  ];
+  return [head, ...extra].join(" ");
+};
+
+/** The fixed status line of report kind `kind` in `language`: never the lane's text. */
+export const kindStatusText = (kind: StatusKind, language: string | undefined): string => SENTENCES[factLanguage(language)].kinds[kind];
+
+/** The status line a published post leaves on its thread: its state sentence's first sentence. */
+export const postStatusText = (state: PostState, language: string | undefined): string => {
+  const sentence = stateSentence(state, language);
+  return sentence.split(/(?<=[.。])\s*/)[0] ?? sentence;
+};
+
+/**
+ * `post` as the owner reads it: the conclusion (subject and state) first, a reason line when given, the owner's and the
+ * next owner's to-do lines ("nothing" when none), then the links. Call checkOwnerPost first.
+ */
+export const renderOwnerPost = (post: OwnerPost, language: string | undefined): string => {
+  const s = SENTENCES[factLanguage(language)];
+  const state = stateSentence(post.state, language);
+  const subject = post.subject.trim();
+  const first = post.form === "title" ? `${subject}: ${state}` : `${subject}${/[.。!?！？]$/.test(subject) ? "" : "."} ${state}`;
+  const links = post.links.slice(0, MAX_LINKS);
+  const rest = post.links.length - links.length;
+  return [
+    first,
+    ...(post.reason ? [post.reason.trim()] : []),
+    s.todo(s.owner, post.owner?.trim() || s.none),
+    s.todo(s.by[post.next?.by ?? "none"], post.next?.what.trim() || s.none),
+    ...(links.length ? [`${s.links}: ${links.join(" ")}${rest > 0 ? ` ${s.more(rest)}` : ""}`] : []),
+  ].join("\n");
+};
+
+const KANA = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
+/** The least share of a text's letters in the owner's script: Korean, Japanese and Chinese text mixes in Latin names. */
+const OWN_SCRIPT_MIN = 0.3;
+/** English text may carry a few foreign letters (a name), not more. */
+const LATIN_MIN = 0.9;
+
+/**
+ * Whether `text` reads as written in `language` (config ownerLanguage, as factLanguage reads it): the share of its
+ * letters in that language's script, ignoring links and code spans. Unset or any other language is English.
+ */
+export const writtenIn = (text: string, language: string | undefined): boolean => {
+  const letters = [...text.replace(/https?:\/\/\S+/g, " ").replace(/`[^`]*`/g, " ")].filter((c) => /\p{L}/u.test(c));
+  if (!letters.length) return false;
+  const share = (script: RegExp): number => letters.filter((c) => script.test(c)).length / letters.length;
+  switch (factLanguage(language)) {
+    case "ko": return share(/\p{Script=Hangul}/u) >= OWN_SCRIPT_MIN;
+    case "ja": return share(/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u) >= OWN_SCRIPT_MIN && letters.some((c) => KANA.test(c));
+    case "zh": return share(/\p{Script=Han}/u) >= OWN_SCRIPT_MIN && !letters.some((c) => KANA.test(c));
+    case "en": return share(/\p{Script=Latin}/u) >= LATIN_MIN;
+  }
+};
+
+const TASK_NAME: Readonly<Record<Language, (task: number | undefined) => string>> = {
+  ko: (task) => (task === undefined ? "이 작업" : `작업 #${task}`),
+  ja: (task) => (task === undefined ? "この作業" : `タスク #${task}`),
+  zh: (task) => (task === undefined ? "此任务" : `任务 #${task}`),
+  en: (task) => (task === undefined ? "This work" : `Task #${task}`),
+};
+
+/**
+ * The subject of a post the supervisor writes about lane `lane`: its title when the title passes the public checks and
+ * reads in the owner's language, else "Task #N" (its task number) in that language. Always a title-form subject.
+ */
+export const taskSubject = (lane: { readonly key: string; readonly title?: string; readonly task?: number }, language: string | undefined): string => {
+  const title = (lane.title ?? "").trim();
+  if (title && title !== lane.key && !slotProblems(title, { laneKeys: [lane.key] }).length && writtenIn(title, language)) return title;
+  return TASK_NAME[factLanguage(language)](lane.task);
+};
+
+/** The supervisor's fixed next steps, in the owner's language. */
+export type FixedNext = "autoMerge" | "checkTask";
+const NEXT: Readonly<Record<Language, Readonly<Record<FixedNext, string>>>> = {
+  ko: { autoMerge: "리뷰와 병합 조건이 맞으면 수퍼바이저가 병합합니다.", checkTask: "작업 완료 기록을 확인합니다." },
+  ja: { autoMerge: "レビューとマージ条件がそろえばスーパーバイザーがマージします。", checkTask: "タスクの完了記録を確認します。" },
+  zh: { autoMerge: "审查和合并条件满足后由监督程序合并。", checkTask: "确认任务的完成记录。" },
+  en: { autoMerge: "The supervisor merges it once its review and merge conditions hold.", checkTask: "Check the task's completion record." },
+};
+export const fixedNext = (next: FixedNext, language: string | undefined): string => NEXT[factLanguage(language)][next];
+
+
+/** The two sandbox facts a lane's thread shows: the lane runs without isolation, or it did not start. */
+export type SandboxNotice = "unsandboxed" | "refused";
+const SANDBOX: Readonly<Record<Language, Readonly<Record<SandboxNotice, { readonly text: string; readonly lead: string }>>>> = {
+  ko: { unsandboxed: { text: "이 작업은 격리 없이 실행 중입니다.", lead: "격리 없이 실행해도 되는지 확인합니다." }, refused: { text: "이 작업은 격리 환경을 준비하지 못해 시작하지 않았습니다.", lead: "실행 환경을 확인합니다." } },
+  ja: { unsandboxed: { text: "この作業は隔離なしで実行中です。", lead: "隔離なしで実行してよいか確認します。" }, refused: { text: "この作業は隔離環境を用意できず、開始していません。", lead: "実行環境を確認します。" } },
+  zh: { unsandboxed: { text: "此任务正在无隔离运行。", lead: "确认无隔离运行是否可以。" }, refused: { text: "此任务未能准备隔离环境，尚未开始。", lead: "检查运行环境。" } },
+  en: { unsandboxed: { text: "This work is running without isolation.", lead: "Check that running it without isolation is fine." }, refused: { text: "This work did not start: its isolation could not be prepared.", lead: "Check the run environment." } },
+};
+
+/** A sandbox notice as the owner reads it: the fact first, then the owner's and the lead's to-do lines. */
+export const sandboxNoticeText = (notice: SandboxNotice, language: string | undefined): string => {
+  const lang = factLanguage(language);
+  const s = SENTENCES[lang];
+  return [SANDBOX[lang][notice].text, s.todo(s.owner, s.none), s.todo(s.by.lead, SANDBOX[lang][notice].lead)].join("\n");
+};

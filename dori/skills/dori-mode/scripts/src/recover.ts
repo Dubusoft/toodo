@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { Database, SQLiteError } from "bun:sqlite";
 
-import { fillHook, laneModel } from "./config.ts";
+import { laneModel } from "./config.ts";
 import { laneOutcomeEventId } from "./autopilot.ts";
 import { closeLane, closeRunning, finishSupervisorClose, type FlowDeps, finishedReason } from "./done-flow.ts";
 import { LaunchError, launchLane, prepareLeadLaneBrief, recoveryFields, restoreFileProposal, SandboxRefusal, startupLine } from "./launch.ts";
@@ -178,13 +178,8 @@ const finishRecovery = async (deps: FlowDeps, lane: Lane, reason: string): Promi
     return { ...fresh, recoveryPending: undefined, recoveryPreviousPane: undefined, recoveryExhausted: undefined };
   });
   if (!confirmed) return [];
-  const event = `LANE_RECOVERED ${lane.key} ${lane.pane} ${reason}`;
-  const hook = deps.config.hooks.threadReply;
-  if (hook && lane.thread !== "none") {
-    const notice = await deps.run(fillHook(hook, { thread: lane.thread, key: lane.key, title: lane.title, text: event }));
-    if (notice.code !== 0) return [event, ...left, `LANE_RECOVERY_NOTICE_ERROR ${lane.key}`];
-  }
-  return [event, ...left];
+  // A recovery is the lead's event: the owner's thread shows the lane's state, never this line.
+  return [`LANE_RECOVERED ${lane.key} ${lane.pane} ${reason}`, ...left];
 };
 
 type Relaunched = { readonly lane: Lane; readonly startup?: string; readonly ok: boolean; readonly resumed: boolean; readonly notes?: readonly string[] };

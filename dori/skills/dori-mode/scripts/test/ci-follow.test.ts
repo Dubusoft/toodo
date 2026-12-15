@@ -1,3 +1,4 @@
+import { sandboxNoticeText } from "../src/owner-post.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -753,7 +754,7 @@ test("a merge lane its sandbox refuses is not started: the refusal is its detail
   expect(r.ok).toBe(false);
   expect(r.detail).toStartWith(`SANDBOX_MISSING ${mergeLaneKey(pull())}: lane-sandbox is not on PATH`);
   expect(world.ops.filter((o) => o.op === "start")).toEqual([]);
-  expect(world.calls.filter((c) => c[0] === "notify")).toEqual([["notify", lane.thread, `[sandbox] ${r.detail}`]]);
+  expect(world.calls.filter((c) => c[0] === "notify")).toEqual([["notify", lane.thread, sandboxNoticeText("refused", undefined)]]);
 });
 
 test("a merge lane serves the source lane's task as parentTask (or the task a merge-lane source serves) and owns none", async () => {

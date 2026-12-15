@@ -61,7 +61,7 @@ const URGENT_KINDS = [
   "LANE_MESSAGE_UNCONFIRMED", "CI_CONFLICT",
   // The lane closed before confirming an owner message; the lead takes it over.
   "OWNER_MESSAGE_UNDELIVERED",
-  "OWNER_QUESTION_HANDOVER", "OWNER_QUESTION_STUCK",
+  "OWNER_QUESTION_HANDOVER", "OWNER_QUESTION_STUCK", "OWNER_MESSAGE_HANDOVER",
   // A merged lane PR whose merge the supervisor could not read back, an open one it has been unable to merge, and an open
   // one whose follow-up keeps throwing (gh login, GitHub, the state store).
   "MERGE_UNVERIFIED", "MERGE_STALLED", "CI_FOLLOW_STUCK",

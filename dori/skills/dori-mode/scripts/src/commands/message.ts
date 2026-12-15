@@ -11,6 +11,13 @@ export const messageCommand: CliCommand = {
     to: { type: "string" },
     note: { type: "string" },
     handles: { type: "string" },
+    owner: { type: "string" },
+    next: { type: "string" },
+    "next-by": { type: "string" },
+    reason: { type: "string" },
+    link: { type: "string", multiple: true },
+    title: { type: "boolean" },
+    lane: { type: "string" },
   },
   ownFlags: true,
   run: async ({ deps, flags, key, opt, need }) => {

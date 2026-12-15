@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { admitLaunch, type PlacedLaunch } from "../src/launch-service.ts";
 import type { ToodoPlace } from "../src/messenger/toodo-chat.ts";
+import { sandboxNoticeText } from "../src/owner-post.ts";
 import { postSandboxNotice, postSkippedNotices } from "../src/sandbox-notice.ts";
 import type { Ran } from "../src/run.ts";
 import { depsFor, fakeClock, newWorld, taskInput, withState } from "./fakes.ts";
@@ -13,6 +14,10 @@ beforeEach(() => { state = withState(); });
 afterEach(() => state.done());
 
 const T0 = Date.parse("2026-01-01T12:00:00.000Z");
+
+/** The fixed body the owner reads: one of two sandbox facts in the owner's language, never the lead's event line. */
+const refused = (deps: { config: { ownerLanguage?: string } }) => sandboxNoticeText("refused", deps.config.ownerLanguage);
+const unsandboxed = (deps: { config: { ownerLanguage?: string } }) => sandboxNoticeText("unsandboxed", deps.config.ownerLanguage);
 
 /**
  * deps whose threadReply hook answers `hook` and records its argv, and a Toodo chat that records each post with its place
@@ -34,21 +39,23 @@ const setup = (hook: Ran | undefined, chatFails = false) => {
   return { deps, chat, hooked, posts };
 };
 
-test("a lane with a Toodo task gets the notice in its task thread, marked [sandbox], even with a thread and a hook", async () => {
+test("a lane with a Toodo task gets the fixed notice in its task thread, even with a thread and a hook", async () => {
   const s = setup({ code: 0, out: "", err: "" });
   expect(await postSandboxNotice(s.deps, { key: "k1", thread: "none", task: 5, title: "t" }, "SANDBOX_SKIPPED k1: machine m2 is opted in", s.chat)).toEqual([]);
   expect(await postSandboxNotice(s.deps, { key: "k2", thread: "discord:1/2", task: 6 }, "SANDBOX_MISSING k2: x", s.chat)).toEqual([]);
   expect(s.posts).toEqual([
-    { place: "thread/75", body: "[sandbox] SANDBOX_SKIPPED k1: machine m2 is opted in" },
-    { place: "thread/76", body: "[sandbox] SANDBOX_MISSING k2: x" },
+    { place: "thread/75", body: unsandboxed(s.deps) },
+    { place: "thread/76", body: refused(s.deps) },
   ]);
+  expect(unsandboxed(s.deps)).not.toBe(refused(s.deps));
+  expect(s.posts.some((p) => p.body.includes("SANDBOX_") || p.body.includes("[sandbox]"))).toBe(false);
   expect(s.hooked).toEqual([]);
 });
 
 test("a lane without a task but with a thread gets the notice there through hooks.threadReply", async () => {
   const s = setup({ code: 0, out: "", err: "" });
   expect(await postSandboxNotice(s.deps, { key: "k1", thread: "toodo:thread/7" }, "SANDBOX_SKIPPED k1: machine m2 is opted in", s.chat)).toEqual([]);
-  expect(s.hooked).toEqual([["reply", "toodo:thread/7", "[sandbox] SANDBOX_SKIPPED k1: machine m2 is opted in"]]);
+  expect(s.hooked).toEqual([["reply", "toodo:thread/7", unsandboxed(s.deps)]]);
   expect(s.posts).toEqual([]);
 });
 
@@ -56,19 +63,19 @@ test("no task or thread, or failed posts there, go to the Toodo chat's default r
   const none = setup({ code: 0, out: "", err: "" });
   expect(await postSandboxNotice(none.deps, { key: "k1", thread: "none" }, "SANDBOX_MISSING k1: x", none.chat)).toEqual([]);
   expect(none.hooked).toEqual([]);
-  expect(none.posts).toEqual([{ place: "channel/1", body: "[sandbox] SANDBOX_MISSING k1: x" }]);
+  expect(none.posts).toEqual([{ place: "channel/1", body: refused(none.deps) }]);
   const failed = setup({ code: 1, out: "", err: "thread gone" });
   expect(await postSandboxNotice(failed.deps, { key: "k1", thread: "discord:1/2" }, "x", failed.chat)).toEqual(["SANDBOX_NOTICE_FALLBACK k1 posted to the Toodo chat's default room (thread post failed: thread gone)"]);
-  expect(failed.posts).toEqual([{ place: "channel/1", body: "[sandbox] x" }]);
+  expect(failed.posts).toEqual([{ place: "channel/1", body: refused(failed.deps) }]);
   const down = setup(undefined, true);
   expect(await postSandboxNotice(down.deps, { key: "k1", task: 5 }, "x", down.chat))
-    .toEqual(["SANDBOX_NOTICE_ERROR k1 (task #5 thread post failed: toodo-server 500; Toodo chat post failed: toodo-server 500): [sandbox] x"]);
+    .toEqual(["SANDBOX_NOTICE_ERROR k1 (task #5 thread post failed: toodo-server 500; Toodo chat post failed: toodo-server 500): x"]);
 });
 
 test("postSkippedNotices posts only a launch's SANDBOX_SKIPPED notes", async () => {
   const s = setup({ code: 0, out: "", err: "" });
   expect(await postSkippedNotices(s.deps, { key: "k1", thread: "toodo:thread/7" }, ["LANE_WORKSPACE_REGISTERED w1", "SANDBOX_SKIPPED k1: relaunch of a lane recorded without a sandbox"])).toEqual([]);
-  expect(s.hooked).toEqual([["reply", "toodo:thread/7", "[sandbox] SANDBOX_SKIPPED k1: relaunch of a lane recorded without a sandbox"]]);
+  expect(s.hooked).toEqual([["reply", "toodo:thread/7", unsandboxed(s.deps)]]);
 });
 
 test("an autopilot launch (a task, no thread) on an unsandboxed machine posts SANDBOX_SKIPPED in the task's thread, not the default room", async () => {
@@ -100,6 +107,6 @@ test("an autopilot launch (a task, no thread) on an unsandboxed machine posts SA
     const out = await admitLaunch(deps, input, placed, () => {});
     expect(out.kind === "launched" && out.notes).toContain("SANDBOX_SKIPPED ap-951-1: machine m2 is opted in with runners.m2.allowUnsandboxed; this lane runs WITHOUT a sandbox");
     expect(out.kind === "launched" && out.notices).toEqual([]);
-    expect(replies).toEqual([{ thread_id: 7, body: "[sandbox] SANDBOX_SKIPPED ap-951-1: machine m2 is opted in with runners.m2.allowUnsandboxed; this lane runs WITHOUT a sandbox", handles: [] }]);
+    expect(replies).toEqual([{ thread_id: 7, body: unsandboxed(deps), handles: [] }]);
   } finally { server.stop(true); }
 });

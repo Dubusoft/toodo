@@ -3,8 +3,8 @@ import { afterEach, expect, test } from "bun:test";
 import { deliverDecisionAnswerNow, deliverLaneMessages } from "../src/ci-follow.ts";
 import { routeToodoOwnerMessage } from "../src/decision-toodo-cards.ts";
 import { eventClass } from "../src/event-policy.ts";
-import type { LaneThreadRouting } from "../src/lane-thread-inbound.ts";
-import { type LaneMessage, SqliteLaneMessages } from "../src/lane-messages.ts";
+import { handOverLegacyOwnerMessages, type LaneThreadRouting } from "../src/lane-thread-inbound.ts";
+import { type LaneMessage, type LaneMessageState, SqliteLaneMessages } from "../src/lane-messages.ts";
 import { RUNNER_LANE_CLI } from "../src/launch-footer.ts";
 import { ToodoChat, type ToodoChatMessage } from "../src/messenger/toodo-chat.ts";
 import { openOperations } from "../src/operations.ts";
@@ -73,6 +73,13 @@ const world = (...lanes: Lane[]) => {
   return { deps, lanes, store, chat, route, emit, emitted, attempts, replies, logs, chatCalls, fail, questions, server };
 };
 
+/** A message the retired direct delivery stored for `lane`: the owner's text handed to the lane itself, `n` the owner message id. */
+const legacyMessage = (n: number, state: LaneMessageState = "queued", laneKey = lane.key): LaneMessage => ({
+  id: `owner-msg-${n}`, subject: `owner-msg:${n}`, lane: laneKey, state, whileWorking: true, refuseWhileAsking: true, at: 1_000, updatedAt: 1_000,
+  text: `[dori] Owner wrote in your task thread toodo:thread/19 (message ${n}), delivered to you directly; the lead only gets a copy:\n${body}\n---\n`
+    + `Confirm you got this message: dori report ack owner-msg-${n}`,
+});
+
 const cLane: Lane = { ...lane, conversation: "c", fileRun: { id: "run-one" } as NonNullable<Lane["fileRun"]> };
 
 test("C union deduplicates a task and explicit match, commits steering before ack, and replays without a notice", async () => {
@@ -139,34 +146,24 @@ test("immediate and periodic delivery cannot send a stale copy of handed-over st
   expect(w.store.get(stale.id)?.state).toBe("superseded");
 });
 
-test("an explicitly bound working lane gets the verbatim message, digest, immediate attempt and owner receipt", async () => {
+test("an explicitly bound working lane without the conversation contract is never handed the owner's message: no steering, digest, attempt or reply", async () => {
   const w = world(lane);
-  expect(await w.route()).toBe("direct");
-  const [message] = w.store.list();
-  expect(message).toMatchObject({ id: "owner-msg-50", subject: "owner-msg:50", lane: lane.key, state: "queued",
-    whileWorking: true, refuseWhileAsking: true,
-    text: `[dori] Owner wrote in your task thread toodo:thread/19 (message 50), delivered to you directly; the lead only gets a copy:\n${body}\n---\n`
-      + `Answer the owner in the thread with dori report demo-lane progress (or milestone). If it asks for new work outside your brief, `
-      + `a money or subscription choice, or an irreversible operation, do not act on it: hand it to the lead with `
-      + `dori report demo-lane blocked --text "owner message toodo:thread/19/50 needs the lead: <why>". Confirm you got this message: dori report ack owner-msg-50`,
-  });
-  const digest = "OWNER_MESSAGE_TO_LANE demo-lane toodo:thread/19 50 owner-msg-50 owner Can you clarify? Keep the spacing.";
-  expect([...w.emitted]).toEqual([["owner-msg-lane:50", digest]]);
-  expect(eventClass(digest, BUILT_IN.eventPolicy)).toBe("lead-digest");
-  expect(w.attempts).toHaveLength(1);
-  expect(w.attempts[0]).toEqual(message);
-  expect(w.replies).toEqual([{ thread_id: 19, handles: [50], body: expect.stringContaining(lane.key) }]);
-  expect(w.chatCalls).toEqual(["reply_in_chat"]);
+  expect(await w.route()).toBe("lead");
+  expect(w.store.list()).toEqual([]);
+  expect([...w.emitted]).toEqual([]);
+  expect(w.attempts).toEqual([]);
+  expect(w.replies).toEqual([]);
+  expect(w.chatCalls).toEqual([]);
 });
 
-test("without an open thread match, list_threads resolves the task and a remote lane gets its runner CLI", async () => {
-  const w = world({ ...lane, thread: "discord:11/22", machine: "mini" }, { ...lane, key: "old-lane", status: "closed" });
+test("with only a task binding, list_threads resolves the task and a remote conversation lane gets its runner CLI", async () => {
+  const w = world({ ...cLane, thread: "none", machine: "mini" }, { ...lane, key: "old-lane", status: "closed" });
   expect(await w.route()).toBe("direct");
-  expect(w.chatCalls).toEqual(["list_threads", "reply_in_chat"]);
-  const text = w.store.get("owner-msg-50")?.text ?? "";
-  expect(text).toContain(`${RUNNER_LANE_CLI} report demo-lane progress`);
-  expect(text).toContain(`${RUNNER_LANE_CLI} report demo-lane blocked`);
-  expect(text).toEndWith(`${RUNNER_LANE_CLI} report ack owner-msg-50`);
+  expect(w.chatCalls).toEqual(["list_threads", "ack_chat"]);
+  const text = w.store.get("owner-q-50")?.text ?? "";
+  expect(text).toContain(`${RUNNER_LANE_CLI} report demo-lane reply --to 50`);
+  expect(text).toContain(`${RUNNER_LANE_CLI} report demo-lane blocked --to 50`);
+  expect(text).toEndWith(`${RUNNER_LANE_CLI} report ack owner-q-50`);
 });
 
 const leadCases: { name: string; lanes: Lane[]; patch?: Partial<ToodoChatMessage> }[] = [
@@ -226,28 +223,31 @@ test("free text naming none of several waiting decisions stays with the lead", a
   expect(w.replies).toEqual([]);
 });
 
-test("replay keeps the direct route after the lane disappears, without another message, attempt or owner reply", async () => {
+test("replay of an already stored legacy message keeps the direct route after the lane disappears, without another message, attempt or owner reply", async () => {
   const w = world(lane);
+  w.store.put(legacyMessage(50));
   expect(await w.route()).toBe("direct");
   w.lanes.length = 0;
   expect(await w.route()).toBe("direct");
   expect(w.store.list()).toHaveLength(1);
-  expect(w.emitted.size).toBe(1);
-  expect(w.attempts).toHaveLength(1);
-  expect(w.replies).toHaveLength(1);
+  expect(w.emitted.size).toBe(0);
+  expect(w.attempts).toEqual([]);
+  expect(w.replies).toEqual([]);
 });
 
-test("a failed immediate attempt and owner reply are logged without undoing the direct route", async () => {
-  const w = world(lane);
-  w.fail.attempt = w.fail.reply = true;
+test("a failed immediate attempt is logged without undoing the direct route of a conversation question", async () => {
+  const w = world(cLane);
+  w.fail.attempt = true;
   expect(await w.route()).toBe("direct");
-  expect(w.store.get("owner-msg-50")?.state).toBe("queued");
-  expect(w.logs.join("\n")).toContain("immediate delivery of owner-msg-50 failed (attempt failed)");
-  expect(w.logs.join("\n")).toContain("cannot reply in toodo:thread/19 for owner-msg-50 (reply failed)");
+  // The attempt runs after the route returns; one macrotask turn lets its failure reach the log.
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(w.store.get("owner-q-50")?.state).toBe("queued");
+  expect(w.logs.join("\n")).toContain("immediate delivery of owner-q-50 failed (attempt failed)");
+  expect(w.replies).toEqual([]);
 });
 
 test("a failed thread lookup leaves the message to the lead", async () => {
-  const w = world({ ...lane, thread: "discord:11/22" });
+  const w = world({ ...cLane, thread: "discord:11/22" });
   w.fail.list = true;
   expect(await w.route()).toBe("lead");
   expect(w.store.list()).toEqual([]);
@@ -258,7 +258,8 @@ for (const closed of [true, false]) {
   const why = closed ? "lane closed" : "lane record gone";
   test(`CI follow-up escalates an open owner message once when the ${why}`, async () => {
     const w = world(lane);
-    expect(await w.route()).toBe("direct");
+    // A message the retired direct delivery stored before this lane's messages moved to the lead.
+    w.store.put(legacyMessage(50));
     if (closed) await w.deps.registry.update(lane.key, () => ({ ...lane, status: "closed" }));
     const ops = openOperations(w.deps.config);
     cleanups.push(() => ops.close());
@@ -274,3 +275,31 @@ for (const closed of [true, false]) {
     expect(eventClass(events[0]?.[1] ?? "", BUILT_IN.eventPolicy)).toBe("lead-urgent");
   });
 }
+
+test("handOverLegacyOwnerMessages hands each open legacy owner message to the lead once and supersedes it; other messages are untouched", async () => {
+  const w = world(lane);
+  w.store.put(legacyMessage(50, "queued"));
+  w.store.put(legacyMessage(51, "delivered"));
+  w.store.put(legacyMessage(52, "acked"));
+  w.store.put(legacyMessage(53, "superseded"));
+  const other: LaneMessage = { ...legacyMessage(54), id: "owner-q-54", subject: "owner-q:54" };
+  const ci: LaneMessage = { ...legacyMessage(55), id: "ci-follow-55", subject: "ci:55" };
+  w.store.put(other);
+  w.store.put(ci);
+  const events: [string, string][] = [];
+  const emit = (id: string, line: string): void => { events.push([id, line]); };
+  await handOverLegacyOwnerMessages(w.store, emit, 5_000);
+  expect(events.map(([id]) => id).sort()).toEqual(["owner-msg-handover:50", "owner-msg-handover:51", "owner-msg-handover:52"]);
+  for (const [id, line] of events) {
+    const n = id.split(":")[1];
+    expect(line).toStartWith(`OWNER_MESSAGE_HANDOVER demo-lane toodo:thread/19 ${n}: `);
+    expect(eventClass(line, BUILT_IN.eventPolicy)).toBe("lead-urgent");
+  }
+  for (const n of [50, 51, 52]) expect(w.store.get(`owner-msg-${n}`)).toMatchObject({ state: "superseded", updatedAt: 5_000 });
+  expect(w.store.get("owner-msg-53")).toEqual(legacyMessage(53, "superseded"));
+  expect(w.store.get("owner-q-54")).toEqual(other);
+  expect(w.store.get("ci-follow-55")).toEqual(ci);
+  // Every message was handed over and superseded: a second pass has nothing left to hand over.
+  await handOverLegacyOwnerMessages(w.store, emit, 6_000);
+  expect(events).toHaveLength(3);
+});
