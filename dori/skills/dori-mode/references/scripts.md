@@ -520,3 +520,28 @@ Inside a lane: reads Toodo read-only through the runner, which reads on the supe
 Waits until load is under `heavyMaxLoad` and one of `heavySlots` is free, then runs the command and frees the slot when it exits. A slot held by a process that no longer exists (or a zombie) is taken over. Use it for full builds, test suites, emulators and simulators: one heavy job runs per machine at a time. Slots are `~/.toodo/heavy/slot.N` on every host, shared by lane `dori heavy`, the supervisor's scheduled heavy jobs and runner lanes' `~/.toodo/runner/bin/dori heavy`; `<stateDir>/heavy` is no longer used. Installs, focused tests and git do not need it.
 
 On macOS it lists the booted iOS simulators (`xcrun simctl list --json devices booted`) before the command and after it exits, since CoreSimulator keeps a simulator booted after the command that booted it ends. The ones booted in between are appended to `~/.toodo/heavy/simulators`, the slot is freed, and when no heavy holds a slot any more, every simulator listed there that is still booted is shut down (`xcrun simctl shutdown <udid>`, one `dori heavy: shut down simulator <udid>` line on stderr each). While another heavy runs, the list waits for the last one on the machine to end. A simulator that was booted before the command started is never shut down.
+
+## Command summary
+
+| Command | Does |
+|---|---|
+| `dori launch` / `dori adopt` | open a lane in a new tab, or register one already running |
+| `dori sync [--write]` | rebuild the registry from live panes, report drift |
+| `dori claim-done` / `dori object-done` / `dori close` | the done flow |
+| `dori pause` / `dori resume` | the owner said wait: no nudges, goal paused, running turn stopped; and back |
+| `dori setup` / `dori runner setup` | set config keys by `--set`/`--unset` or ask them (`[required]`/`[optional]`), migrate `config.json` to its `schemaVersion`, remove keys the file no longer reads (warned once first; old file kept as a timestamped `.bak`, the newest 3 kept); `dori runner install` runs runner setup after installing |
+| `dori doctor` / `dori status [--json]` | read-only: health check with the exact fix for each problem; one-screen state (services, lead, lanes, waits, repos, supervisor heartbeat), also the Toodo status panel |
+| `dori update [--dev] [--force]` | fast-forward this install to `origin/main` (`--dev`: `origin/dev`), keep local changes, restart the supervisor when it moved, remove leftover guard agent files from worker machines, replace an outdated `~/.local/bin/lane-sandbox`, run `dori setup --migrate` (and runner setup `--new` on every runner, reporting a missing runner-config), an outdated supervisor boot-prep script (the unit's `ExecStartPre`, old copy kept as `.bak`). |
+| `dori supervise` | supervised mode: owns Toodo chat inbound and the sweeps; feeds the lead through `lead-events.log` |
+| `dori watch` | the 5-minute auto-close watcher (run it as a persistent monitor) |
+| `dori freshness` | raise urgent `NO-PROGRESS` once per silence for a working lane silent `nudgeAfterMin`, nudge idle silent lanes at `nudgeAfterMin` and then every `nudgeEveryMin` multiple (10, 20, 40, 60, ... min; urgent `IDLE-ESCALATE` when one stays silent `idleEscalateMin` after its first nudge), post last reports |
+| `dori dead-panes` | report agent panes that stopped |
+| `dori guard` | host load, memory, disk and pane-count alerts, plus each runner machine under `supervise` (from its runner's samples; `dori status` shows the readings) |
+| `dori heavy <label> -- <cmd>` | run a heavy command (builds, emulators) only when a slot is free and load is low, one per machine; blocking, so lanes only, never the lead; remote lanes use `~/.toodo/runner/bin/dori heavy <label> -- <cmd>` (Windows runner: `%USERPROFILE%\.toodo\runner\bin\dori.ps1 heavy ...` from PowerShell), which shares the same slots |
+| `dori can-launch [--machine M] [--cwd D] [--done "..."] [--all]` | is there room for a new lane (memory, disk, panes) on the machine it would be placed on, or on every machine with `--all`? exit 4 with the reasons if not |
+| `dori quota [--json]` | Claude 5h/7d usage and reset times (the Toodo status panel shows the same usage block) |
+| `dori memory check` | read-only: `human.md` size against 15 KB, `system/` tokens against omo's 30000 advisory, and Open items naming closed lanes or merged PRs; exit 1 when you have cleanup to do |
+| `dori ack REF ID [REF ID ...]` / `dori handled REF ID (--reply ID \| --task ID)` | the read receipt on owner messages of the Toodo chat (also shows typing there); record the reply or task that handled one |
+| `dori send` / `dori typing` / `dori transcribe` | messenger utilities: post on the Toodo chat (`--to alerts` for the default room); typing dots; voice note to text |
+
+`dori update`: The supervisor runs it with `--dev` by itself on its next sweep after it merges a dori PR into dev (a Toodo release: once npm has a newer version of its channel, checked every 5 minutes; npm installs update through npm), whatever lanes are open: digest `AUTO_UPDATE_DONE`, urgent `AUTO_UPDATE_FAILED`
