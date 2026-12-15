@@ -109,7 +109,7 @@ all, and an answer whose connection has closed is dropped: the caller times out 
 | `q.process` | `{qid, pane}` | `{info?, error?}`: hc's process info |
 | `q.stat` | `{qid, paths}` | `{exists}`, one boolean per path |
 | `q.lane.inspect` | `{qid, key, cwd?, git?, roots?, branches?, done?, doneCwd?, session?, sessionsDir?}` | `{status, pane?, process?, cwd, cwdExists, git?, done?, session?}` |
-| `q.machine.observe` | `{qid, tools?}` | `{os, sampledAt, sample, panes, guard?, profiles?}`; with `tools`, also `tools {hc, omo}` (`null`: not installed), and `toolJobs: true` and `accounts` (the providers omo lists, each `{id, name, authType, configured, source, envName, accounts, blocked}`; `null` when omo cannot be asked) from a runner that carries out `tool.job` |
+| `q.machine.observe` | `{qid, tools?}` | `{os, sampledAt, sample, panes, guard?, profiles?}`; with `tools`, also `tools {hc, omo}` (`null`: not installed), and `toolJobs: true`, `windowsToolJobs: true` (it runs them on Windows too; a Windows runner without it refuses them) and `accounts` (the providers omo lists, each `{id, name, authType, configured, source, envName, accounts, blocked}`; `null` when omo cannot be asked) from a runner that carries out `tool.job` |
 | `q.lane.dag` | `{qid, key}` | `{dag?}`: lane `key`'s workflow runs as its DAG bridge last wrote them (`~/.cache/dori/lane-dag/<key>.json`, `src/lane-dag.ts`), since protocol 14; absent when the lane has no readable file |
 | `q.tool.job` | `{qid, job}` | `{state: running\|succeeded\|failed\|cancelled, log, signIn, exitCode, version}` of tool job `job` |
 
@@ -410,8 +410,8 @@ answers `cmd.result failed RUNNER_CMD_UNSUPPORTED <type>`. Under `jobs: deny` bo
   sign-in waits on (`null` for an install), `version` the tool's version once it ended. `tool.answer {job, value}`
   passes the owner's answer (the code or address the sign-in page gave back, a choice, or an API key) to omo; its detail never carries
   the value, and the runner records no command body. A `tool.job` for a job the runner already holds answers it again. Jobs are kept in memory (the
-  last ten), so a restarted runner answers `no tool job` and the supervisor ends it failed. A runner on Windows refuses
-  it; one older than it refuses it `RUNNER_CMD_REJECTED unknown-type`, and reports no `toolJobs` (or, before the provider
+  last ten), so a restarted runner answers `no tool job` and the supervisor ends it failed. On Windows the installers
+  are install.ps1 under Windows PowerShell; a Windows runner that reports no `windowsToolJobs` refuses it. One older than it refuses it `RUNNER_CMD_REJECTED unknown-type`, and reports no `toolJobs` (or, before the provider
   list, no `accounts`; a runner that signed in only Claude and Codex reported `logins`) in `q.machine.observe`, so no
   protocol bump is needed: the supervisor starts a sign-in only on a runner that reports `accounts`. `tool.cancel` stops
   a running job.

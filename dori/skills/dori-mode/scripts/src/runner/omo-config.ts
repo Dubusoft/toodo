@@ -19,14 +19,9 @@ export class RunnerOmoConfig {
   }) {
     this.#io = localOmoConfigIO(deps.home);
     const platform = deps.platform ?? process.platform;
-    const env = withLocalBin(deps.env, deps.home, platform);
-    // Whether a bare "omo" is looked up on the env's Path when spawning is not certain on Windows, so it is resolved here.
-    const omo = (): string => {
-      if (platform !== "win32") return "omo";
-      const pathKey = Object.keys(env).find((k) => k.toUpperCase() === "PATH");
-      return Bun.which("omo", { PATH: pathKey ? env[pathKey] : "" }) ?? "omo";
-    };
-    this.#models = cachedModels(() => listModels(omo(), omoCommandRunner(envRunner(env))), deps.now);
+    // On Windows envRunner finds omo on the env's Path (toolArgv); a bare name is looked up on the start-time one.
+    const run = omoCommandRunner(envRunner(withLocalBin(deps.env, deps.home, platform), platform));
+    this.#models = cachedModels(() => listModels("omo", run), deps.now);
   }
 
   read(): Promise<OmoConfigView> {

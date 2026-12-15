@@ -227,6 +227,7 @@ const QUERY_GUARDS: { readonly [T in QueryType]: (v: unknown) => boolean } = {
     && (v.profiles === undefined || listOf(v.profiles, isStr))
     && (v.tools === undefined || (isObj(v.tools) && [v.tools.hc, v.tools.omo].every((t) => t === null || isStr(t))))
     && (v.toolJobs === undefined || v.toolJobs === true)
+    && (v.windowsToolJobs === undefined || v.windowsToolJobs === true)
     && (v.accounts === undefined || v.accounts === null || listOf(v.accounts, isProviderAccount))
     && (v.omoConfig === undefined || v.omoConfig === true),
   "q.tool.job": (v) => isObj(v) && oneOf(["running", "succeeded", "failed", "cancelled"])(v.state) && isStr(v.log)

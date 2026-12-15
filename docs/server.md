@@ -1351,8 +1351,9 @@ command without a toodo.dev account.
   `GET /api/machines` answers `{ "ok": true, "machines": [...], "jobs": [...] }`: the server
   host (runner `local`) and every runner the supervisor knows, each with its state, runner
   version, OS and hc's and omo's versions (a worker's through its runner, `null` with the
-  reason while it cannot be asked), why they cannot be installed or updated there
-  (`jobsUnavailable`: `runner-outdated` or `unsupported-os`, `null` when they can), the
+  reason while it cannot be asked), why jobs cannot run there (`jobsUnavailable`:
+  `runner-outdated` for a runner that cannot run tool jobs, including older Windows runners;
+  `null` when they can; older servers may also send `unsupported-os`), the
   providers omo signs in there (`accounts`: omo's own list from `get_auth_providers` over
   `omo --mode rpc`, each with its id, name, `authType` (`oauth` or `api_key`), whether it is
   signed in and from where (`configured`, `source`, `envName`), its account count read with

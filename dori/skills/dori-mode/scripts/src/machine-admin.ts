@@ -42,7 +42,7 @@ import { localRunnerConfigIO, remoteRunnerConfigIO, type RunnerConfigIO, runRunn
 import { defaultsPrompter } from "./setup-cli.ts";
 import { queueRunnerAdmin } from "./runner/serve.ts";
 import { runnerLaneCount, runnerViews } from "./status.ts";
-import { envRunner, installCommand, jobLog, runStreamedJob, type ToolJobKind, toolJobsUnsupported, withLocalBin } from "./tool-jobs.ts";
+import { envRunner, installCommand, jobLog, runStreamedJob, type ToolJobKind, withLocalBin } from "./tool-jobs.ts";
 import { gitTools, toolVersions, type ToolVersions } from "./tool-versions.ts";
 
 /**
@@ -217,8 +217,6 @@ export class MachineAdmin {
     const ssh = new Set(this.#sshTargets().map((m) => m.label));
     const views = runnerViews(readRunnerRows(this.#deps.stateDir), this.#deps.now());
     const names = readMachineNames(this.#deps.stateDir);
-    const unavailable = (os: string, runsJobs: boolean): MachineJobsUnavailable | null =>
-      toolJobsUnsupported(os as NodeJS.Platform) ? "unsupported-os" : runsJobs ? null : "runner-outdated";
     return Promise.all(views.map(async (view): Promise<MachineRow> => {
       const host = view.label === HOST_MACHINE;
       let os = view.machine?.os ?? (host ? process.platform : null);
@@ -230,7 +228,6 @@ export class MachineAdmin {
       let omoConfig = false;
       if (host) {
         [tools, accounts, git] = await Promise.all([toolVersions(this.#run), readProviderAccounts(this.#run), gitTools(this.#run)]);
-        jobsUnavailable = unavailable(process.platform, true);
       } else if (view.state !== "connected") toolsError = `the runner is ${view.state}`;
       else {
         try {
@@ -241,7 +238,9 @@ export class MachineAdmin {
           git = seen.git ?? null;
           omoConfig = seen.omoConfig === true;
           if (tools === null) toolsError = "the runner does not report tool versions yet; update it (dori update)";
-          jobsUnavailable = unavailable(seen.os, seen.toolJobs === true);
+          // A runner that predates tool jobs, or one on Windows from before they ran there, refuses them.
+          const runsJobs = seen.toolJobs === true && (seen.os !== "win32" || seen.windowsToolJobs === true);
+          jobsUnavailable = runsJobs ? null : "runner-outdated";
         } catch (e) {
           toolsError = errorText(e);
         }
