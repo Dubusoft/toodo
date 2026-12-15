@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { defaultConfig, LEAD_DIET_EXCLUDED_TOOLS } from "../src/config.ts";
 import { LEAD_SKILL, Supervisor } from "../src/supervise.ts";
@@ -7,6 +7,13 @@ import { leadPermissionArgs } from "../src/lead-process.ts";
 import { leadLaunchLine } from "../src/supervise-lead-lifecycle.ts";
 import { sessionDirFor } from "../src/session-id.ts";
 import { fixture } from "./supervise-fixture.ts";
+
+test("SKILL.md fits in one Read: under the 50KB read limit, with no line an output clamp would cut", () => {
+  const skill = readFileSync(LEAD_SKILL);
+  expect(skill.byteLength).toBeLessThan(50 * 1024);
+  const longLines = skill.toString("utf8").split("\n").flatMap((line, index) => line.length > 768 ? [index + 1] : []);
+  expect(longLines).toEqual([]);
+});
 
 test("a cold start points the lead at the full SKILL.md and puts leadArgs on the lead command only", async () => {
   const f = fixture({ leadArgs: ["--approve"], leadDiet: false, defaultModel: "test/lead-default" });
