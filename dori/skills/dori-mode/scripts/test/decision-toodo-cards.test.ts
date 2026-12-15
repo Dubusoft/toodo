@@ -125,6 +125,25 @@ test("each open decision gets one card in its task's thread: a question's number
   expect([...w.toodo.awaiting]).toEqual([[1, true], [2, true]]);
 });
 
+test("an interview item's card is headed [인터뷰 k/N] with its document and item, and \"나머지는 추천대로\" answers it with the rest option", async () => {
+  const w = world();
+  const d = await w.ask("ap-1731-1", 1731, serializeDecisionText({
+    ...choices, options: [...choices.options, "나머지는 추천대로 (이 항목 포함 남은 2개)"], doc: "plan.md D1",
+    interview: { step: 1, total: 2, rest: 4, context: "배경: the old path is slow." },
+  }));
+  const body = w.toodo.posts[0]?.body.split("\n\n") ?? [];
+  expect(body.slice(0, 3)).toEqual(["[인터뷰 1/2] Toodo #1731 · plan.md D1", "질문: Which path?", "배경: the old path is slow."]);
+  expect(body.at(-1)).toEndWith(" 4번을 고르거나 \"나머지는 추천대로\"라고 답하시면 이 항목과 남은 항목을 모두 추천안으로 정합니다.");
+  expect(w.toodo.threads[0]?.awaitingQuestion).toBe("[인터뷰 1/2 d1] Which path?");
+  expect(await w.route(w.say(1, "나머지는 모두 추천대로 해 주세요"))).toBe("direct");
+  expect(w.decision(d.id)?.revisions?.at(-1)?.choice).toBe(4);
+  expect(w.store.get("decision-d1-r1")?.text).toStartWith("[dori] Owner answered d1 (Which path?): 4. 나머지는 추천대로");
+  // Without an interview item waiting, the same words are an ordinary message for the lead.
+  const plain = world();
+  await plain.ask("ap-1732-1", 1732);
+  expect(await plain.route(plain.say(1, "나머지는 추천대로"))).toBe("lead");
+});
+
 test("a card names its task by title in its head and a new task thread takes that title; a failed lookup falls back to the number", async () => {
   const w = world();
   const titles = new Map([[1731, "Fix the\nlogin page"]]);

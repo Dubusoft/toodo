@@ -19,6 +19,9 @@ import { SECRET_NAME } from "../secret-name.ts";
  *
  * A question that names the document and item it decides (`--doc`, such as `plan.md §9 D3`) is sent as `DECISION v2`: the
  * same lines with `DOC: <doc>` after `Q:`. A question without one stays DECISION v1, so an older supervisor still reads it.
+ * One item of a decision interview (runner/decision-doc.ts) adds, after `DOC:`, `STEP: <k>/<N>` (with ` REST <R>` when
+ * its last option R closes every remaining item on its recommendation) and, when the document gives background, an
+ * impact or a dependency on an earlier answer, `CONTEXT: <text>`.
  */
 
 export const DECISION_TEXT_HEAD = "DECISION v1";
@@ -30,6 +33,16 @@ export const DECISION_OPTION_MAX = 200;
 export const DECISION_REASON_MAX = 300;
 export const DECISION_WAITING_MAX = 300;
 export const DECISION_DOC_MAX = 200;
+export const DECISION_CONTEXT_MAX = 500;
+
+/** Where a question stands in a decision interview: item `step` of `total`, `rest` the option that takes the recommendation for it and every remaining item. */
+export type InterviewStep = {
+  readonly step: number;
+  readonly total: number;
+  readonly rest?: number;
+  /** The document's background, impact and the earlier answer it builds on, as one line. */
+  readonly context?: string;
+};
 
 export type DecisionChoices = {
   readonly question: string;
@@ -42,6 +55,18 @@ export type DecisionChoices = {
   readonly blocking: boolean;
   /** The document and item the question decides, such as `plan.md §9 D3`; absent when it names none. */
   readonly doc?: string;
+  /** Set on one item of a decision interview, which always names its `doc`. */
+  readonly interview?: InterviewStep;
+};
+
+const interviewProblem = (interview: InterviewStep, options: number, recommend: number | undefined, doc: string | undefined): string | undefined => {
+  const { step, total, rest, context } = interview;
+  if (doc === undefined) return "an interview item needs its --doc";
+  if (!Number.isInteger(total) || total < 2 || total > 99) return "an interview has 2-99 items";
+  if (!Number.isInteger(step) || step < 1 || step > total) return `an interview step must be 1-${total}`;
+  if (rest !== undefined && (rest !== options || rest === recommend)) return "an interview's rest option is its last option and not the recommendation";
+  if (context !== undefined && (!oneLine(context) || oneLine(context).length > DECISION_CONTEXT_MAX)) return `an interview context is 1-${DECISION_CONTEXT_MAX} characters`;
+  return undefined;
 };
 
 
@@ -52,7 +77,7 @@ export type DecisionChoices = {
  */
 export const decisionChoicesProblem = (choices: {
   readonly question?: string; readonly options?: readonly string[]; readonly recommend?: number | string;
-  readonly reason?: string; readonly waiting?: string; readonly doc?: string;
+  readonly reason?: string; readonly waiting?: string; readonly doc?: string; readonly interview?: InterviewStep;
 }): string | undefined => {
   const options = (choices.options ?? []).map((text) => oneLine(text));
   if (options.length < DECISION_OPTIONS_MIN || options.length > DECISION_OPTIONS_MAX) return `needs ${DECISION_OPTIONS_MIN}-${DECISION_OPTIONS_MAX} --option values, got ${options.length}`;
@@ -70,7 +95,8 @@ export const decisionChoicesProblem = (choices: {
   };
   return text("a question", choices.question, DECISION_QUESTION_MAX) ?? text("--reason", choices.reason, DECISION_REASON_MAX)
     ?? text("--waiting", choices.waiting, DECISION_WAITING_MAX)
-    ?? (choices.doc === undefined ? undefined : text("--doc (the document and item, such as plan.md §9 D3)", choices.doc, DECISION_DOC_MAX));
+    ?? (choices.doc === undefined ? undefined : text("--doc (the document and item, such as plan.md §9 D3)", choices.doc, DECISION_DOC_MAX))
+    ?? (choices.interview === undefined ? undefined : interviewProblem(choices.interview, options.length, recommend, choices.doc));
 };
 
 /** `choices` (already checked with decisionChoicesProblem) in the fixed text form: DECISION v2 with a doc, else v1. */
@@ -78,6 +104,10 @@ export const serializeDecisionText = (choices: DecisionChoices): string => [
   choices.doc === undefined ? DECISION_TEXT_HEAD : DECISION_DOC_TEXT_HEAD,
   `Q: ${oneLine(choices.question)}`,
   ...(choices.doc === undefined ? [] : [`DOC: ${oneLine(choices.doc)}`]),
+  ...(choices.interview === undefined ? [] : [
+    `STEP: ${choices.interview.step}/${choices.interview.total}${choices.interview.rest === undefined ? "" : ` REST ${choices.interview.rest}`}`,
+    ...(choices.interview.context === undefined ? [] : [`CONTEXT: ${oneLine(choices.interview.context)}`]),
+  ]),
   ...choices.options.map((option, i) => `${i + 1}) ${oneLine(option)}`),
   `REC ${choices.recommend}: ${oneLine(choices.reason)}`,
   `WAIT: ${oneLine(choices.waiting)}`,
@@ -95,8 +125,15 @@ export const parseDecisionText = (text: string): DecisionChoices | undefined => 
   const question = /^Q: (.+)$/.exec(lines[1] ?? "")?.[1];
   const doc = head === DECISION_DOC_TEXT_HEAD ? /^DOC: (.+)$/.exec(lines[2] ?? "")?.[1] : undefined;
   if (head === DECISION_DOC_TEXT_HEAD && !doc) return undefined;
-  const options: string[] = [];
   let i = doc === undefined ? 2 : 3;
+  const step = doc === undefined ? null : /^STEP: (\d{1,2})\/(\d{1,2})(?: REST (\d))?$/.exec(lines[i] ?? "");
+  if (step) i++;
+  const context = step ? /^CONTEXT: (.+)$/.exec(lines[i] ?? "")?.[1] : undefined;
+  if (context !== undefined) i++;
+  const interview: InterviewStep | undefined = step
+    ? { step: Number(step[1]), total: Number(step[2]), ...(step[3] ? { rest: Number(step[3]) } : {}), ...(context !== undefined ? { context } : {}) }
+    : undefined;
+  const options: string[] = [];
   for (; i < lines.length; i++) {
     const m = /^(\d+)\) (.+)$/.exec(lines[i] ?? "");
     if (!m || Number(m[1]) !== options.length + 1) break;
@@ -107,7 +144,7 @@ export const parseDecisionText = (text: string): DecisionChoices | undefined => 
   const mode = /^MODE: (blocking|nonblocking)$/.exec(lines[i + 2] ?? "")?.[1];
   if (!question || !rec || !wait || !mode || lines.length !== i + 3) return undefined;
   const choices: DecisionChoices = { question, options, recommend: Number(rec[1]), reason: rec[2] as string, waiting: wait, blocking: mode === "blocking",
-    ...(doc !== undefined ? { doc } : {}) };
+    ...(doc !== undefined ? { doc } : {}), ...(interview ? { interview } : {}) };
   return decisionChoicesProblem(choices) === undefined ? choices : undefined;
 };
 

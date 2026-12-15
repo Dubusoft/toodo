@@ -61,6 +61,21 @@ test("a milestone is one progress note on the lane's task, and a lane with no ta
   expect(calls).toHaveLength(1);
 });
 
+test("an interview summary milestone also records a decision note for each item the rest option closed", async () => {
+  const { writer, calls } = fakeLaneTaskWriter();
+  const summary = [
+    "[인터뷰 결과] plan.md · 항목 3개, 추천과 다른 항목 1개",
+    "- D1 Which store?: 2번 redis (d7) · 추천 1번과 다름",
+    "- D2 Where: beside or apart?: 1번 beside the db (d8)",
+    "- D3 How long?: 2번 a week (d8, 나머지는 추천대로)",
+  ].join("\n");
+  await recordLaneMilestone({ tunables: testTunables(), laneTaskWriter: writer }, taskLane, summary);
+  expect(calls).toEqual([
+    ["addProgressNote", 12, summary, "progress"],
+    ["addProgressNote", 12, "Owner decision d8 (interview plan.md D3, the remaining items taken as recommended): How long?\n\nChosen: 2. a week", "decision"],
+  ]);
+});
+
 test("a failing milestone note is one TOODO_TASK_NOTE_FAILED line, never thrown", async () => {
   const { writer } = fakeLaneTaskWriter(new Error("toodo down"));
   const logged = spyOn(console, "error").mockImplementation(() => {});

@@ -45,6 +45,20 @@ export const parseAnswerForm = (m: Pick<RoutedMessage, "content" | "attachments"
 
 const waiting = (d: OwnerDecision): boolean => d.state === "open" || d.state === "answered";
 
+/** The owner's "take the recommendation for the rest" in words, the interview's rest option (runner/decision-doc.ts). */
+const REST_ANSWER = /^(?:나머지|남은\s*(?:항목|것|건))(?:은|는|도)?\s*(?:모두|다|전부)?\s*추천(?:대로|안대로|안으로)\s*(?:해\s*주세요|해요|할게요|해주세요|해)?\s*[.!]?$/;
+
+/**
+ * A message that says "나머지는 추천대로" (no attachments) as the rest option of the one interview item waiting in thread
+ * `channel`; undefined otherwise.
+ */
+export const restAnswerForm = (decisions: readonly OwnerDecision[], channel: string, m: Pick<RoutedMessage, "content" | "attachments">): AnswerForm | undefined => {
+  if (m.attachments.length || !REST_ANSWER.test(m.content.trim())) return undefined;
+  const items = decisions.filter((d) => answersIn(d, channel) && waiting(d) && d.interview?.rest !== undefined);
+  const only = items.length === 1 ? items[0] : undefined;
+  return only?.interview?.rest !== undefined ? { id: only.id, choice: only.interview.rest } : undefined;
+};
+
 /**
  * The one decision a form names: `d<ID>=<N>` names it outright; a bare `N` names the only waiting question in thread
  * `channel`, or among several the only one still waiting on the owner (open, no direct answer on its way to the lane: one already answered there is
@@ -117,9 +131,10 @@ const revise = async (routing: DirectRouting, d: OwnerDecision, channel: string,
 
 /** Answers `form` names, when it qualifies: "direct" once recorded (or seen before), else "lead". */
 const answer = async (routing: DirectRouting, channel: string, m: RoutedMessage): Promise<InboundSide> => {
-  const form = parseAnswerForm(m);
+  const decisions = readDecisions(routing.stateDir).decisions;
+  const form = parseAnswerForm(m) ?? restAnswerForm(decisions, channel, m);
   if (!form) return "lead";
-  const d = answeredDecision(readDecisions(routing.stateDir).decisions, channel, form);
+  const d = answeredDecision(decisions, channel, form);
   if (!d || !delegated(d, await routing.lanes())) return "lead";
   return (await revise(routing, d, channel, m, form.choice)) === "refused" ? "lead" : "direct";
 };

@@ -277,6 +277,19 @@ test("closing a decision with a task and a choice records one decision note", as
   }]);
 });
 
+test("an interview item's note names its document and step, and its rest option as the recommendation it took", async () => {
+  const notes = fakeNotes();
+  const ctx = { ...context(stateDir()), taskNotes: notes.writer };
+  const item = { ...choices, options: [...choices.options, "나머지는 추천대로 (이 항목 포함 남은 2개)"], doc: "plan.md D2", interview: { step: 2, total: 3, rest: 3 } };
+  const { decision } = await open(ctx, { ...item, task: 77 });
+  await closeOwnerDecision(ctx, decision.id, { text: "Go on.", choice: 3 });
+  expect(notes.notes[0]?.note).toBe([
+    "Owner decision d1: Which path should we take?", "Source: plan.md D2 (interview 2/3)",
+    "Options:\n1. Use the existing API\n2. Build a replacement\n3. 나머지는 추천대로 (이 항목 포함 남은 2개)",
+    "Chosen: 1. Use the existing API (the owner took the recommendation for this and every remaining item)", "Go on.",
+  ].join("\n\n"));
+});
+
 test("a cancelled close, a request close, and a decision without a task record no note", async () => {
   const notes = fakeNotes();
   const ctx = { ...context(stateDir()), taskNotes: notes.writer };
