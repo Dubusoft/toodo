@@ -95,13 +95,14 @@ export const deriveLaneState = async (deps: FlowDeps, lane: Lane): Promise<LaneS
 };
 
 /**
- * The fact a post about `lane` in `state` is, as its effect key anchor: the claim (its PRs open), the merge commits,
- * the lane's ending, or for a state that changes with each word, the text itself. The supervisor's posts use the same
+ * The fact a post about `lane` in `state` is, as its effect key anchor: the claim (its PRs open), the claim and text
+ * (claimed), the merge commits, the lane's ending, or the text itself. The supervisor's posts use the same
  * anchors, so the lead reporting a fact the supervisor already posted is a duplicate, never a second post.
  */
 export const anchorOf = (lane: Lane, state: LaneState, body: string): string => {
   switch (state.state.stage) {
     case "pr-open": return claimVersion(lane.claim) ?? "-";
+    case "claimed": return `${claimVersion(lane.claim)}-text-${digestOf(body).slice(0, 16)}`;
     case "merged": return mergeAnchor(state.shas);
     case "report": case "not-adopted": case "review-failed": case "cancelled": return state.state.stage;
     default: return `text-${digestOf(body).slice(0, 16)}`;

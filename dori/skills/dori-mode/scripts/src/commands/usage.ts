@@ -147,8 +147,10 @@ export const USAGE = `dori <command> [options]
                                        post a lane's outcome to the owner in its Toodo task thread as one checked post: SUBJECT first with the
                                        state read from the lane's records (PR, merge, task), then the owner's and the next owner's to-do lines
                                        (none: nothing); a text with commands, paths, commits, event names or a deployment claim is refused
-                                       (REPORT_REFUSED, nothing posted); a fact already posted is REPORT_DUPLICATE_FACT; a result records the
-                                       receipt (REPORTED_RECORDED), without it the supervisor sends urgent UNREPORTED <key> after reportTimeoutMin
+                                       (REPORT_REFUSED, nothing posted); a duplicate fact is REPORT_DUPLICATE_FACT; a result or done claim
+                                       writes a receipt (REPORTED_RECORDED). An already written receipt is REPORTED_ALREADY_RECORDED;
+                                       a post with no receipt is REPORTED_POSTED_NO_RECEIPT. An open obligation sends urgent UNREPORTED
+                                       <key> after reportTimeoutMin
   resolved <eventId> [...] [--note TEXT] the lead's receipt that it decided a decision event (a lane question or blocked report, LANE_NOT_DONE,
                                        WAIT_*, DEAD_PANE; config resolveKinds); without it urgent UNRESOLVED <eventId> after resolveTimeoutMin;
                                        inbox take marks such lines [resolve]; a known event that opens none prints

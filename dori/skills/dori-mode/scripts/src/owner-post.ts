@@ -37,8 +37,8 @@ export type PostState = {
   readonly reportAttached?: boolean;
 };
 
-/** The stages whose post settles the lane's report obligation (lane-outcomes.ts); the rest only show where it stands. */
-export const RESULT_STAGES: ReadonlySet<Stage> = new Set<Stage>(["pr-open", "merged", "report", "review-failed", "not-adopted", "cancelled"]);
+/** The stages that report an outcome or a done claim (even without a PR), and can settle its report obligation. */
+export const RESULT_STAGES: ReadonlySet<Stage> = new Set<Stage>(["claimed", "pr-open", "merged", "report", "review-failed", "not-adopted", "cancelled"]);
 export const isResultStage = (stage: Stage): boolean => RESULT_STAGES.has(stage);
 
 export type NextBy = "lead" | "lane" | "auto";
