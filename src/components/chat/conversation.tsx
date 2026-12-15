@@ -141,6 +141,9 @@ export function Conversation({
   const loadedTasks = useRef<readonly Task[]>([]);
   loadedTasks.current = tasks.data ?? [];
   const triggers = useMemo(() => [taskTrigger(() => loadedTasks.current, m.chat)], [m]);
+  // A new object each render would renew the i18n context, and every Astryx avatar in the list would update on each
+  // keystroke of the draft.
+  const i18nOverrides = useMemo(() => ({ [locale]: m.chat.astryx }), [locale, m]);
   const [uploads, setUploads] = useState<readonly Upload[]>([]);
   // The digests of the files held for the next message, kept outside state so a paste that lands while an
   // earlier one is still being read sees it.
@@ -575,7 +578,7 @@ export function Conversation({
     </div>
   );
   return (
-    <InternationalizationProvider locale={locale} overrides={{ [locale]: m.chat.astryx }}>
+    <InternationalizationProvider locale={locale} overrides={i18nOverrides}>
       {content}
     </InternationalizationProvider>
   );
