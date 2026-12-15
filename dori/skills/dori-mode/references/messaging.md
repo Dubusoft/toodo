@@ -23,12 +23,31 @@ The supervisor never talks to the owner itself, with one exception: a lane quest
 
 A lane's own question with choices reaches the lead as urgent `OWNER_DECISION_OPENED <id> lane-question <key> ...`, because a button answer goes straight to the lane, past the lead. Before the owner answers, check that it is really an owner-only call (the list in SKILL.md, Owner decisions); a technical choice the code or inputs already settle is yours: `dori decision close <id> --choice N --text - <<'EOF'` closes the card (`(리드가 정함)`) and types `--text` into the lane. Every other opening (a lane's request, your own decision, a review limit: `OWNER_DECISION_OPENED <id> lane ...`) is digest. Each closed decision with a task (not a request or a cancel) leaves a decision note on that task. A lane's note starts with `Lane <key> question <id> (answered by the owner via button|the owner via reply|the lead): <question>`; any other decision's note starts with `Owner decision <id>: <question>`.
 
-The supervisor forwards no owner answer to a lane by itself, except for one kind of answer: Decision answers straight to the lane (below). Every other answer reaches the lead, and the lead's `dori decision close` on a lane's own question or request (asked with `dori report`), or on a decision the lead opened with `--relay-to <lane>`, types its `--text` into that lane, local or remote (`decision-relay.ts`), while the owner's thread gets only the outcome and `레인 <key>에 전달합니다` (or `--owner-text`), never the lane's text; it prints `DECISION_RELAYED`, `DECISION_RELAY_SKIPPED` (the answer already reached the lane directly, or the lane is closed) or `DECISION_RELAY_RETRYING` (not typed yet: the supervisor tries again under the same lane message, never typing it twice, and raises urgent `DECISION_RELAY_FAILED` once only after the last attempt fails; then the lead hands the answer over itself). A decision the lead opened without `--relay-to` is relayed by the lead.
+The supervisor forwards no owner message to a lane by itself, except for two kinds: Decision answers straight to the lane, and plain owner text in a working lane's own task thread (Owner text in a lane's task thread, both below). Every other answer reaches the lead, and the lead's `dori decision close` on a lane's own question or request (asked with `dori report`), or on a decision the lead opened with `--relay-to <lane>`, types its `--text` into that lane, local or remote (`decision-relay.ts`), while the owner's thread gets only the outcome and `레인 <key>에 전달합니다` (or `--owner-text`), never the lane's text; it prints `DECISION_RELAYED`, `DECISION_RELAY_SKIPPED` (the answer already reached the lane directly, or the lane is closed) or `DECISION_RELAY_RETRYING` (not typed yet: the supervisor tries again under the same lane message, never typing it twice, and raises urgent `DECISION_RELAY_FAILED` once only after the last attempt fails; then the lead hands the answer over itself). A decision the lead opened without `--relay-to` is relayed by the lead.
 
 | What you close | How |
 |---|---|
 | decision obligation (an event that needs your call) | `dori resolved <eventId>` |
 | owner decision (a card waiting on the owner) | `dori decision close <id> --text - <<'EOF' [--owner-text TEXT] [--choice N] [--tasks N]`, the first call on the answer: it also acks the answer messages, posts the reply and records them handled |
+
+## Owner text in a lane's task thread
+
+Status: built (`lane-thread-inbound.ts`). A plain message the owner writes in a task thread whose lane is working goes to that lane, and the lead only gets a copy. Decisions come first: a form, a button press or a qualifying number is routed as in Decision answers straight to the lane, and a message a waiting decision in that thread records as its answer stays with the lead. Only what's left after that can take this route.
+
+The message goes to the lane when all of these hold, and otherwise reaches the lead as urgent `INBOUND`, unchanged:
+
+- it's from the owner, in a thread (never a channel or the default room, where new work is asked for), with no attachment (a lane's sandbox can't read the supervisor's saved files);
+- its text, leading whitespace trimmed, doesn't start with `@lead` or `@dori` (any case). That prefix is the owner's way to reach the lead from a lane's thread, for new work or anything the lead must decide;
+- exactly one open lane belongs to the thread: its `thread` is this thread, or, only when no lane matches that way, its `task` is the thread's task (read from `list_threads`). A paused or owner-driven lane still counts, so two candidates send the message to the lead;
+- that lane is `working`, has a pane, isn't web-manual and has no owner takeover. A paused, done-claimed or closed lane leaves the message with the lead.
+
+A lookup or queue failure is logged and the message stays with the lead. A message the route already took (a replay after a restart) keeps it, with no second lane message and no second receipt.
+
+**The lane.** The supervisor queues one lane message with the fixed id `owner-msg-<messageId>`, delivered like a lead steering message (also mid-turn, never while the lane shows a question prompt), and tries to send it at once. It carries the owner's text verbatim between a header naming the thread and message and these rules: answer the owner in the thread with `dori report <key> progress` (or `milestone`); don't act on new work outside the brief, a money or subscription choice, or an irreversible operation, and hand it to the lead instead with `dori report <key> blocked --text "owner message <ref>/<id> needs the lead: <why>"`; confirm receipt with `dori report ack owner-msg-<messageId>`. A remote lane is told to use the runner's own CLI, `~/.toodo/runner/bin/dori`.
+
+**The owner.** The first time, the supervisor replies in the thread, marking the message handled, that it went straight to lane `<key>` and the lane will answer there.
+
+**The lead.** No `INBOUND` for the message. It gets the digest line `OWNER_MESSAGE_TO_LANE <key> <ref> <messageId> <laneMessageId> owner <text on one line>`. It's woken only when delivery goes wrong: `LANE_MESSAGE_UNCONFIRMED` (urgent) when the live lane hasn't confirmed after `ciConfirmMin`, and `OWNER_MESSAGE_UNDELIVERED <key> <laneMessageId>: lane closed|lane record gone; owner text follows: ...` (urgent) when the lane closes or disappears before confirming, so the owner's text is never lost: answer it as if it had come as `INBOUND`. Edits and deletes still reach the lead as `INBOUND_EDIT` and `INBOUND_DELETE`.
 
 ## Decision answers straight to the lane
 
@@ -134,7 +153,7 @@ An answer that goes to the lead gets no notice from the supervisor: the lead's `
 - After the message may have reached the lane (sent, unconfirmed or acked), the supervisor queues a correction `decision-d<ID>-r<n+1>` that says which revision it replaces, and wakes the lead once.
 - An edit that leaves the qualifying form, or a delete, withdraws the answer: before delivery the queued message is cancelled and the decision is open again (digest); after it, the lane gets a withdrawal message under the next revision id and the lead is woken once. The withdrawn text itself goes to the lead like any other answer.
 - The same revision seen twice (gateway and REST catch-up) is ignored.
-- A later owner message in the thread that does not qualify (a follow-up, a scope change) goes to the lead; if a direct answer is still in flight, the lead is woken once with both.
+- A later owner message in the thread that does not qualify (a follow-up, a scope change) goes to the lead, unless no decision takes it and Owner text in a lane's task thread (above) sends it to the lane; if a direct answer is still in flight, the lead is woken once with both.
 
 ### Failures
 

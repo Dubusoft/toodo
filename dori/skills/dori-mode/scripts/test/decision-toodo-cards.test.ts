@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 
 import { closeOwnerDecision, closeStaleDecisions, type DecisionContext, openLaneDecision, openOwnerDecision } from "../src/owner-decisions.ts";
-import { type DirectRouting } from "../src/decision-inbound.ts";
+import type { LaneThreadRouting } from "../src/lane-thread-inbound.ts";
 import { decisionDeliveryTick } from "../src/decision-delivery.ts";
 import { patchOne, readDecisions, type TargetLane } from "../src/decision-store.ts";
 import { SqliteLaneMessages, updateLaneMessage } from "../src/lane-messages.ts";
@@ -87,7 +87,7 @@ const world = (server: { keepsQuestion?: boolean } = {}) => {
   const ctx: DecisionContext = {
     config: { stateDir: state.dir, displayTimeZone: "UTC" }, toodo: () => toodo.chat, now: () => 1_000, home: "/home/test",
   };
-  const lanes: TargetLane[] = [];
+  const lanes: (TargetLane & { readonly thread: string })[] = [];
   const ask = async (key: string, task: number, text = serializeDecisionText(choices)) => {
     const lane = { key, task, thread: "toodo:thread/99", runner: "mini", lastRecoveryAt: 5, openedAt: "2026-11-13T00:00:00.000Z" };
     if (!lanes.some((l) => l.key === key)) lanes.push(lane);
@@ -99,7 +99,7 @@ const world = (server: { keepsQuestion?: boolean } = {}) => {
   const tick = () => toodoDecisionTick({ stateDir: state.dir, chat: () => toodo.chat, home: "/home/test", log: (line) => { logs.push(line); } });
   const store = new SqliteLaneMessages(storePath(state.dir));
   const emitted: string[] = [];
-  const routing: DirectRouting = { stateDir: state.dir, store: () => store, lanes: async () => lanes, now: () => 2_000, emit: async (_id, line) => { emitted.push(line); }, log: () => {} };
+  const routing: LaneThreadRouting = { stateDir: state.dir, store: () => store, lanes: async () => lanes, now: () => 2_000, emit: async (_id, line) => { emitted.push(line); }, log: () => {} };
   let owner = 500;
   const say = (thread: number, body: string, choiceOf?: ToodoChatMessage["choiceOf"]): ToodoChatMessage =>
     ({ id: ++owner, place: { kind: "thread", id: thread }, author: "user", body, attachments: [], ...(choiceOf ? { choiceOf } : {}) });

@@ -1,7 +1,8 @@
 import { decisionNoticeText } from "./decision-delivery.ts";
-import { answeredEventId, type DirectRouting, recordOwnerAnswer, routeDecisionClick, routeFormSubmission, routeOwnerMessage } from "./decision-inbound.ts";
-import { directAnswer, type OwnerDecision, patchOne, readDecisions } from "./decision-store.ts";
+import { answeredEventId, recordOwnerAnswer, routeDecisionClick, routeFormSubmission, routeOwnerMessage } from "./decision-inbound.ts";
+import { answersIn, directAnswer, type OwnerDecision, patchOne, readDecisions } from "./decision-store.ts";
 import { TOODO_CHOICE_KEY, toodoCardActions, toodoWaitLine } from "./decision-toodo.ts";
+import { type LaneThreadRouting, routeLaneThreadMessage } from "./lane-thread-inbound.ts";
 import {
   parseToodoRef, type ToodoChat, type ToodoChatMessage, type ToodoThreadState, toodoErrorText, toodoRef,
 } from "./messenger/toodo-chat.ts";
@@ -86,8 +87,8 @@ const directNotice = (stateDir: string, place: string, message: string): string 
   return undefined;
 };
 
-/** Routes Toodo card choices and replies before unmatched messages are journaled for the lead. */
-export const routeToodoOwnerMessage = async (routing: DirectRouting, chat: () => ToodoChat, m: ToodoChatMessage): Promise<"direct" | "lead"> => {
+/** Routes decisions first, then unclaimed task-thread messages, before unmatched messages are journaled for the lead. */
+export const routeToodoOwnerMessage = async (routing: LaneThreadRouting, chat: () => ToodoChat, m: ToodoChatMessage): Promise<"direct" | "lead"> => {
   const place = toodoRef(m.place);
   const id = String(m.id);
   if (m.formOf) {
@@ -116,6 +117,10 @@ export const routeToodoOwnerMessage = async (routing: DirectRouting, chat: () =>
   if (!seen) {
     try {
       const answer = recordOwnerAnswer(routing.stateDir, place, id, routing.now(), { content: m.body });
+      // A thread with a waiting decision keeps its free text with the lead, also a message that names none of several.
+      if (!answer && !readDecisions(routing.stateDir).decisions.some((d) => answersIn(d, place) && (d.state === "open" || d.state === "answered"))) {
+        return routeLaneThreadMessage(routing, chat, m);
+      }
       if (answer?.first) await routing.emit(answeredEventId(answer.decision.id), answeredLine(answer.decision));
     } catch (e) {
       routing.log(`DECISION_ERROR cannot record the owner's answer in ${place} (${toodoErrorText(e)})`);

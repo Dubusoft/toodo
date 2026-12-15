@@ -59,6 +59,8 @@ const URGENT_KINDS = [
   "TASK_STALLED", "OPERATION_AMBIGUOUS", "OPERATION_FAILED",
   // CI follow-up: a lane that did not confirm its message in time, and a conflict no merge lane could take.
   "LANE_MESSAGE_UNCONFIRMED", "CI_CONFLICT",
+  // The lane closed before confirming an owner message; the lead takes it over.
+  "OWNER_MESSAGE_UNDELIVERED",
   // A merged lane PR whose merge the supervisor could not read back, an open one it has been unable to merge, and an open
   // one whose follow-up keeps throwing (gh login, GitHub, the state store).
   "MERGE_UNVERIFIED", "MERGE_STALLED", "CI_FOLLOW_STUCK",
@@ -126,6 +128,8 @@ const DIGEST_KINDS = [
   "LANE_REQUEST_NONBLOCKING",
   // An owner answer routed straight to the lane that asked (decision-inbound.ts): no INBOUND reaches the lead for it.
   "DECISION_ANSWER_DIRECT",
+  // A copy of an owner task-thread message already queued to its lane (lane-thread-inbound.ts).
+  "OWNER_MESSAGE_TO_LANE",
   // The lane confirmed a direct answer and the supervisor closes its decision (owner-decisions.ts decisionDeliveryTick).
   "DECISION_ANSWER_ACKED",
   // A pane no registered lane owns (dead-panes.ts) is told once and never wakes the lead; a lane's own pane stays urgent.
