@@ -6,6 +6,9 @@ import { eventPriority, Supervisor } from "../src/supervise.ts";
 import { outcomeLane, pendingReported, recordReported, REPORTED_DIR, takeReminders } from "../src/lane-outcomes.ts";
 import type { Lane } from "../src/registry.ts";
 import { renderStatus, type Status } from "../src/status.ts";
+import { REPORTED_USAGE } from "../src/message-cli.ts";
+import { ownerPostKey } from "../src/lane-toodo.ts";
+import { renderOwnerPost } from "../src/owner-post.ts";
 import { depsFor, fakeClock, newWorld, readJournal, withState, writeJournal } from "./fakes.ts";
 
 const cleanups: (() => void)[] = [];
@@ -144,7 +147,7 @@ test("CI_MERGED and LANE_CLOSED of one lane are one obligation: UNREPORTED after
   f.clock.at = T0 + 5 * MIN;
   await supervisor.reportTick();
   const [first] = f.unreported();
-  expect(first?.line).toStartWith("UNREPORTED alpha finished 5 min ago and the owner has not been told: run dori reported alpha --text TEXT to post the outcome to the owner in its thread. CI_MERGED acme/app#7");
+  expect(first?.line).toStartWith("UNREPORTED alpha finished 5 min ago and the owner has not been told: run dori reported alpha --text SUBJECT --owner TEXT|none --next TEXT|none to post the outcome to the owner in its thread. CI_MERGED acme/app#7");
   expect(eventPriority(first?.line ?? "")).toBe("urgent");
   // Re-sent one window later, then after twice the previous wait; a restarted supervisor keeps the count.
   f.clock.at += 5 * MIN;
@@ -229,12 +232,12 @@ test("a done claim opens the lane's obligation: listed for inbox take, UNREPORTE
   expect(readJournal(f.state.dir).outcomes).toEqual([{ lane: "alpha", since: T0, line: CLAIM, events: ["done-claim:alpha:1"], claim: true, claimed: true, woke: true }]);
   await supervisor.reportTick();
   expect(takeReminders(f.state.dir)).toEqual([
-    `unreported:alpha\tUNREPORTED alpha since ${new Date(T0).toISOString()}: run dori reported alpha --text TEXT to post the outcome to the owner in its thread`,
+    `unreported:alpha\tUNREPORTED alpha since ${new Date(T0).toISOString()}: run dori reported alpha --text SUBJECT --owner TEXT|none --next TEXT|none to post the outcome to the owner in its thread`,
   ]);
   f.clock.at += 5 * MIN;
   await supervisor.reportTick();
   const [first] = f.unreported();
-  expect(first?.line).toBe(`UNREPORTED alpha claimed done 5 min ago and the owner has not been told: run dori reported alpha --text TEXT to post the outcome to the owner in its thread. ${CLAIM}`);
+  expect(first?.line).toBe(`UNREPORTED alpha claimed done 5 min ago and the owner has not been told: run dori reported alpha --text SUBJECT --owner TEXT|none --next TEXT|none to post the outcome to the owner in its thread. ${CLAIM}`);
 });
 
 test("report checks tick one at a time: a receipt taken by a later tick survives an earlier tick still reading the registry", async () => {
@@ -324,6 +327,95 @@ test("LANE_NOT_DONE drops a reported claim's row, so the next claim is owed afre
   expect(f.unreported().map((event) => event.line.split(" ").slice(0, 3).join(" "))).toEqual(["UNREPORTED alpha claimed"]);
 });
 
+/** Lane alpha's registry entry holding claim `id`: the claim a claim-bound receipt must answer. */
+const claimed = (id: string): Lane => lane("alpha", { claim: { at: new Date(T0).toISOString(), id, evidence: "proof" } });
+
+test("a receipt for an older claim is dropped as stale: the current claim stays UNREPORTED", async () => {
+  const f = fixture();
+  await f.deps.registry.write(claimed("claim-b"));
+  const supervisor = new Supervisor(f.deps);
+  supervisor.enqueue("done-claim:alpha:claim-b", CLAIM);
+  recordReported(f.state.dir, "alpha", f.clock.now(), undefined, undefined, "claim-a");
+  await supervisor.reportTick();
+  expect(readdirSync(join(f.state.dir, REPORTED_DIR))).toEqual([]);
+  expect(readJournal(f.state.dir).outcomes[0].reportedAt).toBeUndefined();
+  f.clock.at += 5 * MIN;
+  await supervisor.reportTick();
+  expect(f.unreported().map((event) => event.id)).toEqual([`unreported:alpha:${T0}:1`]);
+});
+
+test("a receipt for the current claim closes the row and records the claim it answered", async () => {
+  const f = fixture();
+  await f.deps.registry.write(claimed("claim-b"));
+  const supervisor = new Supervisor(f.deps);
+  supervisor.enqueue("done-claim:alpha:claim-b", CLAIM);
+  recordReported(f.state.dir, "alpha", f.clock.now(), undefined, undefined, "claim-b");
+  await supervisor.reportTick();
+  expect(readJournal(f.state.dir).outcomes).toMatchObject([{ lane: "alpha", reportedAt: T0, reportedClaim: "claim-b" }]);
+  f.clock.at += 10 * MIN;
+  await supervisor.reportTick();
+  expect(f.unreported()).toEqual([]);
+});
+
+test("a row reported for claim A reopens once the registry holds claim B and B's claim event joined it", async () => {
+  const f = fixture();
+  await f.deps.registry.write(claimed("claim-a"));
+  const supervisor = new Supervisor(f.deps);
+  supervisor.enqueue("done-claim:alpha:claim-a", CLAIM);
+  recordReported(f.state.dir, "alpha", f.clock.now(), undefined, undefined, "claim-a");
+  await supervisor.reportTick();
+  expect(readJournal(f.state.dir).outcomes[0]).toMatchObject({ reportedAt: T0, reportedClaim: "claim-a" });
+  f.clock.at += MIN;
+  await f.deps.registry.write(claimed("claim-b"));
+  // The registry alone reopens nothing: the new claim's event must have joined the row.
+  await supervisor.reportTick();
+  expect(readJournal(f.state.dir).outcomes[0]).toMatchObject({ reportedAt: T0, reportedClaim: "claim-a" });
+  supervisor.enqueue("done-claim:alpha:claim-b", `${CLAIM} again`);
+  await supervisor.reportTick();
+  const reopened = f.clock.now();
+  const [row] = readJournal(f.state.dir).outcomes;
+  expect(row).toMatchObject({ lane: "alpha", since: reopened, events: ["done-claim:alpha:claim-a", "done-claim:alpha:claim-b"] });
+  expect(row.reportedAt).toBeUndefined();
+  expect(row.reportedClaim).toBeUndefined();
+  f.clock.at += 5 * MIN;
+  await supervisor.reportTick();
+  expect(f.unreported().map((event) => event.id)).toEqual([`unreported:alpha:${reopened}:1`]);
+});
+
+test("a late event of an older claim on a row reported for the current claim reopens nothing", async () => {
+  const f = fixture();
+  await f.deps.registry.write(claimed("claim-b"));
+  const supervisor = new Supervisor(f.deps);
+  supervisor.enqueue("done-claim:alpha:claim-b", CLAIM);
+  recordReported(f.state.dir, "alpha", f.clock.now(), undefined, undefined, "claim-b");
+  await supervisor.reportTick();
+  f.clock.at += MIN;
+  supervisor.enqueue("done-claim:alpha:claim-a", `${CLAIM} late`);
+  await supervisor.reportTick();
+  expect(readJournal(f.state.dir).outcomes).toMatchObject([
+    { lane: "alpha", since: T0, reportedAt: T0, reportedClaim: "claim-b", events: ["done-claim:alpha:claim-b", "done-claim:alpha:claim-a"] },
+  ]);
+  f.clock.at += 10 * MIN;
+  await supervisor.reportTick();
+  expect(f.unreported()).toEqual([]);
+});
+
+test("a receipt without a claim closes the row whatever claim the lane holds, and binds no claim", async () => {
+  const f = fixture();
+  await f.deps.registry.write(claimed("claim-b"));
+  const supervisor = new Supervisor(f.deps);
+  supervisor.enqueue("done-claim:alpha:claim-b", CLAIM);
+  recordReported(f.state.dir, "alpha", f.clock.now(), "told");
+  await supervisor.reportTick();
+  const [row] = readJournal(f.state.dir).outcomes;
+  expect(row).toMatchObject({ lane: "alpha", reportedAt: T0, note: "told" });
+  expect(row.reportedClaim).toBeUndefined();
+  expect(readdirSync(join(f.state.dir, REPORTED_DIR))).toEqual([]);
+  f.clock.at += 10 * MIN;
+  await supervisor.reportTick();
+  expect(f.unreported()).toEqual([]);
+});
+
 test("dori object-done (a registry objection, no event) drops the claim's obligation at the next tick; an older objection does not", async () => {
   const f = fixture();
   const objection = (at: number) => lane("alpha", { status: "not-done", objection: { at: new Date(at).toISOString(), reasons: ["dirty tree"] } });
@@ -366,7 +458,7 @@ test("open obligations are listed for inbox take until reported", async () => {
   supervisor.enqueue("lane-closed:alpha", "LANE_CLOSED alpha done");
   await supervisor.reportTick();
   expect(takeReminders(f.state.dir)).toEqual([
-    `unreported:alpha\tUNREPORTED alpha since ${new Date(T0).toISOString()}: run dori reported alpha --text TEXT to post the outcome to the owner in its thread`,
+    `unreported:alpha\tUNREPORTED alpha since ${new Date(T0).toISOString()}: run dori reported alpha --text SUBJECT --owner TEXT|none --next TEXT|none to post the outcome to the owner in its thread`,
   ]);
   recordReported(f.state.dir, "alpha", f.clock.now());
   await supervisor.reportTick();
@@ -384,11 +476,12 @@ test("dori status names unreported lanes as a problem", () => {
   expect(renderStatus(base)).not.toContain("미보고");
   const text = renderStatus({ ...base, unreported: [{ lane: "alpha", since: new Date(T0 - 12 * MIN).toISOString() }] });
   expect(text.split("\n")[1]).toContain("미보고 레인 1");
-  expect(text).toContain("- 끝났지만 오너에게 아직 보고 안 한 레인 (dori reported <key> --text TEXT): alpha 12분 전");
+  expect(text).toContain("- 끝났지만 오너에게 아직 보고 안 한 레인 (dori reported <key> --text SUBJECT --owner ... --next ...): alpha 12분 전");
 });
 
 // A preload replacing fetch: each request is appended to $FAKE_LOG as JSON; $FAKE_STATUS (default 200) is the reply status.
-// The fake Toodo server answers the task-thread chat tools: task thread 7, message 88.
+// The fake Toodo server answers the task-thread chat tools: task thread 7, message 88, and a task in progress. Its
+// tools/list advertises effect keys on reply_in_chat and status lines on update_thread unless $FAKE_TOOLS is "none".
 const fakeFetch = (dir: string): string => {
   const preload = join(dir, "fake-fetch.js");
   writeFileSync(preload, [
@@ -397,13 +490,25 @@ const fakeFetch = (dir: string): string => {
     '  appendFileSync(process.env.FAKE_LOG, JSON.stringify({ url: String(url), method: init.method, body: init.body ? JSON.parse(init.body) : undefined }) + "\\n");',
     '  const status = Number(process.env.FAKE_STATUS ?? 200);',
     '  if (!String(url).endsWith("/mcp") || status !== 200) return new Response(null, { status: status === 200 ? 404 : status });',
-    '  const rpc = JSON.parse(init.body), name = rpc.params.name, a = rpc.params.arguments;',
-    '  const value = name === "list_threads" ? [{ id: 7, taskId: a.task_id, status: "open" }] : name === "reply_in_chat" ? { id: 88, channelId: 1, threadId: a.thread_id, author: "agent", body: a.body, attachments: [] } : {};',
+    '  const rpc = JSON.parse(init.body);',
+    '  if (rpc.method === "tools/list") {',
+    '    const tools = process.env.FAKE_TOOLS === "none" ? [] : [',
+    '      { name: "reply_in_chat", inputSchema: { properties: { thread_id: {}, body: {}, handles: {}, effect_key: {} } } },',
+    '      { name: "update_thread", inputSchema: { properties: { id: {}, status_line: {}, status_source: {}, status_version: {} } } },',
+    '    ];',
+    '    return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { tools } });',
+    '  }',
+    '  const name = rpc.params.name, a = rpc.params.arguments;',
+    '  const value = name === "list_threads" ? [{ id: 7, taskId: a.task_id, status: "open" }]',
+    '    : name === "reply_in_chat" ? { id: 88, channelId: 1, threadId: a.thread_id, author: "agent", body: a.body, attachments: [] }',
+    '    : name === "get_task" ? { id: a.id, status: "in_progress", resolution: null, refs: [], notes: [], criteria: [], attachments: [] } : {};',
     '  return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { content: [{ type: "text", text: JSON.stringify(value) }] } });',
     '};',
   ].join("\n"));
   return preload;
 };
+
+type Request = { url: string; method: string; body?: { method?: string; params?: { name?: string; arguments?: Record<string, unknown> } } };
 
 const cli = async (dir: string, args: string[], env: Record<string, string> = {}) => {
   const data = join(dir, ".local", "share", "toodo-server");
@@ -416,61 +521,79 @@ const cli = async (dir: string, args: string[], env: Record<string, string> = {}
     stdout: "pipe", stderr: "pipe",
   });
   const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
-  const requests = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as { url: string; method: string; body?: { params?: { name: string; arguments: Record<string, unknown> } } }) : [];
+  const requests = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Request) : [];
   return { out, err, code, requests };
 };
 
 // Each case spawns `bun src/cli.ts`; a loaded full run on a small host needs more than bun's default 5 s per test.
 const CLI_TIMEOUT = 30_000;
 
-test("dori reported is lead-only, needs a registered lane, and needs --text", async () => {
+test("dori reported is lead-only, needs a registered lane, and needs --text, --owner and --next", async () => {
   const f = fixture();
-  await f.deps.registry.write(lane("alpha", { thread: "discord:100/200" }));
-  const denied = await cli(f.state.dir, ["reported", "alpha", "--text", "merged"], { DORI_LANE_KEY: "alpha" });
+  await f.deps.registry.write(lane("alpha", { thread: "discord:100/200", task: 951 }));
+  const slots = ["--owner", "none", "--next", "none"];
+  const denied = await cli(f.state.dir, ["reported", "alpha", "--text", "Login fixed", ...slots], { DORI_LANE_KEY: "alpha" });
   expect(denied.code).toBe(2);
   expect(denied.err).toStartWith("DORI_CLI_LANE_ONLY reported:");
-  const unknown = await cli(f.state.dir, ["reported", "nope", "--text", "merged"]);
+  const unknown = await cli(f.state.dir, ["reported", "nope", "--text", "Login fixed", ...slots]);
   expect(unknown.code).toBe(1);
   expect(unknown.err).toContain('no registered lane "nope"');
-  const bare = await cli(f.state.dir, ["reported", "alpha", "--note", "told"]);
-  expect(bare.code).toBe(1);
-  expect(bare.err).toContain("usage: dori reported <key> --text TEXT [--note TEXT] | dori reported <key> --append TEXT [--note TEXT]");
-  expect([...denied.requests, ...unknown.requests, ...bare.requests]).toEqual([]);
+  // The subject and both to-do slots are required; the state is never given.
+  for (const args of [["--note", "told", ...slots], ["--text", "Login fixed", "--next", "none"], ["--text", "Login fixed", "--owner", "none"]]) {
+    const bare = await cli(f.state.dir, ["reported", "alpha", ...args]);
+    expect(bare.code).toBe(1);
+    expect(bare.err).toContain(REPORTED_USAGE);
+    expect(bare.requests).toEqual([]);
+  }
+  expect([...denied.requests, ...unknown.requests]).toEqual([]);
   expect(existsSync(join(f.state.dir, REPORTED_DIR))).toBe(false);
 }, CLI_TIMEOUT);
 
-test("dori reported posts to the lane's Toodo task thread despite a legacy Discord ref, then records the message and target", async () => {
+/** A lane its owner cancelled after claim B: a result its records show without GitHub (deriveLaneState). */
+const cancelledLane = (extra: Partial<Lane> = {}): Lane => lane("alpha", {
+  thread: "discord:100/200", task: 951, closedAt: new Date(T0).toISOString(),
+  claim: { at: new Date(T0 - MIN).toISOString(), id: "claim-b", evidence: "proof" }, receipt: { cancelled: { reason: "owner cancelled" } }, ...extra,
+} as Partial<Lane>);
+const CANCELLED_STATE = { stage: "cancelled", task: "open", openPr: false } as const;
+const calls = (requests: readonly Request[]) => requests.map(({ body }) => body?.method === "tools/list" ? "tools/list" : body?.params?.name);
+
+test("dori reported posts to the lane's Toodo task thread despite a legacy Discord ref, keyed by the derived state, then records the message, target and claim", async () => {
   const f = fixture();
-  await f.deps.registry.write(lane("alpha", { thread: "discord:100/200", task: 951 }));
-  const ok = await cli(f.state.dir, ["reported", "alpha", "--text", "alpha merged: acme/app#7", "--note", "told in its thread"]);
+  await f.deps.registry.write(cancelledLane());
+  const ok = await cli(f.state.dir, ["reported", "alpha", "--text", "Login page fix", "--owner", "none", "--next", "none", "--note", "told in its thread"]);
   expect(ok.err).toBe("");
   expect(ok.code).toBe(0);
   expect(ok.out.trim()).toBe("REPORTED_RECORDED alpha toodo:88");
-  expect(ok.requests.map(({ method, url, body }) => [method, new URL(url).pathname, body?.params])).toEqual([
-    ["POST", "/mcp", { name: "list_threads", arguments: { task_id: 951 } }],
-    ["POST", "/mcp", { name: "reply_in_chat", arguments: { thread_id: 7, body: "[report]\nalpha merged: acme/app#7", handles: [] } }],
-  ]);
-  expect(pendingReported(f.state.dir).map(({ lane: key, note, message, target }) => ({ key, note, message, target })))
-    .toEqual([{ key: "alpha", note: "told in its thread", message: "toodo:88", target: "toodo:thread/7" }]);
+  const reply = ok.requests.find(({ body }) => body?.params?.name === "reply_in_chat")?.body?.params?.arguments;
+  // The state comes from the lane's records (cancelled, task still open), never from the writer.
+  const body = renderOwnerPost({ subject: "Login page fix", form: "sentence", state: CANCELLED_STATE, links: [], owner: null, next: null }, f.deps.config.ownerLanguage);
+  expect(reply).toEqual({ thread_id: 7, body, handles: [], effect_key: ownerPostKey(7, "alpha", CANCELLED_STATE, "cancelled") });
+  expect(calls(ok.requests).filter((name) => name !== "tools/list" && name !== "list_threads" && name !== "update_thread")).toEqual(["get_task", "reply_in_chat"]);
+  expect(ok.requests.find(({ body: b }) => b?.params?.name === "list_threads")?.body?.params?.arguments).toEqual({ task_id: 951 });
+  // The receipt answers the claim the lane held when the post went out.
+  expect(pendingReported(f.state.dir).map(({ lane: key, note, message, target, claim }) => ({ key, note, message, target, claim })))
+    .toEqual([{ key: "alpha", note: "told in its thread", message: "toodo:88", target: "toodo:thread/7", claim: "claim-b" }]);
+  expect((await f.deps.registry.read("alpha"))?.publicStatus).toMatchObject({ kind: "result", claimAt: "claim-b" });
 }, CLI_TIMEOUT);
 
 test("a failed post records no receipt and exits non-zero", async () => {
   const f = fixture();
-  await f.deps.registry.write(lane("alpha", { task: 951 }));
-  const failed = await cli(f.state.dir, ["reported", "alpha", "--text", "alpha merged"], { FAKE_STATUS: "403" });
-  expect(failed.code).toBe(1);
-  expect(failed.err).toContain("REPORT_NOT_POSTED alpha: the report did not reach the lane's Toodo task thread");
+  await f.deps.registry.write(cancelledLane());
+  const failed = await cli(f.state.dir, ["reported", "alpha", "--text", "Login page fix", "--owner", "none", "--next", "none"], { FAKE_STATUS: "403" });
+  expect(failed.code).not.toBe(0);
+  expect(failed.err).toContain("HTTP 403");
   expect(failed.out).not.toContain("REPORTED_RECORDED");
-  expect(failed.requests).toHaveLength(1);
+  expect(calls(failed.requests)).not.toContain("reply_in_chat");
   expect(pendingReported(f.state.dir)).toEqual([]);
 }, CLI_TIMEOUT);
 
-test("a lane without a Toodo task dies without posting or recording", async () => {
+test("a lane without a Toodo task is refused without posting or recording", async () => {
   const f = fixture();
   await f.deps.registry.write(lane("alpha"));
-  const none = await cli(f.state.dir, ["reported", "alpha", "--text", "alpha merged"]);
+  const none = await cli(f.state.dir, ["reported", "alpha", "--text", "Login page fix", "--owner", "none", "--next", "none"]);
   expect(none.code).toBe(1);
-  expect(none.err).toContain("REPORT_NOT_POSTED alpha: the report did not reach the lane's Toodo task thread (the lane has no task); nothing recorded");
+  expect(none.err).toStartWith("REPORT_REFUSED alpha: ");
+  expect(none.err).toContain("nothing posted or recorded");
   expect(none.requests).toEqual([]);
   expect(existsSync(join(f.state.dir, REPORTED_DIR))).toBe(false);
 }, CLI_TIMEOUT);
@@ -500,17 +623,21 @@ test("a quiet lane's claim (reportQuietLanes) is owed nothing even after closing
   supervisor.close();
 });
 
-test("dori reported --append posts a follow-up in the Toodo task thread despite a legacy Discord ref and report", async () => {
+test("dori reported --append is --text: it posts in the Toodo task thread despite a legacy Discord ref and report, and the same fact again is a duplicate", async () => {
   const f = fixture();
-  await f.deps.registry.write(lane("alpha", { thread: "discord:100/200", task: 951 }));
+  await f.deps.registry.write(cancelledLane());
   writeFileSync(join(f.state.dir, "last-reports.json"), JSON.stringify({ alpha: { channel: "200", message: "m-1", at: T0 } }));
-  const append = await cli(f.state.dir, ["reported", "alpha", "--append", "merged acme/app#1 (abc1234)"]);
+  const append = await cli(f.state.dir, ["reported", "alpha", "--append", "Login page fix", "--owner", "none", "--next", "none"]);
   expect(append.err).toBe("");
   expect(append.code).toBe(0);
-  expect(append.out.trim()).toBe("REPORT_APPENDED alpha toodo:88");
-  expect(append.requests.map(({ method, url, body }) => [method, new URL(url).pathname, body?.params])).toEqual([
-    ["POST", "/mcp", { name: "list_threads", arguments: { task_id: 951 } }],
-    ["POST", "/mcp", { name: "reply_in_chat", arguments: { thread_id: 7, body: "[follow-up]\nmerged acme/app#1 (abc1234)", handles: [] } }],
-  ]);
+  expect(append.out.trim()).toBe("REPORTED_RECORDED alpha toodo:88");
+  expect(append.requests.every(({ url }) => new URL(url).pathname === "/mcp")).toBe(true);
+  expect(append.requests.find(({ body }) => body?.params?.name === "reply_in_chat")?.body?.params?.arguments).toMatchObject({ thread_id: 7 });
   expect(pendingReported(f.state.dir).map(({ message, target }) => [message, target])).toEqual([["toodo:88", "toodo:thread/7"]]);
+  // Another text for the fact already posted is no second post and no second receipt.
+  const again = await cli(f.state.dir, ["reported", "alpha", "--text", "Login page fix, again", "--owner", "none", "--next", "none"]);
+  expect(again.code).toBe(1);
+  expect(again.err).toStartWith("REPORT_DUPLICATE_FACT alpha toodo:88");
+  expect(calls(again.requests)).not.toContain("reply_in_chat");
+  expect(pendingReported(f.state.dir)).toHaveLength(1);
 }, CLI_TIMEOUT);

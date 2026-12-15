@@ -49,11 +49,12 @@ test.each(STORES)("%s store: a consumed row records the event it became, the don
   store.append({ lane: "local-lane", generation: 0, kind: "done", text: "merged", evidence: "merged acme/app#3", at: T0 + 1 });
   await routeReports(deps, store, () => {});
   const claim = (await deps.registry.read("local-lane"))?.claim;
-  expect(claim).toBeDefined();
+  expect(claim?.id).toBeDefined();
+  // The claim's event is keyed by its id (registry.ts claimVersion), not its time.
   expect(store.list().map((r) => [r.id, r.route, r.eventId])).toEqual([
     ["gone-lane:0:1", "late", "lane-report-late:gone-lane:0:1"],
     ["local-lane:0:1", "journal", "lane-report:local-lane:0:1"],
-    ["local-lane:0:2", "claim", `done-claim:local-lane:${claim?.at}`],
+    ["local-lane:0:2", "claim", `done-claim:local-lane:${claim?.id}`],
   ]);
 });
 

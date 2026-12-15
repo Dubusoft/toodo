@@ -8,8 +8,9 @@ import { eventClass } from "../src/event-policy.ts";
 import type { Lane } from "../src/registry.ts";
 import { laneNotAdoptedFile, laneReportFile } from "../src/lane-files.ts";
 import { openOperations, plan, settleOperation } from "../src/operations.ts";
-import { appendLaneToodo } from "../src/lane-toodo.ts";
-import { criterionEvidence, mergeFactLine, taskBlocker, taskFinisher } from "../src/task-finish.ts";
+import { fixedNext, type OwnerPost, renderOwnerPost } from "../src/owner-post.ts";
+import { mergeAnchor } from "../src/owner-post-store.ts";
+import { criterionEvidence, mergePost, taskBlocker, taskFinisher, type TaskFinisherDeps } from "../src/task-finish.ts";
 import { ToodoWriter } from "../src/toodo-client.ts";
 import { depsFor, fakeClock, newWorld, withSqliteStore, withState, type World } from "./fakes.ts";
 
@@ -20,7 +21,7 @@ type Task = { id: number; status: string; resolution: string | null; refs: strin
  * A fake toodo `/mcp` endpoint with toodo's result shape; complete_task is refused on a task already done (as toodo's
  * transition rules do) and while a criterion is not met.
  */
-const fakeToodo = (task: Task, refuseFollowUp = false) => {
+const fakeToodo = (task: Task) => {
   const calls: { name: string; args: Record<string, unknown> }[] = [];
   const ok = (id: unknown, value: unknown) => Response.json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(value) }] } });
   const refuse = (id: unknown, code: string) => Response.json({
@@ -60,10 +61,6 @@ const fakeToodo = (task: Task, refuseFollowUp = false) => {
         task.status = "planned";
         return ok(rpc.id, task);
       }
-      // The task's chat thread, for a fact line posted there on close.
-      if (name === "list_threads") return ok(rpc.id, [{ id: 7, taskId: task.id, status: "open" }]);
-      if (name === "reply_in_chat") return refuseFollowUp ? refuse(rpc.id, "chatUnavailable")
-        : ok(rpc.id, { id: 88, channelId: 1, threadId: a.thread_id, author: "agent", body: a.body, attachments: [] });
       return refuse(rpc.id, "unknownTool");
     },
   });
@@ -92,21 +89,32 @@ beforeEach(() => {
 });
 afterEach(() => { for (const stop of stops) stop(); state.done(); });
 
-const followUp = (url: string) => (lane: Lane, text: string) => appendLaneToodo({
-  config: at(T0).config,
-  tunables: { ...at(T0).tunables, toodoWriter: { url, tokenFile: join(state.dir, "mcp-token") } },
-}, lane, text);
+/** One follow-up the finisher handed to deps.append: the lane, the post and the fact it anchors. */
+type Appended = { readonly lane: string; readonly post: OwnerPost; readonly anchor: string };
 
-const chatReplies = (calls: ReturnType<typeof fakeToodo>["calls"]) => calls.filter(({ name }) => name === "reply_in_chat").map(({ args }) => args);
+/** A deps.append that records each follow-up and answers message toodo:88, or throws `fails` (the thread refused it). */
+const recordingAppend = (fails?: string) => {
+  const appended: Appended[] = [];
+  const append: TaskFinisherDeps["append"] = async (l, post, anchor) => {
+    if (fails) throw new Error(fails);
+    appended.push({ lane: l.key, post, anchor });
+    return { appended: true, message: "toodo:88" };
+  };
+  return { appended, append };
+};
+
+/** The follow-up the finisher posts for lane `demo` (no Korean title, so its task number) in Korean. */
+const followUpPost = (state: OwnerPost["state"], links: readonly string[], next: OwnerPost["next"] = null): OwnerPost =>
+  ({ subject: "작업 #951", form: "title", owner: null, state, links, next });
 
 /**
  * Claims `subject` done with its PR bound at the claim, hands the claim to the lead, and settles it five minutes later
  * with the supervisor's finisher (Toodo `task` and its task thread). Returns the settle pass's lines.
  */
 const closeMerged = async (
-  subject: Lane, task: Task, options: { readonly run?: (base: FlowDeps["run"]) => FlowDeps["run"]; readonly refuseFollowUp?: boolean } = {},
-): Promise<{ lines: string[]; calls: ReturnType<typeof fakeToodo>["calls"] }> => {
-  const toodo = fakeToodo(task, options.refuseFollowUp);
+  subject: Lane, task: Task, options: { readonly run?: (base: FlowDeps["run"]) => FlowDeps["run"]; readonly appendFails?: string } = {},
+): Promise<{ lines: string[]; calls: ReturnType<typeof fakeToodo>["calls"]; appended: Appended[] }> => {
+  const toodo = fakeToodo(task);
   stops.push(toodo.stop);
   await at(T0).registry.write(subject);
   world.panes = [{ pane_id: "w:p1", workspace_id: "w", agent: "pi", agent_status: "idle" }];
@@ -114,58 +122,89 @@ const closeMerged = async (
   await at(T0).registry.patch(subject.key, (current) => current.claim ? { claim: { ...current.claim, pulls: [{ repo: "acme/app", number: 1, sha: "a".repeat(40) }] } } : undefined);
   await watchTick(at(T0));
   const writer = new ToodoWriter({ url: toodo.url, tokenFile: join(state.dir, "mcp-token") });
-  const finishTask = taskFinisher({ writer, append: followUp(toodo.url), language: () => "Korean" });
+  const { appended, append } = recordingAppend(options.appendFails);
+  const finishTask = taskFinisher({ writer, append, language: () => "Korean" });
   const base = at(T0 + 5 * MIN + 1);
-  return { lines: await watchTick({ ...base, ...(options.run ? { run: options.run(base.run) } : {}), finishTask, blockTask: taskBlocker(writer) }), calls: toodo.calls };
+  return { lines: await watchTick({ ...base, ...(options.run ? { run: options.run(base.run) } : {}), finishTask, blockTask: taskBlocker(writer) }), calls: toodo.calls, appended };
 };
 
-test("a task-linked lane with a legacy Discord thread closing after its merge has its task completed and read back, its report appended, and its seen-claim close sent as digest", async () => {
+const MERGED_EVIDENCE = `Merged: ${PR} (read back merged when the lane closed)`;
+
+test("a task-linked lane closing after its merge has its task completed and read back, its merge follow-up posted, and its seen-claim close sent as digest", async () => {
   const task = inProgress([manual(1), manual(2, true)]);
-  const { lines, calls } = await closeMerged(lane, task);
+  const { lines, calls, appended } = await closeMerged(lane, task);
 
   expect(lines[0]).toBe(`LANE_CLOSED demo-lane closed seen-claim toodo=done ${PR}`);
   expect(eventClass(lines[0] ?? "")).toBe("lead-digest");
   expect(lines[1]).toBe(`TOODO_TASK_COMPLETED demo-lane #951 ${PR} merge=${SHA}; report appended (toodo:88)`);
   expect(eventClass(lines[1] ?? "")).toBe("lead-digest");
   // The pending manual criterion is checked with the merge as evidence; the one already met keeps its own evidence.
-  expect(task.criteria.map((c) => [c.state, c.evidence?.includes(`${PR} merged into its base as ${SHA}`) ?? false])).toEqual([["met", true], ["met", false]]);
+  expect(task.criteria.map((c) => [c.state, c.evidence])).toEqual([["met", MERGED_EVIDENCE], ["met", "checked by hand"]]);
   expect(task.status).toBe("done");
   expect(task.refs).toEqual(["pr:https://github.com/acme/app/pull/1"]);
+  const post = followUpPost({ stage: "merged", task: "done" }, [PR]);
   const complete = calls.find((c) => c.name === "complete_task");
   expect(complete?.args.refs).toEqual(["pr:https://github.com/acme/app/pull/1"]);
-  expect(String(complete?.args.note)).toContain(`${PR} merged into its base as ${SHA}`);
-  expect(calls.slice(calls.findIndex(({ name }) => name === "complete_task")).map(({ name }) => name))
-    .toEqual(["complete_task", "get_task", "list_threads", "reply_in_chat"]);
-  expect(chatReplies(calls)).toEqual([{ thread_id: 7, body: "[follow-up]\n머지 acme/app#1 (abc1234) · Toodo #951 완료", handles: [] }]);
+  expect(complete?.args.note).toBe(renderOwnerPost(post, "Korean"));
+  // The task shows no commit and no lane key: those stay in the close line and the refs.
+  for (const shown of [String(complete?.args.note), MERGED_EVIDENCE]) {
+    expect(shown).not.toContain(SHA.slice(0, 7));
+    expect(shown).not.toContain("demo-lane");
+  }
+  expect(appended).toEqual([{ lane: "demo-lane", post, anchor: mergeAnchor([SHA]) }]);
 });
 
 test("a merged lane with no Toodo task closes as digest after a seen claim and reports why no follow-up was posted", async () => {
   const { task: _none, ...untasked } = lane;
-  const { lines, calls } = await closeMerged(untasked, inProgress([manual(1)]));
+  const { lines, calls, appended } = await closeMerged(untasked, inProgress([manual(1)]));
   expect(lines[0]).toBe(`LANE_CLOSED demo-lane closed seen-claim toodo=no-task ${PR}`);
   expect(eventClass(lines[0] ?? "")).toBe("lead-digest");
   expect(lines[1]).toBe(`MERGE_FACT demo-lane ${PR} merge=${SHA}; report not appended: the lane has no Toodo task`);
   expect(eventClass(lines[1] ?? "")).toBe("lead-digest");
   expect(calls).toEqual([]);
+  // No task, no thread: nothing is posted.
+  expect(appended).toEqual([]);
 });
 
-test("the merge fact line follows the owner's language, English when it is unset or unknown", () => {
+test("the merge follow-up links every merged PR, names no commit, follows the owner's language, and leaves an unconfirmed task to the lead", () => {
   const merges = [
     { repo: "acme/app", number: 1, url: PR, base: "dev", sha: SHA },
     { repo: "acme/web", number: 22, url: "https://github.com/acme/web/pull/22", base: "dev", sha: "fedcba9876" },
   ];
-  expect(mergeFactLine(merges, 951, "Korean")).toBe("머지 acme/app#1 (abc1234), acme/web#22 (fedcba9) · Toodo #951 완료");
-  expect(mergeFactLine(merges.slice(0, 1), undefined, "ko-KR")).toBe("머지 acme/app#1 (abc1234)");
-  expect(mergeFactLine(merges.slice(0, 1), 951, "Japanese")).toBe("マージ acme/app#1 (abc1234) · Toodo #951 完了");
-  expect(mergeFactLine(merges.slice(0, 1), 951, "Simplified Chinese")).toBe("已合并 acme/app#1 (abc1234) · Toodo #951 已完成");
-  expect(mergeFactLine(merges.slice(0, 1), 951, undefined)).toBe("Merged acme/app#1 (abc1234) · Toodo #951 done");
-  expect(mergeFactLine(merges.slice(0, 1), undefined, "Klingon")).toBe("Merged acme/app#1 (abc1234)");
+  const deps = (language: string | undefined): TaskFinisherDeps => ({
+    writer: new ToodoWriter({ url: "http://127.0.0.1:9", tokenFile: join(state.dir, "mcp-token") }),
+    append: async () => ({ appended: false, why: "not used" }),
+    language: () => language,
+  });
+  const links = [PR, "https://github.com/acme/web/pull/22"];
+  expect(mergePost(deps("Korean"), lane, merges, "done")).toEqual(followUpPost({ stage: "merged", task: "done" }, links));
+  expect(mergePost(deps("Korean"), lane, merges, "open")).toEqual(followUpPost({ stage: "merged", task: "open" }, links));
+  expect(mergePost(deps("Korean"), lane, merges, "unknown"))
+    .toEqual(followUpPost({ stage: "merged", task: "unknown" }, links, { by: "lead", what: fixedNext("checkTask", "Korean") }));
+  // Unset or unknown languages are English: the lane's title, which reads as English, is the subject then.
+  for (const language of [undefined, "Klingon"]) {
+    expect(mergePost(deps(language), lane, merges.slice(0, 1), "done")).toMatchObject({ subject: "demo", next: null });
+    expect(mergePost(deps(language), lane, merges.slice(0, 1), "unknown").next).toEqual({ by: "lead", what: fixedNext("checkTask", language) });
+  }
+  // The rendered follow-up the thread shows.
+  expect(renderOwnerPost(mergePost(deps("Korean"), lane, merges, "done"), "Korean")).toBe([
+    "작업 #951: 병합했습니다. 배포·반영은 확인하지 않았습니다. 작업을 완료로 기록했습니다.",
+    "오너 할 일: 없습니다",
+    "담당 할 일: 없습니다",
+    `결과 보기: ${PR} https://github.com/acme/web/pull/22`,
+  ].join("\n"));
+  expect(renderOwnerPost(mergePost(deps(undefined), lane, merges.slice(0, 1), "unknown"), undefined)).toBe([
+    "demo: Merged. Deployment is not verified. The task's completion could not be read back.",
+    "Owner to do: nothing",
+    "Lead to do: Check the task's completion record.",
+    `See the result: ${PR}`,
+  ].join("\n"));
 });
 
-test("a task toodo refuses to complete wakes the lead with the reason, and the merge is still appended without the Toodo part", async () => {
+test("a task toodo refuses to complete wakes the lead with the reason, and the merge is still posted with the task unknown and its check left to the lead", async () => {
   // A URL criterion toodo has not seen met: complete_task is refused.
   const task = inProgress([{ id: 1, text: "deployed", kind: "url", state: "pending", evidence: null }]);
-  const { lines, calls } = await closeMerged(lane, task);
+  const { lines, appended } = await closeMerged(lane, task);
   expect(lines[0]).toBe(`LANE_CLOSED demo-lane closed seen-claim toodo=failed ${PR}`);
   expect(eventClass(lines[0] ?? "")).toBe("lead-urgent");
   expect(lines[1]).toStartWith("TOODO_TASK_NOT_COMPLETED demo-lane #951 toodo: toodo-server refused complete_task: Rejected: criteriaUnmet;");
@@ -173,16 +212,19 @@ test("a task toodo refuses to complete wakes the lead with the reason, and the m
   expect(task.status).toBe("in_progress");
   expect(lines[2]).toBe(`MERGE_FACT demo-lane ${PR} merge=${SHA}; report appended (toodo:88)`);
   expect(eventClass(lines[2] ?? "")).toBe("lead-digest");
-  expect(chatReplies(calls)).toEqual([{ thread_id: 7, body: "[follow-up]\n머지 acme/app#1 (abc1234)", handles: [] }]);
+  expect(appended).toEqual([{
+    lane: "demo-lane", anchor: mergeAnchor([SHA]),
+    post: followUpPost({ stage: "merged", task: "unknown" }, [PR], { by: "lead", what: fixedNext("checkTask", "Korean") }),
+  }]);
 });
 
-test("a merged lane whose task the lead already completed with other refs says toodo=done, warns no one, and still appends the merge", async () => {
+test("a merged lane whose task the lead already completed with other refs says toodo=done, warns no one, and still posts the merge with the task done", async () => {
   const task: Task = { ...inProgress([manual(1, true)]), status: "done", resolution: "completed", refs: ["https://github.com/acme/app/pull/2"] };
-  const { lines, calls } = await closeMerged(lane, task);
+  const { lines, calls, appended } = await closeMerged(lane, task);
   expect(lines).toEqual([`LANE_CLOSED demo-lane closed seen-claim toodo=done ${PR}`, `MERGE_FACT demo-lane ${PR} merge=${SHA}; report appended (toodo:88)`]);
-  expect(calls.map((c) => c.name)).toEqual(["get_task", "list_threads", "reply_in_chat"]);
+  expect(calls.map((c) => c.name)).toEqual(["get_task"]);
   expect(task.refs).toEqual(["https://github.com/acme/app/pull/2"]);
-  expect(chatReplies(calls)).toEqual([{ thread_id: 7, body: "[follow-up]\n머지 acme/app#1 (abc1234)", handles: [] }]);
+  expect(appended).toEqual([{ lane: "demo-lane", post: followUpPost({ stage: "merged", task: "done" }, [PR]), anchor: mergeAnchor([SHA]) }]);
 });
 
 test("a lane whose PR does not read back merged with a merge SHA wakes the lead and its task is left alone", async () => {
@@ -231,14 +273,13 @@ test("a lane closing with no PR still warns when its task is open, concluded oth
   expect(unread.finish?.lines[0] ?? "").toStartWith(`${why}; the task could not be read: toodo-server get_task answered HTTP 401`);
 });
 
-test("the task stays completed when its Toodo follow-up cannot be posted", async () => {
+test("the task stays completed when its Toodo follow-up cannot be posted, and the lead is told how to post it", async () => {
   const task = inProgress([manual(1)]);
-  const { lines, calls } = await closeMerged(lane, task, { refuseFollowUp: true });
+  const { lines, appended } = await closeMerged(lane, task, { appendFails: "chat unavailable" });
   expect(lines[0]).toBe(`LANE_CLOSED demo-lane closed seen-claim toodo=append-failed ${PR}`);
-  expect(lines[1]).toStartWith(`TOODO_TASK_COMPLETED demo-lane #951 ${PR} merge=${SHA}; report not appended: the follow-up did not reach Toodo task #951's thread`);
-  expect(lines[1]).toEndWith("append it with dori reported demo-lane --append TEXT");
+  expect(lines[1]).toBe(`TOODO_TASK_COMPLETED demo-lane #951 ${PR} merge=${SHA}; report not appended: chat unavailable; append it with dori reported demo-lane --text SUBJECT --owner none --next none`);
   expect(task.status).toBe("done");
-  expect(chatReplies(calls)).toEqual([{ thread_id: 7, body: "[follow-up]\n머지 acme/app#1 (abc1234) · Toodo #951 완료", handles: [] }]);
+  expect(appended).toEqual([]);
 });
 
 /** Autopilot lane `ap-951-1` of task 951 (launched without --task), its launch attempt reserved and settled launched. */
@@ -267,7 +308,7 @@ test("an autopilot lane closing after its merge has its task completed with the 
   expect(eventClass(done ?? "")).toBe("lead-digest");
   expect(task.status).toBe("done");
   expect(task.refs).toEqual(["pr:https://github.com/acme/app/pull/1"]);
-  expect(task.criteria[0]?.evidence).toContain(`${PR} merged into its base as ${SHA}`);
+  expect(task.criteria[0]?.evidence).toBe(MERGED_EVIDENCE);
   expect(attemptData()).toMatchObject({ outcome: "done", toodo: "done" });
 });
 
@@ -283,7 +324,7 @@ test("an autopilot task toodo refuses to complete gets a blocker note, one failu
   // The done outcome still asks the lead to complete the task: it is not rewritten toodo=done.
   expect(lines.find((l) => l.startsWith("AUTOPILOT_LANE_DONE "))).toBe("AUTOPILOT_LANE_DONE #951 lane=ap-951-1 attempt=1: complete toodo task #951");
   expect(task.status).toBe("in_progress");
-  expect(task.notes).toEqual([{ kind: "blocker", body: "Autopilot lane ap-951-1 ended without finishing this task: toodo: toodo-server refused complete_task: Rejected: criteriaUnmet. Autopilot does not launch it again; the lead decides whether to fix, drop or retry it." }]);
+  expect(task.notes).toEqual([{ kind: "blocker", body: "This task's autopilot run ended without finishing it: toodo: toodo-server refused complete_task: Rejected: criteriaUnmet. Autopilot does not launch it again; the lead decides whether to fix, drop or retry it." }]);
   expect(attemptData()).toMatchObject({ outcome: "done", toodo: "blocked" });
   // A repeated finish of the same close (a resumed pass) writes nothing and tells no one.
   const before = calls.length;
@@ -293,15 +334,19 @@ test("an autopilot task toodo refuses to complete gets a blocker note, one failu
 });
 
 /** A repo-less autopilot lane `ap-951-1` (Done = its report file) closed and finished by the supervisor. */
-const finishRepoless = async (task: Task) => {
+const finishRepoless = async (task: Task, attachReport?: TaskFinisherDeps["attachReport"]) => {
   reserveAutopilot();
   const report = laneReportFile(at(T0).config.stateDir, "ap-951-1");
   const toodo = fakeToodo(task);
   stops.push(toodo.stop);
   const writer = new ToodoWriter({ url: toodo.url, tokenFile: join(state.dir, "mcp-token") });
-  const finishTask = taskFinisher({ writer, append: followUp(toodo.url), language: () => "Korean" });
-  return { report, calls: toodo.calls, finish: await finishClosedTask({ ...at(T0), finishTask, blockTask: taskBlocker(writer) }, { ...apLane, task: 951, done: `file ${JSON.stringify(report)}` }) };
+  const { appended, append } = recordingAppend();
+  const finishTask = taskFinisher({ writer, append, language: () => "Korean", ...(attachReport ? { attachReport } : {}) });
+  return { report, calls: toodo.calls, appended, finish: await finishClosedTask({ ...at(T0), finishTask, blockTask: taskBlocker(writer) }, { ...apLane, task: 951, done: `file ${JSON.stringify(report)}` }) };
 };
+
+/** The follow-up of a task completed on its report: no PR, the task done. */
+const reportPost = followUpPost({ stage: "report", task: "done" }, []);
 
 test("a repo-less autopilot lane without its report leaves the task open with a blocker", async () => {
   const task = inProgress([manual(1)]);
@@ -312,42 +357,44 @@ test("a repo-less autopilot lane without its report leaves the task open with a 
   expect(task.notes.map((n) => n.kind)).toEqual(["blocker"]);
 });
 
-test("a repo-less autopilot lane is completed with its installed report as evidence and its report gets the done line", async () => {
+test("a repo-less autopilot lane is completed with its installed report as evidence and its report follow-up is posted", async () => {
   const report = laneReportFile(at(T0).config.stateDir, "ap-951-1");
   mkdirSync(dirname(report), { recursive: true });
   writeFileSync(report, "# result\n\n- Criterion 1 holds: checked the lane output, it does.\n- Criterion 2 holds: met before the lane ran.\n");
   const task = inProgress([manual(1), manual(2, true)]);
-  const { finish, calls } = await finishRepoless(task);
+  const { finish, calls, appended } = await finishRepoless(task);
   expect(finish).toEqual({ tag: "done", lines: [`TOODO_TASK_COMPLETED ap-951-1 #951 report=${report}; report appended (toodo:88)`] });
   expect(task.status).toBe("done");
   // The pending criterion is checked with the report's block citing it; the one already met keeps its own evidence.
   expect(task.criteria.map((c) => [c.state, c.evidence])).toEqual([
-    ["met", `report ${report}: - Criterion 1 holds: checked the lane output, it does.`], ["met", "checked by hand"],
+    ["met", "- Criterion 1 holds: checked the lane output, it does."], ["met", "checked by hand"],
   ]);
   expect(task.refs).toEqual([]);
-  expect(chatReplies(calls)).toEqual([{ thread_id: 7, body: "[follow-up]\nToodo #951 완료", handles: [] }]);
+  expect(calls.find((c) => c.name === "complete_task")?.args.note).toBe(renderOwnerPost(reportPost, "Korean"));
+  expect(appended).toEqual([{ lane: "ap-951-1", post: reportPost, anchor: "report" }]);
   expect(attemptData()).toMatchObject({ toodo: "done" });
 });
 
 /** Installs `text` as the repo-less lane's report and finishes the lane. */
-const finishOnReport = async (task: Task, text: string) => {
+const finishOnReport = async (task: Task, text: string, attachReport?: TaskFinisherDeps["attachReport"]) => {
   const report = laneReportFile(at(T0).config.stateDir, "ap-951-1");
   rmSync(dirname(report), { recursive: true, force: true });
   mkdirSync(dirname(report), { recursive: true });
   writeFileSync(report, text);
-  return finishRepoless(task);
+  return finishRepoless(task, attachReport);
 };
 
 test("a report citing only some manual criteria checks those, leaves the rest pending and the task in review with a blocker", async () => {
   const task: Task = { ...inProgress([manual(1), manual(2)]), status: "in_review" };
   const { report, finish, calls } = await finishOnReport(task, "# result\n- criterion 1 holds: verified in the output.\n- criterion 3 holds: unrelated.\n");
   expect(finish?.tag).toBe("failed");
-  const why = `report ${report} gives no evidence for manual criteria #2 "criterion 2 holds"; the cited ones were checked; the lead checks the rest with check_criterion and evidence, then completes the task`;
+  const why = `report ${report} gives no evidence the task can show for manual criteria #2 "criterion 2 holds"; the cited ones were checked; the lead checks the rest with check_criterion and evidence, then completes the task`;
   expect(finish?.lines).toEqual([`TOODO_TASK_NOT_COMPLETED ap-951-1 #951 ${why}; blocker recorded on toodo task #951`]);
-  expect(task.criteria.map((c) => [c.state, c.evidence])).toEqual([["met", `report ${report}: - criterion 1 holds: verified in the output.`], ["pending", null]]);
+  expect(task.criteria.map((c) => [c.state, c.evidence])).toEqual([["met", "- criterion 1 holds: verified in the output."], ["pending", null]]);
   expect(calls.some((c) => c.name === "complete_task")).toBe(false);
   expect(task.status).toBe("in_review");
-  expect(task.notes).toEqual([{ kind: "blocker", body: `Autopilot lane ap-951-1 ended without finishing this task: ${why}. Autopilot does not launch it again; the lead decides whether to fix, drop or retry it.` }]);
+  // The reason names the report's path, an execution detail: the task's note leaves it to the lead.
+  expect(task.notes).toEqual([{ kind: "blocker", body: "This task's autopilot run ended without finishing it: the lead has the details. Autopilot does not launch it again; the lead decides whether to fix, drop or retry it." }]);
   expect(attemptData()).toMatchObject({ toodo: "blocked" });
 });
 
@@ -355,6 +402,26 @@ test("a report that only restates a criterion, as a list item or a heading with 
   const task = inProgress([manual(1)]);
   const { finish, calls } = await finishOnReport(task, "# Criteria\n- criterion 1 holds\n\n## Criterion 1 holds (manual)\n\n## Notes\n");
   expect(finish?.lines[0]).toStartWith("TOODO_TASK_NOT_COMPLETED ap-951-1 #951 report ");
+  expect(task.criteria.map((c) => c.state)).toEqual(["pending"]);
+  expect(calls.some((c) => c.name === "check_criterion" || c.name === "complete_task")).toBe(false);
+});
+
+/** A report whose only citation names a file path, which the task never shows. */
+const LEAKY_REPORT = "# result\n- criterion 1 holds: the run at /srv/out/run.log shows it.\n";
+
+test("a cited block carrying an execution detail is not the evidence: the report attached to the task is", async () => {
+  const attachedTo: string[] = [];
+  const task = inProgress([manual(1)]);
+  const { finish } = await finishOnReport(task, LEAKY_REPORT, async (l) => { attachedTo.push(l.key); return true; });
+  expect(finish?.tag).toBe("done");
+  expect(attachedTo).toEqual(["ap-951-1"]);
+  expect(task.criteria.map((c) => [c.state, c.evidence])).toEqual([["met", "Evidence is in the lane's report (report.md) attached to this task."]]);
+});
+
+test("a cited block carrying an execution detail leaves its criterion uncited when the task does not have the report", async () => {
+  const task = inProgress([manual(1)]);
+  const { finish, calls } = await finishOnReport(task, LEAKY_REPORT, async () => false);
+  expect(finish?.tag).toBe("failed");
   expect(task.criteria.map((c) => c.state)).toEqual(["pending"]);
   expect(calls.some((c) => c.name === "check_criterion" || c.name === "complete_task")).toBe(false);
 });
@@ -428,14 +495,15 @@ const settleNoPr = async (task: Task, conclusion?: string, report?: string, manu
   await claimDone(at(T0), subject, "investigated: nothing to change");
   const announced = await watchTick(at(T0));
   const writer = new ToodoWriter({ url: toodo.url, tokenFile: join(state.dir, "mcp-token") });
-  const finishTask = taskFinisher({ writer, append: followUp(toodo.url), language: () => "Korean" });
+  const { appended, append } = recordingAppend();
+  const finishTask = taskFinisher({ writer, append, language: () => "Korean" });
   const lines = await watchTick({ ...at(T0 + 5 * MIN + 1), finishTask, blockTask: taskBlocker(writer) });
-  return { announced, lines, calls: toodo.calls, lane: await at(T0).registry.read(subject.key) };
+  return { announced, lines, calls: toodo.calls, appended, lane: await at(T0).registry.read(subject.key) };
 };
 
 test("an autopilot lane that concludes not adopted with no PR closes without an objection and its task is concluded not_adopted", async () => {
   const task = inProgress([manual(1)]);
-  const { announced, lines, calls, lane: closed } = await settleNoPr(task, "# Not adopted\nHigh findings: 0.\n");
+  const { announced, lines, appended, lane: closed } = await settleNoPr(task, "# Not adopted\nHigh findings: 0.\n");
   expect(announced[0]).toEndWith("| verified: pr=none sig=not-adopted");
   expect(lines.filter((l) => l.startsWith("LANE_NOT_DONE ") || l.startsWith("AUTOPILOT_LANE_FAILED ") || l.startsWith("TOODO_TASK_NOT_COMPLETED "))).toEqual([]);
   const conclusion = laneNotAdoptedFile(at(T0).config.stateDir, "ap-951-1");
@@ -449,16 +517,18 @@ test("an autopilot lane that concludes not adopted with no PR closes without an 
   expect(task.resolution).toBe("not_adopted");
   // No blocker: the conclusion is the task's note.
   expect(task.notes.map((n) => n.kind)).toEqual(["conclusion"]);
-  expect(task.notes[0]?.body).toStartWith("# Not adopted\nHigh findings: 0.\n\nConclusion: ");
+  const post = followUpPost({ stage: "not-adopted", task: "done" }, []);
+  // The lane's conclusion, then the outcome as the owner reads it.
+  expect(task.notes[0]?.body).toBe(`# Not adopted\nHigh findings: 0.\n\n${renderOwnerPost(post, "Korean")}`);
   expect(closed?.closedAt).toBeDefined();
   expect(closed?.receipt).toMatchObject({ notAdopted: { conclusion } });
-  expect(chatReplies(calls)).toEqual([{ thread_id: 7, body: "[follow-up]\nToodo #951 not adopted로 마무리", handles: [] }]);
+  expect(appended).toEqual([{ lane: "ap-951-1", post, anchor: "not-adopted" }]);
   expect(attemptData()).toMatchObject({ outcome: "done", toodo: "not-adopted" });
 });
 
 test("an autopilot lane that finished its work with no PR closes on its report and its task is completed, not concluded not_adopted", async () => {
   const task = inProgress([manual(1), manual(2)]);
-  const { announced, lines, calls, lane: closed } = await settleNoPr(task, undefined, "# Report\n1. criterion 1 holds: done, see the notes.\n2. **Criterion 2 holds**: done.\n");
+  const { announced, lines, appended, lane: closed } = await settleNoPr(task, undefined, "# Report\n1. criterion 1 holds: done, see the notes.\n2. **Criterion 2 holds**: done.\n");
   expect(announced[0]).toEndWith("| verified: pr=none sig=reported");
   const report = laneReportFile(at(T0).config.stateDir, "ap-951-1");
   expect(lines).toEqual([
@@ -470,11 +540,11 @@ test("an autopilot lane that finished its work with no PR closes on its report a
   expect(task.status).toBe("done");
   expect(task.resolution).toBe("completed");
   expect(task.criteria.map((c) => [c.state, c.evidence])).toEqual([
-    ["met", `report ${report}: 1. criterion 1 holds: done, see the notes.`], ["met", `report ${report}: 2. **Criterion 2 holds**: done.`],
+    ["met", "1. criterion 1 holds: done, see the notes."], ["met", "2. **Criterion 2 holds**: done."],
   ]);
   expect(task.notes.map((n) => n.kind)).toEqual([]);
   expect(closed?.receipt).toMatchObject({ reported: { report } });
-  expect(chatReplies(calls)).toEqual([{ thread_id: 7, body: "[follow-up]\nToodo #951 완료", handles: [] }]);
+  expect(appended).toEqual([{ lane: "ap-951-1", post: reportPost, anchor: "report" }]);
   expect(attemptData()).toMatchObject({ outcome: "done", toodo: "done" });
 });
 
@@ -571,7 +641,8 @@ test("a cancelled autopilot lane gets its blocker recorded and its task paused o
   const failed = r.lines.filter((l) => l.startsWith("AUTOPILOT_"));
   expect(failed).toEqual(["AUTOPILOT_LANE_FAILED #951 lane=ap-951-1 attempt=1 cancelled: start failed toodo=blocked: blocker recorded on toodo task #951; task paused; tell the owner; autopilot retries it once the task's description, refs or criteria change (up to 3 attempts since the last re-arm)"]);
   expect(eventClass(failed[0] ?? "")).toBe("lead-urgent");
-  expect(task.notes).toEqual([{ kind: "blocker", body: "Autopilot lane ap-951-1 ended without finishing this task: #951 lane=ap-951-1 attempt=1 cancelled: start failed. Autopilot retries it by itself once this task's description, refs or criteria change (up to 3 attempts since the last re-arm); otherwise the owner decides whether to fix, drop or retry it." }]);
+  // The reason names the lane, an execution detail kept off the task: the note leaves it to the lead.
+  expect(task.notes).toEqual([{ kind: "blocker", body: "This task's autopilot run ended without finishing it: the lead has the details. Autopilot retries it by itself once this task's description, refs or criteria change (up to 3 attempts since the last re-arm); otherwise the owner decides whether to fix, drop or retry it." }]);
   expect(task.status).toBe("planned");
   expect(toodo.calls.filter((c) => c.name === "pause_task").map((c) => c.args)).toEqual([{ id: 951, reason: "autopilot lane ap-951-1 was cancelled" }]);
   expect(attemptData()).toMatchObject({ outcome: "failed", toodo: "blocked" });

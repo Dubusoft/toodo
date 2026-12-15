@@ -52,7 +52,7 @@ const claimRules = (lane: Lane): string[] => [
   ...(hasMergedSignal(lane.done) ? ["  A `merged` signal is the supervisor's to make live: claim done once the PR is pushed and its CI is running or green. Push nothing after the claim, or claim again if you must."] : []),
   ...(hasPrSignal(lane.done) ? ["  A `pr <repo> <branch>` signal counts only a PR from that exact branch: push your work to it and open the PR from it (a worktree that starts detached has no branch, so create it with `git switch -c <branch>`). Never open a second PR for the same work: if you already opened one from another branch, report blocked with its link instead."] : []),
   // config autoReport (done-flow.ts): the supervisor may post a clean claim's done text to the owner as the lane's report.
-  "  The done `--text` may reach the owner as your report exactly as written (the supervisor reports a clean claim itself): write it for the owner in one or two lines, in the owner's language: what landed, its links, and anything left for the owner.",
+  "  Your done `--text` and every report go to the lead, never to the owner as written: the owner sees the thread's status line and a result post Dori builds from verified facts (the task, its PR and checks). Write the done text in one or two plain lines in the owner's language anyway (what landed and anything left for the owner): the lead reads it to report for you.",
 ];
 
 export const footerDoneRules = (lane: Lane, ownerLanguage?: string, laneRules: readonly string[] = [], repoFacts: readonly RepoFacts[] = []): string => [

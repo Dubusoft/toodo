@@ -143,13 +143,12 @@ export const USAGE = `dori <command> [options]
   report ack <id>                      inside a lane: confirm a supervisor message to this lane by its ID (CI follow-up, done-claim notice, objection)
   inbox take [--max-bytes N] [--peek]  the lead's read path: delivered events past the take cursor as id<TAB>line, whole lines
                                        up to N bytes (INBOX_MORE <lines> <bytes> when more wait, INBOX_EMPTY when none); writes a take receipt
-  reported <key> --text TEXT [--note TEXT]
-                                       post a finished lane's outcome (after LANE_CLOSED or CI_MERGED) to the owner in the lane's Toodo task
-                                       thread, with the lane's DORI_LANE_OUT files attached, and record the receipt (REPORTED_RECORDED);
-                                       without it the supervisor sends urgent UNREPORTED <key> after reportTimeoutMin
-  reported <key> --append TEXT [--note TEXT]
-                                       a follow-up after the report (merge result, Toodo done) as a new post in the lane's Toodo task thread
-                                       (REPORT_APPENDED; REPORT_NOT_APPENDED when the lane has no task)
+  reported <key> --text SUBJECT --owner TEXT|none --next TEXT|none [--next-by lead|lane|auto] [--reason TEXT] [--link URL]... [--title] [--note TEXT]
+                                       post a lane's outcome to the owner in its Toodo task thread as one checked post: SUBJECT first with the
+                                       state read from the lane's records (PR, merge, task), then the owner's and the next owner's to-do lines
+                                       (none: nothing); a text with commands, paths, commits, event names or a deployment claim is refused
+                                       (REPORT_REFUSED, nothing posted); a fact already posted is REPORT_DUPLICATE_FACT; a result records the
+                                       receipt (REPORTED_RECORDED), without it the supervisor sends urgent UNREPORTED <key> after reportTimeoutMin
   resolved <eventId> [...] [--note TEXT] the lead's receipt that it decided a decision event (a lane question or blocked report, LANE_NOT_DONE,
                                        WAIT_*, DEAD_PANE; config resolveKinds); without it urgent UNRESOLVED <eventId> after resolveTimeoutMin;
                                        inbox take marks such lines [resolve]; a known event that opens none prints

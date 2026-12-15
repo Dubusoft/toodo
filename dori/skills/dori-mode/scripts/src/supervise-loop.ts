@@ -18,14 +18,15 @@ import { type FlowDeps } from "./done-flow.ts";
 import { scrubForThread } from "./freshness.ts";
 import { sharedQuotaLookup, sharedQuotaPeek } from "./quota-cache.ts";
 import { diskGuardPath, sampleHost } from "./host-guard.ts";
-import { type Lane, statusOf } from "./registry.ts";
+import { statusOf } from "./registry.ts";
 import { doriRepoOf, noteDevMerge } from "./auto-update.ts";
 
 import { run, type Runner, setDefaultRunTimeout } from "./run.ts";
 import { isToodoRef, parseToodoRef, supervisorToodoChat, TOODO_CHAT_POLL_MS, TOODO_CHAT_WAKE_EVENTS, TOODO_DEFAULT_ROOM, toodoChat, toodoErrorText } from "./messenger/toodo-chat.ts";
 import { supervisorToodoSticky, TOODO_STICKY_WAKE_EVENTS } from "./messenger/toodo-sticky.ts";
 import { autoReportPoster } from "./auto-report.ts";
-import { appendLaneToodo, postLaneReportToodo, resumeWaitingLaneTasks } from "./lane-toodo.ts";
+import { handOverLegacyOwnerMessages } from "./lane-thread-inbound.ts";
+import { appendOwnerPost, attachLaneOutput, resumeWaitingLaneTasks, settleOwnerPostReceipts } from "./lane-toodo.ts";
 import { routeToodoOwnerMessage, toodoDecisionTick } from "./decision-toodo-cards.ts";
 import type { LaneThreadRouting } from "./lane-thread-inbound.ts";
 import { OwnerQuestions, questionServer } from "./owner-questions.ts";
@@ -386,14 +387,14 @@ const sweepTask = (p: SweepTaskParts): (() => Promise<void>) => {
   // The supervisor finishes a merged lane's Toodo task and appends the merge to its report (task-finish.ts).
   // An autopilot task it cannot finish, or whose lane closed cancelled, gets a blocker note instead.
   const toodoWriter = new ToodoWriter(deps.tunables.toodoWriter);
-  // The fact line goes into the lane's Toodo task thread, whatever thread the lane was bound to at launch.
-  const append = (lane: Lane, text: string) => appendLaneToodo(deps, lane, text);
-  const finishTask = taskFinisher({ writer: toodoWriter, append, language: () => deps.config.ownerLanguage });
-  // A clean done claim of a lane config autoReport covers is posted as its report by the supervisor (auto-report.ts).
-  const autoReport = autoReportPoster({
-    config: deps.config, now: deps.clock.now, home: home || homedir(), language: () => deps.config.ownerLanguage,
-    toodo: (lane, text) => postLaneReportToodo(deps, lane, text),
+  // The follow-up goes into the lane's Toodo task thread through the owner post contract (lane-toodo.ts publishOwnerPost).
+  const finishTask = taskFinisher({
+    writer: toodoWriter, language: () => deps.config.ownerLanguage,
+    append: (lane, post, anchor) => appendOwnerPost(deps, lane, post, anchor),
+    attachReport: (lane) => attachLaneOutput(deps, lane),
   });
+  // A clean done claim of a lane config autoReport covers is posted as its report by the supervisor (auto-report.ts).
+  const autoReport = autoReportPoster(deps);
   // The watch sweep holds a lane whose review is pending through the same gate CI follow-up merges with (D11).
   const sweepDeps: FlowDeps = withReviewHold({ ...deps, leadDelivered: (id) => supervisor.leadDelivered(id), finishTask, blockTask: taskBlocker(toodoWriter), autoReport }, p.review);
   const sweeps = supervisorSweeps(sweepDeps, home, async (line, id) => { enqueue(id, line); }, p.reports, pressureIo(sweepDeps), p.runnerGuard, p.openPulls, p.ownerAlert, p.onAutoUpdate).map(([name, step]): Sweep => [name, async (emit) =>
@@ -470,6 +471,11 @@ const laneReportsPass = (p: LaneReportParts): (() => Promise<void>) => {
     }
     const questions = p.questions();
     const lines = await routeReports(deps, reports, enqueue, home, (lane, report) => openLaneDecision(decisions, lane, report), questions);
+    // A result post a crash left without its report receipt gets it now (lane-toodo.ts settleOwnerPostReceipts).
+    await settleOwnerPostReceipts(deps);
+    // Owner messages the retired direct delivery left with a lane go to the lead (lane-thread-inbound.ts).
+    const legacy = openLaneMessages(deps.config);
+    try { await handOverLegacyOwnerMessages(legacy, async (id, line) => { enqueue(id, line); }, deps.clock.now()); } finally { legacy.close(); }
     await isolate("OWNER_QUESTION_PUBLISH_ERROR", () => questions.retryPublications(questionServer(deps.tunables.toodoWriter.url), toodoChat(deps.tunables.toodoWriter), deps.clock.now, enqueue));
     // The owner decision of a reached review limit (review-status.ts), right after the reports.
     lines.push(...await reviewStatusTick({
@@ -816,7 +822,7 @@ export const supervise = async (
       task(AUTOPILOT_TASK, AUTOPILOT_PASS_MS, autopilot.pass),
       task(RUNNERS_TASK, RUNNERS_PASS_MS, () => hub.pass()),
       task(STATUS_PANEL_TASK, STATUS_PANEL_PASS_MS, statusPanelPass({
-        endpoint: deps.tunables.toodoWriter, now: deps.clock.now, timeZone: deps.config.displayTimeZone,
+        endpoint: deps.tunables.toodoWriter, now: deps.clock.now, timeZone: deps.config.displayTimeZone, language: () => deps.config.ownerLanguage,
         status: () => collectStatus(liveStatusDeps()),
         quota: sharedQuotaLookup(deps.config),
         cachedQuota: sharedQuotaPeek(deps.config),

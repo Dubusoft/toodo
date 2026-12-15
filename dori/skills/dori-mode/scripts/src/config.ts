@@ -239,14 +239,7 @@ export type DoriConfig = {
    */
   readonly autoReport: AutoReportScope;
   /**
-   * Lane key patterns (`*` matches any run of characters) whose lanes post their own results to the owner, e.g. lanes a
-   * script launches that send their own previews and notices: a done claim of such a lane is recorded reported by the
-   * supervisor without any post (done-flow.ts), so the lead owes no report and the thread gets no second copy. Absent
-   * or empty: none.
-   */
-  readonly reportQuietLanes: readonly string[];
-  /**
-   * Lane key patterns (as `reportQuietLanes`) whose lanes, launched while the Toodo server and the lane's runner support
+   * Lane key patterns (`*` matches any run of characters) whose lanes, launched while the Toodo server and the lane's runner support
    * it, answer the owner's messages in their task threads themselves (`lane.conversation`, lane-conversation.ts). Read
    * only at launch: editing it never changes a running lane. Absent or empty: none.
    */
@@ -316,7 +309,6 @@ export const defaultConfig = (home = homedir(), root: Pick<ToodoRoot, "state" | 
   drift: DEFAULT_DRIFT,
   autopilot: DEFAULT_AUTOPILOT,
   autoReport: "all",
-  reportQuietLanes: [],
   laneConversation: [],
   laneQuestionAckMs: 120_000,
   laneQuestionAnswerMs: 300_000,
@@ -360,7 +352,7 @@ const autoReport = (raw: unknown): AutoReportScope => {
 
 const QUIET_PATTERN = /^[\w.*-]+$/;
 
-/** A lane key pattern list (`reportQuietLanes`, `laneConversation`), trimmed, blanks dropped; throws TypeError unless absent or an array of lane key patterns. */
+/** A lane key pattern list (`laneConversation`), trimmed, blanks dropped; throws TypeError unless absent or an array of lane key patterns. */
 const laneKeyPatterns = (name: string, raw: unknown): readonly string[] => {
   if (raw == null) return [];
   const patterns = Array.isArray(raw) && raw.every((p) => typeof p === "string") ? (raw as string[]).map((p) => p.trim()).filter(Boolean) : undefined;
@@ -372,8 +364,6 @@ const laneKeyPatterns = (name: string, raw: unknown): readonly string[] => {
 export const laneKeyMatches = (patterns: readonly string[], key: string): boolean =>
   patterns.some((pattern) => new RegExp(`^${pattern.replace(/\./g, "\\.").replace(/\*/g, ".*")}$`).test(key));
 
-/** Whether config `reportQuietLanes` names lane `key`: the lane posts its own results, so its claim is reported quietly. */
-export const reportQuietLane = (config: Pick<DoriConfig, "reportQuietLanes">, key: string): boolean => laneKeyMatches(config.reportQuietLanes, key);
 
 /** A duration in ms; absent is `fallback`. Throws TypeError unless a finite positive number. */
 const positiveMs = (name: string, raw: unknown, fallback: number): number => {
@@ -533,7 +523,7 @@ export const CONFIG_FILE_KEYS = [
   "stateDir", "leadCwd", "worktreeRoot", "agentCommand", "defaultModel", "leadModel", "leadThinking",
   "leadArgs", "githubIssueAuthors", "ownerLanguage", "displayTimeZone", "laneRules", "laneSandbox", "guardMachines",
   "runners", "secretCommands", "placement", "hooks", "ciMergeBase", "ignorePanes", "autopilot", "review",
-  "memoryLimits", "autoReport", "reportQuietLanes", "laneConversation", "laneQuestionAckMs", "laneQuestionAnswerMs",
+  "memoryLimits", "autoReport", "laneConversation", "laneQuestionAckMs", "laneQuestionAnswerMs",
 ] as const;
 
 /** The config's `displayTimeZone`, trimmed; absent or blank is UTC. Throws TypeError unless it is a zone name `Intl` knows. */
@@ -603,7 +593,6 @@ export const loadConfig = async (path = configPath(), home = homedir()): Promise
     laneRules: laneRules(raw.laneRules),
     review: reviewConfig(raw.review),
     autoReport: autoReport(raw.autoReport),
-    reportQuietLanes: laneKeyPatterns("reportQuietLanes", raw.reportQuietLanes),
     laneConversation: laneKeyPatterns("laneConversation", raw.laneConversation),
     laneQuestionAckMs: positiveMs("laneQuestionAckMs", raw.laneQuestionAckMs, base.laneQuestionAckMs),
     laneQuestionAnswerMs: positiveMs("laneQuestionAnswerMs", raw.laneQuestionAnswerMs, base.laneQuestionAnswerMs),

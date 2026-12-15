@@ -16,6 +16,7 @@ import { serveToodo, toodoTunables } from "./support/toodo-server.ts";
 import { tryStateLock } from "../src/state-lock.ts";
 import { openOperations, plan, settleOperation } from "../src/operations.ts";
 import { eventClass } from "../src/event-policy.ts";
+import { sandboxNoticeText } from "../src/owner-post.ts";
 
 type Deps = ReturnType<typeof depsFor>;
 
@@ -158,7 +159,8 @@ test("recovers a missing pane through its runner with persisted attempt and orig
   expect(control.attempted).toBe(1);
   expect(opsOf(world, "recover", "start", "close").map((e) => e.op)).toEqual(["recover"]);
   expect(await deps.registry.read(lane.key)).toMatchObject({ pane: "new:p1", tab: "new:t1", model: lane.model, brief: lane.brief, cwd: lane.cwd, openedAt: lane.openedAt, recoveryAttempts: 1, lastRecoveryAt: 0 });
-  expect(world.calls.filter((call) => call[0] === "notify")).toHaveLength(1);
+  // A recovery is a lead event only: nothing is posted to the owner's thread for it.
+  expect(world.calls.filter((call) => call[0] === "notify")).toEqual([]);
 });
 
 test("a lane its runner does not know is started again from its brief", async () => {
@@ -271,9 +273,9 @@ test.each([
   expect(opsOf(world, "recover", "start", "close").map((e) => e.op)).toEqual(["close", "start"]);
   expect(opsOf(world, "start")[0]?.args).toMatchObject({ model: "provider/expected" });
   expect(world.panes.some((p) => p.pane_id === "old:p1")).toBe(false);
-  // The unsandboxed relaunch's sandbox notice, then LANE_RECOVERED.
+  // The unsandboxed relaunch's fixed sandbox notice is the only post; LANE_RECOVERED stays a lead event.
   expect(events.at(-1)).toBe(SKIP);
-  expect(world.calls.filter((call) => call[0] === "notify").map((call) => call[2])).toEqual([`[sandbox] ${SKIP}`, "LANE_RECOVERED recover-lane new:p1 " + reason]);
+  expect(world.calls.filter((call) => call[0] === "notify").map((call) => call[2])).toEqual([sandboxNoticeText("unsandboxed", deps.config.ownerLanguage)]);
 });
 
 /** The lane's pane with only its shell left: hc names no agent, process-info shows no omo. */
@@ -573,7 +575,7 @@ test.each([
   const notices = world.calls.filter((call) => call[0] === "notify");
   expect(notices).toHaveLength(1);
   expect(notices[0]?.[1]).toBe("chat:1");
-  expect(notices[0]?.[2]).toStartWith(`[sandbox] ${event.split(": ")[1]}`);
+  expect(notices[0]?.[2]).toBe(sandboxNoticeText("refused", deps.config.ownerLanguage));
 });
 
 test("item 7: a resume that does not start falls back to the brief on the next attempt", async () => {

@@ -63,8 +63,8 @@ const claimRules = (lane: Lane): string[] => [
   "- Done: once every `Done =` signal is live and all work is pushed, run the done command below, then stop and stay idle. A lane ends at its green PR: never wait for the merge (no monitor, wait, sleep, polling loop or `gh pr checks --watch` on it). The supervisor merges the PR at the head your claim recorded and the watcher closes the lane after that merge (5 min after the claim when nothing is left to merge) unless the Dori objects; it refuses while a worktree has uncommitted or unpushed changes. On `[LEAD] not done: <reasons>`, fix them and claim again.",
   ...(hasMergedSignal(lane.done) ? [`  ${MERGED_NOTE}`] : []),
   ...(hasPrSignal(lane.done) ? [`  ${PR_NOTE}`] : []),
-  // config autoReport (done-flow.ts): the supervisor may post a clean claim's done text to the owner as the lane's report.
-  "  The done `--text` may reach the owner as your report exactly as written (the supervisor reports a clean claim itself): write it for the owner in one or two lines, in the owner's language: what landed, its links, and anything left for the owner.",
+  // The owner post contract (owner-post.ts): a lane's words never reach the owner as written.
+  "  Your done `--text` and every report go to the lead, never to the owner as written: the owner sees the thread's status line and a result post Dori builds from verified facts (the task, its PR and checks). Write the done text in one or two plain lines in the owner's language anyway (what landed and anything left for the owner): the lead reads it to report for you.",
 ];
 
 export const footerDoneRules = (lane: Lane, ownerLanguage?: string, laneRules: readonly string[] = [], repoFacts: readonly RepoFacts[] = []): string => [

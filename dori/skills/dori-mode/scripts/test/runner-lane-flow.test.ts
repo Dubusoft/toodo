@@ -117,8 +117,10 @@ test("lane.start on the runner, its lane.started, then a done report make exactl
   await t.route();
   const again = await t.deps.registry.read("lane-a");
   expect(again?.claim?.at).toBe(claimed?.claim?.at);
+  expect(claimed?.claim?.id).toBeDefined();
+  expect(again?.claim?.id).toBe(claimed?.claim?.id);
   const rows = t.store.list({ lane: "lane-a" });
-  expect(rows.map((r) => r.eventId)).toEqual([`done-claim:lane-a:${claimed?.claim?.at}`, `done-claim:lane-a:${claimed?.claim?.at}`]);
+  expect(rows.map((r) => r.eventId)).toEqual([`done-claim:lane-a:${claimed?.claim?.id}`, `done-claim:lane-a:${claimed?.claim?.id}`]);
   expect(t.journal).toEqual([]);
   expect(t.emitted).toEqual([]);
 });

@@ -18,6 +18,8 @@ import { BUILT_IN } from "../src/tunables.ts";
 import { type OwnerDecision } from "../src/decision-store.ts";
 import { openedLine, type OpenResult } from "../src/owner-decisions.ts";
 import { parseDecisionText, serializeDecisionText, serializeRequestText } from "../src/runner/decision-text.ts";
+import { queueLaneMessage, SqliteLaneMessages } from "../src/lane-messages.ts";
+import { OwnerQuestions, questionServer } from "../src/owner-questions.ts";
 
 // The CLI cases spawn `bun src/cli.ts`; a loaded full run on a small host needs more than bun's default 5 s per test.
 setDefaultTimeout(30_000);
@@ -159,7 +161,7 @@ test.each(STORES)("%s store: rows written by another connection (a lane's CLI) a
   expect(supervisor.pending().map((r) => r.seq)).toEqual([1, 2]);
 });
 
-test("routing: progress posts to the lane's thread, done is the lane's claim, a closed lane's row is a late journal event; each row once", async () => {
+test("routing: progress is a digest event and never a thread post, done is the lane's claim, a closed lane's row is a late journal event; each row once", async () => {
   const dir = stateDir();
   const world = newWorld();
   const posts: (readonly string[])[] = [];
@@ -175,18 +177,23 @@ test("routing: progress posts to the lane's thread, done is the lane's claim, a 
   const enqueue = (id: string, line: string) => { journal.push([id, line]); };
   expect(await routeReports(deps, store, enqueue, "/home/test")).toEqual([
     "LANE_REPORT_ROUTED gone-lane:0:1 question late",
-    "LANE_REPORT_ROUTED local-lane:0:1 progress thread",
+    "LANE_REPORT_ROUTED local-lane:0:1 progress journal",
     "LANE_REPORT_ROUTED local-lane:0:2 done claim",
   ]);
-  // Posted as a relay, never as the lane (or the lead) speaking to the owner.
-  expect(posts).toEqual([["notify", "discord:1/2", "레인 local-lane 전달: tests green in ~/repo"]]);
-  expect(journal).toEqual([["lane-report-late:gone-lane:0:1", "LANE_REPORT_LATE gone-lane question still there?"]]);
+  // A lane's log never reaches the owner's thread: the configured thread hook is not run.
+  expect(posts).toEqual([]);
+  expect(journal).toEqual([
+    ["lane-report-late:gone-lane:0:1", "LANE_REPORT_LATE gone-lane question still there?"],
+    ["lane-report:local-lane:0:1", "LANE_REPORT local-lane progress tests green in /home/test/repo"],
+  ]);
+  expect(eventClass(journal[1]?.[1] ?? "", DEFAULT_EVENT_POLICY)).toBe("lead-digest");
   expect(store.list({ lane: "gone-lane" })[0]?.route).toBe("late");
   const claimed = await deps.registry.read("local-lane");
   expect(claimed && statusOf(claimed)).toBe("done-claimed");
   expect(claimed?.claim?.evidence).toBe("merged acme/app#3 abc123");
   expect(await routeReports(deps, store, enqueue, "/home/test")).toEqual([]);
-  expect(posts).toHaveLength(1);
+  expect(posts).toEqual([]);
+  expect(journal).toHaveLength(2);
 });
 
 test("routing: an unregistered lane's row is a late event too, and one throwing row stays pending while the rest are routed", async () => {
@@ -223,15 +230,18 @@ test("routing: an unregistered lane's row is a late event too, and one throwing 
   expect(store.pending()).toEqual([]);
 });
 
-test("routing: progress with no thread hook, or a failing one, reaches the lead as a digest LANE_REPORT instead of being lost", async () => {
+test("routing: progress reaches the lead as a digest LANE_REPORT, and a configured (even failing) thread hook is never run", async () => {
   const dir = stateDir();
-  const deps = depsFor(newWorld(), fakeClock(T0), dir, { hooks: { threadReply: ["false-hook", "{text}"] } });
+  const base = depsFor(newWorld(), fakeClock(T0), dir, { hooks: { threadReply: ["false-hook", "{text}"] } });
+  const ran: (readonly string[])[] = [];
+  const deps = { ...base, run: async (argv: readonly string[]) => { if (argv[0] === "false-hook") ran.push(argv); return base.run(argv); } };
   await deps.registry.write(lane(dir));
   const store = new SqliteLaneReports(storePath(dir));
   store.append({ lane: "local-lane", generation: 0, kind: "progress", text: "half way", at: T0 });
   const journal: [string, string][] = [];
   await routeReports(deps, store, (id, line) => { journal.push([id, line]); });
-  expect(journal).toEqual([["lane-report:local-lane:0:1", "LANE_REPORT local-lane progress half way (thread post failed: unexpected false-hook 레인 local-lane 전달: half way)"]]);
+  expect(journal).toEqual([["lane-report:local-lane:0:1", "LANE_REPORT local-lane progress half way"]]);
+  expect(ran).toEqual([]);
   expect(store.list()[0]?.route).toBe("journal");
 });
 
@@ -426,7 +436,12 @@ const fakeToodo = (dir: string, failStatus = 0) => {
   const posts: unknown[] = [], statuses: unknown[] = [];
   let failing = failStatus;
   const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
-    const rpc = await req.json() as { id: number; params: { name: string; arguments: Record<string, unknown> } };
+    const rpc = await req.json() as { id: number; method: string; params: { name: string; arguments: Record<string, unknown> } };
+    // The capability probe: this server takes effect keys and status lines (toodo-client.ts capabilities).
+    if (rpc.method === "tools/list") return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { tools: [
+      { name: "reply_in_chat", inputSchema: { properties: { thread_id: {}, body: {}, effect_key: {} } } },
+      { name: "update_thread", inputSchema: { properties: { id: {}, status_line: {} } } },
+    ] } });
     const { name, arguments: args } = rpc.params;
     let result: unknown;
     if (name === "list_threads") result = [{ id: 7, taskId: 12, status: "open" }];
@@ -471,7 +486,10 @@ test.each([
   await routeReports(deps, store, (id, l) => { journal.push([id, l]); }, "/home/test");
   expect(toodo.posts).toEqual([]);
   expect(hooked).toEqual([]);
-  expect(toodo.statuses.at(-1)).toEqual({ id: 7, status_line: status, status_source: "local-lane", status_version: row.seq });
+  // The version only grows: the first status took the clock's time, this one is one past it.
+  expect(toodo.statuses.at(-1)).toEqual({ id: 7, status_line: status, status_source: "local-lane", status_version: T0 + 1 });
+  expect((await deps.registry.read("local-lane"))?.publicStatus).toEqual({ text: status, kind, at: T0, version: T0 + 1 });
+  expect(store.list().find((r) => r.id === row.id)?.consumedAt).toBe(T0);
   expect(journal).toEqual(line ? [[`lane-report:${row.id}`, line]] : []);
   if (line && cls) expect(eventClass(line, DEFAULT_EVENT_POLICY)).toBe(cls);
   // A milestone still becomes a progress note on the task.
@@ -486,7 +504,7 @@ test("a conversation lane's status line follows the owner's language", async () 
   const store = new SqliteLaneReports(storePath(dir)); cleanups.push(() => store.close());
   store.append({ lane: "local-lane", generation: 0, kind: "milestone", text: "tests green", at: T0 });
   await routeReports(deps, store, () => {}, "/home/test");
-  expect(toodo.statuses).toEqual([{ id: 7, status_line: "Progress updated", status_source: "local-lane", status_version: 1 }]);
+  expect(toodo.statuses).toEqual([{ id: 7, status_line: "Progress updated", status_source: "local-lane", status_version: T0 }]);
 });
 
 test("a conversation lane's late or stale-run row never writes the status line", async () => {
@@ -518,21 +536,74 @@ test("a failed status write is logged, never holds the rows, and is retried once
   } finally { console.error = realError; }
   expect(store.pending()).toEqual([]);
   expect(errors.filter((e) => e.startsWith("TOODO_STATUS_LINE_FAILED local-lane 2:"))).toHaveLength(1);
-  expect(toodo.statuses).toEqual([{ id: 7, status_line: "진행 단계 갱신", status_source: "local-lane", status_version: 2 }]);
+  // Only the newest row's status (the milestone) was written, and it failed.
+  expect(toodo.statuses).toEqual([{ id: 7, status_line: "진행 단계 갱신", status_source: "local-lane", status_version: T0 }]);
   expect(await routeReports(deps, store, () => {}, "/home/test")).toEqual([]);
   expect(await routeReports(deps, store, () => {}, "/home/test")).toEqual([]);
-  expect(toodo.statuses).toHaveLength(2);
-  expect(toodo.statuses[1]).toEqual(toodo.statuses[0]);
+  // Retried once, with the same text and a grown version; then nothing is owed.
+  expect(toodo.statuses).toEqual([
+    { id: 7, status_line: "진행 단계 갱신", status_source: "local-lane", status_version: T0 },
+    { id: 7, status_line: "진행 단계 갱신", status_source: "local-lane", status_version: T0 + 1 },
+  ]);
 });
 
-test("a legacy lane's progress still goes through the hook and its task thread, with no status line", async () => {
+test.each([
+  ["progress", "작업 중", "journal", "LANE_REPORT local-lane progress half way"],
+  ["milestone", "진행 단계 갱신", "journal", "LANE_REPORT local-lane milestone half way"],
+  ["done", "완료 확인 대기", "claim", undefined],
+] as const)("a legacy lane's %s row posts nothing to the thread and sets its public status instead", async (kind, status, route, line) => {
   const dir = stateDir(), toodo = fakeToodo(dir);
-  const { deps, hooked } = conversationDeps(dir, toodo);
+  const { deps, hooked, notes } = conversationDeps(dir, toodo);
   await deps.registry.write(lane(dir, { task: 12 }));
   const store = new SqliteLaneReports(storePath(dir)); cleanups.push(() => store.close());
-  store.append({ lane: "local-lane", generation: 0, kind: "progress", text: "half way", at: T0 });
-  expect(await routeReports(deps, store, () => {}, "/home/test")).toEqual(["LANE_REPORT_ROUTED local-lane:0:1 progress thread"]);
-  expect(hooked).toEqual([["notify", "discord:1/2", "레인 local-lane 전달: half way"]]);
-  expect(toodo.posts).toEqual([{ thread_id: 7, body: "[progress]\nhalf way", handles: [] }]);
-  expect(toodo.statuses).toEqual([]);
+  store.append({ lane: "local-lane", generation: 0, kind, text: "half way", at: T0 });
+  const journal: [string, string][] = [];
+  expect(await routeReports(deps, store, (id, l) => { journal.push([id, l]); }, "/home/test")).toEqual([`LANE_REPORT_ROUTED local-lane:0:1 ${kind} ${route}`]);
+  // Neither the thread hook nor the task thread hears the lane's words.
+  expect(hooked).toEqual([]);
+  expect(toodo.posts).toEqual([]);
+  // A legacy lane's events carry no conversation tag.
+  expect(journal).toEqual(line ? [["lane-report:local-lane:0:1", line]] : []);
+  expect((await deps.registry.read("local-lane"))?.publicStatus).toEqual({ text: status, kind, at: T0, version: T0 });
+  expect(toodo.statuses).toEqual([{ id: 7, status_line: status, status_source: "local-lane", status_version: T0 }]);
+  expect(notes).toEqual(kind === "milestone" ? [[12, "half way", "progress"]] : []);
+});
+
+test("a milestone the task cannot show is no task note, and its event says why", async () => {
+  const dir = stateDir(), toodo = fakeToodo(dir);
+  const { deps, notes } = conversationDeps(dir, toodo);
+  await deps.registry.write(lane(dir, { task: 12 }));
+  const store = new SqliteLaneReports(storePath(dir)); cleanups.push(() => store.close());
+  store.append({ lane: "local-lane", generation: 0, kind: "milestone", text: "see https://example.invalid/x", at: T0 });
+  const journal: [string, string][] = [];
+  expect(await routeReports(deps, store, (id, l) => { journal.push([id, l]); }, "/home/test")).toEqual(["LANE_REPORT_ROUTED local-lane:0:1 milestone journal"]);
+  expect(notes).toEqual([]);
+  expect(journal).toEqual([["lane-report:local-lane:0:1", "LANE_REPORT local-lane milestone see https://example.invalid/x (task note skipped: URL_IN_TEXT)"]]);
+  // The fixed status is still set: it never carries the lane's words.
+  expect(toodo.statuses).toEqual([{ id: 7, status_line: "진행 단계 갱신", status_source: "local-lane", status_version: T0 }]);
+  expect(toodo.posts).toEqual([]);
+});
+
+test("a lane's answer holding a literal escape takes the late-answer route; the same question answered cleanly is posted", async () => {
+  const dir = stateDir(), toodo = fakeToodo(dir);
+  const { deps } = conversationDeps(dir, toodo);
+  await deps.registry.write(lane(dir, { task: 12, conversation: "c", fileRun: { id: "run-1", requiredReport: false } }));
+  const messages = new SqliteLaneMessages(storePath(dir)); cleanups.push(() => messages.close());
+  const questions = new OwnerQuestions(messages);
+  const { question } = questions.assign({ server: questionServer(toodo.toodoWriter.url), thread: 7, task: 12, id: 50, body: "Which format?", lane: "local-lane", run: "run-1", now: T0, ackMs: 60_000 },
+    (token) => queueLaneMessage(messages, T0, { id: "owner-q-50", lane: "local-lane", subject: "q", text: token }));
+  const store = new SqliteLaneReports(storePath(dir)); cleanups.push(() => store.close());
+  const escaped = store.append({ lane: "local-lane", generation: 0, kind: "reply", text: "the old format \\u00e9", replyTo: "50", token: question.token, at: T0 });
+  const journal: [string, string][] = [];
+  const enqueue = (id: string, l: string) => { journal.push([id, l]); };
+  expect(await routeReports(deps, store, enqueue, "/home/test", undefined, questions)).toEqual([`LANE_REPORT_ROUTED ${escaped.id} reply late`]);
+  expect(journal.map(([id]) => id)).toEqual([`owner-question-late-answer:${escaped.id}`]);
+  expect(journal[0]?.[1]).toStartWith("OWNER_QUESTION_LATE_ANSWER local-lane 50 ");
+  expect(toodo.posts).toEqual([]);
+  expect(questions.get(question.server, 50)?.state).toBe("assigned");
+  // The lane still owns the question: the same answer without the escape is posted.
+  const clean = store.append({ lane: "local-lane", generation: 0, kind: "reply", text: "the old format", replyTo: "50", token: question.token, at: T0 });
+  expect(await routeReports(deps, store, enqueue, "/home/test", undefined, questions)).toEqual([`LANE_REPORT_ROUTED ${clean.id} reply thread`]);
+  expect(toodo.posts).toHaveLength(1);
+  expect(toodo.posts[0]).toMatchObject({ thread_id: 7, body: "the old format", handles: [50] });
 });

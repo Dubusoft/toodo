@@ -1,27 +1,23 @@
 import { publishedDecisions } from "./decision-obligations.ts";
-import { scrubForThread } from "./freshness.ts";
-import { oneLine } from "./line-text.ts";
+import type { FlowDeps } from "./done-flow.ts";
+import { attachLaneOutput, laneOutputFiles, OwnerPostRefused, publishOwnerPost } from "./lane-toodo.ts";
 import { openOwnerDecisions } from "./owner-decisions.ts";
+import { type Checks, fixedNext, type OwnerPost, taskSubject } from "./owner-post.ts";
 import type { Claim, Lane } from "./registry.ts";
-import { postLaneReport, type ReportPostDeps } from "./report-post.ts";
-import { factLanguage } from "./task-finish.ts";
 
 /**
  * The supervisor's own report of a clean done claim (config `autoReport`, done-flow.ts watchLane): instead of waking the
- * lead with LANE_DONE_CLAIMED, it posts the lane's done text, under a fixed header, as the lane's report in its thread
- * (report-post.ts, the path `dori reported` takes) and hands the lead a digest LANE_DONE_AUTO_REPORTED. The merge fact
- * the supervisor appends at the close lands on that message. A claim is clean only when its done text is written in the
- * owner's language (writtenIn) and nothing is open on the lane for the lead (openAsks); done-flow.ts adds the rest.
+ * lead with LANE_DONE_CLAIMED, it publishes the claim's verified facts (owner-post.ts: the task as the subject, its PRs
+ * open with their checks, nothing for the owner, the supervisor merging next) as the lane's report in its thread
+ * (lane-toodo.ts publishOwnerPost, the path `dori reported` takes) and hands the lead a digest LANE_DONE_AUTO_REPORTED.
+ * The lane's done text is never posted: it is the lane's claim, not a verified fact. Only a claim with a PR is
+ * auto-reported, and only on a server that dedupes posts by effect key; done-flow.ts adds the rest.
  */
 
-/**
- * The `autoReported` mark (and `report=` in LANE_DONE_AUTO_REPORTED) of a claim of a lane config `reportQuietLanes`
- * names: recorded reported with nothing posted, because the lane posts its own results (done-flow.ts).
- */
-export const QUIET_REPORT = "quiet";
+export { writtenIn } from "./owner-post.ts";
 
-/** Posts lane `lane`'s auto report of `claim` and records it reported; returns the message id. Throws when nothing was posted. */
-export type AutoReportPost = (lane: Lane, claim: Claim) => Promise<string>;
+/** Posts lane `lane`'s auto report of `claim` and returns its message id, or undefined when it posted nothing (the claim goes to the lead). Throws when the post failed. */
+export type AutoReportPost = (lane: Lane, claim: Claim) => Promise<string | undefined>;
 
 /**
  * What is open on lane `lane` for the lead, as the supervisor last published it: a blocking owner decision (question or
@@ -33,75 +29,31 @@ export const openAsks = (stateDir: string, lane: string): string[] => [
   ...publishedDecisions(stateDir).filter((item) => item.line?.split(" ")[1] === lane).map((item) => `unresolved event ${item.id}`),
 ];
 
-const KANA = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
-/** The least share of a text's letters in the owner's script: Korean, Japanese and Chinese text mixes in Latin names. */
-const OWN_SCRIPT_MIN = 0.3;
-/** English text may carry a few foreign letters (a name), not more. */
-const LATIN_MIN = 0.9;
+/** The auto report of `claim`: its PRs open with `checks`, in the owner's language. */
+export const autoReportPost = (lane: Pick<Lane, "key" | "title" | "task">, claim: Pick<Claim, "pulls">, checks: Checks, language: string | undefined): OwnerPost => ({
+  subject: taskSubject(lane, language), form: "title",
+  state: { stage: "pr-open", checks, task: "open" },
+  links: (claim.pulls ?? []).map((p) => `https://github.com/${p.repo}/pull/${p.number}`),
+  owner: null, next: { by: "auto", what: fixedNext("autoMerge", language) },
+});
 
 /**
- * Whether `text` reads as written in `language` (config ownerLanguage, as task-finish.ts factLanguage reads it): the
- * share of its letters in that language's script, ignoring links and code spans. Unset or any other language is English.
+ * The supervisor's AutoReportPost: a clean claim's checks passed (done-flow.ts preverifyClaim), so its post says so.
+ * A post the contract refuses, or a server that cannot dedupe it, posts nothing; the claim then wakes the lead.
  */
-export const writtenIn = (text: string, language: string | undefined): boolean => {
-  const letters = [...text.replace(/https?:\/\/\S+/g, " ").replace(/`[^`]*`/g, " ")].filter((c) => /\p{L}/u.test(c));
-  if (!letters.length) return false;
-  const share = (script: RegExp): number => letters.filter((c) => script.test(c)).length / letters.length;
-  switch (factLanguage(language)) {
-    case "ko": return share(/\p{Script=Hangul}/u) >= OWN_SCRIPT_MIN;
-    case "ja": return share(/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u) >= OWN_SCRIPT_MIN && letters.some((c) => KANA.test(c));
-    case "zh": return share(/\p{Script=Han}/u) >= OWN_SCRIPT_MIN && !letters.some((c) => KANA.test(c));
-    case "en": return share(/\p{Script=Latin}/u) >= LATIN_MIN;
+export const autoReportPoster = (deps: Pick<FlowDeps, "config" | "tunables" | "registry" | "clock">): AutoReportPost => async (lane, claim) => {
+  let published;
+  try {
+    published = await publishOwnerPost(deps, lane, autoReportPost(lane, claim, "passed", deps.config.ownerLanguage), {
+      anchor: claim.id ?? claim.at, keyed: "required", files: laneOutputFiles(deps.config.stateDir, lane.key),
+      shas: (claim.pulls ?? []).map((p) => p.sha), note: "auto-reported by the supervisor",
+    });
+  } catch (e) {
+    if (!(e instanceof OwnerPostRefused)) throw e;
+    console.error(`LANE_AUTO_REPORT_SKIPPED ${lane.key}: ${e.message}`);
+    return undefined;
   }
+  if (published.kind === "unkeyed") return undefined;
+  await attachLaneOutput(deps, lane);
+  return published.kind === "posted" ? published.message : published.existing !== undefined ? `toodo:${published.existing}` : undefined;
 };
-
-/** Per owner language: the space before the key's parenthesis, the header naming the finished lane, and the evidence label. */
-const WORDS = {
-  ko: { keySpace: "", header: (name: string) => `${name} 완료했습니다.`, evidence: "근거" },
-  ja: { keySpace: "", header: (name: string) => `${name}が完了しました。`, evidence: "根拠" },
-  zh: { keySpace: "", header: (name: string) => `${name}已完成。`, evidence: "依据" },
-  en: { keySpace: " ", header: (name: string) => `${name} is done.`, evidence: "Evidence" },
-} as const;
-
-/** Longest auto report. */
-export const AUTO_REPORT_MAX = 1500;
-
-/**
- * The auto report of `claim`: a header naming the lane (`<title>(<key>)` and "done" in the owner's language,
- * the key alone when the lane has no title of its own), the lane's done text as written, then its evidence when it says
- * more than the text, in the owner's language; secrets and pane ids are scrubbed as for any thread post.
- */
-export const autoReportText = (lane: Pick<Lane, "key" | "title">, claim: Pick<Claim, "text" | "evidence">, language: string | undefined, home: string): string => {
-  const words = WORDS[factLanguage(language)];
-  const name = lane.title && lane.title !== lane.key ? `${lane.title}${words.keySpace}(${lane.key})` : lane.key;
-  const body = scrubForThread(claim.text ?? "", home);
-  const evidence = scrubForThread(claim.evidence, home);
-  const text = [words.header(name), body, ...(evidence && evidence !== oneLine(body) ? [`${words.evidence}: ${evidence}`] : [])].join("\n");
-  return text.length <= AUTO_REPORT_MAX ? text : `${text.slice(0, AUTO_REPORT_MAX - 3)}...`;
-};
-
-/** Per owner language: a conversation lane's auto report, from its title and the links of its claimed PRs. */
-const CONVERSATION_WORDS = {
-  ko: (title: string, links: string) => `${title}: 수정안을 올렸습니다 (${links}). 병합 전입니다.`,
-  ja: (title: string, links: string) => `${title}: 修正案を出しました (${links})。まだマージされていません。`,
-  zh: (title: string, links: string) => `${title}：已提交修改 (${links})。尚未合并。`,
-  en: (title: string, links: string) => `${title}: the fix is up (${links}). Not merged yet.`,
-} as const;
-
-/**
- * The auto report of conversation lane `lane`'s claim (`conversation: "c"`): one fixed sentence from verified data only,
- * its title and the links of the claim's PRs, in the owner's language. The lane's done text and evidence are never posted:
- * the lane talks to the owner itself. done-flow.ts never auto-reports such a claim without a PR.
- */
-export const conversationReportText = (lane: Pick<Lane, "key" | "title">, claim: Pick<Claim, "pulls">, language: string | undefined): string =>
-  CONVERSATION_WORDS[factLanguage(language)](lane.title || lane.key, (claim.pulls ?? []).map((p) => `https://github.com/${p.repo}/pull/${p.number}`).join(", "));
-
-/**
- * The supervisor's AutoReportPost: autoReportText (conversationReportText for a conversation lane) through
- * postLaneReport, in the owner's language read at each post.
- */
-export const autoReportPoster = (deps: ReportPostDeps & { readonly home: string; readonly language: () => string | undefined }): AutoReportPost =>
-  async (lane, claim) => {
-    const text = lane.conversation === "c" ? conversationReportText(lane, claim, deps.language()) : autoReportText(lane, claim, deps.language(), deps.home);
-    return (await postLaneReport(deps, lane, text, { note: "auto-reported by the supervisor" })).message;
-  };

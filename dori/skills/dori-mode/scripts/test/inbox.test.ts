@@ -188,7 +188,7 @@ test("when no line has meta the take output is byte-identical to the ungrouped f
 
 test("checklistLine: owner chat plus an outcome event puts one checklist line first, deduping lane keys", () => {
   expect(checklistLine(["e1\tINBOUND toodo 1 hi", "e2\tLANE_DONE_CLAIMED alpha ok", "e3\tINBOUND toodo 1 again", "e4\tLANE_CLOSED alpha", "e5\tCI_MERGED pr=1 lane=beta"]))
-    .toBe("checklist:e1\tCHECKLIST this batch owes: reply to 2 owner message(s); report lane alpha, beta (dori reported <key> --text ...)");
+    .toBe("checklist:e1\tCHECKLIST this batch owes: reply to 2 owner message(s); report lane alpha, beta (dori reported <key> --text SUBJECT --owner ... --next ...)");
 });
 
 test("checklistLine: owner-only and outcome-only batches get none", () => {
@@ -198,8 +198,8 @@ test("checklistLine: owner-only and outcome-only batches get none", () => {
 });
 
 test("checklistLine: an UNREPORTED reminder plus owner chat gives the checklist", () => {
-  expect(checklistLine(["e9\tINBOUND toodo 2 yo", "unreported:gamma\tUNREPORTED gamma since 2026: run dori reported gamma --text TEXT"]))
-    .toBe("checklist:e9\tCHECKLIST this batch owes: reply to 1 owner message(s); report lane gamma (dori reported <key> --text ...)");
+  expect(checklistLine(["e9\tINBOUND toodo 2 yo", "unreported:gamma\tUNREPORTED gamma since 2026: run dori reported gamma --text SUBJECT --owner TEXT|none --next TEXT|none"]))
+    .toBe("checklist:e9\tCHECKLIST this batch owes: reply to 1 owner message(s); report lane gamma (dori reported <key> --text SUBJECT --owner ... --next ...)");
 });
 
 test("take prints owner messages first, before lane groups and ## other, without changing the receipt order", () => {
@@ -236,7 +236,7 @@ test("sticky notes follow the owner chat under ## memo, and the checklist counts
     "a\tLANE_DONE_CLAIMED alpha ok",
   ]);
   expect(checklistLine(result.events.map((e) => `${e.id}\t${e.line}`))).toBe(
-    "checklist:a\tCHECKLIST this batch owes: reply to 1 owner message(s); report lane alpha (dori reported <key> --text ...)",
+    "checklist:a\tCHECKLIST this batch owes: reply to 1 owner message(s); report lane alpha (dori reported <key> --text SUBJECT --owner ... --next ...)",
   );
 });
 

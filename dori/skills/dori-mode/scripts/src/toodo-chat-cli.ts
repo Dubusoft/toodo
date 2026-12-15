@@ -7,6 +7,9 @@ import { recordSeen, staleOwnerMessages } from "./inbox.ts";
 import { isToodoRef, parseToodoRef, TOODO_FILES_MAX, toodoChat, toodoChatEventId, toodoRef } from "./messenger/toodo-chat.ts";
 import { openLaneMessages } from "./lane-messages.ts";
 import { answerCommand, OwnerQuestionRefused, OwnerQuestions, questionServer } from "./owner-questions.ts";
+import { leakProblems, problemText } from "./owner-post.ts";
+import type { Lane } from "./registry.ts";
+import type { ToodoChat, ToodoPlace } from "./messenger/toodo-chat.ts";
 
 const ids = (values: readonly string[], die: (message: string) => never, usage: string): number[] =>
   values.map((v) => (/^[1-9]\d*$/.test(v) ? Number(v) : die(usage)));
@@ -26,13 +29,16 @@ const ids = (values: readonly string[], die: (message: string) => never, usage: 
  */
 export const toodoChatMain = async (
   [command = "", ...rest]: readonly string[],
-  d: { readonly flow: FlowDeps; readonly die: (message: string, code?: number) => never; readonly opt: (name: string) => string | undefined; readonly need: (name: string) => string },
+  d: {
+    readonly flow: FlowDeps; readonly die: (message: string, code?: number) => never; readonly opt: (name: string) => string | undefined;
+    readonly need: (name: string) => string; readonly values?: { readonly [name: string]: unknown };
+  },
 ): Promise<number> => {
   const { flow, die } = d;
   const chat = toodoChat(flow.tunables.toodoWriter);
   switch (command) {
     case "send": {
-      const usage = "usage: dori send [toodo] --to REF --text TEXT [--handles ID,...] [--file PATH ...]";
+      const usage = "usage: dori send [toodo] --to REF --text TEXT [--handles ID,...] [--file PATH ...] | dori send --to <a lane's task thread> --text SUBJECT --owner TEXT|none --next TEXT|none [--lane KEY] [--next-by lead|lane|auto] [--reason TEXT] [--link URL]...";
       const place = parseToodoRef(d.opt("to") ?? "toodo");
       const handles = d.opt("handles");
       const answered = handles === undefined ? [] : ids(handles.split(",").map((v) => v.trim()), die, "--handles takes Toodo message ids separated by commas");
@@ -67,6 +73,16 @@ export const toodoChatMain = async (
         if (e instanceof OwnerQuestionRefused) return die(`SEND_REFUSED ${e.message}`);
         throw e;
       } finally { messages.close(); }
+      // A lane's task thread holds its results: a result goes through the owner post contract, free text only answers an owner message.
+      const work = place.kind === "thread" ? await workThreadLanes(flow, chat, place) : [];
+      if (work.length && (d.opt("owner") !== undefined || d.opt("next") !== undefined)) {
+        return sendResult(flow, chat, place, work, text, d);
+      }
+      if (work.length && !answered.length) {
+        return die(`SEND_WORK_THREAD ${toodoRef(place)} is the task thread of lane ${work.map((l) => l.key).join(", ")}: post a result there with dori send --to ${toodoRef(place)} --text SUBJECT --owner TEXT|none --next TEXT|none (or dori reported <key>), or answer an owner message with --handles <id>`);
+      }
+      const leaks = leakProblems(text, { laneKeys: work.map((l) => l.key) });
+      if (leaks.length) return die(`SEND_REFUSED ${problemText(leaks)}; rewrite the text and send again`);
       // A follow-up the owner sent while this reply was written is shown instead of posting, so the reply can merge it.
       if (own.force !== true) {
         const stale = staleOwnerMessages(flow.config.stateDir, toodoRef(place), answered);
@@ -135,4 +151,47 @@ export const toodoChatMain = async (
     }
   }
   return die(`unknown Toodo chat command ${command}`);
+};
+
+/**
+ * The lanes whose task thread `place` is, open or closed: one bound to it by ref, or one whose task the thread follows
+ * (both task ids known and equal).
+ */
+const workThreadLanes = async (flow: FlowDeps, chat: ToodoChat, place: ToodoPlace): Promise<Lane[]> => {
+  const ref = toodoRef(place);
+  const taskId = (await chat.threads()).find((t) => t.id === place.id)?.taskId;
+  const lanes = await flow.registry.list();
+  return lanes.filter((lane) => lane.thread === ref || (taskId !== undefined && lane.task !== undefined && lane.task === taskId));
+};
+
+/**
+ * A result posted into a lane's task thread with `dori send`: the same owner post as `dori reported` (lane-state.ts
+ * publishPersonPost), for the lane `--lane` names or the thread's only lane, and only when `place` is that lane's task thread.
+ */
+const sendResult = async (
+  flow: FlowDeps, chat: ToodoChat, place: ToodoPlace, work: readonly Lane[], text: string,
+  d: { readonly die: (message: string, code?: number) => never; readonly opt: (name: string) => string | undefined; readonly values?: { readonly [name: string]: unknown } },
+): Promise<number> => {
+  const { die } = d;
+  const keys = [...new Set(work.map((l) => l.key))];
+  const named = d.opt("lane");
+  if (named === undefined && keys.length > 1) return die(`SEND_REFUSED ${toodoRef(place)} is the task thread of lanes ${keys.join(", ")}: name one with --lane KEY`);
+  const lane = named === undefined ? work[0] : work.find((l) => l.key === named);
+  if (!lane) return die(`SEND_REFUSED lane ${named} is not one of this thread's lanes (${keys.join(", ")}); name one with --lane KEY`);
+  if (lane.task === undefined || (await chat.taskThread(lane.task, lane.title)).id !== place.id) {
+    return die(`SEND_REFUSED ${toodoRef(place)} is not lane ${lane.key}'s task thread; send its result there`);
+  }
+  const { personPost, REPORTED_USAGE } = await import("./message-cli.ts");
+  const { publishPersonPost } = await import("./lane-state.ts");
+  const { OwnerPostRefused } = await import("./lane-toodo.ts");
+  if (d.opt("owner") === undefined || d.opt("next") === undefined || !text.trim()) return die("a result needs --text SUBJECT, --owner TEXT|none and --next TEXT|none");
+  try {
+    const published = await publishPersonPost(flow, lane, { ...personPost(d.values ?? {}, d.opt, die, REPORTED_USAGE), subject: text });
+    if (published.kind !== "posted") return die(`SEND_DUPLICATE_FACT ${lane.key}: this fact is already posted`);
+    console.log(`SENT ${published.message} ${published.target}`);
+    return 0;
+  } catch (e) {
+    if (e instanceof OwnerPostRefused) return die(`SEND_REFUSED ${lane.key}: ${e.message}; nothing posted`);
+    throw e;
+  }
 };

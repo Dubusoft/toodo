@@ -1,7 +1,7 @@
 import { queueSteering } from "./ci-follow.ts";
 import type { DirectRouting, InboundSide } from "./decision-inbound.ts";
 import type { TargetLane } from "./decision-store.ts";
-import type { LaneMessage } from "./lane-messages.ts";
+import type { LaneMessage, LaneMessageStore } from "./lane-messages.ts";
 import { runnerOf } from "./lane-ops.ts";
 import { laneCli } from "./launch-footer.ts";
 import { type ToodoChat, type ToodoChatMessage, toodoErrorText, toodoRef } from "./messenger/toodo-chat.ts";
@@ -24,7 +24,6 @@ export const routeLaneThreadMessage = async (routing: LaneThreadRouting, chat: (
   const ref = toodoRef(m.place);
   const id = `owner-msg-${m.id}`;
   let message: LaneMessage | undefined;
-  let first: boolean;
   let assigned: { question: OwnerQuestion; message?: LaneMessage } | undefined;
   try {
     const store = routing.store();
@@ -32,7 +31,6 @@ export const routeLaneThreadMessage = async (routing: LaneThreadRouting, chat: (
     const questions = new OwnerQuestions(store);
     const c = routing.questions;
     const known = c && questions.get(c.server, m.id);
-    first = existing === undefined;
     if (existing) message = existing;
     else if (known) assigned = { question: known };
     else {
@@ -64,21 +62,9 @@ export const routeLaneThreadMessage = async (routing: LaneThreadRouting, chat: (
           }));
         }
       }
-      if (!assigned) {
-        let matches = open.filter((lane) => lane.thread === ref);
-        if (!matches.length) {
-          const task = (thread ?? (await chat().threads()).find((thread) => thread.id === m.place.id))?.taskId;
-          if (task !== undefined) matches = open.filter((lane) => lane.task === task);
-        }
-        const lane = matches[0];
-        if (matches.length !== 1 || !lane || statusOf(lane) !== "working" || !lane.pane || ownerDriven(lane)) return "lead";
-        const dori = laneCli(lane);
-        const text = `[dori] Owner wrote in your task thread ${ref} (message ${m.id}), delivered to you directly; the lead only gets a copy:\n${m.body}\n---\n`
-          + `Answer the owner in the thread with ${dori} report ${lane.key} progress (or milestone). If it asks for new work outside your brief, `
-          + `a money or subscription choice, or an irreversible operation, do not act on it: hand it to the lead with `
-          + `${dori} report ${lane.key} blocked --text "owner message ${ref}/${m.id} needs the lead: <why>".`;
-        message = queueSteering(store, routing.now(), lane, { id, subject: `owner-msg:${m.id}`, text, refuseWhileAsking: true });
-      }
+      // A lane without the answer contract (a conversation lane's question binding) is never handed the owner's words:
+      // the lead answers in the same thread.
+      if (!assigned) return "lead";
     }
   } catch (e) {
     routing.log(`OWNER_MESSAGE_ROUTE_ERROR ${ref}/${m.id} goes to the lead (${toodoErrorText(e)})`);
@@ -94,19 +80,26 @@ export const routeLaneThreadMessage = async (routing: LaneThreadRouting, chat: (
     });
     return "direct";
   }
-  if (!message) return "lead";
-  const queued = message;
-  // The queue is durable now. Re-emit the same id on replay in case the first pass stopped before it journaled the copy.
-  const body = m.body.replace(/\s+/g, " ").trim();
-  try { await routing.emit(`owner-msg-lane:${m.id}`, `OWNER_MESSAGE_TO_LANE ${message.lane} ${ref} ${m.id} ${message.id} owner ${body}`); }
-  catch (e) { routing.log(`OWNER_MESSAGE_ROUTE_ERROR cannot queue the lead's line for ${id} (${toodoErrorText(e)})`); }
-  if (first) {
-    // Like decision-inbound.ts deliver: the first attempt must not hold up routing, and the regular pass retries it.
-    void Promise.resolve().then(() => routing.attempt?.(queued)).catch((e: unknown) => {
-      routing.log(`OWNER_MESSAGE_ROUTE_ERROR immediate delivery of ${id} failed (${toodoErrorText(e)}); the next pass retries`);
-    });
-    try { await chat().reply(m.place, `레인 ${message.lane}에 바로 전달했습니다. 레인이 이 스레드에 직접 답합니다.`, [m.id]); }
-    catch (e) { routing.log(`OWNER_MESSAGE_ROUTE_ERROR cannot reply in ${ref} for ${id} (${toodoErrorText(e)})`); }
+  // A message queued to a lane before direct delivery moved to the lead is handed over by handOverLegacyOwnerMessages.
+  if (message) return "direct";
+  return "lead";
+};
+
+/** The id of an owner message delivered straight to a lane without the answer contract (no longer queued). */
+const LEGACY_OWNER_MESSAGE = /^owner-msg-(\d+)$/;
+
+/**
+ * Hands every owner message still owed to a lane by the retired direct delivery (queued, delivered or acked, of any age)
+ * to the lead: one urgent OWNER_MESSAGE_HANDOVER per message under `owner-msg-handover:<id>` first, then the message is
+ * superseded, so a restart in between hands it over once more under the same id and never loses it.
+ */
+export const handOverLegacyOwnerMessages = async (store: LaneMessageStore, emit: (id: string, line: string) => unknown, now: number): Promise<void> => {
+  for (const m of store.list({ states: ["queued", "delivered", "acked"] })) {
+    const id = LEGACY_OWNER_MESSAGE.exec(m.id)?.[1];
+    if (!id) continue;
+    const ref = /thread (toodo:\S+) \(message/.exec(m.text)?.[1] ?? "toodo";
+    const body = (m.text.split("\n---\n")[0] ?? "").split("\n").slice(1).join(" ").replace(/\s+/g, " ").trim();
+    await emit(`owner-msg-handover:${id}`, `OWNER_MESSAGE_HANDOVER ${m.lane} ${ref} ${id}: this owner message went to the lane before direct delivery moved to you; answer it in its thread unless it is answered (dori send --to ${ref} --handles ${id} --text TEXT): ${body}`);
+    store.put({ ...m, state: "superseded", updatedAt: now });
   }
-  return "direct";
 };

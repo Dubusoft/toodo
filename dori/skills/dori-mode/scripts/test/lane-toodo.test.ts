@@ -5,13 +5,24 @@ import { join } from "node:path";
 import { MARKER } from "../src/lane-file-contract.ts";
 import { laneOutputDir } from "../src/lane-files.ts";
 import type { ToodoTask } from "../src/autopilot.ts";
-import { laneOutputFiles, laneTaskFiles, pullRequestRef, recordLaneMilestone, recordLaneTransition, resumeWaitingLaneTasks } from "../src/lane-toodo.ts";
+import {
+  laneOutputFiles, laneTaskFiles, OwnerPostRefused, ownerPostKey, publishOwnerPost, pullRequestRef, recordLaneMilestone, recordLaneTransition,
+  resumeWaitingLaneTasks, setPublicStatus,
+} from "../src/lane-toodo.ts";
+import { pendingReported } from "../src/lane-outcomes.ts";
+import type { OwnerPost } from "../src/owner-post.ts";
+import { readOwnerPost } from "../src/owner-post-store.ts";
 import type { Lane } from "../src/registry.ts";
-import { type ToodoTaskMoves, ToodoWriteFailed } from "../src/toodo-client.ts";
-import { fakeLaneTaskWriter, testTunables } from "./fakes.ts";
+import { resetToodoCapabilities, type ToodoTaskMoves, ToodoWriteFailed } from "../src/toodo-client.ts";
+import { depsFor, fakeClock, fakeLaneTaskWriter, newWorld, testTunables } from "./fakes.ts";
 
 const dirs: string[] = [];
-afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+const servers: { stop: (force?: boolean) => unknown }[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const server of servers.splice(0)) server.stop(true);
+  resetToodoCapabilities();
+});
 
 const taskLane: Lane = { key: "ap-12-1", title: "t", thread: "toodo:task/12", brief: "/b.md", done: "merged acme/app#7", openedAt: "2026-01-01T00:00:00.000Z", task: 12 };
 
@@ -151,6 +162,153 @@ test("a failing read or resume is one TOODO_TASK_STATUS_FAILED line per lane, ne
     expect.stringMatching(/^TOODO_TASK_STATUS_FAILED ap-12-1 resume-ready: .*toodo down/),
     expect.stringMatching(/^TOODO_TASK_STATUS_FAILED ap-12-2 resume-ready: .*unreadable/),
   ]);
+});
+
+const T0 = Date.parse("2026-01-01T12:00:00.000Z");
+const CLAIMED: Lane = { ...taskLane, status: "done-claimed", claim: { at: new Date(T0).toISOString(), id: "claim-1", evidence: "e" } };
+const RESULT: OwnerPost = {
+  subject: "검색 결과 정렬을 고쳤습니다", form: "sentence", state: { stage: "pr-open", checks: "passed", task: "open" },
+  links: ["https://example.test/pull/1"], owner: null, next: { by: "auto", what: "검토가 끝나면 병합합니다" },
+};
+
+/**
+ * A fake toodo-server MCP: task 12's thread is 7, `reply_in_chat` keeps one message per effect key (the same body is
+ * answered as a replay, another body is refused as the server's conflict), `update_thread` records status lines.
+ * `effectKey: false` advertises a server without effect keys. `onReply` runs before a post is stored.
+ */
+const fakeToodo = (opts: { readonly effectKey?: boolean; readonly onReply?: () => Promise<void> } = {}) => {
+  const root = mkdtempSync(join(tmpdir(), "lane-toodo-mcp-"));
+  dirs.push(root);
+  const tokenFile = join(root, "mcp-token");
+  writeFileSync(tokenFile, "tok\n");
+  const replies: Record<string, unknown>[] = [];
+  const statusLines: Record<string, unknown>[] = [];
+  const keyed = new Map<string, { id: number; body: unknown }>();
+  let nextId = 7;
+  const tool = (name: string, ...args: string[]) => ({ name, inputSchema: { type: "object", properties: Object.fromEntries(args.map((a) => [a, {}])) } });
+  const answer = (id: unknown, result: unknown, isError = false) =>
+    Response.json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: typeof result === "string" ? result : JSON.stringify(result) }], ...(isError ? { isError } : {}) } });
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
+    const rpc = await req.json() as { id: number; method: string; params: { name?: string; arguments?: Record<string, unknown> } };
+    if (rpc.method === "tools/list") {
+      const reply = opts.effectKey === false ? tool("reply_in_chat", "body", "thread_id") : tool("reply_in_chat", "body", "thread_id", "effect_key");
+      return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { tools: [reply, tool("update_thread", "id", "status_line")] } });
+    }
+    const args = rpc.params.arguments ?? {};
+    switch (rpc.params.name) {
+      case "list_threads": return answer(rpc.id, [{ id: 7, taskId: 12, status: "open" }]);
+      case "update_thread": statusLines.push(args); return answer(rpc.id, {});
+      case "reply_in_chat": {
+        await opts.onReply?.();
+        const key = typeof args.effect_key === "string" ? args.effect_key : undefined;
+        const held = key === undefined ? undefined : keyed.get(key);
+        if (held && held.body !== args.body) return answer(rpc.id, `Rejected: already posted chat message ${held.id} with other content`, true);
+        const message = { id: held?.id ?? nextId++, author: "agent", channelId: 1, threadId: args.thread_id, body: args.body, attachments: [] };
+        if (held) return answer(rpc.id, { ...message, replayed: true });
+        if (key !== undefined) keyed.set(key, { id: message.id, body: args.body });
+        replies.push(args);
+        return answer(rpc.id, message);
+      }
+      default: return new Response(null, { status: 400 });
+    }
+  } });
+  servers.push(server);
+  return { toodoWriter: { url: server.url.href, tokenFile }, replies, statusLines };
+};
+
+/** FlowDeps over a fresh state dir that holds `lane`, talking to `toodo`. */
+const publishDeps = async (toodo: ReturnType<typeof fakeToodo>, lane: Lane = CLAIMED) => {
+  const stateDir = mkdtempSync(join(tmpdir(), "lane-toodo-state-"));
+  dirs.push(stateDir);
+  const deps = depsFor(newWorld(), fakeClock(T0), stateDir, { toodoWriter: toodo.toodoWriter, ownerLanguage: "Korean" });
+  await deps.registry.write(lane);
+  return deps;
+};
+
+const KEY = ownerPostKey(7, "ap-12-1", RESULT.state, "claim-1");
+
+test("a refused post posts nothing and throws OwnerPostRefused with its problems", async () => {
+  const toodo = fakeToodo();
+  const deps = await publishDeps(toodo);
+  const refused = await publishOwnerPost(deps, CLAIMED, { ...RESULT, subject: "ap-12-1 을 끝냈습니다" }, { anchor: "claim-1", keyed: "required" }).catch((e: unknown) => e);
+  expect(refused).toBeInstanceOf(OwnerPostRefused);
+  expect((refused as OwnerPostRefused).problems.map((p) => [p.slot, p.code])).toEqual([["subject", "EXEC_DETAIL"]]);
+  const { task: _, ...noTask } = CLAIMED;
+  await expect(publishOwnerPost(deps, noTask, RESULT, { anchor: "claim-1", keyed: "required" })).rejects.toBeInstanceOf(OwnerPostRefused);
+  expect(toodo.replies).toEqual([]);
+  expect(pendingReported(deps.config.stateDir)).toEqual([]);
+});
+
+test("a keyed result post sends its effect key and writes the report receipt for the claim it answered; the same post again is replayed", async () => {
+  const toodo = fakeToodo();
+  const deps = await publishDeps(toodo);
+  expect(await publishOwnerPost(deps, CLAIMED, RESULT, { anchor: "claim-1", keyed: "required" }))
+    .toEqual({ kind: "posted", message: "toodo:7", target: "toodo:thread/7", replayed: false });
+  expect(toodo.replies).toEqual([expect.objectContaining({ thread_id: 7, effect_key: KEY })]);
+  expect(pendingReported(deps.config.stateDir)).toMatchObject([{ lane: "ap-12-1", message: "toodo:7", target: "toodo:thread/7", claim: "claim-1" }]);
+  expect(readOwnerPost(deps.config.stateDir, KEY, "ap-12-1").posted).toMatchObject({ id: 7, result: true, claimAt: "claim-1", receipt: true });
+
+  expect(await publishOwnerPost(deps, CLAIMED, RESULT, { anchor: "claim-1", keyed: "required" }))
+    .toEqual({ kind: "posted", message: "toodo:7", target: "toodo:thread/7", replayed: true });
+  expect(toodo.replies).toHaveLength(1);
+  expect(pendingReported(deps.config.stateDir)).toHaveLength(1);
+});
+
+test("another text for a fact already posted is a duplicate, never a second post, and writes no receipt", async () => {
+  const toodo = fakeToodo();
+  const first = await publishDeps(toodo);
+  await publishOwnerPost(first, CLAIMED, RESULT, { anchor: "claim-1", keyed: "required" });
+  const other = { ...RESULT, subject: "검색 순서를 바로잡았습니다" };
+  // The writer that posted it knows the fact is posted.
+  expect(await publishOwnerPost(first, CLAIMED, other, { anchor: "claim-1", keyed: "required" })).toEqual({ kind: "duplicate", existing: 7 });
+  // Another writer learns it from the server's conflict.
+  const second = await publishDeps(toodo);
+  expect(await publishOwnerPost(second, CLAIMED, other, { anchor: "claim-1", keyed: "required" })).toEqual({ kind: "duplicate", existing: 7 });
+  expect(toodo.replies).toHaveLength(1);
+  expect(pendingReported(second.config.stateDir)).toEqual([]);
+  expect(readOwnerPost(second.config.stateDir, KEY, "ap-12-1")).toMatchObject({ existing: 7, rejected: [expect.any(String)] });
+});
+
+test("a server without effect keys gets no supervisor post when the post must be keyed", async () => {
+  const toodo = fakeToodo({ effectKey: false });
+  const deps = await publishDeps(toodo);
+  expect(await publishOwnerPost(deps, CLAIMED, RESULT, { anchor: "claim-1", keyed: "required" })).toEqual({ kind: "unkeyed" });
+  expect(toodo.replies).toEqual([]);
+  expect(pendingReported(deps.config.stateDir)).toEqual([]);
+});
+
+test("a result posted for a claim the lane replaced before its receipt is written gets no receipt, so the new claim stays owed", async () => {
+  let deps: Awaited<ReturnType<typeof publishDeps>> | undefined;
+  const toodo = fakeToodo({ onReply: async () => {
+    await deps?.registry.update("ap-12-1", (current) => current ? { ...current, claim: { at: new Date(T0 + 1).toISOString(), id: "claim-2", evidence: "e2" } } : undefined);
+  } });
+  deps = await publishDeps(toodo);
+  const logged = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    expect(await publishOwnerPost(deps, CLAIMED, RESULT, { anchor: "claim-1", keyed: "required" })).toMatchObject({ kind: "posted", message: "toodo:7" });
+    expect(logged.mock.calls.map((c) => String(c[0]))).toContainEqual(expect.stringMatching(/^OWNER_POST_RECEIPT_SUPERSEDED ap-12-1 toodo:7/));
+  } finally {
+    logged.mockRestore();
+  }
+  expect(pendingReported(deps.config.stateDir)).toEqual([]);
+  expect(readOwnerPost(deps.config.stateDir, KEY, "ap-12-1").posted).toMatchObject({ claimAt: "claim-1", receipt: "superseded" });
+});
+
+test("a result status stands against a later report row of the same claim and gives way once the claim changes", async () => {
+  const toodo = fakeToodo();
+  const deps = await publishDeps(toodo);
+  expect(await setPublicStatus(deps, CLAIMED, "수정안이 자동 검사를 통과했습니다.", "result", "claim-1")).toBe(true);
+  expect(await setPublicStatus(deps, CLAIMED, "작업 중", "progress")).toBe(false);
+  expect((await deps.registry.read("ap-12-1"))?.publicStatus).toMatchObject({ text: "수정안이 자동 검사를 통과했습니다.", kind: "result", claimAt: "claim-1" });
+  expect(toodo.statusLines.map((s) => s.status_line)).toEqual(["수정안이 자동 검사를 통과했습니다."]);
+
+  await deps.registry.update("ap-12-1", (current) => current ? { ...current, claim: { at: new Date(T0 + 1).toISOString(), id: "claim-2", evidence: "e2" } } : undefined);
+  expect(await setPublicStatus(deps, CLAIMED, "작업 중", "progress")).toBe(true);
+  const held = (await deps.registry.read("ap-12-1"))?.publicStatus;
+  expect(held).toMatchObject({ text: "작업 중", kind: "progress" });
+  expect(toodo.statusLines.map((s) => s.status_line)).toEqual(["수정안이 자동 검사를 통과했습니다.", "작업 중"]);
+  const versions = toodo.statusLines.map((s) => Number(s.status_version));
+  expect(versions[1]).toBeGreaterThan(versions[0] ?? Infinity);
 });
 
 test("a lane's output attaches its images, GIFs and videos to the thread and its report too to the task, never secrets, data or dot files", () => {

@@ -283,5 +283,5 @@ export const checklistLine = (lines: readonly string[]): string | undefined => {
   }
   const owner = owners.size;
   if (!owner || !lanes.length || firstId === undefined) return undefined;
-  return `checklist:${firstId}\tCHECKLIST this batch owes: reply to ${owner} owner message(s); report lane ${lanes.join(", ")} (dori reported <key> --text ...)`;
+  return `checklist:${firstId}\tCHECKLIST this batch owes: reply to ${owner} owner message(s); report lane ${lanes.join(", ")} (dori reported <key> --text SUBJECT --owner ... --next ...)`;
 };
