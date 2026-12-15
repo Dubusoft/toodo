@@ -1,5 +1,6 @@
 import { TOODO_DEFAULT_ROOM_REF } from "./config.ts";
 import type { FlowDeps } from "./done-flow.ts";
+import { reportRule } from "./lane-outcomes.ts";
 import { isToodoRef, ToodoChatError } from "./messenger/toodo-chat.ts";
 
 export type MessageCliDeps = {
@@ -51,7 +52,19 @@ export const messageMain = async (args: string[], { flow: deps, die, flags, opt,
     throw e;
   }
   if (published.kind !== "posted") return die(`REPORT_DUPLICATE_FACT ${found.key}${published.kind === "duplicate" && published.existing !== undefined ? ` toodo:${published.existing}` : ""}: this fact is already posted; post a new fact when there is one`);
-  console.log(`REPORTED_RECORDED ${found.key} ${published.message}`);
+  const ref = `${found.key} ${published.message}`;
+  switch (published.receipt) {
+    case "written": console.log(`REPORTED_RECORDED ${ref}`); break;
+    case "already-written":
+      console.log(`REPORTED_ALREADY_RECORDED ${ref}: no new receipt needed; ${reportRule(found.key)} when there is a new claim or outcome`);
+      break;
+    case "not-applicable":
+      console.log(`REPORTED_POSTED_NO_RECEIPT ${ref}: stage ${published.stage} settles no report obligation; ${reportRule(found.key)} once the lane claims done or closes with a known outcome`);
+      break;
+    case "superseded":
+      console.log(`REPORTED_POSTED_NO_RECEIPT ${ref}: the claim changed before its receipt was written; ${reportRule(found.key)} for the current claim`);
+      break;
+  }
   return 0;
 };
 

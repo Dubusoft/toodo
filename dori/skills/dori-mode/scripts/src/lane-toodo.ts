@@ -183,9 +183,12 @@ export class OwnerPostRefused extends Error {
   constructor(readonly problems: readonly Problem[], message: string) { super(message); }
 }
 
-/** How a publication ended: posted (or the server replayed the same post), a duplicate of a fact already posted, or not posted because the server cannot dedupe a supervisor post. */
+/** What became of a post's report receipt: written now, written by an earlier run, none for its stage, or none because the claim changed. */
+export type ReceiptStatus = "written" | "already-written" | "not-applicable" | "superseded";
+
+/** How a publication ended: posted (or the server replayed the same post) with its stage and receipt, a duplicate of a fact already posted, or not posted because the server cannot dedupe a supervisor post. */
 export type Published =
-  | { readonly kind: "posted"; readonly message: string; readonly target: string; readonly replayed: boolean }
+  | { readonly kind: "posted"; readonly message: string; readonly target: string; readonly replayed: boolean; readonly stage: PostState["stage"]; readonly receipt: ReceiptStatus }
   | { readonly kind: "duplicate"; readonly existing?: number }
   | { readonly kind: "unkeyed" };
 
@@ -225,9 +228,10 @@ const upload = async (chat: ReturnType<typeof toodoChat>, lane: Lane, files: rea
  * Writes the report receipt of a posted result once, only for the claim it answered: a lane whose claim changed since
  * gets none (`superseded`, logged), so the later claim stays owed. The record is saved either way.
  */
-const settleReceipt = async (deps: Pick<FlowDeps, "config" | "registry" | "clock">, record: OwnerPostRecord, note?: string): Promise<void> => {
+const settleReceipt = async (deps: Pick<FlowDeps, "config" | "registry" | "clock">, record: OwnerPostRecord, note?: string): Promise<ReceiptStatus> => {
   const posted = record.posted;
-  if (!posted?.result || posted.receipt !== false) return;
+  if (!posted?.result) return "not-applicable";
+  if (posted.receipt !== false) return posted.receipt === true ? "already-written" : "superseded";
   const lane = await deps.registry.read(record.lane);
   const current = claimVersion(lane?.claim);
   let receipt: true | "superseded" = true;
@@ -238,6 +242,7 @@ const settleReceipt = async (deps: Pick<FlowDeps, "config" | "registry" | "clock
     console.error(`OWNER_POST_RECEIPT_SUPERSEDED ${record.lane} toodo:${posted.id}: posted for an earlier claim; the current claim is still unreported`);
   }
   writeOwnerPost(deps.config.stateDir, { ...record, posted: { ...posted, receipt } });
+  return receipt === true ? "written" : receipt;
 };
 
 /** Writes the receipts of every result post whose receipt a crash left unwritten (the supervisor's pass). */
@@ -267,8 +272,11 @@ export const publishOwnerPost = async (
   const thread = await chat.taskThread(lane.task, lane.title);
   const target = toodoRef(thread);
   const fresh = (await deps.registry.read(lane.key)) ?? lane;
-  const claimAt = claimVersion(fresh.claim);
+  // A claimed-stage post and its effect key describe the claim read when deriving the stage.
+  const claimAt = claimVersion(post.state.stage === "claimed" ? lane.claim : fresh.claim);
   const result = isResultStage(post.state.stage);
+  const posted = (message: string, destination: string, replayed: boolean, receipt: ReceiptStatus): Published =>
+    ({ kind: "posted", message, target: destination, replayed, stage: post.state.stage, receipt });
   const status = async (): Promise<void> => {
     try { await setPublicStatus(deps, fresh, postStatusText(post.state, deps.config.ownerLanguage), "result", claimAt); } catch (e) {
       console.error(`TOODO_STATUS_LINE_FAILED ${lane.key}: ${toodoErrorText(e)}`);
@@ -279,7 +287,7 @@ export const publishOwnerPost = async (
     const sent = await chat.reply(thread, body, [], await upload(chat, lane, opts.files ?? []));
     if (result) recordReported(deps.config.stateDir, lane.key, deps.clock.now(), opts.note, { message: `toodo:${sent.id}`, target }, claimAt ?? undefined);
     await status();
-    return { kind: "posted", message: `toodo:${sent.id}`, target, replayed: false };
+    return posted(`toodo:${sent.id}`, target, false, result ? "written" : "not-applicable");
   }
   const key = ownerPostKey(thread.id, lane.key, post.state, opts.anchor);
   const stateDir = deps.config.stateDir;
@@ -290,8 +298,8 @@ export const publishOwnerPost = async (
       const sent = await chat.reply(thread, pending.body, [], pending.attachments, [], false, undefined, key);
       record = { ...record, pending: undefined, posted: { id: sent.id, digest: pending.digest, target, result, claimAt, receipt: false } };
       writeOwnerPost(stateDir, record);
-      await settleReceipt(deps, record, opts.note);
-      return { kind: "posted", message: `toodo:${sent.id}`, target, replayed: sent.replayed === true };
+      const receipt = await settleReceipt(deps, record, opts.note);
+      return posted(`toodo:${sent.id}`, target, sent.replayed === true, receipt);
     } catch (e) {
       const conflict = CONFLICT.exec(toodoErrorText(e));
       if (!conflict) throw e;
@@ -302,8 +310,8 @@ export const publishOwnerPost = async (
   };
   if (record.posted) {
     if (record.posted.digest !== digest) return { kind: "duplicate", existing: record.posted.id };
-    await settleReceipt(deps, record, opts.note);
-    return { kind: "posted", message: `toodo:${record.posted.id}`, target: record.posted.target, replayed: true };
+    const receipt = await settleReceipt(deps, record, opts.note);
+    return posted(`toodo:${record.posted.id}`, record.posted.target, true, receipt);
   }
   if (record.rejected.includes(digest)) return { kind: "duplicate", ...(record.existing !== undefined ? { existing: record.existing } : {}) };
   if (record.pending && record.pending.digest !== digest) {

@@ -243,13 +243,13 @@ test("a keyed result post sends its effect key and writes the report receipt for
   const toodo = fakeToodo();
   const deps = await publishDeps(toodo);
   expect(await publishOwnerPost(deps, CLAIMED, RESULT, { anchor: "claim-1", keyed: "required" }))
-    .toEqual({ kind: "posted", message: "toodo:7", target: "toodo:thread/7", replayed: false });
+    .toEqual({ kind: "posted", message: "toodo:7", target: "toodo:thread/7", replayed: false, stage: RESULT.state.stage, receipt: "written" });
   expect(toodo.replies).toEqual([expect.objectContaining({ thread_id: 7, effect_key: KEY })]);
   expect(pendingReported(deps.config.stateDir)).toMatchObject([{ lane: "ap-12-1", message: "toodo:7", target: "toodo:thread/7", claim: "claim-1" }]);
   expect(readOwnerPost(deps.config.stateDir, KEY, "ap-12-1").posted).toMatchObject({ id: 7, result: true, claimAt: "claim-1", receipt: true });
 
   expect(await publishOwnerPost(deps, CLAIMED, RESULT, { anchor: "claim-1", keyed: "required" }))
-    .toEqual({ kind: "posted", message: "toodo:7", target: "toodo:thread/7", replayed: true });
+    .toEqual({ kind: "posted", message: "toodo:7", target: "toodo:thread/7", replayed: true, stage: RESULT.state.stage, receipt: "already-written" });
   expect(toodo.replies).toHaveLength(1);
   expect(pendingReported(deps.config.stateDir)).toHaveLength(1);
 });
