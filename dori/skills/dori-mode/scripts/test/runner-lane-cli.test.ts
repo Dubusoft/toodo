@@ -89,6 +89,23 @@ test("a lane reports only for its own key, with its own token", async () => {
   expect(sock.published[1]).toEqual(["lane.report", { key: "lane-a", kind: "done", text: "abc123", evidence: "abc123" }]);
 });
 
+test("literal \\uXXXX escapes of non-ASCII letters in report text are sent as the letters", async () => {
+  const sock = laneSocket();
+  // What json.dumps("완료 🚀") puts into a double-quoted shell word.
+  const escaped = "\\uc644\\ub8cc \\ud83d\\ude80";
+  const kept = "\\u0041 \\\\uc644 \\ud83d \\uzzzz";
+  expect(await laneCliMain(["report", "lane-a", "milestone", "--text", `${escaped} ${kept}`], { env, connect: sock.connect, ...io().deps })).toBe(0);
+  expect(sock.published[0]).toEqual(["lane.report", { key: "lane-a", kind: "milestone", text: `완료 🚀 ${kept}` }]);
+
+  expect(await laneCliMain(["claim-done", "lane-a", "--evidence", `PR ${escaped}`], { env, connect: sock.connect, ...io().deps })).toBe(0);
+  expect(sock.published[1]).toEqual(["lane.report", { key: "lane-a", kind: "done", text: "PR 완료 🚀", evidence: "PR 완료 🚀" }]);
+
+  const question = ["report", "lane-a", "question", "--text", "\\uc5b4\\ub290 \\ucabd?", "--option", "\\uac00", "--option", "\\ub098", "--recommend", "1", "--reason", "\\uc774\\uc720"];
+  expect(await laneCliMain(question, { env, connect: sock.connect, ...io().deps })).toBe(0);
+  const asked = parseDecisionText(String(sock.requests.at(-1)?.text));
+  expect(asked).toMatchObject({ question: "어느 쪽?", options: ["가", "나"], reason: "이유" });
+});
+
 test("over a real unix socket the lane socket answers a report and refuses a forged token", async () => {
   const dir = mkdtempSync(join(tmpdir(), "runner-lane-sock-"));
   dirs.push(dir);
