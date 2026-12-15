@@ -132,10 +132,10 @@ const toDeletions = (raw: unknown, tool: string): ToodoChatDeletion[] => {
 const TITLE_MAX = 100;
 
 /**
- * A chat thread as the server holds it: `awaiting` is its waiting mark (`awaitingAt` set), and `question` what it waits
- * on (`awaitingQuestion`), absent from a server that keeps none.
+ * A chat thread as the server holds it: `taskId` when it follows a task, `awaiting` for its waiting mark (`awaitingAt`
+ * set), and `question` for what it waits on (`awaitingQuestion`), absent from a server that keeps none.
  */
-export type ToodoThreadState = { readonly id: number; readonly status: string; readonly awaiting: boolean; readonly question?: string | null };
+export type ToodoThreadState = { readonly id: number; readonly status: string; readonly taskId?: number; readonly awaiting: boolean; readonly question?: string | null };
 
 /** The chat tools Dori calls, over one MCP connection; tests give the connection a fake fetch. */
 export class ToodoChat {
@@ -217,6 +217,7 @@ export class ToodoChat {
     return threads.filter((t): t is Record<string, unknown> => isRecord(t) && isId(t.id))
       .map((t) => ({
         id: t.id as number, status: String(t.status), awaiting: t.awaitingAt !== null && t.awaitingAt !== undefined,
+        ...(isId(t.taskId) ? { taskId: t.taskId } : {}),
         ...(t.awaitingQuestion === undefined ? {} : { question: typeof t.awaitingQuestion === "string" ? t.awaitingQuestion : null }),
       }));
   }
@@ -337,8 +338,8 @@ export type ToodoChatInboundDeps = {
   readonly pollMs: number;
   readonly log: (line: string) => void;
   /**
-   * Settles an owner message before it is journaled (decision-toodo-cards.ts routeToodoOwnerMessage): `direct` when it answered
-   * a decision card and reaches the lead no other way, `lead` to journal it. Called once per message in this process.
+   * Settles an owner message before it is journaled (decision-toodo-cards.ts routeToodoOwnerMessage): `direct` when
+   * delivery is the lane's, `lead` to journal it as INBOUND. Called once per message in this process.
    */
   readonly route?: (m: ToodoChatMessage) => Promise<"direct" | "lead">;
 };

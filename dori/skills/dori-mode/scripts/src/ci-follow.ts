@@ -198,8 +198,8 @@ export const deliverLaneMessage = async (deps: FlowDeps, ops: OperationStore, me
   message.state === "queued" ? deliver(deps, ops, messages, lane, message, panesReader(deps)) : message;
 
 /**
- * The first delivery attempt of a just-queued decision answer: the same guards as deliverLaneMessages (an open lane, and
- * decisionDeliveryRefusal: only the session that asked, only the newest live revision), then one try. A refusal or failure
+ * The first attempt of a just-queued direct owner message: the same guards as deliverLaneMessages (an open lane, and,
+ * for a decision answer, decisionDeliveryRefusal: only the asking session, only the newest live revision). A refusal or failure
  * leaves the message queued; the regular pass decides it (supersedes a refused one, retries or escalates the rest).
  */
 export const deliverDecisionAnswerNow = async (deps: FlowDeps, ops: OperationStore, messages: LaneMessageStore, message: LaneMessage): Promise<void> => {
@@ -229,6 +229,12 @@ export const deliverLaneMessages = async (deps: FlowDeps, ops: OperationStore, m
   for (let message of messages.list({ states: OPEN_MESSAGE_STATES })) {
     const lane = await deps.registry.read(message.lane);
     if (!lane || statusOf(lane) === "closed") {
+      if (message.id.startsWith("owner-msg-")) {
+        const reason = lane ? "lane closed" : "lane record gone";
+        const text = message.text.replace(/\s+/g, " ").trim();
+        // Journal before superseding, like LANE_MESSAGE_UNCONFIRMED below: the journal drops a replay of this id.
+        emit(`owner-msg-undelivered:${message.id}`, `OWNER_MESSAGE_UNDELIVERED ${message.lane} ${message.id}: ${reason}; owner text follows: ${text}`);
+      }
       updateLaneMessage(messages, message, { state: "superseded", blocked: "lane closed" }, deps.clock.now());
       continue;
     }
@@ -421,7 +427,7 @@ export class CiFollowUp {
     return pass;
   }
 
-  /** One immediate attempt at a queued decision answer (deliverDecisionAnswerNow), after any delivery pass still running. */
+  /** One immediate attempt at a direct owner message (deliverDecisionAnswerNow), after any delivery pass still running. */
   deliverDecisionAnswer(message: LaneMessage): Promise<void> {
     const attempt = this.delivering.then(() => deliverDecisionAnswerNow(this.deps, this.ops, this.messages, message));
     this.delivering = attempt.catch(() => {});

@@ -27,7 +27,7 @@ import { supervisorToodoSticky, TOODO_STICKY_WAKE_EVENTS } from "./messenger/too
 import { autoReportPoster } from "./auto-report.ts";
 import { appendLaneToodo, postLaneReportToodo, resumeWaitingLaneTasks } from "./lane-toodo.ts";
 import { routeToodoOwnerMessage, toodoDecisionTick } from "./decision-toodo-cards.ts";
-import type { DirectRouting } from "./decision-inbound.ts";
+import type { LaneThreadRouting } from "./lane-thread-inbound.ts";
 import { taskBlocker, taskFinisher } from "./task-finish.ts";
 import { ToodoClient, ToodoMcp, ToodoWriter } from "./toodo-client.ts";
 import { writeGatewayStatus } from "./gateway-status.ts";
@@ -684,12 +684,12 @@ export const supervise = async (
     const laneMessageStore = (): LaneMessageStore => (laneMessages ??= openLaneMessages(deps.config));
     stopSecretWatch = await watchSecretStore({ registry: deps.registry, messages: laneMessageStore, now: deps.clock.now });
     const enqueueToodo = registry.enqueueFor("toodo");
-    // An owner's answer to a decision card goes the decision's way (decision-toodo-cards.ts).
-    const toodoRouting: DirectRouting = {
+    // An owner message goes the decision's way first, then may go to its task-thread lane (decision-toodo-cards.ts).
+    const toodoRouting: LaneThreadRouting = {
       stateDir: deps.config.stateDir, store: laneMessageStore, now: () => deps.clock.now(), log: (line) => { console.error(line); },
       lanes: async () => (await deps.registry.open()).filter((lane) => statusOf(lane) !== "closed"),
       emit: async (id, line) => { enqueueToodo(id, line); },
-      // A direct answer is typed now, not at the next 30 s pass; before the CI follow-up exists the pass delivers it.
+      // A direct message is sent now, not at the next 30 s pass; before CI follow-up exists the pass delivers it.
       attempt: async (message) => { await ci?.deliverDecisionAnswer(message); },
     };
     const toodoChatInbound = supervisorToodoChat({
