@@ -37,12 +37,6 @@ export type DecisionContext = {
   readonly toodo: () => Pick<ToodoChat, "taskThread" | "ensureOpen" | "awaiting" | "reply">;
 };
 
-/** The Toodo task number in an autopilot lane key `ap-<task>-<attempt>`. */
-export const taskOfLane = (lane: string | undefined): number | undefined => {
-  const m = lane === undefined ? null : /^ap-(\d+)-\d+$/.exec(lane);
-  return m ? Number(m[1]) : undefined;
-};
-
 /** The thread id of a Toodo chat thread ref. */
 export const refIds = (ref: string | undefined): { readonly thread: string } | undefined =>
   ref !== undefined && TOODO_THREAD_REF.test(ref) ? { thread: String(parseToodoRef(ref).id) } : undefined;
@@ -411,7 +405,7 @@ export const openLaneDecision = async (
   const request = parseRequestText(report.text);
   const choices = request ? requestSpec(request) : parseInterviewText(report.text) ?? parseDecisionText(report.text);
   if (!choices) return undefined;
-  const task = lane.task ?? taskOfLane(lane.key);
+  const task = lane.task;
   return openOwnerDecision(ctx, {
     ...choices, source: "lane", sourceRef: report.id, lane: lane.key, ...(request ? {} : { target: decisionTargetOf(lane) }),
     ...(task !== undefined ? { task } : {}), ...(refIds(lane.thread) ? { origin: lane.thread } : {}),

@@ -1078,8 +1078,8 @@ reads there itself and a remote runner sends `toodo.read {rid, key, op, id?, que
 and lane ownership (not `allowUnsandboxed`: no secret is handed out) and answers `toodo.read.result`, shaped like
 `secret.value`, whose sealed box opens to `{text, truncated}`. Both sides check `op` again: only `get`, `search` and
 `guidelines` exist, each mapped to toodo-server's read commands (`get_task`, `list_tasks`, `list_task_relations`,
-`list_guidelines`), so no lane request can reach a Toodo write. The scope is the lane's task (autopilot key
-`ap-<task>-<n>`): that task, the tasks it depends on or is related to, the tasks of its workspace and that workspace's
+`list_guidelines`), so no lane request can reach a Toodo write. The scope is the lane's recorded task (its registry
+`task`, else `parentTask`): that task, the tasks it depends on or is related to, the tasks of its workspace and that workspace's
 guidelines. Anything else is refused with `TOODO_LANE_OUT_OF_SCOPE`; a lane without a task gets `TOODO_LANE_NO_TASK`.
 The text goes through `redactSecrets` and is cut at 256 KiB. A runner whose supervisor is below protocol 10 answers
 `RUNNER_SECRET_OUTDATED`.

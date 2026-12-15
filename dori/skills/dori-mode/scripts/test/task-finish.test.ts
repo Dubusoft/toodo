@@ -231,37 +231,6 @@ test("a lane closing with no PR still warns when its task is open, concluded oth
   expect(unread.finish?.lines[0] ?? "").toStartWith(`${why}; the task could not be read: toodo-server get_task answered HTTP 401`);
 });
 
-test("a lane whose task was opened for it at launch, closed with no PR and no report, completes its task only with no manual criterion pending; a cancelled close leaves it to the lead", async () => {
-  const created: Lane = { ...lane, key: "p1chk-1-1", pane: undefined, runner: "local", taskCreated: true, review: true };
-  const finishCreated = async (task: Task, close: Parameters<typeof closeLane>[3]) => {
-    const toodo = fakeToodo(task);
-    stops.push(toodo.stop);
-    await at(T0).registry.write(created);
-    expect((await closeLane(at(T0), created, "checked live, nothing to merge", close)).closed).toBe(true);
-    const writer = new ToodoWriter({ url: toodo.url, tokenFile: join(state.dir, "mcp-token") });
-    const finishTask = taskFinisher({ writer, append: async () => ({ appended: false, why: "no report message" }) });
-    return finishClosedTask({ ...at(T0), finishTask }, created);
-  };
-
-  // The close note cites no criterion: a pending manual one is left to the lead and the task is not completed.
-  const pending = inProgress([manual(1), manual(2, true)]);
-  const unfinished = await finishCreated(pending, { force: true });
-  expect(unfinished).toEqual({ tag: "failed", lines: ["TOODO_TASK_NOT_COMPLETED p1chk-1-1 #951 lane p1chk-1-1 closed with no PR and no report, so no evidence for manual criteria #1 \"criterion 1 holds\"; the lead checks them with check_criterion and evidence, then completes the task"] });
-  expect(pending.status).toBe("in_progress");
-  expect(pending.criteria.map((c) => [c.state, c.evidence])).toEqual([["pending", null], ["met", "checked by hand"]]);
-
-  const task = inProgress([manual(1, true)]);
-  const finish = await finishCreated(task, { force: true });
-  expect(finish).toEqual({ tag: "done", lines: ["TOODO_TASK_COMPLETED p1chk-1-1 #951 closed; report not appended: no report message"] });
-  expect(task.status).toBe("done");
-  expect(task.criteria.map((c) => [c.state, c.evidence])).toEqual([["met", "checked by hand"]]);
-
-  const cancelled = inProgress([manual(1)]);
-  const left = await finishCreated(cancelled, { cancelled: { reason: "start failed" } });
-  expect(left?.tag).toBe("unmerged");
-  expect(cancelled.status).toBe("in_progress");
-});
-
 test("the task stays completed when its Toodo follow-up cannot be posted", async () => {
   const task = inProgress([manual(1)]);
   const { lines, calls } = await closeMerged(lane, task, { refuseFollowUp: true });

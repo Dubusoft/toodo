@@ -67,7 +67,7 @@ export type Lane = {
   readonly model?: string;
   /** How the lane was opened (`dori launch --mode`); absent means `ulw`. Recovery relaunches with the same mode. */
   readonly mode?: LaneMode;
-  /** The GitHub issue the lane works on (`owner/repo#N`, the brief's `issue:` line); closed once its PR merges into ciMergeBase. */
+  /** The GitHub issue the lane works on (`owner/repo#N`, its task's `issue:` ref); closed once its PR merges into ciMergeBase. */
   readonly ghIssue?: string;
   /**
    * The Toodo task the lane works on (`dori launch --task <id>`, a positive integer; Toodo is not asked). An autopilot lane
@@ -76,11 +76,6 @@ export type Lane = {
   readonly task?: number;
   /** An internal lane's link to the task of the lane it works for (a positive integer); it reads Toodo through that task. */
   readonly parentTask?: number;
-  /**
-   * The task was opened for this lane at its launch (launched without one, the Toodo chat on: lane-toodo.ts linkLaneTask),
-   * so it stands for the lane alone and the lane's close completes it even with no PR (done-flow.ts finishClosedTask).
-   */
-  readonly taskCreated?: true;
   /**
    * A web-manual lane (manual-start.ts startManualLane): the owner started its task from the web app and drives the lane
    * from its web terminal. It runs no goal or prompt, takes no automatic steering, nudge, notice or goal resume, and the

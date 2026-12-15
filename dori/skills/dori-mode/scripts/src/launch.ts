@@ -222,26 +222,9 @@ export const validatePlacement = async (deps: FlowDeps, input: LaunchInput, cwd:
 };
 
 /**
- * A brief's `autoClose:` declaration (a line of its own, optionally a list item): `machine` means the Done signals settle
- * the lane alone, so its claim and close never wake the lead; `lead` (or none) is the default.
- */
-export const briefAutoClose = (brief: string): Lane["autoClose"] => {
-  const m = /^[ \t]*(?:[-*][ \t]+)?`?autoClose:[ \t]*(\S*?)`?[ \t]*$/im.exec(brief);
-  if (!m) return undefined;
-  const value = (m[1] ?? "").toLowerCase();
-  if (value === "machine") return "machine";
-  if (value === "lead") return undefined;
-  throw new LaunchError(`the brief declares autoClose: ${m[1]}; use autoClose: machine (or lead, the default)`);
-};
-
-/** Only a `deliverable: report` line declares a required report; any other `deliverable:` line is ordinary brief text. */
-export const briefDeliverable = (body: string): boolean =>
-  /^[ \t]*(?:[-*][ \t]+)?`?deliverable:[ \t]*report`?[ \t]*$/im.test(body);
-
-/**
  * A lane's brief with the footer, its lane files and its policy. `rendered` is a task lane's brief (taskLaunch, in memory)
  * with the policy from its task's refs: its text is never parsed for policy. Otherwise the brief is read from
- * `lane.brief`: a relaunch (`existing`) keeps the policy its launch recorded, an internal lane declares its own.
+ * `lane.brief`: a relaunch (`existing`) keeps the policy its launch recorded, and an internal lane has no policy.
  */
 export const prepareLeadLaneBrief = async (deps: FlowDeps, lane: Lane, runId?: string, existing = false, rendered?: { readonly text: string; readonly policy: LanePolicy }): Promise<{
   readonly briefText: string; readonly files: LaneBriefFiles; readonly notes: readonly string[];
@@ -260,9 +243,9 @@ export const prepareLeadLaneBrief = async (deps: FlowDeps, lane: Lane, runId?: s
   }
   if (Buffer.byteLength(body) > 65536) throw new LaunchError(`LANE_FILES_LIMIT ${lane.key}: briefBytes is ${Buffer.byteLength(body)}, above 65536; reduce the attachment tree or brief and launch again`);
   // An existing lane keeps the policy its launch recorded: the brief lives where the lane itself can rewrite it.
-  const requiredReport = rendered ? rendered.policy.requiredReport : existing ? lane.fileRun?.requiredReport ?? false : briefDeliverable(body);
-  const autoClose = rendered ? rendered.policy.autoClose : existing ? lane.autoClose : briefAutoClose(body);
-  const ghIssue = rendered ? rendered.policy.ghIssue : existing ? lane.ghIssue : briefIssue(body);
+  const requiredReport = rendered ? rendered.policy.requiredReport : existing ? lane.fileRun?.requiredReport ?? false : false;
+  const autoClose = rendered ? rendered.policy.autoClose : existing ? lane.autoClose : undefined;
+  const ghIssue = rendered ? rendered.policy.ghIssue : existing ? lane.ghIssue : undefined;
   const forFooter = { ...lane, autoClose, fileRun: { id: runId ?? deps.newFileRunId?.() ?? randomUUID(), requiredReport } };
   const worktreeRoot = (deps.runnerWorktreeRoot ?? ((label) => runnerWorktreeRoot(deps.config.stateDir, label)))(machineRunner(lane.machine))
     || (lane.machine ? undefined : deps.config.worktreeRoot || undefined);
@@ -322,18 +305,6 @@ export const recoveryFields = (lane: Partial<RecoveryLane>): Partial<RecoveryLan
 });
 export const restoreFileProposal = async (deps: FlowDeps, key: string, runId: string, prior: Lane): Promise<void> => {
   await deps.registry.update(key, (current) => current?.pendingFileRun?.id === runId ? { ...current, ...recoveryFields(prior) } : undefined);
-};
-
-/**
- * A brief's `issue:` declaration (a line of its own, optionally a list item): the GitHub issue `owner/repo#N` the lane
- * was started from. CI follow-up closes it with a comment once the lane's PR is merged into ciMergeBase.
- */
-export const briefIssue = (brief: string): string | undefined => {
-  const m = /^[ \t]*(?:[-*][ \t]+)?`?issue:[ \t]*(\S*?)`?[ \t]*$/m.exec(brief);
-  if (!m) return undefined;
-  const ref = m[1] ?? "";
-  if (!/^[\w.-]+\/[\w.-]+#[1-9]\d*$/.test(ref)) throw new LaunchError(`the brief declares issue: ${ref}; use issue: owner/repo#N`);
-  return ref;
 };
 
 /**

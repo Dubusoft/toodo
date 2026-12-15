@@ -70,7 +70,7 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
     const laneKey = relayTo ?? (v.lane?.trim() || undefined);
     const found = laneKey === undefined ? undefined : await deps.registry.read(laneKey);
     if (laneKey !== undefined && !found) refuse(`unknown ${relayTo ? "--relay-to" : "--lane"} ${laneKey}: no registered lane has this key`);
-    task ??= found?.task ?? od.taskOfLane(laneKey);
+    task ??= found?.task ?? found?.parentTask;
     const thread = v.thread?.trim();
     // A Toodo thread origin puts the card in that thread when the decision has no task (decision-toodo.ts toodoDecisionPlace).
     if (thread !== undefined && !TOODO_THREAD_REF.test(thread)) refuse(`--thread ${thread} is not a thread ref such as toodo:thread/<id>`);
@@ -161,7 +161,7 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
     if (!doc?.trim() || (parsed.values.task !== undefined && !/^[1-9]\d*$/.test(parsed.values.task.trim()))) die(usage, 2);
     const found = laneKey === undefined ? undefined : await deps.registry.read(laneKey);
     if (laneKey !== undefined && !found) die(`INTERVIEW_REFUSED unknown --lane ${laneKey}: no registered lane has this key`, 2);
-    const task = (parsed.values.task !== undefined ? Number(parsed.values.task.trim()) : found?.task ?? od.taskOfLane(laneKey))
+    const task = (parsed.values.task !== undefined ? Number(parsed.values.task.trim()) : found?.task ?? found?.parentTask)
       ?? die(`INTERVIEW_REFUSED the interview needs its task: --task N (or --lane KEY of a lane with a task)\n${usage}`, 2);
     const { readFileSync, writeFileSync } = await import("node:fs");
     const { basename } = await import("node:path");

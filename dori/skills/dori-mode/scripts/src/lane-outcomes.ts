@@ -245,7 +245,7 @@ export class OutcomeTracking {
 
   /**
    * One pass: receipts first, then one urgent UNREPORTED when a delivered turn ends (working observed after delivery,
-   * then idle/done), or reportTimeoutMin passes. Later reminders back off up to REPORT_REPEAT_MAX_MS. A lane whose brief declared
+   * then idle/done), or reportTimeoutMin passes. Later reminders back off up to REPORT_REPEAT_MAX_MS. A lane with
    * `autoClose: machine` closes with no lead wake and owes no report. Nothing is reminded while a lead restart runs: the
    * published list is kept current, and the new lead's `dori inbox take` prints every open obligation. Reported rows are
    * dropped after REPORTED_KEEP_MS. A claim-only row is dropped once the registry holds an objection made at or after it

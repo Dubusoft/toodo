@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { briefDeliverable, prepareLeadLaneBrief } from "../src/launch.ts";
+import { prepareLeadLaneBrief } from "../src/launch.ts";
 import { checkLaneReportText, installLaneReports, LEAD_ATTACHMENT_ROOTS, missingLaneFiles, prepareLaneAttachment, prepareLaneBrief, protectLaneCollectionDirectory, scanBriefPaths, validateLaneOutput, verifyLaneFileReceipt, writeLaneAttachmentPin } from "../src/lane-files.ts";
 import { checkLaneFilesBody, FILE_LIMITS, LaneFileError, treeDigest, validateLaneTree } from "../src/lane-file-contract.ts";
 import { rewriteBrief, validateBriefFiles } from "../src/runner/lane-files.ts";
@@ -63,12 +63,6 @@ test("word apostrophes and non-path quote/code spans do not hide in-root paths",
 test("an unquoted bracket class stays in the path without consuming its closing Markdown delimiter", () => {
   const path = "/x/ap-[12]/r.md", brief = `Read [${path}]`;
   expect(scanBriefPaths(brief, "linux")).toEqual([{ path, start: 6, end: 6 + path.length }]);
-});
-
-test("only a deliverable: report line declares a report; any other deliverable line is ordinary brief text", () => {
-  expect(briefDeliverable("none")).toBe(false);
-  expect(briefDeliverable("- `deliverable: RePoRt`\ndeliverable: other")).toBe(true);
-  for (const line of ["deliverable:", "- Deliverable:", "Deliverable: PR", "deliverable: reports"]) expect(briefDeliverable(line)).toBe(false);
 });
 
 test("a ~/ reference under an attachment root ships like an absolute one; any other ~/ path stays ordinary text", () => {
@@ -378,10 +372,11 @@ test("a held per-key lock is transient contention and unexpected failures are no
 
 test("lead footer regeneration keeps both shared sentences once and scans only the user body", async () => {
   const f = fixture(), w = newWorld(), deps = depsFor(w, fakeClock(0), f.stateDir);
-  writeFileSync(f.lane.brief, "deliverable: report\nbody");
-  const first = await prepareLeadLaneBrief(deps, f.lane, run.id);
+  const reporting = { ...f.lane, fileRun: { ...run, requiredReport: true } };
+  writeFileSync(f.lane.brief, "body");
+  const first = await prepareLeadLaneBrief(deps, reporting, run.id, true);
   writeFileSync(f.lane.brief, first.briefText);
-  const second = await prepareLeadLaneBrief(deps, f.lane, run.id);
+  const second = await prepareLeadLaneBrief(deps, reporting, run.id, true);
   expect(second.briefText).toBe(first.briefText);
   expect(second.files.references).toEqual([]);
   expect(second.briefText.match(/Rewritten paths under briefs\/<key>.files/g)).toHaveLength(1);

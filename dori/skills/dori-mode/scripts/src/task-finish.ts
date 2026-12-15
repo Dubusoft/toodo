@@ -24,10 +24,7 @@ import { errLine, oneLine } from "./line-text.ts";
  * (criterionEvidence: a list item, table row or heading section with the criterion's wording and a result beside it); the
  * task is completed only when every one was cited, otherwise the cited ones stay checked, the rest stay pending and the
  * task is left to the lead (`toodo=failed`). A file installed beside the report that declares a gate verdict other than
- * PASS (its first line `VERDICT: <V>`) checks and completes nothing (`toodo=failed`). A lane whose task was opened for it
- * at its launch (Lane.taskCreated) and that closed with no PR is finished the same way on its report, or, with none, on
- * its close note, which cites no criterion: that completes the task only when no manual criterion is pending
- * (closedFinish). An autopilot lane that closed not adopted (no PR, its `not-adopted.md`
+ * PASS (its first line `VERDICT: <V>`) checks and completes nothing (`toodo=failed`). An autopilot lane that closed not adopted (no PR, its `not-adopted.md`
  * installed; done-flow.ts) has its task concluded `not_adopted` with that conclusion as the note (notAdoptedFinish), and
  * its AUTOPILOT_LANE_DONE is rewritten `toodo=not-adopted` (digest). An autopilot task the supervisor did not finish, or whose lane closed
  * cancelled, gets a blocker note (taskBlocker, read back) and its one failure line says so; a cancelled lane's task is
@@ -65,12 +62,11 @@ export type TaskFinisherDeps = {
  * The merges of a closed lane (done-flow.ts laneMerges), or why none was read back; for a repo-less autopilot lane, the
  * lead-host path of the report its claim installed (done-flow.ts laneReport), whose text is the criteria's evidence (also
  * for a repo lane closed on its report); for an
- * autopilot lane closed not adopted, the lead-host path of the `not-adopted.md` its claim installed; for a lane whose task
- * was opened for it, closed with no PR and no report, its close note. `noPr` marks a `why` that is no PR recorded at all.
+ * autopilot lane closed not adopted, the lead-host path of the `not-adopted.md` its claim installed.
  */
 export type LaneMergeRead =
-  | { readonly merges: readonly LaneMerge[] } | { readonly report: string } | { readonly notAdopted: string } | { readonly closed: string }
-  | { readonly why: string; readonly noPr?: true };
+  | { readonly merges: readonly LaneMerge[] } | { readonly report: string } | { readonly notAdopted: string }
+  | { readonly why: string };
 
 /** `task` is undefined for a lane with no Toodo task: only the merge fact line is appended. */
 export type TaskFinisher = (lane: Lane, task: number | undefined, read: LaneMergeRead) => Promise<TaskFinish>;
@@ -340,7 +336,7 @@ const failedVerdict = (report: string): { readonly file: string; readonly verdic
 };
 
 /**
- * A lane closed with its report installed and no PR (repo-less, a repo lane closed on its report, or one its task was opened for).
+ * A lane closed with its report installed and no PR (repo-less, or a repo lane closed on its report).
  * A file installed beside the report whose first line is a `VERDICT:` other than PASS blocks completion: no criterion is
  * checked and the task is left to the lead. Otherwise each pending manual criterion the report cites (criterionEvidence)
  * is checked with that block as evidence, and the task is completed only when the report cites every one.
@@ -373,21 +369,6 @@ const reportCompletion = (deps: TaskFinisherDeps, lane: Lane, task: number, repo
   });
 };
 
-/**
- * A lane its task was opened for, closed with no PR and no report: the close note cites no criterion, so the close
- * completes the task only when no manual criterion is pending, and otherwise leaves them to the lead.
- */
-const closedFinish = (deps: TaskFinisherDeps, lane: Lane, task: number, close: string): Promise<TaskFinish> => {
-  const said = oneLine(close, 300);
-  return noPrFinish(deps, lane, task, {
-    evidence: () => undefined,
-    uncited: `lane ${lane.key} closed with no PR and no report, so no evidence`,
-    note: `Lane ${lane.key} closed with no PR (${said}). Completed by the dori supervisor: the task was opened for that lane.`,
-    head: `TOODO_TASK_COMPLETED ${lane.key} #${task} closed`,
-    yourself: `complete_task with the lane's close: ${said}`,
-  });
-};
-
 /** The conclusion text kept in the task's note, capped so a long file still fits one toodo note. */
 const CONCLUSION_MAX = 4000;
 
@@ -416,7 +397,6 @@ const notAdoptedFinish = async (deps: TaskFinisherDeps, lane: Lane, task: number
 export const taskFinisher = (deps: TaskFinisherDeps): TaskFinisher => async (lane, task, read) => {
   if (task === undefined) return "merges" in read ? { tag: "no-task", lines: [await appendMergeFact(deps, lane, read.merges)] } : { tag: "no-task", lines: [] };
   if ("report" in read) return reportFinish(deps, lane, task, read.report);
-  if ("closed" in read) return closedFinish(deps, lane, task, read.closed);
   if ("notAdopted" in read) return notAdoptedFinish(deps, lane, task, read.notAdopted);
   if ("why" in read) return unmergedFinish(deps.writer, lane, task, read.why);
   const { merges } = read;

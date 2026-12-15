@@ -52,7 +52,7 @@ const open = (ctx: DecisionContext, extra: Partial<Parameters<typeof openOwnerDe
   openOwnerDecision(ctx, { ...choices, source: "lead", ...extra });
 
 const laneOf = (key: string, extra: { runner?: string; lastRecoveryAt?: number; openedAt?: string } = {}) =>
-  ({ key, thread: "toodo:thread/22", runner: "mini", lastRecoveryAt: 5, openedAt: "2026-11-13T00:00:00.000Z", ...extra });
+  ({ key, task: 957, thread: "toodo:thread/22", runner: "mini", lastRecoveryAt: 5, openedAt: "2026-11-13T00:00:00.000Z", ...extra });
 
 const openLane = async (ctx: DecisionContext, key: string) => {
   const opened = await openLaneDecision(ctx, laneOf(key), { id: `row-${key}`, text: serializeDecisionText(choices) });

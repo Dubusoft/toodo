@@ -289,7 +289,7 @@ test("a close in a shared task thread covers the first answer and only acknowled
   const fake = fakeChat();
   const calls: { method: string; args: unknown[] }[] = [];
   const ctx: DecisionContext = { ...context(dir, fake.chat), receipts: fakeReceipts(calls) };
-  await openLaneDecision(ctx, { key: "ap-925-1", thread: "toodo:thread/777" }, { id: "row-1", text: serializeDecisionText(choices) });
+  await openLaneDecision(ctx, { key: "ap-925-1", task: 925, thread: "toodo:thread/777" }, { id: "row-1", text: serializeDecisionText(choices) });
   recordOwnerAnswer(dir, "toodo:thread/1", "51", 1_800_000_000_100);
   recordOwnerAnswer(dir, "toodo:thread/1", "52", 1_800_000_000_200);
   const closed = await closeOwnerDecision(ctx, "d1", { text: "Option one.", choice: 1 });
@@ -390,7 +390,7 @@ test("a lane question's note names its lane and who answered it: the lead, the o
   const dir = stateDir();
   const notes = fakeNotes();
   const ctx = { ...context(dir), taskNotes: notes.writer };
-  const ask = (row: string) => openLaneDecision(ctx, { key: "ap-77-1", thread: "none" }, { id: row, text: serializeDecisionText(choices) });
+  const ask = (row: string) => openLaneDecision(ctx, { key: "ap-77-1", task: 77, thread: "none" }, { id: row, text: serializeDecisionText(choices) });
   await ask("row-1");
   await closeOwnerDecision(ctx, "d1", { text: "The existing code already uses it.", choice: 1 });
   await ask("row-2");
