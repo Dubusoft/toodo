@@ -9,7 +9,7 @@ import { interviewRestNotes } from "./runner/decision-doc.ts";
 import { TOODO_FILES_MAX, toodoChat, toodoErrorText, toodoRef } from "./messenger/toodo-chat.ts";
 import { type ClaimedPull, type Lane, type LaneStatus, statusOf } from "./registry.ts";
 import { type ToodoClient, type ToodoFile, ToodoMcp, ToodoWriter, toAttachment } from "./toodo-client.ts";
-import type { AppendOutcome } from "./task-finish.ts";
+import { type AppendOutcome, factLanguage } from "./task-finish.ts";
 
 /*
  * A lane on the Toodo chat: every lane works on one task, and its output goes to that task's thread. Toodo failures never
@@ -138,6 +138,32 @@ export const recordLaneMilestone = async (deps: Pick<FlowDeps, "tunables" | "lan
       console.error(`TOODO_TASK_NOTE_FAILED ${lane.key} milestone${kind === "decision" ? " interview decision" : ""}: ${toodoErrorText(e)}`);
     }
   }
+};
+
+/** The report kinds of a conversation lane that set its task thread's status line. */
+export type LaneStatusKind = "progress" | "milestone" | "blocked" | "done";
+
+/** A conversation lane's status line per report kind, in the owner's language (task-finish.ts factLanguage); never the lane's text. */
+const STATUS_WORDS: Readonly<Record<ReturnType<typeof factLanguage>, Readonly<Record<LaneStatusKind, string>>>> = {
+  ko: { progress: "작업 중", milestone: "진행 단계 갱신", blocked: "리드 확인 중", done: "완료 확인 대기" },
+  ja: { progress: "作業中", milestone: "進捗を更新", blocked: "リードが確認中", done: "完了確認待ち" },
+  zh: { progress: "进行中", milestone: "进度已更新", blocked: "负责人确认中", done: "等待完成确认" },
+  en: { progress: "Working", milestone: "Progress updated", blocked: "Lead is checking", done: "Waiting for completion check" },
+};
+
+/** The fixed status line of report kind `kind` in owner language `language` (config ownerLanguage). */
+export const laneStatusText = (kind: LaneStatusKind, language: string | undefined): string => STATUS_WORDS[factLanguage(language)][kind];
+
+/**
+ * Sets the status line of lane `lane`'s task thread to `text`, with the lane key as its source and `version` (the report
+ * row's seq, monotonic per lane) as its version, so the server keeps only the newest. Nothing is written for a lane
+ * without a task; a failure throws (the caller logs and retries it).
+ */
+export const setLaneStatusLine = async (deps: LaneToodoDeps, lane: Lane, text: string, version: number): Promise<void> => {
+  if (lane.task === undefined) return;
+  const chat = toodoChat(deps.tunables.toodoWriter);
+  const thread = await chat.taskThread(lane.task, lane.title);
+  await chat.statusLine(thread.id, text, lane.key, version);
 };
 
 /** Where a lane post landed on the Toodo chat: the message as `toodo:<id>` and its place's ref. */

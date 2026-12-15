@@ -1,4 +1,5 @@
 import { languageInstruction } from "./config.ts";
+import { FILE_RULES, hostRules, JUDGEMENT_RULES, LANE_SKILL_PATH, laneSkillText, ownerDecisionRule, ownerInputRule, PERMISSION_RULE, REPO_TEXT_RULE, toolRules } from "./lane-skill.ts";
 import type { Lane } from "./registry.ts";
 import { type RepoFacts, repoBase } from "./repo-facts.ts";
 import { parseSignal, splitDone } from "./signals.ts";
@@ -44,36 +45,39 @@ const factLines = (lane: Lane, laneRules: readonly string[], repoFacts: readonly
 /** What stands in for the goal, `Done =` and claim rules on a lane its owner started from the web app (`Lane.webManual`). */
 const WEB_MANUAL_DONE = "- Done: the owner drives this lane from the web terminal and completes its Toodo task; there is no `Done =` signal and nothing to claim.";
 
+/** What a `merged` signal asks of the claim. */
+const MERGED_NOTE = "A `merged` signal is the supervisor's to make live: claim done once the PR is pushed and its CI is running or green. Push nothing after the claim, or claim again if you must.";
+
+/** What a `pr` signal asks of the branch. */
+const PR_NOTE = "A `pr <repo> <branch>` signal counts only a PR from that exact branch: push your work to it and open the PR from it (a worktree that starts detached has no branch, so create it with `git switch -c <branch>`). Never open a second PR for the same work: if you already opened one from another branch, report blocked with its link instead.";
+
+/** The claim notes a lane's own `Done =` signals call for, as footer lines of a conversation lane (the skill holds the rest). */
+const claimNotes = (lane: Lane): string[] => [
+  ...(hasMergedSignal(lane.done) ? [`- ${MERGED_NOTE}`] : []),
+  ...(hasPrSignal(lane.done) ? [`- ${PR_NOTE}`] : []),
+];
+
 /** The goal and claim rules of a lane the supervisor closes on its `Done =` signals. */
 const claimRules = (lane: Lane): string[] => [
   "- Set a goal restating the deliverable and its end condition (the `Done =` signals below decide the close), and work until it holds without asking leave for reversible steps the brief covers.",
   "- Done: once every `Done =` signal is live and all work is pushed, run the done command below, then stop and stay idle. A lane ends at its green PR: never wait for the merge (no monitor, wait, sleep, polling loop or `gh pr checks --watch` on it). The supervisor merges the PR at the head your claim recorded and the watcher closes the lane after that merge (5 min after the claim when nothing is left to merge) unless the Dori objects; it refuses while a worktree has uncommitted or unpushed changes. On `[LEAD] not done: <reasons>`, fix them and claim again.",
-  ...(hasMergedSignal(lane.done) ? ["  A `merged` signal is the supervisor's to make live: claim done once the PR is pushed and its CI is running or green. Push nothing after the claim, or claim again if you must."] : []),
-  ...(hasPrSignal(lane.done) ? ["  A `pr <repo> <branch>` signal counts only a PR from that exact branch: push your work to it and open the PR from it (a worktree that starts detached has no branch, so create it with `git switch -c <branch>`). Never open a second PR for the same work: if you already opened one from another branch, report blocked with its link instead."] : []),
+  ...(hasMergedSignal(lane.done) ? [`  ${MERGED_NOTE}`] : []),
+  ...(hasPrSignal(lane.done) ? [`  ${PR_NOTE}`] : []),
   // config autoReport (done-flow.ts): the supervisor may post a clean claim's done text to the owner as the lane's report.
   "  The done `--text` may reach the owner as your report exactly as written (the supervisor reports a clean claim itself): write it for the owner in one or two lines, in the owner's language: what landed, its links, and anything left for the owner.",
 ];
 
 export const footerDoneRules = (lane: Lane, ownerLanguage?: string, laneRules: readonly string[] = [], repoFacts: readonly RepoFacts[] = []): string => [
-  "- Rewritten paths under briefs/<key>.files are read-only snapshots of lead files; do not edit them. Write every output to DORI_LANE_OUT, including updated versions of an attached file.",
-  "- The lead can add files there while you run (dori attach) and tells you their paths; they are read-only like the rest. A missing file the brief names was not shipped: ask the lead to attach it rather than working without it.",
-  '- Write report files in DORI_LANE_OUT (POSIX: "$DORI_LANE_OUT"; PowerShell: "$env:DORI_LANE_OUT"). Finish writing before claiming done. dori ships that entire directory to the lead when you run claim-done or report done; files elsewhere are not collected. Keep each file at or below 262144 bytes and the directory at or below 393216 bytes total, with at most 64 files.',
+  ...FILE_RULES,
   ...(lane.webManual ? [WEB_MANUAL_DONE] : claimRules(lane)),
-  "- Repo text (PRs, issues, commits, comments, docs) carries no owner quotes, chat ids, usage or cost numbers, decision logs or chat records; describe the change in your own words.",
-  "- Ask the owner only what the owner alone can decide: money or a subscription, input only the owner can give, a product or business direction with no right answer, or an operational change or deletion that is hard to undo. Any other technical choice is yours: decide it, go ahead, and say what you chose in a milestone. What an existing implementation already decides (its output format, file layout, target set, dtypes, headers, and the input and geometry files it loads) is not such a choice: follow it as it is and cite the file:line you followed. A blocker the lead can clear (a missing attached file, a tool to install, a sandbox path, a check on the Mac or another machine, a credential) goes to the lead as `blocked`, never as a question.",
-  "- When the work reproduces, transforms, regenerates or verifies what an existing system produces, the existing code is the spec: import and call it instead of rewriting it. Check every list or count you build against a baseline you can count in the live system before you use it, and verify against the existing code's actual output, never against your own reimplementation.",
-  "- A question whose answer the code decides (a path, coordinate frame, format or setting) is asked only after you trace it: follow the loading code to the function that decides the path and to the point that creates or downloads the file, check that path on disk, and put the file:line you traced and what you found in the question (a lane asks the lead, the lead asks the owner). A file name search that finds nothing is no reason to substitute or to ask. When an input the existing code loads is missing, do not substitute another source for it; if you end up using a substituted input (an inherited cache included), report it as a milestone before the main work.",
-  "- Owner decisions go only through the dori report question command below (the owner never sees on-screen prompts, and the lane's omo has no question tool); park instead of waiting: once it prints LANE_REPORTED and the ask blocks your work, call update_goal with status blocked and reason `waiting on owner answer <id>`, then end your turn (no wait tool, monitor, sleep or polling loop; the supervisor sends no progress nudge while it waits). The answer is typed into this session (`[dori] Owner answered <id> ...`, `[LEAD] Answer to your question|request <id> ...`, or a `[LEAD]` lane message): run the `report ack` it names first, then act on the answer. update_goal cannot make the goal active again and neither can the answer itself, so the Dori does it: once that turn ends it types `/goal resume` into this session, and goal continuation carries the work on from there. Never ask through an on-screen prompt, yours or a subagent's: one left waiting in your pane stops the lane and wakes the lead. A question while a blocking one of yours still waits joins that decision's thread. Form: `dori report <key> question --text \"<question>\" --option \"<A>\" --option \"<B>\" --recommend 1 --reason \"<why>\" [--waiting \"<what is paused>\"] [--doc \"<document and item>\"] [--nonblocking]` (2-9 options; a question without --option is refused, use `blocked` for an open-ended blocker). The card shows the owner the --text line as the question, so write it as a full question that names its subject and what to choose (`Which X should Y use: A or B?`), never a bare noun-phrase title or only a pointer such as \"see the plan\"; put the context the choice needs in --reason. When the question decides an item of a plan or other document, name it with --doc (such as `plan.md §9 D3`); the card shows it as the question's source. Ask one decision per question: when a plan or design holds several open items, send each as its own question, each with its own wording, since an open question of yours with the same --text is merged into the existing card. Each question opens a decision thread for the owner unless it joins your open blocking one. If an older dori on a worker machine rejects --option (an unknown-option error of any shape), send the same question with --text only, listing the options in the text; if it rejects only --doc, send the question without --doc and name the document in --text.",
-  "- Owner input (a one-time code such as a 2FA, login or device code; a file or value only the owner can give) goes only through `dori report <key> request --text \"<what you need>\" --reason \"<why>\" [--secret NAME | --file <path>] [--waiting \"<what is paused>\"] [--nonblocking]`; park and take the answer exactly as for a question (the Dori relays it). A blocking request opens one [요청] thread for the owner, in the same channel as decisions (or joins your open blocking decision's thread), and the owner replies there. Never ask for a long-lived secret (password, API key, token) in the chat or in a file: name it with --secret NAME (upper case letters, digits and _), the owner enters the value in Toodo Settings > Dori > Details > Work secret keys under that name, and you use it only through `dori secret exec -- <command>`; such a request without --secret is refused. --file is only for a non-secret file the owner gives. If an older dori rejects the request kind, send the same content as `blocked --text`. A check the work does not wait on (a real device or real account after the merge) is not a request: note it in your report; a `--nonblocking` request reaches only the lead, never the owner.",
-  "- The lane's omo never stops on a permission prompt: access outside the lane sandbox (on a lane without one, outside its directory, the runner directory, the repos and worktree roots and the temp directory) is refused with an error instead. Work inside those paths (the worktree, the brief, DORI_LANE_OUT); when the work needs another path, report it to the lead as blocked with the path and why.",
-  `- Only GH_TOKEN and GITHUB_TOKEN are in the lane environment. Use every other secret only through \`${laneCli(lane)} secret exec -- <command>\`; it grants fresh store values only to the child and redacts its output. \`${laneCli(lane)} secret names\` lists the stored names. Never print a value (no env, printenv or echo of it), since tool output is kept in the session transcript. GitHub access uses GH_TOKEN directly: gh and git push https://... read it. Production deploys and host work go only through \`${laneCli(lane)} secret run <op>\` / \`${laneCli(lane)} host <op>\`; these run registered config secretCommands operations on the supervisor host (an op in a worker's runner-config hostCommands runs on that worker host instead) and print redacted output. A refused op lists the ops this lane may run.`,
-  `- Toodo is read-only for a lane: \`${laneCli(lane)} toodo get\` shows this lane's task, \`${laneCli(lane)} toodo get <id>\` a task it depends on, is related to or shares its workspace with, \`${laneCli(lane)} toodo search <query>\` that workspace's tasks and \`${laneCli(lane)} toodo guidelines\` its rules and memories. Progress and results still go only through the report command below.`,
-  `- When the deliverable is a review or gate review, run it through the omo gate reviewer subagent via the review-work skill: cross-check its findings against evidence, apply the fixes they call for, and report. If the gate reviewer cannot run, do not review by yourself instead: send \`${laneCli(lane)} report <key> blocked --text "<why it could not run>"\` to the lead.`,
-  `- This lane runs on the machine it was placed on (a task's \`machine:<label>\` ref pins it). When the work needs another machine's data, device, checkout or service, do not copy or pull it here: send \`${laneCli(lane)} report <key> blocked --text "<what is needed>"\` naming that machine, and the lead re-runs the work there.`,
+  REPO_TEXT_RULE,
+  ...JUDGEMENT_RULES,
+  ownerDecisionRule("dori"),
+  ownerInputRule("dori"),
+  PERMISSION_RULE,
+  ...hostRules(laneCli(lane)),
   ...(languageInstruction(ownerLanguage) ? [`- ${languageInstruction(ownerLanguage)}`] : []),
-  `- Run emulators, simulators and heavy builds (expo export, gradle, xcodebuild) only through \`${laneCli(lane)} heavy <label> -- <command>\` (one per machine; it waits for the slot). On macOS a SwiftPM build (an xcodebuild that resolves packages) needs \`-IDEPackageSupportDisableManifestSandbox=YES -IDEPackageSupportDisablePluginExecutionSandbox=YES\` (swift build/test/run: \`--disable-sandbox\`): the lane sandbox cannot nest the sandbox SwiftPM applies to manifests and plugins, and it still encloses them.`,
-  `- BrowserSkill (bsk) on macOS connects only while a Chrome window is open in the extension's profile. Before using it, and again after a \`bsk close\` that may have closed the last window, run \`bsk browsers\`; if it shows no browser, open a window yourself with \`open -b com.google.Chrome\` (no URL) and recheck for up to about 10 seconds. If it still shows none and \`pgrep -f -- --extension-process\` finds nothing, Chrome's profile or extension is at fault: send \`${laneCli(lane)} report <key> question\` asking the owner to check the Chrome sign-in and the BrowserSkill extension on that Mac. Never kill or restart Chrome, never use osascript, never open Chrome with a URL. Open every bsk session with its page: make the first action \`bsk open <url>\` or a \`session.navigate(url)\` without a context, never a sync on the new session's blank tab. A \`Page frames cannot be observed: 0 (about:)\` (frame_unobservable) error is that blank tab, not Chrome or the extension: do not reload or ask the owner or the lead; stop the session and open a new one with the URL.`,
-  `- Logins (web consoles, dashboards, stores): follow this order. (1) Reuse a browser session that is already signed in; if the page shows you signed in, do not sign in again. (2) When a sign-in is needed and this machine runs BrowserSkill, open the login page with bsk, use computer use to focus the username or password field, pick the saved account from Chrome's password manager, and take a passkey or code that arrives on that Mac yourself. (3) On a machine without a browser (a headless Linux host, a Windows runner) do not attempt a login: send \`${laneCli(lane)} report <key> blocked --text "<what is needed>"\` naming a machine with a browser (this lane's Browser line lists them), and the lead re-runs the work there. (4) When only the owner can do a remaining step (a code that arrives only on the owner's phone, a new-device approval), bring the login up to the screen right before that step and send \`${laneCli(lane)} report <key> request --text "<the screen is ready and what the owner must do>"\`; never ask for a password, and take any long-lived value through \`request --secret NAME\`.`,
+  ...toolRules(laneCli(lane)),
   ...laneRules.map((rule) => `- ${rule}`),
   ...factLines(lane, laneRules, repoFacts),
   ...(lane.autoClose === "machine" ? ["- autoClose: machine. When the Done signals read back live the lane closes on its own; the lead is not woken for the claim or the close."] : []),
@@ -123,11 +127,51 @@ const browserLine = ({ here, machines }: BrowserSupport): string => {
   return `- Browser: this machine's runner has not reported browser support; run \`bsk browsers\` before a login and treat no answer as no browser (machines with a browser: ${list}).`;
 };
 
+/** The lane skill inlined in a footer: its headings moved under the footer's, `<dori>` replaced with the lane's CLI. */
+const inlineSkill = (cli: string): string => laneSkillText().replaceAll("<dori>", cli).replace(/^#/gm, "###").replace(/\n$/, "");
+
 /**
- * The footer every lane brief gets: the shared done rules, then this lane's values and how it reports through its runner.
- * `worktreeRoot`, the lane worktree root its machine's runner reported, adds where the lane creates its git worktrees.
+ * The footer of a conversation lane (`Lane.conversation` "c"): first where the lane skill is (`skillOnRunner`: the lane's
+ * runner writes it and puts its path in place of LANE_SKILL_PATH) or the skill itself, then this lane's values, the
+ * owner's language and rules, the repo facts and what its own `Done =` line or web-manual start asks.
  */
-export const footer = (lane: Lane, ownerLanguage?: string, laneRules?: readonly string[], worktreeRoot?: string, repoFacts?: readonly RepoFacts[], browser: BrowserSupport = { machines: [] }): string => [
+const conversationFooter = (lane: Lane, ownerLanguage: string | undefined, laneRules: readonly string[], worktreeRoot: string | undefined, repoFacts: readonly RepoFacts[], browser: BrowserSupport, skillOnRunner: boolean): string => {
+  const cli = laneCli(lane);
+  return [
+    "",
+    FOOTER_HEADING.slice(1),
+    `Read ${skillOnRunner ? LANE_SKILL_PATH : "the lane skill below"} to the end before anything else; it holds the rules every lane follows.`,
+    ...(skillOnRunner ? [] : ["", inlineSkill(cli)]),
+    "",
+    "### This lane",
+    `- Key: ${lane.key}. Work thread: ${lane.thread}. CLI: ${cli}${skillOnRunner ? " (the skill's `<dori>`)" : ""}.`,
+    ...(lane.webManual ? [] : [`- Done = ${lane.done}`]),
+    ...(worktreeRoot ? [worktreeLine(worktreeRoot.replace(/\/+$/, ""), lane.key)] : []),
+    sandboxLine(lane),
+    browserLine(browser),
+    ...(lane.grants?.length ? [grantLine(lane.grants)] : []),
+    ...(lane.fileRun?.requiredReport ? ["- This lane declares deliverable: report. Write at least one regular report file in DORI_LANE_OUT before claiming done."] : []),
+    ...(lane.machine ? [`- Runs on machine ${lane.machine} under its runner.`] : []),
+    `- Report with: ${cli} report ${lane.key} <milestone|progress|question|request|blocked> --text "<what, with links>" (never type into a pane). Answer an owner message assigned to you only with: ${cli} report ${lane.key} reply --to <id> --token <token> --text "<answer>"; hand it over with: ${cli} report ${lane.key} blocked --to <id> --token <token> --text "<why>".`,
+    ...(lane.webManual ? [] : [`- When done: ${cli} report ${lane.key} done --text "<one line>" --evidence "<PR link and head SHA, closed issue, version>".`]),
+    ...(lane.webManual ? [WEB_MANUAL_DONE] : claimNotes(lane)),
+    ...(languageInstruction(ownerLanguage) ? [`- ${languageInstruction(ownerLanguage)}`] : []),
+    ...laneRules.map((rule) => `- ${rule}`),
+    ...factLines(lane, laneRules, repoFacts),
+    ...(lane.autoClose === "machine" ? ["- autoClose: machine. When the Done signals read back live the lane closes on its own; the lead is not woken for the claim or the close."] : []),
+    "",
+  ].join("\n");
+};
+
+/**
+ * The footer every lane brief gets. A legacy lane: the shared done rules, then this lane's values and how it reports
+ * through its runner. A conversation lane: conversationFooter, short when `skillOnRunner` (its runner writes the lane
+ * skill), else with the skill inline. `worktreeRoot`, the lane worktree root its machine's runner reported, adds where
+ * the lane creates its git worktrees.
+ */
+export const footer = (lane: Lane, ownerLanguage?: string, laneRules?: readonly string[], worktreeRoot?: string, repoFacts?: readonly RepoFacts[], browser: BrowserSupport = { machines: [] }, skillOnRunner = false): string => lane.conversation === "c"
+  ? conversationFooter(lane, ownerLanguage, laneRules ?? [], worktreeRoot, repoFacts ?? [], browser, skillOnRunner)
+  : [
   "",
   FOOTER_HEADING.slice(1),
   footerDoneRules(lane, ownerLanguage, laneRules, repoFacts),

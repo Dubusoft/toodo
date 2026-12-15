@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 
-import { laneModel } from "./config.ts";
+import { laneKeyMatches, laneModel } from "./config.ts";
+import { laneConversationMode } from "./lane-conversation.ts";
+import { ToodoMcp } from "./toodo-client.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { LaneOpsError, machineRunner, type StartInput } from "./lane-ops.ts";
 import { startLaneTask } from "./lane-toodo.ts";
@@ -229,6 +231,8 @@ export const validatePlacement = async (deps: FlowDeps, input: LaunchInput, cwd:
 export const prepareLeadLaneBrief = async (deps: FlowDeps, lane: Lane, runId?: string, existing = false, rendered?: { readonly text: string; readonly policy: LanePolicy }): Promise<{
   readonly briefText: string; readonly files: LaneBriefFiles; readonly notes: readonly string[];
   readonly autoClose?: Lane["autoClose"]; readonly ghIssue?: string; readonly sources: readonly string[];
+  /** A conversation lane whose runner announces the feature now: its footer points at the skill that runner writes. */
+  readonly skillOnRunner: boolean;
 }> => {
   let body: string;
   if (rendered) body = rendered.text;
@@ -253,9 +257,11 @@ export const prepareLeadLaneBrief = async (deps: FlowDeps, lane: Lane, runId?: s
     here: (deps.runnerBrowser ?? ((label) => runnerBrowser(deps.config.stateDir, label)))(machineRunner(lane.machine)),
     machines: (deps.browserMachines ?? (() => browserMachines(deps.config.stateDir)))(),
   };
+  // A conversation lane on a runner without the feature (a relaunch onto an older runner) keeps its mode and gets the skill inline.
+  const skillOnRunner = lane.conversation === "c" && await deps.ops.laneAnswerSupported(lane.machine);
   // A failed read leaves a repo out: the owner's rules then stand as configured.
   const repoFacts = (await Promise.all(doneRepos(lane.done).map((repo) => readRepoFacts(deps.run, repo, deps.config.ciMergeBase).catch(() => undefined)))).filter((f): f is RepoFacts => f !== undefined);
-  const briefText = `${body.replace(/\s*$/, "")}\n${footer(forFooter, deps.config.ownerLanguage, deps.config.laneRules, worktreeRoot, repoFacts, browser)}`;
+  const briefText = `${body.replace(/\s*$/, "")}\n${footer(forFooter, deps.config.ownerLanguage, deps.config.laneRules, worktreeRoot, repoFacts, browser, skillOnRunner)}`;
   const prepare = (allowed?: readonly string[]) => {
     const { files, notes, sources, skipped } = prepareLaneBrief({
       key: lane.key, stateDir: deps.config.stateDir, briefText, rawBriefText: body, requiredReport, runId: forFooter.fileRun.id, ...(allowed ? { allowed } : {}),
@@ -267,15 +273,15 @@ export const prepareLeadLaneBrief = async (deps: FlowDeps, lane: Lane, runId?: s
     return { briefText: told, files, notes, sources };
   };
   try {
-    if (!existing) return { ...prepare(), autoClose, ghIssue };
+    if (!existing) return { ...prepare(), autoClose, ghIssue, skillOnRunner };
     const pinned = readLaneAttachmentPin(deps.config.stateDir, lane.key);
     try {
-      return { ...prepare(pinned), autoClose, ghIssue };
+      return { ...prepare(pinned), autoClose, ghIssue, skillOnRunner };
     } catch (e) {
       // Attachments that no longer pass the safety checks must not keep a running lane from coming back.
       if (!(e instanceof LaneFileError) || pinned.length === 0) throw e;
       const bare = prepare([]);
-      return { ...bare, notes: [`LANE_FILES_SKIPPED ${lane.key}: relaunched without attachments (${e.message})`, ...bare.notes], autoClose, ghIssue };
+      return { ...bare, notes: [`LANE_FILES_SKIPPED ${lane.key}: relaunched without attachments (${e.message})`, ...bare.notes], autoClose, ghIssue, skillOnRunner };
     }
   } catch (e) {
     if (e instanceof LaneFileError) throw new LaunchError(e.message);
@@ -463,6 +469,17 @@ const commitLaunched = async (deps: FlowDeps, lane: Lane, existing: Lane | undef
 };
 
 /**
+ * The conversation mode of a fresh lane (lane-conversation.ts): asked of the Toodo server and the lane's runner only for a
+ * key config `laneConversation` names. A failed probe leaves the lane legacy.
+ */
+const firstConversation = async (deps: FlowDeps, input: LaunchInput): Promise<Lane["conversation"]> => {
+  if (!laneKeyMatches(deps.config.laneConversation, input.key)) return undefined;
+  const probe = deps.toodoCapabilities ?? (() => new ToodoMcp(deps.tunables.toodoWriter).capabilities());
+  const capabilities = await probe().catch(() => undefined);
+  return laneConversationMode(deps.config, input.key, capabilities, await deps.ops.laneAnswerSupported(input.machine));
+};
+
+/**
  * Starts a lane through its runner (`lane.start`): the lane is reserved (paused, with a token), its brief gets the
  * footer, and the runner opens the pane (a new tab, or the checked target pane), runs the agent from its own profile
  * (`sandboxed` for a sandboxed lane), and confirms the startup. The returned pane is recorded on the lane.
@@ -481,12 +498,17 @@ export const launchLane = async (deps: FlowDeps, input: LaunchInput, existing?: 
   if (webManual && !sandbox) throw new LaunchError(`LAUNCH_MANUAL_UNSANDBOXED ${input.key}: a web-manual lane runs only sandboxed (${choice.skipped ?? "no sandbox"})`);
   if (webManual && input.session !== undefined) throw new LaunchError(`LAUNCH_MANUAL_SESSION ${input.key}: a web-manual lane never resumes a saved session`);
   if (input.grants?.length && !sandbox) throw new LaunchError(`LAUNCH_GRANT_REFUSED ${input.key}: --grant needs a sandboxed lane (${choice.skipped ?? "no sandbox"})`);
+  // Decided once, at the lane's first launch; a relaunch keeps what its lane records, whatever its runner can do now.
+  const conversation = existing ? existing.conversation : webManual ? undefined : await firstConversation(deps, input);
   // All attachment reads and declaration validation precede reservations and brief writes.
-  const prepared = await prepareLeadLaneBrief(deps, {
+  const briefLane: Lane = {
     ...(existing ?? {}), key: input.key, title: input.title, thread: input.thread ?? "none",
     brief: launchBrief(deps.config.stateDir, input), done: input.done, openedAt: existing?.openedAt ?? iso(deps.clock), ...(input.machine ? { machine: input.machine } : {}),
     ...(sandbox ? { sandbox: true as const } : {}), ...(input.grants?.length ? { grants: input.grants } : {}),
-  }, undefined, Boolean(existing), input.kind === "task" ? { text: input.briefText, policy: input.policy } : undefined);
+    ...(conversation ? { conversation } : {}),
+  };
+  const rendered = input.kind === "task" ? { text: input.briefText, policy: input.policy } : undefined;
+  let prepared = await prepareLeadLaneBrief(deps, briefLane, undefined, Boolean(existing), rendered);
   if (sandbox && !input.machine) await checkLocalSandbox(deps, input.key);
   const notes = [...prepared.notes, ...(choice.skipped ? [`SANDBOX_SKIPPED ${input.key}: ${choice.skipped}`] : [])];
   // Without --cwd the start names none, local or remote: the lane's runner starts it in its own directory
@@ -501,12 +523,20 @@ export const launchLane = async (deps: FlowDeps, input: LaunchInput, existing?: 
     ...(!existing ? { fileRun: prepared.files.run } : {}),
     reportVia: "cli" as const, // every lane reports through its runner; an old-footer lane moves onto dori report when recovery relaunches it
     ...(sandbox ? { sandbox: true as const } : {}), ...(input.grants?.length ? { grants: input.grants } : {}), model, mode,
+    ...(conversation ? { conversation } : {}),
   };
   const token = existing ? undefined : randomUUID();
   if (token) draft = await reserveLane(deps, input, draft, token);
   const progress: LaunchProgress = { started: false, proposalPersisted: false };
   const cmdId = `lane-start:${input.key}:${deps.clock.now()}`;
   try {
+    // Checked again at dispatch: a runner that lost the feature since gets no field it does not know. A first launch is
+    // then legacy for good; a relaunch stays a conversation lane with the skill inline. The file run stays the same.
+    if (prepared.skillOnRunner && !(await deps.ops.laneAnswerSupported(input.machine))) {
+      // Set, not omitted: the reservation already recorded the mode, and the commit spreads the draft over it.
+      if (!existing) draft = { ...draft, conversation: undefined };
+      prepared = await prepareLeadLaneBrief(deps, { ...briefLane, conversation: draft.conversation }, prepared.files.run.id, Boolean(existing), rendered);
+    }
     const brief = prepared.briefText;
     if (existing) await persistRecoveryProposal(deps, input, existing, draft, prepared, cmdId, progress);
     // Only a fresh launch decides what recovery may ship again; it lives where no lane can write.
@@ -524,6 +554,7 @@ export const launchLane = async (deps: FlowDeps, input: LaunchInput, existing?: 
       ...(input.machine ? { machine: input.machine } : { heavySlots: deps.config.heavySlots, heavyMaxLoad: deps.config.heavyMaxLoad }),
       ...(input.session !== undefined ? { session: input.session } : {}),
       ...(input.grants?.length ? { grants: input.grants } : {}),
+      ...(prepared.skillOnRunner ? { conversation: "c" as const } : {}),
     };
     let result;
     try {

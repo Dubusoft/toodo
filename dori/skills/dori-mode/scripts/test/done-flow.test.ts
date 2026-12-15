@@ -1306,3 +1306,21 @@ test("a DAG read that fails is logged and does not stop the close", async () => 
     expect(logged.mock.calls.map((c) => String(c[0]))).toContain("TOODO_LANE_DAG_ATTACH_FAILED demo-lane: runner went away");
   } finally { logged.mockRestore(); }
 });
+
+test("a conversation lane's clean claim with a PR is auto-reported whatever its done text's language", async () => {
+  livePane();
+  const { posts, post } = recordingPost();
+  const green = greenPrLane({ state: "OPEN", base: "dev" });
+  const all = { autoReport: "all" } as const;
+  const cBound: Lane = { ...green.bound, conversation: "c" };
+  await green.deps(T0).registry.write(cBound);
+  await claimDone(reporting(green.deps(T0), post, all), cBound, "https://github.com/acme/app/pull/7 green", undefined, "Fixed it");
+  expect(await watchTick(reporting(green.deps(T0), post, all))).toEqual(["LANE_DONE_AUTO_REPORTED demo-lane w:p1 https://github.com/acme/app/pull/7 green | verified: pr=#7 head=ccccccc checks=green conflict=no sig=ok report=m-1"]);
+  expect(posts).toEqual([{ key: "demo-lane", text: "Fixed it" }]);
+});
+
+test("a conversation lane's clean claim with no PR is never auto-reported: it wakes the lead", async () => {
+  const { posts, post } = recordingPost();
+  expect(await claimAp(post, KO_TEXT, { ap: { ...reportedAp, conversation: "c" } })).toEqual([URGENT_CLAIM]);
+  expect(posts).toEqual([]);
+});

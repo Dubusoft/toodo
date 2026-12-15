@@ -29,6 +29,7 @@ import { OUTCOME_LINE_MAX, recordReported } from "./lane-outcomes.ts";
 import { type AutoReportPost, openAsks, QUIET_REPORT, writtenIn } from "./auto-report.ts";
 import { latestChecks, type RollupCheck } from "./check-rollup.ts";
 import { attachLaneDag, type LaneTaskWriter, recordLaneTransition } from "./lane-toodo.ts";
+import type { ToodoCapabilities } from "./toodo-client.ts";
 
 export type FlowDeps = {
   readonly manualLaneEnded?: (end: ManualLaneEnd, cause: "owner" | "exited") => void;
@@ -57,6 +58,8 @@ export type FlowDeps = {
   readonly browserMachines?: () => readonly string[];
   /** The checkouts runner `label` last reported (declared, then detected); absent reads the hub's runners table. */
   readonly runnerCheckouts?: (label: string) => readonly WorkspaceEntry[];
+  /** What the Toodo server's tools take (a launch decides a conversation lane on it); absent probes tunables.toodoWriter. */
+  readonly toodoCapabilities?: () => Promise<ToodoCapabilities>;
   readonly signalIo?: SignalIo;
   /** The operation rows; absent opens the configured store per call. */
   readonly operations?: OperationStore;
@@ -769,13 +772,17 @@ const preverifyClaim = async (deps: FlowDeps, lane: Lane): Promise<{ readonly sn
  * Whether the supervisor reports a claim to the owner itself (auto-report.ts) instead of waking the lead: config
  * `autoReport` covers the lane (`all`, or `autopilot` and an autopilot launch attempt names it; never a review lane),
  * the preverify snapshot is clean, the lane has no objection on record and nothing open for the lead (openAsks), and its
- * done text is written in the owner's language. Anything else stays an urgent LANE_DONE_CLAIMED.
+ * done text is written in the owner's language. A conversation lane's claim (`conversation: "c"`), whose report is a
+ * fixed sentence that never carries its text (auto-report.ts conversationReportText), needs a claimed PR instead of
+ * that text. Anything else stays an urgent LANE_DONE_CLAIMED.
  */
 const autoReportable = async (deps: FlowDeps, lane: Lane, claim: Claim, clean: boolean): Promise<boolean> => {
   const scope = deps.config.autoReport;
-  if (scope === "off" || lane.review || !clean || lane.objection || !claim.text) return false;
+  if (scope === "off" || lane.review || !clean || lane.objection) return false;
+  const reportable = lane.conversation === "c" ? Boolean(claim.pulls?.length) : Boolean(claim.text && writtenIn(claim.text, deps.config.ownerLanguage));
+  if (!reportable) return false;
   if (scope === "autopilot" && !(await withOperations(deps, async (store) => laneAttempt(store, lane.key) !== undefined))) return false;
-  return writtenIn(claim.text, deps.config.ownerLanguage) && !openAsks(deps.config.stateDir, lane.key).length;
+  return !openAsks(deps.config.stateDir, lane.key).length;
 };
 
 /**

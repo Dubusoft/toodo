@@ -43,6 +43,11 @@ export type RunnerCall = {
   ): Promise<CallResult<CommandResults[T]>>;
   query<T extends QueryType>(label: string, type: T, body: Omit<QueryBodies[T], "qid">, opts?: { readonly timeoutMs?: number }): Promise<QueryResults[T]>;
   connected(label: string): boolean;
+  /**
+   * Whether the label's live connection announced LANE_ANSWER_FEATURE now (a launch decides a conversation lane on it);
+   * absent on a call with no view of live connections, which never launches one.
+   */
+  laneAnswerSupported?(label: string): boolean | Promise<boolean>;
 };
 
 export const CALL_TIMEOUT_MS = 30_000;

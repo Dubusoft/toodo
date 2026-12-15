@@ -129,7 +129,7 @@ export const runnerEffects = (deps: {
   "lane.git": async (command) => laneGitEffect(deps.run, command.body, deps.worktreeRoot?.()),
   "lane.recover": async (command) => {
     if (command.body.files) checkLaneFilesBody(command.body.key, command.body);
-    return deps.lanes.recover(command.body.key, command.body.session, command.body.briefText, command.body.files);
+    return deps.lanes.recover(command.body.key, command.body.session, command.body.briefText, command.body.files, command.body.conversation);
   },
   "lane.observe": async (command) => deps.lanes.observe(command.body.key),
   "wait.check": waitCheckEffect({ run: deps.run, publish: effectPublish }),

@@ -222,10 +222,15 @@ const startAgain = async (deps: FlowDeps, lane: Lane, stored: RecoveryLane, sess
  */
 const runnerRecover = async (deps: FlowDeps, lane: Lane, stored: RecoveryLane, session: string | undefined,
   prepared: Awaited<ReturnType<typeof prepareLeadLaneBrief>>, cmdId: string, prior: Lane): Promise<Relaunched> => {
+  // Checked again at dispatch: a conversation lane whose runner lost the feature since gets the skill inline instead
+  // (same file run), and the runner no field it does not know.
+  const sent = prepared.skillOnRunner && !(await deps.ops.laneAnswerSupported(stored.machine))
+    ? await prepareLeadLaneBrief(deps, stored, prepared.files.run.id, true)
+    : prepared;
   let r;
   try {
-    r = await deps.ops.recover(stored, { briefText: prepared.briefText, files: prepared.files, cmdId,
-      ...(session !== undefined ? { session } : {}) });
+    r = await deps.ops.recover(stored, { briefText: sent.briefText, files: sent.files, cmdId,
+      ...(session !== undefined ? { session } : {}), ...(sent.skillOnRunner ? { conversation: "c" as const } : {}) });
   } catch (error) {
     if (unknownToRunner(error)) {
       await restoreFileProposal(deps, lane.key, prepared.files.run.id, prior);

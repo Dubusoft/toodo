@@ -279,7 +279,7 @@ test("a version 9 database is migrated to 10 by openStateDb: new tables, lane_re
   const path = join(state.dir, SQLITE_FILE);
   // Given a version 9 database whose operations, lane_reports (before file_receipt) and lane_messages were made on first use.
   await storedAt(path, "9", `DROP TABLE decisions; DROP TABLE waits; DROP TABLE review_jobs; DROP TABLE launch_slots; DROP TABLE kv;
-    DROP TABLE operations; DROP TABLE lane_reports; DROP TABLE lane_messages;
+    DROP TABLE operations; DROP TABLE lane_reports; DROP TABLE lane_messages; DROP TABLE owner_questions;
     CREATE TABLE operations (
       id TEXT PRIMARY KEY, lane TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL, detail TEXT NOT NULL,
       data TEXT, attempts INTEGER NOT NULL, at INTEGER NOT NULL, updated_at INTEGER NOT NULL) WITHOUT ROWID;
@@ -301,7 +301,7 @@ test("a version 9 database is migrated to 10 by openStateDb: new tables, lane_re
     // token (11), and the old row is kept.
     first = shape(db);
     expect(first.version).toBe(String(SCHEMA_VERSION));
-    for (const table of ["decisions", "waits", "review_jobs", "launch_slots", "kv", "operations", "lane_reports", "lane_messages"]) {
+    for (const table of ["decisions", "waits", "review_jobs", "launch_slots", "kv", "operations", "lane_reports", "lane_messages", "owner_questions"]) {
       expect(db.query("SELECT 1 AS hit FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)).toEqual({ hit: 1 });
     }
     expect(hasColumn(db, "lane_reports", "file_receipt")).toBe(true);

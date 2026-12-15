@@ -339,8 +339,9 @@ const bullet = (text: string): string => `- ${text.trim().replace(/\n/g, "\n  ")
 
 /**
  * The lane brief for a ready contract: the task's title and description as written, its criteria, dependencies,
- * other refs, the workspace guidelines, and the execution contract. `dori launch` appends the common lane footer
- * (reporting, Done, worktree rules), so the brief does not repeat it. `mergeBase` is the configured one and `ownBase`
+ * other refs, the workspace guidelines, and the execution contract. `dori launch` appends the lane footer (reporting,
+ * Done, worktree rules, or for a conversation lane a pointer to the lane skill that holds them), so the brief does not
+ * repeat it. `mergeBase` is the configured one and `ownBase`
  * the repo's own base: a contract on the repo's default branch (a repo without the merge base), one on a feature base
  * (the owner merges its PR) and one without CI each get a line saying so.
  */

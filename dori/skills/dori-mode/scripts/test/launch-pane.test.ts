@@ -3,6 +3,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 import { footer, footerDoneRules, laneCli } from "../src/launch-footer.ts";
+import { LANE_SKILL_PATH } from "../src/lane-skill.ts";
 import { laneBriefPath, LaunchError, launchLane, parseLaneTask, type TaskLaunch, SandboxRefusal, STARTUP_POLL_MS, STARTUP_POLLS, startupLine, validateLaunch } from "../src/launch.ts";
 import { defaultWorktreeBase } from "../src/launch-service.ts";
 import { LaneOpsError, laneOps, type StartInput } from "../src/lane-ops.ts";
@@ -89,6 +90,71 @@ test("a sandboxed local lane reaches the runner as lane.start with agentProfile 
   expect(stored?.status).toBeUndefined();
   expect(stored?.launchReservation).toBeUndefined();
   expect(calls[0]?.body.files).toEqual({ run: stored!.fileRun, tree: { directories: [], files: [] }, references: [] });
+});
+
+/** deps for a key `laneConversation` names, on a Toodo server that has every capability; `probes` counts its probes. */
+const talkDeps = () => {
+  const base = deps();
+  const probes: string[] = [];
+  return { probes, d: { ...base, config: { ...base.config, laneConversation: ["pane-*"] },
+    toodoCapabilities: async () => { probes.push("probe"); return { effectKey: true, statusLine: true, takeIds: true }; } } };
+};
+
+test("a first launch is a conversation lane only when its key, the server and its runner's live feature agree, and records it", async () => {
+  const { d, probes } = talkDeps();
+  world.laneAnswer = true;
+  const r = await launchLane(d, input({ cwd: wt }));
+  expect(starts()[0]?.conversation).toBe("c");
+  expect(starts()[0]?.briefText).toContain(`\nRead ${LANE_SKILL_PATH} to the end before anything else`);
+  expect(r.lane.conversation).toBe("c");
+  expect((await d.registry.read("pane-lane"))?.conversation).toBe("c");
+  expect(probes).toHaveLength(1);
+  // A key the config does not name is never probed; a runner without the feature, or a server without a capability, makes a legacy lane.
+  const legacy = async (key: string, patch: Partial<typeof d>) => {
+    const l = await launchLane({ ...d, ...patch }, input({ key, cwd: wt }));
+    const start = starts().at(-1)!;
+    expect(start, key).not.toHaveProperty("conversation");
+    expect(start.briefText, key).not.toContain(LANE_SKILL_PATH);
+    expect(start.briefText, key).toContain("- Owner decisions go only through the dori report question command below");
+    expect(l.lane.conversation, key).toBeUndefined();
+  };
+  await legacy("other-lane", {});
+  expect(probes).toHaveLength(1);
+  await legacy("pane-no-take", { toodoCapabilities: async () => ({ effectKey: true, statusLine: true, takeIds: false }) });
+  await legacy("pane-probe-fails", { toodoCapabilities: async () => { throw new Error("down"); } });
+  world.laneAnswer = false;
+  await legacy("pane-old-runner", {});
+});
+
+test("a runner that loses the feature before dispatch launches a first lane legacy, with no unknown field", async () => {
+  const { d } = talkDeps();
+  const answers = [true, true];
+  const r = await launchLane({ ...d, ops: { ...d.ops, laneAnswerSupported: async () => answers.shift() ?? false } }, input({ cwd: wt }));
+  expect(starts()[0]).not.toHaveProperty("conversation");
+  expect(starts()[0]?.briefText).not.toContain(LANE_SKILL_PATH);
+  expect(starts()[0]?.briefText).toContain("- Owner decisions go only through the dori report question command below");
+  expect(r.lane.conversation).toBeUndefined();
+  expect((await d.registry.read("pane-lane"))?.conversation).toBeUndefined();
+});
+
+test("a conversation lane relaunched onto a runner without the feature keeps its mode and gets the lane skill inline", async () => {
+  const { d, probes } = talkDeps();
+  await writeBrief();
+  const talk: Lane = { key: "pane-lane", title: "t", thread: "none", brief: join(state.dir, "brief.md"), done: "closed acme/app#3", openedAt: "x", cwd: wt, reportVia: "cli", runner: "local", conversation: "c" };
+  await d.registry.write(talk);
+  world.laneAnswer = false;
+  const r = await launchLane({ ...d, config: { ...d.config, laneConversation: [] } }, relaunch(), talk);
+  expect(starts()[0]).not.toHaveProperty("conversation");
+  expect(starts()[0]?.briefText).toContain("Read the lane skill below to the end before anything else");
+  expect(starts()[0]?.briefText).toContain("dori report <key> reply --to <id> --token <token> --text");
+  expect(r.lane.conversation).toBe("c");
+  expect((await d.registry.read("pane-lane"))?.conversation).toBe("c");
+  // Back on a runner with the feature, it points at the skill that runner writes again.
+  world.laneAnswer = true;
+  await launchLane(d, relaunch(), (await d.registry.read("pane-lane"))!);
+  expect(starts()[1]?.conversation).toBe("c");
+  expect(starts()[1]?.briefText).toContain(LANE_SKILL_PATH);
+  expect(probes).toEqual([]);
 });
 
 test("--mode mass-ulw opens with massLaunchKeywords and records the mode; the default is ulw", async () => {

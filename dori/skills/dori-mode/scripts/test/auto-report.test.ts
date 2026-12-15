@@ -103,3 +103,20 @@ test("the auto report attaches lane review files, names any file the Toodo serve
   expect(posts).toEqual([{ thread_id: 7, body: `[report]\n${report}\nNot attached: huge.mp4`, handles: [], attachments: [2, 3] }]);
   expect(attached).toEqual([{ task_id: 12, attachments: [5, 6] }]);
 });
+
+test("a conversation lane's auto report is one fixed sentence from its title and PR links, never the claim text", async () => {
+  const state = withState();
+  cleanups.push(state.done);
+  const landed: string[] = [];
+  const toodo: ReportPostDeps["toodo"] = async (_target, text) => { landed.push(text); return { message: "toodo:32", target: "toodo:thread/7" }; };
+  const cLane: Lane = { ...lane, conversation: "c" };
+  const cClaim = { ...claim, pulls: [{ repo: "acme/app", number: 1, sha: "abc1234" }, { repo: "acme/web", number: 9, sha: "def5678" }] };
+  expect(await poster(state.dir, toodo)(cLane, cClaim)).toBe("toodo:32");
+  const english = autoReportPoster({ config: { stateDir: state.dir }, toodo, now: () => T0, home: "/home/test", language: () => "English" });
+  await english(cLane, cClaim);
+  expect(landed).toEqual([
+    "로그인 버그: 수정안을 올렸습니다 (https://github.com/acme/app/pull/1, https://github.com/acme/web/pull/9). 병합 전입니다.",
+    "로그인 버그: the fix is up (https://github.com/acme/app/pull/1, https://github.com/acme/web/pull/9). Not merged yet.",
+  ]);
+  for (const text of landed) expect(text).not.toContain(claim.text);
+});

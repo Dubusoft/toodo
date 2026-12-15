@@ -553,6 +553,11 @@ const COMMAND_SCHEMAS = {
      * or session and its agent waits idle for the owner; the runner keeps the mark and steers it never.
      */
     webManual: opt("bool"),
+    /**
+     * Sent only as `c`, and only to a runner whose live hello announced LANE_ANSWER_FEATURE: a conversation lane. The
+     * runner writes `<runnerDir>/lane-skill.md` from its bundle and names it in the footer (runner/lane-files.ts).
+     */
+    conversation: opt({ enum: ["c"] }),
   }),
   /** Since proto 3: take the existing pane `pane` as lane `key`; issues a token file. */
   "lane.adopt": cmd({ key: req("string"), pane: req("string"), cwd: opt("string"), mode: req("string"), model: req("string") }),
@@ -566,6 +571,8 @@ const COMMAND_SCHEMAS = {
    */
   "lane.recover": cmd({
     key: req("string"), session: opt("string"), briefText: opt("string"), files: opt({ object: LANE_BRIEF_FILES }),
+    /** As for `lane.start`, with `briefText` only. */
+    conversation: opt({ enum: ["c"] }),
   }),
   /** Since proto 7: add `tree` to the running lane's input directory, in place, under a fresh `a<NNNN>` group. */
   "lane.attach": cmd({ key: req("string"), tree: req({ object: LANE_FILE_TREE }) }),
