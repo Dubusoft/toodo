@@ -448,7 +448,7 @@ export function FormCard({ message, state }: { message: ChatMessage; state: Chat
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
         {closed ? (
-          <Badge variant={toneBadges.neutral} icon={<Lock aria-hidden />} label={t.closed} />
+          <Badge variant={toneBadges.neutral} icon={<Lock aria-hidden className="size-3 shrink-0" />} label={t.closed} />
         ) : (
           state.submitted !== null && <Badge variant={toneBadges.success} label={t.submitted} />
         )}
