@@ -105,7 +105,7 @@ function dependencyPath(source: string, target: string) {
   return path!.getAttribute("d")!;
 }
 
-/** The endpoints and rounding control points in a routed path, in drawing order. */
+/** The endpoints and curve control points in a routed path, in drawing order. */
 const pathPoints = (path: string) => Array.from(path.matchAll(/(-?[\d.]+),(-?[\d.]+)/g), ([, x, y]) => ({
   x: Number(x), y: Number(y),
 }));
@@ -438,7 +438,7 @@ describe("LaneDag", () => {
     for (const edge of [edges[3], edges[4]]) {
       expect(edge.querySelector("path")).toHaveStyle({ stroke: "var(--foreground)", strokeWidth: "2.5", strokeDasharray: "5" });
     }
-    expect(dependencyPath("a", "b")).toMatch(/^M [\d.,]+ L [\d.,]+$/);
+    expect(dependencyPath("a", "b")).toMatch(/^M [\d.,]+ C [\d.,]+ [\d.,]+ [\d.,]+$/);
     // No arrow stands between the waves' labels; the labels themselves still render.
     expect(document.querySelector("[data-wave-order]")).toBeNull();
     expect(screen.getByText("Wave 2 · 0/2")).toBeInTheDocument();
@@ -462,7 +462,7 @@ describe("LaneDag", () => {
     ]);
   });
 
-  it("routes a rounded edge that skips a wave through a row gap without entering either intermediate card", () => {
+  it("routes a curved edge that skips a wave through a row gap without entering either intermediate card", () => {
     const run = {
       ...releasing,
       nodes: [...releasing.nodes.filter(({ id }) => id !== "ship"),
@@ -472,12 +472,13 @@ describe("LaneDag", () => {
     render(<LaneDag dag={{ at: Date.now(), runs: [run] }} />);
 
     const path = dependencyPath("lower", "skip");
-    expect(path).toContain(" Q ");
+    expect(path).toContain(" C ");
     const points = pathPoints(path);
     const upper = placed(box("build-a")!);
     const lower = placed(box("build-b")!);
     const segments = points.slice(1).map((end, i) => ({ start: points[i], end }));
-    const crossing = segments.find(({ start, end }) => start.x < upper.x && end.x > upper.x + upper.width);
+    // The straight line across the intermediate column runs from face to face, where the curves beside it end.
+    const crossing = segments.find(({ start, end }) => start.x <= upper.x && end.x >= upper.x + upper.width);
     expect(crossing).toBeDefined();
     expect(crossing?.start.y).toBe(crossing?.end.y);
     expect(crossing?.start.y).toBeGreaterThan(upper.y + upper.height);
@@ -489,6 +490,21 @@ describe("LaneDag", () => {
         expect(overlaps).toBe(false);
       }
     }
+  });
+
+  it("draws every dependency path without a Q, H, or V command", () => {
+    const skipping = {
+      ...releasing,
+      nodes: [...releasing.nodes, step("lower", "completed"), step("skip", "pending", ["lower"])],
+      waves: [["scan", "lower"], ["build-a", "build-b"], ["ship", "skip"]],
+    };
+    // Listed out of wave order, the dependency leads back from the later column to the earlier one.
+    const reversed = { ...probe, runId: "dag_9", name: "Reversed", waves: [["b"], ["a"]] };
+    render(<LaneDag dag={{ at: Date.now(), runs: [probe, skipping, reversed] }} />);
+
+    const paths = Array.from(document.querySelectorAll(".react-flow__edge-path"), (path) => path.getAttribute("d"));
+    expect(paths).toHaveLength(7);
+    for (const path of paths) expect(path).not.toMatch(/[QHV]/i);
   });
 
   it("orders a later column by mean predecessor row, keeping ties and steps without predecessors stable", () => {

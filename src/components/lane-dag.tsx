@@ -137,7 +137,7 @@ const MAX_GRAPH_HEIGHT = 480;
 /**
  * The handles React Flow uses to link edges to a step `height` pixels tall without measuring its box. Each step
  * draws the same zero-size handles (`pointHandle`) for when React Flow measures them again. They sit at the middle
- * of each side, but the drawn edges use the ports and turns laid out along those sides by `routeEdges`.
+ * of each side, but the drawn edges start and end at the ports `routeEdges` spreads along those sides.
  */
 const stepHandles = (height: number) => [
   { type: "target" as const, position: Position.Left, x: 0, y: height / 2, width: 0, height: 0 },
@@ -156,7 +156,15 @@ const edgeStyle = { strokeWidth: 2 };
 const activeArrow = { ...arrow, color: "var(--foreground)" };
 const runningEdgeStyle = { stroke: "var(--foreground)", strokeWidth: 2.5, strokeDasharray: 5 };
 const doneEdgeStyle = { stroke: "var(--foreground)", strokeWidth: 2 };
-type RoutedEdge = Edge<{ points: readonly XYPosition[] }, "dependency">;
+/**
+ * A dependency as `routeEdges` lays it out at zoom 1: from the port `start` on its source's right side to the port
+ * `end` on its target's left side, along the cubic curves of its `legs` and straight lines between them. A leg's
+ * curve runs from `from` to `to`, on the card edges that bound its gap, with both control points at its channel `x`.
+ */
+type RoutedEdge = Edge<
+  { start: XYPosition; end: XYPosition; legs: readonly { x: number; from: XYPosition; to: XYPosition }[] },
+  "dependency"
+>;
 
 /** The step states omo names; a step in any other state is drawn as unknown. */
 type StepState = "pending" | "blocked" | "scheduled" | "running" | "completed" | "failed" | "cancelled" | "skipped";
@@ -833,8 +841,11 @@ type StepPlacement = { node: StepNode; column: number };
 type ChannelLeg = { from: number; to: number; x: number };
 
 /**
- * Lays each dependency's ports and turns out at zoom 1. Edges turn vertically only outside columns and cross
- * intermediate columns horizontally, at a clear port height or in the space between or below rows.
+ * Lays each dependency's ports and curves out at zoom 1. An edge changes height only in the gaps between columns,
+ * along one cubic curve per gap: the curve starts and ends level on the card edges that bound the gap, and both its
+ * control points lie on the edge's own channel inside the gap, so that it never enters a card. Edges cross
+ * intermediate columns along a straight horizontal line, at a clear port height or in the space between or below
+ * rows. An edge between adjacent columns is a single curve from port to port.
  */
 function routeEdges(
   steps: ReadonlyMap<string, StepPlacement>,
@@ -909,28 +920,44 @@ function routeEdges(
     channels[gap].push(leg);
     return leg;
   };
-  const legs = routes.map(({ source, target, start, end, travel }) => ({
+  const reserved = routes.map(({ source, target, start, end, travel }) => ({
     departure: reserve(source.column + 1, start.y, travel),
     arrival: reserve(target.column, travel, end.y),
   }));
   const first = steps.values().next().value?.node.position.x ?? 0;
+  // The card edges that bound each gap. Before the first column and after the last, the gap is `RUN_INSET` wide.
+  const sides = (gap: number) => {
+    const right = first + gap * (STEP_WIDTH + WAVE_GAP);
+    if (gap === 0) return { left: right - RUN_INSET, right };
+    const left = right - WAVE_GAP;
+    return { left, right: gap === columnSizes.length ? left + RUN_INSET : right };
+  };
   for (const [gap, channel] of channels.entries()) {
     const direction = (leg: ChannelLeg) => Math.sign(leg.to - leg.from);
     channel.sort((a, b) => direction(b) - direction(a) || direction(a) * (b.from - a.from || b.to - a.to));
-    const right = first + gap * (STEP_WIDTH + WAVE_GAP);
-    const last = gap === columnSizes.length;
-    const leftBound = gap === 0 ? first - RUN_INSET : right - WAVE_GAP + (last ? 0 : 16);
-    const rightBound = gap === 0 ? first : right - (last ? WAVE_GAP - RUN_INSET : 16);
+    const { left, right } = sides(gap);
+    const inset = gap === 0 || gap === columnSizes.length ? 0 : 16;
+    const leftBound = left + inset;
+    const rightBound = right - inset;
     channel.forEach((leg, i) => {
       leg.x = leftBound + (rightBound - leftBound) * (i + 1) / (channel.length + 1);
     });
   }
   return routes.map(({ id, source, target, start, end, travel }, i) => {
-    const { departure, arrival } = legs[i];
-    const points = [start];
-    if (departure) points.push({ x: departure.x, y: departure.from }, { x: departure.x, y: travel });
-    if (arrival) points.push({ x: arrival.x, y: travel }, { x: arrival.x, y: arrival.to });
-    points.push(end);
+    const { departure, arrival } = reserved[i];
+    // A curve starts where the path is and ends where the path goes on from: a departure crosses its gap toward a
+    // later column, or turns back to the side it left when a dependency listed out of wave order leads to an earlier
+    // one, and an arrival comes in from either side to the target's port. An edge between adjacent columns is one
+    // curve from port to port, its control points halfway when the ports are level, which draws it straight.
+    const forward = target.column > source.column;
+    const exit = { x: sides(source.column + 1)[forward ? "right" : "left"], y: travel };
+    const entry = { x: sides(target.column)[forward ? "left" : "right"], y: travel };
+    const legs = target.column === source.column + 1
+      ? [{ x: departure?.x ?? (start.x + end.x) / 2, from: start, to: end }]
+      : [
+        ...(departure ? [{ x: departure.x, from: start, to: exit }] : []),
+        ...(arrival ? [{ x: arrival.x, from: entry, to: end }] : []),
+      ];
     const state = source.node.data.step.state;
     const running = state === "running";
     const done = state === "completed";
@@ -942,25 +969,32 @@ function routeEdges(
       animated: running && !still,
       markerEnd: running || done ? activeArrow : arrow,
       style: running ? runningEdgeStyle : done ? doneEdgeStyle : edgeStyle,
-      data: { points },
+      data: { start, end, legs },
     };
   });
 }
 
-/** Draws the routed points with corners rounded by up to six pixels, without overrunning either segment. */
+/**
+ * Draws a routed edge: a move to its start, then for each leg a straight line to where the leg starts and one cubic
+ * curve with both control points at the leg's channel, then a straight line to its end. A line is left out where the
+ * path is already at its point, so an edge between adjacent columns is a single curve. Each curve leaves and meets
+ * the card edges level, so the edge enters its target horizontally, under its arrowhead.
+ */
 function DependencyEdge({ id, data, markerEnd, style }: EdgeProps<RoutedEdge>) {
   if (data === undefined) return null;
-  const { points } = data;
-  const path = points.map(({ x, y }, i) => {
-    if (i === 0) return `M ${x},${y}`;
-    if (i === points.length - 1) return `L ${x},${y}`;
-    const before = points[i - 1];
-    const after = points[i + 1];
-    const radius = Math.min(6, Math.hypot(x - before.x, y - before.y) / 2, Math.hypot(x - after.x, y - after.y) / 2);
-    const toward = (point: XYPosition) => `${x + Math.sign(point.x - x) * radius},${y + Math.sign(point.y - y) * radius}`;
-    return `L ${toward(before)} Q ${x},${y} ${toward(after)}`;
-  }).join(" ");
-  return <BaseEdge id={id} path={path} markerEnd={markerEnd} style={style} />;
+  const { start, end, legs } = data;
+  const path = [`M ${start.x},${start.y}`];
+  let here = start;
+  const lineTo = ({ x, y }: XYPosition) => {
+    if (x !== here.x || y !== here.y) path.push(`L ${x},${y}`);
+  };
+  for (const { x, from, to } of legs) {
+    lineTo(from);
+    path.push(`C ${x},${from.y} ${x},${to.y} ${to.x},${to.y}`);
+    here = to;
+  }
+  lineTo(end);
+  return <BaseEdge id={id} path={path.join(" ")} markerEnd={markerEnd} style={style} />;
 }
 
 /**
@@ -976,7 +1010,7 @@ function DependencyEdge({ id, data, markerEnd, style }: EdgeProps<RoutedEdge>) {
  * each wave with how many of its steps are completed, out of how many, marks the label of each wave a running or paused
  * run is working on (`RunColumns`), and says the order of the waves: one thin arrow at each boundary between two waves
  * of a run, and none before the first (`WaveView`). An edge leads into each step from each step it depends on, from
- * evenly spaced ports along the one's right side to ports along the other's left. Edges turn in the gaps between
+ * evenly spaced ports along the one's right side to ports along the other's left. Edges curve in the gaps between
  * columns and cross any intervening column horizontally where there is room between or below its boxes. The edges
  * out of a completed step are solid and stand out, and those out of a running step are dashed and, unless the user
  * asks for less motion, move. What a step runs after is said in its box's title and the screen reader's list too.
