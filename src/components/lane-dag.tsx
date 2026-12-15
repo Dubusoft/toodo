@@ -20,7 +20,10 @@ import {
 } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { ButtonGroup } from "@astryxdesign/core/ButtonGroup";
-import { Handle, MarkerType, Position, ReactFlow, useReactFlow, useStore, type Edge, type Node, type NodeProps } from "@xyflow/react";
+import {
+  BaseEdge, Handle, MarkerType, Position, ReactFlow, useReactFlow, useStore,
+  type Edge, type EdgeProps, type Node, type NodeProps, type XYPosition,
+} from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { IconButton } from "@/components/button";
 import { headingToggle, MaximizeButton, usePanelControl, type PanelControl } from "@/components/lane-view";
@@ -134,11 +137,9 @@ const MIN_GRAPH_HEIGHT = 96;
 const MAX_GRAPH_HEIGHT = 480;
 
 /**
- * Where edges meet a step `height` pixels tall: the middle of its left side, where they come in, and of its right side,
- * where they leave. Given with each step's size, they let React Flow draw the edges without measuring the steps, and
- * keep the edges in place while each new snapshot draws the graph again. Each step also draws them as handles of no
- * size (`pointHandle`): React Flow measures a step's handles again whenever it observes the step, and finds them at
- * the same points.
+ * The handles React Flow uses to link edges to a step `height` pixels tall without measuring its box. Each step
+ * draws the same zero-size handles (`pointHandle`) for when React Flow measures them again. They sit at the middle
+ * of each side, but the drawn edges use the ports and turns laid out along those sides by `routeEdges`.
  */
 const stepHandles = (height: number) => [
   { type: "target" as const, position: Position.Left, x: 0, y: height / 2, width: 0, height: 0 },
@@ -146,10 +147,13 @@ const stepHandles = (height: number) => [
 ];
 const pointHandle = { width: 0, height: 0, minWidth: 0, minHeight: 0, border: 0 };
 
-const arrow = { type: MarkerType.ArrowClosed };
+/** Both arrowheads stay the same size, independent of the stroke, and span about 11 pixels at zoom 1. */
+const arrow = { type: MarkerType.ArrowClosed, markerUnits: "userSpaceOnUse", width: 25, height: 25 };
+const edgeStyle = { strokeWidth: 2 };
 /** The edges into a running step stand out, as the timeline's chain of a selected task does. */
-const activeArrow = { type: MarkerType.ArrowClosed, color: "var(--foreground)" };
-const activeEdgeStyle = { stroke: "var(--foreground)", strokeWidth: 1.5 };
+const activeArrow = { ...arrow, color: "var(--foreground)" };
+const activeEdgeStyle = { stroke: "var(--foreground)", strokeWidth: 2.5 };
+type RoutedEdge = Edge<{ points: readonly XYPosition[] }, "dependency">;
 
 /** The step states omo names; a step in any other state is drawn as unknown. */
 type StepState = "pending" | "blocked" | "scheduled" | "running" | "completed" | "failed" | "cancelled" | "skipped";
@@ -310,7 +314,7 @@ type RunLayout = {
 type GraphLayout = {
   readonly key: string;
   readonly nodes: (RunNode | WaveNode | StepNode | SubagentsNode | SubagentNode)[];
-  readonly edges: Edge[];
+  readonly edges: RoutedEdge[];
   readonly runs: readonly RunLayout[];
   readonly subagents: readonly SubagentData[];
   readonly focus: number | null;
@@ -771,6 +775,25 @@ function columnsOf(run: SupervisorDagRun): RunColumns {
   const waves = columns.length;
   const unplaced = run.nodes.filter((step) => !placed.has(step.id));
   if (unplaced.length > 0) columns.push(unplaced);
+  const rows = new Map<string, number>();
+  for (const [x, column] of columns.entries()) {
+    if (x > 0) {
+      const ranked = column.map((step) => {
+        const predecessors = step.dependsOn.flatMap((id) => {
+          const row = rows.get(id);
+          return row === undefined ? [] : [row];
+        });
+        return {
+          step,
+          mean: predecessors.length
+            ? predecessors.reduce((sum, row) => sum + row, 0) / predecessors.length
+            : Infinity,
+        };
+      });
+      columns[x] = ranked.sort((a, b) => a.mean - b.mean).map(({ step }) => step);
+    }
+    columns[x].forEach((step, row) => rows.set(step.id, row));
+  }
   const indexes = Array.from({ length: waves }, (_, x) => x);
   const running = indexes.filter((x) => columns[x].some((step) => step.state === "running"));
   const at = indexes.find((x) => columns[x].some((step) => !settledStates.has(step.state)));
@@ -805,19 +828,153 @@ function runTopOf(
   return RUN_INSET + RUN_LABEL_HEIGHT + (Math.max(1, ...lines) - 1) * STEP_LINE_HEIGHT;
 }
 
+type StepPlacement = { node: StepNode; column: number };
+type ChannelLeg = { from: number; to: number; x: number };
+
+/**
+ * Lays each dependency's ports and turns out at zoom 1. Edges turn vertically only outside columns and cross
+ * intermediate columns horizontally, at a clear port height or in the space between or below rows.
+ */
+function routeEdges(
+  steps: ReadonlyMap<string, StepPlacement>,
+  run: SupervisorDagRun,
+  layout: { index: number; columnSizes: readonly number[]; top: number; height: number; stepHeight: number; still: boolean },
+): RoutedEdge[] {
+  const { index, columnSizes, top, height, stepHeight, still } = layout;
+  const routes = run.nodes.flatMap((step) => {
+    const target = steps.get(step.id);
+    if (target === undefined) return [];
+    return step.dependsOn.flatMap((id) => {
+      const source = steps.get(id);
+      if (source === undefined) return [];
+      const start = { x: source.node.position.x + STEP_WIDTH, y: source.node.position.y };
+      const end = { ...target.node.position };
+      return { id: `${index}:${id}->${step.id}`, source, target, start, end, travel: start.y };
+    });
+  });
+  for (const face of ["source", "target"] as const) {
+    const other = face === "source" ? "target" : "source";
+    const groups = new Map<StepPlacement, typeof routes>();
+    for (const route of routes) {
+      const card = route[face];
+      if (!groups.has(card)) groups.set(card, []);
+      groups.get(card)?.push(route);
+    }
+    for (const group of groups.values()) {
+      group.sort((a, b) => a[other].node.position.y - b[other].node.position.y);
+      group.forEach((route, i) => {
+        const port = face === "source" ? route.start : route.end;
+        port.y += stepHeight * (i + 1) / (group.length + 1);
+      });
+    }
+  }
+
+  const pitch = stepHeight + ROW_GAP;
+  const rowBottom = (row: number) => top + row * pitch + stepHeight;
+  const bandHeight = (row: number) => Math.min(ROW_GAP, height - rowBottom(row));
+  const bands = new Map<number, typeof routes>();
+  for (const route of routes) {
+    const { source, target, start, end } = route;
+    const distance = target.column - source.column;
+    route.travel = end.y;
+    if (distance === 1) continue;
+    // If a snapshot lists a dependency out of wave order, cross below or between the endpoint columns too.
+    const crossed = distance > 1
+      ? columnSizes.slice(source.column + 1, target.column)
+      : columnSizes.slice(target.column, source.column + 1);
+    const count = Math.max(...crossed);
+    const clear = (y: number) => y >= rowBottom(count - 1) + 2;
+    if (distance > 1 && (clear(start.y) || clear(end.y))) {
+      route.travel = clear(start.y) ? start.y : end.y;
+      continue;
+    }
+    const middle = (start.y + end.y) / 2;
+    const row = Math.max(0, Math.min(count - 1, Math.round((middle - rowBottom(0) - ROW_GAP / 2) / pitch)));
+    if (!bands.has(row)) bands.set(row, []);
+    bands.get(row)?.push(route);
+  }
+  for (const [row, group] of bands) {
+    // Keep the tracks in the middle half of the band so even the widest stroke clears the boxes.
+    const room = bandHeight(row);
+    group.forEach((route, i) => {
+      route.travel = rowBottom(row) + room * (1 / 4 + (i + 1) / (2 * (group.length + 1)));
+    });
+  }
+
+  const channels = Array.from({ length: columnSizes.length + 1 }, (): ChannelLeg[] => []);
+  const reserve = (gap: number, from: number, to: number) => {
+    if (from === to) return undefined;
+    const leg = { from, to, x: 0 };
+    channels[gap].push(leg);
+    return leg;
+  };
+  const legs = routes.map(({ source, target, start, end, travel }) => ({
+    departure: reserve(source.column + 1, start.y, travel),
+    arrival: reserve(target.column, travel, end.y),
+  }));
+  const first = steps.values().next().value?.node.position.x ?? 0;
+  for (const [gap, channel] of channels.entries()) {
+    const direction = (leg: ChannelLeg) => Math.sign(leg.to - leg.from);
+    channel.sort((a, b) => direction(b) - direction(a) || direction(a) * (b.from - a.from || b.to - a.to));
+    const right = first + gap * (STEP_WIDTH + WAVE_GAP);
+    const last = gap === columnSizes.length;
+    const leftBound = gap === 0 ? first - RUN_INSET : right - WAVE_GAP + (last ? 0 : 16);
+    const rightBound = gap === 0 ? first : right - (last ? WAVE_GAP - RUN_INSET : 16);
+    channel.forEach((leg, i) => {
+      leg.x = leftBound + (rightBound - leftBound) * (i + 1) / (channel.length + 1);
+    });
+  }
+  return routes.map(({ id, source, target, start, end, travel }, i) => {
+    const { departure, arrival } = legs[i];
+    const points = [start];
+    if (departure) points.push({ x: departure.x, y: departure.from }, { x: departure.x, y: travel });
+    if (arrival) points.push({ x: arrival.x, y: travel }, { x: arrival.x, y: arrival.to });
+    points.push(end);
+    const running = target.node.data.step.state === "running";
+    return {
+      id,
+      type: "dependency",
+      source: source.node.id,
+      target: target.node.id,
+      animated: running && !still,
+      markerEnd: running ? activeArrow : arrow,
+      style: running ? activeEdgeStyle : edgeStyle,
+      data: { points },
+    };
+  });
+}
+
+/** Draws the routed points with corners rounded by up to six pixels, without overrunning either segment. */
+function DependencyEdge({ id, data, markerEnd, style }: EdgeProps<RoutedEdge>) {
+  if (data === undefined) return null;
+  const { points } = data;
+  const path = points.map(({ x, y }, i) => {
+    if (i === 0) return `M ${x},${y}`;
+    if (i === points.length - 1) return `L ${x},${y}`;
+    const before = points[i - 1];
+    const after = points[i + 1];
+    const radius = Math.min(6, Math.hypot(x - before.x, y - before.y) / 2, Math.hypot(x - after.x, y - after.y) / 2);
+    const toward = (point: XYPosition) => `${x + Math.sign(point.x - x) * radius},${y + Math.sign(point.y - y) * radius}`;
+    return `L ${toward(before)} Q ${x},${y} ${toward(after)}`;
+  }).join(" ");
+  return <BaseEdge id={id} path={path} markerEnd={markerEnd} style={style} />;
+}
+
 /**
  * Lays the lane's `runs` out left to right, oldest first, each in a box with a row at its top that says its name,
  * status, and progress, and after them its subagents, `tasks`, in a box with a row at its top that says how many of
  * them run, out of how many: each row is wrapped to its box's width, and as tall in every box as the label with the
  * most lines needs (`runTopOf`). Inside its box a run is laid out left to right too: a column for each wave, in order,
- * then a column of the steps no wave names. A column is one box wide and stacks its steps one above another in the
- * column's order, its boxes `ROW_GAP` apart, so that an edge into a step crosses no other box of its wave. Each column
+ * then a column of the steps no wave names. A column is one box wide and stacks its steps `ROW_GAP` apart. After the
+ * first column, steps follow the mean row of their predecessors in earlier columns, with ties and steps without
+ * such predecessors keeping their wave order and the latter coming last (`columnsOf`). Each column
  * starts `WAVE_GAP` after the one before it ends, and its first step right below the row of the waves' labels, so
  * that every column starts where the others do, however many steps it has. The row above the columns labels
  * each wave with how many of its steps are completed, out of how many, marks the label of each wave a running or paused
  * run is working on (`RunColumns`), and says the order of the waves: one thin arrow at each boundary between two waves
  * of a run, and none before the first (`WaveView`). An edge leads into each step from each step it depends on, from
- * the middle of the one's right side to the middle of the other's left, across the room between their waves; the edges
+ * evenly spaced ports along the one's right side to ports along the other's left. Edges turn in the gaps between
+ * columns and cross any intervening column horizontally where there is room between or below its boxes. The edges
  * into a running step stand out and, unless the user asks for less motion, move. What a step runs after is said in its
  * box's title and the screen reader's list too. Nothing joins the steps of a wave, which run side by side, nor two
  * runs' boxes: omo reports no run as depending on another (`SupervisorDagRun`), and runs may go on side by side. A
@@ -841,6 +998,7 @@ function layoutGraph(
   t: DagMessages,
   s: SubagentMessages,
   measure: TextMeasure,
+  still: boolean,
 ): GraphLayout {
   const sorted = runs.map(columnsOf);
   // The graph's rows: the most steps any column has, a run with no steps yet keeping the room of one, so that its box
@@ -882,9 +1040,8 @@ function layoutGraph(
   const framed = sorted.some(({ waves }) => waves > 0);
   const top = runTop + (framed ? WAVE_INSET + WAVE_LABEL_HEIGHT : 0);
   const height = top + rows * (stepHeight + ROW_GAP) - ROW_GAP + (framed ? WAVE_INSET : 0) + RUN_INSET;
-  const still = lessMotion();
   const nodes: GraphLayout["nodes"] = [];
-  const edges: Edge[] = [];
+  const edges: RoutedEdge[] = [];
   const laid: RunLayout[] = [];
   let origin = 0;
   for (const [r, { byId, columns, waves, active }] of sorted.entries()) {
@@ -943,9 +1100,10 @@ function layoutGraph(
     });
     // Each column's steps stand one above another from its top, right below the waves' labels, whatever the other
     // columns hold.
+    const steps = new Map<string, StepPlacement>();
     const stepNodes = columns.flatMap((column, x) =>
-      column.map(
-        (step, i): StepNode => ({
+      column.map((step, i) => {
+        const node: StepNode = {
           id: stepNodeId(r, step.id),
           type: "step",
           position: { x: inset + left(x), y: top + i * (stepHeight + ROW_GAP) },
@@ -954,27 +1112,15 @@ function layoutGraph(
           height: stepHeight,
           measured: { width: STEP_WIDTH, height: stepHeight },
           handles,
-        }),
-      ),
-    );
-    nodes.push(runBox, ...waveNodes, ...stepNodes);
-    edges.push(
-      ...run.nodes.flatMap((step) => {
-        const running = step.state === "running";
-        return step.dependsOn
-          .filter((id) => byId.has(id))
-          .map(
-            (id): Edge => ({
-              id: `${r}:${id}->${step.id}`,
-              source: stepNodeId(r, id),
-              target: stepNodeId(r, step.id),
-              animated: running && !still,
-              markerEnd: running ? activeArrow : arrow,
-              style: running ? activeEdgeStyle : undefined,
-            }),
-          );
+        };
+        steps.set(step.id, { node, column: x });
+        return node;
       }),
     );
+    nodes.push(runBox, ...waveNodes, ...stepNodes);
+    edges.push(...routeEdges(steps, run, {
+      index: r, columnSizes: columns.map((column) => column.length), top, height, stepHeight, still,
+    }));
     laid.push({ run, name, steps: stepNodes.map((node) => node.data), waves, active });
     origin += width + RUN_GAP;
   }
@@ -1031,6 +1177,7 @@ function layoutGraph(
 }
 
 const nodeTypes = { run: RunView, step: StepView, wave: WaveView, subagents: SubagentsView, subagent: SubagentView };
+const edgeTypes = { dependency: DependencyEdge };
 
 /**
  * The box of a step, or of a subagent, in parts that read apart: its name, the first line of which a subagent's box
@@ -1043,8 +1190,9 @@ const nodeTypes = { run: RunView, step: StepView, wave: WaveView, subagents: Sub
  * line and how far the step has got are short and keep to a line each, cut short to the box only were they wider than
  * it, the state line before its time. The output is cut at `outputLines` lines, ending with an ellipsis. The box's
  * title says it all, the full output too, the runner in one line (`Runner.text`), what the step runs after (`after`),
- * and `error`, why it failed. A dimmed box is faded, so that the steps still running stand out. The box fills the node
- * React Flow places it in, a step's with the points the graph's edges meet it at (`handles`).
+ * and `error`, why it failed. Every box paints the card color beneath its tint. A dimmed step fades its tint and
+ * contents, but not the card beneath them, so that the steps still running stand out without edges showing through.
+ * The box fills the node React Flow places it in, and a step includes the handles React Flow uses to link edges.
  */
 function StepBox({
   state,
@@ -1081,15 +1229,10 @@ function StepBox({
   const title = [name, stateLine(detail, duration), runner?.text ?? null, meta, after, output ?? null, error ?? null]
     .filter((line) => line !== null)
     .join("\n");
-  return (
+  const appearance = (
     <div
-      data-state={state}
-      title={title}
       className={cn(
-        // React Flow takes pointer events from a node that can be neither selected nor dragged, as none of the graph's
-        // can: the box takes them back, so that its title shows when the pointer rests on it. A drag on it still pans.
-        "pointer-events-auto",
-        "flex size-full flex-col justify-center rounded-md border bg-card px-2 py-1 text-xs text-foreground",
+        "flex size-full flex-col justify-center rounded-md border px-2 py-1 text-xs text-foreground",
         look.box,
         dimmed && "opacity-60",
       )}
@@ -1142,6 +1285,18 @@ function StepBox({
         </span>
       )}
       {handles && <Handle type="source" position={Position.Right} isConnectable={false} style={pointHandle} />}
+    </div>
+  );
+  return (
+    <div
+      data-state={state}
+      data-dimmed={dimmed || undefined}
+      title={title}
+      // React Flow takes pointer events from these nodes. The box takes them back so its title shows on hover
+      // and a drag on it still pans.
+      className="pointer-events-auto size-full rounded-md bg-card"
+    >
+      {appearance}
     </div>
   );
 }
@@ -1487,6 +1642,7 @@ function LaneGraph({ layout, fill }: { layout: GraphLayout; fill: boolean }) {
             nodes={layout.nodes}
             edges={layout.edges}
             nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
             // Arrowheads take the line color (`--xy-edge-stroke`) instead of a fixed light gray.
             defaultMarkerColor={null}
             width={width}
@@ -1588,7 +1744,7 @@ export function LaneDag({ dag, fill = false }: { dag: SupervisorLaneDag; fill?: 
   const now = useNow();
   const control = usePanelControl();
   const measure = useTextMeasure();
-  const layout = layoutGraph(dag.runs.map(shownRun), dag.tasks ?? [], now, t, s, measure);
+  const layout = layoutGraph(dag.runs.map(shownRun), dag.tasks ?? [], now, t, s, measure, lessMotion());
   const focused = layout.focus === null ? null : layout.runs[layout.focus];
   return (
     <div

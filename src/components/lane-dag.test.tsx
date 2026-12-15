@@ -98,6 +98,18 @@ function placed(element: Element) {
   return { x: Number(x), y: Number(y), width: Number.parseFloat(node.style.width), height: Number.parseFloat(node.style.height) };
 }
 
+/** The visible path of the dependency from `source` to `target` in the first run. */
+function dependencyPath(source: string, target: string) {
+  const path = document.querySelector(`.react-flow__edge[data-id="0:${source}->${target}"] .react-flow__edge-path`);
+  expect(path).toBeInTheDocument();
+  return path!.getAttribute("d")!;
+}
+
+/** The endpoints and rounding control points in a routed path, in drawing order. */
+const pathPoints = (path: string) => Array.from(path.matchAll(/(-?[\d.]+),(-?[\d.]+)/g), ([, x, y]) => ({
+  x: Number(x), y: Number(y),
+}));
+
 /** What the screen reader's list of the run named `run` says of each of its steps. */
 const stepsOf = (run: string) =>
   within(screen.getByRole("list", { name: `Steps of ${run}` }))
@@ -305,9 +317,21 @@ describe("LaneDag", () => {
     render(<LaneDag dag={{ at: Date.now(), runs: [overlapping] }} />);
 
     expect(screen.getByText("Wave 1 · 1/1")).toHaveAttribute("data-done", "true");
-    expect(box("scan")).toHaveClass("opacity-60");
+    expect(box("scan")).toHaveAttribute("data-dimmed", "true");
+    expect(box("scan")?.firstElementChild).toHaveClass("opacity-60");
     expect(screen.getByText("Wave 2 · 1/2")).not.toHaveAttribute("data-done");
-    expect(box("g")).not.toHaveClass("opacity-60");
+    expect(box("g")).not.toHaveAttribute("data-dimmed");
+    expect(box("g")?.firstElementChild).not.toHaveClass("opacity-60");
+  });
+
+  it("keeps an opaque card beneath the dimmed step's tint and contents", () => {
+    render(<LaneDag dag={{ at: Date.now(), runs: [overlapping] }} />);
+
+    const card = box("scan")!;
+    expect(card).toHaveAttribute("data-dimmed", "true");
+    expect(card).toHaveClass("bg-card");
+    expect(Array.from(card.classList).some((name) => name.includes("opacity-"))).toBe(false);
+    expect(card.firstElementChild).toHaveClass("opacity-60");
   });
 
   it("sets apart no wave of a run that has ended, nor dims its steps", () => {
@@ -316,7 +340,8 @@ describe("LaneDag", () => {
     expect(screen.queryByText(/^Waves? [\d, ]+ of \d+$/)).not.toBeInTheDocument();
     expect(document.querySelector("[data-current]")).toBeNull();
     expect(screen.getByText("Wave 2 · 1/1")).toHaveAttribute("data-wave", "1");
-    expect(box("b")).not.toHaveClass("opacity-60");
+    expect(box("b")).not.toHaveAttribute("data-dimmed");
+    expect(box("b")?.firstElementChild).not.toHaveClass("opacity-60");
   });
 
   it("starts every column's steps at its top, right below the waves' labels, however many steps it has", () => {
@@ -378,6 +403,9 @@ describe("LaneDag", () => {
     ]);
     expect(edges[1].querySelector("path")).toHaveStyle({ stroke: "var(--foreground)" });
     expect(edges[3].querySelector("path")).not.toHaveStyle({ stroke: "var(--foreground)" });
+    expect(edges[0].querySelector("path")).toHaveStyle({ strokeWidth: "2" });
+    expect(edges[1].querySelector("path")).toHaveStyle({ strokeWidth: "2.5" });
+    expect(dependencyPath("a", "b")).toMatch(/^M [\d.,]+ L [\d.,]+$/);
     // Runs of two waves and of three: one arrow and two, none before a run's first wave nor between the runs' boxes,
     // each titled with the wave the one it leads to runs after.
     const arrows = Array.from(document.querySelectorAll<HTMLElement>("[data-wave-order]"));
@@ -394,6 +422,75 @@ describe("LaneDag", () => {
       left: `${-(third.x - (second.x + second.width)) / 2}px`,
       top: screen.getByText("Wave 3 · 0/1").style.top,
     });
+  });
+
+  it("spreads three incoming edges down the target's left face in source row order", () => {
+    const sources = ["upper", "middle", "lower"];
+    const run = {
+      ...releasing,
+      nodes: [...sources.map((id) => step(id, "completed")), step("join", "pending", [...sources].reverse())],
+      waves: [sources, ["join"]],
+    };
+    render(<LaneDag dag={{ at: Date.now(), runs: [run] }} />);
+
+    const { x, y, height } = placed(box("join")!);
+    expect(sources.map((source) => pathPoints(dependencyPath(source, "join")).at(-1))).toEqual([
+      { x, y: y + height / 4 },
+      { x, y: y + height / 2 },
+      { x, y: y + 3 * height / 4 },
+    ]);
+  });
+
+  it("routes a rounded edge that skips a wave through a row gap without entering either intermediate card", () => {
+    const run = {
+      ...releasing,
+      nodes: [...releasing.nodes.filter(({ id }) => id !== "ship"),
+        step("lower", "completed"), step("skip", "pending", ["lower"])],
+      waves: [["scan", "lower"], ["build-a", "build-b"], ["skip"]],
+    };
+    render(<LaneDag dag={{ at: Date.now(), runs: [run] }} />);
+
+    const path = dependencyPath("lower", "skip");
+    expect(path).toContain(" Q ");
+    const points = pathPoints(path);
+    const upper = placed(box("build-a")!);
+    const lower = placed(box("build-b")!);
+    const segments = points.slice(1).map((end, i) => ({ start: points[i], end }));
+    const crossing = segments.find(({ start, end }) => start.x < upper.x && end.x > upper.x + upper.width);
+    expect(crossing).toBeDefined();
+    expect(crossing?.start.y).toBe(crossing?.end.y);
+    expect(crossing?.start.y).toBeGreaterThan(upper.y + upper.height);
+    expect(crossing?.start.y).toBeLessThan(lower.y);
+    for (const { start, end } of segments) {
+      for (const card of [upper, lower]) {
+        const overlaps = Math.min(start.x, end.x) < card.x + card.width && Math.max(start.x, end.x) > card.x
+          && Math.min(start.y, end.y) < card.y + card.height && Math.max(start.y, end.y) > card.y;
+        expect(overlaps).toBe(false);
+      }
+    }
+  });
+
+  it("orders a later column by mean predecessor row, keeping ties and steps without predecessors stable", () => {
+    const sources = ["top", "next", "third", "bottom"];
+    const later = [
+      step("independent-b", "pending"),
+      step("mean-two", "pending", ["top", "next", "bottom", "third"]),
+      step("second-row", "pending", ["next"]),
+      step("first-row", "pending", ["top"]),
+      step("same-mean", "pending", ["bottom", "top"]),
+      step("independent-a", "pending", ["not-in-run"]),
+    ];
+    const run = {
+      ...releasing,
+      nodes: [...sources.map((id) => step(id, "completed")), ...later],
+      waves: [sources, later.map(({ id }) => id)],
+    };
+    render(<LaneDag dag={{ at: Date.now(), runs: [run] }} />);
+
+    const ids = ["first-row", "second-row", "mean-two", "same-mean", "independent-b", "independent-a"];
+    const cards = ids.map((id) => placed(box(id)!));
+    const { y, height } = placed(box("top")!);
+    expect(cards.map((card) => card.y)).toEqual(ids.map((_, i) => y + i * (height + 12)));
   });
 
   it("sizes the graph's panel to the graph: a taller wave gets a taller panel, up to 480 pixels", () => {
@@ -715,7 +812,7 @@ describe("LaneDag", () => {
 
       for (const text of [label, "unspecified-high", model]) {
         expect(within(build).getByText(text)).not.toHaveClass("truncate");
-        expect(within(build).getByText(text).parentElement).toBe(build);
+        expect(within(build).getByText(text).parentElement).toBe(build.firstElementChild);
       }
       // Two lines of name, the state line, the chip, and two lines of model, by the estimate jsdom falls back to.
       expect(nodeHeight(label)).toBe(6 * 16 + 12);
