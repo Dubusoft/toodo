@@ -101,7 +101,8 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
     return 0;
   }
   if (sub === "close") {
-    const usage = "usage: dori decision close <id> --text TEXT [--owner-text TEXT] [--choice N] [--from CHANNEL/MESSAGE] [--cancel] [--tasks N]";
+    const usage = "usage: dori decision close <id> --text TEXT [--owner-text TEXT] [--choice N] [--from CHANNEL/MESSAGE] [--cancel] [--tasks N]\n"
+      + "       --text - (or --owner-text -) reads that text from stdin; pass it through a quoted heredoc (--text - <<'EOF' ... EOF) so backticks, quotes, $ and line breaks arrive as written";
     const parsed = (() => {
       try {
         return parseArgs({
@@ -114,7 +115,14 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
       } catch (e) { return die(`${e instanceof Error ? e.message : String(e)}\n${usage}`, 2); }
     })();
     const [id, ...extra] = parsed.positionals;
-    const { text, "owner-text": ownerText, choice, from, cancel, tasks } = parsed.values;
+    const { choice, from, cancel, tasks } = parsed.values;
+    // `-` reads the text from stdin, so a text with backticks, quotes, $ or line breaks never passes through a shell.
+    if (parsed.values.text === "-" && parsed.values["owner-text"] === "-") {
+      die(`--text - and --owner-text - cannot both read stdin; pass one of them inline (a quoted heredoc goes to only one)\n${usage}`, 2);
+    }
+    const fromStdin = async (value: string | undefined): Promise<string | undefined> => value === "-" ? await Bun.stdin.text() : value;
+    const text = await fromStdin(parsed.values.text);
+    const ownerText = await fromStdin(parsed.values["owner-text"]);
     if (!id || extra.length || !text?.trim() || (ownerText !== undefined && !ownerText.trim()) || (choice !== undefined && !/^\d+$/.test(choice.trim()))
       || (from !== undefined && !od.isAnswerRef(from.trim())) || (cancel && choice !== undefined)
       || (tasks !== undefined && !/^[1-9]\d*$/.test(tasks.trim()))) die(usage, 2);

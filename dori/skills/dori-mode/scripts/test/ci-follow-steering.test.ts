@@ -10,8 +10,8 @@ import { openOperations, operationId, plan, settleOperation } from "../src/opera
 import { decisionTargetOf, type OwnerDecision, readDecisions, updateDecisions } from "../src/decision-store.ts";
 import { queueDecisionAnswer } from "../src/decision-delivery.ts";
 import { routeOwnerMessage } from "../src/decision-inbound.ts";
-import { relayDecisionClose, relayLine, retryDecisionRelays } from "../src/decision-relay.ts";
-import { sendToLane } from "../src/lane-send.ts";
+import { relayDecisionClose, relayLine, relayText, retryDecisionRelays } from "../src/decision-relay.ts";
+import { laneSendText, sendToLane } from "../src/lane-send.ts";
 import { answeredLine, ownerDecisionTick, type TickDeps } from "../src/owner-decisions.ts";
 import { sendVerified } from "../src/panes.ts";
 import { type Lane, takeoverReleased } from "../src/registry.ts";
@@ -276,7 +276,7 @@ test("dori lane send types the lead's text once into a local and a remote lane t
   expect((await sendToLane(t.deps, remote, "[LEAD] stop and wait")).line).toStartWith("LANE_SEND_DELIVERED mac-lane");
   expect(t.labels).toEqual(["local", "mac-mini"]);
   expect(t.typed).toEqual([
-    `[LEAD] rebase onto dev, then push. Confirm you got this message: dori report ack ${id}`,
+    `[LEAD] rebase onto dev,\n then push. Confirm you got this message: dori report ack ${id}`,
     `[LEAD] stop and wait. Confirm you got this message: ~/.toodo/runner/bin/dori report ack lane-send-mac-lane-${T0 + MIN}`,
   ]);
 });
@@ -413,6 +413,24 @@ test("an answer that already reached the lane directly is not relayed again; a l
   expect(t.typed).toEqual(["[LEAD] Answer to your question d2 (Which store?). Choice 2. json. Use json; keep the old file. Confirm you got this message: dori report ack decision-close-d2"]);
 });
 
+/** A text with every character a shell would act on, and a line break. */
+const SHELLY = "run `make test` with 'single' \"double\" $HOME $(id)\nthen push.";
+
+test("relayText and laneSendText keep the text as written, line breaks included; only the ends are trimmed and CRLF becomes LF", () => {
+  const d = { id: "d1", question: "Which store?", options: ["sqlite", "json"], choice: 2 } as unknown as OwnerDecision;
+  expect(relayText(d, `  ${SHELLY.replace("\n", "\r\n")}\n`)).toBe(`[LEAD] Answer to your question d1 (Which store?). Choice 2. json. ${SHELLY}`);
+  expect(laneSendText(`\n${SHELLY}  `)).toBe(`[LEAD] ${SHELLY}`);
+  expect(laneSendText(`[LEAD] a\nb`)).toBe("[LEAD] a\nb");
+});
+
+test("a multi-line close text with shell characters is typed into the lane verbatim, its ack line after the last line", async () => {
+  const t = await setup();
+  t.control.pane = "take";
+  closedDecision(t.deps.config.stateDir, lane.key, { closeText: SHELLY });
+  await relayDecisionClose(t.deps, readDecisions(t.deps.config.stateDir).decisions[0] as never);
+  expect(t.typed).toEqual([`[LEAD] Answer to your question d1 (Which store?). Choice 2. json. ${SHELLY} Confirm you got this message: dori report ack decision-close-d1`]);
+});
+
 test("OWNER_DECISION_ANSWERED says the same thing for a lane's decision and request: the close types --text into the lane", () => {
   const base = { id: "d1", state: "answered", source: "lane", lane: "demo-lane", channel: "555", thread: "1000", question: "q", options: ["a", "b"], recommend: 1,
     reason: "r", waiting: "w", blocking: true, openedAt: T0, answers: [{ channel: "1000", message: "m1", at: T0 }] } as const;
@@ -421,6 +439,7 @@ test("OWNER_DECISION_ANSWERED says the same thing for a lane's decision and requ
   const request = answeredLine({ ...base, kind: "request", options: [] });
   expect(tail(decision)).toBe(tail(request));
   expect(tail(decision)).toContain("types --text into lane demo-lane");
+  expect(tail(decision)).toStartWith("; run dori decision close d1 --text - <<'EOF'");
 });
 
 /** The store holding lane decision d1 whose answer r1 (decision-d1-r1) is queued (or only intended) for `target`. */

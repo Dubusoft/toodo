@@ -55,7 +55,7 @@ export const USAGE = `dori <command> [options]
   claim-done <key> --evidence TEXT    inside a lane: its own key only, as a done report through its runner; the lead names any lane
   object-done <key> --reason TEXT [--reason TEXT ...]
   lane status [<key>]                  a lane's status, its last objection's reasons and its done claim (JSON); inside a lane its own (from its runner), the lead names the lane
-  lane send <key> --text TEXT          types TEXT into the lane once through its runner (local or remote) as a lead message it acks; refused while the lane shows a question prompt; prints LANE_SEND_DELIVERED, LANE_SEND_UNCONFIRMED, or LANE_SEND_REFUSED/LANE_SEND_FAILED (exit 1, nothing typed, not retried)
+  lane send <key> --text TEXT          (--text - <<'EOF' reads TEXT from stdin, backticks, quotes, $ and line breaks as written) types TEXT into the lane once through its runner (local or remote) as a lead message it acks; refused while the lane shows a question prompt; prints LANE_SEND_DELIVERED, LANE_SEND_UNCONFIRMED, or LANE_SEND_REFUSED/LANE_SEND_FAILED (exit 1, nothing typed, not retried)
   ops [list] [--lane KEY] [--all] [--json]   operation rows: open, failed and ambiguous ones; --all adds verified
   ops resolve <id> --as verified|retry  the lead's answer for an ambiguous or failed operation after checking the world by hand
   close  <key> [--note TEXT] [--force] close now (Done signals must read back live; unpushed, uncommitted or untracked work refuses unless --force)
@@ -175,7 +175,9 @@ export const USAGE = `dori <command> [options]
                                        a closed one exits 2 DECISION_ALREADY_CLOSED; a lane's own question or request, or a
                                        --relay-to decision, gets --text typed into the lane (DECISION_RELAYED,
                                        DECISION_RELAY_SKIPPED, or DECISION_RELAY_RETRYING: the supervisor retries; hand it over
-                                       yourself only on DECISION_RELAY_FAILED)
+                                       yourself only on DECISION_RELAY_FAILED); pass an owner's text on stdin, never in
+                                       shell quotes: --text - <<'EOF' then the text, then EOF alone on a line (backticks,
+                                       quotes, $ and line breaks arrive as written; --owner-text - likewise, not both)
   decision list [--all] [--json]       lead-only: decisions not closed, oldest first (DECISION_NONE when none); --all adds those
                                        closed in the last 7 days
   ack REF ID [REF ID ...]              the lead's read receipt on owner messages of the Toodo chat (one REF ID pair per message);

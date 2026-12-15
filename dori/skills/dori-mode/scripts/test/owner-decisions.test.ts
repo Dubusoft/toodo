@@ -414,7 +414,8 @@ test("a lane question opens as urgent lane-question with the lead's close comman
   if (!lane) throw new Error("expected a lane decision");
   const line = openedLine(lane);
   expect(line).toStartWith("OWNER_DECISION_OPENED d1 lane-question ap-77-1 blocking ");
-  expect(line).toContain('dori decision close d1 --choice N --text "..." (it closes the card and types --text into lane ap-77-1)');
+  expect(line).toContain("dori decision close d1 --choice N --text - <<'EOF'");
+  expect(line).toContain("it closes the card and types the text into lane ap-77-1");
   expect(eventClass(line)).toBe("lead-urgent");
   const lead = (await open(ctx, { lane: "ap-77-1" })).decision;
   expect(openedLine(lead)).toStartWith("OWNER_DECISION_OPENED d2 lane ap-77-1 ");

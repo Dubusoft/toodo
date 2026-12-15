@@ -21,12 +21,15 @@ import { errLine } from "./line-text.ts";
 
 export const relayMessageId = (id: string): string => `decision-close-${id}`;
 
-/** The lane's text: the decision, the owner's choice when the close records one, and the lead's close text. */
+/**
+ * The lane's text: the decision, the owner's choice when the close records one, and the lead's close text as written
+ * (line breaks kept, only the ends trimmed).
+ */
 export const relayText = (d: OwnerDecision, text: string): string => {
   const what = d.kind === "request" ? "request" : "question";
   const picked = d.choice !== undefined ? ` Choice ${d.choice}. ${short(d.options[d.choice - 1] ?? "", 120)}.` : "";
   const head = d.cancelled ? `[LEAD] Your ${what} ${d.id} (${short(d.question, 120)}) was cancelled.` : `[LEAD] Answer to your ${what} ${d.id} (${short(d.question, 120)}).${picked}`;
-  return `${head} ${text.replace(/\s+/g, " ").trim()}`;
+  return `${head} ${text.replace(/\r\n?/g, "\n").trim()}`;
 };
 
 /** The close's line about the relay; undefined when the decision is no lane's. */

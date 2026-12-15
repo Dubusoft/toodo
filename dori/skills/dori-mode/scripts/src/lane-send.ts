@@ -17,9 +17,10 @@ export type LaneSendResult = { readonly ok: boolean; readonly line: string };
 
 export const laneSendId = (key: string, now: number): string => `lane-send-${key}-${now}`;
 
+/** The lead's text as written (line breaks kept, only the ends trimmed), marked `[LEAD]` unless it already is. */
 export const laneSendText = (text: string): string => {
-  const line = text.replace(/\s+/g, " ").trim();
-  return line.startsWith("[LEAD]") ? line : `[LEAD] ${line}`;
+  const body = text.replace(/\r\n?/g, "\n").trim();
+  return body.startsWith("[LEAD]") ? body : `[LEAD] ${body}`;
 };
 
 export const sendToLane = async (deps: FlowDeps, lane: Lane, text: string): Promise<LaneSendResult> => {
