@@ -1,7 +1,7 @@
 import type { LaneMessage, LaneMessageStore } from "./lane-messages.ts";
 import { queueDecisionAnswer, type QueueOutcome, recordAnswerRevision, viaButton } from "./decision-delivery.ts";
 import { answersIn, type AnswerRevision, clickMessageId, type DecisionAnswerValue, type DecisionsFile, decisionTargetOf, directAnswer, hasAnswer, type OwnerDecision, readDecisions, sameTarget, type TargetLane, updateDecisions } from "./decision-store.ts";
-import { answeredLine, choiceLabel, interviewRecordingText } from "./owner-decisions.ts";
+import { answeredLine, choiceLabel, CLOSE_TEXT_STDIN, interviewRecordingText } from "./owner-decisions.ts";
 import { formAnswerFits, type FormAnswer } from "./runner/interview-form.ts";
 
 /*
@@ -184,7 +184,7 @@ export const routeDecisionClick = async (routing: DirectRouting, click: Decision
     const at = recorded.first ? answeredEventId(d.id) : `decision-button:${d.id}:${click.interaction}`;
     const line = recorded.first ? answeredLine(recorded.decision)
       : `DECISION_ANSWER_CORRECTED ${d.lane ?? "-"} ${d.id} ${choiceLabel(d, click.choice)}${shown !== undefined ? ` replaces choice=${shown}` : ""} via button: `
-        + `the owner changed the answer the lead holds; settle it with dori decision close ${d.id} --choice ${click.choice} --text "..."`;
+        + `the owner changed the answer the lead holds; settle it with dori decision close ${d.id} --choice ${click.choice} ${CLOSE_TEXT_STDIN}`;
     await routing.emit(at, line);
     return recorded.first || shown === undefined
       ? `${d.id}에 ${click.choice}번으로 답했습니다. 레인에 바로 전달할 수 없어 리드에게 넘겼습니다.`

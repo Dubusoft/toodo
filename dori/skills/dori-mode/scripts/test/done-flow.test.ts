@@ -15,7 +15,7 @@ import { UNRESOLVED_FILE } from "../src/decision-obligations.ts";
 import { claimGate } from "../src/ci-follow.ts";
 import { eventClass, resolveEventPolicy } from "../src/event-policy.ts";
 import { OUTCOME_LINE_MAX, pendingReported } from "../src/lane-outcomes.ts";
-import { sendVerified, UnsafeTextError } from "../src/panes.ts";
+import { sendVerified } from "../src/panes.ts";
 import { type Lane, Registry, statusOf, takeoverReleased, withStatus } from "../src/registry.ts";
 import { LAUNCH_ACTION, ledgerRows, ledgerState } from "../src/autopilot.ts";
 import { openOperations, plan, settleOperation } from "../src/operations.ts";
@@ -768,9 +768,12 @@ test("a working agent that lists the text as queued above its input box confirms
   expect(sent(world)).toEqual([text, text]);
 });
 
-test("text with a backtick never reaches a pane", async () => {
-  await expect(sendVerified(at(T0).run, at(T0).clock, "hc:t1", "run `rm -rf`")).rejects.toBeInstanceOf(UnsafeTextError);
-  expect(world.calls).toHaveLength(0);
+test("text with backticks, quotes, $ and a line break reaches a live agent's empty input box unchanged", async () => {
+  world.panes = [{ pane_id: "hc:t1", workspace_id: "w", agent: "omo", agent_status: "idle" }];
+  world.onEnterStatus = "working";
+  const text = "[LEAD] run `make test` with 'single' \"double\" $HOME $(id)\nthen push";
+  expect(await sendVerified(at(T0).run, at(T0).clock, "hc:t1", text)).toBe("delivered");
+  expect(sent(world)).toEqual([text]);
 });
 
 const KEPT_WT = "/data/repos/worktrees/demo/feat-x";

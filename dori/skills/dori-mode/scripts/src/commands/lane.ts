@@ -2,7 +2,7 @@ import { statusOf } from "../registry.ts";
 import { sendToLane } from "../lane-send.ts";
 import { type CliCommand, die } from "./context.ts";
 
-/** `dori lane status <key> | dori lane send <key> --text TEXT`. */
+/** `dori lane status <key> | dori lane send <key> --text TEXT` (`--text -` reads the text from stdin). */
 export const laneCommand: CliCommand = {
   options: {
     text: { type: "string" },
@@ -10,8 +10,11 @@ export const laneCommand: CliCommand = {
   run: async ({ deps, flags, need, needSupervisor, lane }) => {
     const [action, laneKey, ...extra] = flags.positionals;
     if (action === "send") {
-      if (!laneKey || extra.length || Object.keys(flags.values).some((name) => name !== "text")) die("usage: dori lane send <key> --text TEXT");
-      const text = need("text");
+      if (!laneKey || extra.length || Object.keys(flags.values).some((name) => name !== "text")) die("usage: dori lane send <key> --text TEXT | --text - (reads stdin)");
+      const given = need("text");
+      // `-` reads the text from stdin, so a text with backticks, quotes, $ or line breaks never passes through a shell.
+      const text = given === "-" ? await Bun.stdin.text() : given;
+      if (!text.trim()) die("--text - read nothing from stdin; pipe the message in: dori lane send <key> --text - <<'EOF' (the text, then EOF on its own line)");
       const target = await lane(laneKey ?? "");
       await needSupervisor();
       const sent = await sendToLane(deps, target, text);

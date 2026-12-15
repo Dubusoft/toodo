@@ -233,6 +233,12 @@ export const interviewRecordingText = (
   return `${formAnswerLines(d.form, answers)}\nRecord: ${cli} --doc ${shellQuote(d.form.path)}${scope} --answer ${d.id}=@${encodeFormValue(answers)}`;
 };
 
+/**
+ * How the lead's hints pass a close text: on stdin through a quoted heredoc, never inside shell quotes, where an owner's
+ * backticks or `$` would run as command substitution.
+ */
+export const CLOSE_TEXT_STDIN = "--text - <<'EOF' (the text on the lines below, then EOF alone on a line; backticks, quotes, $ and line breaks arrive as written)";
+
 /** The event raised by the owner's first answer; its second word is the lane (`-` for none), as decision obligations read it. */
 export const answeredLine = (d: OwnerDecision): string => {
   const form = d.answers?.findLast((a) => a.form !== undefined)?.form;
@@ -243,7 +249,7 @@ export const answeredLine = (d: OwnerDecision): string => {
   const value = d.kind === "request"
     ? `; ${d.secret ? `the owner says the value is stored as Dori secret ${d.secret}, used only through dori secret exec` : d.file ? `the owner says the value is in ${d.file}` : `the owner's reply is message ${answer?.channel ?? "?"}/${answer?.message ?? "?"}`} (never into a report, the repo or another thread)`
     : "";
-  const close = `dori decision close ${d.id}${button !== undefined ? ` --choice ${button}` : ""} --text "..."`;
+  const close = `dori decision close ${d.id}${button !== undefined ? ` --choice ${button}` : ""} ${CLOSE_TEXT_STDIN}`;
   const head = `OWNER_DECISION_ANSWERED ${d.lane ?? "-"} ${d.id} ${d.blocking ? "blocking" : "nonblocking"} ${decisionRef(d)}: ${subject(d)}`
     + (button !== undefined ? ` ${choiceLabel(d, button)} via button` : "");
   // One wording for decisions and requests: the close is the first call, and for a decision that relays to its lane it
@@ -270,7 +276,7 @@ export const openedLine = (d: OwnerDecision, duplicateOf?: string): string => {
     return `${head}; check that each item needs the owner. If not, cancel the form and settle technical choices before reopening the interview.`;
   }
   return laneQuestion
-    ? `${head}; before the owner answers, check it is an owner-only call (money, input only the owner has, product direction, a hard-to-undo change): a technical choice the code or inputs already settle is yours, run dori decision close ${d.id} --choice N --text "..." (it closes the card and types --text into lane ${d.lane ?? "-"}), else leave it to the owner`
+    ? `${head}; before the owner answers, check it is an owner-only call (money, input only the owner has, product direction, a hard-to-undo change): a technical choice the code or inputs already settle is yours, run dori decision close ${d.id} --choice N ${CLOSE_TEXT_STDIN}; it closes the card and types the text into lane ${d.lane ?? "-"}. Else leave it to the owner`
     : head;
 };
 

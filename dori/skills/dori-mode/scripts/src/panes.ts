@@ -25,8 +25,6 @@ export type Pane = {
   readonly scroll?: { readonly max_offset_from_bottom?: number };
 };
 
-export class UnsafeTextError extends Error {}
-
 /** Every hc terminal on this host; throws when the list cannot be read. */
 export const listPanes = (run: Runner): Promise<Pane[]> => sessionRuntime(run).listPanes();
 
@@ -133,21 +131,24 @@ export const shownAbove = (screen: string, text: string): number => {
   return mark ? above.split(mark).length - 1 : 0;
 };
 
-/** Raw send: types the text and presses Enter once. Not exported, so no caller outside this file can skip the guard below. */
-const typeAndEnter = async (run: Runner, pane: string, text: string): Promise<"sent" | "failed"> => {
-  if (/`|\$\(/.test(text)) throw new UnsafeTextError("refusing to send text containing a backtick or $(");
-  return (await sessionRuntime(run).sendText(pane, text)) ? "sent" : "failed";
-};
+/**
+ * Raw send: types the text and presses Enter once. Not exported, so no caller outside this file can skip the guards of
+ * guardedSend. The text goes to the runtime as one argument, never through a shell, so backticks, quotes, `$` and line
+ * breaks arrive as written.
+ */
+const typeAndEnter = async (run: Runner, pane: string, text: string): Promise<"sent" | "failed"> =>
+  (await sessionRuntime(run).sendText(pane, text)) ? "sent" : "failed";
 
 /**
- * Every send to a pane goes through here: only a pane whose agent is running gets text, since a bare shell would run it
- * as a command, and only into an empty input box, since text there may be the owner's and ours would be appended to it
- * and submitted with it. The same text already sitting there unsubmitted (an earlier send) only gets Enter.
+ * Every send to a pane goes through here, and the text itself is never refused: only a pane whose agent is running
+ * (listed with a live agent_status) gets text, since a bare shell would run it as a command, and only into an empty omo
+ * input box, since text there may be the owner's and ours would be appended to it and submitted with it; a screen that
+ * shows no omo prompt (a shell, a dialog) counts as busy and gets nothing. The same text already sitting there
+ * unsubmitted (an earlier send) only gets Enter.
  */
 const guardedSend = async (
   run: Runner, pane: string, text: string,
 ): Promise<{ readonly sent: "sent" | "failed"; readonly status?: string; readonly refusal?: string; readonly screen?: string }> => {
-  if (/`|\$\(/.test(text)) throw new UnsafeTextError("refusing to send text containing a backtick or $(");
   let refusal: string | undefined;
   let status: string | undefined;
   try {

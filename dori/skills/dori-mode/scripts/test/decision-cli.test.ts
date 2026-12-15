@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
-import { type OwnerDecision, updateDecisions } from "../src/decision-store.ts";
+import { type OwnerDecision, readDecisions, updateDecisions } from "../src/decision-store.ts";
 
 // Each case spawns `bun src/cli.ts`; process startup under a loaded full run outgrows bun's default 5 s.
 setDefaultTimeout(30_000);
@@ -11,10 +11,10 @@ let dir = "";
 beforeEach(() => { dir = mkdtempSync(join(process.env.TMPDIR ?? "/tmp", "decision-cli-")); });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-const cli = async (args: string[], env: Record<string, string> = {}) => {
+const cli = async (args: string[], env: Record<string, string> = {}, stdin = "") => {
   const p = Bun.spawn(["bun", join(import.meta.dir, "..", "src", "cli.ts"), ...args], {
     env: { PATH: process.env.PATH ?? "", HOME: dir, TMPDIR: process.env.TMPDIR ?? dir, DORI_CONFIG: join(dir, "no-config.json"), DORI_STATE_DIR: dir, ...env },
-    stdout: "pipe", stderr: "pipe",
+    stdin: new Blob([stdin]), stdout: "pipe", stderr: "pipe",
   });
   const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
   return { out, err, code };
@@ -129,6 +129,24 @@ test("decision close: unknown, already closed and out-of-range choice exit 2 bef
   expect(await cli(["decision", "close", "d2", "--text", "x"])).toMatchObject({ code: 2, err: "DECISION_ALREADY_CLOSED d2\n" });
   expect((await cli(["decision", "close", "d1", "--text", "x", "--choice", "3"])).err).toStartWith("DECISION_BAD_CHOICE d1");
   expect((await cli(["decision", "close", "d1"])).code).toBe(2);
+});
+
+test("decision close --text - reads the close text from stdin verbatim: backticks, quotes, $ and line breaks", async () => {
+  seed(2, [decision("d1", "open", Date.now())]);
+  const text = "use `ls` and 'single' \"double\" $HOME $(id)\nsecond line";
+  expect(await cli(["decision", "close", "d1", "--text", "-"], {}, `${text}\n`)).toMatchObject({ code: 0, out: "DECISION_CLOSED d1\n" });
+  expect(readDecisions(dir).decisions[0]?.closeText).toBe(text);
+});
+
+test("decision close refuses --text - with --owner-text - (one stdin) and an empty stdin text, exit 2", async () => {
+  seed(2, [decision("d1", "open", Date.now())]);
+  const both = await cli(["decision", "close", "d1", "--text", "-", "--owner-text", "-"], {}, "x");
+  expect(both.code).toBe(2);
+  expect(both.err).toStartWith("--text - and --owner-text - cannot both read stdin; pass one of them inline");
+  const empty = await cli(["decision", "close", "d1", "--text", "-"], {}, "  \n");
+  expect(empty.code).toBe(2);
+  expect(empty.err).toContain("usage: dori decision close");
+  expect(readDecisions(dir).decisions[0]?.state).toBe("open");
 });
 
 test("a lane (DORI_LANE_KEY) is refused decision with DORI_CLI_LANE_ONLY (exit 2)", async () => {
