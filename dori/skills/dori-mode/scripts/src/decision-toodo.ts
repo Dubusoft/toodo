@@ -2,6 +2,7 @@ import { type OwnerDecision, patchOne } from "./decision-store.ts";
 import { scrubForThread } from "./freshness.ts";
 import { errLine } from "./line-text.ts";
 import { TOODO_DEFAULT_ROOM_REF } from "./config.ts";
+import { REST_LABEL } from "./runner/decision-doc.ts";
 import {
   parseToodoRef, TOODO_DEFAULT_ROOM, TOODO_THREAD_REF, type ToodoAction, type ToodoChat, type ToodoChatMessage, type ToodoPlace,
 } from "./messenger/toodo-chat.ts";
@@ -26,29 +27,59 @@ export const toodoCardActions = (d: Pick<OwnerDecision, "id" | "kind" | "options
 
 const tag = (d: Pick<OwnerDecision, "kind">): string => (d.kind === "request" ? "요청" : "결정");
 
+/** The longest line toodo-server keeps for what a thread waits on (update_thread `question`). */
+const WAIT_LINE_MAX = 500;
+
+/**
+ * What `d`'s thread waits on, as toodo-server keeps it (update_thread `question`, one line of whitespace collapsed),
+ * so the app's Needs attention names the question whatever is posted after the card: `[결정 d1] <question>`.
+ */
+export const toodoWaitLine = (d: Pick<OwnerDecision, "id" | "kind" | "question" | "interview">, home: string): string => {
+  const label = d.interview ? `인터뷰 ${d.interview.step}/${d.interview.total} ${d.id}` : `${tag(d)} ${d.id}`;
+  const line = scrubForThread(`[${label}] ${d.question}`, home).replace(/\s+/g, " ").trim();
+  return line.length <= WAIT_LINE_MAX ? line : `${line.slice(0, WAIT_LINE_MAX - 3)}...`;
+};
+
 /**
  * The decision card's text. The
  * app renders it as Markdown, so its parts are paragraphs and the options one numbered list; the head stays plain, since
- * the chat list shows a thread's latest message as raw text.
+ * the chat list shows a thread's latest message as raw text. The head names the task by `title` when it is known (the
+ * chat list and the push show only the message's start), else by its number. A question that names its document and item
+ * (`doc`) shows it on a `출처:` line under the question. An interview item is headed `[인터뷰 k/N] <title> · <doc and item>`,
+ * shows its context (labelled `배경:` and `영향:` by the document) under the question, and says how its rest option closes
+ * the remaining items.
  */
-export const toodoCardText = (d: OwnerDecision, home: string): string => {
-  const head = [`[${tag(d)} ${d.id}]`, d.task !== undefined ? `Toodo #${d.task}` : undefined, d.lane ? `레인 ${d.lane}` : undefined].filter(Boolean).join(" · ");
+export const toodoCardText = (d: OwnerDecision, home: string, title?: string): string => {
+  const named = d.task !== undefined && title?.trim();
+  const interview = d.kind !== "request" ? d.interview : undefined;
+  const head = interview ? [
+    `[인터뷰 ${interview.step}/${interview.total}] ${named ? buttonLabel(title ?? "") : d.task !== undefined ? `Toodo #${d.task}` : d.id}`,
+    d.doc,
+  ].filter(Boolean).join(" · ") : [
+    named ? `[${tag(d)} ${d.id}] ${buttonLabel(title ?? "")}` : `[${tag(d)} ${d.id}]`,
+    d.task !== undefined && !named ? `Toodo #${d.task}` : undefined,
+    d.lane ? `레인 ${d.lane}` : undefined,
+  ].filter(Boolean).join(" · ");
   if (d.kind === "request") return scrubForThread([
     head,
     `필요한 것: ${d.question}`,
     `이유: ${d.reason}`,
-    d.file
-      ? `보내는 곳: 파일 \`${d.file}\`에 넣고 권한을 600으로 맞춰 주세요(\`chmod 600 ${d.file}\`). 값은 여기에 붙여넣지 마시고, 넣은 뒤 이 대화에 "완료"라고만 답해 주세요.`
-      : "보내는 곳: 이 대화에 답으로 보내 주세요(인증코드처럼 한 번 쓰고 끝나는 값만). 비밀번호나 API 키 같은 오래 쓰는 비밀은 여기에 올리지 마세요.",
+    d.secret
+      ? `보내는 곳: Toodo 설정 > Dori > 자세히 > 작업용 비밀 키에서 이름 \`${d.secret}\`으로 값을 추가해 주세요(같은 이름이 있으면 교체). 값은 여기에 붙여넣지 마시고, 넣은 뒤 이 대화에 "완료"라고만 답해 주세요.`
+      : d.file
+      ? `보내는 곳: 파일 \`${d.file}\`에 넣어 주세요. 넣은 뒤 이 대화에 "완료"라고만 답해 주세요.`
+      : "보내는 곳: 이 대화에 답으로 보내 주세요(인증코드처럼 한 번 쓰고 끝나는 값만). 비밀번호나 API 키 같은 오래 쓰는 비밀은 여기에 올리지 마시고 Toodo 설정 > Dori > 자세히 > 작업용 비밀 키에 넣어 주세요.",
     d.blocking ? `기다리는 쪽: ${d.lane ? `레인 ${d.lane}, ` : ""}${d.waiting}` : `먼저 진행 중: ${d.lane ? `레인 ${d.lane}, ` : ""}${d.waiting}`,
   ].join("\n\n"), home);
   return scrubForThread([
     head,
     `질문: ${d.question}`,
+    ...(interview ? (interview.context ? [interview.context] : []) : d.doc ? [`출처: ${d.doc}`] : []),
     d.options.map((option, i) => `${i + 1}. ${option}${i + 1 === d.recommend ? " ← 추천" : ""}`).join("\n"),
     `추천 이유: ${d.reason}`,
     d.blocking ? `기다리는 동안 멈춘 것: ${d.waiting}` : `먼저 진행 중: 추천안(${d.recommend}번)으로 진행하고 있습니다(${d.waiting}). 다르게 정하시면 되돌립니다.`,
-    `버튼을 누르거나, 이 대화에 번호나 문장으로 답해 주세요. 열린 질문이 여러이면 \`${d.id}=번호\`로 답해 주세요.`,
+    `버튼을 누르거나, 이 대화에 번호나 문장으로 답해 주세요. 열린 질문이 여러이면 \`${d.id}=번호\`로 답해 주세요.${interview?.rest
+      ? ` ${interview.rest}번을 고르거나 "${REST_LABEL}"라고 답하시면 이 항목과 남은 항목을 모두 추천안으로 정합니다.` : ""}`,
   ].join("\n\n"), home);
 };
 
@@ -56,9 +87,11 @@ export const toodoCardText = (d: OwnerDecision, home: string): string => {
  * Posts `d`'s card at `place`: its text and buttons. The buttons stay changeable, so the owner may pick another option
  * until the supervisor locks the card (decision-toodo-cards.ts) once the lane acked the answer or the decision closed.
  */
-export const postToodoCard = (chat: Pick<ToodoChat, "reply">, place: ToodoPlace, d: OwnerDecision, home: string): Promise<ToodoChatMessage> => {
+export const postToodoCard = (
+  chat: Pick<ToodoChat, "reply">, place: ToodoPlace, d: OwnerDecision, home: string, title?: string,
+): Promise<ToodoChatMessage> => {
   const actions = toodoCardActions(d);
-  return chat.reply(place, toodoCardText(d, home), [], [], actions, actions.length > 0);
+  return chat.reply(place, toodoCardText(d, home, title), [], [], actions, actions.length > 0);
 };
 
 /** The `channel` a decision on the Toodo chat is recorded with (its thread is the place's chat ref). */
@@ -88,6 +121,11 @@ export type CloseOptions = {
   /** `<channel>/<message>` of an answer the owner gave outside the decision thread. */
   readonly from?: string;
   readonly cancel?: boolean;
+  /**
+   * The supervisor closed a nonblocking decision nobody will answer any more (closeStaleDecisions) on its `choice`, the
+   * recommendation the work already went ahead on: the confirmation says so, not that the lead decided it.
+   */
+  readonly proceeded?: boolean;
   /** The tasks each covered answer message holds; the close covers one of them (the rest go to `dori handled --lane`). */
   readonly tasks?: number;
 };
@@ -105,9 +143,10 @@ export const decisionCloseText = (d: OwnerDecision, options: CloseOptions, home:
   const from = options.from !== undefined && isAnswerRef(options.from);
   const picked = options.choice !== undefined ? ` ${options.choice}번(${cut(d.options[options.choice - 1] ?? "", 60)})` : "";
   // An owner message the close covered (`--from`, kept as coveredAnswers for the Toodo close line) is the owner's answer.
-  const by = d.answeredAt === undefined && !d.revisions?.length && !from && !d.coveredAnswers?.length && !options.cancel ? " (리드가 정함)" : "";
+  const by = d.answeredAt === undefined && !d.revisions?.length && !from && !d.coveredAnswers?.length && !options.cancel && !options.proceeded
+    ? " (리드가 정함)" : "";
   const note = (options.ownerText ?? (relaysToLane(d) ? `레인 ${d.lane}에 전달합니다` : options.text)).replace(/\s+/g, " ").trim();
-  const outcome = options.cancel ? "취소" : d.kind === "request" ? "요청 처리" : `결정 반영:${picked}`;
+  const outcome = options.cancel ? "취소" : d.kind === "request" ? "요청 처리" : options.proceeded ? `추천안으로 진행됨:${picked}` : `결정 반영:${picked}`;
   return scrubForThread(`${d.id} ${outcome}${d.kind === "request" ? "" : by}. ${note}${/[.!?。]$/.test(note) ? "" : "."}`, home);
 };
 

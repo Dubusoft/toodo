@@ -1,14 +1,16 @@
 import type { DoriConfig } from "./config.ts";
 import {
   answerOutcomeLines, type AnswerOutcome, type AnswerRef, answerTargets, type CloseOptions, decisionCloseText, type DecisionReceipts,
-  cut, postToodoCard, recordAnswersHandled, refOf, relaysToLane, TOODO_DECISION_CHANNEL, toodoDecisionPlace,
+  cut, postToodoCard, recordAnswersHandled, refOf, relaysToLane, TOODO_DECISION_CHANNEL, toodoDecisionPlace, toodoWaitLine,
 } from "./decision-toodo.ts";
+import type { ToodoTask } from "./autopilot.ts";
 import {
-  clickMessageId, DECISION_KEEP_CLOSED_MS, DECISION_RELAY_ATTEMPTS, type DecisionTarget, type OwnerDecision,
+  clickMessageId, DECISION_KEEP_CLOSED_MS, DECISION_RELAY_ATTEMPTS, type DecisionTarget, directAnswer, type OwnerDecision,
   OwnerDecisionError, patchOne, readDecisions, removeOne, type ReviewCapDecision, type TargetLane, decisionTargetOf, updateDecisions,
 } from "./decision-store.ts";
 import type { ToodoWriter } from "./toodo-client.ts";
 import { recordResolved } from "./decision-obligations.ts";
+import { type Lane, statusOf } from "./registry.ts";
 import { errLine } from "./line-text.ts";
 import { parseToodoRef, TOODO_THREAD_REF, type ToodoChat, toodoRef } from "./messenger/toodo-chat.ts";
 import { type DecisionChoices, parseDecisionText, parseRequestText } from "./runner/decision-text.ts";
@@ -25,6 +27,11 @@ export type DecisionContext = {
   readonly receipts?: DecisionReceipts;
   /** Where a closed decision is recorded on its task; absent, nothing is recorded. */
   readonly taskNotes?: Pick<ToodoWriter, "addProgressNote">;
+  /**
+   * A task's title, for the head of its decision card and the title of a thread opened for it; absent, or when it fails,
+   * the card names the task `Toodo #N` and a new thread is titled `#N`.
+   */
+  readonly taskTitle?: (task: number) => Promise<string | undefined>;
   readonly toodo: () => Pick<ToodoChat, "taskThread" | "ensureOpen" | "awaiting" | "reply">;
 };
 
@@ -46,6 +53,7 @@ export type OpenResult = {
 export type DecisionSpec = DecisionChoices & {
   readonly kind?: "request";
   readonly file?: string;
+  readonly secret?: string;
   readonly task?: number;
   readonly lane?: string;
   readonly origin?: string;
@@ -76,12 +84,17 @@ export const openOwnerDecision = async (ctx: DecisionContext, spec: DecisionSpec
   if (reserved.duplicateOf || d.state !== "posting" || d.channel !== TOODO_DECISION_CHANNEL) return reserved;
   try {
     const chat = ctx.toodo();
-    const place = d.thread ? parseToodoRef(d.thread) : await toodoDecisionPlace(chat, d);
+    // The title only names the task: a failed lookup falls back to its number rather than holding the card back.
+    const title = d.task === undefined || !ctx.taskTitle ? undefined : await ctx.taskTitle(d.task).catch(() => undefined);
+    const place = d.thread ? parseToodoRef(d.thread) : await toodoDecisionPlace(chat, d, title);
     if (d.thread && place.kind === "thread") await chat.ensureOpen(place.id);
-    const card = await postToodoCard(chat, place, d, ctx.home);
+    const card = await postToodoCard(chat, place, d, ctx.home, title);
     const thread = toodoRef(place);
-    // A card in a thread marks it waiting at once; a failed mark leaves awaiting unset and the tick retries it.
-    const awaiting = place.kind === "thread" ? await chat.awaiting(place.id, true).then(() => true, () => false) : false;
+    // A card in a thread marks it waiting on its question at once; a failed mark (an older server refuses the question)
+    // leaves awaiting unset and the tick retries it as that server takes it.
+    const awaiting = place.kind === "thread"
+      ? await chat.awaiting(place.id, true, toodoWaitLine(d, ctx.home)).then(() => true, () => false)
+      : false;
     const posted = { state: "open", thread, message: String(card.id), toodo: { place: thread, message: card.id, ...(awaiting ? { awaiting } : {}) } } as const;
     return { decision: patchOne(stateDir, d.id, (x) => ({ ...x, ...posted })) ?? { ...d, ...posted } };
   } catch (e) {
@@ -163,6 +176,7 @@ export const closeOwnerDecision = async (ctx: DecisionContext, id: string, optio
  * an owner message the close covered; none of them means the lead decided it before the owner answered.
  */
 const answeredBy = (d: OwnerDecision, options: CloseOptions): string => {
+  if (options.proceeded) return "no one: the work went ahead on the recommendation";
   const owner = d.revisions?.at(-1) ?? d.answers?.[0];
   if (owner) return `the owner via ${owner.message.startsWith(clickMessageId("")) ? "button" : "reply"}`;
   return options.from !== undefined || d.coveredAnswers?.length ? "the owner via reply" : "the lead";
@@ -170,12 +184,17 @@ const answeredBy = (d: OwnerDecision, options: CloseOptions): string => {
 
 /**
  * The decision note: its origin (a lane's own question and who answered it, or an owner decision the lead opened), the
- * question, options, and the chosen option with the close text. Deterministic, so a repeated close dedupes.
+ * question, the document and item it decides, options, and the chosen option with the close text: an interview's rest
+ * option is noted as the recommendation it took. Deterministic, so a repeated close dedupes.
  */
 const decisionNote = (d: OwnerDecision, options: CloseOptions): string => {
-  const chosen = options.choice === undefined ? "" : `Chosen: ${options.choice}. ${d.options[options.choice - 1] ?? ""}\n\n`;
+  const rest = options.choice !== undefined && options.choice === d.interview?.rest;
+  const picked = rest ? d.recommend : options.choice;
+  const chosen = picked === undefined ? ""
+    : `Chosen: ${picked}. ${d.options[picked - 1] ?? ""}${rest ? " (the owner took the recommendation for this and every remaining item)" : ""}\n\n`;
   const head = d.source === "lane" ? `Lane ${d.lane ?? "-"} question ${d.id} (answered by ${answeredBy(d, options)})` : `Owner decision ${d.id}`;
-  return `${head}: ${d.question}\n\nOptions:\n${d.options.map((o, i) => `${i + 1}. ${o}`).join("\n")}\n\n${chosen}${options.text}`;
+  const source = d.doc ? `Source: ${d.doc}${d.interview ? ` (interview ${d.interview.step}/${d.interview.total})` : ""}\n\n` : "";
+  return `${head}: ${d.question}\n\n${source}Options:\n${d.options.map((o, i) => `${i + 1}. ${o}`).join("\n")}\n\n${chosen}${options.text}`;
 };
 
 /** Records a closed decision on its task as a decision note; a request, a cancel, or a decision without a task records none, and a failure only logs. */
@@ -203,7 +222,7 @@ export const answeredLine = (d: OwnerDecision): string => {
   // A button press the lane could not take directly supplies the choice to the lead.
   const button = answer?.choice;
   const value = d.kind === "request"
-    ? `; ${d.file ? `the owner says the value is in ${d.file}` : `the owner's reply is message ${answer?.channel ?? "?"}/${answer?.message ?? "?"}`} (never into a report, the repo or another thread)`
+    ? `; ${d.secret ? `the owner says the value is stored as Dori secret ${d.secret}, used only through dori secret exec` : d.file ? `the owner says the value is in ${d.file}` : `the owner's reply is message ${answer?.channel ?? "?"}/${answer?.message ?? "?"}`} (never into a report, the repo or another thread)`
     : "";
   const close = `dori decision close ${d.id}${button !== undefined ? ` --choice ${button}` : ""} --text "..."`;
   const head = `OWNER_DECISION_ANSWERED ${d.lane ?? "-"} ${d.id} ${d.blocking ? "blocking" : "nonblocking"} ${decisionRef(d)}: ${subject(d)}`
@@ -278,10 +297,79 @@ export const ownerDecisionTick = async (deps: TickDeps): Promise<void> => {
   }
 };
 
+export type StaleCloseDeps = DecisionContext & {
+  /** Every registry lane, open and archived (registry.list): a closed one ends the wait of its decisions. */
+  readonly lanes: () => Promise<readonly Pick<Lane, "key" | "closedAt" | "status">[]>;
+  /** The Toodo tasks with these ids that still exist, in one batched read (ToodoClient.tasksByIds). */
+  readonly tasks: (ids: readonly number[]) => Promise<readonly Pick<ToodoTask, "id" | "status">[]>;
+  readonly log: (line: string) => void;
+};
+
+/** Open and waiting on the owner: no direct answer on its way to the lane, and the lead holds no answer. */
+const waitsOnOwner = (d: OwnerDecision): boolean => d.state === "open" && directAnswer(d) === undefined;
+
+/** Why a waiting decision will get no answer any more, with the Korean note its close posts in the card's thread. */
+type Stale = { readonly why: string; readonly note: string; readonly closedLane?: string };
+
+/**
+ * Closes the decisions nobody will answer any more: open and waiting on the owner (waitsOnOwner), and either their
+ * lane is closed (closed or archived) or, for one without a lane, its task is done. Left open, a nonblocking one stays
+ * "waiting" forever, keeping its thread marked waiting and its buttons live. Each closes through closeOwnerDecision, so
+ * its card's thread gets the confirmation and toodoDecisionTick then locks the buttons and clears the waiting mark: a
+ * nonblocking decision closes on its recommendation (the work already went ahead on it), a blocking one or a request is
+ * cancelled. A decision that relays to its closed lane gets a skipped relay, so nothing tries to type into that lane and
+ * decision-resume.ts counts it as settled. The task statuses are one batched read, made only when a laneless decision
+ * with a task waits; a failed read, like a failed close, is logged and retried next round.
+ */
+export const closeStaleDecisions = async (deps: StaleCloseDeps): Promise<void> => {
+  const { stateDir } = deps.config;
+  const waiting = readDecisions(stateDir).decisions.filter(waitsOnOwner);
+  if (!waiting.length) return;
+  const stale = new Map<string, Stale>();
+  if (waiting.some((d) => d.lane !== undefined)) {
+    try {
+      const closed = new Set((await deps.lanes()).filter((l) => statusOf(l) === "closed").map((l) => l.key));
+      for (const d of waiting) {
+        if (d.lane !== undefined && closed.has(d.lane)) {
+          stale.set(d.id, { why: `lane ${d.lane} closed`, note: `레인 ${d.lane}이 끝나 닫습니다.`, closedLane: d.lane });
+        }
+      }
+    } catch (e) { deps.log(`DECISION_AUTO_CLOSE_FAILED cannot read the lanes: ${errLine(e)}; retried next round`); }
+  }
+  const laneless = waiting.filter((d) => d.lane === undefined && d.task !== undefined);
+  if (laneless.length) {
+    try {
+      const done = new Set((await deps.tasks(laneless.map((d) => d.task ?? 0))).filter((t) => t.status === "done").map((t) => t.id));
+      for (const d of laneless) {
+        if (d.task !== undefined && done.has(d.task)) {
+          stale.set(d.id, { why: `task #${d.task} done`, note: `Toodo #${d.task}가 완료되어 닫습니다.` });
+        }
+      }
+    } catch (e) { deps.log(`DECISION_AUTO_CLOSE_FAILED cannot read the tasks: ${errLine(e)}; retried next round`); }
+  }
+  for (const d of readDecisions(stateDir).decisions) {
+    const s = stale.get(d.id);
+    // Read again after the reads above: an answer that came meanwhile keeps the decision for the lead.
+    if (!s || !waitsOnOwner(d)) continue;
+    const proceed = !d.blocking && d.kind !== "request" && !d.reviewCap
+      && Number.isInteger(d.recommend) && d.recommend >= 1 && d.recommend <= d.options.length;
+    try {
+      await closeOwnerDecision(deps, d.id, { text: s.note, ownerText: s.note, ...(proceed ? { choice: d.recommend, proceeded: true } : { cancel: true }) });
+      const lane = s.closedLane;
+      if (lane !== undefined && relaysToLane(d)) {
+        patchOne(stateDir, d.id, (x) => (x.relay ? undefined : { ...x, relay: { state: "skipped", lane, at: deps.now(), reason: `lane ${lane} is closed` } }));
+      }
+      deps.log(`DECISION_AUTO_CLOSED ${d.id} ${s.why} ${proceed ? "proceeded" : "cancelled"}`);
+    } catch (e) { deps.log(`DECISION_AUTO_CLOSE_FAILED ${d.id} (${s.why}): ${errLine(e)}; retried next round`); }
+  }
+};
+
 /** A request as a decision spec: what is needed as its question, no options. */
-export const requestSpec = (request: { readonly need: string; readonly reason: string; readonly file?: string; readonly waiting: string; readonly blocking: boolean }): DecisionChoices & Pick<DecisionSpec, "kind" | "file"> => ({
+export const requestSpec = (request: {
+  readonly need: string; readonly reason: string; readonly file?: string; readonly secret?: string; readonly waiting: string; readonly blocking: boolean;
+}): DecisionChoices & Pick<DecisionSpec, "kind" | "file" | "secret"> => ({
   kind: "request", question: request.need, options: [], recommend: 0, reason: request.reason, waiting: request.waiting, blocking: request.blocking,
-  ...(request.file ? { file: request.file } : {}),
+  ...(request.file ? { file: request.file } : {}), ...(request.secret ? { secret: request.secret } : {}),
 });
 
 /**

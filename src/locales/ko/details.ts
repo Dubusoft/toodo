@@ -254,6 +254,7 @@ export const details: Partial<Messages["details"]> = {
       cost: (usd) => (usd > 0 && usd < 0.01 ? "<$0.01" : `$${usd.toFixed(2)}`),
       after: (steps) => `${steps} 다음`,
       wave: (n) => `웨이브 ${n}`,
+      waveAfter: (n) => `웨이브 ${n} 다음`,
       waveProgress: (waves, total) =>
         waves.length === 1 ? `웨이브 ${waves[0]}/${total}` : `웨이브 ${waves.join(", ")} (전체 ${total})`,
       runStatus: {
@@ -273,6 +274,10 @@ export const details: Partial<Messages["details"]> = {
         cancelled: "취소됨",
         skipped: "건너뜀",
       },
+      zoom: "확대/축소",
+      zoomIn: "확대",
+      zoomOut: "축소",
+      fitView: "화면에 맞추기",
     },
     subagents: {
       title: "서브에이전트",

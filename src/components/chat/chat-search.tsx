@@ -1,7 +1,7 @@
 import { useDeferredValue, useState } from "react";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import type { Selection } from "@/components/chat/storage";
-import type { ChatSearchHit, ChatThreadId } from "@/lib/bindings";
+import type { ChatMessageId, ChatSearchHit, ChatThreadId } from "@/lib/bindings";
 import { useSearchChat } from "@/lib/queries";
 import { useI18n } from "@/lib/i18n";
 import { plainMarkdown } from "@/lib/markdown-text";
@@ -13,14 +13,14 @@ function hitSelection(hit: ChatSearchHit): Selection {
 }
 
 /**
- * Finds earlier messages of every channel and thread; picking one opens where it is.
- * `threadLabel` names a hit's thread from its id and stored title.
+ * Finds earlier messages of every channel and thread; picking one shows it where it is, so `onOpen` gets its
+ * channel and thread and its id. `threadLabel` names a hit's thread from its id and stored title.
  */
 export function ChatSearch({
   onOpen,
   threadLabel = (_, title) => title,
 }: {
-  onOpen: (selection: Selection) => void;
+  onOpen: (selection: Selection, message: ChatMessageId) => void;
   threadLabel?: (id: ChatThreadId, title: string) => string;
 }) {
   const { locale, m } = useI18n();
@@ -51,7 +51,7 @@ export function ChatSearch({
                 <button
                   type="button"
                   className="flex w-full flex-col gap-0.5 rounded-md px-2 py-1.5 text-left hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
-                  onClick={() => onOpen(hitSelection(hit))}
+                  onClick={() => onOpen(hitSelection(hit), hit.message.id)}
                 >
                   <span className="flex items-center gap-1 text-xs text-muted-foreground">
                     <span className="min-w-0 truncate">

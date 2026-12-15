@@ -1,7 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { ChatPlace } from "@/lib/api";
 import { readChatNotification } from "@/web/chat-notifications";
-import { chatTargetAt, decodeBase64Url, listenForOpenChat, listenForOpenTask, pushSupport } from "@/web/push";
+import { chatAddress, chatTargetAt, decodeBase64Url, listenForOpenChat, listenForOpenTask, pushSupport } from "@/web/push";
 
 const TOKEN_KEY = "toodo-server-token";
 
@@ -834,13 +834,28 @@ describe("listenForOpenChat", () => {
 
 describe("chatTargetAt", () => {
   it.each([
-    { search: "?chat=2&thread=5", target: { channel: 2, thread: 5 } },
-    { search: "?chat=3", target: { channel: 3, thread: null } },
+    { search: "?chat=2&thread=5", target: { channel: 2, thread: 5, message: null } },
+    { search: "?chat=3", target: { channel: 3, thread: null, message: null } },
+    { search: "?chat=2&thread=5&message=9", target: { channel: 2, thread: 5, message: 9 } },
+    { search: "?chat=3&message=9", target: { channel: 3, thread: null, message: 9 } },
+    { search: "?chat=3&message=x", target: { channel: 3, thread: null, message: null } },
+    { search: "?message=9", target: null },
     { search: "?chat", target: null },
     { search: "?chat=x&thread=5", target: null },
     { search: "", target: null },
   ])("reads $search", ({ search, target }) => {
     expect(chatTargetAt(search)).toEqual(target);
+  });
+
+  it("reads the address chatAddress writes, which keeps the page's path and hash in place of its query", () => {
+    const before = location.href;
+    history.replaceState(null, "", "/app/?view=list&task=4#host=abc");
+    onTestFinished(() => history.replaceState(null, "", before));
+
+    const address = chatAddress({ channel: 2, thread: 5, message: 9 });
+    expect(address).toBe(`${location.origin}/app/?chat=2&thread=5&message=9#host=abc`);
+    expect(chatTargetAt(new URL(address).search)).toEqual({ channel: 2, thread: 5, message: 9 });
+    expect(chatAddress({ channel: 3, thread: null, message: 7 })).toBe(`${location.origin}/app/?chat=3&message=7#host=abc`);
   });
 });
 

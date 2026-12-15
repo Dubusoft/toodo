@@ -119,6 +119,9 @@ export type ChatThread = {
   /** Set while the agent waits on the people's answer in it, such as a decision or a
    * request; it is listed first then, and its task needs an answer. */
   readonly awaitingAt: number | null;
+  /** What the agent waits on there, on one line, such as the question of a decision; unset
+   * unless it waits and said what on. Later messages leave it, so it keeps naming the wait. */
+  readonly awaitingQuestion: string | null;
   /** Messages of the agent and Toodo in it not read yet. */
   readonly unread: number;
   /** When its latest message was posted. */

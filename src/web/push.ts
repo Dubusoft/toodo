@@ -11,7 +11,7 @@
  * page while the app runs (see `pageShows`).
  */
 import { en, type Messages } from "@/locales/en";
-import type { ChatChannelId, ChatThreadId, TaskId } from "@/lib/bindings";
+import type { ChatChannelId, ChatMessageId, ChatThreadId, TaskId } from "@/lib/bindings";
 import { platform, type PushRegistration } from "@/platform";
 import { isAppleMobile, runsInstalled } from "@/web/install";
 import { apiRequest } from "@/web/session";
@@ -516,10 +516,12 @@ const openTaskMessage = "toodo-open-task";
 /** The message the service worker sends an open page when a chat notification is clicked. */
 const openChatMessage = "toodo-open-chat";
 
-/** The channel, or the thread under it, a clicked chat notification shows. */
+/** The channel, or the thread under it, a clicked chat notification or a link to a chat message shows. */
 export interface ChatTarget {
   readonly channel: ChatChannelId;
   readonly thread: ChatThreadId | null;
+  /** The message there to show, which only an address names (see `chatTargetAt`). */
+  readonly message?: ChatMessageId | null;
 }
 
 function isId(value: unknown): value is number {
@@ -532,7 +534,8 @@ function chatTarget(channel: unknown, thread: unknown): ChatTarget | null {
 
 /**
  * The place in the chat that the address of a page the service worker opened names, as
- * `?chat=<channel>&thread=<thread>`; null for a bare `?chat` or no chat at all.
+ * `?chat=<channel>&thread=<thread>`, and the message there that a link to one names with `&message=<id>`
+ * (see `chatAddress`); null for a bare `?chat` or no chat at all.
  */
 export function chatTargetAt(search: string): ChatTarget | null {
   const params = new URLSearchParams(search);
@@ -540,7 +543,22 @@ export function chatTargetAt(search: string): ChatTarget | null {
     const text = params.get(name);
     return text === null || !/^\d+$/.test(text) ? null : Number(text);
   };
-  return chatTarget(number("chat"), number("thread"));
+  const target = chatTarget(number("chat"), number("thread"));
+  const message = number("message");
+  return target && { ...target, message: isId(message) ? message : null };
+}
+
+/**
+ * The address that opens this page's chat at `target`, which `chatTargetAt` reads: the page's own address, its
+ * hash too (where the relay app names the host it reaches), with the chat's query in place of its own.
+ */
+export function chatAddress(target: ChatTarget): string {
+  const params = new URLSearchParams({ chat: String(target.channel) });
+  if (target.thread !== null) params.set("thread", String(target.thread));
+  if (target.message != null) params.set("message", String(target.message));
+  const address = new URL(location.href);
+  address.search = `?${params}`;
+  return address.href;
 }
 
 /**

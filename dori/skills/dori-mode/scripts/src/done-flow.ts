@@ -51,6 +51,10 @@ export type FlowDeps = {
   readonly runnerOs?: (label: string) => string | undefined;
   /** The lane worktree root runner `label` last reported; absent reads the hub's runners table. */
   readonly runnerWorktreeRoot?: (label: string) => string | undefined;
+  /** Whether runner `label` last reported it can drive a browser (undefined: never reported); absent reads the hub's runners table. */
+  readonly runnerBrowser?: (label: string) => boolean | undefined;
+  /** The runner labels whose last report says they can drive a browser; absent reads the hub's runners table. */
+  readonly browserMachines?: () => readonly string[];
   /** The checkouts runner `label` last reported (declared, then detected); absent reads the hub's runners table. */
   readonly runnerCheckouts?: (label: string) => readonly WorkspaceEntry[];
   readonly signalIo?: SignalIo;
@@ -276,8 +280,8 @@ export const objectDone = async (deps: FlowDeps, lane: Lane, reasons: readonly s
   await deps.ops.notify(lane, { status: "not-done", objection: { at, reasons } });
   // The reasons are never typed: they carry command output and paths, and a pane is a shell line. The lane reads them.
   const text = lane.machine
-      ? `[LEAD] not done: the Done check of ${lane.key} did not pass; the lead has the reasons. Read them with ${RUNNER_LANE_CLI} lane status ${lane.key}, keep working, and claim again when fixed`
-      : `[LEAD] not done: the Done check of ${lane.key} did not pass. Read the reasons with dori lane status ${lane.key}, keep working, and claim again when fixed`;
+      ? `[LEAD] not done: the Done check of ${lane.key} did not pass; the lead has the reasons. Read them with ${RUNNER_LANE_CLI} lane status ${lane.key}, keep working on the PR you already opened, and claim again when fixed; never open a second PR for the same work: if your PR is from a branch other than the one a \`pr\` Done signal names, report blocked with its link instead`
+      : `[LEAD] not done: the Done check of ${lane.key} did not pass. Read the reasons with dori lane status ${lane.key}, keep working on the PR you already opened, and claim again when fixed; never open a second PR for the same work: if your PR is from a branch other than the one a \`pr\` Done signal names, report blocked with its link instead`;
   if (lane.pane) await steerLane(deps, lane, "not-done", text);
   return `LANE_NOT_DONE ${lane.key} ${eventText(reasons.join("; "))}`;
 };
@@ -446,7 +450,11 @@ const blockFailedAttempt = async (deps: FlowDeps, lane: Lane, result: { readonly
   return told(said);
 };
 
-/** A Done check that failed only because no PR from its `pr` signal's branch exists at all. */
+/**
+ * A Done check that failed only because no PR from its `pr` signal's branch exists at all. Keep this comparison exact:
+ * signals.ts appends "; open at this worktree's head from another branch: ..." when the lane opened its PR from another
+ * branch. That lane did open a PR, so it must not close as not adopted or reported.
+ */
 const noPrYet = (check: Check): boolean => {
   if (check.ok || check.error !== undefined) return false;
   try {

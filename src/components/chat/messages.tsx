@@ -19,7 +19,16 @@ import { Markdown } from "@/components/task-common";
 import { PlainTaskText } from "@/components/task-links";
 import { TypingDots } from "@/components/typing-dots";
 import doriAvatar from "@/web/dori-avatar.png";
-import { events, type ChatAgent, type ChatAttachment, type ChatMessage, type ChatPlace, type TaskId, type Timestamp } from "@/lib/bindings";
+import {
+  events,
+  type ChatAgent,
+  type ChatAttachment,
+  type ChatMessage,
+  type ChatMessageId,
+  type ChatPlace,
+  type TaskId,
+  type Timestamp,
+} from "@/lib/bindings";
 import { discardChatMessage, retryChatMessage, samePlace, type OutboxMessage } from "@/lib/chat-outbox";
 import { randomId } from "@/lib/random-id";
 import { useChatAttachmentUrls, useChooseChatAction } from "@/lib/queries";
@@ -84,6 +93,20 @@ function isImage(attachment: ChatAttachment): boolean {
 function photosAlone(message: ChatMessage): boolean {
   return message.attachments.some(isImage) && message.body === message.attachments.map((file) => file.name).join(", ");
 }
+
+/** The text Copy copies from a message: its body, unless it has none of its own, as photos sent alone. */
+function copyText(message: ChatMessage): string | null {
+  return message.body === "" || photosAlone(message) ? null : message.body;
+}
+
+// A message's row, whose menu a long-press opens (see `useMessageMenu`): the browser's own callout and selection stay
+// off it on a touch screen, but for its links, which keep their callout.
+const menuRow = "group/message [-webkit-touch-callout:none] [@media(hover:none)]:select-none [&_a]:[-webkit-touch-callout:default]";
+
+// A row a link jumped to (`data-highlighted`): tinted with the pale accent for a moment, a little past its edges, where a
+// ring of the same tint reaches without moving anything; the tint fades in and out unless motion is reduced.
+const highlightable =
+  "rounded-lg data-highlighted:bg-(--color-accent-muted) data-highlighted:ring-6 data-highlighted:ring-(color:--color-accent-muted) motion-safe:transition-[background-color,box-shadow] motion-safe:duration-(--duration-medium) motion-safe:ease-(--ease-standard)";
 
 /** What the viewer shows under a photo: its name and a download of the file. */
 function PhotoCaption({ photo }: { photo: ChatAttachment }) {
@@ -329,15 +352,18 @@ export function TypingMessage({ agent, bubbleRef }: { agent: ChatAgent; bubbleRe
 }
 
 /**
- * A message the person sent. Unless it records a choice, which stays as the agent's message shows it chosen, it
- * has a menu to copy or delete it, opened from its "More" button, a right-click, or a long-press.
+ * A message the person sent, with a menu to copy it or a link to it, and to delete it unless it records a choice,
+ * which stays as the agent's message shows it chosen. The menu opens from its "More" button, a right-click, or a
+ * long-press.
  */
 function UserMessage({
   message,
+  highlighted,
   onShowTask,
   onDelete,
 }: {
   message: ChatMessage;
+  highlighted: boolean;
   onShowTask?: (id: TaskId) => void;
   onDelete: (message: ChatMessage) => void;
 }) {
@@ -351,14 +377,15 @@ function UserMessage({
       footer={note === null ? undefined : <span className={cn(message.overdue && "text-warning")}>{note}</span>}
     />
   );
-  const text = message.body === "" || photosAlone(message) ? null : message.body;
+  const text = copyText(message);
   const deletable = message.choiceOf === null;
   return (
     <Message
       sender="user"
-      // A long-press opens the menu, so the browser's own callout and selection stay off it on a touch screen.
-      className={cn("group/message", deletable && "[-webkit-touch-callout:none] [@media(hover:none)]:select-none")}
-      {...(deletable ? menu.handlers : {})}
+      data-message-id={message.id}
+      data-highlighted={highlighted || undefined}
+      className={cn(menuRow, highlightable)}
+      {...menu.handlers}
     >
       <Bubbles
         content={
@@ -374,15 +401,61 @@ function UserMessage({
         }
         attachments={message.attachments}
         metadata={
-          deletable ? (
-            <span className="flex items-center justify-end gap-1">
-              <MessageMenu message={message} text={text} menu={menu} onDelete={onDelete} />
-              {metadata}
-            </span>
-          ) : (
-            metadata
+          <span className="flex items-center justify-end gap-1">
+            <MessageMenu message={message} text={text} menu={menu} onDelete={deletable ? onDelete : undefined} />
+            {metadata}
+          </span>
+        }
+      />
+    </Message>
+  );
+}
+
+/** A message of the agent, with a menu to copy it or a link to it, opened as the person's own messages' is. */
+function AgentMessage({
+  message,
+  agent,
+  highlighted,
+  growReply,
+  onShowTask,
+}: {
+  message: ChatMessage;
+  agent: ChatAgent;
+  highlighted: boolean;
+  growReply?: Ref<HTMLDivElement>;
+  onShowTask?: (id: TaskId) => void;
+}) {
+  const menu = useMessageMenu();
+  return (
+    <Message
+      sender="assistant"
+      avatar={<AgentAvatar agent={agent} />}
+      data-message-id={message.id}
+      data-highlighted={highlighted || undefined}
+      className={cn(menuRow, highlightable)}
+      {...menu.handlers}
+    >
+      <Bubbles
+        content={
+          (message.body === "" || photosAlone(message)) && message.actions.length === 0 ? null : (
+            <>
+              {!photosAlone(message) && (
+                <Suspense fallback={<span className="whitespace-pre-wrap break-words-keep">{message.body}</span>}>
+                  <Markdown source={message.body} className="text-inherit" onShowTask={onShowTask} />
+                </Suspense>
+              )}
+              <Actions message={message} />
+            </>
           )
         }
+        attachments={message.attachments}
+        metadata={
+          <span className="flex items-center gap-1">
+            <ChatMessageMetadata timestamp={<Time at={message.at} />} />
+            <MessageMenu message={message} text={copyText(message)} menu={menu} />
+          </span>
+        }
+        firstRef={growReply}
       />
     </Message>
   );
@@ -396,12 +469,15 @@ function UserMessage({
 const ConversationMessage = memo(function ConversationMessage({
   message,
   agent,
+  highlighted,
   growReply,
   onShowTask,
   onDelete,
 }: {
   message: ChatMessage;
   agent: ChatAgent;
+  /** Whether a link jumped to it a moment ago. */
+  highlighted: boolean;
   growReply?: Ref<HTMLDivElement>;
   onShowTask?: (id: TaskId) => void;
   /** Asks before deleting the person's own message. */
@@ -410,7 +486,7 @@ const ConversationMessage = memo(function ConversationMessage({
   switch (message.author) {
     case "system":
       return (
-        <ChatSystemMessage>
+        <ChatSystemMessage data-message-id={message.id} data-highlighted={highlighted || undefined} className={highlightable}>
           {/* One item in Astryx's flex box, so a task link wraps with its sentence. */}
           <span className="text-center break-words-keep">
             <PlainTaskText text={message.body} onShowTask={onShowTask} />
@@ -419,41 +495,24 @@ const ConversationMessage = memo(function ConversationMessage({
       );
     case "agent":
       return (
-        <Message sender="assistant" avatar={<AgentAvatar agent={agent} />}>
-          <Bubbles
-            content={
-              (message.body === "" || photosAlone(message)) && message.actions.length === 0 ? null : (
-                <>
-                  {!photosAlone(message) && (
-                    <Suspense fallback={<span className="whitespace-pre-wrap break-words-keep">{message.body}</span>}>
-                      <Markdown source={message.body} className="text-inherit" onShowTask={onShowTask} />
-                    </Suspense>
-                  )}
-                  <Actions message={message} />
-                </>
-              )
-            }
-            attachments={message.attachments}
-            metadata={<ChatMessageMetadata timestamp={<Time at={message.at} />} />}
-            firstRef={growReply}
-          />
-        </Message>
+        <AgentMessage message={message} agent={agent} highlighted={highlighted} growReply={growReply} onShowTask={onShowTask} />
       );
     case "user":
-      return <UserMessage message={message} onShowTask={onShowTask} onDelete={onDelete} />;
+      return <UserMessage message={message} highlighted={highlighted} onShowTask={onShowTask} onDelete={onDelete} />;
   }
 });
 
 /**
  * The messages, the `reply` among them taking the typing dots' place: `growReply` gets its first bubble.
- * With `onShowTask`, the task numbers in their text link to their tasks. `onDelete` asks before deleting
- * one of the person's own messages.
+ * The `highlighted` one is the one a link jumped to. With `onShowTask`, the task numbers in their text link to
+ * their tasks. `onDelete` asks before deleting one of the person's own messages.
  */
 export function Messages({
   agent,
   messages,
   reply,
   growReply,
+  highlighted,
   onShowTask,
   onDelete,
 }: {
@@ -461,6 +520,7 @@ export function Messages({
   messages: readonly ChatMessage[];
   reply: number | null;
   growReply: Ref<HTMLDivElement>;
+  highlighted: ChatMessageId | null;
   onShowTask?: (id: TaskId) => void;
   onDelete: (message: ChatMessage) => void;
 }) {
@@ -469,6 +529,7 @@ export function Messages({
       key={message.id}
       message={message}
       agent={agent}
+      highlighted={message.id === highlighted}
       growReply={message.id === reply ? growReply : undefined}
       onShowTask={onShowTask}
       onDelete={onDelete}

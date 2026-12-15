@@ -301,7 +301,93 @@ test("a valid question is sent in the fixed DECISION v1 text and round-trips", a
   expect(parseDecisionText(sent)).toEqual({ question: "Which db?", options: ["sqlite", "postgres"], recommend: 2, reason: "scales", waiting: "레인 lane-a 진행", blocking: false });
 });
 
-test("a request is sent as a question in the fixed REQUEST v1 text; a long-lived secret without --file is refused", async () => {
+test("a question with --doc is sent as DECISION v2 carrying it; --doc goes with no other kind", async () => {
+  const sock = laneSocket();
+  const ok = io();
+  const args = ["report", "lane-a", "question", "--text", "Which db?", "--option", "sqlite", "--option", "postgres", "--recommend", "2", "--reason", "scales", "--doc", "plan.md §9 D3"];
+  expect(await laneCliMain(args, { env, connect: sock.connect, ...ok.deps })).toBe(0);
+  const sent = String(sock.requests[0]?.text);
+  expect(sent.startsWith("DECISION v2\n")).toBe(true);
+  expect(parseDecisionText(sent)).toEqual({ question: "Which db?", doc: "plan.md §9 D3", options: ["sqlite", "postgres"], recommend: 2, reason: "scales", waiting: "레인 lane-a 진행", blocking: true });
+  for (const kind of ["blocked", "request"]) {
+    const refused = io();
+    const extra = kind === "request" ? ["--reason", "r"] : [];
+    expect(await laneCliMain(["report", "lane-a", kind, "--text", "x", ...extra, "--doc", "plan.md"], { env, connect: sock.connect, ...refused.deps })).toBe(2);
+    expect(refused.err).toEqual(["usage: --doc goes only with the question and interview kinds"]);
+  }
+  expect(sock.requests).toHaveLength(1);
+});
+
+const PLAN = [
+  "# Plan", "", "## 결정 사항", "",
+  "### D1. Which store should the cache use?", "배경: reads are slow.", "1. sqlite", "2. redis", "추천: 1", "근거: no new service.", "",
+  "### D2. Where should the cache live?", "1. beside the db", "2. in tmp", "추천: 1", "근거: survives restarts.", "의존: D1", "",
+  "### D3. How long should entries live?", "1. a day", "2. a week", "추천: 2", "근거: fewer misses.", "",
+  "## Next", "",
+].join("\n");
+
+test("an interview asks a document's decisions one card at a time, writes each answer under its item, and ends with the summary", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "lane-interview-"));
+  dirs.push(dir);
+  const doc = join(dir, "plan.md");
+  writeFileSync(doc, PLAN);
+  const sock = laneSocket();
+  const run = async (...extra: string[]) => {
+    const o = io();
+    const code = await laneCliMain(["report", "lane-a", "interview", "--doc", doc, ...extra], { env, connect: sock.connect, clock: { now: () => Date.UTC(2026, 11, 15, 3), sleep: async () => {} }, ...o.deps });
+    return { code, ...o, sent: sock.requests.at(-1) };
+  };
+  const first = await run();
+  expect(first.code).toBe(0);
+  expect(first.out[1]).toStartWith("INTERVIEW_ASKED lane-a D1 1/3: ");
+  expect(first.sent?.kind).toBe("question");
+  expect(parseDecisionText(String(first.sent?.text))).toMatchObject({
+    question: "Which store should the cache use?", doc: "plan.md D1", recommend: 1, blocking: true,
+    options: ["sqlite", "redis", "나머지는 추천대로 (이 항목 포함 남은 3개)"], interview: { step: 1, total: 3, rest: 3, context: "배경: reads are slow." },
+  });
+  // The owner picks 2 (against the recommendation): D2 builds on it.
+  const second = await run("--answer", "d7=2");
+  expect(second.out[0]).toBe(`INTERVIEW_RECORDED lane-a d7 D1 in ${doc}`);
+  expect(readFileSync(doc, "utf8")).toContain("근거: no new service.\n결정: 2번 (d7, 2026-12-15)\n\n### D2.");
+  expect(parseDecisionText(String(second.sent?.text))?.interview).toEqual({ step: 2, total: 3, rest: 3, context: "D1에서 2번(redis)을 골랐으므로 그것을 전제로 묻습니다." });
+  // The rest option closes D2 and D3 on their recommendations, and the summary goes out as a milestone.
+  const last = await run("--answer", "d8=3");
+  expect(last.out).toEqual([
+    `INTERVIEW_RECORDED lane-a d8 D2,D3 in ${doc}`, "LANE_REPORTED lane-a milestone (through the runner)",
+    "INTERVIEW_DONE lane-a plan.md 3 items: the summary goes to the task thread; apply the decisions to the plan",
+  ]);
+  expect(readFileSync(doc, "utf8")).toContain("의존: D1\n결정: 1번 (d8, 2026-12-15)\n");
+  expect(readFileSync(doc, "utf8")).toContain("결정: 2번 (d8, 2026-12-15, 나머지는 추천대로)\n\n## Next");
+  expect(last.sent).toMatchObject({ kind: "milestone", text: [
+    "[인터뷰 결과] plan.md · 항목 3개, 추천과 다른 항목 1개",
+    "- D1 Which store should the cache use?: 2번 redis (d7) · 추천 1번과 다름",
+    "- D2 Where should the cache live?: 1번 beside the db (d8)",
+    "- D3 How long should entries live?: 2번 a week (d8, 나머지는 추천대로)",
+  ].join("\n") });
+  expect(sock.requests).toHaveLength(3);
+});
+
+test("an interview refuses a document with one decision or a malformed item, and an answer out of range, sending nothing", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "lane-interview-"));
+  dirs.push(dir);
+  const sock = laneSocket();
+  const run = async (text: string, ...extra: string[]) => {
+    writeFileSync(join(dir, "plan.md"), text);
+    const o = io();
+    return { code: await laneCliMain(["report", "lane-a", "interview", "--doc", join(dir, "plan.md"), ...extra], { env, connect: sock.connect, ...o.deps }), ...o };
+  };
+  const single = await run(PLAN.split("### D2.")[0] ?? "");
+  expect(single.code).toBe(2);
+  expect(single.err[0]).toContain("the decision section has 1 item(s); an interview takes 2 or more");
+  const noReason = await run(PLAN.replace("근거: fewer misses.\n", ""));
+  expect(noReason.err[0]).toContain("D3: needs a line \"근거: <why the recommendation>\"");
+  const outOfRange = await run(PLAN, "--answer", "d7=4");
+  expect(outOfRange.err).toEqual([`INTERVIEW_REFUSED D1 takes 1-3, got 4; nothing written to ${join(dir, "plan.md")}`]);
+  expect(readFileSync(join(dir, "plan.md"), "utf8")).toBe(PLAN);
+  expect(sock.requests).toHaveLength(0);
+});
+
+test("a request is sent as a question in the fixed REQUEST v1 text; a long-lived secret goes only with --secret NAME", async () => {
   const sock = laneSocket();
   const ok = io();
   const args = ["report", "lane-a", "request", "--text", "Login code for the staging console", "--reason", "Sign in to deploy"];
@@ -311,9 +397,26 @@ test("a request is sent as a question in the fixed REQUEST v1 text; a long-lived
   expect(parseRequestText(String(sock.requests[0]?.text))).toEqual({ need: "Login code for the staging console", reason: "Sign in to deploy", waiting: "레인 lane-a 진행", blocking: true });
   const refused = io();
   expect(await laneCliMain(["report", "lane-a", "request", "--text", "The deploy API key", "--reason", "Deploy"], { env, connect: sock.connect, ...refused.deps })).toBe(2);
-  expect(refused.err[0]).toMatch(/^REPORT_REFUSED request .*long-lived secret/);
+  expect(refused.err[0]).toMatch(/^REPORT_REFUSED request .*long-lived secret .*--secret NAME so the owner enters it in Toodo Settings > Dori > Details > Work secret keys\)$/);
   const filed = io();
-  expect(await laneCliMain(["report", "lane-a", "request", "--text", "The deploy API key", "--reason", "Deploy", "--file", "~/.secrets/deploy-key"], { env, connect: sock.connect, ...filed.deps })).toBe(0);
-  expect(parseRequestText(String(sock.requests[1]?.text))?.file).toBe("~/.secrets/deploy-key");
-  expect(sock.requests).toHaveLength(2);
+  expect(await laneCliMain(["report", "lane-a", "request", "--text", "The deploy API key", "--reason", "Deploy", "--file", "~/.secrets/deploy-key"], { env, connect: sock.connect, ...filed.deps })).toBe(2);
+  expect(filed.err[0]).toMatch(/--secret NAME/);
+  expect(filed.err[0]).not.toContain("chmod");
+  const both = io();
+  expect(await laneCliMain(["report", "lane-a", "request", "--text", "The deploy API key", "--reason", "Deploy", "--secret", "DEPLOY_KEY", "--file", "~/.secrets/deploy-key"], { env, connect: sock.connect, ...both.deps })).toBe(2);
+  expect(both.err[0]).toMatch(/--secret and --file cannot go together/);
+  const badName = io();
+  expect(await laneCliMain(["report", "lane-a", "request", "--text", "The deploy API key", "--reason", "Deploy", "--secret", "deploy-key"], { env, connect: sock.connect, ...badName.deps })).toBe(2);
+  expect(badName.err[0]).toMatch(/--secret must be a secret name/);
+  const notRequest = io();
+  expect(await laneCliMain(["report", "lane-a", "progress", "--text", "x", "--secret", "DEPLOY_KEY"], { env, connect: sock.connect, ...notRequest.deps })).toBe(2);
+  expect(notRequest.err).toEqual(["usage: --secret goes only with the request kind"]);
+  const named = io();
+  expect(await laneCliMain(["report", "lane-a", "request", "--text", "The deploy API key", "--reason", "Deploy", "--secret", "DEPLOY_KEY"], { env, connect: sock.connect, ...named.deps })).toBe(0);
+  expect(String(sock.requests[1]?.text).split("\n")[3]).toBe("SEND: secret DEPLOY_KEY");
+  expect(parseRequestText(String(sock.requests[1]?.text))?.secret).toBe("DEPLOY_KEY");
+  const nonSecretFile = io();
+  expect(await laneCliMain(["report", "lane-a", "request", "--text", "The signed keystore", "--reason", "Release", "--file", "~/.config/release.jks"], { env, connect: sock.connect, ...nonSecretFile.deps })).toBe(0);
+  expect(parseRequestText(String(sock.requests[2]?.text))?.file).toBe("~/.config/release.jks");
+  expect(sock.requests).toHaveLength(3);
 });

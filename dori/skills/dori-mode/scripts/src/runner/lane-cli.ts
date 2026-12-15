@@ -1,11 +1,12 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import { resolveToodoHome } from "../../../../../../server/src/home/root.ts";
 import { acquireSlot, pidAlive } from "../heavy-slot.ts";
 import { watchSimulators } from "../heavy-simulators.ts";
 import { sampleLoad1 } from "../host-guard.ts";
+import { applyInterviewAnswer, decidedDate, interviewQuestion, interviewSummary, parseDecisionDoc } from "./decision-doc.ts";
 import { decisionChoicesProblem, inputRequestProblem, serializeDecisionText, serializeRequestText } from "./decision-text.ts";
 import { isReportKind } from "./report-kinds.ts";
 import { laneSecretExec, SECRET_NAMES_ENV, type ExecGrant } from "./lane-secret-exec.ts";
@@ -57,6 +58,8 @@ export type LaneCliDeps = {
   readonly clock?: Clock;
   readonly spawn?: (argv: readonly string[]) => Promise<number>;
   readonly readFile?: (path: string) => string;
+  /** Writes an interview document back (`report <key> interview --answer`); default writeFileSync. */
+  readonly writeFile?: (path: string, text: string) => void;
   /** The runner directory holding `briefs/<key>.token`; default the Toodo root's `runner/`. */
   readonly runnerDir?: string;
   /** Defaults to `process.platform`. */
@@ -164,7 +167,7 @@ const SECRET_EXEC_USAGE = "usage: dori secret exec -- <command> [<arg> ...]";
 
 const TOODO_USAGE = "usage: dori toodo get [<task id>] | dori toodo search <query> | dori toodo guidelines (read-only: Toodo writes go through dori report)";
 
-const REPORT_USAGE = "usage: dori report <key> <progress|blocked|milestone|done> --text \"...\" [--evidence \"...\"] | dori report <key> question --text \"<question>\" --option \"<A>\" --option \"<B>\" --recommend N --reason \"<why>\" [--waiting \"<what is paused>\"] [--nonblocking] | dori report <key> request --text \"<what you need from the owner>\" --reason \"<why>\" [--file <path>] [--waiting \"<what is paused>\"] [--nonblocking]";
+const REPORT_USAGE = "usage: dori report <key> <progress|blocked|milestone|done> --text \"...\" [--evidence \"...\"] | dori report <key> question --text \"<question>\" --option \"<A>\" --option \"<B>\" --recommend N --reason \"<why>\" [--waiting \"<what is paused>\"] [--doc \"<document and item>\"] [--nonblocking] | dori report <key> request --text \"<what you need from the owner>\" --reason \"<why>\" [--secret NAME | --file <path>] [--waiting \"<what is paused>\"] [--nonblocking] | dori report <key> interview --doc <path> [--answer dN=K]";
 const CLAIM_DONE_USAGE = "usage: dori claim-done <key> --evidence \"<merge SHA, ...>\"";
 
 /** What `--help` (or `-h`) prints for each lane command. */
@@ -172,10 +175,17 @@ const LANE_HELP: Record<(typeof LANE_CLI_COMMANDS)[number], string> = {
   report: [
     REPORT_USAGE,
     "  question needs 2-9 --option values, --recommend N (1-based, in range) and --reason; --waiting names what is paused",
-    "  (with --nonblocking: what goes ahead on the recommendation). An open-ended blocker without choices is: blocked --text ...",
+    "  (with --nonblocking: what goes ahead on the recommendation); --doc names the document and item it decides (such as",
+    "  plan.md §9 D3), shown on the card. An open-ended blocker without choices is: blocked --text ...",
     "  request asks the owner for input only they can give (a one-time code such as 2FA, login or device codes, a file or a value)",
-    "  in its own thread; the owner replies there. A long-lived secret (password, API key, token) is never asked for in the chat:",
-    "  --file <path> names where the owner writes it (chmod 600), and a request naming one without --file is refused",
+    "  in its own thread; the owner replies there. A long-lived secret (password, API key, token) is never asked for in the chat",
+    "  or a file: --secret NAME names it, the owner enters it in Toodo Settings > Dori > Details > Work secret keys under NAME,",
+    "  and the lane uses it only through dori secret exec -- <command>; a request naming one without --secret is refused.",
+    "  --file <path> is only for a non-secret file the owner gives, and cannot go with --secret",
+    "  interview asks the owner a document's decisions one card at a time (2 or more items in its decision section: a heading",
+    "  naming 결정, then per item a heading `### D1. <question>` with numbered options, `추천: N`, `근거: ...` and optional",
+    "  `배경:`, `영향:`, `의존: D1`). It opens the next undecided item; once its answer reaches you, run it again with",
+    "  --answer dN=K: it writes `결정: K번 (dN, date)` under the item and opens the next, and after the last posts the summary",
     "usage: dori report ack <id>",
   ].join("\n"),
   "claim-done": CLAIM_DONE_USAGE,
@@ -336,13 +346,14 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
   const parsed = parseArgs({ args: [...rest], allowPositionals: true, options: {
     text: { type: "string" }, evidence: { type: "string" },
     option: { type: "string", multiple: true }, recommend: { type: "string" }, reason: { type: "string" }, waiting: { type: "string" }, nonblocking: { type: "boolean" },
-    file: { type: "string" },
+    file: { type: "string" }, secret: { type: "string" }, doc: { type: "string" }, answer: { type: "string" },
   } });
   const [key, kindArg, ...extra] = parsed.positionals;
   // A request travels as a question report in the REQUEST v1 text form, so the runner protocol is unchanged.
   const isRequest = sub === "report" && kindArg === "request";
+  const isInterview = sub === "report" && kindArg === "interview";
   const kind = sub === "claim-done" ? "done" : isRequest ? "question" : kindArg;
-  if (!key || extra.length || (sub === "claim-done" && kindArg !== undefined) || !isReportKind(kind)) {
+  if (!key || extra.length || (sub === "claim-done" && kindArg !== undefined) || (!isInterview && !isReportKind(kind))) {
     deps.err(sub === "claim-done" ? CLAIM_DONE_USAGE : REPORT_USAGE);
     return 2;
   }
@@ -350,14 +361,55 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
     deps.err(`LANE_PERMISSION_DENIED lane ${own || "(none)"} may report only for itself, not ${key}`);
     return 1;
   }
+  if (isInterview) {
+    const { doc, answer, ...others } = parsed.values;
+    if (!doc || Object.values(others).some((v) => v !== undefined)) { deps.err("usage: dori report <key> interview --doc <path> [--answer dN=K] (no other options)"); return 2; }
+    // The interview's state is the document: its 결정 lines say which items are answered (decision-doc.ts).
+    let text: string;
+    try { text = (deps.readFile ?? ((p: string) => readFileSync(p, "utf8")))(doc); }
+    catch (e) { deps.err(`INTERVIEW_REFUSED cannot read ${doc} (${e instanceof Error ? e.message : String(e)}); pass the document's path with --doc`); return 2; }
+    if (answer !== undefined) {
+      const m = /^(d\d{1,9})=(\d{1,2})$/i.exec(answer.trim());
+      if (!m) { deps.err(`usage: --answer takes the answered decision and option as dN=K (from "[dori] Owner answered dN ...: K. ..."), got "${answer}"`); return 2; }
+      const decision = (m[1] as string).toLowerCase();
+      const applied = applyInterviewAnswer(text, { decision, choice: Number(m[2]), date: decidedDate((deps.clock ?? realClock).now()) });
+      if ("problem" in applied) { deps.err(`INTERVIEW_REFUSED ${applied.problem}; nothing written to ${doc}`); return 2; }
+      (deps.writeFile ?? ((p: string, t: string) => writeFileSync(p, t)))(doc, applied.text);
+      text = applied.text;
+      deps.out(`INTERVIEW_RECORDED ${key} ${decision} ${applied.closed.map((i) => i.id).join(",")} in ${doc}`);
+    }
+    const items = parseDecisionDoc(text);
+    if (items.problems.length) {
+      deps.err(`INTERVIEW_REFUSED ${doc}: ${items.problems.join("; ")}. Fix the decision section (dori report --help shows its form), or ask a single decision with the question kind`);
+      return 2;
+    }
+    const name = basename(doc);
+    const next = interviewQuestion(items, name);
+    if (next) {
+      const step = next.choices.interview;
+      return send({ kind: "question", text: serializeDecisionText(next.choices) }, () => {
+        deps.out(`LANE_REPORTED ${key} question (through the runner)`);
+        deps.out(`INTERVIEW_ASKED ${key} ${next.item.id} ${step?.step ?? 0}/${step?.total ?? 0}: park on the answer, then run dori report ${key} interview --doc ${shellQuote(doc)} --answer dN=K with the decision and option it names`);
+      });
+    }
+    const summary = interviewSummary(items, name) ?? "";
+    return send({ kind: "milestone", text: summary }, () => {
+      deps.out(`LANE_REPORTED ${key} milestone (through the runner)`);
+      deps.out(`INTERVIEW_DONE ${key} ${name} ${items.items.length} items: the summary goes to the task thread; apply the decisions to the plan`);
+    });
+  }
   const text = parsed.values.text ?? (kind === "done" ? parsed.values.evidence ?? "" : "");
   if (!text) { deps.err("--text is required"); return 2; }
-  const { option, recommend, reason, waiting, nonblocking, file } = parsed.values;
+  const { option, recommend, reason, waiting, nonblocking, file, doc } = parsed.values;
+  const secret = parsed.values.secret?.trim();
   let sentText = text;
   if (file !== undefined && !isRequest) { deps.err("usage: --file goes only with the request kind"); return 2; }
+  if (secret !== undefined && !isRequest) { deps.err("usage: --secret goes only with the request kind"); return 2; }
+  if (doc !== undefined && (kind !== "question" || isRequest)) { deps.err("usage: --doc goes only with the question and interview kinds"); return 2; }
+  if (parsed.values.answer !== undefined) { deps.err("usage: --answer goes only with the interview kind"); return 2; }
   if (isRequest) {
     if (option !== undefined || recommend !== undefined) { deps.err("usage: a request takes no --option or --recommend; to ask the owner to choose use the question kind"); return 2; }
-    const asked = { need: text, reason, waiting: waiting ?? `레인 ${key} 진행`, ...(file !== undefined ? { file } : {}) };
+    const asked = { need: text, reason, waiting: waiting ?? `레인 ${key} 진행`, ...(file !== undefined ? { file } : {}), ...(secret !== undefined ? { secret } : {}) };
     const problem = inputRequestProblem(asked);
     if (problem) {
       deps.err(`REPORT_REFUSED request needs --text (what is needed) and --reason; not sent (${problem})`);
@@ -370,7 +422,7 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
       return 2;
     }
   } else {
-    const choices = { question: text, options: option ?? [], recommend, reason, waiting: waiting ?? `레인 ${key} 진행` };
+    const choices = { question: text, options: option ?? [], recommend, reason, waiting: waiting ?? `레인 ${key} 진행`, ...(doc !== undefined ? { doc } : {}) };
     const problem = decisionChoicesProblem(choices);
     if (problem) {
       deps.err(`REPORT_REFUSED question needs --option (2-9), --recommend N and --reason; a question without choices is not sent (${problem}). For an open-ended blocker use: dori report ${key} blocked --text ...`);

@@ -36,8 +36,10 @@ export type OwnerDecision = DecisionChoices & {
   readonly id: string;
   /** Absent: a decision. `request`: owner input; `options` is empty and `question` names what is needed. */
   readonly kind?: "request";
-  /** A request's file the owner writes the value to (chmod 600) instead of replying in the thread. */
+  /** A request's non-secret file the owner puts there instead of replying in the thread. */
   readonly file?: string;
+  /** A request's Dori secret name: the owner enters the value in Toodo Settings > Dori > Details > Work secret keys. */
+  readonly secret?: string;
   readonly state: OwnerDecisionState;
   readonly task?: number;
   readonly lane?: string;

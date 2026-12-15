@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 
-import { closeOwnerDecision, type DecisionContext, openLaneDecision, openOwnerDecision } from "../src/owner-decisions.ts";
+import { closeOwnerDecision, closeStaleDecisions, type DecisionContext, openLaneDecision, openOwnerDecision } from "../src/owner-decisions.ts";
 import { type DirectRouting } from "../src/decision-inbound.ts";
 import { patchOne, readDecisions, type TargetLane } from "../src/decision-store.ts";
 import { SqliteLaneMessages } from "../src/lane-messages.ts";
@@ -16,9 +16,12 @@ const choices = { question: "Which path?", options: ["Keep", "Replace", "Drop"],
 
 type Posted = { id: number; threadId: number | null; body: string; actions: { key: string; label: string; style?: string }[]; handles: number[]; changeable: boolean };
 
-/** toodo-server's chat tools as Dori calls them, in memory: task threads, posts, the waiting marks, receipts. */
-const fakeToodo = () => {
-  const threads: { id: number; taskId: number; status: string; awaitingAt: number | null }[] = [];
+/**
+ * toodo-server's chat tools as Dori calls them, in memory: task threads, posts, the waiting marks with their questions,
+ * receipts. `keepsQuestion: false` is a server older than the question, which lists none and refuses one.
+ */
+const fakeToodo = ({ keepsQuestion = true } = {}) => {
+  const threads: { id: number; taskId: number; status: string; awaitingAt: number | null; title?: string; awaitingQuestion?: string | null }[] = [];
   const events: string[] = [];
   const fail = { mark: false, close: false };
   const closed: number[] = [];
@@ -30,7 +33,14 @@ const fakeToodo = () => {
     call: async (name: string, args: Record<string, unknown> = {}) => {
       switch (name) {
         case "list_threads": return args.task_id === undefined ? threads : threads.filter((t) => t.taskId === args.task_id);
-        case "create_thread": { const t = { id: threads.length + 1, taskId: args.task_id as number, status: "open", awaitingAt: null }; threads.push(t); return t; }
+        case "create_thread": {
+          const t = {
+            id: threads.length + 1, taskId: args.task_id as number, status: "open", awaitingAt: null, title: args.title as string,
+            ...(keepsQuestion ? { awaitingQuestion: null } : {}),
+          };
+          threads.push(t);
+          return t;
+        }
         case "reply_in_chat": {
           const post: Posted = { id: ++ids, threadId: (args.thread_id as number | undefined) ?? null, body: args.body as string, actions: (args.actions as Posted["actions"] | undefined) ?? [], handles: args.handles as number[], changeable: args.changeable === true };
           posts.push(post);
@@ -41,11 +51,13 @@ const fakeToodo = () => {
           // As toodo-server does: a waiting thread is open, and marking one waiting reopens it.
           const t = threads.find((x) => x.id === args.id);
           if (args.status !== undefined) { events.push(`status ${String(args.status)}`); if (t) t.status = args.status as string; }
+          if (args.question !== undefined && !keepsQuestion) throw new Error("unknown field `question`");
           if (args.awaiting !== undefined) {
             if (fail.mark) throw new Error("mark failed");
             events.push(`awaiting ${String(args.awaiting)}`);
             awaiting.set(args.id as number, args.awaiting as boolean);
             if (t) { t.awaitingAt = args.awaiting ? 1 : null; if (args.awaiting) t.status = "open"; }
+            if (t && keepsQuestion) t.awaitingQuestion = args.awaiting ? (args.question as string | undefined) ?? t.awaitingQuestion ?? null : null;
           }
           return {};
         }
@@ -62,10 +74,10 @@ const fakeToodo = () => {
 };
 
 /** Lane decisions opened as the supervisor opens them. */
-const world = () => {
+const world = (server: { keepsQuestion?: boolean } = {}) => {
   const state = withState();
   cleanups.push(state.done);
-  const toodo = fakeToodo();
+  const toodo = fakeToodo(server);
   let report = 0;
   const ctx: DecisionContext = {
     config: { stateDir: state.dir, displayTimeZone: "UTC" }, toodo: () => toodo.chat, now: () => 1_000, home: "/home/test",
@@ -79,7 +91,7 @@ const world = () => {
     return opened.decision;
   };
   const logs: string[] = [];
-  const tick = () => toodoDecisionTick({ stateDir: state.dir, chat: () => toodo.chat, home: "/home/test", threadTitle: async (d) => `lane ${d.lane}`, log: (line) => { logs.push(line); } });
+  const tick = () => toodoDecisionTick({ stateDir: state.dir, chat: () => toodo.chat, home: "/home/test", log: (line) => { logs.push(line); } });
   const store = new SqliteLaneMessages(storePath(state.dir));
   const emitted: string[] = [];
   const routing: DirectRouting = { stateDir: state.dir, store: () => store, lanes: async () => lanes, now: () => 2_000, emit: async (_id, line) => { emitted.push(line); }, log: () => {} };
@@ -113,14 +125,47 @@ test("each open decision gets one card in its task's thread: a question's number
   expect([...w.toodo.awaiting]).toEqual([[1, true], [2, true]]);
 });
 
+test("an interview item's card is headed [인터뷰 k/N] with its document and item, and \"나머지는 추천대로\" answers it with the rest option", async () => {
+  const w = world();
+  const d = await w.ask("ap-1731-1", 1731, serializeDecisionText({
+    ...choices, options: [...choices.options, "나머지는 추천대로 (이 항목 포함 남은 2개)"], doc: "plan.md D1",
+    interview: { step: 1, total: 2, rest: 4, context: "배경: the old path is slow." },
+  }));
+  const body = w.toodo.posts[0]?.body.split("\n\n") ?? [];
+  expect(body.slice(0, 3)).toEqual(["[인터뷰 1/2] Toodo #1731 · plan.md D1", "질문: Which path?", "배경: the old path is slow."]);
+  expect(body.at(-1)).toEndWith(" 4번을 고르거나 \"나머지는 추천대로\"라고 답하시면 이 항목과 남은 항목을 모두 추천안으로 정합니다.");
+  expect(w.toodo.threads[0]?.awaitingQuestion).toBe("[인터뷰 1/2 d1] Which path?");
+  expect(await w.route(w.say(1, "나머지는 모두 추천대로 해 주세요"))).toBe("direct");
+  expect(w.decision(d.id)?.revisions?.at(-1)?.choice).toBe(4);
+  expect(w.store.get("decision-d1-r1")?.text).toStartWith("[dori] Owner answered d1 (Which path?): 4. 나머지는 추천대로");
+  // Without an interview item waiting, the same words are an ordinary message for the lead.
+  const plain = world();
+  await plain.ask("ap-1732-1", 1732);
+  expect(await plain.route(plain.say(1, "나머지는 추천대로"))).toBe("lead");
+});
+
+test("a card names its task by title in its head and a new task thread takes that title; a failed lookup falls back to the number", async () => {
+  const w = world();
+  const titles = new Map([[1731, "Fix the\nlogin page"]]);
+  const ctx: DecisionContext = {
+    ...w.ctx,
+    taskTitle: async (task) => { const title = titles.get(task); if (title === undefined) throw new Error("toodo-server unreachable"); return title; },
+  };
+  await openOwnerDecision(ctx, { ...choices, source: "lane", task: 1731, lane: "ap-1731-1" });
+  await openOwnerDecision(ctx, { ...choices, source: "lead", task: 1732 });
+  expect(w.toodo.posts.map((p) => p.body.split("\n\n")[0])).toEqual(["[결정 d1] Fix the login page · 레인 ap-1731-1", "[결정 d2] · Toodo #1732"]);
+  expect(w.toodo.threads.map((t) => [t.taskId, t.title])).toEqual([[1731, "Fix the\nlogin page"], [1732, "#1732"]]);
+});
+
 test("a request card names its file as written, outside the supervisor's home too, while a secret beside it stays masked", async () => {
   const w = world();
   const token = `ghp_${"a1B2".repeat(9)}`;
-  const file = "/Users/mini/.config/cloudflare/api-token";
-  await w.ask("ap-1733-1", 1733, serializeRequestText({ need: "a Cloudflare API token", reason: `the old ${token} was revoked`, file, waiting: "deploy", blocking: true }));
+  const file = "/Users/mini/.config/android/release.jks";
+  await w.ask("ap-1733-1", 1733, serializeRequestText({ need: "the signed release keystore", reason: `the old ${token} was revoked`, file, waiting: "deploy", blocking: true }));
   await w.tick();
   const body = w.toodo.posts[0]?.body ?? "";
-  expect(body).toContain(`chmod 600 ${file}`);
+  expect(body).toContain(`보내는 곳: 파일 '${file}'에 넣어 주세요.`);
+  expect(body).not.toContain("chmod");
   expect(body).toContain("이유: the old [REDACTED] was revoked");
   expect(body).not.toContain(token);
 });
@@ -330,6 +375,36 @@ test("the tick clears a server mark when no decision in the thread waits any mor
   expect(thread.awaitingAt).toBeNull();
 });
 
+test("a waiting thread names its newest open question, moves to the one left when it is answered, and clears with the last", async () => {
+  const w = world();
+  const first = await w.ask("ap-1731-1", 1731);
+  await w.ask("ap-1731-1", 1731, serializeDecisionText({ ...choices, question: "Which name?" }));
+  const thread = w.toodo.threads[0];
+  if (!thread) throw new Error("missing thread");
+  expect(thread.awaitingQuestion).toBe("[결정 d2] Which name?");
+  // A progress message after the card leaves the question the thread waits on.
+  await w.ctx.toodo().reply({ kind: "thread", id: thread.id }, "[progress] still building");
+  await w.tick();
+  expect(thread.awaitingQuestion).toBe("[결정 d2] Which name?");
+  await closeOwnerDecision(w.ctx, "d2", { text: "Keep the old name.", choice: 1 });
+  await w.tick();
+  expect(thread).toMatchObject({ awaitingAt: 1, awaitingQuestion: "[결정 d1] Which path?" });
+  await closeOwnerDecision(w.ctx, first.id, { text: "Go with the replacement.", choice: 2 });
+  await w.tick();
+  expect(thread).toMatchObject({ awaitingAt: null, awaitingQuestion: null });
+});
+
+test("a server that keeps no question still gets its waiting mark, without one", async () => {
+  const w = world({ keepsQuestion: false });
+  const d = await w.ask("ap-1731-1", 1731);
+  // The card's mark carried the question and was refused; the tick sets the mark as this server takes it.
+  expect(w.decision(d.id)?.toodo?.awaiting).toBeUndefined();
+  await w.tick();
+  await w.tick();
+  expect(w.toodo.threads[0]).toEqual({ id: 1, taskId: 1731, status: "open", awaitingAt: 1, title: expect.any(String) });
+  expect(w.logs.filter((line) => line.startsWith("TOODO_DECISION_AWAITING"))).toEqual(["TOODO_DECISION_AWAITING toodo:thread/1 on"]);
+});
+
 /** Marks `id`'s newest revision acked by its lane, as the delivery round records the lane's ack. */
 const ackNewest = (dir: string, id: string) => patchOne(dir, id, (x) => ({
   ...x, revisions: x.revisions?.map((r, i, all) => (i === all.length - 1 ? { ...r, delivery: { ...r.delivery, state: "acked" as const } } : r)),
@@ -376,4 +451,19 @@ test("a failed lock is logged and retried next round", async () => {
   await w.tick();
   expect(w.toodo.closed).toEqual([w.toodo.posts[0]!.id]);
   expect(w.decision(decision.id)?.toodo?.actionsClosed).toBe(true);
+});
+
+test("a waiting card of a lane that closed is closed by the supervisor: its buttons lock and its thread stops waiting", async () => {
+  const w = world();
+  const d = await w.ask("ap-1731-1", 1731, serializeDecisionText({ ...choices, blocking: false }));
+  await w.tick();
+  expect(w.toodo.awaiting.get(1)).toBe(true);
+  await closeStaleDecisions({
+    ...w.ctx, log: (line) => { w.logs.push(line); }, lanes: async () => [{ key: "ap-1731-1", closedAt: "2026-12-01T00:00:00.000Z" }],
+    tasks: async () => [],
+  });
+  await w.tick();
+  expect(w.decision(d.id)?.state).toBe("closed");
+  expect(w.toodo.closed).toEqual([w.toodo.posts[0]?.id ?? 0]);
+  expect(w.toodo.awaiting.get(1)).toBe(false);
 });

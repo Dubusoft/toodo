@@ -8,7 +8,7 @@ import { taskId } from "../domain/model.ts";
 import { trim } from "../domain/rust.ts";
 import { chatAttachment } from "../storage/chat-attachments.ts";
 import * as channels from "../storage/chat-channels.ts";
-import { listChatMessages } from "../storage/chat-messages.ts";
+import { findMessage, listChatMessages } from "../storage/chat-messages.ts";
 import * as chatSearch from "../storage/chat-search.ts";
 import * as threads from "../storage/chat-threads.ts";
 import * as posts from "../storage/chat.ts";
@@ -95,6 +95,15 @@ export const listChat: (storage: Storage, chat: ChatState, ...args: Args<"listCh
     };
   },
 );
+
+/** The message `id`, with the channel and thread it was written in; a missing one fails
+ * with `chatMessageNotFound`. */
+export const getChatMessage: Command<"getChatMessage"> = command((storage, id) => {
+  const messageId = chatMessageId(id);
+  const found = findMessage(storage.db, messageId);
+  if (found === null) throw new StorageError({ kind: "chat_message_not_found", message: messageId });
+  return message(found, storage.now());
+});
 
 /** The body of a message sent with `attachments`: `body` as given, or the names of the files
  * when it is blank, so a message of files alone reads (and is found) by them. */

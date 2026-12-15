@@ -59,6 +59,8 @@ export type RunnerPlacement = {
   readonly detected: readonly WorkspaceEntry[];
   /** The runner's lane worktree root, when it reported one. */
   readonly worktreeRoot?: string;
+  /** Whether the runner's host can drive a browser with BrowserSkill, when it reported it. */
+  readonly browser?: boolean;
 };
 
 /** The placement reports of the hub's runner rows; `online` says whether a row's runner is connected. */
@@ -66,6 +68,7 @@ export const runnerPlacements = (rows: readonly RunnerRow[], online: (row: Runne
   rows.flatMap((row) => (row.workspaces ? [{
     machine: row.label, online: online(row), declared: row.workspaces.declared, detected: row.workspaces.detected,
     ...(row.workspaces.worktreeRoot !== undefined ? { worktreeRoot: row.workspaces.worktreeRoot } : {}),
+    ...(row.workspaces.browser !== undefined ? { browser: row.workspaces.browser } : {}),
   }] : []));
 
 /** Some runner declares workspaces. */
@@ -271,8 +274,8 @@ export const placementLine = (p: Placement): string =>
 /**
  * `dori placement`: one line per declared repo and declaring runner (`WORKSPACE repo=R machine=M path=P
  * runner=online|offline`, by repo then machine; several runners of one repo are launch candidates), one per repo only detected (`DETECTED ...`, information: it follows
- * defaultMachine), one per runner that reported a lane worktree root (`WORKTREES machine=M root=P`), then
- * `DEFAULT machine=D fallback=a,b|-`.
+ * defaultMachine), one per runner that reported a lane worktree root (`WORKTREES machine=M root=P`), one per runner that
+ * reported whether it can drive a browser (`BROWSER machine=M browser=yes|no`), then `DEFAULT machine=D fallback=a,b|-`.
  */
 export const placementTable = (reports: readonly RunnerPlacement[], placement: PlacementConfig): string[] => {
   const lines: string[] = [];
@@ -291,6 +294,7 @@ export const placementTable = (reports: readonly RunnerPlacement[], placement: P
     .sort((a, b) => a.repo.localeCompare(b.repo) || a.machine.localeCompare(b.machine));
   for (const d of detected) lines.push(`DETECTED repo=${d.repo} machine=${d.machine} path=${d.path} (no runner declares it)`);
   for (const r of reports.filter((r) => r.worktreeRoot !== undefined).sort((a, b) => a.machine.localeCompare(b.machine))) lines.push(`WORKTREES machine=${r.machine} root=${r.worktreeRoot}`);
+  for (const r of reports.filter((r) => r.browser !== undefined).sort((a, b) => a.machine.localeCompare(b.machine))) lines.push(`BROWSER machine=${r.machine} browser=${r.browser ? "yes" : "no"}`);
   lines.push(`DEFAULT machine=${placement.defaultMachine} fallback=${placement.fallback.length ? placement.fallback.join(",") : "-"}`);
   return lines;
 };

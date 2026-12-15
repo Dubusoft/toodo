@@ -132,7 +132,8 @@ function closeNote(storage: Storage, note: StickyNote, status: StickyNoteStatus,
   );
   if (note.threadId !== null) {
     storage.db.run(
-      `UPDATE chat_threads SET status = 'closed', closed_at = coalesce(closed_at, ?2), awaiting_at = NULL
+      `UPDATE chat_threads SET status = 'closed', closed_at = coalesce(closed_at, ?2), awaiting_at = NULL,
+           awaiting_question = NULL
        WHERE id = ?1`,
       [note.threadId, now],
     );

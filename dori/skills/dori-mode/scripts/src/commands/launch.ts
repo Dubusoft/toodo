@@ -68,7 +68,8 @@ export const launchCommand: CliCommand = {
     const worktree = flagWorktree ?? doneRepo;
     if (worktree === undefined && opt("base") !== undefined) die("--base needs a worktree to make: add --worktree <owner/repo>, or drop --base");
     await validateLaunch(deps, input);
-    const placement = await placeLaunch(deps, input);
+    // A launch with a task works only in its task workspace's repository (LAUNCH_TASK_REPO_MISMATCH).
+    const placement = await placeLaunch(deps, input, flagWorktree);
     for (const line of placement.lines) console.log(line);
     // --worktree: the lane's own worktree on the machine it was placed on, which becomes its cwd (and a held launch's).
     const made = worktree === undefined ? undefined : await (async () => {

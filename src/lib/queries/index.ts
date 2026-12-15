@@ -2,6 +2,7 @@ export { CommandFailure, unwrap } from "./command";
 export { queryKeys } from "./keys";
 export {
   useChat,
+  findChatMessage,
   useChatChannels,
   useChatThreads,
   showChatRead,

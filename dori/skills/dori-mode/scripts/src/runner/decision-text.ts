@@ -1,4 +1,5 @@
 import { oneLine } from "../line-text.ts";
+import { SECRET_NAME } from "../secret-name.ts";
 
 /**
  * The fixed text form of a lane question that asks the owner to choose (owner decision channel). The lane CLI checks
@@ -15,15 +16,33 @@ import { oneLine } from "../line-text.ts";
  * WAIT: <what is paused, or what goes ahead on the recommendation>
  * MODE: blocking|nonblocking
  * ```
+ *
+ * A question that names the document and item it decides (`--doc`, such as `plan.md §9 D3`) is sent as `DECISION v2`: the
+ * same lines with `DOC: <doc>` after `Q:`. A question without one stays DECISION v1, so an older supervisor still reads it.
+ * One item of a decision interview (runner/decision-doc.ts) adds, after `DOC:`, `STEP: <k>/<N>` (with ` REST <R>` when
+ * its last option R closes every remaining item on its recommendation) and, when the document gives background, an
+ * impact or a dependency on an earlier answer, `CONTEXT: <text>`.
  */
 
 export const DECISION_TEXT_HEAD = "DECISION v1";
+export const DECISION_DOC_TEXT_HEAD = "DECISION v2";
 export const DECISION_OPTIONS_MIN = 2;
 export const DECISION_OPTIONS_MAX = 9;
 export const DECISION_QUESTION_MAX = 300;
 export const DECISION_OPTION_MAX = 200;
 export const DECISION_REASON_MAX = 300;
 export const DECISION_WAITING_MAX = 300;
+export const DECISION_DOC_MAX = 200;
+export const DECISION_CONTEXT_MAX = 500;
+
+/** Where a question stands in a decision interview: item `step` of `total`, `rest` the option that takes the recommendation for it and every remaining item. */
+export type InterviewStep = {
+  readonly step: number;
+  readonly total: number;
+  readonly rest?: number;
+  /** The document's background, impact and the earlier answer it builds on, as one line. */
+  readonly context?: string;
+};
 
 export type DecisionChoices = {
   readonly question: string;
@@ -34,16 +53,31 @@ export type DecisionChoices = {
   readonly waiting: string;
   /** false: the asker goes ahead on the recommendation while it waits. */
   readonly blocking: boolean;
+  /** The document and item the question decides, such as `plan.md §9 D3`; absent when it names none. */
+  readonly doc?: string;
+  /** Set on one item of a decision interview, which always names its `doc`. */
+  readonly interview?: InterviewStep;
+};
+
+const interviewProblem = (interview: InterviewStep, options: number, recommend: number | undefined, doc: string | undefined): string | undefined => {
+  const { step, total, rest, context } = interview;
+  if (doc === undefined) return "an interview item needs its --doc";
+  if (!Number.isInteger(total) || total < 2 || total > 99) return "an interview has 2-99 items";
+  if (!Number.isInteger(step) || step < 1 || step > total) return `an interview step must be 1-${total}`;
+  if (rest !== undefined && (rest !== options || rest === recommend)) return "an interview's rest option is its last option and not the recommendation";
+  if (context !== undefined && (!oneLine(context) || oneLine(context).length > DECISION_CONTEXT_MAX)) return `an interview context is 1-${DECISION_CONTEXT_MAX} characters`;
+  return undefined;
 };
 
 
 /**
  * Why `choices` cannot become a decision (one line), or undefined when it can: 2-9 options, a recommendation in range, and
- * a question, reason and waiting text, each within its length. Texts are read as one line (whitespace collapsed).
+ * a question, reason and waiting text, each within its length, and a non-empty `--doc` within its length when given. Texts
+ * are read as one line (whitespace collapsed).
  */
 export const decisionChoicesProblem = (choices: {
   readonly question?: string; readonly options?: readonly string[]; readonly recommend?: number | string;
-  readonly reason?: string; readonly waiting?: string;
+  readonly reason?: string; readonly waiting?: string; readonly doc?: string; readonly interview?: InterviewStep;
 }): string | undefined => {
   const options = (choices.options ?? []).map((text) => oneLine(text));
   if (options.length < DECISION_OPTIONS_MIN || options.length > DECISION_OPTIONS_MAX) return `needs ${DECISION_OPTIONS_MIN}-${DECISION_OPTIONS_MAX} --option values, got ${options.length}`;
@@ -60,13 +94,20 @@ export const decisionChoicesProblem = (choices: {
     return v.length > max ? `${name} is longer than ${max} characters` : undefined;
   };
   return text("a question", choices.question, DECISION_QUESTION_MAX) ?? text("--reason", choices.reason, DECISION_REASON_MAX)
-    ?? text("--waiting", choices.waiting, DECISION_WAITING_MAX);
+    ?? text("--waiting", choices.waiting, DECISION_WAITING_MAX)
+    ?? (choices.doc === undefined ? undefined : text("--doc (the document and item, such as plan.md §9 D3)", choices.doc, DECISION_DOC_MAX))
+    ?? (choices.interview === undefined ? undefined : interviewProblem(choices.interview, options.length, recommend, choices.doc));
 };
 
-/** `choices` (already checked with decisionChoicesProblem) in the fixed text form. */
+/** `choices` (already checked with decisionChoicesProblem) in the fixed text form: DECISION v2 with a doc, else v1. */
 export const serializeDecisionText = (choices: DecisionChoices): string => [
-  DECISION_TEXT_HEAD,
+  choices.doc === undefined ? DECISION_TEXT_HEAD : DECISION_DOC_TEXT_HEAD,
   `Q: ${oneLine(choices.question)}`,
+  ...(choices.doc === undefined ? [] : [`DOC: ${oneLine(choices.doc)}`]),
+  ...(choices.interview === undefined ? [] : [
+    `STEP: ${choices.interview.step}/${choices.interview.total}${choices.interview.rest === undefined ? "" : ` REST ${choices.interview.rest}`}`,
+    ...(choices.interview.context === undefined ? [] : [`CONTEXT: ${oneLine(choices.interview.context)}`]),
+  ]),
   ...choices.options.map((option, i) => `${i + 1}) ${oneLine(option)}`),
   `REC ${choices.recommend}: ${oneLine(choices.reason)}`,
   `WAIT: ${oneLine(choices.waiting)}`,
@@ -79,10 +120,20 @@ export const serializeDecisionText = (choices: DecisionChoices): string => [
  */
 export const parseDecisionText = (text: string): DecisionChoices | undefined => {
   const lines = text.trim().split("\n").map((line) => line.trimEnd());
-  if (lines[0]?.trim() !== DECISION_TEXT_HEAD) return undefined;
+  const head = lines[0]?.trim();
+  if (head !== DECISION_TEXT_HEAD && head !== DECISION_DOC_TEXT_HEAD) return undefined;
   const question = /^Q: (.+)$/.exec(lines[1] ?? "")?.[1];
+  const doc = head === DECISION_DOC_TEXT_HEAD ? /^DOC: (.+)$/.exec(lines[2] ?? "")?.[1] : undefined;
+  if (head === DECISION_DOC_TEXT_HEAD && !doc) return undefined;
+  let i = doc === undefined ? 2 : 3;
+  const step = doc === undefined ? null : /^STEP: (\d{1,2})\/(\d{1,2})(?: REST (\d))?$/.exec(lines[i] ?? "");
+  if (step) i++;
+  const context = step ? /^CONTEXT: (.+)$/.exec(lines[i] ?? "")?.[1] : undefined;
+  if (context !== undefined) i++;
+  const interview: InterviewStep | undefined = step
+    ? { step: Number(step[1]), total: Number(step[2]), ...(step[3] ? { rest: Number(step[3]) } : {}), ...(context !== undefined ? { context } : {}) }
+    : undefined;
   const options: string[] = [];
-  let i = 2;
   for (; i < lines.length; i++) {
     const m = /^(\d+)\) (.+)$/.exec(lines[i] ?? "");
     if (!m || Number(m[1]) !== options.length + 1) break;
@@ -92,20 +143,23 @@ export const parseDecisionText = (text: string): DecisionChoices | undefined => 
   const wait = /^WAIT: (.+)$/.exec(lines[i + 1] ?? "")?.[1];
   const mode = /^MODE: (blocking|nonblocking)$/.exec(lines[i + 2] ?? "")?.[1];
   if (!question || !rec || !wait || !mode || lines.length !== i + 3) return undefined;
-  const choices: DecisionChoices = { question, options, recommend: Number(rec[1]), reason: rec[2] as string, waiting: wait, blocking: mode === "blocking" };
+  const choices: DecisionChoices = { question, options, recommend: Number(rec[1]), reason: rec[2] as string, waiting: wait, blocking: mode === "blocking",
+    ...(doc !== undefined ? { doc } : {}), ...(interview ? { interview } : {}) };
   return decisionChoicesProblem(choices) === undefined ? choices : undefined;
 };
 
 /**
  * The fixed text form of a lane request for owner input (a one-time code, a file or value only the owner can give), carried
  * over a `question` report like DECISION v1. `SEND: thread` asks for a reply in the request thread; `SEND: file <path>`
- * asks the owner to put it in that file (chmod 600) and only say so in the thread.
+ * asks the owner to put a non-secret file there and only say so in the thread; `SEND: secret <NAME>` asks the owner to
+ * enter a long-lived secret in Toodo Settings > Dori > Details > Work secret keys under that name, which lanes then use
+ * through `dori secret exec`.
  *
  * ```
  * REQUEST v1
  * NEED: <what is needed>
  * WHY: <why>
- * SEND: thread|file <path>
+ * SEND: thread|file <path>|secret <NAME>
  * WAIT: <what is paused, or what goes ahead meanwhile>
  * MODE: blocking|nonblocking
  * ```
@@ -118,25 +172,31 @@ export type InputRequest = {
   readonly reason: string;
   /** Where the owner puts the value instead of replying in the thread; undefined: reply in the thread. */
   readonly file?: string;
+  /** The Dori secret name the owner stores the value under in Toodo Settings; undefined: no secret. */
+  readonly secret?: string;
   readonly waiting: string;
   readonly blocking: boolean;
 };
 
 /**
- * Long-lived secrets: never asked for in chat, only through a file. A request that names one without a file is refused;
- * short one-time codes (2FA, login or device codes) may come back in the thread.
+ * Long-lived secrets: never asked for in chat or in a file, only as a named Dori secret the owner enters in Toodo
+ * Settings. A request that names one without a secret name is refused; short one-time codes (2FA, login or device codes)
+ * may come back in the thread.
  */
 export const LONG_LIVED_SECRET = /pass(?:word|phrase|wd)|api[\s_-]?key|secret|token|private[\s_-]?key|credential|비밀번호|패스워드|암호|토큰|시크릿|API\s?키|개인\s?키/i;
 
 /** A file path the owner can write to: absolute (`/...`, `C:\...`) or under the home directory (`~/...`). */
 const isOwnerPath = (path: string): boolean => /^(?:\/|~\/|[A-Za-z]:[\\/])\S/.test(path);
 
+const SECRET_NEEDED = "a long-lived secret (password, API key, token) is never asked for in chat: name it with --secret NAME so the owner enters it in Toodo Settings > Dori > Details > Work secret keys";
+
 /**
  * Why `request` cannot be sent (one line), or undefined when it can: a need, reason and waiting text within their lengths,
- * an absolute or `~/` file path when one is given, and a file path whenever the need or reason names a long-lived secret.
+ * at most one of a file and a secret, an absolute or `~/` file path or a valid secret name when given, and a secret name
+ * whenever the need or reason names a long-lived secret.
  */
 export const inputRequestProblem = (request: {
-  readonly need?: string; readonly reason?: string; readonly file?: string; readonly waiting?: string;
+  readonly need?: string; readonly reason?: string; readonly file?: string; readonly secret?: string; readonly waiting?: string;
 }): string | undefined => {
   const text = (name: string, value: string | undefined, max: number): string | undefined => {
     const v = oneLine(value ?? "");
@@ -146,15 +206,19 @@ export const inputRequestProblem = (request: {
   const problem = text("what is needed (--text)", request.need, DECISION_QUESTION_MAX) ?? text("--reason", request.reason, DECISION_REASON_MAX)
     ?? text("--waiting", request.waiting, DECISION_WAITING_MAX);
   if (problem) return problem;
+  if (request.file !== undefined && request.secret !== undefined) return "--secret and --file cannot go together: --secret names a long-lived secret, --file a non-secret file the owner gives";
+  if (request.secret !== undefined) {
+    const secret = request.secret.trim();
+    return SECRET_NAME.test(secret)
+      ? undefined
+      : `--secret must be a secret name (upper case letters, digits and _, starting with a letter, at most 64 characters, such as NPM_TOKEN), got "${oneLine(request.secret)}"`;
+  }
   const file = request.file === undefined ? undefined : oneLine(request.file);
   if (file !== undefined) {
     if (!isOwnerPath(file)) return `--file must be an absolute or ~/ path, got "${file}"`;
     if (file.length > REQUEST_FILE_MAX) return `--file is longer than ${REQUEST_FILE_MAX} characters`;
-    return undefined;
   }
-  return LONG_LIVED_SECRET.test(`${request.need} ${request.reason}`)
-    ? "a long-lived secret (password, API key, token) is never asked for in chat: name the file the owner writes it to with --file <path> (chmod 600)"
-    : undefined;
+  return LONG_LIVED_SECRET.test(`${request.need} ${request.reason}`) ? SECRET_NEEDED : undefined;
 };
 
 /** `request` (already checked with inputRequestProblem) in the fixed text form. */
@@ -162,7 +226,7 @@ export const serializeRequestText = (request: InputRequest): string => [
   REQUEST_TEXT_HEAD,
   `NEED: ${oneLine(request.need)}`,
   `WHY: ${oneLine(request.reason)}`,
-  `SEND: ${request.file === undefined ? "thread" : `file ${oneLine(request.file)}`}`,
+  `SEND: ${request.secret !== undefined ? `secret ${request.secret.trim()}` : request.file === undefined ? "thread" : `file ${oneLine(request.file)}`}`,
   `WAIT: ${oneLine(request.waiting)}`,
   `MODE: ${request.blocking ? "blocking" : "nonblocking"}`,
 ].join("\n");
@@ -173,10 +237,12 @@ export const parseRequestText = (text: string): InputRequest | undefined => {
   if (lines.length !== 6 || lines[0]?.trim() !== REQUEST_TEXT_HEAD) return undefined;
   const need = /^NEED: (.+)$/.exec(lines[1] ?? "")?.[1];
   const reason = /^WHY: (.+)$/.exec(lines[2] ?? "")?.[1];
-  const send = /^SEND: (thread|file (.+))$/.exec(lines[3] ?? "");
+  const send = /^SEND: (thread|file (.+)|secret (\S+))$/.exec(lines[3] ?? "");
   const waiting = /^WAIT: (.+)$/.exec(lines[4] ?? "")?.[1];
   const mode = /^MODE: (blocking|nonblocking)$/.exec(lines[5] ?? "")?.[1];
   if (!need || !reason || !send || !waiting || !mode) return undefined;
-  const request: InputRequest = { need, reason, ...(send[2] ? { file: send[2] } : {}), waiting, blocking: mode === "blocking" };
+  const request: InputRequest = {
+    need, reason, ...(send[2] ? { file: send[2] } : {}), ...(send[3] ? { secret: send[3] } : {}), waiting, blocking: mode === "blocking",
+  };
   return inputRequestProblem(request) === undefined ? request : undefined;
 };

@@ -9,6 +9,7 @@ import {
   answeredLine,
   answerOutcomeLines,
   closeOwnerDecision,
+  closeStaleDecisions,
   openedLine,
   openLaneDecision,
   openOwnerDecision,
@@ -77,15 +78,45 @@ test("decision text serializes and parses, rejecting free text and one option", 
   expect(decisionChoicesProblem({ ...choices, recommend: 3 })).toBe("--recommend must be 1-2");
 });
 
-test("request text round-trips, and a long-lived secret is refused unless a file path is named", () => {
+test("a question with a doc travels as DECISION v2 and shows its source on the card; one without stays DECISION v1", async () => {
+  const withDoc = { ...choices, doc: "plan.md §9 D3" };
+  const v2 = serializeDecisionText(withDoc);
+  expect(v2.split("\n").slice(0, 3)).toEqual(["DECISION v2", "Q: Which path should we take?", "DOC: plan.md §9 D3"]);
+  expect(parseDecisionText(v2)).toEqual(withDoc);
+  expect(parseDecisionText(v2.replace("DOC: plan.md §9 D3\n", ""))).toBeUndefined();
+  expect(parseDecisionText(serializeDecisionText(choices).replace("Q: ", "DOC: plan.md\nQ: "))).toBeUndefined();
+  expect(decisionChoicesProblem({ ...choices, doc: " " })).toBe("needs --doc (the document and item, such as plan.md §9 D3)");
+  const dir = stateDir();
+  const fake = fakeChat();
+  const ctx = context(dir, fake.chat);
+  await openLaneDecision(ctx, { key: "ap-77-1", thread: "none" }, { id: "row-1", text: v2 });
+  await openLaneDecision(ctx, { key: "ap-78-1", thread: "none" }, { id: "row-2", text: serializeDecisionText({ ...choices, question: "Which name?" }) });
+  const [sourced, plain] = fake.posts.map((p) => p.body.split("\n\n"));
+  expect(sourced?.slice(1, 3)).toEqual(["질문: Which path should we take?", "출처: plan.md §9 D3"]);
+  expect(readDecisions(dir).decisions[0]).toMatchObject({ doc: "plan.md §9 D3" });
+  expect(plain?.slice(1, 3)).toEqual(["질문: Which name?", "1. Use the existing API ← 추천\n2. Build a replacement"]);
+  expect(readDecisions(dir).decisions[1]?.doc).toBeUndefined();
+});
+
+test("request text round-trips with SEND: secret, and a long-lived secret is refused unless a secret name is given", () => {
   const code = { need: "Device code for gh auth login", reason: "To push the branch", waiting: "Push of the PR", blocking: true };
   expect(parseRequestText(serializeRequestText(code))).toEqual(code);
-  const file = { ...code, need: "The npm API token", file: "~/.config/dori/npm-token" };
+  const file = { ...code, need: "The signed release keystore", file: "~/.config/dori/release.jks" };
   expect(parseRequestText(serializeRequestText(file))).toEqual(file);
+  const secret = { ...code, need: "The npm API token", secret: "NPM_TOKEN" };
+  const secretText = serializeRequestText(secret);
+  expect(secretText.split("\n")[3]).toBe("SEND: secret NPM_TOKEN");
+  expect(parseRequestText(secretText)).toEqual(secret);
+  expect(parseRequestText(secretText.replace("SEND: secret NPM_TOKEN", "SEND: secret npm-token"))).toBeUndefined();
   expect(parseDecisionText(serializeRequestText(code))).toBeUndefined();
   expect(parseRequestText(serializeDecisionText(choices))).toBeUndefined();
-  expect(inputRequestProblem({ ...code, need: "The npm API token" })).toMatch(/^a long-lived secret/);
-  expect(inputRequestProblem({ ...code, need: "스토어 계정 비밀번호" })).toMatch(/^a long-lived secret/);
+  const secretNeeded = "a long-lived secret (password, API key, token) is never asked for in chat: name it with --secret NAME so the owner enters it in Toodo Settings > Dori > Details > Work secret keys";
+  expect(inputRequestProblem({ ...code, need: "The npm API token" })).toBe(secretNeeded);
+  expect(inputRequestProblem({ ...code, need: "스토어 계정 비밀번호" })).toBe(secretNeeded);
+  expect(inputRequestProblem({ ...code, need: "The npm API token", file: "~/.config/dori/npm-token" })).toBe(secretNeeded);
+  expect(inputRequestProblem({ ...code, need: "The npm API token", secret: "NPM_TOKEN" })).toBeUndefined();
+  expect(inputRequestProblem({ ...code, need: "The npm API token", secret: "9TOKEN" })).toMatch(/^--secret must be a secret name/);
+  expect(inputRequestProblem({ ...code, secret: "NPM_TOKEN", file: "~/x" })).toMatch(/^--secret and --file cannot go together/);
   expect(inputRequestProblem({ ...code, file: "relative/path" })).toMatch(/^--file must be an absolute/);
 });
 
@@ -185,14 +216,29 @@ test("a close in a shared task thread covers the first answer and only acknowled
     "DECISION_ANSWER_LEFT toodo:thread/1 52: acked, not covered by the close; cover it with dori handled toodo:thread/1 52 --reply|--lane KEY");
 });
 
-test("a request with a file tells the owner to write it there with chmod 600 and not to paste it", async () => {
+test("a request for a secret tells the owner to add it under its name in Toodo Settings and not to paste it, and its answer names the Dori secret", async () => {
   const dir = stateDir();
   const fake = fakeChat();
-  const text = serializeRequestText({ need: "The npm API token", reason: "Publish", file: "~/.config/dori/npm-token", waiting: "Publish", blocking: false });
+  const text = serializeRequestText({ need: "The npm API token", reason: "Publish", secret: "NPM_TOKEN", waiting: "Publish", blocking: true });
   await openLaneDecision(context(dir, fake.chat), { key: "lane-x", thread: "none" }, { id: "row-1", text });
-  const start = fake.posts[0]?.body;
-  expect(start).toContain("chmod 600 ~/.config/dori/npm-token");
-  expect(start).toContain("붙여넣지 마시고");
+  const start = fake.posts[0]?.body ?? "";
+   expect(start.split("\n\n")).toContain("보내는 곳: Toodo 설정 > Dori > 자세히 > 작업용 비밀 키에서 이름 'NPM_TOKEN'으로 값을 추가해 주세요(같은 이름이 있으면 교체). 값은 여기에 붙여넣지 마시고, 넣은 뒤 이 대화에 \"완료\"라고만 답해 주세요.");
+  expect(start).not.toContain("chmod");
+  expect(readDecisions(dir).decisions[0]).toMatchObject({ kind: "request", secret: "NPM_TOKEN" });
+  const answer = recordOwnerAnswer(dir, "toodo:channel/1", "41", 1_800_000_000_100);
+  if (!answer) throw new Error("expected owner answer");
+  expect(answeredLine(answer.decision)).toContain("; the owner says the value is stored as Dori secret NPM_TOKEN, used only through dori secret exec (never into a report");
+});
+
+test("a thread request card sends long-lived secrets to Toodo Settings, and a file request card no longer suggests secrets", async () => {
+  const dir = stateDir();
+  const fake = fakeChat();
+  const ctx = context(dir, fake.chat);
+  await openLaneDecision(ctx, { key: "lane-x", thread: "none" }, { id: "row-1", text: serializeRequestText({ need: "The 2FA code", reason: "Sign in", waiting: "Sign-in", blocking: true }) });
+  await openLaneDecision(ctx, { key: "lane-y", thread: "none" }, { id: "row-2", text: serializeRequestText({ need: "The signed keystore", reason: "Release", file: "~/.config/dori/release.jks", waiting: "Release", blocking: true }) });
+  const [thread, file] = fake.posts.map((p) => p.body.split("\n\n")[3]);
+   expect(thread).toContain("Toodo 설정 > Dori > 자세히 > 작업용 비밀 키에 넣어 주세요");
+  expect(file).toBe("보내는 곳: 파일 '~/.config/dori/release.jks'에 넣어 주세요. 넣은 뒤 이 대화에 \"완료\"라고만 답해 주세요.");
 });
 
 test("a lead decision opened with relayTo keeps it: its answer tells the lead the close types --text into the lane, and the owner sees no lane text", async () => {
@@ -229,6 +275,19 @@ test("closing a decision with a task and a choice records one decision note", as
     task: 77, kind: "decision",
     note: "Owner decision d1: Which path should we take?\n\nOptions:\n1. Use the existing API\n2. Build a replacement\n\nChosen: 2. Build a replacement\n\nProceed with option one.",
   }]);
+});
+
+test("an interview item's note names its document and step, and its rest option as the recommendation it took", async () => {
+  const notes = fakeNotes();
+  const ctx = { ...context(stateDir()), taskNotes: notes.writer };
+  const item = { ...choices, options: [...choices.options, "나머지는 추천대로 (이 항목 포함 남은 2개)"], doc: "plan.md D2", interview: { step: 2, total: 3, rest: 3 } };
+  const { decision } = await open(ctx, { ...item, task: 77 });
+  await closeOwnerDecision(ctx, decision.id, { text: "Go on.", choice: 3 });
+  expect(notes.notes[0]?.note).toBe([
+    "Owner decision d1: Which path should we take?", "Source: plan.md D2 (interview 2/3)",
+    "Options:\n1. Use the existing API\n2. Build a replacement\n3. 나머지는 추천대로 (이 항목 포함 남은 2개)",
+    "Chosen: 1. Use the existing API (the owner took the recommendation for this and every remaining item)", "Go on.",
+  ].join("\n\n"));
 });
 
 test("a cancelled close, a request close, and a decision without a task record no note", async () => {
@@ -286,4 +345,55 @@ test("a failing note writer does not fail the close", async () => {
   const ctx = { ...context(stateDir()), taskNotes: fakeNotes(true).writer };
   const { decision } = await open(ctx, { task: 77 });
   expect((await closeOwnerDecision(ctx, decision.id, { text: "Go", choice: 1 })).decision.state).toBe("closed");
+});
+
+test("a closed lane's waiting decisions close: a nonblocking one on its recommendation, a blocking one cancelled; open lanes and answered ones stay", async () => {
+  const dir = stateDir();
+  const fake = fakeChat();
+  const ctx = context(dir, fake.chat);
+  await open(ctx, { source: "lane", lane: "ap-5-1", blocking: false });
+  await open(ctx, { source: "lane", lane: "ap-5-1", question: "Which name?" });
+  await open(ctx, { source: "lane", lane: "ap-6-1", blocking: false });
+  await open(ctx, { source: "lane", lane: "ap-5-1", task: 77, question: "Which port?" });
+  recordOwnerAnswer(dir, "toodo:thread/42", "41", 1_800_000_000_100);
+  const logs: string[] = [];
+  await closeStaleDecisions({
+    ...ctx, log: (line) => { logs.push(line); },
+    lanes: async () => [{ key: "ap-5-1", closedAt: "2026-12-01T00:00:00.000Z" }, { key: "ap-6-1" }],
+    tasks: async () => { throw new Error("unexpected task read"); },
+  });
+  const [d1, d2, d3, d4] = readDecisions(dir).decisions;
+  expect(d1).toMatchObject({ state: "closed", choice: 1, closeText: "레인 ap-5-1이 끝나 닫습니다." });
+  expect(d1?.cancelled).toBeUndefined();
+  expect(d1?.relay).toMatchObject({ state: "skipped", lane: "ap-5-1", reason: "lane ap-5-1 is closed" });
+  expect(d2).toMatchObject({ state: "closed", cancelled: true, relay: { state: "skipped" } });
+  expect(d3?.state).toBe("open");
+  expect(d4?.state).toBe("answered");
+  expect(fake.posts.slice(4).map((p) => p.body)).toEqual([
+    "d1 추천안으로 진행됨: 1번(Use the existing API). 레인 ap-5-1이 끝나 닫습니다.",
+    "d2 취소. 레인 ap-5-1이 끝나 닫습니다.",
+  ]);
+  expect(logs).toEqual(["DECISION_AUTO_CLOSED d1 lane ap-5-1 closed proceeded", "DECISION_AUTO_CLOSED d2 lane ap-5-1 closed cancelled"]);
+});
+
+test("a laneless decision closes once its task is done, stays open while it is in progress, and a failed task read only logs", async () => {
+  const dir = stateDir();
+  const fake = fakeChat();
+  const ctx = context(dir, fake.chat);
+  await open(ctx, { task: 77, blocking: false });
+  await open(ctx, { task: 88, question: "Which name?" });
+  const logs: string[] = [];
+  const deps = { ...ctx, log: (line: string) => { logs.push(line); }, lanes: async () => [] };
+  await closeStaleDecisions({ ...deps, tasks: async () => { throw new Error("toodo down"); } });
+  expect(readDecisions(dir).decisions.map((d) => d.state)).toEqual(["open", "open"]);
+  expect(logs).toEqual(["DECISION_AUTO_CLOSE_FAILED cannot read the tasks: toodo down; retried next round"]);
+  const asked: number[][] = [];
+  await closeStaleDecisions({
+    ...deps, tasks: async (ids) => { asked.push([...ids]); return [{ id: 77, status: "done" }, { id: 88, status: "in_progress" }]; },
+  });
+  expect(asked).toEqual([[77, 88]]);
+  expect(readDecisions(dir).decisions.map((d) => d.state)).toEqual(["closed", "open"]);
+  expect(readDecisions(dir).decisions[0]?.relay).toBeUndefined();
+  expect(fake.posts.at(-1)).toMatchObject({ place: { kind: "thread", id: 42 }, body: "d1 추천안으로 진행됨: 1번(Use the existing API). Toodo #77가 완료되어 닫습니다." });
+  expect(logs.at(-1)).toBe("DECISION_AUTO_CLOSED d1 task #77 done proceeded");
 });

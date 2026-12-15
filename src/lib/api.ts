@@ -254,6 +254,11 @@ export function makeCommands(invoke: Invoke) {
 		 */
 		listChat: (place: ChatPlace, before: number | null) => typedError<ChatView, CommandError>(invoke("list_chat", { place, before })),
 		/**
+		 *  The message `id`, with the channel and thread it was written in; a missing one fails
+		 *  with `chatMessageNotFound`.
+		 */
+		getChatMessage: (id: ChatMessageId) => typedError<ChatMessage, CommandError>(invoke("get_chat_message", { id })),
+		/**
 		 *  Sends a person's message to the agent in `place`, a channel or an open thread, with the
 		 *  files uploaded for it (`POST /api/chat/attachments`); `body` may be blank when there are
 		 *  files. `client_id` names it, so sending it again after a lost answer stores it once.
@@ -577,6 +582,11 @@ export type ChatThread = {
 	 *  it is listed first then, and its task needs an answer.
 	 */
 	awaitingAt: Timestamp | null,
+	/**
+	 *  What the agent waits on in it, on one line, such as the question of the decision it
+	 *  asked; set only while it waits and said what on. Later messages leave it.
+	 */
+	awaitingQuestion: string | null,
 	/**  The sticky note the lead asks the people about in it. */
 	stickyNoteId: StickyNoteId | null,
 };

@@ -5,14 +5,14 @@ import type { FlowDeps } from "./done-flow.ts";
 import { TOODO_THREAD_REF, toodoChat } from "./messenger/toodo-chat.ts";
 import { realClock } from "./run.ts";
 import { oneLine } from "./line-text.ts";
-import { ToodoWriter } from "./toodo-client.ts";
+import { ToodoClient, ToodoWriter } from "./toodo-client.ts";
 
 export type DecisionCliDeps = {
   readonly flow: FlowDeps;
   readonly die: (message: string, code?: number) => never;
 };
 
-/** `dori decision open|close|list` for the lead; a refusal or failure ends the process through die. */
+/** `dori decision open|close|interview|list` for the lead; a refusal or failure ends the process through die. */
 export const decisionMain = async (rest: string[], { flow: deps, die }: DecisionCliDeps): Promise<number> => {
   const { config } = deps;
   // `dori decision open|close|list`: owner decisions (owner-decisions.ts), lead-only.
@@ -25,9 +25,11 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
   const { toodoAnswerReceipts } = await import("./decision-toodo-cards.ts");
   const [sub, ...subArgs] = rest;
   const chat = () => toodoChat(deps.tunables.toodoWriter);
-  const context: import("./owner-decisions.ts").DecisionContext = { config, now: realClock.now, home: homedir(), toodo: chat, taskNotes: new ToodoWriter(deps.tunables.toodoWriter) };
+  const context: import("./owner-decisions.ts").DecisionContext = { config, now: realClock.now, home: homedir(), toodo: chat, taskNotes: new ToodoWriter(deps.tunables.toodoWriter),
+    taskTitle: async (task) => (await new ToodoClient(deps.tunables.toodoEvents).task(task))?.title,
+  };
   if (sub === "open") {
-    const usage = "usage: dori decision open --question TEXT --option TEXT --option TEXT [...] --recommend N --reason TEXT --waiting TEXT [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin] [--nonblocking] [--from-event EVENT_ID]\n       dori decision open --request --question \"<what is needed>\" --reason TEXT --waiting TEXT [--file PATH] [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin] [--nonblocking] [--from-event EVENT_ID]";
+    const usage = "usage: dori decision open --question TEXT --option TEXT --option TEXT [...] --recommend N --reason TEXT --waiting TEXT [--doc \"<document and item>\"] [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin] [--nonblocking] [--from-event EVENT_ID]\n       dori decision open --request --question \"<what is needed>\" --reason TEXT --waiting TEXT [--secret NAME | --file PATH] [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin] [--nonblocking] [--from-event EVENT_ID]";
     const refuse = (reason: string): never => {
       console.error(`DECISION_REFUSED ${reason}`);
       return die(usage, 2);
@@ -39,8 +41,8 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
           options: {
             question: { type: "string" }, option: { type: "string", multiple: true }, recommend: { type: "string" }, reason: { type: "string" },
             waiting: { type: "string" }, task: { type: "string" }, lane: { type: "string" }, thread: { type: "string" },
-            nonblocking: { type: "boolean" }, "from-event": { type: "string" }, request: { type: "boolean" }, file: { type: "string" },
-            "no-origin": { type: "boolean" }, "relay-to": { type: "string" },
+            nonblocking: { type: "boolean" }, "from-event": { type: "string" }, request: { type: "boolean" }, file: { type: "string" }, secret: { type: "string" },
+            "no-origin": { type: "boolean" }, "relay-to": { type: "string" }, doc: { type: "string" },
           },
         });
       } catch (e) { return refuse(e instanceof Error ? e.message : String(e)); }
@@ -49,9 +51,12 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
     const request = v.request === true;
     if (request && (v.option !== undefined || v.recommend !== undefined)) refuse("a --request takes no --option or --recommend");
     if (!request && v.file !== undefined) refuse("--file goes only with --request");
+    if (!request && v.secret !== undefined) refuse("--secret goes only with --request");
+    if (request && v.doc !== undefined) refuse("--doc goes only with a decision (--option), not with --request");
+    const secret = v.secret?.trim();
     const problem = request
-      ? inputRequestProblem({ need: v.question, reason: v.reason, waiting: v.waiting, ...(v.file !== undefined ? { file: v.file } : {}) })
-      : decisionChoicesProblem({ question: v.question, options: v.option, recommend: v.recommend, reason: v.reason, waiting: v.waiting });
+      ? inputRequestProblem({ need: v.question, reason: v.reason, waiting: v.waiting, ...(v.file !== undefined ? { file: v.file } : {}), ...(secret !== undefined ? { secret } : {}) })
+      : decisionChoicesProblem({ question: v.question, options: v.option, recommend: v.recommend, reason: v.reason, waiting: v.waiting, ...(v.doc !== undefined ? { doc: v.doc } : {}) });
     if (problem) refuse(problem);
     let task: number | undefined;
     if (v.task !== undefined) {
@@ -77,9 +82,9 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
     const { recordResolved, validEventId } = await import("./decision-obligations.ts");
     if (fromEvent !== undefined && !validEventId(fromEvent)) refuse(`--from-event ${fromEvent} is not an event id`);
     const asked = request
-      ? od.requestSpec({ need: oneLine(v.question ?? ""), reason: oneLine(v.reason ?? ""), waiting: oneLine(v.waiting ?? ""), blocking: v.nonblocking !== true, ...(v.file !== undefined ? { file: oneLine(v.file) } : {}) })
+      ? od.requestSpec({ need: oneLine(v.question ?? ""), reason: oneLine(v.reason ?? ""), waiting: oneLine(v.waiting ?? ""), blocking: v.nonblocking !== true, ...(v.file !== undefined ? { file: oneLine(v.file) } : {}), ...(secret !== undefined ? { secret } : {}) })
       : { question: oneLine(v.question ?? ""), options: (v.option ?? []).map((text) => oneLine(text)), recommend: Number((v.recommend ?? "").trim()),
-        reason: oneLine(v.reason ?? ""), waiting: oneLine(v.waiting ?? ""), blocking: v.nonblocking !== true };
+        reason: oneLine(v.reason ?? ""), waiting: oneLine(v.waiting ?? ""), blocking: v.nonblocking !== true, ...(v.doc !== undefined ? { doc: oneLine(v.doc) } : {}) };
     const opened = await od.openOwnerDecision(context, {
       ...asked, source: "lead",
       ...(task !== undefined ? { task } : {}), ...(laneKey ? { lane: laneKey } : {}), ...(relayTo ? { relayTo } : {}), ...(origin ? { origin } : {}),
@@ -136,6 +141,69 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
     if (closed.resolved) console.log(`DECISION_RESOLVED_EVENT ${did} ${closed.resolved}`);
     return 0;
   }
+  if (sub === "interview") {
+    const usage = "usage: dori decision interview --doc PATH (--task N | --lane KEY) [--answer dN=K]";
+    const parsed = (() => {
+      try {
+        return parseArgs({ args: subArgs, allowPositionals: false, strict: true, options: { doc: { type: "string" }, task: { type: "string" }, lane: { type: "string" }, answer: { type: "string" } } });
+      } catch (e) { return die(`${e instanceof Error ? e.message : String(e)}\n${usage}`, 2); }
+    })();
+    const { doc, answer } = parsed.values;
+    const laneKey = parsed.values.lane?.trim() || undefined;
+    if (!doc?.trim() || (parsed.values.task !== undefined && !/^[1-9]\d*$/.test(parsed.values.task.trim()))) die(usage, 2);
+    const found = laneKey === undefined ? undefined : await deps.registry.read(laneKey);
+    if (laneKey !== undefined && !found) die(`INTERVIEW_REFUSED unknown --lane ${laneKey}: no registered lane has this key`, 2);
+    const task = (parsed.values.task !== undefined ? Number(parsed.values.task.trim()) : found?.task ?? od.taskOfLane(laneKey))
+      ?? die(`INTERVIEW_REFUSED the interview needs its task: --task N (or --lane KEY of a lane with a task)\n${usage}`, 2);
+    const { readFileSync, writeFileSync } = await import("node:fs");
+    const { basename } = await import("node:path");
+    const dd = await import("./runner/decision-doc.ts");
+    const path = (doc ?? "").trim();
+    let text = (() => {
+      try { return readFileSync(path, "utf8"); }
+      catch (e) { return die(`INTERVIEW_REFUSED cannot read ${path} (${e instanceof Error ? e.message : String(e)}); pass the document's path with --doc`, 2); }
+    })();
+    if (answer !== undefined) {
+      const m = /^(d\d{1,9})=(\d{1,2})$/i.exec(answer.trim());
+      if (!m) die(`--answer takes the answered decision and option as dN=K, got "${answer}"\n${usage}`, 2);
+      const id = (m?.[1] ?? "").toLowerCase();
+      const choice = Number(m?.[2]);
+      const applied = dd.applyInterviewAnswer(text, { decision: id, choice, date: dd.decidedDate(realClock.now()) });
+      if ("problem" in applied) return die(`INTERVIEW_REFUSED ${applied.problem}; nothing written to ${path}`, 2);
+      // The lead holds a lead decision's answer: the interview closes it with that choice (noted on the task) before going on.
+      if (ds.readDecisions(config.stateDir).decisions.some((d) => d.id === id && d.state !== "closed")) {
+        const receipts = toodoAnswerReceipts(config.stateDir, chat);
+        await od.closeOwnerDecision({ ...context, receipts: { ack: (_channel, message) => receipts.ack(message), handled: receipts.handled } }, id, {
+          text: `${basename(path)}에 기록하고 다음 항목으로 넘어갑니다.`, choice,
+        }).catch((e: unknown) => { if (e instanceof ds.OwnerDecisionError) die(e.message, 1); throw e; });
+        console.log(`DECISION_CLOSED ${id}`);
+      }
+      writeFileSync(path, applied.text);
+      text = applied.text;
+      console.log(`INTERVIEW_RECORDED ${id} ${applied.closed.map((i) => i.id).join(",")} in ${path}`);
+    }
+    const items = dd.parseDecisionDoc(text);
+    if (items.problems.length) die(`INTERVIEW_REFUSED ${path}: ${items.problems.join("; ")}. Fix the decision section (its form: references/scripts.md, dori report <key> interview), or ask a single decision with dori decision open --doc`, 2);
+    const name = basename(path);
+    const next = dd.interviewQuestion(items, name);
+    if (next) {
+      const opened = await od.openOwnerDecision(context, { ...next.choices, source: "lead", task, ...(laneKey ? { lane: laneKey } : {}) })
+        .catch((e: unknown) => { if (e instanceof ds.OwnerDecisionError) die(e.message, 1); throw e; });
+      const step = next.choices.interview;
+      console.log(`DECISION_OPENED ${opened.decision.id} ${od.decisionRef(opened.decision)}`);
+      console.log(`INTERVIEW_ASKED ${next.item.id} ${step?.step ?? 0}/${step?.total ?? 0}: once the owner answers, run dori decision interview --doc ${path} --task ${task} --answer ${opened.decision.id}=K`);
+      return 0;
+    }
+    const summary = dd.interviewSummary(items, name) ?? "";
+    const title = await context.taskTitle?.(task).catch(() => undefined);
+    const place = await chat().taskThread(task, title ?? "");
+    await chat().reply(place, summary);
+    for (const note of dd.interviewRestNotes(summary)) {
+      await context.taskNotes?.addProgressNote(task, note, "decision").catch((e: unknown) => { console.error(`TOODO_TASK_NOTE_FAILED #${task} interview decision: ${e instanceof Error ? e.message : String(e)}`); });
+    }
+    console.log(`INTERVIEW_DONE ${name} ${items.items.length} items: the summary is posted in task #${task}'s thread`);
+    return 0;
+  }
   if (sub === "list") {
     const usage = "usage: dori decision list [--all] [--json]";
     const parsed = (() => {
@@ -152,6 +220,6 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
     else for (const d of listed) console.log(od.decisionListLine(d, now));
     return 0;
   }
-  die("usage: dori decision open|close|list (dori decision open --help)", 2);
+  die("usage: dori decision open|close|interview|list (dori decision open --help)", 2);
   return 0;
 };

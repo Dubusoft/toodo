@@ -625,6 +625,8 @@ const RUNNER_CONTROL_SCHEMAS = {
     detected: opt({ list: WORKSPACE }),
     /** The runner's effective lane worktree root (absolute): runner-config `worktreeRoot`, else `<reposRoot>/worktrees`. */
     worktreeRoot: opt("string"),
+    /** Whether the runner's host can drive a browser with BrowserSkill (policy.ts effectiveBrowser); absent from an older runner. */
+    browser: opt("bool"),
   },
   /**
    * First frame of an enrollment connection. `proof` is HMAC-SHA256 keyed with the enrollment code over the label,

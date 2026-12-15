@@ -346,10 +346,41 @@ test("footer places the lane's git worktrees under its machine's reported worktr
   }
 });
 
+test("every lane carries the login order, and its Browser line names the machine's capability and the machines that have a browser", () => {
+  const browserLine = (text: string): string => text.split("\n").filter((l) => l.startsWith("- Browser: ")).join("\n");
+  for (const lane of [footerLane(), footerLane({ machine: "m1", runner: "m1" }), footerLane({ webManual: true })]) {
+    const rule = footerDoneRules(lane).split("\n").filter((l) => l.startsWith("- Logins (web consoles, dashboards, stores): follow this order."));
+    expect(rule).toHaveLength(1);
+    expect(rule[0]).toContain(`${laneCli(lane)} report <key> blocked --text`);
+    expect(rule[0]).toContain(`${laneCli(lane)} report <key> request`);
+    expect(rule[0]).toContain("request --secret NAME");
+    const text = footer(lane, undefined, [], undefined, [], { here: true, machines: ["mini"] });
+    expect(text.indexOf("- Browser: ")).toBeGreaterThan(text.indexOf("### This lane"));
+  }
+  const lane = footerLane();
+  const yes = browserLine(footer(lane, undefined, [], undefined, [], { here: true, machines: ["mini"] }));
+  expect(yes).toContain("this machine runs BrowserSkill");
+  expect(yes).not.toContain("mini");
+  const no = browserLine(footer(lane, undefined, [], undefined, [], { here: false, machines: ["mini", "studio"] }));
+  expect(no).toContain("this machine has no browser");
+  expect(no).toContain("a machine with a browser: mini, studio.");
+  expect(browserLine(footer(lane, undefined, [], undefined, [], { here: false, machines: [] }))).toContain("a machine with a browser: none reported.");
+  const unknown = browserLine(footer(lane, undefined, [], undefined, [], { machines: ["mini"] }));
+  expect(unknown).toContain("has not reported browser support");
+  expect(unknown).toContain("(machines with a browser: mini)");
+  expect(browserLine(footer(lane))).toContain("(machines with a browser: none reported)");
+});
+
 test("only a lane whose Done names a merged PR is told to claim while its CI is still running", () => {
   const line = "claim done once the PR is pushed and its CI is running or green";
   expect(footerDoneRules(footerLane({ done: "merged acme/app#1; closed acme/app#3" }))).toContain(line);
   expect(footerDoneRules(footerLane())).not.toContain(line);
+});
+
+test("only a lane whose Done names a PR signal is told to open it from that exact branch", () => {
+  const line = "A `pr <repo> <branch>` signal counts only a PR from that exact branch: push your work to it and open the PR from it";
+  expect(footerDoneRules(footerLane({ done: "pr acme/app feature/branch" }))).toContain(line);
+  expect(footerDoneRules(footerLane({ done: "command test" }))).not.toContain(line);
 });
 
 test("footer corrects the owner's rules with each deviating repo's facts, and a lane with no PR signal is told to open none", () => {
@@ -357,10 +388,10 @@ test("footer corrects the owner's rules with each deviating repo's facts, and a 
   const rules = ["Branch from origin/dev and open the PR into dev."];
   const lane = footerLane({ done: "pr acme/app feat/x" });
   const noDev = footerDoneRules(lane, undefined, rules, [{ ...facts, hasMergeBase: false, hasCi: false }]);
-  expect(noDev).toContain("- Repo facts for acme/app (read at launch): default branch main; no dev branch; no CI workflows, so its PRs get no checks. These facts override any rule above that names dev or CI: branch from origin/main and open the PR into main; an open PR is this repo's finished state (do not add CI workflows or tests to create checks; the owner merges it).");
+  expect(noDev).toContain("- Repo facts for acme/app (read at launch): default branch main; no dev branch; no CI workflows, so its PRs get no checks. These facts override any rule above that names dev or CI: branch from origin/main and open the PR into main unless the brief's execution contract names another base branch; an open PR is this repo's finished state (do not add CI workflows or tests to create checks; the owner merges it).");
   expect(noDev.indexOf("Repo facts")).toBeGreaterThan(noDev.indexOf(rules[0]!));
-  expect(footerDoneRules(lane, undefined, rules, [{ ...facts, hasCi: false }])).toContain("default branch main; no CI workflows, so its PRs get no checks. These facts override any rule above that names CI: branch from origin/dev and open the PR into dev; an open PR");
-  expect(footerDoneRules(lane, undefined, rules, [{ ...facts, hasMergeBase: false }])).toContain("default branch main; no dev branch. These facts override any rule above that names dev: branch from origin/main and open the PR into main.");
+  expect(footerDoneRules(lane, undefined, rules, [{ ...facts, hasCi: false }])).toContain("default branch main; no CI workflows, so its PRs get no checks. These facts override any rule above that names CI: branch from origin/dev and open the PR into dev unless the brief's execution contract names another base branch; an open PR");
+  expect(footerDoneRules(lane, undefined, rules, [{ ...facts, hasMergeBase: false }])).toContain("default branch main; no dev branch. These facts override any rule above that names dev: branch from origin/main and open the PR into main unless the brief's execution contract names another base branch.");
   expect(footerDoneRules(lane, undefined, rules, [facts])).toBe(footerDoneRules(lane, undefined, rules));
   expect(footer(lane, undefined, rules, undefined, [{ ...facts, hasCi: false }])).toContain("Repo facts for acme/app");
   const none = "- This lane's Done names no PR: the PR, merge and CI rules above do not apply to it; open no PR.";

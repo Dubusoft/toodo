@@ -277,5 +277,6 @@ describe("runner setup on a Windows runner", () => {
 
   test("the worktreeRoot default is joined with backslashes", () => {
     expect(runnerConfigDefault(undefined, "win32")("worktreeRoot", { reposRoot: "C:\\Users\\x\\repos" })).toBe("C:\\Users\\x\\repos\\worktrees");
+    expect(["darwin", "linux", "win32"].map((os) => runnerConfigDefault(undefined, os as NodeJS.Platform)("browser", {}))).toEqual(["true", "false", "false"]);
   });
 });

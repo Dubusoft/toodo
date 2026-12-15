@@ -5,14 +5,14 @@ import { autopilotLaneKey, depSatisfied, laneKeyOf, LAUNCH_ACTION, ledgerRows, l
 import { isRecord } from "./guards.ts";
 import { oracleCheck } from "./autopilot-oracle.ts";
 import { type AutopilotDeps, EXECUTE_ACTION as EXECUTE, liveJudgeDeps, readPause, reserveAutopilot } from "./autopilot-cli.ts";
-import { type AutopilotContract, planTask, taskRepo } from "./autopilot-plan.ts";
+import { type AutopilotContract, planTask, REPO_MISMATCH_FIX, taskRepo } from "./autopilot-plan.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { type LaunchInput, SandboxRefusal, validateLaunch } from "./launch.ts";
 import { laneReportFile, missingLaneFiles } from "./lane-files.ts";
 import { admitLaunch, createLaunchWorktree, type LaunchOutcome, placeLaunch, type PlacedLaunch } from "./launch-service.ts";
 import { type Observed, type Operation, type OperationSpec, type OperationStore, perform, plan, reconcile, settleOperation } from "./operations.ts";
 import type { Lane } from "./registry.ts";
-import { type RepoFacts, readRepoFacts } from "./repo-facts.ts";
+import { type RepoFacts, readRepoFacts, repoBase } from "./repo-facts.ts";
 import { dequeueLaunch, launchQueue, type QueuedLaunch } from "./routing.ts";
 import { ensureRunnerSubdir } from "./runner/fs-safety.ts";
 import { runnerWorktreeRoot } from "./runner/hub.ts";
@@ -152,7 +152,7 @@ const prepare = async (deps: ExecutorDeps, taskId: number, attempt: number) => {
     reader.tasksByIds(task.dependsOn), reader.guidelines(task.workspaceId), reader.workspaceRepository(task.workspaceId),
   ]);
   const reportFile = laneReportFile(deps.stateDir, autopilotLaneKey(taskId, attempt));
-  const repo = taskRepo(task, workspaceRepository);
+  const repo = taskRepo(workspaceRepository);
   const repoFacts = repo && deps.repoFacts ? await deps.repoFacts(repo) : undefined;
   const planned = planTask({
     task, tasks: new Map(tasks.map((t) => [t.id, t])), guidelines, config: deps.config, workspaceRepository, reportFile,
@@ -161,8 +161,11 @@ const prepare = async (deps: ExecutorDeps, taskId: number, attempt: number) => {
   if (planned.kind === "review") return planned;
   const reasons: string[] = [];
   // A repo without the merge base runs on its default branch; the supervisor then never merges its PR (the owner does).
+  // A feature base the task chose (planTask already refused deployment branches) is merged by the owner too, so the
+  // mismatch applies only to the repo's own base.
   const { base } = planned.contract;
-  if (base !== deps.ciMergeBase && !(repoFacts && !repoFacts.hasMergeBase && base === repoFacts.defaultBranch)) reasons.push("merge-base-mismatch");
+  const ownBase = repoFacts ? repoBase(repoFacts) : deps.config.mergeBase;
+  if (base === ownBase && base !== deps.ciMergeBase && !(repoFacts && !repoFacts.hasMergeBase && base === repoFacts.defaultBranch)) reasons.push("merge-base-mismatch");
   if (!task.autopilot) reasons.push("not-flagged");
   if (!task.refs.some((ref) => OWNER_REF.test(ref))) reasons.push("owner-ref-missing");
   if (!task.criteria.length) reasons.push("criteria-missing");
@@ -429,7 +432,8 @@ export const runExecutor = async (deps: ExecutorDeps, taskIds: readonly number[]
       const attempt = Math.max(state.through, ...executions.map((op) => Number(op.target))) + 1;
       const ready = await prepare(deps, taskId, attempt);
       if (ready.kind === "review") {
-        deps.out(`AUTOPILOT_EXECUTOR_REVIEW #${taskId} ${ready.reasons.join(", ")}`);
+        const fix = ready.reasons.includes("repo-mismatch") ? ` (${REPO_MISMATCH_FIX})` : "";
+        deps.out(`AUTOPILOT_EXECUTOR_REVIEW #${taskId} ${ready.reasons.join(", ")}${fix}`);
         results.push({ taskId, kind: "review", reasons: ready.reasons });
         continue;
       }

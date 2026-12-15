@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type MouseEvent, type PointerEvent, type TouchEvent } from "react";
-import { Copy, Trash2 } from "lucide-react";
+import { Copy, Link, Trash2 } from "lucide-react";
 import { MoreMenu, type Action } from "@/components/more-menu";
 import type { ChatMessage } from "@/lib/bindings";
 import { useMessages } from "@/lib/i18n";
+import { chatAddress } from "@/web/push";
 
 /** How long a finger rests on a message before its menu opens. */
 const LONG_PRESS_MS = 500;
@@ -11,11 +12,16 @@ const LONG_PRESS_SLOP_PX = 10;
 
 type Press = { pointerId: number; x: number; y: number; timer: ReturnType<typeof setTimeout> };
 
+/** Whether a press is on a link in the message, which keeps the browser's own menu to open or copy it. */
+function onLink(target: EventTarget): boolean {
+  return target instanceof Element && target.closest("a[href]") !== null;
+}
+
 /**
  * The open state of a message's menu, and the handlers that open it from the message itself: a right-click, or
  * on a touch screen a finger held still on it. The press ends when the finger lifts, moves away, or the browser
  * takes it for a scroll. The context menu the browser would open instead, such as Android's for the same
- * long-press, is prevented.
+ * long-press, is prevented, but on a link of the message.
  */
 export function useMessageMenu() {
   const [open, setOpen] = useState(false);
@@ -30,7 +36,7 @@ export function useMessageMenu() {
   useEffect(() => cancel, []);
   const handlers = {
     onPointerDown(event: PointerEvent) {
-      if (event.pointerType !== "touch" || !event.isPrimary) return;
+      if (event.pointerType !== "touch" || !event.isPrimary || onLink(event.target)) return;
       cancel();
       press.current = {
         pointerId: event.pointerId,
@@ -56,6 +62,7 @@ export function useMessageMenu() {
       event.preventDefault();
     },
     onContextMenu(event: MouseEvent) {
+      if (onLink(event.target)) return;
       event.preventDefault();
       cancel();
       setOpen(true);
@@ -69,8 +76,9 @@ function copyLogged(text: string) {
 }
 
 /**
- * The menu of the person's own message: a "More" button, shown while the pointer is on the message or the focus
- * in it, with Copy (when the message has `text`) and Delete, which asks through `onDelete` first. A touch screen
+ * The menu of a message: a "More" button, shown while the pointer is on the message or the focus in it, with Copy
+ * (when the message has `text`), Copy link, which copies the address that opens the chat at the message, and, given
+ * `onDelete` for the person's own message, Delete, which asks through it first. A touch screen
  * opens it by a long-press instead, so there the button stays transparent and lets taps through, while it keeps its box
  * for the menu to hang off and stays in the accessibility tree for a screen reader to activate.
  */
@@ -84,22 +92,28 @@ export function MessageMenu({
   /** The text Copy copies, or null for a message without any. */
   text: string | null;
   menu: { open: boolean; setOpen: (open: boolean) => void };
-  onDelete: (message: ChatMessage) => void;
+  onDelete?: (message: ChatMessage) => void;
 }) {
   const m = useMessages();
+  const link = () => chatAddress({ channel: message.channelId, thread: message.threadId, message: message.id });
   const actions: Action[] = [
     ...(text === null
       ? []
       : [{ key: "copy", label: m.chat.copyMessage, ariaLabel: m.chat.copyMessage, icon: <Copy />, onSelect: () => copyLogged(text) }]),
-    {
-      key: "delete",
-      label: m.chat.deleteMessage,
-      ariaLabel: m.chat.deleteMessage,
-      icon: <Trash2 />,
-      destructive: true,
-      changesData: true,
-      onSelect: () => onDelete(message),
-    },
+    { key: "link", label: m.chat.copyMessageLink, ariaLabel: m.chat.copyMessageLink, icon: <Link />, onSelect: () => copyLogged(link()) },
+    ...(onDelete === undefined
+      ? []
+      : [
+          {
+            key: "delete",
+            label: m.chat.deleteMessage,
+            ariaLabel: m.chat.deleteMessage,
+            icon: <Trash2 />,
+            destructive: true,
+            changesData: true,
+            onSelect: () => onDelete(message),
+          },
+        ]),
   ];
   return (
     <MoreMenu

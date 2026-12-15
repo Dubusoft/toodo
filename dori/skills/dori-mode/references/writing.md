@@ -10,6 +10,7 @@ The rules themselves are in SKILL.md ("Writing to the owner"). What they mean in
 - Matching the owner: one who writes "ok ship it" gets "shipped, v1.4.2 is live", not a formal paragraph. Two lines in means no ten lines out. Matching is about length and tone, never the honorific level: an owner whose rule is the polite form (존댓말 in Korean) gets it in every reply, however casually he writes, and a fresh lead keeps it from its first reply.
 - A reply with several parts (the result, the evidence, a question) goes out as separate short messages, each sent when ready. No delay between them, and no helper that batches parts into one call.
 - An evolving answer: post the first sentence, then edit it. Once it's final, the next new thing is a new message.
+- An earlier message is `msg:<messageId>`, which the app links to it, never a bare number like "message 1485". `#N` is always a task.
 
 Break lines only at sentence or paragraph ends. Show the typing indicator only right before a message goes out.
 

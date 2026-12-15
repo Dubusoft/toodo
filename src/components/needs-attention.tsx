@@ -21,20 +21,40 @@ const reasonVariants: Record<AttentionReason, BadgeVariant> = {
 const itemButton =
   "flex min-w-0 flex-1 flex-col gap-1 rounded-md px-1.5 py-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
-/** A row's one tooltip: the full title the row truncates, over the action a press does. */
-function RowHint({ title, hint }: { title: string; hint: string }) {
+/** A row's one tooltip: the full title and question the row truncates, over the action a press does. */
+function RowHint({ title, question, hint }: { title: string; question: string | null; hint: string }) {
   return (
     <>
       {title}
       <br />
+      {question !== null && (
+        <>
+          {question}
+          <br />
+        </>
+      )}
       {hint}
     </>
   );
 }
 
 /** A row's button, whose tooltip opens at the cursor rather than past the row's far end. */
-function AttentionRow({ title, hint, onClick, children }: { title: string; hint: string; onClick: () => void; children: ReactNode }) {
-  const { ref, triggerProps, tooltip } = useCursorTooltip<HTMLButtonElement>({ content: <RowHint title={title} hint={hint} /> });
+function AttentionRow({
+  title,
+  question = null,
+  hint,
+  onClick,
+  children,
+}: {
+  title: string;
+  question?: string | null;
+  hint: string;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  const { ref, triggerProps, tooltip } = useCursorTooltip<HTMLButtonElement>({
+    content: <RowHint title={title} question={question} hint={hint} />,
+  });
   return (
     <li className="flex items-start gap-0.5 rounded-md hover:bg-sidebar-accent">
       <button ref={ref} type="button" className={itemButton} onClick={onClick} {...triggerProps}>
@@ -47,7 +67,8 @@ function AttentionRow({ title, hint, onClick, children }: { title: string; hint:
 
 /**
  * What waits on the user, gathered at the top of the sidebar so an alert leads straight to it:
- * first the chat threads waiting on their decision, each opening its thread in the chat, then
+ * first the chat threads waiting on their decision, each with the question it waits on and
+ * opening its thread in the chat, then
  * the tasks needing attention, each shown on the timeline. Hidden while nothing does.
  */
 export function NeedsAttention({
@@ -87,6 +108,7 @@ export function NeedsAttention({
                 <AttentionRow
                   key={thread.id}
                   title={task?.title ?? thread.title}
+                  question={thread.awaitingQuestion}
                   hint={copy.openChat}
                   onClick={() => onOpenChat({ channel: thread.channelId, thread: thread.id })}
                 >
@@ -97,6 +119,10 @@ export function NeedsAttention({
                   <span className="flex flex-wrap gap-1">
                     <DecisionMark />
                   </span>
+                  {/* What the decision asks, on a line of its own, so the row says what to decide before it is opened. */}
+                  {thread.awaitingQuestion !== null && (
+                    <span className="truncate text-xs text-muted-foreground">{thread.awaitingQuestion}</span>
+                  )}
                 </AttentionRow>
               );
             })}

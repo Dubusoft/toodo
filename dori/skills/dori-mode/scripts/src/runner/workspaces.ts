@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path";
-import { checkCwd, effectiveWorktreeRoot, type RunnerPolicy } from "./policy.ts";
+import { checkCwd, effectiveBrowser, effectiveWorktreeRoot, type RunnerPolicy } from "./policy.ts";
 import type { WorkspaceEntry } from "./protocol.ts";
 import { repoFromRemoteUrl } from "../git-remote.ts";
 
@@ -16,6 +16,7 @@ import { repoFromRemoteUrl } from "../git-remote.ts";
  *   root (`sandboxReposRoot`, discoverRepos) come first and win over a scanned clone of the same repo (one entry per repo,
  *   case-insensitive); they stay undeclared.
  * - `worktreeRoot`: the effective worktree root (policy.ts effectiveWorktreeRoot), when there is one.
+ * - `browser`: whether the host can drive a browser with BrowserSkill (policy.ts effectiveBrowser).
  */
 
 export const SCAN_DEPTH = 3;
@@ -116,11 +117,12 @@ const under = (root: string, path: string): boolean => {
 
 export type WorkspaceReport = {
   readonly workspaces: readonly WorkspaceEntry[]; readonly detected: readonly WorkspaceEntry[]; readonly worktreeRoot?: string;
+  readonly browser: boolean;
 };
 
-/** The hello `workspaces`, `detected` and `worktreeRoot` of a runner with `policy`. */
+/** The hello `workspaces`, `detected`, `worktreeRoot` and `browser` of a runner with `policy` on platform `os` (absent: this process's). */
 export const workspaceReport = (policy: RunnerPolicy, deps: {
-  readonly realpath: (path: string) => string; readonly log: (line: string) => void; readonly fs?: ScanFs; readonly os?: string;
+  readonly realpath: (path: string) => string; readonly log: (line: string) => void; readonly fs?: ScanFs; readonly os?: NodeJS.Platform;
 }): WorkspaceReport => {
   const worktreeRoot = effectiveWorktreeRoot(policy);
   const overrides = Object.entries(policy.workspaces ?? {});
@@ -148,5 +150,5 @@ export const workspaceReport = (policy: RunnerPolicy, deps: {
       seen.add(key);
       return true;
     });
-  return { workspaces, detected, ...(worktreeRoot !== undefined ? { worktreeRoot } : {}) };
+  return { workspaces, detected, ...(worktreeRoot !== undefined ? { worktreeRoot } : {}), browser: effectiveBrowser(policy, deps.os) };
 };

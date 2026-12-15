@@ -106,6 +106,7 @@ export const READ_COMMANDS: ReadonlySet<string> = new Set([
   "get_backup_settings",
   "list_backups",
   "list_chat",
+  "get_chat_message",
   "list_chat_channels",
   "list_chat_threads",
   "search_chat",
@@ -242,6 +243,7 @@ const ENTRIES: readonly Entry[] = [
   def("deleteReviewSnapshot", ["id:int"], (s, id) => snapshots.deleteReviewSnapshot(s.storage, id)),
 
   def("listChat", ["place:object:ChatPlace", "before:int?"], (s, place, before) => chat.listChat(s.reader, s.chat, place, before)),
+  def("getChatMessage", ["id:int"], (s, id) => chat.getChatMessage(s.reader, id)),
   def("sendChatMessage", ["place:object:ChatPlace", "body:string", "clientId:string", "attachments:ints"], (s, place, body, client, files) =>
     chatChanged(s, chat.sendChatMessage(s.storage, place, body, client, files))),
   def("chooseChatAction", ["messageId:int", "key:string", "clientId:string"], (s, message, key, client) => {

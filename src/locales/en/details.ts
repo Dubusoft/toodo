@@ -253,6 +253,8 @@ export const details = {
       cost: (usd: number) => (usd > 0 && usd < 0.01 ? "<$0.01" : `$${usd.toFixed(2)}`),
       after: (steps: string) => `after ${steps}`,
       wave: (n: number) => `Wave ${n}`,
+      // The title of the arrow between two waves' labels: the wave after it runs after wave n.
+      waveAfter: (n: number) => `After wave ${n}`,
       waveProgress: (waves: readonly number[], total: number) =>
         waves.length === 1 ? `Wave ${waves[0]} of ${total}` : `Waves ${waves.join(", ")} of ${total}`,
       runStatus: {
@@ -272,6 +274,11 @@ export const details = {
         cancelled: "Cancelled",
         skipped: "Skipped",
       },
+      // The buttons at the graph's top right, and the name of their group.
+      zoom: "Zoom",
+      zoomIn: "Zoom in",
+      zoomOut: "Zoom out",
+      fitView: "Fit to view",
     },
     subagents: {
       title: "Subagents",

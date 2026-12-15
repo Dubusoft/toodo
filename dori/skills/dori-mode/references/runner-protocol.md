@@ -34,7 +34,7 @@ frame closes the connection without an ack.
 
 Control frames, used in this release:
 
-- Runner to supervisor: `enroll`, `hello {proto, gen, label, hostId, cmdAck, version?, inventory?, workspaces?, detected?, worktreeRoot?, nonce, dh}`,
+- Runner to supervisor: `enroll`, `hello {proto, gen, label, hostId, cmdAck, version?, inventory?, workspaces?, detected?, worktreeRoot?, browser?, nonce, dh}`,
   `auth.proof {sig}`, `runner.rotated {cmdId, runnerPubKey, sig}`, `heartbeat {outbox?: {unacked, oldestAgeMs}, cmdAck?}`,
   `cmd.status.result {cmdId, state, detail?}`, `q.result {qid, ok, detail, result?}` (protocol 3, see [Queries](#queries)),
   `secret.get {rid, key, names, repo?}` and `secret.run {rid, key, op, repo?}` (protocol 6, see [Secrets](#secrets-over-the-link)),
@@ -252,6 +252,7 @@ or validate keeps the last good policy: `RUNNER_CONFIG_INVALID <why>` (state `in
 | `reposRoot` | the directory whose direct children are this host's repos for placement, absolute or `~/...`; see [Workspace placement](#workspace-placement) | none |
 | `worktreeRoot` | where lanes on this host create their git worktrees, absolute or `~/...`; reported in the hello | `<reposRoot>/worktrees` when `reposRoot` is set, else none |
 | `workspaces` | overrides for discovered repos: `{"owner/repo": "<checkout path>"}`, absolute or `~/...`; an entry replaces the discovered path of that repo (case-insensitive) or adds a repo not under `reposRoot` | none |
+| `browser` | whether this host can run BrowserSkill for lanes. The effective value goes in the hello, `dori placement` shows it, a lane's brief footer states it on its Browser line, and when it's `false` a macOS runner skips the per-lane BrowserSkill window check | `true` on macOS, `false` elsewhere |
 | `detectWorkspaces` | `false` turns off the scan of `allowedRoots` for checkouts (`detected`); `dori runner setup` does not ask it (`--set detectWorkspaces=false`) | `true` |
 | `grants` | named path grants a sandboxed lane gets only when its launch asks for them by name (`dori launch --grant NAME`, `lane.start.grants`): `{"<name>": {"write": [dirs], "read": [dirs]}}`, absolute or `~/...`; see [Path grants](#path-grants) | none |
 
@@ -355,6 +356,9 @@ A runner tells the supervisor which repos live on its host, and `dori launch` pl
   Information only: such a repo follows `placement.defaultMachine`.
 - `worktreeRoot`: the effective worktree root, absolute (runner-config `worktreeRoot`, else `<reposRoot>/worktrees`;
   the local runner without either reports config.json `worktreeRoot`), sent only when there is one. A lane placed on this runner creates its worktrees there (its brief footer says so).
+- `browser`: the effective runner-config `browser` (absent: `true` on macOS, `false` elsewhere). The hub keeps it in
+  the runner's `workspaces` record next to `worktreeRoot`, and `dori placement` shows it; web-login work goes to a
+  runner that reports `true`.
 
 The runner caches the report and rescans when `reposRoot` changes: it watches `reposRoot` with `fs.watch`
 (non-recursive; inotify on Linux, FSEvents on macOS), debounced by 2 s, rescans every 5 minutes as a fallback (also
@@ -565,7 +569,8 @@ only then revokes the runner and drops it from both state files.
   (`RUNNER_SILENT`, see Liveness and restarts), so it redials each time the Mac wakes. `-s` is what
   keeps a DarkWake from going back to sleep, and macOS honors it only on AC power; on battery, and with the lid closed,
   the Mac still sleeps. When `caffeinate` cannot start or exits, the runner logs `RUNNER_AWAKE_FAILED` and keeps serving.
-  Before each `lane.start` a macOS runner also checks BrowserSkill once, outside the lane sandbox and without holding
+  Before each `lane.start` a macOS runner whose effective `browser` is `true` also checks BrowserSkill once (with
+  `browser: false` the check is skipped), outside the lane sandbox and without holding
   the start up (`runner/browser-window.ts`): the extension connects bsk only while a Chrome window is open, so when
   `bsk browsers` shows none it runs `open -b com.google.Chrome` (no URL) and rechecks for 10 s. It logs one line:
   `RUNNER_BSK_OK`, `RUNNER_BSK_WINDOW_OPENED`, `RUNNER_BSK_UNAVAILABLE` (bsk did not answer; nothing opened),

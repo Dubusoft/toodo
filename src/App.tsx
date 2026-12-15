@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Bot,
@@ -25,7 +25,7 @@ import { AccountMenu } from "@/components/account-menu";
 import { AgentStatus } from "@/components/agent-status";
 import { Chat, type ChatOpening } from "@/components/chat-panel";
 import { firstChannel } from "@/components/chat/storage";
-import { ShowThreadInChat } from "@/components/chat/conversation";
+import { ShowMessageInChat, ShowThreadInChat } from "@/components/chat/conversation";
 import { CommandPalette, ShortcutsDialog, type PaletteCommand } from "@/components/command-palette";
 import { ResizeHandle } from "@/components/resize-handle";
 import { useDoriConnected } from "@/components/dori-config-panel";
@@ -49,11 +49,12 @@ import { useCloseOnBack } from "@/lib/close-on-back";
 import { keepFocusIn } from "@/lib/focus-trap";
 import { useLocaleFromSettings, useMessages } from "@/lib/i18n";
 import appIcon from "@/web/pwa/icon.svg";
-import { queryKeys, useChatThreads, useServerEvents, useTasks, useWorkspaces } from "@/lib/queries";
+import { CommandFailure, findChatMessage, queryKeys, useChatThreads, useServerEvents, useTasks, useWorkspaces } from "@/lib/queries";
 import { useNarrow } from "@/lib/narrow";
 import { useRoute, type Route } from "@/lib/route";
 import { isPaletteKey, singleKeyShortcut } from "@/lib/shortcuts";
 import { awaitsAnswer } from "@/lib/task-chats";
+import type { MessageRef } from "@/lib/task-links";
 import { toneChip } from "@/lib/status-styles";
 import { setThemePreference } from "@/lib/theme";
 import type { TimelineScale } from "@/lib/task-graph";
@@ -214,6 +215,28 @@ export default function App() {
     setChatTarget({ channel: thread.channelId, thread: thread.id });
     setChatOpen(true);
   };
+  // A reference to a chat message in any text opens the chat at it: an address names the message's place, a
+  // `msg:` token's is looked up, and one that cannot be found opens the chat with a note saying so. It stays the
+  // same function, so the Markdown that reads it is not drawn again with each render of the app.
+  const showMessage = useCallback((reference: MessageRef) => {
+    const open = (target: ChatOpening) => {
+      setChatTarget(target);
+      setChatOpen(true);
+    };
+    if (reference.place !== null) {
+      open({ ...reference.place, message: reference.message });
+      return;
+    }
+    findChatMessage(reference.message).then(
+      (found) => open({ channel: found.channelId, thread: found.threadId, message: found.id }),
+      (error: unknown) => {
+        if (!(error instanceof CommandFailure && error.code === "chatMessageNotFound")) {
+          console.warn(`toodo: chat message ${reference.message} could not be looked up`, error);
+        }
+        open({ missingMessage: reference.message });
+      },
+    );
+  }, []);
   useEffect(
     () =>
       listenForOpenChat((target) => {
@@ -352,7 +375,7 @@ export default function App() {
   };
 
   return (
-    <ShowThreadInChat value={showThread}>
+    <ShowThreadInChat value={showThread}><ShowMessageInChat value={showMessage}>
       {/* The page reaches under the status bar, the home indicator and, held sideways, the notch (`viewport-fit=cover` in
           index.html); the padding keeps the app clear of them. Surfaces fixed over the screen's edges keep clear themselves. */}
       <div className="flex h-dvh bg-background pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-foreground print:block print:h-auto">
@@ -632,6 +655,6 @@ export default function App() {
         {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
         <ExitOnBack />
       </div>
-    </ShowThreadInChat>
+    </ShowMessageInChat></ShowThreadInChat>
   );
 }

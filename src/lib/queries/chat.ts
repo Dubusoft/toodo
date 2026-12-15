@@ -47,6 +47,11 @@ export function useChat(place: ChatPlace) {
   return useInfiniteQuery(chatOptions(place));
 }
 
+/** The message `id`, with the channel and thread it was written in; a deleted one fails with `chatMessageNotFound`. */
+export function findChatMessage(id: ChatMessageId): Promise<ChatMessage> {
+  return unwrap(commands.getChatMessage(id));
+}
+
 /** The chat's channels with their unread counts. */
 export function useChatChannels() {
   return useQuery({ queryKey: queryKeys.chatChannels, queryFn: () => unwrap(commands.listChatChannels()) });

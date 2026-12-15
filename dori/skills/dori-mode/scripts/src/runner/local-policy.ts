@@ -63,8 +63,11 @@ export const runnerPolicy = (runnerDir: string, remote: boolean, cfg: LocalPolic
   return existsSync(join(runnerDir, POLICY_FILE)) ? localRunnerPolicy(runnerDir, cfg, warn ? { warn } : {}) : localPolicy(cfg);
 };
 
-/** The runner-config keys that only declare placement; a file holding nothing else keeps the derived local policy. */
-export const PLACEMENT_ONLY_KEYS: readonly string[] = ["workspaces", "detectWorkspaces", "reposRoot", "worktreeRoot"];
+/**
+ * The runner-config keys that only declare placement (`browser`: whether lanes that need a web sign-in may go here); a
+ * file holding nothing else keeps the derived local policy.
+ */
+export const PLACEMENT_ONLY_KEYS: readonly string[] = ["workspaces", "detectWorkspaces", "reposRoot", "worktreeRoot", "browser"];
 
 /** Keys layered onto the derived local policy like PLACEMENT_ONLY_KEYS: the named path grants. */
 export const LAYERED_KEYS: readonly string[] = ["grants"];
@@ -104,5 +107,6 @@ export const localRunnerPolicy = (
     ...(parsed.reposRoot !== undefined ? { reposRoot: parsed.reposRoot } : {}),
     ...(worktreeRoot !== undefined ? { worktreeRoot } : {}),
     ...(parsed.grants ? { grants: parsed.grants } : {}),
+    ...(parsed.browser !== undefined ? { browser: parsed.browser } : {}),
   };
 };
