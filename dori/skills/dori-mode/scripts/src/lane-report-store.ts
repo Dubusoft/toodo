@@ -27,6 +27,10 @@ export type LaneReport = {
   readonly kind: ReportKind;
   readonly text: string;
   readonly evidence?: string;
+  /** On a `reply` and on a `blocked` that hands a question back (runner proto 15): the owner message id it answers. */
+  readonly replyTo?: string;
+  /** With `replyTo`: the owner question's token from the lane's steering message. */
+  readonly token?: string;
   readonly at: number;
   readonly consumedAt?: number;
   readonly route?: ReportRoute;
@@ -36,7 +40,7 @@ export type LaneReport = {
   readonly source?: string;
 };
 
-export type NewReport = Pick<LaneReport, "lane" | "generation" | "kind" | "text" | "evidence" | "at" | "source" | "fileReceipt">;
+export type NewReport = Pick<LaneReport, "lane" | "generation" | "kind" | "text" | "evidence" | "replyTo" | "token" | "at" | "source" | "fileReceipt">;
 
 /** A row written without an ownership generation (older dori, or a writer that does not fence): never fenced. */
 export const UNFENCED_GENERATION = 0;
@@ -68,15 +72,17 @@ export const LANE_REPORTS_LOCK = "lane-reports.lock.sqlite";
 export const reportOrder = (a: LaneReport, b: LaneReport): number => a.at - b.at || (a.lane < b.lane ? -1 : a.lane > b.lane ? 1 : 0) || a.seq - b.seq;
 const withId = (report: NewReport, seq: number): LaneReport => ({
   id: `${report.lane}:${report.generation}:${seq}`, lane: report.lane, generation: report.generation, seq, kind: report.kind,
-  text: redactSecrets(report.text), ...(report.evidence ? { evidence: redactSecrets(report.evidence) } : {}), at: report.at,
+  text: redactSecrets(report.text), ...(report.evidence ? { evidence: redactSecrets(report.evidence) } : {}),
+  ...(report.replyTo !== undefined ? { replyTo: report.replyTo } : {}), ...(report.token !== undefined ? { token: report.token } : {}), at: report.at,
   ...(report.source ? { source: report.source } : {}),
   ...(report.fileReceipt ? { fileReceipt: report.fileReceipt } : {}),
 });
 
-type Row = { id: string; lane: string; generation: number; seq: number; kind: string; text: string; evidence: string | null; at: number; consumed_at: number | null; route: string | null; event_id?: string | null; source?: string | null; file_receipt?: string | null };
+type Row = { id: string; lane: string; generation: number; seq: number; kind: string; text: string; evidence: string | null; reply_to?: string | null; token?: string | null; at: number; consumed_at: number | null; route: string | null; event_id?: string | null; source?: string | null; file_receipt?: string | null };
 const reportOf = (row: Row): LaneReport => ({
   id: row.id, lane: row.lane, generation: row.generation, seq: row.seq, kind: row.kind as ReportKind, text: row.text,
-  ...(row.evidence !== null ? { evidence: row.evidence } : {}), at: row.at,
+  ...(row.evidence !== null ? { evidence: row.evidence } : {}),
+  ...(row.reply_to != null ? { replyTo: row.reply_to } : {}), ...(row.token != null ? { token: row.token } : {}), at: row.at,
   ...(row.consumed_at !== null ? { consumedAt: row.consumed_at } : {}), ...(row.route !== null ? { route: row.route as ReportRoute } : {}),
   ...(row.event_id != null ? { eventId: row.event_id } : {}),
   ...(row.source != null ? { source: row.source } : {}),
@@ -91,8 +97,8 @@ export const readReportRows = (db: Database): LaneReport[] =>
 
 /** Inserts `rows` with every column kept (id, seq, consumed_at, route) into a migrated store, for the json conversion; an id already there throws. */
 export const putReportRows = (db: Database, rows: readonly LaneReport[]): void => {
-  const insert = db.query("INSERT INTO lane_reports (id, lane, generation, seq, kind, text, evidence, at, consumed_at, route, event_id, source, file_receipt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
-  for (const r of rows) insert.run(r.id, r.lane, r.generation, r.seq, r.kind, r.text, r.evidence ?? null, r.at, r.consumedAt ?? null, r.route ?? null, r.eventId ?? null, r.source ?? null, r.fileReceipt ? JSON.stringify(r.fileReceipt) : null);
+  const insert = db.query("INSERT INTO lane_reports (id, lane, generation, seq, kind, text, evidence, reply_to, token, at, consumed_at, route, event_id, source, file_receipt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+  for (const r of rows) insert.run(r.id, r.lane, r.generation, r.seq, r.kind, r.text, r.evidence ?? null, r.replyTo ?? null, r.token ?? null, r.at, r.consumedAt ?? null, r.route ?? null, r.eventId ?? null, r.source ?? null, r.fileReceipt ? JSON.stringify(r.fileReceipt) : null);
 };
 
 /** The `lane_reports` table of supervisor.sqlite (store migration 10), on its own connection (WAL: the supervisor's connection keeps writing). */
@@ -108,8 +114,8 @@ export class SqliteLaneReports implements LaneReportStore {
       }
       const max = this.db.query("SELECT max(seq) AS seq FROM lane_reports WHERE lane = ?").get(report.lane) as { seq: number | null };
       const row = withId(report, (max.seq ?? 0) + 1);
-      this.db.query("INSERT INTO lane_reports (id, lane, generation, seq, kind, text, evidence, at, source, file_receipt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(row.id, row.lane, row.generation, row.seq, row.kind, row.text, row.evidence ?? null, row.at, row.source ?? null, row.fileReceipt ? JSON.stringify(row.fileReceipt) : null);
+      this.db.query("INSERT INTO lane_reports (id, lane, generation, seq, kind, text, evidence, reply_to, token, at, source, file_receipt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(row.id, row.lane, row.generation, row.seq, row.kind, row.text, row.evidence ?? null, row.replyTo ?? null, row.token ?? null, row.at, row.source ?? null, row.fileReceipt ? JSON.stringify(row.fileReceipt) : null);
       return row;
     });
   }

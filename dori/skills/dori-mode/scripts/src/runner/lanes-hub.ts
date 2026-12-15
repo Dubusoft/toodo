@@ -269,6 +269,11 @@ const onReport = async (deps: LaneHubDeps, label: string, frame: LaneEventFrame<
   const store = deps.reports();
   if (!store) throw new Error(`RUNNER_REPORT_UNSTORED no lane report store for ${key}`);
   const b = frame.body;
+  const answering = b.replyTo !== undefined || b.token !== undefined;
+  if ((b.kind === "reply" || answering) && (!b.replyTo || !b.token || (b.kind !== "reply" && b.kind !== "blocked"))) {
+    deps.emit(`lane-report-refused:${label}:${frame.seq}`, `LANE_REPORT_REFUSED ${key} ${b.kind}: replyTo and token go together, on reply (required) or blocked only`);
+    return;
+  }
   let fileReceipt: LaneFileReceipt | undefined;
   try {
     if (b.files && b.kind !== "done") throw invalidFiles(key, "report-kind");
@@ -295,6 +300,7 @@ const onReport = async (deps: LaneHubDeps, label: string, frame: LaneEventFrame<
   }
   store.append({
     lane: key, generation: laneGeneration(lane), kind: b.kind, text: b.text, ...(b.evidence ? { evidence: b.evidence } : {}),
+    ...(answering ? { replyTo: b.replyTo, token: b.token } : {}),
     at: deps.now(), source: journalId(label, frame.seq), ...(fileReceipt ? { fileReceipt } : {}),
   });
   await patch(deps, key, { lastRunnerReportAt: deps.now() });

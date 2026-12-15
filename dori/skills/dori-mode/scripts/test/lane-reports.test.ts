@@ -1,4 +1,5 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
 
@@ -8,7 +9,7 @@ import { routeReports } from "../src/lane-reports.ts";
 import { type LaneReportStore, putReportRows, readReportRows, SqliteLaneReports } from "../src/lane-report-store.ts";
 import { laneBriefPath, launchLane } from "../src/launch.ts";
 import { footer } from "../src/launch-footer.ts";
-import { watchTick } from "../src/done-flow.ts";
+import { type FlowDeps, watchTick } from "../src/done-flow.ts";
 import { type Lane, statusOf } from "../src/registry.ts";
 import { SQLITE_FILE, SqliteStore } from "../src/store.ts";
 import { depsFor, fakeClock, newWorld, withState, storePath, taskInput } from "./fakes.ts";
@@ -416,4 +417,122 @@ test("routing: a free-text question the opener declines is journaled as a LANE_R
   expect(await routeReports(deps, store, (id, line) => { journal.push([id, line]); }, "/home/test", async () => undefined)).toEqual([`LANE_REPORT_ROUTED ${row.id} question journal`]);
   expect(journal).toEqual([[`lane-report:${row.id}`, "LANE_REPORT local-lane question which base?"]]);
   expect(store.list()[0]?.route).toBe("journal");
+});
+
+/** A fake Toodo MCP server: task 12's thread is 7; it records thread posts and status line writes, and fails `failStatus` writes. */
+const fakeToodo = (dir: string, failStatus = 0) => {
+  const tokenFile = join(dir, "mcp-token");
+  writeFileSync(tokenFile, "mcp-1\n");
+  const posts: unknown[] = [], statuses: unknown[] = [];
+  let failing = failStatus;
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
+    const rpc = await req.json() as { id: number; params: { name: string; arguments: Record<string, unknown> } };
+    const { name, arguments: args } = rpc.params;
+    let result: unknown;
+    if (name === "list_threads") result = [{ id: 7, taskId: 12, status: "open" }];
+    else if (name === "reply_in_chat") { posts.push(args); result = { id: 31, channelId: 1, threadId: 7, author: "agent", body: args.body, attachments: [] }; }
+    else if (name === "update_thread") {
+      statuses.push(args);
+      if (failing > 0) { failing -= 1; return new Response("down", { status: 503 }); }
+      result = { id: 7 };
+    } else return new Response(null, { status: 400 });
+    return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { content: [{ type: "text", text: JSON.stringify(result) }] } });
+  } });
+  cleanups.push(() => { void server.stop(true); });
+  return { toodoWriter: { url: server.url.href, tokenFile }, posts, statuses };
+};
+
+/** Deps whose threadReply hook and task notes are recorded, against `toodo`, with a Korean owner. */
+const conversationDeps = (dir: string, toodo: ReturnType<typeof fakeToodo>, ownerLanguage = "Korean") => {
+  const world = newWorld(), hooked: (readonly string[])[] = [], notes: [number, string, string][] = [];
+  const base = depsFor(world, fakeClock(T0), dir, { hooks: { threadReply: ["notify", "{thread}", "{text}"] }, toodoWriter: toodo.toodoWriter, ownerLanguage });
+  const laneTaskWriter = {
+    review: async () => {}, pause: async () => {}, resume: async () => {}, backToInProgress: async () => {},
+    addProgressNote: async (task: number, note: string, kind: string) => { notes.push([task, note, kind]); },
+  } as unknown as NonNullable<FlowDeps["laneTaskWriter"]>;
+  const deps: FlowDeps = { ...base, laneTaskWriter, run: async (argv: readonly string[]) => { if (argv[0] === "notify") hooked.push(argv); return base.run(argv); } };
+  return { deps, hooked, notes };
+};
+
+test.each([
+  ["progress", "작업 중", "LANE_REPORT local-lane progress (c) tests green", "engine-only"],
+  ["milestone", "진행 단계 갱신", "LANE_REPORT local-lane milestone (c) tests green", "engine-only"],
+  ["blocked", "리드 확인 중", "LANE_REPORT local-lane blocked tests green", "lead-urgent"],
+  ["done", "완료 확인 대기", undefined, undefined],
+] as const)("a conversation lane's %s row posts nothing to the thread and sets the fixed status line", async (kind, status, line, cls) => {
+  const dir = stateDir(), toodo = fakeToodo(dir);
+  const { deps, hooked, notes } = conversationDeps(dir, toodo);
+  await deps.registry.write(lane(dir, { task: 12, conversation: "c" }));
+  const store = new SqliteLaneReports(storePath(dir)); cleanups.push(() => store.close());
+  store.append({ lane: "local-lane", generation: 0, kind: "progress", text: "warming up", at: T0 });
+  await routeReports(deps, store, () => {}, "/home/test");
+  const row = store.append({ lane: "local-lane", generation: 0, kind, text: "tests green", at: T0 + 1 });
+  const journal: [string, string][] = [];
+  await routeReports(deps, store, (id, l) => { journal.push([id, l]); }, "/home/test");
+  expect(toodo.posts).toEqual([]);
+  expect(hooked).toEqual([]);
+  expect(toodo.statuses.at(-1)).toEqual({ id: 7, status_line: status, status_source: "local-lane", status_version: row.seq });
+  expect(journal).toEqual(line ? [[`lane-report:${row.id}`, line]] : []);
+  if (line && cls) expect(eventClass(line, DEFAULT_EVENT_POLICY)).toBe(cls);
+  // A milestone still becomes a progress note on the task.
+  expect(notes).toEqual(kind === "milestone" ? [[12, "tests green", "progress"]] : []);
+  if (kind === "done") expect((await deps.registry.read("local-lane"))?.claim?.text).toBe("tests green");
+});
+
+test("a conversation lane's status line follows the owner's language", async () => {
+  const dir = stateDir(), toodo = fakeToodo(dir);
+  const { deps } = conversationDeps(dir, toodo, "English");
+  await deps.registry.write(lane(dir, { task: 12, conversation: "c" }));
+  const store = new SqliteLaneReports(storePath(dir)); cleanups.push(() => store.close());
+  store.append({ lane: "local-lane", generation: 0, kind: "milestone", text: "tests green", at: T0 });
+  await routeReports(deps, store, () => {}, "/home/test");
+  expect(toodo.statuses).toEqual([{ id: 7, status_line: "Progress updated", status_source: "local-lane", status_version: 1 }]);
+});
+
+test("a conversation lane's late or stale-run row never writes the status line", async () => {
+  const dir = stateDir(), toodo = fakeToodo(dir);
+  const { deps } = conversationDeps(dir, toodo);
+  await deps.registry.write(lane(dir, { task: 12, conversation: "c", lastRecoveryAt: T0 }));
+  await deps.registry.write(lane(dir, { key: "gone-lane", task: 12, conversation: "c", closedAt: new Date(T0).toISOString() }));
+  const store = new SqliteLaneReports(storePath(dir)); cleanups.push(() => store.close());
+  store.append({ lane: "local-lane", generation: T0 - 1, kind: "progress", text: "old run", at: T0 });
+  store.append({ lane: "gone-lane", generation: 0, kind: "progress", text: "after close", at: T0 });
+  expect(await routeReports(deps, store, () => {}, "/home/test")).toEqual([
+    "LANE_REPORT_ROUTED gone-lane:0:1 progress late", `LANE_REPORT_ROUTED local-lane:${T0 - 1}:1 progress late`,
+  ]);
+  expect(toodo.statuses).toEqual([]);
+  expect(toodo.posts).toEqual([]);
+});
+
+test("a failed status write is logged, never holds the rows, and is retried once for the lane's newest status only", async () => {
+  const dir = stateDir(), toodo = fakeToodo(dir, 1);
+  const { deps } = conversationDeps(dir, toodo);
+  await deps.registry.write(lane(dir, { task: 12, conversation: "c" }));
+  const store = new SqliteLaneReports(storePath(dir)); cleanups.push(() => store.close());
+  store.append({ lane: "local-lane", generation: 0, kind: "progress", text: "one", at: T0 });
+  store.append({ lane: "local-lane", generation: 0, kind: "milestone", text: "two", at: T0 + 1 });
+  const errors: string[] = [], realError = console.error;
+  console.error = (...args: unknown[]) => { errors.push(args.join(" ")); };
+  try {
+    expect(await routeReports(deps, store, () => {}, "/home/test")).toHaveLength(2);
+  } finally { console.error = realError; }
+  expect(store.pending()).toEqual([]);
+  expect(errors.filter((e) => e.startsWith("TOODO_STATUS_LINE_FAILED local-lane 2:"))).toHaveLength(1);
+  expect(toodo.statuses).toEqual([{ id: 7, status_line: "진행 단계 갱신", status_source: "local-lane", status_version: 2 }]);
+  expect(await routeReports(deps, store, () => {}, "/home/test")).toEqual([]);
+  expect(await routeReports(deps, store, () => {}, "/home/test")).toEqual([]);
+  expect(toodo.statuses).toHaveLength(2);
+  expect(toodo.statuses[1]).toEqual(toodo.statuses[0]);
+});
+
+test("a legacy lane's progress still goes through the hook and its task thread, with no status line", async () => {
+  const dir = stateDir(), toodo = fakeToodo(dir);
+  const { deps, hooked } = conversationDeps(dir, toodo);
+  await deps.registry.write(lane(dir, { task: 12 }));
+  const store = new SqliteLaneReports(storePath(dir)); cleanups.push(() => store.close());
+  store.append({ lane: "local-lane", generation: 0, kind: "progress", text: "half way", at: T0 });
+  expect(await routeReports(deps, store, () => {}, "/home/test")).toEqual(["LANE_REPORT_ROUTED local-lane:0:1 progress thread"]);
+  expect(hooked).toEqual([["notify", "discord:1/2", "레인 local-lane 전달: half way"]]);
+  expect(toodo.posts).toEqual([{ thread_id: 7, body: "[progress]\nhalf way", handles: [] }]);
+  expect(toodo.statuses).toEqual([]);
 });

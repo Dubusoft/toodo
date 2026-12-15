@@ -150,11 +150,13 @@ function storageCode(failure: StorageFailure): CommandErrorCode {
     case "chat_action_chosen":
     case "chat_actions_closed":
     case "chat_attachment_not_free":
+    case "chat_handle_refused":
     case "sticky_note_not_open":
       return "rejected";
     case "self_relation":
     case "plan_link_out_of_range":
     case "chat_form_answers_invalid":
+    case "chat_effect_conflict":
     case "invalid_backup":
       return "invalidInput";
     case "invalid_data":

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, renameSync, statSync, writeFileSync } from "node
 import { join } from "node:path";
 
 import {
-  type ToodoAttachment, type ToodoClientConfig, type ToodoFetch, type ToodoFile, ToodoMcp, TOODO_TOOL_NOT_FOUND, ToodoWriteFailed, toAttachment,
+  type ToodoAttachment, type ToodoCapabilities, type ToodoClientConfig, type ToodoFetch, type ToodoFile, ToodoMcp, TOODO_TOOL_NOT_FOUND, ToodoWriteFailed, toAttachment,
 } from "../toodo-client.ts";
 import { isRecord } from "../guards.ts";
 import type { ChatForm, ChatFormState } from "../../../../../../src/lib/api.ts";
@@ -137,40 +137,63 @@ const TITLE_MAX = 100;
  */
 export type ToodoThreadState = { readonly id: number; readonly status: string; readonly taskId?: number; readonly awaiting: boolean; readonly question?: string | null };
 
+/** Dori's posted message; `replayed` when the server answered a keyed post with the message that key posted before. */
+export type ToodoChatReply = ToodoChatMessage & { readonly replayed?: true };
+
 /** The chat tools Dori calls, over one MCP connection; tests give the connection a fake fetch. */
 export class ToodoChat {
-  constructor(private readonly mcp: Pick<ToodoMcp, "call" | "uploadAttachment" | "attachment">) {}
+  constructor(private readonly mcp: Pick<ToodoMcp, "call" | "uploadAttachment" | "attachment"> & Partial<Pick<ToodoMcp, "capabilities">>) {}
 
-  /** People's messages not taken yet, oldest first; `take` also marks them taken and delivered (the app's "read"). */
-  async pending(take: boolean): Promise<ToodoChatMessage[]> {
-    const tool = take ? "take_pending" : "peek_pending";
-    return toMessages(await this.mcp.call(tool, {}), tool);
+  /** What the server's chat tools take (ToodoMcp.capabilities); a connection without the probe has none of them. */
+  async capabilities(): Promise<ToodoCapabilities> {
+    return this.mcp.capabilities ? this.mcp.capabilities() : { effectKey: false, statusLine: false, takeIds: false };
   }
 
-  /** The owner's chat messages deleted and not taken yet, oldest first; `take` also marks them taken. */
-  async deletions(take: boolean): Promise<ToodoChatDeletion[]> {
+  /**
+   * People's messages not taken yet, oldest first; `take` also marks them taken and delivered (the app's "read"): only
+   * `ids` when given (a server whose capabilities have `takeIds`), else all of them.
+   */
+  async pending(take: boolean, ids?: readonly number[]): Promise<ToodoChatMessage[]> {
+    const tool = take ? "take_pending" : "peek_pending";
+    return toMessages(await this.mcp.call(tool, take && ids ? { ids: [...ids] } : {}), tool);
+  }
+
+  /** The owner's chat messages deleted and not taken yet, oldest first; `take` also marks them taken (only `ids` when given). */
+  async deletions(take: boolean, ids?: readonly number[]): Promise<ToodoChatDeletion[]> {
     const tool = take ? "take_deleted_chat" : "peek_deleted_chat";
-    return toDeletions(await this.mcp.call(tool, {}), tool);
+    return toDeletions(await this.mcp.call(tool, take && ids ? { ids: [...ids] } : {}), tool);
   }
 
   /**
    * Posts Dori's message at `place`; `handles` are the people's messages it answers, which it marks handled, and
    * `attachments` the ids of files uploaded for it (`upload`). A message with files may have no text. `actions` are
    * buttons under it, of which a person may choose one; with `changeable` a person may choose another until the
-   * actions are closed (closeActions).
+   * actions are closed (closeActions). `effectKey` (a server whose capabilities have `effectKey`) makes the post
+   * idempotent: the same key and content answer the message posted first, `replayed`.
    */
   async reply(
     place: ToodoPlace, body: string, handles: readonly number[] = [], attachments: readonly number[] = [], actions: readonly ToodoAction[] = [],
-    changeable = false, form?: ChatForm,
-  ): Promise<ToodoChatMessage> {
+    changeable = false, form?: ChatForm, effectKey?: string,
+  ): Promise<ToodoChatReply> {
     const text = guardText(body).trim();
     if (!text && !attachments.length) throw new ToodoChatError("a Toodo chat message needs text or a file");
     if (attachments.length > TOODO_FILES_MAX) throw new ToodoChatError(`a Toodo chat message takes at most ${TOODO_FILES_MAX} files`);
-    return toMessage(await this.mcp.call("reply_in_chat", {
+    const posted = await this.mcp.call("reply_in_chat", {
       body: text, ...placeArgs(place), handles: [...handles], ...(attachments.length ? { attachments: [...attachments] } : {}),
       ...(actions.length ? { actions: actions.map((a) => ({ ...a })) } : {}), ...(changeable ? { changeable: true } : {}),
       ...(form ? { form: { title: form.title, items: form.items.map(({ allowText, ...item }) => ({ ...item, allow_text: allowText })) } } : {}),
-    }), "reply_in_chat");
+      ...(effectKey !== undefined ? { effect_key: effectKey } : {}),
+    });
+    const message = toMessage(posted, "reply_in_chat");
+    return isRecord(posted) && posted.replayed === true ? { ...message, replayed: true } : message;
+  }
+
+  /**
+   * Sets thread `thread`'s status line (one muted line under its title; empty clears it). The server keeps only a write
+   * from another `source` or with a higher `version` than the stored one, and touches nothing else of the thread.
+   */
+  async statusLine(thread: number, text: string, source: string, version: number): Promise<void> {
+    await this.mcp.call("update_thread", { id: thread, status_line: guardText(text).trim(), status_source: source, status_version: version });
   }
 
   /** Locks the buttons of Dori's message `id`: no choice is taken after this, and the app shows the choice as applied. */
@@ -396,15 +419,20 @@ export const supervisorToodoChat = (deps: ToodoChatInboundDeps) => {
         again = false;
         lastPass = deps.now();
         const chat = deps.chat();
+        // A server that takes ids marks exactly what was peeked and journaled taken: a message arriving after the peek
+        // stays pending for the next pass. Without them, take-all journals whatever the take returns as well.
+        const takeIds = (await chat.capabilities()).takeIds;
         const peeked = await chat.pending(false);
         if (peeked.length) {
           await journal(chat, peeked);
-          await journal(chat, await chat.pending(true));
+          if (takeIds) await chat.pending(true, peeked.map((m) => m.id));
+          else await journal(chat, await chat.pending(true));
         }
         const deleted = await deletions(chat, false);
         if (deleted.length) {
           journalDeletions(deleted);
-          journalDeletions(await deletions(chat, true));
+          if (takeIds) await chat.deletions(true, deleted.map((d) => d.id));
+          else journalDeletions(await deletions(chat, true));
         }
       }
     })().finally(() => { running = undefined; });

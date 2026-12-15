@@ -61,6 +61,7 @@ const URGENT_KINDS = [
   "LANE_MESSAGE_UNCONFIRMED", "CI_CONFLICT",
   // The lane closed before confirming an owner message; the lead takes it over.
   "OWNER_MESSAGE_UNDELIVERED",
+  "OWNER_QUESTION_HANDOVER", "OWNER_QUESTION_STUCK",
   // A merged lane PR whose merge the supervisor could not read back, an open one it has been unable to merge, and an open
   // one whose follow-up keeps throwing (gh login, GitHub, the state store).
   "MERGE_UNVERIFIED", "MERGE_STALLED", "CI_FOLLOW_STUCK",
@@ -163,6 +164,10 @@ const DIGEST_KINDS = [
  * lead makes most of them itself). LANE_FINISH_NOTICE is kept only for old journals of the removed lane-finish line.
  */
 const ENGINE_KINDS = [
+  "OWNER_QUESTION_ASSIGNED", "OWNER_QUESTION_LATE_ANSWER",
+  // A conversation lane's progress and milestone (lane-reports.ts CONVERSATION_TAG): its thread shows a status line, so
+  // they never make a digest overdue. Its blocked and question rows stay urgent.
+  "LANE_REPORT * progress (c)", "LANE_REPORT * milestone (c)",
   "GH_PR * opened", "GH_PR * updated", "GH_PR * checks_green", "GH_PR * merged", "MERGE_VERIFIED",
   "RUNNER_STALE", "RUNNER_UNREACHABLE", "RUNNER_UNAVAILABLE", "RUNNER_OFFLINE",
   "NUDGED", "GOAL_RESUMED",

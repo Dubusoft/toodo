@@ -215,6 +215,10 @@ export type ChatThread = {
   /** What the agent waits on there, on one line, such as the question of a decision; unset
    * unless it waits and said what on. Later messages leave it, so it keeps naming the wait. */
   readonly awaitingQuestion: string | null;
+  /** What the agent working on it is doing, on one line, as it last said with `update_thread`; posts leave it. */
+  readonly statusLine: string | null;
+  /** When the status line was set; unset with it. */
+  readonly statusLineAt: number | null;
   /** Messages of the agent and Toodo in it not read yet. */
   readonly unread: number;
   /** When its latest message was posted. */

@@ -90,6 +90,23 @@ describe("CLI relay over an in-memory listener/connector", () => {
     stop();
   });
 
+  test("laneAnswerSupported asks the supervisor's live view each time; a supervisor call without one answers false", async () => {
+    const net = autoNetwork();
+    let live = true;
+    const stop = serveCliRelay(net.listener, { ...fakeCalls(), laneAnswerSupported: (label) => live && label === "local" }, () => {});
+    const client = cliRunnerCall("unused", { connect: net.connect });
+    expect([await client.laneAnswerSupported!("local"), await client.laneAnswerSupported!("m1")]).toEqual([true, false]);
+    live = false;
+    expect(await client.laneAnswerSupported!("local")).toBe(false);
+    // Asking does not count as hearing from the runner.
+    expect(client.connected("local")).toBe(false);
+    stop();
+    const bare = autoNetwork();
+    const stopBare = serveCliRelay(bare.listener, fakeCalls(), () => {});
+    expect(await cliRunnerCall("unused", { connect: bare.connect }).laneAnswerSupported!("local")).toBe(false);
+    stopBare();
+  });
+
   test("a malformed request line is answered, not dropped", async () => {
     const net = autoNetwork();
     serveCliRelay(net.listener, fakeCalls(), () => {});

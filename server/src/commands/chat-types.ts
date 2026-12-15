@@ -350,6 +350,8 @@ export function thread(t: ChatThread): B.ChatThread {
     closedAt: t.closedAt,
     awaitingAt: t.awaitingAt,
     awaitingQuestion: t.awaitingQuestion,
+    statusLine: t.statusLine,
+    statusLineAt: t.statusLineAt,
     unread: t.unread,
     lastMessageAt: t.lastMessageAt,
     lastMessage: t.lastMessage,

@@ -991,3 +991,88 @@ test("The wire replies of text() and json() carry exactly these content types", 
     server.stop(true);
   }
 });
+
+test("reply_in_chat with effect_key posts once: a resend replays without a second notice, other content is refused", async () => {
+  const [storage, task] = storageWithTask();
+  const { served, chat } = endpoint(storage);
+  const created = await value(served, "create_thread", { title: "Deploy", task_id: task.id });
+  const asked = postUserMessage(storage.db, { place: { kind: "thread", id: created.id }, body: "Which path?", clientId: "c1", attachments: [] }, storage.now());
+  const args = { body: "Path A", thread_id: created.id, handles: [asked.id], effect_key: "c-answer:host:1:2:r1", actions: [{ key: "ok", label: "OK" }] };
+  const first = await value(served, "reply_in_chat", args);
+  expect(first.replayed).toBeUndefined();
+  expect(chat).toEqual(["changed", "posted Path A in general"]);
+
+  // The same content in another field order, with the handle as a string, is the same post.
+  const again = await value(served, "reply_in_chat", { actions: [{ label: "OK", key: "ok", style: "default" }], effect_key: args.effect_key, handles: [String(asked.id)], thread_id: created.id, body: "Path A" });
+  expect(again).toEqual({ ...first, replayed: true });
+  expect(chat).toEqual(["changed", "posted Path A in general"]);
+  expect((await value(served, "list_chat", { thread_id: created.id })).map((m: B.ChatMessage) => m.id)).toEqual([asked.id, first.id]);
+
+  const other = await call(served, "reply_in_chat", { ...args, body: "Path B" });
+  expect(other.isError).toBe(true);
+  expect(other.structuredContent.error.code).toBe("invalidInput");
+  expect(other.content[0].text).toContain(`already posted chat message ${first.id} with other content`);
+
+  // A replay still answers after the thread closed.
+  await value(served, "update_thread", { id: created.id, status: "closed" });
+  expect((await value(served, "reply_in_chat", args)).id).toBe(first.id);
+  expect(chat.filter((entry) => entry.startsWith("posted"))).toEqual(["posted Path A in general"]);
+});
+
+test("reply_in_chat refuses an effect_key without an explicit place, a malformed one, and an answered handle", async () => {
+  const [storage, task] = storageWithTask();
+  const { served } = endpoint(storage);
+  const created = await value(served, "create_thread", { title: "Deploy", task_id: task.id });
+  const asked = postUserMessage(storage.db, { place: { kind: "thread", id: created.id }, body: "Which path?", clientId: "c1", attachments: [] }, storage.now());
+  const placeless = await call(served, "reply_in_chat", { body: "Hi", handles: [asked.id], effect_key: "k" });
+  expect([placeless.isError, placeless.content[0].text]).toEqual([true, expect.stringContaining("add thread_id")]);
+  for (const key of ["", "has space", "x".repeat(201)]) {
+    const refused = await call(served, "reply_in_chat", { body: "Hi", thread_id: created.id, effect_key: key });
+    expect([refused.isError, refused.content[0].text]).toEqual([true, expect.stringContaining("effect_key must be")]);
+  }
+  const answer = await value(served, "reply_in_chat", { body: "Path A", thread_id: created.id, handles: [asked.id] });
+  const late = await call(served, "reply_in_chat", { body: "Path B", thread_id: created.id, handles: [asked.id], effect_key: "k2" });
+  expect([late.isError, late.structuredContent.error.code, late.content[0].text]).toEqual([
+    true,
+    "rejected",
+    expect.stringContaining(`the owner message ${asked.id} is already answered by ${answer.id}; read it with list_chat`),
+  ]);
+});
+
+test("take_pending and take_deleted_chat with ids take only those", async () => {
+  const storage = memoryStorage();
+  const { served } = endpoint(storage);
+  const say = (body: string, clientId: string) =>
+    postUserMessage(storage.db, { place: { kind: "channel", id: FIRST_CHANNEL }, body, clientId, attachments: [] }, storage.now());
+  const first = say("One", "c1");
+  const later = say("Two", "c2");
+  expect((await value(served, "take_pending", { ids: [first.id] })).map((m: B.ChatMessage) => m.id)).toEqual([first.id]);
+  expect((await value(served, "peek_pending")).map((m: B.ChatMessage) => m.id)).toEqual([later.id]);
+  expect((await value(served, "take_pending")).map((m: B.ChatMessage) => m.id)).toEqual([later.id]);
+  deleteUserMessage(storage.db, first.id, storage.now());
+  deleteUserMessage(storage.db, later.id, storage.now());
+  expect((await value(served, "take_deleted_chat", { ids: [String(later.id)] })).map((d: { id: number }) => d.id)).toEqual([later.id]);
+  expect((await value(served, "peek_deleted_chat")).map((d: { id: number }) => d.id)).toEqual([first.id]);
+});
+
+test("update_thread sets the status line by version alone, announcing only a change", async () => {
+  const [storage, task] = storageWithTask();
+  const { served, chat } = endpoint(storage);
+  const created = await value(served, "create_thread", { title: "Deploy", task_id: task.id });
+  const waiting = await value(served, "update_thread", { id: created.id, awaiting: true, question: "Which path?" });
+  chat.length = 0;
+  const set = (status_line: string, status_version: number) =>
+    value(served, "update_thread", { id: created.id, status_line, status_source: "lane-1", status_version });
+  const working = await set("  Working\n now ", 3);
+  expect([working.statusLine, working.statusLineAt]).toEqual(["Working now", storage.now()]);
+  expect(working).toEqual({ ...waiting, statusLine: "Working now", statusLineAt: storage.now() });
+  expect(chat).toEqual(["changed"]);
+  expect((await set("Stale", 3)).statusLine).toBe("Working now");
+  expect(chat).toEqual(["changed"]);
+  const cleared = await set("", 4);
+  expect([cleared.statusLine, cleared.statusLineAt, cleared.awaitingQuestion]).toEqual([null, null, "Which path?"]);
+  expect((await set("Late", 3)).statusLine).toBeNull();
+  expect(chat).toEqual(["changed", "changed"]);
+  const missing = await call(served, "update_thread", { id: created.id, status_line: "Working" });
+  expect([missing.isError, missing.content[0].text]).toEqual([true, expect.stringContaining("status_source and status_version")]);
+});

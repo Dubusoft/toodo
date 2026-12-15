@@ -4,7 +4,7 @@
 // the actions on the agent's messages. Every function that writes takes the time it acts at
 // (`at`, Unix seconds) from the caller.
 
-import type { Database } from "bun:sqlite";
+import { type Database, SQLiteError } from "bun:sqlite";
 
 import {
   ANSWER_WITHIN,
@@ -33,14 +33,27 @@ import { type Located, messagePlace, openPlace, taskExists } from "./chat-places
 import { debugString } from "../domain/rust.ts";
 import { StorageError } from "./errors.ts";
 
-function insert(db: Database, place: Located, author: ChatAuthor, body: string, at: number): ChatMessageId {
+/** The key the agent names a post with, and the digest of the content it posted with it. */
+export interface PostEffect {
+  key: string;
+  digest: string;
+}
+
+function insert(
+  db: Database,
+  place: Located,
+  author: ChatAuthor,
+  body: string,
+  at: number,
+  effect: PostEffect | null = null,
+): ChatMessageId {
   const due = author === "user" ? at + ANSWER_WITHIN : null;
   return chatMessageId(
     Number(
       db.run(
-        `INSERT INTO chat_messages (author, body, at, due_at, channel_id, thread_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
-        [chatAuthorAsStr(author), body, at, due, place.channel, place.thread],
+        `INSERT INTO chat_messages (author, body, at, due_at, channel_id, thread_id, effect_key, effect_digest)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
+        [chatAuthorAsStr(author), body, at, due, place.channel, place.thread, effect?.key ?? null, effect?.digest ?? null],
       ).lastInsertRowid,
     ),
   );
@@ -157,26 +170,107 @@ export function postAgentMessage(db: Database, post: AgentPost, at: number): Cha
     } else {
       place = { kind: "channel", id: FIRST_CHANNEL };
     }
-    const id = insert(db, openPlace(db, place), "agent", post.body, at);
-    if (post.changeable) {
-      db.run("UPDATE chat_messages SET changeable = 1 WHERE id = ?1", [id]);
-    }
-    post.actions.forEach((action, position) => {
-      db.run(
-        `INSERT INTO chat_actions (message_id, position, key, label, style)
-         VALUES (?1, ?2, ?3, ?4, ?5)`,
-        [id, position, action.key, action.label, action.style],
-      );
-    });
-    if (post.form !== null) {
-      db.run("INSERT INTO chat_forms (message_id, form) VALUES (?1, ?2)", [id, JSON.stringify(post.form)]);
-    }
-    attach(db, id, "agent", post.attachments);
-    for (const answered of post.handles) {
-      handle(db, { message: answered, reply: id, task: null }, at);
-    }
-    return storedMessage(db, id);
+    return storedMessage(db, insertAgentMessage(db, post, place, at, null));
   })();
+}
+
+/** The agent's message as `postKeyedAgentMessage` returns it: `replayed` when its key named a message posted
+ * before, which it is. */
+export interface KeyedPost {
+  message: ChatMessage;
+  replayed: boolean;
+}
+
+/**
+ * Stores the agent's message in `post.place` under `effect.key`, like `postAgentMessage`, unless the key
+ * names a message already: then that message is returned as `replayed` when it was posted with the same
+ * content (`effect.digest`), and nothing else runs, so a thread closed since or a handled message deleted
+ * since does not refuse it; with other content it is refused. Each message it answers must be a person's
+ * message in `post.place` not handled yet. Two posts racing with one key store one message: the loser
+ * reads the winner's.
+ */
+export function postKeyedAgentMessage(
+  db: Database,
+  post: AgentPost & { place: ChatPlace },
+  effect: PostEffect,
+  at: number,
+): KeyedPost {
+  return db.transaction((): KeyedPost => {
+    const earlier = effectReceipt(db, effect);
+    if (earlier !== null) return earlier;
+    for (const answered of post.handles) {
+      unansweredIn(db, answered, post.place);
+    }
+    try {
+      return { message: storedMessage(db, insertAgentMessage(db, post, post.place, at, effect)), replayed: false };
+    } catch (error) {
+      // Another connection committed a message with the key since the lookup; the failed insert wrote nothing.
+      const raced = isEffectKeyTaken(error) ? effectReceipt(db, effect) : null;
+      if (raced === null) throw error;
+      return raced;
+    }
+  }).immediate();
+}
+
+/** The message `effect.key` names, as a replay, or `null` when it names none; refused when it was posted
+ * with other content. */
+function effectReceipt(db: Database, effect: PostEffect): KeyedPost | null {
+  const row = db
+    .query<{ id: number; effect_digest: string | null }, [string]>(
+      "SELECT id, effect_digest FROM chat_messages WHERE effect_key = ?1",
+    )
+    .get(effect.key);
+  if (row === null) return null;
+  if (row.effect_digest !== effect.digest) {
+    throw new StorageError({ kind: "chat_effect_conflict", key: effect.key, message: row.id });
+  }
+  return { message: storedMessage(db, chatMessageId(row.id)), replayed: true };
+}
+
+function isEffectKeyTaken(error: unknown): boolean {
+  return error instanceof SQLiteError && error.message.includes("chat_messages.effect_key");
+}
+
+/** Refuses `id` as a message a keyed post answers unless it is a person's message in `place` not handled yet. */
+function unansweredIn(db: Database, id: ChatMessageId, place: ChatPlace): void {
+  const answered = personMessage(db, id);
+  const at = messagePlace(answered);
+  if (at.kind !== place.kind || at.id !== place.id) {
+    throw new StorageError({ kind: "chat_handle_refused", message: id, why: { elsewhere: `${at.kind} ${at.id}` } });
+  }
+  if (answered.handledAt !== null) {
+    throw new StorageError({ kind: "chat_handle_refused", message: id, why: { answeredBy: answered.handledReplyId } });
+  }
+}
+
+/** Stores the agent's message `post` in `place` with its actions, form, and uploads, and marks the messages
+ * it answers handled. */
+function insertAgentMessage(
+  db: Database,
+  post: AgentPost,
+  place: ChatPlace,
+  at: number,
+  effect: PostEffect | null,
+): ChatMessageId {
+  const id = insert(db, openPlace(db, place), "agent", post.body, at, effect);
+  if (post.changeable) {
+    db.run("UPDATE chat_messages SET changeable = 1 WHERE id = ?1", [id]);
+  }
+  post.actions.forEach((action, position) => {
+    db.run(
+      `INSERT INTO chat_actions (message_id, position, key, label, style)
+       VALUES (?1, ?2, ?3, ?4, ?5)`,
+      [id, position, action.key, action.label, action.style],
+    );
+  });
+  if (post.form !== null) {
+    db.run("INSERT INTO chat_forms (message_id, form) VALUES (?1, ?2)", [id, JSON.stringify(post.form)]);
+  }
+  attach(db, id, "agent", post.attachments);
+  for (const answered of post.handles) {
+    handle(db, { message: answered, reply: id, task: null }, at);
+  }
+  return id;
 }
 
 /** A person's click on an action of the agent's message. */
@@ -355,16 +449,24 @@ export function closeChatActions(db: Database, id: ChatMessageId, at: number): C
 
 /**
  * The person's messages the agent has not received yet, in every channel and thread,
- * oldest first. `take` marks them received, so the next call returns only newer ones.
+ * oldest first. `take` marks them received, so the next call returns only newer ones. `only` keeps to
+ * those of the messages it names, so a message that arrived after the caller read the others stays pending.
  */
-export function pendingChatMessages(db: Database, take: boolean, at: number): ChatMessage[] {
+export function pendingChatMessages(
+  db: Database,
+  take: boolean,
+  at: number,
+  only: readonly ChatMessageId[] | null = null,
+): ChatMessage[] {
   return db.transaction(() => {
+    const named = only === null ? null : new Set<number>(only);
     const ids = db
       .query<{ id: number }, []>(
         `SELECT id FROM chat_messages WHERE author = 'user' AND taken_at IS NULL
          ORDER BY id`,
       )
       .all()
+      .filter((row) => named === null || named.has(row.id))
       .map((row) => chatMessageId(row.id));
     if (take) {
       for (const id of ids) {
@@ -425,18 +527,28 @@ export interface ChatDeletion {
 
 /**
  * The person's messages deleted since the agent last took the deletions, oldest first.
- * `take` marks them taken, so the next call returns only newer ones.
+ * `take` marks them taken, so the next call returns only newer ones. `only` keeps to the deletions of the
+ * messages it names.
  */
-export function pendingChatDeletions(db: Database, take: boolean, at: number): ChatDeletion[] {
+export function pendingChatDeletions(
+  db: Database,
+  take: boolean,
+  at: number,
+  only: readonly ChatMessageId[] | null = null,
+): ChatDeletion[] {
   return db.transaction(() => {
+    const named = only === null ? null : new Set<number>(only);
     const rows = db
       .query<{ message_id: number; channel_id: number; thread_id: number | null; deleted_at: number }, []>(
         `SELECT message_id, channel_id, thread_id, deleted_at FROM chat_deleted_messages
          WHERE taken_at IS NULL ORDER BY deleted_at, message_id`,
       )
-      .all();
+      .all()
+      .filter((row) => named === null || named.has(row.message_id));
     if (take) {
-      db.run("UPDATE chat_deleted_messages SET taken_at = ?1 WHERE taken_at IS NULL", [at]);
+      for (const row of rows) {
+        db.run("UPDATE chat_deleted_messages SET taken_at = ?2 WHERE message_id = ?1", [row.message_id, at]);
+      }
     }
     return rows.map((row) => ({
       id: chatMessageId(row.message_id),

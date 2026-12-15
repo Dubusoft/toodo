@@ -4,7 +4,7 @@ import type { Clock } from "../run.ts";
 import { BadMacTally, isRejectCode, type PendingRunnerHello, type RunnerAuth, type Session } from "./auth.ts";
 import { OutboxEventTooLarge, type Outbox } from "./outbox.ts";
 import {
-  CLOSED_LANES_PROTO, MAX_FRAME_BYTES, PROTO, SECRET_PROTO, TOODO_READ_PROTO, decodeFrame, secretsSupported, encodeFrame, isQueryType, runnerControl, runnerEvent, ProtocolError,
+  CLOSED_LANES_PROTO, MAX_FRAME_BYTES, PROTO, RUNNER_FEATURES, SECRET_PROTO, TOODO_READ_PROTO, decodeFrame, secretsSupported, encodeFrame, isQueryType, runnerControl, runnerEvent, ProtocolError,
   type AnyRunnerControl, type AnyRunnerEvent, type ClosedLaneBody, type AnySupervisorCommand, type AnySupervisorControl, type InventoryLane, type RejectCode, type RunnerControlBodies, type WorkspaceEntry,
   type RunnerControlType, type RunnerEventBodies, type RunnerEventType, type SupervisorCommand, type SupervisorControlBodies, type SupervisorFrame,
 } from "./protocol.ts";
@@ -223,6 +223,7 @@ export class RunnerClient {
       label: this.config.label,
       hostId: this.config.hostId,
       cmdAck: this.deps.state.cmdAck(),
+      features: [...RUNNER_FEATURES],
       ...(this.config.version !== undefined ? { version: this.config.version } : {}),
       ...(this.deps.inventory ? { inventory: this.deps.inventory() } : {}),
       ...(this.deps.workspaces ? this.deps.workspaces() : {}),

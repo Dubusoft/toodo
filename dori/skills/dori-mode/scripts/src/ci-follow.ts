@@ -17,6 +17,7 @@ import {
   FINAL_STATES, type Observed, type Operation, operationId, type OperationSpec, type OperationStore, openOperations, perform, plan, type ReadBack, reconcile, settleOperation,
 } from "./operations.ts";
 import { decisionDeliveryRefusal } from "./decision-delivery.ts";
+import { OwnerQuestions, questionServer, steeringQuestionId } from "./owner-questions.ts";
 import { agentRefusal } from "./pane-state.ts";
 import type { Pane } from "./panes.ts";
 import { mergePausedText, readMergePause } from "./merge-pause.ts";
@@ -228,6 +229,11 @@ export const deliverLaneMessages = async (deps: FlowDeps, ops: OperationStore, m
   const panesOf = panesReader(deps);
   for (let message of messages.list({ states: OPEN_MESSAGE_STATES })) {
     const lane = await deps.registry.read(message.lane);
+    if (steeringQuestionId(message.id) !== undefined) {
+      if (lane && message.state === "queued") await deliver(deps, ops, messages, lane, message, panesOf);
+      // Question deadlines and handovers (including missing lanes) replace CI's unconfirmed-message escalation.
+      continue;
+    }
     if (!lane || statusOf(lane) === "closed") {
       if (message.id.startsWith("owner-msg-")) {
         const reason = lane ? "lane closed" : "lane record gone";
@@ -258,6 +264,13 @@ const deliver = async (
   deps: FlowDeps, ops: OperationStore, messages: LaneMessageStore, lane: Lane, message: LaneMessage, panesOf: (lane: Lane) => Promise<Pane[] | Error>,
 ): Promise<LaneMessage> => {
   const now = deps.clock.now();
+  const questions = steeringQuestionId(message.id) === undefined ? undefined : new OwnerQuestions(messages);
+  const questionRefusal = () => questions?.deliveryRefusal(message.id, questionServer(deps.tunables.toodoWriter.url), lane);
+  const noQuestion = questionRefusal();
+  if (noQuestion) {
+    const current = messages.get(message.id) ?? message;
+    return current.state !== "queued" ? current : updateLaneMessage(messages, current, { state: "superseded", blocked: noQuestion }, now);
+  }
   // A web-manual lane is human-driven: no queued message (steering, notice, CI or rebase) is ever typed into it. A lane
   // its owner took over keeps its messages queued, and the first pass after the release delivers them.
   const refusal = lane.webManual ? "web-manual lane, driven by its owner"
@@ -276,6 +289,8 @@ const deliver = async (
   let refused: string | undefined;
   let unconfirmed = false;
   const { op } = await perform(ops, deps.clock.now, spec, async () => {
+    const lostQuestion = questionRefusal();
+    if (lostQuestion) return { ok: false, detail: lostQuestion };
     // The runner answers a repeated cmdId with its first result, so each attempt has its own id (done-flow.ts act):
     // a retry after a definitive failure reaches the effect again, while a replay of one attempt keeps its id.
     const id = operationId(spec);
@@ -292,7 +307,9 @@ const deliver = async (
     return { ok: true, detail: delivery === "unconfirmed" ? "typed, not confirmed in the pane" : "" };
   }, readBack);
   const current = messages.get(message.id) ?? message;
-  if (current.state === "acked") return current;
+  if (current.state === "acked" || (questions && current.state === "superseded")) return current;
+  const lostQuestion = questionRefusal();
+  if (lostQuestion) return updateLaneMessage(messages, current, { state: "superseded", blocked: lostQuestion }, deps.clock.now());
   if (op.state === "verified") {
     return updateLaneMessage(messages, current, { state: "delivered", deliveredAt: deps.clock.now(), blocked: undefined, ...(unconfirmed ? { unconfirmed } : {}) }, deps.clock.now());
   }
@@ -302,6 +319,12 @@ const deliver = async (
   const blocked = op.state === "ambiguous"
     ? "an interrupted delivery may or may not have been typed; not retyped"
     : `send failed (${where}): ${(refused ?? op.detail).replace(/\s+/g, " ").slice(0, 240)}`;
+  if (questions) {
+    const latest = messages.get(message.id) ?? current;
+    if (latest.state !== "queued") return latest;
+    const lost = questionRefusal();
+    if (lost) return updateLaneMessage(messages, latest, { state: "superseded", blocked: lost }, deps.clock.now());
+  }
   return updateLaneMessage(messages, current, { blocked }, deps.clock.now());
 };
 

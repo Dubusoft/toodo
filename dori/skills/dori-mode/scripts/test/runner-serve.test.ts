@@ -9,7 +9,7 @@ import { runStartupCheck } from "../src/runner/fs-safety.ts";
 import { HUB_FILE, readRunnerRows, RUNNER_OFFLINE_MS, RUNNER_SILENT_CLOSE_MS, RunnerHub } from "../src/runner/hub.ts";
 import { Outbox } from "../src/runner/outbox.ts";
 import { acceptRunners, drainRunnerAdmin, loadIdentity, type ObservedLane, queueRunnerAdmin, runnerAdminResult, serveRunner, trackedConnector } from "../src/runner/serve.ts";
-import { decodeFrame, encodeFrame, MAX_FRAME_BYTES, MIN_PROTO, PROTO, runnerControl } from "../src/runner/protocol.ts";
+import { decodeFrame, encodeFrame, LANE_ANSWER_FEATURE, MAX_FRAME_BYTES, MIN_PROTO, PROTO, runnerControl } from "../src/runner/protocol.ts";
 import type { Timers } from "../src/runner/call.ts";
 import { memoryNetwork } from "./support/memory-transport.ts";
 import { RunnerState } from "../src/runner/state.ts";
@@ -73,13 +73,13 @@ const silenceWorld = () => {
   const timers = manualTimers();
   const logs: string[] = [];
   const accept = acceptRunners(hub, network.listener, { timers: timers.api, log: (line) => { logs.push(line); } }); cleanups.push(accept);
-  const link = async (gen: number) => {
+  const link = async (gen: number, features?: string[]) => {
     const transport = await network.connect();
     const pair = network.pairs.at(-1)!;
     const replies: string[] = [];
     transport.onLine((line) => { replies.push(decodeFrame(line, "supervisor").type); });
     const head = { runner: "box", gen, epoch: 1 };
-    transport.send(encodeFrame(runnerControl(head, "hello", { label: "box", hostId: "host", gen, proto: MIN_PROTO, cmdAck: 0 })));
+    transport.send(encodeFrame(runnerControl(head, "hello", { label: "box", hostId: "host", gen, proto: features ? PROTO : MIN_PROTO, cmdAck: 0, ...(features ? { features } : {}) })));
     pair.pump();
     return { transport, replies, heartbeat: () => { transport.send(encodeFrame(runnerControl(head, "heartbeat", {}))); pair.pump(); } };
   };
@@ -106,6 +106,23 @@ test("the supervisor closes an admitted connection that sends no frame for RUNNE
     "RUNNER_DISCONNECTED runner=box",
   ]);
   expect(w.timers.pending()).toBe(0);
+});
+
+test("laneAnswerSupported reads the live connection's hello features and is false once it disconnects", async () => {
+  const w = silenceWorld();
+  expect(w.accept.laneAnswerSupported("box")).toBe(false);
+  await w.link(1, [LANE_ANSWER_FEATURE]);
+  expect(w.accept.laneAnswerSupported("box")).toBe(true);
+  w.timers.advance(RUNNER_SILENT_CLOSE_MS);
+  expect(w.accept.connected("box")).toBe(false);
+  expect(w.accept.laneAnswerSupported("box")).toBe(false);
+  // The same runner reconnecting as a build without the feature (proto 15 or not) never answers for its lanes.
+  await w.link(2, []);
+  expect(w.accept.connected("box")).toBe(true);
+  expect(w.accept.laneAnswerSupported("box")).toBe(false);
+  w.timers.advance(RUNNER_SILENT_CLOSE_MS);
+  await w.link(3);
+  expect(w.accept.laneAnswerSupported("box")).toBe(false);
 });
 
 test("a same-gen hello while the old link still looks open is a conflict, and admitted once the silence closed that link", async () => {
@@ -184,7 +201,7 @@ test("a local runner over the real unix socket says hello, replays its outbox, h
 
   // dori status reads the persisted row.
   const status = await collectStatus(deps);
-  expect(status.runners?.[0]).toMatchObject({ label: "local", state: "connected", proto: 14, gen: 1, heartbeatAgeSec: 0 });
+  expect(status.runners?.[0]).toMatchObject({ label: "local", state: "connected", proto: PROTO, gen: 1, heartbeatAgeSec: 0 });
   // The lane count is the registry's open lanes on the machine, not the hello inventory ("demo" is not in the registry).
   expect(renderStatus(status)).toMatch(/^- local: 연결됨 · 레인 0개 · 미전달 이벤트 1개 \(가장 오래된 것 \d+초 전\)$/m);
 

@@ -49,6 +49,8 @@ export type StartInput = {
    * opens idle; a runner older than WEB_MANUAL_PROTO is refused RUNNER_OUTDATED rather than sent an automated start.
    */
   readonly webManual?: true;
+  /** A conversation lane whose runner writes the lane skill: sent only then (a runner without the feature never sees it). */
+  readonly conversation?: "c";
 };
 export type AdoptInput = { readonly key: string; readonly machine?: string; readonly pane: string; readonly cwd?: string; readonly mode: string; readonly model: string };
 export type GitOp =
@@ -142,7 +144,7 @@ export type LaneOps = {
   /** Throws LaneOpsError LANE_OP_FAILED with the runner's detail (RUNNER_CMD_REJECTED cwd-outside-roots, RUNNER_LANE_TARGET_BUSY, ...). */
   readonly start: (input: StartInput) => Promise<CommandResults["lane.start"]>;
   readonly adopt: (input: AdoptInput) => Promise<CommandResults["lane.adopt"]>;
-  readonly recover: (lane: LaneRef, opts?: { readonly session?: string; readonly briefText?: string; readonly files?: LaneBriefFiles; readonly cmdId?: string }) => Promise<CommandResults["lane.recover"]>;
+  readonly recover: (lane: LaneRef, opts?: { readonly session?: string; readonly briefText?: string; readonly files?: LaneBriefFiles; readonly cmdId?: string; readonly conversation?: "c" }) => Promise<CommandResults["lane.recover"]>;
   /** An ambiguous close throws LANE_OP_AMBIGUOUS (closeSequence maps it to its ambiguous step). */
   readonly close: (lane: LaneRef, opts?: { readonly cmdId?: string }) => Promise<CommandResults["lane.close"]>;
   /** failed → {code: 1, err: detail}; ambiguous → {code: 2, err: "ambiguous: ..."} (the operation's read-back decides). */
@@ -156,6 +158,8 @@ export type LaneOps = {
   /** An idle lane's last stopped turn as its runner recorded it (`lane.observe`); undefined when it has none to give. */
   readonly turn: (lane: LaneRef) => Promise<TurnEvidence | undefined>;
   readonly connected: (machine?: string) => boolean;
+  /** Whether that machine's runner is connected now with LANE_ANSWER_FEATURE in its hello; false when that cannot be known. */
+  readonly laneAnswerSupported: (machine?: string) => Promise<boolean>;
 };
 
 /** The runner profiles `lane.start` names (the runner holds the argv): `sandboxed` wraps `default` in the lane sandbox. */
@@ -438,6 +442,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
       ...(input.heavySlots !== undefined ? { heavySlots: input.heavySlots } : {}),
       ...(input.heavyMaxLoad !== undefined ? { heavyMaxLoad: input.heavyMaxLoad } : {}),
       ...(input.grants?.length ? { grants: input.grants } : {}),
+      ...(input.conversation ? { conversation: input.conversation } : {}),
     }, input.cmdId),
     adopt: (input) => effect(machineRunner(input.machine), "lane.adopt", {
       key: input.key, pane: input.pane, mode: input.mode, model: input.model, ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
@@ -445,6 +450,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
     recover: (lane, opts = {}) => effect(runnerOf(lane), "lane.recover", {
       key: lane.key, ...(opts.session !== undefined ? { session: opts.session } : {}),
       ...(opts.briefText !== undefined ? { briefText: opts.briefText } : {}), ...(opts.files !== undefined ? { files: opts.files } : {}),
+      ...(opts.conversation ? { conversation: opts.conversation } : {}),
     }, opts.cmdId),
     // Worktree checks are the supervisor's (q.lane.inspect before the close, D10), never the runner's.
     close: (lane, opts = {}) => effect(runnerOf(lane), "lane.close", { key: lane.key, worktreeChecks: false }, opts.cmdId),
@@ -481,5 +487,8 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
     observe: async (lane) => (await effect(runnerOf(lane), "lane.observe", { key: lane.key })).status,
     turn: async (lane) => (await effect(runnerOf(lane), "lane.observe", { key: lane.key })).turn,
     connected: (machine) => call.connected(machineRunner(machine)),
+    laneAnswerSupported: async (machine) => {
+      try { return (await call.laneAnswerSupported?.(machineRunner(machine))) ?? false; } catch { return false; }
+    },
   };
 };

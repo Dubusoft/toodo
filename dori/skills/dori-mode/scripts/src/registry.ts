@@ -143,6 +143,11 @@ export type Lane = {
    * another machine) and never types into a pane. Absent: a lane registered by an older dori; its next relaunch moves it onto that footer.
    */
   readonly reportVia?: "cli";
+  /**
+   * `c`: decided once at launch (lane-conversation.ts `laneConversationMode`), the lane answers the owner's messages in
+   * its task thread itself; every conversation rule reads this, never the live config. Absent: legacy for its whole life.
+   */
+  readonly conversation?: "c";
   /** Launched behind `laneSandbox.command` (every local `dori launch` that the sandbox fits, or `--sandbox`); recovery relaunches it the same way. */
   readonly sandbox?: true;
   /** The runner-config `grants` names the lane was launched with (`--grant`); recovery relaunches it with the same ones. */

@@ -7,6 +7,7 @@ import {
   parseToodoRef, type ToodoChat, type ToodoChatMessage, type ToodoThreadState, toodoErrorText, toodoRef,
 } from "./messenger/toodo-chat.ts";
 import { answeredLine } from "./owner-decisions.ts";
+import { OwnerQuestions } from "./owner-questions.ts";
 
 /** Whether `d` waits on the owner: open (the lead holds no answer) with no direct answer on its way to the lane. */
 const waitsOnOwner = (d: OwnerDecision): boolean => d.state === "open" && directAnswer(d) === undefined;
@@ -108,6 +109,9 @@ export const routeToodoOwnerMessage = async (routing: LaneThreadRouting, chat: (
     if (line) await chat().reply(m.place, line, [m.id]);
     return "direct";
   }
+  // A durable assignment wins over a decision opened after the original inbox pass.
+  if (routing.questions && m.place.kind === "thread" && new OwnerQuestions(routing.store()).get(routing.questions.server, m.id))
+    return routeLaneThreadMessage(routing, chat, m);
   const seen = recorded(routing.stateDir, place, id);
   if (await routeOwnerMessage(routing, place, { id, content: m.body, attachments: m.attachments }) === "direct") {
     const line = seen ? undefined : directNotice(routing.stateDir, place, id);

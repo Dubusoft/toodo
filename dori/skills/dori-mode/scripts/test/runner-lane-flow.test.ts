@@ -14,6 +14,8 @@ import { acceptLaneEvent, laneEventsAfter, type LaneHubDeps } from "../src/runne
 import { RunnerLanes } from "../src/runner/lanes.ts";
 import { runnerEffects } from "../src/runner/main.ts";
 import { DEFAULT_POLICY, parsePolicy } from "../src/runner/policy.ts";
+import { Outbox } from "../src/runner/outbox.ts";
+import { decodeFrame, encodeFrame, runnerEvent } from "../src/runner/protocol.ts";
 import { commandDispatcher } from "../src/runner/serve.ts";
 import { RunnerState } from "../src/runner/state.ts";
 import type { AnyRunnerEvent, RunnerEventBodies, RunnerEventType } from "../src/runner/protocol.ts";
@@ -47,6 +49,33 @@ const setup = async () => {
   const route = () => routeReports(deps, store, (id) => { journal.push(id); });
   return { s, deps, store, hub, emitted, event, journal, route };
 };
+
+test("a reply's replyTo and token survive the runner outbox, the frame, hub ingestion and the lane report store", async () => {
+  const t = await setup();
+  const runnerDir = join(t.s.dir, "runner");
+  mkdirSync(runnerDir, { mode: 0o700 });
+  const outbox = new Outbox(runnerDir, { now: () => T0 });
+  cleanups.push(() => { outbox.close(); });
+  outbox.append("lane.report", { key: "lane-a", kind: "reply", text: "Yes", replyTo: "42", token: "0123abcd" });
+  outbox.append("lane.report", { key: "lane-a", kind: "blocked", text: "lead please", replyTo: "43", token: "feed" });
+  outbox.append("lane.report", { key: "lane-a", kind: "blocked", text: "stuck" });
+  for (const row of outbox.unacked(0)) {
+    const sent = runnerEvent({ runner: "worker-a", gen: 1, epoch: 1 }, row.seq, row.type, row.body) as AnyRunnerEvent;
+    const frame = decodeFrame(encodeFrame(sent), "runner") as AnyRunnerEvent;
+    await acceptLaneEvent(t.hub, "worker-a", frame);
+  }
+  // A reply without its question (an older or broken sender) is refused at the hub, never stored.
+  await acceptLaneEvent(t.hub, "worker-a", t.event("lane.report", { key: "lane-a", kind: "reply", text: "no question" }));
+  expect(t.emitted.map(([, line]) => line)).toEqual(["LANE_REPORT_REFUSED lane-a reply: replyTo and token go together, on reply (required) or blocked only"]);
+  const reopened = openLaneReports(t.deps.config);
+  cleanups.push(() => { reopened.close(); });
+  expect(reopened.list({ lane: "lane-a" }).map(({ kind, text, replyTo, token }) => ({ kind, text, replyTo, token }))).toEqual([
+    { kind: "reply", text: "Yes", replyTo: "42", token: "0123abcd" },
+    { kind: "blocked", text: "lead please", replyTo: "43", token: "feed" },
+    { kind: "blocked", text: "stuck", replyTo: undefined, token: undefined },
+  ]);
+  expect("replyTo" in (reopened.list({ lane: "lane-a" })[2] ?? {})).toBe(false);
+});
 
 test("lane.start on the runner, its lane.started, then a done report make exactly one claim", async () => {
   const t = await setup();

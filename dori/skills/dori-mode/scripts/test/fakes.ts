@@ -101,6 +101,8 @@ export type World = {
   sandboxCheck?: Ran;
   /** Every runner is down: reads and effects throw RUNNER_UNAVAILABLE, send answers "failed", status an error. */
   runnerDown?: boolean;
+  /** The runners' live hellos announce lane-answer-v1 (a launch may make a conversation lane); absent: none does. */
+  laneAnswer?: boolean;
 };
 
 export type OpsEntry = { readonly op: keyof LaneOps; readonly key?: string; readonly args: unknown };
@@ -333,6 +335,7 @@ export const fakeLaneOps = (w: World): LaneOps => {
     observe: async (lane) => { record("observe", lane.key, {}); down(runnerOf(lane)); return statusOf(lane); },
     turn: async (lane) => { record("turn", lane.key, {}); down(runnerOf(lane)); return w.turn; },
     connected: () => !w.runnerDown,
+    laneAnswerSupported: async () => !w.runnerDown && w.laneAnswer === true,
   };
 };
 

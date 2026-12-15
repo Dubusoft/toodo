@@ -218,7 +218,7 @@ describe("laneOps: one runner call per method", () => {
   });
 
   test("every LaneOps method is covered", () => {
-    const covered = new Set([...cases.map(([n]) => n), "connected"]);
+    const covered = new Set([...cases.map(([n]) => n), "connected", "laneAnswerSupported"]);
     expect(Object.keys(laneOps(recording(), clock())).filter((k) => !covered.has(k as keyof LaneOps))).toEqual([]);
   });
 
@@ -228,6 +228,15 @@ describe("laneOps: one runner call per method", () => {
     expect([ops.connected("box"), ops.connected()]).toEqual([true, false]);
     expect(asked).toEqual(["box", LOCAL_RUNNER]);
   });
+
+  test("laneAnswerSupported asks the machine's runner live; a call without that view or a failing one answers false", async () => {
+    const asked: string[] = [];
+    const live = { ...recording(), laneAnswerSupported: async (l: string) => { asked.push(l); if (l === "gone") throw new Error("relay down"); return l === "box"; } };
+    const ops = laneOps(live, clock());
+    expect([await ops.laneAnswerSupported("box"), await ops.laneAnswerSupported(), await ops.laneAnswerSupported("gone")]).toEqual([true, false, false]);
+    expect(asked).toEqual(["box", LOCAL_RUNNER, "gone"]);
+    expect(await laneOps(recording(), clock()).laneAnswerSupported("box")).toBe(false);
+  });
 });
 
 describe("laneOps routing", () => {
@@ -236,9 +245,14 @@ describe("laneOps routing", () => {
     const files = { run: { id: "00000000-0000-4000-8000-000000000001", requiredReport: true }, tree: { directories: [], files: [] }, references: [] };
     await ops.start({ key: "k", briefText: "body", files, done: "d", thread: "none", cwd: "/repo", sandbox: true, mode: "ulw", model: "m", keywords: "ulw", cmdId: "start" });
     await ops.recover(remote, { briefText: "fresh", files, cmdId: "recover" });
+    // A conversation lane's start and recover carry the mode; every other body stays as it was.
+    await ops.start({ key: "k", briefText: "body", files, done: "d", thread: "none", cwd: "/repo", sandbox: true, mode: "ulw", model: "m", keywords: "ulw", cmdId: "talk", conversation: "c" });
+    await ops.recover(remote, { briefText: "fresh", files, cmdId: "talk-recover", conversation: "c" });
     expect(call.seen.map((s) => [s.label, s.type, s.body, "opts" in s ? s.opts : undefined])).toEqual([
       ["local", "lane.start", { key: "k", briefText: "body", files, done: "d", thread: "none", cwd: "/repo", agentProfile: "sandboxed", mode: "ulw", model: "m", sandbox: true, expectedLaneGen: 0, keywords: "ulw" }, { cmdId: "start" }],
       ["box", "lane.recover", { key: "far", briefText: "fresh", files }, { cmdId: "recover" }],
+      ["local", "lane.start", { key: "k", briefText: "body", files, done: "d", thread: "none", cwd: "/repo", agentProfile: "sandboxed", mode: "ulw", model: "m", sandbox: true, expectedLaneGen: 0, keywords: "ulw", conversation: "c" }, { cmdId: "talk" }],
+      ["box", "lane.recover", { key: "far", briefText: "fresh", files, conversation: "c" }, { cmdId: "talk-recover" }],
     ]);
   });
 

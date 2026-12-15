@@ -78,6 +78,22 @@ const fixture = async () => {
 const opsOf = (world: World, ...names: string[]) => world.ops.filter((e) => names.includes(e.op));
 const SKIP = "SANDBOX_SKIPPED recover-lane: relaunch of a lane recorded without a sandbox";
 
+test.each([
+  ["has the feature", [true, true], true],
+  ["loses the feature before dispatch", [true, false], false],
+  ["lacks the feature", [false], false],
+] as const)("a conversation lane recovered in place on a runner that %s keeps its mode", async (_name, answers, onRunner) => {
+  const { deps, lane, world } = await fixture();
+  await deps.registry.patch(lane.key, { conversation: "c" });
+  const live = [...answers];
+  expect((await recoverLanes({ ...deps, ops: { ...deps.ops, laneAnswerSupported: async () => live.shift() ?? false } }, lane.key))[0]).toStartWith("LANE_RECOVERED");
+  const sent = opsOf(world, "recover")[0]?.args as { opts: { briefText: string; conversation?: string } };
+  expect(sent.opts.conversation).toBe(onRunner ? "c" : undefined);
+  expect(sent.opts.briefText.includes("Read <runnerDir>/lane-skill.md to the end")).toBe(onRunner);
+  expect(sent.opts.briefText.includes("Read the lane skill below to the end")).toBe(!onRunner);
+  expect((await deps.registry.read(lane.key))?.conversation).toBe("c");
+});
+
 test.each(["recover", "start"])("a timed-out %s proposal is retired by its failed result so the next sweep retries", async (kind) => {
   const { deps, lane, clock, world } = await fixture();
   const active = { id: "00000000-0000-4000-8000-000000000001", requiredReport: false };

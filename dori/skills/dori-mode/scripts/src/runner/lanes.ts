@@ -361,7 +361,7 @@ export class RunnerLanes {
     void this.deps.browserCheck?.(body.key);
     let mayStart = false;
     try {
-      prepareInput(this.deps.runnerDir, body.key, body.briefText, body.files, false);
+      prepareInput(this.deps.runnerDir, body.key, body.briefText, body.files, false, body.conversation);
       const launched = await this.launch({
         sandbox: body.sandbox,
         fileRun: body.files.run, mayStart: (value) => { mayStart = value; },
@@ -763,7 +763,7 @@ export class RunnerLanes {
    * resumes that agent session when the profile allows (`resumed` says whether it did); a web-manual lane keeps its mark
    * and relaunches idle, with no prompt and no session.
    */
-  async recover(key: string, session?: string, briefText?: string, files?: LaneBriefFiles): Promise<Effect<"lane.recover">> {
+  async recover(key: string, session?: string, briefText?: string, files?: LaneBriefFiles, conversation?: "c"): Promise<Effect<"lane.recover">> {
     const record = this.record(key);
     if ((briefText === undefined) !== (files === undefined)) throw new LaneFileError("LANE_FILES_INVALID", key, "invalid file payload (recover-pair); regenerate the brief or report and retry");
     const pane = await this.currentPane(record);
@@ -778,7 +778,7 @@ export class RunnerLanes {
     if (briefText === undefined || files === undefined) throw new LaneFileError("LANE_FILES_RECOVER_INPUT_REQUIRED", key, "recovery needs a fresh lead brief and attachment scan; recover the lane again from the lead");
     validateBriefFiles(key, briefText, files);
     if (sandboxedLane(record.profile, record.sandbox)) await this.checkSandbox(key);
-    prepareInput(this.deps.runnerDir, key, briefText, files, true);
+    prepareInput(this.deps.runnerDir, key, briefText, files, true, conversation);
     // The dead terminal (its shell left behind) is removed before the relaunch opens a new one.
     if (pane) await sessionRuntime(this.deps.run).close(record.pane);
     const launched = await this.launch({

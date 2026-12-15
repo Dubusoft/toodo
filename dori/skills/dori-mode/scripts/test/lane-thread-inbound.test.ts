@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 
-import { deliverLaneMessages } from "../src/ci-follow.ts";
+import { deliverDecisionAnswerNow, deliverLaneMessages } from "../src/ci-follow.ts";
 import { routeToodoOwnerMessage } from "../src/decision-toodo-cards.ts";
 import { eventClass } from "../src/event-policy.ts";
 import type { LaneThreadRouting } from "../src/lane-thread-inbound.ts";
@@ -9,6 +9,7 @@ import { RUNNER_LANE_CLI } from "../src/launch-footer.ts";
 import { ToodoChat, type ToodoChatMessage } from "../src/messenger/toodo-chat.ts";
 import { openOperations } from "../src/operations.ts";
 import { openLaneDecision } from "../src/owner-decisions.ts";
+import { OwnerQuestions, questionServer } from "../src/owner-questions.ts";
 import type { Lane } from "../src/registry.ts";
 import { serializeDecisionText } from "../src/runner/decision-text.ts";
 import { BUILT_IN } from "../src/tunables.ts";
@@ -32,8 +33,11 @@ const world = (...lanes: Lane[]) => {
   const attempts: LaneMessage[] = [];
   const logs: string[] = [];
   const chatCalls: string[] = [];
-  const fail = { reply: false, attempt: false, list: false };
+  const fail = { reply: false, attempt: false, list: false, runner: false, ack: false, capability: false };
+  const server = questionServer(deps.tunables.toodoWriter.url);
+  const questions = new OwnerQuestions(store);
   const chat = new ToodoChat({
+    capabilities: async () => ({ effectKey: !fail.capability, takeIds: true, statusLine: true }),
     call: async (name, args = {}) => {
       chatCalls.push(name);
       if (name === "list_threads") {
@@ -41,6 +45,12 @@ const world = (...lanes: Lane[]) => {
         return [{ id: 19, taskId: 56, status: "open", awaitingAt: null }];
       }
       if (name === "update_thread") return {};
+      if (name === "ack_chat") {
+        expect(questions.get(server, 50)?.state).toBe("assigned");
+        expect(store.get("owner-q-50")).toBeDefined();
+        if (fail.ack) throw new Error("ack response lost");
+        return {};
+      }
       if (name === "reply_in_chat") {
         replies.push(args);
         if (fail.reply) throw new Error("reply failed");
@@ -57,10 +67,77 @@ const world = (...lanes: Lane[]) => {
     stateDir: state.dir, store: () => store, lanes: async () => lanes, now: deps.clock.now,
     emit: async (id, line) => { emit(id, line); }, log: (line) => { logs.push(line); },
     attempt: async (message) => { attempts.push(message); if (fail.attempt) throw new Error("attempt failed"); },
+    questions: { server, ackMs: () => 2_000, runnerSupported: () => !fail.runner },
   };
   const route = (m = owner) => routeToodoOwnerMessage(routing, () => chat, m);
-  return { deps, lanes, store, chat, route, emit, emitted, attempts, replies, logs, chatCalls, fail };
+  return { deps, lanes, store, chat, route, emit, emitted, attempts, replies, logs, chatCalls, fail, questions, server };
 };
+
+const cLane: Lane = { ...lane, conversation: "c", fileRun: { id: "run-one" } as NonNullable<Lane["fileRun"]> };
+
+test("C union deduplicates a task and explicit match, commits steering before ack, and replays without a notice", async () => {
+  const w = world(cLane, { ...lane, key: "old", status: "closed" });
+  w.fail.ack = true;
+  await expect(w.route()).rejects.toThrow("ack response lost");
+  const q = w.questions.get(w.server, 50)!;
+  expect(q.token).toMatch(/^[a-f0-9]{16}$/);
+  const text = w.store.get("owner-q-50")!.text;
+  expect(text).toContain(`report demo-lane reply --to 50 --token ${q.token}`);
+  expect(text).toContain(`report demo-lane blocked --to 50 --token ${q.token}`);
+  w.fail.ack = false;
+  expect(await w.route()).toBe("direct");
+  expect(w.store.list()).toHaveLength(1);
+  expect(w.chatCalls).toEqual(["list_threads", "ack_chat", "ack_chat"]);
+  expect(w.replies).toEqual([]);
+  expect(eventClass(w.emitted.get("owner-question-assigned:50")!, BUILT_IN.eventPolicy)).toBe("engine-only");
+});
+
+test("C task-only bindings route directly without creating or reopening a thread", async () => {
+  const w = world({ ...cLane, thread: "none" });
+  expect(await w.route()).toBe("direct");
+  expect(w.chatCalls).toEqual(["list_threads", "ack_chat"]);
+});
+
+test.each([
+  ["mixed explicit C and legacy task binding", [cLane, { ...lane, key: "legacy", thread: "none" }]],
+  ["mixed explicit legacy and C task binding", [lane, { ...cLane, key: "c-task", thread: "none" }]],
+  ["paused C lane", [{ ...cLane, status: "paused" as const }]],
+  ["owner-driven C lane", [{ ...cLane, webManual: true }]],
+  ["C lane without a pane", [{ ...cLane, pane: "" }]],
+  ["C task binds a different thread", [{ ...cLane, thread: "toodo:thread/20" }]],
+  ["C explicit lane binds a different task", [{ ...cLane, task: 57 }]],
+] as const)("%s goes to the lead with no notice", async (_name, lanes) => {
+  const w = world(...lanes);
+  expect(await w.route()).toBe("lead");
+  expect(w.store.list()).toEqual([]);
+  expect(w.chatCalls).toEqual(["list_threads"]);
+});
+
+test.each(["runner", "list", "capability"] as const)("C %s failure goes to the lead with no notice", async (key) => {
+  const w = world(cLane);
+  w.fail[key] = true;
+  expect(await w.route()).toBe("lead");
+  expect(w.store.list()).toEqual([]);
+  expect(w.replies).toEqual([]);
+});
+
+test("immediate and periodic delivery cannot send a stale copy of handed-over steering", async () => {
+  const w = world(cLane);
+  await w.deps.registry.write(cLane);
+  expect(await w.route()).toBe("direct");
+  const stale = w.store.get("owner-q-50")!;
+  w.questions.handover(w.questions.get(w.server, 50)!, "owner took over", w.deps.clock.now());
+  const operations = openOperations(w.deps.config);
+  cleanups.push(() => operations.close());
+  let sends = 0;
+  const flow = { ...w.deps, ops: { ...w.deps.ops, send: async () => { sends++; return "delivered" as const; } } };
+  await deliverDecisionAnswerNow(flow, operations, w.store, stale);
+  // Simulate a queued row visible to an earlier delivery pass.
+  w.store.put(stale);
+  await deliverLaneMessages(flow, operations, w.store, w.emit);
+  expect(sends).toBe(0);
+  expect(w.store.get(stale.id)?.state).toBe("superseded");
+});
 
 test("an explicitly bound working lane gets the verbatim message, digest, immediate attempt and owner receipt", async () => {
   const w = world(lane);

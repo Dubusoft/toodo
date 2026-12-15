@@ -28,6 +28,7 @@ import { autoReportPoster } from "./auto-report.ts";
 import { appendLaneToodo, postLaneReportToodo, resumeWaitingLaneTasks } from "./lane-toodo.ts";
 import { routeToodoOwnerMessage, toodoDecisionTick } from "./decision-toodo-cards.ts";
 import type { LaneThreadRouting } from "./lane-thread-inbound.ts";
+import { OwnerQuestions, questionServer } from "./owner-questions.ts";
 import { taskBlocker, taskFinisher } from "./task-finish.ts";
 import { ToodoClient, ToodoMcp, ToodoWriter } from "./toodo-client.ts";
 import { writeGatewayStatus } from "./gateway-status.ts";
@@ -449,6 +450,7 @@ type LaneReportParts = {
   readonly home: string;
   readonly enqueue: SourceEnqueue;
   readonly watchdog: Watchdog;
+  readonly questions: () => OwnerQuestions;
 };
 
 /**
@@ -466,7 +468,9 @@ const laneReportsPass = (p: LaneReportParts): (() => Promise<void>) => {
       reports.prune(now);
       nextHistoryPrune = now + 60 * 60_000;
     }
-    const lines = await routeReports(deps, reports, enqueue, home, (lane, report) => openLaneDecision(decisions, lane, report));
+    const questions = p.questions();
+    const lines = await routeReports(deps, reports, enqueue, home, (lane, report) => openLaneDecision(decisions, lane, report), questions);
+    await isolate("OWNER_QUESTION_PUBLISH_ERROR", () => questions.retryPublications(questionServer(deps.tunables.toodoWriter.url), toodoChat(deps.tunables.toodoWriter), deps.clock.now, enqueue));
     // The owner decision of a reached review limit (review-status.ts), right after the reports.
     lines.push(...await reviewStatusTick({
       flow: deps, stores: p.review, decisions, home,
@@ -537,6 +541,7 @@ type PollingParts = {
   readonly pollGithub: () => Promise<void>;
   readonly follow: CiFollowUp;
   readonly watchdog: Watchdog;
+  readonly questions: () => OwnerQuestions;
 };
 
 /** The polling task's pass: waits, the GitHub poll when due, queued lane messages when due, and the sources. */
@@ -555,6 +560,7 @@ const pollingPass = (p: PollingParts): (() => Promise<void>) => {
     if (deps.clock.now() - lastLaneMessages >= LANE_MESSAGES_PASS_MS) {
       lastLaneMessages = deps.clock.now();
       polls.push(watchdog.track("lane-messages", p.follow.deliver(p.enqueueSweep))
+        .then(() => p.questions().tick(() => deps.registry.list(), deps.clock.now(), deps.config.laneQuestionAnswerMs, p.enqueueSweep))
         .catch((e: unknown) => { console.error(`LANE_MESSAGE_ERROR ${e instanceof Error ? e.message : String(e)}`); }));
     }
     polls.push(watchdog.track("sources", registry.tick())
@@ -682,6 +688,9 @@ export const supervise = async (
     const enqueueSweep = registry.enqueueFor("sweeps");
     const enqueueWait = registry.enqueueFor("waits");
     const laneMessageStore = (): LaneMessageStore => (laneMessages ??= openLaneMessages(deps.config));
+    const questions = () => new OwnerQuestions(laneMessageStore());
+    const writerServer = questionServer(deps.tunables.toodoWriter.url);
+    await isolate("OWNER_QUESTION_RECONCILE_ERROR", () => questions().reconcileHandovers(enqueueSweep));
     stopSecretWatch = await watchSecretStore({ registry: deps.registry, messages: laneMessageStore, now: deps.clock.now });
     const enqueueToodo = registry.enqueueFor("toodo");
     // An owner message goes the decision's way first, then may go to its task-thread lane (decision-toodo-cards.ts).
@@ -689,11 +698,18 @@ export const supervise = async (
       stateDir: deps.config.stateDir, store: laneMessageStore, now: () => deps.clock.now(), log: (line) => { console.error(line); },
       lanes: async () => (await deps.registry.open()).filter((lane) => statusOf(lane) !== "closed"),
       emit: async (id, line) => { enqueueToodo(id, line); },
+      questions: { server: writerServer, ackMs: () => deps.config.laneQuestionAckMs, runnerSupported: (label) => runners?.handle?.accept.laneAnswerSupported(label) ?? false },
       // A direct message is sent now, not at the next 30 s pass; before CI follow-up exists the pass delivers it.
       attempt: async (message) => { await ci?.deliverDecisionAnswer(message); },
     };
     const toodoChatInbound = supervisorToodoChat({
-      chat: () => toodoChat(deps.tunables.toodoWriter), enqueue: enqueueToodo, now: deps.clock.now,
+      chat: () => toodoChat(deps.tunables.toodoWriter), now: deps.clock.now,
+      enqueue: (id, line) => {
+        // The chat inbox calls its journal hook before taking a deletion. Repeating either effect is safe.
+        const deleted = /^INBOUND_DELETE (toodo:thread\/\d+) (\d+) owner$/.exec(line);
+        if (deleted) questions().withdraw(writerServer, parseToodoRef(deleted[1]!), Number(deleted[2]), deps.clock.now());
+        enqueueToodo(id, line);
+      },
       attachmentDir: join(deps.config.stateDir, "toodo-attachments"),
       pollMs: TOODO_CHAT_POLL_MS, log: (line) => { console.error(line); },
       route: (m) => routeToodoOwnerMessage(toodoRouting, chat, m),
@@ -731,7 +747,7 @@ export const supervise = async (
       taskTitle: async (task) => (await new ToodoClient(deps.tunables.toodoEvents).task(task))?.title,
     };
     const routeLaneReports = laneReportsPass({
-      deps, ops, reports: reportStore, review, decisions: decisionCtx, home, enqueue: enqueueSweep, watchdog,
+      deps, ops, reports: reportStore, review, decisions: decisionCtx, home, enqueue: enqueueSweep, watchdog, questions,
     });
     const notices = ownerNotices({ deps, supervisor, decisions: decisionCtx, laneMessages: laneMessageStore });
     const hub = runners = new SupervisorRunners({
@@ -794,7 +810,7 @@ export const supervise = async (
       // toodo-server), so they run beside lead delivery, never in front of it.
       task("notices", 5_000, notices),
       task("sweeps", 30_000, sweep),
-      task("polling", 5_000, pollingPass({ deps, registry, waits, enqueueWait, enqueueSweep, pollGithub, follow, watchdog })),
+      task("polling", 5_000, pollingPass({ deps, registry, waits, enqueueWait, enqueueSweep, pollGithub, follow, watchdog, questions })),
       // Lane reports ride their own loop: a GitHub call can hold a polling pass for its whole timeout.
       task("reports", 5_000, routeLaneReports),
       task(AUTOPILOT_TASK, AUTOPILOT_PASS_MS, autopilot.pass),

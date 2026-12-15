@@ -11,7 +11,7 @@ import { resolveEventPolicy } from "../src/event-policy.ts";
 import { take, takeOutput } from "../src/inbox.ts";
 import type { Runner } from "../src/run.ts";
 import { sessionDirFor } from "../src/session-id.ts";
-import { RETENTION, SQLITE_FILE, SqliteStore } from "../src/store.ts";
+import { RETENTION, SCHEMA_VERSION, SQLITE_FILE, SqliteStore } from "../src/store.ts";
 import { Supervisor } from "../src/supervise.ts";
 import { depsFor, fakeClock, fakeRunner, newWorld, readJournal, withState, writeJournal } from "./fakes.ts";
 import { BUILT_IN, builtInTunables } from "../src/tunables.ts";
@@ -194,7 +194,7 @@ test("a version 6 database is migrated to 7 and keeps decision obligations", asy
   raw.exec("ALTER TABLE lead_state DROP COLUMN pending; UPDATE meta SET value = '6' WHERE key = 'schema_version'");
   raw.close();
   const store = new SqliteStore(path);
-  expect(store.meta("schema_version")).toBe("10");
+  expect(store.meta("schema_version")).toBe(String(SCHEMA_VERSION));
   const pending = [{ id: "wait:1", since: T0, line: "WAIT_DONE x" }];
   store.save({ events: [], pending }, "full");
   store.close();

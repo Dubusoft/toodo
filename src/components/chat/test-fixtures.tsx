@@ -50,6 +50,8 @@ export function thread(id: number, title: string, overrides: Partial<ChatThread>
     closedAt: null,
     awaitingAt: null,
     awaitingQuestion: null,
+    statusLine: null,
+    statusLineAt: null,
     unread: 0,
     lastMessageAt: null,
     lastMessage: null,

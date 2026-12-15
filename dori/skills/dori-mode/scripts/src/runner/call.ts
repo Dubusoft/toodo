@@ -43,6 +43,11 @@ export type RunnerCall = {
   ): Promise<CallResult<CommandResults[T]>>;
   query<T extends QueryType>(label: string, type: T, body: Omit<QueryBodies[T], "qid">, opts?: { readonly timeoutMs?: number }): Promise<QueryResults[T]>;
   connected(label: string): boolean;
+  /**
+   * Whether the label's live connection announced LANE_ANSWER_FEATURE now (a launch decides a conversation lane on it);
+   * absent on a call with no view of live connections, which never launches one.
+   */
+  laneAnswerSupported?(label: string): boolean | Promise<boolean>;
 };
 
 export const CALL_TIMEOUT_MS = 30_000;
@@ -99,7 +104,7 @@ export type AttemptLog = {
 export const ATTEMPT_TYPES: ReadonlySet<DurableCommandType> = new Set(["lane.start"]);
 
 export type RunnerCallsDeps = {
-  readonly accept: Pick<RunnerAccept, "command" | "control" | "connected"> & Partial<Pick<RunnerAccept, "status">>;
+  readonly accept: Pick<RunnerAccept, "command" | "control" | "connected"> & Partial<Pick<RunnerAccept, "status" | "laneAnswerSupported">>;
   readonly attempts?: AttemptLog;
   /** The proto the label said hello with (hub row), undefined when unknown. */
   readonly proto: (label: string) => number | undefined;
@@ -139,6 +144,11 @@ export class RunnerCalls implements RunnerCall {
 
   connected(label: string): boolean {
     return this.deps.accept.connected(label);
+  }
+
+  /** Whether the label's live connection announced `lane-answer-v1` (`RunnerAccept.laneAnswerSupported`); false without one. */
+  laneAnswerSupported(label: string): boolean {
+    return this.deps.accept.laneAnswerSupported?.(label) ?? false;
   }
 
   private gate(label: string, type: DurableCommandType | QueryType): void {

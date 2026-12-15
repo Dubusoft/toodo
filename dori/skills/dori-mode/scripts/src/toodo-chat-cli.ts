@@ -5,6 +5,8 @@ import { parseArgs } from "node:util";
 import type { FlowDeps } from "./done-flow.ts";
 import { recordSeen, staleOwnerMessages } from "./inbox.ts";
 import { isToodoRef, parseToodoRef, TOODO_FILES_MAX, toodoChat, toodoChatEventId, toodoRef } from "./messenger/toodo-chat.ts";
+import { openLaneMessages } from "./lane-messages.ts";
+import { answerCommand, OwnerQuestionRefused, OwnerQuestions, questionServer } from "./owner-questions.ts";
 
 const ids = (values: readonly string[], die: (message: string) => never, usage: string): number[] =>
   values.map((v) => (/^[1-9]\d*$/.test(v) ? Number(v) : die(usage)));
@@ -43,6 +45,28 @@ export const toodoChatMain = async (
       for (const p of files) if (!existsSync(p) || !statSync(p).isFile()) die(`SEND_NOT_POSTED --file ${p}: not a readable file`);
       const text = d.opt("text") ?? "";
       if (!text && !files.length) die(usage);
+      const messages = openLaneMessages(flow.config);
+      try {
+        const questions = new OwnerQuestions(messages);
+        const server = questionServer(flow.tunables.toodoWriter.url);
+        const q = questions.leadTarget(server, place, answered);
+        if (q) {
+          const reserved = questions.reserve(server, q.message_id, { kind: "lead" }, text,
+            files.map((p) => ({ name: basename(p), contentType: Bun.file(p).type, base64: readFileSync(p).toString("base64") })), flow.clock.now());
+          let sent;
+          try { sent = await questions.publish(reserved, chat, flow.clock.now); }
+          catch (e) {
+            if (e instanceof OwnerQuestionRefused) throw e;
+            throw new Error(`${e instanceof Error ? e.message : String(e)}; retry the exact original text and files: ${answerCommand(q)}`, { cause: e });
+          }
+          if (!sent) return die(`question ${q.message_id}: keyed reply is unavailable; restore effect_key, then repeat the exact original text and files: ${answerCommand(q)}`);
+          console.log(`SENT toodo:${sent.id} ${toodoRef(sent.place)}${sent.attachments.length ? ` files=${sent.attachments.join(",")}` : ""}${sent.replayed ? " replayed" : ""}`);
+          return 0;
+        }
+      } catch (e) {
+        if (e instanceof OwnerQuestionRefused) return die(`SEND_REFUSED ${e.message}`);
+        throw e;
+      } finally { messages.close(); }
       // A follow-up the owner sent while this reply was written is shown instead of posting, so the reply can merge it.
       if (own.force !== true) {
         const stale = staleOwnerMessages(flow.config.stateDir, toodoRef(place), answered);
@@ -54,6 +78,15 @@ export const toodoChatMain = async (
       }
       const attachments: number[] = [];
       for (const p of files) attachments.push((await chat.upload({ name: basename(p), data: new Uint8Array(readFileSync(p)), contentType: Bun.file(p).type })).id);
+      if (files.length && !answered.length && place.kind === "thread") {
+        // An assignment may have landed while awaiting an upload.
+        const current = openLaneMessages(flow.config);
+        try { new OwnerQuestions(current).leadTarget(questionServer(flow.tunables.toodoWriter.url), place, answered); }
+        catch (e) {
+          if (e instanceof OwnerQuestionRefused) return die(`SEND_REFUSED ${e.message}`);
+          throw e;
+        } finally { current.close(); }
+      }
       const sent = await chat.reply(place, text, answered, attachments);
       console.log(`SENT toodo:${sent.id} ${toodoRef(sent.place)}${attachments.length ? ` files=${sent.attachments.map((a) => a.id).join(",")}` : ""}`);
       return 0;

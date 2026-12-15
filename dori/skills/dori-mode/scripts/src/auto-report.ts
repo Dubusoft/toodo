@@ -80,6 +80,28 @@ export const autoReportText = (lane: Pick<Lane, "key" | "title">, claim: Pick<Cl
   return text.length <= AUTO_REPORT_MAX ? text : `${text.slice(0, AUTO_REPORT_MAX - 3)}...`;
 };
 
-/** The supervisor's AutoReportPost: autoReportText through postLaneReport, in the owner's language read at each post. */
+/** Per owner language: a conversation lane's auto report, from its title and the links of its claimed PRs. */
+const CONVERSATION_WORDS = {
+  ko: (title: string, links: string) => `${title}: 수정안을 올렸습니다 (${links}). 병합 전입니다.`,
+  ja: (title: string, links: string) => `${title}: 修正案を出しました (${links})。まだマージされていません。`,
+  zh: (title: string, links: string) => `${title}：已提交修改 (${links})。尚未合并。`,
+  en: (title: string, links: string) => `${title}: the fix is up (${links}). Not merged yet.`,
+} as const;
+
+/**
+ * The auto report of conversation lane `lane`'s claim (`conversation: "c"`): one fixed sentence from verified data only,
+ * its title and the links of the claim's PRs, in the owner's language. The lane's done text and evidence are never posted:
+ * the lane talks to the owner itself. done-flow.ts never auto-reports such a claim without a PR.
+ */
+export const conversationReportText = (lane: Pick<Lane, "key" | "title">, claim: Pick<Claim, "pulls">, language: string | undefined): string =>
+  CONVERSATION_WORDS[factLanguage(language)](lane.title || lane.key, (claim.pulls ?? []).map((p) => `https://github.com/${p.repo}/pull/${p.number}`).join(", "));
+
+/**
+ * The supervisor's AutoReportPost: autoReportText (conversationReportText for a conversation lane) through
+ * postLaneReport, in the owner's language read at each post.
+ */
 export const autoReportPoster = (deps: ReportPostDeps & { readonly home: string; readonly language: () => string | undefined }): AutoReportPost =>
-  async (lane, claim) => (await postLaneReport(deps, lane, autoReportText(lane, claim, deps.language(), deps.home), { note: "auto-reported by the supervisor" })).message;
+  async (lane, claim) => {
+    const text = lane.conversation === "c" ? conversationReportText(lane, claim, deps.language()) : autoReportText(lane, claim, deps.language(), deps.home);
+    return (await postLaneReport(deps, lane, text, { note: "auto-reported by the supervisor" })).message;
+  };

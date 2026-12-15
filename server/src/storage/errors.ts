@@ -69,6 +69,15 @@ export type StorageFailure =
   | { readonly kind: "chat_form_not_found"; readonly message: number }
   /** The answers do not fit the form on the message, as `problem` says. */
   | { readonly kind: "chat_form_answers_invalid"; readonly message: number; readonly problem: string }
+  /** The effect key named an earlier message of the agent, posted with other content. */
+  | { readonly kind: "chat_effect_conflict"; readonly key: string; readonly message: number }
+  /** A keyed post answers only an unhandled person's message in the place it posts to: this one is in
+   * `elsewhere` (a thread, or `null` for a channel), or was answered by `reply` (or a task) already. */
+  | {
+      readonly kind: "chat_handle_refused";
+      readonly message: number;
+      readonly why: { readonly answeredBy: number | null } | { readonly elsewhere: string };
+    }
   | { readonly kind: "chat_attachment_not_found"; readonly attachment: number }
   /** The upload is on a message or a task already, or was uploaded by the other side of the chat. */
   | { readonly kind: "chat_attachment_not_free"; readonly attachment: number }
@@ -188,6 +197,17 @@ function describe(failure: StorageFailure): string {
       return `chat message ${failure.message} asks no form; list_chat shows a message's form`;
     case "chat_form_answers_invalid":
       return `the answers do not fit the form on chat message ${failure.message}: ${failure.problem}`;
+    case "chat_effect_conflict":
+      return `effect_key ${debugString(failure.key)} already posted chat message ${failure.message} with other content; resend the exact earlier content with this key to get that message's receipt, or read it with list_chat`;
+    case "chat_handle_refused": {
+      const { why } = failure;
+      if ("elsewhere" in why) {
+        return `the owner message ${failure.message} is in ${why.elsewhere}, not where this keyed reply posts; post it there, or drop ${failure.message} from handles`;
+      }
+      return why.answeredBy === null
+        ? `the owner message ${failure.message} is already handled; read it with list_chat`
+        : `the owner message ${failure.message} is already answered by ${why.answeredBy}; read it with list_chat`;
+    }
     case "chat_attachment_not_found":
       return `chat attachment ${failure.attachment} does not exist; upload the file first and pass the id it returns`;
     case "chat_attachment_not_free":

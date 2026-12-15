@@ -19,7 +19,7 @@ export const cliSocketPath = (runnerDir: string): string => join(runnerDir, RUNN
 
 export type RelayRequest = {
   readonly id: string;
-  readonly op: "call" | "query" | "connected";
+  readonly op: "call" | "query" | "connected" | "lane-answer";
   readonly label: string;
   readonly type?: string;
   readonly body?: Record<string, unknown>;
@@ -41,11 +41,12 @@ const handle = async (request: unknown, calls: RunnerCall): Promise<RelayReply> 
   const raw = isObject(request) ? request : {};
   const id = typeof raw.id === "string" ? raw.id : "";
   const label = typeof raw.label === "string" ? raw.label : "";
-  if (!isObject(request) || !id || !label || (raw.op !== "call" && raw.op !== "query" && raw.op !== "connected")) {
+  if (!isObject(request) || !id || !label || (raw.op !== "call" && raw.op !== "query" && raw.op !== "connected" && raw.op !== "lane-answer")) {
     return { id, ok: false, code: "LANE_OP_FAILED", label, detail: "malformed relay request" };
   }
   try {
     if (raw.op === "connected") return { id, ok: true, value: calls.connected(label) };
+    if (raw.op === "lane-answer") return { id, ok: true, value: (await calls.laneAnswerSupported?.(label)) ?? false };
     if (typeof raw.type !== "string" || !isObject(raw.body)) return { id, ok: false, code: "LANE_OP_FAILED", label, detail: "malformed relay request" };
     const opts = isObject(raw.opts) ? raw.opts : {};
     const timeoutMs = isTimeout(opts.timeoutMs) ? opts.timeoutMs : undefined;
@@ -138,7 +139,7 @@ export const cliRunnerCall = (socketPath: string, deps: { readonly connect?: Con
         }
       });
       if (reply.ok) {
-        if (req.op !== "connected") known.set(label, true);
+        if (req.op !== "connected" && req.op !== "lane-answer") known.set(label, true);
         return reply.value;
       }
       if (reply.code === "RUNNER_UNAVAILABLE") {
@@ -157,6 +158,8 @@ export const cliRunnerCall = (socketPath: string, deps: { readonly connect?: Con
     query: <T extends QueryType>(label: string, type: T, body: Omit<QueryBodies[T], "qid">, opts?: { readonly timeoutMs?: number }) =>
       request(label, { op: "query", type, body: body as Record<string, unknown>, opts }, (opts?.timeoutMs ?? QUERY_TIMEOUT_MS) + CLIENT_SLACK_MS) as Promise<QueryResults[T]>,
     connected: (label) => known.get(label) ?? false,
+    // Asked of the supervisor each time: it alone holds the live connections and their hellos.
+    laneAnswerSupported: async (label) => (await request(label, { op: "lane-answer" }, QUERY_TIMEOUT_MS)) === true,
     refresh: async (label) => {
       const value = (await request(label, { op: "connected" }, QUERY_TIMEOUT_MS)) === true;
       known.set(label, value);
