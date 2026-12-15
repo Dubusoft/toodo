@@ -19,7 +19,7 @@ import { channelExists, taskExists, threadPlace, threadStatus } from "./chat-pla
 import { StorageError } from "./errors.ts";
 
 const THREAD_SELECT = `SELECT t.id, t.channel_id, t.title, t.task_id, t.status,
-         t.created_at, t.closed_at, t.awaiting_at, t.awaiting_question,
+         t.created_at, t.closed_at, t.awaiting_at, t.awaiting_question, t.status_line, t.status_line_at,
          (SELECT count(*) FROM chat_messages m
           WHERE m.thread_id = t.id AND m.author <> 'user' AND m.id > t.read_id) AS unread,
          (SELECT max(m.at) FROM chat_messages m WHERE m.thread_id = t.id) AS last_at,
@@ -47,6 +47,8 @@ interface ThreadRow {
   closed_at: number | null;
   awaiting_at: number | null;
   awaiting_question: string | null;
+  status_line: string | null;
+  status_line_at: number | null;
   unread: number;
   last_at: number | null;
   last_body: string | null;
@@ -64,6 +66,8 @@ function thread(row: ThreadRow): ChatThread {
     closedAt: row.closed_at,
     awaitingAt: row.awaiting_at,
     awaitingQuestion: row.awaiting_at === null ? null : row.awaiting_question,
+    statusLine: row.status_line,
+    statusLineAt: row.status_line === null ? null : row.status_line_at,
     unread: row.unread,
     lastMessageAt: row.last_at,
     lastMessage: row.last_body === null ? null : oneLine(row.last_body),
@@ -94,6 +98,35 @@ export interface ThreadEdit {
   /** What it waits on, kept while it waits: set with `awaiting: true`, which keeps the one
    * stored when left out; clearing the wait clears it. */
   question?: string;
+}
+
+/** A thread's status line as its source writes it: `line` (`null` clears it) at `version`. */
+export interface StatusLineWrite {
+  line: string | null;
+  source: string;
+  version: number;
+}
+
+/**
+ * Sets the status line of thread `id` at `at`, only when `write` is newer than the stored one: from another
+ * source, or from the same source at a higher version; an equal or lower version is dropped. Clearing it
+ * keeps the source and version, so an older write cannot bring it back. Nothing else of the thread changes.
+ * Returns whether it changed the thread.
+ */
+export function setThreadStatusLine(db: Database, id: ChatThreadId, write: StatusLineWrite, at: number): boolean {
+  return db.transaction(() => {
+    threadPlace(db, id);
+    // RETURNING tells whether the row changed, which Bun's `changes` may misreport after a trigger.
+    const written = db
+      .query<{ id: number }, [number, string | null, string, number, number]>(
+        `UPDATE chat_threads SET status_line = ?2, status_line_at = CASE WHEN ?2 IS NULL THEN NULL ELSE ?5 END,
+             status_line_source = ?3, status_line_version = ?4
+         WHERE id = ?1 AND (status_line_source IS NOT ?3 OR status_line_version IS NULL OR status_line_version < ?4)
+         RETURNING id`,
+      )
+      .get(id, write.line, write.source, write.version, at);
+    return written !== null;
+  })();
 }
 
 /** A thread to open. */

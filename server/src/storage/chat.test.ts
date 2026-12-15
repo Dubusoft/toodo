@@ -31,7 +31,7 @@ import {
   updateChatChannel,
 } from "./chat-channels.ts";
 import { listChatMessages } from "./chat-messages.ts";
-import { createChatThread, listChatThreads, updateChatThread } from "./chat-threads.ts";
+import { createChatThread, findThread, listChatThreads, setThreadStatusLine, updateChatThread } from "./chat-threads.ts";
 import {
   type AgentPost,
   ackChatMessages,
@@ -42,6 +42,7 @@ import {
   pendingChatDeletions,
   pendingChatMessages,
   postAgentMessage,
+  postKeyedAgentMessage,
   postUserMessage,
   saveChatFormDraft,
   submitChatForm,
@@ -694,5 +695,168 @@ describe("chat actions and attachments", () => {
     // A purged task lets its files go to the sweep.
     db.run("DELETE FROM tasks WHERE id = ?", [task]);
     expect(removeStaleChatAttachments(db, 1000)).toEqual(["k-report"]);
+  });
+});
+
+describe("keyed agent posts", () => {
+  function keyed(db: Database, place: ChatPlace, body: string, key: string, digest: string, handles: number[] = [], at = 200) {
+    return postKeyedAgentMessage(
+      db,
+      { place, body, handles: handles.map(chatMessageId), actions: [], changeable: false, form: null, attachments: [] },
+      { key, digest },
+      at,
+    );
+  }
+
+  function inThread(db: Database): ChatPlace {
+    return { kind: "thread", id: createChatThread(db, { channel: FIRST_CHANNEL, title: "Ship", task: null }, 100).id };
+  }
+
+  /** `db` whose first lookup of an effect key finds nothing, as when another connection commits the key
+   * between the lookup and the insert. */
+  function missingFirstLookup(db: Database): Database {
+    let hidden = false;
+    return new Proxy(db, {
+      get(target, property) {
+        if (property === "query") {
+          return (sql: string) => {
+            if (!hidden && sql.includes("WHERE effect_key = ?1")) {
+              hidden = true;
+              return { get: () => null };
+            }
+            return target.query(sql);
+          };
+        }
+        const value = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  }
+
+  test("the same key and content returns the stored message as a replay, and stores one", () => {
+    const db = openMemoryDatabase();
+    const place = inThread(db);
+    const asked = say(db, place, "Which path?", "c1");
+    const first = keyed(db, place, "Path A", "c-answer:1", "d1", [asked.id]);
+    expect(first.replayed).toBe(false);
+    const again = keyed(db, place, "Path A", "c-answer:1", "d1", [asked.id], 300);
+    expect(again).toEqual({ message: first.message, replayed: true });
+    expect(allMessages(db, place).map((m) => m.id)).toEqual([asked.id, first.message.id]);
+    expect(allMessages(db, place)[0]?.handledReplyId).toBe(first.message.id);
+  });
+
+  test("the same key with other content is refused, naming the earlier message", () => {
+    const db = openMemoryDatabase();
+    const place = inThread(db);
+    const first = keyed(db, place, "Path A", "k", "d1");
+    expect(failure(() => keyed(db, place, "Path B", "k", "d2"))).toEqual({
+      kind: "chat_effect_conflict",
+      key: "k",
+      message: first.message.id,
+    });
+    expect(allMessages(db, place).map((m) => m.id)).toEqual([first.message.id]);
+  });
+
+  test("a post that loses the race for its key to another connection returns the winner as a replay", () => {
+    const db = openMemoryDatabase();
+    const place = inThread(db);
+    const winner = keyed(db, place, "Path A", "k", "d1");
+    const loser = keyed(missingFirstLookup(db), place, "Path A", "k", "d1", [], 300);
+    expect(loser).toEqual({ message: winner.message, replayed: true });
+    expect(allMessages(db, place).map((m) => m.id)).toEqual([winner.message.id]);
+    // With other content the loser is refused, and stores nothing either.
+    expect(failure(() => keyed(missingFirstLookup(db), place, "Path B", "k", "d2")).kind).toBe("chat_effect_conflict");
+    expect(allMessages(db, place)).toHaveLength(1);
+  });
+
+  test("a keyed post answers only a person's unhandled message in the place it posts to", () => {
+    const db = openMemoryDatabase();
+    const place = inThread(db);
+    const asked = say(db, place, "Which path?", "c1");
+    const answer = reply(db, { body: "Path A", handles: [asked.id] });
+    expect(failure(() => keyed(db, place, "Path B", "k", "d", [asked.id]))).toEqual({
+      kind: "chat_handle_refused",
+      message: asked.id,
+      why: { answeredBy: answer.id },
+    });
+    const elsewhere = say(db, GENERAL, "Hi", "c2");
+    expect(failure(() => keyed(db, place, "Hello", "k", "d", [elsewhere.id]))).toEqual({
+      kind: "chat_handle_refused",
+      message: elsewhere.id,
+      why: { elsewhere: `channel ${FIRST_CHANNEL}` },
+    });
+    expect(failure(() => keyed(db, place, "Hello", "k", "d", [answer.id])).kind).toBe("not_a_persons_message");
+    expect(allMessages(db, place).map((m) => m.id)).toEqual([asked.id, answer.id]);
+  });
+
+  test("a replay still answers after its thread closed and the message it handled was deleted", () => {
+    const db = openMemoryDatabase();
+    const place = inThread(db);
+    const asked = say(db, place, "Which path?", "c1");
+    const first = keyed(db, place, "Path A", "k", "d1", [asked.id]);
+    deleteUserMessage(db, asked.id, 250);
+    if (place.kind !== "thread") throw new Error("expected a thread");
+    updateChatThread(db, place.id, { status: "closed" }, 260);
+    expect(keyed(db, place, "Path A", "k", "d1", [asked.id], 300)).toEqual({ message: first.message, replayed: true });
+    expect(failure(() => keyed(db, place, "Path A", "k2", "d1")).kind).toBe("chat_thread_not_open");
+  });
+});
+
+describe("taking named messages", () => {
+  test("taking ids leaves a message that arrived later pending", () => {
+    const db = openMemoryDatabase();
+    const first = say(db, GENERAL, "One", "c1");
+    const peeked = pendingChatMessages(db, false, 100).map((m) => m.id);
+    const later = say(db, GENERAL, "Two", "c2");
+    expect(pendingChatMessages(db, true, 110, peeked).map((m) => m.id)).toEqual([first.id]);
+    expect(pendingChatMessages(db, false, 120).map((m) => m.id)).toEqual([later.id]);
+    // Taking the same ids again, after a lost answer, takes nothing more.
+    expect(pendingChatMessages(db, true, 130, peeked)).toEqual([]);
+    expect(pendingChatMessages(db, true, 140).map((m) => m.id)).toEqual([later.id]);
+  });
+
+  test("taking deletions by id leaves a later deletion pending", () => {
+    const db = openMemoryDatabase();
+    const first = say(db, GENERAL, "One", "c1");
+    const later = say(db, GENERAL, "Two", "c2");
+    deleteUserMessage(db, first.id, 200);
+    const peeked = pendingChatDeletions(db, false, 210).map((d) => d.id);
+    deleteUserMessage(db, later.id, 220);
+    expect(pendingChatDeletions(db, true, 230, peeked).map((d) => d.id)).toEqual([first.id]);
+    expect(pendingChatDeletions(db, false, 240).map((d) => d.id)).toEqual([later.id]);
+  });
+});
+
+describe("thread status line", () => {
+  test("a newer version or another source wins, an equal or older version is dropped, and clearing keeps the version", () => {
+    const db = openMemoryDatabase();
+    const created = createChatThread(db, { channel: FIRST_CHANNEL, title: "Ship", task: null }, 100);
+    updateChatThread(db, created.id, { awaiting: true, question: "Which path?" }, 110);
+    const before = findThread(db, created.id);
+    const line = () => {
+      const t = findThread(db, created.id);
+      return [t.statusLine, t.statusLineAt];
+    };
+    expect(line()).toEqual([null, null]);
+    expect(setThreadStatusLine(db, created.id, { line: "Working", source: "lane-1", version: 5 }, 200)).toBe(true);
+    expect(line()).toEqual(["Working", 200]);
+    expect(setThreadStatusLine(db, created.id, { line: "Stale", source: "lane-1", version: 5 }, 210)).toBe(false);
+    expect(setThreadStatusLine(db, created.id, { line: "Older", source: "lane-1", version: 4 }, 220)).toBe(false);
+    expect(line()).toEqual(["Working", 200]);
+    expect(setThreadStatusLine(db, created.id, { line: "Milestone", source: "lane-1", version: 6 }, 230)).toBe(true);
+    expect(line()).toEqual(["Milestone", 230]);
+    // Clearing keeps version 7, so version 6 cannot bring the line back.
+    expect(setThreadStatusLine(db, created.id, { line: null, source: "lane-1", version: 7 }, 240)).toBe(true);
+    expect(line()).toEqual([null, null]);
+    expect(setThreadStatusLine(db, created.id, { line: "Late", source: "lane-1", version: 6 }, 250)).toBe(false);
+    expect(line()).toEqual([null, null]);
+    // Another source writes over it at any version.
+    expect(setThreadStatusLine(db, created.id, { line: "Lead", source: "lane-2", version: 1 }, 260)).toBe(true);
+    expect(line()).toEqual(["Lead", 260]);
+    // Nothing else of the thread changed.
+    expect(findThread(db, created.id)).toEqual({ ...before, statusLine: "Lead", statusLineAt: 260 });
+    expect(failure(() => setThreadStatusLine(db, chatThreadId(999), { line: "x", source: "s", version: 1 }, 270)).kind).toBe(
+      "chat_thread_not_found",
+    );
   });
 });

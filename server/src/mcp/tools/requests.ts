@@ -322,7 +322,11 @@ export const replyInChat = struct("ReplyInChat", {
   changeable: defaulted(bool, () => false),
   form: optional(chatForm),
   attachments: list(i64),
+  effect_key: optional(string),
 });
+
+/** `take_pending` and `take_deleted_chat`: the messages to take, or every pending one without `ids`. */
+export const takeChat = struct("TakeChat", { ids: optional(vec(i64)) });
 
 export const closeChatActions = struct("CloseChatActions", { id: required(i64) });
 
@@ -418,4 +422,7 @@ export const updateThread = struct("UpdateThread", {
   unlink_task: flag,
   awaiting: defaulted<boolean | undefined>(bool, () => undefined),
   question: optional(string),
+  status_line: optional(string),
+  status_source: optional(string),
+  status_version: optional(i64),
 });

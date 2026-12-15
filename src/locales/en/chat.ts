@@ -128,6 +128,8 @@ export const chat = {
   inChannelWithTask: "{channel} · {task}",
   taskLink: (id: number) => `task #${id}`,
   searchMessages: "Search messages",
+  /** Read before a thread's status line under its title in the conversation's header. */
+  threadStatusLine: "Current status",
   closeSearch: "Close search",
   searchFailed: (error: string) => `The search failed: ${error}`,
   searchHint: "Find messages by the words in them.",

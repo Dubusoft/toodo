@@ -83,8 +83,9 @@ export function PlaceHeader({
     );
   }
   const taskId = thread?.taskId ?? null;
+  const statusLine = thread?.statusLine ?? null;
   return (
-    <div className="relative flex h-11 shrink-0 items-center gap-1 border-b px-2 pointer-coarse:gap-5">
+    <div className="relative flex min-h-11 shrink-0 items-center gap-1 border-b px-2 pointer-coarse:gap-5">
       {/* Narrow, back to the list carries the count of decisions waiting elsewhere; beside the list, the count opens the longest waiting one. */}
       <span className={cn("relative flex @2xl:hidden", waiting.length > 0 && "mr-1.5")}>
         <IconButton
@@ -123,10 +124,19 @@ export function PlaceHeader({
       )}
       {/* Narrow, the title and where the thread is stack in two lines; wide, they share the row and where the thread is takes at most part of it, so a long name leaves its task link in reach. */}
       <div className="flex min-w-0 flex-1 flex-col justify-center px-1 @2xl:flex-row @2xl:items-center @2xl:gap-1.5">
-        <h3 className="flex min-w-0 items-center gap-1.5 text-sm font-semibold leading-tight">
-          <span className="min-w-0 truncate">{thread !== undefined ? threadLabel : channel === undefined ? null : `#${channel.name}`}</span>
-          {thread !== undefined && <ThreadStatusBadge status={thread.status} />}
-        </h3>
+        <div className="flex min-w-0 flex-col">
+          <h3 className="flex min-w-0 items-center gap-1.5 text-sm font-semibold leading-tight">
+            <span className="min-w-0 truncate">{thread !== undefined ? threadLabel : channel === undefined ? null : `#${channel.name}`}</span>
+            {thread !== undefined && <ThreadStatusBadge status={thread.status} />}
+          </h3>
+          {/* What the work in the thread is doing now, one line under its title; the whole line shows on hover. */}
+          {statusLine !== null && (
+            <p className="min-w-0 truncate text-xs leading-tight text-muted-foreground" title={statusLine}>
+              <span className="sr-only">{`${m.chat.threadStatusLine}: `}</span>
+              {statusLine}
+            </p>
+          )}
+        </div>
         {thread !== undefined && channel !== undefined && (
           // Only the channel's name is cut, so the task link stays whole; wide, its hit area reaches the header's height.
           <p className="flex max-w-full shrink-0 items-center gap-1 whitespace-nowrap text-xs leading-tight text-muted-foreground @2xl:max-w-[45%]">

@@ -378,6 +378,17 @@ export const MIGRATIONS: readonly string[] = [
       at INTEGER NOT NULL
   );
   CREATE INDEX chat_form_answers_message ON chat_form_answers (message_id, answer_id);`,
+  // 79: the agent may name a post with an effect key, so posting it again returns the stored message
+  // (effect_digest tells the same content from other content); and a thread keeps one status line, written
+  // only by a newer version from its source (status_line_source, status_line_version), which an empty line
+  // clears while the source and version stay.
+  `ALTER TABLE chat_messages ADD COLUMN effect_key TEXT;
+  ALTER TABLE chat_messages ADD COLUMN effect_digest TEXT;
+  CREATE UNIQUE INDEX chat_messages_effect_key ON chat_messages (effect_key) WHERE effect_key IS NOT NULL;
+  ALTER TABLE chat_threads ADD COLUMN status_line TEXT;
+  ALTER TABLE chat_threads ADD COLUMN status_line_at INTEGER;
+  ALTER TABLE chat_threads ADD COLUMN status_line_source TEXT;
+  ALTER TABLE chat_threads ADD COLUMN status_line_version INTEGER;`,
 ];
 
 /** The schema version this server reads and writes. */

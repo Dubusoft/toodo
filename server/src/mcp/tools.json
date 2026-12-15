@@ -1837,7 +1837,7 @@
   },
   {
     "name": "reply_in_chat",
-    "description": "Post a message to the people in the Toodo app chat; they get it at once and as a push notification unless its channel's notifications are off. handles lists the IDs of their messages it answers, which are marked handled by it. channel_id or thread_id (an open thread) says where to post; without them it goes where the first answered message is, else to the first channel. actions adds up to 10 buttons ({key, label, style default|primary|danger}); a person may choose one, which take_pending then returns as their message with choiceOf. With changeable true a person may change the choice until you call close_chat_actions; each change reaches you as a new choice message. form asks several questions in one dialog; the person's answers come back from take_pending as their message with formOf. attachments lists files you uploaded with POST /mcp/attachments?name=<file name> (the raw bytes as the body, Content-Type set, same bearer token; it returns the attachment with its id). Returns the posted message. Write msg:<id> in text to link an earlier message (its message ID) in the app; #N stays a task number.",
+    "description": "Post a message to the people in the Toodo app chat; they get it at once and as a push notification unless its channel's notifications are off. handles lists the IDs of their messages it answers, which are marked handled by it. channel_id or thread_id (an open thread) says where to post; without them it goes where the first answered message is, else to the first channel. actions adds up to 10 buttons ({key, label, style default|primary|danger}); a person may choose one, which take_pending then returns as their message with choiceOf. With changeable true a person may change the choice until you call close_chat_actions; each change reaches you as a new choice message. form asks several questions in one dialog; the person's answers come back from take_pending as their message with formOf. attachments lists files you uploaded with POST /mcp/attachments?name=<file name> (the raw bytes as the body, Content-Type set, same bearer token; it returns the attachment with its id). Returns the posted message. Write msg:<id> in text to link an earlier message (its message ID) in the app; #N stays a task number. With effect_key a retry returns the stored message (replayed true) instead of posting again.",
     "inputSchema": {
       "$defs": {
         "ChatAction": {
@@ -1999,6 +1999,14 @@
           "pattern": "^[0-9]+$",
           "type": [
             "integer",
+            "string",
+            "null"
+          ]
+        },
+        "effect_key": {
+          "default": null,
+          "description": "Names this post so a retry cannot post it twice: 1 to 200 characters, each a letter, digit, or one of : . _ / # -. Needs thread_id or channel_id. Sending the same key with the same content again returns the stored message with replayed true and notifies nobody again, even after the thread closed; the same key with other content is refused with the id of the earlier message. Each message in handles must then be a person's message in that thread or channel that is not handled yet.",
+          "type": [
             "string",
             "null"
           ]
@@ -2423,17 +2431,41 @@
   },
   {
     "name": "take_deleted_chat",
-    "description": "Take the chat messages people deleted in the Toodo app since you last took the deletions, oldest first, and mark them taken, so the next call returns only newer ones. Each is {id, channelId, threadId, deletedAt}: forget the message with that id, which no longer exists, and drop any work it asked for that has not started.",
+    "description": "Take the chat messages people deleted in the Toodo app since you last took the deletions, oldest first, and mark them taken, so the next call returns only newer ones. Each is {id, channelId, threadId, deletedAt}: forget the message with that id, which no longer exists, and drop any work it asked for that has not started. ids takes only those deletions.",
     "inputSchema": {
-      "properties": {},
+      "properties": {
+        "ids": {
+          "description": "Take only the deletions of these message ids, such as the ones peek_deleted_chat returned; without ids every pending deletion is taken.",
+          "items": {
+            "pattern": "^[0-9]+$",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "type": "array"
+        }
+      },
       "type": "object"
     }
   },
   {
     "name": "take_pending",
-    "description": "Take the chat messages people sent in the Toodo app that you have not received yet, oldest first, and mark them received, so the next call returns only newer ones. Then ack_chat them, answer with reply_in_chat (handles marks them handled), or mark_chat_handled them with the task you made. A message not handled within 10 minutes shows overdue. A message with choiceOf records a person's click on an action of your message (choiceOf.messageId, choiceOf.key; the body is the action's label). A message with formOf records a person's answers to the form on your message (formOf.messageId, formOf.answers [{item, choice, text}], choice numbered from 1 or text; the body sums them up); a later one corrects it. Files on a message are listed in attachments; read each with GET /mcp/attachments/<id> on this server and the same bearer token.",
+    "description": "Take the chat messages people sent in the Toodo app that you have not received yet, oldest first, and mark them received, so the next call returns only newer ones. Then ack_chat them, answer with reply_in_chat (handles marks them handled), or mark_chat_handled them with the task you made. A message not handled within 10 minutes shows overdue. A message with choiceOf records a person's click on an action of your message (choiceOf.messageId, choiceOf.key; the body is the action's label). A message with formOf records a person's answers to the form on your message (formOf.messageId, formOf.answers [{item, choice, text}], choice numbered from 1 or text; the body sums them up); a later one corrects it. Files on a message are listed in attachments; read each with GET /mcp/attachments/<id> on this server and the same bearer token. ids takes only those messages, e.g. the ones peek_pending returned.",
     "inputSchema": {
-      "properties": {},
+      "properties": {
+        "ids": {
+          "description": "Take only these of the pending messages, such as the ones peek_pending returned, so a message that arrived after the peek stays pending; without ids every pending message is taken.",
+          "items": {
+            "pattern": "^[0-9]+$",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "type": "array"
+        }
+      },
       "type": "object"
     }
   },
@@ -2739,7 +2771,7 @@
   },
   {
     "name": "update_thread",
-    "description": "Change a chat thread's title, linked task (task_id, or unlink_task true), status, or whether the agent is awaiting an answer. Close a thread when its conversation is over, or reopen it to take messages again. Closed threads refuse new messages. A thread waiting for an answer stays open: closing it leaves it open unless the same call sets awaiting false, and setting awaiting true reopens a closed thread. Returns the thread.",
+    "description": "Change a chat thread's title, linked task (task_id, or unlink_task true), status, or whether the agent is awaiting an answer. Close a thread when its conversation is over, or reopen it to take messages again. Closed threads refuse new messages. A thread waiting for an answer stays open: closing it leaves it open unless the same call sets awaiting false, and setting awaiting true reopens a closed thread. status_line with status_source and status_version sets the line the app shows under the title, newest version first. Returns the thread.",
     "inputSchema": {
       "$defs": {
         "ChatThreadStatus": {
@@ -2784,6 +2816,31 @@
           ],
           "default": null,
           "description": "open takes messages again; closed ends the conversation."
+        },
+        "status_line": {
+          "default": null,
+          "description": "What the work in this thread is doing now, on one line of at most 200 characters; the app shows it under the thread's title. Goes with status_source and status_version. A blank line clears it. It changes nothing else of the thread and notifies nobody.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status_source": {
+          "default": null,
+          "description": "Who writes status_line, such as a lane key. A status line from another source always replaces the stored one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status_version": {
+          "default": null,
+          "description": "The order of status_line writes from one source: the line is written only when this is higher than the version stored from the same source, so a late or repeated write is dropped. Clearing the line keeps the version.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "task_id": {
           "default": null,

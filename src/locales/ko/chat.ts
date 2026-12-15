@@ -129,6 +129,7 @@ export const chat: Partial<Messages["chat"]> = {
   inChannelWithTask: "{channel} · {task}",
   taskLink: (id) => `태스크 #${id}`,
   searchMessages: "메시지 검색",
+  threadStatusLine: "현재 상태",
   closeSearch: "검색 닫기",
   searchFailed: (error) => `검색에 실패했습니다: ${error}`,
   searchHint: "메시지에 포함된 단어로 검색하세요.",

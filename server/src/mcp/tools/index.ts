@@ -217,14 +217,16 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
   }),
   review_report: tool(R.reviewReport, ({ reader }, args) => queries.reviewReport(reader, args)),
   peek_pending: plain(({ storage }) => chat.pendingChat(storage, false)),
-  take_pending: plain((context) => {
-    const taken = chat.pendingChat(context.storage, true);
+  take_pending: tool(R.takeChat, (context, args) => {
+    const taken = chat.pendingChat(context.storage, true, args.ids);
     return taken.length > 0 ? chatChanged(context, taken) : taken;
   }),
   peek_deleted_chat: plain(({ storage }) => chat.deletedChat(storage, false)),
-  take_deleted_chat: plain(({ storage }) => chat.deletedChat(storage, true)),
+  take_deleted_chat: tool(R.takeChat, ({ storage }, args) => chat.deletedChat(storage, true, args.ids)),
   reply_in_chat: tool(R.replyInChat, (context, args) => {
-    const { message, notice } = chat.replyInChat(context.storage, args);
+    const { message, notice, replayed } = chat.replyInChat(context.storage, args);
+    // A replay was announced when it was first posted: no second push or typing change.
+    if (replayed) return { ...message, replayed: true };
     context.notifier.agentPosted(message, notice);
     return message;
   }),
@@ -249,9 +251,9 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
     return stickyNotesChanged(context, chatChanged(context, asked));
   }),
   update_thread: tool(R.updateThread, (context, args) => {
-    const { thread, awaiting } = chat.updateThread(context.storage, args);
+    const { thread, awaiting, changed } = chat.updateThread(context.storage, args);
     if (awaiting !== null) context.notifier.agentAwaiting(awaiting.notice, awaiting.latest);
-    return chatChanged(context, thread);
+    return changed ? chatChanged(context, thread) : thread;
   }),
   peek_sticky_notes: plain(({ storage }) => sticky.pendingStickyNotes(storage, false)),
   take_sticky_notes: plain((context) => {

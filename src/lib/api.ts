@@ -666,6 +666,13 @@ export type ChatThread = {
 	 *  asked; set only while it waits and said what on. Later messages leave it.
 	 */
 	awaitingQuestion: string | null,
+	/**
+	 *  What the agent working in it is doing, on one line, as it last said; posts leave it. A server older than
+	 *  the status line leaves it out.
+	 */
+	statusLine?: string | null,
+	/**  When the status line was set; unset with it. */
+	statusLineAt?: Timestamp | null,
 	/**  The sticky note the lead asks the people about in it. */
 	stickyNoteId: StickyNoteId | null,
 };
