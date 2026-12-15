@@ -2,6 +2,7 @@ import { type OwnerDecision, patchOne } from "./decision-store.ts";
 import { scrubForThread } from "./freshness.ts";
 import { errLine } from "./line-text.ts";
 import { TOODO_DEFAULT_ROOM_REF } from "./config.ts";
+import { REST_LABEL } from "./runner/decision-doc.ts";
 import {
   parseToodoRef, TOODO_DEFAULT_ROOM, TOODO_THREAD_REF, type ToodoAction, type ToodoChat, type ToodoChatMessage, type ToodoPlace,
 } from "./messenger/toodo-chat.ts";
@@ -33,8 +34,9 @@ const WAIT_LINE_MAX = 500;
  * What `d`'s thread waits on, as toodo-server keeps it (update_thread `question`, one line of whitespace collapsed),
  * so the app's Needs attention names the question whatever is posted after the card: `[결정 d1] <question>`.
  */
-export const toodoWaitLine = (d: Pick<OwnerDecision, "id" | "kind" | "question">, home: string): string => {
-  const line = scrubForThread(`[${tag(d)} ${d.id}] ${d.question}`, home).replace(/\s+/g, " ").trim();
+export const toodoWaitLine = (d: Pick<OwnerDecision, "id" | "kind" | "question" | "interview">, home: string): string => {
+  const label = d.interview ? `인터뷰 ${d.interview.step}/${d.interview.total} ${d.id}` : `${tag(d)} ${d.id}`;
+  const line = scrubForThread(`[${label}] ${d.question}`, home).replace(/\s+/g, " ").trim();
   return line.length <= WAIT_LINE_MAX ? line : `${line.slice(0, WAIT_LINE_MAX - 3)}...`;
 };
 
@@ -43,11 +45,17 @@ export const toodoWaitLine = (d: Pick<OwnerDecision, "id" | "kind" | "question">
  * app renders it as Markdown, so its parts are paragraphs and the options one numbered list; the head stays plain, since
  * the chat list shows a thread's latest message as raw text. The head names the task by `title` when it is known (the
  * chat list and the push show only the message's start), else by its number. A question that names its document and item
- * (`doc`) shows it on a `출처:` line under the question.
+ * (`doc`) shows it on a `출처:` line under the question. An interview item is headed `[인터뷰 k/N] <title> · <doc and item>`,
+ * shows its context (labelled `배경:` and `영향:` by the document) under the question, and says how its rest option closes
+ * the remaining items.
  */
 export const toodoCardText = (d: OwnerDecision, home: string, title?: string): string => {
   const named = d.task !== undefined && title?.trim();
-  const head = [
+  const interview = d.kind !== "request" ? d.interview : undefined;
+  const head = interview ? [
+    `[인터뷰 ${interview.step}/${interview.total}] ${named ? buttonLabel(title ?? "") : d.task !== undefined ? `Toodo #${d.task}` : d.id}`,
+    d.doc,
+  ].filter(Boolean).join(" · ") : [
     named ? `[${tag(d)} ${d.id}] ${buttonLabel(title ?? "")}` : `[${tag(d)} ${d.id}]`,
     d.task !== undefined && !named ? `Toodo #${d.task}` : undefined,
     d.lane ? `레인 ${d.lane}` : undefined,
@@ -66,11 +74,12 @@ export const toodoCardText = (d: OwnerDecision, home: string, title?: string): s
   return scrubForThread([
     head,
     `질문: ${d.question}`,
-    ...(d.doc ? [`출처: ${d.doc}`] : []),
+    ...(interview ? (interview.context ? [interview.context] : []) : d.doc ? [`출처: ${d.doc}`] : []),
     d.options.map((option, i) => `${i + 1}. ${option}${i + 1 === d.recommend ? " ← 추천" : ""}`).join("\n"),
     `추천 이유: ${d.reason}`,
     d.blocking ? `기다리는 동안 멈춘 것: ${d.waiting}` : `먼저 진행 중: 추천안(${d.recommend}번)으로 진행하고 있습니다(${d.waiting}). 다르게 정하시면 되돌립니다.`,
-    `버튼을 누르거나, 이 대화에 번호나 문장으로 답해 주세요. 열린 질문이 여러이면 \`${d.id}=번호\`로 답해 주세요.`,
+    `버튼을 누르거나, 이 대화에 번호나 문장으로 답해 주세요. 열린 질문이 여러이면 \`${d.id}=번호\`로 답해 주세요.${interview?.rest
+      ? ` ${interview.rest}번을 고르거나 "${REST_LABEL}"라고 답하시면 이 항목과 남은 항목을 모두 추천안으로 정합니다.` : ""}`,
   ].join("\n\n"), home);
 };
 

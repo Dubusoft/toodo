@@ -184,12 +184,17 @@ const answeredBy = (d: OwnerDecision, options: CloseOptions): string => {
 
 /**
  * The decision note: its origin (a lane's own question and who answered it, or an owner decision the lead opened), the
- * question, options, and the chosen option with the close text. Deterministic, so a repeated close dedupes.
+ * question, the document and item it decides, options, and the chosen option with the close text: an interview's rest
+ * option is noted as the recommendation it took. Deterministic, so a repeated close dedupes.
  */
 const decisionNote = (d: OwnerDecision, options: CloseOptions): string => {
-  const chosen = options.choice === undefined ? "" : `Chosen: ${options.choice}. ${d.options[options.choice - 1] ?? ""}\n\n`;
+  const rest = options.choice !== undefined && options.choice === d.interview?.rest;
+  const picked = rest ? d.recommend : options.choice;
+  const chosen = picked === undefined ? ""
+    : `Chosen: ${picked}. ${d.options[picked - 1] ?? ""}${rest ? " (the owner took the recommendation for this and every remaining item)" : ""}\n\n`;
   const head = d.source === "lane" ? `Lane ${d.lane ?? "-"} question ${d.id} (answered by ${answeredBy(d, options)})` : `Owner decision ${d.id}`;
-  return `${head}: ${d.question}\n\nOptions:\n${d.options.map((o, i) => `${i + 1}. ${o}`).join("\n")}\n\n${chosen}${options.text}`;
+  const source = d.doc ? `Source: ${d.doc}${d.interview ? ` (interview ${d.interview.step}/${d.interview.total})` : ""}\n\n` : "";
+  return `${head}: ${d.question}\n\n${source}Options:\n${d.options.map((o, i) => `${i + 1}. ${o}`).join("\n")}\n\n${chosen}${options.text}`;
 };
 
 /** Records a closed decision on its task as a decision note; a request, a cancel, or a decision without a task records none, and a failure only logs. */
