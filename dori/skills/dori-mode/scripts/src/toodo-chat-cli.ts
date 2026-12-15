@@ -63,6 +63,9 @@ export const toodoChatMain = async (
           console.log(`SENT toodo:${sent.id} ${toodoRef(sent.place)}${sent.attachments.length ? ` files=${sent.attachments.join(",")}` : ""}${sent.replayed ? " replayed" : ""}`);
           return 0;
         }
+      } catch (e) {
+        if (e instanceof OwnerQuestionRefused) return die(`SEND_REFUSED ${e.message}`);
+        throw e;
       } finally { messages.close(); }
       // A follow-up the owner sent while this reply was written is shown instead of posting, so the reply can merge it.
       if (own.force !== true) {
@@ -79,7 +82,10 @@ export const toodoChatMain = async (
         // An assignment may have landed while awaiting an upload.
         const current = openLaneMessages(flow.config);
         try { new OwnerQuestions(current).leadTarget(questionServer(flow.tunables.toodoWriter.url), place, answered); }
-        finally { current.close(); }
+        catch (e) {
+          if (e instanceof OwnerQuestionRefused) return die(`SEND_REFUSED ${e.message}`);
+          throw e;
+        } finally { current.close(); }
       }
       const sent = await chat.reply(place, text, answered, attachments);
       console.log(`SENT toodo:${sent.id} ${toodoRef(sent.place)}${attachments.length ? ` files=${sent.attachments.map((a) => a.id).join(",")}` : ""}`);
