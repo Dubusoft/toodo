@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { childEnv, type ChildProcess, LOCAL_STOP_GRACE_MS, spawnProcess, startLocalRunner } from "../src/runner/local-child.ts";
+import { childEnv, type ChildProcess, LANE_WITHHELD_ENV, LOCAL_STOP_GRACE_MS, spawnProcess, startLocalRunner } from "../src/runner/local-child.ts";
 
 /** A clock whose sleeps wait for the test: each is parked with its length until `release`. */
 const manualClock = () => {
@@ -41,6 +41,20 @@ const world = (opts: { readonly ignoreTerm?: boolean } = {}) => {
   };
   return { children, envs, spawn };
 };
+
+test("the child gets none of the withheld names but GH_TOKEN and GITHUB_TOKEN, and the list of what was withheld", async () => {
+  const w = world();
+  const controller = new AbortController();
+  const env = { PATH: "/bin", DORI_EXAMPLE_TOKEN: "x", DORI_OTHER_TOKEN: "y", GH_TOKEN: "g", GITHUB_TOKEN: "h" };
+  const withheld = ["DORI_EXAMPLE_TOKEN", "DORI_OTHER_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"];
+  startLocalRunner({ spawn: w.spawn, argv: ["bun"], env, withheld, clock: manualClock(), log: () => {} }, controller.signal);
+  expect(w.envs[0]).toEqual({
+    PATH: "/bin", GH_TOKEN: "g", GITHUB_TOKEN: "h", [LANE_WITHHELD_ENV]: "DORI_EXAMPLE_TOKEN,DORI_OTHER_TOKEN",
+  });
+  expect(childEnv({ PATH: "/bin", GH_TOKEN: "g" }, ["GH_TOKEN"])).toEqual({ PATH: "/bin", GH_TOKEN: "g" });
+  controller.abort();
+  await settle();
+});
 
 test("the child restarts after each exit with backoff from the clock, and is killed on abort", async () => {
   const clock = manualClock();

@@ -12,7 +12,8 @@ import { LANE_DAG_ENV, laneDagFile } from "../lane-dag.ts";
 import { installOmoDagBridge } from "../omo-dag-bridge.ts";
 import { ensureRunnerSubdir, RUNNER_PATHS, writeRunnerFile } from "./fs-safety.ts";
 import { pause, resume, resumeArgv, startupPoll } from "./lane-control.ts";
-import { SECRET_ENV_LOAD } from "./lane-cli.ts";
+import { LAUNCH_ENV_SECRETS, SECRET_ENV_LOAD } from "./lane-cli.ts";
+import { LANE_WITHHELD_ENV } from "./local-child.ts";
 import { checkCwd, effectiveWorktreeRoot, laneCwd, laneRoot, rejectionText, resolveGrants, runnerPaths, runtimeDirOption, type RunnerPolicy } from "./policy.ts";
 import { infoOf, sessionRuntime } from "../runtime/index.ts";
 import { omoSessionsDir } from "../config.ts";
@@ -496,7 +497,12 @@ export class RunnerLanes {
    * Windows host (no lane sandbox) the PowerShell line, which refuses a review lane (it runs only sandboxed); else the
    * POSIX line. A web-manual lane runs only sandboxed on POSIX: its line checks the secret env loader's exit status
    * before evaluating its assignments (a failed loader ends the terminal) and `exec`s the agent argv, so the agent's exit
-   * closes the terminal rather than leaving the owner a shell outside the lane's agent.
+   * closes the terminal rather than leaving the owner a shell outside the lane's agent. When the runner's environment
+   * names withheld variables (LANE_WITHHELD_ENV, set by the supervisor for its local runner), the POSIX line unsets
+   * them first: hc may give the terminal the environment of its core, which the lead started with the env file's
+   * secrets.
+   * The agent, its sandbox wrapper and anything typed into the shell later all run without them. The PowerShell line is
+   * left as it was and unsets nothing.
    */
   private buildLaunchCommand(
     input: LaunchInput, argv: readonly string[], tokenFile: string, granted: ReturnType<typeof resolveGrants> | undefined,
@@ -551,9 +557,12 @@ export class RunnerLanes {
     // Only the value of each assignment is quoted, so /bin/sh still reads KEY=value as an assignment.
     // The load marker prefixes only the one secret env call, so the agent's environment never carries it.
     const loader = `${SECRET_ENV_LOAD}=1 ${quote(this.deps.remote ? join(this.deps.runnerDir, "bin", "dori") : "dori")} secret env`;
-    const command = input.webManual
+    const withheld = (process.env[LANE_WITHHELD_ENV] ?? "").split(",")
+      .filter((name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && !(LAUNCH_ENV_SECRETS as readonly string[]).includes(name));
+    const unset = withheld.length > 0 ? `unset ${withheld.join(" ")}; ` : "";
+    const command = unset + (input.webManual
       ? `export ${env.join(" ")}; ${SECRET_ENV_VAR}="$(${loader})" || exit 1; eval "$${SECRET_ENV_VAR}"; unset ${SECRET_ENV_VAR}; exec ${argv.map(quote).join(" ")}`
-      : `export ${env.join(" ")}; eval "$(${loader})"; ${argv.map(quote).join(" ")}`;
+      : `export ${env.join(" ")}; eval "$(${loader})"; ${argv.map(quote).join(" ")}`);
     return { command, sandboxPrefix };
   }
 
