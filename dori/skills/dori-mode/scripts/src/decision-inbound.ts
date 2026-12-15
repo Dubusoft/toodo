@@ -1,4 +1,4 @@
-import type { LaneMessageStore } from "./lane-messages.ts";
+import type { LaneMessage, LaneMessageStore } from "./lane-messages.ts";
 import { queueDecisionAnswer, type QueueOutcome, recordAnswerRevision, viaButton } from "./decision-delivery.ts";
 import { answersIn, type AnswerRevision, clickMessageId, type DecisionAnswerValue, type DecisionsFile, decisionTargetOf, directAnswer, hasAnswer, type OwnerDecision, readDecisions, sameTarget, type TargetLane, updateDecisions } from "./decision-store.ts";
 import { answeredLine, choiceLabel, interviewRecordingText } from "./owner-decisions.ts";
@@ -30,6 +30,11 @@ export type DirectRouting = {
   /** Journals one event for the lead under a stable id. */
   readonly emit: (id: string, line: string) => Promise<void>;
   readonly log: (line: string) => void;
+  /**
+   * The first delivery attempt of a lane message just queued, so an answer does not wait for the next lane-message pass.
+   * Started after the answer is recorded and never awaited by routing; a refusal leaves the message queued for the pass.
+   */
+  readonly attempt?: (message: LaneMessage) => Promise<void>;
 };
 
 /** The qualifying answer forms: the whole trimmed text is `N`, or `d<ID>=<N>` (`d` either case). Attachments disqualify. */
@@ -119,6 +124,12 @@ const deliver = async (routing: DirectRouting, d: OwnerDecision, r: AnswerRevisi
   if (!line) return;
   try { await routing.emit(`decision-direct:${d.id}:r${r.rev}`, line); }
   catch { routing.log(`DECISION_ROUTE_ERROR cannot queue the lead's line for ${d.id} r${r.rev}`); }
+  if (outcome.kind === "queued") {
+    const { message } = outcome;
+    void Promise.resolve().then(() => routing.attempt?.(message)).catch((e: unknown) => {
+      routing.log(`DECISION_ROUTE_ERROR immediate delivery of ${r.delivery.id} failed (${e instanceof Error ? e.message : String(e)}); the next pass retries`);
+    });
+  }
 };
 
 /** Records a choice or form submission as a revision; "refused" leaves everything as it was. */

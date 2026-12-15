@@ -198,6 +198,18 @@ export const deliverLaneMessage = async (deps: FlowDeps, ops: OperationStore, me
   message.state === "queued" ? deliver(deps, ops, messages, lane, message, panesReader(deps)) : message;
 
 /**
+ * The first delivery attempt of a just-queued decision answer: the same guards as deliverLaneMessages (an open lane, and
+ * decisionDeliveryRefusal: only the session that asked, only the newest live revision), then one try. A refusal or failure
+ * leaves the message queued; the regular pass decides it (supersedes a refused one, retries or escalates the rest).
+ */
+export const deliverDecisionAnswerNow = async (deps: FlowDeps, ops: OperationStore, messages: LaneMessageStore, message: LaneMessage): Promise<void> => {
+  const lane = await deps.registry.read(message.lane);
+  const current = messages.get(message.id);
+  if (!lane || statusOf(lane) === "closed" || current?.state !== "queued" || decisionDeliveryRefusal(deps.config.stateDir, current, lane)) return;
+  await deliverLaneMessage(deps, ops, messages, lane, current);
+};
+
+/**
  * Why a lead steering message waits without being sent: the lane is paused or has no pane. Anything about the pane
  * itself (no live agent, other text in its input line, no prompt) is the runner's to decide when it is sent.
  */
@@ -407,6 +419,13 @@ export class CiFollowUp {
     const pass = this.delivering.then(() => deliverLaneMessages(this.deps, this.ops, this.messages, emit));
     this.delivering = pass.catch(() => {});
     return pass;
+  }
+
+  /** One immediate attempt at a queued decision answer (deliverDecisionAnswerNow), after any delivery pass still running. */
+  deliverDecisionAnswer(message: LaneMessage): Promise<void> {
+    const attempt = this.delivering.then(() => deliverDecisionAnswerNow(this.deps, this.ops, this.messages, message));
+    this.delivering = attempt.catch(() => {});
+    return attempt;
   }
 
   /**

@@ -689,6 +689,8 @@ export const supervise = async (
       stateDir: deps.config.stateDir, store: laneMessageStore, now: () => deps.clock.now(), log: (line) => { console.error(line); },
       lanes: async () => (await deps.registry.open()).filter((lane) => statusOf(lane) !== "closed"),
       emit: async (id, line) => { enqueueToodo(id, line); },
+      // A direct answer is typed now, not at the next 30 s pass; before the CI follow-up exists the pass delivers it.
+      attempt: async (message) => { await ci?.deliverDecisionAnswer(message); },
     };
     const toodoChatInbound = supervisorToodoChat({
       chat: () => toodoChat(deps.tunables.toodoWriter), enqueue: enqueueToodo, now: deps.clock.now,
