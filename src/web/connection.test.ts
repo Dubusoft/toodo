@@ -1,5 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+/** The callbacks `watchConnection` gave the platform for the app's return from the background. */
+const resumes = vi.hoisted(() => new Set<() => void>());
+
+vi.mock("@/platform", () => ({
+  platform: {
+    kind: "web",
+    onNetwork: () => () => undefined,
+    onResume: (cb: () => void) => {
+      resumes.add(cb);
+      return () => resumes.delete(cb);
+    },
+  },
+}));
+
+/** The app returns from the background. */
+function resume() {
+  for (const cb of resumes) cb();
+}
+
 /** A fresh copy of the module, since it remembers whether the server answers. */
 async function freshConnection() {
   vi.resetModules();
@@ -14,7 +33,7 @@ function json(value: unknown, status = 200): Response {
   return new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
 }
 
-function serve(request: () => Response, probe: () => Response) {
+function serve(request: () => Response, probe: () => Response | Promise<Response>) {
   const fetch = vi.fn(async (path: string) => (path === "/api" ? probe() : request()));
   vi.stubGlobal("fetch", fetch);
   return fetch;
@@ -41,6 +60,7 @@ describe("reachability", () => {
   });
 
   afterEach(() => {
+    resumes.clear();
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
@@ -161,6 +181,85 @@ describe("reachability", () => {
     await vi.waitFor(() => expect(connection.reachability()).toBe("reachable"));
 
     expect(probes()).toBe(2);
+  });
+
+  /** Watches a server that does not answer until its retry delay grew to the most, with the next probe 16 s away. */
+  async function grownBackoff(answer: () => Response | Promise<Response>) {
+    const connection = await freshConnection();
+    const probe = { answer: down as () => Response | Promise<Response> };
+    const fetch = serve(down, () => probe.answer());
+    connection.watchConnection();
+    await expect(connection.serverFetch("/api/rpc/list_tasks")).rejects.toThrow(TypeError);
+    // Probes at 0, 2, 6, and 14 s all fail.
+    await vi.advanceTimersByTimeAsync(2000 + 4000 + 8000);
+    expect(connection.reachability()).toBe("unreachable");
+    probe.answer = answer;
+    const probes = () => fetch.mock.calls.filter(([path]) => path === "/api").length;
+    expect(probes()).toBe(4);
+    return { connection, probe, probes };
+  }
+
+  it("replaces a probe hung on a cut socket when the app returns, without waiting for it or the grown delay", async () => {
+    const { connection, probe } = await grownBackoff(() => new Promise<Response>(() => undefined));
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(connection.reachability()).toBe("retrying");
+
+    probe.answer = () => new Response(null, { status: 401 });
+    resume();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(connection.reachability()).toBe("reachable");
+  });
+
+  it("starts the retry delay over when the app returns", async () => {
+    const { connection, probes } = await grownBackoff(down);
+
+    resume();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(probes()).toBe(5);
+    expect(connection.reachability()).toBe("unreachable");
+
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(probes()).toBe(6);
+  });
+
+  it("ignores a replaced probe that fails later: it neither shows an outage nor schedules a retry", async () => {
+    let failReplaced!: (error: Error) => void;
+    const replaced = new Promise<Response>((_, reject) => (failReplaced = reject));
+    let answerLatest!: (response: Response) => void;
+    const latest = new Promise<Response>((resolve) => (answerLatest = resolve));
+    const { connection, probe, probes } = await grownBackoff(() => replaced);
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(connection.reachability()).toBe("retrying");
+    const states: string[] = [];
+    connection.subscribeReachability(() => states.push(connection.reachability()));
+
+    probe.answer = () => latest;
+    resume();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(probes()).toBe(6);
+    failReplaced(new TypeError("Failed to fetch"));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(connection.reachability()).toBe("retrying");
+    expect(probes()).toBe(6);
+
+    answerLatest(new Response(null, { status: 401 }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(connection.reachability()).toBe("reachable");
+    expect(states).toEqual(["reachable"]);
+  });
+
+  it("checks a server it counted reachable at once when the app returns", async () => {
+    const connection = await freshConnection();
+    const fetch = serve(down, down);
+    connection.watchConnection();
+
+    resume();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // The check found no answer and started the probe, long before the next heartbeat.
+    expect(fetch.mock.calls.filter(([path]) => path === "/api")).toHaveLength(2);
+    expect(connection.reachability()).toBe("unreachable");
   });
 
   it("leaves aborted requests out", async () => {

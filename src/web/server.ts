@@ -25,9 +25,6 @@ const HOST_KEY = "toodo-relay-host";
 /** How long opening a session may take before the host counts as unreachable. */
 const CONNECT_TIMEOUT_MS = 15_000;
 
-/** How long a session must take to answer a ping when the app returns before it is replaced. */
-const RESUME_CHECK_MS = 5_000;
-
 /** The host id a link's `hash` names (`#host=<id>`, also after a pairing code: `#pair=<code>&host=<id>`), if any. */
 export function hostIn(hash: string): string | null {
   const id = new URLSearchParams(hash.replace(/^#/, "")).get("host");
@@ -87,8 +84,9 @@ function failure(error: unknown): TypeError {
  * In the mobile shell the session closes when the app goes to the background, so the first request after it returns
  * opens a new one with a new handshake instead of waiting on a socket the OS may have cut (docs/relay.md: a reconnect
  * is a new session). The OS can also cut a socket without a close reaching the app, such as the one a request opened
- * while the app was in the background, so when the app returns its session must answer a ping within
- * {@link RESUME_CHECK_MS}; one that does not is closed, failing what waits on it, and the next request opens a new one.
+ * while the app was in the background, so the session is dropped again when the app returns: the session any request
+ * after that uses is opened in the foreground. Dropping a session forgets it at once, closes it once it opened, and
+ * fails at once what waits for one still opening, which is closed when it arrives; the next request opens a new one.
  * A browser tab keeps its session while hidden: the browser does not cut it.
  * A request that cannot reach the host rejects with a TypeError; an aborted one with its signal's reason.
  */
@@ -100,11 +98,20 @@ export function relayedServer(
   onResume: Platform["onResume"] = (cb) => (platform.kind === "capacitor" ? platform.onResume(cb) : () => undefined),
 ): Server {
   let session: Promise<ClientSession> | null = null;
-  onPause(() => void session?.then((opened) => opened.close(), () => undefined));
-  onResume(() => void session?.then((opened) => opened.verify(RESUME_CHECK_MS), () => undefined));
+  /** Fails what waits for the latest opening; nothing once it settled. */
+  let abandon: (error: Error) => void = () => undefined;
+  const drop = () => {
+    const dropped = session;
+    session = null;
+    abandon(new Error("the session was dropped as the app left or returned to the foreground"));
+    void dropped?.then((opened) => opened.close(), () => undefined);
+  };
+  onPause(drop);
+  onResume(drop);
   const open = (): Promise<ClientSession> => {
     if (session !== null) return session;
     const opening = new Promise<ClientSession>((resolve, reject) => {
+      abandon = reject;
       const timer = setTimeout(() => reject(new Error(`no session within ${CONNECT_TIMEOUT_MS / 1000} s`)), CONNECT_TIMEOUT_MS);
       connect({ relay, hostId }).then(
         (opened) => {
@@ -136,7 +143,8 @@ export function relayedServer(
             signal.addEventListener("abort", () => reject(signal.reason), { once: true });
           }),
         ]));
-    if (opened.closed === undefined) return opened;
+    // A session dropped while this request waited for it is not used either.
+    if (opened.closed === undefined && session === opening) return opened;
     if (session === opening) session = null;
     return open();
   };

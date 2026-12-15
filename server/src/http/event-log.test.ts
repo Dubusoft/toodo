@@ -34,6 +34,15 @@ describe("event log", () => {
     expect(ready(events.stream("ab12-0"))).toHaveLength(3);
   });
 
+  test("a resumed stream opens with a comment when it has no missed events", async () => {
+    const events = log(4);
+    send(events, "1");
+    const reader = events.stream(events.id(events.last)).body().getReader();
+    const first = await reader.read();
+    expect(new TextDecoder().decode(first.value)).toBe(":\n\n");
+    await reader.cancel();
+  });
+
   test("a stream resyncs when missed events are gone or the id is unknown", () => {
     const events = log(2);
     for (const data of ["1", "2", "3", "4"]) send(events, data);

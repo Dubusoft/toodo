@@ -82,8 +82,8 @@ describe("routes", () => {
     const until = async (needle: string) => {
       while (!text.includes(needle)) text += decoder.decode((await reader.read()).value);
     };
-    await until("\n\n");
-    expect(text).toBe(`id: ab12-0\nevent: ${READY}\ndata: \n\n`);
+    await until(`event: ${READY}\ndata: \n\n`);
+    expect(text).toBe(`:\n\nid: ab12-0\nevent: ${READY}\ndata: \n\n`);
     const workspace = (await server.send("POST", "/api/rpc/create_workspace", WEB, {
       workspace: { name: "toodo", description: null, repository: null },
     })).body;
