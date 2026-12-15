@@ -167,7 +167,7 @@ const SECRET_EXEC_USAGE = "usage: dori secret exec -- <command> [<arg> ...]";
 
 const TOODO_USAGE = "usage: dori toodo get [<task id>] | dori toodo search <query> | dori toodo guidelines (read-only: Toodo writes go through dori report)";
 
-const REPORT_USAGE = "usage: dori report <key> <progress|blocked|milestone|done> --text \"...\" [--evidence \"...\"] | dori report <key> question --text \"<question>\" --option \"<A>\" --option \"<B>\" --recommend N --reason \"<why>\" [--waiting \"<what is paused>\"] [--doc \"<document and item>\"] [--nonblocking] | dori report <key> request --text \"<what you need from the owner>\" --reason \"<why>\" [--secret NAME | --file <path>] [--waiting \"<what is paused>\"] [--nonblocking] | dori report <key> interview --doc <path> [--answer dN=K]";
+const REPORT_USAGE = "usage: dori report <key> <progress|blocked|milestone|done> --text \"...\" [--evidence \"...\"] | dori report <key> reply --to <message id> --token <token> --text \"<answer>\" | dori report <key> blocked --to <message id> --token <token> --text \"<why the lead should answer>\" | dori report <key> question --text \"<question>\" --option \"<A>\" --option \"<B>\" --recommend N --reason \"<why>\" [--waiting \"<what is paused>\"] [--doc \"<document and item>\"] [--nonblocking] | dori report <key> request --text \"<what you need from the owner>\" --reason \"<why>\" [--secret NAME | --file <path>] [--waiting \"<what is paused>\"] [--nonblocking] | dori report <key> interview --doc <path> [--answer dN=K]";
 const CLAIM_DONE_USAGE = "usage: dori claim-done <key> --evidence \"<merge SHA, ...>\"";
 
 /** What `--help` (or `-h`) prints for each lane command. */
@@ -347,6 +347,7 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
     text: { type: "string" }, evidence: { type: "string" },
     option: { type: "string", multiple: true }, recommend: { type: "string" }, reason: { type: "string" }, waiting: { type: "string" }, nonblocking: { type: "boolean" },
     file: { type: "string" }, secret: { type: "string" }, doc: { type: "string" }, answer: { type: "string" },
+    to: { type: "string" }, token: { type: "string" },
   } });
   const [key, kindArg, ...extra] = parsed.positionals;
   // A request travels as a question report in the REQUEST v1 text form, so the runner protocol is unchanged.
@@ -423,6 +424,17 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
   if (secret !== undefined && !isRequest) { deps.err("usage: --secret goes only with the request kind"); return 2; }
   if (doc !== undefined && (kind !== "question" || isRequest)) { deps.err("usage: --doc goes only with the question and interview kinds"); return 2; }
   if (parsed.values.answer !== undefined) { deps.err("usage: --answer goes only with the interview kind"); return 2; }
+  // A reply answers one owner message: --to names it and --token is the question's token from the steering message. A
+  // blocked report with them hands that question back to the lead.
+  const replyTo = parsed.values.to?.trim();
+  const replyToken = parsed.values.token?.trim();
+  if ((replyTo !== undefined || replyToken !== undefined) && kind !== "reply" && (kind !== "blocked" || isRequest)) {
+    deps.err("usage: --to and --token go only with the reply and blocked kinds"); return 2;
+  }
+  if ((kind === "reply" || replyTo !== undefined || replyToken !== undefined) && (!replyTo || !replyToken)) {
+    deps.err(`usage: dori report ${key} ${kind} --to <message id> --token <token> --text "..." (both --to and --token, from the owner question's steering message)`); return 2;
+  }
+  const answering = replyTo && replyToken ? { replyTo, replyToken } : {};
   if (isRequest) {
     if (option !== undefined || recommend !== undefined) { deps.err("usage: a request takes no --option or --recommend; to ask the owner to choose use the question kind"); return 2; }
     const asked = { need: text, reason, waiting: waiting ?? `레인 ${key} 진행`, ...(file !== undefined ? { file } : {}), ...(secret !== undefined ? { secret } : {}) };
@@ -446,5 +458,5 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
     }
     sentText = serializeDecisionText({ ...choices, recommend: Number((recommend as string).trim()), reason: reason as string, blocking: !nonblocking });
   }
-  return send({ kind, text: sentText, ...(parsed.values.evidence ? { evidence: parsed.values.evidence } : {}) }, () => { deps.out(`LANE_REPORTED ${key} ${isRequest ? "request" : kind} (through the runner)`); });
+  return send({ kind, text: sentText, ...(parsed.values.evidence ? { evidence: parsed.values.evidence } : {}), ...answering }, () => { deps.out(`LANE_REPORTED ${key} ${isRequest ? "request" : kind} (through the runner)`); });
 };

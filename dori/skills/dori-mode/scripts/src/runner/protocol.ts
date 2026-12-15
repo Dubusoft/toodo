@@ -29,10 +29,10 @@ import type { SupervisorLaneDag } from "../../../../../../src/lib/supervisor-sta
  * The protocol version this code speaks. A runner speaks exactly this; a supervisor also accepts `PROTO - 1`. Proto 6
  * adds the secret control frames, proto 7 the `lane.attach` command, proto 9 `lanes.closed`, proto 10 `toodo.read`,
  * proto 11 the heartbeat's `cmdAck`, proto 12 the `styled` source of `q.screen`, proto 13 the web-manual lane
- * (`lane.start` `webManual`, `q.lane.web-terminal`), proto 14 the `q.lane.dag` query, so the supervisor must be upgraded
- * before its runners.
+ * (`lane.start` `webManual`, `q.lane.web-terminal`), proto 14 the `q.lane.dag` query, proto 15 the `reply` report kind
+ * and `lane.report` `replyTo`/`token`, so the supervisor must be upgraded before its runners.
  */
-export const PROTO = 14;
+export const PROTO = 15;
 /** The lowest protocol version a supervisor admits (`checkProto`): every admitted connection speaks at least this. */
 export const MIN_PROTO = PROTO - 1;
 /** The first protocol version with `lanes.closed` / `lanes.closed.result` (the cleanup sweep's closed lanes). */
@@ -45,6 +45,15 @@ export const STYLED_SCREEN_PROTO = 12;
 export const WEB_MANUAL_PROTO = 13;
 /** The first protocol version with the `q.lane.dag` query; an older runner would drop it unanswered. */
 export const LANE_DAG_PROTO = 14;
+/** The first protocol version whose lane CLI and `lane.report` take the `reply` kind; an older runner refuses it. */
+export const LANE_REPLY_PROTO = 15;
+/**
+ * The hello feature of a runner whose lanes can answer the owner in their task threads (`reply`, `blocked --to`). The
+ * proto alone does not say it: a build of proto 15 without this feature never gets a conversation lane.
+ */
+export const LANE_ANSWER_FEATURE = "lane-answer-v1";
+/** The features this runner build announces in its hello. */
+export const RUNNER_FEATURES: readonly string[] = [LANE_ANSWER_FEATURE];
 /** The first protocol version with the secret frames (`secret.get`, `secret.value`, `secret.run`, `secret.run.result`). */
 export const SECRET_PROTO = 6;
 /** Whether a peer that announced `proto` understands the secret frames; an unknown version does not. */
@@ -480,8 +489,13 @@ const EVENT_SCHEMAS = {
     reason: opt({ enum: ["pane-missing", "agent-gone"] }),
   },
   "lane.report": {
-    key: req("string"), kind: req({ enum: ["progress", "question", "blocked", "milestone", "done"] }), text: req("string"),
+    key: req("string"), kind: req({ enum: ["progress", "question", "blocked", "milestone", "done", "reply"] }), text: req("string"),
     evidence: opt("string"), bodyRef: opt({ object: BODY_REF }),
+    /**
+     * Since proto 15, only on `reply` (required) and on a `blocked` that hands a question back (`--to`): the owner
+     * message the lane answers and the question's token from its steering message.
+     */
+    replyTo: opt("string"), token: opt("string"),
     /** Since proto 5, only on `done`: the complete DORI_LANE_OUT snapshot captured with this report. */
     files: opt({ object: LANE_OUTPUT_FILES }),
   },
@@ -630,6 +644,8 @@ const RUNNER_CONTROL_SCHEMAS = {
     worktreeRoot: opt("string"),
     /** Whether the runner's host can drive a browser with BrowserSkill (policy.ts effectiveBrowser); absent from an older runner. */
     browser: opt("bool"),
+    /** What this runner build can do beyond its proto, e.g. `lane-answer-v1` (`RUNNER_FEATURES`); absent from an older runner. */
+    features: opt("string[]"),
   },
   /**
    * First frame of an enrollment connection. `proof` is HMAC-SHA256 keyed with the enrollment code over the label,

@@ -204,7 +204,7 @@ test("opening an older store ignores owner rows and reminders while retaining an
   expect(readCarried(state.dir)).toEqual([held]);
   const store = new SqliteStore(path);
   try {
-    expect(store.meta("schema_version")).toBe("10");
+    expect(store.meta("schema_version")).toBe(String(SCHEMA_VERSION));
     expect(store.load()).toEqual({ events: [], outbox: [{ id: "lead-model:s", text: "switched" }] });
     expect(store.database.query("SELECT id FROM owner_messages").all()).toEqual([{ id: "discord:11:22" }]);
   } finally { store.close(); }
@@ -226,7 +226,7 @@ test("a version 5 database is migrated to 6: old events read without meta, new o
   // When this code opens it, saves an event with meta and records a take of both.
   const store = new SqliteStore(path);
   const journal = store.load();
-  expect(store.meta("schema_version")).toBe("10");
+  expect(store.meta("schema_version")).toBe(String(SCHEMA_VERSION));
   expect(journal?.events).toEqual([{ id: "old", line: "LANE_REPORT old", at: T0 }]);
   const meta = { lane: "alpha", thread: "discord:42", cwd: "/repo" };
   store.save({ events: [...(journal?.events ?? []), { id: "new", line: "LANE_REPORT new", at: T0 + 2, meta }] }, "full");
@@ -297,15 +297,17 @@ test("a version 9 database is migrated to 10 by openStateDb: new tables, lane_re
   const db = openStateDb(state.dir);
   let first;
   try {
-    // Then it is at version 10 with every new table, lane_reports gained file_receipt, and the old row is kept.
+    // Then it is at the current version with every new table, lane_reports gained file_receipt (10) and reply_to and
+    // token (11), and the old row is kept.
     first = shape(db);
-    expect(first.version).toBe("10");
+    expect(first.version).toBe(String(SCHEMA_VERSION));
     for (const table of ["decisions", "waits", "review_jobs", "launch_slots", "kv", "operations", "lane_reports", "lane_messages"]) {
       expect(db.query("SELECT 1 AS hit FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)).toEqual({ hit: 1 });
     }
     expect(hasColumn(db, "lane_reports", "file_receipt")).toBe(true);
+    expect(hasColumn(db, "lane_reports", "reply_to") && hasColumn(db, "lane_reports", "token")).toBe(true);
     expect(first.reports).toEqual([{ id: "a:0:1", lane: "a", generation: 0, seq: 1, kind: "progress", text: "old", evidence: null, at: T0,
-      consumed_at: null, route: null, event_id: null, source: null, file_receipt: null }]);
+      consumed_at: null, route: null, event_id: null, source: null, file_receipt: null, reply_to: null, token: null }]);
   } finally { db.close(); }
   // And opening it again changes nothing.
   const again = openStateDb(state.dir);

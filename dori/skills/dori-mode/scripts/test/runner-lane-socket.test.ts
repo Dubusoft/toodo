@@ -49,6 +49,20 @@ const setup = async (over: Partial<RunnerLanesDeps> = {}, requiredReport = false
   return { lanes, ask, published, logs, runnerDir, storage, net };
 };
 
+test("a reply needs replyTo and replyToken, published as replyTo and token; only reply and blocked take them", async () => {
+  const t = await setup();
+  const base = { key: "lane-a", token: "tok-a", text: "Yes" };
+  expect(await t.ask({ ...base, kind: "reply" })).toMatchObject({ ok: false, code: "RUNNER_LANE_BAD_REQUEST" });
+  expect(await t.ask({ ...base, kind: "reply", replyTo: "42" })).toMatchObject({ ok: false, code: "RUNNER_LANE_BAD_REQUEST" });
+  expect(await t.ask({ ...base, kind: "progress", replyTo: "42", replyToken: "abcd" })).toMatchObject({ ok: false, code: "RUNNER_LANE_BAD_REQUEST" });
+  expect(await t.ask({ ...base, kind: "reply", replyTo: "42", replyToken: "abcd" })).toEqual({ ok: true });
+  expect(await t.ask({ ...base, kind: "blocked", replyTo: "43", replyToken: "ef01" })).toEqual({ ok: true });
+  expect(t.published).toEqual([
+    ["lane.report", { key: "lane-a", kind: "reply", text: "Yes", replyTo: "42", token: "abcd" }],
+    ["lane.report", { key: "lane-a", kind: "blocked", text: "Yes", replyTo: "43", token: "ef01" }],
+  ]);
+});
+
 test("authentication precedes capture and only done captures; retries keep bytes and revision", async () => {
   let reads = 0;
   const t = await setup({ fileReaders: { lstat: ((path: string) => { reads++; return lstatSync(path); }) as typeof lstatSync } });

@@ -170,6 +170,13 @@ export const serveLaneSocket = (listener: Listener, lanes: LaneSocketLanes, publ
         return;
       }
       if (isReportKind(req.kind) && !str(req.text)) { bad("needs key, token, a report kind and text"); return; }
+      // `replyTo` and `replyToken` (the owner question's token, apart from the lane token) go together: required on a
+      // reply, allowed on a blocked report that hands the question back, refused on every other kind.
+      const answering = req.replyTo !== undefined || req.replyToken !== undefined;
+      if ((req.kind === "reply" || answering) && (!str(req.replyTo) || !req.replyTo || !str(req.replyToken) || !req.replyToken)) {
+        bad("reply needs replyTo and replyToken (both, and only on reply or blocked)"); return;
+      }
+      if (answering && req.kind !== "reply" && req.kind !== "blocked") { bad("replyTo and replyToken go only with reply and blocked"); return; }
       if (req.kind === "ack" && (!str(req.id) || !req.id)) { bad("ack needs an id"); return; }
       if (!lanes.tokenFor(req.key, req.token)) {
         log(`RUNNER_LANE_AUTH_FAILED key=${req.key}`);
@@ -188,7 +195,8 @@ export const serveLaneSocket = (listener: Listener, lanes: LaneSocketLanes, publ
       }
       try {
         const files = req.kind === "done" ? lanes.reportFiles?.(req.key) : undefined;
-        publish("lane.report", { key: req.key, kind: req.kind as RunnerEventBodies["lane.report"]["kind"], text: req.text as string, ...(str(req.evidence) && req.evidence ? { evidence: req.evidence } : {}), ...(files ? { files } : {}) });
+        publish("lane.report", { key: req.key, kind: req.kind as RunnerEventBodies["lane.report"]["kind"], text: req.text as string, ...(str(req.evidence) && req.evidence ? { evidence: req.evidence } : {}), ...(files ? { files } : {}),
+          ...(answering ? { replyTo: req.replyTo as string, token: req.replyToken as string } : {}) });
         reply({ ok: true });
       } catch (error) {
         const failure = error instanceof LaneFileError ? error : new LaneFileError("LANE_REPORT_STORE_FAILED", req.key,

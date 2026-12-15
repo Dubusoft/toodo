@@ -343,6 +343,30 @@ export const toAttachment = (raw: unknown): ToodoAttachment | undefined =>
     : undefined;
 
 /**
+ * Which newer tool arguments toodo-server's MCP advertises (`tools/list`): `reply_in_chat` `effect_key`, `update_thread`
+ * `status_line`, and `ids` on both `take_pending` and `take_deleted_chat`. A conversation lane needs all three.
+ */
+export type ToodoCapabilities = { readonly effectKey: boolean; readonly statusLine: boolean; readonly takeIds: boolean };
+
+const NO_CAPABILITIES: ToodoCapabilities = { effectKey: false, statusLine: false, takeIds: false };
+
+/**
+ * The last probe's answer per server URL, shared by every ToodoMcp of this process (callers build one per pass). A
+ * probe of another URL drops the others (the writer URL changed); a refused `unknown field` call drops its URL; a
+ * failed probe is not kept, so the next asks again.
+ */
+const capabilityCache = new Map<string, ToodoCapabilities>();
+
+/** Forgets every cached probe (tests). */
+export const resetToodoCapabilities = (): void => { capabilityCache.clear(); };
+
+const argumentsOf = (tools: unknown, name: string): readonly string[] => {
+  const tool = Array.isArray(tools) ? tools.find((t) => isRecord(t) && t.name === name) : undefined;
+  const schema = isRecord(tool) && isRecord(tool.inputSchema) ? tool.inputSchema : undefined;
+  return schema && isRecord(schema.properties) ? Object.keys(schema.properties) : [];
+};
+
+/**
  * One stateless JSON-RPC `tools/call` to toodo-server's MCP endpoint (`POST <url>/mcp`) with the bearer token read from
  * `tokenFile` on every call. That is the server's `mcp-token`: `/mcp` refuses the web token, and `/api` refuses the MCP
  * token. The tool's JSON text is returned parsed; anything else (no answer, a non-200, a JSON-RPC error, a tool error
@@ -407,7 +431,8 @@ export class ToodoMcp {
     return new Uint8Array(await response.arrayBuffer());
   }
 
-  async call(name: string, args: Record<string, unknown>): Promise<unknown> {
+  /** One JSON-RPC request to `/mcp` (`what` names it in errors); the reply object, or ToodoWriteFailed. */
+  private async rpc(what: string, method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
     const url = this.url("/mcp");
     const token = this.token();
     let response: Response;
@@ -416,26 +441,64 @@ export class ToodoMcp {
       response = await this.fetch(url, {
         method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: ++this.requestId, method: "tools/call", params: { name, arguments: args } }),
+        body: JSON.stringify({ jsonrpc: "2.0", id: ++this.requestId, method, params }),
         signal: AbortSignal.timeout(this.timeoutMs),
       });
       text = await response.text();
     } catch (e) {
-      throw new ToodoWriteFailed(`toodo-server ${name} at ${url} failed: ${e instanceof Error ? e.message : String(e)}`);
+      throw new ToodoWriteFailed(`toodo-server ${what} at ${url} failed: ${e instanceof Error ? e.message : String(e)}`);
     }
-    if (response.status !== 200) throw new ToodoWriteFailed(`toodo-server ${name} answered HTTP ${response.status}${response.status === 401 ? " (the token was refused)" : ""}`);
+    if (response.status !== 200) throw new ToodoWriteFailed(`toodo-server ${what} answered HTTP ${response.status}${response.status === 401 ? " (the token was refused)" : ""}`);
     let reply: unknown;
-    try { reply = JSON.parse(text); } catch { throw new ToodoWriteFailed(`toodo-server ${name} answered non-JSON`); }
-    if (!isRecord(reply)) throw new ToodoWriteFailed(`toodo-server ${name} answered no JSON-RPC reply`);
+    try { reply = JSON.parse(text); } catch { throw new ToodoWriteFailed(`toodo-server ${what} answered non-JSON`); }
+    if (!isRecord(reply)) throw new ToodoWriteFailed(`toodo-server ${what} answered no JSON-RPC reply`);
     if (isRecord(reply.error)) {
       const unknownTool = reply.error.code === -32602 && reply.error.message === "tool not found";
-      throw new ToodoWriteFailed(`toodo-server ${name} failed: ${String(reply.error.message)}`, unknownTool ? TOODO_TOOL_NOT_FOUND : undefined);
+      throw new ToodoWriteFailed(`toodo-server ${what} failed: ${String(reply.error.message)}`, unknownTool ? TOODO_TOOL_NOT_FOUND : undefined);
+    }
+    return reply;
+  }
+
+  /**
+   * What the server's tools take (MCP `tools/list`, read-only), cached per server URL (`capabilityCache`). A failed probe
+   * answers every capability false and is asked again next time.
+   */
+  async capabilities(): Promise<ToodoCapabilities> {
+    const url = this.url("/mcp");
+    const cached = capabilityCache.get(url);
+    if (cached) return cached;
+    for (const other of [...capabilityCache.keys()]) if (other !== url) capabilityCache.delete(other);
+    let tools: unknown;
+    try {
+      const result = (await this.rpc("tools/list", "tools/list", {})).result;
+      tools = isRecord(result) ? result.tools : undefined;
+    } catch (e) {
+      if (!(e instanceof ToodoWriteFailed)) throw e;
+      return NO_CAPABILITIES;
+    }
+    if (!Array.isArray(tools)) return NO_CAPABILITIES;
+    const found: ToodoCapabilities = {
+      effectKey: argumentsOf(tools, "reply_in_chat").includes("effect_key"),
+      statusLine: argumentsOf(tools, "update_thread").includes("status_line"),
+      takeIds: argumentsOf(tools, "take_pending").includes("ids") && argumentsOf(tools, "take_deleted_chat").includes("ids"),
+    };
+    capabilityCache.set(url, found);
+    return found;
+  }
+
+  async call(name: string, args: Record<string, unknown>): Promise<unknown> {
+    let reply: Record<string, unknown>;
+    try { reply = await this.rpc(name, "tools/call", { name, arguments: args }); } catch (e) {
+      // The server no longer takes an argument the probe said it did (a downgrade): probe again before the next use.
+      if (e instanceof ToodoWriteFailed && /unknown field/.test(e.message)) capabilityCache.delete(this.url("/mcp"));
+      throw e;
     }
     const result = reply.result;
     const content = isRecord(result) && Array.isArray(result.content) ? result.content[0] : undefined;
     const body = isRecord(content) && typeof content.text === "string" ? content.text : undefined;
     if (!isRecord(result) || body === undefined) throw new ToodoWriteFailed(`toodo-server ${name} answered no tool result`);
     if (result.isError === true) {
+      if (/unknown field/.test(body)) capabilityCache.delete(this.url("/mcp"));
       const error = isRecord(result.structuredContent) && isRecord(result.structuredContent.error) ? result.structuredContent.error : undefined;
       throw new ToodoWriteFailed(`toodo-server refused ${name}: ${body}`, typeof error?.code === "string" ? error.code : undefined);
     }

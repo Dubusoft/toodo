@@ -28,7 +28,7 @@ const holdsJson = (stateDir: string): boolean => JSON_STORE_FILES.some((file) =>
 const holdsSqlite = (stateDir: string): boolean => existsSync(join(stateDir, SQLITE_FILE)) || existsSync(join(stateDir, PRE_SQLITE_FILE));
 /** Whether `stateDir` still holds the retired json store and has not been converted. */
 export const jsonStorePending = (stateDir: string): boolean => !holdsSqlite(stateDir) && holdsJson(stateDir);
-export const SCHEMA_VERSION = 10;
+export const SCHEMA_VERSION = 11;
 /** Every row belongs to the single lead today; per-lead rows arrive with Phase 3. */
 export const DEFAULT_LEAD = "dori";
 
@@ -108,6 +108,7 @@ CREATE TABLE IF NOT EXISTS lead_state (
  * 8: the head repository of each polled PR (`gh_prs.head_repo`), so a fork PR is never taken for a lane's own.
  * 10: the state that was json files beside the store (decisions, waits, review_jobs, launch_slots, kv), and the operations,
  *   lane_reports and lane_messages tables their modules used to create on first use (guarded: older databases may have them).
+ * 11: the owner message a lane report answers and the question's token (`lane_reports.reply_to`, `token`; runner proto 15).
  */
 const MIGRATIONS: readonly (readonly [number, string | ((db: Database) => void)])[] = [[2, `
 CREATE TABLE IF NOT EXISTS event_tombstones (id TEXT PRIMARY KEY, at INTEGER NOT NULL) WITHOUT ROWID;
@@ -138,7 +139,8 @@ CREATE INDEX IF NOT EXISTS lead_wakes_at ON lead_wakes (at);
     db.exec(`CREATE INDEX IF NOT EXISTS lane_reports_pending ON lane_reports (consumed_at, at);
       CREATE INDEX IF NOT EXISTS lane_messages_open ON lane_messages (state, lane);
       CREATE INDEX IF NOT EXISTS operations_open ON operations (state, lane);`);
-  }]];
+  }],
+  [11, (db) => addColumns(db, "lane_reports", ["reply_to TEXT", "token TEXT"])]];
 
 /** Migration 10's tables; `record` is the JSON of the stored object, `seq`/`pos`/`created_at` keep its list order. */
 const V10 = `

@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { CONFIG_FILE_KEYS, defaultConfig, fill, laneModel, leadCommand, leadModels, loadConfig, providerOf } from "../src/config.ts";
+import { CONFIG_FILE_KEYS, defaultConfig, fill, laneKeyMatches, laneModel, leadCommand, leadModels, loadConfig, providerOf } from "../src/config.ts";
 import { CONFIG_SCHEMA_VERSION, migrateConfigSchema } from "../src/config-schema.ts";
 import { reviewEnabledFor } from "../src/review-gate.ts";
 import { withState } from "./fakes.ts";
@@ -89,6 +89,27 @@ test("laneRules defaults to none, collapses whitespace, drops blanks, and refuse
   expect((await loadConfig(path, "/home/ana")).laneRules).toEqual(["Do not merge.", "CI runs the typecheck only."]);
   await Bun.write(path, JSON.stringify({ laneRules: "Do not merge." }));
   await expect(loadConfig(path, "/home/ana")).rejects.toThrow("laneRules must be an array of strings");
+});
+
+test("laneConversation takes lane key patterns like reportQuietLanes; the question timers default and must be finite and positive", async () => {
+  const path = join(state.dir, "conversation.json");
+  await Bun.write(path, JSON.stringify({}));
+  expect(await loadConfig(path, "/home/ana")).toMatchObject({ laneConversation: [], laneQuestionAckMs: 120_000, laneQuestionAnswerMs: 300_000 });
+  await Bun.write(path, JSON.stringify({ laneConversation: [" blog-*", "", "app.v2-*"], laneQuestionAckMs: 1_000, laneQuestionAnswerMs: 2_500 }));
+  const c = await loadConfig(path, "/home/ana");
+  expect(c).toMatchObject({ laneConversation: ["blog-*", "app.v2-*"], laneQuestionAckMs: 1_000, laneQuestionAnswerMs: 2_500 });
+  expect(["blog-1", "app.v2-x", "appxv2-x", "other"].map((key) => laneKeyMatches(c.laneConversation, key))).toEqual([true, true, false, false]);
+  for (const bad of ["blog-*", ["a b"], [1]]) {
+    await Bun.write(path, JSON.stringify({ laneConversation: bad }));
+    await expect(loadConfig(path, "/home/ana")).rejects.toThrow("laneConversation must be an array of lane key patterns");
+  }
+  for (const key of ["laneQuestionAckMs", "laneQuestionAnswerMs"]) {
+    // 1e400 parses as Infinity.
+    for (const bad of ["0", "-5", '"120000"', "1e400"]) {
+      await Bun.write(path, `{"${key}": ${bad}}`);
+      await expect(loadConfig(path, "/home/ana")).rejects.toThrow(`${key} must be a finite positive number of milliseconds`);
+    }
+  }
 });
 
 test("autoReport defaults to all, takes off|autopilot|all trimmed, and refuses anything else", async () => {

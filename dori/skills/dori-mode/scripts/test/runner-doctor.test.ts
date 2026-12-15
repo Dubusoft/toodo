@@ -7,6 +7,7 @@ import { defaultConfig } from "../src/config.ts";
 import { runnerChecks } from "../src/doctor.ts";
 import { openOperations, plan } from "../src/operations.ts";
 import { HUB_FILE, RunnerHub } from "../src/runner/hub.ts";
+import { LANE_DAG_PROTO, LANE_REPLY_PROTO } from "../src/runner/protocol.ts";
 import { writeRunnerEndpoint } from "../src/runner/endpoints.ts";
 import { withSqliteStore } from "./fakes.ts";
 
@@ -40,18 +41,21 @@ test("without recorded endpoints doctor still checks local runner basics", () =>
 
 test("missing endpoints warn; a healthy runner is OK", () => {
   const s = setup();
-  addRunner(s.stateDir, "worker-a", 14);
-  addRunner(s.stateDir, "worker-b", 13);
+  addRunner(s.stateDir, "worker-a", 15);
+  addRunner(s.stateDir, "worker-b", 14);
   const checks = runnerChecks(s.deps);
   expect(checks.find((c) => c.id === "runner endpoints")?.level).toBe("WARN");
-  expect(checks.find((c) => c.id === "runner worker-a")).toMatchObject({ level: "OK", detail: "proto 14, gen 4, restarts1h 0" });
-  // A runner one proto behind still runs everything but its lanes' workflow graphs stay empty until it is upgraded.
-  expect(checks.find((c) => c.id === "runner worker-b")).toMatchObject({ level: "WARN", detail: "proto 13 cannot show its lanes' workflow graphs (they need proto 14)", fix: expect.stringContaining("dori runner install --machine worker-b") });
+  expect(checks.find((c) => c.id === "runner worker-a")).toMatchObject({ level: "OK", detail: "proto 15, gen 4, restarts1h 0" });
+  // A runner one proto behind still runs everything but the reply report kind until it is upgraded.
+  const behind = checks.find((c) => c.id === "runner worker-b");
+  expect(behind).toMatchObject({ level: "WARN", fix: expect.stringContaining("dori runner install --machine worker-b") });
+  expect(behind?.detail).toContain(`proto ${LANE_REPLY_PROTO})`);
+  expect(behind?.detail).not.toContain(`proto ${LANE_DAG_PROTO})`);
 });
 
 test("a protocol two versions apart and an open restart circuit warn", () => {
   const s = setup("100.101.1.2:7411");
-  addRunner(s.stateDir, "worker-a", 15);
+  addRunner(s.stateDir, "worker-a", 16);
   const ops = openOperations(s.config);
   for (const n of [1, 2, 3]) plan(ops, NOW - n * 60_000, { lane: "runner:worker-a", action: "restart", target: `1-${n}` });
   plan(ops, NOW - 2 * 60 * 60_000, { lane: "runner:worker-a", action: "restart", target: "0-9" });
@@ -60,5 +64,5 @@ test("a protocol two versions apart and an open restart circuit warn", () => {
   expect(checks.find((c) => c.id === "runner endpoints")).toMatchObject({ level: "OK", detail: "worker-a=100.101.1.2:7411" });
   const row = checks.find((c) => c.id === "runner worker-a");
   expect(row?.level).toBe("WARN");
-  expect(row?.detail).toBe("proto 15 is not 14 or 13; restart circuit open (3 restarts in the last hour)");
+  expect(row?.detail).toBe("proto 16 is not 15 or 14; restart circuit open (3 restarts in the last hour)");
 });

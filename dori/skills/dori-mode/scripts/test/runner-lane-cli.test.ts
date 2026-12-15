@@ -69,6 +69,37 @@ test("typed capture refusal makes the unchanged CLI exit nonzero with the comple
   expect(sock.published).toEqual([]);
 });
 
+test("a reply needs --to and --token and carries them; blocked takes them to hand a question back; other kinds refuse them", async () => {
+  const sock = laneSocket();
+  for (const args of [
+    ["report", "lane-a", "reply", "--text", "Yes"],
+    ["report", "lane-a", "reply", "--text", "Yes", "--to", "42"],
+    ["report", "lane-a", "reply", "--text", "Yes", "--token", "abcd"],
+    ["report", "lane-a", "blocked", "--text", "lead please", "--to", "42"],
+    ["report", "lane-a", "progress", "--text", "x", "--to", "42", "--token", "abcd"],
+    ["report", "lane-a", "request", "--text", "x", "--reason", "y", "--to", "42", "--token", "abcd"],
+    ["report", "lane-a", "reply", "--text", "x", "--to", "42", "--token", "abcd", "--option", "a"],
+  ]) {
+    const refused = io();
+    expect(await laneCliMain(args, { env, connect: sock.connect, ...refused.deps })).toBe(2);
+    expect(refused.err[0]).toStartWith("usage:");
+  }
+  expect(sock.requests).toEqual([]);
+
+  const ok = io();
+  expect(await laneCliMain(["report", "lane-a", "reply", "--to", "42", "--token", "abcd", "--text", "Yes, it keeps\nthe old format."], { env, connect: sock.connect, ...ok.deps })).toBe(0);
+  expect(await laneCliMain(["report", "lane-a", "blocked", "--to", "43", "--token", "ef01", "--text", "lead please"], { env, connect: sock.connect, ...ok.deps })).toBe(0);
+  expect(await laneCliMain(["report", "lane-a", "blocked", "--text", "stuck"], { env, connect: sock.connect, ...ok.deps })).toBe(0);
+  expect(ok.out).toEqual(["LANE_REPORTED lane-a reply (through the runner)", "LANE_REPORTED lane-a blocked (through the runner)", "LANE_REPORTED lane-a blocked (through the runner)"]);
+  // The lane token stays `token`; the question's token travels as `replyToken` and leaves the runner as `token`.
+  expect(sock.requests[0]).toEqual({ kind: "reply", key: "lane-a", token: "tok-a", text: "Yes, it keeps\nthe old format.", replyTo: "42", replyToken: "abcd" });
+  expect(sock.published).toEqual([
+    ["lane.report", { key: "lane-a", kind: "reply", text: "Yes, it keeps\nthe old format.", replyTo: "42", token: "abcd" }],
+    ["lane.report", { key: "lane-a", kind: "blocked", text: "lead please", replyTo: "43", token: "ef01" }],
+    ["lane.report", { key: "lane-a", kind: "blocked", text: "stuck" }],
+  ]);
+});
+
 test("a lane reports only for its own key, with its own token", async () => {
   const sock = laneSocket();
   const ok = io();

@@ -56,6 +56,63 @@ test("a message posted between the peek and the take is journaled from the take"
   expect([...journal.keys()]).toEqual(["toodo-chat:4", "toodo-chat:5"]);
 });
 
+test("against a server that takes ids, a pass takes exactly the peeked ids and a message arriving after the peek stays pending", async () => {
+  const pending = [message(4, "first")];
+  const deleted = [{ id: 7, channelId: 1, threadId: 9 }];
+  const calls: [string, unknown][] = [];
+  const journal: string[] = [];
+  const chat = new ToodoChat({
+    ...mcp(async (name: string, args: Record<string, unknown>) => {
+      calls.push([name, args]);
+      if (name === "peek_pending") {
+        const peeked = [...pending];
+        // The owner posts again right after the peek answered.
+        if (!pending.some((m) => m.id === 5)) pending.push(message(5, "late"));
+        return peeked;
+      }
+      if (name === "take_pending") {
+        const ids = args.ids as number[];
+        const taken = pending.filter((m) => ids.includes(m.id));
+        for (const m of taken) pending.splice(pending.indexOf(m), 1);
+        return taken;
+      }
+      if (name === "peek_deleted_chat") return deleted;
+      if (name === "take_deleted_chat") return deleted.splice(0).filter((d) => (args.ids as number[]).includes(d.id));
+      throw new Error(`unexpected tool ${name}`);
+    }),
+    capabilities: async () => ({ effectKey: true, statusLine: true, takeIds: true }),
+  });
+  let now = 0;
+  const inbound = supervisorToodoChat({ chat: () => chat, enqueue: (id) => { journal.push(id); }, attachmentDir: dir(), now: () => now, pollMs: 1, log: () => {} });
+  await inbound.tick();
+  expect(calls.filter(([name]) => name.startsWith("take_"))).toEqual([["take_pending", { ids: [4] }], ["take_deleted_chat", { ids: [7] }]]);
+  expect(journal).toEqual(["toodo-chat:4", "toodo-chat:7:delete"]);
+  expect(pending.map((m) => m.id)).toEqual([5]);
+  // The next safety poll is due.
+  now = 1;
+  await inbound.tick();
+  expect(journal).toEqual(["toodo-chat:4", "toodo-chat:7:delete", "toodo-chat:5"]);
+  expect(pending).toEqual([]);
+});
+
+test("a keyed reply sends effect_key and reports a replay; statusLine writes only the status fields", async () => {
+  const calls: [string, unknown][] = [];
+  let replay = false;
+  const chat = new ToodoChat(mcp(async (name: string, args: unknown) => {
+    calls.push([name, args]);
+    return name === "reply_in_chat" ? { ...message(11, "answer", 9), ...(replay ? { replayed: true } : {}) } : {};
+  }));
+  const first = await chat.reply(parseToodoRef("toodo:thread/9"), "answer", [4], [], [], false, undefined, "c-answer:h:9:4:r1");
+  expect(first.replayed).toBeUndefined();
+  replay = true;
+  expect((await chat.reply(parseToodoRef("toodo:thread/9"), "answer", [4], [], [], false, undefined, "c-answer:h:9:4:r1")).replayed).toBe(true);
+  expect(calls[0]).toEqual(["reply_in_chat", { body: "answer", thread_id: 9, handles: [4], effect_key: "c-answer:h:9:4:r1" }]);
+  await chat.statusLine(9, " reading the brief ", "lane:blog-1", 3);
+  expect(calls.at(-1)).toEqual(["update_thread", { id: 9, status_line: "reading the brief", status_source: "lane:blog-1", status_version: 3 }]);
+  // A connection without the probe reports no capability.
+  expect(await chat.capabilities()).toEqual({ effectKey: false, statusLine: false, takeIds: false });
+});
+
 test("the typing dots are set at the place the reply goes", async () => {
   const calls: unknown[] = [];
   const chat = new ToodoChat(mcp(async (name: string, args: unknown) => { calls.push([name, args]); return { typing: true }; }));

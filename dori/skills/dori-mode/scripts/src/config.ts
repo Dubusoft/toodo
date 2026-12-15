@@ -245,6 +245,16 @@ export type DoriConfig = {
    * or empty: none.
    */
   readonly reportQuietLanes: readonly string[];
+  /**
+   * Lane key patterns (as `reportQuietLanes`) whose lanes, launched while the Toodo server and the lane's runner support
+   * it, answer the owner's messages in their task threads themselves (`lane.conversation`, lane-conversation.ts). Read
+   * only at launch: editing it never changes a running lane. Absent or empty: none.
+   */
+  readonly laneConversation: readonly string[];
+  /** How long a conversation lane has to acknowledge an owner question before the lead takes it (ms, finite, positive). */
+  readonly laneQuestionAckMs: number;
+  /** How long a conversation lane has, after acknowledging, to answer an owner question before the lead takes it (ms). */
+  readonly laneQuestionAnswerMs: number;
 };
 
 export type ReviewConfig = { readonly repos?: readonly string[] };
@@ -307,6 +317,9 @@ export const defaultConfig = (home = homedir(), root: Pick<ToodoRoot, "state" | 
   autopilot: DEFAULT_AUTOPILOT,
   autoReport: "all",
   reportQuietLanes: [],
+  laneConversation: [],
+  laneQuestionAckMs: 120_000,
+  laneQuestionAnswerMs: 300_000,
 });
 
 /** The one-line instruction that lanes write their reports and todo items in the owner's language; "" when none is configured. */
@@ -347,17 +360,27 @@ const autoReport = (raw: unknown): AutoReportScope => {
 
 const QUIET_PATTERN = /^[\w.*-]+$/;
 
-/** The config's `reportQuietLanes`, trimmed, blanks dropped; throws TypeError unless absent or an array of lane key patterns. */
-const reportQuietLanes = (raw: unknown): readonly string[] => {
+/** A lane key pattern list (`reportQuietLanes`, `laneConversation`), trimmed, blanks dropped; throws TypeError unless absent or an array of lane key patterns. */
+const laneKeyPatterns = (name: string, raw: unknown): readonly string[] => {
   if (raw == null) return [];
   const patterns = Array.isArray(raw) && raw.every((p) => typeof p === "string") ? (raw as string[]).map((p) => p.trim()).filter(Boolean) : undefined;
-  if (!patterns || patterns.some((p) => !QUIET_PATTERN.test(p))) throw new TypeError(`reportQuietLanes must be an array of lane key patterns such as "blog-draft-*", not ${JSON.stringify(raw)}`);
+  if (!patterns || patterns.some((p) => !QUIET_PATTERN.test(p))) throw new TypeError(`${name} must be an array of lane key patterns such as "blog-draft-*", not ${JSON.stringify(raw)}`);
   return patterns;
 };
 
+/** Whether one of `patterns` (`*` matches any run of characters) names lane `key`. */
+export const laneKeyMatches = (patterns: readonly string[], key: string): boolean =>
+  patterns.some((pattern) => new RegExp(`^${pattern.replace(/\./g, "\\.").replace(/\*/g, ".*")}$`).test(key));
+
 /** Whether config `reportQuietLanes` names lane `key`: the lane posts its own results, so its claim is reported quietly. */
-export const reportQuietLane = (config: Pick<DoriConfig, "reportQuietLanes">, key: string): boolean =>
-  config.reportQuietLanes.some((pattern) => new RegExp(`^${pattern.replace(/\./g, "\\.").replace(/\*/g, ".*")}$`).test(key));
+export const reportQuietLane = (config: Pick<DoriConfig, "reportQuietLanes">, key: string): boolean => laneKeyMatches(config.reportQuietLanes, key);
+
+/** A duration in ms; absent is `fallback`. Throws TypeError unless a finite positive number. */
+const positiveMs = (name: string, raw: unknown, fallback: number): number => {
+  if (raw == null) return fallback;
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) throw new TypeError(`${name} must be a finite positive number of milliseconds, not ${JSON.stringify(raw)}`);
+  return raw;
+};
 
 /** The config's `laneRules`, whitespace collapsed, blanks dropped; throws TypeError unless absent or an array of strings. */
 const laneRules = (raw: unknown): readonly string[] => {
@@ -510,7 +533,7 @@ export const CONFIG_FILE_KEYS = [
   "stateDir", "leadCwd", "worktreeRoot", "agentCommand", "defaultModel", "leadModel", "leadThinking",
   "leadArgs", "githubIssueAuthors", "ownerLanguage", "displayTimeZone", "laneRules", "laneSandbox", "guardMachines",
   "runners", "secretCommands", "placement", "hooks", "ciMergeBase", "ignorePanes", "autopilot", "review",
-  "memoryLimits", "autoReport", "reportQuietLanes",
+  "memoryLimits", "autoReport", "reportQuietLanes", "laneConversation", "laneQuestionAckMs", "laneQuestionAnswerMs",
 ] as const;
 
 /** The config's `displayTimeZone`, trimmed; absent or blank is UTC. Throws TypeError unless it is a zone name `Intl` knows. */
@@ -580,7 +603,10 @@ export const loadConfig = async (path = configPath(), home = homedir()): Promise
     laneRules: laneRules(raw.laneRules),
     review: reviewConfig(raw.review),
     autoReport: autoReport(raw.autoReport),
-    reportQuietLanes: reportQuietLanes(raw.reportQuietLanes),
+    reportQuietLanes: laneKeyPatterns("reportQuietLanes", raw.reportQuietLanes),
+    laneConversation: laneKeyPatterns("laneConversation", raw.laneConversation),
+    laneQuestionAckMs: positiveMs("laneQuestionAckMs", raw.laneQuestionAckMs, base.laneQuestionAckMs),
+    laneQuestionAnswerMs: positiveMs("laneQuestionAnswerMs", raw.laneQuestionAnswerMs, base.laneQuestionAnswerMs),
     memoryLimits: memoryLimits(raw.memoryLimits),
     secretCommands: secretCommands(raw.secretCommands),
     displayTimeZone: displayTimeZone(raw.displayTimeZone),
