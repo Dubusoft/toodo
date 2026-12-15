@@ -12,7 +12,7 @@ import { isReportKind } from "./report-kinds.ts";
 import { laneSecretExec, SECRET_NAMES_ENV, type ExecGrant } from "./lane-secret-exec.ts";
 import { realClock, run as realRun, type Clock, type Runner } from "../run.ts";
 import { SECRET_NAME } from "../secret-name.ts";
-import { shellQuote } from "../line-text.ts";
+import { realUnicode, shellQuote } from "../line-text.ts";
 import type { Connector, Transport } from "./transport.ts";
 
 /**
@@ -361,6 +361,15 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
     deps.err(`LANE_PERMISSION_DENIED lane ${own || "(none)"} may report only for itself, not ${key}`);
     return 1;
   }
+  // A lane that shell-quotes its text with a JSON encoder (Python's json.dumps) passes each non-ASCII letter as a literal
+  // \uXXXX; restore the letters here so the stored report, the task's notes and the chat read them. An interview's --doc
+  // is a path and keeps its text.
+  const { values } = parsed;
+  for (const name of ["text", "evidence", "reason", "waiting", ...(isInterview ? [] : ["doc"] as const)] as const) {
+    const value = values[name];
+    if (value !== undefined) values[name] = realUnicode(value);
+  }
+  if (values.option) values.option = values.option.map(realUnicode);
   if (isInterview) {
     const { doc, answer, ...others } = parsed.values;
     if (!doc || Object.values(others).some((v) => v !== undefined)) { deps.err("usage: dori report <key> interview --doc <path> [--answer dN=K|dN=@TOKEN] (no other options)"); return 2; }
