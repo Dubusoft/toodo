@@ -1,9 +1,11 @@
 import { type Clock, doriBun } from "../run.ts";
+import { LAUNCH_ENV_SECRETS } from "./lane-cli.ts";
 import { backoffMs, RECONNECT_MAX_MS } from "./transport.ts";
 
 /**
  * The local runner as a child process of `supervise` (design 0.1 (c), section 4). `startLocalRunner` spawns
- * `dori runner serve` with the lane-mode variable removed from its environment (so the runner is never in lane mode),
+ * `dori runner serve` with the lane-mode variable and the withheld names removed from its environment (so the runner is
+ * never in lane mode and its lanes never inherit the lead's secrets),
  * restarts it whenever it exits with transport.ts `backoffMs` (1 s doubling to 60 s, with jitter; a child that stayed up
  * for RECONNECT_MAX_MS starts again from the first step), and kills it when `signal` aborts: SIGTERM, up to
  * LOCAL_STOP_GRACE_MS for it to exit, then SIGKILL. `restart()` (the liveness monitor's restart for `local`) stops the
@@ -16,6 +18,11 @@ import { backoffMs, RECONNECT_MAX_MS } from "./transport.ts";
 export const LOCAL_STOP_GRACE_MS = 10_000;
 /** The variable that puts `dori` into lane mode; the runner child never inherits them. */
 export const LANE_MODE_ENV = ["DORI_LANE_KEY"] as const;
+/**
+ * The variable that carries the withheld names (comma-separated, never values) to the runner child: its lane launch
+ * lines unset them, in case hc gives a lane terminal the environment of its core, which the lead started with them.
+ */
+export const LANE_WITHHELD_ENV = "DORI_LANE_WITHHELD_ENV";
 
 export type ChildProcess = { readonly pid: number; readonly exited: Promise<number>; kill(sig: "SIGTERM" | "SIGKILL"): void };
 
@@ -23,6 +30,8 @@ export type LocalChildDeps = {
   readonly spawn: (argv: readonly string[], env: Record<string, string>) => ChildProcess;
   readonly argv: readonly string[];
   readonly env: Record<string, string>;
+  /** Names to keep out of the child's environment (the env file's entries); LAUNCH_ENV_SECRETS are never withheld. */
+  readonly withheld?: readonly string[];
   readonly clock: Clock;
   readonly log: (line: string) => void;
   readonly random?: () => number;
@@ -39,12 +48,20 @@ export const spawnProcess: LocalChildDeps["spawn"] = (argv, env) => {
   return { pid: proc.pid, exited: proc.exited, kill: (sig) => { proc.kill(sig); } };
 };
 
-/** `env` without the lane-mode variable. */
-export const childEnv = (env: Readonly<Record<string, string>>): Record<string, string> =>
-  Object.fromEntries(Object.entries(env).filter(([name]) => !(LANE_MODE_ENV as readonly string[]).includes(name)));
+/**
+ * `env` without the lane-mode variable and the `withheld` names, except LAUNCH_ENV_SECRETS, which the runner and its
+ * lanes may have. When any name is withheld, LANE_WITHHELD_ENV lists them so the runner's launch lines unset them too.
+ */
+export const childEnv = (env: Readonly<Record<string, string>>, withheld: readonly string[] = []): Record<string, string> => {
+  const dropped = withheld.filter((name) => !(LAUNCH_ENV_SECRETS as readonly string[]).includes(name));
+  const out = Object.fromEntries(Object.entries(env).filter(([name]) =>
+    !(LANE_MODE_ENV as readonly string[]).includes(name) && !dropped.includes(name)));
+  if (dropped.length > 0) out[LANE_WITHHELD_ENV] = dropped.join(",");
+  return out;
+};
 
 export const startLocalRunner = (deps: LocalChildDeps, signal: AbortSignal): LocalChild => {
-  const env = childEnv(deps.env);
+  const env = childEnv(deps.env, deps.withheld);
   let current: ChildProcess | undefined;
   let stopped = false;
   let immediate = false;

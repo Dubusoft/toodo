@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { envFileNames, envFilePath } from "./credentials.ts";
 import { addKnownSecrets } from "./redact.ts";
 import { SecretStore } from "./secret-store.ts";
 import { ToodoClient } from "./toodo-client.ts";
@@ -239,10 +240,13 @@ export class SupervisorRunners {
       // The lead's `dori` CLI reaches the runners through this process: <runnerDir>/sock/cli next to the control socket.
       this.relayListener = listenUnix(cliSocketPath(runnerDir));
       this.stopRelay = serveCliRelay(this.relayListener, hub.calls, (line) => { console.error(line); });
-      // The local runner: `dori runner serve` as this process's child, restarted with backoff, stopped with it.
+      // The local runner: `dori runner serve` as this process's child, restarted with backoff, stopped with it. It
+      // gets none of the env file's entries this process loaded for the lead (but GH_TOKEN and GITHUB_TOKEN), so its
+      // lanes never inherit them.
       const child = this.localRunner = startLocalRunner({
         spawn: spawnRunner ?? spawnProcess, argv: localRunnerArgv(join(import.meta.dir, "cli.ts")),
         env: Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined)),
+        withheld: envFileNames(envFilePath(process.env.HOME || homedir())),
         clock: deps.clock, log: (line) => { console.log(line); },
       }, signal);
       // Resume after successfully processed events; an upgrade with no cursor reads the retained journal once.
