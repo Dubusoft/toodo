@@ -80,6 +80,10 @@ export const checkLaneReportText = (key: string, text: string, evidence?: string
 /** `home`: the reference was written `~/...`; `path` is its expansion against the lead's home, the range covers the `~/` text. */
 export type BriefPath = { readonly start: number; readonly end: number; readonly path: string; readonly home?: true };
 export const briefBody = (text: string): string => text.split(FILE_FOOTER_HEADING, 1)[0]!;
+const globComponent = (component: string): boolean => /[*?]|\[[^\]]+\]/.test(component);
+const slashPath = (path: string): string => sep === "\\" ? path.replaceAll("\\", "/") : path;
+/** A glob names optional lane inputs rather than a required literal path. */
+export const isGlobPath = (path: string): boolean => slashPath(path).split("/").some(globComponent);
 /**
  * Ranges are UTF-16 indices, deliberately independent of Markdown rendering. A `~/` path is the lead's home as a lead
  * writes it (`~/.dori/research/<key>/report.md`), so it is expanded here; on a remote lane it would name another machine.
@@ -92,6 +96,8 @@ export const scanBriefPaths = (text: string, platform: NodeJS.Platform = process
     : { start, end: start + source.length, path: source };
   const out: BriefPath[] = [];
   const suffix = /(?::\d+(?::\d+)?|#L\d+(?:-L\d+)?)$/;
+  const terminator = /[\s'"`<>()\[\]{};]/;
+  const characterClass = /^\[[^\s'"`<>()\[\]{};/]+\]/;
   for (let i = 0; i < body.length;) {
     const c = body[i]!;
     const endQuote = c === "<" ? ">" : c;
@@ -118,7 +124,14 @@ export const scanBriefPaths = (text: string, platform: NodeJS.Platform = process
     const boundary = i === 0 || /[\s([{=]/.test(prev!) || (prev === ":" && !/[A-Za-z][A-Za-z0-9+.-]*:$/.test(body.slice(0, i)));
     if (boundary && (native(body.slice(i)) || body.startsWith("~/", i))) {
       let end = i;
-      while (end < body.length && !/[\s'"`<>()\[\]{};]/.test(body[end]!)) end++;
+      while (end < body.length) {
+        const ch = body[end]!;
+        if (!terminator.test(ch)) { end++; continue; }
+        // A complete class belongs to the path; a bare bracket still delimits Markdown text.
+        const match = ch === "[" ? characterClass.exec(body.slice(end)) : null;
+        if (!match) break;
+        end += match[0].length;
+      }
       const path = body.slice(i, end).replace(/[.,!?]+$/, "").replace(suffix, "");
       // A path cut by a placeholder (`~/.dori/research/<key>/report.md`, `/x/{name}`) is a template, not its parent directory.
       if (path && !"<{".includes(body[end] ?? " ")) out.push(found(i, path));
@@ -128,10 +141,11 @@ export const scanBriefPaths = (text: string, platform: NodeJS.Platform = process
   return out;
 };
 
-/** Brief references under an attachment root that do not exist: a launch would leave them literal, so the lane starts without them. */
+/** Missing literal references under attachment roots can hold an autopilot launch; optional globs never do. */
 export const missingLaneFiles = (stateDir: string, briefText: string): string[] => {
   const roots = LEAD_ATTACHMENT_ROOTS(stateDir).map((root) => resolve(root));
-  return [...new Set(scanBriefPaths(briefText).map((o) => resolve(o.path)))]
+  return [...new Set(scanBriefPaths(briefText)
+    .filter((o) => !isGlobPath(briefText.slice(o.start, o.end))).map((o) => resolve(o.path)))]
     .filter((path) => roots.some((root) => inside(root, path)) && !existsSync(path));
 };
 
@@ -186,7 +200,24 @@ export const prepareLaneBrief = (input: {
     const info = readSddl(path);
     return info.reparseTag !== undefined ? "reparse-point" : evaluateSddl(info.sddl, currentUserSid()) ? "owner-or-acl" : undefined;
   });
+  const inspect = (base: string, path: string, glob = false): string | undefined => {
+    let cursor = base;
+    for (const component of relative(base, path).split(sep).filter(Boolean)) {
+      cursor = join(cursor, component);
+      try {
+        if (stat(cursor).isSymbolicLink()) unsafe(cursor, "symlink");
+        const reason = security(cursor); if (reason) unsafe(cursor, reason);
+      } catch (e) {
+        if (codeOf(e) === "ENOENT" || (glob && codeOf(e) === "ENOTDIR")) return cursor;
+        if (e instanceof LaneFileError) throw e;
+        throw new LaneFileError("LANE_FILE_READ_FAILED", key,
+          `cannot read attachment ${JSON.stringify(path)}; make it readable or remove its reference and launch again`);
+      }
+    }
+  };
   const source = new Map<string, string>();
+  const globs = new Map<BriefPath, { base: string; root: string; spelling: string; end: number; matches: Map<string, string> }>();
+  const pinned = (real: string): boolean => !input.allowed || input.allowed.some((a) => inside(a, real));
   const notes: string[] = [], noted = new Set<string>();
   const note = (path: string, why: string): void => {
     if (noted.has(path)) return;
@@ -195,16 +226,57 @@ export const prepareLaneBrief = (input: {
   };
   const occurrences = scanBriefPaths(briefText, process.platform, input.home);
   for (const occurrence of occurrences) {
-    const path = resolve(occurrence.path);
+    const spelling = briefText.slice(occurrence.start, occurrence.end);
+    const components = slashPath(spelling).split("/");
+    const first = components.findIndex(globComponent);
+    const prefix = first > 0 ? components.slice(0, first).join("/") : "";
+    const glob = first !== -1;
+    const path = !glob ? resolve(occurrence.path) : occurrence.home
+      ? resolve(input.home ?? homedir(), prefix.slice(2)) : resolve(`${prefix}/`);
     const root = roots.find((r) => inside(r.path, path) || (r.real !== undefined && inside(r.real, path)));
     if (!root) {
       // A `~/` path outside the roots may mean the lane machine's own home (`~/.zshrc`): ordinary text, never a note.
-      if (occurrence.home) continue;
+      if (occurrence.home || glob) continue;
       // Metadata only: do not resolve, open, enumerate, or charge outside-root paths.
       try { stat(path); if (!noted.has(occurrence.path)) { noted.add(occurrence.path); notes.push(`LANE_FILE_NOT_SHIPPED ${key}: ${JSON.stringify(occurrence.path)} is outside the attachment roots and stays literal`); } } catch {}
       continue;
     }
-    const pinned = (real: string): boolean => !input.allowed || input.allowed.some((a) => inside(a, real));
+    if (glob) {
+      const noMatch = (): void => note(spelling, "matches no file");
+      const pattern = components.slice(first);
+      // Do not let a pattern climb above its staged group or enumerate above its static base.
+      if (!root.real || !prefix || pattern.includes("..")) { noMatch(); continue; }
+      const anchor = inside(root.path, path) ? root.path : root.real;
+      const canScan = (base: string): boolean => pinned(base) || !!input.allowed?.some((a) => inside(base, a));
+      if (!canScan(join(root.real, relative(anchor, path)))) { noMatch(); continue; }
+      if (bytes(spelling) > FILE_LIMITS.sourcePathBytes) {
+        note(spelling, `was not attached (sourcePathBytes is ${bytes(spelling)}, above ${FILE_LIMITS.sourcePathBytes})`);
+        continue;
+      }
+      if (inspect(anchor, path, true)) { noMatch(); continue; }
+      const base = realpathSync(path);
+      if (!inside(root.real, base)) unsafe(path, "outside-root");
+      if (!canScan(base)) { noMatch(); continue; }
+      let paths: string[];
+      try {
+        paths = [...new Bun.Glob(pattern.join("/")).scanSync({
+          cwd: base, absolute: true, dot: false, onlyFiles: false, followSymlinks: false,
+        })];
+      } catch { noMatch(); continue; }
+      const matches = new Map<string, string>();
+      for (const match of paths) {
+        const candidate = resolve(match);
+        if (candidate === base || !inside(base, candidate)) continue;
+        let real: string;
+        try { real = realpathSync(candidate); }
+        catch (e) { if (codeOf(e) === "ENOENT" || codeOf(e) === "ENOTDIR") continue; throw e; }
+        if (inside(root.real, real) && pinned(real) && !inspect(base, candidate, true)) matches.set(candidate, real);
+      }
+      if (matches.size === 0) { noMatch(); continue; }
+      // Only the static prefix is replaced; the runner keeps the glob against the staged directory layout.
+      globs.set(occurrence, { base, root: root.real, spelling, end: occurrence.start + prefix.length, matches });
+      continue;
+    }
     const notPinned = (): void => note(occurrence.path, "was not attached at launch");
     const missingNote = (why: string): void => note(occurrence.path, why);
     const rootReal = root.real;
@@ -219,16 +291,8 @@ export const prepareLaneBrief = (input: {
     if (path === root.path || path === rootReal) { missingNote("is an attachment root itself, not a file or directory under it"); continue; }
     if (bytes(occurrence.path) > FILE_LIMITS.sourcePathBytes) { missingNote(`was not attached (sourcePathBytes is ${bytes(occurrence.path)}, above ${FILE_LIMITS.sourcePathBytes})`); continue; }
     const base = inside(root.path, path) ? root.path : rootReal;
-    let cursor = base, missing = false;
-    for (const component of relative(base, path).split(sep).filter(Boolean)) {
-      cursor = join(cursor, component);
-      try {
-        if (stat(cursor).isSymbolicLink()) unsafe(cursor, "symlink");
-        const reason = security(cursor); if (reason) unsafe(cursor, reason);
-      }
-      catch (e) { if (codeOf(e) === "ENOENT") { missing = true; break; } if (e instanceof LaneFileError) throw e; throw new LaneFileError("LANE_FILE_READ_FAILED", key, `cannot read attachment ${JSON.stringify(path)}; make it readable or remove its reference and launch again`); }
-    }
-    if (missing) { missingNote(`does not exist (no ${JSON.stringify(cursor)})`); continue; }
+    const missing = inspect(base, path);
+    if (missing) { missingNote(`does not exist (no ${JSON.stringify(missing)})`); continue; }
     const real = realpathSync(path);
     if (!inside(rootReal, real)) unsafe(path, "outside-root");
     if (!pinned(real)) { notPinned(); continue; }
@@ -265,31 +329,74 @@ export const prepareLaneBrief = (input: {
     } else unsafe(path, "special-file");
   };
   const shipped: string[] = [], skipped: string[] = [];
+  const globTargets = new Map<BriefPath, { start: number; end: number; target: string }>();
+  const shipGroup = (ship: () => void): string | undefined => {
+    const before = { directories: [...directories], files: files.length, total };
+    try { ship(); }
+    catch (e) {
+      // Over a cap, this group stays literal; safety and read failures still refuse the launch.
+      if (!(e instanceof LaneFileError) || !SOFT_LIMITS.has(e.code)) throw e;
+      directories.clear(); for (const d of before.directories) directories.add(d);
+      files.length = before.files; total = before.total;
+      return `was not attached (${e.message.slice(e.message.indexOf(": ") + 2).split("; ")[0]})`;
+    }
+  };
   try {
     top.forEach((path, i) => {
       const group = `r${String(i).padStart(4, "0")}`, target = `${group}/${basename(path)}`;
-      const before = { directories: [...directories], files: files.length, total };
-      try {
+      const why = shipGroup(() => {
         directories.add(group);
         walk(path, target, path);
-      } catch (e) {
-        // Over a cap, this reference alone stays literal and the launch goes on; safety and read failures still refuse it.
-        if (!(e instanceof LaneFileError) || !SOFT_LIMITS.has(e.code)) throw e;
-        directories.clear(); for (const d of before.directories) directories.add(d);
-        files.length = before.files; total = before.total;
-        const why = `was not attached (${e.message.slice(e.message.indexOf(": ") + 2).split("; ")[0]})`;
+      });
+      if (why) {
         for (const o of occurrences) { const real = source.get(o.path); if (real && inside(path, real) && !skipped.includes(o.path)) { skipped.push(o.path); note(o.path, why); } }
         return;
       }
       shipped.push(path);
       for (const child of unique.filter((p) => inside(path, p))) targets.set(child, [target, relative(path, child).split(sep).join("/")].filter(Boolean).join("/"));
     });
+    let nextGroup = top.length;
+    for (const [occurrence, { base, root, spelling, end, matches }] of globs) {
+      const group = `r${String(nextGroup++).padStart(4, "0")}`;
+      const paths = [...matches.keys()].sort(compare).filter((path) => {
+        for (let parent = dirname(path); parent !== base; parent = dirname(parent)) {
+          if (matches.has(parent)) return false;
+        }
+        return true;
+      });
+      const sources: string[] = [];
+      const why = shipGroup(() => {
+        for (const path of paths) {
+          const parts = relative(base, path).split(sep);
+          let parent = group;
+          for (const component of ["", ...parts.slice(0, -1)]) {
+            if (component) parent += `/${component}`;
+            directories.add(parent); limit(key, "directories", directories.size);
+          }
+          const real = matches.get(path)!;
+          walk(real, `${group}/${parts.join("/")}`, root);
+          sources.push(real);
+        }
+      });
+      if (why) {
+        if (!skipped.includes(spelling)) skipped.push(spelling);
+        note(spelling, why);
+        continue;
+      }
+      shipped.push(...sources);
+      globTargets.set(occurrence, { start: occurrence.start, end, target: group });
+    }
   } catch (e) {
     if (e instanceof LaneFileError) throw e;
     if (e instanceof Error && e.message === "changed") throw new LaneFileError("LANE_FILE_CHANGED", key, `attachment ${JSON.stringify(current)} changed while being read; finish writing it and launch again`);
     throw new LaneFileError("LANE_FILE_READ_FAILED", key, `cannot read attachment ${JSON.stringify(current)}; make it readable or remove its reference and launch again`);
   }
-  const references = occurrences.flatMap((o) => { const real = source.get(o.path), target = real && targets.get(real); return target ? [{ start: o.start, end: o.end, target }] : []; });
+  const references = occurrences.flatMap((o) => {
+    const glob = globTargets.get(o);
+    if (glob) return [glob];
+    const real = source.get(o.path), target = real && targets.get(real);
+    return target ? [{ start: o.start, end: o.end, target }] : [];
+  });
   limit(key, "references", references.length);
   const tree = { directories: [...directories].sort(compare), files: files.sort((a, b) => compare(a.path, b.path)) };
   validateLaneTree(key, tree);
