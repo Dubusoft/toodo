@@ -74,6 +74,8 @@ export type Lane = {
    * gets its reservation's task id here. Absent: no task was named (or the lane predates the field).
    */
   readonly task?: number;
+  /** An internal lane's link to the task of the lane it works for (a positive integer); it reads Toodo through that task. */
+  readonly parentTask?: number;
   /**
    * The task was opened for this lane at its launch (launched without one, the Toodo chat on: lane-toodo.ts linkLaneTask),
    * so it stands for the lane alone and the lane's close completes it even with no PR (done-flow.ts finishClosedTask).

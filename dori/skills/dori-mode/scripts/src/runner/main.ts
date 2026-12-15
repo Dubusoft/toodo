@@ -10,7 +10,8 @@ import { connectLaneSocket, LANE_SOCKET_DIR, laneSocketPath, type LaneSocketLane
 import { laneRepoOf, maskStoreSecrets, ruleMatches, secretGranter } from "./secret-grant.ts";
 import { hostCommandRouter, remoteSecretGranter, remoteSecretRunner, remoteToodoReader } from "./remote-secrets.ts";
 import { ToodoClient } from "../toodo-client.ts";
-import { laneToodoReader } from "../toodo-lane-read.ts";
+import { laneToodoReader, registryTaskOf } from "../toodo-lane-read.ts";
+import { Registry } from "../registry.ts";
 import { builtInTunables } from "../tunables.ts";
 import { secretCommandRunner } from "./secret-run.ts";
 import { SecretStore } from "../secret-store.ts";
@@ -478,7 +479,12 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
         secretRun: (key, op) => runOp(key, op),
         secrets: secretGranter({ store: secretStore, onGranted: addKnownSecrets }),
         // The local runner is on the supervisor host: it reads Toodo itself with the supervisor's token.
-        toodoRead: laneToodoReader({ client: () => new ToodoClient(builtInTunables().toodoEvents), log }),
+        // A lane's task comes from the supervisor's lane registry on this same host.
+        toodoRead: laneToodoReader({
+          client: () => new ToodoClient(builtInTunables().toodoEvents),
+          taskOf: async (key) => registryTaskOf(new Registry((await loadConfig()).stateDir))(key),
+          log,
+        }),
       };
       // Store values are masked in this runner's output from the start, not only once a lane asked for them.
       void maskStoreSecrets(secretStore, replaceKnownSecrets, log);
