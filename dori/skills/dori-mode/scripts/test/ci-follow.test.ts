@@ -9,7 +9,6 @@ import { loadConfig } from "../src/config.ts";
 import type { FlowDeps } from "../src/done-flow.ts";
 import { eventClass } from "../src/event-policy.ts";
 import type { OpenPull } from "../src/github-events.ts";
-import { briefIssue, LaunchError } from "../src/launch.ts";
 import { ackLaneMessage, LaneMessageError } from "../src/lane-messages.ts";
 import { type Lane, takeoverReleased } from "../src/registry.ts";
 import type { ReviewReceipt } from "../src/review-receipt.ts";
@@ -606,13 +605,6 @@ test("mergeability GitHub never computes is read MERGEABILITY_READS times, then 
   expect(merges).toEqual(["7"]);
   expect(eightViews).toBe(MERGEABILITY_READS);
   expect(pauses).toHaveLength(MERGEABILITY_READS - 1);
-});
-
-test("a brief's issue: line binds the lane to a GitHub issue; a malformed one refuses the launch", () => {
-  expect(briefIssue("# Task\nissue: acme/app#5\n")).toBe("acme/app#5");
-  expect(briefIssue("- `issue: acme/app#5`")).toBe("acme/app#5");
-  expect(briefIssue("Background: the issue: see below")).toBeUndefined();
-  expect(() => briefIssue("issue: #5")).toThrow(LaunchError);
 });
 
 test("an issue-bound lane's issue is closed with one comment once its PR is merged into dev, even after the lane closed; later polls and a restart close nothing more", async () => {

@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { laneTaskId, laneToodoReader, laneToodoRequest, type LaneToodoResult, registryTaskOf } from "../src/toodo-lane-read.ts";
+import { laneToodoReader, laneToodoRequest, type LaneToodoResult, registryTaskOf } from "../src/toodo-lane-read.ts";
 import { fakeToodo } from "./support/fake-toodo.ts";
 
 const dirs: string[] = [];
@@ -24,7 +24,7 @@ const json = (result: LaneToodoResult): Record<string, unknown> => {
 };
 
 test("get without an id shows the lane's own task with its dependencies and related tasks", async () => {
-  const s = setup();
+  const s = setup(async () => 10);
   const value = json(await s.read("ap-10-1", { op: "get" }));
   expect((value.task as { id: number }).id).toBe(10);
   expect(value.dependsOn).toEqual([{ id: 11, workspaceId: 1, title: "Prerequisite", status: "done", resolution: "merged", dependsOn: [] }]);
@@ -32,7 +32,7 @@ test("get without an id shows the lane's own task with its dependencies and rela
 });
 
 test("a lane reads a related task in another workspace and a task of its own workspace, whose out-of-scope link shows only its id", async () => {
-  const s = setup();
+  const s = setup(async () => 10);
   expect((json(await s.read("ap-10-1", { op: "get", id: 20 })).task as { id: number }).id).toBe(20);
   const sibling = json(await s.read("ap-10-1", { op: "get", id: 12 }));
   expect((sibling.task as { id: number }).id).toBe(12);
@@ -40,7 +40,7 @@ test("a lane reads a related task in another workspace and a task of its own wor
 });
 
 test("a task of another workspace that is not linked to the lane's task is refused", async () => {
-  const s = setup();
+  const s = setup(async () => 10);
   const result = await s.read("ap-10-1", { op: "get", id: 30 });
   expect(result).toMatchObject({ ok: false, code: "TOODO_LANE_OUT_OF_SCOPE" });
   expect(s.logs).toContain("TOODO_LANE_READ_DENIED lane=ap-10-1 op=get code=TOODO_LANE_OUT_OF_SCOPE");
@@ -48,7 +48,7 @@ test("a task of another workspace that is not linked to the lane's task is refus
 });
 
 test("search and guidelines stay in the lane task's workspace", async () => {
-  const s = setup();
+  const s = setup(async () => 10);
   const found = json(await s.read("ap-10-1", { op: "search", query: "ALPHA" }));
   expect((found.tasks as { id: number }[]).map((t) => t.id)).toEqual([12, 10]);
   expect(found.more).toBe(false);
@@ -62,19 +62,21 @@ test("a lane without a task reads nothing, and only read commands ever reach too
   const s = setup();
   expect(await s.read("search-api", { op: "get" })).toMatchObject({ ok: false, code: "TOODO_LANE_NO_TASK" });
   expect(await s.read("ap-77-1", { op: "get" })).toMatchObject({ ok: false, code: "TOODO_LANE_NO_TASK" });
-  for (const request of [{ op: "get" }, { op: "get", id: 20 }, { op: "search", query: "x" }, { op: "guidelines" }] as const) await s.read("ap-10-1", request);
-  expect(new Set(s.toodo.paths)).toEqual(new Set(["/api/rpc/get_task", "/api/rpc/list_task_relations", "/api/rpc/list_tasks", "/api/rpc/list_guidelines"]));
+  expect(s.toodo.paths).toEqual([]);
+  const tasked = setup(async () => 10);
+  for (const request of [{ op: "get" }, { op: "get", id: 20 }, { op: "search", query: "x" }, { op: "guidelines" }] as const) await tasked.read("ap-10-1", request);
+  expect(new Set(tasked.toodo.paths)).toEqual(new Set(["/api/rpc/get_task", "/api/rpc/list_task_relations", "/api/rpc/list_tasks", "/api/rpc/list_guidelines"]));
 });
 
-test("a lane reads through the task its registry record names, else its parentTask, else its ap- key", async () => {
+test("a lane reads through the task its registry record names, else its parentTask; an ap- key alone names no task", async () => {
   expect((json(await setup(async () => 10).read("plan-qa-1", { op: "get" })).task as { id: number }).id).toBe(10);
   const parent = setup(registryTaskOf({ read: async () => ({ parentTask: 10 }) }));
   expect((json(await parent.read("plan-qa-1", { op: "get" })).task as { id: number }).id).toBe(10);
-  expect((json(await setup().read("ap-10-1", { op: "get" })).task as { id: number }).id).toBe(10);
+  expect(await setup().read("ap-10-1", { op: "get" })).toMatchObject({ ok: false, code: "TOODO_LANE_NO_TASK" });
   expect((json(await setup(async () => 12).read("ap-10-1", { op: "get" })).task as { id: number }).id).toBe(12);
 });
 
-test("a lane with no recorded task and no ap- key reads nothing, and a recorded task keeps the scope", async () => {
+test("a lane with no recorded task reads nothing, and a recorded task keeps the scope", async () => {
   const none = await setup(registryTaskOf({ read: async () => null })).read("plan-qa-1", { op: "get" });
   expect(none).toMatchObject({ ok: false, code: "TOODO_LANE_NO_TASK" });
   expect(await setup(async () => 10).read("plan-qa-1", { op: "get", id: 30 })).toMatchObject({ ok: false, code: "TOODO_LANE_OUT_OF_SCOPE" });
@@ -82,7 +84,7 @@ test("a lane with no recorded task and no ap- key reads nothing, and a recorded 
     .toMatchObject({ ok: false, code: "TOODO_LANE_UNREADABLE", detail: "registry unreadable" });
 });
 
-test("only the three read requests parse, and only autopilot keys name a task", () => {
+test("only the three read requests parse", () => {
   expect(laneToodoRequest("get", undefined, undefined)).toEqual({ op: "get" });
   expect(laneToodoRequest("get", 12, undefined)).toEqual({ op: "get", id: 12 });
   expect(laneToodoRequest("search", undefined, "  x ")).toEqual({ op: "search", query: "x" });
@@ -91,7 +93,4 @@ test("only the three read requests parse, and only autopilot keys name a task", 
     ["search", undefined, " "], ["search", undefined, "x".repeat(201)], ["guidelines", 1, undefined]] as const) {
     expect(laneToodoRequest(op, id, query)).toBeUndefined();
   }
-  expect(laneTaskId("ap-1674-1")).toBe(1674);
-  expect(laneTaskId("ap-1674")).toBeUndefined();
-  expect(laneTaskId("review-ap-1674-1")).toBeUndefined();
 });

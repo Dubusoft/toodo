@@ -46,7 +46,6 @@ test("a manual start launches one sandboxed lane with no keywords or session, re
   expect(start?.session).toBeUndefined();
   const lane = await h.deps.registry.read(key);
   expect(lane).toMatchObject({ webManual: true, manualRequest: REQUEST, task: 42, done: "", pane: `w-${key}:p1` });
-  expect(lane?.taskCreated).toBeUndefined();
   expect(readFileSync(lane!.brief, "utf8")).toContain("Toodo task #42");
 });
 

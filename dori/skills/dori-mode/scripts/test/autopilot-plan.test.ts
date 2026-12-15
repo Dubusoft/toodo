@@ -5,7 +5,6 @@ import { join } from "node:path";
 
 import { DEFAULT_AUTOPILOT, type ToodoTask } from "../src/autopilot.ts";
 import { contractVersion, type Plan, planTask, snapshotGuidelines, taskContract, taskRepo, validBranch } from "../src/autopilot-plan.ts";
-import { briefDeliverable } from "../src/launch.ts";
 import type { RepoFacts } from "../src/repo-facts.ts";
 import { doneSyntaxErrors, parseSignal } from "../src/signals.ts";
 import { ToodoClient, type ToodoFetch, type ToodoGuideline, ToodoUnreadable } from "../src/toodo-client.ts";
@@ -118,7 +117,6 @@ test("a task with no repo anywhere runs repo-less: no branch, its report file as
     const { contract, brief } = ready(plan(task(1, { refs: ["owner:discord:c/m"] }), { workspaceRepository: ws, reportFile: REPORT }));
     expect(contract).toMatchObject({ repo: null, branch: null, base: "dev", done: `file "${REPORT}"` });
     expect(parseSignal(contract.done)).toEqual({ kind: "file", path: REPORT });
-    expect(briefDeliverable(brief)).toBe(true);
     expect(brief).toContain("DORI_LANE_OUT/report.md");
     expect(brief).not.toContain("PR을 연다");
   }

@@ -275,7 +275,7 @@ export const removeOne = (stateDir: string, id: string): void => {
 /** The lane fields a decision target is read from (a registry Lane fits). */
 export type TargetLane = {
   readonly key: string;
-  /** The Toodo task the lane was launched for (registry Lane.task); else read from an autopilot key (taskOfLane). */
+  /** The Toodo task the lane was launched for (registry Lane.task). */
   readonly task?: number;
   readonly runner?: string;
   readonly machine?: string;

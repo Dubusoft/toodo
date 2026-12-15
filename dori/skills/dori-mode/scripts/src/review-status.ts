@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { isRecord } from "./guards.ts";
 import { readJsonState } from "./durable-write.ts";
 import type { FlowDeps } from "./done-flow.ts";
-import { type DecisionContext, type DecisionSpec, openedLine, openOwnerDecision, refIds, taskOfLane } from "./owner-decisions.ts";
+import { type DecisionContext, type DecisionSpec, openedLine, openOwnerDecision, refIds } from "./owner-decisions.ts";
 import type { Lane } from "./registry.ts";
 import type { ReviewExemptions } from "./review-exempt.ts";
 import { reviewEnabledFor } from "./review-gate.ts";
@@ -67,7 +67,7 @@ export const reviewCapSpec = (r: ReviewJobRecord, cap: ReviewCap, pr: readonly R
   const s = r.job.snapshot;
   const findings = pr.filter((x) => x.receipt?.result.verdict === "findings").length;
   const last = pr.filter((x) => x.receipt).at(-1)?.receipt;
-  const task = taskOfLane(r.job.authorLaneKey);
+  const task = author?.task ?? author?.parentTask;
   const origin = author && author.thread !== "none" && refIds(author.thread) ? author.thread : undefined;
   return {
     question: `${s.repo}#${s.prNumber} 자동 리뷰 한도 도달 (${oneLine(cap.reason)}). 어떻게 할까요?`,
