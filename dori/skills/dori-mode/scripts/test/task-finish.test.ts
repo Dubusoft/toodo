@@ -232,7 +232,7 @@ test("a lane closing with no PR still warns when its task is open, concluded oth
 });
 
 test("a lane whose task was opened for it at launch, closed with no PR and no report, completes its task only with no manual criterion pending; a cancelled close leaves it to the lead", async () => {
-  const created: Lane = { ...lane, key: "p1chk-1-1", pane: undefined, runner: "local", taskCreated: true };
+  const created: Lane = { ...lane, key: "p1chk-1-1", pane: undefined, runner: "local", taskCreated: true, review: true };
   const finishCreated = async (task: Task, close: Parameters<typeof closeLane>[3]) => {
     const toodo = fakeToodo(task);
     stops.push(toodo.stop);
@@ -440,9 +440,9 @@ test("a repo-less lane whose installed review file says VERDICT: PASS is complet
  * Autopilot lane `ap-951-1` (Done = a PR from autopilot/951) claims done with no PR, with or without the `not-adopted.md`
  * and `report.md` its claim installs, and the claim settles five minutes later with the supervisor's finisher.
  */
-const settleNoPr = async (task: Task, conclusion?: string, report?: string) => {
-  reserveAutopilot();
-  const subject: Lane = { ...apLane, task: 951, done: "pr acme/app autopilot/951" };
+const settleNoPr = async (task: Task, conclusion?: string, report?: string, manual?: Lane) => {
+  if (!manual) reserveAutopilot();
+  const subject: Lane = manual ?? { ...apLane, task: 951, done: "pr acme/app autopilot/951" };
   // The research dir beside the state dir is shared by this file's tests: start from no installed files.
   const file = laneNotAdoptedFile(at(T0).config.stateDir, subject.key);
   rmSync(dirname(file), { recursive: true, force: true });
@@ -532,6 +532,63 @@ test("an autopilot lane that claims with no PR and no not-adopted conclusion is 
   expect(open?.closedAt).toBeUndefined();
   expect(calls).toEqual([]);
   expect(task.status).toBe("in_progress");
+});
+
+/** A manual task lane: launched with --task 951, no autopilot launch attempt, a repo Done whose PR was never opened. */
+const taskLane: Lane = { ...lane, key: "man-951-1", done: "pr acme/app task/951" };
+
+test("a manual task lane that finished with no PR and a report.md is accepted and its task is completed on that report", async () => {
+  const task = inProgress([manual(1)]);
+  const { announced, lines, lane: closed } = await settleNoPr(task, undefined, "# Report\n1. criterion 1 holds: done.\n", taskLane);
+  expect(announced[0]).toEndWith("| verified: pr=none sig=reported");
+  expect(lines.some((l) => l.startsWith("LANE_NOT_DONE "))).toBe(false);
+  expect(lines[0]).toBe("LANE_CLOSED man-951-1 closed seen-claim toodo=done");
+  expect(task.status).toBe("done");
+  expect(task.resolution).toBe("completed");
+  expect(closed?.receipt).toMatchObject({ reported: { report: laneReportFile(at(T0).config.stateDir, "man-951-1") } });
+});
+
+test("a manual task lane that concludes with not-adopted.md is accepted and its task is concluded not_adopted", async () => {
+  const task = inProgress([manual(1)]);
+  const { lines } = await settleNoPr(task, "# Not adopted\nnothing to change\n", undefined, taskLane);
+  expect(lines[0]).toBe("LANE_CLOSED man-951-1 closed seen-claim toodo=not-adopted");
+  expect(task.status).toBe("done");
+  expect(task.resolution).toBe("not_adopted");
+});
+
+test("a manual task lane with no PR and neither file is still objected to and its task is left alone", async () => {
+  const task = inProgress([manual(1)]);
+  const { lines, calls } = await settleNoPr(task, undefined, undefined, taskLane);
+  expect(lines).toEqual(["LANE_NOT_DONE man-951-1 pr acme/app task/951 -> no PR from task/951"]);
+  expect(calls).toEqual([]);
+  expect(task.status).toBe("in_progress");
+});
+
+test("a manual task lane closed with no PR and no report does not complete its task", async () => {
+  const task = inProgress([manual(1, true)]);
+  const toodo2 = fakeToodo(task);
+  stops.push(toodo2.stop);
+  const subject: Lane = { ...taskLane, pane: undefined, runner: "local" };
+  await at(T0).registry.write(subject);
+  expect((await closeLane(at(T0), subject, "gave up", { cancelled: { reason: "gave up" } })).closed).toBe(true);
+  const writer = new ToodoWriter({ url: toodo2.url, tokenFile: join(state.dir, "mcp-token") });
+  const finish = await finishClosedTask({ ...at(T0), finishTask: taskFinisher({ writer, append: async () => ({ appended: false, why: "no report message" }) }) }, subject);
+  expect(finish?.tag).not.toBe("done");
+  expect(task.status).toBe("in_progress");
+  expect(toodo2.calls.map((c) => c.name)).not.toContain("complete_task");
+});
+
+test("a merge lane that only records its parent task closes with no Toodo task write", async () => {
+  const toodo = fakeToodo(inProgress([manual(1)]));
+  stops.push(toodo.stop);
+  const { task: _own, ...bare } = taskLane;
+  const merge: Lane = { ...bare, key: "merge-951-1", pane: undefined, runner: "local", parentTask: 951 };
+  await at(T0).registry.write(merge);
+  expect((await closeLane(at(T0), merge, "merged elsewhere", { cancelled: { reason: "merged elsewhere" } })).closed).toBe(true);
+  const writer = new ToodoWriter({ url: toodo.url, tokenFile: join(state.dir, "mcp-token") });
+  const finish = await finishClosedTask({ ...at(T0), finishTask: taskFinisher({ writer, append: async () => ({ appended: false, why: "no report message" }) }), blockTask: taskBlocker(writer) }, merge);
+  expect(finish).toMatchObject({ tag: "no-task" });
+  expect(toodo.calls).toEqual([]);
 });
 
 test("a cancelled autopilot lane gets its blocker recorded and its task paused once, and its failure line says so", async () => {

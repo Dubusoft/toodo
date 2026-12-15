@@ -56,7 +56,7 @@ test("the old layout migrates: closed files in lanes/ are archived and lanes-clo
   expect(existsSync(oldClosed)).toBe(false);
   expect(readdirSync(deps.registry.legacyDir).sort()).toEqual(["hsj-dead.json.dead-20261022", "still-open.json.old"]);
   expect((await deps.registry.read("old-closed"))?.closedAt).toBeDefined();
-  await expect(adoptLane(deps, { key: "old-closed", title: "again", brief: "/b.md", done: "merged acme/app#2", pane: "w:p9" })).rejects.toThrow(LaunchError);
-  await expect(adoptLane(deps, { key: "old-closed", title: "again", brief: "/b.md", done: "merged acme/app#2", pane: "w:p9" })).rejects.toThrow("already registered");
+  await expect(adoptLane(deps, { key: "old-closed", title: "again", kind: "task", task: 1, briefText: "goal\n", policy: { requiredReport: false }, done: "merged acme/app#2", pane: "w:p9" })).rejects.toThrow(LaunchError);
+  await expect(adoptLane(deps, { key: "old-closed", title: "again", kind: "task", task: 1, briefText: "goal\n", policy: { requiredReport: false }, done: "merged acme/app#2", pane: "w:p9" })).rejects.toThrow("already registered");
   expect(await closedLaneKeys(deps)).toEqual(["hsj-dead", "old-closed"]);
 });

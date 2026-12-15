@@ -3,7 +3,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { defaultConfig } from "../src/config.ts";
-import { canLaunch, clearLaunchHold, enqueueLaunch, launchHeld, launchQueue, queueFor, recordLaunchVerdict } from "../src/routing.ts";
+import { canLaunch, clearLaunchHold, enqueueLaunch, launchHeld, launchQueue, launchQueueText, queueFor, recordLaunchVerdict } from "../src/routing.ts";
 import { withState } from "./fakes.ts";
 
 const t = defaultConfig("/home/test").guard;
@@ -158,4 +158,20 @@ test("an invalid machines shape is treated as corrupt", () => {
       state.done();
     }
   }
+});
+
+test("a held task lane keeps its task and flags but no brief, and LAUNCH_READY names its task; an internal one keeps its brief and parent task", () => {
+  const state = withState();
+  try {
+    const at = "2026-01-01T12:00:00.000Z";
+    enqueueLaunch(state.dir, { key: "task-lane", title: "Open work", done: "pr acme/app task/7", task: 7, mode: "mass-ulw", model: "m/x", grants: ["blog"], queuedAt: at, reasons: ["full"] });
+    enqueueLaunch(state.dir, { key: "review-x", title: "review", done: "file r.json", brief: "/s/briefs/review-x.md", review: true, parentTask: 7, queuedAt: at, reasons: ["full"] });
+    const [task, review] = launchQueue(state.dir);
+    expect(task).toMatchObject({ key: "task-lane", task: 7, mode: "mass-ulw", model: "m/x", grants: ["blog"] });
+    expect(task).not.toHaveProperty("brief");
+    expect(review).toMatchObject({ brief: "/s/briefs/review-x.md", review: true, parentTask: 7 });
+    const text = launchQueueText(launchQueue(state.dir));
+    expect(text).toContain("task-lane mode=mass-ulw task=7 grant=blog done=\"pr acme/app task/7\" queued ");
+    expect(text).toContain("review-x done=\"file r.json\" brief=/s/briefs/review-x.md queued ");
+  } finally { state.done(); }
 });

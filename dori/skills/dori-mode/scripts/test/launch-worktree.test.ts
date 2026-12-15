@@ -4,14 +4,14 @@ import { join } from "node:path";
 
 import { createLaunchWorktree, type PlacedLaunch } from "../src/launch-service.ts";
 import { HUB_FILE } from "../src/runner/hub.ts";
-import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
+import { depsFor, fakeClock, newWorld, taskInput, withState } from "./fakes.ts";
 import { enrollRunners, T0 } from "./runner-guard-world.ts";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const done of cleanups.splice(0)) done(); });
 
 const placed = { plan: {} as PlacedLaunch["plan"], target: "local", lines: [] } satisfies PlacedLaunch;
-const input = { key: "k1", title: "t", brief: "/b/k1.md", done: "pr acme/app feat/x" };
+const input = taskInput({ key: "k1", title: "t", done: "pr acme/app feat/x" });
 
 /** A local runner that reported a checkout of acme/app at /repos/app and the worktree root /wt; `exists` answers every stat. */
 const world = (exists: boolean) => {

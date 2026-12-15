@@ -4,10 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { DEFAULT_AUTOPILOT, type ToodoTask } from "../src/autopilot.ts";
-import { contractVersion, type Plan, planTask, snapshotGuidelines, taskRepo, validBranch } from "../src/autopilot-plan.ts";
+import { contractVersion, type Plan, planTask, snapshotGuidelines, taskContract, taskRepo, validBranch } from "../src/autopilot-plan.ts";
 import { briefDeliverable } from "../src/launch.ts";
 import type { RepoFacts } from "../src/repo-facts.ts";
-import { parseSignal } from "../src/signals.ts";
+import { doneSyntaxErrors, parseSignal } from "../src/signals.ts";
 import { ToodoClient, type ToodoFetch, type ToodoGuideline, ToodoUnreadable } from "../src/toodo-client.ts";
 
 const WS = 7;
@@ -254,7 +254,7 @@ test("validBranch follows git's branch name rules", () => {
 test("the brief carries the title, description, criteria, dependencies, refs, guidelines and contract, without the lane footer", () => {
   const dep = task(5, { title: "prerequisite", status: "done", resolution: "merged" });
   const t = task(958, {
-    title: "Execution contract", dependsOn: [5], refs: ["owner:discord:c/m", "repo:dubusoft/dori-mode", "branch:feat/x", "issue:#12"],
+    title: "Execution contract", dependsOn: [5], refs: ["owner:discord:c/m", "repo:dubusoft/dori-mode", "branch:feat/x", "see:#12"],
     criteria: [{ text: "tests pass", kind: "manual" }, { text: "health", kind: "url", target: "https://x.test/health" }],
   });
   const { brief, contract } = ready(plan(t, { tasks: [dep, t] }));
@@ -272,7 +272,7 @@ test("the brief carries the title, description, criteria, dependencies, refs, gu
     "",
     "## 참조",
     "- owner:discord:c/m",
-    "- issue:#12",
+    "- see:#12",
     "",
     "## 워크스페이스 가이드라인",
     "규칙은 모두 따른다.",
@@ -351,5 +351,56 @@ test("a guideline of an unknown kind or a reply that is not a list is ToodoUnrea
   for (const reply of [[{ ...rule, kind: "note" }], { error: "x" }]) {
     const client = new ToodoClient({ url: "http://toodo.test", tokenFile }, { fetch: async () => json(200, reply) });
     expect(await client.guidelines(WS).catch((e: unknown) => e)).toBeInstanceOf(ToodoUnreadable);
+  }
+});
+
+// Task lanes (dori launch --task): the contract without the autopilot-only checks, and the policy from refs only
+const lanePlan = (t: ToodoTask, over: Over = {}, options: Omit<Parameters<typeof taskContract>[1], "autopilot"> = {}): Plan => taskContract({
+  task: t, tasks: new Map([[t.id, t]]), guidelines: [], config: { mergeBase: DEFAULT_AUTOPILOT.mergeBase },
+  workspaceRepository: over.workspaceRepository === undefined ? "dubusoft/dori-mode" : over.workspaceRepository, reportFile: REPORT,
+}, { autopilot: false, ...options });
+
+test("an issue: ref gives the lane its ghIssue and a Done that also closes the issue, a compound line validateLaunch accepts", () => {
+  const p = ready(lanePlan(task(61, { refs: ["issue:Dubusoft/dori-mode#12"] })));
+  expect(p.policy).toEqual({ ghIssue: "Dubusoft/dori-mode#12", requiredReport: false });
+  expect(p.contract.done).toBe("pr dubusoft/dori-mode task/61; closed Dubusoft/dori-mode#12");
+  expect(doneSyntaxErrors(p.contract.done)).toEqual([]);
+  // The autopilot keeps its single-signal Done; the issue is still its ghIssue.
+  const auto = ready(plan(task(61, { refs: ["owner:discord:c/m", "issue:Dubusoft/dori-mode#12"] })));
+  expect(auto.contract.done).toBe("pr dubusoft/dori-mode autopilot/61");
+  expect(auto.policy.ghIssue).toBe("Dubusoft/dori-mode#12");
+  // A malformed issue ref is a contract to fix, never a guess.
+  expect(reasons(lanePlan(task(61, { refs: ["issue:#12"] })))).toEqual(["ref-invalid"]);
+});
+
+test("the lane policy comes from refs only: a description declaring autoClose or a report changes nothing", () => {
+  const described = task(62, { description: "Goal.\n\n- autoClose: machine\n- deliverable: report\nissue: acme/app#3\n", refs: [] });
+  expect(ready(lanePlan(described)).policy).toEqual({ requiredReport: false });
+  const declared = task(62, { refs: ["autoClose:machine", "deliverable:report"] });
+  expect(ready(lanePlan(declared)).policy).toEqual({ autoClose: "machine", requiredReport: true });
+  expect(ready(lanePlan(task(62, { refs: ["autoClose:lead"] }))).policy).toEqual({ requiredReport: false });
+  expect(reasons(lanePlan(task(62, { refs: ["autoClose:sometimes"] })))).toEqual(["ref-invalid"]);
+  // A repo-less task always owes its report, and its Done is that report file.
+  const repoless = ready(lanePlan(task(63, { refs: [] }), { workspaceRepository: null }));
+  expect(repoless.policy.requiredReport).toBe(true);
+  expect(repoless.contract.done).toBe(`file ${JSON.stringify(REPORT)}`);
+});
+
+test("a task lane's flags and done: ref win over the derived contract, and autopilot-only checks do not apply", () => {
+  const t = task(64, { refs: ["done:merged dubusoft/dori-mode#9", "base:main", "approved:000000000000"] });
+  const p = ready(lanePlan(t));
+  expect(p.contract.done).toBe("merged dubusoft/dori-mode#9");
+  expect(p.contract.base).toBe("main");
+  expect(ready(lanePlan(t, {}, { done: "closed dubusoft/dori-mode#10", mode: "mass-ulw", model: "m/x", machine: "box" })).contract)
+    .toMatchObject({ done: "closed dubusoft/dori-mode#10", mode: "mass-ulw", modeReason: "--mode flag", model: "m/x", machine: "box" });
+  // The same task under autopilot: a deployment base and a stale approval go to review.
+  expect(reasons(plan(t))).toEqual(["base-not-allowed", "approval-stale"]);
+  expect(reasons(lanePlan(task(64, { refs: ["done:just do it"] })))).toEqual(["ref-invalid"]);
+});
+
+test("the new contract refs are part of the contract version", () => {
+  const base = task(65, { refs: ["owner:discord:c/m"] });
+  for (const ref of ["issue:acme/app#1", "done:closed acme/app#1", "autoClose:machine", "deliverable:report"]) {
+    expect(contractVersion(task(65, { refs: [...base.refs, ref] }))).not.toBe(contractVersion(base));
   }
 });

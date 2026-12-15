@@ -840,9 +840,12 @@ export const launchMergeLane = async (deps: FlowDeps, request: MergeLaneRequest)
   const notice = { key, thread: source.thread, ...(source.task !== undefined ? { task: source.task } : {}), title: source.title };
   const logged = (lines: readonly string[]): void => { for (const line of lines) console.error(line); };
   try {
+    // The merge lane serves the source lane's task (or, a merge lane itself, the task it served) without owning it: the
+    // source lane completes the task, so a second completion never happens.
+    const parentTask = source.task ?? source.parentTask;
     const { startup, notes } = await launchLane(deps, {
-      key, title: `merge ${pull.repo}#${pull.number} into ${request.base}`, brief, done: `pr ${pull.repo} ${JSON.stringify(branch)}`,
-      thread: source.thread, cwd: worktree, shareThread: true,
+      kind: "internal", internal: "merge", key, title: `merge ${pull.repo}#${pull.number} into ${request.base}`, brief, done: `pr ${pull.repo} ${JSON.stringify(branch)}`,
+      thread: source.thread, cwd: worktree, shareThread: true, ...(parentTask !== undefined ? { parentTask } : {}),
     });
     logged(await postSkippedNotices(deps, notice, notes));
     return { ok: true, detail: startup };

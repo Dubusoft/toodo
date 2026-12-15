@@ -199,14 +199,17 @@ const startAgain = async (deps: FlowDeps, lane: Lane, stored: RecoveryLane, sess
   // lanes/<key>; so does a record from before cwdOrigin that holds the lead's cwd, which launch then filled in for none.
   const runnerChosen = lane.cwdOrigin === "runner" || (lane.cwdOrigin === undefined && lane.cwd === deps.config.leadCwd);
   const cwd = lane.machine ? lane.remoteCwd : runnerChosen ? undefined : lane.cwd;
+  // The stored record as it is: its brief snapshot, task, parent task and review profile; Toodo is not read.
   const launched = await launchLane(deps, {
-    key: lane.key, title: lane.title, brief: lane.brief, done: lane.done, thread: lane.thread,
+    kind: "relaunch", key: lane.key, title: lane.title, brief: lane.brief, done: lane.done, thread: lane.thread,
     model: laneModel(deps.config, lane.model),
+    ...(lane.task !== undefined ? { task: lane.task } : {}), ...(lane.parentTask !== undefined ? { parentTask: lane.parentTask } : {}),
+    ...(lane.review ? { review: true as const } : {}),
     ...(lane.mode ? { mode: lane.mode } : {}),
     ...(cwd ? { cwd } : {}), ...(lane.machine ? { machine: lane.machine } : {}),
     ...(lane.sandbox ? { sandbox: true as const } : {}),
     ...(lane.grants?.length ? { grants: lane.grants } : {}),
-    ...(lane.webManual ? { webManual: true as const, manualRequest: lane.manualRequest, task: lane.task } : {}),
+    ...(lane.webManual ? { webManual: true as const, ...(lane.manualRequest ? { manualRequest: lane.manualRequest } : {}) } : {}),
     ...(session !== undefined ? { session } : {}),
   }, stored);
   return { lane: launched.lane, startup: launched.startup, ok: launched.startup.startsWith("STARTUP_OK "), resumed: session !== undefined,

@@ -8,7 +8,6 @@ import { laneOutputDir } from "./lane-files.ts";
 import { interviewRestNotes } from "./runner/decision-doc.ts";
 import { TOODO_FILES_MAX, toodoChat, toodoErrorText, toodoRef } from "./messenger/toodo-chat.ts";
 import { type ClaimedPull, type Lane, type LaneStatus, statusOf } from "./registry.ts";
-import { doneRepos } from "./signals.ts";
 import { type ToodoClient, type ToodoFile, ToodoMcp, ToodoWriter, toAttachment } from "./toodo-client.ts";
 import type { AppendOutcome } from "./task-finish.ts";
 
@@ -17,56 +16,22 @@ import type { AppendOutcome } from "./task-finish.ts";
  * fail a launch: they come back as one line.
  */
 
-type LaneToodoDeps = Pick<FlowDeps, "config" | "tunables" | "registry">;
+type LaneToodoDeps = Pick<FlowDeps, "tunables">;
 
 
 export const pullRequestRef = (repo: string, number: number): string =>
   `pr:https://github.com/${repo.toLowerCase()}/pull/${number}`;
 
-/** No workspace to open a lane's task in: `--workspace` names no unarchived one, or none's repository names a Done repo. */
-export class LaneWorkspaceRefused extends Error {}
-
 /**
- * The workspace a lane without a task gets its task in: `workspace` (`dori launch --workspace`) when it is an unarchived
- * one, else the unarchived one whose repository names a repo of the lane's Done line. Never a fallback: with neither,
- * LaneWorkspaceRefused, so no task is created in a workspace it does not belong to.
+ * Starts the task of a freshly launched or adopted task lane with the `lane:<key>` ref (nothing is written when it
+ * already is) and finds or opens its thread. Only a task lane calls it: an internal lane serves another lane's task and
+ * never starts one, and no lane gets a task made for it. Returns the note line for the launch output.
  */
-export const laneWorkspace = async (deps: Pick<FlowDeps, "tunables">, done: string, workspace?: number): Promise<number> => {
-  const raw = await new ToodoMcp(deps.tunables.toodoWriter).call("list_workspaces", {});
-  const open = (Array.isArray(raw) ? raw : []).filter((w): w is Record<string, unknown> & { id: number } =>
-    isRecord(w) && Number.isSafeInteger(w.id) && (w.archivedAt ?? null) === null).sort((a, b) => a.id - b.id);
-  if (workspace !== undefined) {
-    if (open.some((w) => w.id === workspace)) return workspace;
-    throw new LaneWorkspaceRefused(`--workspace ${workspace} is not an unarchived Toodo workspace (open: ${open.map((w) => w.id).join(", ") || "none"})`);
-  }
-  const repos = doneRepos(done).map((r) => r.toLowerCase());
-  const named = open.find((w) => typeof w.repository === "string" && repos.some((r) => (w.repository as string).toLowerCase().includes(r)));
-  if (named) return named.id;
-  throw new LaneWorkspaceRefused(`no unarchived Toodo workspace's repository names a repo of the Done line (${repos.join(", ") || "none"}), so no task was created; launch with --task ID or --workspace ID`);
-};
-
-/**
- * Links a freshly launched lane to its task: a lane launched without one gets a new task titled like the lane (recorded
- * on the lane with `taskCreated`, so its close completes it), the task is started with the `lane:<key>` ref (nothing is written when it already is), and its thread is
- * found or opened. The task is created in laneWorkspace (`workspace` is `--workspace`); when it refuses, no task is made.
- * Returns the note line for the launch output.
- */
-export const linkLaneTask = async (deps: LaneToodoDeps, lane: Lane, workspace?: number): Promise<string | undefined> => {
+export const startLaneTask = async (deps: LaneToodoDeps, lane: Lane, task: number): Promise<string> => {
   try {
-    let task = lane.task;
-    if (task === undefined) {
-      const workspaceId = await laneWorkspace(deps, lane.done, workspace);
-      const created = await new ToodoMcp(deps.tunables.toodoWriter).call("create_task", {
-        workspace_id: workspaceId, task_type: "rnd", title: lane.title,
-        description: `Opened for lane \`${lane.key}\`, launched without a task.`, refs: [`lane:${lane.key}`],
-      });
-      if (!isRecord(created) || !Number.isSafeInteger(created.id)) throw new Error("toodo-server create_task returned no task id");
-      task = created.id as number;
-      await deps.registry.patch(lane.key, { task, taskCreated: true });
-    }
     await new ToodoWriter(deps.tunables.toodoWriter).startTask(task, { reason: `Lane ${lane.key}`, refs: [`lane:${lane.key}`] });
     const place = await toodoChat(deps.tunables.toodoWriter).taskThread(task, lane.title);
-    return `LANE_TASK_LINKED ${lane.key} #${task}${lane.task === undefined ? " (created)" : ""} ${toodoRef(place)}`;
+    return `LANE_TASK_LINKED ${lane.key} #${task} ${toodoRef(place)}`;
   } catch (e) {
     return `LANE_TASK_LINK_FAILED ${lane.key}: ${toodoErrorText(e)}`;
   }

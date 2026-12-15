@@ -5,9 +5,9 @@ import { autopilotLaneKey, depSatisfied, laneKeyOf, LAUNCH_ACTION, ledgerRows, l
 import { isRecord } from "./guards.ts";
 import { oracleCheck } from "./autopilot-oracle.ts";
 import { type AutopilotDeps, EXECUTE_ACTION as EXECUTE, liveJudgeDeps, readPause, reserveAutopilot } from "./autopilot-cli.ts";
-import { type AutopilotContract, planTask, REPO_MISMATCH_FIX, taskRepo } from "./autopilot-plan.ts";
+import { type AutopilotContract, type LanePolicy, planTask, REPO_MISMATCH_FIX, taskRepo } from "./autopilot-plan.ts";
 import type { FlowDeps } from "./done-flow.ts";
-import { type LaunchInput, SandboxRefusal, validateLaunch } from "./launch.ts";
+import { type LaunchInput, SandboxRefusal, type TaskLaunch, validateLaunch } from "./launch.ts";
 import { laneReportFile, missingLaneFiles } from "./lane-files.ts";
 import { admitLaunch, createLaunchWorktree, type LaunchOutcome, placeLaunch, type PlacedLaunch } from "./launch-service.ts";
 import { type Observed, type Operation, type OperationSpec, type OperationStore, perform, plan, reconcile, settleOperation } from "./operations.ts";
@@ -108,6 +108,8 @@ type Execution = {
   readonly title: string;
   readonly contract: AutopilotContract;
   readonly brief: string;
+  /** The lane policy from the task's refs (planTask). Absent in executions planned before it. */
+  readonly policy?: LanePolicy;
   readonly input?: LaunchInput;
   readonly placed?: PlacedLaunch;
   readonly startup?: string;
@@ -325,14 +327,20 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
     if (started.op.state === "ambiguous") return stop(deps, row, "ambiguous", [`at start-task, before any lane launched: ${started.op.detail}`]);
     return resultOf(data, "held");
   }
-  const input: LaunchInput = data.input ?? {
-    key: data.laneKey, title: data.title, brief: join(deps.stateDir, "autopilot", data.laneKey, "brief.md"),
+  // The lane launches from the rendered brief in memory with the policy from the task's refs; launchLane writes its
+  // snapshot once the key is reserved. A resumed execution keeps the machine it was placed on.
+  const machine = data.input?.machine ?? data.contract.machine;
+  const input: TaskLaunch = {
+    kind: "task", key: data.laneKey, title: data.title, briefText: data.brief,
+    // An execution planned before the policy was recorded: a repo-less task always required its report.
+    policy: data.policy ?? { requiredReport: data.contract.repo === null },
     done: data.contract.done, mode: data.contract.mode, ...(data.contract.model ? { model: data.contract.model } : {}),
-    ...(data.contract.machine ? { machine: data.contract.machine } : {}), task: data.taskId, thread: "none",
+    ...(machine ? { machine } : {}), task: data.taskId, thread: "none",
   };
-  const written = await perform(deps.store, deps.now, step(row, "brief", { path: input.brief, base: data.contract.base, version: data.contract.version }),
-    async () => { await deps.writeBrief(input.brief, data.brief); return { ok: true, detail: "brief written" }; },
-    async () => (await deps.readBrief(input.brief))?.startsWith(data.brief.trimEnd()) ? "done" : "not-done");
+  const briefPath = join(deps.stateDir, "autopilot", data.laneKey, "brief.md");
+  const written = await perform(deps.store, deps.now, step(row, "brief", { path: briefPath, base: data.contract.base, version: data.contract.version }),
+    async () => { await deps.writeBrief(briefPath, data.brief); return { ok: true, detail: "brief written" }; },
+    async () => (await deps.readBrief(briefPath))?.startsWith(data.brief.trimEnd()) ? "done" : "not-done");
   if (written.op.state !== "verified") return resultOf(data, "held");
 
   const beforeLaunch = await guard(deps, row);
@@ -439,7 +447,7 @@ export const runExecutor = async (deps: ExecutorDeps, taskIds: readonly number[]
       }
       const laneKey = autopilotLaneKey(taskId, attempt);
       const data: Execution = {
-        taskId, laneKey, title: ready.task.title, contract: ready.contract, brief: ready.brief,
+        taskId, laneKey, title: ready.task.title, contract: ready.contract, brief: ready.brief, policy: ready.policy,
       };
       row = plan(deps.store, deps.now(), { lane: `toodo:${taskId}`, action: EXECUTE, target: String(attempt), data: JSON.stringify(data) });
       results.push(await resume(deps, row, true));

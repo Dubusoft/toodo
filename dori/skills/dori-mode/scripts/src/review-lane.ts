@@ -130,6 +130,8 @@ export type ReviewLaunchRequest = {
   readonly cwd: string;
   /** The author lane's thread, shared with it. */
   readonly thread?: string;
+  /** The Toodo task the reviewed work belongs to (the author's task, or its own parent task), recorded as `parentTask`. */
+  readonly parentTask?: number;
 };
 
 export type ReviewLaunchResult =
@@ -153,9 +155,9 @@ export const launchReviewLane = async (
   deps: FlowDeps, request: ReviewLaunchRequest, err: (line: string) => void = (line) => console.error(line),
 ): Promise<ReviewLaunchResult> => {
   const input: LaunchInput = {
-    review: true, key: request.key, title: request.title, brief: request.brief, done: reviewDone(deps.config.stateDir, request.key),
+    kind: "internal", internal: "review", key: request.key, title: request.title, brief: request.brief, done: reviewDone(deps.config.stateDir, request.key),
     model: laneModel(deps.config), cwd: request.cwd, machine: LOCAL_MACHINE, shareThread: true,
-    ...(request.thread ? { thread: request.thread } : {}),
+    ...(request.thread ? { thread: request.thread } : {}), ...(request.parentTask !== undefined ? { parentTask: request.parentTask } : {}),
   };
   try {
     const placed = await placeLaunch(deps, input);

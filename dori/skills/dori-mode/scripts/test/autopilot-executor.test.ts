@@ -9,7 +9,7 @@ import {
 } from "../src/autopilot-executor.ts";
 import { REPO_MISMATCH_FIX } from "../src/autopilot-plan.ts";
 import { AutopilotTick } from "../src/autopilot-tick.ts";
-import { type LaunchInput, SandboxRefusal } from "../src/launch.ts";
+import { type LaunchInput, launchBrief, SandboxRefusal } from "../src/launch.ts";
 import type { PlacedLaunch } from "../src/launch-service.ts";
 import { SqliteOperations, type Observed, type Operation, type OperationStore, plan, settleOperation } from "../src/operations.ts";
 import type { Lane } from "../src/registry.ts";
@@ -120,7 +120,7 @@ const harness = (initial = task(), attempt = 1) => {
       }
       if (admissionError) throw admissionError;
       calls.launch++;
-      const lane: Lane = { ...input, thread: input.thread!, openedAt: new Date(T0).toISOString(), pane: "pane-12" };
+      const lane: Lane = { ...input, brief: launchBrief(dir, input), thread: input.thread!, openedAt: new Date(T0).toISOString(), pane: "pane-12" };
       lanes.set(input.key, lane);
       observed = startup === "STARTUP_OK" ? "done" : "unknown";
       dequeueLaunch(dir, input.key);

@@ -2,9 +2,10 @@ import { expect, test } from "bun:test";
 
 import { defaultConfig } from "../src/config.ts";
 import { sandboxChoice } from "../src/launch-sandbox.ts";
+import { taskInput } from "./fakes.ts";
 
 const config = { ...defaultConfig("/home/ana"), laneSandbox: { command: ["lane-sandbox"] } };
-const input = { key: "k1", title: "t", brief: "/tmp/brief.md", done: "closed acme/app#3" };
+const input = taskInput({ key: "k1", title: "t", done: "closed acme/app#3" });
 
 test("a local lane on a Windows host runs without a sandbox and says why, with no wrapper looked up", () => {
   const looked: string[] = [];

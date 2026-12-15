@@ -763,3 +763,20 @@ test("a merge lane its sandbox refuses is not started: the refusal is its detail
   expect(world.ops.filter((o) => o.op === "start")).toEqual([]);
   expect(world.calls.filter((c) => c[0] === "notify")).toEqual([["notify", lane.thread, `[sandbox] ${r.detail}`]]);
 });
+
+test("a merge lane serves the source lane's task as parentTask (or the task a merge-lane source serves) and owns none", async () => {
+  const roomy = (argv: readonly string[], opts?: Parameters<typeof deps.run>[1]) =>
+    argv[0] === "df" ? Promise.resolve({ code: 0, out: "Filesystem 1K-blocks Used Available\n/dev/x 1 1 209715200", err: "" }) : deps.run(argv, opts);
+  const ops = { ...deps.ops, exists: async () => [false] };
+  // Each merge worktree is its own checkout outside git here, so no two lanes share one.
+  world.inspection = { git: undefined };
+  for (const [number, source, want] of [[7, { ...claimedLane, task: 42 }, 42], [8, { ...claimedLane, key: "merge-source", parentTask: 51 }, 51]] as const) {
+    const key = mergeLaneKey(pull({ number }));
+    const r = await launchMergeLane({ ...deps, run: roomy, ops }, { key, source, pull: pull({ number }), base: "dev" });
+    expect(r.ok).toBe(true);
+    const merge = await deps.registry.read(key);
+    expect(merge?.parentTask).toBe(want);
+    expect(merge?.task).toBeUndefined();
+    expect(merge?.review).toBeUndefined();
+  }
+});

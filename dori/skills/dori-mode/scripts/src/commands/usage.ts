@@ -8,13 +8,16 @@ export const USAGE = `dori <command> [options]
                                        keys as given without asking; keys config.json no longer reads are warned about once, then removed (backup config.json.<time>.bak, newest 3 kept);
                                        --migrate only removes those and asks keys never shown before (dori setup --help)
   quota [--json]                                                 Claude 5h/7d usage of every account with reset times
-  launch <key> --title T --brief FILE --done "merged o/r#N; closed o/r#M" [--thread REF] [--model M] [--cwd DIR]
-                [--mode ulw|mass-ulw]   ulw (default): clear, contained work; mass-ulw: wide changes or vague instructions that need investigation
-                [--task ID]   the Toodo task the lane works on (a positive integer, not looked up), recorded on the lane and shown by status;
-                                       an autopilot lane gets its reservation's task without it; a Done repo or --worktree other than
-                                       the task workspace's repository is LAUNCH_TASK_REPO_MISMATCH (not bypassed by --allow-repo-mismatch)
-                [--workspace ID]   without --task, on the Toodo chat: the workspace the lane's new task goes to; without it the workspace whose
-                                       repository names a Done repo, else LAUNCH_WORKSPACE_REQUIRED (exit 1, never the first workspace)
+  launch <key> --task ID [--title T] [--done "merged o/r#N; closed o/r#M"] [--thread REF] [--model M] [--cwd DIR]
+                --task ID   required: the Toodo task the lane works on; its brief is rendered from the task (title, description, criteria,
+                                       dependencies, workspace guidelines, contract refs) and written to briefs/<key>.md once the key is reserved;
+                                       without it LAUNCH_TASK_REQUIRED (an autopilot lane gets its reservation's task); a done task is
+                                       LAUNCH_TASK_CLOSED, a missing one LAUNCH_TASK_NOT_FOUND, an unreachable Toodo LAUNCH_TASK_UNREADABLE, bad refs
+                                       LAUNCH_TASK_REF_INVALID, a lead file the task names that does not exist LAUNCH_FILE_MISSING; a Done repo or --worktree
+                                       other than the task workspace's repository is LAUNCH_TASK_REPO_MISMATCH (not bypassed by --allow-repo-mismatch)
+                [--title T] [--done D]   override the task's title and the Done derived from its refs (done:, else pr <repo> <branch>[; closed <issue:>], else its report file)
+                [--mode ulw|mass-ulw]   override the mode (mode: ref, else judged from the task): ulw for clear, contained work; mass-ulw for wide or vague work
+                --brief, --workspace   removed: LAUNCH_BRIEF_REMOVED / LAUNCH_WORKSPACE_REMOVED (exit 1); write the work into a Toodo task instead
                 [--share-thread] [--allow-repo-mismatch]   refused when another open lane has the thread or the git checkout, or cwd's repo is not in Done
                 [--grant NAME]   repeatable: a named path grant from the lane's runner's runner-config.json grants table (write/read paths the sandbox opens
                                        for this lane only; the hide list still wins); an unknown name, an unsandboxed lane or an older runner refuses the launch
@@ -24,7 +27,8 @@ export const USAGE = `dori <command> [options]
                 [--worktree REPO [--base REMOTE/BRANCH]]   instead of --cwd: create <worktree root>/<repo name>-<key> on the placed machine, detached at the
                                        fetched base (default origin/dev, or the repo's default branch when it has no dev), from the checkout of REPO (owner/repo or name) its runner declares or detects;
                                        an existing path refuses the launch (LAUNCH_WORKTREE_EXISTS); removed again when the launch registers no lane
-  adopt  <key> --pane ID --title T --brief FILE --done "..." [--thread REF] [--cwd DIR] [--machine LABEL] [--share-thread] [--allow-repo-mismatch]   with --machine, --cwd is the remote directory
+  adopt  <key> --pane ID --task ID [--title T] [--done "..."] [--thread REF] [--cwd DIR] [--machine LABEL] [--share-thread] [--allow-repo-mismatch]   with --machine, --cwd is the remote directory;
+                                       records the task and starts it; --task is required (LAUNCH_TASK_REQUIRED), --brief removed (LAUNCH_BRIEF_REMOVED)
   hold list | hold drop <key>          the launches waiting after a HOLD (JSON), or drop one
   autopilot candidates [--tasks 12,13] [--json]
                                        lead-only, read-only: judge every planned toodo task marked for autopilot, plus --tasks

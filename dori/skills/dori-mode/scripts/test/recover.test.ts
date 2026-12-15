@@ -12,6 +12,7 @@ import { type Lane, Registry } from "../src/registry.ts";
 import { type LaneOps, LaneOpsError } from "../src/lane-ops.ts";
 import type { StartupVerdict, TurnEvidence } from "../src/runner/protocol.ts";
 import { depsFor, fakeClock, newWorld, sent, withState, withSqliteStore, type World } from "./fakes.ts";
+import { serveToodo, toodoTunables } from "./support/toodo-server.ts";
 import { tryStateLock } from "../src/state-lock.ts";
 import { openOperations, plan, settleOperation } from "../src/operations.ts";
 import { eventClass } from "../src/event-policy.ts";
@@ -129,7 +130,7 @@ test.each(["autoClose: lead\nissue: changed/repo#2", "autoClose: invalid\nissue:
   const existing = { ...lane, runner: "local", autoClose: "machine" as const, ghIssue: "a/b#1", fileRun: { id: "00000000-0000-4000-8000-0000000000aa", requiredReport: true } };
   await deps.registry.write(existing);
   await Bun.write(lane.brief, `${body}\ndeliverable: none`);
-  const result = await launchLane(deps, { key: lane.key, title: lane.title, brief: lane.brief, done: lane.done, cwd: lane.cwd }, existing);
+  const result = await launchLane(deps, { kind: "relaunch", key: lane.key, title: lane.title, brief: lane.brief, done: lane.done, cwd: lane.cwd }, existing);
   expect(result.lane).toMatchObject({ autoClose: "machine", ghIssue: "a/b#1", fileRun: { requiredReport: true } });
   expect(await Bun.file(lane.brief).text()).toContain("- autoClose: machine.");
 });
@@ -534,7 +535,7 @@ test.each([false, true])("a relaunch from the brief records the model its runner
   const { deps, lane } = await fixture();
   const existing = { ...lane, runner: "local", fileRun: { id: "00000000-0000-4000-8000-0000000000ab", requiredReport: false } };
   await deps.registry.write(existing);
-  const result = await launchLane({ ...deps, ops: pinnedOps(deps, early) }, { key: lane.key, title: lane.title, brief: lane.brief, done: lane.done, cwd: lane.cwd, model: "provider/expected" }, existing);
+  const result = await launchLane({ ...deps, ops: pinnedOps(deps, early) }, { kind: "relaunch", key: lane.key, title: lane.title, brief: lane.brief, done: lane.done, cwd: lane.cwd, model: "provider/expected" }, existing);
   expect(result.lane.model).toBe("provider/pinned");
   expect((await deps.registry.read(lane.key))?.model).toBe("provider/pinned");
 });
@@ -752,4 +753,24 @@ test("a lane the runner cannot observe has no turn to read and gets no recovery 
   expect(await recoverLanes({ ...deps, ops })).toEqual([]);
   expect(await recoverLanes({ ...deps, ops })).toEqual([]);
   expect(opsOf(world, "turn")).toHaveLength(1);
+});
+
+test.each([
+  ["a task lane", { task: 42 }],
+  ["a review lane serving a task", { review: true as const, parentTask: 51 }],
+])("%s its runner does not know starts again from its record, with Toodo never asked", async (_name, fields) => {
+  const { deps, lane, world } = await fixture();
+  const toodo = serveToodo([], {});
+  try {
+    await deps.registry.patch(lane.key, { runner: "local", ...fields });
+    const ops: LaneOps = { ...deps.ops, recover: async () => { throw new LaneOpsError("LANE_OP_FAILED", "local", "lane.recover RUNNER_LANE_UNKNOWN recover-lane"); } };
+    const tunables = toodoTunables(deps.tunables, toodo.port, join(state.dir, "toodo-token"));
+    expect((await recoverLanes({ ...deps, ops, tunables }, lane.key))[0]).toStartWith("LANE_RECOVERED");
+    const sent = opsOf(world, "start")[0]?.args as Record<string, unknown> | undefined;
+    expect(sent?.key).toBe(lane.key);
+    expect(sent?.review).toBe("review" in fields ? true : undefined);
+    expect(await deps.registry.read(lane.key)).toMatchObject(fields);
+    // Nothing reads the task to render a brief, and nothing starts or creates one: the record is the brief's source.
+    expect(toodo.commands.filter((c) => !c.startsWith("mcp:") || /^mcp:(start|create)_task$/.test(c))).toEqual([]);
+  } finally { toodo.stop(); }
 });
