@@ -148,9 +148,14 @@ const pointHandle = { width: 0, height: 0, minWidth: 0, minHeight: 0, border: 0 
 /** Both arrowheads stay the same size, independent of the stroke, and span about 11 pixels at zoom 1. */
 const arrow = { type: MarkerType.ArrowClosed, markerUnits: "userSpaceOnUse", width: 25, height: 25 };
 const edgeStyle = { strokeWidth: 2 };
-/** The edges into a running step stand out, as the timeline's chain of a selected task does. */
+/**
+ * The edges out of a running or completed step stand out, as the timeline's chain of a selected task does: the
+ * ones out of a running step are dashed, and move unless the user asks for less motion, and the ones out of a
+ * completed step are solid. The dash is spelled out, as React Flow's own is drawn only while an edge moves.
+ */
 const activeArrow = { ...arrow, color: "var(--foreground)" };
-const activeEdgeStyle = { stroke: "var(--foreground)", strokeWidth: 2.5 };
+const runningEdgeStyle = { stroke: "var(--foreground)", strokeWidth: 2.5, strokeDasharray: 5 };
+const doneEdgeStyle = { stroke: "var(--foreground)", strokeWidth: 2 };
 type RoutedEdge = Edge<{ points: readonly XYPosition[] }, "dependency">;
 
 /** The step states omo names; a step in any other state is drawn as unknown. */
@@ -221,7 +226,7 @@ function shownRun(run: SupervisorDagRun): SupervisorDagRun {
   return { ...run, status: running + scheduled > 0 ? "running" : "completed" };
 }
 
-/** Whether the user asks for less motion: the edges into a running step then stay still. */
+/** Whether the user asks for less motion: the dashed edges out of a running step then stay still. */
 const lessMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
 /**
@@ -926,15 +931,17 @@ function routeEdges(
     if (departure) points.push({ x: departure.x, y: departure.from }, { x: departure.x, y: travel });
     if (arrival) points.push({ x: arrival.x, y: travel }, { x: arrival.x, y: arrival.to });
     points.push(end);
-    const running = target.node.data.step.state === "running";
+    const state = source.node.data.step.state;
+    const running = state === "running";
+    const done = state === "completed";
     return {
       id,
       type: "dependency",
       source: source.node.id,
       target: target.node.id,
       animated: running && !still,
-      markerEnd: running ? activeArrow : arrow,
-      style: running ? activeEdgeStyle : edgeStyle,
+      markerEnd: running || done ? activeArrow : arrow,
+      style: running ? runningEdgeStyle : done ? doneEdgeStyle : edgeStyle,
       data: { points },
     };
   });
@@ -971,8 +978,9 @@ function DependencyEdge({ id, data, markerEnd, style }: EdgeProps<RoutedEdge>) {
  * of a run, and none before the first (`WaveView`). An edge leads into each step from each step it depends on, from
  * evenly spaced ports along the one's right side to ports along the other's left. Edges turn in the gaps between
  * columns and cross any intervening column horizontally where there is room between or below its boxes. The edges
- * into a running step stand out and, unless the user asks for less motion, move. What a step runs after is said in its
- * box's title and the screen reader's list too. Nothing joins the steps of a wave, which run side by side, nor two
+ * out of a completed step are solid and stand out, and those out of a running step are dashed and, unless the user
+ * asks for less motion, move. What a step runs after is said in its box's title and the screen reader's list too.
+ * Nothing joins the steps of a wave, which run side by side, nor two
  * runs' boxes: omo reports no run as depending on another (`SupervisorDagRun`), and runs may go on side by side. A
  * wave whose steps have all settled is done: its label starts with a check, and while its run goes on its steps are
  * dimmed, so that the steps still running stand out. The column of the steps no wave names is no wave: it gets no
