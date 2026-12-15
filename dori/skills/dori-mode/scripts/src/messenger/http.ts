@@ -21,8 +21,6 @@ export const fetchHttp: Http = async (req) => {
   return { status: res.status, headers, body: await res.text() };
 };
 
-export class UnsafeMessageError extends Error {}
-
 const FENCE = /^\s*(```+|~~~+)/;
 /** A literal backslash-n (or backslash-r-backslash-n) that is not itself escaped. */
 const LITERAL_NEWLINE = /(?<!\\)(?:\\r)?\\n/g;
@@ -58,11 +56,10 @@ export const realNewlines = (text: string): string => {
 };
 
 /**
- * Outbound message text: refused when it carries `$(`, secrets masked, literal backslash-n turned into line breaks.
- * Masking runs before and after the line breaks: a known secret holding a literal backslash-n (a JSON-escaped key)
+ * Outbound message text: secrets masked, literal backslash-n turned into line breaks, everything else as written. The
+ * text travels as data in a JSON body and no shell reads it, so backticks, quotes and `$(` are kept. Masking runs before and after the line breaks: a known secret holding a literal backslash-n (a JSON-escaped key)
  * matches only before, a multiline secret typed with literal backslash-n only after.
  */
 export const guardText = (text: string): string => {
-  if (text.includes("$(")) throw new UnsafeMessageError("message text contains $( ; build messages as data, never through a shell string");
   return redactSecrets(realNewlines(redactSecrets(text)));
 };

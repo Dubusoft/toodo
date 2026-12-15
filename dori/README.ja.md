@@ -157,7 +157,7 @@ CLI には、Dori に必要なメッセンジャーまわりの機能も入っ�
 
 | コマンド | やること |
 |---|---|
-| `dori send --to REF\|alerts --text X [--file PATH ...]` | Toodo チャットに投稿します(`--to alerts` は既定のルーム)。`$(` を含む文字列は拒否します |
+| `dori send --to REF\|alerts --text X [--file PATH ...]` | Toodo チャットに投稿します(`--to alerts` は既定のルーム)。文字列は書いたとおりに投稿し、秘密の値だけを伏せます |
 | `dori typing REF [--off]` | Toodo チャットのチャンネルやスレッドで入力中の表示を出す、または消します |
 | `dori transcribe <file>` | `hooks.transcribe` のコマンドで音声メッセージを文字にする |
 | `dori can-launch` | もうひとつレーンを開く余裕があるかを確かめる |

@@ -62,7 +62,8 @@ test("guardText preserves ordinary English and Korean assignment values", () => 
   for (const text of plain) expect(guardText(text)).toBe(text);
 });
 
-test("guardText redacts secrets and still rejects $(", () => {
+test("guardText redacts secrets and keeps $( and backticks as written", () => {
   expect(guardText(`key ${secrets.ghp}`)).toBe("key [REDACTED]");
-  expect(() => guardText("x $(id)")).toThrow();
+  const code = "run `dori lane send <key> --text -` or echo \"$(id)\" and $HOME";
+  expect(guardText(code)).toBe(code);
 });

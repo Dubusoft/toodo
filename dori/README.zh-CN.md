@@ -157,7 +157,7 @@ CLI 还带有 Dori 需要的消息相关功能，也可以作为 `scripts/src/me
 
 | 命令 | 作用 |
 |---|---|
-| `dori send --to REF\|alerts --text X [--file PATH ...]` | 在 Toodo 聊天里发消息(`--to alerts` 是默认房间)。含有 `$(` 的文字会被拒绝 |
+| `dori send --to REF\|alerts --text X [--file PATH ...]` | 在 Toodo 聊天里发消息(`--to alerts` 是默认房间)。文字按原样发出,只遮盖密钥 |
 | `dori typing REF [--off]` | 在 Toodo 聊天的频道或帖子里显示或关闭"正在输入" |
 | `dori transcribe <file>` | 用 `hooks.transcribe` 的命令把语音消息转成文字 |
 | `dori can-launch` | 看看还有没有余量再开一条 lane |
