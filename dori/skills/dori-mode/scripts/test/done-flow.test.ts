@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { treeDigest } from "../src/lane-file-contract.ts";
 import type { LaneOutputFiles } from "../src/runner/protocol.ts";
 
@@ -9,6 +9,7 @@ import { claimDone, claimEventId, closeLane, type FlowDeps, objectDone, watchTic
 import type { AutoReportPost } from "../src/auto-report.ts";
 import type { LaneOps } from "../src/lane-ops.ts";
 import { laneDagAttachmentName } from "../src/lane-toodo.ts";
+import { laneReportFile } from "../src/lane-files.ts";
 import type { DoriConfig } from "../src/config.ts";
 import { UNRESOLVED_FILE } from "../src/decision-obligations.ts";
 import { claimGate } from "../src/ci-follow.ts";
@@ -923,16 +924,14 @@ const onDelivery = (ms: number, received?: (id: string) => boolean, digestClaims
   ...(received ? { leadDelivered: received } : {}),
 });
 
-test("with claims made digest, a claim is the supervisor's to settle: its window runs from the hand-over even while the lead never receives it", async () => {
+test("with claims made digest, a claim is the supervisor's to settle: it closes on the pass that hands it over, even while the lead never receives it", async () => {
   livePane();
   await claimDone(onDelivery(T0, undefined, true), lane, "merged acme/app#1 abc123");
-  expect(sent(world).at(-1)).toContain("closes automatically at 12:05Z (5 minutes) once its Done signals read back live");
+  expect(sent(world).at(-1)).toContain("closes automatically as soon as its Done signals read back live unless the lead objects");
   const never = () => false;
-  expect(await watchTick(onDelivery(T0 + MIN, never, true))).toEqual(["LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1 abc123 | verified: pr=none sig=ok"]);
-  expect((await at(T0).registry.read("demo-lane"))?.claim?.deliveredAt).toBe(new Date(T0 + MIN).toISOString());
-  expect(await watchTick(onDelivery(T0 + 5 * MIN, never, true))).toEqual([]);
-  const lines = await watchTick(onDelivery(T0 + 6 * MIN + 1, never, true));
-  expect(lines[0]).toStartWith("LANE_CLOSED demo-lane");
+  const lines = await watchTick(onDelivery(T0 + MIN, never, true));
+  expect(lines[0]).toBe("LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1 abc123 | verified: pr=none sig=ok");
+  expect(lines[1]).toStartWith("LANE_CLOSED demo-lane closed");
   expect(closedVia()).toEqual(["demo-lane"]);
 });
 
@@ -942,7 +941,7 @@ test("by default a claim the lead receives 40 minutes late still gets the full w
   const claimAt = new Date(T0).toISOString();
   const lead = (id: string) => received && id === claimEventId("demo-lane", claimAt);
   await claimDone(onDelivery(T0), lane, "merged acme/app#1 abc123");
-  expect(sent(world).at(-1)).toContain("closes automatically 5 minutes after the lead receives this claim");
+  expect(sent(world).at(-1)).toContain("closes automatically as soon as its Done signals read back live when the supervisor settles this claim itself, else 5 minutes after the lead receives it, unless");
   const ids: (string | undefined)[] = [];
   expect(await watchTick(onDelivery(T0 + MIN, lead), async (_line, id) => { ids.push(id); })).toEqual(["LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1 abc123 | verified: pr=none sig=ok"]);
   expect(ids).toEqual([`done-claim:demo-lane:${claimAt}`]);
@@ -997,19 +996,29 @@ test("a claim announced by an older dori (no event id) keeps its window from the
   expect((await watchTick(onDelivery(T0 + 5 * MIN + 1, () => false)))[0]).toStartWith("LANE_CLOSED demo-lane");
 });
 
-test("an autoClose: machine lane claims and closes as LANE_AUTO_* lines with its window from the claim, never waiting for the lead", async () => {
+test("an autoClose: machine lane claims and closes as LANE_AUTO_* lines on the pass that announces the claim, never waiting for the lead", async () => {
   livePane();
   const machine: Lane = { ...lane, autoClose: "machine" };
   await at(T0).registry.write(machine);
   await claimDone(onDelivery(T0), machine, "merged acme/app#1");
-  expect(sent(world).at(-1)).toContain("closes automatically at 12:05Z (5 minutes)");
+  expect(sent(world).at(-1)).toContain("closes automatically as soon as its Done signals read back live unless the lead objects");
   const ids: (string | undefined)[] = [];
-  expect(await watchTick(onDelivery(T0 + MIN, () => false), async (_line, id) => { ids.push(id); })).toEqual(["LANE_AUTO_CLAIMED demo-lane w:p1 merged acme/app#1"]);
-  expect(ids).toEqual([undefined]);
-  const lines = await watchTick(onDelivery(T0 + 5 * MIN + 1, () => false));
-  expect(lines).toHaveLength(1);
-  expect(lines[0]).toStartWith("LANE_AUTO_CLOSED demo-lane ");
+  const lines = await watchTick(onDelivery(T0 + MIN, () => false), async (_line, id) => { ids.push(id); });
+  expect(lines).toHaveLength(2);
+  expect(lines[0]).toBe("LANE_AUTO_CLAIMED demo-lane w:p1 merged acme/app#1");
+  expect(ids[0]).toBeUndefined();
+  expect(lines[1]).toStartWith("LANE_AUTO_CLOSED demo-lane ");
   expect(closedVia()).toEqual(["demo-lane"]);
+});
+
+test("a claim that wakes the lead does not close before its window, though every Done signal reads back live", async () => {
+  livePane();
+  await claimDone(onDelivery(T0), lane, "merged acme/app#1");
+  expect(await watchTick(onDelivery(T0, () => true))).toEqual(["LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1 | verified: pr=none sig=ok"]);
+  expect(await watchTick(onDelivery(T0 + 5 * MIN - 1, () => true))).toEqual([]);
+  expect(statusOf((await at(T0).registry.read("demo-lane")) ?? lane)).toBe("done-claimed");
+  expect(closedVia()).toHaveLength(0);
+  expect((await watchTick(onDelivery(T0 + 5 * MIN, () => true)))[0]).toBe("LANE_CLOSED demo-lane closed seen-claim");
 });
 
 test("events about a lane carry its meta: the claim announcement gets lane, thread and cwd", async () => {
@@ -1043,7 +1052,7 @@ const claimAp = async (post: AutoReportPost, text: string | undefined, opts: { p
   return watchTick(reporting(at(T0), post, opts.patch));
 };
 
-test("a clean claim of an autopilot lane is posted by the supervisor, reaches the lead as digest, and closes as seen without waiting for the lead", async () => {
+test("a clean claim of an autopilot lane is posted by the supervisor, reaches the lead as digest, and closes as seen on the same pass without waiting for the lead", async () => {
   livePane();
   const { posts, post } = recordingPost();
   const never = () => false;
@@ -1051,14 +1060,56 @@ test("a clean claim of an autopilot lane is posted by the supervisor, reaches th
   await at(T0).registry.write(reportedAp);
   await claimDone(reporting(at(T0), post), reportedAp, "merged acme/app#1 abc123", undefined, KO_TEXT);
   const lines = await watchTick(reporting(at(T0), post, {}, never));
-  expect(lines).toEqual(["LANE_DONE_AUTO_REPORTED ap-12-1 w:p1 merged acme/app#1 abc123 | verified: pr=none sig=ok report=m-1"]);
+  // No window: the lead never took the line, yet the close follows the announcement and is seen.
+  expect(lines).toEqual([
+    "LANE_DONE_AUTO_REPORTED ap-12-1 w:p1 merged acme/app#1 abc123 | verified: pr=none sig=ok report=m-1",
+    "LANE_CLOSED ap-12-1 closed seen-claim",
+    "AUTOPILOT_LANE_DONE #12 lane=ap-12-1 attempt=1: complete toodo task #12",
+  ]);
   expect(eventClass(lines[0] ?? "")).toBe("lead-digest");
   expect(posts).toEqual([{ key: "ap-12-1", text: KO_TEXT }]);
   expect((await at(T0).registry.read("ap-12-1"))?.claim).toMatchObject({ text: KO_TEXT, autoReported: "m-1", emitted: true, event: claimEventId("ap-12-1", new Date(T0).toISOString()) });
-  // The window runs from the hand-over though the lead never took the line; the close is seen, and nothing is posted again.
-  expect(await watchTick(reporting(at(T0 + 4 * MIN), post, {}, never))).toEqual([]);
-  expect((await watchTick(reporting(at(T0 + 5 * MIN + 1), post, {}, never)))[0]).toBe("LANE_CLOSED ap-12-1 closed seen-claim");
+  expect(closedVia()).toEqual(["ap-12-1"]);
+  expect(await watchTick(reporting(at(T0 + MIN), post, {}, never))).toEqual([]);
   expect(posts).toHaveLength(1);
+});
+
+test("an auto-reported claim of an autopilot lane with no PR and its report.md closes on that report on the first pass", async () => {
+  livePane();
+  const { posts, post } = recordingPost();
+  const noPr: Lane = { ...reportedAp, done: "pr acme/app autopilot/12" };
+  world.prList = [];
+  const report = laneReportFile(at(T0).config.stateDir, noPr.key);
+  mkdirSync(dirname(report), { recursive: true });
+  writeFileSync(report, "# Report\n- Investigated: no PR is needed.\n");
+  reserveAutopilot(true);
+  await at(T0).registry.write(noPr);
+  await claimDone(reporting(at(T0), post), noPr, "investigation complete", undefined, KO_TEXT);
+  const lines = await watchTick(reporting(at(T0), post, {}, () => false));
+  expect(lines[0]).toStartWith("LANE_DONE_AUTO_REPORTED ap-12-1 w:p1 investigation complete");
+  expect(lines[1]).toBe("LANE_CLOSED ap-12-1 closed seen-claim");
+  expect(closedVia()).toEqual(["ap-12-1"]);
+  expect((await at(T0).registry.read("ap-12-1"))?.receipt).toMatchObject({ reported: { report } });
+  expect(posts).toHaveLength(1);
+});
+
+test("an auto-reported claim whose bound PR is open and green is kept, neither closed nor objected to, until the supervisor merges it", async () => {
+  livePane();
+  const { post } = recordingPost();
+  const pr = { state: "OPEN", base: "dev" };
+  const green = greenPrLane(pr);
+  const all = { autoReport: "all" } as const;
+  await green.deps(T0).registry.write(green.bound);
+  await claimDone(reporting(green.deps(T0), post, all), green.bound, "https://github.com/acme/app/pull/7 green", undefined, KO_TEXT);
+  expect(await watchTick(reporting(green.deps(T0), post, all))).toEqual(["LANE_DONE_AUTO_REPORTED demo-lane w:p1 https://github.com/acme/app/pull/7 green | verified: pr=#7 head=ccccccc checks=green conflict=no sig=ok report=m-1"]);
+  expect(await watchTick(reporting(green.deps(T0 + 10 * MIN), post, all))).toEqual([]);
+  const waiting = (await at(T0).registry.read("demo-lane")) ?? green.bound;
+  expect(statusOf(waiting)).toBe("done-claimed");
+  expect(waiting.objection).toBeUndefined();
+  expect(closedVia()).toHaveLength(0);
+  pr.state = "MERGED";
+  expect((await watchTick(reporting(green.deps(T0 + 11 * MIN), post, all)))[0]).toBe("LANE_CLOSED demo-lane closed seen-claim https://github.com/acme/app/pull/7");
+  expect(closedVia()).toEqual(["demo-lane"]);
 });
 
 test("a claim whose auto report was posted before a crash is announced with that message and never posted twice", async () => {
@@ -1067,7 +1118,7 @@ test("a claim whose auto report was posted before a crash is announced with that
   await at(T0).registry.write(reportedAp);
   await claimDone(reporting(at(T0), post), reportedAp, "merged acme/app#1 abc123", undefined, KO_TEXT);
   await at(T0).registry.patch("ap-12-1", (current) => ({ claim: { ...current.claim!, autoReported: "m-0" } }));
-  expect(await watchTick(reporting(at(T0), post))).toEqual(["LANE_DONE_AUTO_REPORTED ap-12-1 w:p1 merged acme/app#1 abc123 | verified: pr=none sig=ok report=m-0"]);
+  expect((await watchTick(reporting(at(T0), post)))[0]).toBe("LANE_DONE_AUTO_REPORTED ap-12-1 w:p1 merged acme/app#1 abc123 | verified: pr=none sig=ok report=m-0");
   expect(posts).toEqual([]);
 });
 
@@ -1112,18 +1163,17 @@ test("a claim of a lane reportQuietLanes names is recorded reported with no post
   // An English done text of a lane no autopilot attempt names: only the pattern decides.
   await claimDone(reporting(at(T0), post, quiet), blog, "merged acme/app#1 abc123", undefined, "draft preview posted");
   const lines = await watchTick(reporting(at(T0), post, quiet, never));
-  expect(lines).toEqual(["LANE_DONE_AUTO_REPORTED blog-draft-20261120 w:p1 merged acme/app#1 abc123 | verified: pr=none sig=ok report=quiet"]);
+  // A quiet claim has no window either: it closes as seen on the pass that announces it.
+  expect(lines).toEqual(["LANE_DONE_AUTO_REPORTED blog-draft-20261120 w:p1 merged acme/app#1 abc123 | verified: pr=none sig=ok report=quiet", "LANE_CLOSED blog-draft-20261120 closed seen-claim"]);
   expect(eventClass(lines[0] ?? "")).toBe("lead-digest");
   expect(posts).toEqual([]);
   // The receipt names no message or thread, so it never arms or moves the thread's close button.
   expect(pendingReported(state.dir).map(({ path: _, ...r }) => r)).toEqual([{ lane: "blog-draft-20261120", at: T0, note: "reportQuietLanes: the lane posts its own results" }]);
-  expect((await watchTick(reporting(at(T0 + 5 * MIN + 1), post, quiet, never)))[0]).toBe("LANE_CLOSED blog-draft-20261120 closed seen-claim");
-  expect(pendingReported(state.dir)).toHaveLength(1);
   // A lane the patterns do not name takes the default autoReport path: its clean claim is posted, not recorded quiet.
   const other: Lane = { ...lane, key: "blog-publish-1" };
   await at(T0).registry.write(other);
   await claimDone(reporting(at(T0), post, quiet), other, "merged acme/app#1 abc123", undefined, KO_TEXT);
-  expect(await watchTick(reporting(at(T0), post, quiet))).toEqual(["LANE_DONE_AUTO_REPORTED blog-publish-1 w:p1 merged acme/app#1 abc123 | verified: pr=none sig=ok report=m-1"]);
+  expect((await watchTick(reporting(at(T0), post, quiet)))[0]).toBe("LANE_DONE_AUTO_REPORTED blog-publish-1 w:p1 merged acme/app#1 abc123 | verified: pr=none sig=ok report=m-1");
   expect(posts.map((p) => p.key)).toEqual(["blog-publish-1"]);
 });
 
