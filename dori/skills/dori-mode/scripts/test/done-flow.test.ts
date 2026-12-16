@@ -465,7 +465,7 @@ test("a cancelled close of an autopilot lane settles its attempt failed once and
     "AUTOPILOT_LANE_FAILED #12 lane=ap-12-1 attempt=1 cancelled: lane start failed on the runner: tell the owner; autopilot retries it once the task's description, refs or criteria change (up to 3 attempts since the last re-arm)",
   ]);
   const row = autopilotRow()!;
-  expect([row.state, JSON.parse(row.data!)]).toEqual(["failed", { laneKey: "ap-12-1", outcome: "failed" }]);
+  expect([row.state, JSON.parse(row.data!)]).toEqual(["failed", { laneKey: "ap-12-1", outcome: "failed", followUp: "due" }]);
   expect(ledgerState([row], 12, new Set()).attempts).toBe(1);
   // Closing it again says nothing new.
   expect((await closeLane(at(T0 + MIN), apLane, "again")).lines).toEqual(["CLOSED ap-12-1 already closed"]);

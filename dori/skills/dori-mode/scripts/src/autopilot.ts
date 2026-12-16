@@ -5,6 +5,7 @@ import { oracleCheck } from "./autopilot-oracle.ts";
 import { isRecord } from "./guards.ts";
 import { LAUNCH_ACTION, OPEN_STATES, type Operation, type OperationStore, REARM_ACTION, settleOperation } from "./operations.ts";
 import { redactSecrets } from "./redact.ts";
+import type { Wait } from "./waits.ts";
 import { QUOTA_PROVIDER_IDS } from "./quota-providers.ts";
 
 /**
@@ -18,7 +19,8 @@ import { QUOTA_PROVIDER_IDS } from "./quota-providers.ts";
  * - launch attempt (written by `dori autopilot launch`): lane `toodo:<taskId>`, action `autopilot-launch`, target
  *   `<attempt number>`, data `{ laneKey, machine?, fingerprint }` (fingerprint: taskFingerprint of the task as reserved;
  *   absent on rows written before it was recorded); planned while reserved, then verified, failed or ambiguous. When its lane
- *   closes, settleLaneOutcome adds `outcome` to the data: `done` (state verified) or `failed` (state failed). After the
+ *   closes, settleLaneOutcome adds `outcome` to the data: `done` (state verified) or `failed` (state failed), with
+ *   `followUp: "due"` (the unfinished-task reminder may still name it; markFollowedUp sets `sent` once it did). After the
  *   close the supervisor's Toodo follow-up adds `toodo` (markLaneToodo): what it recorded on the task, written once.
  * - re-arm (written by `dori autopilot rearm` on the owner's word): lane `toodo:<taskId>`, action `autopilot-rearm`,
  *   target `<the highest attempt number it covers>`, state verified, data `{ note? }`. Attempts it covers no longer refuse
@@ -358,7 +360,9 @@ export const settledDoneOutcome = (store: OperationStore, laneKey: string): stri
 export const settleLaneOutcome = (store: OperationStore, now: number, laneKey: string, failed?: string): string | undefined => {
   const op = ledgerRows(store).find((row) => laneKeyOf(row) === laneKey);
   if (!op || outcomeOf(op) !== undefined || op.state === "failed" || op.state === "ambiguous") return undefined;
-  const data = JSON.stringify({ ...(JSON.parse(op.data ?? "{}") as Record<string, unknown>), outcome: failed === undefined ? "done" : "failed" });
+  const data = JSON.stringify({
+    ...(JSON.parse(op.data ?? "{}") as Record<string, unknown>), outcome: failed === undefined ? "done" : "failed", followUp: "due",
+  });
   if (failed === undefined) {
     store.put({ ...op, state: "verified", detail: `lane ${laneKey} closed done`, data, updatedAt: now });
     return doneOutcomeLine(op, laneKey);
@@ -402,9 +406,28 @@ export type UnfinishedAttempt = {
   readonly mark: string | undefined; readonly status: ToodoTask["status"];
 };
 
+const followUpOf = (op: Operation): unknown => {
+  try { const data = JSON.parse(op.data ?? "") as unknown; return isRecord(data) ? data.followUp : undefined; } catch { return undefined; }
+};
+
+/**
+ * Marks the launch attempt of `laneKey` as reminded (`data.followUp: "sent"`), keeping the rest of its data, so the
+ * unfinished-task reminder names a lane at most once. Returns false when the lane has no attempt or is not due.
+ */
+export const markFollowedUp = (store: OperationStore, now: number, laneKey: string): boolean => {
+  const op = laneAttempt(store, laneKey);
+  if (!op || followUpOf(op) !== "due") return false;
+  // Found by the laneKey in its data, so the data is a JSON object.
+  const data = JSON.parse(op.data ?? "{}") as Record<string, unknown>;
+  store.put({ ...op, data: JSON.stringify({ ...data, followUp: "sent" }), updatedAt: now });
+  return true;
+};
+
 /**
  * Each task's latest launch attempt whose lane closed (it has an outcome) at least `afterMs` before `now` (its last
- * update), with its lane key no open lane, no newer attempt and no re-arm covering it: the candidates of unfinishedAttempts.
+ * update) and whose follow-up is still due (`data.followUp: "due"`: rows settled before the reminder existed lack it and
+ * are never named, rows already reminded say `sent`), with its lane key no open lane, no newer attempt and no re-arm
+ * covering it: the candidates of unfinishedAttempts.
  */
 export const closedAttempts = (rows: readonly Operation[], openLanes: ReadonlySet<string>, now: number, afterMs: number): Operation[] => {
   const latest = new Map<string, Operation>();
@@ -416,21 +439,43 @@ export const closedAttempts = (rows: readonly Operation[], openLanes: ReadonlySe
   return [...latest.values()].filter((op) => {
     const key = laneKeyOf(op);
     const outcome = outcomeOf(op);
-    return (outcome === "done" || outcome === "failed") && key !== undefined && !openLanes.has(key) && now - op.updatedAt >= afterMs &&
+    return (outcome === "done" || outcome === "failed") && followUpOf(op) === "due" && key !== undefined && !openLanes.has(key) && now - op.updatedAt >= afterMs &&
       Number(op.target) > rearmedThrough(rows, Number(op.lane.slice("toodo:".length)));
   });
 };
 
-/** The closedAttempts whose Toodo task (in `tasks`) is not done and not on a wait the owner set; a task missing from `tasks` is skipped. */
+/**
+ * The closedAttempts whose Toodo task (in `tasks`) is not done and not held: not on a Toodo wait, not paused by the owner
+ * after the lane closed (ownerSignal against the attempt's last update; the supervisor's own pause at the close comes
+ * before that update and does not hold it), and not in `heldTaskIds` (tasks an open dori wait names, waitedTaskIds).
+ * A task missing from `tasks` is skipped.
+ */
 export const unfinishedAttempts = (
   rows: readonly Operation[], tasks: ReadonlyMap<number, ToodoTask>, openLanes: ReadonlySet<string>, now: number, afterMs: number,
+  heldTaskIds: ReadonlySet<number>,
 ): UnfinishedAttempt[] =>
   closedAttempts(rows, openLanes, now, afterMs).flatMap((op) => {
     const taskId = Number(op.lane.slice("toodo:".length));
     const task = tasks.get(taskId);
-    if (!task || task.status === "done" || task.wait !== null) return [];
+    if (!task || task.status === "done" || task.wait !== null || heldTaskIds.has(taskId)) return [];
+    if (ownerSignal(task, op.updatedAt + 1) !== undefined) return [];
     return [{ taskId, laneKey: laneKeyOf(op)!, attempt: Number(op.target), outcome: outcomeOf(op) as "done" | "failed", mark: toodoMarkOf(op), status: task.status }];
   });
+
+const WAITED_TASK = /(?:(?<![\w#])#|(?<![\w-])toodo:)(\d+)(?!\d)|(?<![\w-])ap-(\d+)-\d+(?!\d)/g;
+
+/**
+ * The Toodo task ids the open dori waits (no outcome yet) name in their key or note, as `#<n>`, `toodo:<n>` or an
+ * autopilot lane key `ap-<n>-<attempt>`: tasks the owner or the lead is waiting on, which the unfinished reminder skips.
+ */
+export const waitedTaskIds = (waits: readonly Pick<Wait, "key" | "note" | "outcome">[]): Set<number> => {
+  const ids = new Set<number>();
+  for (const w of waits) {
+    if (w.outcome !== undefined) continue;
+    for (const m of `${w.key} ${w.note}`.matchAll(WAITED_TASK)) ids.add(Number(m[1] ?? m[2]));
+  }
+  return ids;
+};
 
 /**
  * The ledger of `taskId`. With its Toodo `task`, the latest attempt is covered when it failed and the task's contract

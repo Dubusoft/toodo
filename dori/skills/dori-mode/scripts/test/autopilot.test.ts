@@ -5,9 +5,10 @@ import { join } from "node:path";
 
 import {
   AUTO_RETRY_LIMIT, autopilotLocalStateKey, candidatesJson, DEFAULT_AUTOPILOT, formatCandidates, type JudgeContext, judge, judgeAll, ledgerRows, ledgerState,
-  ownerMessageWhy, ownerRefTarget, parseAutopilotConfig, reservedTaskOf, singleHost, taskFingerprint, type ToodoTask, unfinishedAttempts,
+  markFollowedUp, markLaneToodo, ownerMessageWhy, ownerRefTarget, parseAutopilotConfig, reservedTaskOf, singleHost, taskFingerprint, settleLaneOutcome, type ToodoTask, unfinishedAttempts, waitedTaskIds,
 } from "../src/autopilot.ts";
 import { SqliteOperations, type Operation, type OperationState } from "../src/operations.ts";
+import type { Wait } from "../src/waits.ts";
 import { storePath } from "./fakes.ts";
 
 const T0 = Date.parse("2026-01-01T12:00:00.000Z");
@@ -493,16 +494,18 @@ test("a task with a pending blocking owner decision holds decision-open, and lau
 // Follow-up of closed lanes whose task is still unfinished
 
 const FOLLOWUP = 30 * 60_000;
-/** A launch attempt whose lane closed at T0 with `outcome`, and the Toodo mark the supervisor recorded, if any. */
-const closed = (taskId: number, n: number, result: "done" | "failed", mark?: string): Operation => ({
+const NONE: ReadonlySet<number> = new Set();
+/** A launch attempt whose lane closed at T0 with `outcome` and a due follow-up, and the Toodo mark the supervisor recorded, if any. */
+const closed = (taskId: number, n: number, result: "done" | "failed", mark?: string, followUp: string | null = "due"): Operation => ({
   ...attempt(taskId, n, result === "done" ? "verified" : "failed"),
-  data: JSON.stringify({ laneKey: `lane-${taskId}-${n}`, outcome: result, ...(mark ? { toodo: mark } : {}) }),
+  data: JSON.stringify({ laneKey: `lane-${taskId}-${n}`, outcome: result, ...(followUp ? { followUp } : {}), ...(mark ? { toodo: mark } : {}) }),
 });
 const tasksOf = (...tasks: ToodoTask[]): Map<number, ToodoTask> => new Map(tasks.map((t) => [t.id, t]));
+const dataOf = (laneKey: string): unknown => JSON.parse(ledgerRows(store).find((op) => op.data?.includes(`"${laneKey}"`))!.data!);
 
 test("unfinishedAttempts reports a failed lane's planned task and a done lane's task left in progress once 30 minutes passed", () => {
   const rows = [closed(12, 1, "failed", "blocked"), closed(13, 1, "done")];
-  expect(unfinishedAttempts(rows, tasksOf(task(12), task(13, { status: "in_progress" })), new Set(), T0 + FOLLOWUP, FOLLOWUP)).toEqual([
+  expect(unfinishedAttempts(rows, tasksOf(task(12), task(13, { status: "in_progress" })), new Set(), T0 + FOLLOWUP, FOLLOWUP, NONE)).toEqual([
     { taskId: 12, laneKey: "lane-12-1", attempt: 1, outcome: "failed", mark: "blocked", status: "planned" },
     { taskId: 13, laneKey: "lane-13-1", attempt: 1, outcome: "done", mark: undefined, status: "in_progress" },
   ]);
@@ -510,17 +513,78 @@ test("unfinishedAttempts reports a failed lane's planned task and a done lane's 
 
 test("unfinishedAttempts skips a done task, a task on a wait, a missing task, and a lane closed less than 30 minutes ago", () => {
   const rows = [closed(12, 1, "done", "done")];
-  expect(unfinishedAttempts(rows, tasksOf(merged(12)), new Set(), T0 + FOLLOWUP, FOLLOWUP)).toEqual([]);
-  expect(unfinishedAttempts(rows, tasksOf(task(12, { wait: { until: 1, status: "in_progress" } })), new Set(), T0 + FOLLOWUP, FOLLOWUP)).toEqual([]);
-  expect(unfinishedAttempts(rows, new Map(), new Set(), T0 + FOLLOWUP, FOLLOWUP)).toEqual([]);
-  expect(unfinishedAttempts(rows, tasksOf(task(12)), new Set(), T0 + FOLLOWUP - 1, FOLLOWUP)).toEqual([]);
+  expect(unfinishedAttempts(rows, tasksOf(merged(12)), new Set(), T0 + FOLLOWUP, FOLLOWUP, NONE)).toEqual([]);
+  expect(unfinishedAttempts(rows, tasksOf(task(12, { wait: { until: 1, status: "in_progress" } })), new Set(), T0 + FOLLOWUP, FOLLOWUP, NONE)).toEqual([]);
+  expect(unfinishedAttempts(rows, new Map(), new Set(), T0 + FOLLOWUP, FOLLOWUP, NONE)).toEqual([]);
+  expect(unfinishedAttempts(rows, tasksOf(task(12)), new Set(), T0 + FOLLOWUP - 1, FOLLOWUP, NONE)).toEqual([]);
 });
 
 test("unfinishedAttempts skips an open lane, an attempt without an outcome, a re-armed attempt and one a newer attempt replaced", () => {
   const at = T0 + FOLLOWUP;
   const tasks = tasksOf(task(12));
-  expect(unfinishedAttempts([closed(12, 1, "failed")], tasks, new Set(["lane-12-1"]), at, FOLLOWUP)).toEqual([]);
-  expect(unfinishedAttempts([attempt(12, 1, "verified")], tasks, new Set(), at, FOLLOWUP)).toEqual([]);
-  expect(unfinishedAttempts([closed(12, 1, "failed"), rearmed(12, 1)], tasks, new Set(), at, FOLLOWUP)).toEqual([]);
-  expect(unfinishedAttempts([closed(12, 1, "failed"), attempt(12, 2, "verified")], tasks, new Set(), at, FOLLOWUP)).toEqual([]);
+  expect(unfinishedAttempts([closed(12, 1, "failed")], tasks, new Set(["lane-12-1"]), at, FOLLOWUP, NONE)).toEqual([]);
+  expect(unfinishedAttempts([attempt(12, 1, "verified")], tasks, new Set(), at, FOLLOWUP, NONE)).toEqual([]);
+  expect(unfinishedAttempts([closed(12, 1, "failed"), rearmed(12, 1)], tasks, new Set(), at, FOLLOWUP, NONE)).toEqual([]);
+  expect(unfinishedAttempts([closed(12, 1, "failed"), attempt(12, 2, "verified")], tasks, new Set(), at, FOLLOWUP, NONE)).toEqual([]);
+});
+
+test("unfinishedAttempts skips a task the owner paused after the lane closed, and one the owner paused and set a wait for", () => {
+  const at = T0 + FOLLOWUP;
+  const after = T0 / 1000 + 60;
+  const rows = [closed(12, 1, "failed", "blocked")];
+  expect(unfinishedAttempts(rows, tasksOf(task(12, { pausedAt: after })), new Set(), at, FOLLOWUP, NONE)).toEqual([]);
+  expect(unfinishedAttempts(rows, tasksOf(task(12, { pausedAt: after, waitSetAt: after + 1, wait: { until: 1, status: "planned" } })), new Set(), at, FOLLOWUP, NONE)).toEqual([]);
+  // The wait the owner set after that pause has already ended: still the owner's hold, not a forgotten task.
+  expect(unfinishedAttempts(rows, tasksOf(task(12, { pausedAt: after, waitSetAt: after + 1 })), new Set(), at, FOLLOWUP, NONE)).toEqual([]);
+});
+
+test("unfinishedAttempts still reports a failed attempt whose task the supervisor paused at the close", () => {
+  const rows = [closed(12, 1, "failed", "blocked")];
+  expect(unfinishedAttempts(rows, tasksOf(task(12, { pausedAt: T0 / 1000 })), new Set(), T0 + FOLLOWUP, FOLLOWUP, NONE)).toEqual([
+    { taskId: 12, laneKey: "lane-12-1", attempt: 1, outcome: "failed", mark: "blocked", status: "planned" },
+  ]);
+});
+
+test("unfinishedAttempts skips a task an open dori wait names", () => {
+  const rows = [closed(12, 1, "failed"), closed(13, 1, "done")];
+  expect(unfinishedAttempts(rows, tasksOf(task(12), task(13)), new Set(), T0 + FOLLOWUP, FOLLOWUP, new Set([12])).map((u) => u.taskId)).toEqual([13]);
+});
+
+test("unfinishedAttempts skips a closed attempt whose follow-up is not due: settled before the reminder existed, or already sent", () => {
+  const at = T0 + FOLLOWUP;
+  const tasks = tasksOf(task(12));
+  expect(unfinishedAttempts([closed(12, 1, "failed", undefined, null)], tasks, new Set(), at, FOLLOWUP, NONE)).toEqual([]);
+  expect(unfinishedAttempts([closed(12, 1, "failed", undefined, "sent")], tasks, new Set(), at, FOLLOWUP, NONE)).toEqual([]);
+});
+
+test("markFollowedUp marks a due attempt sent once, keeping its data, so unfinishedAttempts no longer names it", () => {
+  store.put(closed(12, 1, "failed", "blocked"));
+  const at = T0 + FOLLOWUP;
+  expect(unfinishedAttempts(ledgerRows(store), tasksOf(task(12)), new Set(), at, FOLLOWUP, NONE)).toHaveLength(1);
+  expect(markFollowedUp(store, at, "lane-12-1")).toBe(true);
+  expect(dataOf("lane-12-1")).toEqual({ laneKey: "lane-12-1", outcome: "failed", followUp: "sent", toodo: "blocked" });
+  expect(unfinishedAttempts(ledgerRows(store), tasksOf(task(12)), new Set(), at + FOLLOWUP, FOLLOWUP, NONE)).toEqual([]);
+  expect(markFollowedUp(store, at, "lane-12-1")).toBe(false);
+  expect(markFollowedUp(store, at, "lane-99-1")).toBe(false);
+});
+
+test("settleLaneOutcome makes the follow-up due for a done and a failed close, and markLaneToodo keeps it", () => {
+  store.put(attempt(12, 1, "verified"));
+  store.put(attempt(13, 1, "verified"));
+  settleLaneOutcome(store, T0, "lane-12-1");
+  settleLaneOutcome(store, T0, "lane-13-1", "cancelled");
+  expect(dataOf("lane-12-1")).toEqual({ laneKey: "lane-12-1", outcome: "done", followUp: "due" });
+  expect(dataOf("lane-13-1")).toEqual({ laneKey: "lane-13-1", outcome: "failed", followUp: "due" });
+  expect(markLaneToodo(store, T0, "lane-13-1", "blocked")).toBe(true);
+  expect(dataOf("lane-13-1")).toEqual({ laneKey: "lane-13-1", outcome: "failed", followUp: "due", toodo: "blocked" });
+});
+
+test("waitedTaskIds collects the tasks open waits name as #n, toodo:n or an autopilot lane key, at token boundaries", () => {
+  const wait = (key: string, note = "", outcome?: Wait["outcome"]) => ({ key, note, ...(outcome ? { outcome } : {}) });
+  expect(waitedTaskIds([wait("pr-merge", "hold #12 until the release")])).toEqual(new Set([12]));
+  expect(waitedTaskIds([wait("pr-merge", "see #123")])).toEqual(new Set([123]));
+  expect(waitedTaskIds([wait("ap-12-1")])).toEqual(new Set([12]));
+  expect(waitedTaskIds([wait("x", "toodo:12 and toodo:45")])).toEqual(new Set([12, 45]));
+  expect(waitedTaskIds([wait("map-12-1", "a#12 xtoodo:13 issue12")])).toEqual(new Set());
+  expect(waitedTaskIds([wait("ap-12-1", "#14", "WAIT_DONE")])).toEqual(new Set());
 });

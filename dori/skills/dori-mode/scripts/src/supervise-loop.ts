@@ -44,7 +44,7 @@ import { reviewStatusTick } from "./review-status.ts";
 import { mergePauseHolds } from "./merge-pause.ts";
 import { StartupProbe } from "./startup-probe.ts";
 import { EventSources, type SourceEnqueue, SourceSpecs } from "./event-sources.ts";
-import { autopilotLocalStateKey, closedAttempts, ledgerRows, unfinishedAttempts } from "./autopilot.ts";
+import { autopilotLocalStateKey, closedAttempts, ledgerRows, markFollowedUp, unfinishedAttempts, waitedTaskIds } from "./autopilot.ts";
 import { judgeCandidates, liveJudgeDeps, RECONCILE_JOB } from "./autopilot-cli.ts";
 import { AUTOPILOT_FOLLOWUP_MS, AUTOPILOT_KICK_EVENTS, AutopilotTick } from "./autopilot-tick.ts";
 import { liveExecutorDeps, reconcileExecutions, runExecutor } from "./autopilot-executor.ts";
@@ -307,7 +307,7 @@ const autopilotTask = (deps: FlowDeps, ops: OperationStore, registry: EventSourc
     judge: () => judgeCandidates({ ...liveJudgeDeps(deps, ops), contracts: { stateDir: deps.config.stateDir, toodo: () => new ToodoClient(deps.tunables.toodoEvents) } }), enqueue: registry.enqueueFor("toodo"), now: deps.clock.now,
     localState: async () => autopilotLocalStateKey(ops, new Set((await deps.registry.open()).map((l) => l.key))),
     resumeLanes: async () => resumeWaitingLaneTasks(await deps.registry.open(), new ToodoClient(deps.tunables.toodoEvents), new ToodoWriter(deps.tunables.toodoWriter)),
-    // Toodo is read only for the tasks of lanes closed past the window.
+    // Toodo is read only for the tasks of lanes closed past the window; each lane it names is marked so it is named once.
     unfinished: async () => {
       const rows = ledgerRows(ops);
       const open = new Set((await deps.registry.open()).map((l) => l.key));
@@ -315,7 +315,10 @@ const autopilotTask = (deps: FlowDeps, ops: OperationStore, registry: EventSourc
       const ids = closedAttempts(rows, open, now, AUTOPILOT_FOLLOWUP_MS).map((op) => Number(op.lane.slice("toodo:".length)));
       if (!ids.length) return [];
       const tasks = await new ToodoClient(deps.tunables.toodoEvents).tasksByIds(ids);
-      return unfinishedAttempts(rows, new Map(tasks.map((t) => [t.id, t])), open, now, AUTOPILOT_FOLLOWUP_MS);
+      const held = waitedTaskIds(new Waits(deps.config.stateDir).list());
+      const unfinished = unfinishedAttempts(rows, new Map(tasks.map((t) => [t.id, t])), open, now, AUTOPILOT_FOLLOWUP_MS, held);
+      for (const u of unfinished) markFollowedUp(ops, now, u.laneKey);
+      return unfinished;
     },
     log: (line) => { console.error(line); },
   });
