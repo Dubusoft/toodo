@@ -47,7 +47,7 @@ const omo: OmoModelsView = {
   categories: [
     category("architect", { model: "anthropic/claude-opus-4-5", reasoning: "high" }),
     category("quick"),
-    category("deep-high", { model: "openai/gpt-5.2", reasoning: "xhigh", extraModels: 2 }),
+    category("deep", { model: "openai/gpt-5.2", reasoning: "xhigh", extraModels: 2 }),
     category("docs", { model: "ollama/qwen3-coder", builtIn: false }),
   ],
   models: ["anthropic/claude-opus-4-5", "anthropic/claude-sonnet-4-5", "openai/gpt-5.2"],
@@ -325,7 +325,7 @@ describe("MachinesPanel", () => {
     expect(vi.mocked(fetch).mock.calls.map(([path]) => path)).not.toContain("/api/machines/local/omo");
 
     const builtIn = await openModels("This server");
-    expect(within(builtIn).getAllByRole("listitem").map((row) => row.getAttribute("aria-label"))).toEqual(["architect", "quick", "deep-high"]);
+    expect(within(builtIn).getAllByRole("listitem").map((row) => row.getAttribute("aria-label"))).toEqual(["architect", "quick", "deep"]);
     const added = screen.getByRole("list", { name: "Other categories in this file" });
     expect(within(added).getAllByRole("listitem").map((row) => row.getAttribute("aria-label"))).toEqual(["docs"]);
     expect(screen.getByText("/home/owner/.omo/omo.jsonc")).toBeInTheDocument();
@@ -336,7 +336,7 @@ describe("MachinesPanel", () => {
     expect(reasoningPicker(architect)).toHaveTextContent("High");
     expect(optionNames(reasoningPicker(architect))).toEqual(["Default", "Minimal", "Low", "Medium", "High", "Extra high", "Max"]);
     expect(modelPicker(within(builtIn).getByRole("listitem", { name: "quick" }))).toHaveTextContent("Not set (built-in default)");
-    expect(within(builtIn).getByRole("listitem", { name: "deep-high" })).toHaveTextContent("The file also lists 2 fallback models for this category.");
+    expect(within(builtIn).getByRole("listitem", { name: "deep" })).toHaveTextContent("The file also lists 2 fallback models for this category.");
     // A model set in the file by hand stays offered though the computer does not list it.
     expect(optionNames(modelPicker(within(added).getByRole("listitem", { name: "docs" })))).toEqual([
       "Not set (built-in default)", "anthropic/claude-opus-4-5", "anthropic/claude-sonnet-4-5", "openai/gpt-5.2", "ollama/qwen3-coder",
@@ -364,11 +364,11 @@ describe("MachinesPanel", () => {
     const posted = serve([host], [], omo);
     renderPanel();
 
-    const deep = within(await openModels("This server")).getByRole("listitem", { name: "deep-high" });
+    const deep = within(await openModels("This server")).getByRole("listitem", { name: "deep" });
     chooseOption(modelPicker(deep), "Not set (built-in default)");
     expect(reasoningPicker(deep)).toHaveTextContent("Default");
-    fireEvent.click(within(deep).getByRole("button", { name: "Save deep-high" }));
-    await vi.waitFor(() => expect(posted).toEqual([{ op: "omo-model-set", machine: "local", category: "deep-high", model: "", reasoning: "" }]));
+    fireEvent.click(within(deep).getByRole("button", { name: "Save deep" }));
+    await vi.waitFor(() => expect(posted).toEqual([{ op: "omo-model-set", machine: "local", category: "deep", model: "", reasoning: "" }]));
     expect(await within(deep).findByText("Saved.")).toBeInTheDocument();
     expect(within(deep).queryByText(/fallback models/)).not.toBeInTheDocument();
   });
