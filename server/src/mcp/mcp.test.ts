@@ -186,7 +186,7 @@ test("Task changes reply with a receipt, and with the whole task when verbose", 
   const checked = await value(served, "check_criterion", { criterion_id: criterionId, evidence: "Approved" });
   expect(checked).toEqual({ id, status: (await full()).status, ready: false, criterionId, state: "met" });
   const extra = await value(served, "add_criterion", { task_id: id, text: "Extra", kind: "manual" });
-  expect(await value(served, "remove_criterion", { criterion_id: extra.criterionId })).toEqual({
+  expect(await value(served, "remove_criterion", { criterion_id: extra.criterionId, reason: "Not needed" })).toEqual({
     id, status: (await full()).status, ready: false, criterionId: extra.criterionId,
   });
 
@@ -222,19 +222,19 @@ test("Criteria edits that leave a description behind reply with a notice", async
 
   const receipt = await value(served, "update_task", { id, criteria });
   expect(receipt.notice).toStartWith("The criteria changed but the description did not.");
-  const verbose = await value(served, "update_task", { id, criteria: [keep], verbose: true });
+  const verbose = await value(served, "update_task", { id, criteria: [keep], criteria_reason: "Dropped", verbose: true });
   expect(verbose.notice).toBe(receipt.notice);
   expect(verbose.criteria).toHaveLength(1);
 
-  expect(await value(served, "update_task", { id, criteria: [keep] })).not.toHaveProperty("notice");
+  expect(await value(served, "update_task", { id, criteria: [keep], criteria_reason: "Dropped" })).not.toHaveProperty("notice");
   const rewritten = await value(served, "update_task", { id, description: "Docs only", criteria });
   expect(rewritten).not.toHaveProperty("notice");
-  const sameText = await value(served, "update_task", { id, description: "Docs only", criteria: [keep, { text: "Again", kind: "manual" }] });
+  const sameText = await value(served, "update_task", { id, description: "Docs only", criteria: [keep, { text: "Again", kind: "manual" }], criteria_reason: "Reworded" });
   expect(sameText.notice).toBe(receipt.notice);
 
   const added = await value(served, "add_criterion", { task_id: id, text: "Extra", kind: "manual" });
   expect(added.notice).toBe(receipt.notice);
-  expect((await value(served, "remove_criterion", { criterion_id: added.criterionId })).notice).toBe(receipt.notice);
+  expect((await value(served, "remove_criterion", { criterion_id: added.criterionId, reason: "Not needed" })).notice).toBe(receipt.notice);
 });
 
 test("Criteria edits of a task without a description reply without a notice", async () => {
@@ -244,7 +244,7 @@ test("Criteria edits of a task without a description reply without a notice", as
   expect(bare.description).toBe("");
   const added = await value(served, "add_criterion", { task_id: bare.id, text: "Extra", kind: "manual" });
   expect(added).not.toHaveProperty("notice");
-  const updated = await value(served, "update_task", { id: bare.id, criteria: [], verbose: true });
+  const updated = await value(served, "update_task", { id: bare.id, criteria: [], criteria_reason: "Dropped", verbose: true });
   expect(updated).not.toHaveProperty("notice");
 });
 

@@ -1665,7 +1665,7 @@
   },
   {
     "name": "remove_criterion",
-    "description": "Remove a criterion from an unfinished task with criterion_id. Read get_task first to inspect its criteria. Returns a receipt {id, status, ready, criterionId} of the removed criterion. Pass verbose true for the whole task instead. When the criteria change and the description does not, the reply carries a notice to revise the description.",
+    "description": "Remove a criterion from an unfinished task with criterion_id and a reason; the task keeps the removed wording and the reason in a decision note. Read get_task first to inspect its criteria. Returns a receipt {id, status, ready, criterionId} of the removed criterion. Pass verbose true for the whole task instead. When the criteria change and the description does not, the reply carries a notice to revise the description.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1676,6 +1676,13 @@
           "type": [
             "integer",
             "string"
+          ]
+        },
+        "reason": {
+          "description": "Required: why the criterion is removed. The task keeps it with the criterion's\nwording in a decision note.",
+          "type": [
+            "string",
+            "null"
           ]
         },
         "task_id": {
@@ -2688,7 +2695,7 @@
           ]
         },
         "criteria_reason": {
-          "description": "Why the criteria change; required when `criteria` changes the text, kind, or\ntarget of an existing criterion. The task keeps a decision note with each previous\nwording and this reason. Not needed to add, keep, reorder, or remove criteria.",
+          "description": "Why the criteria change; required when `criteria` changes the text, kind, or\ntarget of an existing criterion or leaves one out. The task keeps a decision note\nwith each previous wording and this reason. Not needed to add, keep, or reorder\ncriteria.",
           "type": [
             "string",
             "null"

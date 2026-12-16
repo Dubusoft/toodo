@@ -24,13 +24,17 @@ export function updateTask(storage: Storage, request: R.UpdateTask): B.Task {
   }
   const reason = request.criteria_reason === null ? "" : trim(request.criteria_reason);
   if (request.criteria !== null && reason === "") {
-    const reworded = tasks.criteriaRewordings(storage, stored, request.criteria);
-    if (reworded.length > 0) {
-      const changes = reworded.map(({ before, after }) =>
-        `criterion ${before.id} changes from ${JSON.stringify(before.text)} to ${JSON.stringify(after.text)}`);
-      throw invalidInput(
-        `${changes.join("; ")}; pass criteria_reason with why it changes (update_task criteria_reason) so the task keeps the old wording and the reason`,
-      );
+    const { reworded, removed } = tasks.criteriaChanges(storage, stored, request.criteria);
+    const changes = [
+      ...reworded.map(({ before, after }) =>
+        `criterion ${before.id} changes from ${JSON.stringify(before.text)} to ${JSON.stringify(after.text)}`),
+      ...removed.map(({ id, text }) => `criterion ${id} ${JSON.stringify(text)} is removed`),
+    ];
+    if (changes.length > 0) {
+      const remedy = removed.length > 0
+        ? "pass criteria_reason with why (update_task criteria_reason) so the task keeps the removed wording and the reason"
+        : "pass criteria_reason with why it changes (update_task criteria_reason) so the task keeps the old wording and the reason";
+      throw invalidInput(`${changes.join("; ")}; ${remedy}`);
     }
   }
   const refs = request.refs === null && request.remove_refs === null
@@ -73,7 +77,7 @@ export function criteriaNotice(before: B.Task, after: B.Task): { notice?: string
 }
 
 /** An edit of task `id` that replaces its criteria with `criteria` and keeps the rest. */
-function criteriaEdit(id: number, criteria: B.CriterionInput[]): R.UpdateTask {
+function criteriaEdit(id: number, criteria: B.CriterionInput[], reason: string | null = null): R.UpdateTask {
   return {
     id,
     task_type: null,
@@ -87,7 +91,7 @@ function criteriaEdit(id: number, criteria: B.CriterionInput[]): R.UpdateTask {
     remove_refs: null,
     autopilot: null,
     criteria,
-    criteria_reason: null,
+    criteria_reason: reason,
     verbose: null,
   };
 }
@@ -138,14 +142,21 @@ export function addCriterion(storage: Storage, request: ReturnType<typeof R.addC
 }
 
 /** Deletes one criterion of a task that is not done with its evidence; the others stay as
- * they are. */
+ * they are. The task keeps the criterion's wording and `reason` in a decision note. */
 export function removeCriterion(storage: Storage, request: ReturnType<typeof R.removeCriterion>): B.Task {
   const owner = tasks.criterionOwner(storage, request.task_id, request.criterion_id, "remove_criterion");
   const current = task(storedTask(storage, owner));
+  const reason = request.reason === null ? "" : trim(request.reason);
+  if (reason === "") {
+    const removed = current.criteria.find((criterion) => criterion.id === request.criterion_id);
+    throw invalidInput(
+      `criterion ${request.criterion_id} ${JSON.stringify(removed?.text)} would be removed without a reason; call remove_criterion again with reason saying why it is dropped, so the task keeps its wording and the reason`,
+    );
+  }
   const criteria = current.criteria
     .filter((criterion) => criterion.id !== request.criterion_id)
     .map((criterion) => keep(criterion.id));
-  return updateTask(storage, criteriaEdit(owner, criteria));
+  return updateTask(storage, criteriaEdit(owner, criteria, reason));
 }
 
 /** Checks or unchecks a manual criterion as the agent; checking needs evidence. */
