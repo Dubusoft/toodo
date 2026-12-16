@@ -10,7 +10,7 @@ import { laneNotAdoptedFile, laneReportFile } from "../src/lane-files.ts";
 import { openOperations, plan, settleOperation } from "../src/operations.ts";
 import { fixedNext, type OwnerPost, renderOwnerPost } from "../src/owner-post.ts";
 import { mergeAnchor } from "../src/owner-post-store.ts";
-import { criterionEvidence, mergePost, taskBlocker, taskFinisher, type TaskFinisherDeps } from "../src/task-finish.ts";
+import { criterionEvidence, mergePost, needsRealDevice, taskBlocker, taskFinisher, type TaskFinisherDeps } from "../src/task-finish.ts";
 import { ToodoWriter } from "../src/toodo-client.ts";
 import { depsFor, fakeClock, newWorld, withSqliteStore, withState, type World } from "./fakes.ts";
 
@@ -696,4 +696,26 @@ test("a report follow-up carries the lane's follow-up suggestions and its comple
   const done = await finish(lane, 951, { report });
   expect(done.lines).toEqual([`TOODO_TASK_COMPLETED demo-lane #951 report=${report}; report appended (toodo:88) follow-ups=2`]);
   expect(appended).toEqual([{ lane: "demo-lane", post: { ...followUpPost({ stage: "report", task: "done" }, []), followUps: FOLLOW_UPS }, anchor: "report" }]);
+});
+
+test("a merge leaves a real-device criterion unchecked, checks the others, does not complete the task, and tells the lead", async () => {
+  const device: Criterion = { ...manual(2), text: "Verified on a real device" };
+  const task = inProgress([manual(1), device]);
+  const { lines, calls, appended } = await closeMerged(lane, task);
+  expect(task.criteria.map((c) => [c.state, c.evidence])).toEqual([["met", MERGED_EVIDENCE], ["pending", null]]);
+  expect(task.status).toBe("in_progress");
+  expect(calls.map((c) => c.name)).not.toContain("complete_task");
+  const notCompleted = lines.find((l) => l.startsWith("TOODO_TASK_NOT_COMPLETED "));
+  expect(notCompleted).toStartWith('TOODO_TASK_NOT_COMPLETED demo-lane #951 the merge does not show the real-device criteria #2 "Verified on a real device"; check them with check_criterion and real-device evidence, then complete the task;');
+  expect(lines.some((l) => l.startsWith("MERGE_FACT demo-lane "))).toBe(true);
+  expect(appended.map((a) => a.post.state)).toEqual([{ stage: "merged", task: "unknown" }]);
+});
+
+test("needsRealDevice matches criteria asking for a real device or screen and nothing else", () => {
+  for (const text of ["실기기에서 알림이 뜨는 것을 확인했다", "실제 기기에서 확인", "실제 폰에서 동작", "실제 단말 확인", "실제 화면에서 확인", "실화면 캡처", "실단말 테스트", "Verified on a real device", "Checked on a physical device", "Looks right on a real screen", "Works On-Device", "tested on device"]) {
+    expect([text, needsRealDevice(text)]).toEqual([text, true]);
+  }
+  for (const text of ["타입체크 통과", "device token is stored", "the screen component renders", "실제 값이 저장된다"]) {
+    expect([text, needsRealDevice(text)]).toEqual([text, false]);
+  }
 });
