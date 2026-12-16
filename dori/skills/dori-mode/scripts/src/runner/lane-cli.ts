@@ -133,13 +133,14 @@ const request = async (connect: Connector, body: object, clock: Clock = realCloc
 
 type CheckedGrant = { readonly ok: true; readonly grant: ExecGrant } | { readonly ok: false; readonly message: string };
 
-const checkedGrant = async (deps: LaneCliDeps, key: string, exec: boolean): Promise<CheckedGrant> => {
+/** `command` (exec only) is the program's basename, never its arguments: the runner records it in its audit. */
+const checkedGrant = async (deps: LaneCliDeps, key: string, exec: boolean, command?: string): Promise<CheckedGrant> => {
   const failed = (message: string): CheckedGrant => ({ ok: false, message: exec ? "RUNNER_SECRET_EXEC_FAILED" : message });
   const refused = (message: string): CheckedGrant => ({ ok: false, message: exec ? "RUNNER_SECRET_EXEC_REFUSED" : message });
   const token = laneToken(deps, key);
   if (!token) return refused("RUNNER_LANE_AUTH_FAILED no lane token: DORI_LANE_TOKEN_FILE unreadable or empty, no DORI_LANE_TOKEN, and no briefs/<key>.token");
   try {
-    const reply = await request(deps.connect, { kind: "secret", key, token, ...(exec ? { exec: true } : {}) }, deps.clock);
+    const reply = await request(deps.connect, { kind: "secret", key, token, ...(exec ? { exec: true, ...(command ? { command } : {}) } : {}) }, deps.clock);
     if (reply?.ok === false) {
       const message = `${reply.code ?? "RUNNER_LANE_REFUSED"} ${reply.detail ?? ""}`.trim();
       return reply.code === "RUNNER_SECRET_EXEC_FAILED" ? failed(message) : refused(message);
@@ -281,7 +282,7 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
     if (rest[0] === "exec") {
       const [, delimiter, file, ...argv] = rest;
       if (delimiter !== "--" || !file) { deps.err(SECRET_EXEC_USAGE); return 2; }
-      const result = await checkedGrant(deps, own, true);
+      const result = await checkedGrant(deps, own, true, basename(file));
       if (!result.ok) { deps.err(result.message); return 1; }
       try { return await laneSecretExec([file, ...argv], deps.env, result.grant); }
       catch { deps.err("RUNNER_SECRET_EXEC_FAILED"); return 1; }
