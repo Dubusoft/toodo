@@ -65,6 +65,11 @@ export type Tunables = {
   readonly resolveKinds: readonly string[];
   /** Minutes after a decision event for the lead to run dori resolved <eventId> before UNRESOLVED. */
   readonly resolveTimeoutMin: number;
+  /**
+   * Minutes an owner decision card waits unanswered before the owner is reminded of it in its chat place; each later
+   * reminder waits twice as long, up to 7 days (decision-toodo-cards.ts remindOwnerDecisions). 0 sends no reminders.
+   */
+  readonly ownerRemindAfterMin: number;
   readonly deadPanePatterns: readonly string[];
   /** A wait without --timeout whose check errors or times out this many times in a row ends as WAIT_FAILED. */
   readonly waitMaxFailures: number;
@@ -122,6 +127,7 @@ export const builtInTunables = (home = homedir(), data = resolveToodoHome(home).
   reportTimeoutMin: 5,
   resolveKinds: DEFAULT_RESOLVE_KINDS,
   resolveTimeoutMin: 15,
+  ownerRemindAfterMin: 1440,
   deadPanePatterns: ["has stopped", "no suitable jobs"],
   waitMaxFailures: 30,
   sweepMachineDeadlineMs: 20_000,

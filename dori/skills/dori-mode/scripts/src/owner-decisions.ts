@@ -60,6 +60,8 @@ export type DecisionSpec = DecisionChoices & {
   /** A lead decision's `--relay-to`: the same key as `lane`. */
   readonly relayTo?: string;
   readonly reviewCap?: ReviewCapDecision;
+  /** A lead decision's `--remind-at` (epoch ms). */
+  readonly remindAt?: number;
 };
 
 /** Reserves a decision id, posts the card in its chat place, and records the post. */
@@ -283,7 +285,8 @@ const age = (ms: number): string => {
 export const decisionListLine = (d: OwnerDecision, now: number): string => {
   const last = d.revisions?.at(-1);
   const answer = last ? ` answer=r${last.rev}:${last.form ? "form" : last.choice ?? "withdrawn"} delivery=${last.delivery.state}` : "";
-  return `${d.id} ${d.state} ${d.blocking ? "blocking" : "nonblocking"}${d.task !== undefined ? ` task=#${d.task}` : ""}${d.lane ? ` lane=${d.lane}` : ""}${answer} age=${age(now - d.openedAt)} thread=${decisionRef(d)} ${subject(d)}`;
+  const remind = `${d.remindAt !== undefined ? ` remind-at=${new Date(d.remindAt).toISOString()}` : ""}${d.remindedAt !== undefined ? ` reminded=${d.reminders ?? 1}x last=${age(now - d.remindedAt)}` : ""}`;
+  return `${d.id} ${d.state} ${d.blocking ? "blocking" : "nonblocking"}${d.task !== undefined ? ` task=#${d.task}` : ""}${d.lane ? ` lane=${d.lane}` : ""}${answer} age=${age(now - d.openedAt)}${remind} thread=${decisionRef(d)} ${subject(d)}`;
 };
 
 /** Decisions not closed, oldest first. */

@@ -8,7 +8,9 @@ import { SqliteLaneMessages, updateLaneMessage } from "../src/lane-messages.ts";
 import { ToodoChat, type ToodoChatMessage } from "../src/messenger/toodo-chat.ts";
 import { interviewChoices, serializeDecisionText, serializeInterviewText, serializeRequestText } from "../src/runner/decision-text.ts";
 import { decodeFormValue } from "../src/runner/interview-form.ts";
-import { routeToodoOwnerMessage, toodoAnswerReceipts, toodoDecisionTick } from "../src/decision-toodo-cards.ts";
+import {
+  OWNER_REMIND_MAX_WAIT_MS, ownerRemindDueAt, remindOwnerDecisions, routeToodoOwnerMessage, toodoAnswerReceipts, toodoDecisionTick,
+} from "../src/decision-toodo-cards.ts";
 import { storePath, withState } from "./fakes.ts";
 
 const cleanups: (() => void)[] = [];
@@ -25,7 +27,8 @@ type Posted = { id: number; threadId: number | null; body: string; actions: { ke
 const fakeToodo = ({ keepsQuestion = true } = {}) => {
   const threads: { id: number; taskId: number; status: string; awaitingAt: number | null; title?: string; awaitingQuestion?: string | null }[] = [];
   const events: string[] = [];
-  const fail = { mark: false, close: false };
+  const fail = { mark: false, close: false, reply: false };
+  const effectKeys: string[] = [];
   const closed: number[] = [];
   const posts: Posted[] = [];
   const awaiting = new Map<number, boolean>();
@@ -46,6 +49,8 @@ const fakeToodo = ({ keepsQuestion = true } = {}) => {
           return t;
         }
         case "reply_in_chat": {
+          if (args.effect_key !== undefined) effectKeys.push(args.effect_key as string);
+          if (fail.reply) throw new Error("post failed");
           const post: Posted = { id: ++ids, threadId: (args.thread_id as number | undefined) ?? null, body: args.body as string, actions: (args.actions as Posted["actions"] | undefined) ?? [], handles: args.handles as number[], changeable: args.changeable === true };
           if (args.form !== undefined) post.form = args.form;
           posts.push(post);
@@ -75,7 +80,7 @@ const fakeToodo = ({ keepsQuestion = true } = {}) => {
     uploadAttachment: async () => { throw new Error("unexpected upload"); },
     attachment: async () => { throw new Error("unexpected download"); },
   });
-  return { chat, threads, posts, awaiting, receipts, events, fail, closed, pending };
+  return { chat, threads, posts, awaiting, receipts, events, fail, closed, pending, effectKeys };
 };
 
 /** Lane decisions opened as the supervisor opens them. */
@@ -548,4 +553,103 @@ test("a waiting card of a lane that closed is closed by the supervisor: its butt
   expect(w.decision(d.id)?.state).toBe("closed");
   expect(w.toodo.closed).toEqual([w.toodo.posts[0]?.id ?? 0]);
   expect(w.toodo.awaiting.get(1)).toBe(false);
+});
+
+const HOUR = 60 * 60_000;
+const DAY = 24 * HOUR;
+/** 12:00 in Asia/Seoul (03:00 UTC). */
+const T0 = Date.UTC(2026, 11, 15, 3);
+
+/** Two cards in task 7's thread and one in task 8's, all opened at T0, and the reminder step at a given time. */
+const remindWorld = async () => {
+  const w = world();
+  const d1 = await w.ask("ap-7-1", 7);
+  const d2 = await w.ask("ap-7-1", 7, serializeDecisionText({ ...choices, question: "Which cache?" }));
+  const d3 = await w.ask("ap-8-1", 8);
+  for (const d of [d1, d2, d3]) patchOne(w.dir, d.id, (x) => ({ ...x, openedAt: T0 }));
+  const cards = w.toodo.posts.length;
+  const remind = (now: number, extra: Partial<Parameters<typeof remindOwnerDecisions>[0]> = {}) => remindOwnerDecisions({
+    stateDir: w.dir, chat: () => w.toodo.chat, log: (line) => { w.logs.push(line); }, now, afterMin: 1440, timeZone: "Asia/Seoul", ...extra,
+  });
+  const reminders = () => w.toodo.posts.slice(cards);
+  return { ...w, d1, d2, d3, remind, reminders, place: (id: string) => w.decision(id)?.toodo?.place ?? "" };
+};
+
+test("an owner reminder waits ownerRemindAfterMin, then doubles its wait up to 7 days; remindAt holds the first one", () => {
+  expect(ownerRemindDueAt({ openedAt: 0 }, DAY)).toBe(DAY);
+  expect(ownerRemindDueAt({ openedAt: 0, remindAt: 5 * DAY }, DAY)).toBe(5 * DAY);
+  expect(ownerRemindDueAt({ openedAt: 0, remindAt: HOUR }, DAY)).toBe(DAY);
+  expect(ownerRemindDueAt({ openedAt: 0, remindedAt: DAY, reminders: 1 }, DAY)).toBe(3 * DAY);
+  expect(ownerRemindDueAt({ openedAt: 0, remindedAt: 3 * DAY, reminders: 2 }, DAY)).toBe(7 * DAY);
+  expect(ownerRemindDueAt({ openedAt: 0, remindedAt: 7 * DAY, reminders: 3 }, DAY)).toBe(14 * DAY);
+  expect(ownerRemindDueAt({ openedAt: 0, remindedAt: 14 * DAY, reminders: 9 }, DAY)).toBe(14 * DAY + OWNER_REMIND_MAX_WAIT_MS);
+});
+
+test("due cards are reminded in one post per chat place, recorded on each, and not again before the doubled wait", async () => {
+  const w = await remindWorld();
+  await w.remind(T0 + DAY - 1);
+  expect(w.reminders()).toEqual([]);
+  await w.remind(T0 + DAY);
+  expect(w.reminders().map((p) => p.body)).toEqual([
+    "Still waiting for your answer:\n- Which path? (1 day)\n- Which cache? (1 day)",
+    "Still waiting for your answer:\n- Which path? (1 day)",
+  ]);
+  expect(w.reminders().map((p) => [p.actions, p.handles])).toEqual([[[], []], [[], []]]);
+  expect(w.logs).toContain(`TOODO_DECISION_REMINDED ${w.place(w.d1.id)} ${w.d1.id},${w.d2.id}`);
+  expect(w.decision(w.d1.id)).toMatchObject({ remindedAt: T0 + DAY, reminders: 1 });
+  await w.remind(T0 + 3 * DAY - 1);
+  expect(w.reminders()).toHaveLength(2);
+  await w.remind(T0 + 3 * DAY);
+  expect(w.reminders()).toHaveLength(4);
+  expect(w.reminders()[2]?.body).toBe("Still waiting for your answer:\n- Which path? (3 days)\n- Which cache? (3 days)");
+  expect(w.decision(w.d3.id)).toMatchObject({ remindedAt: T0 + 3 * DAY, reminders: 2 });
+});
+
+test("a card's remindAt holds its first reminder, and a card no longer waiting on the owner gets none", async () => {
+  const w = await remindWorld();
+  patchOne(w.dir, w.d1.id, (x) => ({ ...x, remindAt: T0 + 2 * DAY }));
+  patchOne(w.dir, w.d3.id, (x) => ({ ...x, state: "answered" }));
+  await w.remind(T0 + DAY);
+  expect(w.reminders().map((p) => p.body)).toEqual(["Still waiting for your answer:\n- Which cache? (1 day)"]);
+  await w.remind(T0 + 2 * DAY);
+  expect(w.reminders().map((p) => p.body).at(-1)).toBe("Still waiting for your answer:\n- Which path? (2 days)");
+  expect(w.decision(w.d1.id)).toMatchObject({ remindedAt: T0 + 2 * DAY, reminders: 1 });
+  expect(w.decision(w.d3.id)?.remindedAt).toBeUndefined();
+});
+
+test("reminders go out only from 09:00 to before 21:00 in displayTimeZone, and ownerRemindAfterMin 0 sends none", async () => {
+  const w = await remindWorld();
+  // Every card is due an hour after T0; 03:00 UTC, 21:00 KST and 08:59 KST are outside the window.
+  await w.remind(T0 + DAY, { afterMin: 60, timeZone: "UTC" });
+  await w.remind(Date.UTC(2026, 11, 15, 12), { afterMin: 60 });
+  await w.remind(Date.UTC(2026, 11, 15, 23, 59), { afterMin: 60 });
+  await w.remind(T0 + DAY, { afterMin: 0 });
+  expect(w.reminders()).toEqual([]);
+  await w.remind(Date.UTC(2026, 11, 15, 11, 59), { afterMin: 60 });
+  expect(w.reminders()).toHaveLength(2);
+});
+
+test("a failed reminder post records nothing and is retried next round under the same effect key", async () => {
+  const w = await remindWorld();
+  w.toodo.fail.reply = true;
+  await w.remind(T0 + DAY);
+  expect(w.reminders()).toEqual([]);
+  expect(w.decision(w.d1.id)?.remindedAt).toBeUndefined();
+  expect(w.logs).toContain(`TOODO_DECISION_REMIND_FAILED ${w.place(w.d1.id)}: post failed; retried next round`);
+  const tried = [...w.toodo.effectKeys];
+  w.toodo.fail.reply = false;
+  w.toodo.effectKeys.length = 0;
+  await w.remind(T0 + DAY + HOUR);
+  expect(w.toodo.effectKeys).toEqual(tried);
+  expect(tried[0]).toBe(`decision-remind:${w.d1.id},${w.d2.id}:0,0`);
+  w.toodo.effectKeys.length = 0;
+  await w.remind(T0 + 3 * DAY + HOUR);
+  expect(w.toodo.effectKeys[0]).toBe(`decision-remind:${w.d1.id},${w.d2.id}:1,1`);
+});
+
+test("the reminder is written in Korean for a Korean owner, and a request reads as one", async () => {
+  const w = await remindWorld();
+  patchOne(w.dir, w.d2.id, (x) => ({ ...x, kind: "request", question: "The signed APK" }));
+  await w.remind(T0 + DAY + 5 * HOUR, { language: "Korean" });
+  expect(w.reminders()[0]?.body).toBe("아직 답을 기다리는 질문이 있어요.\n- Which path? (1일째)\n- 요청: The signed APK (1일째)");
 });

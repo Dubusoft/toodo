@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import { type OwnerDecision, readDecisions, updateDecisions } from "../src/decision-store.ts";
+import { isoInstant } from "../src/display-time.ts";
 
 // Each case spawns `bun src/cli.ts`; process startup under a loaded full run outgrows bun's default 5 s.
 setDefaultTimeout(30_000);
@@ -153,4 +154,30 @@ test("a lane (DORI_LANE_KEY) is refused decision with DORI_CLI_LANE_ONLY (exit 2
   const r = await cli(["decision", "list"], { DORI_LANE_KEY: "ap-7-1" });
   expect(r.code).toBe(2);
   expect(r.err).toStartWith("DORI_CLI_LANE_ONLY decision:");
+});
+
+test("--remind-at reads an ISO-8601 day or time in displayTimeZone, or one with its own offset", () => {
+  expect(isoInstant("2026-12-20", "Asia/Seoul")).toBe(Date.UTC(2026, 11, 19, 15));
+  expect(isoInstant("2026-12-20T10:00", "Asia/Seoul")).toBe(Date.UTC(2026, 11, 20, 1));
+  expect(isoInstant("2026-12-20T10:00:30", undefined)).toBe(Date.UTC(2026, 11, 20, 10, 0, 30));
+  expect(isoInstant("2026-12-20T10:00+09:00", "UTC")).toBe(Date.UTC(2026, 11, 20, 1));
+  expect(isoInstant("2026-12-20T10:00Z", "Asia/Seoul")).toBe(Date.UTC(2026, 11, 20, 10));
+  for (const bad of ["tomorrow", "2026-02-30", "2026-12-20 10:00", "2026-12-20+09:00", "20261220"]) expect(isoInstant(bad, "UTC")).toBeUndefined();
+});
+
+test("decision open refuses a --remind-at that is not an ISO-8601 date and passes one that is", async () => {
+  const base = ["decision", "open", "--question", "q", "--option", "a", "--option", "b", "--recommend", "1", "--reason", "r", "--waiting", "w", "--nonblocking"];
+  const bad = await cli([...base, "--remind-at", "next week"]);
+  expect(bad.code).toBe(2);
+  expect(bad.err).toStartWith('DECISION_REFUSED --remind-at "next week" is not an ISO-8601 date or date and time: pass a day such as 2026-12-20');
+  const good = await cli([...base, "--remind-at", "2026-12-20T10:00"]);
+  expect(good.code).toBe(1);
+  expect(good.err).toContain("cannot read the token file");
+});
+
+test("decision list shows a card's remind-at and its last owner reminder", async () => {
+  const now = Date.now();
+  seed(2, [decision("d1", "open", now - 3 * 3_600_000, { remindAt: Date.UTC(2026, 11, 20, 1), remindedAt: now - 2 * 3_600_000, reminders: 2 })]);
+  const r = await cli(["decision", "list"]);
+  expect(r.out).toContain("age=3h remind-at=2026-12-20T01:00:00.000Z reminded=2x last=2h thread=");
 });
