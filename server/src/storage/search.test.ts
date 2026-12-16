@@ -14,10 +14,11 @@ test("Search ranks title matches first and filters by workspace, status, and lim
   const other = workspace(storage, "Other");
   const titled = storage.createTask(newTask(primary, "Deploy the server", { description: "Use systemd" }));
   const described = storage.createTask(newTask(other, "Write docs", { description: "How to deploy it" }));
-  storage.createTask(newTask(primary, "Unrelated", { description: "Nothing here" }));
+  const unrelated = storage.createTask(newTask(primary, "Unrelated", { description: "Nothing here" }));
   expect(search(storage, "deploy")).toEqual([titled.id, described.id]);
-  expect(search(storage, "DEPLOY server")).toEqual([titled.id]);
-  expect(search(storage, "deploy nothing")).toEqual([]);
+  expect(search(storage, "DEPLOY server")).toEqual([titled.id, described.id]);
+  expect(search(storage, "deploy nothing")).toEqual([titled.id, unrelated.id, described.id]);
+  expect(search(storage, "deploy nothing zzz")).toEqual([]);
   expect(search(storage, "   ")).toEqual([]);
   storage.setTaskStatus(described.id, "in_progress");
   expect(search(storage, "deploy", { workspace: other.id })).toEqual([described.id]);
@@ -54,10 +55,41 @@ test("Korean short words rank title matches first, and contiguous trigrams match
   }));
   const shortOnly = storage.createTask(newTask(ws, "Search examples", { description: searchWord }));
   expect(search(storage, searchWord)).toEqual([titled.id, shortOnly.id, described.id]);
-  expect(search(storage, `${searchWord}\u0085${improve}`)).toEqual([titled.id, described.id]);
+  expect(search(storage, `${searchWord}\u0085${improve}`)).toEqual([titled.id, described.id, shortOnly.id]);
   expect(search(storage, `${feature}\uac1c`)).toEqual([described.id]);
   // FTS5 folds the accented letter; SQLite's LIKE only folds ASCII.
   expect(search(storage, `${feature}\u00e9`)).toEqual([described.id]);
+});
+
+test("Search falls back to tasks containing at least half of the words, most words first", () => {
+  const storage = memoryStorage();
+  const ws = workspace(storage);
+  const three = storage.createTask(newTask(ws, "alpha bravo charlie"));
+  const titleTwo = storage.createTask(newTask(ws, "alpha bravo"));
+  const bodyTwo = storage.createTask(newTask(ws, "Other", { description: "bravo charlie" }));
+  storage.createTask(newTask(ws, "alpha"));
+  expect(search(storage, "alpha bravo charlie delta")).toEqual([three.id, titleTwo.id, bodyTwo.id]);
+  expect(search(storage, "alpha bravo charlie delta", { limit: 2 })).toEqual([three.id, titleTwo.id]);
+  expect(search(storage, "alpha bravo charlie delta echo")).toEqual([three.id]);
+});
+
+test("Full matches come before partial ones, and a single word has no partial matches", () => {
+  const storage = memoryStorage();
+  const ws = workspace(storage);
+  const partial = storage.createTask(newTask(ws, "alpha bravo"));
+  const full = storage.createTask(newTask(ws, "Other", { description: "alpha bravo charlie" }));
+  const newerPartial = storage.createTask(newTask(ws, "alpha charlie"));
+  expect(search(storage, "alpha bravo charlie")).toEqual([full.id, newerPartial.id, partial.id]);
+  expect(search(storage, "bravo").sort((x, y) => x - y)).toEqual([partial.id, full.id]);
+  expect(search(storage, "zzz")).toEqual([]);
+});
+
+test("Short words only rank by how many of them the title contains", () => {
+  const storage = memoryStorage();
+  const ws = workspace(storage);
+  const both = storage.createTask(newTask(ws, "\uac80\uc0c9 \uae30\ub2a5"));
+  const newer = storage.createTask(newTask(ws, "\uac80\uc0c9 \ubaa9\ub85d", { description: "\uae30\ub2a5" }));
+  expect(search(storage, "\uac80\uc0c9 \uae30\ub2a5")).toEqual([both.id, newer.id]);
 });
 
 test("Search takes operators, quotes, and wildcards literally", () => {
