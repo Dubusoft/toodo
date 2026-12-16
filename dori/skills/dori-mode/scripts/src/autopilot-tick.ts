@@ -34,8 +34,10 @@ import { CONTRACT_REF_KEYS, REPO_MISMATCH_FIX } from "./autopilot-plan.ts";
  *
  * The lane's close announces its outcome once (AUTOPILOT_LANE_DONE / AUTOPILOT_LANE_FAILED); a lead that missed it is
  * reminded: every due pass, paused or not, the optional `unfinished` dep names the tasks whose autopilot lane closed
- * AUTOPILOT_FOLLOWUP_MS ago while the task is still not done and not waiting, and each gets an urgent
- * `AUTOPILOT_TASK_UNFINISHED` under `autopilot-unfinished:<laneKey>`, so the journal sends it once per lane.
+ * AUTOPILOT_FOLLOWUP_MS ago while the task is still not done and not held (on a Toodo wait, paused by the owner after
+ * the close, or named by an open dori wait), and each gets an urgent `AUTOPILOT_TASK_UNFINISHED` under
+ * `autopilot-unfinished:<laneKey>`. The dep marks each lane it names (markFollowedUp) and only lanes settled with a due
+ * follow-up are candidates, so a lane is named at most once and lanes closed before the reminder existed never are.
  */
 
 export const AUTOPILOT_RENOTIFY_MS = 30 * 60_000;
@@ -63,7 +65,10 @@ export type AutopilotTickDeps = {
    * a throw is logged and the tick goes on.
    */
   readonly resumeLanes?: () => Promise<void>;
-  /** The closed autopilot lanes whose task is still unfinished (autopilot.ts unfinishedAttempts); called on every due pass, a throw is logged and the tick goes on. */
+  /**
+   * The closed autopilot lanes whose task is still unfinished and not held (autopilot.ts unfinishedAttempts), each named
+   * once; called on every due pass, a throw is logged and the tick goes on.
+   */
   readonly unfinished?: () => Promise<readonly UnfinishedAttempt[]>;
   readonly enqueue: (id: string, line: string) => void;
   readonly now: () => number;
