@@ -19,6 +19,8 @@ type TaskReader = Pick<ToodoClient, "task" | "tasksByIds" | "guidelines" | "work
 export type TaskLaunchDeps = Pick<FlowDeps, "config" | "tunables" | "run"> & {
   /** The Toodo reader; default a ToodoClient over `tunables.toodoEvents`. */
   readonly toodo?: () => TaskReader;
+  /** The clock in milliseconds, for the wait check; default Date.now. */
+  readonly now?: () => number;
 };
 
 /** The launch's own flags, which win over the task's refs and title. */
@@ -30,6 +32,8 @@ export type TaskLaunchRequest = {
   readonly mode?: LaneMode;
   readonly model?: string;
   readonly machine?: string;
+  /** Skips the wait and autopilot-executor refusals. */
+  readonly force?: boolean;
 };
 
 /** A task launch ready for admission, and the base branch its worktree starts from (a task with a repository). */
@@ -46,6 +50,10 @@ export const taskLaunch = async (deps: TaskLaunchDeps, request: TaskLaunchReques
     const task = await reader.task(id);
     if (!task) throw new LaunchError(`LAUNCH_TASK_NOT_FOUND ${key}: task #${id} is not in Toodo (missing or archived); create the task in Toodo and launch with --task <its id>`);
     if (task.status === "done") throw new LaunchError(`LAUNCH_TASK_CLOSED ${key}: task #${id} is done (${task.resolution ?? "no resolution"}); reopen it in Toodo, or create a new task and launch with --task <its id>`);
+    if (!request.force) {
+      if (task.wait !== null && task.wait.until * 1000 > (deps.now ?? Date.now)()) throw new LaunchError(`LAUNCH_TASK_WAITING ${key}: task #${id} waits until ${new Date(task.wait.until * 1000).toISOString()} (wait_task); launch again after it, end the wait in Toodo first (end_wait), or launch with --force to start it now`);
+      if (task.autopilot && deps.config.autopilot.executor) throw new LaunchError(`LAUNCH_TASK_AUTOPILOT ${key}: task #${id} is marked for autopilot and the supervisor's executor launches it (autopilot.executor); let the executor run it, unmark autopilot in Toodo, or launch with --force to start it yourself`);
+    }
     const open = pendingBlockingDecisions(readDecisions(deps.config.stateDir).decisions, { task: id });
     if (open.length) throw new LaunchError(`LAUNCH_TASK_DECISION_OPEN ${key}: task #${id} has blocking owner decision ${open.map((d) => d.id).join(", ")} still waiting on the owner; launch again once it is answered or closed (dori decision list shows it; the lead closes it with dori decision close <id> --text TEXT)`);
     const [tasks, guidelines, workspaceRepository] = await Promise.all([

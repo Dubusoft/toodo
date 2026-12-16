@@ -85,3 +85,24 @@ test("a task with a pending blocking owner decision is refused with its next ste
   seed(decision({ state: "closed", closedAt: 2 }));
   expect((await taskLaunch(deps([t]), { key: "work-5", task: 5 })).launch.task).toBe(5);
 });
+
+/** `deps` with a fixed clock (ms) and the autopilot executor switched on or off. */
+const gatedDeps = (tasks: readonly ToodoTask[], now: number, executor: boolean): TaskLaunchDeps => {
+  const base = deps(tasks);
+  return { ...base, now: () => now, config: { ...base.config, autopilot: { ...base.config.autopilot, executor } } };
+};
+
+test("a task that waits until a future time is refused unless forced, and a past wait is not", async () => {
+  const waiting = task(5, { wait: { until: 2_000, status: "planned" } });
+  const until = new Date(2_000_000).toISOString();
+  await expect(taskLaunch(gatedDeps([waiting], 1_000_000, false), { key: "work-5", task: 5 })).rejects.toThrow(`LAUNCH_TASK_WAITING work-5: task #5 waits until ${until} (wait_task); launch again after it, end the wait in Toodo first (end_wait), or launch with --force to start it now`);
+  expect((await taskLaunch(gatedDeps([waiting], 1_000_000, false), { key: "work-5", task: 5, force: true })).launch.task).toBe(5);
+  expect((await taskLaunch(gatedDeps([waiting], 2_000_000, false), { key: "work-5", task: 5 })).launch.task).toBe(5);
+});
+
+test("an autopilot task is refused while the executor is on unless forced, and launches with the executor off", async () => {
+  const marked = task(5, { autopilot: true });
+  await expect(taskLaunch(gatedDeps([marked], 0, true), { key: "work-5", task: 5 })).rejects.toThrow("LAUNCH_TASK_AUTOPILOT work-5: task #5 is marked for autopilot and the supervisor's executor launches it (autopilot.executor); let the executor run it, unmark autopilot in Toodo, or launch with --force to start it yourself");
+  expect((await taskLaunch(gatedDeps([marked], 0, true), { key: "work-5", task: 5, force: true })).launch.task).toBe(5);
+  expect((await taskLaunch(gatedDeps([marked], 0, false), { key: "work-5", task: 5 })).launch.task).toBe(5);
+});
