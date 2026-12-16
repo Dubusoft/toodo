@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { freshnessTick } from "../src/freshness.ts";
 import { CONFIRM_BACKOFF_MS, sendGuarded, sendVerified } from "../src/panes.ts";
 import { passthroughView } from "../src/sweep-view.ts";
-import { pauseLane, resumeLane } from "../src/pause.ts";
+import { pauseLane, resumeBlocked, resumeLane } from "../src/pause.ts";
+import { openLaneReports } from "../src/lane-report-store.ts";
 import type { LaneRef } from "../src/lane-ops.ts";
 import { type Lane, Registry, statusOf, withStatus } from "../src/registry.ts";
 import type { Runner } from "../src/run.ts";
@@ -414,6 +415,70 @@ test("pause is unverified (exit 3) when Escape does not stop the running turn; t
   expect(await pauseLane(deps(T0 + 2 * MIN), (await stored()) as Lane, "again")).toMatchObject({ code: 0, lines: ["PAUSED waiting-lane already; its running turn was interrupted again"] });
   expect(world.panes[0]?.agent_status).toBe("idle");
   expect(goalOps().filter((o) => o === "pause:goal")).toEqual(["pause:goal"]);
+});
+
+/** Writes one report row per `[lane, kind, text]`, in order, and registers each lane. */
+const reportAll = async (rows: readonly (readonly [Lane, "blocked" | "progress", string])[]) => {
+  withSqliteStore(state.dir);
+  const store = openLaneReports(deps(T0).config);
+  try {
+    let at = T0;
+    for (const [lane, kind, text] of rows) {
+      await deps(T0).registry.write(lane);
+      store.append({ lane: lane.key, generation: 0, kind, text, at: (at += MIN) });
+    }
+  } finally { store.close(); }
+};
+const laneOf = (key: string, extra: Partial<Lane> = {}): Lane => ({ ...working, key, pane: `hc:${key}`, ...extra });
+
+test("resume --blocker resumes paused lanes and messages working ones whose newest report holds the blocker, and lists the other blocked lanes", async () => {
+  const a = laneOf("lane-a");
+  const b = laneOf("lane-b");
+  const c = laneOf("lane-c", { status: "paused", pausedFrom: "working" });
+  const other = laneOf("lane-other");
+  await reportAll([
+    [a, "blocked", "Waiting on  the CI   token"], [b, "blocked", "no ci TOKEN yet"], [c, "blocked", "ci token missing"], [other, "blocked", "needs a design call"],
+  ]);
+  const messaged: string[] = [];
+  const resumed: string[] = [];
+  const d = deps(T0 + 10 * MIN);
+  const withOps = { ...d, ops: { ...d.ops, resume: async (lane: LaneRef) => { resumed.push(lane.key); return { goal: "confirmed" as const, execution: "running" as const }; } } };
+  const send = async (_d: unknown, lane: Lane, text: string) => { messaged.push(`${lane.key}|${text}`); return { ok: true, line: `LANE_SEND_DELIVERED ${lane.key} id` }; };
+
+  const r = await resumeBlocked(withOps, "CI  token", "token issued", send);
+
+  expect(r.code).toBe(0);
+  expect(r.lines[0]).toBe("BLOCKER_MATCH 3 lane(s): lane-a, lane-b, lane-c");
+  expect(r.lines.filter((l) => l.startsWith("RESUMED_BLOCKED "))).toEqual(["RESUMED_BLOCKED lane-a message sent (LANE_SEND_DELIVERED lane-a id)", "RESUMED_BLOCKED lane-b message sent (LANE_SEND_DELIVERED lane-b id)"]);
+  expect(r.lines.some((l) => l.startsWith("RESUMED lane-c as working"))).toBe(true);
+  expect(r.lines.at(-1)).toBe("BLOCKED_NOT_MATCHED lane-other needs a design call");
+  expect(messaged).toEqual([
+    "lane-a|The blocker you reported is cleared: token issued. Continue your brief from where you stopped.",
+    "lane-b|The blocker you reported is cleared: token issued. Continue your brief from where you stopped.",
+  ]);
+  expect(resumed).toEqual(["lane-c"]);
+});
+
+test("resume --blocker skips a lane whose newest report is not blocked, and a failed message exits 3", async () => {
+  const stale = laneOf("lane-stale");
+  const live = laneOf("lane-live");
+  await reportAll([[stale, "blocked", "waiting on the token"], [stale, "progress", "got the token, continuing"], [live, "blocked", "waiting on the token"]]);
+  const send = async (_d: unknown, lane: Lane) => ({ ok: false, line: `LANE_SEND_FAILED ${lane.key} id: down; nothing was typed` });
+
+  const r = await resumeBlocked(deps(T0 + 10 * MIN), "token", "ok", send);
+
+  expect(r.code).toBe(3);
+  expect(r.lines).toEqual(["BLOCKER_MATCH 1 lane(s): lane-live", "LANE_SEND_FAILED lane-live id: down; nothing was typed"]);
+});
+
+test("resume --blocker with no matching blocked report exits 2 and lists what is still blocked", async () => {
+  const a = laneOf("lane-a");
+  await reportAll([[a, "blocked", "needs a design call"]]);
+  const r = await resumeBlocked(deps(T0 + 10 * MIN), "token", "ok", async () => ({ ok: true, line: "unused" }));
+  expect(r.code).toBe(2);
+  expect(r.lines[0]).toStartWith("NO_BLOCKED_MATCH token: ");
+  expect(r.lines[1]).toBe("BLOCKED_NOT_MATCHED lane-a needs a design call");
+  expect((await resumeBlocked(deps(T0), "  ", "ok")).code).toBe(2);
 });
 
 /** A runner whose pane turns "working" on the n-th status lookup after Enter (never, when n is undefined). */

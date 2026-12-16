@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import type { FlowDeps } from "./done-flow.ts";
 import { type CommandResults, type GoalOutcome } from "./runner/protocol.ts";
 import { LaneOpsError, type LaneOps } from "./lane-ops.ts";
+import { latestLaneReports } from "./lane-report-store.ts";
+import { type LaneSendResult, sendToLane } from "./lane-send.ts";
 import { type Lane, type LaneStatus, statusOf, withStatus } from "./registry.ts";
 import { laneAgentGone, recoverLanes, type RecoveryLane } from "./recover.ts";
 import { recordLaneTransition } from "./lane-toodo.ts";
@@ -199,6 +201,51 @@ const relaunchResumed = async (deps: FlowDeps & Ops, claimed: ResumingLane, note
   await notifyStatus(deps.ops, lane);
   await recordLaneTransition(deps, lane, { kind: "resumed" });
   return { lane, lines: [`RESUMED ${key} as working, its agent was gone and was relaunched in ${lane.pane ?? "-"}; /goal resume ${goal}`, ...events], code: 0 };
+};
+
+/** Lower-cased with runs of whitespace collapsed to one space: the form `--blocker` text and blocked reports compare in. */
+const squash = (text: string): string => text.toLowerCase().replace(/\s+/g, " ").trim();
+
+/**
+ * `dori resume --blocker TEXT`: resumes every open lane whose newest report is a `blocked` report containing TEXT, so a
+ * shared blocker never resumes only a remembered subset. A paused lane is resumed; a working or not-done lane (idle, waiting
+ * on the lead after its report) is sent the lead's message; any other status has a stale blocked report and is left alone.
+ * Exit code: 0 all acted ok, 3 one failed or was unverified, 2 nothing matched or acted.
+ */
+export const resumeBlocked = async (
+  deps: FlowDeps & Ops, match: string, note: string,
+  send: (deps: FlowDeps, lane: Lane, text: string) => Promise<LaneSendResult> = sendToLane,
+): Promise<{ readonly lines: readonly string[]; readonly code: 0 | 2 | 3 }> => {
+  const needle = squash(match);
+  if (!needle) return { lines: ["BLOCKER_USAGE --blocker needs words from a blocked report's text; list blocked lanes with dori status, then run dori resume --blocker TEXT"], code: 2 };
+  const latest = latestLaneReports(deps.config);
+  const blocked = (await deps.registry.open()).filter((lane) => statusOf(lane) !== "closed" && latest.get(lane.key)?.kind === "blocked").sort((a, b) => (a.key < b.key ? -1 : 1));
+  const text = (lane: Lane): string => latest.get(lane.key)?.text ?? "";
+  const matched = blocked.filter((lane) => squash(text(lane)).includes(needle));
+  const others = blocked.filter((lane) => !matched.includes(lane)).map((lane) => `BLOCKED_NOT_MATCHED ${lane.key} ${text(lane).replace(/\s+/g, " ").trim().slice(0, 120)}`);
+  if (matched.length === 0) {
+    return { lines: [`NO_BLOCKED_MATCH ${match}: no open lane's newest report is a blocked report containing it; list blocked lanes with dori status and pass words from their blocked text to --blocker`, ...others], code: 2 };
+  }
+  const lines = [`BLOCKER_MATCH ${matched.length} lane(s): ${matched.map((lane) => lane.key).join(", ")}`];
+  let failed = false;
+  let acted = 0;
+  for (const lane of matched) {
+    const status = statusOf(lane);
+    if (status === "paused") {
+      const r = await resumeLane(deps, lane, note);
+      lines.push(...r.lines);
+      acted++;
+      if (r.code !== 0) failed = true;
+    } else if (status === "working" || status === "not-done") {
+      const r = await send(deps, lane, `The blocker you reported is cleared: ${note}. Continue your brief from where you stopped.`);
+      lines.push(r.ok ? `RESUMED_BLOCKED ${lane.key} message sent (${r.line})` : r.line);
+      acted++;
+      if (!r.ok) failed = true;
+    } else {
+      lines.push(`NOT_RESUMED ${lane.key} is ${status}, its blocked report is not current`);
+    }
+  }
+  return { lines: [...lines, ...others], code: failed ? 3 : acted === 0 ? 2 : 0 };
 };
 
 export type PausedCheck = { readonly lane: Lane; readonly outcome: "working-while-paused"; readonly stopped: boolean } | null;

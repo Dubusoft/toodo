@@ -6,6 +6,7 @@ import { firstMentionAt, toodoReadSince } from "./lead-wakes.ts";
 import { outcomeLane } from "./lane-outcomes.ts";
 import { toodoChatEventId } from "./messenger/toodo-chat.ts";
 import { dropFile, publishReceipt, receiptPaths, writeDurable } from "./receipts.ts";
+import { type Lane, statusOf } from "./registry.ts";
 
 /**
  * The lead's read path for delivered events (`dori inbox take`). It prints lead-events.log from the take cursor to the
@@ -394,6 +395,27 @@ export const takeOutput = (result: Take, resolves: (line: string) => boolean = (
     ...body,
     ...(result.more ? [`INBOX_MORE ${result.more.lines} ${result.more.bytes}${result.token ? ` ${result.token}` : ""}`] : result.token ? [`INBOX_END ${result.token}`] : []),
   ];
+};
+
+/**
+ * One `PAUSED_LANE <ref> <key>: ...` line per (owner chat ref in the batch, paused open lane whose thread is that ref), in event order,
+ * so the lead resumes the lane when the owner says to go on instead of reading its stall as an answer. Lane threads are stored
+ * in the same canonical `toodo:thread/<id>` form INBOUND lines use.
+ */
+export const pausedLaneNotices = (events: readonly { readonly line: string }[], lanes: readonly Pick<Lane, "key" | "thread" | "closedAt" | "status">[]): string[] => {
+  const notices: string[] = [];
+  const seen = new Set<string>();
+  for (const event of events) {
+    const ref = OWNER_INBOUND.exec(event.line)?.[1];
+    if (ref === undefined) continue;
+    for (const lane of lanes) {
+      const id = `${ref} ${lane.key}`;
+      if (lane.thread !== ref || statusOf(lane) !== "paused" || seen.has(id)) continue;
+      seen.add(id);
+      notices.push(`PAUSED_LANE ${id}: lane ${lane.key} in this thread is paused; when the owner says to go on, run dori resume ${lane.key} (dori resume --blocker TEXT resumes every lane that reported the same blocker)`);
+    }
+  }
+  return notices;
 };
 
 /**

@@ -1,7 +1,7 @@
 import { parseArgs } from "node:util";
 
 import { realClock } from "../run.ts";
-import { checklistLine, InboxError, take, takeCarriedReminders, takeOutput } from "../inbox.ts";
+import { checklistLine, InboxError, pausedLaneNotices, take, takeCarriedReminders, takeOutput } from "../inbox.ts";
 import { BUILT_IN } from "../tunables.ts";
 import { type CliCommand, die } from "./context.ts";
 
@@ -27,7 +27,9 @@ export const inboxCommand: CliCommand = {
       const checklist = checklistLine([...result.events.map((event) => `${event.id}\t${event.line}`), ...reminders]);
       const { takeOwnerDecisionLines } = await import("../owner-decisions.ts");
       const decisionLines = takeOwnerDecisionLines(config.stateDir, realClock.now());
-      for (const line of [...(checklist ? [checklist] : []), ...lines, ...reminders, ...decisionLines, ...sentinel]) console.log(line);
+      // Owner chat in a paused lane's thread: say so next to it, so "go on" is answered by resuming the lane.
+      const pausedNotices = pausedLaneNotices(result.events, await deps.registry.open());
+      for (const line of [...(checklist ? [checklist] : []), ...pausedNotices, ...lines, ...reminders, ...decisionLines, ...sentinel]) console.log(line);
     } catch (e) {
       if (e instanceof InboxError) die(e.message, 2);
       throw e;

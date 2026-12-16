@@ -5,7 +5,7 @@ import { Database } from "bun:sqlite";
 
 import { defaultConfig, deliveryConfigError, loadConfig } from "../src/config.ts";
 import {
-  checklistLine, confirmTake, EVENT_LOG, InboxError, readCursorFile, recordSeen, staleOwnerMessages, take, takeCursor, takeOutput, takesDir, writeCursorFile,
+  checklistLine, confirmTake, EVENT_LOG, InboxError, pausedLaneNotices, readCursorFile, recordSeen, staleOwnerMessages, take, takeCursor, takeOutput, takesDir, writeCursorFile,
 } from "../src/inbox.ts";
 import { SQLITE_FILE, SqliteStore } from "../src/store.ts";
 import { Supervisor } from "../src/supervise.ts";
@@ -195,6 +195,25 @@ test("when no line has meta the take output is byte-identical to the ungrouped f
 test("checklistLine: owner chat plus an outcome event puts one checklist line first, deduping lane keys", () => {
   expect(checklistLine(["e1\tINBOUND toodo 1 hi", "e2\tLANE_DONE_CLAIMED alpha ok", "e3\tINBOUND toodo 1 again", "e4\tLANE_CLOSED alpha", "e5\tCI_MERGED pr=1 lane=beta"]))
     .toBe("checklist:e1\tCHECKLIST this batch owes: reply to 2 owner message(s); report lane alpha, beta (dori reported <key> --text SUBJECT --owner ... --next ...)");
+});
+
+const owner = (ref: string, id: number): { line: string } => ({ line: `INBOUND ${ref} ${id} owner go on` });
+
+test("pausedLaneNotices: owner chat in a paused lane's thread gets one notice naming dori resume, once per lane", () => {
+  const lanes = [{ key: "alpha", thread: "toodo:thread/4", status: "paused" as const }];
+  expect(pausedLaneNotices([owner("toodo:thread/4", 1), owner("toodo:thread/4", 2)], lanes)).toEqual([
+    "PAUSED_LANE toodo:thread/4 alpha: lane alpha in this thread is paused; when the owner says to go on, run dori resume alpha (dori resume --blocker TEXT resumes every lane that reported the same blocker)",
+  ]);
+});
+
+test("pausedLaneNotices: working, closed and other-thread lanes and channel chat give none", () => {
+  const lanes = [
+    { key: "alpha", thread: "toodo:thread/4", status: "working" as const },
+    { key: "beta", thread: "toodo:thread/4", status: "paused" as const, closedAt: "2026-01-01T00:00:00Z" },
+    { key: "gamma", thread: "toodo:thread/5", status: "paused" as const },
+  ];
+  expect(pausedLaneNotices([owner("toodo:thread/4", 1)], lanes)).toEqual([]);
+  expect(pausedLaneNotices([owner("toodo:channel/1", 2), { line: "LANE_CLOSED alpha" }], lanes)).toEqual([]);
 });
 
 test("checklistLine: owner-only and outcome-only batches get none", () => {

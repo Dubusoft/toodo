@@ -73,6 +73,7 @@ export const USAGE = `dori <command> [options]
                                        supervisor (RUNNER_UNAVAILABLE, exit 2, while it is down)
   pause  <key> [--note TEXT]           the owner said wait: goal paused (read back), running turn stopped, no nudges; exit 3 if unconfirmed
   resume <key> [--note TEXT]           undo pause: goal resumed (read back), lane back to its earlier status; an agent that exited is relaunched
+  resume --blocker TEXT [--note TEXT]  resume every open lane whose newest report is a blocked report containing TEXT (case-insensitive): paused lanes resume, idle ones are sent the lead's message
   watch                                long-running: emits LANE_* lines every 30 s
   supervise                            own inbound/sweeps and restart a cold idle lead
   runner serve [--label LABEL] [--enroll] [--listen HOST:PORT] [--relay WSS_ORIGIN]
