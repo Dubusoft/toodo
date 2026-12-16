@@ -29,7 +29,7 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
     taskTitle: async (task) => (await new ToodoClient(deps.tunables.toodoEvents).task(task))?.title,
   };
   if (sub === "open") {
-    const usage = "usage: dori decision open --question TEXT --option TEXT --option TEXT [...] --recommend N --reason TEXT --waiting TEXT [--doc \"<document and item>\"] [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin] [--nonblocking] [--from-event EVENT_ID]\n       dori decision open --request --question \"<what is needed>\" --reason TEXT --waiting TEXT [--secret NAME | --file PATH] [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin] [--nonblocking] [--from-event EVENT_ID]";
+    const usage = "usage: dori decision open --question TEXT --option TEXT --option TEXT [...] --recommend N --reason TEXT --waiting TEXT [--doc \"<document and item>\"] [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin] [--nonblocking] [--remind-at WHEN] [--from-event EVENT_ID]\n       dori decision open --request --question \"<what is needed>\" --reason TEXT --waiting TEXT [--secret NAME | --file PATH] [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin] [--nonblocking] [--remind-at WHEN] [--from-event EVENT_ID]\n       --remind-at: no owner reminder before WHEN, an ISO-8601 date or date and time in displayTimeZone (2026-12-20, 2026-12-20T10:00) or with an offset (2026-12-20T10:00+09:00)";
     const refuse = (reason: string): never => {
       console.error(`DECISION_REFUSED ${reason}`);
       return die(usage, 2);
@@ -42,7 +42,7 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
             question: { type: "string" }, option: { type: "string", multiple: true }, recommend: { type: "string" }, reason: { type: "string" },
             waiting: { type: "string" }, task: { type: "string" }, lane: { type: "string" }, thread: { type: "string" },
             nonblocking: { type: "boolean" }, "from-event": { type: "string" }, request: { type: "boolean" }, file: { type: "string" }, secret: { type: "string" },
-            "no-origin": { type: "boolean" }, "relay-to": { type: "string" }, doc: { type: "string" },
+            "no-origin": { type: "boolean" }, "relay-to": { type: "string" }, doc: { type: "string" }, "remind-at": { type: "string" },
           },
         });
       } catch (e) { return refuse(e instanceof Error ? e.message : String(e)); }
@@ -58,6 +58,12 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
       ? inputRequestProblem({ need: v.question, reason: v.reason, waiting: v.waiting, ...(v.file !== undefined ? { file: v.file } : {}), ...(secret !== undefined ? { secret } : {}) })
       : decisionChoicesProblem({ question: v.question, options: v.option, recommend: v.recommend, reason: v.reason, waiting: v.waiting, ...(v.doc !== undefined ? { doc: v.doc } : {}) });
     if (problem) refuse(problem);
+    let remindAt: number | undefined;
+    if (v["remind-at"] !== undefined) {
+      const { isoInstant } = await import("./display-time.ts");
+      remindAt = isoInstant(v["remind-at"].trim(), config.displayTimeZone)
+        ?? refuse(`--remind-at "${v["remind-at"]}" is not an ISO-8601 date or date and time: pass a day such as 2026-12-20, a time such as 2026-12-20T10:00 (both in displayTimeZone), or one with an offset such as 2026-12-20T10:00+09:00`);
+    }
     let task: number | undefined;
     if (v.task !== undefined) {
       if (!/^[1-9]\d*$/.test(v.task.trim())) refuse(`--task must be a positive integer, got "${v.task}"`);
@@ -88,6 +94,7 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
     const opened = await od.openOwnerDecision(context, {
       ...asked, source: "lead",
       ...(task !== undefined ? { task } : {}), ...(laneKey ? { lane: laneKey } : {}), ...(relayTo ? { relayTo } : {}), ...(origin ? { origin } : {}),
+      ...(remindAt !== undefined ? { remindAt } : {}),
     }).catch((e: unknown) => {
       if (e instanceof ds.OwnerDecisionError) die(e.message, 1);
       throw e;

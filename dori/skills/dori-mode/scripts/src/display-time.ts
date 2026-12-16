@@ -38,6 +38,28 @@ export const zoneLabel = (tz: string | undefined, ms: number): string => {
   return LABELS[zone] ?? format(zone).formatToParts(new Date(ms)).find((p) => p.type === "timeZoneName")?.value ?? zone;
 };
 
+/** The wall-clock hour (0-23) of `ms` in `tz` (invalid or absent: UTC). */
+export const wallHour = (ms: number, tz: string | undefined): number =>
+  Number(format(displayZone(tz)).formatToParts(new Date(ms)).find((p) => p.type === "hour")?.value) % 24;
+
+const ISO_MOMENT = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:\d{2})?)?$/i;
+
+/**
+ * The instant an ISO-8601 date (`2026-12-20`, the start of that day) or date and time (`2026-12-20T10:00`) names in `tz`
+ * (invalid or absent: UTC); a time with `Z` or an offset (`2026-12-20T10:00+09:00`) names its own instant. Undefined for
+ * any other text or a day that does not exist.
+ */
+export const isoInstant = (text: string, tz: string | undefined): number | undefined => {
+  const m = ISO_MOMENT.exec(text);
+  if (!m) return undefined;
+  try {
+    return m[3] ? Temporal.Instant.from(text).epochMilliseconds
+      : Temporal.PlainDateTime.from(text, { overflow: "reject" }).toZonedDateTime(displayZone(tz)).epochMilliseconds;
+  } catch {
+    return undefined;
+  }
+};
+
 /**
  * `ms` in `tz` (invalid or absent: UTC) with the zone's label: "2026-11-10 17:46 KST" (`date: "full"`, the default) or
  * "11-10 17:46 KST" (`date: "short"`).

@@ -27,7 +27,7 @@ import { supervisorToodoSticky, TOODO_STICKY_WAKE_EVENTS } from "./messenger/too
 import { autoReportPoster } from "./auto-report.ts";
 import { handOverLegacyOwnerMessages } from "./lane-thread-inbound.ts";
 import { appendOwnerPost, attachLaneOutput, laneSummary, resumeWaitingLaneTasks, settleOwnerPostReceipts } from "./lane-toodo.ts";
-import { routeToodoOwnerMessage, toodoDecisionTick } from "./decision-toodo-cards.ts";
+import { remindOwnerDecisions, routeToodoOwnerMessage, toodoDecisionTick } from "./decision-toodo-cards.ts";
 import type { LaneThreadRouting } from "./lane-thread-inbound.ts";
 import { OwnerQuestions, questionServer } from "./owner-questions.ts";
 import { taskBlocker, taskFinisher } from "./task-finish.ts";
@@ -255,7 +255,7 @@ const checkSuperviseConfig = (deps: FlowDeps): void => {
     [deps.tunables, "githubPollSeconds", "positive"], [deps.tunables, "githubTimeoutMs", "positive"],
     [deps.tunables, "digestMaxDelayMin", "positive"], [deps.config, "runTimeoutMs", "zero or positive"],
     [deps.tunables, "reportTimeoutMin", "positive"],
-    [deps.tunables, "resolveTimeoutMin", "positive"], [deps.config, "leadStuckRestartMin", "positive"],
+    [deps.tunables, "resolveTimeoutMin", "positive"], [deps.tunables, "ownerRemindAfterMin", "zero or positive"], [deps.config, "leadStuckRestartMin", "positive"],
     [deps.config, "leadChildWaitMaxMin", "positive"], [deps.tunables, "idleEscalateMin", "positive"],
     [deps.tunables, "nudgeAfterMin", "positive"], [deps.tunables, "nudgeEveryMin", "positive"],
     [deps.tunables, "waitMaxFailures", "a positive integer"],
@@ -534,6 +534,11 @@ const ownerNotices = (p: NoticeParts): (() => Promise<void>) => {
     // Each decision's card on the Toodo chat, its close line, and its thread's waiting mark.
     await isolate("TOODO_DECISION_ERROR", () => toodoDecisionTick({
       stateDir: deps.config.stateDir, chat: () => toodoChat(deps.tunables.toodoWriter), home: decisions.home, log: (line) => { console.error(line); },
+    }));
+    // The owner's batched daytime reminder of the cards still waiting on them.
+    await isolate("TOODO_DECISION_REMIND_ERROR", () => remindOwnerDecisions({
+      stateDir: deps.config.stateDir, chat: () => toodoChat(deps.tunables.toodoWriter), log: (line) => { console.error(line); },
+      now: deps.clock.now(), afterMin: deps.tunables.ownerRemindAfterMin, timeZone: deps.config.displayTimeZone, language: deps.config.ownerLanguage,
     }));
 
   };

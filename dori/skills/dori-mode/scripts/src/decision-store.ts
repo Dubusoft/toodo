@@ -93,6 +93,11 @@ export type OwnerDecision = DecisionChoices & {
   readonly goalResume?: { readonly at: number; readonly outcome: string };
   /** The decision's card in the Toodo chat (decision-toodo-cards.ts), set once it is posted there. */
   readonly toodo?: ToodoCard;
+  /** A lead decision's `--remind-at`: the owner gets no reminder of the card before this time (decision-toodo-cards.ts remindOwnerDecisions). */
+  readonly remindAt?: number;
+  /** When the owner was last reminded of the open card, and how many reminders it got so far. */
+  readonly remindedAt?: number;
+  readonly reminders?: number;
 };
 
 /**
