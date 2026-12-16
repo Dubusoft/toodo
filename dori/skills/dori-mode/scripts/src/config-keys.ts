@@ -40,7 +40,7 @@ export const DORI_CONFIG_KEYS: readonly KeySpec[] = [
   spec("autopilot", "json", "Autopilot (always on; dori autopilot pause stops it): tickSec, quota threshold, quota provider, merge base, executor (default false)"),
   spec("review", "json", "PR review gate: { repos: [\"owner/repo\", ...] } (case-insensitive); unlisted or empty: lane PRs merge without review"),
   spec("memoryLimits", "json", "Lead memory limits: humanMaxKb (15), systemMaxTokens (omo's advisory, 30000), triggerPct (80: past it the lead is woken at once)"),
-  spec("autoReport", "enum", "Whose clean done claims the supervisor reports to the owner itself instead of waking the lead (off restores the lead's report)", { values: [...AUTO_REPORT_SCOPES] }),
+  spec("autoReport", "enum", "Whose clean done claims the supervisor reports to the owner itself instead of waking the lead: final (default) posts once when the PR merges, all posts at the claim and the merge, autopilot as all for autopilot lanes, off restores the lead's report", { values: [...AUTO_REPORT_SCOPES] }),
   spec("laneConversation", "list", "Lane key patterns (* wildcard) whose new lanes answer the owner in their task threads themselves, when the Toodo server and the lane's runner support it"),
   spec("laneQuestionAckMs", "json", "Milliseconds a conversation lane has to acknowledge an owner question before the lead takes it (default 120000)"),
   spec("laneQuestionAnswerMs", "json", "Milliseconds a conversation lane has, after acknowledging, to answer an owner question before the lead takes it (default 300000)"),

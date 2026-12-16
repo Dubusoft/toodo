@@ -30,6 +30,12 @@ import type { Event, Journal, JournalCore, LaneOutcome } from "./supervise-journ
  * `LANE_DONE_AUTO_REPORTED <key> ...`. Its post wrote the `dori reported` receipt first, so the row it opens or joins is
  * already reported and no UNREPORTED follows; it counts as the lane's claim, so a later merge of the claimed head is quiet
  * and LANE_NOT_DONE drops the row as for any claim.
+ *
+ * Under autoReport `final` the claim arrives as `LANE_DONE_AUTO_REPORTED <key> ... report=final` with nothing posted
+ * yet: the supervisor owes its one result post, the merged follow-up at the close (task-finish.ts), which writes the
+ * receipt. Its row is marked `final` and owes nothing (no UNREPORTED, not listed or due) while the lane's claim reads
+ * `finalReport: owed`; once the claim is released (done-flow.ts: the lane closed, or the merge stalled and the claim-time
+ * post was made or failed) the row runs from then as any claim's, settled by a receipt already written or by the lead.
  */
 
 export const REPORTED_DIR = "reported";
@@ -47,6 +53,9 @@ export class ReportedError extends Error {}
 
 const CLAIM = "LANE_DONE_CLAIMED ";
 const AUTO_REPORTED = "LANE_DONE_AUTO_REPORTED ";
+/** The `report=` marker of a claim announcement whose one result post the supervisor makes once its PR merges (autoReport `final`). */
+export const FINAL_REPORT_MARK = "final";
+const FINAL_CLAIM = new RegExp(` report=${FINAL_REPORT_MARK}$`);
 /** A done claim, whether the lead reports it or the supervisor already did. */
 const isClaim = (line: string): boolean => line.startsWith(CLAIM) || line.startsWith(AUTO_REPORTED);
 const REJECTED = "LANE_NOT_DONE ";
@@ -114,7 +123,8 @@ export const pendingReported = (stateDir: string): ReportedReceipt[] => {
   });
 };
 
-export const unreported = (journal: Journal): LaneOutcome[] => (journal.outcomes ?? []).filter((outcome) => outcome.reportedAt === undefined);
+/** Open obligations: not reported, and not a claim whose final post the supervisor still owes (`final`). */
+export const unreported = (journal: Journal): LaneOutcome[] => (journal.outcomes ?? []).filter((outcome) => outcome.reportedAt === undefined && !outcome.final);
 
 export const reportRule = (lane: string): string => `run dori reported ${lane} --text SUBJECT --owner TEXT|none --next TEXT|none to post the outcome to the owner in its thread`;
 
@@ -174,6 +184,7 @@ export class OutcomeTracking {
     const next: LaneOutcome = {
       ...kept, line: kept.line ?? line, events: [...(kept.events ?? []), event.id], ...(claim ? { claim } : {}),
       ...(isClaim(event.line) ? { claimed: true as const } : {}),
+      ...(event.line.startsWith(AUTO_REPORTED) && FINAL_CLAIM.test(event.line) ? { final: true as const } : {}),
       ...(head && !heads.includes(head) ? { heads: [...heads, head] } : {}),
       ...(quiet ? { quiet: [...(kept.quiet ?? []), event.id] } : {}),
       ...(woke || (cls === "lead-urgent" && !quiet) ? { woke: true as const } : {}),
@@ -317,6 +328,15 @@ export class OutcomeTracking {
         if (now - outcome.reportedAt >= REPORTED_KEEP_MS) changed = true;
         else outcomes.push(outcome);
         continue;
+      }
+      if (outcome.final) {
+        // An unreadable lane stays owed: it is read again next pass.
+        const read = await registry.read(outcome.lane).then((lane) => ({ lane }), () => undefined);
+        if (!read || read.lane?.claim?.finalReport === "owed") { outcomes.push(outcome); continue; }
+        const { final: _final, ...open } = outcome;
+        console.log(`LANE_OUTCOME_FINAL_RELEASED ${outcome.lane}`);
+        outcome = { ...open, since: now };
+        changed = true;
       }
       const reminders = outcome.reminders ?? 0;
       const turnEnded = watching(outcome) && outcome.deliveredWorking && (status === "idle" || status === "done");

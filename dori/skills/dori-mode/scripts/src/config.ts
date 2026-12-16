@@ -233,9 +233,11 @@ export type DoriConfig = {
    */
   readonly review?: ReviewConfig;
   /**
-   * Whose clean done claims the supervisor reports to the owner itself (done-flow.ts, auto-report.ts): `all` (the default)
-   * every lane but review lanes, `autopilot` only the lanes an autopilot launch attempt names, `off` none, so every claim
-   * wakes the lead as LANE_DONE_CLAIMED and the lead reports it.
+   * Whose clean done claims the supervisor reports to the owner itself (done-flow.ts, auto-report.ts): `final` (the
+   * default) every lane but review lanes, with one post once the PR merges (the merged follow-up) and the claim-time post
+   * only as a fallback when the merge stalls, a review holds it, or no merged post could be made; `all` every lane but
+   * review lanes, posted at the claim and again at the merge; `autopilot` as `all` for the lanes an autopilot launch
+   * attempt names only; `off` none, so every claim wakes the lead as LANE_DONE_CLAIMED and the lead reports it.
    */
   readonly autoReport: AutoReportScope;
   /**
@@ -258,7 +260,7 @@ export type DoriConfig = {
 
 export type ReviewConfig = { readonly repos?: readonly string[] };
 
-export const AUTO_REPORT_SCOPES = ["off", "autopilot", "all"] as const;
+export const AUTO_REPORT_SCOPES = ["off", "autopilot", "all", "final"] as const;
 export type AutoReportScope = (typeof AUTO_REPORT_SCOPES)[number];
 
 export const NUDGE_WORKING_MODES = ["rpc", "off"] as const;
@@ -317,7 +319,7 @@ export const defaultConfig = (home = homedir(), root: Pick<ToodoRoot, "state" | 
   placement: { defaultMachine: "local", fallback: [] },
   drift: DEFAULT_DRIFT,
   autopilot: DEFAULT_AUTOPILOT,
-  autoReport: "all",
+  autoReport: "final",
   laneConversation: [],
   nudgeWorking: "rpc",
   laneQuestionAckMs: 120_000,
@@ -352,9 +354,9 @@ const reviewConfig = (raw: unknown): ReviewConfig => {
   return { repos: (raw.repos as string[]).map((repo) => repo.trim()) };
 };
 
-/** The config's `autoReport`, trimmed; absent is `all`. Throws TypeError unless it is one of AUTO_REPORT_SCOPES. */
+/** The config's `autoReport`, trimmed; absent is `final`. Throws TypeError unless it is one of AUTO_REPORT_SCOPES. */
 const autoReport = (raw: unknown): AutoReportScope => {
-  if (raw == null) return "all";
+  if (raw == null) return "final";
   const value = typeof raw === "string" ? raw.trim() : raw;
   if (!AUTO_REPORT_SCOPES.some((scope) => scope === value)) throw new TypeError(`autoReport must be one of ${AUTO_REPORT_SCOPES.join("|")}, not ${JSON.stringify(raw)}`);
   return value as AutoReportScope;

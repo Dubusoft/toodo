@@ -225,6 +225,49 @@ test("an auto-reported claim is owed nothing: its receipt closes the row whichev
   }
 });
 
+const FINAL = "LANE_DONE_AUTO_REPORTED alpha w:p1 merged acme/app#1 | verified: pr=#1 head=abc1234 checks=green conflict=no sig=ok report=final";
+
+/** Lane alpha claimed as claim c1, whose one result post the supervisor owes (`finalReport`). */
+const finalClaimed = async (f: ReturnType<typeof fixture>) => {
+  await f.deps.registry.write(lane("alpha", { status: "done-claimed", claim: { at: new Date(T0).toISOString(), id: "c1", evidence: "e", finalReport: "owed" } }));
+  const supervisor = new Supervisor(f.deps);
+  supervisor.enqueue("done-claim:alpha:c1", FINAL);
+  f.clock.at += 30 * MIN;
+  await supervisor.reportTick();
+  expect(f.unreported()).toEqual([]);
+  expect(takeReminders(f.state.dir)).toEqual([]);
+  expect(readJournal(f.state.dir).outcomes).toMatchObject([{ lane: "alpha", line: FINAL, claim: true, claimed: true, final: true }]);
+  return supervisor;
+};
+const releaseFinal = (f: ReturnType<typeof fixture>) =>
+  f.deps.registry.patch("alpha", (current) => ({ claim: { ...current.claim!, finalReport: "released" as const } }));
+
+test("a claim whose final report the supervisor owes is owed nothing by the lead, and the merged post's receipt settles it", async () => {
+  const f = fixture();
+  const supervisor = await finalClaimed(f);
+  recordReported(f.state.dir, "alpha", f.clock.now(), "follow-up posted by the supervisor", { message: "toodo:9", target: "toodo:thread/7" }, "c1");
+  await releaseFinal(f);
+  f.clock.at += 30 * MIN;
+  await supervisor.reportTick();
+  expect(f.unreported()).toEqual([]);
+  expect(readJournal(f.state.dir).outcomes).toMatchObject([{ lane: "alpha", reportedAt: T0 + 30 * MIN, reportedClaim: "c1" }]);
+});
+
+test("a final report released without a post opens the obligation from then: listed at once, UNREPORTED after reportTimeoutMin", async () => {
+  const f = fixture();
+  const supervisor = await finalClaimed(f);
+  await releaseFinal(f);
+  await supervisor.reportTick();
+  const released = f.clock.now();
+  expect(f.unreported()).toEqual([]);
+  expect(takeReminders(f.state.dir)).toEqual([expect.stringMatching(/^unreported:alpha\tUNREPORTED alpha since /)]);
+  expect(readJournal(f.state.dir).outcomes[0]).toMatchObject({ since: released });
+  expect(readJournal(f.state.dir).outcomes[0].final).toBeUndefined();
+  f.clock.at += 5 * MIN;
+  await supervisor.reportTick();
+  expect(f.unreported().map((e) => e.line)).toEqual([expect.stringMatching(/^UNREPORTED alpha claimed done 5 min ago /)]);
+});
+
 test("a done claim opens the lane's obligation: listed for inbox take, UNREPORTED after reportTimeoutMin", async () => {
   const f = fixture();
   const supervisor = new Supervisor(f.deps);

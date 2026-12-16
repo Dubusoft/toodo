@@ -6,7 +6,7 @@ import { MARKER } from "../src/lane-file-contract.ts";
 import { laneOutputDir } from "../src/lane-files.ts";
 import type { ToodoTask } from "../src/autopilot.ts";
 import {
-  laneOutputFiles, laneTaskFiles, OwnerPostRefused, ownerPostKey, publishOwnerPost, pullRequestRef, recordLaneMilestone, recordLaneTransition,
+  appendOwnerPost, laneOutputFiles, laneTaskFiles, OwnerPostRefused, ownerPostKey, publishOwnerPost, pullRequestRef, recordLaneMilestone, recordLaneTransition,
   resumeWaitingLaneTasks, setPublicStatus,
 } from "../src/lane-toodo.ts";
 import { pendingReported } from "../src/lane-outcomes.ts";
@@ -267,6 +267,17 @@ test("another text for a fact already posted is a duplicate, never a second post
   expect(toodo.replies).toHaveLength(1);
   expect(pendingReported(second.config.stateDir)).toEqual([]);
   expect(readOwnerPost(second.config.stateDir, KEY, "ap-12-1")).toMatchObject({ existing: 7, rejected: [expect.any(String)] });
+});
+
+test("the merged follow-up appended after the close writes the report receipt for the claim the closed lane kept", async () => {
+  const toodo = fakeToodo();
+  const closedAt = new Date(T0 + 60_000).toISOString();
+  const closed: Lane = { ...CLAIMED, status: "closed", closedAt, claim: { ...CLAIMED.claim!, finalReport: "owed" } };
+  const deps = await publishDeps(toodo, closed);
+  const merged: OwnerPost = { ...RESULT, state: { stage: "merged", task: "done" }, next: null };
+  expect(await appendOwnerPost(deps, closed, merged, "merge-abc")).toEqual({ appended: true, message: "toodo:7" });
+  expect(toodo.replies).toHaveLength(1);
+  expect(pendingReported(deps.config.stateDir)).toMatchObject([{ lane: "ap-12-1", message: "toodo:7", claim: "claim-1" }]);
 });
 
 test("a server without effect keys gets no supervisor post when the post must be keyed", async () => {

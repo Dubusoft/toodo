@@ -42,7 +42,7 @@
     "mergeBase": "dev",
     "tickSec": 300
   },
-  "autoReport": "all",
+  "autoReport": "final",
   "nudgeWorking": "rpc",
   "guardMachines": {},
   "hooks": {

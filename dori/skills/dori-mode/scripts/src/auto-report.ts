@@ -12,6 +12,8 @@ import type { Claim, Lane } from "./registry.ts";
  * (lane-toodo.ts publishOwnerPost, the path `dori reported` takes) and hands the lead a digest LANE_DONE_AUTO_REPORTED.
  * The lane's done text is never posted: it is the lane's claim, not a verified fact. Only a claim with a PR is
  * auto-reported, and only on a server that dedupes posts by effect key; done-flow.ts adds the rest.
+ * Under autoReport `final` (the default) this post is made only as a fallback (done-flow.ts releaseFinalReport): the
+ * claim's one result post is the merged follow-up at the close (task-finish.ts mergePost).
  */
 
 export { writtenIn } from "./owner-post.ts";

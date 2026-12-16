@@ -65,6 +65,8 @@ export type LaneOutcome = {
   readonly claim?: true;
   /** A done claim joined the row (kept when a real outcome joins it, unlike `claim`). */
   readonly claimed?: true;
+  /** A claim whose one result post the supervisor still owes (autoReport `final`): no reminder while its lane's claim reads owed (lane-outcomes.ts). */
+  readonly final?: true;
   /** The PR heads its CI_MERGED events named. */
   readonly heads?: readonly string[];
   /** An event of the row woke the lead (urgent, not quiet): later finish events with nothing new stay quiet (lane-outcomes.ts). */
