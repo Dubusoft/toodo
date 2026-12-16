@@ -8,7 +8,8 @@ import { createPlan, createTask } from "./create.ts";
 import { addCriterion, addNote, checkCriterion, removeCriterion, updateTask } from "./edits.ts";
 import { listTasks, searchTasks, taskDetails } from "./queries.ts";
 import * as R from "./requests.ts";
-import { createTaskIn, storageWithWorkspace, toolFailure } from "./tool-fixtures.ts";
+import { TOOLS } from "./index.ts";
+import { createTaskIn, storageWithWorkspace, toolContext, toolFailure } from "./tool-fixtures.ts";
 
 function withCheckedCriterion() {
   const { storage, ws } = storageWithWorkspace();
@@ -164,6 +165,23 @@ test("Autopilot is set on create, filterable, kept when marked again, and cleara
     { ...fields, key: "a", title: "A", autopilot: true }, { ...fields, key: "b", title: "B" },
   ] }));
   expect(created.tasks.map((task) => task.autopilot)).toEqual([true, false]);
+});
+
+test("Updating a marked task warns until its contract is one the executor accepts", async () => {
+  const { storage, ws } = storageWithWorkspace();
+  const context = toolContext(storage);
+  const { id } = createTaskIn(storage, ws.id)("Report");
+  const update = async (fields: object) =>
+    await TOOLS.update_task(context, { id, ...fields }) as { autopilotWarnings?: string[]; title?: string };
+
+  expect(await update({ description: "Write `/home/<user>/notes.md`." })).not.toHaveProperty("autopilotWarnings");
+  const marked = await update({ autopilot: true });
+  expect(marked.autopilotWarnings).toEqual([
+    expect.stringContaining("owner-ref-missing"), expect.stringContaining('"/home/<user>/notes.md"'),
+  ]);
+  const verbose = await update({ refs: ["owner:discord:1/2"], verbose: true });
+  expect([verbose.title, verbose.autopilotWarnings]).toEqual(["Report", [expect.stringContaining("/home/<user>/notes.md")]]);
+  expect(await update({ description: "Write `/home/dori/notes.md`." })).not.toHaveProperty("autopilotWarnings");
 });
 
 test("Labels are set, kept when omitted, replaced, and cleared", () => {

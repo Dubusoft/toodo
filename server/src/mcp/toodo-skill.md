@@ -21,7 +21,7 @@ When you change a task's criteria, especially to narrow its scope, reread the de
 
 To pick the next task, call list_tasks {"ready": true, "order": "unblocks", "brief": true}: ready tasks whose finish frees work due soonest come first, then those that free the most tasks.
 
-Set autopilot true in create_task, create_plan, or update_task only when the user asks for autopilot on that task: an executor may then take it up on its own once it is ready. A follow-up task is not marked unless the user asks for that one too. update_task with autopilot false clears the mark. list_tasks with autopilot true lists the marked tasks of every workspace, or of workspace_id; autopilotAt says since when each one is marked.
+Set autopilot true in create_task, create_plan, or update_task only when the user asks for autopilot on that task: an executor may then take it up on its own once it is ready. A follow-up task is not marked unless the user asks for that one too. update_task with autopilot false clears the mark. list_tasks with autopilot true lists the marked tasks of every workspace, or of workspace_id; autopilotAt says since when each one is marked. When the reply of create_task, create_plan, or update_task carries autopilotWarnings, the executor would refuse the task as written: fix every entry with update_task before you leave the task.
 
 {{merge-policy}}
 

@@ -141,12 +141,17 @@ export const scanBriefPaths = (text: string, platform: NodeJS.Platform = process
   return out;
 };
 
-/** Missing literal references under attachment roots can hold an autopilot launch; optional globs never do. */
-export const missingLaneFiles = (stateDir: string, briefText: string): string[] => {
+/**
+ * Missing literal references under attachment roots can hold an autopilot launch; optional globs never do. With
+ * `reportFile`, paths in its directory (the lane's own output, a repo-less lane's Done report) are left out: the lane
+ * writes them, nothing ships them to it.
+ */
+export const missingLaneFiles = (stateDir: string, briefText: string, reportFile?: string): string[] => {
   const roots = LEAD_ATTACHMENT_ROOTS(stateDir).map((root) => resolve(root));
+  const output = reportFile === undefined ? undefined : dirname(resolve(reportFile));
   return [...new Set(scanBriefPaths(briefText)
     .filter((o) => !isGlobPath(briefText.slice(o.start, o.end))).map((o) => resolve(o.path)))]
-    .filter((path) => roots.some((root) => inside(root, path)) && !existsSync(path));
+    .filter((path) => roots.some((root) => inside(root, path)) && !existsSync(path) && (output === undefined || !inside(output, path)));
 };
 
 export type FileReaders = {

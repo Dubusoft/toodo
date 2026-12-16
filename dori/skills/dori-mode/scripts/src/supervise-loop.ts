@@ -304,7 +304,7 @@ const autopilotTask = (deps: FlowDeps, ops: OperationStore, registry: EventSourc
     tickMs: () => deps.config.autopilot.tickSec * 1000,
     executorOn: () => deps.config.autopilot.executor,
     execute: async (ids) => { const exec = executorDeps(); await reconcileExecutions(exec); return runExecutor(exec, ids); },
-    judge: () => judgeCandidates(liveJudgeDeps(deps, ops)), enqueue: registry.enqueueFor("toodo"), now: deps.clock.now,
+    judge: () => judgeCandidates({ ...liveJudgeDeps(deps, ops), contracts: { stateDir: deps.config.stateDir, toodo: () => new ToodoClient(deps.tunables.toodoEvents) } }), enqueue: registry.enqueueFor("toodo"), now: deps.clock.now,
     localState: async () => autopilotLocalStateKey(ops, new Set((await deps.registry.open()).map((l) => l.key))),
     resumeLanes: async () => resumeWaitingLaneTasks(await deps.registry.open(), new ToodoClient(deps.tunables.toodoEvents), new ToodoWriter(deps.tunables.toodoWriter)),
     log: (line) => { console.error(line); },

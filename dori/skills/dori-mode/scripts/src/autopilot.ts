@@ -562,6 +562,11 @@ export type CandidatesReport = {
   /** When an account is spent: the spent accounts and the ones with room, as "name (pct%)". */
   readonly quotaOver?: readonly string[];
   readonly quotaRoom?: readonly string[];
+  /**
+   * Marked planned tasks whose launch would refuse their contract (judgeCandidates with `contracts`): the contract-ref
+   * review reasons, or `files-missing: <paths>`. Absent when nothing was checked or found; never part of a verdict.
+   */
+  readonly contracts?: readonly { readonly taskId: number; readonly findings: readonly string[] }[];
 };
 
 /** The quota notes a report may carry, in output order: header label and CandidatesReport key (quotaOver is followed by quotaRoom). */

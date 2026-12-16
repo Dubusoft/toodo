@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { type AutopilotConfig, DEFAULT_AUTOPILOT, type HostSummary, ledgerRows, type QuotaSummary, taskFingerprint, type ToodoTask } from "../src/autopilot.ts";
-import { type AutopilotDeps, autopilotMain, EXECUTE_ACTION, type HostTask, judgeCandidates, liveJudgeDeps, quotaSummary, type TaskHosts } from "../src/autopilot-cli.ts";
+import { type AutopilotDeps, autopilotMain, EXECUTE_ACTION, type HostTask, type JudgeDeps, judgeCandidates, liveJudgeDeps, quotaSummary, type TaskHosts } from "../src/autopilot-cli.ts";
 import { defaultConfig } from "../src/config.ts";
 import type { HostSample } from "../src/host-guard.ts";
 import type { LaneOps } from "../src/lane-ops.ts";
@@ -606,4 +606,46 @@ test("the live judge deps the CLI and the supervisor's tick share check every ma
   const toodo = { flaggedTasks: async () => [task(12)], tasksByIds: async () => [] };
   const report = await judgeCandidates({ ...live, pauseFile: join(dir, "autopilot-pause.json"), toodo: () => toodo, quota: async () => ({ readable: true, accounts: [{ name: "default", maxUsedPct: 10 }] }) });
   expect(report.verdicts).toEqual([{ taskId: 12, verdict: "LAUNCH", reasons: [], machine: "mac-mini" }]);
+});
+
+test("with contracts, marked planned tasks whose launch would refuse a contract ref or a missing lead file are reported on the first judgment", async () => {
+  const research = join(dir, "research");
+  mkdirSync(research, { recursive: true });
+  writeFileSync(join(research, "here.md"), "notes\n");
+  const tasks = [
+    task(12, { refs: ["owner:discord:c/m", "repo:not a repo"], dependsOn: [3] }),
+    task(13, { refs: ["owner:discord:c/m", "branch:fix-a", "branch:fix-b"] }),
+    task(14, { description: `read ${join(research, "gone.md")} and ${join(research, "here.md")}` }),
+    task(15),
+    task(3, { autopilot: false, status: "in_progress" }),
+  ];
+  const workspaces: number[] = [];
+  const deps: JudgeDeps = {
+    config: DEFAULT_AUTOPILOT, store, pauseFile: join(dir, "autopilot-pause.json"),
+    toodo: () => ({
+      flaggedTasks: async () => tasks.filter((t) => t.autopilot && t.status === "planned"),
+      tasksByIds: async (ids) => tasks.filter((t) => ids.includes(t.id)),
+    }),
+    openLanes: async () => new Set(), laneTasks: async () => new Map(), blockingDecisionTasks: () => new Set<number>(),
+    quota: async () => ({ readable: true, accounts: [{ name: "default", maxUsedPct: 10 }] }),
+    hosts: async () => ({ defaultMachine: "local", machines: new Map([["local", { ok: true, slots: 0 }]]), targets: new Map() }),
+    contracts: {
+      stateDir: join(dir, "state"),
+      toodo: () => ({ guidelines: async (id) => { workspaces.push(id); return []; }, workspaceRepository: async () => "acme/app" }),
+    },
+  };
+  const report = await judgeCandidates(deps);
+  expect(report.verdicts.map((v) => [v.taskId, v.verdict, v.reasons])).toEqual([
+    [12, "REFUSE", ["prerequisite-open"]], [13, "HOLD", ["no-slot"]], [14, "HOLD", ["no-slot"]], [15, "HOLD", ["no-slot"]],
+  ]);
+  expect(report.contracts).toEqual([
+    { taskId: 12, findings: ["ref-invalid"] },
+    { taskId: 13, findings: ["ref-conflict"] },
+    { taskId: 14, findings: [`files-missing: ${join(research, "gone.md")}`] },
+  ]);
+  expect(workspaces).toEqual([WS]);
+  writeFileSync(deps.pauseFile, "{}");
+  workspaces.length = 0;
+  expect((await judgeCandidates(deps)).contracts).toBeUndefined();
+  expect(workspaces).toEqual([]);
 });
