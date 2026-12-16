@@ -64,9 +64,9 @@ export type OwnerPost = {
   readonly owner: string | null;
   /** What happens next and who does it; null is nothing, and the post shows no next to-do line. */
   readonly next: { readonly by: NextBy; readonly what: string } | null;
-  /** What was done, how, and the conclusion: shown right after the first line, each on its own labeled line. */
+  /** What was done, how, and the conclusion: shown right after the first line as one line of sentences (result, what, how), without labels. */
   readonly summary?: PostSummary;
-  /** Suggested follow-up work, each for the owner to approve as a new task: shown after the to-do lines. */
+  /** Suggested follow-up work, each for the owner to approve as a new task: shown after the owner and next steps. */
   readonly followUps?: readonly FollowUp[];
 };
 
@@ -176,8 +176,8 @@ export const claimProblems = (text: string, slot = "text"): Problem[] => {
   return [];
 };
 
-/** The summary lines' labels, by language: what was done, how, and the conclusion. */
-export const SUMMARY_LABELS: Readonly<Record<Language, PostSummary>> = {
+/** The labels the post no longer draws for the summary, by language: kept so a slot cannot bring the labeled form back. */
+const RETIRED_SUMMARY_LABELS: Readonly<Record<Language, PostSummary>> = {
   ko: { what: "무엇을", how: "어떻게", result: "결론" },
   ja: { what: "やったこと", how: "やり方", result: "結論" },
   zh: { what: "做了什么", how: "怎么做", result: "结论" },
@@ -185,8 +185,8 @@ export const SUMMARY_LABELS: Readonly<Record<Language, PostSummary>> = {
 };
 const SUMMARY_KEYS = ["what", "how", "result"] as const;
 
-/** The renderer's line labels, in every language: a slot holding one would forge a line. */
-const LABELS = [...Object.values(SUMMARY_LABELS).flatMap((l) => SUMMARY_KEYS.map((k) => l[k])), "오너 할 일", "리드 할 일", "작업 담당 할 일", "자동 처리 할 일", "담당 할 일", "결과 보기",
+/** The labels the renderer once drew, in every language: a slot holding one would bring the labeled form back. */
+const LABELS = [...Object.values(RETIRED_SUMMARY_LABELS).flatMap((l) => SUMMARY_KEYS.map((k) => l[k])), "오너 할 일", "리드 할 일", "작업 담당 할 일", "자동 처리 할 일", "담당 할 일", "결과 보기",
   "オーナーのやること", "リードのやること", "担当のやること", "自動処理", "結果を見る",
   "负责人待办", "所有者待办", "自动处理", "查看结果", "Owner to do", "Lead to do", "Lane to do", "Automatic", "See the result",
   "후속 작업 제안", "後続作業の提案", "后续工作建议", "Suggested follow-up work"];
@@ -255,14 +255,17 @@ type Sentences = {
   readonly taskUnknown: string;
   readonly openPr: string;
   readonly reportAttached: string;
-  readonly owner: string;
-  readonly by: Readonly<Record<NextBy, string>>;
-  readonly todo: (who: string, what: string) => string;
-  readonly links: string;
+  /** The terminal mark a sentence gets when it lacks one, and what joins sentences on a line. */
+  readonly mark: string;
+  readonly join: string;
+  /** The lead-in of the owner's step. */
+  readonly ownerLead: string;
+  /** The lead-in of a next step a person or lane takes (an automatic one has none). */
+  readonly takes: Readonly<Record<Exclude<NextBy, "auto">, string>>;
   readonly more: (n: number) => string;
   readonly kinds: Readonly<Record<StatusKind, string>>;
+  /** The line that introduces the follow-up suggestions. */
   readonly followUps: string;
-  readonly followUp: (n: number, what: string, why: string) => string;
 };
 
 /** The report kinds whose status line is a fixed text. */
@@ -279,10 +282,10 @@ const SENTENCES: Readonly<Record<Language, Sentences>> = {
     pr: { pending: "수정안을 올렸고 자동 검사 중입니다. 아직 병합 전입니다.", passed: "수정안이 자동 검사를 통과했습니다. 아직 병합 전입니다.", failed: "수정안의 자동 검사가 실패했습니다." },
     taskUnknown: "작업 완료 기록은 확인하지 못했습니다.",
     openPr: "수정안은 닫히지 않은 채 남아 있습니다.", reportAttached: "보고서는 작업의 첨부에 있습니다.",
-    owner: "오너", by: { lead: "리드", lane: "작업 담당", auto: "자동 처리" },
-    todo: (who, what) => `${who} 할 일: ${what}`, links: "결과 보기", more: (n) => `외 ${n}건`,
+    mark: ".", join: " ", ownerLead: "부탁드릴 일이 있습니다.",
+    takes: { lead: "이어서 리드가 맡습니다.", lane: "이어서 작업 담당이 맡습니다." }, more: (n) => `외 ${n}건`,
     kinds: { progress: "작업 중", milestone: "진행 단계 갱신", blocked: "리드 확인 중", done: "완료 확인 대기" },
-    followUps: "후속 작업 제안", followUp: (n, what, why) => `${n}. ${what} (이유: ${why})`,
+    followUps: "이어서 하면 좋을 일을 제안합니다.",
   },
   ja: {
     stage: {
@@ -294,10 +297,10 @@ const SENTENCES: Readonly<Record<Language, Sentences>> = {
     pr: { pending: "修正案を出し、自動チェック中です。まだマージしていません。", passed: "修正案は自動チェックを通りました。まだマージしていません。", failed: "修正案の自動チェックが失敗しました。" },
     taskUnknown: "タスクの完了記録は確認できませんでした。",
     openPr: "修正案は閉じられずに残っています。", reportAttached: "報告書はタスクに添付されています。",
-    owner: "オーナー", by: { lead: "リード", lane: "担当", auto: "自動処理" },
-    todo: (who, what) => `${who}のやること: ${what}`, links: "結果を見る", more: (n) => `ほか${n}件`,
+    mark: "。", join: "", ownerLead: "お願いしたいことがあります。",
+    takes: { lead: "この後はリードが引き継ぎます。", lane: "この後は担当が引き継ぎます。" }, more: (n) => `ほか${n}件`,
     kinds: { progress: "作業中", milestone: "進捗を更新", blocked: "リードが確認中", done: "完了確認待ち" },
-    followUps: "後続作業の提案", followUp: (n, what, why) => `${n}. ${what}（理由: ${why}）`,
+    followUps: "続けて取り組むとよい作業を提案します。",
   },
   zh: {
     stage: {
@@ -309,10 +312,10 @@ const SENTENCES: Readonly<Record<Language, Sentences>> = {
     pr: { pending: "已提交修改，自动检查进行中。尚未合并。", passed: "修改已通过自动检查。尚未合并。", failed: "修改的自动检查失败了。" },
     taskUnknown: "无法确认任务的完成记录。",
     openPr: "修改仍处于打开状态。", reportAttached: "报告附在任务中。",
-    owner: "所有者", by: { lead: "负责人", lane: "执行者", auto: "自动处理" },
-    todo: (who, what) => `${who}待办: ${what}`, links: "查看结果", more: (n) => `等${n}项`,
+    mark: "。", join: "", ownerLead: "有一件事需要您处理。",
+    takes: { lead: "接下来由负责人跟进。", lane: "接下来由执行者跟进。" }, more: (n) => `等${n}项`,
     kinds: { progress: "进行中", milestone: "进度已更新", blocked: "负责人确认中", done: "等待完成确认" },
-    followUps: "后续工作建议", followUp: (n, what, why) => `${n}. ${what}（原因：${why}）`,
+    followUps: "建议接下来做这些工作。",
   },
   en: {
     stage: {
@@ -324,10 +327,10 @@ const SENTENCES: Readonly<Record<Language, Sentences>> = {
     pr: { pending: "The fix is up and its checks are running. Not merged yet.", passed: "The fix passed its checks. Not merged yet.", failed: "The fix failed its checks." },
     taskUnknown: "The task's completion could not be read back.",
     openPr: "Its pull request is still open.", reportAttached: "The report is attached to the task.",
-    owner: "Owner", by: { lead: "Lead", lane: "Lane", auto: "Automatic" },
-    todo: (who, what) => `${who} to do: ${what}`, links: "See the result", more: (n) => `and ${n} more`,
+    mark: ".", join: " ", ownerLead: "There is one thing for you to do.",
+    takes: { lead: "The lead takes it from here.", lane: "The lane takes it from here." }, more: (n) => `and ${n} more`,
     kinds: { progress: "Working", milestone: "Progress updated", blocked: "Lead is checking", done: "Waiting for completion check" },
-    followUps: "Suggested follow-up work", followUp: (n, what, why) => `${n}. ${what} (why: ${why})`,
+    followUps: "Here is follow-up work worth doing next.",
   },
 };
 
@@ -405,11 +408,24 @@ export const parseLaneFollowUps = (
   return { followUps, dropped };
 };
 
+/** `text` trimmed, with the language's terminal mark when it ends without one. */
+const asSentence = (text: string, s: Sentences): string => {
+  const t = text.trim();
+  return /[.。!?！？]$/.test(t) ? t : `${t}${s.mark}`;
+};
+
+/** A lead-in and the sentence it introduces, as one line. */
+const lead = (leadIn: string, text: string, s: Sentences): string => `${leadIn}${s.join}${asSentence(text, s)}`;
+
+/** The next step by `by` as one line: a lead or lane step names who takes it, an automatic one already does. */
+const nextLine = (by: NextBy, text: string, s: Sentences): string => (by === "auto" ? asSentence(text, s) : lead(s.takes[by], text, s));
+
 /**
- * `post` as the owner reads it: the conclusion (subject and state) first, the summary lines (what, how, result) when
- * given, a reason line when given, the owner's to-do line only when the owner has a step, the next owner's to-do line
- * only when there is a next step, the suggested follow-up work under its heading when given, then the links. A line
- * whose value would be "nothing" is left out. Call checkOwnerPost first.
+ * `post` as the owner reads it, in sentences with no slot labels: the conclusion (subject and state) first, the summary
+ * as one line (result, what, how) when given, a reason line when given, the owner's step only when the owner has one,
+ * the next step only when there is one (a lead or lane step says who takes it), the suggested follow-up work under an
+ * intro line when given, then a line of links. A part whose value would be "nothing" is left out. Call checkOwnerPost
+ * first.
  */
 export const renderOwnerPost = (post: OwnerPost, language: string | undefined): string => {
   const s = SENTENCES[factLanguage(language)];
@@ -418,16 +434,15 @@ export const renderOwnerPost = (post: OwnerPost, language: string | undefined): 
   const first = post.form === "title" ? `${subject}: ${state}` : `${subject}${/[.。!?！？]$/.test(subject) ? "" : "."} ${state}`;
   const links = post.links.slice(0, MAX_LINKS);
   const rest = post.links.length - links.length;
-  const labels = SUMMARY_LABELS[factLanguage(language)];
   const summary = post.summary;
   return [
     first,
-    ...(summary ? SUMMARY_KEYS.map((k) => `${labels[k]}: ${summary[k].trim()}`) : []),
+    ...(summary ? [(["result", "what", "how"] as const).map((k) => asSentence(summary[k], s)).join(s.join)] : []),
     ...(post.reason ? [post.reason.trim()] : []),
-    ...(post.owner?.trim() ? [s.todo(s.owner, post.owner.trim())] : []),
-    ...(post.next?.what.trim() ? [s.todo(s.by[post.next.by], post.next.what.trim())] : []),
-    ...(post.followUps?.length ? [`${s.followUps}:`, ...post.followUps.map((f, i) => s.followUp(i + 1, f.what.trim(), f.why.trim()))] : []),
-    ...(links.length ? [`${s.links}: ${links.join(" ")}${rest > 0 ? ` ${s.more(rest)}` : ""}`] : []),
+    ...(post.owner?.trim() ? [lead(s.ownerLead, post.owner, s)] : []),
+    ...(post.next?.what.trim() ? [nextLine(post.next.by, post.next.what, s)] : []),
+    ...(post.followUps?.length ? [s.followUps, ...post.followUps.map((f, i) => `${i + 1}. ${asSentence(f.what, s)}${s.join}${asSentence(f.why, s)}`)] : []),
+    ...(links.length ? [`${links.join(" ")}${rest > 0 ? ` ${s.more(rest)}` : ""}`] : []),
   ].join("\n");
 };
 
@@ -490,9 +505,9 @@ const SANDBOX: Readonly<Record<Language, Readonly<Record<SandboxNotice, { readon
   en: { unsandboxed: { text: "This work is running without isolation.", lead: "Check that running it without isolation is fine." }, refused: { text: "This work did not start: its isolation could not be prepared.", lead: "Check the run environment." } },
 };
 
-/** A sandbox notice as the owner reads it: the fact first, then the lead's to-do line. */
+/** A sandbox notice as the owner reads it: the fact first, then the lead's step as a lead next step reads. */
 export const sandboxNoticeText = (notice: SandboxNotice, language: string | undefined): string => {
   const lang = factLanguage(language);
   const s = SENTENCES[lang];
-  return [SANDBOX[lang][notice].text, s.todo(s.by.lead, SANDBOX[lang][notice].lead)].join("\n");
+  return [SANDBOX[lang][notice].text, nextLine("lead", SANDBOX[lang][notice].lead, s)].join("\n");
 };

@@ -145,9 +145,10 @@ export const USAGE = `dori <command> [options]
                                        up to N bytes (INBOX_MORE <lines> <bytes> when more wait, INBOX_EMPTY when none); writes a take receipt
   reported <key> --text SUBJECT --owner TEXT|none --next TEXT|none [--next-by lead|lane|auto] [--reason TEXT] [--what TEXT --how TEXT --result TEXT] [--follow-up "WHAT | WHY"]...|none [--link URL]... [--title] [--note TEXT]
                                        post a lane's outcome to the owner in its Toodo task thread as one checked post: SUBJECT first with the
-                                       state read from the lane's records (PR, merge, task), then the summary lines (what was done, how, the
-                                       conclusion: --what/--how/--result all three or none; none uses the lane's summary.md when it passes),
-                                       then the owner's and the next owner's to-do lines
+                                       state read from the lane's records (PR, merge, task), then the conclusion, what and how as one paragraph
+                                       of sentences (--what/--how/--result all three or none; none uses the lane's summary.md when it passes),
+                                       then the owner's and next step as plain sentences only when present; follow-ups have an intro sentence
+                                       and numbered list, and links appear on the last line
                                        (none: nothing); a text with commands, paths, commits, event names or a deployment claim is refused
                                        (REPORT_REFUSED, nothing posted); a duplicate fact is REPORT_DUPLICATE_FACT; a result or done claim
                                        writes a receipt (REPORTED_RECORDED). An already written receipt is REPORTED_ALREADY_RECORDED;

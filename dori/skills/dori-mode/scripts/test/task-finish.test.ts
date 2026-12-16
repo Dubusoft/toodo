@@ -163,9 +163,9 @@ test("a merge follow-up and the task's completion note carry the summary lines t
   expect(appended).toEqual([{ lane: "demo-lane", post, anchor: mergeAnchor([SHA]) }]);
   const note = String(calls.find((c) => c.name === "complete_task")?.args.note);
   expect(note).toBe(renderOwnerPost(post, "Korean"));
-  expect(note.split("\n").slice(0, 4)).toEqual([
+  expect(note.split("\n").slice(0, 2)).toEqual([
     "작업 #951: 병합했습니다.",
-    `무엇을: ${summary.what}`, `어떻게: ${summary.how}`, `결론: ${summary.result}`,
+    `${summary.result}. ${summary.what}. ${summary.how}.`,
   ]);
 });
 
@@ -204,12 +204,12 @@ test("the merge follow-up links every merged PR, names no commit, follows the ow
   // The rendered follow-up the thread shows.
   expect(renderOwnerPost(mergePost(deps("Korean"), lane, merges, "done"), "Korean")).toBe([
     "작업 #951: 병합했습니다.",
-    `결과 보기: ${PR} https://github.com/acme/web/pull/22`,
+    `${PR} https://github.com/acme/web/pull/22`,
   ].join("\n"));
   expect(renderOwnerPost(mergePost(deps(undefined), lane, merges.slice(0, 1), "unknown"), undefined)).toBe([
     "demo: Merged. The task's completion could not be read back.",
-    "Lead to do: Check the task's completion record.",
-    `See the result: ${PR}`,
+    "The lead takes it from here. Check the task's completion record.",
+    PR,
   ].join("\n"));
 });
 

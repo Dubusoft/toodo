@@ -44,8 +44,8 @@ test("the auto report is built from the claim's verified facts: the task as its 
   const rendered = renderOwnerPost(autoReportPost(lane, claim, "passed", "Korean"), "Korean");
   expect(rendered).toBe([
     "로그인 버그: 수정안이 자동 검사를 통과했습니다. 아직 병합 전입니다.",
-    "자동 처리 할 일: 리뷰와 병합 조건이 맞으면 수퍼바이저가 병합합니다.",
-    `결과 보기: ${PR1} ${PR9}`,
+    "리뷰와 병합 조건이 맞으면 수퍼바이저가 병합합니다.",
+    `${PR1} ${PR9}`,
   ].join("\n"));
   expect(rendered).not.toContain(claim.text ?? "");
 });
@@ -140,7 +140,7 @@ test("an auto report carries the summary lines the lane wrote in summary.md", as
   const toodo = fakeToodo(state.dir);
   expect(await (await posterFor(stateDir, toodo))(lane, claim)).toBe("toodo:31");
   expect(toodo.posts).toEqual([expect.objectContaining({ body: renderOwnerPost(autoReportPost(lane, claim, "passed", "Korean", summary), "Korean") })]);
-  expect(String(toodo.posts[0]?.body).split("\n").slice(1, 4)).toEqual([`무엇을: ${summary.what}`, `어떻게: ${summary.how}`, `결론: ${summary.result}`]);
+  expect(String(toodo.posts[0]?.body).split("\n").slice(1, 2)).toEqual([`${summary.result}. ${summary.what}. ${summary.how}.`]);
 });
 
 test("a server that cannot dedupe posts gets no auto report: nothing is posted or recorded, and the claim goes to the lead", async () => {
