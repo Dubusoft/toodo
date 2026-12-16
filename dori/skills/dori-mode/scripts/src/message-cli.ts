@@ -37,9 +37,8 @@ export const messageMain = async (args: string[], { flow: deps, die, flags, opt,
   // `dori reported <key> --text SUBJECT --owner ... --next ...`: lane <key>'s outcome through the owner post contract
   // (lane-state.ts publishPersonPost): the state comes from the lane's records, the receipt only from a result posted.
   const usage = REPORTED_USAGE;
-  const options = ["text", "append", "note", "owner", "next", "next-by", "reason", "link", "title", "what", "how", "result", "follow-up"];
   const subject = opt("text") ?? opt("append");
-  if (!key || flags.positionals.length > 1 || Object.keys(flags.values).some((name) => !options.includes(name)) || !subject?.trim()
+  if (!key || flags.positionals.length > 1 || Object.keys(flags.values).some((name) => !REPORTED_OPTIONS.includes(name)) || !subject?.trim()
     || opt("owner") === undefined || opt("next") === undefined || (opt("text") !== undefined && opt("append") !== undefined)) die(usage);
   const found = (await deps.registry.read(key ?? "")) ?? die(`no registered lane "${key}"`);
   // An open claim the supervisor reports once its PR merges (autoReport final) reads claimed or pr-open: a post now would
@@ -81,6 +80,9 @@ const FINAL_OWED_STATUSES: ReadonlySet<LaneStatus> = new Set(["done-claimed", "v
 /** `dori reported`'s refusal for a lane whose result the supervisor posts once its PR merges (registry Claim.finalReport). */
 export const finalReportRefusal = (key: string): string =>
   `REPORT_REFUSED ${key}: the supervisor posts this lane's result once its PR merges (autoReport final), and posts the claim-time report itself if the merge stalls; post nothing now, or use dori send for a conversation reply in the task thread`;
+
+/** The flags `dori reported` takes; any other is a usage error. */
+export const REPORTED_OPTIONS: readonly string[] = ["text", "append", "note", "owner", "next", "next-by", "reason", "link", "title", "what", "how", "result", "follow-up"];
 
 /**
  * `dori reported`'s usage: the subject and both to-do lines are required; the state is never given. The summary lines

@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { parseArgs } from "node:util";
+import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
 import { resolveToodoHome } from "../../../../../../server/src/home/root.ts";
 import { acquireSlot, pidAlive } from "../heavy-slot.ts";
 import { watchSimulators } from "../heavy-simulators.ts";
@@ -24,6 +24,14 @@ import type { Connector, Transport } from "./transport.ts";
  * runner accepts it only from the lane it started. `heavy` uses the host's `<root>/heavy/slot.N` directories (heavyDirOf),
  * the same ones `dori heavy` on the host takes, so every footer on a machine shares one slot count.
  */
+
+/** The flags a lane's `dori report` and `dori claim-done` take. */
+export const LANE_REPORT_OPTIONS = {
+  text: { type: "string" }, evidence: { type: "string" },
+  option: { type: "string", multiple: true }, recommend: { type: "string" }, reason: { type: "string" }, waiting: { type: "string" }, nonblocking: { type: "boolean" },
+  file: { type: "string" }, secret: { type: "string" }, doc: { type: "string" }, answer: { type: "string" },
+  to: { type: "string" }, token: { type: "string" },
+} as const satisfies ParseArgsOptionsConfig;
 
 export const LANE_CLI_COMMANDS = ["report", "claim-done", "lane", "heavy", "secret", "host", "toodo"] as const;
 
@@ -344,12 +352,7 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
     if (!id || extra.length) { deps.err("usage: dori report ack <id>"); return 2; }
     return send({ kind: "ack", id }, () => { deps.out(`LANE_ACKED ${own} ${id}`); });
   }
-  const parsed = parseArgs({ args: [...rest], allowPositionals: true, options: {
-    text: { type: "string" }, evidence: { type: "string" },
-    option: { type: "string", multiple: true }, recommend: { type: "string" }, reason: { type: "string" }, waiting: { type: "string" }, nonblocking: { type: "boolean" },
-    file: { type: "string" }, secret: { type: "string" }, doc: { type: "string" }, answer: { type: "string" },
-    to: { type: "string" }, token: { type: "string" },
-  } });
+  const parsed = parseArgs({ args: [...rest], allowPositionals: true, options: LANE_REPORT_OPTIONS });
   const [key, kindArg, ...extra] = parsed.positionals;
   // A request travels as a question report in the REQUEST v1 text form, so the runner protocol is unchanged.
   const isRequest = sub === "report" && kindArg === "request";
