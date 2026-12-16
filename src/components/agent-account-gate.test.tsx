@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { AgentAccountGate } from "@/components/agent-account-gate";
 import { I18nProvider } from "@/lib/i18n";
 import type { MachineAccount, MachineJob, MachineRequest, MachineRow } from "@/lib/machines";
@@ -31,6 +31,16 @@ const signIn: MachineJob = {
   signIn: { url: "https://claude.com/cai/oauth/authorize?code=true", ask: "Paste the code Anthropic shows after you sign in:", options: null, secret: false },
   problem: null,
 };
+
+beforeAll(() => {
+  // jsdom has no modal dialogs; Astryx Dialog opens its <dialog> with showModal.
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+    this.setAttribute("open", "");
+  };
+  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
+    this.removeAttribute("open");
+  };
+});
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -96,6 +106,9 @@ describe("AgentAccountGate", () => {
     expect(gate).toHaveTextContent("Dori's lead and lanes cannot start until an AI account is signed in on this server.");
     fireEvent.click(within(gate).getByRole("button", { name: button }));
     await waitFor(() => expect(server.posted).toEqual([{ op: "login", machine: "local", provider, authType: "oauth" }]));
+    // What the sign-in asks shows over the conversation, where its button was pressed.
+    const dialog = await screen.findByRole("dialog", { name: "AI sign-ins" });
+    expect(within(dialog).getByRole("link", { name: "Open the sign-in page" })).toHaveAttribute("href", "https://claude.com/cai/oauth/authorize?code=true");
   });
 
   it.each([

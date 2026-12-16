@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
 import { MachinesPanel } from "@/components/machines-panel";
 import type { MachineAccount, MachineGit, MachineJob, MachineRequest, MachineRow, OmoCategoryModel, OmoModelsView } from "@/lib/machines";
@@ -54,6 +54,16 @@ const omo: OmoModelsView = {
   modelsError: "github-copilot: the auth check failed",
 };
 
+beforeAll(() => {
+  // jsdom has no modal dialogs; Astryx Dialog opens its <dialog> with showModal.
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+    this.setAttribute("open", "");
+  };
+  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
+    this.removeAttribute("open");
+  };
+});
+
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -63,9 +73,14 @@ afterEach(() => {
 
 /**
  * The server: lists `machines` and `jobs`, and answers the GET of `omo`'s machine with it; a POST is recorded and
- * answered with a started job, or with `omo` as a category model change leaves it. The job stream stays open and quiet.
+ * answered with `started`, or with `omo` as a category model change leaves it. The job stream stays open and quiet.
  */
-function serve(machines: readonly MachineRow[], jobs: readonly MachineJob[] = [], omo?: OmoModelsView) {
+function serve(
+  machines: readonly MachineRow[],
+  jobs: readonly MachineJob[] = [],
+  omo?: OmoModelsView,
+  started: MachineJob = { ...login, id: "job-2", kind: "install", tool: "hc", provider: null, command: "hc update", signIn: null },
+) {
   localStorage.setItem(TOKEN_KEY, "secret");
   const posted: MachineRequest[] = [];
   vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
@@ -82,7 +97,7 @@ function serve(machines: readonly MachineRow[], jobs: readonly MachineJob[] = []
         entry.category === name ? { ...entry, model: model || null, reasoning: reasoning || null, extraModels: 0 } : entry;
       return Response.json({ ok: true, omo: { ...omo, categories: omo.categories.map(set) } });
     }
-    return Response.json({ ok: true, job: { ...login, id: "job-2", kind: "install", tool: "hc", provider: null, command: "hc update", signIn: null } });
+    return Response.json({ ok: true, job: started });
   }));
   return posted;
 }
@@ -176,7 +191,8 @@ describe("MachinesPanel", () => {
     renderPanel();
 
     const row = await screen.findByRole("listitem", { name: "Anthropic Subscription (Claude Pro/Max) (Sign-in)" });
-    expect(within(row).getByText("Sign in again")).toBeInTheDocument();
+    // The state badge and the button that signs it in.
+    expect(within(row).getAllByText("Sign in again")).toHaveLength(2);
     expect(within(row).getByRole("alert")).toHaveTextContent("Agents cannot use default: its sign-in expired");
     expect(within(row).getByRole("button", { name: "Sign in to Anthropic Subscription (Claude Pro/Max) again" })).toBeInTheDocument();
   });
@@ -194,11 +210,16 @@ describe("MachinesPanel", () => {
     expect(within(openrouter).getByText("Set by OPENROUTER_API_KEY")).toBeInTheDocument();
 
     const others = screen.getByRole("list", { name: "Other providers on This server" });
-    expect(within(others).getAllByRole("listitem")).toHaveLength(3);
+    expect(within(others).getAllByRole("listitem")).toHaveLength(2);
     const copilot = within(others).getByRole("listitem", { name: "GitHub Copilot (Sign-in)" });
     expect(within(copilot).getByText(/without the code to enter there/)).toBeInTheDocument();
     expect(within(copilot).queryByRole("button")).not.toBeInTheDocument();
-    const claudeKey = within(others).getByRole("listitem", { name: "Anthropic Subscription (Claude Pro/Max) (API key)" });
+    // The providers signed in with an API key are folded on their own.
+    const keys = screen.getByRole("list", { name: "API key providers on This server" });
+    expect(within(keys).getAllByRole("listitem")).toHaveLength(1);
+    expect(screen.getByText("API keys (1)").closest("details")).not.toHaveAttribute("open");
+    const claudeKey = within(keys).getByRole("listitem", { name: "Anthropic Subscription (Claude Pro/Max) (API key)" });
+    expect(within(claudeKey).getByRole("button", { name: "Enter an API key for Anthropic Subscription (Claude Pro/Max)" })).toHaveTextContent("Enter key");
     expect(within(claudeKey).getByText(/a key replaces this provider's sign-in/)).toBeInTheDocument();
 
     fireEvent.click(within(others).getByRole("button", { name: "Sign in to ChatGPT Subscription (Plus/Pro)" }));
@@ -207,6 +228,36 @@ describe("MachinesPanel", () => {
       { op: "login", machine: "local", provider: "chatgpt-subscription", authType: "oauth" },
       { op: "login", machine: "local", provider: "anthropic-subscription", authType: "api_key" },
     ]));
+  });
+
+  it("shows the sign-in a provider's button starts in a dialog over the list, and continues a running one from its row", async () => {
+    const chatgpt = { id: "chatgpt-subscription", name: "ChatGPT Subscription (Plus/Pro)", authType: "oauth" } as const;
+    const started: MachineJob = { ...login, id: "job-4", provider: chatgpt, signIn: { url: null, ask: null, options: null, secret: false } };
+    const posted = serve([{ ...host, tools: { hc: "0.1.22", omo: "5.1.84" }, accounts }], [], undefined, started);
+    renderPanel();
+
+    const others = await screen.findByRole("list", { name: "Other providers on This server" });
+    const button = within(others).getByRole("button", { name: "Sign in to ChatGPT Subscription (Plus/Pro)" });
+    expect(button).toHaveTextContent(/^Sign in$/);
+    fireEvent.click(button);
+    const dialog = await screen.findByRole("dialog", { name: "AI sign-ins" });
+    expect(posted).toEqual([{ op: "login", machine: "local", provider: "chatgpt-subscription", authType: "oauth" }]);
+    expect(within(dialog).getByText("Preparing the sign-in...")).toHaveAttribute("role", "status");
+    expect(within(dialog).getByRole("button", { name: "Stop" })).toBeInTheDocument();
+  });
+
+  it("opens a running sign-in again from its provider's row", async () => {
+    serve([{ ...host, tools: { hc: "0.1.22", omo: "5.1.84" }, accounts }], [login]);
+    renderPanel();
+
+    const signedIn = await screen.findByRole("list", { name: "AI provider sign-ins on This server" });
+    const claudeRow = within(signedIn).getByRole("listitem", { name: "Anthropic Subscription (Claude Pro/Max) (Sign-in)" });
+    const resume = within(claudeRow).getByRole("button", { name: "Continue the sign-in to Anthropic Subscription (Claude Pro/Max)" });
+    expect(resume).not.toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(resume);
+    const dialog = await screen.findByRole("dialog", { name: "AI sign-ins" });
+    expect(within(dialog).getByRole("link", { name: "Open the sign-in page" })).toHaveAttribute("href", "https://claude.com/cai/oauth/authorize?code=true");
+    expect(within(dialog).getByRole("form", { name: "Finish the sign-in" })).toBeInTheDocument();
   });
 
   it("shows a running sign-in's page and sends the code pasted from it, with its log", async () => {
@@ -313,6 +364,8 @@ describe("MachinesPanel", () => {
     const server = await screen.findByRole("listitem", { name: "Work computer This server" });
     expect(within(server).getByText(/No AI account is signed in on this computer yet/)).toBeInTheDocument();
     expect(within(server).getByText("All AI providers (3)").closest("details")).toHaveAttribute("open");
+    // The sign-ins are in the open; the API keys stay folded.
+    expect(within(server).getByText("API keys (1)").closest("details")).not.toHaveAttribute("open");
   });
 
   it("asks for a computer's AI models by category only once they are opened, the built-in categories first", async () => {

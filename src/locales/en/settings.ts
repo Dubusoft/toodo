@@ -666,9 +666,13 @@ export const settings = {
     back: "Back",
     accounts: "AI sign-ins",
     accountsOf: (machine: string) => `AI provider sign-ins on ${machine}`,
-    noneSignedIn: "No AI account is signed in on this computer yet. Agents cannot work here until one is.",
+    noneSignedIn:
+      "No AI account is signed in on this computer yet. Agents cannot work here until one is: sign in to a subscription you already have, such as Claude Pro/Max or ChatGPT Plus/Pro.",
     allProviders: (count: number) => `All AI providers (${count})`,
     otherProvidersOf: (machine: string) => `Other providers on ${machine}`,
+    /** The providers signed in with an API key, folded under the sign-ins. */
+    apiKeys: (count: number) => `API keys (${count})`,
+    apiKeysOf: (machine: string) => `API key providers on ${machine}`,
     authTypes: { oauth: "Sign-in", api_key: "API key" },
     signedIn: (accounts: number | null) => (accounts !== null && accounts > 1 ? `Signed in (${accounts} accounts)` : "Signed in"),
     fromEnvironment: (name: string | null) => (name ? `Set by ${name}` : "Set by the environment"),
@@ -680,6 +684,11 @@ export const settings = {
     signInAgain: (provider: string) => `Sign in to ${provider} again`,
     enterKey: (provider: string) => `Enter an API key for ${provider}`,
     replaceKey: (provider: string) => `Replace the API key for ${provider}`,
+    continueSignIn: (provider: string) => `Continue the sign-in to ${provider}`,
+    /**
+     * What a provider's button shows: its row names the provider, and the labels above name both for screen readers.
+     */
+    actions: { signIn: "Sign in", signInAgain: "Sign in again", enterKey: "Enter key", replaceKey: "Replace key", continueSignIn: "Continue sign-in" },
     keyReplacesOAuth: "Each provider keeps one kind of sign-in: a key replaces this provider's sign-in (it is backed up first).",
     blocked: {
       "device-code-hidden":

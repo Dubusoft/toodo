@@ -61,7 +61,7 @@ export function AgentAccountGate({ active }: { active: boolean }) {
               {signInJobs.map((job) => <MachineJobCard key={job.id} job={job} t={t} />)}
             </ul>
           )}
-          <AgentAccounts row={host} busy={busy} t={t} />
+          <AgentAccounts row={host} jobs={jobs} busy={busy} t={t} />
         </div>
       </Banner>
     </section>
