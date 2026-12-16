@@ -89,7 +89,7 @@
   },
   {
     "name": "add_dependency",
-    "description": "Make task_id depend on depends_on. Cycles are rejected. An unfinished prerequisite pauses an in_progress task; resume_task when ready.",
+    "description": "Make task_id depend on depends_on. Cycles are rejected. An unfinished prerequisite pauses an in_progress task; resume_task when ready. When it paused an in_progress task, the reply carries a warning saying nothing resumes it and how to undo the dependency.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,

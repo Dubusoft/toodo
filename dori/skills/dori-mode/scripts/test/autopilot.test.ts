@@ -123,6 +123,18 @@ test("an unfinished prerequisite refuses prerequisite-open, whatever its status"
   }
 });
 
+test("an open prerequisite sharing the task's owner: ref is flagged as a sibling chain without changing the verdict", () => {
+  const sibling = task(5);
+  const chained = task(13, { dependsOn: [5] });
+  const v = judge({ ...ctx([sibling, chained]), taskId: 13 });
+  expect([v.verdict, v.reasons, v.siblingChain]).toEqual(["REFUSE", ["prerequisite-open"], [5]]);
+  const other = judge({ ...ctx([task(5, { refs: ["owner:discord:c/other"] }), chained]), taskId: 13 });
+  expect([other.verdict, other.reasons, other.siblingChain]).toEqual(["REFUSE", ["prerequisite-open"], undefined]);
+  expect(judge({ ...ctx([merged(5), chained]), taskId: 13 }).siblingChain).toBeUndefined();
+  expect(formatCandidates({ paused: false, slots: 1, verdicts: [v] })[1]).toContain("sibling-chain: #5");
+  expect(candidatesJson({ paused: false, slots: 1, verdicts: [v] }).candidates[0]?.siblingChain).toEqual([5]);
+});
+
 test("a missing prerequisite refuses prerequisite-missing; a not_adopted one prerequisite-not-adopted", () => {
   const t = task(13, { dependsOn: [5] });
   expect(outcome(ctx([t]), 13)).toEqual(["REFUSE", ["prerequisite-missing"]]);

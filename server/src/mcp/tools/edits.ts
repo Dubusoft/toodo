@@ -8,7 +8,7 @@ import { taskId, workspaceId, type NoteKind } from "../../domain/model.ts";
 import { trim } from "../../domain/rust.ts";
 import { StorageError } from "../../storage/errors.ts";
 import type { Storage } from "../../storage/storage.ts";
-import { dependencyMessage, taskDetails, type TaskDetails } from "./queries.ts";
+import { dependencyMessage, pauseWarning, taskDetails, type TaskDetails } from "./queries.ts";
 import type * as R from "./requests.ts";
 import { liveWorkspace, storedTask } from "./workspaces.ts";
 
@@ -152,6 +152,9 @@ export type DependencyReply = {
   paused: boolean;
   /** What the change means for the task and what to do next. */
   message: string;
+  /** Present only when the change paused an `in_progress` task: that nothing resumes it and
+   * how to undo the dependency. */
+  warning?: string;
 };
 
 /** Adds the edges in one step and returns the dependent task. Self and cyclic edges and
@@ -161,7 +164,8 @@ export function addDependencies(storage: Storage, request: ReturnType<typeof R.a
   if (request.depends_on.length === 0) throw invalidInput("depends_on must name at least one task");
   const added = storage.addDependencies(taskId(request.task_id), request.depends_on.map(taskId));
   const details = taskDetails(storage, request.task_id);
-  return { task: details, paused: added.paused, message: dependencyMessage(details, added.paused) };
+  const reply = { task: details, paused: added.paused, message: dependencyMessage(details, added.paused) };
+  return added.paused ? { ...reply, warning: pauseWarning(details, request.depends_on) } : reply;
 }
 
 /** Removes the edges to every task of `depends_on` and returns the dependent task. An edge

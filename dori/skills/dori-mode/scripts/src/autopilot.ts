@@ -473,6 +473,12 @@ export type Verdict = {
   readonly reasons: readonly Reason[];
   /** LAUNCH from judgeAll: the machine whose slot the task took. */
   readonly machine?: string;
+  /**
+   * Open prerequisites (not done-and-satisfied, same workspace, present in tasks) whose refs include one of the task's
+   * own `owner:` refs: siblings of one owner request chained without a real prerequisite relation. Only a flag; the
+   * verdict does not change. Absent when none.
+   */
+  readonly siblingChain?: readonly number[];
 };
 
 /** One readable Claude account and the highest used percentage over its 5h and 7d windows. */
@@ -565,10 +571,10 @@ const laneRefLive = (input: JudgeInput, key: string): boolean => {
 /** A dependency counts as satisfied only when done with resolution merged or completed. */
 export const depSatisfied = (dep: ToodoTask): boolean => dep.status === "done" && (dep.resolution === "merged" || dep.resolution === "completed");
 
-const verdictOf = (taskId: number, found: ReadonlySet<Reason>): Verdict => {
+const verdictOf = (taskId: number, found: ReadonlySet<Reason>, siblingChain: readonly number[] = []): Verdict => {
   const reasons = ORDER.filter((r) => found.has(r));
   const verdict: VerdictKind = reasons.some((r) => REFUSE_SET.has(r)) ? "REFUSE" : reasons.length > 0 ? "HOLD" : "LAUNCH";
-  return { taskId, verdict, reasons };
+  return { taskId, verdict, reasons, ...(siblingChain.length > 0 ? { siblingChain } : {}) };
 };
 
 /**
@@ -585,6 +591,7 @@ export const judge = (input: JudgeInput): Verdict => {
   const { taskId, tasks, config } = input;
   const found = new Set<Reason>();
   const task = tasks.get(taskId);
+  const siblingChain: number[] = [];
 
   if (!task) found.add("task-missing");
   else {
@@ -601,7 +608,10 @@ export const judge = (input: JudgeInput): Verdict => {
       if (!dep) { found.add("prerequisite-missing"); continue; }
       if (dep.workspaceId !== task.workspaceId) found.add("cross-workspace-prerequisite");
       if (dep.status === "done" && dep.resolution === "not_adopted") found.add("prerequisite-not-adopted");
-      else if (!depSatisfied(dep)) found.add("prerequisite-open");
+      else if (!depSatisfied(dep)) {
+        found.add("prerequisite-open");
+        if (dep.workspaceId === task.workspaceId && dep.refs.some((ref) => OWNER_REF.test(ref) && task.refs.includes(ref))) siblingChain.push(depId);
+      }
     }
   }
 
@@ -618,7 +628,7 @@ export const judge = (input: JudgeInput): Verdict => {
   else if (quotaSplit(input.quota).room.length === 0) found.add("quota-over-threshold");
   if (!input.hosts.targets(taskId).some((machine) => input.hosts.machines.get(machine)?.ok)) found.add("host-hold");
 
-  return verdictOf(taskId, found);
+  return verdictOf(taskId, found, siblingChain);
 };
 
 /** Launch order among LAUNCH tasks: a due date first (earliest first), then ascending id. */
@@ -691,7 +701,7 @@ export const formatCandidates = (report: CandidatesReport): string[] => {
     .map(([label, key]) => ` ${label}: ${report[key]!.join(", ")}${key === "quotaOver" ? ` quota-room: ${report.quotaRoom?.length ? report.quotaRoom.join(", ") : "none"}` : ""}`).join("");
   return [
     `AUTOPILOT${report.paused ? " paused: nothing launches" : ""} slots=${report.slots ?? "unlimited"}${report.machines ? ` machines=${report.machines.map((m) => `${m.machine}:${m.slots ?? "unlimited"}`).join(",")}` : ""} candidates=${report.verdicts.length}${quota}`,
-    ...report.verdicts.map((v) => `AUTOPILOT_CANDIDATE #${v.taskId} ${v.verdict} ${v.verdict === "LAUNCH" ? `would-launch${report.machines && v.machine ? ` machine=${v.machine}` : ""}` : v.reasons.join(", ")}${findingsText(report, v.taskId)}`),
+    ...report.verdicts.map((v) => `AUTOPILOT_CANDIDATE #${v.taskId} ${v.verdict} ${v.verdict === "LAUNCH" ? `would-launch${report.machines && v.machine ? ` machine=${v.machine}` : ""}` : v.reasons.join(", ")}${v.siblingChain ? ` sibling-chain: ${v.siblingChain.map((id) => `#${id}`).join(",")} (same owner: ref; remove_dependency unless the task needs their result)` : ""}${findingsText(report, v.taskId)}`),
   ];
 };
 
@@ -711,7 +721,7 @@ export const candidatesJson = (report: CandidatesReport) => ({
   ...(report.machines ? { machines: report.machines } : {}),
   candidates: report.verdicts.map((v) => {
     const findings = findingsOf(report, v.taskId);
-    return { taskId: v.taskId, verdict: v.verdict, reasons: v.reasons, ...(report.machines && v.machine ? { machine: v.machine } : {}), ...(findings ? { findings } : {}) };
+    return { taskId: v.taskId, verdict: v.verdict, reasons: v.reasons, ...(report.machines && v.machine ? { machine: v.machine } : {}), ...(v.siblingChain ? { siblingChain: v.siblingChain } : {}), ...(findings ? { findings } : {}) };
   }),
   ...Object.fromEntries(QUOTA_NOTES.filter(([, key]) => report[key]?.length)
     .flatMap(([, key]): [string, unknown][] => key === "quotaOver" ? [[key, report[key]], ["quotaRoom", report.quotaRoom ?? []]] : [[key, report[key]]])),
