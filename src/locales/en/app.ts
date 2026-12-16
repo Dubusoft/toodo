@@ -276,6 +276,10 @@ export const app = {
     globalItem: (kind: string, position: number) => `Global ${kind} ${position}`,
     global: "Global",
     globalNote: "These apply to every workspace; change them in Settings > AI guidelines.",
+    /** How agents rated a memory, on the badge beside it; an unrated one has none. */
+    effects: { helped: "Helped", no_effect: "No effect", harmful: "Harmful" },
+    /** Beside a memory rated no effect or harmful, which agents are no longer handed. */
+    pruned: "Agents no longer get it with their tasks.",
     edit: (name: string) => `Edit ${name}`,
     delete: (name: string) => `Delete ${name}`,
     deleteLabel: (name: string) => `Delete ${name}?`,

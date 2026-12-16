@@ -240,6 +240,8 @@ export const app: Partial<Messages["app"]> = {
     globalItem: (kind, position) => `전역 ${kind} ${position}`,
     global: "전역",
     globalNote: "모든 워크스페이스에 적용되며, 설정 > AI 지침에서 바꿀 수 있습니다.",
+    effects: { helped: "도움됨", no_effect: "효과 없음", harmful: "해로움" },
+    pruned: "더 이상 태스크와 함께 에이전트에게 전달되지 않습니다.",
     edit: (name) => `${name} 편집`,
     delete: (name) => `${name} 삭제`,
     deleteLabel: (name) => `${name} 삭제 확인`,

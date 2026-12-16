@@ -163,7 +163,7 @@ describe("App: workspaces and settings", () => {
 
     mocked.listEffectiveGuidelines.mockResolvedValue({
       status: "ok",
-      data: [{ id: 1, workspaceId: 1, kind: "rule", body: "Write English.", createdAt: 1700000000, updatedAt: 1700000000 }],
+      data: [{ id: 1, workspaceId: 1, kind: "rule", effect: "unrated", body: "Write English.", createdAt: 1700000000, updatedAt: 1700000000 }],
     });
     const [[onGuidelinesChanged]] = mockedEvents.guidelinesChanged.listen.mock.calls;
     act(() => {
@@ -185,7 +185,7 @@ describe("App: workspaces and settings", () => {
     // With none of its own, the workspace lists the global guidelines alone, as Settings do.
     mocked.listEffectiveGuidelines.mockResolvedValue({
       status: "ok",
-      data: [{ id: 2, workspaceId: null, kind: "rule", body: "Write English.", createdAt: 1700000000, updatedAt: 1700000000 }],
+      data: [{ id: 2, workspaceId: null, kind: "rule", effect: "unrated", body: "Write English.", createdAt: 1700000000, updatedAt: 1700000000 }],
     });
     const [[onGuidelinesChanged]] = mockedEvents.guidelinesChanged.listen.mock.calls;
     act(() => {
@@ -200,7 +200,7 @@ describe("App: workspaces and settings", () => {
   });
 
   it("adds a global guideline in Settings and shows it read-only in every workspace", async () => {
-    const rule: Guideline = { id: 3, workspaceId: null, kind: "rule", body: "Write English.", createdAt: 1700000000, updatedAt: 1700000000 };
+    const rule: Guideline = { id: 3, workspaceId: null, kind: "rule", effect: "unrated", body: "Write English.", createdAt: 1700000000, updatedAt: 1700000000 };
     let global: Guideline[] = [];
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo, herdr] });
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [] });
