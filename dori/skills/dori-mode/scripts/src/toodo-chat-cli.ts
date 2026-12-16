@@ -8,7 +8,7 @@ import { isToodoRef, parseToodoRef, TOODO_FILES_MAX, toodoChat, toodoChatEventId
 import { openLaneMessages } from "./lane-messages.ts";
 import { launchPromise, recordLaunchPromise } from "./launch-promise.ts";
 import { answerCommand, OwnerQuestionRefused, OwnerQuestions, questionServer } from "./owner-questions.ts";
-import { banmalEndings, claimProblems, fileSecretProblems, leakProblems, problemText, toneProblems } from "./owner-post.ts";
+import { banmalEndings, claimProblems, fileSecretProblems, labelFormProblems, leakProblems, problemText, toneProblems } from "./owner-post.ts";
 import type { Lane } from "./registry.ts";
 import { threadRefusal } from "./thread-guard.ts";
 import type { ToodoChat, ToodoPlace } from "./messenger/toodo-chat.ts";
@@ -111,7 +111,7 @@ export const toodoChatMain = async (
         const q = questions.leadTarget(server, place, answered);
         if (q) {
           const claims = [
-            ...leakProblems(text).filter((p) => p.code === "SECRET"), ...fileSecrets, ...claimProblems(text), ...toneProblems(text, { bannedTerms: flow.config.ownerBannedTerms }),
+            ...leakProblems(text).filter((p) => p.code === "SECRET"), ...labelFormProblems(text), ...fileSecrets, ...claimProblems(text), ...toneProblems(text, { bannedTerms: flow.config.ownerBannedTerms }),
           ];
           if (claims.length) return die(`SEND_REFUSED ${problemText(claims)}; rewrite the text and send again`);
           warnTone(text);
@@ -146,7 +146,7 @@ export const toodoChatMain = async (
         return die(`SEND_WORK_THREAD ${toodoRef(place)} is the task thread of lane ${work.map((l) => l.key).join(", ")}: post a result there with dori send --to ${toodoRef(place)} --text SUBJECT --owner TEXT|none --next TEXT|none (or dori reported <key>), or answer an owner message with --handles <id>`);
       }
       const leaks = [
-        ...leakProblems(text, { laneKeys: work.map((l) => l.key) }), ...fileSecrets, ...claimProblems(text), ...toneProblems(text, { bannedTerms: flow.config.ownerBannedTerms }),
+        ...leakProblems(text, { laneKeys: work.map((l) => l.key) }), ...labelFormProblems(text), ...fileSecrets, ...claimProblems(text), ...toneProblems(text, { bannedTerms: flow.config.ownerBannedTerms }),
       ];
       if (leaks.length) return die(`SEND_REFUSED ${problemText(leaks)}; rewrite the text and send again`);
       // A follow-up the owner sent while this reply was written is shown instead of posting, so the reply can merge it.

@@ -392,7 +392,7 @@ Any other argument exits 1 with `CONFIRM_UNKNOWN ...`; no argument prints the us
 
 **The skill gate.** When `PI_SESSION_ID` is set, `dori send` (every form) and `dori launch` first check that `skill-read.json` holds this session with the token `SKILL.md` ends with now, so a changed skill file must be read again. Otherwise they do nothing and exit 3 with `SKILL_UNREAD ...` on stderr, naming the same fix, then retry. With `PI_SESSION_ID` unset (owner shell, supervisor, tests) there is no gate. A `SKILL.md` whose last line names no token leaves the gate open and prints `SKILL_TOKEN_MISSING <path>` on stderr.
 
-### `dori reported <key> --text SUBJECT --owner TEXT|none --next TEXT|none [--next-by lead|lane|auto] [--reason TEXT] [--what TEXT --how TEXT --result TEXT] [--follow-up "WHAT | WHY"]...|none [--link URL]... [--title] [--note TEXT]`
+### `dori reported <key> --text SUBJECT --owner TEXT|none --next TEXT|none [--next-by lead|lane|auto] [--reason TEXT] [--follow-up "WHAT | WHY"]...|none [--link URL]... [--title] [--note TEXT]`
 
 `--follow-up "WHAT | WHY"` (repeatable, at most 3) lists suggested follow-up work in the post; `--follow-up none` alone posts none. Without the flag, the lane's `summary.md` `follow-up:` lines are used. A value without ` | ` dies with the usage. A post with suggestions prints `FOLLOW_UPS_OFFERED <key> <n>: open one card each with dori decision open --nonblocking --task <task>` (`references/done-protocol.md`, Follow-up suggestions).
 

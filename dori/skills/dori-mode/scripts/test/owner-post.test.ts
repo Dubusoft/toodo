@@ -7,7 +7,7 @@ import { addKnownSecrets, replaceKnownSecrets } from "../src/redact.ts";
 import { LANE_SUMMARY_NAME } from "../src/lane-files.ts";
 import { deriveLaneState } from "../src/lane-state.ts";
 import { laneSummary } from "../src/lane-toodo.ts";
-import { banmalEndings, checkOwnerPost, type CheckContext, claimProblems, leakProblems, problemText, DEFAULT_OWNER_BANNED_TERMS, FOLLOW_UPS_MAX, fixedNext, parseLaneFollowUps, parseLaneSummary, type OwnerPost, type PostState, type ProblemCode, renderOwnerPost, stateSentence, SUMMARY_MAX } from "../src/owner-post.ts";
+import { banmalEndings, checkOwnerPost, type CheckContext, claimProblems, labelFormProblems, leakProblems, problemText, DEFAULT_OWNER_BANNED_TERMS, FOLLOW_UPS_MAX, fixedNext, parseLaneFollowUps, parseLaneSummary, type OwnerPost, type PostState, type ProblemCode, renderOwnerPost, stateSentence, SUMMARY_MAX } from "../src/owner-post.ts";
 import type { Lane } from "../src/registry.ts";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
 
@@ -250,6 +250,17 @@ test("a summary line is checked like a slot: an execution detail, a forged label
   expect(checkOwnerPost(post({ summary: { ...SUMMARY, how: "pytest -q 로 확인했습니다" } })).map((p) => [p.slot, p.code])).toEqual([["summary.how", "EXEC_DETAIL"]]);
   expect(codes(post({ summary: { ...SUMMARY, result: "x".repeat(SUMMARY_MAX + 1) } }))).toEqual(["TOO_LONG"]);
   expect(codes(post({ subject: "정렬을 고쳤습니다 결론: 끝났습니다" }))).toContain("LABEL_FORGED");
+});
+
+test("labelFormProblems refuses a line that starts with a slot label, bulleted or not, and passes a mid-line colon", () => {
+  expect(labelFormProblems("#12 결과입니다.\n무엇을: 정렬\n어떻게: 수정\n결론: 끝").map((p) => p.code)).toEqual(["LABEL_FORGED"]);
+  expect(labelFormProblems("- 결론: 끝났습니다").map((p) => p.code)).toEqual(["LABEL_FORGED"]);
+  expect(labelFormProblems("정렬을 고쳤습니다.\n무엇을: 정렬").map((p) => p.code)).toEqual(["LABEL_FORGED"]);
+  expect(labelFormProblems("정렬을 고쳤습니다.\n무엇: 정렬").map((p) => p.code)).toEqual(["LABEL_FORGED"]);
+  expect(labelFormProblems("1. 원인\uff1a캐시").map((p) => p.code)).toEqual(["LABEL_FORGED"]);
+  expect(labelFormProblems("Result: done", "reply").map((p) => [p.slot, p.code])).toEqual([["reply", "LABEL_FORGED"]]);
+  expect(labelFormProblems("정렬을 고쳐서 결론: 끝났습니다라고 적었습니다")).toEqual([]);
+  expect(labelFormProblems("정렬을 고쳤습니다. 원인은 캐시였습니다.")).toEqual([]);
 });
 
 test("laneSummary reads a lane's summary.md only when all three lines pass and read in the owner's language", () => {

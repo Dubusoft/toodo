@@ -301,6 +301,17 @@ export const leakProblems = (text: string, ctx: CheckContext = {}, slot = "text"
   return problems;
 };
 
+/** Slot words a lead has used as line labels in free text, beyond the renderer's LABELS. */
+const SLOT_WORDS = ["무엇을", "무엇", "어떻게", "결론", "결과", "원인", "조치", "근거", "요약"];
+const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const LABEL_LINE = new RegExp(`^\\s*(?:(?:[-*]|\\d+\\.)\\s+)?(?:${[...LABELS, ...SLOT_WORDS].map(escapeRegExp).join("|")})\\s*[:：]`, "m");
+
+/** LABEL_FORGED when a line of a free text starts with a slot label (`결론:`, `- 무엇을: …`): write it as sentences. A colon inside a sentence passes. */
+export const labelFormProblems = (text: string, slot = "text"): Problem[] => {
+  const found = LABEL_LINE.exec(guardText(text));
+  return found ? [{ slot, code: "LABEL_FORGED", detail: `a line starts with the label "${found[0].trim().replace(/^(?:[-*]|\d+\.)\s+/, "")}"; write it as sentences, not labeled lines` }] : [];
+};
+
 const checkSlot = (slot: string, text: string, ctx: CheckContext, opts: { readonly multiline?: boolean; readonly max?: number } = {}): Problem[] => {
   const problems: Problem[] = [];
   const posted = guardText(text).trim();

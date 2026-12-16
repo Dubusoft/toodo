@@ -41,6 +41,10 @@ test("a free text send refuses a phrase that puts off an approved decision", asy
   await expect(send("반대 없으시면 내일 병합하겠습니다")).rejects.toThrow(/SEND_REFUSED text DEFERRED_DECISION/);
 });
 
+test("a free text send refuses a line that starts with a slot label", async () => {
+  await expect(send("정렬을 고쳤습니다.\n결론: 끝났습니다")).rejects.toThrow(/SEND_REFUSED text LABEL_FORGED/);
+});
+
 const STORED = "dori-test-throwaway-123";
 
 const tempFile = (content: string): string => {

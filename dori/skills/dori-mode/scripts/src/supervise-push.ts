@@ -20,6 +20,7 @@ import { type LeadLifecycle, PAUSED } from "./supervise-lead-lifecycle.ts";
 
 export const POINTER_PREFIX = "[dori] supervisor:";
 export const POINTER_TAIL = "Not an owner message. Run dori inbox take, then continue your task.";
+export const OWNER_POINTER_TAIL = "Owner message waiting. Run dori inbox take and answer it before lane events.";
 export const REPUSH_MAX_MS = 10 * 60_000;
 
 type Untaken = { readonly id: string; readonly line: string; readonly meta?: { readonly lane?: string } };
@@ -29,7 +30,7 @@ type Untaken = { readonly id: string; readonly line: string; readonly meta?: { r
  * which may be the owner's text and is never typed into or submitted.
  */
 export const inputState = (screen: string): InputState => boxState(screen, (text) =>
-  (text.startsWith(squash(POINTER_PREFIX)) && text.endsWith(squash(POINTER_TAIL))) || PASTE_PLACEHOLDER.test(text));
+  (text.startsWith(squash(POINTER_PREFIX)) && (text.endsWith(squash(POINTER_TAIL)) || text.endsWith(squash(OWNER_POINTER_TAIL)))) || PASTE_PLACEHOLDER.test(text));
 
 /**
  * One ASCII line of at most `maxChars`: how many events wait, their kinds and the lanes they concern (each list cut to
@@ -42,6 +43,10 @@ export const pointerText = (total: number, urgent: boolean, kinds: readonly stri
     counts.set(clean, (counts.get(clean) ?? 0) + 1);
   }
   const parts = [...counts].map(([kind, n]) => (n > 1 ? `${kind} x${n}` : kind));
+  const ownerKinds = parts.filter((part) => /^(?:INBOUND|STICKY_NOTE)(?: x\d+)?$/.test(part));
+  const ownerWaiting = ownerKinds.length > 0;
+  if (ownerWaiting) parts.splice(0, parts.length, ...ownerKinds, ...parts.filter((part) => !ownerKinds.includes(part)));
+  const tail = ownerWaiting ? OWNER_POINTER_TAIL : POINTER_TAIL;
   const keys = [...new Set(lanes.map((lane) => lane.replace(/[^\w.:/-]/g, "")).filter(Boolean))];
   const cut = (items: readonly string[], shown: number): string =>
     [...items.slice(0, shown), ...(shown < items.length ? [`+${items.length - shown} more`] : [])].join(", ");
@@ -49,11 +54,11 @@ export const pointerText = (total: number, urgent: boolean, kinds: readonly stri
   for (let shown = parts.length; shown >= 0; shown--) {
     for (let named = keys.length; named >= 0; named--) {
       const lanePart = keys.length ? `; lanes: ${cut(keys, named)}` : "";
-      const text = `${head} (${urgent ? "urgent" : "digest"}: ${cut(parts, shown)}${lanePart}). ${POINTER_TAIL}`;
+      const text = `${head} (${urgent ? "urgent" : "digest"}: ${cut(parts, shown)}${lanePart}). ${tail}`;
       if (text.length <= maxChars) return text;
     }
   }
-  return `${head}. ${POINTER_TAIL}`.slice(0, maxChars);
+  return `${head}. ${tail}`.slice(0, maxChars);
 };
 
 export class PushDelivery {

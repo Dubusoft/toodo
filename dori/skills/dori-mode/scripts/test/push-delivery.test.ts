@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { type DeliveryConfig, defaultConfig } from "../src/config.ts";
 import type { Runner } from "../src/run.ts";
 import { Supervisor } from "../src/supervise.ts";
-import { inputState, pointerText } from "../src/supervise-push.ts";
+import { inputState, OWNER_POINTER_TAIL, pointerText, POINTER_TAIL } from "../src/supervise-push.ts";
 import { sessionDirFor } from "../src/session-id.ts";
 import { take, takeOutput } from "../src/inbox.ts";
 import { resolveEventPolicy } from "../src/event-policy.ts";
@@ -272,6 +272,18 @@ test("the input guard types only into an empty input, and re-submits only our ow
     expect([f.texts().length, f.enters()]).toEqual([texts, enters]);
     expect(lines.some((l) => l.startsWith(line))).toBe(true);
   }
+});
+
+test("owner-message pointers name INBOUND first, keep it visible, and use the owner tail", () => {
+  const pointer = pointerText(3, true, ["CI_MERGED", "LANE_CLOSED", "INBOUND"], 300);
+  expect(pointer).toContain("(urgent: INBOUND, CI_MERGED, LANE_CLOSED)");
+  expect(pointer.endsWith(OWNER_POINTER_TAIL)).toBe(true);
+  const cut = pointerText(3, true, ["CI_MERGED", "LANE_CLOSED", "INBOUND"], 150);
+  expect(cut).toContain("INBOUND");
+  expect(cut).toMatch(/INBOUND.*\+\d+ more/);
+  expect(pointerText(1, true, ["WAIT_DONE"], 200).endsWith(POINTER_TAIL)).toBe(true);
+  const wrapped = omo(`${pointer.slice(0, 120)}\n  ${pointer.slice(120)}`);
+  expect(inputState(wrapped)).toBe("ours");
 });
 
 test("a pushed pointer still in the input after pasteCheckMs gets one more Enter, never a second one", async () => {

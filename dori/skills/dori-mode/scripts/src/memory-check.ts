@@ -34,6 +34,8 @@ export type MemoryReport = {
   readonly file: string;
   readonly bytes: number;
   readonly limitBytes: number;
+  /** The size the lead condenses human.md to (`condenseTargetPct` of the limit), below the size trigger. */
+  readonly targetBytes: number;
   /** Undefined when git could not read the repo's HEAD; the reason is in `unchecked`. */
   readonly system?: SystemMemory;
   readonly systemMaxTokens: number;
@@ -214,7 +216,8 @@ export const checkMemory = async (deps: FlowDeps, home: string): Promise<MemoryR
     return staleDoriFlags(body, known).map((s) => ({ file: rel, ...s }));
   });
   return {
-    file, bytes, limitBytes: Math.round(deps.config.memoryLimits.humanMaxKb * 1024), ...(system ? { system } : {}),
+    file, bytes, limitBytes: Math.round(deps.config.memoryLimits.humanMaxKb * 1024),
+    targetBytes: Math.round(deps.config.memoryLimits.humanMaxKb * 1024 * deps.config.memoryLimits.condenseTargetPct / 100), ...(system ? { system } : {}),
     systemMaxTokens: deps.config.memoryLimits.systemMaxTokens, items: items.length, stale, staleFlags, unchecked,
   };
 };
@@ -242,7 +245,7 @@ export const memoryEvent = (r: MemoryReport): string => {
 
 export const renderMemoryReport = (r: MemoryReport): string => [
   `MEMORY_FILE ${r.file}`,
-  `SIZE ${r.bytes} bytes (${kb(r.bytes)}), limit ${kb(r.limitBytes)}: ${r.bytes > r.limitBytes ? `OVER by ${kb(r.bytes - r.limitBytes)}` : "ok"}`,
+  `SIZE ${r.bytes} bytes (${kb(r.bytes)}), limit ${kb(r.limitBytes)}, condense target ${kb(r.targetBytes)}: ${r.bytes > r.limitBytes ? `OVER by ${kb(r.bytes - r.limitBytes)}` : "ok"}`,
   r.system
     ? `SYSTEM ~${r.system.tokens} tokens (${r.system.bytes} bytes in ${r.system.files} system/*.md at HEAD, bytes/4), advisory ${r.systemMaxTokens}: ${systemOver(r) ? `OVER by ${r.system.tokens - r.systemMaxTokens}` : "ok"}`
     : "SYSTEM unknown (see UNCHECKED)",
@@ -370,5 +373,6 @@ export const memorySizeTrigger = async (deps: FlowDeps, home: string): Promise<s
     ...(s.next !== undefined && system && system.tokens > systemTrigger ? [`system memory ~${system.tokens} tokens, over ${systemTrigger} (${m.triggerPct}% of omo's ${m.systemMaxTokens} advisory)`] : []),
     ...(h.next !== undefined ? [`human.md ${kb(human.bytes)}, over ${kb(human.trigger)} (${m.triggerPct}% of the ${kb(Math.round(m.humanMaxKb * 1024))} limit)`] : []),
   ];
-  return [`MEMORY_SIZE ${parts.join("; ")} (run dori memory check, then condense now)`];
+  const target = h.next !== undefined ? `condense human.md to under ${kb(Math.round(m.humanMaxKb * 1024 * m.condenseTargetPct / 100))} now` : "condense now";
+  return [`MEMORY_SIZE ${parts.join("; ")} (run dori memory check, then ${target})`];
 };
