@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 
 import { isRecord } from "./guards.ts";
-import type { ToodoTask } from "./autopilot.ts";
+import { OWNER_REF_INVALID, ownerMessageWhy, type OwnerRefMessage, ownerRefTarget, type ToodoTask } from "./autopilot.ts";
 
 /**
  * The toodo-server clients. ToodoClient reads for autopilot: `list_tasks`, `get_task` and `list_guidelines` over `POST <url>/api/rpc/<command>` with
@@ -30,7 +30,7 @@ export type ToodoClientConfig = { readonly url: string; readonly tokenFile: stri
 export type ToodoFetch = (url: string, init: RequestInit) => Promise<Response>;
 
 /** The read commands of toodo-server's `/api/rpc` that ToodoClient sends (all in toodo's read-only device scope). */
-export type ToodoReadCommand = "list_tasks" | "get_task" | "list_guidelines" | "get_workspace" | "list_task_relations";
+export type ToodoReadCommand = "list_tasks" | "get_task" | "list_guidelines" | "get_workspace" | "list_task_relations" | "get_chat_message" | "list_chat";
 
 export class ToodoUnreadable extends Error {
   constructor(message: string, readonly status?: number) {
@@ -164,6 +164,14 @@ const toGuideline = (raw: unknown): ToodoGuideline => {
   return { id: raw.id, workspaceId: raw.workspaceId, kind: raw.kind, effect, body: raw.body, updatedAt: raw.updatedAt };
 };
 
+/** A chat message of `get_chat_message` or `list_chat`, as an owner ref check reads it. */
+const toChatMessage = (raw: unknown, command: ToodoReadCommand): OwnerRefMessage => {
+  if (!isRecord(raw) || !isId(raw.id) || !isId(raw.channelId) || !(raw.threadId === null || raw.threadId === undefined || isId(raw.threadId)) || typeof raw.author !== "string") {
+    throw new ToodoUnreadable(`toodo-server ${command} returned an unreadable chat message`);
+  }
+  return { id: raw.id, channelId: raw.channelId, threadId: (raw.threadId as number | null | undefined) ?? null, author: raw.author };
+};
+
 export class ToodoClient {
   private readonly fetch: ToodoFetch;
   private readonly timeoutMs: number;
@@ -209,7 +217,11 @@ export class ToodoClient {
         if (!last) { await this.sleep(TOODO_RETRY_DELAY_MS); continue; }
         throw new ToodoUnreadable(`toodo-server ${command} at ${url} failed${tried}: ${e instanceof Error ? e.message : String(e)}`);
       }
-      if (allow404 && response.status === 404) return undefined;
+      // An older toodo-server answers an unknown command 404 as well; that is no missing record.
+      if (allow404 && response.status === 404 && !text.includes(`"unknownCommand"`)) return undefined;
+      if (response.status === 404 && text.includes(`"unknownCommand"`)) {
+        throw new ToodoUnreadable(`toodo-server does not know ${command}; update it with \`toodo update\``, 404);
+      }
       if (!last && (response.status === 429 || response.status >= 500)) { await this.sleep(TOODO_RETRY_DELAY_MS); continue; }
       if (response.status !== 200) throw new ToodoUnreadable(`toodo-server ${command} answered HTTP ${response.status}${response.status === 401 ? " (the token was refused)" : ""}${tried}`, response.status);
       try { return JSON.parse(text) as unknown; } catch { throw new ToodoUnreadable(`toodo-server ${command} answered non-JSON`); }
@@ -273,6 +285,47 @@ export class ToodoClient {
   async taskMoves(id: number): Promise<ToodoTaskMoves | undefined> {
     const reply = await this.call("get_task", { id }, true);
     return reply === undefined ? undefined : toTaskMoves(reply);
+  }
+
+  /**
+   * Why each checkable owner ref among `refs` (autopilot.ts ownerRefTarget) names no owner's chat message, by ref; refs
+   * that check out or cannot be checked are left out, and nothing is read when none is checkable. One `get_chat_message`
+   * per distinct message (404: it does not exist) and one walk of `list_chat` pages per distinct thread, until an owner
+   * (author `user`) message or the thread's first page (404: the thread does not exist).
+   */
+  async ownerRefFailures(refs: readonly string[]): Promise<Map<string, string>> {
+    const messages = new Map<number, Promise<OwnerRefMessage | null>>();
+    const threads = new Map<number, Promise<boolean | null>>();
+    const message = (id: number) => messages.get(id) ?? messages.set(id, this.call("get_chat_message", { id }, true)
+      .then((reply) => (reply === undefined ? null : toChatMessage(reply, "get_chat_message")))).get(id)!;
+    const thread = (id: number) => threads.get(id) ?? threads.set(id, this.threadHasOwnerMessage(id)).get(id)!;
+    const failures = new Map<string, string>();
+    await Promise.all([...new Set(refs)].map(async (ref) => {
+      const target = ownerRefTarget(ref);
+      if (target === undefined) return;
+      let why: string | undefined;
+      if (target.kind === "invalid") why = OWNER_REF_INVALID;
+      else if (target.kind === "message") why = ownerMessageWhy(target, await message(target.message));
+      else {
+        const found = await thread(target.thread);
+        why = found === null ? `thread ${target.thread} does not exist` : found ? undefined : `thread ${target.thread} has no owner message`;
+      }
+      if (why !== undefined) failures.set(ref, why);
+    }));
+    return failures;
+  }
+
+  /** Whether thread `id` holds a message of the owner (author `user`); null when toodo-server has no such thread. */
+  private async threadHasOwnerMessage(id: number): Promise<boolean | null> {
+    for (let before: number | undefined; ;) {
+      const reply = await this.call("list_chat", { place: { thread: id }, ...(before !== undefined ? { before } : {}) }, true);
+      if (reply === undefined) return null;
+      if (!isRecord(reply) || !Array.isArray(reply.messages)) throw new ToodoUnreadable("toodo-server list_chat did not answer a chat page");
+      const page = reply.messages.map((raw) => toChatMessage(raw, "list_chat"));
+      if (page.some((m) => m.author === "user")) return true;
+      if (reply.hasEarlier !== true || page.length === 0) return false;
+      before = Math.min(...page.map((m) => m.id));
+    }
   }
 
   /** The guidelines (rules and memories) of one workspace, for the autopilot contract's snapshot. */

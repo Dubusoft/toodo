@@ -132,7 +132,7 @@ test("the judge counts a stale read with its age as readable, and holds quota-un
     id: 1, workspaceId: 1, title: "t", description: "d", status: "planned", resolution: null, dependsOn: [], refs: ["owner:x"],
     criteria: [{ text: "c", kind: "manual" }], wait: null, autopilot: true, dueDate: null, pausedAt: null, waitSetAt: null,
   };
-  const ctx = { tasks: new Map([[1, task]]), ledger: [], openLanes: new Set<string>(), laneTasks: new Map(), hosts: singleHost({ ok: true }), config: DEFAULT_AUTOPILOT, blockingDecisionTasks: new Set<number>() };
+  const ctx = { tasks: new Map([[1, task]]), ledger: [], openLanes: new Set<string>(), laneTasks: new Map(), hosts: singleHost({ ok: true }), config: DEFAULT_AUTOPILOT, blockingDecisionTasks: new Set<number>(), ownerRefFailures: new Map<string, string>() };
   expect(judge({ ...ctx, taskId: 1, quota: summary }).verdict).toBe("LAUNCH");
   expect(judge({ ...ctx, taskId: 1, quota: unreadable }).reasons).toContain("quota-unreadable");
 });

@@ -54,6 +54,75 @@ test("list_tasks posts the ids with the bearer token and returns the predicate's
   ]);
 });
 
+/** toodo-server's chat over a fake fetch: `messages` by id, `threads` as pages newest first; counts each command's args. */
+const chatFetch = (messages: Record<number, { channelId: number; threadId: number | null; author: string }>, threads: Record<number, { author: string; id: number }[][]>, tasks: readonly ToodoTask[] = []) => {
+  const calls: string[] = [];
+  const notFound = (code: string) => json(404, { kind: "notFound", code, message: "not found" });
+  const fetch: ToodoFetch = async (url, init) => {
+    const command = url.split("/").pop()!;
+    const args = JSON.parse(init.body as string) as { id?: number; place?: { thread: number }; before?: number };
+    calls.push(`${command} ${JSON.stringify(args)}`);
+    if (command === "list_tasks") return json(200, tasks.map(wire));
+    if (command === "get_chat_message") {
+      const m = messages[args.id!];
+      return m ? json(200, { id: args.id, ...m, body: "go", at: 1 }) : notFound("chatMessageNotFound");
+    }
+    if (command === "list_chat") {
+      const pages = threads[args.place!.thread];
+      if (!pages) return notFound("chatThreadNotFound");
+      const index = args.before === undefined ? 0 : pages.findIndex((p) => p.some((m) => m.id < args.before!));
+      const page = pages[index]!;
+      return json(200, { messages: page.map((m) => ({ ...m, channelId: 1, threadId: args.place!.thread })), hasEarlier: index < pages.length - 1 });
+    }
+    return notFound("unknownCommand");
+  };
+  return { fetch, calls };
+};
+
+test("ownerRefFailures checks each checkable owner ref once per message or thread and says why each failing one fails", async () => {
+  const chat = chatFetch(
+    { 42: { channelId: 1, threadId: null, author: "user" }, 7: { channelId: 1, threadId: 5, author: "agent" } },
+    { 5: [[{ id: 30, author: "agent" }], [{ id: 20, author: "user" }]], 6: [[{ id: 31, author: "agent" }]] },
+  );
+  const client = new ToodoClient({ url: "http://toodo.test", tokenFile }, { fetch: chat.fetch });
+  const refs = [
+    "owner:toodo:channel/1/42", "owner:toodo/42", "owner:toodo:channel/2/42", "owner:toodo:thread/5/7", "owner:toodo:99",
+    "owner:toodo:thread/5", "owner:toodo:thread/6", "owner:toodo:thread/8", "owner:toodo", "owner:discord:1/2", "repo:a/b",
+  ];
+  expect(Object.fromEntries(await client.ownerRefFailures(refs))).toEqual({
+    "owner:toodo:channel/2/42": "message 42 is not in channel 2",
+    "owner:toodo:thread/5/7": "message 7 is from the agent, not the owner",
+    "owner:toodo:99": "message 99 does not exist",
+    "owner:toodo:thread/6": "thread 6 has no owner message",
+    "owner:toodo:thread/8": "thread 8 does not exist",
+    "owner:toodo": "not a Toodo chat message ref",
+  });
+  expect(chat.calls.sort()).toEqual([
+    'get_chat_message {"id":42}', 'get_chat_message {"id":7}', 'get_chat_message {"id":99}',
+    'list_chat {"place":{"thread":5},"before":30}', 'list_chat {"place":{"thread":5}}', 'list_chat {"place":{"thread":6}}', 'list_chat {"place":{"thread":8}}',
+  ].sort());
+  chat.calls.length = 0;
+  expect((await client.ownerRefFailures(["owner:discord:1/2", "repo:a/b"])).size).toBe(0);
+  expect(chat.calls).toEqual([]);
+  const old = new ToodoClient({ url: "http://toodo.test", tokenFile }, { fetch: async () => json(404, { kind: "notFound", code: "unknownCommand", message: "unknown command" }) });
+  await expect(old.ownerRefFailures(["owner:toodo/42"])).rejects.toThrow("toodo-server does not know get_chat_message; update it with `toodo update`");
+});
+
+test("judgeCandidates refuses a marked task whose owner refs name no owner message and reports each ref's why", async () => {
+  const tasks = [task(12, { refs: ["owner:toodo:channel/1/99"] }), task(13, { refs: ["owner:toodo:channel/1/99", "owner:toodo:channel/1/42"] }), task(14)];
+  const chat = chatFetch({ 42: { channelId: 1, threadId: null, author: "user" } }, {}, tasks);
+  const client = new ToodoClient({ url: "http://toodo.test", tokenFile }, { fetch: chat.fetch });
+  const report = await judgeCandidates({
+    config: DEFAULT_AUTOPILOT, store, pauseFile: join(dir, "autopilot-pause.json"), toodo: () => client,
+    openLanes: async () => new Set(), laneTasks: async () => new Map(), blockingDecisionTasks: () => new Set<number>(),
+    quota: async () => ({ readable: true, accounts: [{ name: "default", maxUsedPct: 10 }] }),
+    hosts: async () => ({ defaultMachine: "local", machines: new Map([["local", { ok: true }]]), targets: new Map() }),
+  });
+  expect(report.verdicts.map((v) => [v.taskId, v.verdict, v.reasons])).toEqual([[12, "REFUSE", ["owner-ref-unverified"]], [13, "LAUNCH", []], [14, "LAUNCH", []]]);
+  expect(report.contracts).toEqual([{ taskId: 12, findings: ["owner-ref-unverified: owner:toodo:channel/1/99 (message 99 does not exist)"] }]);
+  expect(chat.calls.filter((c) => c.startsWith("get_chat_message")).sort()).toEqual(['get_chat_message {"id":42}', 'get_chat_message {"id":99}']);
+});
+
 test("a task's latest pause comes from its milestones and its latest wait from the wait notes toodo records", async () => {
   const body = {
     ...wire(task(12)), milestones: { startedAt: 100, pausedAt: 300, pauseCount: 1 },
@@ -181,6 +250,7 @@ const harness = (
         reads.push([...ids]);
         return tasks === "unreadable" ? unreadable() : tasks.filter((t) => ids.includes(t.id));
       },
+      ownerRefFailures: async () => new Map(),
     }),
     openLanes: async () => openLanes,
     laneTasks: async () => new Map(),
@@ -627,7 +697,7 @@ test("the live judge deps the CLI and the supervisor's tick share check every ma
   const found = await live.hosts([{ taskId: 12 }]);
   expect(asked.sort()).toEqual(["mac-mini", undefined]);
   expect([found.defaultMachine, found.targets.get(12), found.machines.get("local")?.ok, found.machines.get("mac-mini")]).toEqual(["local", ["local", "mac-mini"], false, { ok: true, slots: max - 1 }]);
-  const toodo = { flaggedTasks: async () => [task(12)], tasksByIds: async () => [] };
+  const toodo = { flaggedTasks: async () => [task(12)], tasksByIds: async () => [], ownerRefFailures: async () => new Map() };
   const report = await judgeCandidates({ ...live, pauseFile: join(dir, "autopilot-pause.json"), toodo: () => toodo, quota: async () => ({ readable: true, accounts: [{ name: "default", maxUsedPct: 10 }] }) });
   expect(report.verdicts).toEqual([{ taskId: 12, verdict: "LAUNCH", reasons: [], machine: "mac-mini" }]);
 });
@@ -649,6 +719,7 @@ test("with contracts, marked planned tasks whose launch would refuse a contract 
     toodo: () => ({
       flaggedTasks: async () => tasks.filter((t) => t.autopilot && t.status === "planned"),
       tasksByIds: async (ids) => tasks.filter((t) => ids.includes(t.id)),
+      ownerRefFailures: async () => new Map(),
     }),
     openLanes: async () => new Set(), laneTasks: async () => new Map(), blockingDecisionTasks: () => new Set<number>(),
     quota: async () => ({ readable: true, accounts: [{ name: "default", maxUsedPct: 10 }] }),

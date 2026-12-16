@@ -59,6 +59,7 @@ const harness = (initial = task(), attempt = 1) => {
   let guidelines: ToodoGuideline[] = [];
   let dependencies: ToodoTask[] = [];
   let workspaceRepository: string | null = "owner/repo";
+  let ownerRefFailures = new Map<string, string>();
   let facts: RepoFacts | undefined;
   const factsAsked: string[] = [];
   const checkpoint = () => {
@@ -77,6 +78,7 @@ const harness = (initial = task(), attempt = 1) => {
       flaggedTasks: async () => { checkpoint(); calls.reserve++; return current.status === "planned" ? [current] : []; },
       guidelines: async () => { checkpoint(); return guidelines; },
       workspaceRepository: async () => { checkpoint(); return workspaceRepository; },
+      ownerRefFailures: async (refs) => { checkpoint(); return new Map([...ownerRefFailures].filter(([ref]) => refs.includes(ref))); },
     }),
     openLanes: async () => new Set(lanes.keys()),
     laneTasks: async () => new Map([...lanes].flatMap(([key, lane]) => lane.task === undefined ? [] : [[key, lane.task] as const])),
@@ -150,6 +152,7 @@ const harness = (initial = task(), attempt = 1) => {
     changeOnStart: () => { mutateOnStart = true; }, guidelines: (value: ToodoGuideline[]) => { guidelines = value; },
     dependencies: (value: ToodoTask[]) => { dependencies = value; },
     workspaceRepository: (value: string | null) => { workspaceRepository = value; },
+    ownerRefFailures: (value: Map<string, string>) => { ownerRefFailures = value; },
     repoFacts: (value: RepoFacts | undefined) => { facts = value; }, factsAsked,
   };
 };
@@ -243,6 +246,20 @@ test("a repo-less task with a machine: ref is placed on that machine, not the de
   const deps = h.fresh();
   expect(await runExecutor({ ...deps, place: async (input) => { asked.push(input); return deps.place(input); } }, [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
   expect(asked.map((input) => input.machine)).toEqual(["home-server"]);
+});
+
+test("a task whose owner refs all name no owner message goes to review owner-ref-unverified with the why; one good ref launches", async () => {
+  const h = harness(task({ refs: ["owner:toodo:channel/1/99", "repo:owner/repo"] }));
+  h.ownerRefFailures(new Map([["owner:toodo:channel/1/99", "message 99 does not exist"]]));
+  const [result] = await runExecutor(h.fresh(), [12]);
+  expect(result).toMatchObject({ taskId: 12, kind: "review" });
+  expect(result!.reasons).toEqual([
+    "owner-ref-unverified: owner:toodo:channel/1/99 (message 99 does not exist); point the owner: ref at the owner's message with update_task, e.g. owner:toodo:channel/1/42 for the line `INBOUND toodo:channel/1 42 owner ...`",
+  ]);
+  expect(store.list()).toEqual([]);
+  expect(h.calls.start).toBe(0);
+  h.task({ refs: ["owner:toodo:channel/1/99", "owner:toodo:channel/1/42", "repo:owner/repo"] });
+  expect(await runExecutor(h.fresh(), [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
 });
 
 test("a task whose oracle slot is empty goes to review oracle-missing before reserving or starting", async () => {

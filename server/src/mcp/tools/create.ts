@@ -8,10 +8,13 @@ import { trim } from "../../domain/rust.ts";
 import type { Storage } from "../../storage/storage.ts";
 import type { NewPlanTask, PlanLink } from "../../storage/tasks.ts";
 import type * as R from "./requests.ts";
+import { similarTitles } from "./similar-titles.ts";
 import { storedTask } from "./workspaces.ts";
 
 /** The most tasks one `create_plan` call creates. */
 const MAX_PLAN_TASKS = 100;
+/** The most similar open tasks one created task's reply names. */
+const MAX_SIMILAR_TASKS = 3;
 
 /** A task `create_plan` created, with the key the plan gave it. */
 export type PlannedTask = { key: string } & B.Task;
@@ -88,6 +91,33 @@ export function createPlan(storage: Storage, request: ReturnType<typeof R.create
   return {
     tasks: request.tasks.map((item, index) => ({ key: item.key, ...task(storedTask(storage, created[index].id)) })),
   };
+}
+
+/** For each task of `created`, in order, the reply key that names the open tasks of its
+ * workspace, other than those of `created`, whose title is similar, so the agent that just
+ * created it can drop a duplicate; the key is omitted when there are none. */
+export function similarTaskWarnings(
+  storage: Storage,
+  created: readonly B.Task[],
+): { similarTaskWarnings?: string[] }[] {
+  const ids = new Set(created.map((made) => made.id));
+  const open = new Map<number, Pick<B.Task, "id" | "title" | "status">[]>();
+  const openIn = (workspace: number) => {
+    let tasks = open.get(workspace);
+    if (tasks === undefined) {
+      tasks = storage
+        .queryTasks({ workspace: workspaceId(workspace), statuses: ["planned", "in_progress", "in_review"] })
+        .filter((candidate) => !ids.has(candidate.id))
+        .map(({ id, title, status }) => ({ id, title, status }));
+      open.set(workspace, tasks);
+    }
+    return tasks;
+  };
+  return created.map((made) => {
+    const warnings = similarTitles(made.title, openIn(made.workspaceId), MAX_SIMILAR_TASKS).map((similar) =>
+      `#${similar.id} "${similar.title}" (${similar.status}) has a similar title; if it already covers this work, delete this new task with delete_task id ${made.id} and use #${similar.id}; otherwise link them with add_related task_id ${made.id} related_id ${similar.id}`);
+    return warnings.length === 0 ? {} : { similarTaskWarnings: warnings };
+  });
 }
 
 /** The index of each key of `tasks`, rejecting empty and repeated keys. */

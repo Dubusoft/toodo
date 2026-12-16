@@ -85,6 +85,40 @@ test("Creating a marked task warns about the contract the executor would refuse"
   expect(plan.tasks.map((planned) => planned.autopilotWarnings?.length)).toEqual([2, undefined]);
 });
 
+test("Creating tasks names open tasks of the workspace with a similar title", async () => {
+  const { storage, ws } = storageWithWorkspace();
+  const context = toolContext(storage);
+  const other = workspace(storage, "other");
+  type Reply = { id: number; similarTaskWarnings?: string[] };
+  const create = async (title: string, workspace_id = ws.id) =>
+    await TOOLS.create_task(context, { workspace_id, task_type: "feat", title }) as Reply;
+  const search = await create("Add search to the API");
+  const searchUi = await create("Add search to the API and web app");
+  const korean = await create("검색 기능 추가");
+  const done = await create("Add search to API");
+  await TOOLS.conclude_task(context, { id: done.id, note: "Dropped" });
+  expect(searchUi.similarTaskWarnings).toEqual([expect.stringContaining(`#${search.id} "Add search to the API" (planned)`)]);
+  expect(searchUi.similarTaskWarnings?.[0]).toContain(`delete_task id ${searchUi.id} and use #${search.id}`);
+  expect(searchUi.similarTaskWarnings?.[0]).toContain(`add_related task_id ${searchUi.id} related_id ${search.id}`);
+
+  expect((await create("검색 기능을 추가")).similarTaskWarnings).toEqual([expect.stringContaining(`#${korean.id} "검색 기능 추가"`)]);
+  expect(await create("Write release notes")).not.toHaveProperty("similarTaskWarnings");
+  expect(await create("Add search to the API", other.id)).not.toHaveProperty("similarTaskWarnings");
+  for (const title of ["Add search to the API docs", "Add search to the API in Go"]) await create(title);
+  const many = await create("Add search to API");
+  expect(many.similarTaskWarnings).toHaveLength(3);
+  expect(many.similarTaskWarnings?.join("\n")).not.toContain(`#${done.id} "`);
+
+  const plan = await TOOLS.create_plan(context, { tasks: [
+    { workspace_id: ws.id, task_type: "feat", key: "a", title: "Release checklist" },
+    { workspace_id: ws.id, task_type: "feat", key: "b", title: "Release checklist!" },
+    { workspace_id: ws.id, task_type: "feat", key: "c", title: "검색 기능 추가하기" },
+  ] }) as { tasks: Reply[] };
+  expect(plan.tasks[0]).not.toHaveProperty("similarTaskWarnings");
+  expect(plan.tasks[1]).not.toHaveProperty("similarTaskWarnings");
+  expect(plan.tasks[2].similarTaskWarnings?.[0]).toContain(`#${korean.id} "`);
+});
+
 test("Creating a plan creates nothing when any task fails", () => {
   const { storage, ws } = storageWithWorkspace();
   const fields = { workspace_id: ws.id, task_type: "feat" };

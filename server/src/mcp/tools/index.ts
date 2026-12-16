@@ -134,13 +134,19 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
   current_task: tool(R.currentTask, ({ reader }, args) => queries.currentTask(reader, args)),
   create_task: tool(R.createTask, (context, args) => {
     const created = create.createTask(context.storage, args);
-    return changed(context, created, { ...created, ...autopilotWarnings(created) });
+    const [similar] = create.similarTaskWarnings(context.storage, [created]);
+    return changed(context, created, { ...created, ...autopilotWarnings(context.storage, created), ...similar });
   }),
   create_plan: tool(R.createPlan, (context, args) => {
     const plan = create.createPlan(context.storage, args);
     const touched = [...new Set(plan.tasks.map((planned) => planned.workspaceId))].sort((a, b) => a - b);
     for (const workspace of touched) context.notifier.tasksChanged(workspaceId(workspace));
-    return { tasks: plan.tasks.map((planned) => ({ ...planned, ...autopilotWarnings(planned) })) };
+    const similar = create.similarTaskWarnings(context.storage, plan.tasks);
+    return {
+      tasks: plan.tasks.map((planned, index) => ({
+        ...planned, ...autopilotWarnings(context.storage, planned), ...similar[index],
+      })),
+    };
   }),
   check_criterion: tool(R.checkCriterion, (context, args) =>
     changedTask(context, args.verbose, edits.checkCriterion(context.storage, args), (task) =>
@@ -161,7 +167,7 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
     const updated = edits.updateTask(context.storage, args);
     return changedTask(context, args.verbose, updated, undefined, {
       ...edits.criteriaNotice(before, updated),
-      ...autopilotWarnings(updated),
+      ...autopilotWarnings(context.storage, updated),
     });
   }),
   move_task: tool(R.moveTask, (context, args) => {
