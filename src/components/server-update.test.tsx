@@ -108,6 +108,8 @@ describe("ServerUpdate", () => {
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(within(job).getByText("Running")).toBeInTheDocument();
     expect(within(job).getByLabelText("Log of Server update")).toHaveTextContent("$ dori update");
+    // The log, which starts with the command, is folded while the update runs.
+    expect(within(job).getByLabelText("Log of Server update").closest("details")).not.toHaveAttribute("open");
     expect(screen.getByRole("button", { name: "Update server" })).toHaveAttribute("aria-disabled", "true");
 
     server.update = running("$ dori update\nInstalling 2.1.0\n");
@@ -131,6 +133,7 @@ describe("ServerUpdate", () => {
     expect(within(job).getByText("The server is updated.")).toBeInTheDocument();
     expect(within(job).queryByText("Reconnecting to the server…")).not.toBeInTheDocument();
     expect(within(job).getByLabelText("Log of Server update")).toHaveTextContent("Updated to 2.1.0");
+    expect(within(job).getByLabelText("Log of Server update").closest("details")).not.toHaveAttribute("open");
     expect(screen.getByRole("button", { name: "Update server" })).not.toHaveAttribute("aria-disabled", "true");
     // The server now runs another version, so its version and update check are read again.
     expect(invalidate).toHaveBeenCalledWith({ queryKey: appInfoKey });
@@ -157,9 +160,24 @@ describe("ServerUpdate", () => {
     expect(within(job).getByText("Failed")).toBeInTheDocument();
     expect(within(job).getByText(`exit code ${exitCode}`)).toBeInTheDocument();
     expect(within(job).getByLabelText("Log of Server update")).toHaveTextContent("npm ERR! network timeout");
+    // A failed update's log is open, to say why it failed.
+    expect(within(job).getByLabelText("Log of Server update").closest("details")).toHaveAttribute("open");
     // Exit code 2 installed the new version; only work after the install failed.
     expect(within(job).queryByText(/The new version is installed/) !== null).toBe(installed);
     expect(screen.getByRole("button", { name: "Update server" })).not.toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("opens the log of a running update, folded until then, once the update fails", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const server = serve(running("$ dori update\n"));
+    renderShown(<ServerUpdate active check={undefined} />);
+
+    const job = await screen.findByRole("listitem", { name: "Server update" });
+    expect(within(job).getByLabelText("Log of Server update").closest("details")).not.toHaveAttribute("open");
+    server.update = ended(1, "$ dori update\nnpm ERR! network timeout\n");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await within(job).findByText("Failed")).toBeInTheDocument();
+    expect(within(job).getByLabelText("Log of Server update").closest("details")).toHaveAttribute("open");
   });
 
   it.each([
