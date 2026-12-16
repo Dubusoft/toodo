@@ -50,6 +50,12 @@ test("the auto report is built from the claim's verified facts: the task as its 
   expect(rendered).not.toContain(claim.text ?? "");
 });
 
+test("the auto report carries the lane's follow-up suggestions when it made any, and none when the list is empty", () => {
+  const followUps = [{ what: "로그아웃 화면도 같은 방식으로 고칩니다", why: "같은 오류가 날 수 있습니다" }];
+  expect(autoReportPost(lane, claim, "passed", "Korean", undefined, followUps).followUps).toEqual(followUps);
+  expect(autoReportPost(lane, claim, "passed", "Korean", undefined, [])).not.toHaveProperty("followUps");
+});
+
 type Rpc = { id: unknown; method: string; params?: { name?: string; arguments?: Record<string, unknown> } };
 
 /**

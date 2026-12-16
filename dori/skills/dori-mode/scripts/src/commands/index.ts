@@ -37,6 +37,7 @@ import { reportCommand } from "./report.ts";
 import { resolvedCommand } from "./resolved.ts";
 import { decisionCommand } from "./decision.ts";
 import { messageCommand } from "./message.ts";
+import { summaryCommand } from "./summary.ts";
 import { transcribeCommand } from "./transcribe.ts";
 import type { ParseArgsOptionsConfig } from "node:util";
 
@@ -88,6 +89,7 @@ export const COMMANDS: Readonly<Record<string, CliCommand>> = {
   handled: messageCommand,
   send: messageCommand,
   typing: messageCommand,
+  summary: summaryCommand,
   transcribe: transcribeCommand,
 };
 

@@ -8,8 +8,8 @@ import { failedVerdict } from "./task-finish.ts";
 import { digestOf, mergeAnchor } from "./owner-post-store.ts";
 import { claimVersion } from "./registry.ts";
 import { ToodoMcp, ToodoWriter, toAttachment } from "./toodo-client.ts";
-import { laneOutputFiles, laneSummary, OwnerPostRefused, type Published, publishOwnerPost } from "./lane-toodo.ts";
-import { type NextBy, type OwnerPost, type PostSummary, renderOwnerPost } from "./owner-post.ts";
+import { laneFollowUps, laneOutputFiles, laneSummary, OwnerPostRefused, type Published, publishOwnerPost } from "./lane-toodo.ts";
+import { type FollowUp, type NextBy, type OwnerPost, type PostSummary, renderOwnerPost } from "./owner-post.ts";
 
 /** Where a lane stands, read from its records, with the links and commits a post about it may name. */
 export type LaneState = { readonly state: PostState; readonly links: readonly string[]; readonly shas: readonly string[]; readonly why?: string };
@@ -115,28 +115,34 @@ export type PersonPost = {
   readonly owner: string | null; readonly next: { readonly by: NextBy; readonly what: string } | null;
   /** What was done, how, and the conclusion; without it the lane's own summary.md is used when it passes. */
   readonly summary?: PostSummary;
+  /** Suggested follow-up work; without it the lane's own summary.md suggestions are used, and an empty list means none. */
+  readonly followUps?: readonly FollowUp[];
 };
 
 /**
  * Publishes a person's post about lane `lane` with the state its records show (deriveLaneState), never one the writer
- * names; links default to the ones the records name, and the summary to the one the lane wrote (lane-toodo.ts
- * laneSummary). A state the records cannot show refuses the post (STATE_UNKNOWN).
+ * names; links default to the ones the records name, and the summary and follow-up suggestions to the ones the lane
+ * wrote (lane-toodo.ts laneSummary, laneFollowUps). A state the records cannot show refuses the post (STATE_UNKNOWN).
+ * Returns how it was published and how many follow-up suggestions the post carried.
  */
-export const publishPersonPost = async (deps: FlowDeps, lane: Lane, input: PersonPost, note?: string): Promise<Published> => {
+export const publishPersonPost = async (deps: FlowDeps, lane: Lane, input: PersonPost, note?: string): Promise<Published & { readonly followUps: number }> => {
   const derived = await deriveLaneState(deps, lane);
   if (derived.state.stage === "unknown") {
     const detail = derived.why ?? "the lane's records do not show where it stands";
     throw new OwnerPostRefused([{ slot: "state", code: "STATE_UNKNOWN", detail }], `state STATE_UNKNOWN: ${detail}`);
   }
   const summary = input.summary ?? laneSummary(deps.config.stateDir, lane.key, deps.config.ownerLanguage, { shas: derived.shas });
+  const followUps = input.followUps ?? laneFollowUps(deps.config.stateDir, lane.key, deps.config.ownerLanguage, { shas: derived.shas });
   const post: OwnerPost = {
     subject: input.subject, form: input.title ? "title" : "sentence", state: derived.state,
     ...(input.reason !== undefined ? { reason: input.reason } : {}),
     ...(summary ? { summary } : {}),
+    ...(followUps.length ? { followUps } : {}),
     links: input.links.length ? input.links : derived.links, owner: input.owner, next: input.next,
   };
-  return publishOwnerPost(deps, lane, post, {
+  const published = await publishOwnerPost(deps, lane, post, {
     anchor: anchorOf(lane, derived, renderOwnerPost(post, deps.config.ownerLanguage)), keyed: "preferred",
     shas: derived.shas, files: laneOutputFiles(deps.config.stateDir, lane.key), ...(note ? { note } : {}),
   });
+  return { ...published, followUps: followUps.length };
 };

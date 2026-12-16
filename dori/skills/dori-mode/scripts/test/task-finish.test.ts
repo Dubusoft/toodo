@@ -662,3 +662,38 @@ test("a cancelled autopilot lane gets its blocker recorded and its task paused o
   expect((await closeLane({ ...at(T0 + MIN), blockTask }, apLane, "again")).lines).toEqual(["CLOSED ap-951-1 already closed"]);
   expect(toodo.calls.length).toBe(calls);
 });
+
+const FOLLOW_UPS = [
+  { what: "로그아웃 화면도 같은 방식으로 고칩니다", why: "같은 오류가 날 수 있습니다" },
+  { what: "오류 문구를 한곳에서 관리합니다", why: "문구가 여러 곳에 흩어져 있습니다" },
+];
+
+/** A finisher over a writer that reads task 951 as `record` and accepts every write, its follow-ups from deps. */
+const followUpFinisher = (record: Pick<Task, "status" | "resolution" | "criteria">) => {
+  const { appended, append } = recordingAppend();
+  const writer: TaskFinisherDeps["writer"] = {
+    read: async () => ({ ...inProgress(record.criteria), ...record }) as unknown as Awaited<ReturnType<ToodoWriter["read"]>>,
+    checkCriterion: async () => {}, completeTask: async () => {}, concludeNotAdopted: async () => {},
+  } as unknown as TaskFinisherDeps["writer"];
+  const deps: TaskFinisherDeps = { writer, append, language: () => "Korean", followUps: (l) => (l.key === lane.key ? FOLLOW_UPS : []) };
+  return { deps, appended, finish: taskFinisher(deps) };
+};
+
+test("a merge follow-up carries the lane's follow-up suggestions and its fact line ends with their count", async () => {
+  const { deps, appended, finish } = followUpFinisher({ status: "done", resolution: "completed", criteria: [] });
+  expect(mergePost(deps, lane, [], "done").followUps).toEqual(FOLLOW_UPS);
+  const merges = [{ repo: "acme/app", number: 1, url: PR, base: "main", sha: SHA }];
+  const done = await finish(lane, 951, { merges });
+  expect(done.lines).toEqual([`MERGE_FACT demo-lane ${PR} merge=${SHA}; report appended (toodo:88) follow-ups=2`]);
+  expect(appended.map((a) => a.post.followUps)).toEqual([FOLLOW_UPS]);
+});
+
+test("a report follow-up carries the lane's follow-up suggestions and its completion line ends with their count", async () => {
+  const report = join(state.dir, "report-out", "report.md");
+  mkdirSync(dirname(report), { recursive: true });
+  writeFileSync(report, "- criterion 1 holds: checked on the page\n");
+  const { appended, finish } = followUpFinisher({ status: "in_progress", resolution: null, criteria: [manual(1)] });
+  const done = await finish(lane, 951, { report });
+  expect(done.lines).toEqual([`TOODO_TASK_COMPLETED demo-lane #951 report=${report}; report appended (toodo:88) follow-ups=2`]);
+  expect(appended).toEqual([{ lane: "demo-lane", post: { ...followUpPost({ stage: "report", task: "done" }, []), followUps: FOLLOW_UPS }, anchor: "report" }]);
+});

@@ -11,7 +11,7 @@ import { type ClaimedPull, claimVersion, type Lane, type LaneStatus, statusOf } 
 import { type ToodoClient, type ToodoFile, ToodoMcp, ToodoWriter, toAttachment } from "./toodo-client.ts";
 import { recordReported } from "./lane-outcomes.ts";
 import {
-  type CheckContext, checkOwnerPost, isResultStage, type OwnerPost, parseLaneSummary, type PostState, type PostSummary, postStatusText, type Problem,
+  type CheckContext, checkOwnerPost, type FollowUp, isResultStage, type OwnerPost, parseLaneFollowUps, parseLaneSummary, type PostState, type PostSummary, postStatusText, type Problem,
   problemText, renderOwnerPost, type StatusKind,
 } from "./owner-post.ts";
 import { digestOf, type OwnerPostRecord, readOwnerPost, unreceipted, writeOwnerPost } from "./owner-post-store.ts";
@@ -364,21 +364,38 @@ export const laneOutputFiles = (stateDir: string, key: string): ToodoFile[] =>
  * cannot be read or does not pass gives none and logs LANE_SUMMARY_SKIPPED. Never throws.
  */
 export const laneSummary = (stateDir: string, key: string, language: string | undefined, ctx: CheckContext = {}): PostSummary | undefined => {
-  const file = join(laneOutputDir(stateDir, key), LANE_SUMMARY_NAME);
-  let text: string;
-  try {
-    if (!existsSync(file)) return undefined;
-    text = readFileSync(file, "utf8");
-  } catch (e) {
-    console.error(`LANE_SUMMARY_SKIPPED ${key}: ${LANE_SUMMARY_NAME} could not be read: ${e instanceof Error ? e.message : String(e)}`);
-    return undefined;
-  }
+  const text = readLaneSummaryText(stateDir, key, "LANE_SUMMARY_SKIPPED");
+  if (text === undefined) return undefined;
   const parsed = parseLaneSummary(text, language, { ...ctx, laneKeys: [key, ...(ctx.laneKeys ?? [])] });
   if ("why" in parsed) {
     console.error(`LANE_SUMMARY_SKIPPED ${key}: ${parsed.why}`);
     return undefined;
   }
   return parsed.summary;
+};
+
+/** The text of lane `key`'s summary.md, or undefined when it is missing (silently) or cannot be read (logged as `skipped`). */
+const readLaneSummaryText = (stateDir: string, key: string, skipped: string): string | undefined => {
+  const file = join(laneOutputDir(stateDir, key), LANE_SUMMARY_NAME);
+  try {
+    if (!existsSync(file)) return undefined;
+    return readFileSync(file, "utf8");
+  } catch (e) {
+    console.error(`${skipped} ${key}: ${LANE_SUMMARY_NAME} could not be read: ${e instanceof Error ? e.message : String(e)}`);
+    return undefined;
+  }
+};
+
+/**
+ * The follow-up work lane `key` suggested in its summary.md (owner-post.ts parseLaneFollowUps), checked like laneSummary.
+ * A missing file gives none silently; an unreadable file, and each line dropped, logs LANE_FOLLOW_UPS_SKIPPED. Never throws.
+ */
+export const laneFollowUps = (stateDir: string, key: string, language: string | undefined, ctx: CheckContext = {}): FollowUp[] => {
+  const text = readLaneSummaryText(stateDir, key, "LANE_FOLLOW_UPS_SKIPPED");
+  if (text === undefined) return [];
+  const { followUps, dropped } = parseLaneFollowUps(text, language, { ...ctx, laneKeys: [key, ...(ctx.laneKeys ?? [])] });
+  for (const why of dropped) console.error(`LANE_FOLLOW_UPS_SKIPPED ${key}: ${why}`);
+  return followUps;
 };
 
 /**

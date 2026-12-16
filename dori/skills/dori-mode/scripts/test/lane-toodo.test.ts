@@ -3,10 +3,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MARKER } from "../src/lane-file-contract.ts";
-import { laneOutputDir } from "../src/lane-files.ts";
+import { LANE_SUMMARY_NAME, laneOutputDir } from "../src/lane-files.ts";
 import type { ToodoTask } from "../src/autopilot.ts";
 import {
-  appendOwnerPost, laneOutputFiles, laneTaskFiles, OwnerPostRefused, ownerPostKey, publishOwnerPost, pullRequestRef, recordLaneMilestone, recordLaneTransition,
+  appendOwnerPost, laneFollowUps, laneOutputFiles, laneTaskFiles, OwnerPostRefused, ownerPostKey, publishOwnerPost, pullRequestRef, recordLaneMilestone, recordLaneTransition,
   resumeWaitingLaneTasks, setPublicStatus,
 } from "../src/lane-toodo.ts";
 import { pendingReported } from "../src/lane-outcomes.ts";
@@ -346,4 +346,21 @@ test("a lane's output attaches its images, GIFs and videos to the thread and its
     ["demo.mp4", "video/mp4"], ["not-adopted.md", "text/markdown"], ["report.md", "text/markdown"], ["a.png", "image/png"],
     ["b.gif", "image/gif"],
   ]);
+});
+
+test("laneFollowUps reads the follow-up lines of a lane's summary.md, gives none for a missing file, and logs each line it drops", () => {
+  const root = mkdtempSync(join(tmpdir(), "lane-toodo-"));
+  dirs.push(root);
+  const stateDir = join(root, "state"), out = laneOutputDir(stateDir, "ap-1-1");
+  const errors = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    expect(laneFollowUps(stateDir, "ap-1-1", "English")).toEqual([]);
+    expect(errors).not.toHaveBeenCalled();
+    mkdirSync(out, { recursive: true });
+    writeFileSync(join(out, LANE_SUMMARY_NAME), [
+      "what: Fixed the sort order", "follow-up: Add paging to the results | The list gets long", "follow-up: Revisit ap-1-1 later | It may regress",
+    ].join("\n"));
+    expect(laneFollowUps(stateDir, "ap-1-1", "English")).toEqual([{ what: "Add paging to the results", why: "The list gets long" }]);
+    expect(errors.mock.calls.map(([line]) => String(line))).toEqual([expect.stringMatching(/^LANE_FOLLOW_UPS_SKIPPED ap-1-1: follow-up\.what EXEC_DETAIL: lane key/)]);
+  } finally { errors.mockRestore(); }
 });

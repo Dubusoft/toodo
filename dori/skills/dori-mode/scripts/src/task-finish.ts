@@ -6,7 +6,7 @@ import { pullRequestRef } from "./lane-toodo.ts";
 import type { Lane } from "./registry.ts";
 import type { ToodoTaskRecord, ToodoWriter } from "./toodo-client.ts";
 import { errLine, oneLine } from "./line-text.ts";
-import { checkNote, fixedNext, leakProblems, type OwnerPost, renderOwnerPost, type TaskState, taskSubject } from "./owner-post.ts";
+import { checkNote, fixedNext, type FollowUp, leakProblems, type OwnerPost, renderOwnerPost, type TaskState, taskSubject } from "./owner-post.ts";
 import { mergeAnchor as shaAnchor } from "./owner-post-store.ts";
 
 export { factLanguage } from "./owner-post.ts";
@@ -64,6 +64,8 @@ export type TaskFinisherDeps = {
   readonly language?: () => string | undefined;
   /** The summary lines lane `lane` wrote for the owner (lane-toodo.ts laneSummary), shown in each follow-up and its note. */
   readonly summary?: (lane: Lane) => OwnerPost["summary"];
+  /** The follow-up work lane `lane` suggested (lane-toodo.ts laneFollowUps), shown in each follow-up for the owner to approve. */
+  readonly followUps?: (lane: Lane) => readonly FollowUp[];
 };
 
 /**
@@ -84,12 +86,19 @@ type FinishPost = Pick<OwnerPost, "state" | "links" | "next">;
 
 /**
  * A follow-up post of lane `lane` in the owner's language: its task as the subject, the lane's summary lines when it
- * wrote ones that pass, nothing for the owner to do.
+ * wrote ones that pass, its follow-up suggestions when it made any, nothing for the owner to do.
  */
 const finishPost = (deps: TaskFinisherDeps, lane: Lane, post: FinishPost): OwnerPost => {
   const summary = deps.summary?.(lane);
-  return { subject: taskSubject(lane, deps.language?.()), form: "title", owner: null, ...post, ...(summary ? { summary } : {}) };
+  const followUps = deps.followUps?.(lane) ?? [];
+  return {
+    subject: taskSubject(lane, deps.language?.()), form: "title", owner: null, ...post, ...(summary ? { summary } : {}),
+    ...(followUps.length ? { followUps } : {}),
+  };
 };
+
+/** The end of a fact line whose follow-up `post` carries suggestions: ` follow-ups=<n>`, so the lead opens one card each. */
+const followUpsTag = (post: OwnerPost): string => (post.followUps?.length ? ` follow-ups=${post.followUps.length}` : "");
 
 /**
  * The follow-up of a merge, with no judgment in it: the PRs as links, merged, and the task done when the supervisor
@@ -116,10 +125,11 @@ const appendYourself = (lane: Lane): string => `dori reported ${lane.key} --text
 const appendMergeFact = async (deps: TaskFinisherDeps, lane: Lane, merges: readonly LaneMerge[], task: TaskState = "open"): Promise<string> => {
   const head = `MERGE_FACT ${lane.key} ${merges.map((m) => `${m.url} merge=${m.sha}`).join(" ")}`;
   if (lane.task === undefined) return `${head}; report not appended: the lane has no Toodo task`;
+  const post = mergePost(deps, lane, merges, task);
   try {
-    return `${head}; report ${appendedText(await deps.append(lane, mergePost(deps, lane, merges, task), mergeAnchor(merges)))}`;
+    return `${head}; report ${appendedText(await deps.append(lane, post, mergeAnchor(merges)))}${followUpsTag(post)}`;
   } catch (e) {
-    return `${head}; report not appended: ${errLine(e)}; append it with ${appendYourself(lane)}`;
+    return `${head}; report not appended: ${errLine(e)}; append it with ${appendYourself(lane)}${followUpsTag(post)}`;
   }
 };
 
@@ -320,9 +330,9 @@ const noPrFinish = async (deps: TaskFinisherDeps, lane: Lane, task: number, done
   }
   const head = done.head;
   try {
-    return { tag: "done", lines: [`${head}; report ${appendedText(await deps.append(lane, done.post, done.anchor))}`] };
+    return { tag: "done", lines: [`${head}; report ${appendedText(await deps.append(lane, done.post, done.anchor))}${followUpsTag(done.post)}`] };
   } catch (e) {
-    return { tag: "append-failed", lines: [`${head}; report not appended: ${errLine(e)}; append it with ${appendYourself(lane)}`] };
+    return { tag: "append-failed", lines: [`${head}; report not appended: ${errLine(e)}; append it with ${appendYourself(lane)}${followUpsTag(done.post)}`] };
   }
 };
 
@@ -422,9 +432,9 @@ const notAdoptedFinish = async (deps: TaskFinisherDeps, lane: Lane, task: number
     return { tag: "failed", lines: [`TOODO_TASK_NOT_COMPLETED ${lane.key} #${task} toodo: ${errLine(e)}; finish it yourself (conclude_task not_adopted with the conclusion ${file})`] };
   }
   try {
-    return { tag: "not-adopted", lines: [`${head}; report ${appendedText(await deps.append(lane, post, "not-adopted"))}`] };
+    return { tag: "not-adopted", lines: [`${head}; report ${appendedText(await deps.append(lane, post, "not-adopted"))}${followUpsTag(post)}`] };
   } catch (e) {
-    return { tag: "not-adopted", lines: [`${head}; report not appended: ${errLine(e)}; append it with ${appendYourself(lane)}`] };
+    return { tag: "not-adopted", lines: [`${head}; report not appended: ${errLine(e)}; append it with ${appendYourself(lane)}${followUpsTag(post)}`] };
   }
 };
 
@@ -455,8 +465,8 @@ export const taskFinisher = (deps: TaskFinisherDeps): TaskFinisher => async (lan
   const head = `TOODO_TASK_COMPLETED ${lane.key} #${task} ${merges.map((m) => `${m.url} merge=${m.sha}`).join(" ")}`;
   try {
     const appended = await deps.append(lane, post, mergeAnchor(merges));
-    return { tag: "done", lines: [`${head}; report ${appendedText(appended)}`] };
+    return { tag: "done", lines: [`${head}; report ${appendedText(appended)}${followUpsTag(post)}`] };
   } catch (e) {
-    return { tag: "append-failed", lines: [`${head}; report not appended: ${errLine(e)}; append it with ${appendYourself(lane)}`] };
+    return { tag: "append-failed", lines: [`${head}; report not appended: ${errLine(e)}; append it with ${appendYourself(lane)}${followUpsTag(post)}`] };
   }
 };

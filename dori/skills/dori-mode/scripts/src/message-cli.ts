@@ -37,7 +37,7 @@ export const messageMain = async (args: string[], { flow: deps, die, flags, opt,
   // `dori reported <key> --text SUBJECT --owner ... --next ...`: lane <key>'s outcome through the owner post contract
   // (lane-state.ts publishPersonPost): the state comes from the lane's records, the receipt only from a result posted.
   const usage = REPORTED_USAGE;
-  const options = ["text", "append", "note", "owner", "next", "next-by", "reason", "link", "title", "what", "how", "result"];
+  const options = ["text", "append", "note", "owner", "next", "next-by", "reason", "link", "title", "what", "how", "result", "follow-up"];
   const subject = opt("text") ?? opt("append");
   if (!key || flags.positionals.length > 1 || Object.keys(flags.values).some((name) => !options.includes(name)) || !subject?.trim()
     || opt("owner") === undefined || opt("next") === undefined || (opt("text") !== undefined && opt("append") !== undefined)) die(usage);
@@ -69,6 +69,9 @@ export const messageMain = async (args: string[], { flow: deps, die, flags, opt,
       console.log(`REPORTED_POSTED_NO_RECEIPT ${ref}: the claim changed before its receipt was written; ${reportRule(found.key)} for the current claim`);
       break;
   }
+  if (published.followUps > 0) {
+    console.log(`FOLLOW_UPS_OFFERED ${found.key} ${published.followUps}: open one card each with dori decision open --nonblocking${found.task !== undefined ? ` --task ${found.task}` : ""}`);
+  }
   return 0;
 };
 
@@ -81,14 +84,15 @@ export const finalReportRefusal = (key: string): string =>
 
 /**
  * `dori reported`'s usage: the subject and both to-do lines are required; the state is never given. The summary lines
- * (what was done, how, the conclusion) come all three or none; with none the lane's summary.md is used.
+ * (what was done, how, the conclusion) come all three or none; with none the lane's summary.md is used. So do the
+ * follow-up suggestions, unless --follow-up gives them or `none`.
  */
-export const REPORTED_USAGE = "usage: dori reported <key> --text SUBJECT --owner TEXT|none --next TEXT|none [--next-by lead|lane|auto] [--reason TEXT] [--what TEXT --how TEXT --result TEXT] [--link URL]... [--title] [--note TEXT]";
+export const REPORTED_USAGE = "usage: dori reported <key> --text SUBJECT --owner TEXT|none --next TEXT|none [--next-by lead|lane|auto] [--reason TEXT] [--what TEXT --how TEXT --result TEXT] [--follow-up \"WHAT | WHY\"]...|none [--link URL]... [--title] [--note TEXT]";
 export const REPORTED_EXAMPLE = (key: string): string => `dori reported ${key} --text "로그인 화면의 오류 문구를 고쳤습니다" --owner none --next "병합 후 실제 화면에서 확인합니다"`;
 
 /**
  * The public slots of a person's post from the shared flags (`none` is nothing to do); dies on a bad --next-by and on
- * --what, --how and --result given only in part.
+ * --what, --how and --result given only in part, and on a --follow-up that is not `WHAT | WHY` (or `none` given with others).
  */
 export const personPost = (
   values: { readonly [name: string]: unknown }, opt: (name: string) => string | undefined, die: (message: string) => never, usage: string,
@@ -101,7 +105,11 @@ export const personPost = (
   const [what, how, result] = [opt("what"), opt("how"), opt("result")];
   const given = [what, how, result].filter((v) => v !== undefined).length;
   if (given !== 0 && given !== 3) die(`--what, --how and --result go together: give all three or none; ${usage}`);
+  const followUps = Array.isArray(values["follow-up"]) ? values["follow-up"].filter((v): v is string => typeof v === "string").map((v) => v.trim()) : undefined;
+  const explicitNone = followUps?.length === 1 && followUps[0]?.toLowerCase() === "none";
+  if (followUps && !explicitNone && followUps.some((v) => !v.includes(" | "))) die(`--follow-up takes "WHAT | WHY", repeated, or none alone; ${usage}`);
   return {
+    ...(followUps ? { followUps: explicitNone ? [] : followUps.map((v) => { const at = v.indexOf(" | "); return { what: v.slice(0, at).trim(), why: v.slice(at + 3).trim() }; }) } : {}),
     ...(what !== undefined && how !== undefined && result !== undefined ? { summary: { what: what.trim(), how: how.trim(), result: result.trim() } } : {}),
     title: values.title === true, links, owner: none(opt("owner")), next: next === null ? null : { by, what: next },
     ...(opt("reason") !== undefined ? { reason: opt("reason") } : {}),

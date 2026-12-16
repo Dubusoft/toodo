@@ -23,6 +23,8 @@ export const TOODO_READ_ATTEMPTS = 2;
 export const TOODO_RETRY_DELAY_MS = 500;
 /** list_tasks takes at most this many ids per call. */
 export const TOODO_MAX_IDS = 500;
+/** list_tasks returns at most this many tasks per page (its `limit`, highest ids first). */
+export const TOODO_PAGE_SIZE = 500;
 
 export type ToodoClientConfig = { readonly url: string; readonly tokenFile: string };
 export type ToodoFetch = (url: string, init: RequestInit) => Promise<Response>;
@@ -79,6 +81,8 @@ const toTask = (raw: unknown): ToodoTask => {
   if (milestones !== null && !isRecord(milestones)) return bad(`unreadable milestones (#${id})`);
   const pausedAt = milestones?.pausedAt ?? null;
   if (pausedAt !== null && typeof pausedAt !== "number") return bad(`unreadable milestones.pausedAt (#${id})`);
+  const completedAt = milestones?.completedAt ?? null;
+  if (completedAt !== null && typeof completedAt !== "number") return bad(`unreadable milestones.completedAt (#${id})`);
   const notes = raw.notes ?? [];
   if (!Array.isArray(notes) || !notes.every((n) => isRecord(n) && typeof n.kind === "string" && typeof n.body === "string" && typeof n.at === "number")) return bad(`unreadable notes (#${id})`);
   const waitSet = (notes as { kind: string; body: string; at: number }[]).filter((n) => n.kind === "progress" && WAIT_SET_NOTE.test(n.body)).map((n) => n.at);
@@ -90,6 +94,7 @@ const toTask = (raw: unknown): ToodoTask => {
     })),
     wait: wait === null ? null : { until: (wait as { until: number }).until, status: (wait as { status: string }).status },
     autopilot, dueDate, pausedAt, waitSetAt: waitSet.length ? Math.max(...waitSet) : null,
+    ...(completedAt !== null ? { completedAt } : {}),
     ...(notes.length > 0 ? { notes: (notes as Record<string, unknown>[]).map((n) => ({ kind: n.kind as string, body: n.body as string })) } : {}),
   };
 };
@@ -241,6 +246,23 @@ export class ToodoClient {
     return toTasks(reply, this.log).filter((t) => t.autopilot);
   }
 
+  /**
+   * Every task with one of `statuses`, of one workspace or of all, read in pages of TOODO_PAGE_SIZE: toodo-server answers
+   * the highest ids first, and each next page asks for the ids below the lowest one read, until a page comes back short.
+   */
+  async tasksWhere(filter: { readonly workspaceId?: number; readonly statuses: readonly ToodoTask["status"][] }): Promise<ToodoTask[]> {
+    const out: ToodoTask[] = [];
+    let before: number | undefined;
+    for (;;) {
+      const reply = await this.call("list_tasks", { filter: { ...filter, limit: TOODO_PAGE_SIZE, ...(before !== undefined ? { before } : {}) } });
+      if (!Array.isArray(reply)) throw new ToodoUnreadable("toodo-server list_tasks did not answer a task list");
+      out.push(...toTasks(reply, this.log));
+      const ids = reply.map((raw) => (isRecord(raw) ? raw.id : undefined)).filter(isId);
+      if (reply.length < TOODO_PAGE_SIZE || ids.length === 0) return out;
+      before = Math.min(...ids);
+    }
+  }
+
   /** One task, or undefined when toodo-server has no such task (missing or archived). */
   async task(id: number): Promise<ToodoTask | undefined> {
     const reply = await this.call("get_task", { id }, true);
@@ -269,10 +291,10 @@ export class ToodoClient {
   }
 
   /**
-   * A workspace's `repository` and `machine` (the Dori runner it lives on, `local` for toodo-server's host), each null
-   * when unset; undefined when toodo-server has no such workspace.
+   * A workspace's `name`, `repository` and `machine` (the Dori runner it lives on, `local` for toodo-server's host), each
+   * null when unset; undefined when toodo-server has no such workspace.
    */
-  async workspace(workspaceId: number): Promise<{ readonly repository: string | null; readonly machine: string | null } | undefined> {
+  async workspace(workspaceId: number): Promise<{ readonly name: string | null; readonly repository: string | null; readonly machine: string | null } | undefined> {
     const reply = await this.call("get_workspace", { id: workspaceId }, true);
     if (reply === undefined) return undefined;
     const text = (key: string): string | null => {
@@ -280,7 +302,7 @@ export class ToodoClient {
       if (value !== null && typeof value !== "string") throw new ToodoUnreadable(`toodo-server get_workspace returned workspace ${workspaceId} with an unreadable ${key}`);
       return value;
     };
-    return { repository: text("repository"), machine: text("machine") };
+    return { name: text("name"), repository: text("repository"), machine: text("machine") };
   }
 }
 
