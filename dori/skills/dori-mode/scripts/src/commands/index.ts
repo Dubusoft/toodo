@@ -97,3 +97,8 @@ export const COMMANDS: Readonly<Record<string, CliCommand>> = {
 
 /** Every flag some command declares: the arguments are parsed with these whichever command runs. */
 export const KNOWN_OPTIONS: ParseArgsOptionsConfig = Object.assign({}, ...Object.values(COMMANDS).map((c) => c.options));
+
+/** The options to parse a command's arguments with: every known flag, where the command's own declarations win over another command's flag of the same name. */
+export function commandOptions(command: CliCommand): ParseArgsOptionsConfig {
+  return { ...KNOWN_OPTIONS, ...command.options };
+}

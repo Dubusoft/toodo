@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { parseArgs } from "node:util";
 
-import { COMMANDS, KNOWN_OPTIONS } from "./commands/index.ts";
+import { COMMANDS, commandOptions, KNOWN_OPTIONS } from "./commands/index.ts";
 import { die, leadContext } from "./commands/context.ts";
 import { statusMain } from "./commands/status.ts";
 import { commandHelp, USAGE } from "./commands/usage.ts";
@@ -74,7 +74,7 @@ if (!found) {
 // Not strict: an ownFlags command reads its own flags from `rest` (its own parseArgs or argv walk) and checks them there.
 // For the others a flag no command declares is refused here; one only another command declares is left to the command's
 // own argument checks.
-const flags = parseArgs({ args: rest, allowPositionals: true, strict: false, options: KNOWN_OPTIONS });
+const flags = parseArgs({ args: rest, allowPositionals: true, strict: false, options: commandOptions(found) });
 if (!found.ownFlags) {
   const unknown = Object.keys(flags.values).filter((name) => !Object.hasOwn(KNOWN_OPTIONS, name));
   if (unknown.length) die(`usage: dori ${command} ...: unknown option ${unknown.map((name) => `--${name}`).join(" ")} (see dori ${command} --help)`, 2);
