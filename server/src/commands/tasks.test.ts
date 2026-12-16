@@ -3,7 +3,7 @@ import type { Task as ModelTask, Workspace } from "../domain/model.ts";
 import type { Storage } from "../storage/storage.ts";
 import { finish, memoryStorage, newTask, stored, workspace } from "../storage/storage-fixtures.ts";
 import { commandFailure } from "./command-fixtures.ts";
-import { reopenTask, setCompletionNote, setTaskOutcome, pauseTask, updateTask } from "./tasks.ts";
+import { reopenTask, searchTasks, setCompletionNote, setTaskOutcome, pauseTask, updateTask } from "./tasks.ts";
 import { task } from "./types.ts";
 
 function storageWithTask(): [Storage, ModelTask, Workspace] {
@@ -35,6 +35,19 @@ test("Editing a task keeps its workflow fields", () => {
   expect(edited.taskType).toBe("fix");
   expect(edited.refs).toEqual(["branch:feat/add-commands-1"]);
   expect(task(stored(storage, original.id))).toEqual(edited);
+});
+
+test("Searching finds a finished task by a word of its title", () => {
+  const [storage, , ws] = storageWithTask();
+  const old = storage.createTask(newTask(ws, "Migrate the legacy exporter"));
+  finish(storage, old.id);
+  expect(searchTasks(storage, "legacy", null)).toEqual([old.id]);
+  expect(searchTasks(storage, "legacy exporter", 1)).toEqual([old.id]);
+});
+
+test("Searching with a blank query finds nothing", () => {
+  const [storage] = storageWithTask();
+  expect(searchTasks(storage, "   ", null)).toEqual([]);
 });
 
 test("Pausing moves a started task back to planned and keeps its branch", () => {

@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactFlowProps } from "@xyflow/react";
 import { useState } from "react";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { TaskList, type ShownTask, type TaskDraft } from "@/components/task-list";
 import { commands, type Task, type TaskId, type TaskListFilter, type Workspace } from "@/lib/bindings";
 import { apiRequest } from "@/web/session";
@@ -13,6 +13,7 @@ vi.mock("@/lib/bindings", () => ({
   commands: {
     listWorkspaces: vi.fn(),
     listTasks: vi.fn(),
+    searchTasks: vi.fn(),
     listTaskRelations: vi.fn(),
     createTask: vi.fn(),
     startTask: vi.fn(),
@@ -110,12 +111,13 @@ const newDraft: TaskDraft = {
 };
 
 /**
- * What `listTasks` returns of `tasks` for `filter`, narrowed by workspace and status as on the
+ * What `listTasks` returns of `tasks` for `filter`, narrowed by ID, workspace and status as on the
  * server, and paged like it: below `before`, at most `limit` of them, the newest first.
  */
 function listed(tasks: Task[], filter: TaskListFilter | null): Task[] {
   const found = tasks.filter(
     (task) =>
+      (filter?.ids == null || filter.ids.includes(task.id)) &&
       (filter?.workspaceId == null || task.workspaceId === filter.workspaceId) &&
       (!filter?.statuses?.length || filter.statuses.includes(task.status)) &&
       (filter?.before == null || task.id < filter.before),
@@ -561,6 +563,39 @@ describe("TaskList of a workspace", () => {
     expect(
       screen.getByRole("list", { name: "Task list" }).parentElement!.querySelector(":scope > div > span[role=status]"),
     ).toBeNull();
+  });
+
+  it("asks the server's search once the text rests and shows an older task it finds beyond the loaded pages", async () => {
+    // A full page of newer finished tasks keeps the older one off the loaded pages.
+    const newer = Array.from({ length: 100 }, (_, index) => task(index + 101, app, `Finished ${index + 101}`, { status: "done" }));
+    renderTasks(app, [task(1, app, "Migrate the database", { status: "done" }), ...newer, task(300, app, "Plan launch")]);
+    let resolveSearch!: (result: ReturnType<typeof ok<TaskId[]>>) => void;
+    mocked.searchTasks.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveSearch = resolve;
+        }),
+    );
+    const search = await screen.findByRole("searchbox", { name: "Search tasks" });
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    fireEvent.change(search, { target: { value: " migrate " } });
+    act(() => void vi.advanceTimersByTime(249));
+    expect(mocked.searchTasks).not.toHaveBeenCalled();
+    expect(screen.getByText("Searching older tasks...")).toBeInTheDocument();
+    act(() => void vi.advanceTimersByTime(1));
+    vi.useRealTimers();
+    expect(mocked.searchTasks).toHaveBeenCalledWith("migrate", null);
+    // No loaded task matches, so the empty result says the search goes on rather than that nothing matches.
+    expect(screen.getByText("Searching older tasks...")).toBeInTheDocument();
+    expect(screen.queryByText("No tasks match the search and filters.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Migrate the database" })).toBeNull();
+
+    resolveSearch(ok([1]));
+    expect(await screen.findByRole("button", { name: "Migrate the database" })).toBeInTheDocument();
+    expect(mocked.listTasks).toHaveBeenCalledWith({ ids: [1] });
+    expect(screen.queryByText("Searching older tasks...")).toBeNull();
   });
 
   it("marks agent auto-start on the row, filters by it and offers it for a new task while Dori is connected", async () => {

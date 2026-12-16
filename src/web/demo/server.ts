@@ -294,6 +294,16 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
     },
 
     list_tasks: (args) => listTasks((args as { filter: TaskListFilter | null }).filter),
+    search_tasks: (args) => {
+      const { query, limit } = args as { query: string; limit: number | null };
+      const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+      if (words.length === 0) return [];
+      const found = data.tasks.filter(isLive).filter((candidate) => {
+        const text = `${candidate.title} ${candidate.description}`.toLowerCase();
+        return words.every((word) => text.includes(word));
+      });
+      return found.map((candidate) => candidate.id).sort((a, b) => b - a).slice(0, limit ?? 20);
+    },
     get_task: (args) => task((args as { id: TaskId }).id),
     create_task: (args) => {
       const { task: fields } = args as { task: NewTask };

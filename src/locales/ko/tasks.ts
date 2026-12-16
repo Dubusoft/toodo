@@ -71,6 +71,7 @@ export const tasks: Partial<Messages["tasks"]> = {
   searchTasks: "태스크 검색",
   searchPlaceholder: "태스크 또는 #번호 검색",
   searchHint: "제목, 설명, 노트, 참조 또는 #번호 검색",
+  searchingOlder: "오래된 태스크를 검색하는 중...",
   statusFilter: "상태 필터",
   typeFilter: "유형 필터",
   autopilotFilter: "에이전트 자동 시작으로 표시된 태스크만 보기",
