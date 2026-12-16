@@ -117,6 +117,31 @@ test("the report names stale Open items by closed lane and merged PR, reads only
   expect({ text: readFileSync(file, "utf8"), mtime: statSync(file).mtimeMs, files: readdirSync(memory, { recursive: true }) }).toEqual(before);
 });
 
+const AGREEMENTS = `---
+description: Agreements
+---
+- \`dori reported\` no longer has --final/--thread
+- Post the last report with dori reported <key> --final --thread <id>(the close button).
+- Report with dori reported <key> --append TEXT --owner none --next none
+`;
+
+test("system/*.md lines naming flags dori no longer takes are STALE_FLAG, said once, not again when the line moves", async () => {
+  const { deps, memory } = await setup("## Open\n");
+  await commit(memory, { "system/agreements.md": AGREEMENTS });
+  const report = await checkMemory(deps, "/home/test");
+  expect(report.staleFlags).toEqual([{ file: "system/agreements.md", line: 5, command: "reported", flags: ["final", "thread"] }]);
+  expect(needsAction(report)).toBe(true);
+  expect(renderMemoryReport(report)).toContain("STALE_FLAG system/agreements.md:5 dori reported --final --thread: not a flag of dori reported (see dori reported --help); fix or delete the line");
+  const daily = (n: number): Promise<string[]> => memorySweep({ ...deps, clock: fakeClock(T0 + n * MEMORY_CHECK_EVERY_MS) }, "/home/test");
+  const first = await daily(0);
+  expect(first).toHaveLength(1);
+  expect(first[0]).toContain("1 memory line(s) name flags dori no longer takes: system/agreements.md:5 dori reported --final --thread");
+  writeFileSync(join(memory, "system", "agreements.md"), AGREEMENTS.replace("- Post", "- a new line above\n- Post"));
+  expect(await daily(1)).toEqual([]);
+  writeFileSync(join(memory, "system", "agreements.md"), `${AGREEMENTS}- dori close <key> --forse\n`);
+  expect((await daily(2))[0]).toContain("system/agreements.md:7 dori close --forse");
+});
+
 test("an oversized file alone needs action; a clean small file does not; failures are UNCHECKED, never stale", async () => {
   const big = await setup(`## Open\n- ${"x".repeat(2048)}\n`, 1);
   const over = await checkMemory(big.deps, "/home/test");

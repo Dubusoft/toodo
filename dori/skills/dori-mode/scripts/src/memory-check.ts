@@ -11,8 +11,9 @@ import type { Runner } from "./run.ts";
 
 /**
  * Read-only check of the lead's omo memory: system/human.md against `memoryLimits.humanMaxKb`, the whole system/
- * projection against omo's advisory token budget (`memoryLimits.systemMaxTokens`), and Open items that still
- * reference finished work (a closed lane, a merged PR). Detection only; condensing stays with the lead.
+ * projection against omo's advisory token budget (`memoryLimits.systemMaxTokens`), Open items that still
+ * reference finished work (a closed lane, a merged PR), and `dori <command> --flag` lines in system/*.md naming a flag
+ * the CLI no longer takes (cli-flags.ts). Detection only; condensing stays with the lead.
  */
 
 export class MemoryCheckError extends Error {}
@@ -27,6 +28,8 @@ export type SystemMemory = { readonly bytes: number; readonly tokens: number; re
 
 export type OpenItem = { readonly index: number; readonly label: string; readonly text: string };
 export type StaleItem = { readonly item: OpenItem; readonly refs: readonly string[] };
+/** A memory line telling the lead to pass `flags` to `dori <command>`, which does not take them. */
+export type StaleFlag = { readonly file: string; readonly line: number; readonly command: string; readonly flags: readonly string[] };
 export type MemoryReport = {
   readonly file: string;
   readonly bytes: number;
@@ -36,6 +39,8 @@ export type MemoryReport = {
   readonly systemMaxTokens: number;
   readonly items: number;
   readonly stale: readonly StaleItem[];
+  /** `file` is repo-relative (system/agreements.md). */
+  readonly staleFlags: readonly StaleFlag[];
   readonly unchecked: readonly string[];
 };
 
@@ -162,6 +167,12 @@ const memoryFile = (deps: FlowDeps, home: string): { readonly repo: string; read
   return { repo, file: join(repo, MEMORY_FILE) };
 };
 
+/** Every system/**\/*.md in the working tree, repo-relative and sorted. */
+const systemFiles = (repo: string): string[] => {
+  try { return (readdirSync(join(repo, "system"), { recursive: true }) as string[]).filter((f) => f.endsWith(".md")).map((f) => join("system", f)).sort(); }
+  catch { return []; }
+};
+
 const prState = async (run: Runner, ref: string): Promise<{ readonly state?: string; readonly error?: string }> => {
   const [repo = "", number = ""] = ref.split("#");
   const r = await run(["gh", "pr", "view", number, "-R", repo, "--json", "state"], T);
@@ -194,17 +205,26 @@ export const checkMemory = async (deps: FlowDeps, home: string): Promise<MemoryR
     ];
     return found.length ? [{ item, refs: found }] : [];
   });
+  // Lazy: commands/memory.ts imports this module, and cli-flags.ts loads every command.
+  const { doriCommandFlags, staleDoriFlags } = await import("./cli-flags.ts");
+  const known = doriCommandFlags();
+  const staleFlags = systemFiles(repo).flatMap((rel): StaleFlag[] => {
+    let body: string;
+    try { body = readFileSync(join(repo, rel), "utf8"); } catch { return []; }
+    return staleDoriFlags(body, known).map((s) => ({ file: rel, ...s }));
+  });
   return {
     file, bytes, limitBytes: Math.round(deps.config.memoryLimits.humanMaxKb * 1024), ...(system ? { system } : {}),
-    systemMaxTokens: deps.config.memoryLimits.systemMaxTokens, items: items.length, stale, unchecked,
+    systemMaxTokens: deps.config.memoryLimits.systemMaxTokens, items: items.length, stale, staleFlags, unchecked,
   };
 };
 
 const systemOver = (r: MemoryReport): boolean => r.system !== undefined && r.system.tokens > r.systemMaxTokens;
 
-export const needsAction = (r: MemoryReport): boolean => r.bytes > r.limitBytes || systemOver(r) || r.stale.length > 0;
+export const needsAction = (r: MemoryReport): boolean => r.bytes > r.limitBytes || systemOver(r) || r.stale.length > 0 || r.staleFlags.length > 0;
 
 const kb = (bytes: number): string => `${(bytes / 1024).toFixed(1)}KB`;
+const flagMention = (s: StaleFlag): string => `dori ${s.command} ${s.flags.map((f) => `--${f}`).join(" ")}`;
 
 /** One line for the lead's event log; empty when nothing needs doing. */
 export const memoryEvent = (r: MemoryReport): string => {
@@ -213,6 +233,7 @@ export const memoryEvent = (r: MemoryReport): string => {
     ...(r.bytes > r.limitBytes ? [`human.md is ${kb(r.bytes)}, over the ${kb(r.limitBytes)} limit`] : []),
     ...(systemOver(r) ? [`system memory is ~${r.system?.tokens} tokens, over omo's ${r.systemMaxTokens} advisory`] : []),
     ...(r.stale.length ? [`${r.stale.length} Open item(s) reference finished work: ${r.stale.map((s) => `#${s.item.index} ${s.refs.join(", ")}`).join("; ")}`] : []),
+    ...(r.staleFlags.length ? [`${r.staleFlags.length} memory line(s) name flags dori no longer takes: ${r.staleFlags.map((s) => `${s.file}:${s.line} ${flagMention(s)}`).join("; ")}`] : []),
   ];
   const line = `MEMORY_CHECK ${parts.join("; ")}`;
   const tail = " (run dori memory check, then condense or delete them)";
@@ -227,8 +248,9 @@ export const renderMemoryReport = (r: MemoryReport): string => [
     : "SYSTEM unknown (see UNCHECKED)",
   `OPEN_ITEMS ${r.items}`,
   ...r.stale.map((s) => `STALE #${s.item.index} ${JSON.stringify(s.item.label)}: ${s.refs.join("; ")}`),
+  ...r.staleFlags.map((s) => `STALE_FLAG ${s.file}:${s.line} ${flagMention(s)}: not a flag of dori ${s.command} (see dori ${s.command} --help); fix or delete the line`),
   ...r.unchecked.map((u) => `UNCHECKED ${u}`),
-  needsAction(r) ? "MEMORY_CHECK action needed: condense human.md and the system/ blocks and delete or shrink the STALE Open items" : "MEMORY_CHECK clean",
+  needsAction(r) ? "MEMORY_CHECK action needed: condense human.md and the system/ blocks, delete or shrink the STALE Open items and fix the STALE_FLAG lines" : "MEMORY_CHECK clean",
 ].join("\n");
 
 /**
@@ -260,7 +282,7 @@ const saveState = (path: string, state: SweepState): void => {
  * The supervisor's daily memory sweep (the size trigger, memorySizeTrigger, is its own sweep, so a failure here never
  * costs its line): one check every MEMORY_CHECK_EVERY_MS. A finding becomes one MEMORY_CHECK line only when there was
  * no earlier one, human.md or system/ grew by MEMORY_CHECK_GROWTH_BYTES or went over its limit since it, or a STALE
- * reference it did not name appears. human.md and the Open items share one baseline, system/ keeps its own, and a
+ * reference or STALE_FLAG line it did not name appears. human.md and the Open items share one baseline, system/ keeps its own, and a
  * day git cannot size system/ leaves that baseline as it was. State lives in <stateDir>/memory-check.json. The run is
  * recorded before checking, so a failure waits for the next daily turn.
  */
@@ -281,7 +303,8 @@ export const memorySweep = async (deps: FlowDeps, home: string): Promise<string[
   }
   const line = memoryEvent(report);
   const over = report.bytes > report.limitBytes;
-  const stale = [...new Set(report.stale.flatMap((s) => s.refs))].sort();
+  // A stale flag's key has no line number, so an edit above it does not say it again.
+  const stale = [...new Set([...report.stale.flatMap((s) => s.refs), ...report.staleFlags.map((s) => `flag ${s.file} ${flagMention(s)}`)])].sort();
   const system = report.system?.bytes;
   const sysOver = systemOver(report);
   // system/: said when newly over or grown 1 KB past what was said; unknown (git failed) keeps the baseline.
