@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 
 import { languageInstruction } from "../src/config.ts";
 import { FILE_FOOTER_HEADING } from "../src/lane-files.ts";
-import { LANE_SKILL_PATH, laneSkillText, remoteEffectRule } from "../src/lane-skill.ts";
+import { INPUT_TEXT_RULE, LANE_SKILL_PATH, laneSkillText, remoteEffectRule } from "../src/lane-skill.ts";
 import { footer, laneCli, RUNNER_LANE_CLI } from "../src/launch-footer.ts";
 import type { Lane } from "../src/registry.ts";
 import type { RepoFacts } from "../src/repo-facts.ts";
@@ -45,8 +45,8 @@ test("the lane skill holds the private reporting contract and none of the public
   for (const old of ["may reach the owner as your report", "plain chat message", "rejects `reply`", "answer: <answer>", "reply --text"]) expect(text).not.toContain(old);
 });
 
-/** The footer without the no-change lines of a `pr` lane and the remote-effect rule, which the frozen legacy footer predates. */
-const withoutNoChange = (text: string): string => text.split("\n").filter((l) => !l.includes("Open the PR only when there is a change to ship.") && !l.startsWith("- The PR rules above apply only when the work changes the repo") && !l.startsWith("- Remote effects outlive your session only as receipts")).join("\n");
+/** The footer without the no-change lines of a `pr` lane, the remote-effect rule and the input-text rule, which the frozen legacy footer predates. */
+const withoutNoChange = (text: string): string => text.split("\n").filter((l) => !l.includes("Open the PR only when there is a change to ship.") && !l.startsWith("- The PR rules above apply only when the work changes the repo") && !l.startsWith("- Remote effects outlive your session only as receipts") && l !== INPUT_TEXT_RULE).join("\n");
 
 test("a legacy lane's footer is byte for byte the footer before the lane skill, for every variant and option", () => {
   const options: [string?, string[]?, string?, RepoFacts[]?, { here?: boolean; machines: string[] }?][] = [
@@ -69,6 +69,11 @@ test("a legacy footer holds the remote-effect rule once unless the lane is web m
     expect(count, name).toBe(l.webManual ? 0 : 1);
   }
   expect(laneSkillText()).toContain(remoteEffectRule("<dori>"));
+});
+
+test("the input-text rule is in the lane skill and in every footer", () => {
+  expect(laneSkillText()).toContain(INPUT_TEXT_RULE);
+  for (const [name, l] of variants) expect(footer(l), name).toContain(INPUT_TEXT_RULE);
 });
 
 test("a conversation lane's short footer opens with the skill line, then this lane's values and its owner's rules, and none of the skill", () => {
