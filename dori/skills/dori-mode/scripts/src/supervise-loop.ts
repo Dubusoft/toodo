@@ -44,9 +44,9 @@ import { reviewStatusTick } from "./review-status.ts";
 import { mergePauseHolds } from "./merge-pause.ts";
 import { StartupProbe } from "./startup-probe.ts";
 import { EventSources, type SourceEnqueue, SourceSpecs } from "./event-sources.ts";
-import { autopilotLocalStateKey } from "./autopilot.ts";
+import { autopilotLocalStateKey, closedAttempts, ledgerRows, unfinishedAttempts } from "./autopilot.ts";
 import { judgeCandidates, liveJudgeDeps, RECONCILE_JOB } from "./autopilot-cli.ts";
-import { AUTOPILOT_KICK_EVENTS, AutopilotTick } from "./autopilot-tick.ts";
+import { AUTOPILOT_FOLLOWUP_MS, AUTOPILOT_KICK_EVENTS, AutopilotTick } from "./autopilot-tick.ts";
 import { liveExecutorDeps, reconcileExecutions, runExecutor } from "./autopilot-executor.ts";
 import { pidAlive, releaseSlot, trySlot } from "./heavy-slot.ts";
 import { ToodoEvents } from "./toodo-events.ts";
@@ -307,6 +307,16 @@ const autopilotTask = (deps: FlowDeps, ops: OperationStore, registry: EventSourc
     judge: () => judgeCandidates({ ...liveJudgeDeps(deps, ops), contracts: { stateDir: deps.config.stateDir, toodo: () => new ToodoClient(deps.tunables.toodoEvents) } }), enqueue: registry.enqueueFor("toodo"), now: deps.clock.now,
     localState: async () => autopilotLocalStateKey(ops, new Set((await deps.registry.open()).map((l) => l.key))),
     resumeLanes: async () => resumeWaitingLaneTasks(await deps.registry.open(), new ToodoClient(deps.tunables.toodoEvents), new ToodoWriter(deps.tunables.toodoWriter)),
+    // Toodo is read only for the tasks of lanes closed past the window.
+    unfinished: async () => {
+      const rows = ledgerRows(ops);
+      const open = new Set((await deps.registry.open()).map((l) => l.key));
+      const now = deps.clock.now();
+      const ids = closedAttempts(rows, open, now, AUTOPILOT_FOLLOWUP_MS).map((op) => Number(op.lane.slice("toodo:".length)));
+      if (!ids.length) return [];
+      const tasks = await new ToodoClient(deps.tunables.toodoEvents).tasksByIds(ids);
+      return unfinishedAttempts(rows, new Map(tasks.map((t) => [t.id, t])), open, now, AUTOPILOT_FOLLOWUP_MS);
+    },
     log: (line) => { console.error(line); },
   });
   // The tick replaced the hourly autopilot-reconcile schedule job; one left from an earlier version is removed.

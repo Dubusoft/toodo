@@ -43,7 +43,8 @@ export const USAGE = `dori <command> [options]
                                        lead-only, on the owner's word: the task's attempts so far stop refusing it already-attempted,
                                        so it launches as attempt n+1 once it judges LAUNCH again (a pause and then a wait that
                                        ended do this without it); refused while an attempt runs;
-                                       warns on stderr (AUTOPILOT_REARM_NOT_PLANNED) when Toodo does not show the task planned
+                                       then judges the task: AUTOPILOT_REARM_CANDIDATE (LAUNCH) or AUTOPILOT_REARM_HELD (HOLD) on stdout,
+                                       AUTOPILOT_REARM_NOT_CANDIDATE (REFUSE, with the fix) on stderr
   autopilot pause [--reason TEXT] | autopilot resume
                                        lead-only: stop new autopilot reservations and AUTOPILOT_READY wakes until resume (running
                                        lanes go on to claim); kept in <stateDir>/autopilot-pause.json

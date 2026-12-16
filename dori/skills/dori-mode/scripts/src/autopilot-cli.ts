@@ -5,7 +5,7 @@ import { parseArgs } from "node:util";
 import {
   type AutopilotConfig, autopilotLaneKey, candidatesJson, type CandidatesReport, formatCandidates, type HostSummary, type Hosts, judgeAll,
   LAUNCH_ACTION, laneKeyOf, ledgerRows, ledgerState, pendingReservations, type QuotaAccount, quotaAccountText, quotaSplit,
-  type QuotaSummary, REARM_ACTION, rearmedThrough, taskFingerprint, type ToodoTask,
+  type QuotaSummary, type Reason, REARM_ACTION, rearmedThrough, taskFingerprint, type ToodoTask,
 } from "./autopilot.ts";
 import { autopilotQuotaProviders, type ClaudeSkip, type ClaudeUsage, readUsage } from "./claude-quota.ts";
 import { sharedQuotaLookup } from "./quota-cache.ts";
@@ -20,6 +20,7 @@ import { ToodoClient, ToodoUnreadable } from "./toodo-client.ts";
 import { replaceFileAtomic } from "./durable-write.ts";
 import { pendingBlockingDecisions, readDecisions } from "./decision-store.ts";
 import { StateLockError } from "./state-lock.ts";
+import { contractFixes } from "./autopilot-tick.ts";
 
 /**
  * `dori autopilot` (lead-only): judges the planned toodo tasks marked for autopilot and reserves a launch. Nothing here
@@ -412,19 +413,51 @@ const launch = async (deps: AutopilotDeps, positionals: readonly string[], v: Re
   }
 };
 
+/** What each HOLD reason waits on, for the rearm verdict. */
+const HOLD_NEXT: Readonly<Partial<Record<Reason, string>>> = {
+  waiting: "the task's wait has not ended (end_wait in Toodo, or it ends at its time)",
+  paused: "autopilot is paused (dori autopilot resume)",
+  "lane-live": "a lane for the task is still live",
+  "quota-unreadable": "no account has a usable quota read",
+  "quota-over-threshold": "every account is spent",
+  "host-hold": "no host can take the lane yet",
+  "no-slot": "every host slot is taken",
+  "decision-open": "a blocking decision awaits the owner's answer",
+};
+
+/** The concrete step that clears each REFUSE reason, for the rearm verdict. */
+const REFUSE_NEXT = (reason: Reason, taskId: number, attempt: number): string => {
+  switch (reason) {
+    case "not-planned": return `Toodo does not show the task planned, so it will not launch; pause it in Toodo (pause_task) to let attempt ${attempt} run`;
+    case "task-missing": return "Toodo has no task with this id; check the id";
+    case "not-flagged": return "the task is not marked for autopilot; mark it in Toodo";
+    case "owner-ref-missing": case "criteria-missing": case "oracle-missing": return contractFixes([reason]);
+    case "prerequisite-missing": return "a prerequisite is gone from Toodo; remove it with remove_dependency";
+    case "prerequisite-open": return "complete the prerequisites first (or remove_dependency)";
+    case "prerequisite-not-adopted": return "a prerequisite was concluded not adopted; remove_dependency if the task no longer needs it";
+    case "cross-workspace-prerequisite": return "a prerequisite lives in another workspace; remove_dependency";
+    case "already-attempted": return "the attempts so far still refuse it";
+    case "ledger-ambiguous": return `settle the ambiguous launch attempt (dori autopilot launch ${taskId} --failed)`;
+    case "retry-limit": return "the task failed too often in a row; ask the owner to rearm it again after fixing the cause";
+    default: return reason;
+  }
+};
+
 /**
  * `dori autopilot rearm <taskId>`, on the owner's word: the task's attempts so far (launch attempts and executor
  * sequences) stop refusing it, so once it judges LAUNCH again (e.g. its wait ended) its next launch is attempt n+1.
  * Writes one verified re-arm row covering the highest attempt number, under the launch lock; launches nothing and works
  * while paused. Refuses while an attempt still runs; re-arming again with no attempt since changes nothing. After the
- * REARMED line (exit 0 either way) it reads the task: one that is not waiting yet not planned (or is gone) still judges
- * REFUSE not-planned, so AUTOPILOT_REARM_NOT_PLANNED goes to err; an unreadable task gives AUTOPILOT_REARM_UNCHECKED.
+ * REARMED line (exit 0 either way) it releases the lock and judges the task as the tick does: LAUNCH prints
+ * AUTOPILOT_REARM_CANDIDATE, HOLD prints AUTOPILOT_REARM_HELD (it launches once the hold clears), both to out; REFUSE goes
+ * to err as AUTOPILOT_REARM_NOT_CANDIDATE naming the fix; an unreadable task or a failed judge gives AUTOPILOT_REARM_UNCHECKED.
  */
 const rearm = async (deps: AutopilotDeps, positionals: readonly string[], note: string | undefined): Promise<number> => {
   const [id, ...more] = positionals;
   if (id === undefined || more.length || !/^\d+$/.test(id)) throw new UsageError("autopilot rearm takes one toodo task id");
   const taskId = Number(id);
   const release = await deps.lock();
+  let last: number;
   try {
     const ledger = ledgerRows(deps.store);
     const state = ledgerState(ledger, taskId, await deps.openLanes());
@@ -433,7 +466,7 @@ const rearm = async (deps: AutopilotDeps, positionals: readonly string[], note: 
       deps.err(`AUTOPILOT_REARM_REFUSED #${taskId} lane-live: an attempt is still running`);
       return 1;
     }
-    const last = Math.max(state.last, ...executions.map((op) => Number(op.target)));
+    last = Math.max(state.last, ...executions.map((op) => Number(op.target)));
     if (last === 0) { deps.err(`AUTOPILOT_REARM_NOTHING #${taskId}: no launch attempt to re-arm`); return 1; }
     const already = last <= rearmedThrough(ledger, taskId);
     if (!already) {
@@ -442,17 +475,21 @@ const rearm = async (deps: AutopilotDeps, positionals: readonly string[], note: 
       settleOperation(deps.store, deps.now(), row.id, "verified", why ? `re-armed: ${why}` : "re-armed");
     }
     deps.out(`AUTOPILOT_REARMED #${taskId} through=${last} next=${autopilotLaneKey(taskId, last + 1)}${already ? " (already)" : ""}`);
-    try {
-      const [found] = await deps.toodo().tasksByIds([taskId]);
-      if (found === undefined) deps.err(`AUTOPILOT_REARM_NOT_PLANNED #${taskId} task-missing`);
-      else if (found.wait === null && found.status !== "planned") deps.err(`AUTOPILOT_REARM_NOT_PLANNED #${taskId} status=${found.status}: Toodo does not show the task planned, so it will not launch; pause it in Toodo (pause_task) to let attempt ${last + 1} run`);
-    } catch (e) {
-      deps.err(`AUTOPILOT_REARM_UNCHECKED #${taskId} ${e instanceof Error ? e.message : String(e)}`);
-    }
-    return 0;
   } finally {
     release();
   }
+  // Judged after the lock is released: the judge probes quota and hosts for up to 15 s.
+  try {
+    const verdict = (await judgeCandidates(deps, [taskId])).verdicts.find((v) => v.taskId === taskId);
+    if (verdict === undefined) throw new Error("the judge returned no verdict for the task");
+    const reasons = verdict.reasons.join(",");
+    if (verdict.verdict === "LAUNCH") deps.out(`AUTOPILOT_REARM_CANDIDATE #${taskId} LAUNCH: attempt ${last + 1} launches on the next autopilot pass`);
+    else if (verdict.verdict === "HOLD") deps.out(`AUTOPILOT_REARM_HELD #${taskId} HOLD ${reasons}: ${verdict.reasons.map((r) => HOLD_NEXT[r] ?? r).join("; ")}; attempt ${last + 1} launches on its own once the hold clears`);
+    else deps.err(`AUTOPILOT_REARM_NOT_CANDIDATE #${taskId} REFUSE ${reasons}: ${[...new Set(verdict.reasons.map((r) => REFUSE_NEXT(r, taskId, last + 1)))].join("; ")}, then run dori autopilot rearm ${taskId} again to see the verdict`);
+  } catch (e) {
+    deps.err(`AUTOPILOT_REARM_UNCHECKED #${taskId} ${e instanceof Error ? e.message : String(e)}`);
+  }
+  return 0;
 };
 
 /**

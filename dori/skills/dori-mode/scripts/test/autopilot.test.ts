@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import {
   AUTO_RETRY_LIMIT, autopilotLocalStateKey, candidatesJson, DEFAULT_AUTOPILOT, formatCandidates, type JudgeContext, judge, judgeAll, ledgerRows, ledgerState,
-  parseAutopilotConfig, reservedTaskOf, singleHost, taskFingerprint, type ToodoTask,
+  parseAutopilotConfig, reservedTaskOf, singleHost, taskFingerprint, type ToodoTask, unfinishedAttempts,
 } from "../src/autopilot.ts";
 import { SqliteOperations, type Operation, type OperationState } from "../src/operations.ts";
 import { storePath } from "./fakes.ts";
@@ -428,4 +428,39 @@ test("a task with a pending blocking owner decision holds decision-open, and lau
   expect(outcome(ctx([t], { blockingDecisionTasks: new Set([13]) }), 13)).toEqual(["HOLD", ["decision-open"]]);
   expect(outcome(ctx([t], { blockingDecisionTasks: new Set([14]) }), 13)).toEqual(["LAUNCH", []]);
   expect(outcome(ctx([t]), 13)).toEqual(["LAUNCH", []]);
+});
+
+// Follow-up of closed lanes whose task is still unfinished
+
+const FOLLOWUP = 30 * 60_000;
+/** A launch attempt whose lane closed at T0 with `outcome`, and the Toodo mark the supervisor recorded, if any. */
+const closed = (taskId: number, n: number, result: "done" | "failed", mark?: string): Operation => ({
+  ...attempt(taskId, n, result === "done" ? "verified" : "failed"),
+  data: JSON.stringify({ laneKey: `lane-${taskId}-${n}`, outcome: result, ...(mark ? { toodo: mark } : {}) }),
+});
+const tasksOf = (...tasks: ToodoTask[]): Map<number, ToodoTask> => new Map(tasks.map((t) => [t.id, t]));
+
+test("unfinishedAttempts reports a failed lane's planned task and a done lane's task left in progress once 30 minutes passed", () => {
+  const rows = [closed(12, 1, "failed", "blocked"), closed(13, 1, "done")];
+  expect(unfinishedAttempts(rows, tasksOf(task(12), task(13, { status: "in_progress" })), new Set(), T0 + FOLLOWUP, FOLLOWUP)).toEqual([
+    { taskId: 12, laneKey: "lane-12-1", attempt: 1, outcome: "failed", mark: "blocked", status: "planned" },
+    { taskId: 13, laneKey: "lane-13-1", attempt: 1, outcome: "done", mark: undefined, status: "in_progress" },
+  ]);
+});
+
+test("unfinishedAttempts skips a done task, a task on a wait, a missing task, and a lane closed less than 30 minutes ago", () => {
+  const rows = [closed(12, 1, "done", "done")];
+  expect(unfinishedAttempts(rows, tasksOf(merged(12)), new Set(), T0 + FOLLOWUP, FOLLOWUP)).toEqual([]);
+  expect(unfinishedAttempts(rows, tasksOf(task(12, { wait: { until: 1, status: "in_progress" } })), new Set(), T0 + FOLLOWUP, FOLLOWUP)).toEqual([]);
+  expect(unfinishedAttempts(rows, new Map(), new Set(), T0 + FOLLOWUP, FOLLOWUP)).toEqual([]);
+  expect(unfinishedAttempts(rows, tasksOf(task(12)), new Set(), T0 + FOLLOWUP - 1, FOLLOWUP)).toEqual([]);
+});
+
+test("unfinishedAttempts skips an open lane, an attempt without an outcome, a re-armed attempt and one a newer attempt replaced", () => {
+  const at = T0 + FOLLOWUP;
+  const tasks = tasksOf(task(12));
+  expect(unfinishedAttempts([closed(12, 1, "failed")], tasks, new Set(["lane-12-1"]), at, FOLLOWUP)).toEqual([]);
+  expect(unfinishedAttempts([attempt(12, 1, "verified")], tasks, new Set(), at, FOLLOWUP)).toEqual([]);
+  expect(unfinishedAttempts([closed(12, 1, "failed"), rearmed(12, 1)], tasks, new Set(), at, FOLLOWUP)).toEqual([]);
+  expect(unfinishedAttempts([closed(12, 1, "failed"), attempt(12, 2, "verified")], tasks, new Set(), at, FOLLOWUP)).toEqual([]);
 });

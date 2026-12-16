@@ -81,6 +81,8 @@ const URGENT_KINDS = [
   // An autopilot lane's close settled its launch attempt: a failed one goes to the owner (never relaunched; the supervisor
   // records the task's blocker), a done one whose task the supervisor could not complete is completed by the lead.
   "AUTOPILOT_LANE_FAILED", "AUTOPILOT_LANE_DONE",
+  // A closed autopilot lane whose task is still not done 30 min later (autopilot-tick.ts): the reminder of the line above.
+  "AUTOPILOT_TASK_UNFINISHED",
   // Owner decision answers, stuck posts, and missing threads require the lead to act or check state.
   "OWNER_DECISION_ANSWERED", "OWNER_DECISION_STUCK", "OWNER_DECISION_THREAD_GONE",
   // A lane's own question to the owner (owner-decisions.ts openedLine): the lead checks it before the owner answers and

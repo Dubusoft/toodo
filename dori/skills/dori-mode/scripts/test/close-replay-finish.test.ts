@@ -116,7 +116,7 @@ const checkClose = async (kind: Kind, interruption: Interruption) => {
     pause();
     now = T0 - 1000;
     await cli("rearm", String(TASK));
-    expect(out.at(-1)).toBe("AUTOPILOT_REARMED #2098 through=1 next=ap-2098-2");
+    expect(out.slice(-2)).toEqual(["AUTOPILOT_REARMED #2098 through=1 next=ap-2098-2", "AUTOPILOT_REARM_CANDIDATE #2098 LAUNCH: attempt 2 launches on the next autopilot pass"]);
     const second = await launch(NEXT, kind === "merged" ? "merged acme/app#1" : "pr acme/app autopilot/2098");
     expect(record.refs).toEqual(["owner:toodo:7", `lane:${FIRST}`, `lane:${NEXT}`]);
     expect(record.notes.map((n) => n.kind)).toEqual(["blocker"]);
