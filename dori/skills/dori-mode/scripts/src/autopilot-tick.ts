@@ -1,4 +1,4 @@
-import type { CandidatesReport, Reason, Verdict } from "./autopilot.ts";
+import type { CandidatesReport, Reason, UnfinishedAttempt, Verdict } from "./autopilot.ts";
 import { CONTRACT_REF_KEYS, REPO_MISMATCH_FIX } from "./autopilot-plan.ts";
 
 /**
@@ -30,9 +30,16 @@ import { CONTRACT_REF_KEYS, REPO_MISMATCH_FIX } from "./autopilot-plan.ts";
  * A pass that holds tasks because every quota account is spent or unreadable (`quota-over-threshold`, `quota-unreadable`)
  * wakes the lead once with an urgent `AUTOPILOT_QUOTA_HOLD`, naming the accounts: once per hold episode, again after the
  * hold cleared (or a pause) and came back or the reason changed. Nothing is set on the tasks; launches resume by themselves.
+ *
+ * The lane's close announces its outcome once (AUTOPILOT_LANE_DONE / AUTOPILOT_LANE_FAILED); a lead that missed it is
+ * reminded: every due pass, paused or not, the optional `unfinished` dep names the tasks whose autopilot lane closed
+ * AUTOPILOT_FOLLOWUP_MS ago while the task is still not done and not waiting, and each gets an urgent
+ * `AUTOPILOT_TASK_UNFINISHED` under `autopilot-unfinished:<laneKey>`, so the journal sends it once per lane.
  */
 
 export const AUTOPILOT_RENOTIFY_MS = 30 * 60_000;
+/** How long after its autopilot lane closed a task still not done is reported (AUTOPILOT_TASK_UNFINISHED). */
+export const AUTOPILOT_FOLLOWUP_MS = 30 * 60_000;
 export const AUTOPILOT_KICK_QUIET_MS = 10_000;
 export const AUTOPILOT_KICK_MAX_MS = 60_000;
 /** The toodo-server stream events that bring the next tick forward (tasks-changed covers a mark set or cleared). */
@@ -55,6 +62,8 @@ export type AutopilotTickDeps = {
    * a throw is logged and the tick goes on.
    */
   readonly resumeLanes?: () => Promise<void>;
+  /** The closed autopilot lanes whose task is still unfinished (autopilot.ts unfinishedAttempts); called on every due pass, a throw is logged and the tick goes on. */
+  readonly unfinished?: () => Promise<readonly UnfinishedAttempt[]>;
   readonly enqueue: (id: string, line: string) => void;
   readonly now: () => number;
   readonly log: (line: string) => void;
@@ -88,11 +97,13 @@ const CONTRACT_FIXES: readonly { readonly applies: (finding: string) => boolean;
   { applies: (f) => f.startsWith("files-missing:"), fix: "fix the paths in the task's description with update_task, or create those files" },
 ];
 
+/** The fixes the lead makes for `findings`, joined in CONTRACT_FIXES order. */
+export const contractFixes = (findings: readonly string[]): string =>
+  CONTRACT_FIXES.filter((c) => findings.some(c.applies)).map((c) => c.fix).join("; ");
+
 /** The urgent line for a marked task refused for its contract: `AUTOPILOT_CONTRACT_MISSING #12 owner-ref-missing: ...`. */
-export const contractLine = (taskId: number, findings: readonly string[]): string => {
-  const fixes = CONTRACT_FIXES.filter((c) => findings.some(c.applies)).map((c) => c.fix);
-  return `AUTOPILOT_CONTRACT_MISSING #${taskId} ${findings.join(", ")}: marked for autopilot but refused; ${fixes.join("; ")}, or clear the mark`;
-};
+export const contractLine = (taskId: number, findings: readonly string[]): string =>
+  `AUTOPILOT_CONTRACT_MISSING #${taskId} ${findings.join(", ")}: marked for autopilot but refused; ${contractFixes(findings)}, or clear the mark`;
 
 /** The quota reasons that hold tasks while no account can serve them, in the order the notice prefers them. */
 const QUOTA_HOLD_REASONS = ["quota-unreadable", "quota-over-threshold"] as const satisfies readonly Reason[];
@@ -104,6 +115,14 @@ export const quotaHoldLine = (ids: readonly number[], reason: (typeof QUOTA_HOLD
   return `AUTOPILOT_QUOTA_HOLD ${ids.map((id) => `#${id}`).join(",")} ${reason}: ${why}${list}; launches resume on their own once an account has room - tell the owner`;
 };
 
+/** The urgent line for a task left unfinished after its lane closed, with the lead's next step for its outcome. */
+export const unfinishedLine = (u: UnfinishedAttempt): string => {
+  const next = u.outcome === "done"
+    ? `complete toodo task #${u.taskId} with the PR and merge SHA (complete_task), or tell the owner why it stays open`
+    : `tell the owner what failed and leave the task to them; re-arm only on the owner's word (dori autopilot rearm ${u.taskId}), or conclude it (conclude_task) if the owner drops it`;
+  return `AUTOPILOT_TASK_UNFINISHED #${u.taskId} lane=${u.laneKey} attempt=${u.attempt} outcome=${u.outcome} toodo=${u.mark ?? "none"} status=${u.status}: ${next}`;
+};
+
 /** Executor outcomes that leave the task to the lead (the executor started nothing and sent no notice for them). */
 const LEAD_KINDS: ReadonlySet<string> = new Set(["review", "disabled", "refused", "error"]);
 
@@ -113,7 +132,7 @@ export class AutopilotTick {
   private lastKickAt = Number.NEGATIVE_INFINITY;
   private remembered: { ids: readonly number[]; slots: number | null; at: number } | undefined;
   /** The last error text logged per failing step, so a repeated error is logged once. */
-  private readonly errors = new Map<"local" | "execute" | "resume" | "tick", string>();
+  private readonly errors = new Map<"local" | "execute" | "resume" | "unfinished" | "tick", string>();
   private localKey: string | undefined;
   /** The quota reason of the hold episode already announced; undefined while no quota hold stands. */
   private quotaHold: string | undefined;
@@ -127,7 +146,7 @@ export class AutopilotTick {
     this.lastKickAt = now;
   }
 
-  private warnOnce(step: "local" | "execute" | "resume" | "tick", label: string, e: unknown): void {
+  private warnOnce(step: "local" | "execute" | "resume" | "unfinished" | "tick", label: string, e: unknown): void {
     const why = e instanceof Error ? e.message : String(e);
     if (why !== this.errors.get(step)) this.deps.log(`${label} ${why}`);
     this.errors.set(step, why);
@@ -187,6 +206,14 @@ export class AutopilotTick {
         this.errors.delete("resume");
       } catch (e) {
         this.warnOnce("resume", "AUTOPILOT_RESUME_LANES_ERROR", e);
+      }
+    }
+    if (this.deps.unfinished) {
+      try {
+        for (const u of await this.deps.unfinished()) this.deps.enqueue(`autopilot-unfinished:${u.laneKey}`, unfinishedLine(u));
+        this.errors.delete("unfinished");
+      } catch (e) {
+        this.warnOnce("unfinished", "AUTOPILOT_UNFINISHED_ERROR", e);
       }
     }
     let report: CandidatesReport;

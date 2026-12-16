@@ -326,6 +326,42 @@ export const markLaneToodo = (store: OperationStore, now: number, laneKey: strin
   return true;
 };
 
+/** A task whose autopilot lane closed at least the follow-up window ago while the task is still not done (autopilot-tick.ts unfinishedLine). */
+export type UnfinishedAttempt = {
+  readonly taskId: number; readonly laneKey: string; readonly attempt: number; readonly outcome: "done" | "failed";
+  readonly mark: string | undefined; readonly status: ToodoTask["status"];
+};
+
+/**
+ * Each task's latest launch attempt whose lane closed (it has an outcome) at least `afterMs` before `now` (its last
+ * update), with its lane key no open lane, no newer attempt and no re-arm covering it: the candidates of unfinishedAttempts.
+ */
+export const closedAttempts = (rows: readonly Operation[], openLanes: ReadonlySet<string>, now: number, afterMs: number): Operation[] => {
+  const latest = new Map<string, Operation>();
+  for (const op of rows) {
+    if (op.action !== LAUNCH_ACTION) continue;
+    const prev = latest.get(op.lane);
+    if (!prev || Number(op.target) > Number(prev.target)) latest.set(op.lane, op);
+  }
+  return [...latest.values()].filter((op) => {
+    const key = laneKeyOf(op);
+    const outcome = outcomeOf(op);
+    return (outcome === "done" || outcome === "failed") && key !== undefined && !openLanes.has(key) && now - op.updatedAt >= afterMs &&
+      Number(op.target) > rearmedThrough(rows, Number(op.lane.slice("toodo:".length)));
+  });
+};
+
+/** The closedAttempts whose Toodo task (in `tasks`) is not done and not on a wait the owner set; a task missing from `tasks` is skipped. */
+export const unfinishedAttempts = (
+  rows: readonly Operation[], tasks: ReadonlyMap<number, ToodoTask>, openLanes: ReadonlySet<string>, now: number, afterMs: number,
+): UnfinishedAttempt[] =>
+  closedAttempts(rows, openLanes, now, afterMs).flatMap((op) => {
+    const taskId = Number(op.lane.slice("toodo:".length));
+    const task = tasks.get(taskId);
+    if (!task || task.status === "done" || task.wait !== null) return [];
+    return [{ taskId, laneKey: laneKeyOf(op)!, attempt: Number(op.target), outcome: outcomeOf(op) as "done" | "failed", mark: toodoMarkOf(op), status: task.status }];
+  });
+
 /**
  * The ledger of `taskId`. With its Toodo `task`, the latest attempt is covered when it failed and the task's contract
  * changed since its reservation (below AUTO_RETRY_LIMIT attempts since the re-arm; this wins over the supervisor's own

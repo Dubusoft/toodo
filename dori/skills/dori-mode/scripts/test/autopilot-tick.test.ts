@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 
 import type { CandidatesReport, Verdict } from "../src/autopilot.ts";
+import type { UnfinishedAttempt } from "../src/autopilot.ts";
 import { AUTOPILOT_KICK_MAX_MS, AUTOPILOT_KICK_QUIET_MS, AUTOPILOT_RENOTIFY_MS, AutopilotTick } from "../src/autopilot-tick.ts";
 
 const T0 = Date.parse("2026-01-01T12:00:00.000Z");
@@ -304,6 +305,33 @@ test("resumeLanes runs on every due pass, even paused or with the executor off, 
   await tick.tick();
   expect(resumed).toBe(3);
   expect(logs).toEqual(["AUTOPILOT_RESUME_LANES_ERROR toodo down"]);
+});
+
+test("an unfinished task is journaled AUTOPILOT_TASK_UNFINISHED once per lane, even paused, and a throwing unfinished dep is logged once and judging goes on", async () => {
+  const failed: UnfinishedAttempt = { taskId: 12, laneKey: "ap-12-1", attempt: 1, outcome: "failed", mark: "blocked", status: "planned" };
+  const done: UnfinishedAttempt = { taskId: 13, laneKey: "ap-13-2", attempt: 2, outcome: "done", mark: undefined, status: "in_review" };
+  let next: readonly UnfinishedAttempt[] | Error = [failed, done];
+  const journal = new Map<string, string>();
+  const logs: string[] = [];
+  let judged = 0;
+  let now = T0;
+  const tick = new AutopilotTick({
+    tickMs: () => AUTOPILOT_TICK_MS, judge: async () => { judged++; return report([], 1, true); }, now: () => now,
+    enqueue: (id, line) => { if (!journal.has(id)) journal.set(id, line); }, log: (line) => { logs.push(line); },
+    unfinished: async () => { if (next instanceof Error) throw next; return next; },
+  });
+  await tick.tick();
+  expect([...journal]).toEqual([
+    ["autopilot-unfinished:ap-12-1", "AUTOPILOT_TASK_UNFINISHED #12 lane=ap-12-1 attempt=1 outcome=failed toodo=blocked status=planned: tell the owner what failed and leave the task to them; re-arm only on the owner's word (dori autopilot rearm 12), or conclude it (conclude_task) if the owner drops it"],
+    ["autopilot-unfinished:ap-13-2", "AUTOPILOT_TASK_UNFINISHED #13 lane=ap-13-2 attempt=2 outcome=done toodo=none status=in_review: complete toodo task #13 with the PR and merge SHA (complete_task), or tell the owner why it stays open"],
+  ]);
+  next = new Error("toodo down");
+  now = T0 + AUTOPILOT_TICK_MS;
+  await tick.tick();
+  now = T0 + 2 * AUTOPILOT_TICK_MS;
+  await tick.tick();
+  expect(judged).toBe(3);
+  expect(logs).toEqual(["AUTOPILOT_UNFINISHED_ERROR toodo down"]);
 });
 
 test("the tick period is the configured tickMs", async () => {

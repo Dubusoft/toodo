@@ -381,8 +381,8 @@ test("rearm on the owner's word lets a settled task reserve attempt n+1; refused
   expect(await h.run("rearm", "12")).toEqual({ code: 1, out: [], err: ["AUTOPILOT_REARM_REFUSED #12 lane-live: an attempt is still running"] });
   await h.run("launch", "12", "--failed");
   expect((await h.run("launch", "12")).err).toEqual(["AUTOPILOT_LAUNCH_REFUSED #12 REFUSE already-attempted"]);
-  expect(await h.run("rearm", "12", "--note", "owner: run it again")).toEqual({ code: 0, out: ["AUTOPILOT_REARMED #12 through=1 next=ap-12-2"], err: [] });
-  expect(await h.run("rearm", "12")).toEqual({ code: 0, out: ["AUTOPILOT_REARMED #12 through=1 next=ap-12-2 (already)"], err: [] });
+  expect(await h.run("rearm", "12", "--note", "owner: run it again")).toEqual({ code: 0, out: ["AUTOPILOT_REARMED #12 through=1 next=ap-12-2", "AUTOPILOT_REARM_CANDIDATE #12 LAUNCH: attempt 2 launches on the next autopilot pass"], err: [] });
+  expect(await h.run("rearm", "12")).toEqual({ code: 0, out: ["AUTOPILOT_REARMED #12 through=1 next=ap-12-2 (already)", "AUTOPILOT_REARM_CANDIDATE #12 LAUNCH: attempt 2 launches on the next autopilot pass"], err: [] });
   expect(await h.run("rearm", "13")).toEqual({ code: 1, out: [], err: ["AUTOPILOT_REARM_NOTHING #13: no launch attempt to re-arm"] });
   expect(await h.run("launch", "12")).toEqual({ code: 0, out: ["AUTOPILOT_RESERVED #12 lane=ap-12-2 attempt=2"], err: [] });
   expect(rows().map((r) => [r[0], r[1], r[3]])).toEqual([
@@ -393,18 +393,42 @@ test("rearm on the owner's word lets a settled task reserve attempt n+1; refused
   expect(await h.run("rearm", "12", "--tasks", "1")).toMatchObject({ code: 2 });
 });
 
-test("rearm warns on err when Toodo does not show the task planned; a waiting, missing or unreadable task is told apart", async () => {
-  const setup = harness([task(12), task(13), task(14), task(15)]);
-  for (const id of ["12", "13", "14", "15"]) { await setup.run("launch", id); await setup.run("launch", id, "--failed"); }
-  const rearmed = (id: number) => [`AUTOPILOT_REARMED #${id} through=1 next=ap-${id}-2`];
+test("rearm judges the task after re-arming: LAUNCH and HOLD print to out, REFUSE to err with the fix, unreadable is UNCHECKED", async () => {
+  const ids = [12, 13, 14, 15, 16, 17];
+  const setup = harness(ids.map((id) => task(id)));
+  for (const id of ids) { await setup.run("launch", String(id)); await setup.run("launch", String(id), "--failed"); }
+  const rearmed = (id: number) => `AUTOPILOT_REARMED #${id} through=1 next=ap-${id}-2`;
   const notPlanned = "Toodo does not show the task planned, so it will not launch; pause it in Toodo (pause_task) to let attempt 2 run";
   const wait = { until: T0 + 3_600_000, status: "in_progress" };
-  const h = harness([task(12, { status: "in_progress" }), task(13, { status: "in_progress", wait }), task(15)]);
-  expect(await h.run("rearm", "12")).toEqual({ code: 0, out: rearmed(12), err: [`AUTOPILOT_REARM_NOT_PLANNED #12 status=in_progress: ${notPlanned}`] });
-  expect(await h.run("rearm", "13")).toEqual({ code: 0, out: rearmed(13), err: [] });
-  expect(await h.run("rearm", "14")).toEqual({ code: 0, out: rearmed(14), err: ["AUTOPILOT_REARM_NOT_PLANNED #14 task-missing"] });
-  expect(await h.run("rearm", "15")).toEqual({ code: 0, out: rearmed(15), err: [] });
+  const h = harness([task(12, { status: "in_progress" }), task(13, { status: "in_progress", wait }), task(15), task(16, { criteria: [] }), task(17, { dependsOn: [18] }), task(18)]);
+  expect(await h.run("rearm", "12")).toEqual({ code: 0, out: [rearmed(12)], err: [`AUTOPILOT_REARM_NOT_CANDIDATE #12 REFUSE not-planned: ${notPlanned}, then run dori autopilot rearm 12 again to see the verdict`] });
+  expect(await h.run("rearm", "13")).toEqual({ code: 0, out: [rearmed(13), "AUTOPILOT_REARM_HELD #13 HOLD waiting: the task's wait has not ended (end_wait in Toodo, or it ends at its time); attempt 2 launches on its own once the hold clears"], err: [] });
+  expect(await h.run("rearm", "14")).toEqual({ code: 0, out: [rearmed(14)], err: ["AUTOPILOT_REARM_NOT_CANDIDATE #14 REFUSE task-missing: Toodo has no task with this id; check the id, then run dori autopilot rearm 14 again to see the verdict"] });
+  expect(await h.run("rearm", "15")).toEqual({ code: 0, out: [rearmed(15), "AUTOPILOT_REARM_CANDIDATE #15 LAUNCH: attempt 2 launches on the next autopilot pass"], err: [] });
+  const refused = await h.run("rearm", "16");
+  expect(refused.out).toEqual([rearmed(16)]);
+  expect(refused.err).toHaveLength(1);
+  expect(refused.err[0]).toStartWith("AUTOPILOT_REARM_NOT_CANDIDATE #16 REFUSE criteria-missing: ");
+  expect(refused.err[0]).toEndWith(", then run dori autopilot rearm 16 again to see the verdict");
+  const open = await h.run("rearm", "17");
+  expect(open.err).toEqual(["AUTOPILOT_REARM_NOT_CANDIDATE #17 REFUSE prerequisite-open: complete the prerequisites first (or remove_dependency), then run dori autopilot rearm 17 again to see the verdict"]);
   expect(await harness("unreadable").run("rearm", "12")).toEqual({ code: 0, out: [`AUTOPILOT_REARMED #12 through=1 next=ap-12-2 (already)`], err: ["AUTOPILOT_REARM_UNCHECKED #12 toodo-server list_tasks answered HTTP 401"] });
+});
+
+test("rearm releases the launch lock before it judges the task", async () => {
+  const setup = harness([task(12)]);
+  await setup.run("launch", "12");
+  await setup.run("launch", "12", "--failed");
+  let held = 0;
+  const locked = harness([task(12)], { ok: true }, T0 + 60_000, new Set(), undefined, undefined, undefined, async () => {
+    const release = await acquireStateLock(join(dir, "autopilot-launch.lock.sqlite"));
+    held++;
+    return () => { held--; release(); };
+  });
+  const result = await locked.run("rearm", "12");
+  expect(result.out.at(-1)).toStartWith("AUTOPILOT_REARM_CANDIDATE #12 LAUNCH");
+  expect(held).toBe(0);
+  expect(locked.probes.quota).toBe(1);
 });
 
 test("another task's pending reservation takes a host slot; launch order and a held host refuse too", async () => {
