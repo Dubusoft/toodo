@@ -65,7 +65,7 @@ test("a task's latest pause comes from its milestones and its latest wait from t
     ],
   };
   const client = new ToodoClient({ url: "http://toodo.test", tokenFile }, { fetch: async () => json(200, [body]) });
-  expect(await client.tasksByIds([12])).toEqual([task(12, { pausedAt: 300, waitSetAt: 400 })]);
+  expect(await client.tasksByIds([12])).toEqual([task(12, { pausedAt: 300, waitSetAt: 400, notes: body.notes.map(({ kind, body: text }) => ({ kind, body: text })) })]);
   const bad = new ToodoClient({ url: "http://toodo.test", tokenFile }, { fetch: async () => json(200, [{ ...body, milestones: { pausedAt: "soon" } }]) });
   await expect(bad.tasksByIds([12])).rejects.toThrow("unreadable milestones.pausedAt (#12)");
 });

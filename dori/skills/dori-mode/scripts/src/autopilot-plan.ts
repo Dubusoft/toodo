@@ -339,7 +339,8 @@ const bullet = (text: string): string => `- ${text.trim().replace(/\n/g, "\n  ")
 
 /**
  * The lane brief for a ready contract: the task's title and description as written, its criteria, dependencies,
- * other refs, the workspace guidelines, and the execution contract. `dori launch` appends the lane footer (reporting,
+ * other refs, its decision notes (an owner decision answered before the lane starts), the workspace guidelines, and the
+ * execution contract. `dori launch` appends the lane footer (reporting,
  * Done, worktree rules, or for a conversation lane a pointer to the lane skill that holds them), so the brief does not
  * repeat it. `mergeBase` is the configured one and `ownBase`
  * the repo's own base: a contract on the repo's default branch (a repo without the merge base), one on a feature base
@@ -364,6 +365,8 @@ export const renderBrief = (
     return !isContractKey(key) && !r.startsWith(APPROVED_PREFIX);
   });
   if (other.length > 0) out.push("", "## 참조", ...other.map(bullet));
+  const decisions = (task.notes ?? []).filter((n) => n.kind === "decision");
+  if (decisions.length > 0) out.push("", "## 결정", ...decisions.map((n) => bullet(n.body)));
   const rules = contract.guidelines.guidelines.filter((g) => g.kind === "rule");
   const memories = contract.guidelines.guidelines.filter((g) => g.kind === "memory");
   if (rules.length + memories.length > 0) {

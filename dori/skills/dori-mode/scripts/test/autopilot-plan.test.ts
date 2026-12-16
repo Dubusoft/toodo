@@ -396,6 +396,16 @@ test("a task lane's flags and done: ref win over the derived contract, and autop
   expect(reasons(lanePlan(task(64, { refs: ["done:just do it"] })))).toEqual(["ref-invalid"]);
 });
 
+test("the brief carries the task's decision notes, and a new note leaves the contract version alone", () => {
+  const base = task(66);
+  const noted = task(66, { notes: [{ kind: "progress", body: "progress body" }, { kind: "decision", body: "Owner decision d1: pick A" }] });
+  const brief = ready(plan(noted)).brief;
+  expect(brief).toContain("## 결정\n- Owner decision d1: pick A");
+  expect(brief).not.toContain("progress body");
+  expect(ready(plan(base)).brief).not.toContain("## 결정");
+  expect(contractVersion(noted)).toBe(contractVersion(base));
+});
+
 test("the new contract refs are part of the contract version", () => {
   const base = task(65, { refs: ["owner:discord:c/m"] });
   for (const ref of ["issue:acme/app#1", "done:closed acme/app#1", "autoClose:machine", "deliverable:report"]) {
