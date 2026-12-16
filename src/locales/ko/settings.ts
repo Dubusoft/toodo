@@ -653,9 +653,12 @@ export const settings: Partial<Messages["settings"]> = {
     back: "돌아가기",
     accounts: "AI 로그인",
     accountsOf: (machine: string) => `${machine}의 AI 프로바이더 로그인`,
-    noneSignedIn: "이 컴퓨터에는 로그인한 AI 계정이 아직 없습니다. 하나 이상 로그인해야 에이전트가 일할 수 있습니다.",
+    noneSignedIn:
+      "이 컴퓨터에는 로그인한 AI 계정이 아직 없습니다. 하나 이상 로그인해야 에이전트가 일할 수 있습니다. Claude Pro/Max나 ChatGPT Plus/Pro처럼 이미 쓰는 구독으로 로그인하세요.",
     allProviders: (count: number) => `전체 AI 프로바이더 (${count})`,
     otherProvidersOf: (machine: string) => `${machine}의 다른 프로바이더`,
+    apiKeys: (count: number) => `API 키 (${count})`,
+    apiKeysOf: (machine: string) => `${machine}의 API 키 프로바이더`,
     authTypes: { oauth: "로그인", api_key: "API 키" },
     signedIn: (accounts: number | null) => (accounts !== null && accounts > 1 ? `로그인됨 (계정 ${accounts}개)` : "로그인됨"),
     fromEnvironment: (name: string | null) => (name ? `${name}로 설정됨` : "환경 변수로 설정됨"),
@@ -667,6 +670,8 @@ export const settings: Partial<Messages["settings"]> = {
     signInAgain: (provider: string) => `${provider} 다시 로그인`,
     enterKey: (provider: string) => `${provider} API 키 입력`,
     replaceKey: (provider: string) => `${provider} API 키 바꾸기`,
+    continueSignIn: (provider: string) => `${provider} 로그인 이어서 하기`,
+    actions: { signIn: "로그인", signInAgain: "다시 로그인", enterKey: "키 입력", replaceKey: "키 바꾸기", continueSignIn: "로그인 이어서 하기" },
     keyReplacesOAuth: "프로바이더마다 한 가지 로그인만 둡니다. 키를 넣으면 이 프로바이더의 로그인을 대신합니다(먼저 백업합니다).",
     blocked: {
       "device-code-hidden":

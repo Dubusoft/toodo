@@ -1,6 +1,7 @@
 import { type FormEvent, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Badge } from "@astryxdesign/core/Badge";
+import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { InternationalizationProvider } from "@astryxdesign/core/i18n";
@@ -10,6 +11,7 @@ import { Button } from "@/components/button";
 import { type ChoiceOption, ConfigEntryRow } from "@/components/dori-config-panel";
 import { JobCard, JobConfirm } from "@/components/job-controls";
 import { MachineStateIcon } from "@/components/machine-state";
+import { useCloseOnBack } from "@/lib/close-on-back";
 import { DORI_THINKING_LEVELS } from "@/lib/dori-config";
 import { fill, useI18n, useMessages } from "@/lib/i18n";
 import {
@@ -25,6 +27,7 @@ import {
   type RunnerConfigView,
   type SignInPrompt,
 } from "@/lib/machines";
+import { useNarrow } from "@/lib/narrow";
 import type { Messages } from "@/locales/en";
 import {
   useMachineJobAction,
@@ -126,14 +129,18 @@ function accountState(account: MachineAccount, t: Texts): string {
 /**
  * One provider omo signs in on a machine: how it signs in, whether it is signed in, and the
  * sign-in (or API key) that signs it in there; a provider omo cannot sign in from here says why.
+ * The button names its action alone, the row the provider; a sign-in it starts, or one already
+ * running for it (`running`), shows in the sign-in dialog (`onShow`).
  */
-function AccountRow({ machine, account, replacesOAuth, busy, t }: {
-  machine: string; account: MachineAccount; replacesOAuth: boolean; busy: boolean; t: Texts;
+function AccountRow({ machine, account, replacesOAuth, busy, running, onShow, t }: {
+  machine: string; account: MachineAccount; replacesOAuth: boolean; busy: boolean; running: MachineJob | undefined;
+  onShow: (job: MachineJob) => void; t: Texts;
 }) {
   const action = useMachineJobAction();
   const { name, authType, configured } = account;
   const rejected = account.needsSignIn ?? [];
-  const label = authType === "api_key" ? (configured ? t.replaceKey(name) : t.enterKey(name)) : configured ? t.signInAgain(name) : t.signIn(name);
+  const kind = authType === "api_key" ? (configured ? "replaceKey" : "enterKey") : configured ? "signInAgain" : "signIn";
+  const label = running ? t.continueSignIn(name) : t[kind](name);
   return (
     <li aria-label={`${name} (${t.authTypes[authType]})`} className="flex flex-col gap-1">
       <div className="flex flex-wrap items-center gap-2">
@@ -146,11 +153,14 @@ function AccountRow({ machine, account, replacesOAuth, busy, t }: {
             size="sm"
             variant="secondary"
             label={label}
-            // Labels wrap rather than cut, so the provider and the action both stay readable on a phone.
-            className="h-auto min-h-6 py-1 text-left break-words-keep pointer-coarse:min-h-11 [&_*]:whitespace-normal"
-            isDisabled={busy || action.isPending}
-            onClick={() => action.mutate({ op: "login", machine, provider: account.id, authType })}
-          />
+            className="pointer-coarse:min-h-11"
+            isDisabled={running ? false : busy || action.isPending}
+            onClick={() => running
+              ? onShow(running)
+              : action.mutate({ op: "login", machine, provider: account.id, authType }, { onSuccess: onShow })}
+          >
+            {running ? t.actions.continueSignIn : t.actions[kind]}
+          </Button>
         )}
       </div>
       {configured && rejected.length > 0 && <p role="alert" className="break-words text-destructive">{t.signInRejected(rejected.join(", "))}</p>}
@@ -162,14 +172,46 @@ function AccountRow({ machine, account, replacesOAuth, busy, t }: {
 }
 
 /**
+ * The sign-in a provider's button started, over the page it was started from, so what it asks shows where it was
+ * asked for: the provider's page to open, the code, address or key to send back, the sign-in's progress and log, and
+ * that it is signed in once it is. Closing it leaves a running sign-in running; its row's Continue opens it again.
+ */
+function SignInDialog({ job, onClose, t }: { job: MachineJob; onClose: () => void; t: Texts }) {
+  const narrow = useNarrow();
+  useCloseOnBack(true, onClose);
+  return (
+    <Dialog
+      isOpen
+      onOpenChange={(open) => !open && onClose()}
+      purpose="form"
+      variant={narrow ? "fullscreen" : "standard"}
+      width={560}
+      maxHeight="min(40rem, calc(100dvh - 4rem))"
+    >
+      {/* The job's card under it names the provider. */}
+      <DialogHeader title={t.accounts} onOpenChange={(open) => !open && onClose()} />
+      <ul className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-3 text-sm break-words-keep">
+        <MachineJobCard job={job} t={t} />
+      </ul>
+    </Dialog>
+  );
+}
+
+/**
  * The providers omo signs in on a machine. What needs the owner is in the open: that the sign-ins are unknown, that
  * none is signed in, or a sign-in omo can no longer use, with its Sign in again button. Every other provider, signed
- * in or not, is in one disclosure, open only while none is signed in.
+ * in or not, is in one disclosure, open only while none is signed in: the signed-in ones, then the sign-ins (the
+ * subscriptions), then the API keys, folded on their own since few use one. A sign-in started here, or continued from
+ * its row, shows in a dialog over the list, followed in `jobs`.
  */
-export function AgentAccounts({ row, busy, t }: { row: MachineRow; busy: boolean; t: Texts }) {
+export function AgentAccounts({ row, jobs, busy, t }: { row: MachineRow; jobs: readonly MachineJob[]; busy: boolean; t: Texts }) {
+  const [shown, setShown] = useState<MachineJob | null>(null);
   const accounts = row.accounts;
   if (accounts === null) return <p className="text-muted-foreground">{t.loginsUnknown}</p>;
   const oauthSignedIn = new Set(accounts.filter((a) => a.authType === "oauth" && a.configured).map((a) => a.id));
+  const running = (account: MachineAccount) => jobs.find((job) =>
+    job.kind === "login" && job.state === "running" && job.machine === row.label
+    && job.provider?.id === account.id && job.provider.authType === account.authType);
   const item = (account: MachineAccount) => (
     <AccountRow
       key={accountKey(account)}
@@ -177,14 +219,18 @@ export function AgentAccounts({ row, busy, t }: { row: MachineRow; busy: boolean
       account={account}
       replacesOAuth={account.authType === "api_key" && oauthSignedIn.has(account.id)}
       busy={busy}
+      running={running(account)}
+      onShow={setShown}
       t={t}
     />
   );
   const rejected = accounts.filter((a) => a.configured && (a.needsSignIn?.length ?? 0) > 0);
   const signedIn = accounts.filter((a) => a.configured && !rejected.includes(a));
-  const others = accounts.filter((a) => !a.configured);
+  const signIns = accounts.filter((a) => !a.configured && a.authType === "oauth");
+  const keys = accounts.filter((a) => !a.configured && a.authType === "api_key");
   const noneSignedIn = signedIn.length === 0 && rejected.length === 0;
   const signInAttention = noneSignedIn || rejected.length > 0;
+  const name = machineName(row, t);
   return (
     <div className="flex flex-col gap-2">
       {signInAttention && <span className="text-muted-foreground">{t.accounts}</span>}
@@ -194,11 +240,18 @@ export function AgentAccounts({ row, busy, t }: { row: MachineRow; busy: boolean
         <details open={noneSignedIn}>
           <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.allProviders(accounts.length)}</summary>
           <div className="flex flex-col gap-2 pt-2">
-            {signedIn.length > 0 && <ul aria-label={t.accountsOf(machineName(row, t))} className="flex flex-col gap-2">{signedIn.map(item)}</ul>}
-            {others.length > 0 && <ul aria-label={t.otherProvidersOf(machineName(row, t))} className="flex flex-col gap-2">{others.map(item)}</ul>}
+            {signedIn.length > 0 && <ul aria-label={t.accountsOf(name)} className="flex flex-col gap-2">{signedIn.map(item)}</ul>}
+            {signIns.length > 0 && <ul aria-label={t.otherProvidersOf(name)} className="flex flex-col gap-2">{signIns.map(item)}</ul>}
+            {keys.length > 0 && (
+              <details>
+                <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.apiKeys(keys.length)}</summary>
+                <ul aria-label={t.apiKeysOf(name)} className="flex flex-col gap-2 pt-2">{keys.map(item)}</ul>
+              </details>
+            )}
           </div>
         </details>
       )}
+      {shown && <SignInDialog job={jobs.find((job) => job.id === shown.id) ?? shown} onClose={() => setShown(null)} t={t} />}
     </div>
   );
 }
@@ -476,7 +529,7 @@ function MachineCard({ row, jobs, t }: { row: MachineRow; jobs: readonly Machine
           {tools && row.jobsUnavailable !== null && <p className="text-muted-foreground">{t.jobsUnavailable[row.jobsUnavailable]}</p>}
         </div>
       )}
-      {tools?.omo != null && runsJobs && <AgentAccounts row={row} busy={busy("omo")} t={t} />}
+      {tools?.omo != null && runsJobs && <AgentAccounts row={row} jobs={jobs} busy={busy("omo")} t={t} />}
       {row.omo && <OmoModelsDetails row={row} t={t} />}
       {hasDetails && (
         <details>
