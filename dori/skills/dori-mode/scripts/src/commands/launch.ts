@@ -28,6 +28,7 @@ export const launchCommand: CliCommand = {
     "share-thread": { type: "boolean" },
     "allow-repo-mismatch": { type: "boolean" },
     sandbox: { type: "boolean" },
+    force: { type: "boolean" },
   },
   ownFlags: true,
   run: async ({ config, deps, flags, key, opt }) => {
@@ -59,6 +60,7 @@ export const launchCommand: CliCommand = {
     const { taskLaunch } = await import("../task-launch.ts");
     const prepared = await taskLaunch(deps, {
       key: key ?? "", task, title: opt("title"), done: opt("done"), ...(mode ? { mode: mode as LaneMode } : {}), model: opt("model"), machine: opt("machine"),
+      force: Boolean(flags.values.force),
     });
     const input: TaskLaunch = { ...prepared.launch, thread: opt("thread"), cwd: opt("cwd"), shareThread: Boolean(flags.values["share-thread"]), allowRepoMismatch: Boolean(flags.values["allow-repo-mismatch"]), ...(sandbox === undefined ? {} : { sandbox }), ...(grants.length ? { grants } : {}) };
     const flagWorktree = opt("worktree");

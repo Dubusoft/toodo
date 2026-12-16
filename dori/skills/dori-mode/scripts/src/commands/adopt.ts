@@ -26,7 +26,8 @@ export const adoptCommand: CliCommand = {
     await needSupervisor();
     const { taskLaunch } = await import("../task-launch.ts");
     const { startLaneTask } = await import("../lane-toodo.ts");
-    const prepared = await taskLaunch(deps, { key: key ?? "", task, title: opt("title"), done: opt("done"), machine: opt("machine") });
+    // Adopt registers an agent that already runs, so the launch-time refusals (wait, autopilot executor) do not apply.
+    const prepared = await taskLaunch(deps, { key: key ?? "", task, title: opt("title"), done: opt("done"), machine: opt("machine"), force: true });
     const input = {
       ...prepared.launch, pane, cwd: opt("cwd"), thread: opt("thread"),
       shareThread: Boolean(flags.values["share-thread"]), allowRepoMismatch: Boolean(flags.values["allow-repo-mismatch"]),
