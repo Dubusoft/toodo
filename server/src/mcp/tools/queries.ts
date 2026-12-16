@@ -230,6 +230,15 @@ export function describeLinks(links: readonly TaskLink[]): string {
     .join(", ");
 }
 
+/** The warning for an `in_progress` task that adding the prerequisites `added` paused: nothing
+ * resumes it, and prerequisites with no real ordering reason should be undone. */
+export function pauseWarning(details: TaskDetails, added: readonly number[]): string {
+  const id = details.task.id;
+  const blockers = details.blockedBy;
+  const blocking = added.filter((prerequisite) => blockers.some((link) => link.id === prerequisite));
+  return `task ${id} was in_progress and is now paused (planned) until ${describeLinks(blockers)} ${blockers.length === 1 ? "is" : "are"} done; nothing resumes it on its own: call resume_task {"id": ${id}} once they are done. If task ${id} does not need their result (e.g. sibling tasks of one request ordered only to run them one by one), undo this with remove_dependency {"task_id": ${id}, "depends_on": [${blocking.join(", ")}]}, link them with add_related instead, and call resume_task {"id": ${id}}.`;
+}
+
 /** What a dependency change means for `details`' task and what to do next. */
 export function dependencyMessage(details: TaskDetails, paused: boolean): string {
   const { task } = details;
