@@ -143,7 +143,7 @@ export const USAGE = `dori <command> [options]
   report ack <id>                      inside a lane: confirm a supervisor message to this lane by its ID (CI follow-up, done-claim notice, objection)
   inbox take [--max-bytes N] [--peek]  the lead's read path: delivered events past the take cursor as id<TAB>line, whole lines
                                        up to N bytes (INBOX_MORE <lines> <bytes> when more wait, INBOX_EMPTY when none); writes a take receipt
-  reported <key> --text SUBJECT --owner TEXT|none --next TEXT|none [--next-by lead|lane|auto] [--reason TEXT] [--what TEXT --how TEXT --result TEXT] [--link URL]... [--title] [--note TEXT]
+  reported <key> --text SUBJECT --owner TEXT|none --next TEXT|none [--next-by lead|lane|auto] [--reason TEXT] [--what TEXT --how TEXT --result TEXT] [--follow-up "WHAT | WHY"]...|none [--link URL]... [--title] [--note TEXT]
                                        post a lane's outcome to the owner in its Toodo task thread as one checked post: SUBJECT first with the
                                        state read from the lane's records (PR, merge, task), then the summary lines (what was done, how, the
                                        conclusion: --what/--how/--result all three or none; none uses the lane's summary.md when it passes),
@@ -152,7 +152,11 @@ export const USAGE = `dori <command> [options]
                                        (REPORT_REFUSED, nothing posted); a duplicate fact is REPORT_DUPLICATE_FACT; a result or done claim
                                        writes a receipt (REPORTED_RECORDED). An already written receipt is REPORTED_ALREADY_RECORDED;
                                        a post with no receipt is REPORTED_POSTED_NO_RECEIPT. An open obligation sends urgent UNREPORTED
-                                       <key> after reportTimeoutMin
+                                       <key> after reportTimeoutMin; --follow-up lists up to 3 suggested follow-up tasks (none: no
+                                       suggestions; default: the lane's summary.md follow-up: lines) and prints FOLLOW_UPS_OFFERED <key> <n>
+  summary [--workspace ID] [--days N] [--json]
+                                       lead-only, read-only: one block per project of tasks in progress, in review, done in the last N days
+                                       (default 7), blocked, and the owner's open decisions; send each block as its own message
   resolved <eventId> [...] [--note TEXT] the lead's receipt that it decided a decision event (a lane question or blocked report, LANE_NOT_DONE,
                                        WAIT_*, DEAD_PANE; config resolveKinds); without it urgent UNRESOLVED <eventId> after resolveTimeoutMin;
                                        inbox take marks such lines [resolve]; a known event that opens none prints

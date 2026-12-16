@@ -96,3 +96,16 @@ Clean means the snapshot reads `checks=green conflict=no sig=ok` with nothing UN
 A failed auto post is urgent `LANE_AUTO_REPORT_FAILED <key>`, followed by the usual `LANE_DONE_CLAIMED`: report that lane yourself. Taking the event is not reporting it: run `dori reported <key> --text "<what changes for the owner>" --owner "<their step>|none" --next "<the next step>|none"` (optionally `--reason`, `--link`, `--next-by`, `--note`); a refused text prints `REPORT_REFUSED` with the problems and an example, and records nothing.
 That report and the supervisor's auto report both carry the lane's review files (the images, GIFs and short videos it left in DORI_LANE_OUT) as attachments, so don't upload them yourself; nothing else it left is attached or named (report.md and not-adopted.md are the report text, and secrets, data and hand-off files stay in its research directory for you). Apart from those auto reports, the supervisor never posts the report for you. A finished lane still unreported after `reportTimeoutMin` (default 5) comes back as urgent `UNREPORTED <key> ...`, again with backoff until you record it; `dori inbox take` and `dori status` list every one still owed, and they go with you into a cold restart.
 `UNREPORTED` also fires right after the turn of yours that received the outcome ends without a report, without waiting for `reportTimeoutMin`. An unreported lane keeps you pushed and, while idle, can get you restarted like an untaken urgent event. A lane whose task carries the `autoClose:machine` ref owes no report; the supervisor's line is its only notice.
+
+### Follow-up suggestions
+
+A lane may end its `summary.md` with up to three `follow-up: <the work> | <why it is worth doing>` lines, in the owner's language. Lines that fail the post checks are dropped and logged as `LANE_FOLLOW_UPS_SKIPPED <key>: <why>`; the summary itself is unaffected. Every result post for the lane (the auto report, the merge, report and not-adopted follow-ups, and `dori reported`) lists the remaining suggestions under their own heading, after the to-do lines and before the links. `dori reported --follow-up "WHAT | WHY"` (repeatable) gives them yourself, and `--follow-up none` posts none.
+
+The supervisor's fact line then ends with ` follow-ups=<n>` (`MERGE_FACT`, `TOODO_TASK_COMPLETED`, `TOODO_TASK_NOT_ADOPTED`), and `dori reported` prints `FOLLOW_UPS_OFFERED <key> <n>`. Either one means the owner hasn't approved anything yet. Open one card per suggestion as `references/messaging.md`, Follow-up cards, describes. When a card closes on "create it":
+
+1. Call `current_task` with ref `decision:<id>`. If a task comes back, it already exists, so stop here.
+2. Call `create_task` in the source task's workspace. Write `## Purpose` from the suggestion and `## Background` from its reason plus the source task `#N`. Give it one manual criterion and the ref `decision:<id>`, and leave autopilot off: a follow-up is never marked by inheritance (`references/autopilot.md`).
+3. Call `add_related` between the new task and the source task.
+4. Post one fact with `dori reported <key>` saying the task was created.
+
+A card closed on "skip" needs nothing more.

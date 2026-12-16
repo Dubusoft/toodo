@@ -26,7 +26,7 @@ import { isToodoRef, parseToodoRef, supervisorToodoChat, TOODO_CHAT_POLL_MS, TOO
 import { supervisorToodoSticky, TOODO_STICKY_WAKE_EVENTS } from "./messenger/toodo-sticky.ts";
 import { autoReportPoster } from "./auto-report.ts";
 import { handOverLegacyOwnerMessages } from "./lane-thread-inbound.ts";
-import { appendOwnerPost, attachLaneOutput, laneSummary, resumeWaitingLaneTasks, settleOwnerPostReceipts } from "./lane-toodo.ts";
+import { appendOwnerPost, attachLaneOutput, laneFollowUps, laneSummary, resumeWaitingLaneTasks, settleOwnerPostReceipts } from "./lane-toodo.ts";
 import { remindOwnerDecisions, routeToodoOwnerMessage, toodoDecisionTick } from "./decision-toodo-cards.ts";
 import type { LaneThreadRouting } from "./lane-thread-inbound.ts";
 import { OwnerQuestions, questionServer } from "./owner-questions.ts";
@@ -393,6 +393,7 @@ const sweepTask = (p: SweepTaskParts): (() => Promise<void>) => {
     append: (lane, post, anchor) => appendOwnerPost(deps, lane, post, anchor),
     attachReport: (lane) => attachLaneOutput(deps, lane),
     summary: (lane) => laneSummary(deps.config.stateDir, lane.key, deps.config.ownerLanguage, { shas: (lane.claim?.pulls ?? []).map((p) => p.sha) }),
+    followUps: (lane) => laneFollowUps(deps.config.stateDir, lane.key, deps.config.ownerLanguage, { shas: (lane.claim?.pulls ?? []).map((p) => p.sha) }),
   });
   // A clean done claim of a lane config autoReport covers is posted as its report by the supervisor (auto-report.ts).
   const autoReport = autoReportPoster(deps);

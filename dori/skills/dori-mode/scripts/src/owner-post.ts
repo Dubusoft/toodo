@@ -46,6 +46,11 @@ export type NextBy = "lead" | "lane" | "auto";
 /** The three plain lines of a result: what was done, how, and the conclusion with its evidence. */
 export type PostSummary = { readonly what: string; readonly how: string; readonly result: string };
 
+/** One piece of follow-up work the lane suggests: the work and why it is worth doing, one sentence each. */
+export type FollowUp = { readonly what: string; readonly why: string };
+/** The most follow-up suggestions one post carries. */
+export const FOLLOW_UPS_MAX = 3;
+
 export type OwnerPost = {
   /** What changes for the owner: one sentence, or the task's title (`form: "title"`). */
   readonly subject: string;
@@ -61,6 +66,8 @@ export type OwnerPost = {
   readonly next: { readonly by: NextBy; readonly what: string } | null;
   /** What was done, how, and the conclusion: shown right after the first line, each on its own labeled line. */
   readonly summary?: PostSummary;
+  /** Suggested follow-up work, each for the owner to approve as a new task: shown after the to-do lines. */
+  readonly followUps?: readonly FollowUp[];
 };
 
 export const SLOT_MAX = 140;
@@ -71,7 +78,7 @@ export const MAX_LINKS = 3;
 
 export type ProblemCode =
   | "EMPTY" | "MULTILINE" | "TOO_LONG" | "ESCAPED" | "LABEL_FORGED" | "EXEC_DETAIL" | "URL_IN_TEXT" | "BAD_LINK" | "DEPLOY_CLAIM"
-  | "STATE_UNKNOWN";
+  | "STATE_UNKNOWN" | "TOO_MANY";
 export type Problem = { readonly slot: string; readonly code: ProblemCode; readonly detail: string };
 
 /** What the check knows about the lane beyond the text: its key (and other lane keys), and the commits its PRs name. */
@@ -156,7 +163,8 @@ const SUMMARY_KEYS = ["what", "how", "result"] as const;
 /** The renderer's line labels, in every language: a slot holding one would forge a line. */
 const LABELS = [...Object.values(SUMMARY_LABELS).flatMap((l) => SUMMARY_KEYS.map((k) => l[k])), "오너 할 일", "리드 할 일", "작업 담당 할 일", "자동 처리 할 일", "담당 할 일", "결과 보기",
   "オーナーのやること", "リードのやること", "担当のやること", "自動処理", "結果を見る",
-  "负责人待办", "所有者待办", "自动处理", "查看结果", "Owner to do", "Lead to do", "Lane to do", "Automatic", "See the result"];
+  "负责人待办", "所有者待办", "自动处理", "查看结果", "Owner to do", "Lead to do", "Lane to do", "Automatic", "See the result",
+  "후속 작업 제안", "後続作業の提案", "后续工作建议", "Suggested follow-up work"];
 
 /**
  * The leaks a free text Dori posts (an answer, a `dori send`) must not carry: a literal escape, an execution detail the
@@ -203,6 +211,9 @@ export const checkOwnerPost = (post: OwnerPost, ctx: CheckContext = {}): Problem
   if (post.summary !== undefined) {
     for (const k of SUMMARY_KEYS) problems.push(...checkSlot(`summary.${k}`, post.summary[k], ctx, { max: SUMMARY_MAX }));
   }
+  const followUps = post.followUps ?? [];
+  if (followUps.length > FOLLOW_UPS_MAX) problems.push({ slot: "followUps", code: "TOO_MANY", detail: `${followUps.length} suggestions, at most ${FOLLOW_UPS_MAX}` });
+  followUps.forEach((f, i) => problems.push(...checkSlot(`followUp.${i + 1}.what`, f.what, ctx), ...checkSlot(`followUp.${i + 1}.why`, f.why, ctx)));
   for (const link of post.links) if (!/^https:\/\/[^\s<>"]+$/.test(link)) problems.push({ slot: "link", code: "BAD_LINK", detail: `"${link}" is not one https link` });
   return problems;
 };
@@ -225,6 +236,8 @@ type Sentences = {
   readonly links: string;
   readonly more: (n: number) => string;
   readonly kinds: Readonly<Record<StatusKind, string>>;
+  readonly followUps: string;
+  readonly followUp: (n: number, what: string, why: string) => string;
 };
 
 /** The report kinds whose status line is a fixed text. */
@@ -244,6 +257,7 @@ const SENTENCES: Readonly<Record<Language, Sentences>> = {
     owner: "오너", by: { lead: "리드", lane: "작업 담당", auto: "자동 처리" },
     todo: (who, what) => `${who} 할 일: ${what}`, links: "결과 보기", more: (n) => `외 ${n}건`,
     kinds: { progress: "작업 중", milestone: "진행 단계 갱신", blocked: "리드 확인 중", done: "완료 확인 대기" },
+    followUps: "후속 작업 제안", followUp: (n, what, why) => `${n}. ${what} (이유: ${why})`,
   },
   ja: {
     stage: {
@@ -258,6 +272,7 @@ const SENTENCES: Readonly<Record<Language, Sentences>> = {
     owner: "オーナー", by: { lead: "リード", lane: "担当", auto: "自動処理" },
     todo: (who, what) => `${who}のやること: ${what}`, links: "結果を見る", more: (n) => `ほか${n}件`,
     kinds: { progress: "作業中", milestone: "進捗を更新", blocked: "リードが確認中", done: "完了確認待ち" },
+    followUps: "後続作業の提案", followUp: (n, what, why) => `${n}. ${what}（理由: ${why}）`,
   },
   zh: {
     stage: {
@@ -272,6 +287,7 @@ const SENTENCES: Readonly<Record<Language, Sentences>> = {
     owner: "所有者", by: { lead: "负责人", lane: "执行者", auto: "自动处理" },
     todo: (who, what) => `${who}待办: ${what}`, links: "查看结果", more: (n) => `等${n}项`,
     kinds: { progress: "进行中", milestone: "进度已更新", blocked: "负责人确认中", done: "等待完成确认" },
+    followUps: "后续工作建议", followUp: (n, what, why) => `${n}. ${what}（原因：${why}）`,
   },
   en: {
     stage: {
@@ -286,6 +302,7 @@ const SENTENCES: Readonly<Record<Language, Sentences>> = {
     owner: "Owner", by: { lead: "Lead", lane: "Lane", auto: "Automatic" },
     todo: (who, what) => `${who} to do: ${what}`, links: "See the result", more: (n) => `and ${n} more`,
     kinds: { progress: "Working", milestone: "Progress updated", blocked: "Lead is checking", done: "Waiting for completion check" },
+    followUps: "Suggested follow-up work", followUp: (n, what, why) => `${n}. ${what} (why: ${why})`,
   },
 };
 
@@ -335,9 +352,39 @@ export const parseLaneSummary = (
 };
 
 /**
+ * The follow-up suggestions lane `ctx`'s summary.md gives: its `follow-up: <work> | <why>` lines (key in any case, a
+ * list marker allowed), the first FOLLOW_UPS_MAX kept. A line that is malformed, that the public checks refuse, or that
+ * is not written in `language` is dropped, with why in `dropped`. Independent of parseLaneSummary.
+ */
+export const parseLaneFollowUps = (
+  text: string, language: string | undefined, ctx: CheckContext = {},
+): { readonly followUps: FollowUp[]; readonly dropped: string[] } => {
+  const followUps: FollowUp[] = [];
+  const dropped: string[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^\s*(?:[-*+]\s+)?follow-up\s*:(.*)$/i.exec(line);
+    if (!m) continue;
+    const value = (m[1] ?? "").trim();
+    const bar = value.indexOf(" | ");
+    if (bar < 0) {
+      dropped.push(`"${value}" is not <work> | <why>`);
+      continue;
+    }
+    const f: FollowUp = { what: value.slice(0, bar).trim(), why: value.slice(bar + 3).trim() };
+    const problems = [...checkSlot("follow-up.what", f.what, ctx), ...checkSlot("follow-up.why", f.why, ctx)];
+    if (problems.length) dropped.push(problemText(problems));
+    else if (!writtenIn(f.what, language) || !writtenIn(f.why, language)) dropped.push(`"${value}" not written in the owner's language (${factLanguage(language)})`);
+    else if (followUps.length >= FOLLOW_UPS_MAX) dropped.push(`"${value}" is past the first ${FOLLOW_UPS_MAX}`);
+    else followUps.push(f);
+  }
+  return { followUps, dropped };
+};
+
+/**
  * `post` as the owner reads it: the conclusion (subject and state) first, the summary lines (what, how, result) when
  * given, a reason line when given, the owner's to-do line only when the owner has a step, the next owner's to-do line
- * only when there is a next step, then the links. A line whose value would be "nothing" is left out. Call checkOwnerPost first.
+ * only when there is a next step, the suggested follow-up work under its heading when given, then the links. A line
+ * whose value would be "nothing" is left out. Call checkOwnerPost first.
  */
 export const renderOwnerPost = (post: OwnerPost, language: string | undefined): string => {
   const s = SENTENCES[factLanguage(language)];
@@ -354,6 +401,7 @@ export const renderOwnerPost = (post: OwnerPost, language: string | undefined): 
     ...(post.reason ? [post.reason.trim()] : []),
     ...(post.owner?.trim() ? [s.todo(s.owner, post.owner.trim())] : []),
     ...(post.next?.what.trim() ? [s.todo(s.by[post.next.by], post.next.what.trim())] : []),
+    ...(post.followUps?.length ? [`${s.followUps}:`, ...post.followUps.map((f, i) => s.followUp(i + 1, f.what.trim(), f.why.trim()))] : []),
     ...(links.length ? [`${s.links}: ${links.join(" ")}${rest > 0 ? ` ${s.more(rest)}` : ""}`] : []),
   ].join("\n");
 };

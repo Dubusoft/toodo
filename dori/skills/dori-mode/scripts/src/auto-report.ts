@@ -1,6 +1,6 @@
 import { publishedDecisions } from "./decision-obligations.ts";
 import type { FlowDeps } from "./done-flow.ts";
-import { attachLaneOutput, laneOutputFiles, laneSummary, OwnerPostRefused, publishOwnerPost } from "./lane-toodo.ts";
+import { attachLaneOutput, laneFollowUps, laneOutputFiles, laneSummary, OwnerPostRefused, publishOwnerPost } from "./lane-toodo.ts";
 import { openOwnerDecisions } from "./owner-decisions.ts";
 import { type Checks, fixedNext, type OwnerPost, taskSubject } from "./owner-post.ts";
 import type { Claim, Lane } from "./registry.ts";
@@ -32,15 +32,20 @@ export const openAsks = (stateDir: string, lane: string): string[] => [
   ...publishedDecisions(stateDir).filter((item) => item.line?.split(" ")[1] === lane).map((item) => `unresolved event ${item.id}`),
 ];
 
-/** The auto report of `claim`: its PRs open with `checks`, in the owner's language, with the lane's summary lines when given. */
+/**
+ * The auto report of `claim`: its PRs open with `checks`, in the owner's language, with the lane's summary lines and
+ * follow-up suggestions when given.
+ */
 export const autoReportPost = (
   lane: Pick<Lane, "key" | "title" | "task">, claim: Pick<Claim, "pulls">, checks: Checks, language: string | undefined, summary?: OwnerPost["summary"],
+  followUps?: OwnerPost["followUps"],
 ): OwnerPost => ({
   subject: taskSubject(lane, language), form: "title",
   state: { stage: "pr-open", checks, task: "open" },
   links: (claim.pulls ?? []).map((p) => `https://github.com/${p.repo}/pull/${p.number}`),
   owner: null, next: { by: "auto", what: fixedNext("autoMerge", language) },
   ...(summary ? { summary } : {}),
+  ...(followUps?.length ? { followUps } : {}),
 });
 
 /**
@@ -51,9 +56,10 @@ export const autoReportPoster = (deps: Pick<FlowDeps, "config" | "tunables" | "r
   const language = deps.config.ownerLanguage;
   const shas = (claim.pulls ?? []).map((p) => p.sha);
   const summary = laneSummary(deps.config.stateDir, lane.key, language, { shas });
+  const followUps = laneFollowUps(deps.config.stateDir, lane.key, language, { shas });
   let published;
   try {
-    published = await publishOwnerPost(deps, lane, autoReportPost(lane, claim, "passed", language, summary), {
+    published = await publishOwnerPost(deps, lane, autoReportPost(lane, claim, "passed", language, summary, followUps), {
       anchor: claim.id ?? claim.at, keyed: "required", files: laneOutputFiles(deps.config.stateDir, lane.key),
       shas, note: "auto-reported by the supervisor",
     });

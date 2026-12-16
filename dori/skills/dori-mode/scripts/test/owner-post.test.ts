@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { LANE_SUMMARY_NAME } from "../src/lane-files.ts";
 import { deriveLaneState } from "../src/lane-state.ts";
 import { laneSummary } from "../src/lane-toodo.ts";
-import { checkOwnerPost, type CheckContext, fixedNext, type OwnerPost, type PostState, type ProblemCode, renderOwnerPost, stateSentence, SUMMARY_MAX } from "../src/owner-post.ts";
+import { checkOwnerPost, type CheckContext, FOLLOW_UPS_MAX, fixedNext, parseLaneFollowUps, parseLaneSummary, type OwnerPost, type PostState, type ProblemCode, renderOwnerPost, stateSentence, SUMMARY_MAX } from "../src/owner-post.ts";
 import type { Lane } from "../src/registry.ts";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
 
@@ -215,4 +215,55 @@ test("laneSummary reads a lane's summary.md only when all three lines pass and r
   write([`what: ${SUMMARY.what}`, "how: 커밋 deadbeef 를 되돌렸습니다", `result: ${SUMMARY.result}`].join("\n"));
   expect(laneSummary(stateDir, "ap-12-1", "Korean", { shas: ["deadbeef00"] })).toBeUndefined();
   expect(skipped().at(-1)).toMatch(/^LANE_SUMMARY_SKIPPED ap-12-1: summary\.how EXEC_DETAIL: /);
+});
+
+const FOLLOW_UPS = [
+  { what: "검색 결과에 페이지 나누기를 추가합니다", why: "결과가 많으면 목록이 너무 길어집니다" },
+  { what: "정렬 기준을 사용자가 고르게 합니다", why: "오래된 순으로 보고 싶다는 요청이 있었습니다" },
+];
+
+test("follow-up lines parse as work and reason, keep the first three, and drop malformed, leaking or foreign lines with why", () => {
+  const lines = (extra: string[]) => [`what: ${SUMMARY.what}`, `how: ${SUMMARY.how}`, `result: ${SUMMARY.result}`, ...extra].join("\n");
+  const valid = FOLLOW_UPS.map((f, i) => `${i ? "- Follow-up" : "follow-up"}: ${f.what} | ${f.why}`);
+  expect(parseLaneFollowUps(lines(valid), "Korean")).toEqual({ followUps: FOLLOW_UPS, dropped: [] });
+
+  const four = [...valid, ...valid].map((l) => l.replace(/^- /, ""));
+  const kept = parseLaneFollowUps(lines(four), "Korean");
+  expect(kept.followUps).toHaveLength(FOLLOW_UPS_MAX);
+  expect(kept.dropped).toEqual([expect.stringMatching(/is past the first 3$/)]);
+
+  const bad = parseLaneFollowUps(lines([
+    "follow-up: 이유 없이 할 일만 적었습니다",
+    "follow-up: 커밋 deadbeef 를 되돌립니다 | 회귀가 있었습니다",
+    "follow-up: Add paging to the results | The list gets long",
+  ]), "Korean", { shas: ["deadbeef00"] });
+  expect(bad.followUps).toEqual([]);
+  expect(bad.dropped).toEqual([
+    "\"이유 없이 할 일만 적었습니다\" is not <work> | <why>",
+    expect.stringMatching(/^follow-up\.what EXEC_DETAIL: /),
+    "\"Add paging to the results | The list gets long\" not written in the owner's language (ko)",
+  ]);
+  // The summary and the follow-ups are read independently: a bad follow-up never drops the summary, nor the reverse.
+  expect(parseLaneSummary(lines(["follow-up: 형식이 틀렸습니다"]), "Korean")).toEqual({ summary: SUMMARY });
+  expect(parseLaneFollowUps(valid.join("\n"), "Korean").followUps).toEqual(FOLLOW_UPS);
+});
+
+test("a post's follow-ups are checked like slots: more than three is TOO_MANY, and the heading in a slot is a forged label", () => {
+  expect(checkOwnerPost(post({ followUps: FOLLOW_UPS }))).toEqual([]);
+  expect(codes(post({ followUps: [...FOLLOW_UPS, ...FOLLOW_UPS] }))).toEqual(["TOO_MANY"]);
+  expect(checkOwnerPost(post({ followUps: [{ ...FOLLOW_UPS[0]!, why: "후속 작업 제안: 하나 더" }] })).map((p) => [p.slot, p.code])).toEqual([["followUp.1.why", "LABEL_FORGED"]]);
+  expect(codes(post({ owner: "Suggested follow-up work: more" }))).toContain("LABEL_FORGED");
+});
+
+test("follow-ups render under their heading after the to-do lines and before the links, in the owner's language", () => {
+  const without = renderOwnerPost(post(), "Korean").split("\n");
+  expect(renderOwnerPost(post({ followUps: FOLLOW_UPS }), "Korean").split("\n")).toEqual([
+    ...without.slice(0, -1),
+    "후속 작업 제안:",
+    "1. 검색 결과에 페이지 나누기를 추가합니다 (이유: 결과가 많으면 목록이 너무 길어집니다)",
+    "2. 정렬 기준을 사용자가 고르게 합니다 (이유: 오래된 순으로 보고 싶다는 요청이 있었습니다)",
+    String(without.at(-1)),
+  ]);
+  expect(renderOwnerPost(post({ followUps: [{ what: "Add paging", why: "The list gets long" }], links: [] }), "English").split("\n").slice(-2))
+    .toEqual(["Suggested follow-up work:", "1. Add paging (why: The list gets long)"]);
 });

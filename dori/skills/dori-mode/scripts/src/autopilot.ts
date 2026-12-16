@@ -54,6 +54,8 @@ export type ToodoTask = {
   readonly pausedAt: number | null;
   /** Seconds: when a wait was last set on the task (the progress note toodo records with `wait_task`); null when never. */
   readonly waitSetAt: number | null;
+  /** Seconds: the latest completion (`milestones.completedAt`), unless the task was reopened after it; absent when none. */
+  readonly completedAt?: number;
   /** The task's notes, oldest first; absent when it has none. The lane brief carries the `decision` ones. */
   readonly notes?: readonly { readonly kind: string; readonly body: string }[];
 };

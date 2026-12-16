@@ -19,6 +19,7 @@ export const messageCommand: CliCommand = {
     how: { type: "string" },
     result: { type: "string" },
     link: { type: "string", multiple: true },
+    "follow-up": { type: "string", multiple: true },
     title: { type: "boolean" },
     lane: { type: "string" },
   },
