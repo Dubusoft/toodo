@@ -117,6 +117,7 @@ const targetedReport = async (
     // Other leaks are posted and measured for the lead (owner-post.ts leakProblems).
     const leaks = leakProblems(report.text, { laneKeys: [report.lane] });
     if (leaks.some((p) => p.code === "ESCAPED")) throw new OwnerQuestionRefused("the answer holds a literal escape; write the characters themselves");
+    if (leaks.some((p) => p.code === "SECRET")) throw new OwnerQuestionRefused("the answer holds a secret; resend it without the secret value");
     if (leaks.length) await enqueue(`owner-reply-leak:${report.id}`, `OWNER_REPLY_LEAK ${report.lane} ${id} ${problemText(leaks)}`, lane ? laneMeta(lane) : { lane: report.lane });
     const reserved = questions.reserve(server, id, actor, report.text, [], now);
     const receipt = await questions.publish(reserved, toodoChat(deps.tunables.toodoWriter), deps.clock.now, enqueue);

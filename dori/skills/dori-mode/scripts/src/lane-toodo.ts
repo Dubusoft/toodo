@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 
 import { depSatisfied } from "./autopilot.ts";
+import { fileSecretKind } from "./redact.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { isRecord } from "./guards.ts";
 import { LANE_SUMMARY_NAME, laneOutputDir } from "./lane-files.ts";
@@ -225,6 +226,11 @@ const CONFLICT = /already posted chat message (\d+) with other content/;
 const upload = async (chat: ReturnType<typeof toodoChat>, lane: Lane, files: readonly ToodoFile[]): Promise<number[]> => {
   const ids: number[] = [];
   for (const file of files.slice(0, TOODO_FILES_MAX)) {
+    const secret = fileSecretKind(file);
+    if (secret) {
+      console.error(`TOODO_FILE_SECRET_SKIPPED ${lane.key} ${file.name}: it holds ${secret === "stored" ? "a value from the secret store" : "a credential"}; not attached`);
+      continue;
+    }
     try { ids.push((await chat.upload(file)).id); } catch (e) { console.error(`TOODO_CHAT_UPLOAD_FAILED ${lane.key} ${file.name}: ${toodoErrorText(e)}`); }
   }
   return ids;
@@ -423,6 +429,11 @@ const attachTaskFiles = async (deps: Pick<FlowDeps, "tunables">, task: number, k
   const kept = new Set(listed.flatMap((raw) => { const a = toAttachment(raw); return a ? [`${a.size} ${a.name}`] : []; }));
   const ids: number[] = [];
   for (const file of files.filter((f) => !kept.has(`${f.data.byteLength} ${f.name}`))) {
+    const secret = fileSecretKind(file);
+    if (secret) {
+      console.error(`TOODO_FILE_SECRET_SKIPPED ${key} ${file.name}: it holds ${secret === "stored" ? "a value from the secret store" : "a credential"}; not attached`);
+      continue;
+    }
     try { ids.push((await mcp.uploadAttachment(file)).id); } catch (e) {
       console.error(`TOODO_TASK_UPLOAD_FAILED ${key} ${file.name}: ${toodoErrorText(e)}`);
     }

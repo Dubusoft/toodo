@@ -7,7 +7,7 @@ import { recordAcked, recordSeen, sendToodoUnread, staleOwnerMessages } from "./
 import { isToodoRef, parseToodoRef, TOODO_FILES_MAX, toodoChat, toodoChatEventId, toodoRef } from "./messenger/toodo-chat.ts";
 import { openLaneMessages } from "./lane-messages.ts";
 import { answerCommand, OwnerQuestionRefused, OwnerQuestions, questionServer } from "./owner-questions.ts";
-import { banmalEndings, claimProblems, leakProblems, problemText, toneProblems } from "./owner-post.ts";
+import { banmalEndings, claimProblems, fileSecretProblems, leakProblems, problemText, toneProblems } from "./owner-post.ts";
 import type { Lane } from "./registry.ts";
 import { threadRefusal } from "./thread-guard.ts";
 import type { ToodoChat, ToodoPlace } from "./messenger/toodo-chat.ts";
@@ -36,7 +36,8 @@ const warnTone = (text: string): void => {
  *                                                        decision, is refused (SEND_REFUSED); a Korean sentence in
  *                                                        informal speech warns SEND_TONE_WARNING (stderr, still posted).
  *                                                        A closed thread, or a done task's thread without --handles,
- *                                                        is refused with its follow-up threads (SEND_THREAD_CLOSED)
+ *                                                        is refused with its follow-up threads (SEND_THREAD_CLOSED).
+ *                                                        A text or file that holds a secret is refused (SEND_REFUSED)
  *   ack REF ID [REF ID ...]                              read receipts on the owner's messages, and the typing dots on
  *                                                        at each REF
  *   handled REF ID (--reply ID | --task ID)              the owner's message handled by Dori's reply or a task
@@ -67,17 +68,21 @@ export const toodoChatMain = async (
       for (const p of files) if (!existsSync(p) || !statSync(p).isFile()) die(`SEND_NOT_POSTED --file ${p}: not a readable file`);
       const text = d.opt("text") ?? "";
       if (!text && !files.length) die(usage);
+      const read = files.map((p) => ({ name: basename(p), data: new Uint8Array(readFileSync(p)), contentType: Bun.file(p).type }));
+      const fileSecrets = fileSecretProblems(read);
       const messages = openLaneMessages(flow.config);
       try {
         const questions = new OwnerQuestions(messages);
         const server = questionServer(flow.tunables.toodoWriter.url);
         const q = questions.leadTarget(server, place, answered);
         if (q) {
-          const claims = [...claimProblems(text), ...toneProblems(text, { bannedTerms: flow.config.ownerBannedTerms })];
+          const claims = [
+            ...leakProblems(text).filter((p) => p.code === "SECRET"), ...fileSecrets, ...claimProblems(text), ...toneProblems(text, { bannedTerms: flow.config.ownerBannedTerms }),
+          ];
           if (claims.length) return die(`SEND_REFUSED ${problemText(claims)}; rewrite the text and send again`);
           warnTone(text);
           const reserved = questions.reserve(server, q.message_id, { kind: "lead" }, text,
-            files.map((p) => ({ name: basename(p), contentType: Bun.file(p).type, base64: readFileSync(p).toString("base64") })), flow.clock.now());
+            read.map((f) => ({ name: f.name, contentType: f.contentType, base64: Buffer.from(f.data).toString("base64") })), flow.clock.now());
           let sent;
           try { sent = await questions.publish(reserved, chat, flow.clock.now); }
           catch (e) {
@@ -103,7 +108,7 @@ export const toodoChatMain = async (
         return die(`SEND_WORK_THREAD ${toodoRef(place)} is the task thread of lane ${work.map((l) => l.key).join(", ")}: post a result there with dori send --to ${toodoRef(place)} --text SUBJECT --owner TEXT|none --next TEXT|none (or dori reported <key>), or answer an owner message with --handles <id>`);
       }
       const leaks = [
-        ...leakProblems(text, { laneKeys: work.map((l) => l.key) }), ...claimProblems(text), ...toneProblems(text, { bannedTerms: flow.config.ownerBannedTerms }),
+        ...leakProblems(text, { laneKeys: work.map((l) => l.key) }), ...fileSecrets, ...claimProblems(text), ...toneProblems(text, { bannedTerms: flow.config.ownerBannedTerms }),
       ];
       if (leaks.length) return die(`SEND_REFUSED ${problemText(leaks)}; rewrite the text and send again`);
       // A follow-up the owner sent while this reply was written is shown instead of posting, so the reply can merge it.
@@ -118,7 +123,7 @@ export const toodoChatMain = async (
       // The lead's own session file (inherited from omo) tells whether it read Toodo since the handled messages arrived.
       const unread = sendToodoUnread(flow.config.stateDir, toodoRef(place), answered, process.env.PI_SESSION_FILE);
       const attachments: number[] = [];
-      for (const p of files) attachments.push((await chat.upload({ name: basename(p), data: new Uint8Array(readFileSync(p)), contentType: Bun.file(p).type })).id);
+      for (const f of read) attachments.push((await chat.upload(f)).id);
       if (files.length && !answered.length && place.kind === "thread") {
         // An assignment may have landed while awaiting an upload.
         const current = openLaneMessages(flow.config);
