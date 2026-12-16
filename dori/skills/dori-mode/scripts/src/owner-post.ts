@@ -5,7 +5,7 @@ import { guardText } from "./messenger/http.ts";
  * posts and status line, the status panel) is an OwnerPost, checked by checkOwnerPost and drawn by renderOwnerPost. The
  * state is never the writer's word: lane-state.ts derives it from the lane's records. A post that fails the check is
  * not shown; the writer gets the problems back. Plain conversation (an answer to an owner message) is free text and
- * passes leakProblems and claimProblems.
+ * passes leakProblems, claimProblems and toneProblems.
  */
 
 /** The languages Dori writes fixed text in. */
@@ -78,11 +78,14 @@ export const MAX_LINKS = 3;
 
 export type ProblemCode =
   | "EMPTY" | "MULTILINE" | "TOO_LONG" | "ESCAPED" | "LABEL_FORGED" | "EXEC_DETAIL" | "URL_IN_TEXT" | "BAD_LINK" | "DEPLOY_CLAIM"
-  | "STATE_UNKNOWN" | "TOO_MANY" | "UNSUPPORTED_CLAIM";
+  | "STATE_UNKNOWN" | "TOO_MANY" | "UNSUPPORTED_CLAIM" | "BANNED_TERM" | "DEFERRED_DECISION";
 export type Problem = { readonly slot: string; readonly code: ProblemCode; readonly detail: string };
 
-/** What the check knows about the lane beyond the text: its key (and other lane keys), and the commits its PRs name. */
-export type CheckContext = { readonly laneKeys?: readonly string[]; readonly shas?: readonly string[] };
+/**
+ * What the check knows beyond the text: the lane's key (and other lane keys), the commits its PRs name, and the terms
+ * text to the owner must not hold (config ownerBannedTerms; undefined is DEFAULT_OWNER_BANNED_TERMS).
+ */
+export type CheckContext = { readonly laneKeys?: readonly string[]; readonly shas?: readonly string[]; readonly bannedTerms?: readonly string[] };
 
 const ESCAPES = /\\u[0-9a-fA-F]{4}|\\[ntr]|\\x[0-9a-fA-F]{2}|\uFFFD/;
 
@@ -176,6 +179,82 @@ export const claimProblems = (text: string, slot = "text"): Problem[] => {
   return [];
 };
 
+/** The one-syllable Korean surnames an address such as "김씨" or "박 님" starts with. */
+const SURNAMES = "김이박최정강조윤장임한오서신권황안송류유전홍고문양손배백허남심노하곽성차주우구민진엄채원천방공현함변염추석설길연위표왕금옥육맹탁국";
+
+/** The particles an address word may carry and still be the whole word. */
+const PARTICLE = "(?:이|은|는|도|가|을|를|의|한테|에게|께|께서|아|이랑|랑|하고)?";
+
+/**
+ * The built-in config ownerBannedTerms: the titles and words Dori never writes to the owner. "형" only as an address
+ * (not 형식, 형태, 유형, 원형), and a surname with 씨 or 님 (or 형 after a space) as a whole word, a particle allowed.
+ * Surname and 형 with no space is left out: it spells nouns (원형, 유형, 변형, 신형).
+ */
+export const DEFAULT_OWNER_BANNED_TERMS: readonly string[] = [
+  "사장님",
+  "브리프",
+  `/(?<![가-힣\\w])형(?:님)?${PARTICLE}(?![가-힣])/`,
+  `/(?<![가-힣])[${SURNAMES}](?:\\s?(?:씨|님)|\\s형)${PARTICLE}(?![가-힣])/`,
+];
+
+/**
+ * The rule one ownerBannedTerms entry stands for: `/pattern/flags` is a regular expression (g and y dropped), anything
+ * else a literal term matched case-insensitively. Throws when the pattern does not compile.
+ */
+export const bannedTermRule = (entry: string): RegExp => {
+  const m = /^\/(.+)\/([a-z]*)$/s.exec(entry.trim());
+  if (m) return new RegExp(m[1] ?? "", (m[2] ?? "").replace(/[gy]/g, ""));
+  return new RegExp(entry.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+};
+
+/** Phrases that put off a decision the owner already approved: "if nobody objects", in Korean and English. */
+const DEFERRALS = [
+  /반대(?:가|하시는\s*분이)?\s*없(?:으시면|으면|다면)/, /이견(?:이)?\s*없(?:으시면|으면|다면)/, /말씀(?:이)?\s*없(?:으시면|으면)/,
+  /\bunless (?:you|anyone|someone) objects?\b/i, /\bif (?:there (?:are|is) )?no objections?\b/i,
+];
+
+/**
+ * The tone problems of text to the owner: every banned term (`ctx.bannedTerms`, else DEFAULT_OWNER_BANNED_TERMS) it
+ * holds, and a phrase that defers an approved decision.
+ */
+export const toneProblems = (text: string, ctx: CheckContext = {}, slot = "text"): Problem[] => {
+  const problems: Problem[] = [];
+  for (const entry of ctx.bannedTerms ?? DEFAULT_OWNER_BANNED_TERMS) {
+    const m = bannedTermRule(entry).exec(text);
+    if (m) problems.push({ slot, code: "BANNED_TERM", detail: `"${m[0].trim()}" is banned in text to the owner (config ownerBannedTerms); rewrite without it: write 가게 for a shop owner's business, and address the owner without a title` });
+  }
+  const deferral = DEFERRALS.map((rule) => rule.exec(text)).find(Boolean);
+  if (deferral) problems.push({ slot, code: "DEFERRED_DECISION", detail: `"${deferral[0]}" puts off a decision the owner already approved; act on the approval now and say what was done, or ask one clear question with the options` });
+  return problems;
+};
+
+/** Polite sentence endings (…요, …니다, …니까, …세요, …죠). */
+const POLITE_END = /(?:요|니다|니까|세요|죠|시오)$/;
+/** Informal (banmal) sentence endings, and the plain …다 style. */
+const BANMAL_END = /(?:[했됐봤왔갔줬였었았겠]어|있어|없어|싫어|알아|몰라|좋아|맞아|잖아|거든|[할될줄볼갈]게|[할갈볼]래|해|줘|봐|돼|야|[했됐있없겠]지|하자|[가-힣]네|[가-힣]다)$/;
+/** Noun-ending fragments that end like banmal. */
+const NOUN_END = /(?:올해|이해|오해|피해|손해|방해|재해|견해|분야|시야|바다)$/;
+/** A past or future stem (a syllable ending in ㅆ: 고쳤, 먹었) before an informal 어, 지 or 네. */
+const pastInformal = (word: string): boolean => {
+  const stem = word.codePointAt(word.length - 2) ?? 0;
+  return stem >= 0xac00 && stem <= 0xd7a3 && (stem - 0xac00) % 28 === 20 && /[어지네]$/.test(word);
+};
+
+/**
+ * The last words of the Korean sentences in `text` that end in informal speech (banmal or the plain …다 style), in
+ * order, without repeats; polite sentences and noun-ending fragments give none. A warning only, never a refusal.
+ */
+export const banmalEndings = (text: string): string[] => {
+  const found: string[] = [];
+  for (const sentence of text.split(/[.!?。！？\n]+/)) {
+    const last = sentence.trim().split(/\s+/).pop() ?? "";
+    const word = last.replace(/[^가-힣]+$/, "");
+    if (!word || /https?:\/\//.test(last) || POLITE_END.test(word) || NOUN_END.test(word) || !(BANMAL_END.test(word) || pastInformal(word))) continue;
+    if (!found.includes(word)) found.push(word);
+  }
+  return found;
+};
+
 /** The labels the post no longer draws for the summary, by language: kept so a slot cannot bring the labeled form back. */
 const RETIRED_SUMMARY_LABELS: Readonly<Record<Language, PostSummary>> = {
   ko: { what: "무엇을", how: "어떻게", result: "결론" },
@@ -222,6 +301,10 @@ const checkSlot = (slot: string, text: string, ctx: CheckContext, opts: { readon
   return problems;
 };
 
+/** A slot of a post to the owner: the public checks and the tone checks. */
+const postSlot = (slot: string, text: string, ctx: CheckContext, opts: { readonly max?: number } = {}): Problem[] =>
+  [...checkSlot(slot, text, ctx, opts), ...toneProblems(text, ctx, slot)];
+
 /** The problems of one public slot's text (a title, a sentence), as checkOwnerPost judges each slot. */
 export const slotProblems = (text: string, ctx: CheckContext = {}): Problem[] => checkSlot("text", text, ctx);
 
@@ -229,16 +312,17 @@ export const slotProblems = (text: string, ctx: CheckContext = {}): Problem[] =>
 export const checkOwnerPost = (post: OwnerPost, ctx: CheckContext = {}): Problem[] => {
   const problems: Problem[] = [];
   if (post.state.stage === "unknown") problems.push({ slot: "state", code: "STATE_UNKNOWN", detail: "the lane's records do not show where it stands" });
-  problems.push(...checkSlot("subject", post.subject, ctx));
-  if (post.reason !== undefined) problems.push(...checkSlot("reason", post.reason, ctx));
-  if (post.owner !== null) problems.push(...checkSlot("owner", post.owner, ctx));
-  if (post.next !== null) problems.push(...checkSlot("next", post.next.what, ctx));
+  // A title-form subject is the task's own title, as the owner or the task's writer named it: not Dori's words.
+  problems.push(...(post.form === "title" ? checkSlot : postSlot)("subject", post.subject, ctx));
+  if (post.reason !== undefined) problems.push(...postSlot("reason", post.reason, ctx));
+  if (post.owner !== null) problems.push(...postSlot("owner", post.owner, ctx));
+  if (post.next !== null) problems.push(...postSlot("next", post.next.what, ctx));
   if (post.summary !== undefined) {
-    for (const k of SUMMARY_KEYS) problems.push(...checkSlot(`summary.${k}`, post.summary[k], ctx, { max: SUMMARY_MAX }));
+    for (const k of SUMMARY_KEYS) problems.push(...postSlot(`summary.${k}`, post.summary[k], ctx, { max: SUMMARY_MAX }));
   }
   const followUps = post.followUps ?? [];
   if (followUps.length > FOLLOW_UPS_MAX) problems.push({ slot: "followUps", code: "TOO_MANY", detail: `${followUps.length} suggestions, at most ${FOLLOW_UPS_MAX}` });
-  followUps.forEach((f, i) => problems.push(...checkSlot(`followUp.${i + 1}.what`, f.what, ctx), ...checkSlot(`followUp.${i + 1}.why`, f.why, ctx)));
+  followUps.forEach((f, i) => problems.push(...postSlot(`followUp.${i + 1}.what`, f.what, ctx), ...postSlot(`followUp.${i + 1}.why`, f.why, ctx)));
   for (const link of post.links) if (!/^https:\/\/[^\s<>"]+$/.test(link)) problems.push({ slot: "link", code: "BAD_LINK", detail: `"${link}" is not one https link` });
   return problems;
 };
@@ -372,7 +456,7 @@ export const parseLaneSummary = (
   const missing = SUMMARY_KEYS.filter((k) => !found[k]);
   if (missing.length) return { why: `missing or empty ${missing.map((k) => `${k}:`).join(", ")}` };
   const summary: PostSummary = { what: found.what ?? "", how: found.how ?? "", result: found.result ?? "" };
-  const problems = SUMMARY_KEYS.flatMap((k) => checkSlot(`summary.${k}`, summary[k], ctx, { max: SUMMARY_MAX }));
+  const problems = SUMMARY_KEYS.flatMap((k) => postSlot(`summary.${k}`, summary[k], ctx, { max: SUMMARY_MAX }));
   if (problems.length) return { why: problemText(problems) };
   const foreign = SUMMARY_KEYS.filter((k) => !writtenIn(summary[k], language));
   if (foreign.length) return { why: `${foreign.join(", ")} not written in the owner's language (${factLanguage(language)})` };
@@ -399,7 +483,7 @@ export const parseLaneFollowUps = (
       continue;
     }
     const f: FollowUp = { what: value.slice(0, bar).trim(), why: value.slice(bar + 3).trim() };
-    const problems = [...checkSlot("follow-up.what", f.what, ctx), ...checkSlot("follow-up.why", f.why, ctx)];
+    const problems = [...postSlot("follow-up.what", f.what, ctx), ...postSlot("follow-up.why", f.why, ctx)];
     if (problems.length) dropped.push(problemText(problems));
     else if (!writtenIn(f.what, language) || !writtenIn(f.why, language)) dropped.push(`"${value}" not written in the owner's language (${factLanguage(language)})`);
     else if (followUps.length >= FOLLOW_UPS_MAX) dropped.push(`"${value}" is past the first ${FOLLOW_UPS_MAX}`);

@@ -45,6 +45,7 @@ export const DORI_CONFIG_KEYS: readonly KeySpec[] = [
   spec("laneQuestionAckMs", "json", "Milliseconds a conversation lane has to acknowledge an owner question before the lead takes it (default 120000)"),
   spec("laneQuestionAnswerMs", "json", "Milliseconds a conversation lane has, after acknowledging, to answer an owner question before the lead takes it (default 300000)"),
   spec("nudgeWorking", "enum", "How a working lane silent past its nudge schedule is nudged: rpc over omo's thread RPC only, never typed (default), off none", { values: [...NUDGE_WORKING_MODES] }),
+  spec("ownerBannedTerms", "list", "Terms text to the owner must not hold: a literal term (case-insensitive) or /pattern/flags; absent uses the built-in list, empty turns the check off"),
 ];
 
 /**

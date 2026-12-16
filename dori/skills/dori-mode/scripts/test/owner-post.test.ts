@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { LANE_SUMMARY_NAME } from "../src/lane-files.ts";
 import { deriveLaneState } from "../src/lane-state.ts";
 import { laneSummary } from "../src/lane-toodo.ts";
-import { checkOwnerPost, type CheckContext, claimProblems, FOLLOW_UPS_MAX, fixedNext, parseLaneFollowUps, parseLaneSummary, type OwnerPost, type PostState, type ProblemCode, renderOwnerPost, stateSentence, SUMMARY_MAX } from "../src/owner-post.ts";
+import { banmalEndings, checkOwnerPost, type CheckContext, claimProblems, DEFAULT_OWNER_BANNED_TERMS, FOLLOW_UPS_MAX, fixedNext, parseLaneFollowUps, parseLaneSummary, type OwnerPost, type PostState, type ProblemCode, renderOwnerPost, stateSentence, SUMMARY_MAX } from "../src/owner-post.ts";
 import type { Lane } from "../src/registry.ts";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
 
@@ -42,6 +42,59 @@ test("a task number, a PR or a pull link anywhere in the text supports the claim
 
 test("hedged and plain texts are not claims", () => {
   for (const text of ["수정됐는지 확인합니다", "배포해야 반영됩니다", "리뷰 지적 12건을 모두 반영했습니다", "아직 해결되지 않았습니다", "작업을 시작합니다"]) expect(claimProblems(text)).toEqual([]);
+});
+
+const BANNED = ["사장님께 확인을 부탁드립니다", "브리프를 정리했습니다", "형 확인 부탁드립니다", "형님께 전했습니다", "김씨에게 전했습니다", "박 님 확인 부탁드립니다"];
+
+test("each default banned term is refused as BANNED_TERM in every post slot", () => {
+  for (const text of BANNED) {
+    expect(codes(post({ subject: text }))).toContain("BANNED_TERM");
+    expect(codes(post({ owner: text }))).toContain("BANNED_TERM");
+    expect(codes(post({ next: { by: "lead", what: text } }))).toContain("BANNED_TERM");
+    expect(codes(post({ summary: { what: text, how: "검색을 고쳤습니다", result: "테스트가 통과합니다" } }))).toContain("BANNED_TERM");
+    expect(codes(post({ followUps: [{ what: "정렬을 더 고칩니다", why: text }] }))).toContain("BANNED_TERM");
+  }
+  const [problem] = checkOwnerPost(post({ reason: "사장님 요청입니다" }));
+  expect(problem).toMatchObject({ slot: "reason", code: "BANNED_TERM" });
+  expect(problem?.detail).toContain("ownerBannedTerms");
+});
+
+test("words that only contain a banned syllable, ordinary text and a task's own title pass", () => {
+  for (const text of ["형식을 바꿨습니다", "형태가 다릅니다", "유형별로 나눴습니다", "원형 그대로입니다", "1형 당뇨 자료입니다", "A형 구조입니다", "가게 주문 화면을 고쳤습니다", "고객님께 안내합니다"]) {
+    expect(codes(post({ subject: text }))).toEqual([]);
+  }
+  expect(codes(post({ subject: "주간 브리프 자동화", form: "title" }))).toEqual([]);
+});
+
+test("a configured list replaces the default, takes /regex/ entries, and an empty list turns the check off", () => {
+  const ctx: CheckContext = { bannedTerms: ["Boss", "/대표\\s*님/"] };
+  expect(codes(post({ subject: "사장님 확인입니다" }), ctx)).toEqual([]);
+  expect(codes(post({ subject: "the boss asked for it" }), ctx)).toEqual(["BANNED_TERM"]);
+  expect(codes(post({ subject: "대표 님 확인입니다" }), ctx)).toEqual(["BANNED_TERM"]);
+  for (const text of BANNED) expect(codes(post({ subject: text }), { bannedTerms: [] })).toEqual([]);
+  expect(DEFAULT_OWNER_BANNED_TERMS).toContain("사장님");
+});
+
+test("a phrase that puts off an approved decision is refused as DEFERRED_DECISION", () => {
+  for (const text of ["반대 없으시면 진행하겠습니다", "반대가 없으면 병합합니다", "반대하시는 분이 없으면 진행합니다", "이견이 없으시면 진행합니다", "말씀 없으시면 진행합니다", "I merge it unless you object", "If there are no objections I merge it", "If no objection, I merge it"]) {
+    expect(codes(post({ next: { by: "lead", what: text } }))).toEqual(["DEFERRED_DECISION"]);
+  }
+});
+
+test("a lane's summary or follow-up line with a banned term is dropped like any line the checks refuse", () => {
+  const text = "what: 사장님 가게의 검색을 고쳤습니다\nhow: 정렬 기준을 바꿨습니다\nresult: 테스트가 통과합니다\nfollow-up: 브리프를 만듭니다 | 필요합니다\nfollow-up: 필터를 추가합니다 | 자주 찾습니다";
+  expect(parseLaneSummary(text, "ko")).toMatchObject({ why: expect.stringContaining("summary.what BANNED_TERM") });
+  const { followUps, dropped } = parseLaneFollowUps(text, "ko");
+  expect(followUps).toEqual([{ what: "필터를 추가합니다", why: "자주 찾습니다" }]);
+  expect(dropped).toEqual([expect.stringContaining("BANNED_TERM")]);
+  expect(parseLaneSummary(text, "ko", { bannedTerms: [] })).toHaveProperty("summary");
+});
+
+test("banmalEndings names Korean sentences that end in informal speech, never polite ones or noun fragments", () => {
+  expect(banmalEndings("로그인을 고쳤어. 내일 볼게! 그건 내 거야")).toEqual(["고쳤어", "볼게", "거야"]);
+  expect(banmalEndings("테스트를 확인했다. 문제는 없어\n확인해 줘")).toEqual(["확인했다", "없어", "줘"]);
+  expect(banmalEndings("정리했습니다. 확인해 주세요. 진행할까요? 네, 맞죠. 검토할게요")).toEqual([]);
+  expect(banmalEndings("올해 계획. 검색 분야. 한국어. 결과: https://example.test/a. All done")).toEqual([]);
 });
 
 test("a missing subject is refused as EMPTY", () => {

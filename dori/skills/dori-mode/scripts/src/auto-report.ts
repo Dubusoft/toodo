@@ -55,8 +55,8 @@ export const autoReportPost = (
 export const autoReportPoster = (deps: Pick<FlowDeps, "config" | "tunables" | "registry" | "clock">): AutoReportPost => async (lane, claim) => {
   const language = deps.config.ownerLanguage;
   const shas = (claim.pulls ?? []).map((p) => p.sha);
-  const summary = laneSummary(deps.config.stateDir, lane.key, language, { shas });
-  const followUps = laneFollowUps(deps.config.stateDir, lane.key, language, { shas });
+  const summary = laneSummary(deps.config.stateDir, lane.key, language, { shas, bannedTerms: deps.config.ownerBannedTerms });
+  const followUps = laneFollowUps(deps.config.stateDir, lane.key, language, { shas, bannedTerms: deps.config.ownerBannedTerms });
   let published;
   try {
     published = await publishOwnerPost(deps, lane, autoReportPost(lane, claim, "passed", language, summary, followUps), {
