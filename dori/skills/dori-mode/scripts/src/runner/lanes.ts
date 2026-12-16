@@ -671,13 +671,14 @@ export class RunnerLanes {
    * text): taken reads `delivered`. Any failure (no omo session, an omo error such as `host_unavailable`, a timeout,
    * ...), or `sendRpc` off, types it instead: `verified` (the default) confirms delivery from the pane
    * (`sendVerified`); `guarded` types through the same guard without waiting (`sendGuarded`, delivery `sent`). With
-   * `refuseWhileAsking` a lane showing a question prompt (`lastAsk`) gets nothing: `{delivery: "failed", refusal}`. A
-   * send the pane did not take throws `RUNNER_LANE_SEND_FAILED` with the reason the pane gave (other text in its input
+   * `refuseWhileAsking` a lane showing a question prompt (`lastAsk`) gets nothing: `{delivery: "failed", refusal}`. With
+   * `rpcOnly` (a working lane's nudge) the text is never typed: an RPC that did not take it, or `sendRpc` off, is
+   * `{delivery: "failed", refusal: RUNNER_LANE_RPC_ONLY ...}`. A send the pane did not take throws `RUNNER_LANE_SEND_FAILED` with the reason the pane gave (other text in its input
    * line, no prompt, ...).
    */
   async send(
     key: string, text: string, verify: boolean,
-    opts: { readonly mode?: "verified" | "guarded"; readonly refuseWhileAsking?: boolean; readonly messageId?: string } = {},
+    opts: { readonly mode?: "verified" | "guarded"; readonly refuseWhileAsking?: boolean; readonly rpcOnly?: boolean; readonly messageId?: string } = {},
   ): Promise<Effect<"lane.send">> {
     const record = this.record(key);
     if (record.webManual) return { detail: "refused web-manual", result: { delivery: "failed", refusal: webManualRefusal(key, "typing") } };
@@ -693,6 +694,10 @@ export class RunnerLanes {
         : { kind: "unavailable" as const, reason: "no omo session" };
       if (sent.kind === "delivered") return { detail: `sent rpc ${sent.delivery}${sent.deduplicated ? " deduplicated" : ""}`, result: { delivery: "delivered" } };
       rpc = `rpc unavailable: ${sent.reason}`;
+    }
+    if (opts.rpcOnly) {
+      const why = rpc ?? "rpc off on this runner";
+      return { detail: `refused rpc-only; ${why}`, result: { delivery: "failed", refusal: `RUNNER_LANE_RPC_ONLY ${key} not typed: ${why}` } };
     }
     let refusal: string | undefined;
     const delivery = opts.mode === "guarded"

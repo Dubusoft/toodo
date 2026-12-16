@@ -134,6 +134,32 @@ test("the kill switch skips omo and types as before", async () => {
   expect(t.calls.some((a) => a[0] === "ps" && a[1] === "-A")).toBe(false);
 });
 
+test("an rpc-only send goes over omo thread send, and one omo does not take is refused, never typed into the pane", async () => {
+  const ok = await setup(() => ({ code: 0, out: OK, err: "" }));
+  expect(await ok.lanes.send("lane-a", "nudge", true, { rpcOnly: true })).toEqual({ detail: "sent rpc steered", result: { delivery: "delivered" } });
+  for (const [omo, over, why] of [
+    [() => ({ code: 1, out: JSON.stringify({ kind: "error", error: { code: "host_unavailable", message: "rpc.sock is missing" } }), err: "" }), {}, "rpc unavailable: omo host_unavailable"],
+    [() => ({ code: 124, out: "", err: "timed out", timedOut: true }), {}, "rpc unavailable: omo thread send timed out after 10000 ms"],
+    [() => ({ code: 0, out: OK, err: "" }), { sendRpc: false }, "rpc off on this runner"],
+  ] as const) {
+    const t = await setup(omo, over);
+    const typedBefore = sentTo(t.calls, "hc:t1").length;
+    const sent = await t.lanes.send("lane-a", "nudge", true, { rpcOnly: true });
+    expect(sent).toEqual({ detail: `refused rpc-only; ${why}`, result: { delivery: "failed", refusal: `RUNNER_LANE_RPC_ONLY lane-a not typed: ${why}` } });
+    expect(sentTo(t.calls, "hc:t1").length).toBe(typedBefore);
+  }
+});
+
+test("the runner hands a lane.send's rpcOnly to its lanes", async () => {
+  const seen: (boolean | undefined)[] = [];
+  const lanes = { send: async (_k: string, _t: string, _v: boolean, opts: { rpcOnly?: boolean }) => { seen.push(opts.rpcOnly); return { detail: "", result: { delivery: "delivered" } }; } };
+  const effects = runnerEffects({ lanes: lanes as unknown as RunnerLanes, guard: { killLanes: async () => [] }, run: async () => ({ code: 0, out: "", err: "" }) });
+  for (const rpcOnly of [true, undefined]) {
+    await effects!["lane.send"]!({ type: "lane.send", body: { cmdId: "c", key: "lane-a", text: "hi", verify: true, ...(rpcOnly ? { rpcOnly } : {}) } } as never);
+  }
+  expect(seen).toEqual([true, undefined]);
+});
+
 test("every attempt of one lane message carries the same idempotency key", async () => {
   expect(sendMessageId("op:lane-a/lane-message/m1:0")).toBe("op:lane-a/lane-message/m1");
   expect(sendMessageId("op:lane-a/lane-message/m1:3")).toBe("op:lane-a/lane-message/m1");

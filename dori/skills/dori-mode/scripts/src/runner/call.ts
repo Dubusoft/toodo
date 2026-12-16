@@ -1,7 +1,7 @@
 import type {
   AnyRunnerEvent, CommandResults, CommandStatusState, DurableCommandType, QueryBodies, QueryResults, QueryType, RunnerControl, SupervisorCommandBodies,
 } from "./protocol.ts";
-import { LANE_DAG_PROTO, STYLED_SCREEN_PROTO, WEB_MANUAL_PROTO } from "./protocol.ts";
+import { LANE_DAG_PROTO, NUDGE_RPC_PROTO, STYLED_SCREEN_PROTO, WEB_MANUAL_PROTO } from "./protocol.ts";
 import type { RunnerAccept } from "./serve.ts";
 import { checkLaneFilesBody } from "../lane-file-contract.ts";
 
@@ -173,6 +173,10 @@ export class RunnerCalls implements RunnerCall {
     this.gate(label, type);
     // Never downgrade: an older runner would drop the mark and start an automated lane.
     if (type === "lane.start" && (body as Omit<SupervisorCommandBodies["lane.start"], "cmdId">).webManual === true) this.gateWebManual(label, "a web-manual lane.start");
+    // Never downgrade either: an older runner would drop `rpcOnly` and type the text into a working lane's pane.
+    if (type === "lane.send" && (body as Omit<SupervisorCommandBodies["lane.send"], "cmdId">).rpcOnly === true && (this.deps.proto(label) ?? 0) < NUDGE_RPC_PROTO) {
+      throw new RunnerUnavailable(label, "outdated", `an rpc-only lane.send needs proto ${NUDGE_RPC_PROTO}, the runner speaks ${this.deps.proto(label) ?? "an unknown one"}`);
+    }
     this.n += 1;
     const cmdId = opts.cmdId ?? newCmdId(type, (body as { key?: string }).key, this.deps.now(), this.n);
     if (type === "lane.start" || type === "lane.recover") checkLaneFilesBody((body as { key?: string }).key!, { ...body, cmdId });

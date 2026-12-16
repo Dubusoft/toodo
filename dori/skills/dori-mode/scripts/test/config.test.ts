@@ -126,6 +126,18 @@ test("autoReport defaults to all, takes off|autopilot|all trimmed, and refuses a
   }
 });
 
+test("nudgeWorking defaults to rpc, takes rpc|off trimmed, and refuses anything else", async () => {
+  const path = join(state.dir, "nudge-working.json");
+  await Bun.write(path, JSON.stringify({}));
+  expect((await loadConfig(path, "/home/ana")).nudgeWorking).toBe("rpc");
+  await Bun.write(path, JSON.stringify({ nudgeWorking: " off " }));
+  expect((await loadConfig(path, "/home/ana")).nudgeWorking).toBe("off");
+  for (const bad of ["typed", false, ["rpc"]]) {
+    await Bun.write(path, JSON.stringify({ nudgeWorking: bad }));
+    await expect(loadConfig(path, "/home/ana")).rejects.toThrow("nudgeWorking must be one of rpc|off");
+  }
+});
+
 test("review.repos turns the review gate on per repo, case-insensitively; absent or empty is off; a bad shape is refused", async () => {
   const path = join(state.dir, "review.json");
   await Bun.write(path, JSON.stringify({ closeAfterMin: 7 }));

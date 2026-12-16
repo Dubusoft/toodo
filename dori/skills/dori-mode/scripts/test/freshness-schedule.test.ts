@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 
+import type { DoriConfig } from "../src/config.ts";
 import { type OwnerDecision, updateDecisions } from "../src/decision-store.ts";
-import { freshnessTick, nextNudgeMin, type SweepAct } from "../src/freshness.ts";
+import { eventClass } from "../src/event-policy.ts";
+import { freshnessTick, nextNudgeMin, sweepActLine, type SweepAct } from "../src/freshness.ts";
+import type { SendOptions } from "../src/lane-ops.ts";
 import { UNFENCED_GENERATION, SqliteLaneReports } from "../src/lane-report-store.ts";
 import { type Lane, takeoverReleased } from "../src/registry.ts";
 import { depsFor, fakeClock, newWorld, sent, storePath, withState, type World } from "./fakes.ts";
@@ -17,7 +20,7 @@ beforeEach(() => {
 afterEach(() => state.done());
 
 const lane: Lane = { key: "quiet-lane", title: "quiet", thread: "chat:team/9", pane: "w:p7", brief: "/b.md", done: "merged acme/app#1", openedAt: new Date(T0).toISOString(), lastReplyAt: T0 };
-const deps = (ms: number) => depsFor(world, fakeClock(ms), state.dir);
+const deps = (ms: number, patch: Partial<DoriConfig> = {}) => depsFor(world, fakeClock(ms), state.dir, patch);
 const paneStatus = (agent_status: "idle" | "working") => { world.panes = [{ pane_id: "w:p7", workspace_id: "w", agent: "omo", agent_status }]; };
 const kinds = (acts: readonly SweepAct[]) => acts.map((a) => a.kind);
 /** Ticks at each minute after T0 and returns the minutes whose tick produced an act of `kind`. */
@@ -27,6 +30,14 @@ const minutesWith = async (kind: SweepAct["kind"], minutes: readonly number[]): 
   return hit;
 };
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+/** Ticks at each minute after T0 and returns every act as `<minute> <kind>`, in order. */
+const timeline = async (minutes: readonly number[], patch: Partial<DoriConfig> = {}): Promise<string[]> => {
+  const acts: string[] = [];
+  for (const min of minutes) for (const act of await freshnessTick(deps(T0 + min * MIN, patch))) acts.push(`${min} ${act.kind}`);
+  return acts;
+};
+/** The options of every send the facade took, in order. */
+const sendOpts = () => world.ops.filter((e) => e.op === "send").map((e) => (e.args as { opts?: SendOptions }).opts);
 
 test("nextNudgeMin: the first nudge at nudgeAfterMin, then each multiple of nudgeEveryMin past the last one", () => {
   const t = { nudgeAfterMin: 10, nudgeEveryMin: 20 };
@@ -93,19 +104,46 @@ test("IDLE-ESCALATE comes 30 min after the first nudge and then 60 min after tha
   expect(sent(world)).toHaveLength(8);
 });
 
-test("a working silent lane gets one NO-PROGRESS at 10 min and no repeats; idle later, it is nudged on the schedule", async () => {
-  await deps(T0).registry.write(lane);
+for (const thread of ["chat:team/9", "none"] as const) {
+  test(`a working silent lane (thread ${thread}) gets rpc-only nudges on the schedule and NO-PROGRESS at 10 and 40 min; idle later, the schedule goes on`, async () => {
+    await deps(T0).registry.write({ ...lane, thread });
+    paneStatus("working");
+    expect(await timeline(range(1, 60))).toEqual(["10 no-progress", "10 nudged", "20 nudged", "40 nudged", "40 no-progress", "60 nudged"]);
+    expect(sendOpts().map((o) => o?.rpcOnly)).toEqual([true, true, true, true]);
+    // Idle in the same silence: the schedule and the escalation the working lane started go on (the next waits twice as long).
+    paneStatus("idle");
+    expect(await timeline(range(61, 101))).toEqual(["80 nudged", "100 nudged", "101 idle-escalate"]);
+    expect(sendOpts().slice(4).map((o) => o?.rpcOnly)).toEqual([undefined, undefined]);
+  });
+}
+
+test("a not-done lane, objected to and working again, gets NO-PROGRESS and an rpc-only nudge too", async () => {
+  await deps(T0).registry.write({ ...lane, thread: "none", status: "not-done", objection: { at: new Date(T0).toISOString(), reasons: ["CI red"] } });
   paneStatus("working");
-  expect(await minutesWith("no-progress", range(1, 60))).toEqual([10]);
+  expect(await timeline(range(1, 10))).toEqual(["10 no-progress", "10 nudged"]);
+  expect(sendOpts().map((o) => o?.rpcOnly)).toEqual([true]);
+});
+
+test("nudgeWorking off sends a working lane nothing, and the lead still hears NO-PROGRESS at 10 and 40 min", async () => {
+  await deps(T0).registry.write({ ...lane, thread: "none" });
+  paneStatus("working");
+  expect(await timeline(range(1, 60), { nudgeWorking: "off" })).toEqual(["10 no-progress", "40 no-progress"]);
   expect(sent(world)).toEqual([]);
-  // Idle in the same silence: the nudge due since 20 min goes out and anchors the escalation.
-  paneStatus("idle");
-  expect(kinds(await freshnessTick(deps(T0 + 61 * MIN)))).toEqual(["nudged"]);
-  expect(await freshnessTick(deps(T0 + 79 * MIN))).toEqual([]);
-  expect(kinds(await freshnessTick(deps(T0 + 80 * MIN)))).toEqual(["nudged"]);
-  expect(await freshnessTick(deps(T0 + 90 * MIN))).toEqual([]);
-  expect(kinds(await freshnessTick(deps(T0 + 91 * MIN)))).toEqual(["idle-escalate"]);
-  expect(sent(world)).toHaveLength(2);
+});
+
+test("a working lane's nudge its runner refuses is recorded as not sent with the reason, never wakes the lead, and waits for the next due minute", async () => {
+  await deps(T0).registry.write({ ...lane, thread: "none" });
+  paneStatus("working");
+  world.sendDelivery = "failed";
+  world.sendRefusal = "RUNNER_OUTDATED runner=local outdated: an rpc-only lane.send needs proto 16, the runner speaks 15";
+  const at10 = await freshnessTick(deps(T0 + 10 * MIN));
+  expect(at10.map(sweepActLine)).toEqual([
+    "NO-PROGRESS quiet-lane 10 min without a thread update while working",
+    `NUDGED quiet-lane 10 min silent while working, not sent: ${world.sendRefusal}`,
+  ]);
+  const policy = deps(T0).tunables.eventPolicy;
+  expect(at10.map((a) => eventClass(sweepActLine(a), policy))).toEqual(["lead-urgent", "engine-only"]);
+  expect(await timeline(range(11, 39))).toEqual(["20 nudged"]);
 });
 
 test("a released takeover counts the silence from the release: no nudge or IDLE-ESCALATE at once, the first nudge 10 min later", async () => {

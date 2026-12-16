@@ -325,6 +325,16 @@ describe("laneOps failures", () => {
     ]);
   });
 
+  test("an rpc-only send carries rpcOnly, and a runner too old for it is a failed send that names why", async () => {
+    const call = recording({ calls: { "lane.send": verified({ delivery: "delivered" }) } });
+    expect(await laneOps(call, clock()).send(local, "n", { rpcOnly: true })).toBe("delivered");
+    expect(call.seen.map((s) => s.body)).toEqual([{ key: "demo", text: "n", verify: true, rpcOnly: true }]);
+    let why = "";
+    const old = laneOps(recording({ calls: { "lane.send": down("local", "outdated") } }), clock());
+    expect(await old.send(local, "n", { rpcOnly: true, onFailed: (detail) => { why = detail; } })).toBe("failed");
+    expect(why).toBe("RUNNER_OUTDATED runner=local outdated: no admitted connection");
+  });
+
   test("send: a failed result is failed, an ambiguous one unconfirmed, a refusal failed", async () => {
     const one = async (answer: () => CallResult<unknown>) => laneOps(recording({ calls: { "lane.send": answer } }), clock()).send(local, "x");
     expect(await one(failed("RUNNER_LANE_PANE_MISSING"))).toBe("failed");

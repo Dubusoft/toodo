@@ -120,6 +120,7 @@ export const runnerEffects = (deps: {
   "lane.close": async (command) => deps.lanes.close(command.body.key),
   "lane.send": async (command) => deps.lanes.send(command.body.key, command.body.text, command.body.verify, {
     ...(command.body.mode ? { mode: command.body.mode } : {}), ...(command.body.refuseWhileAsking !== undefined ? { refuseWhileAsking: command.body.refuseWhileAsking } : {}),
+    ...(command.body.rpcOnly ? { rpcOnly: true } : {}),
     messageId: sendMessageId(command.body.cmdId),
   }),
   "lane.pause": async (command) => deps.lanes.pause(command.body.key, command.body.step),

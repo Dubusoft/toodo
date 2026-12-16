@@ -30,9 +30,9 @@ import type { SupervisorLaneDag } from "../../../../../../src/lib/supervisor-sta
  * adds the secret control frames, proto 7 the `lane.attach` command, proto 9 `lanes.closed`, proto 10 `toodo.read`,
  * proto 11 the heartbeat's `cmdAck`, proto 12 the `styled` source of `q.screen`, proto 13 the web-manual lane
  * (`lane.start` `webManual`, `q.lane.web-terminal`), proto 14 the `q.lane.dag` query, proto 15 the `reply` report kind
- * and `lane.report` `replyTo`/`token`, so the supervisor must be upgraded before its runners.
+ * and `lane.report` `replyTo`/`token`, proto 16 `lane.send` `rpcOnly`, so the supervisor must be upgraded before its runners.
  */
-export const PROTO = 15;
+export const PROTO = 16;
 /** The lowest protocol version a supervisor admits (`checkProto`): every admitted connection speaks at least this. */
 export const MIN_PROTO = PROTO - 1;
 /** The first protocol version with `lanes.closed` / `lanes.closed.result` (the cleanup sweep's closed lanes). */
@@ -47,6 +47,11 @@ export const WEB_MANUAL_PROTO = 13;
 export const LANE_DAG_PROTO = 14;
 /** The first protocol version whose lane CLI and `lane.report` take the `reply` kind; an older runner refuses it. */
 export const LANE_REPLY_PROTO = 15;
+/**
+ * The first protocol version whose `lane.send` takes `rpcOnly`: delivered over omo's thread RPC or not at all, never typed
+ * into the pane. An older runner drops the field and would type the text, so the supervisor never sends it one.
+ */
+export const NUDGE_RPC_PROTO = 16;
 /**
  * The hello feature of a runner whose lanes can answer the owner in their task threads (`reply`, `blocked --to`). The
  * proto alone does not say it: a build of proto 15 without this feature never gets a conversation lane.
@@ -584,9 +589,11 @@ const COMMAND_SCHEMAS = {
   /**
    * `mode` and `refuseWhileAsking` since proto 3. The runner keys its `omo thread send` by `cmdId` less a trailing
    * `:<attempt>` (runner/omo-send.ts `sendMessageId`), so every attempt of one lane message reaches the omo session once.
+   * `rpcOnly` since proto 16 (NUDGE_RPC_PROTO): the text goes over omo's thread RPC or not at all; the runner never types it.
    */
   "lane.send": cmd({
     key: req("string"), text: req("string"), verify: req("bool"), mode: opt({ enum: ["verified", "guarded"] }), refuseWhileAsking: opt("bool"),
+    rpcOnly: opt("bool"),
   }),
   /** Since proto 3: the lane's status as the supervisor holds it, answered to the lane's `dori lane status`. */
   "lane.notify": cmd({
