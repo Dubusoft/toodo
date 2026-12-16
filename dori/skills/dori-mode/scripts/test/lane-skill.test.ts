@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 
 import { languageInstruction } from "../src/config.ts";
 import { FILE_FOOTER_HEADING } from "../src/lane-files.ts";
-import { LANE_SKILL_PATH, laneSkillText } from "../src/lane-skill.ts";
+import { LANE_SKILL_PATH, laneSkillText, remoteEffectRule } from "../src/lane-skill.ts";
 import { footer, laneCli, RUNNER_LANE_CLI } from "../src/launch-footer.ts";
 import type { Lane } from "../src/registry.ts";
 import type { RepoFacts } from "../src/repo-facts.ts";
@@ -45,8 +45,8 @@ test("the lane skill holds the private reporting contract and none of the public
   for (const old of ["may reach the owner as your report", "plain chat message", "rejects `reply`", "answer: <answer>", "reply --text"]) expect(text).not.toContain(old);
 });
 
-/** The footer without the no-change lines of a `pr` lane, which the frozen legacy footer predates. */
-const withoutNoChange = (text: string): string => text.split("\n").filter((l) => !l.includes("Open the PR only when there is a change to ship.") && !l.startsWith("- The PR rules above apply only when the work changes the repo")).join("\n");
+/** The footer without the no-change lines of a `pr` lane and the remote-effect rule, which the frozen legacy footer predates. */
+const withoutNoChange = (text: string): string => text.split("\n").filter((l) => !l.includes("Open the PR only when there is a change to ship.") && !l.startsWith("- The PR rules above apply only when the work changes the repo") && !l.startsWith("- Remote effects outlive your session only as receipts")).join("\n");
 
 test("a legacy lane's footer is byte for byte the footer before the lane skill, for every variant and option", () => {
   const options: [string?, string[]?, string?, RepoFacts[]?, { here?: boolean; machines: string[] }?][] = [
@@ -61,6 +61,14 @@ test("a legacy lane's footer is byte for byte the footer before the lane skill, 
       expect(withoutNoChange(footer(l, o[0], o[1], o[2], o[3], o[4], true)), name).toBe(legacyFooter(l, ...o));
     }
   }
+});
+
+test("a legacy footer holds the remote-effect rule once unless the lane is web manual, and the skill holds it with <dori>", () => {
+  for (const [name, l] of variants) {
+    const count = footer(l).split(remoteEffectRule(laneCli(l))).length - 1;
+    expect(count, name).toBe(l.webManual ? 0 : 1);
+  }
+  expect(laneSkillText()).toContain(remoteEffectRule("<dori>"));
 });
 
 test("a conversation lane's short footer opens with the skill line, then this lane's values and its owner's rules, and none of the skill", () => {

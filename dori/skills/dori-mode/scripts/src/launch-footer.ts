@@ -1,5 +1,5 @@
 import { languageInstruction } from "./config.ts";
-import { FILE_RULES, hostRules, JUDGEMENT_RULES, LANE_SKILL_PATH, laneSkillText, ownerDecisionRule, ownerInputRule, PERMISSION_RULE, REPO_TEXT_RULE, toolRules } from "./lane-skill.ts";
+import { FILE_RULES, hostRules, JUDGEMENT_RULES, LANE_SKILL_PATH, laneSkillText, ownerDecisionRule, ownerInputRule, PERMISSION_RULE, remoteEffectRule, REPO_TEXT_RULE, toolRules } from "./lane-skill.ts";
 import type { Lane } from "./registry.ts";
 import { LANE_NOT_ADOPTED_NAME, LANE_REPORT_NAME } from "./lane-files.ts";
 import { type RepoFacts, repoBase } from "./repo-facts.ts";
@@ -79,6 +79,7 @@ export const footerDoneRules = (lane: Lane, ownerLanguage?: string, laneRules: r
   ...FILE_RULES,
   ...(lane.webManual ? [WEB_MANUAL_DONE] : claimRules(lane)),
   REPO_TEXT_RULE,
+  ...(lane.webManual ? [] : [remoteEffectRule(laneCli(lane))]),
   ...JUDGEMENT_RULES,
   ownerDecisionRule("dori"),
   ownerInputRule("dori"),
