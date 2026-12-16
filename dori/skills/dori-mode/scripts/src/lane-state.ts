@@ -131,8 +131,8 @@ export const publishPersonPost = async (deps: FlowDeps, lane: Lane, input: Perso
     const detail = derived.why ?? "the lane's records do not show where it stands";
     throw new OwnerPostRefused([{ slot: "state", code: "STATE_UNKNOWN", detail }], `state STATE_UNKNOWN: ${detail}`);
   }
-  const summary = input.summary ?? laneSummary(deps.config.stateDir, lane.key, deps.config.ownerLanguage, { shas: derived.shas });
-  const followUps = input.followUps ?? laneFollowUps(deps.config.stateDir, lane.key, deps.config.ownerLanguage, { shas: derived.shas });
+  const summary = input.summary ?? laneSummary(deps.config.stateDir, lane.key, deps.config.ownerLanguage, { shas: derived.shas, bannedTerms: deps.config.ownerBannedTerms });
+  const followUps = input.followUps ?? laneFollowUps(deps.config.stateDir, lane.key, deps.config.ownerLanguage, { shas: derived.shas, bannedTerms: deps.config.ownerBannedTerms });
   const post: OwnerPost = {
     subject: input.subject, form: input.title ? "title" : "sentence", state: derived.state,
     ...(input.reason !== undefined ? { reason: input.reason } : {}),

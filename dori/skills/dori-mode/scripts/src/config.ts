@@ -8,6 +8,7 @@ import { DEFAULT_DISPLAY_TIME_ZONE, validTimeZone } from "./display-time.ts";
 import { legacyPaneKeys, managedPanesPath, resolveManagedPanes } from "./managed-panes.ts";
 import { CONFIG_SCHEMA_KEY } from "./config-schema.ts";
 import { isRecord } from "./guards.ts";
+import { bannedTermRule, DEFAULT_OWNER_BANNED_TERMS } from "./owner-post.ts";
 import { redactSecrets } from "./redact.ts";
 import { SECRET_NAME } from "./secret-name.ts";
 
@@ -252,6 +253,12 @@ export type DoriConfig = {
    * to the lead does not depend on it. Applies live.
    */
   readonly nudgeWorking: NudgeWorking;
+  /**
+   * The terms text to the owner must not hold (owner-post.ts toneProblems): each a literal term matched
+   * case-insensitively, or `/pattern/flags` for a regular expression. Absent: DEFAULT_OWNER_BANNED_TERMS; a list
+   * replaces it, and an empty one turns the check off.
+   */
+  readonly ownerBannedTerms: readonly string[];
   /** How long a conversation lane has to acknowledge an owner question before the lead takes it (ms, finite, positive). */
   readonly laneQuestionAckMs: number;
   /** How long a conversation lane has, after acknowledging, to answer an owner question before the lead takes it (ms). */
@@ -322,6 +329,7 @@ export const defaultConfig = (home = homedir(), root: Pick<ToodoRoot, "state" | 
   autoReport: "final",
   laneConversation: [],
   nudgeWorking: "rpc",
+  ownerBannedTerms: DEFAULT_OWNER_BANNED_TERMS,
   laneQuestionAckMs: 120_000,
   laneQuestionAnswerMs: 300_000,
 });
@@ -368,6 +376,19 @@ const nudgeWorking = (raw: unknown): NudgeWorking => {
   const value = typeof raw === "string" ? raw.trim() : raw;
   if (!NUDGE_WORKING_MODES.some((mode) => mode === value)) throw new TypeError(`nudgeWorking must be one of ${NUDGE_WORKING_MODES.join("|")}, not ${JSON.stringify(raw)}`);
   return value as NudgeWorking;
+};
+
+/** The config's `ownerBannedTerms`, trimmed; absent is DEFAULT_OWNER_BANNED_TERMS. Throws TypeError on a non-string, blank or uncompilable entry. */
+const ownerBannedTerms = (raw: unknown): readonly string[] => {
+  if (raw == null) return DEFAULT_OWNER_BANNED_TERMS;
+  if (!Array.isArray(raw)) throw new TypeError(`ownerBannedTerms must be an array of terms or /pattern/flags strings, not ${JSON.stringify(raw)}`);
+  return raw.map((entry: unknown) => {
+    if (typeof entry !== "string" || !entry.trim()) throw new TypeError(`ownerBannedTerms entry ${JSON.stringify(entry)} must be a non-blank term or /pattern/flags string; fix or remove it`);
+    try { bannedTermRule(entry); } catch (e) {
+      throw new TypeError(`ownerBannedTerms entry ${JSON.stringify(entry)} is not a valid regular expression (${e instanceof Error ? e.message : String(e)}); fix or remove it`);
+    }
+    return entry.trim();
+  });
 };
 
 const QUIET_PATTERN = /^[\w.*-]+$/;
@@ -544,6 +565,7 @@ export const CONFIG_FILE_KEYS = [
   "leadArgs", "githubIssueAuthors", "ownerLanguage", "displayTimeZone", "laneRules", "laneSandbox", "guardMachines",
   "runners", "secretCommands", "placement", "hooks", "ciMergeBase", "ignorePanes", "autopilot", "review",
   "memoryLimits", "autoReport", "laneConversation", "laneQuestionAckMs", "laneQuestionAnswerMs", "nudgeWorking",
+  "ownerBannedTerms",
 ] as const;
 
 /** The config's `displayTimeZone`, trimmed; absent or blank is UTC. Throws TypeError unless it is a zone name `Intl` knows. */
@@ -615,6 +637,7 @@ export const loadConfig = async (path = configPath(), home = homedir()): Promise
     autoReport: autoReport(raw.autoReport),
     laneConversation: laneKeyPatterns("laneConversation", raw.laneConversation),
     nudgeWorking: nudgeWorking(raw.nudgeWorking),
+    ownerBannedTerms: ownerBannedTerms(raw.ownerBannedTerms),
     laneQuestionAckMs: positiveMs("laneQuestionAckMs", raw.laneQuestionAckMs, base.laneQuestionAckMs),
     laneQuestionAnswerMs: positiveMs("laneQuestionAnswerMs", raw.laneQuestionAnswerMs, base.laneQuestionAnswerMs),
     memoryLimits: memoryLimits(raw.memoryLimits),

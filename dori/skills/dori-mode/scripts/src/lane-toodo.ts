@@ -11,7 +11,7 @@ import { type ClaimedPull, claimVersion, type Lane, type LaneStatus, statusOf } 
 import { type ToodoClient, type ToodoFile, ToodoMcp, ToodoWriter, toAttachment } from "./toodo-client.ts";
 import { recordReported } from "./lane-outcomes.ts";
 import {
-  type CheckContext, checkOwnerPost, type FollowUp, isResultStage, type OwnerPost, parseLaneFollowUps, parseLaneSummary, type PostState, type PostSummary, postStatusText, type Problem,
+  banmalEndings, type CheckContext, checkOwnerPost, type FollowUp, isResultStage, type OwnerPost, parseLaneFollowUps, parseLaneSummary, type PostState, type PostSummary, postStatusText, type Problem,
   problemText, renderOwnerPost, type StatusKind,
 } from "./owner-post.ts";
 import { digestOf, type OwnerPostRecord, readOwnerPost, unreceipted, writeOwnerPost } from "./owner-post-store.ts";
@@ -268,9 +268,11 @@ export const publishOwnerPost = async (
   deps: Pick<FlowDeps, "config" | "tunables" | "registry" | "clock">, lane: Lane, post: OwnerPost, opts: PublishOptions,
 ): Promise<Published> => {
   if (lane.task === undefined) throw new OwnerPostRefused([], `lane ${lane.key} has no Toodo task: its posts go to its task thread`);
-  const problems = checkOwnerPost(post, { laneKeys: [lane.key], shas: opts.shas ?? [] });
+  const problems = checkOwnerPost(post, { laneKeys: [lane.key], shas: opts.shas ?? [], bannedTerms: deps.config.ownerBannedTerms });
   if (problems.length) throw new OwnerPostRefused(problems, problemText(problems));
   const body = renderOwnerPost(post, deps.config.ownerLanguage);
+  const informal = banmalEndings(body);
+  if (informal.length) console.error(`OWNER_POST_TONE_WARNING ${lane.key} ${informal.join(", ")}: end these sentences in polite speech (…요 or …니다); posted anyway`);
   const chat = toodoChat(deps.tunables.toodoWriter);
   const thread = await chat.taskThread(lane.task, lane.title);
   const target = toodoRef(thread);

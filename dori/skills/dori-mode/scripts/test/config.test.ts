@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { CONFIG_FILE_KEYS, defaultConfig, fill, laneKeyMatches, laneModel, leadCommand, leadModels, loadConfig, providerOf } from "../src/config.ts";
 import { CONFIG_SCHEMA_VERSION, migrateConfigSchema } from "../src/config-schema.ts";
+import { DEFAULT_OWNER_BANNED_TERMS } from "../src/owner-post.ts";
 import { reviewEnabledFor } from "../src/review-gate.ts";
 import { withState } from "./fakes.ts";
 import { BUILT_IN, builtInTunables } from "../src/tunables.ts";
@@ -123,6 +124,22 @@ test("autoReport defaults to final, takes off|autopilot|all|final trimmed, and r
   for (const bad of ["none", true, ["all"]]) {
     await Bun.write(path, JSON.stringify({ autoReport: bad }));
     await expect(loadConfig(path, "/home/ana")).rejects.toThrow("autoReport must be one of off|autopilot|all|final");
+  }
+});
+
+test("ownerBannedTerms defaults to the built-in list, a list replaces it, and a bad entry is refused", async () => {
+  const path = join(state.dir, "owner-banned-terms.json");
+  await Bun.write(path, JSON.stringify({}));
+  expect((await loadConfig(path, "/home/ana")).ownerBannedTerms).toEqual(DEFAULT_OWNER_BANNED_TERMS);
+  await Bun.write(path, JSON.stringify({ ownerBannedTerms: [" 대표님 ", "/boss(?:es)?/i"] }));
+  expect((await loadConfig(path, "/home/ana")).ownerBannedTerms).toEqual(["대표님", "/boss(?:es)?/i"]);
+  await Bun.write(path, JSON.stringify({ ownerBannedTerms: [] }));
+  expect((await loadConfig(path, "/home/ana")).ownerBannedTerms).toEqual([]);
+  await Bun.write(path, JSON.stringify({ ownerBannedTerms: ["/(unclosed/"] }));
+  await expect(loadConfig(path, "/home/ana")).rejects.toThrow('ownerBannedTerms entry "/(unclosed/" is not a valid regular expression');
+  for (const bad of [[" "], [3], "사장님"]) {
+    await Bun.write(path, JSON.stringify({ ownerBannedTerms: bad }));
+    await expect(loadConfig(path, "/home/ana")).rejects.toThrow("ownerBannedTerms");
   }
 });
 

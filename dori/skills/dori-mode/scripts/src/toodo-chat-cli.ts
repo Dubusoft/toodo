@@ -7,12 +7,18 @@ import { recordAcked, recordSeen, sendToodoUnread, staleOwnerMessages } from "./
 import { isToodoRef, parseToodoRef, TOODO_FILES_MAX, toodoChat, toodoChatEventId, toodoRef } from "./messenger/toodo-chat.ts";
 import { openLaneMessages } from "./lane-messages.ts";
 import { answerCommand, OwnerQuestionRefused, OwnerQuestions, questionServer } from "./owner-questions.ts";
-import { claimProblems, leakProblems, problemText } from "./owner-post.ts";
+import { banmalEndings, claimProblems, leakProblems, problemText, toneProblems } from "./owner-post.ts";
 import type { Lane } from "./registry.ts";
 import type { ToodoChat, ToodoPlace } from "./messenger/toodo-chat.ts";
 
 const ids = (values: readonly string[], die: (message: string) => never, usage: string): number[] =>
   values.map((v) => (/^[1-9]\d*$/.test(v) ? Number(v) : die(usage)));
+
+/** One SEND_TONE_WARNING stderr line when `text` has Korean sentences in informal speech; the send still posts. */
+const warnTone = (text: string): void => {
+  const informal = banmalEndings(text);
+  if (informal.length) console.error(`SEND_TONE_WARNING ${informal.join(", ")}: end these sentences in polite speech (…요 or …니다); posted anyway`);
+};
 
 /**
  * `dori send|ack|handled|typing` on the Toodo chat, through toodo-server's MCP chat tools with the `mcp-token`:
@@ -24,7 +30,10 @@ const ids = (values: readonly string[], die: (message: string) => never, usage: 
  *                                                        With --handles, warns SEND_TOODO_UNREAD (stderr, still
  *                                                        posted) when the lead session read no Toodo task since
  *                                                        those messages arrived. A text that claims work landed or
- *                                                        was resolved without a task number or PR is refused (SEND_REFUSED)
+ *                                                        was resolved without a task number or PR, or that holds a
+ *                                                        banned term (config ownerBannedTerms) or puts off an approved
+ *                                                        decision, is refused (SEND_REFUSED); a Korean sentence in
+ *                                                        informal speech warns SEND_TONE_WARNING (stderr, still posted)
  *   ack REF ID [REF ID ...]                              read receipts on the owner's messages, and the typing dots on
  *                                                        at each REF
  *   handled REF ID (--reply ID | --task ID)              the owner's message handled by Dori's reply or a task
@@ -61,8 +70,9 @@ export const toodoChatMain = async (
         const server = questionServer(flow.tunables.toodoWriter.url);
         const q = questions.leadTarget(server, place, answered);
         if (q) {
-          const claims = claimProblems(text);
+          const claims = [...claimProblems(text), ...toneProblems(text, { bannedTerms: flow.config.ownerBannedTerms })];
           if (claims.length) return die(`SEND_REFUSED ${problemText(claims)}; rewrite the text and send again`);
+          warnTone(text);
           const reserved = questions.reserve(server, q.message_id, { kind: "lead" }, text,
             files.map((p) => ({ name: basename(p), contentType: Bun.file(p).type, base64: readFileSync(p).toString("base64") })), flow.clock.now());
           let sent;
@@ -87,7 +97,9 @@ export const toodoChatMain = async (
       if (work.length && !answered.length) {
         return die(`SEND_WORK_THREAD ${toodoRef(place)} is the task thread of lane ${work.map((l) => l.key).join(", ")}: post a result there with dori send --to ${toodoRef(place)} --text SUBJECT --owner TEXT|none --next TEXT|none (or dori reported <key>), or answer an owner message with --handles <id>`);
       }
-      const leaks = [...leakProblems(text, { laneKeys: work.map((l) => l.key) }), ...claimProblems(text)];
+      const leaks = [
+        ...leakProblems(text, { laneKeys: work.map((l) => l.key) }), ...claimProblems(text), ...toneProblems(text, { bannedTerms: flow.config.ownerBannedTerms }),
+      ];
       if (leaks.length) return die(`SEND_REFUSED ${problemText(leaks)}; rewrite the text and send again`);
       // A follow-up the owner sent while this reply was written is shown instead of posting, so the reply can merge it.
       if (own.force !== true) {
@@ -111,6 +123,7 @@ export const toodoChatMain = async (
           throw e;
         } finally { current.close(); }
       }
+      warnTone(text);
       const sent = await chat.reply(place, text, answered, attachments);
       console.log(`SENT toodo:${sent.id} ${toodoRef(sent.place)}${attachments.length ? ` files=${sent.attachments.map((a) => a.id).join(",")}` : ""}`);
       if (unread) console.error(unread);
