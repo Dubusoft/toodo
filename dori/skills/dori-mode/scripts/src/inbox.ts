@@ -298,6 +298,16 @@ export const STALE_PREVIEW_MAX = 5;
 const STALE_PREVIEW_CHARS = 160;
 const OWNER_INBOUND = /^INBOUND (toodo:(?:channel|thread)\/\d+) (\d+) owner(?: (.*))?$/s;
 
+/** The owner chat messages among `events` (INBOUND owner lines) not acked yet, in order: what `dori inbox take` acks. */
+export const unackedOwnerMessages = (stateDir: string, events: readonly TakenEvent[]): { readonly ref: string; readonly id: number }[] => {
+  const acked = readAcked(stateDir);
+  return events.flatMap((event) => {
+    const m = OWNER_INBOUND.exec(event.line);
+    if (!m || event.id !== toodoChatEventId(Number(m[2])) || acked.has(event.id)) return [];
+    return [{ ref: m[1] ?? "", id: Number(m[2]) }];
+  });
+};
+
 /**
  * `dori send`'s stale guard: owner messages at `ref` (a canonical Toodo chat ref) that reached the journal and the lead
  * has not seen. Seen = taken (at or before the take cursor), acked, printed by an earlier SEND_STALE, or among

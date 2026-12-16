@@ -148,7 +148,8 @@ export const USAGE = `dori <command> [options]
   inbox take [--max-bytes N] [--peek]  the lead's read path: delivered events past the take cursor as id<TAB>line, whole lines
                                        up to N bytes; the last line is INBOX_MORE <lines> <bytes> take-<hex> when more wait, INBOX_END take-<hex>
                                        when none do, INBOX_EMPTY when nothing is new (--peek: no token). Run dori confirm take-<hex> after handling
-                                       the printed events: only that writes the take receipt; an unconfirmed take is printed again by the next take
+                                       the printed events: only that writes the take receipt; an unconfirmed take is printed again by the next take.
+                                       A take (not --peek) acks the owner chat messages it prints, as dori ack does (ACKED <ref> <id> lines first)
   confirm <token>                      skill-<hex>: this lead session read the whole dori-mode SKILL.md (the token on its last line); until then,
                                        and again after the skill changes, send and launch are refused with SKILL_UNREAD (exit 3).
                                        take-<hex>: the events of that inbox take were handled; publishes its take receipt

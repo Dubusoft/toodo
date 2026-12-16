@@ -1,11 +1,15 @@
 import { parseArgs } from "node:util";
 
 import { realClock } from "../run.ts";
-import { checklistLine, InboxError, pausedLaneNotices, take, takeCarriedReminders, takeOutput } from "../inbox.ts";
+import { checklistLine, InboxError, pausedLaneNotices, take, takeCarriedReminders, takeOutput, unackedOwnerMessages } from "../inbox.ts";
 import { BUILT_IN } from "../tunables.ts";
 import { type CliCommand, die } from "./context.ts";
 
-/** `dori inbox take [--max-bytes N] [--peek]`: the lead's read path. */
+/**
+ * `dori inbox take [--max-bytes N] [--peek]`: the lead's read path. A take (not a peek) acks the owner chat messages it
+ * prints that are not acked yet, as `dori ack` does, with their `ACKED <ref> <id>` lines first; when Toodo refuses the
+ * ack, one ACK_FAILED line on stderr names the `dori ack` to run and the take is printed all the same.
+ */
 export const inboxCommand: CliCommand = {
   options: {},
   ownFlags: true,
@@ -15,7 +19,18 @@ export const inboxCommand: CliCommand = {
     const maxBytes = raw === undefined ? BUILT_IN.delivery.push.takeMaxBytes : Number(raw);
     if (parsed.positionals.join(" ") !== "take" || !Number.isSafeInteger(maxBytes) || maxBytes < 1) die("usage: dori inbox take [--max-bytes N (positive integer)] [--peek]");
     try {
-      const result = take(config.stateDir, { maxBytes, peek: parsed.values.peek === true, now: realClock.now(), session: process.env.PI_SESSION_ID });
+      const peek = parsed.values.peek === true;
+      const result = take(config.stateDir, { maxBytes, peek, now: realClock.now(), session: process.env.PI_SESSION_ID });
+      const unacked = peek ? [] : unackedOwnerMessages(config.stateDir, result.events);
+      if (unacked.length) {
+        const { ackOwnerMessages } = await import("../toodo-chat-cli.ts");
+        const { toodoChat, toodoErrorText } = await import("../messenger/toodo-chat.ts");
+        try { await ackOwnerMessages(deps, toodoChat(deps.tunables.toodoWriter), unacked); }
+        catch (e) {
+          const pairs = unacked.map((p) => `${p.ref} ${p.id}`).join(" ");
+          console.error(`ACK_FAILED toodo: ${toodoErrorText(e)}; the owner messages below are not acked: run dori ack ${pairs} yourself`);
+        }
+      }
       // What the last cold start carried over, finished lanes still owed to the owner and open decisions are listed every
       // time, before the INBOX_MORE / INBOX_END / INBOX_EMPTY sentinel, which stays the very last line.
       const { takeReminders } = await import("../lane-outcomes.ts");
