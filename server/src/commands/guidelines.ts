@@ -2,7 +2,7 @@
 // rules and memories that agents read before working on a task.
 
 import { guidelineId, workspaceId } from "../domain/model.ts";
-import { command } from "./errors.ts";
+import { command, rejected } from "./errors.ts";
 import { guideline, guidelineBody, type Command } from "./types.ts";
 
 /** The guidelines of a workspace: rules first, then memories, each in the order they were
@@ -31,10 +31,17 @@ export const addGlobalGuideline: Command<"addGlobalGuideline"> = command((storag
     body: guidelineBody(input.body),
   })));
 
-/** Replaces the kind and body of a guideline. */
+/** Replaces the kind and body of a guideline, and the effect of a memory when one is given,
+ * keeping the stored effect otherwise. A rule stays `unrated`: rating one is refused. */
 export const updateGuideline: Command<"updateGuideline"> = command((storage, input) => {
+  const effect = input.effect ?? null;
+  if (input.kind === "rule" && effect !== null && effect !== "unrated") {
+    throw rejected(
+      `guideline ${input.id} is a rule, which is the owner's and is never rated; rate only memories, e.g. call update_guideline with the id of a memory and effect ${effect}`,
+    );
+  }
   const body = guidelineBody(input.body);
-  return guideline(storage.updateGuideline(guidelineId(input.id), input.kind, body));
+  return guideline(storage.updateGuideline(guidelineId(input.id), input.kind, body, effect));
 });
 
 /** Deletes a guideline and returns it as it was. */

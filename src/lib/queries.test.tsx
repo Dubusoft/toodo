@@ -195,7 +195,7 @@ test("a guidelines-changed event refetches its workspace's guidelines, and every
 });
 
 test("a guideline added to a workspace refetches its list, and a global one every list", async () => {
-  const added = { kind: "rule" as const, createdAt: 1700000000, updatedAt: 1700000000 };
+  const added = { kind: "rule" as const, effect: "unrated" as const, createdAt: 1700000000, updatedAt: 1700000000 };
   mocked.addGuideline.mockResolvedValue({ status: "ok", data: { ...added, id: 1, workspaceId: 2, body: "Run the tests." } });
   mocked.addGlobalGuideline.mockResolvedValue({ status: "ok", data: { ...added, id: 2, workspaceId: null, body: "Write English." } });
   const { invalidated, wrapper } = guidelinesClient();

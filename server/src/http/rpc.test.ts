@@ -74,10 +74,16 @@ describe("arguments", () => {
     expect((await rpc("list_effective_guidelines", {})).body).toEqual([global]);
 
     const updated = (await rpc("update_guideline", { guideline: { id: global.id, kind: "memory", body: "Changed" } })).body;
-    expect(updated).toMatchObject({ id: global.id, workspaceId: null, kind: "memory", body: "Changed" });
-    expect((await rpc("delete_guideline", { id: global.id })).body).toEqual(updated);
+    expect(updated).toMatchObject({ id: global.id, workspaceId: null, kind: "memory", effect: "unrated", body: "Changed" });
+    const rated = (await rpc("update_guideline", { guideline: { id: global.id, kind: "memory", body: "Changed", effect: "no_effect" } })).body;
+    expect(rated).toEqual({ ...updated, effect: "no_effect" });
+    const ratedRule = await rpc("update_guideline", { guideline: { id: global.id, kind: "rule", body: "Changed", effect: "helped" } });
+    expect(ratedRule.body).toMatchObject({ code: "rejected" });
+    // Without an effect, the stored one stays.
+    expect((await rpc("update_guideline", { guideline: { id: global.id, kind: "memory", body: "Changed" } })).body).toEqual(rated);
+    expect((await rpc("delete_guideline", { id: global.id })).body).toEqual(rated);
     expect((await rpc("list_effective_guidelines", { workspaceId: null })).body).toEqual([]);
-    expect(announced.mock.calls.slice(2)).toEqual([[null], [null]]);
+    expect(announced.mock.calls.slice(2)).toEqual([[null], [null], [null], [null]]);
     announced.mockRestore();
   });
 

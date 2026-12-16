@@ -31,11 +31,15 @@ it: rules the owner sets, which the agent follows, and memories, durable lessons
 for the workspace. When it starts, the agent also reads the global guidelines, which apply
 to every workspace, with `get_guidelines` `{"scope": "global"}`. `start_task` and
 `get_task` include the effective list in `guidelines` (the global ones, with
-`workspaceId: null`, and the workspace's own), and `get_guidelines` with `workspace_id`
-lists the same. An agent records a new lesson with `add_guideline` (kind `memory`, the
-default) and keeps memories current with `update_guideline` and `remove_guideline`; it
-leaves rules to the user. It can't add, change, or remove a global guideline: the owner
-edits those in Settings > AI guidelines.
+`workspaceId: null`, and the workspace's own) without pruned memories, and
+`get_guidelines` with `workspace_id` lists them all. An agent records a new lesson with
+`add_guideline` (kind `memory`, the default) and keeps memories current with
+`update_guideline` and `remove_guideline`; it leaves rules to the user. When it finishes a
+task, it rates each memory that bore on the work with `update_guideline` `effect`
+(`helped`, `no_effect`, or `harmful`); a memory rated `no_effect` or `harmful` is pruned,
+no longer handed out with tasks, until it is rewritten and rated again, or removed. It
+can't add, change, or remove a global guideline: the owner edits those in Settings > AI
+guidelines.
 
 Rules both texts state, such as the task description format, how completion criteria are
 checked, and how tasks are concluded, live once in `server/src/mcp/shared/`. A template

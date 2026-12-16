@@ -442,7 +442,7 @@ test("scope or guideline changes while held require review and remove the queued
 test("guideline changes and a changed merge gate are checked again before HOLD drains", async () => {
   const h = harness(); h.held(true);
   await runExecutor(h.fresh(), [12]);
-  h.guidelines([{ id: 1, workspaceId: 7, kind: "rule", body: "New rule", updatedAt: 1 }]);
+  h.guidelines([{ id: 1, workspaceId: 7, kind: "rule", effect: "unrated", body: "New rule", updatedAt: 1 }]);
   h.held(false);
   expect((await reconcileExecutions(h.fresh(freshStore())))[0]).toMatchObject({ kind: "review", reasons: ["contract-changed"] });
   expect(h.calls.launch).toBe(0);

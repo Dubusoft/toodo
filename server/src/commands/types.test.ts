@@ -43,10 +43,13 @@ test("Guidelines use camel case keys and snake case kinds", () => {
   const added = addGuideline(storage, { workspaceId: ws.id, kind: "memory", body: " Lesson " });
   expect([added.workspaceId, added.kind, added.body]).toEqual([ws.id, "memory", "Lesson"]);
   const stored = {
-    id: guidelineId(7), workspaceId: workspaceId(3), kind: "rule" as const, body: "Rule", createdAt: 1, updatedAt: 2,
+    id: guidelineId(7), workspaceId: workspaceId(3), kind: "rule" as const, effect: "unrated" as const, body: "Rule",
+    createdAt: 1, updatedAt: 2,
   };
-  expect(guideline(stored)).toEqual({ id: 7, workspaceId: 3, kind: "rule", body: "Rule", createdAt: 1, updatedAt: 2 });
+  expect(guideline(stored)).toEqual({
+    id: 7, workspaceId: 3, kind: "rule", effect: "unrated", body: "Rule", createdAt: 1, updatedAt: 2,
+  });
   expect(guideline({ ...stored, workspaceId: null })).toEqual({
-    id: 7, workspaceId: null, kind: "rule", body: "Rule", createdAt: 1, updatedAt: 2,
+    id: 7, workspaceId: null, kind: "rule", effect: "unrated", body: "Rule", createdAt: 1, updatedAt: 2,
   });
 });

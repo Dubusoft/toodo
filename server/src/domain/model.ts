@@ -38,6 +38,19 @@ export type GuidelineKind = "rule" | "memory";
 
 export const GUIDELINE_KINDS: readonly GuidelineKind[] = ["rule", "memory"];
 
+/** How a memory bore on the work it was handed with, as an agent rated it; `unrated` until
+ * then, and always for a rule. A memory rated `no_effect` or `harmful` is pruned: no longer
+ * handed to agents with their tasks. */
+export type GuidelineEffect = "unrated" | "helped" | "no_effect" | "harmful";
+
+export const GUIDELINE_EFFECTS: readonly GuidelineEffect[] = ["unrated", "helped", "no_effect", "harmful"];
+
+/** Whether `g` is a memory rated `no_effect` or `harmful`, which agents are no longer handed
+ * with their tasks. */
+export function isPrunedGuideline(g: Pick<Guideline, "kind" | "effect">): boolean {
+  return g.kind === "memory" && (g.effect === "no_effect" || g.effect === "harmful");
+}
+
 /** A guideline of a workspace, or a global one that every workspace follows, read before
  * working on a task. */
 export type Guideline = {
@@ -45,6 +58,7 @@ export type Guideline = {
   /** The workspace it belongs to; `null` for a global guideline, which only the owner sets. */
   readonly workspaceId: WorkspaceId | null;
   readonly kind: GuidelineKind;
+  readonly effect: GuidelineEffect;
   /** Non-empty Markdown. */
   readonly body: string;
   /** Seconds since the Unix epoch. */

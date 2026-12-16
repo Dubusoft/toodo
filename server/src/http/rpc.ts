@@ -23,6 +23,7 @@ import { ArgumentError, bool, i64, optional, required, string, struct, u32, vec,
 import {
   criterionInput,
   estimate,
+  guidelineEffect,
   guidelineKind,
   reportFormat,
   reviewPeriodKind,
@@ -343,6 +344,7 @@ const STRUCTS: Readonly<Record<string, Decoder<unknown>>> = {
     id: required(i64),
     kind: required(guidelineKind),
     body: required(string),
+    effect: optional(guidelineEffect),
   }, false),
   TaskListFilter: struct("TaskListFilter", {
     workspaceId: optional(i64),

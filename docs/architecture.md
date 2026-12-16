@@ -42,8 +42,8 @@ MCP tools: `list_workspaces`, `create_workspace`, `update_workspace`,
 `archive_workspace`.
 
 A workspace also holds **guidelines**, which agents read before working on one of its
-tasks. Each entry has an `id`, its `workspaceId`, a `kind`, a Markdown `body` (trimmed,
-not empty, at most 4000 characters), `createdAt`, and `updatedAt`. The kinds:
+tasks. Each entry has an `id`, its `workspaceId`, a `kind`, an `effect`, a Markdown `body`
+(trimmed, not empty, at most 4000 characters), `createdAt`, and `updatedAt`. The kinds:
 
 - `rule`: set by the owner; agents must follow it and change it only when the user asks.
 - `memory`: a durable lesson or fact about the workspace, often recorded by an agent.
@@ -56,6 +56,14 @@ A workspace's own list alone is rules first, then memories. `get_task` and the
 `start_task` reply include the effective guidelines of the task's workspace, or only the
 global ones when that workspace is archived. Removing a workspace removes its own
 guidelines and leaves the global ones.
+
+A memory's `effect` records how it bore on the work, as an agent rated it with
+`update_guideline` after a task: `unrated` (the default), `helped`, `no_effect`, or
+`harmful`. A rule is always `unrated`, and rating one is refused. A memory rated
+`no_effect` or `harmful` is **pruned**: `get_task`, the `start_task` reply, and Dori's lane
+brief leave it out, while `get_guidelines` and the web app still list it with its effect,
+so it can be rewritten, rated again, or removed. Changing a memory without an effect keeps
+the stored one.
 
 MCP tools: `get_guidelines`, `add_guideline`, `update_guideline`, `remove_guideline`.
 

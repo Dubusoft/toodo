@@ -270,19 +270,22 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
     add_guideline: (args) => {
       const { guideline: fields } = args as { guideline: NewGuideline };
       liveWorkspace(fields.workspaceId);
-      const added: Guideline = { id: next.guideline++, workspaceId: fields.workspaceId, kind: fields.kind, body: fields.body.trim(), createdAt: now(), updatedAt: now() };
+      const added: Guideline = { id: next.guideline++, workspaceId: fields.workspaceId, kind: fields.kind, effect: "unrated", body: fields.body.trim(), createdAt: now(), updatedAt: now() };
       data.guidelines.push(added);
       return added;
     },
     add_global_guideline: (args) => {
       const { guideline: fields } = args as { guideline: NewGlobalGuideline };
-      const added: Guideline = { id: next.guideline++, workspaceId: null, kind: fields.kind, body: fields.body.trim(), createdAt: now(), updatedAt: now() };
+      const added: Guideline = { id: next.guideline++, workspaceId: null, kind: fields.kind, effect: "unrated", body: fields.body.trim(), createdAt: now(), updatedAt: now() };
       data.guidelines.push(added);
       return added;
     },
     update_guideline: (args) => {
       const { guideline: fields } = args as { guideline: GuidelineUpdate };
-      return Object.assign(guideline(fields.id), { kind: fields.kind, body: fields.body.trim(), updatedAt: now() });
+      const stored = guideline(fields.id);
+      // A rule is never rated; a memory keeps its effect unless a new one is given.
+      const effect = fields.kind === "rule" ? "unrated" : (fields.effect ?? stored.effect);
+      return Object.assign(stored, { kind: fields.kind, effect, body: fields.body.trim(), updatedAt: now() });
     },
     delete_guideline: (args) => {
       const deleted = guideline((args as { id: GuidelineId }).id);

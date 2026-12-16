@@ -17,8 +17,8 @@ const task = (id: number, over: Partial<ToodoTask> = {}): ToodoTask => ({
   wait: null, autopilot: true, dueDate: null, pausedAt: null, waitSetAt: null, ...over,
 });
 
-const rule: ToodoGuideline = { id: 2, workspaceId: WS, kind: "rule", body: "Write reports in Korean.", updatedAt: 100 };
-const memory: ToodoGuideline = { id: 1, workspaceId: WS, kind: "memory", body: "CI runs the typecheck only.", updatedAt: 90 };
+const rule: ToodoGuideline = { id: 2, workspaceId: WS, kind: "rule", effect: "unrated", body: "Write reports in Korean.", updatedAt: 100 };
+const memory: ToodoGuideline = { id: 1, workspaceId: WS, kind: "memory", effect: "unrated", body: "CI runs the typecheck only.", updatedAt: 90 };
 
 type Over = { tasks?: ToodoTask[]; guidelines?: ToodoGuideline[]; mergeBase?: string; workspaceRepository?: string | null; reportFile?: string; repoFacts?: RepoFacts };
 const plan = (t: ToodoTask, over: Over = {}): Plan => planTask({
@@ -247,6 +247,18 @@ test("validBranch follows git's branch name rules", () => {
   for (const bad of ["", "-x", "a..b", "a b", "a~1", "x.lock", "x/", "/x", "a//b", "a/.b", "a@{1", "a:b", "x."]) expect(validBranch(bad)).toBe(false);
 });
 
+test("the snapshot and the brief leave out memories rated no_effect or harmful and keep helped ones", () => {
+  const helped: ToodoGuideline = { ...memory, id: 4, effect: "helped", body: "Helped memory." };
+  const noEffect: ToodoGuideline = { ...memory, id: 5, effect: "no_effect", body: "No-effect memory." };
+  const harmful: ToodoGuideline = { ...memory, id: 6, effect: "harmful", body: "Harmful memory." };
+  const { contract, brief } = ready(plan(task(1), { guidelines: [rule, memory, helped, noEffect, harmful] }));
+  expect(contract.guidelines.guidelines.map((g) => g.id)).toEqual([1, 2, 4]);
+  expect(brief).toContain("- Helped memory.");
+  expect(brief).not.toContain("No-effect memory.");
+  expect(brief).not.toContain("Harmful memory.");
+  expect(snapshotGuidelines(WS, [memory]).hash).not.toBe(snapshotGuidelines(WS, [{ ...memory, effect: "helped" }]).hash);
+});
+
 // Template brief
 
 test("the brief carries the title, description, criteria, dependencies, refs, guidelines and contract, without the lane footer", () => {
@@ -345,8 +357,14 @@ test("workspaceRepository posts get_workspace with the id and returns its reposi
   expect(await bad.workspaceRepository(WS).catch((e: unknown) => e)).toBeInstanceOf(ToodoUnreadable);
 });
 
-test("a guideline of an unknown kind or a reply that is not a list is ToodoUnreadable", async () => {
-  for (const reply of [[{ ...rule, kind: "note" }], { error: "x" }]) {
+test("a guideline without an effect reads as unrated", async () => {
+  const { effect: _effect, ...old } = rule;
+  const client = new ToodoClient({ url: "http://toodo.test", tokenFile }, { fetch: async () => json(200, [old]) });
+  expect(await client.guidelines(WS)).toEqual([rule]);
+});
+
+test("a guideline of an unknown kind or effect or a reply that is not a list is ToodoUnreadable", async () => {
+  for (const reply of [[{ ...rule, kind: "note" }], [{ ...rule, effect: "great" }], { error: "x" }]) {
     const client = new ToodoClient({ url: "http://toodo.test", tokenFile }, { fetch: async () => json(200, reply) });
     expect(await client.guidelines(WS).catch((e: unknown) => e)).toBeInstanceOf(ToodoUnreadable);
   }

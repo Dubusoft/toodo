@@ -26,6 +26,7 @@ import {
 export const taskStatus = variants("planned", "in_progress", "in_review", "done");
 export const taskType = variants("feat", "fix", "modify", "refactor", "docs", "test", "chore", "rnd");
 export const guidelineKind = variants("rule", "memory");
+export const guidelineEffect = variants("unrated", "helped", "no_effect", "harmful");
 const checkKind = variants("manual", "url");
 const concludeOutcome = variants("not_adopted", "shipped_with");
 export const reviewPeriodKind = variants("week", "month", "quarter", "year", "custom");
@@ -300,6 +301,7 @@ export const updateGuideline = struct("UpdateGuideline", {
   id: required(i64),
   kind: optional(guidelineKind),
   body: optional(string),
+  effect: optional(guidelineEffect),
 });
 
 export const removeGuideline = struct("RemoveGuideline", { id: required(i64) });
