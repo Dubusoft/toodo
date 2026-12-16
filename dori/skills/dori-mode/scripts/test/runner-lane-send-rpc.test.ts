@@ -65,6 +65,22 @@ test("a lane with an omo session gets the text over omo thread send, byte for by
   expect(sentTo(t.calls, "hc:t1").length).toBe(typedBefore);
 });
 
+test("current omo delivery kinds are delivered without typing into the pane", async () => {
+  for (const kind of ["new_turn", "steer", "follow_up"] as const) {
+    const t = await setup(() => ({
+      code: 0,
+      out: JSON.stringify({ kind: "ok", delivery: { kind }, deduplicated: false }),
+      err: "",
+    }));
+    const typedBefore = sentTo(t.calls, "hc:t1").length;
+
+    const sent = await t.lanes.send("lane-a", "hello", true);
+
+    expect(sent).toEqual({ detail: `sent rpc ${kind}`, result: { delivery: "delivered" } });
+    expect(sentTo(t.calls, "hc:t1").length).toBe(typedBefore);
+  }
+});
+
 test("a deduplicated answer still reads delivered", async () => {
   const t = await setup(() => ({ code: 0, out: JSON.stringify({ kind: "ok", deduplicated: true, outcome: { kind: "applied" } }), err: "" }));
   expect((await t.lanes.send("lane-a", "hello", true)).result).toEqual({ delivery: "delivered" });

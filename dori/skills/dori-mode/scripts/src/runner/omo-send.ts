@@ -10,8 +10,11 @@ import type { Runner } from "../run.ts";
 
 /** How long one `omo thread send` may take; omo answers a live session in well under a second. */
 export const OMO_SEND_TIMEOUT_MS = 10_000;
-/** The delivery kinds omo reports for a text it took: it started a turn, queued a follow-up, or steered the running turn. */
-const TAKEN = new Set(["started", "queued", "steered"]);
+/**
+ * Current omo reports `new_turn` for a started turn, `steer` for a steered running turn, and `follow_up` for a queued
+ * follow-up. Older omo reports `started`, `steered`, and `queued` for those delivery kinds.
+ */
+const TAKEN = new Set(["started", "queued", "steered", "new_turn", "steer", "follow_up"]);
 
 /**
  * - `delivered`: omo took the text (`delivery` is omo's delivery kind; `deduplicated` when the key was already applied).
