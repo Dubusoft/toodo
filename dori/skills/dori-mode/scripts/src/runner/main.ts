@@ -14,6 +14,7 @@ import { laneToodoReader, registryTaskOf } from "../toodo-lane-read.ts";
 import { Registry } from "../registry.ts";
 import { builtInTunables } from "../tunables.ts";
 import { secretCommandRunner } from "./secret-run.ts";
+import { SECRET_AUDIT_FILE, secretAuditFile } from "./secret-audit.ts";
 import { SecretStore } from "../secret-store.ts";
 import { addKnownSecrets, replaceKnownSecrets } from "../redact.ts";
 import { laneGitEffect } from "./lane-git.ts";
@@ -429,6 +430,8 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
     ensureRunnerSubdir(runnerDir, RUNNER_PATHS.lanes);
     ensureRunnerSubdir(join(runnerDir, RUNNER_PATHS.sock), LANE_SOCKET_DIR);
     const laneListeners = [listenUnix(laneSocketPath(runnerDir))];
+    // Every lane secret use, allowed or refused, on both runner modes: `logs/secret-audit.jsonl`, never a value.
+    const audit = secretAuditFile(join(ensureRunnerSubdir(runnerDir, RUNNER_PATHS.logs), SECRET_AUDIT_FILE), { now: realClock.now, log });
     // The local runner hands out store secrets itself; a remote one asks the supervisor over the authenticated link.
     let laneSocketLanes: LaneSocketLanes = runnerLanes;
     if (remote) {
@@ -463,6 +466,7 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
         }),
         // A lane's Toodo read goes to the supervisor (toodo.read over the link), which holds the token and decides the scope.
         toodoRead: remoteToodoReader({ client: linked }),
+        audit,
       };
     } else {
       const secretStore = new SecretStore({ log });
@@ -486,6 +490,7 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
           taskOf: async (key) => registryTaskOf(new Registry((await loadConfig()).stateDir))(key),
           log,
         }),
+        audit,
       };
       // Store values are masked in this runner's output from the start, not only once a lane asked for them.
       void maskStoreSecrets(secretStore, replaceKnownSecrets, log);

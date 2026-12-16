@@ -228,6 +228,10 @@ test("secret exec requires -- and a command, and never spawns on a refused or le
   expect(await laneCliMain(["secret", "exec", "--", "/usr/bin/true"], {
     env, connect: scripted({ ok: true, values: {}, revoked: [] }, requests), stdoutIsTTY: true, ...output.deps,
   })).toBe(0);
+  // The runner's audit learns the program's basename, never its path or arguments.
+  expect(requests[0]).toMatchObject({ kind: "secret", key: "lane-a", exec: true, command: "sh" });
+  expect(JSON.stringify(requests)).not.toContain(marker);
+  expect(requests.at(-1)).toMatchObject({ kind: "secret", exec: true, command: "true" });
 });
 
 /** A connector over a scripted reply: records each request body the lane CLI sends. */

@@ -1077,6 +1077,14 @@ associated data, so a box moved to another frame, rid, runner or direction fails
 normal `mac`. Both sides send secret frames only on an authenticated link whose peer announced protocol >= 6; the
 supervisor must therefore be upgraded before runners, and an older runner is never sent a value.
 
+Every runner, local or remote, keeps a value-free audit trail of lane secret use in `<runnerDir>/logs/secret-audit.jsonl`
+(mode 0600): one JSON line per well-formed lane socket `secret` or `secret-run` request, allowed or refused, with `at`
+(ISO-8601 UTC), `lane`, `verb` (`exec` for `dori secret exec`, `grant` for `dori secret names|env`, `run` for
+`dori secret run <op>` and `dori host <op>`), `target` (the exec program's basename or the op), `allowed`, `code` (the
+refusal code replied), `names` (the secret names granted) and `exitCode` (an allowed run). It never holds a value or a
+command's output. Past 1 MiB the file moves to `secret-audit.jsonl.1`, replacing the older one; a failed write logs
+`RUNNER_SECRET_AUDIT_FAILED` and the request goes on.
+
 ### Toodo reads over the link
 
 Protocol 10. A lane reads Toodo read-only with `dori toodo get [<id>] | search <query> | guidelines` (lane socket
