@@ -1,5 +1,3 @@
-import { dirname, sep } from "node:path";
-
 import { REPO_MISMATCH_FIX, taskContract, taskRepo } from "./autopilot-plan.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { laneReportFile, missingLaneFiles } from "./lane-files.ts";
@@ -76,9 +74,7 @@ export const taskLaunch = async (deps: TaskLaunchDeps, request: TaskLaunchReques
   }
   const bytes = Buffer.byteLength(planned.brief);
   if (bytes > BRIEF_MAX_BYTES) throw new LaunchError(`LANE_FILES_LIMIT ${key}: briefBytes is ${bytes}, above ${BRIEF_MAX_BYTES}; shorten task #${id}'s description in Toodo and launch again`);
-  // The lane's own output directory (a repo-less lane's Done report) is written by the lane, never shipped to it.
-  const output = dirname(reportFile);
-  const missing = missingLaneFiles(deps.config.stateDir, planned.brief).filter((path) => path !== output && !path.startsWith(output + sep));
+  const missing = missingLaneFiles(deps.config.stateDir, planned.brief, reportFile);
   if (missing.length) throw new LaunchError(`LAUNCH_FILE_MISSING ${key}: task #${id} names lead files that do not exist (${missing.join(", ")}); fix the paths in the task's description in Toodo and launch again`);
   const { contract } = planned;
   return {

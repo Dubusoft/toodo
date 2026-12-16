@@ -1,4 +1,5 @@
 import type { CandidatesReport, Reason, Verdict } from "./autopilot.ts";
+import { CONTRACT_REF_KEYS, REPO_MISMATCH_FIX } from "./autopilot-plan.ts";
 
 /**
  * The supervisor's autopilot tick: every `tickMs` (config `autopilot.tickSec`) it judges the autopilot candidates (as
@@ -20,10 +21,11 @@ import type { CandidatesReport, Reason, Verdict } from "./autopilot.ts";
  * nothing is executed and the wake is exactly the one above.
  *
  * A marked planned task refused only for a contract the lead writes (no `owner:<ref>`, no criterion, an empty oracle slot
- * where autopilot-oracle.ts asks for one) would otherwise wait
- * unseen until someone asks why it never starts: every unpaused judged pass journals an urgent `AUTOPILOT_CONTRACT_MISSING`
- * for it, under an id of the task and its missing reasons, so the journal sends it once per task and reason set (again
- * after a restart only once the dedupe tombstone expired).
+ * where autopilot-oracle.ts asks for one), or whose launch would refuse it later (CandidatesReport.contracts: a broken
+ * contract ref, lead files its description names that do not exist) while it is held for something else, would otherwise
+ * wait unseen until someone asks why it never starts: every unpaused judged pass journals an urgent
+ * `AUTOPILOT_CONTRACT_MISSING` for it, under an id of the task and its findings, so the journal sends it once per task and
+ * finding set (again after a restart only once the dedupe tombstone expired).
  *
  * A pass that holds tasks because every quota account is spent or unreadable (`quota-over-threshold`, `quota-unreadable`)
  * wakes the lead once with an urgent `AUTOPILOT_QUOTA_HOLD`, naming the accounts: once per hold episode, again after the
@@ -71,9 +73,26 @@ const NOT_CANDIDATE: readonly Reason[] = ["not-flagged", "task-missing", "not-pl
 export const contractGaps = (v: Verdict): Reason[] =>
   v.reasons.some((r) => NOT_CANDIDATE.includes(r)) ? [] : v.reasons.filter((r) => CONTRACT_REASONS.includes(r));
 
+/** The fix the lead makes for each kind of finding, named in this order when the findings include that kind. */
+const CONTRACT_FIXES: readonly { readonly applies: (finding: string) => boolean; readonly fix: string }[] = [
+  {
+    applies: (f) => (CONTRACT_REASONS as readonly string[]).includes(f),
+    fix: `add the owner's word as an owner:<ref> ref and the criteria, fill the task's "## 기준 구현" section (implementation, inputs, comparison) or add an oracle:none ref`,
+  },
+  { applies: (f) => f === "repo-mismatch", fix: REPO_MISMATCH_FIX },
+  {
+    applies: (f) => f === "ref-invalid" || f === "ref-conflict" || f === "repo-missing",
+    fix: `correct the task's invalid or duplicated contract refs (${CONTRACT_REF_KEYS.map((k) => `${k}:`).join(" ")}) with update_task`,
+  },
+  { applies: (f) => f === "base-not-allowed", fix: "remove the task's base: ref or name a branch that does not deploy (update_task)" },
+  { applies: (f) => f.startsWith("files-missing:"), fix: "fix the paths in the task's description with update_task, or create those files" },
+];
+
 /** The urgent line for a marked task refused for its contract: `AUTOPILOT_CONTRACT_MISSING #12 owner-ref-missing: ...`. */
-export const contractLine = (taskId: number, gaps: readonly Reason[]): string =>
-  `AUTOPILOT_CONTRACT_MISSING #${taskId} ${gaps.join(", ")}: marked for autopilot but refused; add the owner's word as an owner:<ref> ref and the criteria, fill the task's "## 기준 구현" section (implementation, inputs, comparison) or add an oracle:none ref, or clear the mark`;
+export const contractLine = (taskId: number, findings: readonly string[]): string => {
+  const fixes = CONTRACT_FIXES.filter((c) => findings.some(c.applies)).map((c) => c.fix);
+  return `AUTOPILOT_CONTRACT_MISSING #${taskId} ${findings.join(", ")}: marked for autopilot but refused; ${fixes.join("; ")}, or clear the mark`;
+};
 
 /** The quota reasons that hold tasks while no account can serve them, in the order the notice prefers them. */
 const QUOTA_HOLD_REASONS = ["quota-unreadable", "quota-over-threshold"] as const satisfies readonly Reason[];
@@ -179,9 +198,10 @@ export class AutopilotTick {
     }
     if (this.errors.delete("tick")) this.deps.log("AUTOPILOT_TICK_OK");
     if (!report.paused) {
+      const found = new Map(report.contracts?.map((c) => [c.taskId, c.findings]));
       for (const v of report.verdicts) {
-        const gaps = contractGaps(v);
-        if (gaps.length) this.deps.enqueue(`autopilot-contract:${v.taskId}:${gaps.join(",")}`, contractLine(v.taskId, gaps));
+        const findings = [...contractGaps(v), ...(found.get(v.taskId) ?? [])];
+        if (findings.length) this.deps.enqueue(`autopilot-contract:${v.taskId}:${findings.join(",")}`, contractLine(v.taskId, findings));
       }
     }
     this.noticeQuotaHold(report, now);

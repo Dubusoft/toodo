@@ -12,7 +12,8 @@ import { sharedQuotaLookup } from "./quota-cache.ts";
 import { ageText, type QuotaCacheNote } from "./quota-presentation.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { OPEN_STATES, type OperationState, type OperationStore, plan, settleOperation } from "./operations.ts";
-import { machinePin } from "./autopilot-plan.ts";
+import { machinePin, planTask } from "./autopilot-plan.ts";
+import { laneReportFile, missingLaneFiles } from "./lane-files.ts";
 import { hostSummary, machineHosts } from "./launch-service.ts";
 import { checkMachine, type WorkspaceHome } from "./placement.ts";
 import { ToodoClient, ToodoUnreadable } from "./toodo-client.ts";
@@ -98,6 +99,36 @@ export type JudgeDeps = {
   readonly quota: () => Promise<QuotaSummary>;
   /** Where the tasks would launch and each of those machines' can-launch verdict and free slots; must not throw. */
   readonly hosts: (tasks: readonly HostTask[]) => Promise<TaskHosts>;
+  /** Present: an unpaused judgment also checks each marked planned task's contract (CandidatesReport.contracts). */
+  readonly contracts?: ContractDeps;
+};
+
+/** What checking a contract reads beyond the tasks: each workspace's guidelines and repository, and the lead's state dir. */
+export type ContractDeps = {
+  readonly stateDir: string;
+  readonly toodo: () => Pick<ToodoClient, "guidelines" | "workspaceRepository">;
+};
+
+/**
+ * What the launch of each marked planned task in `ids` would refuse in its contract, read as the executor plans it
+ * (planTask) but without the repo's facts: its review reasons (approval-stale left out: re-approving is the lead's
+ * review, not a broken contract), or `files-missing: <paths>` for the lead files its brief names that do not exist.
+ * Reads each workspace's guidelines and repository once; tasks with nothing to tell are left out.
+ */
+const contractFindings = async (deps: ContractDeps, config: AutopilotConfig, tasks: ReadonlyMap<number, ToodoTask>, ids: readonly number[]): Promise<NonNullable<CandidatesReport["contracts"]>> => {
+  const marked = ids.map((id) => tasks.get(id)).filter((t): t is ToodoTask => t !== undefined && t.autopilot && t.status === "planned");
+  const reader = deps.toodo();
+  const workspaces = new Map(await Promise.all([...new Set(marked.map((t) => t.workspaceId))].map(async (id) =>
+    [id, await Promise.all([reader.guidelines(id), reader.workspaceRepository(id)])] as const)));
+  return marked.flatMap((task) => {
+    const [guidelines, workspaceRepository] = workspaces.get(task.workspaceId)!;
+    const reportFile = laneReportFile(deps.stateDir, autopilotLaneKey(task.id, 1));
+    const planned = planTask({ task, tasks, guidelines, config, workspaceRepository, reportFile });
+    const missing = planned.kind === "ready" ? missingLaneFiles(deps.stateDir, planned.brief, reportFile) : [];
+    const findings = planned.kind === "review" ? planned.reasons.filter((r) => r !== "approval-stale")
+      : missing.length ? [`files-missing: ${missing.join(" ")}`] : [];
+    return findings.length ? [{ taskId: task.id, findings }] : [];
+  });
 };
 
 /** A task as placement sees it: its `machine:` pin and the workspace whose machine it may go to. */
@@ -274,8 +305,9 @@ export const judgeCandidates = async (deps: JudgeDeps, extraIds: readonly number
   const hosts = slotted(found, pendingReservations(ledger, new Set([...openLanes, ...[...found.machines.values()].flatMap((h) => h.reservedKeys ?? [])]), found.defaultMachine));
   const verdicts = judgeAll({ tasks, ledger, openLanes, laneTasks, quota, hosts, config: deps.config, blockingDecisionTasks: deps.blockingDecisionTasks() }, ids);
   const { over, room } = quotaSplit(quota);
+  const contracts = deps.contracts && !paused ? await contractFindings(deps.contracts, deps.config, tasks, ids) : [];
   return {
-    paused, ...slotsOf(hosts), verdicts,
+    paused, ...slotsOf(hosts), verdicts, ...(contracts.length ? { contracts } : {}),
     ...(quota.skipped?.length ? { quotaSkipped: quota.skipped } : {}),
     ...(quota.stale?.length ? { quotaStale: quota.stale } : {}),
     ...(over.length ? { quotaOver: over.map(quotaAccountText), quotaRoom: room.map(quotaAccountText) } : {}),

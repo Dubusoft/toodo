@@ -542,7 +542,7 @@
   },
   {
     "name": "create_plan",
-    "description": "Create a whole plan of tasks in one call, all or nothing: each task takes the fields of create_task plus a key unique in the plan, e.g. \"schema\", and links to other tasks of the plan by key in depends_on_keys and related_keys, to existing tasks by id in depends_on and related. Keys, links, criteria, and labels are checked first; a failure in any task, an unknown key or task, or depends_on_keys that form a cycle creates no task at all. Returns {tasks}: the created tasks in the order given, each with its key.",
+    "description": "Create a whole plan of tasks in one call, all or nothing: each task takes the fields of create_task plus a key unique in the plan, e.g. \"schema\", and links to other tasks of the plan by key in depends_on_keys and related_keys, to existing tasks by id in depends_on and related. Keys, links, criteria, and labels are checked first; a failure in any task, an unknown key or task, or depends_on_keys that form a cycle creates no task at all. Returns {tasks}: the created tasks in the order given, each with its key, and autopilotWarnings on a task marked autopilot whose contract the executor would refuse.",
     "inputSchema": {
       "$defs": {
         "CheckKind": {
@@ -789,7 +789,7 @@
   },
   {
     "name": "create_task",
-    "description": "Create a planned task in a workspace with its completion criteria, optionally depending on existing tasks (depends_on) and related to others (related). Criteria are manual, checked by a person or the executor with evidence, or url, an HTTP GET of the target that passes on a 2xx response; the task gets no other criterion.",
+    "description": "Create a planned task in a workspace with its completion criteria, optionally depending on existing tasks (depends_on) and related to others (related). Criteria are manual, checked by a person or the executor with evidence, or url, an HTTP GET of the target that passes on a 2xx response; the task gets no other criterion. When the task is marked autopilot and its contract is one the executor would refuse (no owner: ref, no criteria, an invalid or conflicting contract ref, a placeholder left in the description), the reply carries autopilotWarnings, each naming its fix.",
     "inputSchema": {
       "$defs": {
         "CheckKind": {
@@ -2553,7 +2553,7 @@
   },
   {
     "name": "update_task",
-    "description": "Change supplied task fields and append or remove refs. Set status in_review when work awaits review. Use lifecycle tools for other status changes. Returns a receipt {id, status, ready}. Pass verbose true for the whole task instead. When the criteria change and the description does not, the reply carries a notice to revise the description.",
+    "description": "Change supplied task fields and append or remove refs. Set status in_review when work awaits review. Use lifecycle tools for other status changes. Returns a receipt {id, status, ready}. Pass verbose true for the whole task instead. When the criteria change and the description does not, the reply carries a notice to revise the description. When the task is marked autopilot and its contract is one the executor would refuse, the reply carries autopilotWarnings, each naming its fix.",
     "inputSchema": {
       "$defs": {
         "CheckKind": {

@@ -2,6 +2,7 @@ import { commandFailure } from "../../commands/command-fixtures.ts";
 import { command } from "../../commands/errors.ts";
 import { memoryStorage, workspace } from "../../storage/storage-fixtures.ts";
 import { createTask } from "./create.ts";
+import type { ToolContext } from "./index.ts";
 import * as R from "./requests.ts";
 
 export function storageWithWorkspace() {
@@ -18,6 +19,19 @@ export function createTaskIn(storage: ReturnType<typeof memoryStorage>, workspac
       depends_on,
       criteria: [{ text: "Reviewed", kind: "manual" }],
     }));
+}
+
+/** The context a tool runs in over `storage`, announcing nothing. */
+export function toolContext(storage: ReturnType<typeof memoryStorage>): ToolContext {
+  const ignore = () => {};
+  return {
+    storage,
+    reader: storage,
+    notifier: {
+      tasksChanged: ignore, workspacesChanged: ignore, guidelinesChanged: ignore, chatChanged: ignore,
+      agentPosted: ignore, agentAwaiting: ignore, agentTyping: ignore, actionChosen: ignore, stickyNotesChanged: ignore,
+    },
+  };
 }
 
 export function toolFailure(run: () => unknown) {

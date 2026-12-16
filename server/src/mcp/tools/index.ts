@@ -11,6 +11,7 @@ import { workspaceId } from "../../domain/model.ts";
 import type { Storage } from "../../storage/storage.ts";
 import type { Decoder } from "../args.ts";
 import { SKILL } from "../instructions.ts";
+import { autopilotWarnings } from "./autopilot-contract.ts";
 import * as chat from "./chat.ts";
 import * as create from "./create.ts";
 import * as edits from "./edits.ts";
@@ -53,13 +54,13 @@ function changed<T>(context: ToolContext, task: { workspaceId: number }, value: 
 }
 
 /** Announces that `task` changed and replies with it whole when `verbose` is true, else with
- * its receipt and what `extra` adds to it. `notice` adds its keys to either reply. */
+ * its receipt and what `extra` adds to it. `notice` adds its advisory keys to either reply. */
 function changedTask<T extends B.Task>(
   context: ToolContext,
   verbose: boolean | null,
   task: T,
   extra: (task: T) => Record<string, unknown> = () => ({}),
-  notice: { notice?: string } = {},
+  notice: { notice?: string; autopilotWarnings?: string[] } = {},
 ): unknown {
   changed(context, task, null);
   return verbose === true ? { ...task, ...notice } : { ...queries.receipt(context.storage, task.id), ...extra(task), ...notice };
@@ -133,13 +134,13 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
   current_task: tool(R.currentTask, ({ reader }, args) => queries.currentTask(reader, args)),
   create_task: tool(R.createTask, (context, args) => {
     const created = create.createTask(context.storage, args);
-    return changed(context, created, created);
+    return changed(context, created, { ...created, ...autopilotWarnings(created) });
   }),
   create_plan: tool(R.createPlan, (context, args) => {
     const plan = create.createPlan(context.storage, args);
     const touched = [...new Set(plan.tasks.map((planned) => planned.workspaceId))].sort((a, b) => a - b);
     for (const workspace of touched) context.notifier.tasksChanged(workspaceId(workspace));
-    return plan;
+    return { tasks: plan.tasks.map((planned) => ({ ...planned, ...autopilotWarnings(planned) })) };
   }),
   check_criterion: tool(R.checkCriterion, (context, args) =>
     changedTask(context, args.verbose, edits.checkCriterion(context.storage, args), (task) =>
@@ -158,7 +159,10 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
   update_task: tool(R.updateTask, (context, args) => {
     const before = task(workspaces.storedTask(context.storage, args.id));
     const updated = edits.updateTask(context.storage, args);
-    return changedTask(context, args.verbose, updated, undefined, edits.criteriaNotice(before, updated));
+    return changedTask(context, args.verbose, updated, undefined, {
+      ...edits.criteriaNotice(before, updated),
+      ...autopilotWarnings(updated),
+    });
   }),
   move_task: tool(R.moveTask, (context, args) => {
     const moved = edits.moveTask(context.storage, args);

@@ -7,7 +7,8 @@ import { StorageError } from "../../storage/errors.ts";
 import type { NewPlanTask } from "../../storage/tasks.ts";
 import { createPlan, createTask } from "./create.ts";
 import * as R from "./requests.ts";
-import { createTaskIn, storageWithWorkspace, toolFailure } from "./tool-fixtures.ts";
+import { TOOLS } from "./index.ts";
+import { createTaskIn, storageWithWorkspace, toolContext, toolFailure } from "./tool-fixtures.ts";
 
 test("Create and start accept and drop a legacy request ID", () => {
   const create = R.createTask({
@@ -59,6 +60,29 @@ test("Creating a plan creates every task with its links", () => {
   const pair = (a: number, b: number): [ReturnType<typeof taskId>, ReturnType<typeof taskId>] =>
     [taskId(Math.min(a, b)), taskId(Math.max(a, b))];
   expect([...storage.listRelations()].sort()).toEqual([pair(ui.id, schema.id), pair(api.id, existing)].sort());
+});
+
+test("Creating a marked task warns about the contract the executor would refuse", async () => {
+  const { storage, ws } = storageWithWorkspace();
+  const context = toolContext(storage);
+  const fields = {
+    workspace_id: ws.id, task_type: "feat", title: "Report", autopilot: true,
+    description: "Write `notes/<date>.md`.", criteria: [{ text: "Written", kind: "manual" }],
+  };
+  const marked = await TOOLS.create_task(context, fields) as { autopilotWarnings?: string[] };
+  expect(marked.autopilotWarnings).toEqual([
+    expect.stringContaining("owner-ref-missing"), expect.stringContaining('"notes/<date>.md"'),
+  ]);
+  expect(storage.listAllTasks()).toHaveLength(1);
+
+  const wellFormed = { ...fields, description: "Write `notes/2026-12-16.md`.", refs: ["owner:discord:1/2"] };
+  expect(await TOOLS.create_task(context, wellFormed)).not.toHaveProperty("autopilotWarnings");
+  expect(await TOOLS.create_task(context, { ...fields, autopilot: false })).not.toHaveProperty("autopilotWarnings");
+
+  const plan = await TOOLS.create_plan(context, { tasks: [
+    { ...fields, key: "marked" }, { ...wellFormed, key: "ready" },
+  ] }) as { tasks: { autopilotWarnings?: string[] }[] };
+  expect(plan.tasks.map((planned) => planned.autopilotWarnings?.length)).toEqual([2, undefined]);
 });
 
 test("Creating a plan creates nothing when any task fails", () => {

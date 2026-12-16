@@ -79,6 +79,26 @@ test("a marked task refused for an empty oracle slot is told as a missing contra
   expect(h.lines[0]).toStartWith("AUTOPILOT_CONTRACT_MISSING #12 oracle-missing: ");
 });
 
+test("a held marked task whose launch would refuse a contract ref or a missing lead file is told on the first pass, once per finding set", async () => {
+  const contracts = [{ taskId: 12, findings: ["ref-invalid"] }, { taskId: 13, findings: ["files-missing: /home/u/research/gone.md"] }];
+  const h = harness({ ...report([hold(12), hold(13)]), contracts });
+  await h.at(0);
+  expect(h.lines).toHaveLength(2);
+  expect(h.lines[0]).toStartWith("AUTOPILOT_CONTRACT_MISSING #12 ref-invalid: ");
+  expect(h.lines[0]).toContain("with update_task");
+  expect(h.lines[1]).toStartWith("AUTOPILOT_CONTRACT_MISSING #13 files-missing: /home/u/research/gone.md: ");
+  expect(h.lines[1]).toContain("with update_task");
+  await h.at(AUTOPILOT_TICK_MS);
+  expect(h.lines).toHaveLength(2);
+  h.set({ ...report([{ taskId: 12, verdict: "REFUSE", reasons: ["owner-ref-missing"] }, hold(13)]), contracts: [{ taskId: 12, findings: ["ref-conflict"] }, contracts[1]!] });
+  await h.at(2 * AUTOPILOT_TICK_MS);
+  expect(h.lines).toHaveLength(3);
+  expect(h.lines[2]).toStartWith("AUTOPILOT_CONTRACT_MISSING #12 owner-ref-missing, ref-conflict: ");
+  h.set({ ...report([hold(12)], 1, true), contracts: [{ taskId: 12, findings: ["repo-mismatch"] }] });
+  await h.at(3 * AUTOPILOT_TICK_MS);
+  expect(h.lines).toHaveLength(3);
+});
+
 test("tasks held on quota are told once per hold episode, naming the spent accounts, and never while paused", async () => {
   const held = (taskId: number, reason: Verdict["reasons"][number]): Verdict => ({ taskId, verdict: "HOLD", reasons: [reason] });
   const over = (paused = false): CandidatesReport => ({ ...report([held(15, "quota-over-threshold"), held(12, "quota-over-threshold")], 1, paused), quotaOver: ["default", "account-2"], quotaRoom: [] });

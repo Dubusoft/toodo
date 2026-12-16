@@ -1,5 +1,5 @@
 import { mkdirSync } from "node:fs";
-import { basename, dirname, join, sep } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 import { autopilotLaneKey, depSatisfied, laneKeyOf, LAUNCH_ACTION, ledgerRows, ledgerState, OWNER_REF, rearmedThrough } from "./autopilot.ts";
 import { isRecord } from "./guards.ts";
@@ -176,11 +176,7 @@ const prepare = async (deps: ExecutorDeps, taskId: number, attempt: number) => {
     if (!dep || dep.workspaceId !== task.workspaceId || !depSatisfied(dep)) reasons.push(`prerequisite-open:${id}`);
   }
   // Nobody reads an autopilot brief before its launch: a lead file it names but cannot ship stops it here instead.
-  // The lane's own collection directory (a repo-less lane's Done report) is written by the lane, never shipped to it.
-  const output = dirname(reportFile);
-  for (const path of missingLaneFiles(deps.stateDir, planned.brief)) {
-    if (path !== output && !path.startsWith(output + sep)) reasons.push(`lane-file-missing:${path}`);
-  }
+  for (const path of missingLaneFiles(deps.stateDir, planned.brief, reportFile)) reasons.push(`lane-file-missing:${path}`);
   return reasons.length ? { kind: "review" as const, reasons } : { ...planned, task };
 };
 
