@@ -2687,6 +2687,13 @@
             "null"
           ]
         },
+        "criteria_reason": {
+          "description": "Why the criteria change; required when `criteria` changes the text, kind, or\ntarget of an existing criterion. The task keeps a decision note with each previous\nwording and this reason. Not needed to add, keep, reorder, or remove criteria.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "description": {
           "description": "Details in GitHub-flavored Markdown; unchanged when omitted.",
           "type": [

@@ -1,7 +1,7 @@
 // Commands for tasks, their dependency DAG, and their related links.
 
 import type * as B from "../../../src/lib/api.ts";
-import { criterionId, type CheckedBy } from "../domain/criteria.ts";
+import { criterionId, type CheckedBy, type Criterion, type NewCriterion } from "../domain/criteria.ts";
 import { taskId, workspaceId, type Task, type TaskId, type TaskResolution } from "../domain/model.ts";
 import { transitionTo, TransitionError } from "../domain/status.ts";
 import { milestones } from "../domain/timeline.ts";
@@ -98,7 +98,14 @@ export const updateTask: Command<"updateTask"> = command((storage, edit) => {
   const newLabels = edit.labels === undefined || edit.labels === null ? null : labels(edit.labels);
   if (edit.criteria !== null) {
     if (current.status === "done") throw new StorageError({ kind: "criteria_of_done_task", task: current.id });
-    storage.setCriteria(current.id, criterionEdits(storage, current, edit.criteria));
+    const edits = criterionEdits(storage, current, edit.criteria);
+    const reworded = rewordings(current, edits);
+    storage.transaction(() => {
+      storage.setCriteria(current.id, edits);
+      if (reworded.length > 0) {
+        storage.addTaskNote(current.id, "decision", rewordingNote(reworded, trimmedOrNull(edit.criteriaReason ?? null)));
+      }
+    }, "immediate");
   }
   storage.updateTask(edited);
   if (status !== null) storage.setTaskStatus(current.id, status);
@@ -133,6 +140,39 @@ function criterionEdits(storage: Storage, current: Task, inputs: readonly B.Crit
     edits.push({ id, criterion: parseCriterionOver(input, known) });
   }
   return edits;
+}
+
+/** An existing criterion whose text, kind, or target an edit changes. */
+export type Rewording = { readonly before: Criterion; readonly after: NewCriterion };
+
+function rewordings(current: Task, edits: readonly CriterionEdit[]): Rewording[] {
+  return edits.flatMap(({ id, criterion: after }) => {
+    const before = current.criteria.find((known) => known.id === id);
+    if (before === undefined) return [];
+    const same = before.text === after.text && before.kind === after.kind && before.target === after.target;
+    return same ? [] : [{ before, after }];
+  });
+}
+
+/** The existing criteria of `current` that `inputs`, an `updateTask` criteria edit, would
+ * reword; adding, keeping, reordering, or removing criteria rewords none. */
+export function criteriaRewordings(storage: Storage, current: Task, inputs: readonly B.CriterionInput[]): Rewording[] {
+  return rewordings(current, criterionEdits(storage, current, inputs));
+}
+
+function criterionLabel(criterion: Criterion | NewCriterion, shape: boolean): string {
+  const text = JSON.stringify(criterion.text);
+  if (!shape) return text;
+  return criterion.target === null ? `${text} [${criterion.kind}]` : `${text} [${criterion.kind} ${criterion.target}]`;
+}
+
+/** The decision note that keeps the previous wording of reworded criteria and why they changed. */
+function rewordingNote(reworded: readonly Rewording[], reason: string | null): string {
+  const lines = reworded.map(({ before, after }) => {
+    const shape = before.kind !== after.kind || before.target !== after.target;
+    return `- criterion ${before.id}: ${criterionLabel(before, shape)} -> ${criterionLabel(after, shape)}`;
+  });
+  return ["Reworded completion criteria:", ...lines, `Reason: ${reason ?? "none given"}`].join("\n");
 }
 
 /** Checks (`met`) or unchecks a manual completion criterion of a task that is not done, with

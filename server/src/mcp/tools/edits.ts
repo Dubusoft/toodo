@@ -15,11 +15,23 @@ import { liveWorkspace, storedTask } from "./workspaces.ts";
 /** Edits a task as `update_task` does. A done task is part of the record reviews are built
  * on, so agents add to it instead. */
 export function updateTask(storage: Storage, request: R.UpdateTask): B.Task {
-  const current = task(storedTask(storage, request.id));
+  const stored = storedTask(storage, request.id);
+  const current = task(stored);
   if (current.status === "done") {
     throw rejected(
       `task ${request.id} is done, so update_task leaves its record as it was finished; record a correction with add_progress_note task_id ${request.id}, or call reopen_task to work on it again`,
     );
+  }
+  const reason = request.criteria_reason === null ? "" : trim(request.criteria_reason);
+  if (request.criteria !== null && reason === "") {
+    const reworded = tasks.criteriaRewordings(storage, stored, request.criteria);
+    if (reworded.length > 0) {
+      const changes = reworded.map(({ before, after }) =>
+        `criterion ${before.id} changes from ${JSON.stringify(before.text)} to ${JSON.stringify(after.text)}`);
+      throw invalidInput(
+        `${changes.join("; ")}; pass criteria_reason with why it changes (update_task criteria_reason) so the task keeps the old wording and the reason`,
+      );
+    }
   }
   const refs = request.refs === null && request.remove_refs === null
     ? null
@@ -35,6 +47,7 @@ export function updateTask(storage: Storage, request: R.UpdateTask): B.Task {
     labels: request.labels,
     autopilot: request.autopilot,
     criteria: request.criteria,
+    criteriaReason: reason === "" ? null : reason,
   });
   if (refs === null) return edited;
   storage.setTaskRefs(taskId(request.id), refs);
@@ -74,6 +87,7 @@ function criteriaEdit(id: number, criteria: B.CriterionInput[]): R.UpdateTask {
     remove_refs: null,
     autopilot: null,
     criteria,
+    criteria_reason: null,
     verbose: null,
   };
 }

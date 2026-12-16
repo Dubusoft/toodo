@@ -174,6 +174,7 @@ export const updateTask = struct("UpdateTask", {
   remove_refs: optional(vec(string)),
   autopilot: optional(bool),
   criteria: optional(vec(criterionInput)),
+  criteria_reason: optional(string),
   verbose: optional(bool),
 });
 

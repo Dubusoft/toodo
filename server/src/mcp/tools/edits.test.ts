@@ -73,11 +73,43 @@ test("Criteria given by ID alone are kept with their evidence", () => {
   expect(kept.criteria.slice(0, 2)).toEqual(task.criteria);
   expect(kept.criteria[2]?.text).toBe("Released");
 
-  const renamed = edit([{ id: first }, { id: manual, text: "Guide updated" }]);
+  const renamed = updateTask(storage, R.updateTask({
+    id: task.id, criteria: [{ id: first }, { id: manual, text: "Guide updated" }], criteria_reason: "Scope is the guide",
+  }));
   expect(renamed.criteria[1]).toMatchObject({ text: "Guide updated", state: "met", evidence: "docs/guide.md" });
   const error = toolFailure(() => edit([{ id: first }, { text: "No kind" }]));
   expect(error.kind).toBe("invalidInput");
   expect(error.message).toContain("needs text and kind");
+});
+
+test("Rewording a criterion needs a reason and keeps the old wording in a decision note", () => {
+  const { storage, task, first, manual } = withCheckedCriterion();
+  const edit = (fields: object) => updateTask(storage, R.updateTask({ id: task.id, ...fields }));
+  const reworded = [{ id: first }, { id: manual, text: "Guide updated" }];
+  for (const reason of [{}, { criteria_reason: " " }]) {
+    const error = toolFailure(() => edit({ criteria: reworded, ...reason, title: "Renamed" }));
+    expect(error.kind).toBe("invalidInput");
+    expect(error.message).toBe(
+      `criterion ${manual} changes from "Docs updated" to "Guide updated"; pass criteria_reason with why it changes (update_task criteria_reason) so the task keeps the old wording and the reason`,
+    );
+  }
+  expect(taskShape(stored(storage, taskId(task.id)))).toEqual(task);
+
+  const kinded = edit({
+    criteria: [{ id: first, kind: "url", target: "https://example.com" }, ...reworded.slice(1)],
+    criteria_reason: " Docs moved to the guide ",
+  });
+  expect(kinded.criteria[1]?.text).toBe("Guide updated");
+  expect(kinded.notes.map((note) => [note.kind, note.body])).toEqual([["decision", [
+    "Reworded completion criteria:",
+    `- criterion ${first}: "${task.criteria[0]?.text}" [manual] -> "${task.criteria[0]?.text}" [url https://example.com]`,
+    `- criterion ${manual}: "Docs updated" -> "Guide updated"`,
+    "Reason: Docs moved to the guide",
+  ].join("\n")]]);
+
+  const added = addCriterion(storage, R.addCriterion({ task_id: task.id, text: "Released", kind: "manual" }));
+  expect(added.criteria).toHaveLength(3);
+  expect(added.notes).toHaveLength(1);
 });
 
 test("Criteria with a repeated or foreign ID are rejected", () => {
@@ -254,7 +286,7 @@ test("Notes are trimmed and a blank note or an unknown task adds none", () => {
 test("Unknown arguments are rejected with the accepted ones", () => {
   expect(() => R.updateTask({ id: 1, dueDate: "2026-11-01" })).toThrow(ArgumentError);
   expect(() => R.updateTask({ id: 1, dueDate: "2026-11-01" })).toThrow(
-    new ArgumentError("unknown field `dueDate`, expected one of `id`, `task_type`, `status`, `title`, `description`, `estimate`, `due_date`, `labels`, `refs`, `remove_refs`, `autopilot`, `criteria`, `verbose`"),
+    new ArgumentError("unknown field `dueDate`, expected one of `id`, `task_type`, `status`, `title`, `description`, `estimate`, `due_date`, `labels`, `refs`, `remove_refs`, `autopilot`, `criteria`, `criteria_reason`, `verbose`"),
   );
   const nested = { id: 1, criteria: [{ idd: 7, text: "Docs updated", kind: "manual" }] };
   expect(() => R.updateTask(nested)).toThrow(ArgumentError);

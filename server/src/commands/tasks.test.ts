@@ -37,6 +37,19 @@ test("Editing a task keeps its workflow fields", () => {
   expect(task(stored(storage, original.id))).toEqual(edited);
 });
 
+test("Rewording a criterion without a reason records that none was given", () => {
+  const [storage, original] = storageWithTask();
+  const criteria = (inputs: Parameters<typeof updateTask>[1]["criteria"]) =>
+    updateTask(storage, { ...edit(original.id, "Add commands"), criteria: inputs });
+  const added = criteria([{ text: "Docs updated", kind: "manual" }]);
+  expect(added.notes).toEqual([]);
+  const id = added.criteria[0]?.id ?? 0;
+  const reworded = criteria([{ id, text: "Guide updated" }]);
+  expect(reworded.notes.map((note) => [note.kind, note.body])).toEqual([["decision",
+    `Reworded completion criteria:\n- criterion ${id}: "Docs updated" -> "Guide updated"\nReason: none given`]]);
+  expect(criteria([{ id }]).notes).toHaveLength(1);
+});
+
 test("Searching finds a finished task by a word of its title", () => {
   const [storage, , ws] = storageWithTask();
   const old = storage.createTask(newTask(ws, "Migrate the legacy exporter"));
