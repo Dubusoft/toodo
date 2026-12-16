@@ -118,9 +118,9 @@ const STARTUP_PROCESS_PROBE_MS = 5_000;
 /** How many screen lines a startup check scans. */
 export const STARTUP_SCREEN_LINES = 40;
 
-const FAILURE_WORDS = /Cannot find module|All fallback models failed|No API key|model_not_available|usage limit|rate limit|quota|Session crashed|unknown provider/i;
+const FAILURE_WORDS = /Cannot find module|All fallback models failed|No API key|model_not_available|usage limit|rate limit|quota|Session crashed|unknown provider|token (?:has )?expired|sign-in expired|401 Unauthorized|authentication_error|not logged in|please (?:run \/)?log ?in/i;
 /** Without an "Error:" prefix a failure must be the start of the line, never a word inside prose. */
-const FAILURE_LINE = /^(?:Cannot find module|All fallback models failed|No API key|model_not_available|unknown provider|Session crashed|(?:you(?:'ve| have) (?:hit|reached|exceeded) (?:your |the )?)?(?:(?:usage|rate) limit|quota)\s+(?:reached|exceeded|hit|exhausted|error))/i;
+const FAILURE_LINE = /^(?:Cannot find module|All fallback models failed|No API key|model_not_available|unknown provider|Session crashed|(?:oauth )?token (?:has )?expired|sign-in expired|401 Unauthorized|authentication_error|not logged in|please (?:run \/)?log ?in|(?:you(?:'ve| have) (?:hit|reached|exceeded) (?:your |the )?)?(?:(?:usage|rate) limit|quota)\s+(?:reached|exceeded|hit|exhausted|error))/i;
 const LEAD_IN = /^[\s│|>•*✗✖×!⚠❌-]*/;
 
 /**

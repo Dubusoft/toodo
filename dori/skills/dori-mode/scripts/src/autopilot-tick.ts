@@ -24,6 +24,10 @@ import type { CandidatesReport, Reason, Verdict } from "./autopilot.ts";
  * unseen until someone asks why it never starts: every unpaused judged pass journals an urgent `AUTOPILOT_CONTRACT_MISSING`
  * for it, under an id of the task and its missing reasons, so the journal sends it once per task and reason set (again
  * after a restart only once the dedupe tombstone expired).
+ *
+ * A pass that holds tasks because every quota account is spent or unreadable (`quota-over-threshold`, `quota-unreadable`)
+ * wakes the lead once with an urgent `AUTOPILOT_QUOTA_HOLD`, naming the accounts: once per hold episode, again after the
+ * hold cleared (or a pause) and came back or the reason changed. Nothing is set on the tasks; launches resume by themselves.
  */
 
 export const AUTOPILOT_RENOTIFY_MS = 30 * 60_000;
@@ -71,6 +75,16 @@ export const contractGaps = (v: Verdict): Reason[] =>
 export const contractLine = (taskId: number, gaps: readonly Reason[]): string =>
   `AUTOPILOT_CONTRACT_MISSING #${taskId} ${gaps.join(", ")}: marked for autopilot but refused; add the owner's word as an owner:<ref> ref and the criteria, fill the task's "## 기준 구현" section (implementation, inputs, comparison) or add an oracle:none ref, or clear the mark`;
 
+/** The quota reasons that hold tasks while no account can serve them, in the order the notice prefers them. */
+const QUOTA_HOLD_REASONS = ["quota-unreadable", "quota-over-threshold"] as const satisfies readonly Reason[];
+
+/** The urgent line for tasks held on quota: `AUTOPILOT_QUOTA_HOLD #12,#15 quota-over-threshold: every account is spent (default); ...`. */
+export const quotaHoldLine = (ids: readonly number[], reason: (typeof QUOTA_HOLD_REASONS)[number], accounts: readonly string[]): string => {
+  const list = accounts.length ? ` (${accounts.join(", ")})` : "";
+  const why = reason === "quota-over-threshold" ? "every account is spent" : "no account has a usable quota read";
+  return `AUTOPILOT_QUOTA_HOLD ${ids.map((id) => `#${id}`).join(",")} ${reason}: ${why}${list}; launches resume on their own once an account has room - tell the owner`;
+};
+
 /** Executor outcomes that leave the task to the lead (the executor started nothing and sent no notice for them). */
 const LEAD_KINDS: ReadonlySet<string> = new Set(["review", "disabled", "refused", "error"]);
 
@@ -82,6 +96,8 @@ export class AutopilotTick {
   /** The last error text logged per failing step, so a repeated error is logged once. */
   private readonly errors = new Map<"local" | "execute" | "resume" | "tick", string>();
   private localKey: string | undefined;
+  /** The quota reason of the hold episode already announced; undefined while no quota hold stands. */
+  private quotaHold: string | undefined;
 
   constructor(private readonly deps: AutopilotTickDeps) {}
 
@@ -128,6 +144,17 @@ export class AutopilotTick {
     }
   }
 
+  /** Journals `AUTOPILOT_QUOTA_HOLD` when an unpaused pass holds tasks on quota and this hold episode was not announced yet. */
+  private noticeQuotaHold(report: CandidatesReport, now: number): void {
+    const reason = report.paused ? undefined : QUOTA_HOLD_REASONS.find((r) => report.verdicts.some((v) => v.reasons.includes(r)));
+    if (reason === undefined) { this.quotaHold = undefined; return; }
+    if (reason === this.quotaHold) return;
+    this.quotaHold = reason;
+    const ids = report.verdicts.filter((v) => v.reasons.includes(reason)).map((v) => v.taskId).sort((a, b) => a - b);
+    const accounts = (reason === "quota-over-threshold" ? report.quotaOver : report.quotaSkipped) ?? [];
+    this.deps.enqueue(`autopilot-quota-hold:${reason}:${now}`, quotaHoldLine(ids, reason, accounts));
+  }
+
   /** One pass: judges when due. Never throws; an unreadable toodo is logged once per distinct error and retried next tick. */
   async tick(): Promise<void> {
     await this.checkLocalState();
@@ -157,6 +184,7 @@ export class AutopilotTick {
         if (gaps.length) this.deps.enqueue(`autopilot-contract:${v.taskId}:${gaps.join(",")}`, contractLine(v.taskId, gaps));
       }
     }
+    this.noticeQuotaHold(report, now);
     let ids = report.verdicts.filter((v) => v.verdict === "LAUNCH").map((v) => v.taskId).sort((a, b) => a - b);
     if (this.deps.execute && this.deps.executorOn?.()) ids = await this.execute(report.paused ? [] : ids, ids);
     // A pause wakes no one; forgetting the set makes it news once the pause is lifted.
