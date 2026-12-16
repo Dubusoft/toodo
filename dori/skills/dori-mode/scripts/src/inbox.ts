@@ -178,6 +178,54 @@ export const recordAcked = (stateDir: string, ids: readonly string[], at: number
 };
 
 /**
+ * Owner messages `dori ack` acked that no reply has answered yet (event id -> {ref, at}), the newest SEEN_MAX kept.
+ * `dori launch` and `dori decision open` refuse while any is here; `dori send` and `dori handled` clear them.
+ */
+export const AWAITING_REPLY_FILE = "awaiting-reply.json";
+export type AwaitingReply = { readonly id: string; readonly ref: string; readonly at: number };
+export const readAwaitingReply = (stateDir: string): AwaitingReply[] => {
+  try {
+    const entries: unknown = JSON.parse(readFileSync(join(stateDir, AWAITING_REPLY_FILE), "utf8"));
+    if (typeof entries !== "object" || entries === null || Array.isArray(entries)) return [];
+    return Object.entries(entries).flatMap(([id, value]) => {
+      const { ref, at } = (value ?? {}) as { ref?: unknown; at?: unknown };
+      return typeof ref === "string" && typeof at === "number" && Number.isFinite(at) ? [{ id, ref, at }] : [];
+    });
+  } catch { return []; }
+};
+const writeAwaitingReply = (stateDir: string, entries: readonly AwaitingReply[]): void => {
+  writeDurable(join(stateDir, AWAITING_REPLY_FILE), JSON.stringify(Object.fromEntries(entries.slice(-SEEN_MAX).map((e) => [e.id, { ref: e.ref, at: e.at }]))));
+};
+/** Records acked owner messages (canonical chat ref, message id) as awaiting a reply; one acked again keeps its first time. */
+export const recordAwaitingReply = (stateDir: string, pairs: readonly { readonly ref: string; readonly id: number }[], at: number): void => {
+  if (!pairs.length) return;
+  const entries = readAwaitingReply(stateDir);
+  const known = new Set(entries.map((e) => e.id));
+  for (const { ref, id } of pairs) {
+    const eventId = toodoChatEventId(id);
+    if (known.has(eventId)) continue;
+    known.add(eventId);
+    entries.push({ id: eventId, ref, at });
+  }
+  writeAwaitingReply(stateDir, entries);
+};
+/** A reply posted at `ref` answers every acked message there; `ids` (message ids) are cleared wherever they were. */
+export const clearAwaitingReply = (stateDir: string, ref: string | undefined, ids: readonly number[] = []): void => {
+  const entries = readAwaitingReply(stateDir);
+  const handled = new Set(ids.map(toodoChatEventId));
+  const rest = entries.filter((e) => e.ref !== ref && !handled.has(e.id));
+  if (rest.length !== entries.length) writeAwaitingReply(stateDir, rest);
+};
+/** The `<ref> <messageId>` list and the next step for a refusal while acked messages await a reply; undefined when none do. */
+export const unansweredOwnerMessages = (stateDir: string): string | undefined => {
+  const entries = readAwaitingReply(stateDir);
+  const message = (e: AwaitingReply): string => e.id.slice(e.id.indexOf(":") + 1);
+  const [first] = entries;
+  if (!first) return undefined;
+  return `owner message(s) ${entries.map((e) => `${e.ref} ${message(e)}`).join(", ")} acked but not answered; reply first with dori send --to ${first.ref} --text TEXT --handles ${message(first)}, or mark it handled with dori handled ${first.ref} ${message(first)} --reply ID|--task N`;
+};
+
+/**
  * `dori send --handles`'s Toodo read check: the SEND_TOODO_UNREAD warning when the lead session (`sessionFile`, its omo
  * session .jsonl) called no Toodo read tool since the handled owner messages at `ref` arrived, else undefined. They
  * arrived at the earliest ack time among them; when none was acked, at the first session record naming `<ref> <id>`

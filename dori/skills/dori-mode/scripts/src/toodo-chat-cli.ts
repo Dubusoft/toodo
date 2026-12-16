@@ -3,7 +3,7 @@ import { basename } from "node:path";
 import { parseArgs } from "node:util";
 
 import type { FlowDeps } from "./done-flow.ts";
-import { recordAcked, recordSeen, sendToodoUnread, staleOwnerMessages } from "./inbox.ts";
+import { clearAwaitingReply, recordAcked, recordAwaitingReply, recordSeen, sendToodoUnread, staleOwnerMessages } from "./inbox.ts";
 import { isToodoRef, parseToodoRef, TOODO_FILES_MAX, toodoChat, toodoChatEventId, toodoRef } from "./messenger/toodo-chat.ts";
 import { openLaneMessages } from "./lane-messages.ts";
 import { answerCommand, OwnerQuestionRefused, OwnerQuestions, questionServer } from "./owner-questions.ts";
@@ -39,7 +39,8 @@ const warnTone = (text: string): void => {
  *                                                        is refused with its follow-up threads (SEND_THREAD_CLOSED).
  *                                                        A text or file that holds a secret is refused (SEND_REFUSED)
  *   ack REF ID [REF ID ...]                              read receipts on the owner's messages, and the typing dots on
- *                                                        at each REF
+ *                                                        at each REF; until a send at REF (or handled) answers them,
+ *                                                        launch and decision open are refused
  *   handled REF ID (--reply ID | --task ID)              the owner's message handled by Dori's reply or a task
  *   typing REF [--off]                                   the typing dots at REF, where the reply goes
  * REF is `toodo:channel/<id>`, `toodo:thread/<id>` or `toodo` (the default room), as INBOUND lines name it.
@@ -90,6 +91,7 @@ export const toodoChatMain = async (
             throw new Error(`${e instanceof Error ? e.message : String(e)}; retry the exact original text and files: ${answerCommand(q)}`, { cause: e });
           }
           if (!sent) return die(`question ${q.message_id}: keyed reply is unavailable; restore effect_key, then repeat the exact original text and files: ${answerCommand(q)}`);
+          clearAwaitingReply(flow.config.stateDir, toodoRef(place), answered);
           console.log(`SENT toodo:${sent.id} ${toodoRef(sent.place)}${sent.attachments.length ? ` files=${sent.attachments.join(",")}` : ""}${sent.replayed ? " replayed" : ""}`);
           return 0;
         }
@@ -100,7 +102,9 @@ export const toodoChatMain = async (
       // A lane's task thread holds its results: a result goes through the owner post contract, free text only answers an owner message.
       const work = place.kind === "thread" ? await workThreadLanes(flow, chat, place) : [];
       if (work.length && (d.opt("owner") !== undefined || d.opt("next") !== undefined)) {
-        return sendResult(flow, chat, place, work, text, d);
+        const code = await sendResult(flow, chat, place, work, text, d);
+        clearAwaitingReply(flow.config.stateDir, toodoRef(place), answered);
+        return code;
       }
       const refused = await threadRefusal(chat, place, { answering: answered.length > 0 });
       if (refused) return die(`SEND_THREAD_CLOSED ${refused}`);
@@ -135,6 +139,7 @@ export const toodoChatMain = async (
       }
       warnTone(text);
       const sent = await chat.reply(place, text, answered, attachments);
+      clearAwaitingReply(flow.config.stateDir, toodoRef(place), answered);
       console.log(`SENT toodo:${sent.id} ${toodoRef(sent.place)}${attachments.length ? ` files=${sent.attachments.map((a) => a.id).join(",")}` : ""}`);
       if (unread) console.error(unread);
       return 0;
@@ -156,6 +161,7 @@ export const toodoChatMain = async (
       await chat.ack(pairs.map((p) => p.id));
       recordSeen(flow.config.stateDir, pairs.map((p) => toodoChatEventId(p.id)));
       recordAcked(flow.config.stateDir, pairs.map((p) => toodoChatEventId(p.id)), flow.clock.now());
+      recordAwaitingReply(flow.config.stateDir, pairs.map((p) => ({ ref: toodoRef(parseToodoRef(p.ref)), id: p.id })), flow.clock.now());
       try {
         for (const place of places.values()) await chat.typing(place, true);
       } catch { console.error("ACK_TYPING_FAILED toodo: the typing dots could not be set; the messages are acked"); }
@@ -169,6 +175,7 @@ export const toodoChatMain = async (
       if (!ref || !message || extra.length || (parsed.values.reply === undefined) === (parsed.values.task === undefined)) die(usage);
       const [id = 0, link = 0] = ids([message ?? "", parsed.values.reply ?? parsed.values.task ?? ""], die, usage);
       await chat.markHandled(id, parsed.values.reply !== undefined ? { replyId: link } : { taskId: link });
+      clearAwaitingReply(flow.config.stateDir, undefined, [id]);
       console.log(`HANDLED ${ref} ${id} ${parsed.values.reply !== undefined ? `reply ${link}` : `task #${link}`}`);
       return 0;
     }

@@ -21,6 +21,23 @@ export const closeCommand: CliCommand = {
     }
     const note = opt("note") ?? (cancelled ? `cancelled: ${cancelled.reason}` : "closed by the lead");
     const target = await lane(key ?? die("close needs a lane key"));
+    // An autopilot lane (one with a launch attempt) closes only once its Toodo task is concluded, or when cancelled.
+    if (!cancelled && !target.closedAt) {
+      const { laneAttempt, ledgerRows, reservedTaskOf } = await import("../autopilot.ts");
+      const { openOperations } = await import("../operations.ts");
+      const store = openOperations(config);
+      const taskId = (() => {
+        try { return laneAttempt(store, target.key) ? (reservedTaskOf(ledgerRows(store), target.key) ?? target.task) : undefined; } finally { store.close(); }
+      })();
+      const { closeTaskRefusal } = await import("../close-guard.ts");
+      const { ToodoClient } = await import("../toodo-client.ts");
+      const client = new ToodoClient(deps.tunables.toodoEvents);
+      const refusal = await closeTaskRefusal(target, taskId, (id) => client.task(id));
+      if (refusal) {
+        console.log(refusal);
+        process.exit(2);
+      }
+    }
     await needSupervisor();
     // A cancelled autopilot lane's task gets its blocker note here (task-finish.ts taskBlocker), as in the supervisor.
     const { taskBlocker } = await import("../task-finish.ts");

@@ -34,6 +34,9 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
       console.error(`DECISION_REFUSED ${reason}`);
       return die(usage, 2);
     };
+    const { unansweredOwnerMessages } = await import("./inbox.ts");
+    const unanswered = unansweredOwnerMessages(config.stateDir);
+    if (unanswered) refuse(`${unanswered}, then open the decision again`);
     const parsed = (() => {
       try {
         return parseArgs({
