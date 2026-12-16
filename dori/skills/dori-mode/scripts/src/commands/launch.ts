@@ -1,4 +1,4 @@
-import { launchNextLine, parseLaneTask, type TaskLaunch, validateLaunch } from "../launch.ts";
+import { launchNextLine, parseLaneTask, type TaskLaunch, validateLaunch, validateThreadBinding } from "../launch.ts";
 import { admitLaunch, createLaunchWorktree, defaultWorktreeBase, placeLaunch, removeLaunchWorktree } from "../launch-service.ts";
 import { LANE_MODES, type LaneMode } from "../registry.ts";
 import { verdictLine } from "../placement.ts";
@@ -64,6 +64,7 @@ export const launchCommand: CliCommand = {
     const worktree = flagWorktree ?? doneRepo;
     if (worktree === undefined && opt("base") !== undefined) die("--base needs a worktree to make: add --worktree <owner/repo>, or drop --base");
     await validateLaunch(deps, input);
+    await validateThreadBinding(deps, input);
     // A launch with a task works only in its task workspace's repository (LAUNCH_TASK_REPO_MISMATCH).
     const placement = await placeLaunch(deps, input, flagWorktree);
     for (const line of placement.lines) console.log(line);

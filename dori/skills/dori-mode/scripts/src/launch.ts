@@ -5,6 +5,8 @@ import { basename, dirname, join, relative, resolve } from "node:path";
 import { laneKeyMatches, laneModel } from "./config.ts";
 import { laneConversationMode } from "./lane-conversation.ts";
 import { ToodoMcp } from "./toodo-client.ts";
+import { isToodoRef, parseToodoRef, toodoChat, type ToodoChat } from "./messenger/toodo-chat.ts";
+import { threadRefusal } from "./thread-guard.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { LaneOpsError, machineRunner, type StartInput } from "./lane-ops.ts";
 import { startLaneTask } from "./lane-toodo.ts";
@@ -191,6 +193,19 @@ const localCwdRefusal = (deps: FlowDeps, input: LaunchInput): string | undefined
 /** Open lanes on the input's thread. */
 const threadSharers = async (deps: FlowDeps, input: LaunchInput): Promise<string[]> =>
   !input.thread || input.thread === "none" ? [] : (await deps.registry.open()).filter((l) => l.key !== input.key && l.thread === input.thread).map((l) => l.key);
+
+/**
+ * The lead's `--thread` for a launch or adoption: refused when it names a Toodo thread the owner closed, or the thread
+ * of a done task, other than the lane's own task thread (thread-guard.ts threadRefusal).
+ */
+export const validateThreadBinding = async (
+  deps: Pick<FlowDeps, "tunables">, input: { readonly key: string; readonly thread?: string; readonly task?: number },
+  chat: Pick<ToodoChat, "threads" | "taskLinks"> = toodoChat(deps.tunables.toodoWriter),
+): Promise<void> => {
+  if (!input.thread || !isToodoRef(input.thread)) return;
+  const refused = await threadRefusal(chat, parseToodoRef(input.thread), { answering: false, ...(input.task !== undefined ? { ownTask: input.task } : {}) });
+  if (refused) throw new LaunchError(`LAUNCH_THREAD_CLOSED ${input.key}: ${refused}; or drop --thread, which keeps the lane on its own task's thread`);
+};
 
 /** owner/repo from a git remote URL (https, ssh or scp form), lowercased. */
 export const remoteRepo = (url: string): string | undefined =>

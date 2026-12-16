@@ -9,6 +9,7 @@ import { openLaneMessages } from "./lane-messages.ts";
 import { answerCommand, OwnerQuestionRefused, OwnerQuestions, questionServer } from "./owner-questions.ts";
 import { banmalEndings, claimProblems, leakProblems, problemText, toneProblems } from "./owner-post.ts";
 import type { Lane } from "./registry.ts";
+import { threadRefusal } from "./thread-guard.ts";
 import type { ToodoChat, ToodoPlace } from "./messenger/toodo-chat.ts";
 
 const ids = (values: readonly string[], die: (message: string) => never, usage: string): number[] =>
@@ -33,7 +34,9 @@ const warnTone = (text: string): void => {
  *                                                        was resolved without a task number or PR, or that holds a
  *                                                        banned term (config ownerBannedTerms) or puts off an approved
  *                                                        decision, is refused (SEND_REFUSED); a Korean sentence in
- *                                                        informal speech warns SEND_TONE_WARNING (stderr, still posted)
+ *                                                        informal speech warns SEND_TONE_WARNING (stderr, still posted).
+ *                                                        A closed thread, or a done task's thread without --handles,
+ *                                                        is refused with its follow-up threads (SEND_THREAD_CLOSED)
  *   ack REF ID [REF ID ...]                              read receipts on the owner's messages, and the typing dots on
  *                                                        at each REF
  *   handled REF ID (--reply ID | --task ID)              the owner's message handled by Dori's reply or a task
@@ -94,6 +97,8 @@ export const toodoChatMain = async (
       if (work.length && (d.opt("owner") !== undefined || d.opt("next") !== undefined)) {
         return sendResult(flow, chat, place, work, text, d);
       }
+      const refused = await threadRefusal(chat, place, { answering: answered.length > 0 });
+      if (refused) return die(`SEND_THREAD_CLOSED ${refused}`);
       if (work.length && !answered.length) {
         return die(`SEND_WORK_THREAD ${toodoRef(place)} is the task thread of lane ${work.map((l) => l.key).join(", ")}: post a result there with dori send --to ${toodoRef(place)} --text SUBJECT --owner TEXT|none --next TEXT|none (or dori reported <key>), or answer an owner message with --handles <id>`);
       }
