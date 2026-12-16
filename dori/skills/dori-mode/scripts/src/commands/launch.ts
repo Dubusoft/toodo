@@ -1,5 +1,6 @@
 import { launchNextLine, parseLaneTask, type TaskLaunch, validateLaunch, validateThreadBinding } from "../launch.ts";
 import { admitLaunch, createLaunchWorktree, defaultWorktreeBase, placeLaunch, removeLaunchWorktree } from "../launch-service.ts";
+import { unansweredOwnerMessages } from "../inbox.ts";
 import { LANE_MODES, type LaneMode } from "../registry.ts";
 import { verdictLine } from "../placement.ts";
 import { openOperations } from "../operations.ts";
@@ -32,6 +33,9 @@ export const launchCommand: CliCommand = {
   run: async ({ config, deps, flags, key, opt }) => {
     if (opt("brief") !== undefined) die("LAUNCH_BRIEF_REMOVED --brief was removed: write the work into a Toodo task and launch with --task <id>");
     if (opt("workspace") !== undefined) die("LAUNCH_WORKSPACE_REMOVED --workspace was removed: create the task in its Toodo workspace and launch with --task <id>");
+    // Work starts only after the reply to the owner messages the lead acked (SKILL.md, Ack, one merged reply, then work).
+    const unanswered = unansweredOwnerMessages(config.stateDir);
+    if (unanswered) die(`LAUNCH_OWNER_UNANSWERED ${key}: ${unanswered}, then launch again`);
     const mode = opt("mode");
     if (mode !== undefined && !(LANE_MODES as readonly string[]).includes(mode)) die(`--mode must be one of ${LANE_MODES.join(", ")}`);
     if (flags.values["no-sandbox"]) console.error("LAUNCH_NO_SANDBOX_REMOVED --no-sandbox was removed and is ignored: every lane runs in the sandbox unless its machine is opted in with runners.<label>.allowUnsandboxed");
