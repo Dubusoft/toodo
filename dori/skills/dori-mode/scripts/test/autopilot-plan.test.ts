@@ -171,7 +171,7 @@ const facts = (over: Partial<RepoFacts> = {}): RepoFacts =>
 test("a feature base is allowed: the lane starts from it, opens its PR into it, and the owner merges it", () => {
   const { contract, brief } = ready(plan(task(1, { refs: ["repo:dubusoft/dori-mode", "base:feature/x"] }), { repoFacts: facts() }));
   expect(contract).toMatchObject({ base: "feature/x", branch: "autopilot/1" });
-  expect(brief).toContain("- 저장소 dubusoft/dori-mode. origin/feature/x에서 브랜치 autopilot/1를 만들어 feature/x 브랜치로 PR을 연다. PR 전에 origin/feature/x 위로 리베이스한다.");
+  expect(brief).toContain("- 저장소 dubusoft/dori-mode. 수정할 것이 있으면 origin/feature/x에서 브랜치 autopilot/1를 만들어 feature/x 브랜치로 PR을 연다. PR 전에 origin/feature/x 위로 리베이스한다. 수정할 것이 없으면 아래 not-adopted 또는 보고서 경로로 끝낸다.");
   expect(brief).toContain("- 이 태스크의 대상 브랜치는 feature/x다(base:feature/x). 푸터 규칙이 dev 브랜치를 말하면 이 레인에서는 feature/x 브랜치를 뜻한다. 슈퍼바이저는 dev 브랜치로 가는 PR만 머지하므로 이 PR은 오너가 머지한다: PR을 열고 done을 보고한다.");
   expect(brief).not.toContain("브랜치가 없어");
 });
@@ -203,7 +203,7 @@ test("without repo facts a feature base is allowed and main is refused", () => {
 test("a repo without the merge base runs on its default branch and the brief says so; base: must then name that branch", () => {
   const { contract, brief } = ready(plan(task(1), { repoFacts: facts({ hasMergeBase: false }) }));
   expect(contract).toMatchObject({ base: "main", ci: true });
-  expect(brief).toContain("- 저장소 dubusoft/dori-mode. origin/main에서 브랜치 autopilot/1를 만들어 main 브랜치로 PR을 연다. PR 전에 origin/main 위로 리베이스한다.");
+  expect(brief).toContain("- 저장소 dubusoft/dori-mode. 수정할 것이 있으면 origin/main에서 브랜치 autopilot/1를 만들어 main 브랜치로 PR을 연다. PR 전에 origin/main 위로 리베이스한다. 수정할 것이 없으면 아래 not-adopted 또는 보고서 경로로 끝낸다.");
   expect(brief).toContain("- 이 저장소에는 dev 브랜치가 없어 기본 브랜치(main)를 쓴다.");
   expect(brief).not.toContain("CI 워크플로");
   expect(reasons(plan(task(1, { refs: ["repo:dubusoft/dori-mode", "base:dev"] }), { repoFacts: facts({ hasMergeBase: false }) }))).toEqual(["base-not-allowed"]);
@@ -282,7 +282,7 @@ test("the brief carries the title, description, criteria, dependencies, refs, gu
     "- CI runs the typecheck only.",
     "",
     "## 실행 계약",
-    "- 저장소 dubusoft/dori-mode. origin/dev에서 브랜치 feat/x를 만들어 dev 브랜치로 PR을 연다. PR 전에 origin/dev 위로 리베이스한다.",
+    "- 저장소 dubusoft/dori-mode. 수정할 것이 있으면 origin/dev에서 브랜치 feat/x를 만들어 dev 브랜치로 PR을 연다. PR 전에 origin/dev 위로 리베이스한다. 수정할 것이 없으면 아래 not-adopted 또는 보고서 경로로 끝낸다.",
     "- PR 없이 끝나는 일(보고서·조사 등)을 다 했으면 PR을 열지 않고 브랜치도 푸시하지 않는다. DORI_LANE_OUT/report.md에 완료 기준마다 기준 문구를 그대로 목록 항목이나 제목으로 쓰고 바로 뒤에 결과와 근거(링크, 파일, 확인한 내용)를 붙인 뒤 done을 보고한다. 그 파일이 있고 feat/x에서 연 PR이 없으면 레인은 Done의 PR 대신 그 보고서로 닫히고, 태스크는 근거가 있는 기준만 체크되어 모든 기준에 근거가 있을 때 완료(completed)된다. 근거가 없는 기준은 체크되지 않고 리드에게 남는다. 이때 not-adopted.md는 쓰지 않는다.",
     "- 조사 결과 수정할 것이 없거나 채택하지 않기로 했으면(not adopted) PR을 열지 않고 브랜치도 푸시하지 않는다. DORI_LANE_OUT/not-adopted.md에 결론과 근거(확인한 내용, 파일, 링크)를 쓰고 done을 보고한다. 그 파일이 있고 feat/x에서 연 PR이 없으면 레인은 Done의 PR 대신 그 결론으로 닫히고 태스크는 not_adopted로 마무리된다(report.md가 함께 있어도 not_adopted).",
     "- Done = pr dubusoft/dori-mode feat/x",

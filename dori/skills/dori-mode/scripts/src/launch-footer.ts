@@ -1,6 +1,7 @@
 import { languageInstruction } from "./config.ts";
 import { FILE_RULES, hostRules, JUDGEMENT_RULES, LANE_SKILL_PATH, laneSkillText, ownerDecisionRule, ownerInputRule, PERMISSION_RULE, REPO_TEXT_RULE, toolRules } from "./lane-skill.ts";
 import type { Lane } from "./registry.ts";
+import { LANE_NOT_ADOPTED_NAME, LANE_REPORT_NAME } from "./lane-files.ts";
 import { type RepoFacts, repoBase } from "./repo-facts.ts";
 import { parseSignal, splitDone } from "./signals.ts";
 
@@ -36,10 +37,14 @@ const repoFactsLine = (f: RepoFacts): string => {
   return `- Repo facts for ${f.repo} (read at launch): ${facts.join("; ")}. These facts override any rule above that names ${names.join(" or ")}: branch from origin/${base} and open the PR into ${base} unless the brief's execution contract names another base branch${f.hasCi ? "" : "; an open PR is this repo's finished state (do not add CI workflows or tests to create checks; the owner merges it)"}.`;
 };
 
-/** The lines after the owner's rules that correct them: each deviating repo's real facts, and that a lane with no PR signal opens none. */
+/**
+ * The lines after the owner's rules that correct them: each deviating repo's real facts, that a lane with no PR signal opens
+ * none, and that a lane with a `pr` signal opens a PR only when its work changes the repo.
+ */
 const factLines = (lane: Lane, laneRules: readonly string[], repoFacts: readonly RepoFacts[]): string[] => [
   ...repoFacts.filter((f) => !f.hasMergeBase || !f.hasCi).map(repoFactsLine),
   ...(laneRules.length && !lane.webManual && !namesPr(lane.done) ? ["- This lane's Done names no PR: the PR, merge and CI rules above do not apply to it; open no PR."] : []),
+  ...(laneRules.length && !lane.webManual && hasPrSignal(lane.done) ? [`- The PR rules above apply only when the work changes the repo: a lane with nothing to change opens no PR and closes on ${LANE_NOT_ADOPTED_NAME} or ${LANE_REPORT_NAME}, as the Done rules say.`] : []),
 ];
 
 /** What stands in for the goal, `Done =` and claim rules on a lane its owner started from the web app (`Lane.webManual`). */
@@ -51,10 +56,13 @@ const MERGED_NOTE = "A `merged` signal is the supervisor's to make live: claim d
 /** What a `pr` signal asks of the branch. */
 const PR_NOTE = "A `pr <repo> <branch>` signal counts only a PR from that exact branch: push your work to it and open the PR from it (a worktree that starts detached has no branch, so create it with `git switch -c <branch>`). Never open a second PR for the same work: if you already opened one from another branch, report blocked with its link instead.";
 
+/** What a `pr` signal asks when the work ends with nothing to change. */
+const NO_CHANGE_NOTE = `Open the PR only when there is a change to ship. When the work ends with nothing to change (the investigation finds it already there or not needed, or the change is not adopted), open no PR, push no branch, write $DORI_LANE_OUT/${LANE_NOT_ADOPTED_NAME} (or $DORI_LANE_OUT/${LANE_REPORT_NAME} for a no-change report) and claim done: the watcher closes the lane on that file instead of the PR.`;
+
 /** The claim notes a lane's own `Done =` signals call for, as footer lines of a conversation lane (the skill holds the rest). */
 const claimNotes = (lane: Lane): string[] => [
   ...(hasMergedSignal(lane.done) ? [`- ${MERGED_NOTE}`] : []),
-  ...(hasPrSignal(lane.done) ? [`- ${PR_NOTE}`] : []),
+  ...(hasPrSignal(lane.done) ? [`- ${PR_NOTE}`, `- ${NO_CHANGE_NOTE}`] : []),
 ];
 
 /** The goal and claim rules of a lane the supervisor closes on its `Done =` signals. */
@@ -62,7 +70,7 @@ const claimRules = (lane: Lane): string[] => [
   "- Set a goal restating the deliverable and its end condition (the `Done =` signals below decide the close), and work until it holds without asking leave for reversible steps the brief covers.",
   "- Done: once every `Done =` signal is live and all work is pushed, run the done command below, then stop and stay idle. A lane ends at its green PR: never wait for the merge (no monitor, wait, sleep, polling loop or `gh pr checks --watch` on it). The supervisor merges the PR at the head your claim recorded and the watcher closes the lane after that merge (5 min after the claim when nothing is left to merge) unless the Dori objects; it refuses while a worktree has uncommitted or unpushed changes. On `[LEAD] not done: <reasons>`, fix them and claim again.",
   ...(hasMergedSignal(lane.done) ? [`  ${MERGED_NOTE}`] : []),
-  ...(hasPrSignal(lane.done) ? [`  ${PR_NOTE}`] : []),
+  ...(hasPrSignal(lane.done) ? [`  ${PR_NOTE}`, `  ${NO_CHANGE_NOTE}`] : []),
   // The owner post contract (owner-post.ts): a lane's words never reach the owner as written.
   "  Your done `--text` and every report go to the lead, never to the owner as written: the owner sees the thread's status line and a result post Dori builds from verified facts (the task, its PR and checks). Write the done text in one or two plain lines in the owner's language anyway (what landed and anything left for the owner): the lead reads it to report for you.",
 ];

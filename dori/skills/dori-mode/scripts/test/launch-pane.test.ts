@@ -454,6 +454,24 @@ test("footer corrects the owner's rules with each deviating repo's facts, and a 
   expect(footerDoneRules(footerLane({ done: "merged acme/app#1" }), undefined, rules)).not.toContain(none);
 });
 
+test("a lane whose Done names a pr signal opens the PR only for a change to ship, and closes on not-adopted.md or report.md otherwise", () => {
+  const rules = ["Open a PR into the repo's dev branch, then claim done right away and stop."];
+  const noChange = "open no PR, push no branch, write $DORI_LANE_OUT/not-adopted.md (or $DORI_LANE_OUT/report.md for a no-change report) and claim done: the watcher closes the lane on that file instead of the PR.";
+  const owner = "- The PR rules above apply only when the work changes the repo: a lane with nothing to change opens no PR and closes on not-adopted.md or report.md, as the Done rules say.";
+  const pr = footerLane({ done: "pr acme/app feature/branch" });
+  const out = footerDoneRules(pr, undefined, rules);
+  expect(out).toContain("Open the PR only when there is a change to ship.");
+  expect(out).toContain(noChange);
+  expect(out).toContain(owner);
+  expect(out.indexOf(owner)).toBeGreaterThan(out.indexOf(rules[0]!));
+  expect(footerDoneRules(pr)).not.toContain(owner);
+  for (const done of ["merged acme/app#1", "command test"]) {
+    const other = footerDoneRules(footerLane({ done }), undefined, rules);
+    expect(other).not.toContain(noChange);
+    expect(other).not.toContain(owner);
+  }
+});
+
 /** A gh that answers the three repo-facts reads: `main` as default, a `dev` branch when `dev`, and an active workflow when `ci`; undefined = gh fails. */
 const ghFor = (opts: { dev: boolean; ci: boolean } | undefined) => async (argv: readonly string[]) => {
   if (!opts) return { code: 1, out: "", err: "gh: not found" };
