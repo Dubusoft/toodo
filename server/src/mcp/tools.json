@@ -2290,7 +2290,7 @@
   },
   {
     "name": "search_tasks",
-    "description": "Search tasks of all workspaces (or one) by words in their title, description, notes, completion note, branch, refs, and pull request, best match first. Every word must appear, as a substring in any language; words are literal, not operators. A task number alone (431 or #431) returns that task first, in any workspace. Use it before planning or create_task to find earlier tasks on the same subject, then get_task to read what was decided. Each result lists its depends_on, dependents, and related task IDs.",
+    "description": "Search tasks of all workspaces (or one) by words in their title, description, notes, completion note, branch, refs, and pull request, best match first. Tasks containing every word come first; when fewer than the limit do, tasks containing at least half of the words follow, those containing more words first. Words match as substrings in any language and are literal, not operators. A task number alone (431 or #431) returns that task first, in any workspace. Use it before planning or create_task to find earlier tasks on the same subject, then get_task to read what was decided. Each result lists its depends_on, dependents, and related task IDs.",
     "inputSchema": {
       "$defs": {
         "TaskStatus": {
@@ -2316,7 +2316,7 @@
           ]
         },
         "query": {
-          "description": "Words to look for in any language, e.g. `deploy server`; short words such as\ntwo-character Korean ones work too. Every word must appear in the\ntask's title, description, notes, completion note, branch, refs, or pull request, as a\ncase-insensitive substring; words are taken literally, not as operators. Use a few\ndistinctive words and search again with others to widen the search. A task number\nalone, e.g. `431` or `#431`, also finds that task first, in any workspace.",
+          "description": "Words to look for in any language, e.g. `deploy server`; short words such as\ntwo-character Korean ones work too. Tasks containing every word in\ntheir title, description, notes, completion note, branch, refs, or pull request come first;\nwhen fewer than the limit do, tasks containing at least half of the words follow, those\ncontaining more words first. Words match as case-insensitive substrings and are taken\nliterally, not as operators. Use a few\ndistinctive words and search again with others to widen the search. A task number\nalone, e.g. `431` or `#431`, also finds that task first, in any workspace.",
           "type": "string"
         },
         "status": {

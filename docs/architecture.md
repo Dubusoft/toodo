@@ -513,7 +513,9 @@ or guessed by an agent.
   - `delete_task`, `delete_done_tasks`, `reopen_task`, and `archive_workspace` change
     nothing unless called with `confirm: true`; without it the reply says what the change would do.
   - `search_tasks` finds tasks of all workspaces (or one, or one status) by words in their
-    title, description, completion note, notes, and refs; every word must appear, and
+    title, description, completion note, notes, and refs; tasks containing every word come first, then
+    (when fewer than the limit do) tasks containing at least half of the words, those with
+    more words first, and
     results come best match first with their `depends_on`, `dependents`, and `related`
     IDs. A task number alone (`431` or `#431`) puts that task first. `get_task` returns
     one task with its whole history and its linked tasks. Search runs on `task_search`,

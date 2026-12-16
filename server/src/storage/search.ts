@@ -43,17 +43,33 @@ export function likePattern(word: string): string {
   return `%${word.replaceAll(/[%_\\]/gu, "\\$&")}%`;
 }
 
-export function searchTasks(storage: Storage, search: TaskSearch): TaskId[] {
-  const indexed: string[] = [];
-  const short: string[] = [];
-  for (const word of splitWhitespace(search.query)) {
-    (charCount(word) >= TRIGRAM ? indexed : short).push(word);
-  }
-  const [firstShort] = short;
-  if (indexed.length === 0 && firstShort === undefined) return [];
+/** The number of `words` that `column` contains, as a SQL sum with one parameter per word. */
+function countContained(column: string, words: readonly string[]): string {
+  return words.map(() => `(${column} LIKE ? ESCAPE '\\')`).join(" + ");
+}
 
-  const conditions = [LIVE_TASK];
-  const parameters: (number | string)[] = [];
+/**
+ * Finds tasks containing every word, best match first. When fewer than `limit` do and the
+ * query has several words, tasks containing at least half of them follow, most words first.
+ */
+export function searchTasks(storage: Storage, search: TaskSearch): TaskId[] {
+  const words = [...new Set(splitWhitespace(search.query))];
+  const indexed = words.filter((word) => charCount(word) >= TRIGRAM);
+  const short = words.filter((word) => charCount(word) < TRIGRAM);
+  if (words.length === 0) return [];
+
+  const filters = [LIVE_TASK];
+  const filterParameters: (number | string)[] = [];
+  if (search.workspace !== null) {
+    filters.push("t.workspace_id = ?");
+    filterParameters.push(search.workspace);
+  }
+  if (search.status !== null) {
+    filters.push("t.status = ?");
+    filterParameters.push(search.status);
+  }
+  const conditions = [...filters];
+  const parameters = [...filterParameters];
   if (indexed.length > 0) {
     conditions.push("task_search MATCH ?");
     parameters.push(indexed.map(ftsString).join(" "));
@@ -62,26 +78,39 @@ export function searchTasks(storage: Storage, search: TaskSearch): TaskId[] {
     conditions.push(`${SEARCHED_TEXT} LIKE ? ESCAPE '\\'`);
     parameters.push(likePattern(word));
   }
-  if (search.workspace !== null) {
-    conditions.push("t.workspace_id = ?");
-    parameters.push(search.workspace);
-  }
-  if (search.status !== null) {
-    conditions.push("t.status = ?");
-    parameters.push(search.status);
-  }
-  let order: string;
-  if (indexed.length === 0 && firstShort !== undefined) {
-    parameters.push(likePattern(firstShort));
-    order = "task_search.title LIKE ? ESCAPE '\\' DESC, t.id DESC";
-  } else {
-    order = `bm25(task_search, ${BM25_WEIGHTS}), t.id DESC`;
+  let order = `bm25(task_search, ${BM25_WEIGHTS}), t.id DESC`;
+  if (indexed.length === 0) {
+    order = `${countContained("task_search.title", short)} DESC, t.id DESC`;
+    parameters.push(...short.map(likePattern));
   }
   parameters.push(search.limit);
-  return storage.db.query<{ readonly id: number }, (number | string)[]>(`
+  const full = storage.db.query<{ readonly id: number }, (number | string)[]>(`
     SELECT t.id FROM task_search JOIN tasks t ON t.id = task_search.rowid
     WHERE ${conditions.join(" AND ")} ORDER BY ${order} LIMIT ?
   `).all(...parameters).map(({ id }) => taskId(id));
+  if (full.length >= search.limit || words.length < 2) return full;
+
+  const contained = words.map((word) => charCount(word) >= TRIGRAM
+    ? "(t.id IN (SELECT rowid FROM task_search WHERE task_search MATCH ?))"
+    : `(${SEARCHED_TEXT} LIKE ? ESCAPE '\\')`).join(" + ");
+  const partial = storage.db.query<{ readonly id: number }, (number | string)[]>(`
+    WITH scored AS MATERIALIZED (
+      SELECT t.id, ${contained} AS contained,
+        ${countContained("task_search.title", words)} AS in_title
+      FROM task_search JOIN tasks t ON t.id = task_search.rowid
+      WHERE ${[...filters, "t.id NOT IN (SELECT value FROM json_each(?))"].join(" AND ")}
+    )
+    SELECT id FROM scored WHERE contained >= ?
+    ORDER BY contained DESC, in_title DESC, id DESC LIMIT ?
+  `).all(
+    ...words.map((word) => (charCount(word) >= TRIGRAM ? ftsString(word) : likePattern(word))),
+    ...words.map(likePattern),
+    ...filterParameters,
+    JSON.stringify(full),
+    Math.ceil(words.length / 2),
+    search.limit - full.length,
+  ).map(({ id }) => taskId(id));
+  return [...full, ...partial];
 }
 
 function requireTask(db: Database, id: TaskId): void {
