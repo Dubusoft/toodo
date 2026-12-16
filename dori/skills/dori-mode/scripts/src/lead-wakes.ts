@@ -49,18 +49,61 @@ export const wakeSource = (trigger: readonly string[]): WakeSource => {
   return "noise";
 };
 
+type SessionRecord = { readonly type?: unknown; readonly message?: { readonly role?: unknown; readonly content?: unknown } };
+
+/**
+ * The timestamped records of an omo session file whose raw line passes `keep` (a cheap substring prefilter), with the
+ * time they were written; lines that do not parse are skipped.
+ */
+function* sessionRecords(file: string, keep: (line: string) => boolean): Generator<{ readonly at: number; readonly line: string; readonly record: SessionRecord }> {
+  for (const line of readFileSync(file, "utf8").split("\n")) {
+    if (!keep(line)) continue;
+    let entry: unknown;
+    try { entry = JSON.parse(line); } catch (e) { if (e instanceof SyntaxError) continue; throw e; }
+    const record = entry as (SessionRecord & { readonly timestamp?: unknown }) | null;
+    if (typeof record?.timestamp !== "string") continue;
+    yield { at: Date.parse(record.timestamp), line, record };
+  }
+}
+
+const isAssistant = (record: SessionRecord): boolean => record.type === "message" && record.message?.role === "assistant";
+
 /** Assistant records (model calls) in an omo session file at or after `since`. */
 export const callsSince = (file: string, since: number): number => {
   let calls = 0;
-  for (const line of readFileSync(file, "utf8").split("\n")) {
-    if (!line.includes('"assistant"')) continue;
-    let entry: unknown;
-    try { entry = JSON.parse(line); } catch (e) { if (e instanceof SyntaxError) continue; throw e; }
-    const record = entry as { type?: unknown; timestamp?: unknown; message?: { role?: unknown } } | null;
-    if (record?.type !== "message" || record.message?.role !== "assistant" || typeof record.timestamp !== "string") continue;
-    if (Date.parse(record.timestamp) >= since) calls++;
-  }
+  for (const { at, record } of sessionRecords(file, (line) => line.includes('"assistant"'))) if (isAssistant(record) && at >= since) calls++;
   return calls;
+};
+
+/** The Toodo MCP tools that read task state, as the lead calls them directly or as `tool.<name>(` inside an eval cell. */
+const TOODO_READ_TOOLS = new Set(["mcp_toodo_get_task", "mcp_toodo_list_tasks", "mcp_toodo_search_tasks", "mcp_toodo_current_task"]);
+const TOODO_READ_IN_CODE = /\btool\.mcp_toodo_(?:get_task|list_tasks|search_tasks|current_task)\s*\(/;
+
+const readsToodo = (item: unknown): boolean => {
+  const call = item as { type?: unknown; name?: unknown; arguments?: { code?: unknown } } | null;
+  if (call?.type !== "toolCall" || typeof call.name !== "string") return false;
+  if (TOODO_READ_TOOLS.has(call.name)) return true;
+  return call.name === "eval" && typeof call.arguments?.code === "string" && TOODO_READ_IN_CODE.test(call.arguments.code);
+};
+
+/** Whether an assistant record of an omo session file at or after `since` calls a Toodo read tool (TOODO_READ_TOOLS). */
+export const toodoReadSince = (file: string, since: number): boolean => {
+  for (const { at, record } of sessionRecords(file, (line) => line.includes("mcp_toodo_"))) {
+    if (!isAssistant(record) || !(at >= since)) continue;
+    const content = record.message?.content;
+    if (Array.isArray(content) && content.some(readsToodo)) return true;
+  }
+  return false;
+};
+
+/** When the first record of an omo session file holding one of `needles` (not followed by a digit) was written. */
+export const firstMentionAt = (file: string, needles: readonly string[]): number | undefined => {
+  const mentions = (line: string): boolean => needles.some((needle) => {
+    for (let i = line.indexOf(needle); i !== -1; i = line.indexOf(needle, i + 1)) if (!/\d/.test(line[i + needle.length] ?? "")) return true;
+    return false;
+  });
+  for (const { at } of sessionRecords(file, mentions)) if (Number.isFinite(at)) return at;
+  return undefined;
 };
 
 export class WakeMeter {

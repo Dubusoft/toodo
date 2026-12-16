@@ -1,6 +1,7 @@
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 
+import { firstMentionAt, toodoReadSince } from "./lead-wakes.ts";
 import { outcomeLane } from "./lane-outcomes.ts";
 import { toodoChatEventId } from "./messenger/toodo-chat.ts";
 import { dropFile, publishReceipt, receiptPaths, writeDurable } from "./receipts.ts";
@@ -157,6 +158,44 @@ export const recordSeen = (stateDir: string, ids: readonly string[]): void => {
   if (!ids.length) return;
   const merged = [...new Set([...readSeen(stateDir), ...ids])];
   writeDurable(join(stateDir, SEEN_FILE), JSON.stringify(merged.slice(-SEEN_MAX)));
+};
+
+/** When `dori ack` acked each owner message (event id -> ms), the time it reached the lead; the newest SEEN_MAX are kept. */
+export const ACKED_FILE = "acked-owner.json";
+const readAcked = (stateDir: string): Map<string, number> => {
+  try {
+    const acked: unknown = JSON.parse(readFileSync(join(stateDir, ACKED_FILE), "utf8"));
+    if (typeof acked !== "object" || acked === null || Array.isArray(acked)) return new Map();
+    return new Map(Object.entries(acked).filter((entry): entry is [string, number] => typeof entry[1] === "number" && Number.isFinite(entry[1])));
+  } catch { return new Map(); }
+};
+/** Records `at` as the ack time of `ids`; a message acked again keeps its first ack time. */
+export const recordAcked = (stateDir: string, ids: readonly string[], at: number): void => {
+  if (!ids.length) return;
+  const acked = readAcked(stateDir);
+  for (const id of ids) if (!acked.has(id)) acked.set(id, at);
+  writeDurable(join(stateDir, ACKED_FILE), JSON.stringify(Object.fromEntries([...acked].slice(-SEEN_MAX))));
+};
+
+/**
+ * `dori send --handles`'s Toodo read check: the SEND_TOODO_UNREAD warning when the lead session (`sessionFile`, its omo
+ * session .jsonl) called no Toodo read tool since the handled owner messages at `ref` arrived, else undefined. They
+ * arrived at the earliest ack time among them; when none was acked, at the first session record naming `<ref> <id>`
+ * (the INBOUND line), else at the session's start. No session file, or one that cannot be read: no warning.
+ */
+export const sendToodoUnread = (stateDir: string, ref: string, handled: readonly number[], sessionFile: string | undefined): string | undefined => {
+  if (!handled.length || !sessionFile) return undefined;
+  const acked = readAcked(stateDir);
+  const ackTimes = handled.flatMap((id) => acked.get(toodoChatEventId(id)) ?? []);
+  try {
+    const since = ackTimes.length ? Math.min(...ackTimes) : firstMentionAt(sessionFile, handled.map((id) => `${ref} ${id}`)) ?? 0;
+    if (toodoReadSince(sessionFile, since)) return undefined;
+  } catch (e) {
+    if (e instanceof Error) return undefined;
+    throw e;
+  }
+  const list = handled.join(",");
+  return `SEND_TOODO_UNREAD ${ref} ${list}: this reply was written without reading Toodo since owner message(s) ${list} arrived; read the current state first with get_task {"id": N}, search_tasks {"query": "..."} or list_tasks before stating task status (the reply was posted)`;
 };
 
 /** How many unseen owner messages SEND_STALE prints, and how much of each it shows. */
