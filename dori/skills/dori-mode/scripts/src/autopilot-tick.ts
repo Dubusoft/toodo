@@ -21,7 +21,8 @@ import { CONTRACT_REF_KEYS, REPO_MISMATCH_FIX } from "./autopilot-plan.ts";
  * nothing is executed and the wake is exactly the one above.
  *
  * A marked planned task refused only for a contract the lead writes (no `owner:<ref>`, owner refs that all name no owner's
- * Toodo chat message, no criterion, an empty oracle slot where autopilot-oracle.ts asks for one), or whose launch would refuse it later (CandidatesReport.contracts: a broken
+ * Toodo chat message, no criterion, an empty oracle slot where autopilot-oracle.ts asks for one, a blog post with no owner experience record
+ * where autopilot-blog.ts asks for one), or whose launch would refuse it later (CandidatesReport.contracts: a broken
  * contract ref, lead files its description names that do not exist) while it is held for something else, would otherwise
  * wait unseen until someone asks why it never starts: every unpaused judged pass journals an urgent
  * `AUTOPILOT_CONTRACT_MISSING` for it, under an id of the task and its findings, so the journal sends it once per task and
@@ -73,8 +74,8 @@ export type AutopilotTickDeps = {
 export const readyLine = (ids: readonly number[], slots: number | null, again: boolean): string =>
   `AUTOPILOT_READY ${ids.map((id) => `#${id}`).join(",")} slots=${slots ?? "unlimited"}${again ? " again" : ""}`;
 
-/** The refusals the lead fixes by adding to the task (the owner's ref, the criteria, the oracle slot). */
-const MISSING_REASONS: readonly Reason[] = ["owner-ref-missing", "criteria-missing", "oracle-missing"];
+/** The refusals the lead fixes by adding to the task (the owner's ref, the criteria, the oracle slot, the experience record). */
+const MISSING_REASONS: readonly Reason[] = ["owner-ref-missing", "criteria-missing", "oracle-missing", "experience-missing"];
 /** The refusals the lead fixes on the task itself. */
 const CONTRACT_REASONS: readonly Reason[] = [...MISSING_REASONS, "owner-ref-unverified"];
 /** Refusals that mean the task is not one autopilot would run anyway, so a missing contract is no news. */
@@ -87,8 +88,12 @@ export const contractGaps = (v: Verdict): Reason[] =>
 /** The fix the lead makes for each kind of finding, named in this order when the findings include that kind. */
 const CONTRACT_FIXES: readonly { readonly applies: (finding: string) => boolean; readonly fix: string }[] = [
   {
-    applies: (f) => (MISSING_REASONS as readonly string[]).includes(f),
+    applies: (f) => f === "owner-ref-missing" || f === "criteria-missing" || f === "oracle-missing",
     fix: `add the owner's word as an owner:<ref> ref and the criteria, fill the task's "## 기준 구현" section (implementation, inputs, comparison) or add an oracle:none ref`,
+  },
+  {
+    applies: (f) => f === "experience-missing",
+    fix: `attach the owner's experience to the blog task: a "## 겪은 일" section linking the work log, task (#<id>) or chat message (toodo:channel/<id>/<message>) it is written from, or an experience:<link> ref; add a blog:none ref when the task is not a blog post`,
   },
   { applies: (f) => f === "owner-ref-unverified" || f.startsWith("owner-ref-unverified:"), fix: OWNER_REF_UNVERIFIED_FIX },
   { applies: (f) => f === "repo-mismatch", fix: REPO_MISMATCH_FIX },

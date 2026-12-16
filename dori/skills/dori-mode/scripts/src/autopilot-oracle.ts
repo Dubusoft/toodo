@@ -38,12 +38,15 @@ const filled = (value: string): boolean => {
   return !EMPTY.has(v.toLowerCase()) && !/^<[^]*>$/.test(v);
 };
 
-/** The lines of the description's first oracle section, or undefined when it has none. */
-const oracleSection = (description: string): string[] | undefined => {
+/**
+ * The lines of the description's first section whose heading (levels ## to ####) matches `heading`, up to the next
+ * heading of its level or higher; undefined when it has none.
+ */
+export const descriptionSection = (description: string, heading: RegExp): string[] | undefined => {
   const lines = description.split(/\r?\n/);
   const start = lines.findIndex((line) => {
     const m = HEADING.exec(line);
-    return m !== null && m[1]!.length >= 2 && m[1]!.length <= 4 && ORACLE_HEADING.test(m[2]!);
+    return m !== null && m[1]!.length >= 2 && m[1]!.length <= 4 && heading.test(m[2]!);
   });
   if (start < 0) return undefined;
   const level = HEADING.exec(lines[start]!)![1]!.length;
@@ -54,7 +57,7 @@ const oracleSection = (description: string): string[] | undefined => {
 /** Whether the task needs an oracle, why, and which of its fields the description leaves empty (none when it does not apply). */
 export const oracleCheck = (task: Pick<ToodoTask, "title" | "description" | "criteria" | "refs">): OracleCheck => {
   const refs = new Set(task.refs.filter((r) => r.startsWith("oracle:")).map((r) => r.slice("oracle:".length).trim()));
-  const section = oracleSection(task.description);
+  const section = descriptionSection(task.description, ORACLE_HEADING);
   let reason: string;
   if (refs.has("required")) reason = "oracle:required ref";
   else if (refs.has("none")) return { applies: false, reason: "oracle:none ref", missing: [] };

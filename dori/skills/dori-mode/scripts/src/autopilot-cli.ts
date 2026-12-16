@@ -455,7 +455,7 @@ const REFUSE_NEXT = (reason: Reason, taskId: number, attempt: number): string =>
     case "not-planned": return `Toodo does not show the task planned, so it will not launch; pause it in Toodo (pause_task) to let attempt ${attempt} run`;
     case "task-missing": return "Toodo has no task with this id; check the id";
     case "not-flagged": return "the task is not marked for autopilot; mark it in Toodo";
-    case "owner-ref-missing": case "criteria-missing": case "oracle-missing": return contractFixes([reason]);
+    case "owner-ref-missing": case "criteria-missing": case "oracle-missing": case "experience-missing": return contractFixes([reason]);
     case "prerequisite-missing": return "a prerequisite is gone from Toodo; remove it with remove_dependency";
     case "prerequisite-open": return "complete the prerequisites first (or remove_dependency)";
     case "prerequisite-not-adopted": return "a prerequisite was concluded not adopted; remove_dependency if the task no longer needs it";

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import type { AutopilotConfig, ToodoTask } from "./autopilot.ts";
+import { blogCheck } from "./autopilot-blog.ts";
 import { oracleCheck } from "./autopilot-oracle.ts";
 import { githubRepoFromRemote } from "./git-remote.ts";
 import { LANE_NOT_ADOPTED_NAME, LANE_REPORT_NAME } from "./lane-files.ts";
@@ -33,6 +34,8 @@ import type { ToodoGuideline } from "./toodo-client.ts";
  *   --machine` places it; without it the task is placed like any launch with no repo flag.
  * - `oracle:<required|none>` (optional): whether the task must state its oracle (autopilot-oracle.ts); without it the
  *   task's description and content decide. An incomplete oracle is refused by judge and the executor, not here.
+ * - `blog:<post|none>` (optional): whether the task writes a blog post from the owner's experience (autopilot-blog.ts);
+ *   without it the title decides. A missing experience record is refused by judge and the executor, not here.
  * - `issue:<owner/repo#N>` (optional): the GitHub issue the task came from; the lane's `ghIssue`, which CI follow-up
  *   closes once the lane's PR is merged. A task lane's Done gains `; closed <owner/repo#N>`.
  * - `done:<expression>` (optional, task lanes only): the lane's Done in place of the derived one.
@@ -59,7 +62,7 @@ const DEPLOY_BRANCH = /^(main|master|production|prod|stable|release|release[/-].
 export const deployBranch = (name: string, mergeBase: string, repoFacts?: RepoFacts): boolean =>
   DEPLOY_BRANCH.test(name) || (repoFacts !== undefined && !repoFacts.hasMergeBase && name === mergeBase);
 
-export const CONTRACT_REF_KEYS = ["repo", "base", "branch", "mode", "model", "machine", "oracle", "issue", "done", "autoClose", "deliverable"] as const;
+export const CONTRACT_REF_KEYS = ["repo", "base", "branch", "mode", "model", "machine", "oracle", "blog", "issue", "done", "autoClose", "deliverable"] as const;
 type ContractKey = (typeof CONTRACT_REF_KEYS)[number];
 const APPROVED_PREFIX = "approved:";
 /**
@@ -152,6 +155,8 @@ export type AutopilotContract = {
   readonly machine?: string;
   /** Why the task must follow its oracle (oracleCheck's reason); absent when the oracle does not apply. */
   readonly oracle?: string;
+  /** Why the lane writes a blog post (blogCheck's reason); absent when it is no blog post. */
+  readonly blog?: string;
   /** Whether the repository has CI, from its RepoFacts; absent when no facts were read (unknown). */
   readonly ci?: boolean;
   readonly guidelines: GuidelineSnapshot;
@@ -303,6 +308,8 @@ export const taskContract = (input: PlanInput, options: ContractOptions): Plan =
   const model = options.model ?? modelRef, machine = options.machine ?? machineRef;
   pick("oracle", (v) => v === "required" || v === "none");
   const oracle = oracleCheck(task);
+  pick("blog", (v) => v === "post" || v === "none");
+  const blog = blogCheck(task);
   const ghIssue = pick("issue", (v) => ISSUE.test(v));
   const autoClose = pick("autoClose", (v) => v === "machine" || v === "lead");
   const deliverable = pick("deliverable", (v) => v === "report");
@@ -330,7 +337,7 @@ export const taskContract = (input: PlanInput, options: ContractOptions): Plan =
   const contract: AutopilotContract = {
     taskId: task.id, version, repo, base, branch: repo === null ? null : branch, done, mode, modeReason, ...(model === undefined ? {} : { model }),
     ...(machine === undefined ? {} : { machine }), ...(repoFacts ? { ci: repoFacts.hasCi } : {}),
-    ...(oracle.applies ? { oracle: oracle.reason } : {}),
+    ...(oracle.applies ? { oracle: oracle.reason } : {}), ...(blog.applies ? { blog: blog.reason } : {}),
     guidelines: snapshotGuidelines(task.workspaceId, input.guidelines), approvedVersion,
   };
   return { kind: "ready", contract, brief: renderBrief(task, contract, input.tasks, config.mergeBase, allowedBase), policy };
@@ -341,7 +348,7 @@ const bullet = (text: string): string => `- ${text.trim().replace(/\n/g, "\n  ")
 /**
  * The lane brief for a ready contract: the task's title and description as written, its criteria, dependencies,
  * other refs, its decision notes (an owner decision answered before the lane starts), the workspace guidelines, and the
- * execution contract. `dori launch` appends the lane footer (reporting,
+ * execution contract (with the oracle and blog-post narrative bullets when they apply). `dori launch` appends the lane footer (reporting,
  * Done, worktree rules, or for a conversation lane a pointer to the lane skill that holds them), so the brief does not
  * repeat it. `mergeBase` is the configured one and `ownBase`
  * the repo's own base: a contract on the repo's default branch (a repo without the merge base), one on a feature base
@@ -396,6 +403,9 @@ export const renderBrief = (
   }
   if (contract.oracle) {
     out.push(bullet(`기준 구현이 명세다: 설명의 기준 구현 칸에 적힌 구현과 그 구현이 실제로 읽는 입력 파일을 그대로 기준으로 삼는다. 대상 집합과 개수는 그 입력에서 정하고 가정으로 만들지 않는다. 적힌 대조 방법으로 출력을 비교하고 그 결과를 PR 또는 보고서에 근거로 남긴다. (${contract.oracle})`));
+  }
+  if (contract.blog) {
+    out.push(bullet(`블로그 글은 오너가 실제로 겪은 일에서 쓴다: 설명의 겪은 일 칸과 experience: ref에 붙은 작업 기록·태스크·대화를 읽고 그 경험을 바탕으로 쓴다. 글은 겪은 일 -> 문제 -> 해결 -> 배운 점 순서의 서사로 짜고, 각 부분을 그 기록에 근거해 쓴다. 유입 검색어만으로 주제를 정하지 않고, 글을 위해 재현 실측을 새로 하지 않는다. (${contract.blog})`));
   }
   out.push(
     bullet(`Done = ${contract.done}`),
