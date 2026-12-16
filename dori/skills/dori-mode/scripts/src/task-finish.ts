@@ -438,6 +438,14 @@ const notAdoptedFinish = async (deps: TaskFinisherDeps, lane: Lane, task: number
   }
 };
 
+/**
+ * A criterion that asks for a check on a real device or a real screen (Korean or English). A merge shows no such check,
+ * so the merge path leaves it to the lead.
+ */
+const REAL_DEVICE = /실\s*기기|실\s*단말|실\s*화면|실제\s*(?:기기|폰|단말|화면)|real[\s-]+(?:device|screen)|physical[\s-]+device|on[\s-]device/i;
+
+export const needsRealDevice = (text: string): boolean => REAL_DEVICE.test(text);
+
 export const taskFinisher = (deps: TaskFinisherDeps): TaskFinisher => async (lane, task, read) => {
   if (task === undefined) return "merges" in read ? { tag: "no-task", lines: [await appendMergeFact(deps, lane, read.merges)] } : { tag: "no-task", lines: [] };
   if ("report" in read) return reportFinish(deps, lane, task, read.report);
@@ -452,9 +460,17 @@ export const taskFinisher = (deps: TaskFinisherDeps): TaskFinisher => async (lan
     if (record.status === "done" && record.resolution === "completed") return { tag: "done", lines: [await appendMergeFact(deps, lane, merges, "done")] };
     // The task shows its evidence and note: the PRs read back merged, no commit or lane key (those stay in the refs).
     const evidence = `Merged: ${merges.map((m) => m.url).join(", ")} (read back merged when the lane closed)`;
+    const unshown: Criterion[] = [];
     for (const criterion of record.criteria) {
       // A URL criterion is checked by toodo itself when the task completes.
-      if (criterion.kind === "manual" && criterion.state !== "met") await deps.writer.checkCriterion(task, criterion.id, evidence);
+      if (criterion.kind !== "manual" || criterion.state === "met") continue;
+      if (needsRealDevice(criterion.text)) unshown.push(criterion);
+      else await deps.writer.checkCriterion(task, criterion.id, evidence);
+    }
+    if (unshown.length) {
+      // The merge does not show a real-device check: the task stays open for the lead (its PR refs are not recorded, as no
+      // writer method adds refs without completing).
+      return { tag: "failed", lines: [notCompletedLine(lane, task, `the merge does not show the real-device criteria ${criteriaList(unshown)}; check them with check_criterion and real-device evidence, then complete the task`), await appendMergeFact(deps, lane, merges, "unknown")] };
     }
     await deps.writer.completeTask(task, { note: renderOwnerPost(post, deps.language?.()), refs: merges.map((m) => pullRequestRef(m.repo, m.number)) });
   } catch (e) {
