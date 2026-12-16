@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import type { ToodoTask } from "../src/autopilot.ts";
 import { laneBriefPath } from "../src/launch.ts";
+import { type OwnerDecision, updateDecisions } from "../src/decision-store.ts";
 import { doneSyntaxErrors } from "../src/signals.ts";
 import { taskLaunch, type TaskLaunchDeps } from "../src/task-launch.ts";
 import { ToodoUnreadable } from "../src/toodo-client.ts";
@@ -65,4 +66,22 @@ test("a done, missing or unreadable task, bad refs and a missing lead file are r
   const missing = join(state.dir, "briefs", "absent.png");
   await expect(taskLaunch(deps([task(11, { description: `See ${missing}.` })]), { key: "k-11", task: 11 })).rejects.toThrow(`LAUNCH_FILE_MISSING k-11: task #11 names lead files that do not exist (${missing})`);
   await expect(taskLaunch(deps([task(12, { description: "x".repeat(70_000) })]), { key: "k-12", task: 12 })).rejects.toThrow("LANE_FILES_LIMIT k-12: briefBytes is");
+});
+
+const decision = (over: Partial<OwnerDecision>): OwnerDecision => ({
+  id: "d1", source: "lead", state: "open", question: "Which way?", options: ["a", "b"], recommend: 1, reason: "r", waiting: "w",
+  blocking: true, channel: "c", openedAt: 1, task: 5, ...over,
+} as OwnerDecision);
+const seed = (d: OwnerDecision) => updateDecisions(state.dir, () => ({ file: { nextSeq: 2, decisions: [d] }, result: undefined }));
+
+test("a task with a pending blocking owner decision is refused with its next step, and launches once the decision closes", async () => {
+  const t = task(5);
+  seed(decision({}));
+  await expect(taskLaunch(deps([t]), { key: "work-5", task: 5 })).rejects.toThrow("LAUNCH_TASK_DECISION_OPEN work-5: task #5 has blocking owner decision d1 still waiting on the owner; launch again once it is answered or closed (dori decision list shows it; the lead closes it with dori decision close <id> --text TEXT)");
+  seed(decision({ blocking: false }));
+  expect((await taskLaunch(deps([t]), { key: "work-5", task: 5 })).launch.task).toBe(5);
+  seed(decision({ id: "d2", task: 6 }));
+  expect((await taskLaunch(deps([t]), { key: "work-5", task: 5 })).launch.task).toBe(5);
+  seed(decision({ state: "closed", closedAt: 2 }));
+  expect((await taskLaunch(deps([t]), { key: "work-5", task: 5 })).launch.task).toBe(5);
 });

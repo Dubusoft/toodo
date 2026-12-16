@@ -355,7 +355,7 @@ export const REFUSE_REASONS = [
   "prerequisite-open", "prerequisite-not-adopted", "cross-workspace-prerequisite", "already-attempted", "ledger-ambiguous",
   "retry-limit",
 ] as const;
-export const HOLD_REASONS = ["waiting", "paused", "lane-live", "quota-unreadable", "quota-over-threshold", "host-hold", "no-slot"] as const;
+export const HOLD_REASONS = ["waiting", "paused", "lane-live", "quota-unreadable", "quota-over-threshold", "host-hold", "no-slot", "decision-open"] as const;
 export type Reason = (typeof REFUSE_REASONS)[number] | (typeof HOLD_REASONS)[number];
 
 export type Verdict = {
@@ -428,6 +428,8 @@ export type JudgeContext = {
   readonly quota: QuotaSummary;
   readonly hosts: Hosts;
   readonly config: AutopilotConfig;
+  /** Ids of tasks with a pending blocking owner decision (pendingBlockingDecisions); such a task holds `decision-open`. */
+  readonly blockingDecisionTasks: ReadonlySet<number>;
 };
 
 export type JudgeInput = JudgeContext & { readonly taskId: number };
@@ -495,6 +497,7 @@ export const judge = (input: JudgeInput): Verdict => {
   else if (ledger.attempts > 0 && ledger.signal !== "waiting") found.add("already-attempted");
   if (ledger.ambiguous) found.add("ledger-ambiguous");
   if (ledger.retryLimit) found.add("retry-limit");
+  if (input.blockingDecisionTasks.has(taskId)) found.add("decision-open");
 
   if (!input.quota.readable) found.add("quota-unreadable");
   else if (quotaSplit(input.quota).room.length === 0) found.add("quota-over-threshold");

@@ -15,7 +15,7 @@ import { SQLITE_FILE, SqliteStore } from "../src/store.ts";
 import { depsFor, fakeClock, newWorld, withState, storePath, taskInput } from "./fakes.ts";
 import { fakeLaneSocket } from "./fake-lane-socket.ts";
 import { BUILT_IN } from "../src/tunables.ts";
-import { type OwnerDecision } from "../src/decision-store.ts";
+import { type OwnerDecision, updateDecisions } from "../src/decision-store.ts";
 import { openedLine, type OpenResult } from "../src/owner-decisions.ts";
 import { parseDecisionText, serializeDecisionText, serializeRequestText } from "../src/runner/decision-text.ts";
 import { queueLaneMessage, SqliteLaneMessages } from "../src/lane-messages.ts";
@@ -194,6 +194,24 @@ test("routing: progress is a digest event and never a thread post, done is the l
   expect(await routeReports(deps, store, enqueue, "/home/test")).toEqual([]);
   expect(posts).toEqual([]);
   expect(journal).toHaveLength(2);
+});
+
+test("routing: a done report refused for a blocking owner decision records no claim, no claim event and no done status; the lane hears why", async () => {
+  const dir = stateDir();
+  const world = newWorld();
+  const deps = depsFor(world, fakeClock(T0), dir);
+  await deps.registry.write(lane(dir));
+  const store = new SqliteLaneReports(storePath(dir));
+  const decision = { id: "d1", state: "open", lane: "local-lane", source: "lane", channel: "discord:1/2", openedAt: T0, question: "Which base?", options: ["main", "dev"], recommend: 1, reason: "main is current", waiting: "the PR", blocking: true } as OwnerDecision;
+  updateDecisions(dir, (f) => ({ file: { nextSeq: 2, decisions: [...f.decisions, decision] }, result: undefined }));
+  const row = store.append({ lane: "local-lane", generation: 0, kind: "done", text: "merged", evidence: "merged acme/app#3 abc123", at: T0 + 1 });
+  const journal: [string, string][] = [];
+  expect(await routeReports(deps, store, (id: string, line: string) => { journal.push([id, line]); })).toEqual([`LANE_REPORT_ROUTED ${row.id} done claim`]);
+  expect(journal).toEqual([]);
+  expect(store.list({ lane: "local-lane" })[0]?.eventId).toBeUndefined();
+  const after = await deps.registry.read("local-lane");
+  expect(after?.claim).toBeUndefined();
+  expect(world.ops.filter((e) => e.op === "send").map((e) => (e.args as { text: string }).text)[0]).toStartWith("[LEAD] done claim not recorded: LANE_DONE_NOT_CLAIMED local-lane: blocking owner decision d1 still waits on the owner");
 });
 
 test("routing: an unregistered lane's row is a late event too, and one throwing row stays pending while the rest are routed", async () => {

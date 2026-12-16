@@ -86,6 +86,7 @@ const checkClose = async (kind: Kind, interruption: Interruption) => {
       toodo: () => ({ tasksByIds: async () => [record], flaggedTasks: async () => [record] }),
       openLanes: async () => new Set((await initial.registry.open()).map((lane) => lane.key)),
       laneTasks: async () => new Map(),
+      blockingDecisionTasks: () => new Set<number>(),
       quota: async () => ({ readable: true, accounts: [{ name: "test", maxUsedPct: 0 }] }),
       hosts: async () => ({ defaultMachine: "local", machines: new Map([["local", { ok: true }]]), targets: new Map() }),
       lock: async () => () => {},

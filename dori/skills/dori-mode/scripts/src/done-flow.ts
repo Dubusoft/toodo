@@ -31,6 +31,7 @@ import { type AutoReportPost, openAsks } from "./auto-report.ts";
 import { latestChecks, type RollupCheck } from "./check-rollup.ts";
 import { attachLaneDag, type LaneTaskWriter, recordLaneTransition } from "./lane-toodo.ts";
 import type { ToodoCapabilities } from "./toodo-client.ts";
+import { pendingBlockingDecisions, readDecisions } from "./decision-store.ts";
 
 export type FlowDeps = {
   readonly manualLaneEnded?: (end: ManualLaneEnd, cause: "owner" | "exited") => void;
@@ -222,6 +223,14 @@ export const claimDone = async (deps: FlowDeps, lane: Lane, evidence: string, fi
   }
   const notClaimed = `LANE_DONE_NOT_CLAIMED ${lane.key} is closed`;
   if (recorded?.closedAt) return notClaimed;
+  // Work an open blocking owner decision of this lane holds is not done: nothing is recorded, and the lane is told why
+  // (a claim through `dori report` has no other way back to it). The decision is the lead's already: no new event.
+  const waiting = blockingWait(deps, lane);
+  if (waiting) {
+    const refused = `LANE_DONE_NOT_CLAIMED ${lane.key}: blocking owner decision ${waiting} still waits on the owner; wait for its answer ([dori] Owner answered <id> ...), run the report ack it names, act on it, then claim done again`;
+    if (lane.pane) await steerLane(deps, lane, "claim", `[LEAD] done claim not recorded: ${refused}`);
+    return refused;
+  }
   const pulls = await claimBindings(deps.run, deps.ops, lane);
   const at = iso(deps.clock);
   let closed = false;
@@ -251,6 +260,12 @@ export const claimDone = async (deps: FlowDeps, lane: Lane, evidence: string, fi
     ...options,
   }, async () => { result = await admit(); });
   return result;
+};
+
+/** The ids of the lane's blocking owner decisions still waiting on an answer (decision-store.ts), space-separated; undefined when none. */
+const blockingWait = (deps: FlowDeps, lane: Lane): string | undefined => {
+  const pending = pendingBlockingDecisions(readDecisions(deps.config.stateDir).decisions, { lane: lane.key });
+  return pending.length ? pending.map((d) => d.id).join(" ") : undefined;
 };
 
 /**
@@ -885,6 +900,10 @@ const boundMergeWait = async (deps: FlowDeps, lane: Lane, start: number): Promis
  * Returns the line to report and, after a close, the autopilot outcome lines it produced.
  */
 const settle = async (deps: FlowDeps, lane: Lane, evidence: string, start: number): Promise<{ readonly line: string; readonly outcomes?: readonly string[] } | undefined> => {
+  // A blocking owner decision the lane opened after its claim (a question during the merge wait) withdraws the claim:
+  // nothing is merged or closed while it waits on the owner.
+  const waiting = blockingWait(deps, lane);
+  if (waiting) return { line: await objectDone(deps, lane, [`blocking owner decision ${waiting} still waits on the owner; once its answer reaches you ([dori] Owner answered <id> ...) and you acted on it, claim done again`]) };
   const read = await readLane(deps, lane, { done: true });
   const blocked = unpushedIn(read.worktrees);
   if (blocked.length) return { line: await objectDone(deps, lane, blocked) };

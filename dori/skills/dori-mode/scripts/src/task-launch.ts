@@ -3,6 +3,7 @@ import { dirname, sep } from "node:path";
 import { REPO_MISMATCH_FIX, taskContract, taskRepo } from "./autopilot-plan.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { laneReportFile, missingLaneFiles } from "./lane-files.ts";
+import { pendingBlockingDecisions, readDecisions } from "./decision-store.ts";
 import { LaunchError, type TaskLaunch } from "./launch.ts";
 import type { LaneMode } from "./registry.ts";
 import { readRepoFacts } from "./repo-facts.ts";
@@ -47,6 +48,8 @@ export const taskLaunch = async (deps: TaskLaunchDeps, request: TaskLaunchReques
     const task = await reader.task(id);
     if (!task) throw new LaunchError(`LAUNCH_TASK_NOT_FOUND ${key}: task #${id} is not in Toodo (missing or archived); create the task in Toodo and launch with --task <its id>`);
     if (task.status === "done") throw new LaunchError(`LAUNCH_TASK_CLOSED ${key}: task #${id} is done (${task.resolution ?? "no resolution"}); reopen it in Toodo, or create a new task and launch with --task <its id>`);
+    const open = pendingBlockingDecisions(readDecisions(deps.config.stateDir).decisions, { task: id });
+    if (open.length) throw new LaunchError(`LAUNCH_TASK_DECISION_OPEN ${key}: task #${id} has blocking owner decision ${open.map((d) => d.id).join(", ")} still waiting on the owner; launch again once it is answered or closed (dori decision list shows it; the lead closes it with dori decision close <id> --text TEXT)`);
     const [tasks, guidelines, workspaceRepository] = await Promise.all([
       reader.tasksByIds(task.dependsOn), reader.guidelines(task.workspaceId), reader.workspaceRepository(task.workspaceId),
     ]);

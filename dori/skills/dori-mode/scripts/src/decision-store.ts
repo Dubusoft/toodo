@@ -306,6 +306,15 @@ export const directAnswer = (d: OwnerDecision): AnswerDelivery | undefined => {
   return r && hasAnswer(r) && (r.delivery.state === "queued" || r.delivery.state === "acked") ? r.delivery : undefined;
 };
 
+/**
+ * The blocking decisions (questions or requests) among `decisions` that still wait on an answer: not closed, and no direct
+ * answer to them queued or acked. Work they block neither starts nor closes: a lane's done claim and its close are
+ * refused while its own wait (`d.lane`), and an autopilot or `dori launch --task` start while its task's (`d.task`).
+ */
+export const pendingBlockingDecisions = (decisions: readonly OwnerDecision[], match: { readonly lane?: string; readonly task?: number }): OwnerDecision[] =>
+  decisions.filter((d) => d.blocking && d.state !== "closed" && directAnswer(d) === undefined
+    && (match.lane === undefined || d.lane === match.lane) && (match.task === undefined || d.task === match.task));
+
 /** Whether lane decision `d` was asked by `lane`'s current session (a request has no target: asked after its last recovery). */
 export const askedThisSession = (d: OwnerDecision, lane: TargetLane): boolean =>
   d.target ? sameTarget(d.target, decisionTargetOf(lane)) : (lane.lastRecoveryAt ?? 0) <= d.openedAt;
