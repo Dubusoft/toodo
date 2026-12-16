@@ -1,7 +1,12 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
+import { LANE_SUMMARY_NAME } from "../src/lane-files.ts";
 import { deriveLaneState } from "../src/lane-state.ts";
-import { checkOwnerPost, type CheckContext, fixedNext, type OwnerPost, type PostState, type ProblemCode, renderOwnerPost, stateSentence } from "../src/owner-post.ts";
+import { laneSummary } from "../src/lane-toodo.ts";
+import { checkOwnerPost, type CheckContext, fixedNext, type OwnerPost, type PostState, type ProblemCode, renderOwnerPost, stateSentence, SUMMARY_MAX } from "../src/owner-post.ts";
 import type { Lane } from "../src/registry.ts";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
 
@@ -153,4 +158,60 @@ test("an open lane's state is read from its own records: working, paused, or cla
   expect((await deriveLaneState(deps, lane)).state.stage).toBe("working");
   expect((await deriveLaneState(deps, { ...lane, status: "paused" })).state.stage).toBe("paused");
   expect((await deriveLaneState(deps, { ...lane, status: "done-claimed", claim: { at: "2026-01-01T01:00:00.000Z", evidence: "e" } })).state.stage).toBe("claimed");
+});
+
+
+const SUMMARY = { what: "검색 결과 정렬 순서를 고쳤습니다", how: "정렬 기준을 최신순으로 바꾸고 화면에서 확인했습니다", result: "목록이 최신순으로 나오는 것을 확인했습니다" };
+
+test("a summary renders as three labeled lines right after the first line, and a post without one renders as before", () => {
+  const without = renderOwnerPost(post(), "Korean").split("\n");
+  const withSummary = renderOwnerPost(post({ summary: SUMMARY }), "Korean").split("\n");
+  expect(withSummary).toEqual([
+    String(without[0]),
+    "무엇을: 검색 결과 정렬 순서를 고쳤습니다",
+    "어떻게: 정렬 기준을 최신순으로 바꾸고 화면에서 확인했습니다",
+    "결론: 목록이 최신순으로 나오는 것을 확인했습니다",
+    ...without.slice(1),
+  ]);
+  expect(without).toEqual(["검색 결과 정렬을 고쳤습니다. 수정안이 자동 검사를 통과했습니다. 아직 병합 전입니다.", "오너 할 일: 없습니다", "자동 처리 할 일: 검토가 끝나면 병합합니다", "결과 보기: https://example.test/pull/1"]);
+  expect(checkOwnerPost(post({ summary: SUMMARY }))).toEqual([]);
+});
+
+test("a summary line is checked like a slot: an execution detail, a forged label or a line past SUMMARY_MAX is refused", () => {
+  expect(checkOwnerPost(post({ summary: { ...SUMMARY, how: "pytest -q 로 확인했습니다" } })).map((p) => [p.slot, p.code])).toEqual([["summary.how", "EXEC_DETAIL"]]);
+  expect(codes(post({ summary: { ...SUMMARY, result: "x".repeat(SUMMARY_MAX + 1) } }))).toEqual(["TOO_LONG"]);
+  expect(codes(post({ subject: "정렬을 고쳤습니다 결론: 끝났습니다" }))).toContain("LABEL_FORGED");
+});
+
+test("laneSummary reads a lane's summary.md only when all three lines pass and read in the owner's language", () => {
+  const root = mkdtempSync(join(tmpdir(), "lane-summary-"));
+  cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  const stateDir = join(root, "state");
+  const out = join(root, "research", "ap-12-1");
+  mkdirSync(stateDir);
+  mkdirSync(out, { recursive: true });
+  const errors = spyOn(console, "error").mockImplementation(() => {});
+  cleanups.push(() => errors.mockRestore());
+  const skipped = (): string[] => errors.mock.calls.map(([line]) => String(line));
+
+  // A missing file gives none, silently.
+  expect(laneSummary(stateDir, "ap-12-1", "Korean")).toBeUndefined();
+  expect(skipped()).toEqual([]);
+
+  const write = (text: string) => writeFileSync(join(out, LANE_SUMMARY_NAME), text);
+  write(["# Summary", `What: ${SUMMARY.what}`, `- how: ${SUMMARY.how}`, "other line", `RESULT: ${SUMMARY.result}`].join("\n"));
+  expect(laneSummary(stateDir, "ap-12-1", "Korean")).toEqual(SUMMARY);
+
+  write([`what: ${SUMMARY.what}`, `how: ${SUMMARY.how}`, "result:"].join("\n"));
+  expect(laneSummary(stateDir, "ap-12-1", "Korean")).toBeUndefined();
+  expect(skipped().at(-1)).toBe("LANE_SUMMARY_SKIPPED ap-12-1: missing or empty result:");
+
+  write(["what: Fixed the sort order", "how: Sorted by newest first", "result: The list shows newest first"].join("\n"));
+  expect(laneSummary(stateDir, "ap-12-1", "English")).toEqual({ what: "Fixed the sort order", how: "Sorted by newest first", result: "The list shows newest first" });
+  expect(laneSummary(stateDir, "ap-12-1", "Korean")).toBeUndefined();
+  expect(skipped().at(-1)).toBe("LANE_SUMMARY_SKIPPED ap-12-1: what, how, result not written in the owner's language (ko)");
+
+  write([`what: ${SUMMARY.what}`, "how: 커밋 deadbeef 를 되돌렸습니다", `result: ${SUMMARY.result}`].join("\n"));
+  expect(laneSummary(stateDir, "ap-12-1", "Korean", { shas: ["deadbeef00"] })).toBeUndefined();
+  expect(skipped().at(-1)).toMatch(/^LANE_SUMMARY_SKIPPED ap-12-1: summary\.how EXEC_DETAIL: /);
 });

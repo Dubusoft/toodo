@@ -124,6 +124,20 @@ test("an auto report is posted keyed into the lane's Toodo task thread and recor
   }]);
 });
 
+test("an auto report carries the summary lines the lane wrote in summary.md", async () => {
+  const state = withState();
+  cleanups.push(state.done);
+  const stateDir = join(state.dir, "state"), out = join(state.dir, "research", lane.key);
+  mkdirSync(stateDir);
+  mkdirSync(out, { recursive: true });
+  const summary = { what: "로그인 버그를 고쳤습니다", how: "세션 만료 처리를 바꾸고 다시 로그인해 봤습니다", result: "만료 후에도 다시 로그인되는 것을 확인했습니다" };
+  writeFileSync(join(out, "summary.md"), `what: ${summary.what}\nhow: ${summary.how}\nresult: ${summary.result}\n`);
+  const toodo = fakeToodo(state.dir);
+  expect(await (await posterFor(stateDir, toodo))(lane, claim)).toBe("toodo:31");
+  expect(toodo.posts).toEqual([expect.objectContaining({ body: renderOwnerPost(autoReportPost(lane, claim, "passed", "Korean", summary), "Korean") })]);
+  expect(String(toodo.posts[0]?.body).split("\n").slice(1, 4)).toEqual([`무엇을: ${summary.what}`, `어떻게: ${summary.how}`, `결론: ${summary.result}`]);
+});
+
 test("a server that cannot dedupe posts gets no auto report: nothing is posted or recorded, and the claim goes to the lead", async () => {
   const state = withState();
   cleanups.push(state.done);

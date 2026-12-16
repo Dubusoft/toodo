@@ -1,6 +1,6 @@
 import { publishedDecisions } from "./decision-obligations.ts";
 import type { FlowDeps } from "./done-flow.ts";
-import { attachLaneOutput, laneOutputFiles, OwnerPostRefused, publishOwnerPost } from "./lane-toodo.ts";
+import { attachLaneOutput, laneOutputFiles, laneSummary, OwnerPostRefused, publishOwnerPost } from "./lane-toodo.ts";
 import { openOwnerDecisions } from "./owner-decisions.ts";
 import { type Checks, fixedNext, type OwnerPost, taskSubject } from "./owner-post.ts";
 import type { Claim, Lane } from "./registry.ts";
@@ -10,7 +10,8 @@ import type { Claim, Lane } from "./registry.ts";
  * lead with LANE_DONE_CLAIMED, it publishes the claim's verified facts (owner-post.ts: the task as the subject, its PRs
  * open with their checks, nothing for the owner, the supervisor merging next) as the lane's report in its thread
  * (lane-toodo.ts publishOwnerPost, the path `dori reported` takes) and hands the lead a digest LANE_DONE_AUTO_REPORTED.
- * The lane's done text is never posted: it is the lane's claim, not a verified fact. Only a claim with a PR is
+ * The lane's done text is never posted: it is the lane's claim, not a verified fact; the summary lines the lane wrote
+ * (summary.md, lane-toodo.ts laneSummary) are shown once they pass the owner post checks. Only a claim with a PR is
  * auto-reported, and only on a server that dedupes posts by effect key; done-flow.ts adds the rest.
  * Under autoReport `final` (the default) this post is made only as a fallback (done-flow.ts releaseFinalReport): the
  * claim's one result post is the merged follow-up at the close (task-finish.ts mergePost).
@@ -31,12 +32,15 @@ export const openAsks = (stateDir: string, lane: string): string[] => [
   ...publishedDecisions(stateDir).filter((item) => item.line?.split(" ")[1] === lane).map((item) => `unresolved event ${item.id}`),
 ];
 
-/** The auto report of `claim`: its PRs open with `checks`, in the owner's language. */
-export const autoReportPost = (lane: Pick<Lane, "key" | "title" | "task">, claim: Pick<Claim, "pulls">, checks: Checks, language: string | undefined): OwnerPost => ({
+/** The auto report of `claim`: its PRs open with `checks`, in the owner's language, with the lane's summary lines when given. */
+export const autoReportPost = (
+  lane: Pick<Lane, "key" | "title" | "task">, claim: Pick<Claim, "pulls">, checks: Checks, language: string | undefined, summary?: OwnerPost["summary"],
+): OwnerPost => ({
   subject: taskSubject(lane, language), form: "title",
   state: { stage: "pr-open", checks, task: "open" },
   links: (claim.pulls ?? []).map((p) => `https://github.com/${p.repo}/pull/${p.number}`),
   owner: null, next: { by: "auto", what: fixedNext("autoMerge", language) },
+  ...(summary ? { summary } : {}),
 });
 
 /**
@@ -44,11 +48,14 @@ export const autoReportPost = (lane: Pick<Lane, "key" | "title" | "task">, claim
  * A post the contract refuses, or a server that cannot dedupe it, posts nothing; the claim then wakes the lead.
  */
 export const autoReportPoster = (deps: Pick<FlowDeps, "config" | "tunables" | "registry" | "clock">): AutoReportPost => async (lane, claim) => {
+  const language = deps.config.ownerLanguage;
+  const shas = (claim.pulls ?? []).map((p) => p.sha);
+  const summary = laneSummary(deps.config.stateDir, lane.key, language, { shas });
   let published;
   try {
-    published = await publishOwnerPost(deps, lane, autoReportPost(lane, claim, "passed", deps.config.ownerLanguage), {
+    published = await publishOwnerPost(deps, lane, autoReportPost(lane, claim, "passed", language, summary), {
       anchor: claim.id ?? claim.at, keyed: "required", files: laneOutputFiles(deps.config.stateDir, lane.key),
-      shas: (claim.pulls ?? []).map((p) => p.sha), note: "auto-reported by the supervisor",
+      shas, note: "auto-reported by the supervisor",
     });
   } catch (e) {
     if (!(e instanceof OwnerPostRefused)) throw e;

@@ -43,6 +43,9 @@ export const isResultStage = (stage: Stage): boolean => RESULT_STAGES.has(stage)
 
 export type NextBy = "lead" | "lane" | "auto";
 
+/** The three plain lines of a result: what was done, how, and the conclusion with its evidence. */
+export type PostSummary = { readonly what: string; readonly how: string; readonly result: string };
+
 export type OwnerPost = {
   /** What changes for the owner: one sentence, or the task's title (`form: "title"`). */
   readonly subject: string;
@@ -56,9 +59,13 @@ export type OwnerPost = {
   readonly owner: string | null;
   /** What happens next and who does it; null is "nothing". */
   readonly next: { readonly by: NextBy; readonly what: string } | null;
+  /** What was done, how, and the conclusion: shown right after the first line, each on its own labeled line. */
+  readonly summary?: PostSummary;
 };
 
 export const SLOT_MAX = 140;
+/** The most characters of one summary line. */
+export const SUMMARY_MAX = 300;
 export const NOTE_MAX = 1000;
 export const MAX_LINKS = 3;
 
@@ -137,8 +144,17 @@ const deployClaim = (text: string): string | undefined => {
   return undefined;
 };
 
+/** The summary lines' labels, by language: what was done, how, and the conclusion. */
+export const SUMMARY_LABELS: Readonly<Record<Language, PostSummary>> = {
+  ko: { what: "무엇을", how: "어떻게", result: "결론" },
+  ja: { what: "やったこと", how: "やり方", result: "結論" },
+  zh: { what: "做了什么", how: "怎么做", result: "结论" },
+  en: { what: "What", how: "How", result: "Result" },
+};
+const SUMMARY_KEYS = ["what", "how", "result"] as const;
+
 /** The renderer's line labels, in every language: a slot holding one would forge a line. */
-const LABELS = ["오너 할 일", "리드 할 일", "작업 담당 할 일", "자동 처리 할 일", "담당 할 일", "결과 보기",
+const LABELS = [...Object.values(SUMMARY_LABELS).flatMap((l) => SUMMARY_KEYS.map((k) => l[k])), "오너 할 일", "리드 할 일", "작업 담당 할 일", "자동 처리 할 일", "담당 할 일", "결과 보기",
   "オーナーのやること", "リードのやること", "担当のやること", "自動処理", "結果を見る",
   "负责人待办", "所有者待办", "自动处理", "查看结果", "Owner to do", "Lead to do", "Lane to do", "Automatic", "See the result"];
 
@@ -184,6 +200,9 @@ export const checkOwnerPost = (post: OwnerPost, ctx: CheckContext = {}): Problem
   if (post.reason !== undefined) problems.push(...checkSlot("reason", post.reason, ctx));
   if (post.owner !== null) problems.push(...checkSlot("owner", post.owner, ctx));
   if (post.next !== null) problems.push(...checkSlot("next", post.next.what, ctx));
+  if (post.summary !== undefined) {
+    for (const k of SUMMARY_KEYS) problems.push(...checkSlot(`summary.${k}`, post.summary[k], ctx, { max: SUMMARY_MAX }));
+  }
   for (const link of post.links) if (!/^https:\/\/[^\s<>"]+$/.test(link)) problems.push({ slot: "link", code: "BAD_LINK", detail: `"${link}" is not one https link` });
   return problems;
 };
@@ -295,7 +314,32 @@ export const postStatusText = (state: PostState, language: string | undefined): 
 };
 
 /**
- * `post` as the owner reads it: the conclusion (subject and state) first, a reason line when given, the owner's and the
+ * The summary lane `ctx`'s summary.md gives (LANE_SUMMARY_NAME): its `what:`, `how:` and `result:` lines (keys in any
+ * case, a list marker allowed, every other line ignored), or why it gives none: a key missing or empty, a line the
+ * public checks refuse (as checkOwnerPost would), or one not written in `language`.
+ */
+export const parseLaneSummary = (
+  text: string, language: string | undefined, ctx: CheckContext = {},
+): { readonly summary: PostSummary } | { readonly why: string } => {
+  const found: Partial<Record<(typeof SUMMARY_KEYS)[number], string>> = {};
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^\s*(?:[-*+]\s+)?(what|how|result)\s*:(.*)$/i.exec(line);
+    const key = m?.[1]?.toLowerCase() as (typeof SUMMARY_KEYS)[number] | undefined;
+    if (key && found[key] === undefined) found[key] = (m?.[2] ?? "").trim();
+  }
+  const missing = SUMMARY_KEYS.filter((k) => !found[k]);
+  if (missing.length) return { why: `missing or empty ${missing.map((k) => `${k}:`).join(", ")}` };
+  const summary: PostSummary = { what: found.what ?? "", how: found.how ?? "", result: found.result ?? "" };
+  const problems = SUMMARY_KEYS.flatMap((k) => checkSlot(`summary.${k}`, summary[k], ctx, { max: SUMMARY_MAX }));
+  if (problems.length) return { why: problemText(problems) };
+  const foreign = SUMMARY_KEYS.filter((k) => !writtenIn(summary[k], language));
+  if (foreign.length) return { why: `${foreign.join(", ")} not written in the owner's language (${factLanguage(language)})` };
+  return { summary };
+};
+
+/**
+ * `post` as the owner reads it: the conclusion (subject and state) first, the summary lines (what, how, result) when
+ * given, a reason line when given, the owner's and the
  * next owner's to-do lines ("nothing" when none), then the links. Call checkOwnerPost first.
  */
 export const renderOwnerPost = (post: OwnerPost, language: string | undefined): string => {
@@ -305,8 +349,11 @@ export const renderOwnerPost = (post: OwnerPost, language: string | undefined): 
   const first = post.form === "title" ? `${subject}: ${state}` : `${subject}${/[.。!?！？]$/.test(subject) ? "" : "."} ${state}`;
   const links = post.links.slice(0, MAX_LINKS);
   const rest = post.links.length - links.length;
+  const labels = SUMMARY_LABELS[factLanguage(language)];
+  const summary = post.summary;
   return [
     first,
+    ...(summary ? SUMMARY_KEYS.map((k) => `${labels[k]}: ${summary[k].trim()}`) : []),
     ...(post.reason ? [post.reason.trim()] : []),
     s.todo(s.owner, post.owner?.trim() || s.none),
     s.todo(s.by[post.next?.by ?? "none"], post.next?.what.trim() || s.none),
