@@ -1,22 +1,24 @@
 import { afterEach, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { LaunchError, validateThreadBinding } from "../src/launch.ts";
+import { addKnownSecrets, replaceKnownSecrets } from "../src/redact.ts";
 import { toodoChatMain } from "../src/toodo-chat-cli.ts";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
 
 const cleanup: (() => void)[] = [];
-afterEach(() => { for (const done of cleanup.splice(0).reverse()) done(); });
+afterEach(() => { replaceKnownSecrets([]); for (const done of cleanup.splice(0).reverse()) done(); });
 
-const send = (text: string, bannedTerms?: readonly string[]) => {
+const send = (text: string, bannedTerms?: readonly string[], extra: readonly string[] = []) => {
   const state = withState();
   cleanup.push(state.done);
   const deps = depsFor(newWorld(), fakeClock(2_000), state.dir, {});
   // Nothing listens on this port: a send that passes the checks fails on the connection, not on a refusal.
   const config = bannedTerms ? { ...deps.config, ownerBannedTerms: bannedTerms } : deps.config;
   const flow = { ...deps, config, tunables: { ...deps.tunables, toodoWriter: { ...deps.tunables.toodoWriter, url: "http://127.0.0.1:1" } } };
-  return toodoChatMain(["send", "--force"], {
+  return toodoChatMain(["send", "--force", ...extra], {
     flow,
     opt: (name) => ({ to: "toodo:channel/1", text })[name as "to"],
     need: (name) => { throw Error(`unexpected option ${name}`); },
@@ -37,6 +39,32 @@ test("a free text send refuses a banned term, from the default list or the confi
 
 test("a free text send refuses a phrase that puts off an approved decision", async () => {
   await expect(send("반대 없으시면 내일 병합하겠습니다")).rejects.toThrow(/SEND_REFUSED text DEFERRED_DECISION/);
+});
+
+const STORED = "dori-test-throwaway-123";
+
+const tempFile = (content: string): string => {
+  const dir = mkdtempSync(join(tmpdir(), "chat-cli-file-"));
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "note.txt");
+  writeFileSync(path, content);
+  return path;
+};
+
+test("a free text send holding a stored secret is refused without echoing the value", async () => {
+  addKnownSecrets([STORED]);
+  const message = await send(`the key is ${STORED}`).then(() => "", (e: Error) => e.message);
+  expect(message).toMatch(/SEND_REFUSED text SECRET/);
+  expect(message).not.toContain(STORED);
+});
+
+test("a send with a file holding a stored secret is refused without echoing the value; a clean file is not refused", async () => {
+  addKnownSecrets([STORED]);
+  const message = await send("see the file", undefined, ["--file", tempFile(`token=${STORED}\n`)]).then(() => "", (e: Error) => e.message);
+  expect(message).toMatch(/SEND_REFUSED file .* SECRET/);
+  expect(message).not.toContain(STORED);
+  const clean = await send("see the file", undefined, ["--file", tempFile("nothing secret here\n")]).then(() => "", (e: Error) => e.message);
+  expect(clean).not.toMatch(/SEND_REFUSED/);
 });
 
 test("a free text send that cites a task passes the claim check", async () => {

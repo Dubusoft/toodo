@@ -1,4 +1,5 @@
 import { guardText } from "./messenger/http.ts";
+import { fileSecretKind, secretKind, type SecretKind } from "./redact.ts";
 
 /*
  * The owner post contract: every result and status text Dori shows the owner about a lane (its task thread's result
@@ -78,7 +79,7 @@ export const MAX_LINKS = 3;
 
 export type ProblemCode =
   | "EMPTY" | "MULTILINE" | "TOO_LONG" | "ESCAPED" | "LABEL_FORGED" | "EXEC_DETAIL" | "URL_IN_TEXT" | "BAD_LINK" | "DEPLOY_CLAIM"
-  | "STATE_UNKNOWN" | "TOO_MANY" | "UNSUPPORTED_CLAIM" | "BANNED_TERM" | "DEFERRED_DECISION";
+  | "STATE_UNKNOWN" | "TOO_MANY" | "UNSUPPORTED_CLAIM" | "BANNED_TERM" | "DEFERRED_DECISION" | "SECRET";
 export type Problem = { readonly slot: string; readonly code: ProblemCode; readonly detail: string };
 
 /**
@@ -270,12 +271,29 @@ const LABELS = [...Object.values(RETIRED_SUMMARY_LABELS).flatMap((l) => SUMMARY_
   "负责人待办", "所有者待办", "自动处理", "查看结果", "Owner to do", "Lead to do", "Lane to do", "Automatic", "See the result",
   "후속 작업 제안", "後続作業の提案", "后续工作建议", "Suggested follow-up work"];
 
+/** The refusal for a secret of `kind` in `slot`: names the kind, never the value, and the way to ask the owner for one. */
+export const secretProblem = (kind: SecretKind, slot: string): Problem => ({
+  slot, code: "SECRET",
+  detail: `it holds ${kind === "stored" ? "a value from the secret store" : "a credential (a token, key or password)"}; `
+    + "never send a secret to the owner: remove it and send again. When the owner must give one, a lane asks with dori report <key> request --secret NAME; the lead asks with dori decision open --request --secret NAME. Either has the owner enter it in Toodo Settings > Dori > Details > Work secret keys",
+});
+
+/** One SECRET problem per file that holds a secret (see fileSecretKind). */
+export const fileSecretProblems = (files: readonly { readonly name: string; readonly data: Uint8Array; readonly contentType: string }[]): Problem[] =>
+  files.flatMap((file) => {
+    const kind = fileSecretKind(file);
+    return kind ? [secretProblem(kind, `file ${file.name}`)] : [];
+  });
+
 /**
- * The leaks a free text Dori posts (an answer, a `dori send`) must not carry: a literal escape, an execution detail the
- * owner would have to decode (lane key, commit, path, event name). Checked on the text as written and as posted.
+ * The leaks a free text Dori posts (an answer, a `dori send`) must not carry: a secret (a stored value or a credential
+ * shape, checked on the raw text), a literal escape, an execution detail the owner would have to decode (lane key,
+ * commit, path, event name). Checked on the text as written and as posted.
  */
 export const leakProblems = (text: string, ctx: CheckContext = {}, slot = "text"): Problem[] => {
   const problems: Problem[] = [];
+  const secret = secretKind(text);
+  if (secret) problems.push(secretProblem(secret, slot));
   if (ESCAPES.test(text)) problems.push({ slot, code: "ESCAPED", detail: "a literal escape (\\u, \\n, \\t, \\x) or a broken character; write the characters themselves" });
   const posted = guardText(text);
   const strict = execDetails(posted, ctx).filter((d) => /^(?:lane key|commit|path|event name)/.test(d));
@@ -288,6 +306,8 @@ const checkSlot = (slot: string, text: string, ctx: CheckContext, opts: { readon
   const posted = guardText(text).trim();
   const max = opts.max ?? SLOT_MAX;
   if (!posted) return [{ slot, code: "EMPTY", detail: "it is empty" }];
+  const secret = secretKind(text);
+  if (secret) problems.push(secretProblem(secret, slot));
   if (ESCAPES.test(text)) problems.push({ slot, code: "ESCAPED", detail: "a literal escape (\\u, \\n, \\t, \\x) or a broken character; write the characters themselves" });
   if (!opts.multiline && /\n/.test(posted)) problems.push({ slot, code: "MULTILINE", detail: "it must be one line" });
   if (posted.length > max) problems.push({ slot, code: "TOO_LONG", detail: `${posted.length} characters, at most ${max}` });

@@ -11,6 +11,7 @@ import { laneBriefPath, launchLane } from "../src/launch.ts";
 import { footer } from "../src/launch-footer.ts";
 import { type FlowDeps, watchTick } from "../src/done-flow.ts";
 import { type Lane, statusOf } from "../src/registry.ts";
+import { addKnownSecrets, replaceKnownSecrets } from "../src/redact.ts";
 import { SQLITE_FILE, SqliteStore } from "../src/store.ts";
 import { depsFor, fakeClock, newWorld, withState, storePath, taskInput } from "./fakes.ts";
 import { fakeLaneSocket } from "./fake-lane-socket.ts";
@@ -600,6 +601,29 @@ test("a milestone the task cannot show is no task note, and its event says why",
   // The fixed status is still set: it never carries the lane's words.
   expect(toodo.statuses).toEqual([{ id: 7, status_line: "진행 단계 갱신", status_source: "local-lane", status_version: T0 }]);
   expect(toodo.posts).toEqual([]);
+});
+
+test("a lane's answer holding a stored secret takes the late-answer route and is not posted", async () => {
+  const value = "dori-test-throwaway-123";
+  addKnownSecrets([value]);
+  try {
+    const dir = stateDir(), toodo = fakeToodo(dir);
+    const { deps } = conversationDeps(dir, toodo);
+    await deps.registry.write(lane(dir, { task: 12, conversation: "c", fileRun: { id: "run-1", requiredReport: false } }));
+    const messages = new SqliteLaneMessages(storePath(dir)); cleanups.push(() => messages.close());
+    const questions = new OwnerQuestions(messages);
+    const { question } = questions.assign({ server: questionServer(toodo.toodoWriter.url), thread: 7, task: 12, id: 50, body: "Which key?", lane: "local-lane", run: "run-1", now: T0, ackMs: 60_000 },
+      (token) => queueLaneMessage(messages, T0, { id: "owner-q-50", lane: "local-lane", subject: "q", text: token }));
+    const store = new SqliteLaneReports(storePath(dir)); cleanups.push(() => store.close());
+    const row = store.append({ lane: "local-lane", generation: 0, kind: "reply", text: `the key is ${value}`, replyTo: "50", token: question.token, at: T0 });
+    const journal: [string, string][] = [];
+    expect(await routeReports(deps, store, (id, l) => { journal.push([id, l]); }, "/home/test", undefined, questions)).toEqual([`LANE_REPORT_ROUTED ${row.id} reply late`]);
+    expect(journal.map(([id]) => id)).toEqual([`owner-question-late-answer:${row.id}`]);
+    expect(journal.map(([, l]) => l).join("\n")).not.toContain(value);
+    expect(toodo.posts).toEqual([]);
+  } finally {
+    replaceKnownSecrets([]);
+  }
 });
 
 test("a lane's answer holding a literal escape takes the late-answer route; the same question answered cleanly is posted", async () => {

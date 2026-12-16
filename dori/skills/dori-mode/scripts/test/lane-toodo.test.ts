@@ -12,6 +12,7 @@ import {
 import { pendingReported } from "../src/lane-outcomes.ts";
 import type { OwnerPost } from "../src/owner-post.ts";
 import { readOwnerPost } from "../src/owner-post-store.ts";
+import { addKnownSecrets, replaceKnownSecrets } from "../src/redact.ts";
 import type { Lane } from "../src/registry.ts";
 import { resetToodoCapabilities, type ToodoTaskMoves, ToodoWriteFailed } from "../src/toodo-client.ts";
 import { depsFor, fakeClock, fakeLaneTaskWriter, newWorld, testTunables } from "./fakes.ts";
@@ -22,6 +23,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   for (const server of servers.splice(0)) server.stop(true);
   resetToodoCapabilities();
+  replaceKnownSecrets([]);
 });
 
 const taskLane: Lane = { key: "ap-12-1", title: "t", thread: "toodo:task/12", brief: "/b.md", done: "merged acme/app#7", openedAt: "2026-01-01T00:00:00.000Z", task: 12 };
@@ -237,6 +239,24 @@ test("a refused post posts nothing and throws OwnerPostRefused with its problems
   await expect(publishOwnerPost(deps, noTask, RESULT, { anchor: "claim-1", keyed: "required" })).rejects.toBeInstanceOf(OwnerPostRefused);
   expect(toodo.replies).toEqual([]);
   expect(pendingReported(deps.config.stateDir)).toEqual([]);
+});
+
+test("a review file holding a stored secret is not uploaded, and the skip is logged without the value", async () => {
+  const value = "dori-test-throwaway-123";
+  addKnownSecrets([value]);
+  const toodo = fakeToodo();
+  const deps = await publishDeps(toodo);
+  const logged = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const file = { name: "notes.txt", data: new TextEncoder().encode(`token=${value}`), contentType: "text/plain" };
+    expect(await publishOwnerPost(deps, CLAIMED, RESULT, { anchor: "claim-1", keyed: "required", files: [file] })).toMatchObject({ kind: "posted" });
+    const lines = logged.mock.calls.map((c) => String(c[0]));
+    expect(lines).toEqual(["TOODO_FILE_SECRET_SKIPPED ap-12-1 notes.txt: it holds a value from the secret store; not attached"]);
+    expect(lines.join("\n")).not.toContain(value);
+    expect(toodo.replies).toHaveLength(1);
+  } finally {
+    logged.mockRestore();
+  }
 });
 
 test("a keyed result post sends its effect key and writes the report receipt for the claim it answered; the same post again is replayed", async () => {

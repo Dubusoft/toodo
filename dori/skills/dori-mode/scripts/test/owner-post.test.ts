@@ -3,15 +3,16 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { addKnownSecrets, replaceKnownSecrets } from "../src/redact.ts";
 import { LANE_SUMMARY_NAME } from "../src/lane-files.ts";
 import { deriveLaneState } from "../src/lane-state.ts";
 import { laneSummary } from "../src/lane-toodo.ts";
-import { banmalEndings, checkOwnerPost, type CheckContext, claimProblems, DEFAULT_OWNER_BANNED_TERMS, FOLLOW_UPS_MAX, fixedNext, parseLaneFollowUps, parseLaneSummary, type OwnerPost, type PostState, type ProblemCode, renderOwnerPost, stateSentence, SUMMARY_MAX } from "../src/owner-post.ts";
+import { banmalEndings, checkOwnerPost, type CheckContext, claimProblems, leakProblems, problemText, DEFAULT_OWNER_BANNED_TERMS, FOLLOW_UPS_MAX, fixedNext, parseLaneFollowUps, parseLaneSummary, type OwnerPost, type PostState, type ProblemCode, renderOwnerPost, stateSentence, SUMMARY_MAX } from "../src/owner-post.ts";
 import type { Lane } from "../src/registry.ts";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
 
 const cleanups: (() => void)[] = [];
-afterEach(() => { for (const done of cleanups.splice(0)) done(); });
+afterEach(() => { replaceKnownSecrets([]); for (const done of cleanups.splice(0)) done(); });
 
 const PR_OPEN: PostState = { stage: "pr-open", checks: "passed", task: "open" };
 const MERGED: PostState = { stage: "merged", task: "done" };
@@ -380,4 +381,19 @@ test("a full English post reads as sentences, line by line, with no slot label",
     "https://example.test/pull/1 https://example.test/pull/2",
   ]);
   for (const line of lines) for (const label of OLD_LABELS) expect({ line, label, found: line.includes(`${label}:`) || line.includes(`(${label}:`) }).toEqual({ line, label, found: false });
+});
+
+test("leakProblems refuses a stored secret value without printing it", () => {
+  addKnownSecrets(["dori-test-throwaway-123"]);
+  const problems = leakProblems("the value is dori-test-throwaway-123 ok");
+  expect(problems.map((p) => p.code)).toContain("SECRET");
+  expect(JSON.stringify(problems)).not.toContain("dori-test-throwaway-123");
+  expect(problemText(problems)).not.toContain("dori-test-throwaway-123");
+});
+
+test("checkOwnerPost refuses a credential in a summary line", () => {
+  const token = "ghp_" + "a".repeat(30);
+  const problems = checkOwnerPost(post({ summary: { what: "검색을 고쳤습니다", how: "정렬 기준을 바꿨습니다", result: `토큰은 ${token} 입니다` } }));
+  expect(problems.some((p) => p.code === "SECRET" && p.slot === "summary.result")).toBe(true);
+  expect(JSON.stringify(problems)).not.toContain(token);
 });
