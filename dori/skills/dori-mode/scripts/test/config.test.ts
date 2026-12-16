@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { CONFIG_FILE_KEYS, defaultConfig, fill, laneKeyMatches, laneModel, leadCommand, leadModels, loadConfig, providerOf } from "../src/config.ts";
+import { CONFIG_FILE_KEYS, defaultConfig, fill, laneKeyMatches, laneModel, laneModelRefusal, leadCommand, leadModels, loadConfig, providerOf } from "../src/config.ts";
 import { CONFIG_SCHEMA_VERSION, migrateConfigSchema } from "../src/config-schema.ts";
 import { DEFAULT_OWNER_BANNED_TERMS } from "../src/owner-post.ts";
 import { reviewEnabledFor } from "../src/review-gate.ts";
@@ -408,4 +408,10 @@ test("runners.<label>.allowUnsandboxed loads per machine, legacy runner keys are
     await Bun.write(path, JSON.stringify({ runners }));
     await expect(loadConfig(path, "/home/ana")).rejects.toBeInstanceOf(TypeError);
   }
+});
+
+test("laneModelRefusal accepts provider/model ids and refuses unqualified ids and non-DeepSeek opengateway models", () => {
+  for (const ok of ["anthropic-subscription/claude-opus-5-5", "chatgpt-subscription/gpt-6.1-sol", "opengateway/deepseek/deepseek-v4.1-flash-ultrafast"]) expect(laneModelRefusal(ok)).toBeUndefined();
+  for (const bad of ["claude-opus-5-5", "anthropic-subscription/", "anthropic subscription/x"]) expect(laneModelRefusal(bad)?.[0]).toBe("LAUNCH_MODEL_UNQUALIFIED");
+  for (const bad of ["opengateway/openai/gpt-6.1", "opengateway/anthropic/claude-opus-5-5"]) expect(laneModelRefusal(bad)?.[0]).toBe("LAUNCH_MODEL_PROVIDER");
 });
