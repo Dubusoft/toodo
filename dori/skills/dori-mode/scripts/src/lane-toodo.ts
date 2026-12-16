@@ -4,13 +4,16 @@ import { basename, join } from "node:path";
 import { depSatisfied } from "./autopilot.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { isRecord } from "./guards.ts";
-import { laneOutputDir } from "./lane-files.ts";
+import { LANE_SUMMARY_NAME, laneOutputDir } from "./lane-files.ts";
 import { interviewRestNotes } from "./runner/decision-doc.ts";
 import { TOODO_FILES_MAX, toodoChat, toodoErrorText, toodoRef } from "./messenger/toodo-chat.ts";
 import { type ClaimedPull, claimVersion, type Lane, type LaneStatus, statusOf } from "./registry.ts";
 import { type ToodoClient, type ToodoFile, ToodoMcp, ToodoWriter, toAttachment } from "./toodo-client.ts";
 import { recordReported } from "./lane-outcomes.ts";
-import { checkOwnerPost, isResultStage, type OwnerPost, type PostState, postStatusText, type Problem, problemText, renderOwnerPost, type StatusKind } from "./owner-post.ts";
+import {
+  type CheckContext, checkOwnerPost, isResultStage, type OwnerPost, parseLaneSummary, type PostState, type PostSummary, postStatusText, type Problem,
+  problemText, renderOwnerPost, type StatusKind,
+} from "./owner-post.ts";
 import { digestOf, type OwnerPostRecord, readOwnerPost, unreceipted, writeOwnerPost } from "./owner-post-store.ts";
 import type { AppendOutcome } from "./task-finish.ts";
 
@@ -354,6 +357,29 @@ const outputFiles = (stateDir: string, key: string, keep: (path: string, content
  */
 export const laneOutputFiles = (stateDir: string, key: string): ToodoFile[] =>
   outputFiles(stateDir, key, (_, contentType) => isReviewMedia(contentType));
+
+/**
+ * The summary lane `key` wrote in DORI_LANE_OUT (summary.md, owner-post.ts parseLaneSummary), checked with the lane's
+ * key and `ctx` (the commits its PRs name) and in `language`. A file that is missing gives none silently; one that
+ * cannot be read or does not pass gives none and logs LANE_SUMMARY_SKIPPED. Never throws.
+ */
+export const laneSummary = (stateDir: string, key: string, language: string | undefined, ctx: CheckContext = {}): PostSummary | undefined => {
+  const file = join(laneOutputDir(stateDir, key), LANE_SUMMARY_NAME);
+  let text: string;
+  try {
+    if (!existsSync(file)) return undefined;
+    text = readFileSync(file, "utf8");
+  } catch (e) {
+    console.error(`LANE_SUMMARY_SKIPPED ${key}: ${LANE_SUMMARY_NAME} could not be read: ${e instanceof Error ? e.message : String(e)}`);
+    return undefined;
+  }
+  const parsed = parseLaneSummary(text, language, { ...ctx, laneKeys: [key, ...(ctx.laneKeys ?? [])] });
+  if ("why" in parsed) {
+    console.error(`LANE_SUMMARY_SKIPPED ${key}: ${parsed.why}`);
+    return undefined;
+  }
+  return parsed.summary;
+};
 
 /**
  * The outputs of lane `key` its task keeps as attachments, which open from the task in the app: the review files and

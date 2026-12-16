@@ -461,6 +461,11 @@ export const laneReportFile = (stateDir: string, key: string): string => join(la
 export const LANE_NOT_ADOPTED_NAME = "not-adopted.md";
 /** Where a lane's `not-adopted.md` lands on the lead host: it closes the lane not adopted instead of on its PR (done-flow.ts). */
 export const laneNotAdoptedFile = (stateDir: string, key: string): string => join(laneOutputDir(stateDir, key), LANE_NOT_ADOPTED_NAME);
+/**
+ * The three summary lines a lane writes in DORI_LANE_OUT for the owner (`what:`, `how:`, `result:`), shown in every
+ * result post about it once they pass the owner post checks (lane-toodo.ts laneSummary).
+ */
+export const LANE_SUMMARY_NAME = "summary.md";
 const unsafeDestination = (key: string, path: string): LaneFileError => new LaneFileError("LANE_REPORT_DESTINATION_UNSAFE", key,
   `collection destination ${JSON.stringify(path)} is not a safe dori-managed directory; move the conflicting path aside and retry the claim`);
 const ownerSafe = (path: string, st: Stats): boolean => {

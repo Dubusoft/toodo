@@ -28,7 +28,10 @@ export type Claim = {
    * a PR only at exactly this head; a claim without it (an older dori, GitHub unreadable) never auto-merges.
    */
   readonly pulls?: readonly ClaimedPull[];
-  /** The lane's own done text (`dori report <key> done --text`): the body of the supervisor's auto report (done-flow.ts). */
+  /**
+   * The lane's own done text (`dori report <key> done --text`), for the lead: never posted to the owner, as it is the
+   * lane's unverified claim. The owner's summary lines come from the lane's summary.md (lane-toodo.ts laneSummary).
+   */
   readonly text?: string;
   /**
    * The message id of the supervisor's auto report of this claim: the claim was reported to the owner without the lead.

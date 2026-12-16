@@ -20,9 +20,9 @@ const fixture = async (claim?: Lane["claim"], effectKey = true) => {
   const reply = spyOn(ToodoChat.prototype, "reply").mockImplementation(async (place, body) =>
     ({ place, body, id: place.id, author: "agent", attachments: [] }));
   onTestFinished(() => { capabilities.mockRestore(); taskThread.mockRestore(); reply.mockRestore(); });
-  const report = async () => {
-    const values = { text: "Load time measured", owner: "none", next: "none" };
-    const opt = (name: string): string | undefined => values[name as keyof typeof values];
+  const report = async (extra: Record<string, string> = {}) => {
+    const values: Record<string, string> = { text: "Load time measured", owner: "none", next: "none", ...extra };
+    const opt = (name: string): string | undefined => values[name];
     const out = spyOn(console, "log").mockImplementation(() => {});
     try {
       const code = await messageMain(["reported"], {
@@ -73,6 +73,17 @@ test("reporting a PR-less done claim writes its receipt and stops UNREPORTED", a
     expect(f.reply).toHaveBeenCalledTimes(2);
     expect(pendingReported(f.stateDir)).toMatchObject([{ claim: laterClaim.id }]);
   } finally { core.close(); }
+});
+
+test("dori reported takes --what, --how and --result together: a part is a usage error, all three post the summary lines", async () => {
+  const f = await fixture({ at: new Date(1_800_000_000_000).toISOString(), id: "claim-s", evidence: "Load time measured" });
+  await expect(f.report({ what: "Measured the page load" })).rejects.toThrow(/^--what, --how and --result go together/);
+  await expect(f.report({ what: "Measured the page load", how: "Timed ten loads" })).rejects.toThrow(/^--what, --how and --result go together/);
+  expect(f.reply).not.toHaveBeenCalled();
+  const posted = await f.report({ what: "Measured the page load", how: "Timed ten loads in a browser", result: "It loads in under two seconds" });
+  expect(posted.code).toBe(0);
+  expect(String(f.reply.mock.calls[0]?.[1]).split("\n").slice(1, 4))
+    .toEqual(["What: Measured the page load", "How: Timed ten loads in a browser", "Result: It loads in under two seconds"]);
 });
 
 test("dori reported is refused for an open claim whose result the supervisor posts once its PR merges, and allowed once released", async () => {

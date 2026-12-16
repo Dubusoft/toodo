@@ -112,7 +112,8 @@ const followUpPost = (state: OwnerPost["state"], links: readonly string[], next:
  * with the supervisor's finisher (Toodo `task` and its task thread). Returns the settle pass's lines.
  */
 const closeMerged = async (
-  subject: Lane, task: Task, options: { readonly run?: (base: FlowDeps["run"]) => FlowDeps["run"]; readonly appendFails?: string } = {},
+  subject: Lane, task: Task,
+  options: { readonly run?: (base: FlowDeps["run"]) => FlowDeps["run"]; readonly appendFails?: string; readonly summary?: TaskFinisherDeps["summary"] } = {},
 ): Promise<{ lines: string[]; calls: ReturnType<typeof fakeToodo>["calls"]; appended: Appended[] }> => {
   const toodo = fakeToodo(task);
   stops.push(toodo.stop);
@@ -123,7 +124,7 @@ const closeMerged = async (
   await watchTick(at(T0));
   const writer = new ToodoWriter({ url: toodo.url, tokenFile: join(state.dir, "mcp-token") });
   const { appended, append } = recordingAppend(options.appendFails);
-  const finishTask = taskFinisher({ writer, append, language: () => "Korean" });
+  const finishTask = taskFinisher({ writer, append, language: () => "Korean", ...(options.summary ? { summary: options.summary } : {}) });
   const base = at(T0 + 5 * MIN + 1);
   return { lines: await watchTick({ ...base, ...(options.run ? { run: options.run(base.run) } : {}), finishTask, blockTask: taskBlocker(writer) }), calls: toodo.calls, appended };
 };
@@ -152,6 +153,20 @@ test("a task-linked lane closing after its merge has its task completed and read
     expect(shown).not.toContain("demo-lane");
   }
   expect(appended).toEqual([{ lane: "demo-lane", post, anchor: mergeAnchor([SHA]) }]);
+});
+
+test("a merge follow-up and the task's completion note carry the summary lines the lane wrote", async () => {
+  const summary = { what: "로그인 오류 문구를 고쳤습니다", how: "문구를 바꾸고 화면에서 확인했습니다", result: "새 문구가 보이는 것을 확인했습니다" };
+  const task = inProgress([manual(1)]);
+  const { calls, appended } = await closeMerged(lane, task, { summary: (l) => (l.key === lane.key ? summary : undefined) });
+  const post = { ...followUpPost({ stage: "merged", task: "done" }, [PR]), summary };
+  expect(appended).toEqual([{ lane: "demo-lane", post, anchor: mergeAnchor([SHA]) }]);
+  const note = String(calls.find((c) => c.name === "complete_task")?.args.note);
+  expect(note).toBe(renderOwnerPost(post, "Korean"));
+  expect(note.split("\n").slice(0, 4)).toEqual([
+    "작업 #951: 병합했습니다. 배포·반영은 확인하지 않았습니다. 작업을 완료로 기록했습니다.",
+    `무엇을: ${summary.what}`, `어떻게: ${summary.how}`, `결론: ${summary.result}`,
+  ]);
 });
 
 test("a merged lane with no Toodo task closes as digest after a seen claim and reports why no follow-up was posted", async () => {
