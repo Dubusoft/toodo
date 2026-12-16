@@ -137,6 +137,17 @@ const TITLE_MAX = 100;
  */
 export type ToodoThreadState = { readonly id: number; readonly status: string; readonly taskId?: number; readonly awaiting: boolean; readonly question?: string | null };
 
+/** A task as `get_task` names it, or one of the tasks linked to it. */
+export type ToodoTaskLink = { readonly id: number; readonly status: string; readonly resolution: string | null };
+
+/** A task with the tasks that carry its work on: those that depend on it and those related to it, without duplicates. */
+export type ToodoTaskLinks = ToodoTaskLink & { readonly followUps: readonly ToodoTaskLink[] };
+
+const toTaskLink = (raw: unknown): ToodoTaskLink | undefined =>
+  isRecord(raw) && isId(raw.id) && typeof raw.status === "string"
+    ? { id: raw.id, status: raw.status, resolution: typeof raw.resolution === "string" ? raw.resolution : null }
+    : undefined;
+
 /** Dori's posted message; `replayed` when the server answered a keyed post with the message that key posted before. */
 export type ToodoChatReply = ToodoChatMessage & { readonly replayed?: true };
 
@@ -271,6 +282,16 @@ export class ToodoChat {
     const created = await this.mcp.call("create_thread", { task_id: taskId, title: (title.trim() || `#${taskId}`).slice(0, TITLE_MAX) });
     if (!isRecord(created) || !isId(created.id)) throw new ToodoChatError("toodo-server create_thread returned no thread id");
     return { kind: "thread", id: created.id };
+  }
+
+  /** Task `taskId`'s status and its follow-up tasks (dependents, then related), as one `get_task` answers them. */
+  async taskLinks(taskId: number): Promise<ToodoTaskLinks> {
+    const read = await this.mcp.call("get_task", { id: taskId });
+    const task = isRecord(read) ? toTaskLink(read.task) : undefined;
+    if (!isRecord(read) || !task) throw new ToodoChatError(`toodo-server get_task ${taskId} answered no task`);
+    const linked = [read.dependents, read.related].flatMap((list) => (Array.isArray(list) ? list : []).map(toTaskLink));
+    const followUps = [...new Map(linked.flatMap((l) => (l && l.id !== taskId ? [[l.id, l] as const] : []))).values()];
+    return { ...task, followUps };
   }
 }
 

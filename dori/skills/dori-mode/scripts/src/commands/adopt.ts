@@ -1,4 +1,4 @@
-import { adoptLane, parseLaneTask } from "../launch.ts";
+import { adoptLane, parseLaneTask, validateThreadBinding } from "../launch.ts";
 import { type CliCommand, die } from "./context.ts";
 
 /** `dori adopt <key> --pane ID --task ID ...`: register an agent already running in a pane as a lane on a Toodo task. */
@@ -27,10 +27,12 @@ export const adoptCommand: CliCommand = {
     const { taskLaunch } = await import("../task-launch.ts");
     const { startLaneTask } = await import("../lane-toodo.ts");
     const prepared = await taskLaunch(deps, { key: key ?? "", task, title: opt("title"), done: opt("done"), machine: opt("machine") });
-    const l = await adoptLane(deps, {
+    const input = {
       ...prepared.launch, pane, cwd: opt("cwd"), thread: opt("thread"),
       shareThread: Boolean(flags.values["share-thread"]), allowRepoMismatch: Boolean(flags.values["allow-repo-mismatch"]),
-    });
+    };
+    await validateThreadBinding(deps, input);
+    const l = await adoptLane(deps, input);
     console.log(`ADOPTED ${l.key} pane=${l.pane} thread=${l.thread}`);
     console.log(await startLaneTask(deps, l, task));
   },
