@@ -43,10 +43,10 @@ const samePhysicalCwd = (physical: string, configured: string): boolean => {
 };
 
 /** How much of the lead's session file is read from its end to find an open tool call. */
-const SESSION_TAIL_BYTES = 256 * 1024;
+export const SESSION_TAIL_BYTES = 256 * 1024;
 
 /** The last SESSION_TAIL_BYTES of the lead's session file; undefined (logged) when it cannot be read. */
-const sessionTail = (file: string): string | undefined => {
+export const sessionTail = (file: string): string | undefined => {
   try {
     const fd = openSync(file, "r");
     try {

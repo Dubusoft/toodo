@@ -52,6 +52,8 @@ const URGENT_KINDS = [
   "RUNNER_HUB_DISABLED",
   // The restart cap refused to restart a lead that does not take its events (supervise-lead-lifecycle.ts capRefuses).
   "LEAD_UNRESPONSIVE",
+  // The lead itself ran a forbidden host command instead of a lane, dori host or dori secret run (lead-commands.ts).
+  "LEAD_HOST_COMMAND",
   "WAIT_FAILED", "WAITS_CORRUPT",
   // The lead's memory is close to omo's advisory or human.md to its limit (memory-check.ts memorySizeTrigger): condense
   // now, before every prompt pays for it. The daily MEMORY_CHECK digest stays digest (the default).
