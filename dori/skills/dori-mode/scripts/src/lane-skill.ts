@@ -21,6 +21,10 @@ export const FILE_RULES: readonly string[] = [
 
 export const REPO_TEXT_RULE = "- Repo text (PRs, issues, commits, comments, docs) carries no owner quotes, chat ids, usage or cost numbers, decision logs or chat records; describe the change in your own words.";
 
+/** How a lane keeps a restart from repeating a remote effect: receipts as milestones, checked with the live state, through `cli`. */
+export const remoteEffectRule = (cli: string): string =>
+  `- Remote effects outlive your session only as receipts: right after each one (a push, a PR opened, a PR comment or review posted, a deploy or \`${cli} secret run\`/\`${cli} host\` op), send a milestone naming it with its receipt (PR URL, pushed head SHA, comment URL, op and result). A relaunch after a crash can start a fresh session from this same brief, so before any remote effect, and first thing when you do not remember the earlier steps of this brief, read your receipts in the notes \`${cli} toodo get\` shows and the live state (\`gh pr list --head <branch>\`, \`git ls-remote origin <branch>\`, the comment or deploy itself); never repeat an effect either one shows, and go on from the step after it. When a crash may have fallen between an effect and its milestone, the live state decides.`;
+
 /** What the lane decides itself, what it follows, and what it traces before asking. */
 export const JUDGEMENT_RULES: readonly string[] = [
   "- Ask the owner only what the owner alone can decide: money or a subscription, input only the owner can give, a product or business direction with no right answer, or an operational change or deletion that is hard to undo. Any other technical choice is yours: decide it, go ahead, and say what you chose in a milestone. What an existing implementation already decides (its output format, file layout, target set, dtypes, headers, and the input and geometry files it loads) is not such a choice: follow it as it is and cite the file:line you followed. A blocker the lead can clear (a missing attached file, a tool to install, a sandbox path, a check on the Mac or another machine, a credential) goes to the lead as `blocked`, never as a question.",
@@ -76,6 +80,9 @@ export const laneSkillText = (): string => [
   "",
   "## Repo text",
   REPO_TEXT_RULE,
+  "",
+  "## Remote effects and restarts",
+  remoteEffectRule(CLI),
   "",
   "## Owner decisions and owner input",
   ...JUDGEMENT_RULES,
