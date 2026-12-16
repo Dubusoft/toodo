@@ -110,6 +110,10 @@ test("LEAD_UNRESPONSIVE (restart cap refused) wakes the lead; a leftover ACK_MIS
   expect(Object.keys(DEFAULT_EVENT_POLICY.kinds)).not.toContain("ACK_MISSING");
 });
 
+test("LEAD_HOST_COMMAND (the lead ran a forbidden host command itself) wakes the lead", () => {
+  expect(eventClass("LEAD_HOST_COMMAND ssh by the lead (bash call toolu_1 at 2026-12-16T06:00:00.000Z): run host work through a lane")).toBe("lead-urgent");
+});
+
 test("a kind is the most specific matching entry, else the line's first word", () => {
   expect(eventKind("GH_PR acme/app#7 merged sha=1")).toBe("GH_PR * merged");
   expect(eventKind("GH_PR acme/app#7 opened")).toBe("GH_PR * opened");
