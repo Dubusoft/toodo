@@ -145,7 +145,12 @@ export const USAGE = `dori <command> [options]
                                        a question or request opens a [결정]/[요청] card on the Toodo chat in the lane's task thread
   report ack <id>                      inside a lane: confirm a supervisor message to this lane by its ID (CI follow-up, done-claim notice, objection)
   inbox take [--max-bytes N] [--peek]  the lead's read path: delivered events past the take cursor as id<TAB>line, whole lines
-                                       up to N bytes (INBOX_MORE <lines> <bytes> when more wait, INBOX_EMPTY when none); writes a take receipt
+                                       up to N bytes; the last line is INBOX_MORE <lines> <bytes> take-<hex> when more wait, INBOX_END take-<hex>
+                                       when none do, INBOX_EMPTY when nothing is new (--peek: no token). Run dori confirm take-<hex> after handling
+                                       the printed events: only that writes the take receipt; an unconfirmed take is printed again by the next take
+  confirm <token>                      skill-<hex>: this lead session read the whole dori-mode SKILL.md (the token on its last line); until then,
+                                       and again after the skill changes, send and launch are refused with SKILL_UNREAD (exit 3).
+                                       take-<hex>: the events of that inbox take were handled; publishes its take receipt
   reported <key> --text SUBJECT --owner TEXT|none --next TEXT|none [--next-by lead|lane|auto] [--reason TEXT] [--what TEXT --how TEXT --result TEXT] [--follow-up "WHAT | WHY"]...|none [--link URL]... [--title] [--note TEXT]
                                        post a lane's outcome to the owner in its Toodo task thread as one checked post: SUBJECT first with the
                                        state read from the lane's records (PR, merge, task), then the conclusion, what and how as one paragraph

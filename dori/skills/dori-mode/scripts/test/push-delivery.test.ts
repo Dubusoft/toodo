@@ -11,7 +11,7 @@ import { take, takeOutput } from "../src/inbox.ts";
 import { resolveEventPolicy } from "../src/event-policy.ts";
 import { recordReported, takeReminders } from "../src/lane-outcomes.ts";
 import { readWakes } from "../src/store.ts";
-import { depsFor, fakeClock, newWorld, readJournal, withState, writeJournal } from "./fakes.ts";
+import { depsFor, fakeClock, leadTake, newWorld, readJournal, withState, writeJournal } from "./fakes.ts";
 import { BUILT_IN } from "../src/tunables.ts";
 
 const cleanups: (() => void)[] = [];
@@ -158,7 +158,7 @@ test("a taken outcome still ends its reporting turn and pushes UNREPORTED before
   await flush(supervisor);
   expect(readJournal(f.state.dir).outcomes[0].deliveredAt).toBe(f.clock.now());
   expect(readJournal(f.state.dir).outcomes[0].deliveredWorking).toBe(true);
-  take(f.state.dir, { maxBytes: 16_384, now: f.clock.now() });
+  leadTake(f.state.dir, { maxBytes: 16_384, now: f.clock.now() });
   f.pane.agent_status = "idle";
   f.clock.at += 2_000;
   await flush(supervisor);
@@ -179,7 +179,7 @@ test("an untaken event is pushed again after ackSec though nothing is pending, a
   f.clock.at += 45_000;
   await flush(supervisor);
   expect(f.texts()).toHaveLength(2);
-  expect(takeOutput(take(f.state.dir, { maxBytes: 16_384, now: f.clock.now() }))).toEqual(["wait:1\tWAIT_DONE ci green"]);
+  expect(leadTake(f.state.dir, { maxBytes: 16_384, now: f.clock.now() })).toEqual(["wait:1\tWAIT_DONE ci green"]);
   f.clock.at += 10 * 60_000;
   await flush(supervisor);
   expect(f.texts()).toHaveLength(2);
@@ -306,7 +306,7 @@ test("an untaken urgent event survives a ladder restart: the cursor stays, take 
   expect(prompt).not.toContain("toodo:chat:1");
   expect(prompt).not.toContain("lane:q");
   expect(prompt).not.toContain("tail -c +");
-  expect(takeOutput(take(f.state.dir, { maxBytes: 16_384, now: f.clock.now() }))).toEqual([
+  expect(leadTake(f.state.dir, { maxBytes: 16_384, now: f.clock.now() })).toEqual([
     "toodo:chat:1\tINBOUND 1 1 please fix the build", "lane:q\tLANE_REPORT k question which base branch?",
   ]);
   expect(readJournal(f.state.dir).forcedRestarts).toEqual([{ at: expect.any(Number), cause: "forced" }]);
@@ -341,7 +341,7 @@ test("a finished lane taken but not reported keeps an idle lead pushed and escal
   supervisor.enqueue("lane-closed:alpha", "LANE_CLOSED alpha merged");
   await flush(supervisor);
   expect(f.texts()).toHaveLength(1);
-  expect(takeOutput(take(f.state.dir, { maxBytes: 16_384, now: f.clock.now() }))).toEqual(["lane-closed:alpha\tLANE_CLOSED alpha merged"]);
+  expect(leadTake(f.state.dir, { maxBytes: 16_384, now: f.clock.now() })).toEqual(["lane-closed:alpha\tLANE_CLOSED alpha merged"]);
   await flush(supervisor);
   expect(f.texts()).toHaveLength(1);
   // Taken, yet past reportTimeoutMin it is pushed again with nothing untaken in the log.
@@ -350,7 +350,7 @@ test("a finished lane taken but not reported keeps an idle lead pushed and escal
   expect(f.texts()).toHaveLength(2);
   expect(f.texts()[1]).toStartWith("[dori] supervisor: 1 new event (urgent: UNREPORTED; lanes: alpha).");
   // The supervisor now journals the timeout reminder during flush; take it so the ladder below tests the report debt.
-  expect(takeOutput(take(f.state.dir, { maxBytes: 16_384, now: f.clock.now() }))?.[0]).toStartWith(`unreported:alpha:${f.clock.now() - 5 * 60_000}:1\tUNREPORTED alpha `);
+  expect(leadTake(f.state.dir, { maxBytes: 16_384, now: f.clock.now() })?.[0]).toStartWith(`unreported:alpha:${f.clock.now() - 5 * 60_000}:1\tUNREPORTED alpha `);
   for (let i = 0; i < 8 && !f.launches().length; i++) {
     f.clock.at += 60_000;
     await flush(supervisor);
@@ -501,7 +501,7 @@ test("a noise-only batch keeps one pointer at its take cursor: never typed again
   }
   expect(f.texts()).toHaveLength(1);
   expect(f.launches()).toHaveLength(0);
-  take(f.state.dir, { maxBytes: 16_384, now: f.clock.now() });
+  leadTake(f.state.dir, { maxBytes: 16_384, now: f.clock.now() });
   supervisor.enqueue("nudge:after", "OWNER_DECISION_OPENED d1 lane question");
   f.clock.at += 61 * 60_000;
   utimesSync(f.file, f.clock.now() / 1000, f.clock.now() / 1000);
@@ -554,7 +554,7 @@ test("nothing untaken and due makes no terminal call at all", async () => {
   const supervisor = new Supervisor(f.deps);
   supervisor.enqueue("wait:1", "WAIT_DONE ci green");
   await flush(supervisor);
-  take(f.state.dir, { maxBytes: 16_384, now: f.clock.now() });
+  leadTake(f.state.dir, { maxBytes: 16_384, now: f.clock.now() });
   const before = f.calls.length;
   f.clock.at += 60_000;
   await flush(supervisor);
@@ -625,7 +625,7 @@ test("a take restarts a working lead's ackSec wait: a newer event is not typed a
   f.clock.at += 45_000;
   await flush(supervisor);
   expect(f.texts()).toHaveLength(1);
-  take(f.state.dir, { maxBytes: 16_384, now: f.clock.now() });
+  leadTake(f.state.dir, { maxBytes: 16_384, now: f.clock.now() });
   supervisor.enqueue("wait:2", "WAIT_DONE deploy done");
   f.clock.at += 5_000;
   await flush(supervisor);

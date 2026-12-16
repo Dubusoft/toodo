@@ -33,6 +33,9 @@ export const launchCommand: CliCommand = {
   },
   ownFlags: true,
   run: async ({ config, deps, flags, key, opt }) => {
+    // A lead session that has not confirmed reading the current skill launches nothing (SKILL_UNREAD, exit 3).
+    const { requireSkillRead } = await import("../read-receipts.ts");
+    requireSkillRead(config.stateDir, die);
     if (opt("brief") !== undefined) die("LAUNCH_BRIEF_REMOVED --brief was removed: write the work into a Toodo task and launch with --task <id>");
     if (opt("workspace") !== undefined) die("LAUNCH_WORKSPACE_REMOVED --workspace was removed: create the task in its Toodo workspace and launch with --task <id>");
     // Work starts only after the reply to the owner messages the lead acked (SKILL.md, Ack, one merged reply, then work).

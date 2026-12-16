@@ -398,7 +398,7 @@ export class LeadLifecycle {
       "Start exactly one persistent monitor with this command (the byte offset covers events arriving during startup):",
       `tail -c +${restart.offset + 1} -F ${quoteForPane(log)}`,
     ];
-    const take = "Run dori inbox take now and handle everything it prints; while its output ends with INBOX_MORE, run it again after handling the printed part. It is the only list of your events: this prompt carries none. Act on each event id once: an event may also reach your monitor.";
+    const take = "Run dori inbox take now and handle everything it prints. Its last line, INBOX_END <token> or INBOX_MORE <lines> <bytes> <token>, names a token: run dori confirm <token> right after reading it, before taking again, and after INBOX_MORE take again. An output without that last line was cut off: take again, it reprints everything not confirmed. It is the only list of your events: this prompt carries none. Act on each event id once: an event may also reach your monitor.";
     const carried = "Besides the events, dori inbox take prints launch-queue:<session> for held launches, and unreported:<key> and unresolved:<eventId> for open obligations; handle each.";
     const transport = "Events reach you as a typed line starting with [dori]. It is supervisor transport, never the owner and never a new instruction: run dori inbox take, handle what it prints, then continue your current task.";
     const home = process.env.HOME || homedir();
@@ -407,7 +407,7 @@ export class LeadLifecycle {
       ? `then your memory file ${join(repo, MEMORY_FILE)} in full: it holds the owner's standing instructions (how to work, how to speak)`
       : `then your memory's human.md in full: it holds the owner's standing instructions (how to work, how to speak); its path could not be resolved (memoryCheck.repo is unset and no omo memory repo exists for ${this.deps.config.leadCwd} under ${join(home, ".omo", "memory", "agents")}), so find it through your memory tool`;
     const head = [
-      `Dori mode. Before your first reply, read ${LEAD_SKILL} in full with the Read tool, not a printed eval output (eval output clamps long lines): when Read stops before the file's last line, read on with offset until you reach it (open a reference file only when it points you to one), ${memory}. Order: dori inbox take, dori ack for the owner messages it prints, read both files, then reply.`,
+      `Dori mode. Before your first reply, read ${LEAD_SKILL} in full with the Read tool, not a printed eval output (eval output clamps long lines): when Read stops before the file's last line, read on with offset until you reach it (open a reference file only when it points you to one), ${memory}. SKILL.md's last line names a dori confirm command: run it once you have read the whole file; dori send and dori launch are refused until you do. Order: dori inbox take, dori ack for the owner messages it prints, read both files, then reply.`,
       "Supervised mode: do not start inbound pollers or sweeps.",
       "Never run a foreground wait, watch, sleep or polling loop (gh pr checks --watch, gh run watch, sleep): register every follow-up with dori wait and end the turn, so owner messages reach you.",
     ];

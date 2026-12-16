@@ -63,6 +63,9 @@ export const toodoChatMain = async (
   const chat = toodoChat(flow.tunables.toodoWriter);
   switch (command) {
     case "send": {
+      // A lead session that has not confirmed reading the current skill posts nothing (SKILL_UNREAD, exit 3).
+      const { requireSkillRead } = await import("./read-receipts.ts");
+      requireSkillRead(flow.config.stateDir, die);
       const usage = "usage: dori send [toodo] --to REF --text TEXT [--handles ID,...] [--file PATH ...] | dori send --to <a lane's task thread> --text SUBJECT --owner TEXT|none --next TEXT|none [--lane KEY] [--next-by lead|lane|auto] [--reason TEXT] [--link URL]...";
       const place = parseToodoRef(d.opt("to") ?? "toodo");
       const handles = d.opt("handles");

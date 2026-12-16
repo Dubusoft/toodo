@@ -35,6 +35,7 @@ import { eventCommand } from "./event.ts";
 import { inboxCommand } from "./inbox.ts";
 import { reportCommand } from "./report.ts";
 import { resolvedCommand } from "./resolved.ts";
+import { confirmCommand } from "./confirm.ts";
 import { decisionCommand } from "./decision.ts";
 import { messageCommand } from "./message.ts";
 import { summaryCommand } from "./summary.ts";
@@ -83,6 +84,7 @@ export const COMMANDS: Readonly<Record<string, CliCommand>> = {
   inbox: inboxCommand,
   report: reportCommand,
   resolved: resolvedCommand,
+  confirm: confirmCommand,
   decision: decisionCommand,
   ack: messageCommand,
   reported: messageCommand,

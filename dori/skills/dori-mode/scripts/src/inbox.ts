@@ -1,4 +1,5 @@
-import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import { firstMentionAt, toodoReadSince } from "./lead-wakes.ts";
@@ -8,8 +9,10 @@ import { dropFile, publishReceipt, receiptPaths, writeDurable } from "./receipts
 
 /**
  * The lead's read path for delivered events (`dori inbox take`). It prints lead-events.log from the take cursor to the
- * last complete line, at most `maxBytes` of whole lines, and writes an immutable take receipt for exactly what it
- * printed. The supervisor consumes the receipts (supervise-journal.ts consumeTakes), moves its cursor and publishes it
+ * last complete line, at most `maxBytes` of whole lines, and records a pending take for exactly what it printed under a
+ * fresh `take-<hex>` token named on the output's last line. `dori confirm <token>` publishes it as the immutable take
+ * receipt; until then the next take prints the same events again, so an output cut off loses nothing. The supervisor
+ * consumes the receipts (supervise-journal.ts consumeTakes), moves its cursor and publishes it
  * as state/inbox-cursor.json, so this CLI never opens the supervisor's store or lock.
  */
 
@@ -118,13 +121,56 @@ export type Take = {
   readonly offset: number;
   /** Complete lines (and their bytes) left past `offset` because of the byte bound. */
   readonly more?: { readonly lines: number; readonly bytes: number };
-  readonly receipt?: string;
+  /** The `take-<hex>` token whose `dori confirm` publishes the receipt for the printed range. */
+  readonly token?: string;
+};
+
+/** Takes printed but not confirmed yet: `<stateDir>/take-pending/<token>.json`, the receipt payload as written. */
+export const TAKE_PENDING_DIR = "take-pending";
+export const TAKE_TOKEN = /^take-[0-9a-f]{8}$/;
+const PENDING_MAX_AGE_MS = 24 * 60 * 60_000;
+const pendingDir = (stateDir: string): string => join(stateDir, TAKE_PENDING_DIR);
+const pendingPath = (stateDir: string, token: string): string => join(pendingDir(stateDir), `${token}.json`);
+
+/** Drops pending takes older than a day: their events were printed again by every later take. */
+const prunePending = (stateDir: string, now: number): void => {
+  let names: string[];
+  try { names = readdirSync(pendingDir(stateDir)); } catch { return; }
+  for (const name of names) {
+    const path = join(pendingDir(stateDir), name);
+    try { if (now - statSync(path).mtimeMs > PENDING_MAX_AGE_MS) dropFile(path); } catch { /* gone meanwhile */ }
+  }
+};
+
+const pendTake = (stateDir: string, payload: { readonly offset: number; readonly ids: readonly string[]; readonly at: number; readonly session: string }): string => {
+  prunePending(stateDir, payload.at);
+  mkdirSync(pendingDir(stateDir), { recursive: true });
+  const token = `take-${randomBytes(4).toString("hex")}`;
+  writeDurable(pendingPath(stateDir, token), JSON.stringify(payload));
+  return token;
+};
+
+export const TAKE_UNKNOWN_NEXT = "run dori inbox take again; it reprints every event not confirmed, then run the dori confirm command on its last line";
+
+/**
+ * `dori confirm take-<hex>`: publishes the pending take as its take receipt (the payload unchanged, so the supervisor
+ * consumes it as before) and removes the pending file. Returns the receipt path; an unknown or used token throws.
+ */
+export const confirmTake = (stateDir: string, token: string): string => {
+  const path = pendingPath(stateDir, token);
+  let payload: { at?: unknown };
+  try { payload = JSON.parse(readFileSync(path, "utf8")) as { at?: unknown }; } catch {
+    throw new InboxError(`CONFIRM_TAKE_UNKNOWN ${token}: no pending take has this token (already confirmed, expired, or never printed); ${TAKE_UNKNOWN_NEXT}`);
+  }
+  const receipt = publishReceipt(stateDir, TAKES_DIR, typeof payload.at === "number" ? payload.at : Date.now(), payload);
+  dropFile(path);
+  return receipt;
 };
 
 /**
  * Takes the delivered events past the cursor: whole lines only, at most `maxBytes` of them, but always at least one so
- * a single long line cannot block progress. Unless `peek`, writes a receipt for exactly the printed range. Nothing new
- * writes no receipt.
+ * a single long line cannot block progress. Unless `peek`, records a pending take for exactly the printed range and
+ * returns its token; `confirmTake` turns it into the receipt. Nothing new records nothing.
  */
 export const take = (stateDir: string, options: { readonly maxBytes: number; readonly peek?: boolean; readonly now: number; readonly session?: string }): Take => {
   const from = takeCursor(stateDir);
@@ -141,8 +187,8 @@ export const take = (stateDir: string, options: { readonly maxBytes: number; rea
   const rest = lines.slice(printed.length);
   const more = rest.length ? { lines: rest.length, bytes: (rest.at(-1)?.end ?? start) - start } : undefined;
   if (!printed.length || options.peek) return { events, offset: start, ...(more ? { more } : {}) };
-  const path = publishReceipt(stateDir, TAKES_DIR, options.now, { offset: start, ids: events.map((event) => event.id), at: options.now, session: options.session ?? "" });
-  return { events, offset: start, ...(more ? { more } : {}), receipt: path };
+  const token = pendTake(stateDir, { offset: start, ids: events.map((event) => event.id), at: options.now, session: options.session ?? "" });
+  return { events, offset: start, ...(more ? { more } : {}), token };
 };
 
 /** Event ids the lead has seen without taking them (acked, or printed by SEND_STALE); the newest SEEN_MAX are kept. */
@@ -312,7 +358,9 @@ const metaHeader = (meta: TakenEvent["meta"]): string =>
   `## ${[meta?.lane ? `lane ${meta.lane}` : "", meta?.thread ? `thread ${meta.thread}` : "", meta?.cwd ? `cwd ${meta.cwd}` : ""].filter(Boolean).join("  ")}`;
 
 /**
- * The CLI's output for a take: one `id<TAB>line` per event, then INBOX_MORE, or INBOX_EMPTY when there was nothing.
+ * The CLI's output for a take: one `id<TAB>line` per event, then `INBOX_MORE <lines> <bytes> <token>` when more wait or
+ * `INBOX_END <token>` when none do (a peek has no token: INBOX_MORE without it, no INBOX_END), or INBOX_EMPTY when there
+ * was nothing.
  * When any event carries meta, the events are grouped under `## lane <lane>  thread <thread>  cwd <cwd>` headers in
  * first-seen order (absent parts omitted), and the events without meta follow under `## other`. Owner chat leads under
  * `## owner` and the owner's sticky notes follow under `## memo`, ahead of the lane groups. An event `resolves`
@@ -344,7 +392,7 @@ export const takeOutput = (result: Take, resolves: (line: string) => boolean = (
   } else body = events.map(text);
   return [
     ...body,
-    ...(result.more ? [`INBOX_MORE ${result.more.lines} ${result.more.bytes}`] : []),
+    ...(result.more ? [`INBOX_MORE ${result.more.lines} ${result.more.bytes}${result.token ? ` ${result.token}` : ""}`] : result.token ? [`INBOX_END ${result.token}`] : []),
   ];
 };
 
