@@ -1,5 +1,6 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import {
+  keepPreviousData,
   useInfiniteQuery,
   useMutation,
   useQuery,
@@ -141,16 +142,49 @@ export function useTasks(wanted: readonly (TaskId | null | undefined)[] = []) {
   const missing = [
     ...new Set(wanted.filter((id): id is TaskId => id !== null && id !== undefined && !pagedIds.has(id))),
   ].sort((a, b) => a - b);
-  // Under the pages' key, so whatever refreshes the pages refreshes these too.
+  // Under the pages' key, so whatever refreshes the pages refreshes these too. The tasks loaded for the IDs missing
+  // before stand while the next ones load, so a task missing both times, such as a search's hit, stays shown.
   const extra = useQuery({
     queryKey: [...queryKeys.tasks, "by-id", missing],
     queryFn: () => listTasks({ ids: missing }),
     enabled: paged !== undefined && missing.length > 0,
     staleTime: tasksStaleTime,
+    placeholderData: keepPreviousData,
   });
-  const extraTasks = missing.length === 0 ? [] : (extra.data ?? []);
+  const missingIds = new Set(missing);
+  const extraTasks = (extra.data ?? []).filter((task) => missingIds.has(task.id));
   if (paged === undefined || extraTasks.length === 0) return pages;
   return { ...pages, data: [...paged, ...extraTasks].sort((a, b) => a.id - b.id) };
+}
+
+/** How long the search text rests before the server searches it, so typing asks once rather than per key. */
+const searchDelay = 250;
+
+/**
+ * IDs of the tasks of every workspace the server's search finds for the search text `query`, best
+ * match first, which may be older finished tasks the loaded pages do not hold. The server is asked
+ * once the text has rested for `searchDelay`, and the hits of the text before stand while it
+ * searches. A blank query finds none, at once. `searching` is set from a change of the text until
+ * the server first answers for it, not while it refreshes the hits as tasks change.
+ */
+export function useTaskSearch(query: string) {
+  const trimmed = query.trim();
+  const [rested, setRested] = useState(trimmed);
+  useEffect(() => {
+    const timer = setTimeout(() => setRested(trimmed), searchDelay);
+    return () => clearTimeout(timer);
+  }, [trimmed]);
+  const searched = trimmed === "" ? "" : rested;
+  const search = useQuery({
+    // Under the pages' key, so whatever refreshes the pages searches again.
+    queryKey: [...queryKeys.tasks, "search", searched],
+    queryFn: () => unwrap(commands.searchTasks(searched, null)),
+    enabled: searched !== "",
+    staleTime: tasksStaleTime,
+    // A disabled query would keep the earlier hits too, and a cleared search wants none.
+    placeholderData: searched === "" ? undefined : keepPreviousData,
+  });
+  return { ...search, searching: trimmed !== "" && (searched !== trimmed || (search.isFetching && !search.isFetched)) };
 }
 
 /**

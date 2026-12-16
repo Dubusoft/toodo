@@ -93,6 +93,7 @@ export const READ_COMMANDS: ReadonlySet<string> = new Set([
   "list_workspaces",
   "get_workspace",
   "list_tasks",
+  "search_tasks",
   "list_task_relations",
   "get_task",
   "list_task_attachments",
@@ -190,6 +191,7 @@ const ENTRIES: readonly Entry[] = [
     guidelineChanged(s, guidelines.updateGuideline(s.storage, g))),
   def("deleteGuideline", ["id:int"], (s, id) => guidelineChanged(s, guidelines.deleteGuideline(s.storage, id))),
   def("listTasks", ["filter:object:TaskListFilter?"], (s, filter) => tasks.listTasks(s.reader, filter)),
+  def("searchTasks", ["query:string", "limit:int?"], (s, query, limit) => tasks.searchTasks(s.reader, query, limit)),
   def("listTaskRelations", [], (s) => tasks.listTaskRelations(s.reader)),
   def("addTaskRelation", ["taskId:int", "relatedId:int"], (s, task, related) =>
     tasks.addTaskRelation(s.storage, task, related)),

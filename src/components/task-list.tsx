@@ -13,7 +13,14 @@ import { ErrorBoundary } from "@/components/error-boundary";
 import { DetailsSheet } from "@/components/details-sheet";
 import { errorMessage } from "@/lib/error-messages";
 import type { Task, TaskId, TaskType, Workspace, WorkspaceId } from "@/lib/bindings";
-import { useDeleteDoneTasks, useDoneTaskCount, useOlderTasksWhileShown, useTasks, useWorkspaces } from "@/lib/queries";
+import {
+  useDeleteDoneTasks,
+  useDoneTaskCount,
+  useOlderTasksWhileShown,
+  useTaskSearch,
+  useTasks,
+  useWorkspaces,
+} from "@/lib/queries";
 import { timelineOrder, type TimelineScale } from "@/lib/task-graph";
 import { compareUnblocks, sharedUnblocksOf } from "@/lib/unblocks";
 import {
@@ -181,8 +188,11 @@ export function TaskList({
   const activeFilter = doriConnected ? taskFilter : { ...taskFilter, autopilot: false };
   // While no status is chosen the timeline leaves finished tasks out until Show finished is on.
   const [showFinished, setShowFinished] = useState(false);
-  // A task a link shows or a number search names loads even when it is older than the loaded pages.
-  const allTasks = useTasks([shownTask?.id, detailId, taskNumber(taskFilter.query)]);
+  // A task a link shows, a number search names, or the server's search of the text finds loads even when it is
+  // older than the loaded pages; the filter below still decides which of them the views show. Until the server answers
+  // for a new text, an empty result says the search goes on rather than that nothing matches.
+  const search = useTaskSearch(taskFilter.query);
+  const allTasks = useTasks([shownTask?.id, detailId, taskNumber(taskFilter.query), ...(search.data ?? [])]);
   // On a phone the filters fold behind a button so the view gets most of the screen.
   const [filtersOpen, setFiltersOpen] = useState(false);
   const narrow = useNarrow();
@@ -480,8 +490,8 @@ export function TaskList({
           {filtered.length === 0 && numbered === undefined && !detailsOpen ? (
             <EmptyState
               icon={<Search />}
-              title={m.tasks.noMatches}
-              hint={m.tasks.noMatchesHint}
+              title={search.searching ? m.tasks.searchingOlder : m.tasks.noMatches}
+              hint={search.searching ? undefined : m.tasks.noMatchesHint}
             />
           ) : !showTimeline ? (
             <>

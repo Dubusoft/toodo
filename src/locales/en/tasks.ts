@@ -70,6 +70,7 @@ export const tasks = {
   searchTasks: "Search tasks",
   searchPlaceholder: "Search tasks or #number",
   searchHint: "Search title, description, notes, refs, or #number",
+  searchingOlder: "Searching older tasks...",
   statusFilter: "Status filter",
   typeFilter: "Type filter",
   autopilotFilter: "Only tasks set for agent auto-start",

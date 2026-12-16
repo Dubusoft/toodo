@@ -96,6 +96,12 @@ export function makeCommands(invoke: Invoke) {
 		 */
 		limit?: number | null,
 	} | null) => typedError<Task[], CommandError>(invoke("list_tasks", { filter })),
+		/**
+		 *  IDs of live tasks of every workspace whose title, description, notes, branch or PR contain
+		 *  every word of the query, best match first, then tasks with at least half the words; at most
+		 *  `limit` (default 20, at most 100). A blank query finds none.
+		 */
+		searchTasks: (query: string, limit: number | null) => typedError<TaskId[], CommandError>(invoke("search_tasks", { query, limit })),
 		/**  Every related link between tasks, which neither block nor wait on each other. */
 		listTaskRelations: () => typedError<TaskRelation[], CommandError>(invoke("list_task_relations")),
 		/**  Links two tasks, from any workspaces, as related; linking twice keeps one link. */

@@ -11,9 +11,11 @@ import { StorageError } from "../storage/errors.ts";
 import type { Storage } from "../storage/storage.ts";
 import { command, invalidInput, notFound, rejected } from "./errors.ts";
 import {
+  DEFAULT_SEARCH_LIMIT,
   dueDate,
   estimate,
   labels,
+  MAX_SEARCH_LIMIT,
   mergeRefs,
   newTask,
   parseCriterion,
@@ -41,6 +43,18 @@ function trimmedOrNull(text: string | null): string | null {
  * next. */
 export const listTasks: Command<"listTasks"> = command((storage, filter) =>
   storage.queryTasks(taskQuery(filter)).map(task));
+
+/** IDs of the live tasks the full-text search finds in every workspace, best match first, at most `limit`
+ * (the default and the cap of MCP's search_tasks). A blank query finds none. */
+export const searchTasks: Command<"searchTasks"> = command((storage, query, limit) =>
+  trim(query) === ""
+    ? []
+    : storage.searchTasks({
+      query,
+      workspace: null,
+      status: null,
+      limit: Math.min(Math.max(limit ?? DEFAULT_SEARCH_LIMIT, 1), MAX_SEARCH_LIMIT),
+    }));
 
 export const getTask: Command<"getTask"> = command((storage, id) => task(storedTask(storage, id)));
 
