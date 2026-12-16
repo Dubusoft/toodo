@@ -122,9 +122,9 @@ export type RunnerConfigView = {
   readonly entries: readonly DoriConfigEntry[];
 };
 
-/** omo's built-in categories (omo 5.1.92), shown on every machine; a file may add others under `categories`. */
+/** omo's built-in categories (omo 5.1.108), shown on every machine; a file may add others under `categories`. */
 export const OMO_BUILT_IN_CATEGORIES = [
-  "architect", "visual-engineering", "artistry", "writing", "ultrabrain", "deep-low", "deep-high", "quick", "unspecified-low", "unspecified-high",
+  "architect", "visual-engineering", "artistry", "writing", "ultrabrain", "deep", "quick", "unspecified-low", "unspecified-high",
 ] as const;
 
 /** The name a category takes in omo.jsonc. */

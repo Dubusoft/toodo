@@ -436,10 +436,10 @@ test("edits a connected runner's omo category models through its runner, not ove
   expect(read).toMatchObject({ machine: "mac-mini", where: `mac-mini:${file}`, present: true, error: null, models: ["anthropic-subscription/claude-opus-5-5"] });
   expect(read.categories.find((c) => c.category === "quick")).toMatchObject({ model: "a/b", extraModels: 1 });
 
-  const set = ok(await admin.handle({ op: "omo-model-set", machine: "mac-mini", category: "deep-low", model: "anthropic-subscription/claude-opus-5-5", reasoning: "" })).omo;
+  const set = ok(await admin.handle({ op: "omo-model-set", machine: "mac-mini", category: "deep", model: "anthropic-subscription/claude-opus-5-5", reasoning: "" })).omo;
   expect(set.where).toBe(`mac-mini:${file}`);
-  expect(set.categories.find((c) => c.category === "deep-low")).toMatchObject({ model: "anthropic-subscription/claude-opus-5-5", reasoning: null });
-  expect(JSON.parse(readFileSync(file, "utf8").replace(/\/\/.*\n/, "")).categories["deep-low"]).toEqual({ models: [{ model: "anthropic-subscription/claude-opus-5-5" }] });
+  expect(set.categories.find((c) => c.category === "deep")).toMatchObject({ model: "anthropic-subscription/claude-opus-5-5", reasoning: null });
+  expect(JSON.parse(readFileSync(file, "utf8").replace(/\/\/.*\n/, "")).categories["deep"]).toEqual({ models: [{ model: "anthropic-subscription/claude-opus-5-5" }] });
   expect(readFileSync(file, "utf8")).toContain("// fallbacks");
   expect(readFileSync(join(runnerHome, ".omo", "omo.jsonc.bak.dori-settings"), "utf8")).toBe(before);
 
