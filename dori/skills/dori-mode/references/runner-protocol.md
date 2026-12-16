@@ -77,7 +77,7 @@ Protocol 3 adds, all optional on existing frames:
 | `lane.adopt {key, pane, cwd?, mode, model}` | new command: take an existing pane as lane `key` |
 | `lane.pause` | `step` (`goal`, `stop` or `both`, default `both`) |
 | `lane.recover` | `session` (resume that agent session when relaunching) |
-| `lane.send` | `mode` (`verified` or `guarded`), `refuseWhileAsking` |
+| `lane.send` | `mode` (`verified` or `guarded`), `refuseWhileAsking`; `rpcOnly` since protocol 16 |
 | `lane.notify {key, status, objection?: {at, reasons}, claim?: {at, evidence}}` | new command: the lane's status as the supervisor holds it |
 | `lane.git {key, op, root, path?, branch?, remote?}` | new command: `worktree-remove`, `branch-delete` or `remote-branch-delete` in `root`; later `fetch-branch`, `worktree-add`, `leftover-remove`, and `worktree-prune` (`git worktree prune` in `root`, after the closed-lane cleanup removed a worktree; a runner that predates it refuses the op and the sweep only warns). After a successful `worktree-add` the runner names the repo's omo memory in the new worktree: unless the repository tracks `.omo/omo.jsonc` (or the file is already there), it lists `/.omo/omo.jsonc` and `/.omo/omo.jsonc.bak.*` in the repository's shared `info/exclude` and writes `.omo/omo.jsonc` with `memory.agent` = `<owner>-<repo>` of `origin`, lowercased, adding `OMO_MEMORY_NAME <name> <path>` to `out`. No origin URL writes nothing; a repository whose `.gitignore` re-includes the file (`!.omo/omo.jsonc`, which beats `info/exclude`) gets no file either, since it would leave the worktree dirty; that and any other failure add `OMO_MEMORY_NAME_FAILED <path>: <why>` to `err` and the op still succeeds. The file is ignored, so the worktree stays clean for the closed-lane cleanup |
 
@@ -90,7 +90,7 @@ with `LANE_ATTACH_UNMANAGED`.
 A verified `cmd.result` carries `result` per command type: `lane.start` and `lane.recover` `{pane, tab, startup?:
 {verdict, detail}}` (plus `relaunched`, `resumed` for recover), `lane.adopt` `{pane, tab, tokenFile}`, `lane.stop` and
 `lane.close` `{closed: pane|none, gone}`, `lane.pause` `{goal?, working?, stopped?}`, `lane.resume` `{goal, execution?}` (`/goal resume`, then `/resume` when the pane shows omo's Esc-paused footer, then the turn read back: `running` or `held`),
-`lane.send` `{delivery, refusal?}` (a lane whose pane runs an omo session gets the text through `omo thread send --mode auto` in the lane's cwd first, unchanged byte for byte and keyed by `cmdId` less its `:<attempt>`, so a retry delivers once: `delivered` when omo takes it; any failure, a timeout or `host_unavailable` on a host with no omo session included, or `DORI_LANE_SEND_RPC=off` on the runner, types it into the pane as before), `lane.notify` `{}`, `lane.attach` `{dir}`, `lane.git` `{code, out, err}` (each capped at 4 KiB),
+`lane.send` `{delivery, refusal?}` (a lane whose pane runs an omo session gets the text through `omo thread send --mode auto` in the lane's cwd first, unchanged byte for byte and keyed by `cmdId` less its `:<attempt>`, so a retry delivers once: `delivered` when omo takes it; any failure, a timeout or `host_unavailable` on a host with no omo session included, or `DORI_LANE_SEND_RPC=off` on the runner, types it into the pane as before; with `rpcOnly`, a working lane's nudge, it is never typed: such a failure is `{delivery: failed, refusal: "RUNNER_LANE_RPC_ONLY <key> not typed: <reason>"}`), `lane.notify` `{}`, `lane.attach` `{dir}`, `lane.git` `{code, out, err}` (each capped at 4 KiB),
 `lane.observe` `{status}`, `guard.kill` `{killed [{pid, lane?, comm, rssKb}]}`. A runner effect that only returns a
 detail sends no `result`.
 
@@ -884,9 +884,12 @@ in the schema and bump `PROTO`. The hub accepts runners at its own protocol vers
 so a supervisor can be upgraded before its runners. An older runner never sends the new field, and code reading it
 must handle its absence. On disk, new hub columns are added with `ALTER TABLE` and read back as optional.
 
-The current protocol is 15, so a supervisor accepts runners at 15 and 14 (`checkProto`). Any other runner is refused at
-hello with `RUNNER_PROTO_MISMATCH`: one at 13 or below as too old (`dori runner update` upgrades it), one at 16 or
-above as newer than the supervisor. Protocol 15 adds the `reply` report kind and the optional `replyTo` and `token` of
+The current protocol is 16, so a supervisor accepts runners at 16 and 15 (`checkProto`). Any other runner is refused at
+hello with `RUNNER_PROTO_MISMATCH`: one at 14 or below as too old (`dori runner update` upgrades it), one at 17 or
+above as newer than the supervisor. Protocol 16 adds `rpcOnly` to `lane.send`: the text goes over omo's thread RPC or
+not at all, never typed into the pane (a working lane's freshness nudge). A protocol 15 runner would drop the field and
+type the text, so the supervisor never sends it one (`RUNNER_OUTDATED` from the call, see `NUDGE_RPC_PROTO`) and its
+working lanes get no nudge until it is upgraded. Protocol 15 added the `reply` report kind and the optional `replyTo` and `token` of
 `lane.report` (a lane's linked answer to an owner question), the hello's optional `features`, and `conversation` on
 `lane.start` and `lane.recover`. A runner announces `lane-answer-v1` in `features`; the supervisor reads it from the live
 connection only, and gives a lane the conversation mode of `references/messaging.md` (Lane conversation) only while its
@@ -898,10 +901,10 @@ since that runner would drop the query unanswered. Protocol 11 added `cmdAck` to
 `lanes.closed` / `lanes.closed.result` (the cleanup sweep's closed lanes). Protocol 8 added `secret.put` (since
 removed; the protocol number stays).
 
-**Upgrade the supervisor before its runners**: a proto 14 runner still connects to a proto 15 supervisor, but a proto 15
-runner is refused by a proto 14 supervisor (`RUNNER_PROTO_MISMATCH`, newer than the supervisor). Bring every runner
-to the supervisor's version before the next bump: a supervisor at protocol 16 would accept 16 and 15 and refuse a
-runner still at 14.
+**Upgrade the supervisor before its runners**: a proto 15 runner still connects to a proto 16 supervisor, but a proto 16
+runner is refused by a proto 15 supervisor (`RUNNER_PROTO_MISMATCH`, newer than the supervisor). Bring every runner
+to the supervisor's version before the next bump: a supervisor at protocol 17 would accept 17 and 16 and refuse a
+runner still at 15.
 
 Historical note (runners below protocol 8 can no longer connect): protocol 3 added the queries, the `cmd.result`
 `result` and the other protocol 3 fields above, and the runner's `state.sqlite` gained the nullable

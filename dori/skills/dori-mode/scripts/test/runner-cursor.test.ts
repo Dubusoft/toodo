@@ -247,7 +247,7 @@ describe("hub commit-then-ack", () => {
       expect(hub.receive(runnerEvent(HEAD, 1, "lane.state", stateBody))).toMatchObject({ result: "duplicate", eventAck: 1 });
       expect(ids).toEqual([journalId(LABEL, 1)]);
       const reply = hello(hub);
-      expect(reply.ok && reply.reply.body).toEqual({ proto: 15, epoch: 1, eventAck: 1 });
+      expect(reply.ok && reply.reply.body).toEqual({ proto: 16, epoch: 1, eventAck: 1 });
     } finally {
       hub.close();
     }
@@ -305,24 +305,24 @@ describe("hub commit-then-ack", () => {
     let mono = 0;
     const hub = new RunnerHub({ stateDir: join(tmp.dir, "sup"), now: () => 5, monotonic: () => mono, epoch: 1, commit: () => true });
     try {
-      // The supervisor speaks proto 15 and accepts 15 and 14 (N and N-1).
-      const body = { proto: 14, gen: 2, label: LABEL, hostId: "h", cmdAck: 0 };
+      // The supervisor speaks proto 16 and accepts 16 and 15 (N and N-1).
+      const body = { proto: 15, gen: 2, label: LABEL, hostId: "h", cmdAck: 0 };
       const rejectCode = (b: typeof body) => {
         const out = hub.hello(runnerControl(HEAD, "hello", b));
         return out.ok ? "ok" : out.reply.body.code;
       };
+      expect(rejectCode({ ...body, proto: 18 })).toBe("RUNNER_PROTO_MISMATCH");
       expect(rejectCode({ ...body, proto: 17 })).toBe("RUNNER_PROTO_MISMATCH");
-      expect(rejectCode({ ...body, proto: 16 })).toBe("RUNNER_PROTO_MISMATCH");
-      expect(rejectCode({ ...body, proto: 13 })).toBe("RUNNER_PROTO_MISMATCH");
+      expect(rejectCode({ ...body, proto: 14 })).toBe("RUNNER_PROTO_MISMATCH");
       expect(rejectCode({ ...body, proto: 1 })).toBe("RUNNER_PROTO_MISMATCH");
-      const tooOld = hub.hello(runnerControl(HEAD, "hello", { ...body, proto: 13 }));
+      const tooOld = hub.hello(runnerControl(HEAD, "hello", { ...body, proto: 14 }));
       expect(tooOld.ok ? undefined : tooOld.reply.body).toEqual({
-        code: "RUNNER_PROTO_MISMATCH", detail: "runner proto 13 is too old for the supervisor (accepts 14..15); run dori runner update",
+        code: "RUNNER_PROTO_MISMATCH", detail: "runner proto 14 is too old for the supervisor (accepts 15..16); run dori runner update",
       });
       expect(rejectCode(body)).toBe("ok");
       expect(rejectCode({ ...body, hostId: "other" })).toBe("RUNNER_CONFLICT");
       expect(rejectCode({ ...body, gen: 1 })).toBe("RUNNER_CONFLICT");
-      expect(formatRunnerStatus(hub.status()[0] as never)).toBe("RUNNER r1 connected proto=14 version=- gen=2 hb=- outbox=-");
+      expect(formatRunnerStatus(hub.status()[0] as never)).toBe("RUNNER r1 connected proto=15 version=- gen=2 hb=- outbox=-");
       mono = 61_000;
       expect(hub.status()[0]?.state).toBe("stale");
       hub.disconnected(LABEL);
@@ -351,7 +351,7 @@ describe("proto 3 frames", () => {
   const roundTrip = (frame: Parameters<typeof encodeFrame>[0], from: "runner" | "supervisor") => decodeFrame(encodeFrame(frame), from);
 
   test("the new event fields and lane.ack validate; cmd.result.result takes any JSON value", () => {
-    expect(PROTO).toBe(15);
+    expect(PROTO).toBe(16);
     expect(roundTrip(runnerEvent(HEAD, 1, "lane.ack", { key: "lane-a", id: "m-1" }), "runner").type).toBe("lane.ack");
     expect(roundTrip(runnerEvent(HEAD, 2, "lane.state", { key: "lane-a", status: "dead", reason: "agent-gone" }), "runner").body)
       .toEqual({ key: "lane-a", status: "dead", reason: "agent-gone" });

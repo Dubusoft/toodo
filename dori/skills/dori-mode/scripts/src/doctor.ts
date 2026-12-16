@@ -33,7 +33,7 @@ import { readRunnerRows } from "./runner/hub.ts";
 import { readRunnerEndpoints } from "./runner/endpoints.ts";
 import { RESTART_CIRCUIT_MAX, RESTART_CIRCUIT_WINDOW_MS } from "./runner/liveness.ts";
 import { OUTBOX_LARGE_AGE_MS, OUTBOX_LARGE_ROWS } from "./runner/outbox.ts";
-import { LABEL_PATTERN, LANE_ANSWER_FEATURE, LANE_DAG_PROTO, LANE_REPLY_PROTO, MIN_PROTO, PROTO } from "./runner/protocol.ts";
+import { LABEL_PATTERN, MIN_PROTO, NUDGE_RPC_PROTO, PROTO } from "./runner/protocol.ts";
 import { CREDENTIAL_DENY, installedLaneSandbox, LANE_SANDBOX_MACOS_TEMPLATE, LANE_SANDBOX_TEMPLATE, laneSandboxScript, ROOT_DENY, RUNNER_DENY } from "./lane-sandbox-install.ts";
 import { isWindowsOs, unsandboxedReason } from "./runner-sandbox.ts";
 import { SecretStore, SecretStoreError, secretsDir, type SecretEntry } from "./secret-store.ts";
@@ -608,8 +608,7 @@ const recovery = async (d: DoctorDeps): Promise<Check[]> => {
 
 /** The runner features newer than MIN_PROTO may lack: the proto that brings each and what a runner below it cannot do. */
 const RUNNER_PROTO_FEATURES: readonly { readonly proto: number; readonly what: string }[] = [
-  { proto: LANE_DAG_PROTO, what: "show its lanes' workflow graphs" },
-  { proto: LANE_REPLY_PROTO, what: `let its lanes answer the owner in their task threads (${LANE_ANSWER_FEATURE})` },
+  { proto: NUDGE_RPC_PROTO, what: "nudge its working lanes over omo's thread RPC" },
 ];
 
 /** Read-only: every probe is a status query or a GET. */

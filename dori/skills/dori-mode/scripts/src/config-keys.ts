@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 
 import { isRecord } from "./guards.ts";
-import { AUTO_REPORT_SCOPES, CONFIG_FILE_KEYS, DEFAULT_LANE_SANDBOX, defaultConfig, HOOK_KEYS, LEGACY_RUNNER_KEYS } from "./config.ts";
+import { AUTO_REPORT_SCOPES, CONFIG_FILE_KEYS, NUDGE_WORKING_MODES, DEFAULT_LANE_SANDBOX, defaultConfig, HOOK_KEYS, LEGACY_RUNNER_KEYS } from "./config.ts";
 import { DEFAULT_POLICY, effectiveBrowser, effectiveWorktreeRoot, GUARD_KEYS, RUNNER_POLICY_KEYS } from "./runner/policy.ts";
 import { writeFileAtomic } from "./durable-write.ts";
 
@@ -44,6 +44,7 @@ export const DORI_CONFIG_KEYS: readonly KeySpec[] = [
   spec("laneConversation", "list", "Lane key patterns (* wildcard) whose new lanes answer the owner in their task threads themselves, when the Toodo server and the lane's runner support it"),
   spec("laneQuestionAckMs", "json", "Milliseconds a conversation lane has to acknowledge an owner question before the lead takes it (default 120000)"),
   spec("laneQuestionAnswerMs", "json", "Milliseconds a conversation lane has, after acknowledging, to answer an owner question before the lead takes it (default 300000)"),
+  spec("nudgeWorking", "enum", "How a working lane silent past its nudge schedule is nudged: rpc over omo's thread RPC only, never typed (default), off none", { values: [...NUDGE_WORKING_MODES] }),
 ];
 
 /**

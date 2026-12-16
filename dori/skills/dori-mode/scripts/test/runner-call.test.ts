@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { RunnerCalls, RunnerUnavailable, QueryFailed } from "../src/runner/call.ts";
 import type { RunnerCallsDeps, Timers } from "../src/runner/call.ts";
-import { LANE_DAG_PROTO, MIN_PROTO, STYLED_SCREEN_PROTO, type AnyRunnerEvent, type RunnerControl } from "../src/runner/protocol.ts";
+import { LANE_DAG_PROTO, MIN_PROTO, NUDGE_RPC_PROTO, STYLED_SCREEN_PROTO, type AnyRunnerEvent, type RunnerControl } from "../src/runner/protocol.ts";
 
 type Timer = { fn: () => void; ms: number; live: boolean };
 const fakeTimers = () => {
@@ -179,6 +179,19 @@ test("a q.lane.dag is refused as outdated before a send or timer for a runner ol
   const current = setup({ proto: LANE_DAG_PROTO });
   void current.calls.query("box", "q.lane.dag", { key: "a" });
   expect(current.controls.map((c) => c.type)).toEqual(["q.lane.dag"]);
+});
+
+test("an rpc-only lane.send is refused as outdated before a send or timer for a runner older than it, and sent to one that has it", async () => {
+  for (const proto of [NUDGE_RPC_PROTO - 1, undefined]) {
+    const old = setup({ proto });
+    await expect(old.calls.call("box", "lane.send", { key: "a", text: "n", verify: true, rpcOnly: true })).rejects.toMatchObject({ why: "outdated" });
+    expect([old.sent.length, old.t.timers.length, old.calls.pending()]).toEqual([0, 0, 0]);
+    void old.calls.call("box", "lane.send", { key: "a", text: "n", verify: true });
+    expect(old.sent.map((c) => c.type)).toEqual(["lane.send"]);
+  }
+  const current = setup({ proto: NUDGE_RPC_PROTO });
+  void current.calls.call("box", "lane.send", { key: "a", text: "n", verify: true, rpcOnly: true });
+  expect(current.sent.map((c) => c.body.rpcOnly)).toEqual([true]);
 });
 
 test("an unknown proto still sends commands and ordinary queries", async () => {

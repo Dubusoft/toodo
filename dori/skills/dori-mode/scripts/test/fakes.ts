@@ -89,6 +89,8 @@ export type World = {
   ops: OpsEntry[];
   /** What a send answers (default "delivered"). */
   sendDelivery?: Delivery;
+  /** Handed to a failed send's `onFailed`, as the facade hands it the runner's refusal. */
+  sendRefusal?: string;
   pauseResult?: CommandResults["lane.pause"];
   /** What a resume answers (default: goal confirmed, turn running). */
   resumeResult?: CommandResults["lane.resume"];
@@ -295,6 +297,7 @@ export const fakeLaneOps = (w: World): LaneOps => {
       record("send", lane.key, { text, ...(opts ? { opts } : {}) });
       if (w.runnerDown) return "failed";
       setStatus(lane.pane, w.onEnterStatus);
+      if (w.sendDelivery === "failed" && w.sendRefusal !== undefined) opts?.onFailed?.(w.sendRefusal);
       return w.sendDelivery ?? "delivered";
     },
     pause: async (lane, step) => {

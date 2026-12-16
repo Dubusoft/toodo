@@ -43,6 +43,7 @@
     "tickSec": 300
   },
   "autoReport": "all",
+  "nudgeWorking": "rpc",
   "guardMachines": {},
   "hooks": {
     "threadReply": [

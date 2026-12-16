@@ -154,6 +154,10 @@ export const settings: Partial<Messages["settings"]> = {
         description: "리드 메모리가 커질 수 있는 한도입니다. humanMaxKb(15), systemMaxTokens(30000), triggerPct(80, 넘으면 리드를 바로 깨움).",
       },
       autoReport: { label: "완료 보고", description: "레인이 끝났을 때 누가 알려 주는지 정합니다." },
+      nudgeWorking: {
+        label: "작업 중인 레인 재촉",
+        description: "보고 없이 계속 작업만 하는 레인에 재촉을 보낼지 정합니다. rpc는 레인 터미널에 입력하지 않고 보내고, off는 보내지 않습니다.",
+      },
       reportQuietLanes: {
         label: "스스로 보고하는 레인",
         description: "결과를 직접 올리는 레인의 이름 패턴입니다(*는 아무 글자와 일치). 이 레인의 완료는 따로 올리거나 리드가 보고하지 않고 보고된 것으로 기록합니다.",

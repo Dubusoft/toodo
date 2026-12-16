@@ -28,6 +28,11 @@ export type LaneRef = Pick<Lane, "key" | "machine" | "runner" | "pane" | "tab" |
 export type Delivery = "delivered" | "unconfirmed" | "failed" | "sent";
 export type SendOptions = {
   readonly mode?: "verified" | "guarded"; readonly inputCheck?: boolean; readonly refuseWhileAsking?: boolean; readonly cmdId?: string;
+  /**
+   * Over omo's thread RPC or not at all, never typed into the pane (a working lane's nudge). A runner older than
+   * NUDGE_RPC_PROTO is never sent it: the send is "failed" with `RUNNER_OUTDATED ...` (runner/call.ts).
+   */
+  readonly rpcOnly?: boolean;
   /** Hears why a "failed" send failed: the runner's refusal (input line busy, no prompt, ...) or why the runner could not be reached. */
   readonly onFailed?: (detail: string) => void;
 };
@@ -416,6 +421,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
           key: lane.key, text, verify: opts.inputCheck ?? true,
           ...(opts.mode ? { mode: opts.mode } : {}),
           ...(opts.refuseWhileAsking !== undefined ? { refuseWhileAsking: opts.refuseWhileAsking } : {}),
+          ...(opts.rpcOnly ? { rpcOnly: true } : {}),
         }, opts.cmdId ? { cmdId: opts.cmdId } : undefined);
         if (r.state === "failed") return sendFailed(lane.key, label, r.detail, opts.onFailed);
         // The runner cannot tell whether the text was typed: like a send whose read-back did not confirm it.

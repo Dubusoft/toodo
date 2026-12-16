@@ -244,6 +244,12 @@ export type DoriConfig = {
    * only at launch: editing it never changes a running lane. Absent or empty: none.
    */
   readonly laneConversation: readonly string[];
+  /**
+   * How a working lane silent past its nudge schedule is nudged (freshness.ts): `rpc` (the default) over omo's thread RPC
+   * only, never typed into its pane, and only through a runner of NUDGE_RPC_PROTO or later; `off` none. Its NO-PROGRESS
+   * to the lead does not depend on it. Applies live.
+   */
+  readonly nudgeWorking: NudgeWorking;
   /** How long a conversation lane has to acknowledge an owner question before the lead takes it (ms, finite, positive). */
   readonly laneQuestionAckMs: number;
   /** How long a conversation lane has, after acknowledging, to answer an owner question before the lead takes it (ms). */
@@ -254,6 +260,9 @@ export type ReviewConfig = { readonly repos?: readonly string[] };
 
 export const AUTO_REPORT_SCOPES = ["off", "autopilot", "all"] as const;
 export type AutoReportScope = (typeof AUTO_REPORT_SCOPES)[number];
+
+export const NUDGE_WORKING_MODES = ["rpc", "off"] as const;
+export type NudgeWorking = (typeof NUDGE_WORKING_MODES)[number];
 
 /** Tools the lead never uses; with `leadDiet` they are excluded from its omo session (`--exclude-tools`). */
 export const LEAD_DIET_EXCLUDED_TOOLS: readonly string[] = [
@@ -310,6 +319,7 @@ export const defaultConfig = (home = homedir(), root: Pick<ToodoRoot, "state" | 
   autopilot: DEFAULT_AUTOPILOT,
   autoReport: "all",
   laneConversation: [],
+  nudgeWorking: "rpc",
   laneQuestionAckMs: 120_000,
   laneQuestionAnswerMs: 300_000,
 });
@@ -348,6 +358,14 @@ const autoReport = (raw: unknown): AutoReportScope => {
   const value = typeof raw === "string" ? raw.trim() : raw;
   if (!AUTO_REPORT_SCOPES.some((scope) => scope === value)) throw new TypeError(`autoReport must be one of ${AUTO_REPORT_SCOPES.join("|")}, not ${JSON.stringify(raw)}`);
   return value as AutoReportScope;
+};
+
+/** The config's `nudgeWorking`, trimmed; absent is `rpc`. Throws TypeError unless it is one of NUDGE_WORKING_MODES. */
+const nudgeWorking = (raw: unknown): NudgeWorking => {
+  if (raw == null) return "rpc";
+  const value = typeof raw === "string" ? raw.trim() : raw;
+  if (!NUDGE_WORKING_MODES.some((mode) => mode === value)) throw new TypeError(`nudgeWorking must be one of ${NUDGE_WORKING_MODES.join("|")}, not ${JSON.stringify(raw)}`);
+  return value as NudgeWorking;
 };
 
 const QUIET_PATTERN = /^[\w.*-]+$/;
@@ -523,7 +541,7 @@ export const CONFIG_FILE_KEYS = [
   "stateDir", "leadCwd", "worktreeRoot", "agentCommand", "defaultModel", "leadModel", "leadThinking",
   "leadArgs", "githubIssueAuthors", "ownerLanguage", "displayTimeZone", "laneRules", "laneSandbox", "guardMachines",
   "runners", "secretCommands", "placement", "hooks", "ciMergeBase", "ignorePanes", "autopilot", "review",
-  "memoryLimits", "autoReport", "laneConversation", "laneQuestionAckMs", "laneQuestionAnswerMs",
+  "memoryLimits", "autoReport", "laneConversation", "laneQuestionAckMs", "laneQuestionAnswerMs", "nudgeWorking",
 ] as const;
 
 /** The config's `displayTimeZone`, trimmed; absent or blank is UTC. Throws TypeError unless it is a zone name `Intl` knows. */
@@ -594,6 +612,7 @@ export const loadConfig = async (path = configPath(), home = homedir()): Promise
     review: reviewConfig(raw.review),
     autoReport: autoReport(raw.autoReport),
     laneConversation: laneKeyPatterns("laneConversation", raw.laneConversation),
+    nudgeWorking: nudgeWorking(raw.nudgeWorking),
     laneQuestionAckMs: positiveMs("laneQuestionAckMs", raw.laneQuestionAckMs, base.laneQuestionAckMs),
     laneQuestionAnswerMs: positiveMs("laneQuestionAnswerMs", raw.laneQuestionAnswerMs, base.laneQuestionAnswerMs),
     memoryLimits: memoryLimits(raw.memoryLimits),
