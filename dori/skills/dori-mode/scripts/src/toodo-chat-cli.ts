@@ -3,7 +3,7 @@ import { basename } from "node:path";
 import { parseArgs } from "node:util";
 
 import type { FlowDeps } from "./done-flow.ts";
-import { recordSeen, staleOwnerMessages } from "./inbox.ts";
+import { recordAcked, recordSeen, sendToodoUnread, staleOwnerMessages } from "./inbox.ts";
 import { isToodoRef, parseToodoRef, TOODO_FILES_MAX, toodoChat, toodoChatEventId, toodoRef } from "./messenger/toodo-chat.ts";
 import { openLaneMessages } from "./lane-messages.ts";
 import { answerCommand, OwnerQuestionRefused, OwnerQuestions, questionServer } from "./owner-questions.ts";
@@ -20,7 +20,10 @@ const ids = (values: readonly string[], die: (message: string) => never, usage: 
  *                                                        Dori's message at REF with the files attached (up to 10; then
  *                                                        --text may be left out); it marks the listed messages handled.
  *                                                        Refused with SEND_STALE (exit 3) while REF holds owner
- *                                                        messages the lead has not seen; --force skips that check
+ *                                                        messages the lead has not seen; --force skips that check.
+ *                                                        With --handles, warns SEND_TOODO_UNREAD (stderr, still
+ *                                                        posted) when the lead session read no Toodo task since
+ *                                                        those messages arrived
  *   ack REF ID [REF ID ...]                              read receipts on the owner's messages, and the typing dots on
  *                                                        at each REF
  *   handled REF ID (--reply ID | --task ID)              the owner's message handled by Dori's reply or a task
@@ -92,6 +95,8 @@ export const toodoChatMain = async (
           return 3;
         }
       }
+      // The lead's own session file (inherited from omo) tells whether it read Toodo since the handled messages arrived.
+      const unread = sendToodoUnread(flow.config.stateDir, toodoRef(place), answered, process.env.PI_SESSION_FILE);
       const attachments: number[] = [];
       for (const p of files) attachments.push((await chat.upload({ name: basename(p), data: new Uint8Array(readFileSync(p)), contentType: Bun.file(p).type })).id);
       if (files.length && !answered.length && place.kind === "thread") {
@@ -105,6 +110,7 @@ export const toodoChatMain = async (
       }
       const sent = await chat.reply(place, text, answered, attachments);
       console.log(`SENT toodo:${sent.id} ${toodoRef(sent.place)}${attachments.length ? ` files=${sent.attachments.map((a) => a.id).join(",")}` : ""}`);
+      if (unread) console.error(unread);
       return 0;
     }
     case "ack": {
@@ -123,6 +129,7 @@ export const toodoChatMain = async (
       }));
       await chat.ack(pairs.map((p) => p.id));
       recordSeen(flow.config.stateDir, pairs.map((p) => toodoChatEventId(p.id)));
+      recordAcked(flow.config.stateDir, pairs.map((p) => toodoChatEventId(p.id)), flow.clock.now());
       try {
         for (const place of places.values()) await chat.typing(place, true);
       } catch { console.error("ACK_TYPING_FAILED toodo: the typing dots could not be set; the messages are acked"); }
