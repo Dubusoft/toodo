@@ -44,7 +44,6 @@ test("the auto report is built from the claim's verified facts: the task as its 
   const rendered = renderOwnerPost(autoReportPost(lane, claim, "passed", "Korean"), "Korean");
   expect(rendered).toBe([
     "로그인 버그: 수정안이 자동 검사를 통과했습니다. 아직 병합 전입니다.",
-    "오너 할 일: 없습니다",
     "자동 처리 할 일: 리뷰와 병합 조건이 맞으면 수퍼바이저가 병합합니다.",
     `결과 보기: ${PR1} ${PR9}`,
   ].join("\n"));

@@ -105,11 +105,10 @@ test("an unknown state is refused as STATE_UNKNOWN", () => {
   expect(codes(post({ state: { stage: "unknown", task: "unknown" } }))).toEqual(["STATE_UNKNOWN"]);
 });
 
-test("the rendered post opens with its conclusion, then the owner's and the next to-do lines, then the links (Korean)", () => {
+test("the rendered post opens with its conclusion, then the to-do lines that have a value, then the links (Korean)", () => {
   const title = renderOwnerPost(post({ subject: "로그인 버그", form: "title", next: { by: "auto", what: fixedNext("autoMerge", "Korean") } }), "Korean");
   expect(title.split("\n")).toEqual([
     "로그인 버그: 수정안이 자동 검사를 통과했습니다. 아직 병합 전입니다.",
-    "오너 할 일: 없습니다",
     "자동 처리 할 일: 리뷰와 병합 조건이 맞으면 수퍼바이저가 병합합니다.",
     "결과 보기: https://example.test/pull/1",
   ]);
@@ -118,36 +117,38 @@ test("the rendered post opens with its conclusion, then the owner's and the next
     "검색 결과 정렬을 고쳤습니다. 수정안이 자동 검사를 통과했습니다. 아직 병합 전입니다.",
     "검색 순서가 뒤집혀 있었습니다",
     "오너 할 일: 화면을 한 번 봐 주세요",
-    "담당 할 일: 없습니다",
+  ]);
+  expect(renderOwnerPost(post({ owner: null, next: null }), "Korean").split("\n")).toEqual([
+    "검색 결과 정렬을 고쳤습니다. 수정안이 자동 검사를 통과했습니다. 아직 병합 전입니다.",
+    "결과 보기: https://example.test/pull/1",
   ]);
   const many = renderOwnerPost(post({ links: ["https://e.test/1", "https://e.test/2", "https://e.test/3", "https://e.test/4"] }), "Korean");
   expect(many.split("\n").at(-1)).toBe("결과 보기: https://e.test/1 https://e.test/2 https://e.test/3 외 1건");
 });
 
-test("the rendered post in English uses the English labels and 'nothing' for empty slots", () => {
+test("the rendered post in English uses the English labels and leaves empty slots out", () => {
   const text = renderOwnerPost(post({ subject: "Search order", form: "title", next: null }), "English");
   expect(text.split("\n")).toEqual([
     "Search order: The fix passed its checks. Not merged yet.",
-    "Owner to do: nothing",
-    "Next to do: nothing",
     "See the result: https://example.test/pull/1",
   ]);
-  expect(renderOwnerPost(post({ subject: "Fixed the search order.", next: { by: "lead", what: "Check the task." } }), "English").split("\n").slice(0, 3)).toEqual([
+  expect(renderOwnerPost(post({ owner: "Look at the screen.", next: null }), "English").split("\n")).toContain("Owner to do: Look at the screen.");
+  expect(renderOwnerPost(post({ subject: "Fixed the search order.", next: { by: "lead", what: "Check the task." } }), "English").split("\n").slice(0, 2)).toEqual([
     "Fixed the search order. The fix passed its checks. Not merged yet.",
-    "Owner to do: nothing",
     "Lead to do: Check the task.",
   ]);
 });
 
-test("a merged post always says its deployment is not verified, whatever its task reads", () => {
-  for (const task of ["done", "unknown", "open"] as const) {
+test("a merged post says only that it merged, plus the exception when its task could not be read back", () => {
+  for (const task of ["done", "open"] as const) {
     const state: PostState = { stage: "merged", task };
-    expect(stateSentence(state, "Korean").startsWith("병합했습니다. 배포·반영은 확인하지 않았습니다.")).toBe(true);
-    expect(stateSentence(state, "English").startsWith("Merged. Deployment is not verified.")).toBe(true);
-    expect(renderOwnerPost(post({ state, subject: "Search order", form: "title" }), "English").split("\n")[0]).toContain("Deployment is not verified.");
+    expect(stateSentence(state, "Korean")).toBe("병합했습니다.");
+    expect(stateSentence(state, "Japanese")).toBe("マージしました。");
+    expect(stateSentence(state, "Chinese")).toBe("已合并。");
+    expect(stateSentence(state, "English")).toBe("Merged.");
   }
-  expect(stateSentence(MERGED, "Korean")).toBe("병합했습니다. 배포·반영은 확인하지 않았습니다. 작업을 완료로 기록했습니다.");
-  expect(stateSentence({ stage: "merged", task: "unknown" }, "English")).toBe("Merged. Deployment is not verified. The task's completion could not be read back.");
+  expect(stateSentence(MERGED, "Korean")).toBe("병합했습니다.");
+  expect(stateSentence({ stage: "merged", task: "unknown" }, "English")).toBe("Merged. The task's completion could not be read back.");
 });
 
 test("an open lane's state is read from its own records: working, paused, or claimed without a PR", async () => {
@@ -173,7 +174,7 @@ test("a summary renders as three labeled lines right after the first line, and a
     "결론: 목록이 최신순으로 나오는 것을 확인했습니다",
     ...without.slice(1),
   ]);
-  expect(without).toEqual(["검색 결과 정렬을 고쳤습니다. 수정안이 자동 검사를 통과했습니다. 아직 병합 전입니다.", "오너 할 일: 없습니다", "자동 처리 할 일: 검토가 끝나면 병합합니다", "결과 보기: https://example.test/pull/1"]);
+  expect(without).toEqual(["검색 결과 정렬을 고쳤습니다. 수정안이 자동 검사를 통과했습니다. 아직 병합 전입니다.", "자동 처리 할 일: 검토가 끝나면 병합합니다", "결과 보기: https://example.test/pull/1"]);
   expect(checkOwnerPost(post({ summary: SUMMARY }))).toEqual([]);
 });
 
