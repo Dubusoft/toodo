@@ -69,7 +69,7 @@ export const messageMain = async (args: string[], { flow: deps, die, flags, opt,
       break;
   }
   if (published.followUps > 0) {
-    console.log(`FOLLOW_UPS_OFFERED ${found.key} ${published.followUps}: open one card each with dori decision open --nonblocking --kind product${found.task !== undefined ? ` --task ${found.task}` : ""}`);
+    console.log(`FOLLOW_UPS_OFFERED ${found.key} ${published.followUps}: open one card each with dori decision open --nonblocking --follow-up --kind product${found.task !== undefined ? ` --task ${found.task}` : ""}`);
   }
   return 0;
 };

@@ -174,7 +174,7 @@ export const USAGE = `dori <command> [options]
                                        RESOLVED_NOT_NEEDED and records nothing
   decision open --question TEXT --option TEXT --option TEXT [...] --recommend N --reason TEXT --waiting TEXT
                 --kind 2fa|cost|product|secret|irreversible [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin]
-                [--nonblocking] [--from-event EVENT_ID]
+                [--nonblocking [--follow-up]] [--from-event EVENT_ID]
                                        lead-only: ask the owner one question with 2-9 numbered options, a recommendation and its
                                        reason as a Toodo card in the task's thread (else the asking Toodo thread, --thread or
                                        --lane's, else the Toodo chat's default room); with no task and neither --thread nor --lane
@@ -182,7 +182,9 @@ export const USAGE = `dori <command> [options]
                                        no thread;
                                        --task defaults to the lane's recorded task (the ap-<task>-<n> key number for older
                                        lanes); --nonblocking: work goes ahead on the
-                                       recommendation; --from-event resolves that decision event (DECISION_SOURCE_RESOLVED);
+                                       recommendation; --follow-up (with --nonblocking): a follow-up suggestion card the
+                                       supervisor never closes as stale (its task or lane ending); --from-event resolves that
+                                       decision event (DECISION_SOURCE_RESOLVED);
                                        --relay-to KEY: --lane KEY, and the close types --text into that lane;
                                        --kind is required; another kind, or a question asking the owner to log in (except 2fa),
                                        retry or run QA exits 2 DECISION_REFUSED;
