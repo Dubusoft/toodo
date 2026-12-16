@@ -91,9 +91,15 @@ const panelMachine = (runner: RunnerView): SupervisorMachine => {
   };
 };
 
-/** The panel's report of `lane`: its public status, else its last report's kind as a fixed text (owner-post.ts), else none. */
-const publicReport = (lane: Partial<Pick<StatusLane, "report" | "publicStatus">>, language: string | undefined): { report?: { kind: string; text: string; at: number } } => {
-  if (lane.publicStatus) return { report: { kind: lane.publicStatus.kind, text: lane.publicStatus.text, at: lane.publicStatus.at } };
+/**
+ * The panel's report of `lane`: its public status (with a result status's post state), else its last report's kind as
+ * a fixed text (owner-post.ts), else none.
+ */
+const publicReport = (
+  lane: Partial<Pick<StatusLane, "report" | "publicStatus">>, language: string | undefined,
+): { report?: { kind: string; text: string; at: number; state?: { stage: string; checks?: string } } } => {
+  const held = lane.publicStatus;
+  if (held) return { report: { kind: held.kind, text: held.text, at: held.at, ...(held.state ? { state: held.state } : {}) } };
   const kind = lane.report?.kind;
   if (!lane.report || (kind !== "progress" && kind !== "milestone" && kind !== "blocked" && kind !== "done")) return {};
   return { report: { kind, text: kindStatusText(kind, language), at: lane.report.at } };

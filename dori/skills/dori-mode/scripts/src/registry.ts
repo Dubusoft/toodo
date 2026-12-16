@@ -167,7 +167,11 @@ export type Lane = {
    * it (lane-toodo.ts). `kind` is the report kind that set it, or `result` for a published result post; `version` only
    * grows (the status line's version); `claimAt` is the claim a result post answered (null: none).
    */
-  readonly publicStatus?: { readonly text: string; readonly kind: string; readonly at: number; readonly version: number; readonly claimAt?: string | null };
+  readonly publicStatus?: {
+    readonly text: string; readonly kind: string; readonly at: number; readonly version: number; readonly claimAt?: string | null;
+    /** For a `result` status: the stage and checks of the post that set it, so a reader can word it in its language. */
+    readonly state?: { readonly stage: string; readonly checks?: string };
+  };
   /** Launched behind `laneSandbox.command` (every local `dori launch` that the sandbox fits, or `--sandbox`); recovery relaunches it the same way. */
   readonly sandbox?: true;
   /** The runner-config `grants` names the lane was launched with (`--grant`); recovery relaunches it with the same ones. */
