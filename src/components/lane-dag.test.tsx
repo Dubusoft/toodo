@@ -653,6 +653,40 @@ describe("LaneDag", () => {
     expect(pan().y).toBeCloseTo(before.y - 30);
   });
 
+  it("leaves nothing to scroll along an axis where the whole graph keeps to the view, closer to its edge than a fit's margin", () => {
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(600);
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(300);
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(600);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(300);
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(prefers-reduced-motion: reduce)",
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+    }));
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    render(<LaneDag dag={{ at: Date.now(), runs: [chain(2, 1)] }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Fit to view" }));
+    act(() => {
+      vi.advanceTimersToNextFrame();
+    });
+    const spacer = document.querySelector(".react-flow")!.parentElement!.parentElement!;
+    const viewport = document.querySelector<HTMLElement>(".react-flow__viewport")!;
+    const left = () => Number(/translate\((-?[\d.]+)px/.exec(viewport.style.transform)![1]);
+
+    // Pan the graph to 10 pixels from the view's left edge, short of the 25 pixel margin a fit leaves.
+    const fitted = left();
+    expect(fitted).toBeGreaterThan(10);
+    drag(document.querySelector(".react-flow__pane")!, 10 - fitted);
+
+    expect(left()).toBeCloseTo(10);
+    expect([spacer.style.width, spacer.style.minWidth]).toEqual(["0px", "calc(100% + 0px)"]);
+  });
+
   describe("in a 375 pixel panel", () => {
     // jsdom lays nothing out: give the panel the width of a phone.
     const narrow = () => vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(375);

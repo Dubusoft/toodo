@@ -1562,10 +1562,12 @@ function FitOnChange({
  * Where the panel's view is in its scroll range along one axis, `offset`, and how far from the range's start the graph
  * reaches, `reach`, in pixels, where React Flow draws the graph from `start` for `length` pixels in a view `view`
  * pixels long. The range spans the view and the graph with the margin a fit leaves around it, the view less the share a
- * fitted graph takes of it split between its two sides (`FIT_PADDING`), short of it by `FIT_SLACK`. A graph fitted or
- * zoomed out keeps to the view with its margin: the view is at the range's start, and the graph reaches no further.
+ * fitted graph takes of it split between its two sides (`FIT_PADDING`), short of it by `FIT_SLACK`. A graph that keeps
+ * to the view, fitted, zoomed out, or fitted but stopped at its least zoom short of that margin, has nothing to scroll:
+ * the range is the view, which is at its start, and the graph reaches no further.
  */
 function scrollAxis(start: number, length: number, view: number): { offset: number; reach: number } {
+  if (start >= 0 && start + length <= view) return { offset: 0, reach: 0 };
   const margin = (view - view / (1 + FIT_PADDING)) / 2 - FIT_SLACK;
   const offset = Math.max(0, margin - start);
   return { offset, reach: offset + start + length + margin };
