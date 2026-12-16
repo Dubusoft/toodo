@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { LANE_SUMMARY_NAME } from "../src/lane-files.ts";
 import { deriveLaneState } from "../src/lane-state.ts";
 import { laneSummary } from "../src/lane-toodo.ts";
-import { checkOwnerPost, type CheckContext, FOLLOW_UPS_MAX, fixedNext, parseLaneFollowUps, parseLaneSummary, type OwnerPost, type PostState, type ProblemCode, renderOwnerPost, stateSentence, SUMMARY_MAX } from "../src/owner-post.ts";
+import { checkOwnerPost, type CheckContext, claimProblems, FOLLOW_UPS_MAX, fixedNext, parseLaneFollowUps, parseLaneSummary, type OwnerPost, type PostState, type ProblemCode, renderOwnerPost, stateSentence, SUMMARY_MAX } from "../src/owner-post.ts";
 import type { Lane } from "../src/registry.ts";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
 
@@ -26,6 +26,22 @@ const codes = (p: OwnerPost, ctx: CheckContext = {}): ProblemCode[] => checkOwne
 
 test("a well-formed post passes the check", () => {
   expect(checkOwnerPost(post())).toEqual([]);
+});
+
+const CLAIMS = ["로그인 버그는 해결됐습니다", "수정 완료했습니다", "설정이 반영되었습니다", "서버는 정상입니다", "문제없습니다", "The login bug is fixed", "It is working normally", "운영에 배포했습니다", "ログインは修正しました", "问题已解决"];
+
+test("free text that claims work landed without evidence is an UNSUPPORTED_CLAIM", () => {
+  for (const text of CLAIMS) expect(claimProblems(text).map((p) => p.code)).toEqual(["UNSUPPORTED_CLAIM"]);
+});
+
+test("a task number, a PR or a pull link anywhere in the text supports the claim", () => {
+  for (const text of CLAIMS) {
+    for (const evidence of ["(#2679)", "(PR #1022)", "https://github.com/Dubusoft/toodo/pull/1022"]) expect(claimProblems(`${text} ${evidence}`)).toEqual([]);
+  }
+});
+
+test("hedged and plain texts are not claims", () => {
+  for (const text of ["수정됐는지 확인합니다", "배포해야 반영됩니다", "리뷰 지적 12건을 모두 반영했습니다", "아직 해결되지 않았습니다", "작업을 시작합니다"]) expect(claimProblems(text)).toEqual([]);
 });
 
 test("a missing subject is refused as EMPTY", () => {

@@ -4,8 +4,8 @@ import { guardText } from "./messenger/http.ts";
  * The owner post contract: every result and status text Dori shows the owner about a lane (its task thread's result
  * posts and status line, the status panel) is an OwnerPost, checked by checkOwnerPost and drawn by renderOwnerPost. The
  * state is never the writer's word: lane-state.ts derives it from the lane's records. A post that fails the check is
- * not shown; the writer gets the problems back. Plain conversation (an answer to an owner message) is free text and only
- * passes leakProblems.
+ * not shown; the writer gets the problems back. Plain conversation (an answer to an owner message) is free text and
+ * passes leakProblems and claimProblems.
  */
 
 /** The languages Dori writes fixed text in. */
@@ -78,7 +78,7 @@ export const MAX_LINKS = 3;
 
 export type ProblemCode =
   | "EMPTY" | "MULTILINE" | "TOO_LONG" | "ESCAPED" | "LABEL_FORGED" | "EXEC_DETAIL" | "URL_IN_TEXT" | "BAD_LINK" | "DEPLOY_CLAIM"
-  | "STATE_UNKNOWN" | "TOO_MANY";
+  | "STATE_UNKNOWN" | "TOO_MANY" | "UNSUPPORTED_CLAIM";
 export type Problem = { readonly slot: string; readonly code: ProblemCode; readonly detail: string };
 
 /** What the check knows about the lane beyond the text: its key (and other lane keys), and the commits its PRs name. */
@@ -149,6 +149,31 @@ const deployClaim = (text: string): string | undefined => {
     if (m) return m[0];
   }
   return undefined;
+};
+
+/** Clauses that say work is fixed, resolved or healthy (not a deployment: those are DEPLOYED). */
+const RESOLVED = [
+  /반영(?:됐|되었|\s*완료)/, /해결(?:됐|되었|했|\s*완료)/, /고쳤|고쳐졌/, /수정(?:됐|되었|\s*완료)/,
+  /정상(?:입니다|이에요)/, /정상(?:으로|적으로)\s*(?:동작|작동)/, /정상화(?:됐|되었)/, /문제(?:가)?\s?없습니다/,
+  /\bfixed\b/i, /\bresolved\b/i, /\bworking (?:now|again|normally)\b/i, /\bback to normal\b/i,
+  /解決しました|修正しました|反映されました|正常です/,
+  /已解决|已修复|已生效|正常了/,
+];
+/** Evidence a claim may cite anywhere in the text: a task number, a PR, or a GitHub pull link. */
+const EVIDENCE = [/#\d+/, /\bPR\s*#?\d+/i, /https:\/\/github\.com\/[^\s/]+\/[^\s/]+\/pull\/\d+/];
+
+/**
+ * The claim a free text makes that work landed (deployed, applied, resolved, fixed, working normally) while citing no
+ * evidence (a task number or a PR); a text with a hedged clause or with evidence anywhere has no problem.
+ */
+export const claimProblems = (text: string, slot = "text"): Problem[] => {
+  if (EVIDENCE.some((rule) => rule.test(text))) return [];
+  for (const clause of text.split(/[.。!?;,，、\n]/)) {
+    if (HEDGED.test(clause)) continue;
+    const m = [...DEPLOYED, ...RESOLVED].map((rule) => rule.exec(clause)).find(Boolean);
+    if (m) return [{ slot, code: "UNSUPPORTED_CLAIM", detail: `"${m[0]}" claims the work landed without evidence; name the completed task (#N) or the merged PR (PR #N or its link) that shows it, or say what was checked instead` }];
+  }
+  return [];
 };
 
 /** The summary lines' labels, by language: what was done, how, and the conclusion. */
