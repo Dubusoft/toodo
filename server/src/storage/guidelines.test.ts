@@ -30,6 +30,19 @@ test("Updating a guideline keeps its creation time", () => {
   expect(storage.getGuideline(lesson.id)).toEqual(updated);
 });
 
+test("A memory keeps its effect until one is given, and a rule is always unrated", () => {
+  const storage = memoryStorage();
+  const toodo = workspace(storage).id;
+  const lesson = storage.addGuideline({ workspaceId: toodo, kind: "memory", body: "Draft" });
+  expect(lesson.effect).toBe("unrated");
+  expect(storage.updateGuideline(lesson.id, "memory", "Draft", "harmful").effect).toBe("harmful");
+  expect(storage.updateGuideline(lesson.id, "memory", "Rewritten").effect).toBe("harmful");
+  expect(storage.updateGuideline(lesson.id, "memory", "Rewritten", "helped").effect).toBe("helped");
+  expect(storage.updateGuideline(lesson.id, "rule", "Run clippy").effect).toBe("unrated");
+  expect(storage.updateGuideline(lesson.id, "rule", "Run clippy", "helped").effect).toBe("unrated");
+  expect(storage.listGuidelines(toodo)).toEqual([storage.getGuideline(lesson.id)!]);
+});
+
 test("Missing guidelines and workspaces are reported", () => {
   const storage = memoryStorage();
   const toodo = workspace(storage).id;

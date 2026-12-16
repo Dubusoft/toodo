@@ -389,6 +389,9 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE chat_threads ADD COLUMN status_line_at INTEGER;
   ALTER TABLE chat_threads ADD COLUMN status_line_source TEXT;
   ALTER TABLE chat_threads ADD COLUMN status_line_version INTEGER;`,
+  // 80: how a guideline memory bore on the work, as an agent rated it; unrated until then, and always for a
+  // rule. Memories rated no_effect or harmful are no longer handed to agents with their tasks.
+  "ALTER TABLE workspace_guidelines ADD COLUMN effect TEXT NOT NULL DEFAULT 'unrated' CHECK (effect IN ('unrated', 'helped', 'no_effect', 'harmful'))",
 ];
 
 /** The schema version this server reads and writes. */

@@ -68,6 +68,7 @@ export function guideline(g: Guideline): B.Guideline {
     id: g.id,
     workspaceId: g.workspaceId,
     kind: g.kind,
+    effect: g.effect,
     body: g.body,
     createdAt: g.createdAt,
     updatedAt: g.updatedAt,

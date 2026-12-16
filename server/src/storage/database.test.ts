@@ -630,6 +630,25 @@ describe("schema creation and migrations", () => {
     }
   });
 
+  test("version 80 rates every guideline of a version 79 database unrated and allows only the known effects", () => {
+    const old = new Database(path, { create: true, strict: true });
+    initializeSchema(old, 0, MIGRATIONS.slice(0, 23));
+    expect(schemaVersion(old)).toBe(79);
+    old.run("INSERT INTO workspace_guidelines (id, workspace_id, kind, body, created_at, updated_at) VALUES (1, NULL, 'memory', 'CI is slow', 0, 0)");
+    old.close();
+
+    const db = openWriter(path);
+    try {
+      expect(schemaVersion(db)).toBe(SCHEMA_VERSION);
+      expect(db.query("SELECT id, effect FROM workspace_guidelines").all()).toEqual([{ id: 1, effect: "unrated" }]);
+      db.run("UPDATE workspace_guidelines SET effect = 'no_effect' WHERE id = 1");
+      expect(() => db.run("UPDATE workspace_guidelines SET effect = 'pending' WHERE id = 1")).toThrow("CHECK constraint failed");
+      expect(integrityCheck(db)).toEqual(["ok"]);
+    } finally {
+      db.close();
+    }
+  });
+
   test("a migration that leaves a dangling reference is rolled back", () => {
     const db = baseline();
     expect(() =>

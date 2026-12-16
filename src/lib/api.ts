@@ -910,11 +910,23 @@ export type Guideline = {
 	/**  The workspace it belongs to; `null` for a global guideline. */
 	workspaceId: WorkspaceId | null,
 	kind: GuidelineKind,
+	/**
+	 *  How the memory bore on the work, as an agent rated it; always `unrated` for a rule. A server
+	 *  older than effects leaves it out.
+	 */
+	effect?: GuidelineEffect,
 	/**  Markdown. */
 	body: string,
 	createdAt: Timestamp,
 	updatedAt: Timestamp,
 };
+
+/**
+ *  How a memory bore on the work it was handed with, as an agent rated it: `unrated` until
+ *  then, and always for a rule. A memory rated `no_effect` or `harmful` is no longer handed
+ *  to agents with their tasks.
+ */
+export type GuidelineEffect = "unrated" | "helped" | "no_effect" | "harmful";
 
 export type GuidelineId = number;
 
@@ -924,12 +936,17 @@ export type GuidelineId = number;
  */
 export type GuidelineKind = "rule" | "memory";
 
-/**  The new kind and body of a stored guideline. */
+/**  The new kind and body of a stored guideline, and its effect. */
 export type GuidelineUpdate = {
 	id: GuidelineId,
 	kind: GuidelineKind,
 	/**  Markdown, at most 4000 characters after trimming. */
 	body: string,
+	/**
+	 *  The memory's new effect; left out, the stored one stays. A rule is always `unrated`:
+	 *  any other effect on one is refused.
+	 */
+	effect?: GuidelineEffect,
 };
 
 /**

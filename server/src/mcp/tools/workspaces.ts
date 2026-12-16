@@ -5,7 +5,9 @@ import { CommandError, rejected } from "../../commands/errors.ts";
 import * as guidelines from "../../commands/guidelines.ts";
 import { guideline, workspace } from "../../commands/types.ts";
 import * as workspaces from "../../commands/workspaces.ts";
-import { guidelineId, taskId, workspaceId, type Guideline, type Task, type Workspace } from "../../domain/model.ts";
+import {
+  guidelineId, isPrunedGuideline, taskId, workspaceId, type Guideline, type Task, type Workspace,
+} from "../../domain/model.ts";
 import { StorageError } from "../../storage/errors.ts";
 import type { Storage } from "../../storage/storage.ts";
 import type * as R from "./requests.ts";
@@ -123,13 +125,18 @@ function workspaceGuideline(storage: Storage, id: number): Guideline {
 }
 
 /** The guidelines a task of the workspace follows, global ones included; the global ones
- * alone once the workspace is archived. */
+ * alone once the workspace is archived. Memories rated `no_effect` or `harmful` are left out:
+ * they stay in get_guidelines for review. */
 export function taskGuidelines(storage: Storage, workspace: number): B.Guideline[] {
+  return followedGuidelines(storage, workspace).filter((g) => !isPrunedGuideline(g)).map(guideline);
+}
+
+function followedGuidelines(storage: Storage, workspace: number): Guideline[] {
   try {
-    return storage.listEffectiveGuidelines(workspaceId(workspace)).map(guideline);
+    return storage.listEffectiveGuidelines(workspaceId(workspace));
   } catch (error) {
     if (error instanceof StorageError && error.failure.kind === "workspace_not_found") {
-      return storage.listGlobalGuidelines().map(guideline);
+      return storage.listGlobalGuidelines();
     }
     throw error;
   }
@@ -155,13 +162,14 @@ export function addGuideline(storage: Storage, request: ReturnType<typeof R.addG
   });
 }
 
-/** Changes the supplied kind and body of a guideline, keeping omitted values. */
+/** Changes the supplied kind, body, and effect of a guideline, keeping omitted values. */
 export function updateGuideline(storage: Storage, request: ReturnType<typeof R.updateGuideline>): B.Guideline {
   const current = workspaceGuideline(storage, request.id);
   return guidelines.updateGuideline(storage, {
     id: request.id,
     kind: request.kind ?? current.kind,
     body: request.body ?? current.body,
+    ...(request.effect === null ? {} : { effect: request.effect }),
   });
 }
 

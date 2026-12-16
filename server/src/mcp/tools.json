@@ -1182,7 +1182,7 @@
   },
   {
     "name": "get_guidelines",
-    "description": "Read guidelines. With {\"scope\": \"global\"}: the global guidelines, which the owner sets for every workspace; read them when you start. With {\"workspace_id\": 1}: every guideline a task of that workspace follows, global rules, the workspace's rules, global memories, then the workspace's memories, each by ascending id; global ones have workspaceId null. Rules are the owner's, which you must follow; memories are durable lessons and facts. start_task and get_task already include the guidelines a task follows. Send exactly one of scope and workspace_id. Returns {workspace: {id, name}, guidelines}, with workspace null for the global scope.",
+    "description": "Read guidelines. With {\"scope\": \"global\"}: the global guidelines, which the owner sets for every workspace; read them when you start. With {\"workspace_id\": 1}: every guideline a task of that workspace follows, global rules, the workspace's rules, global memories, then the workspace's memories, each by ascending id; global ones have workspaceId null. Rules are the owner's, which you must follow; memories are durable lessons and facts, each with the effect agents rated it (unrated, helped, no_effect, or harmful). start_task and get_task already include the guidelines a task follows, without the memories rated no_effect or harmful, which this lists so you can rewrite, re-rate, or remove them. Send exactly one of scope and workspace_id. Returns {workspace: {id, name}, guidelines}, with workspace null for the global scope.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1246,7 +1246,7 @@
   },
   {
     "name": "get_task",
-    "description": "Read one task with its whole history: description, refs, status timeline with the reasons given for starts, pauses, and completions, progress, decision, and blocker notes, completion note (the conclusion of a task done as not_adopted), pull request, and the tasks it depends on, that depend on it, and that are related to it (id, title, status). ready says whether it can start (or resume) now, and blockedBy which of the tasks it depends on keep it from that: not done yet, or done as not_adopted, which never unblocks it. Use it to learn what an earlier task decided, and follow its links with further get_task calls. guidelines lists the guidelines the task follows, the global ones and those of its workspace (only the global ones once it is archived): follow their rules and read their memories before working on the task. attachments lists the files attached to the task, such as the outputs of earlier work; read each with GET /mcp/attachments/<id> (same bearer token).",
+    "description": "Read one task with its whole history: description, refs, status timeline with the reasons given for starts, pauses, and completions, progress, decision, and blocker notes, completion note (the conclusion of a task done as not_adopted), pull request, and the tasks it depends on, that depend on it, and that are related to it (id, title, status). ready says whether it can start (or resume) now, and blockedBy which of the tasks it depends on keep it from that: not done yet, or done as not_adopted, which never unblocks it. Use it to learn what an earlier task decided, and follow its links with further get_task calls. guidelines lists the guidelines the task follows, the global ones and those of its workspace (only the global ones once it is archived), without memories rated no_effect or harmful: follow their rules and read their memories before working on the task. attachments lists the files attached to the task, such as the outputs of earlier work; read each with GET /mcp/attachments/<id> (same bearer token).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2386,7 +2386,7 @@
   },
   {
     "name": "start_task",
-    "description": "Record the start of a ready planned task: move it to in_progress, record reason in its status history, and append refs. Unfinished prerequisites must be completed with complete_task first. The reply is a receipt {id, status, ready, guidelines}, where guidelines are the global guidelines and those of the task's workspace (only the global ones once it is archived): follow their rules and read their memories before you work. Pass verbose true for the whole task with its guidelines instead.",
+    "description": "Record the start of a ready planned task: move it to in_progress, record reason in its status history, and append refs. Unfinished prerequisites must be completed with complete_task first. The reply is a receipt {id, status, ready, guidelines}, where guidelines are the global guidelines and those of the task's workspace (only the global ones once it is archived), without memories rated no_effect or harmful: follow their rules and read their memories before you work. Pass verbose true for the whole task with its guidelines instead.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2479,9 +2479,19 @@
   },
   {
     "name": "update_guideline",
-    "description": "Change the supplied kind and body of a guideline, keeping omitted values. Update a memory that became wrong or incomplete; do not rewrite a rule unless the user asks. A global guideline (workspaceId null) is refused: only the owner changes it, in Settings > Global guidelines of the Toodo app. Returns the guideline.",
+    "description": "Change the supplied kind, body, and effect of a guideline, keeping omitted values. Update a memory that became wrong or incomplete; do not rewrite a rule unless the user asks. When you finish a task, rate each memory that bore on the work with effect helped, no_effect, or harmful, e.g. {\"id\": 7, \"effect\": \"helped\"}; a memory rated no_effect or harmful is no longer handed to agents with tasks, so rewrite it (and rate it again) or remove it with remove_guideline. Rules are never rated: an effect other than unrated on a rule is refused. A global guideline (workspaceId null) is refused: only the owner changes it, in Settings > Global guidelines of the Toodo app. Returns the guideline.",
     "inputSchema": {
       "$defs": {
+        "GuidelineEffect": {
+          "description": "How a memory bore on the work it was handed with, as an agent rated it: `unrated` until\nthen, and always for a rule. A memory rated `no_effect` or `harmful` is no longer handed\nto agents with their tasks.",
+          "enum": [
+            "unrated",
+            "helped",
+            "no_effect",
+            "harmful"
+          ],
+          "type": "string"
+        },
         "GuidelineKind": {
           "description": "What a workspace guideline records: a `rule` the owner sets for agents to follow, or\na `memory`, a durable lesson or fact recorded for the workspace.",
           "enum": [
@@ -2501,6 +2511,18 @@
             "string",
             "null"
           ]
+        },
+        "effect": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GuidelineEffect"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The memory's new effect; unchanged when omitted, and unrated for a rule."
         },
         "id": {
           "description": "The guideline, as in get_guidelines.",

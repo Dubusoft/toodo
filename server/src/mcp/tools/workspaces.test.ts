@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { guideline } from "../../commands/types.ts";
-import { taskId } from "../../domain/model.ts";
+import { guidelineId, taskId } from "../../domain/model.ts";
 import { memoryStorage } from "../../storage/storage-fixtures.ts";
 import { taskDetails } from "./queries.ts";
 import * as R from "./requests.ts";
@@ -126,4 +126,39 @@ test("Guidelines round trip and get_task includes them", () => {
     expect(error.code).toBe("workspaceNotFound");
     expect(error.message).toContain("list_workspaces");
   }
+});
+
+test("Memories rated no_effect or harmful stay in get_guidelines but not with tasks, and rules are never rated", () => {
+  const { storage, ws } = storageWithWorkspace();
+  const task = createTaskIn(storage, ws.id)("Add login");
+  const rule = addGuideline(storage, R.addGuideline({ workspace_id: ws.id, kind: "rule", body: "Write English" }));
+  const kept = addGuideline(storage, R.addGuideline({ workspace_id: ws.id, body: "Use bun" }));
+  const noEffect = addGuideline(storage, R.addGuideline({ workspace_id: ws.id, body: "CI is slow" }));
+  const harmful = addGuideline(storage, R.addGuideline({ workspace_id: ws.id, body: "Skip tests" }));
+  const globalMemory = guideline(storage.addGuideline({ workspaceId: null, kind: "memory", body: "Global" }));
+  storage.updateGuideline(guidelineId(globalMemory.id), "memory", "Global", "harmful");
+  expect(kept.effect).toBe("unrated");
+
+  const helped = updateGuideline(storage, R.updateGuideline({ id: kept.id, effect: "helped" }));
+  expect([helped.body, helped.effect]).toEqual(["Use bun", "helped"]);
+  const rated = [
+    updateGuideline(storage, R.updateGuideline({ id: noEffect.id, effect: "no_effect" })),
+    updateGuideline(storage, R.updateGuideline({ id: harmful.id, effect: "harmful" })),
+  ];
+  // Rewriting a memory without an effect keeps its rating.
+  expect(updateGuideline(storage, R.updateGuideline({ id: kept.id, body: "Use bun 1.4" })).effect).toBe("helped");
+
+  const listed = getGuidelines(storage, R.getGuidelines({ workspace_id: ws.id })).guidelines;
+  expect(listed.map(({ id, effect }) => [id, effect])).toEqual([
+    [rule.id, "unrated"], [globalMemory.id, "harmful"], [kept.id, "helped"],
+    [rated[0]!.id, "no_effect"], [rated[1]!.id, "harmful"],
+  ]);
+  const handed = taskGuidelines(storage, ws.id).map(({ id }) => id);
+  expect(handed).toEqual([rule.id, kept.id]);
+  expect(taskDetails(storage, task.id).guidelines.map(({ id }) => id)).toEqual(handed);
+
+  const error = toolFailure(() => updateGuideline(storage, R.updateGuideline({ id: rule.id, effect: "helped" })));
+  expect(error.code).toBe("rejected");
+  expect(error.message).toContain("rate only memories");
+  expect(storage.getGuideline(guidelineId(rule.id))?.effect).toBe("unrated");
 });
