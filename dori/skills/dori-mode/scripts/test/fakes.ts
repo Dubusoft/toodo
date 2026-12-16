@@ -8,6 +8,7 @@ import type { LaneTaskWriter } from "../src/lane-toodo.ts";
 import type { TaskLaunch } from "../src/launch.ts";
 import type { ToodoWrite } from "../src/toodo-client.ts";
 import { Registry } from "../src/registry.ts";
+import { confirmTake, take, takeOutput } from "../src/inbox.ts";
 import type { Clock, Ran, Runner } from "../src/run.ts";
 import { Database } from "bun:sqlite";
 
@@ -209,6 +210,18 @@ export const withSqliteStore = (stateDir: string): void => {
 export const storePath = (stateDir: string): string => {
   withSqliteStore(stateDir);
   return join(stateDir, SQLITE_FILE);
+};
+
+/**
+ * A lead's `dori inbox take` followed by the `dori confirm take-<hex>` its last line names, so the receipt is published:
+ * the printed lines without the token (no INBOX_END line, INBOX_MORE without its token field).
+ */
+export const leadTake = (stateDir: string, options: Parameters<typeof take>[1]): string[] => {
+  const result = take(stateDir, options);
+  const { token } = result;
+  if (!token) return takeOutput(result);
+  confirmTake(stateDir, token);
+  return takeOutput(result).flatMap((line) => (line === `INBOX_END ${token}` ? [] : [line.replace(new RegExp(`^(INBOX_MORE \\d+ \\d+) ${token}$`), "$1")]));
 };
 
 export const withState = (root = tmpdir()): { dir: string; done: () => void } => {

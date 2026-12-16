@@ -17,11 +17,11 @@ export const inboxCommand: CliCommand = {
     try {
       const result = take(config.stateDir, { maxBytes, peek: parsed.values.peek === true, now: realClock.now(), session: process.env.PI_SESSION_ID });
       // What the last cold start carried over, finished lanes still owed to the owner and open decisions are listed every
-      // time, before the INBOX_MORE / INBOX_EMPTY sentinel.
+      // time, before the INBOX_MORE / INBOX_END / INBOX_EMPTY sentinel, which stays the very last line.
       const { takeReminders } = await import("../lane-outcomes.ts");
       const { opensObligation, takeDecisionReminders } = await import("../decision-obligations.ts");
       const lines = takeOutput(result, (line) => opensObligation(line, deps.tunables));
-      const sentinel = /^INBOX_(MORE|EMPTY)\b/.test(lines.at(-1) ?? "") ? lines.splice(-1) : [];
+      const sentinel = /^INBOX_(MORE|END|EMPTY)\b/.test(lines.at(-1) ?? "") ? lines.splice(-1) : [];
       const reminders = [...takeCarriedReminders(config.stateDir), ...takeReminders(config.stateDir), ...takeDecisionReminders(config.stateDir)];
       // Owner chat mixed with lane outcomes: one checklist line first, so answering the chat cannot hide the report owed.
       const checklist = checklistLine([...result.events.map((event) => `${event.id}\t${event.line}`), ...reminders]);

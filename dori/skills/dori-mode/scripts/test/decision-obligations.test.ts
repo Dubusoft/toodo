@@ -8,12 +8,11 @@ import {
   DEFAULT_RESOLVE_KINDS, isDecision, pendingResolved, recordResolved, RESOLVED_DIR, takeDecisionReminders,
 } from "../src/decision-obligations.ts";
 import { resolveEventPolicy } from "../src/event-policy.ts";
-import { take, takeOutput } from "../src/inbox.ts";
 import type { Runner } from "../src/run.ts";
 import { sessionDirFor } from "../src/session-id.ts";
 import { RETENTION, SCHEMA_VERSION, SQLITE_FILE, SqliteStore } from "../src/store.ts";
 import { Supervisor } from "../src/supervise.ts";
-import { depsFor, fakeClock, fakeRunner, newWorld, readJournal, withState, writeJournal } from "./fakes.ts";
+import { depsFor, fakeClock, fakeRunner, leadTake, newWorld, readJournal, withState, writeJournal } from "./fakes.ts";
 import { BUILT_IN, builtInTunables } from "../src/tunables.ts";
 
 const cleanups: (() => void)[] = [];
@@ -334,7 +333,7 @@ test("a decision taken but not resolved keeps an idle lead pushed (UNRESOLVED in
   supervisor.enqueue("wait:1", "WAIT_DONE ci green");
   await flush();
   expect(f.texts()).toHaveLength(1);
-  expect(takeOutput(take(f.state.dir, { maxBytes: 16_384, now: f.clock.now() }))).toEqual(["wait:1\tWAIT_DONE ci green"]);
+  expect(leadTake(f.state.dir, { maxBytes: 16_384, now: f.clock.now() })).toEqual(["wait:1\tWAIT_DONE ci green"]);
   await flush();
   expect(f.texts()).toHaveLength(1);
   // Taken, yet past resolveTimeoutMin it is pushed again with nothing untaken in the log.

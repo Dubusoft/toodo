@@ -5,11 +5,11 @@ import { Database } from "bun:sqlite";
 
 import { defaultConfig, deliveryConfigError, loadConfig } from "../src/config.ts";
 import {
-  checklistLine, EVENT_LOG, InboxError, readCursorFile, recordSeen, staleOwnerMessages, take, takeCursor, takeOutput, takesDir, writeCursorFile,
+  checklistLine, confirmTake, EVENT_LOG, InboxError, readCursorFile, recordSeen, staleOwnerMessages, take, takeCursor, takeOutput, takesDir, writeCursorFile,
 } from "../src/inbox.ts";
 import { SQLITE_FILE, SqliteStore } from "../src/store.ts";
 import { Supervisor } from "../src/supervise.ts";
-import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
+import { depsFor, fakeClock, leadTake, newWorld, withState } from "./fakes.ts";
 import { BUILT_IN } from "../src/tunables.ts";
 
 const cleanups: (() => void)[] = [];
@@ -29,7 +29,7 @@ const NOW = 1_800_000_000_000;
 test("send's stale guard shows the owner messages at the ref the lead has not seen, once, and a resend goes through", () => {
   const dir = state();
   log(dir, line("toodo-chat:7", "INBOUND toodo:channel/1 7 owner first"));
-  take(dir, { maxBytes: 16_384, now: NOW });
+  leadTake(dir, { maxBytes: 16_384, now: NOW });
   log(dir, line("toodo-chat:8", "INBOUND toodo:channel/1 8 owner go ahead")
     + line("toodo-chat:9", "INBOUND toodo:thread/4 9 owner elsewhere")
     + line("visitor:1", "VISITOR toodo:channel/1 10 someone hi")
@@ -52,18 +52,20 @@ test("send's stale guard counts acked and answered messages as seen, cuts the pr
   expect(staleOwnerMessages(fresh, "toodo:channel/1")).toEqual({ count: 0, lines: [] });
 });
 
-test("take prints from the cursor to the last complete line and its receipt covers exactly that; a second take is empty", () => {
+test("take prints from the cursor to the last complete line and its confirmed receipt covers exactly that; a second take is empty", () => {
   const dir = state();
   log(dir, line("a", "WAIT_DONE one") + line("b", "LANE_REPORT k question why?") + '{"id":"c","li');
   const first = take(dir, { maxBytes: 16_384, now: NOW });
-  expect(takeOutput(first)).toEqual(["a\tWAIT_DONE one", "b\tLANE_REPORT k question why?"]);
+  expect(takeOutput(first)).toEqual(["a\tWAIT_DONE one", "b\tLANE_REPORT k question why?", `INBOX_END ${first.token}`]);
   expect(first.offset).toBe(Buffer.byteLength(line("a", "WAIT_DONE one") + line("b", "LANE_REPORT k question why?")));
+  expect(receipts(dir)).toHaveLength(0);
+  confirmTake(dir, first.token ?? "");
   expect(receipts(dir)).toHaveLength(1);
   expect(takeOutput(take(dir, { maxBytes: 16_384, now: NOW }))).toEqual(["INBOX_EMPTY"]);
   expect(receipts(dir)).toHaveLength(1);
   // The partial line completes: the next take prints it alone.
   log(dir, 'ne":"WAIT_DONE three"}\n');
-  expect(takeOutput(take(dir, { maxBytes: 16_384, now: NOW }))).toEqual(["c\tWAIT_DONE three"]);
+  expect(leadTake(dir, { maxBytes: 16_384, now: NOW })).toEqual(["c\tWAIT_DONE three"]);
 });
 
 test("a backlog past --max-bytes prints whole lines then INBOX_MORE, the receipt covers only those, and one oversized line goes alone", () => {
@@ -72,10 +74,11 @@ test("a backlog past --max-bytes prints whole lines then INBOX_MORE, the receipt
   log(dir, lines.join(""));
   const size = Buffer.byteLength(lines[0] ?? "");
   const first = take(dir, { maxBytes: size + 10, now: NOW });
-  expect(takeOutput(first)).toEqual([`a\t${"x".repeat(40)}`, `INBOX_MORE 2 ${2 * size}`]);
+  expect(takeOutput(first)).toEqual([`a\t${"x".repeat(40)}`, `INBOX_MORE 2 ${2 * size} ${first.token}`]);
   expect(first.offset).toBe(size);
-  expect(takeOutput(take(dir, { maxBytes: 5, now: NOW }))).toEqual([`b\t${"y".repeat(40)}`, `INBOX_MORE 1 ${size}`]);
-  expect(takeOutput(take(dir, { maxBytes: 16_384, now: NOW }))).toEqual([`c\t${"z".repeat(40)}`]);
+  confirmTake(dir, first.token ?? "");
+  expect(leadTake(dir, { maxBytes: 5, now: NOW })).toEqual([`b\t${"y".repeat(40)}`, `INBOX_MORE 1 ${size}`]);
+  expect(leadTake(dir, { maxBytes: 16_384, now: NOW })).toEqual([`c\t${"z".repeat(40)}`]);
 });
 
 test("--peek prints without a receipt, and without a published cursor take refuses instead of printing the whole log", () => {
@@ -111,6 +114,7 @@ test("the supervisor consumes take receipts in every mode: cursor file first, th
   await supervisor.flush();
   expect(readCursorFile(s.dir)).toBe(0);
   const taken = take(s.dir, { maxBytes: 16_384, now: NOW });
+  confirmTake(s.dir, taken.token ?? "");
   await supervisor.reportTick();
   expect(readCursorFile(s.dir)).toBe(taken.offset);
   expect(receipts(s.dir)).toEqual([]);
@@ -173,9 +177,11 @@ test("take groups lines under lane headers in first-seen order, lines without me
     "## other",
     "n\tWAIT_DONE no meta",
     "m\tWAIT_DONE also none",
+    `INBOX_END ${result.token}`,
   ]);
   // Grouping is output only: the receipt covers every printed line in log order, and the cursor moves past all of them.
   expect(result.events.map((e) => e.id)).toEqual(["a", "n", "b", "c", "d", "m"]);
+  confirmTake(dir, result.token ?? "");
   expect(receipts(dir)).toHaveLength(1);
   expect(takeOutput(take(dir, { maxBytes: 16_384, now: NOW }))).toEqual(["INBOX_EMPTY"]);
 });
@@ -217,6 +223,7 @@ test("take prints owner messages first, before lane groups and ## other, without
     "a\tLANE_REPORT alpha question one?",
     "## other",
     "n\tWAIT_DONE no meta",
+    `INBOX_END ${result.token}`,
   ]);
   expect(result.events.map((e) => e.id)).toEqual(["a", "n", "toodo:chat:2", "toodo:chat:3"]);
 });
@@ -234,6 +241,7 @@ test("sticky notes follow the owner chat under ## memo, and the checklist counts
     "toodo-sticky:3\t[resolve] STICKY_NOTE #3 workspace=none owner fix the login page",
     "## lane alpha",
     "a\tLANE_DONE_CLAIMED alpha ok",
+    `INBOX_END ${result.token}`,
   ]);
   expect(checklistLine(result.events.map((e) => `${e.id}\t${e.line}`))).toBe(
     "checklist:a\tCHECKLIST this batch owes: reply to 1 owner message(s); report lane alpha (dori reported <key> --text SUBJECT --owner ... --next ...)",
