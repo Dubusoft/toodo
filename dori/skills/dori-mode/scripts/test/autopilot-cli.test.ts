@@ -184,6 +184,7 @@ const harness = (
     }),
     openLanes: async () => openLanes,
     laneTasks: async () => new Map(),
+    blockingDecisionTasks: () => new Set<number>(),
     quota: async () => { probes.quota++; return quota; },
     hosts: async (asked) => { probes.host++; return machines ? machines(asked) : { defaultMachine: "local", machines: new Map([["local", host]]), targets: new Map() }; },
     lock,

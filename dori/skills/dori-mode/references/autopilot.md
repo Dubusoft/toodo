@@ -130,6 +130,7 @@ HOLD is temporary; the next tick judges again:
 | `quota-over-threshold` | Every readable account of that provider is spent: its 5h or 7d window is at 100%. One account with room is enough, since omo moves a lane off an account that hits its limit. When an account is spent, the candidates header names it and the ones with room (`quota-over: default (100%) quota-room: account-2 (40%)`, JSON `quotaOver` / `quotaRoom`). |
 | `host-hold` | `dori can-launch` holds every machine the task may launch on. |
 | `no-slot` | The task would launch, but the free slots of the machines it may launch on went to tasks ahead of it. |
+| `decision-open` | The task has a blocking owner decision (a question or request, `dori decision list`) still waiting on the owner: not closed, and no direct answer queued or acked. It launches on the tick after the decision closes or its direct answer is queued; the ledger is unchanged. |
 
 ## Quota reads
 

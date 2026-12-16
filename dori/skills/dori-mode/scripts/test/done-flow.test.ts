@@ -19,6 +19,7 @@ import { sendVerified } from "../src/panes.ts";
 import { type Lane, Registry, statusOf, takeoverReleased, withStatus } from "../src/registry.ts";
 import { LAUNCH_ACTION, ledgerRows, ledgerState } from "../src/autopilot.ts";
 import { openOperations, plan, settleOperation } from "../src/operations.ts";
+import { type OwnerDecision, updateDecisions } from "../src/decision-store.ts";
 import { depsFor, fakeClock, fakeLaneTaskWriter, newWorld, sent, withState, type World, WT, withSqliteStore } from "./fakes.ts";
 
 const T0 = Date.parse("2026-01-01T12:00:00.000Z");
@@ -255,6 +256,60 @@ test("a second done with the same evidence keeps the first claim: one LANE_DONE_
   // New evidence is a new claim, announced again.
   await claimDone(at(T0 + 4 * MIN), lane, "merged acme/app#1 def456");
   expect(await watchTick(at(T0 + 4 * MIN))).toEqual(["LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1 def456 | verified: pr=none sig=ok"]);
+});
+
+/** Puts owner decision `d` (an open blocking question of demo-lane unless it says otherwise) in the state dir's store. */
+const seedDecision = (d: Partial<OwnerDecision> & { readonly id: string }): void => {
+  const decision = { state: "open", lane: lane.key, source: "lane", channel: "chat:team/123", openedAt: T0, question: "Which base?", options: ["main", "dev"], recommend: 1, reason: "main is current", waiting: "the PR", blocking: true, ...d } as OwnerDecision;
+  updateDecisions(state.dir, (f) => ({ file: { nextSeq: f.nextSeq + 1, decisions: [...f.decisions.filter((x) => x.id !== d.id), decision] }, result: undefined }));
+};
+
+test("a done claim is refused while a blocking owner decision of the lane waits: nothing is recorded and the lane hears why", async () => {
+  livePane();
+  seedDecision({ id: "d1" });
+  seedDecision({ id: "d2", kind: "request" });
+  seedDecision({ id: "d3", lane: "other-lane" });
+  const refused = "LANE_DONE_NOT_CLAIMED demo-lane: blocking owner decision d1 d2 still waits on the owner; wait for its answer ([dori] Owner answered <id> ...), run the report ack it names, act on it, then claim done again";
+  expect(await claimDone(at(T0), lane, "merged acme/app#1 abc123")).toBe(refused);
+  const after = await at(T0).registry.read(lane.key);
+  expect(after && statusOf(after)).not.toBe("done-claimed");
+  expect(after?.claim).toBeUndefined();
+  expect(world.ops.filter((e) => e.op === "notify")).toEqual([]);
+  expect(sent(world)).toEqual([`[LEAD] done claim not recorded: ${refused}. Confirm you got this message: dori report ack claim-demo-lane-${T0}`]);
+  expect(await watchTick(at(T0))).toEqual([]);
+});
+
+test("a non-blocking open owner decision of the lane does not hold its done claim", async () => {
+  seedDecision({ id: "d1", blocking: false });
+  expect(await claimDone(at(T0), lane, "merged acme/app#1")).toBe("LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1");
+});
+
+test("once the blocking decision closes, or a direct answer to it is queued, the same done claim is recorded", async () => {
+  seedDecision({ id: "d1" });
+  expect(await claimDone(at(T0), lane, "merged acme/app#1")).toStartWith("LANE_DONE_NOT_CLAIMED demo-lane: blocking owner decision d1 ");
+  seedDecision({ id: "d1", revisions: [{ rev: 1, choice: 1, channel: "chat:team/123", message: "m1", edit: 0, hash: "h", target: { lane: lane.key, runner: "local", generation: 0 }, at: T0, delivery: { id: "decision-d1-r1", state: "queued", updatedAt: T0 } }] });
+  expect(await claimDone(at(T0 + MIN), lane, "merged acme/app#1")).toBe("LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1");
+  await objectDone(at(T0 + 2 * MIN), (await at(T0).registry.read(lane.key)) ?? lane, ["tests red"]);
+  seedDecision({ id: "d2" });
+  expect(await claimDone(at(T0 + 3 * MIN), lane, "merged acme/app#1")).toStartWith("LANE_DONE_NOT_CLAIMED demo-lane: blocking owner decision d2 ");
+  seedDecision({ id: "d2", state: "closed", closedAt: T0 + 3 * MIN });
+  expect(await claimDone(at(T0 + 4 * MIN), lane, "merged acme/app#1")).toBe("LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1");
+});
+
+test("a blocking decision the lane opens after its claim withdraws the claim at the settle; once it closes the next claim closes the lane", async () => {
+  livePane();
+  await claimDone(at(T0), lane, "merged acme/app#1 abc123");
+  expect(await watchTick(at(T0))).toEqual(["LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1 abc123 | verified: pr=none sig=ok"]);
+  seedDecision({ id: "d1", openedAt: T0 + MIN });
+  expect(await watchTick(at(T0 + 5 * MIN + 1))).toEqual(["LANE_NOT_DONE demo-lane blocking owner decision d1 still waits on the owner; once its answer reaches you ([dori] Owner answered <id> ...) and you acted on it, claim done again"]);
+  expect(closedVia()).toEqual([]);
+  const objected = await at(T0).registry.read(lane.key);
+  expect(objected && statusOf(objected)).toBe("not-done");
+  seedDecision({ id: "d1", openedAt: T0 + MIN, state: "closed", closedAt: T0 + 6 * MIN });
+  expect(await claimDone(at(T0 + 6 * MIN), lane, "merged acme/app#1 abc123")).toStartWith("LANE_DONE_CLAIMED demo-lane");
+  expect(await watchTick(at(T0 + 6 * MIN))).toEqual(["LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1 abc123 | verified: pr=none sig=ok"]);
+  expect((await watchTick(at(T0 + 11 * MIN + 1)))[0]).toBe("LANE_CLOSED demo-lane closed seen-claim");
+  expect(closedVia()).toEqual(["demo-lane"]);
 });
 
 test("after an objection the same evidence claims again", async () => {

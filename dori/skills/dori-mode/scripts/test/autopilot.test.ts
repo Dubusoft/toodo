@@ -31,7 +31,7 @@ const merged = (id: number, over: Partial<ToodoTask> = {}): ToodoTask => task(id
 
 const ctx = (tasks: readonly ToodoTask[], over: Partial<JudgeContext> = {}): JudgeContext => ({
   tasks: new Map(tasks.map((t) => [t.id, t])), ledger: [], openLanes: new Set(), laneTasks: new Map(), quota: { readable: true, accounts: [{ name: "default", maxUsedPct: 10 }] },
-  hosts: singleHost({ ok: true }), config: DEFAULT_AUTOPILOT, ...over,
+  hosts: singleHost({ ok: true }), config: DEFAULT_AUTOPILOT, blockingDecisionTasks: new Set(), ...over,
 });
 
 const attempt = (taskId: number, n: number, state: OperationState, laneKey = `lane-${taskId}-${n}`): Operation => ({
@@ -419,4 +419,13 @@ test("parseAutopilotConfig throws TypeError naming the key on an invalid value o
     expect(() => parseAutopilotConfig(raw)).toThrow(TypeError);
     expect(() => parseAutopilotConfig(raw)).toThrow(message);
   }
+});
+
+// Pending blocking owner decisions
+
+test("a task with a pending blocking owner decision holds decision-open, and launches once none is left", () => {
+  const t = task(13);
+  expect(outcome(ctx([t], { blockingDecisionTasks: new Set([13]) }), 13)).toEqual(["HOLD", ["decision-open"]]);
+  expect(outcome(ctx([t], { blockingDecisionTasks: new Set([14]) }), 13)).toEqual(["LAUNCH", []]);
+  expect(outcome(ctx([t]), 13)).toEqual(["LAUNCH", []]);
 });

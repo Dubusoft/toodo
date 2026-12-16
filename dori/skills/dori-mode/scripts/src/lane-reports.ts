@@ -171,6 +171,7 @@ export const routeReports = async (
       const lane = await deps.registry.read(report.lane);
       let route: ReportRoute;
       let eventId: string | undefined;
+      let notClaimed = false;
       const stale = lane && report.generation !== UNFENCED_GENERATION && report.generation < laneGeneration(lane);
       const late = !lane || statusOf(lane) === "closed" || stale;
       const conversation = lane?.conversation === "c";
@@ -206,8 +207,10 @@ export const routeReports = async (
         route = "decision";
       } else if (report.kind === "done") {
         if (lane.fileRun && !report.fileReceipt) throw new LaneFileError("LANE_REPORT_FILES_MISSING", lane.key, "this managed lane's done report has no file snapshot; claim done again through its runner");
-        await claimDone(deps, lane, oneLine(report.evidence ?? report.text), report.fileReceipt, report.text);
-        const claim = (await deps.registry.read(report.lane))?.claim;
+        // A claim refused (a closed lane, or a blocking owner decision still open; claimDone tells the lane why) records
+        // nothing: no claim event and no done status.
+        notClaimed = (await claimDone(deps, lane, oneLine(report.evidence ?? report.text), report.fileReceipt, report.text)).startsWith("LANE_DONE_NOT_CLAIMED ");
+        const claim = notClaimed ? undefined : (await deps.registry.read(report.lane))?.claim;
         // done-flow.ts claimEventId's format, spelled here: test/cli-sync-watch.test.ts mocks done-flow with a fixed export list.
         if (claim) eventId = `done-claim:${report.lane}:${claim.id ?? claim.at}`;
         route = "claim";
@@ -221,7 +224,7 @@ export const routeReports = async (
         route = "journal";
       }
       // A lane's progress, milestones, blockers and done claim set its public status to a fixed text: never its words.
-      if (lane && route !== "late") queueStatus(pendingStatuses, lane, report);
+      if (lane && route !== "late" && !notClaimed) queueStatus(pendingStatuses, lane, report);
       // A milestone also lands on the task as a progress note, when the task can show it.
       if (lane && route !== "late" && report.kind === "milestone" && !checkNote(report.text, { laneKeys: [lane.key] }).length) await recordLaneMilestone(deps, lane, report.text);
       // A routed report is the lane being heard, like a thread reply: freshness neither nudges it nor raises NO-PROGRESS.

@@ -20,7 +20,7 @@ The supervisor turns that row into the same claim within a few seconds. `dori cl
 dori claim-done <your-lane-key> --evidence "<PR link and head SHA, closed issue, version, links>"
 ```
 
-The key is in your brief's lane footer. With `claim-done`, if you leave it out, the lane registered for your pane is used. Running `claim-done` (or `report done`) again with the same evidence while the claim stands prints `LANE_DONE_ALREADY_CLAIMED <key> <at> <evidence>` and doesn't wake the Dori again; new evidence, or a claim after an objection, is a new claim. A session that recovery replaced gets `LANE_STALE_SESSION` from `claim-done` and `report`: only the session in the lane's registered pane may report.
+The key is in your brief's lane footer. With `claim-done`, if you leave it out, the lane registered for your pane is used. Running `claim-done` (or `report done`) again with the same evidence while the claim stands prints `LANE_DONE_ALREADY_CLAIMED <key> <at> <evidence>` and doesn't wake the Dori again; new evidence, or a claim after an objection, is a new claim. A session that recovery replaced gets `LANE_STALE_SESSION` from `claim-done` and `report`: only the session in the lane's registered pane may report. While a blocking question or request of your lane still waits on the owner (not closed, and no direct answer queued or acked), a claim records nothing and answers `LANE_DONE_NOT_CLAIMED <key>: blocking owner decision <ids> ...` (a `report done` hears it as a `[LEAD] done claim not recorded` line), and one opened after your claim withdraws it at the settle as `[LEAD] not done`: wait for the answer, run the `dori report ack` it names, act on it, then claim again; a non-blocking ask never holds a claim.
 
 ## Reporting before done
 
