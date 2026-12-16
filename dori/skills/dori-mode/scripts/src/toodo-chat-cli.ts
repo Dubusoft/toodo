@@ -29,6 +29,29 @@ const notePromise = (flow: FlowDeps, text: string, place: string, message: numbe
 };
 
 /**
+ * The read receipt on owner messages (`dori ack`, and `dori inbox take` for the ones it prints): acks them in Toodo,
+ * records them seen, acked and awaiting a reply, shows the typing dots once per place, and prints `ACKED <ref> <id>`
+ * for each. Throws when Toodo refuses the ack; then nothing is recorded.
+ */
+export const ackOwnerMessages = async (
+  flow: Pick<FlowDeps, "config" | "clock">, chat: ToodoChat, pairs: readonly { readonly ref: string; readonly id: number }[],
+): Promise<void> => {
+  // The dots show where the acked messages are, once per place.
+  const places = new Map(pairs.map((p) => {
+    const place = parseToodoRef(p.ref);
+    return [toodoRef(place), place] as const;
+  }));
+  await chat.ack(pairs.map((p) => p.id));
+  recordSeen(flow.config.stateDir, pairs.map((p) => toodoChatEventId(p.id)));
+  recordAcked(flow.config.stateDir, pairs.map((p) => toodoChatEventId(p.id)), flow.clock.now());
+  recordAwaitingReply(flow.config.stateDir, pairs.map((p) => ({ ref: toodoRef(parseToodoRef(p.ref)), id: p.id })), flow.clock.now());
+  try {
+    for (const place of places.values()) await chat.typing(place, true);
+  } catch { console.error("ACK_TYPING_FAILED toodo: the typing dots could not be set; the messages are acked"); }
+  for (const p of pairs) console.log(`ACKED ${p.ref} ${p.id}`);
+};
+
+/**
  * `dori send|ack|handled|typing` on the Toodo chat, through toodo-server's MCP chat tools with the `mcp-token`:
  *   send toodo --to REF --text TEXT [--handles ID,...] [--file PATH ...] [--force]
  *                                                        Dori's message at REF with the files attached (up to 10; then
@@ -165,19 +188,7 @@ export const toodoChatMain = async (
         if (!isToodoRef(ref)) die(usage);
         pairs.push({ ref, id: ids([rest[i + 1] ?? ""], die, usage)[0] ?? die(usage) });
       }
-      // The dots show where the acked messages are, once per place.
-      const places = new Map(pairs.map((p) => {
-        const place = parseToodoRef(p.ref);
-        return [toodoRef(place), place] as const;
-      }));
-      await chat.ack(pairs.map((p) => p.id));
-      recordSeen(flow.config.stateDir, pairs.map((p) => toodoChatEventId(p.id)));
-      recordAcked(flow.config.stateDir, pairs.map((p) => toodoChatEventId(p.id)), flow.clock.now());
-      recordAwaitingReply(flow.config.stateDir, pairs.map((p) => ({ ref: toodoRef(parseToodoRef(p.ref)), id: p.id })), flow.clock.now());
-      try {
-        for (const place of places.values()) await chat.typing(place, true);
-      } catch { console.error("ACK_TYPING_FAILED toodo: the typing dots could not be set; the messages are acked"); }
-      for (const p of pairs) console.log(`ACKED ${p.ref} ${p.id}`);
+      await ackOwnerMessages(flow, chat, pairs);
       return 0;
     }
     case "handled": {
