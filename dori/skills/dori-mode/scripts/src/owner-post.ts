@@ -55,9 +55,9 @@ export type OwnerPost = {
   readonly reason?: string;
   /** https links, shown after the text (at most MAX_LINKS, then "and N more"). */
   readonly links: readonly string[];
-  /** What the owner must do; null is "nothing". */
+  /** What the owner must do; null is nothing, and the post shows no owner to-do line. */
   readonly owner: string | null;
-  /** What happens next and who does it; null is "nothing". */
+  /** What happens next and who does it; null is nothing, and the post shows no next to-do line. */
   readonly next: { readonly by: NextBy; readonly what: string } | null;
   /** What was done, how, and the conclusion: shown right after the first line, each on its own labeled line. */
   readonly summary?: PostSummary;
@@ -216,14 +216,12 @@ export const problemText = (problems: readonly Problem[]): string => problems.ma
 type Sentences = {
   readonly stage: Readonly<Record<Exclude<Stage, "pr-open">, string>>;
   readonly pr: Readonly<Record<Checks, string>>;
-  readonly taskDone: string;
   readonly taskUnknown: string;
   readonly openPr: string;
   readonly reportAttached: string;
   readonly owner: string;
-  readonly by: Readonly<Record<NextBy | "none", string>>;
+  readonly by: Readonly<Record<NextBy, string>>;
   readonly todo: (who: string, what: string) => string;
-  readonly none: string;
   readonly links: string;
   readonly more: (n: number) => string;
   readonly kinds: Readonly<Record<StatusKind, string>>;
@@ -236,57 +234,57 @@ const SENTENCES: Readonly<Record<Language, Sentences>> = {
   ko: {
     stage: {
       working: "작업 중입니다.", paused: "잠시 멈췄습니다.", claimed: "완료 확인 중입니다.",
-      merged: "병합했습니다. 배포·반영은 확인하지 않았습니다.", report: "조사를 마쳤습니다.",
+      merged: "병합했습니다.", report: "조사를 마쳤습니다.",
       "review-failed": "검토 결과가 통과하지 못했습니다.", "not-adopted": "채택하지 않기로 했습니다.", cancelled: "작업을 취소했습니다.",
       unknown: "상태를 확인하지 못했습니다.",
     },
     pr: { pending: "수정안을 올렸고 자동 검사 중입니다. 아직 병합 전입니다.", passed: "수정안이 자동 검사를 통과했습니다. 아직 병합 전입니다.", failed: "수정안의 자동 검사가 실패했습니다." },
-    taskDone: "작업을 완료로 기록했습니다.", taskUnknown: "작업 완료 기록은 확인하지 못했습니다.",
+    taskUnknown: "작업 완료 기록은 확인하지 못했습니다.",
     openPr: "수정안은 닫히지 않은 채 남아 있습니다.", reportAttached: "보고서는 작업의 첨부에 있습니다.",
-    owner: "오너", by: { lead: "리드", lane: "작업 담당", auto: "자동 처리", none: "담당" },
-    todo: (who, what) => `${who} 할 일: ${what}`, none: "없습니다", links: "결과 보기", more: (n) => `외 ${n}건`,
+    owner: "오너", by: { lead: "리드", lane: "작업 담당", auto: "자동 처리" },
+    todo: (who, what) => `${who} 할 일: ${what}`, links: "결과 보기", more: (n) => `외 ${n}건`,
     kinds: { progress: "작업 중", milestone: "진행 단계 갱신", blocked: "리드 확인 중", done: "완료 확인 대기" },
   },
   ja: {
     stage: {
       working: "作業中です。", paused: "一時停止しています。", claimed: "完了を確認しています。",
-      merged: "マージしました。デプロイ・反映はまだ確認していません。", report: "調査を終えました。",
+      merged: "マージしました。", report: "調査を終えました。",
       "review-failed": "レビューは通りませんでした。", "not-adopted": "採用しないことにしました。", cancelled: "作業を取り消しました。",
       unknown: "状態を確認できませんでした。",
     },
     pr: { pending: "修正案を出し、自動チェック中です。まだマージしていません。", passed: "修正案は自動チェックを通りました。まだマージしていません。", failed: "修正案の自動チェックが失敗しました。" },
-    taskDone: "タスクを完了として記録しました。", taskUnknown: "タスクの完了記録は確認できませんでした。",
+    taskUnknown: "タスクの完了記録は確認できませんでした。",
     openPr: "修正案は閉じられずに残っています。", reportAttached: "報告書はタスクに添付されています。",
-    owner: "オーナー", by: { lead: "リード", lane: "担当", auto: "自動処理", none: "担当" },
-    todo: (who, what) => `${who}のやること: ${what}`, none: "ありません", links: "結果を見る", more: (n) => `ほか${n}件`,
+    owner: "オーナー", by: { lead: "リード", lane: "担当", auto: "自動処理" },
+    todo: (who, what) => `${who}のやること: ${what}`, links: "結果を見る", more: (n) => `ほか${n}件`,
     kinds: { progress: "作業中", milestone: "進捗を更新", blocked: "リードが確認中", done: "完了確認待ち" },
   },
   zh: {
     stage: {
       working: "正在进行。", paused: "已暂停。", claimed: "正在确认完成。",
-      merged: "已合并。尚未确认部署或上线。", report: "调查已完成。",
+      merged: "已合并。", report: "调查已完成。",
       "review-failed": "审查未通过。", "not-adopted": "决定不采纳。", cancelled: "工作已取消。",
       unknown: "无法确认状态。",
     },
     pr: { pending: "已提交修改，自动检查进行中。尚未合并。", passed: "修改已通过自动检查。尚未合并。", failed: "修改的自动检查失败了。" },
-    taskDone: "任务已记录为完成。", taskUnknown: "无法确认任务的完成记录。",
+    taskUnknown: "无法确认任务的完成记录。",
     openPr: "修改仍处于打开状态。", reportAttached: "报告附在任务中。",
-    owner: "所有者", by: { lead: "负责人", lane: "执行者", auto: "自动处理", none: "负责人" },
-    todo: (who, what) => `${who}待办: ${what}`, none: "无", links: "查看结果", more: (n) => `等${n}项`,
+    owner: "所有者", by: { lead: "负责人", lane: "执行者", auto: "自动处理" },
+    todo: (who, what) => `${who}待办: ${what}`, links: "查看结果", more: (n) => `等${n}项`,
     kinds: { progress: "进行中", milestone: "进度已更新", blocked: "负责人确认中", done: "等待完成确认" },
   },
   en: {
     stage: {
       working: "Work is in progress.", paused: "It is paused.", claimed: "Completion is being checked.",
-      merged: "Merged. Deployment is not verified.", report: "The investigation is finished.",
+      merged: "Merged.", report: "The investigation is finished.",
       "review-failed": "The review did not pass.", "not-adopted": "It was not adopted.", cancelled: "The work was cancelled.",
       unknown: "Its state could not be read.",
     },
     pr: { pending: "The fix is up and its checks are running. Not merged yet.", passed: "The fix passed its checks. Not merged yet.", failed: "The fix failed its checks." },
-    taskDone: "The task is recorded done.", taskUnknown: "The task's completion could not be read back.",
+    taskUnknown: "The task's completion could not be read back.",
     openPr: "Its pull request is still open.", reportAttached: "The report is attached to the task.",
-    owner: "Owner", by: { lead: "Lead", lane: "Lane", auto: "Automatic", none: "Next" },
-    todo: (who, what) => `${who} to do: ${what}`, none: "nothing", links: "See the result", more: (n) => `and ${n} more`,
+    owner: "Owner", by: { lead: "Lead", lane: "Lane", auto: "Automatic" },
+    todo: (who, what) => `${who} to do: ${what}`, links: "See the result", more: (n) => `and ${n} more`,
     kinds: { progress: "Working", milestone: "Progress updated", blocked: "Lead is checking", done: "Waiting for completion check" },
   },
 };
@@ -298,7 +296,6 @@ export const stateSentence = (state: PostState, language: string | undefined): s
   const extra = [
     ...(state.stage === "cancelled" && state.openPr ? [s.openPr] : []),
     ...((state.stage === "report" || state.stage === "review-failed") && state.reportAttached ? [s.reportAttached] : []),
-    ...(state.task === "done" && state.stage !== "working" ? [s.taskDone] : []),
     ...(state.task === "unknown" && isResultStage(state.stage) ? [s.taskUnknown] : []),
   ];
   return [head, ...extra].join(" ");
@@ -339,8 +336,8 @@ export const parseLaneSummary = (
 
 /**
  * `post` as the owner reads it: the conclusion (subject and state) first, the summary lines (what, how, result) when
- * given, a reason line when given, the owner's and the
- * next owner's to-do lines ("nothing" when none), then the links. Call checkOwnerPost first.
+ * given, a reason line when given, the owner's to-do line only when the owner has a step, the next owner's to-do line
+ * only when there is a next step, then the links. A line whose value would be "nothing" is left out. Call checkOwnerPost first.
  */
 export const renderOwnerPost = (post: OwnerPost, language: string | undefined): string => {
   const s = SENTENCES[factLanguage(language)];
@@ -355,8 +352,8 @@ export const renderOwnerPost = (post: OwnerPost, language: string | undefined): 
     first,
     ...(summary ? SUMMARY_KEYS.map((k) => `${labels[k]}: ${summary[k].trim()}`) : []),
     ...(post.reason ? [post.reason.trim()] : []),
-    s.todo(s.owner, post.owner?.trim() || s.none),
-    s.todo(s.by[post.next?.by ?? "none"], post.next?.what.trim() || s.none),
+    ...(post.owner?.trim() ? [s.todo(s.owner, post.owner.trim())] : []),
+    ...(post.next?.what.trim() ? [s.todo(s.by[post.next.by], post.next.what.trim())] : []),
     ...(links.length ? [`${s.links}: ${links.join(" ")}${rest > 0 ? ` ${s.more(rest)}` : ""}`] : []),
   ].join("\n");
 };
@@ -420,9 +417,9 @@ const SANDBOX: Readonly<Record<Language, Readonly<Record<SandboxNotice, { readon
   en: { unsandboxed: { text: "This work is running without isolation.", lead: "Check that running it without isolation is fine." }, refused: { text: "This work did not start: its isolation could not be prepared.", lead: "Check the run environment." } },
 };
 
-/** A sandbox notice as the owner reads it: the fact first, then the owner's and the lead's to-do lines. */
+/** A sandbox notice as the owner reads it: the fact first, then the lead's to-do line. */
 export const sandboxNoticeText = (notice: SandboxNotice, language: string | undefined): string => {
   const lang = factLanguage(language);
   const s = SENTENCES[lang];
-  return [SANDBOX[lang][notice].text, s.todo(s.owner, s.none), s.todo(s.by.lead, SANDBOX[lang][notice].lead)].join("\n");
+  return [SANDBOX[lang][notice].text, s.todo(s.by.lead, SANDBOX[lang][notice].lead)].join("\n");
 };

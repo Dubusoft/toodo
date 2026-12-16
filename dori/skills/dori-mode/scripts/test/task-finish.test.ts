@@ -164,7 +164,7 @@ test("a merge follow-up and the task's completion note carry the summary lines t
   const note = String(calls.find((c) => c.name === "complete_task")?.args.note);
   expect(note).toBe(renderOwnerPost(post, "Korean"));
   expect(note.split("\n").slice(0, 4)).toEqual([
-    "작업 #951: 병합했습니다. 배포·반영은 확인하지 않았습니다. 작업을 완료로 기록했습니다.",
+    "작업 #951: 병합했습니다.",
     `무엇을: ${summary.what}`, `어떻게: ${summary.how}`, `결론: ${summary.result}`,
   ]);
 });
@@ -203,14 +203,11 @@ test("the merge follow-up links every merged PR, names no commit, follows the ow
   }
   // The rendered follow-up the thread shows.
   expect(renderOwnerPost(mergePost(deps("Korean"), lane, merges, "done"), "Korean")).toBe([
-    "작업 #951: 병합했습니다. 배포·반영은 확인하지 않았습니다. 작업을 완료로 기록했습니다.",
-    "오너 할 일: 없습니다",
-    "담당 할 일: 없습니다",
+    "작업 #951: 병합했습니다.",
     `결과 보기: ${PR} https://github.com/acme/web/pull/22`,
   ].join("\n"));
   expect(renderOwnerPost(mergePost(deps(undefined), lane, merges.slice(0, 1), "unknown"), undefined)).toBe([
-    "demo: Merged. Deployment is not verified. The task's completion could not be read back.",
-    "Owner to do: nothing",
+    "demo: Merged. The task's completion could not be read back.",
     "Lead to do: Check the task's completion record.",
     `See the result: ${PR}`,
   ].join("\n"));
