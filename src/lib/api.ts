@@ -1492,9 +1492,9 @@ export type TaskEdit = {
 	 */
 	criteria: CriterionInput[] | null,
 	/**
-	 *  Why `criteria` changes the text, kind, or target of existing criteria. The task
-	 *  records each such change, with the previous wording and this reason, as a decision
-	 *  note; blank or omitted records that no reason was given.
+	 *  Why `criteria` changes the text, kind, or target of existing criteria or leaves
+	 *  some out. The task records each such change, with the previous wording and this
+	 *  reason, as a decision note; blank or omitted records that no reason was given.
 	 */
 	criteriaReason?: string | null,
 };

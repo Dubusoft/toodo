@@ -50,6 +50,29 @@ test("Rewording a criterion without a reason records that none was given", () =>
   expect(criteria([{ id }]).notes).toHaveLength(1);
 });
 
+test("Removing criteria records them with the reason, together with rewordings in one note", () => {
+  const [storage, original] = storageWithTask();
+  const criteria = (inputs: Parameters<typeof updateTask>[1]["criteria"], criteriaReason?: string) =>
+    updateTask(storage, { ...edit(original.id, "Add commands"), criteria: inputs, criteriaReason });
+  const added = criteria([
+    { text: "Docs updated", kind: "manual" },
+    { text: "Deployed", kind: "url", target: "https://example.com" },
+    { text: "Tested", kind: "manual" },
+  ]);
+  const [docs, deployed, tested] = added.criteria.map((criterion) => criterion.id);
+  const removed = criteria([{ id: docs }, { id: tested }]);
+  expect(removed.notes.map((note) => [note.kind, note.body])).toEqual([["decision",
+    `Removed completion criteria:\n- criterion ${deployed}: "Deployed" [url https://example.com]\nReason: none given`]]);
+  const both = criteria([{ id: docs, text: "Guide updated" }], "Scope changed");
+  expect(both.notes.map((note) => note.body).at(-1)).toBe([
+    "Reworded completion criteria:",
+    `- criterion ${docs}: "Docs updated" -> "Guide updated"`,
+    "Removed completion criteria:",
+    `- criterion ${tested}: "Tested"`,
+    "Reason: Scope changed",
+  ].join("\n"));
+});
+
 test("Searching finds a finished task by a word of its title", () => {
   const [storage, , ws] = storageWithTask();
   const old = storage.createTask(newTask(ws, "Migrate the legacy exporter"));

@@ -88,7 +88,10 @@ Criteria are set when the task is created (`create_task`) and can be edited unti
 task is done (`update_task`, or one at a time with `add_criterion` and
 `remove_criterion`). Changing the text, kind, or target of an existing criterion appends
 a decision note with its previous wording and the reason, which MCP's `update_task`
-requires as `criteria_reason`. Criteria of older kinds were turned into `manual` criteria by a
+requires as `criteria_reason`. Removing a criterion, with `remove_criterion` or by leaving it
+out of `update_task`'s criteria, appends the same note with its wording and any checked
+evidence; MCP requires the reason as `remove_criterion`'s `reason` or as `criteria_reason`.
+Criteria of older kinds were turned into `manual` criteria by a
 migration, met when they had been met before.
 
 `complete_task` is rejected while a `manual` criterion is unchecked or a `url` criterion

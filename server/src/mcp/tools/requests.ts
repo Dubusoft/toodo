@@ -199,6 +199,7 @@ export const addCriterion = struct("AddCriterion", {
 export const removeCriterion = struct("RemoveCriterion", {
   task_id: optional(i64),
   criterion_id: aliased(required(i64), "id"),
+  reason: optional(string),
   verbose: optional(bool),
 });
 

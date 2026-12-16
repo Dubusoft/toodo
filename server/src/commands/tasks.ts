@@ -99,11 +99,11 @@ export const updateTask: Command<"updateTask"> = command((storage, edit) => {
   if (edit.criteria !== null) {
     if (current.status === "done") throw new StorageError({ kind: "criteria_of_done_task", task: current.id });
     const edits = criterionEdits(storage, current, edit.criteria);
-    const reworded = rewordings(current, edits);
+    const changes = changesOf(current, edits);
     storage.transaction(() => {
       storage.setCriteria(current.id, edits);
-      if (reworded.length > 0) {
-        storage.addTaskNote(current.id, "decision", rewordingNote(reworded, trimmedOrNull(edit.criteriaReason ?? null)));
+      if (changes.reworded.length > 0 || changes.removed.length > 0) {
+        storage.addTaskNote(current.id, "decision", changeNote(changes, trimmedOrNull(edit.criteriaReason ?? null)));
       }
     }, "immediate");
   }
@@ -154,10 +154,20 @@ function rewordings(current: Task, edits: readonly CriterionEdit[]): Rewording[]
   });
 }
 
-/** The existing criteria of `current` that `inputs`, an `updateTask` criteria edit, would
- * reword; adding, keeping, reordering, or removing criteria rewords none. */
-export function criteriaRewordings(storage: Storage, current: Task, inputs: readonly B.CriterionInput[]): Rewording[] {
-  return rewordings(current, criterionEdits(storage, current, inputs));
+/** What an `updateTask` criteria edit does to the existing criteria of a task: the ones it
+ * rewords and the ones it leaves out; adding, keeping, or reordering criteria changes none. */
+export type CriteriaChanges = { readonly reworded: Rewording[]; readonly removed: Criterion[] };
+
+function changesOf(current: Task, edits: readonly CriterionEdit[]): CriteriaChanges {
+  return {
+    reworded: rewordings(current, edits),
+    removed: current.criteria.filter((known) => !edits.some((edit) => edit.id === known.id)),
+  };
+}
+
+/** The changes `inputs`, an `updateTask` criteria edit, would make to the criteria of `current`. */
+export function criteriaChanges(storage: Storage, current: Task, inputs: readonly B.CriterionInput[]): CriteriaChanges {
+  return changesOf(current, criterionEdits(storage, current, inputs));
 }
 
 function criterionLabel(criterion: Criterion | NewCriterion, shape: boolean): string {
@@ -166,13 +176,22 @@ function criterionLabel(criterion: Criterion | NewCriterion, shape: boolean): st
   return criterion.target === null ? `${text} [${criterion.kind}]` : `${text} [${criterion.kind} ${criterion.target}]`;
 }
 
-/** The decision note that keeps the previous wording of reworded criteria and why they changed. */
-function rewordingNote(reworded: readonly Rewording[], reason: string | null): string {
-  const lines = reworded.map(({ before, after }) => {
+/** The decision note that keeps the previous wording of reworded and removed criteria, and
+ * why they changed. A removed criterion that was met keeps its evidence. */
+function changeNote({ reworded, removed }: CriteriaChanges, reason: string | null): string {
+  const rewordedLines = reworded.map(({ before, after }) => {
     const shape = before.kind !== after.kind || before.target !== after.target;
     return `- criterion ${before.id}: ${criterionLabel(before, shape)} -> ${criterionLabel(after, shape)}`;
   });
-  return ["Reworded completion criteria:", ...lines, `Reason: ${reason ?? "none given"}`].join("\n");
+  const removedLines = removed.map((criterion) => {
+    const met = criterion.state === "met" && criterion.evidence ? ` (met: ${criterion.evidence})` : "";
+    return `- criterion ${criterion.id}: ${criterionLabel(criterion, criterion.kind !== "manual")}${met}`;
+  });
+  return [
+    ...(rewordedLines.length > 0 ? ["Reworded completion criteria:", ...rewordedLines] : []),
+    ...(removedLines.length > 0 ? ["Removed completion criteria:", ...removedLines] : []),
+    `Reason: ${reason ?? "none given"}`,
+  ].join("\n");
 }
 
 /** Checks (`met`) or unchecks a manual completion criterion of a task that is not done, with

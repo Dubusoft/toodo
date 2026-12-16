@@ -61,9 +61,48 @@ test("Removing a criterion deletes only that criterion", () => {
   const remove = (request: object) => removeCriterion(storage, R.removeCriterion(request));
   expect(toolFailure(() => remove({ task_id: other.id, criterion_id: manual })).message).toContain("belongs to task");
   expect(toolFailure(() => remove({ criterion_id: 999 })).kind).toBe("notFound");
-  expect(remove({ id: manual }).criteria).toEqual(task.criteria.slice(0, 1));
-  expect(remove({ criterion_id: first }).criteria).toEqual([]);
+  expect(remove({ id: manual, reason: "Dropped" }).criteria).toEqual(task.criteria.slice(0, 1));
+  expect(remove({ criterion_id: first, reason: "Dropped" }).criteria).toEqual([]);
   expect(stored(storage, taskId(other.id)).criteria).toHaveLength(1);
+});
+
+test("Removing a criterion needs a reason and keeps its wording and evidence in a decision note", () => {
+  const { storage, task, first, manual } = withCheckedCriterion();
+  const remove = (request: object) => removeCriterion(storage, R.removeCriterion(request));
+  for (const reason of [{}, { reason: " " }]) {
+    const error = toolFailure(() => remove({ id: manual, ...reason }));
+    expect(error.kind).toBe("invalidInput");
+    expect(error.message).toBe(
+      `criterion ${manual} "Docs updated" would be removed without a reason; call remove_criterion again with reason saying why it is dropped, so the task keeps its wording and the reason`,
+    );
+  }
+  expect(taskShape(stored(storage, taskId(task.id)))).toEqual(task);
+
+  const removed = remove({ id: manual, reason: " Docs are out of scope " });
+  expect(removed.notes.map((note) => [note.kind, note.body])).toEqual([["decision", [
+    "Removed completion criteria:",
+    `- criterion ${manual}: "Docs updated" (met: docs/guide.md)`,
+    "Reason: Docs are out of scope",
+  ].join("\n")]]);
+  expect(removed.criteria.map((criterion) => criterion.id)).toEqual([first]);
+});
+
+test("Leaving a criterion out of update_task needs a reason", () => {
+  const { storage, task, first, manual } = withCheckedCriterion();
+  const edit = (fields: object) => updateTask(storage, R.updateTask({ id: task.id, ...fields }));
+  for (const reason of [{}, { criteria_reason: " " }]) {
+    const error = toolFailure(() => edit({ criteria: [{ id: first }], ...reason, title: "Renamed" }));
+    expect(error.kind).toBe("invalidInput");
+    expect(error.message).toBe(
+      `criterion ${manual} "Docs updated" is removed; pass criteria_reason with why (update_task criteria_reason) so the task keeps the removed wording and the reason`,
+    );
+  }
+  const both = toolFailure(() => edit({ criteria: [{ id: first, text: "Changed" }] }));
+  expect(both.message).toContain(`criterion ${first} changes from`);
+  expect(both.message).toContain(`; criterion ${manual} "Docs updated" is removed; pass criteria_reason with why`);
+  expect(taskShape(stored(storage, taskId(task.id)))).toEqual(task);
+
+  expect(edit({ criteria: [{ id: first }], criteria_reason: "Out of scope" }).criteria).toHaveLength(1);
 });
 
 test("Criteria given by ID alone are kept with their evidence", () => {
@@ -128,7 +167,7 @@ test("Criteria with a repeated or foreign ID are rejected", () => {
 
 test("Omitting criteria from the replacement list removes them", () => {
   const { storage, task, manual } = withCheckedCriterion();
-  const removed = updateTask(storage, R.updateTask({ id: task.id, criteria: [{ id: manual }] }));
+  const removed = updateTask(storage, R.updateTask({ id: task.id, criteria: [{ id: manual }], criteria_reason: "Dropped" }));
   expect(removed.criteria).toEqual(task.criteria.slice(1));
 });
 
