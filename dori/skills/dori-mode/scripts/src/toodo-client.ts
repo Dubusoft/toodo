@@ -90,6 +90,7 @@ const toTask = (raw: unknown): ToodoTask => {
     })),
     wait: wait === null ? null : { until: (wait as { until: number }).until, status: (wait as { status: string }).status },
     autopilot, dueDate, pausedAt, waitSetAt: waitSet.length ? Math.max(...waitSet) : null,
+    ...(notes.length > 0 ? { notes: (notes as Record<string, unknown>[]).map((n) => ({ kind: n.kind as string, body: n.body as string })) } : {}),
   };
 };
 
