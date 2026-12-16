@@ -62,6 +62,8 @@ export type DecisionSpec = DecisionChoices & {
   readonly reviewCap?: ReviewCapDecision;
   /** A lead decision's `--remind-at` (epoch ms). */
   readonly remindAt?: number;
+  /** A lead decision's `--follow-up`: a follow-up suggestion card the supervisor never closes as stale. */
+  readonly followUp?: true;
 };
 
 /** Reserves a decision id, posts the card in its chat place, and records the post. */
@@ -338,7 +340,8 @@ type Stale = { readonly why: string; readonly note: string; readonly closedLane?
 
 /**
  * Closes the decisions nobody will answer any more: open and waiting on the owner (waitsOnOwner), and either their
- * lane is closed (closed or archived) or, for one without a lane, its task is done. Left open, a nonblocking one stays
+ * lane is closed (closed or archived) or, for one without a lane, its task is done; a follow-up card (followUp) is never
+ * closed here: it waits for the owner's answer or the lead's close. Left open, a nonblocking one stays
  * "waiting" forever, keeping its thread marked waiting and its buttons live. Each closes through closeOwnerDecision, so
  * its card's thread gets the confirmation and toodoDecisionTick then locks the buttons and clears the waiting mark: a
  * nonblocking decision closes on its recommendation (the work already went ahead on it), a blocking one or a request is
@@ -348,7 +351,7 @@ type Stale = { readonly why: string; readonly note: string; readonly closedLane?
  */
 export const closeStaleDecisions = async (deps: StaleCloseDeps): Promise<void> => {
   const { stateDir } = deps.config;
-  const waiting = readDecisions(stateDir).decisions.filter(waitsOnOwner);
+  const waiting = readDecisions(stateDir).decisions.filter((d) => waitsOnOwner(d) && d.followUp !== true);
   if (!waiting.length) return;
   const stale = new Map<string, Stale>();
   if (waiting.some((d) => d.lane !== undefined)) {

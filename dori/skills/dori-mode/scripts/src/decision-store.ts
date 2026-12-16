@@ -95,6 +95,8 @@ export type OwnerDecision = DecisionChoices & {
   readonly toodo?: ToodoCard;
   /** A lead decision's `--remind-at`: the owner gets no reminder of the card before this time (decision-toodo-cards.ts remindOwnerDecisions). */
   readonly remindAt?: number;
+  /** A follow-up suggestion card: closeStaleDecisions never closes it; it waits for the owner's answer or the lead's close. */
+  readonly followUp?: true;
   /** When the owner was last reminded of the open card, and how many reminders it got so far. */
   readonly remindedAt?: number;
   readonly reminders?: number;

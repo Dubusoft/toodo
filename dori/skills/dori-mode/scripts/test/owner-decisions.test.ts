@@ -482,3 +482,23 @@ test("a laneless decision closes once its task is done, stays open while it is i
   expect(fake.posts.at(-1)).toMatchObject({ place: { kind: "thread", id: 42 }, body: "d1 추천안으로 진행됨: 1번(Use the existing API). Toodo #77가 완료되어 닫습니다." });
   expect(logs.at(-1)).toBe("DECISION_AUTO_CLOSED d1 task #77 done proceeded");
 });
+
+test("a follow-up decision is never closed as stale, by a done task or a closed lane, but the lead can still close it", async () => {
+  const dir = stateDir();
+  const ctx = context(dir);
+  await open(ctx, { task: 77, blocking: false, followUp: true });
+  await open(ctx, { task: 77, blocking: false, question: "Which name?" });
+  await open(ctx, { lane: "ap-5-1", task: 77, blocking: false, followUp: true, question: "Which port?" });
+  await closeStaleDecisions({
+    ...ctx, log: () => {}, lanes: async () => [{ key: "ap-5-1", closedAt: "2026-12-01T00:00:00.000Z" }],
+    tasks: async () => [{ id: 77, status: "done" }],
+  });
+  const [followUp, ordinary, laned] = readDecisions(dir).decisions;
+  expect(followUp).toMatchObject({ state: "open", followUp: true });
+  expect(followUp?.choice).toBeUndefined();
+  expect(ordinary?.state).toBe("closed");
+  expect(laned).toMatchObject({ state: "open", followUp: true });
+  expect(laned?.choice).toBeUndefined();
+  await closeOwnerDecision(ctx, "d1", { text: "Not now.", choice: 2 });
+  expect(readDecisions(dir).decisions[0]).toMatchObject({ state: "closed", choice: 2 });
+});

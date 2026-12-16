@@ -29,7 +29,7 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
     taskTitle: async (task) => (await new ToodoClient(deps.tunables.toodoEvents).task(task))?.title,
   };
   if (sub === "open") {
-    const usage = "usage: dori decision open --question TEXT --option TEXT --option TEXT [...] --recommend N --reason TEXT --waiting TEXT --kind 2fa|cost|product|secret|irreversible [--doc \"<document and item>\"] [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin] [--nonblocking] [--remind-at WHEN] [--from-event EVENT_ID]\n       dori decision open --request --question \"<what is needed>\" --reason TEXT --waiting TEXT --kind 2fa|cost|product|secret|irreversible [--secret NAME | --file PATH] [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin] [--nonblocking] [--remind-at WHEN] [--from-event EVENT_ID]\n       --remind-at: no owner reminder before WHEN, an ISO-8601 date or date and time in displayTimeZone (2026-12-20, 2026-12-20T10:00) or with an offset (2026-12-20T10:00+09:00)";
+    const usage = "usage: dori decision open --question TEXT --option TEXT --option TEXT [...] --recommend N --reason TEXT --waiting TEXT --kind 2fa|cost|product|secret|irreversible [--doc \"<document and item>\"] [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin] [--nonblocking [--follow-up]] [--remind-at WHEN] [--from-event EVENT_ID]\n       dori decision open --request --question \"<what is needed>\" --reason TEXT --waiting TEXT --kind 2fa|cost|product|secret|irreversible [--secret NAME | --file PATH] [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin] [--nonblocking] [--remind-at WHEN] [--from-event EVENT_ID]\n       --remind-at: no owner reminder before WHEN, an ISO-8601 date or date and time in displayTimeZone (2026-12-20, 2026-12-20T10:00) or with an offset (2026-12-20T10:00+09:00)";
     const refuse = (reason: string): never => {
       console.error(`DECISION_REFUSED ${reason}`);
       return die(usage, 2);
@@ -44,7 +44,7 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
           options: {
             question: { type: "string" }, option: { type: "string", multiple: true }, recommend: { type: "string" }, reason: { type: "string" },
             waiting: { type: "string" }, task: { type: "string" }, lane: { type: "string" }, thread: { type: "string" },
-            nonblocking: { type: "boolean" }, "from-event": { type: "string" }, request: { type: "boolean" }, file: { type: "string" }, secret: { type: "string" },
+            nonblocking: { type: "boolean" }, "follow-up": { type: "boolean" }, "from-event": { type: "string" }, request: { type: "boolean" }, file: { type: "string" }, secret: { type: "string" },
             "no-origin": { type: "boolean" }, "relay-to": { type: "string" }, doc: { type: "string" }, kind: { type: "string" }, "remind-at": { type: "string" },
           },
         });
@@ -56,6 +56,8 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
     if (!request && v.file !== undefined) refuse("--file goes only with --request");
     if (!request && v.secret !== undefined) refuse("--secret goes only with --request");
     if (request && v.doc !== undefined) refuse("--doc goes only with a decision (--option), not with --request");
+    if (v["follow-up"] === true && request) refuse("--follow-up goes only with a decision (--option), not with --request");
+    if (v["follow-up"] === true && v.nonblocking !== true) refuse("a --follow-up card is nonblocking: add --nonblocking");
     const secret = v.secret?.trim();
     const problem = request
       ? inputRequestProblem({ need: v.question, reason: v.reason, waiting: v.waiting, ...(v.file !== undefined ? { file: v.file } : {}), ...(secret !== undefined ? { secret } : {}) })
@@ -99,7 +101,7 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
     const opened = await od.openOwnerDecision(context, {
       ...asked, source: "lead",
       ...(task !== undefined ? { task } : {}), ...(laneKey ? { lane: laneKey } : {}), ...(relayTo ? { relayTo } : {}), ...(origin ? { origin } : {}),
-      ...(remindAt !== undefined ? { remindAt } : {}),
+      ...(remindAt !== undefined ? { remindAt } : {}), ...(v["follow-up"] === true ? { followUp: true as const } : {}),
     }).catch((e: unknown) => {
       if (e instanceof ds.OwnerDecisionError) die(e.message, 1);
       throw e;
