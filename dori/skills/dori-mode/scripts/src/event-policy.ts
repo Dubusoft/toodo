@@ -36,6 +36,8 @@ const URGENT_KINDS = [
   // The supervisor killed or paused something because memory ran critically low; the lead relays it to the owner.
   "HOST_GUARD CRITICAL",
   "WAIT_DONE", "WAIT_TIMEOUT", "SUPERVISOR_STUCK", "UNREPORTED", "UNRESOLVED",
+  // The lead promised the owner a launch in prose and its turn ended with no dori launch or dori wait (launch-promise.ts).
+  "LAUNCH_PROMISE_UNKEPT",
   "LANE_RECOVERY_EXHAUSTED",
   // Sandbox (launch.ts SandboxRefusal): a lane its sandbox refused to relaunch stays down until someone fixes the sandbox,
   // a lane allowed to run unsandboxed (runners.<label>.allowUnsandboxed, or a relaunch recorded without one) runs

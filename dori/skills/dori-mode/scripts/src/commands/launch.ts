@@ -1,6 +1,7 @@
 import { launchNextLine, parseLaneTask, type TaskLaunch, validateLaunch, validateThreadBinding } from "../launch.ts";
 import { admitLaunch, createLaunchWorktree, defaultWorktreeBase, placeLaunch, removeLaunchWorktree } from "../launch-service.ts";
 import { unansweredOwnerMessages } from "../inbox.ts";
+import { settleLaunchPromises } from "../launch-promise.ts";
 import { LANE_MODES, type LaneMode } from "../registry.ts";
 import { verdictLine } from "../placement.ts";
 import { openOperations } from "../operations.ts";
@@ -89,6 +90,8 @@ export const launchCommand: CliCommand = {
       if (made && !(await deps.registry.read(input.key))) console.error(await removeLaunchWorktree(deps, input, placed, made.path, made.checkout));
       throw e;
     });
+    // An admitted or queued launch keeps every launch the lead promised the owner so far (launch-promise.ts).
+    settleLaunchPromises(config.stateDir, deps.clock.now());
     if (r.kind === "held") {
       console.log(verdictLine(r.target, r.verdict));
       console.log(`QUEUED ${input.key} (${r.queued} waiting; dori hold list)`);

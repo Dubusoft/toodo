@@ -7,6 +7,7 @@ import { AnnouncementOutbox, type SupervisorHooks } from "./supervise-owner-trac
 import { LeadLifecycle } from "./supervise-lead-lifecycle.ts";
 import { Delivery } from "./supervise-delivery.ts";
 import { OutcomeTracking } from "./lane-outcomes.ts";
+import { LaunchPromiseTracking } from "./launch-promise.ts";
 import { DecisionTracking } from "./decision-obligations.ts";
 
 export {
@@ -45,7 +46,7 @@ export class Supervisor {
     this.outcomes = new OutcomeTracking(this.core, enqueue);
     this.decisions = new DecisionTracking(this.core, enqueue);
     this.lead = new LeadLifecycle(this.core, this.outbox, hooks, enqueue, () => { this.outcomes.publish(); this.decisions.publish(); });
-    this.delivery = new Delivery(this.core, this.outbox, this.lead, this.outcomes);
+    this.delivery = new Delivery(this.core, this.outbox, this.lead, this.outcomes, new LaunchPromiseTracking(this.core, enqueue));
     const { tail, cursor } = this.core.recoverLog();
     this.core.initInbox();
     this.core.persist();
