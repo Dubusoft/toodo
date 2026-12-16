@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { depsFor, fakeClock, newWorld, withState } from "../test/fakes.ts";
 import { LANE_SUMMARY_NAME, laneOutputDir } from "./lane-files.ts";
 import { OutcomeTracking, pendingReported, publishedUnreported, unreported } from "./lane-outcomes.ts";
-import { finalReportRefusal, messageMain } from "./message-cli.ts";
+import { finalReportRefusal, messageMain, personPost, REPORTED_OPTIONS, REPORTED_USAGE } from "./message-cli.ts";
 import { ToodoChat } from "./messenger/toodo-chat.ts";
 import type { Lane } from "./registry.ts";
 import { JournalCore } from "./supervise-journal.ts";
@@ -81,15 +81,16 @@ test("reporting a PR-less done claim writes its receipt and stops UNREPORTED", a
   } finally { core.close(); }
 });
 
-test("dori reported takes --what, --how and --result together: a part is a usage error, all three post the summary lines", async () => {
+test("dori reported refuses --what, --how and --result as usage errors, and personPost never returns a summary", async () => {
   const f = await fixture({ at: new Date(1_800_000_000_000).toISOString(), id: "claim-s", evidence: "Load time measured" });
-  await expect(f.report({ what: "Measured the page load" })).rejects.toThrow(/^--what, --how and --result go together/);
-  await expect(f.report({ what: "Measured the page load", how: "Timed ten loads" })).rejects.toThrow(/^--what, --how and --result go together/);
+  for (const flag of ["what", "how", "result"]) {
+    await expect(f.report({ [flag]: "x" })).rejects.toThrow(/^usage: dori reported/);
+    expect(REPORTED_OPTIONS).not.toContain(flag);
+  }
   expect(f.reply).not.toHaveBeenCalled();
-  const posted = await f.report({ what: "Measured the page load", how: "Timed ten loads in a browser", result: "It loads in under two seconds" });
-  expect(posted.code).toBe(0);
-  expect(String(f.reply.mock.calls[0]?.[1]).split("\n").slice(1, 2))
-    .toEqual(["It loads in under two seconds. Measured the page load. Timed ten loads in a browser."]);
+  const values = { what: "a", how: "b", result: "c" };
+  const opt = (name: string): string | undefined => (values as Record<string, string>)[name];
+  expect("summary" in personPost(values, opt, (message) => { throw new Error(message); }, REPORTED_USAGE)).toBe(false);
 });
 
 test("dori reported is refused for an open claim whose result the supervisor posts once its PR merges, and allowed once released", async () => {

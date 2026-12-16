@@ -82,19 +82,18 @@ export const finalReportRefusal = (key: string): string =>
   `REPORT_REFUSED ${key}: the supervisor posts this lane's result once its PR merges (autoReport final), and posts the claim-time report itself if the merge stalls; post nothing now, or use dori send for a conversation reply in the task thread`;
 
 /** The flags `dori reported` takes; any other is a usage error. */
-export const REPORTED_OPTIONS: readonly string[] = ["text", "append", "note", "owner", "next", "next-by", "reason", "link", "title", "what", "how", "result", "follow-up"];
+export const REPORTED_OPTIONS: readonly string[] = ["text", "append", "note", "owner", "next", "next-by", "reason", "link", "title", "follow-up"];
 
 /**
  * `dori reported`'s usage: the subject and both to-do lines are required; the state is never given. The summary lines
- * (what was done, how, the conclusion) come all three or none; with none the lane's summary.md is used. So do the
- * follow-up suggestions, unless --follow-up gives them or `none`.
+ * always come from the lane's summary.md. So do the follow-up suggestions, unless --follow-up gives them or `none`.
  */
-export const REPORTED_USAGE = "usage: dori reported <key> --text SUBJECT --owner TEXT|none --next TEXT|none [--next-by lead|lane|auto] [--reason TEXT] [--what TEXT --how TEXT --result TEXT] [--follow-up \"WHAT | WHY\"]...|none [--link URL]... [--title] [--note TEXT]";
+export const REPORTED_USAGE = "usage: dori reported <key> --text SUBJECT --owner TEXT|none --next TEXT|none [--next-by lead|lane|auto] [--reason TEXT] [--follow-up \"WHAT | WHY\"]...|none [--link URL]... [--title] [--note TEXT]";
 export const REPORTED_EXAMPLE = (key: string): string => `dori reported ${key} --text "로그인 화면의 오류 문구를 고쳤습니다" --owner none --next "병합 후 실제 화면에서 확인합니다"`;
 
 /**
  * The public slots of a person's post from the shared flags (`none` is nothing to do); dies on a bad --next-by and on
- * --what, --how and --result given only in part, and on a --follow-up that is not `WHAT | WHY` (or `none` given with others).
+ * a --follow-up that is not `WHAT | WHY` (or `none` given with others).
  */
 export const personPost = (
   values: { readonly [name: string]: unknown }, opt: (name: string) => string | undefined, die: (message: string) => never, usage: string,
@@ -104,15 +103,11 @@ export const personPost = (
   if (by !== "lead" && by !== "lane" && by !== "auto") die(`--next-by takes lead, lane or auto; ${usage}`);
   const next = none(opt("next"));
   const links = Array.isArray(values.link) ? values.link.filter((l): l is string => typeof l === "string" && l.trim() !== "").map((l) => l.trim()) : [];
-  const [what, how, result] = [opt("what"), opt("how"), opt("result")];
-  const given = [what, how, result].filter((v) => v !== undefined).length;
-  if (given !== 0 && given !== 3) die(`--what, --how and --result go together: give all three or none; ${usage}`);
   const followUps = Array.isArray(values["follow-up"]) ? values["follow-up"].filter((v): v is string => typeof v === "string").map((v) => v.trim()) : undefined;
   const explicitNone = followUps?.length === 1 && followUps[0]?.toLowerCase() === "none";
   if (followUps && !explicitNone && followUps.some((v) => !v.includes(" | "))) die(`--follow-up takes "WHAT | WHY", repeated, or none alone; ${usage}`);
   return {
     ...(followUps ? { followUps: explicitNone ? [] : followUps.map((v) => { const at = v.indexOf(" | "); return { what: v.slice(0, at).trim(), why: v.slice(at + 3).trim() }; }) } : {}),
-    ...(what !== undefined && how !== undefined && result !== undefined ? { summary: { what: what.trim(), how: how.trim(), result: result.trim() } } : {}),
     title: values.title === true, links, owner: none(opt("owner")), next: next === null ? null : { by, what: next },
     ...(opt("reason") !== undefined ? { reason: opt("reason") } : {}),
   };

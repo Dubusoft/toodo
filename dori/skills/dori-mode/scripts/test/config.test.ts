@@ -271,10 +271,12 @@ test("an old config's task-tracker keys (memoryCheck.toodoMcp/toodoTokenFile, ci
 
 test("memoryLimits sets the memory limits key by key; a malformed value is refused", async () => {
   const path = join(state.dir, "memory-limits.json");
-  expect((await loadConfig(path, "/home/ana")).memoryLimits).toEqual({ humanMaxKb: 15, systemMaxTokens: 30_000, triggerPct: 80 });
+  expect((await loadConfig(path, "/home/ana")).memoryLimits).toEqual({ humanMaxKb: 15, systemMaxTokens: 30_000, triggerPct: 80, condenseTargetPct: 60 });
   await Bun.write(path, JSON.stringify({ memoryLimits: { systemMaxTokens: 50_000, triggerPct: 90 } }));
-  expect((await loadConfig(path, "/home/ana")).memoryLimits).toEqual({ humanMaxKb: 15, systemMaxTokens: 50_000, triggerPct: 90 });
-  for (const bad of [{ triggerPct: 101 }, { humanMaxKb: 0 }, { systemMaxTokens: "30000" }, { maxKb: 9 }, 7]) {
+  expect((await loadConfig(path, "/home/ana")).memoryLimits).toEqual({ humanMaxKb: 15, systemMaxTokens: 50_000, triggerPct: 90, condenseTargetPct: 60 });
+  await Bun.write(path, JSON.stringify({ memoryLimits: { condenseTargetPct: 50 } }));
+  expect((await loadConfig(path, "/home/ana")).memoryLimits).toEqual({ humanMaxKb: 15, systemMaxTokens: 30_000, triggerPct: 80, condenseTargetPct: 50 });
+  for (const bad of [{ condenseTargetPct: 80 }, { condenseTargetPct: 90 }, { triggerPct: 50 }, { condenseTargetPct: 0 }, { triggerPct: 101 }, { humanMaxKb: 0 }, { systemMaxTokens: "30000" }, { maxKb: 9 }, 7]) {
     await Bun.write(path, JSON.stringify({ memoryLimits: bad }));
     await expect(loadConfig(path, "/home/ana")).rejects.toThrow("memoryLimits must be");
   }

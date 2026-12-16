@@ -109,6 +109,7 @@ test("the report names stale Open items by closed lane and merged PR, reads only
   expect(needsAction(report)).toBe(true);
   const text = renderMemoryReport(report);
   expect(text).toContain("SIZE ");
+  expect(text).toContain(", condense target ");
   expect(text).toContain(": ok");
   expect(text).toContain(`SYSTEM ~${Math.floor(Buffer.byteLength(HUMAN) / 4)} tokens`);
   expect(text).toContain("STALE #1");
@@ -304,6 +305,7 @@ test("the size trigger wakes the lead at once past triggerPct, and names the sam
   expect(human).toHaveLength(1);
   expect(human[0]).toContain("human.md 12.0KB, over 12.0KB (80% of the 15.0KB limit)");
   expect(human[0]).toContain("system memory ~802 tokens");
+  expect(human[0]).toContain("(run dori memory check, then condense human.md to under 9.0KB now)");
   expect(await round()).toEqual([]);
   expect(JSON.parse(readFileSync(join(deps.config.stateDir, "memory-size.json"), "utf8"))).toEqual({ human: 12 * 1024 + head + 1, system: 3_208 });
 });

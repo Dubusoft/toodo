@@ -45,28 +45,36 @@ export type MemoryLimits = {
   readonly systemMaxTokens: number;
   /** Percent of `humanMaxKb` or `systemMaxTokens` past which the supervisor wakes the lead at once (urgent MEMORY_SIZE). */
   readonly triggerPct: number;
+  /** Percent of `humanMaxKb` the lead condenses human.md down to once the size trigger fires; below `triggerPct`, so one condense buys headroom. */
+  readonly condenseTargetPct: number;
 };
 
-export const DEFAULT_MEMORY_LIMITS: MemoryLimits = { humanMaxKb: 15, systemMaxTokens: 30_000, triggerPct: 80 };
+export const DEFAULT_MEMORY_LIMITS: MemoryLimits = { humanMaxKb: 15, systemMaxTokens: 30_000, triggerPct: 80, condenseTargetPct: 60 };
 
 const MEMORY_LIMIT_KEYS = Object.keys(DEFAULT_MEMORY_LIMITS) as readonly (keyof MemoryLimits)[];
 
 /**
- * The config's `memoryLimits`: absent keeps the defaults; otherwise `{ "humanMaxKb"?, "systemMaxTokens"?, "triggerPct"? }`,
- * positive numbers with triggerPct at most 100 (an absent key keeps its default), else TypeError.
+ * The config's `memoryLimits`: absent keeps the defaults; otherwise `{ "humanMaxKb"?, "systemMaxTokens"?, "triggerPct"?, "condenseTargetPct"? }`,
+ * positive numbers with triggerPct and condenseTargetPct at most 100 and condenseTargetPct below triggerPct (an absent key
+ * keeps its default), else TypeError.
  */
 const memoryLimits = (raw: unknown): MemoryLimits => {
   const base = DEFAULT_MEMORY_LIMITS;
   if (raw == null) return base;
-  const bad = new TypeError(`memoryLimits must be { "humanMaxKb"?: KB, "systemMaxTokens"?: tokens, "triggerPct"?: 1-100 } with positive numbers, not ${JSON.stringify(raw)}`);
+  const bad = new TypeError(`memoryLimits must be { "humanMaxKb"?: KB, "systemMaxTokens"?: tokens, "triggerPct"?: 1-100, "condenseTargetPct"?: 1-100 and below triggerPct } with positive numbers, not ${JSON.stringify(raw)}`);
   if (!isRecord(raw) || Object.keys(raw).some((key) => !(MEMORY_LIMIT_KEYS as readonly string[]).includes(key))) throw bad;
   const num = (key: keyof MemoryLimits, fallback: number): number => {
     const v = raw[key];
     if (v === undefined) return fallback;
-    if (typeof v !== "number" || !Number.isFinite(v) || v <= 0 || (key === "triggerPct" && v > 100)) throw bad;
+    if (typeof v !== "number" || !Number.isFinite(v) || v <= 0 || ((key === "triggerPct" || key === "condenseTargetPct") && v > 100)) throw bad;
     return v;
   };
-  return { humanMaxKb: num("humanMaxKb", base.humanMaxKb), systemMaxTokens: num("systemMaxTokens", base.systemMaxTokens), triggerPct: num("triggerPct", base.triggerPct) };
+  const limits = {
+    humanMaxKb: num("humanMaxKb", base.humanMaxKb), systemMaxTokens: num("systemMaxTokens", base.systemMaxTokens),
+    triggerPct: num("triggerPct", base.triggerPct), condenseTargetPct: num("condenseTargetPct", base.condenseTargetPct),
+  };
+  if (limits.condenseTargetPct >= limits.triggerPct) throw bad;
+  return limits;
 };
 
 /**
