@@ -6,6 +6,7 @@ import type { FlowDeps } from "./done-flow.ts";
 import { clearAwaitingReply, recordAcked, recordAwaitingReply, recordSeen, sendToodoUnread, staleOwnerMessages } from "./inbox.ts";
 import { isToodoRef, parseToodoRef, TOODO_FILES_MAX, toodoChat, toodoChatEventId, toodoRef } from "./messenger/toodo-chat.ts";
 import { openLaneMessages } from "./lane-messages.ts";
+import { launchPromise, recordLaunchPromise } from "./launch-promise.ts";
 import { answerCommand, OwnerQuestionRefused, OwnerQuestions, questionServer } from "./owner-questions.ts";
 import { banmalEndings, claimProblems, fileSecretProblems, leakProblems, problemText, toneProblems } from "./owner-post.ts";
 import type { Lane } from "./registry.ts";
@@ -19,6 +20,12 @@ const ids = (values: readonly string[], die: (message: string) => never, usage: 
 const warnTone = (text: string): void => {
   const informal = banmalEndings(text);
   if (informal.length) console.error(`SEND_TONE_WARNING ${informal.join(", ")}: end these sentences in polite speech (…요 or …니다); posted anyway`);
+};
+
+/** A posted text that promises a launch leaves a receipt the next `dori launch` or `dori wait` settles (launch-promise.ts). */
+const notePromise = (flow: FlowDeps, text: string, place: string, message: number): void => {
+  const phrase = launchPromise(text);
+  if (phrase) recordLaunchPromise(flow.config.stateDir, flow.clock.now(), place, String(message), phrase);
 };
 
 /**
@@ -92,6 +99,7 @@ export const toodoChatMain = async (
           }
           if (!sent) return die(`question ${q.message_id}: keyed reply is unavailable; restore effect_key, then repeat the exact original text and files: ${answerCommand(q)}`);
           clearAwaitingReply(flow.config.stateDir, toodoRef(place), answered);
+          notePromise(flow, text, toodoRef(sent.place), sent.id);
           console.log(`SENT toodo:${sent.id} ${toodoRef(sent.place)}${sent.attachments.length ? ` files=${sent.attachments.join(",")}` : ""}${sent.replayed ? " replayed" : ""}`);
           return 0;
         }
@@ -140,6 +148,7 @@ export const toodoChatMain = async (
       warnTone(text);
       const sent = await chat.reply(place, text, answered, attachments);
       clearAwaitingReply(flow.config.stateDir, toodoRef(place), answered);
+      notePromise(flow, text, toodoRef(sent.place), sent.id);
       console.log(`SENT toodo:${sent.id} ${toodoRef(sent.place)}${attachments.length ? ` files=${sent.attachments.map((a) => a.id).join(",")}` : ""}`);
       if (unread) console.error(unread);
       return 0;
