@@ -380,7 +380,7 @@ export const renderBrief = (
     );
   } else {
     out.push(
-      bullet(`저장소 ${contract.repo}. origin/${contract.base}에서 브랜치 ${contract.branch}를 만들어 ${contract.base} 브랜치로 PR을 연다. PR 전에 origin/${contract.base} 위로 리베이스한다.`),
+      bullet(`저장소 ${contract.repo}. 수정할 것이 있으면 origin/${contract.base}에서 브랜치 ${contract.branch}를 만들어 ${contract.base} 브랜치로 PR을 연다. PR 전에 origin/${contract.base} 위로 리베이스한다. 수정할 것이 없으면 아래 not-adopted 또는 보고서 경로로 끝낸다.`),
       ...(contract.base !== ownBase
         ? [bullet(`이 태스크의 대상 브랜치는 ${contract.base}다(base:${contract.base}). 푸터 규칙이 ${mergeBase} 브랜치를 말하면 이 레인에서는 ${contract.base} 브랜치를 뜻한다. 슈퍼바이저는 ${mergeBase} 브랜치로 가는 PR만 머지하므로 이 PR은 오너가 머지한다: PR을 열고 done을 보고한다.`)]
         : contract.base === mergeBase ? []

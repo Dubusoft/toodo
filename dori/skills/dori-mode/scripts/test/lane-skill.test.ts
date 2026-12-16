@@ -45,6 +45,9 @@ test("the lane skill holds the private reporting contract and none of the public
   for (const old of ["may reach the owner as your report", "plain chat message", "rejects `reply`", "answer: <answer>", "reply --text"]) expect(text).not.toContain(old);
 });
 
+/** The footer without the no-change lines of a `pr` lane, which the frozen legacy footer predates. */
+const withoutNoChange = (text: string): string => text.split("\n").filter((l) => !l.includes("Open the PR only when there is a change to ship.") && !l.startsWith("- The PR rules above apply only when the work changes the repo")).join("\n");
+
 test("a legacy lane's footer is byte for byte the footer before the lane skill, for every variant and option", () => {
   const options: [string?, string[]?, string?, RepoFacts[]?, { here?: boolean; machines: string[] }?][] = [
     [],
@@ -53,9 +56,9 @@ test("a legacy lane's footer is byte for byte the footer before the lane skill, 
   ];
   for (const [name, l] of variants) {
     for (const o of options) {
-      expect(footer(l, ...o), name).toBe(legacyFooter(l, ...o));
+      expect(withoutNoChange(footer(l, ...o)), name).toBe(legacyFooter(l, ...o));
       // The flag means nothing to a legacy lane.
-      expect(footer(l, o[0], o[1], o[2], o[3], o[4], true), name).toBe(legacyFooter(l, ...o));
+      expect(withoutNoChange(footer(l, o[0], o[1], o[2], o[3], o[4], true)), name).toBe(legacyFooter(l, ...o));
     }
   }
 });
