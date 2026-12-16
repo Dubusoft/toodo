@@ -6,7 +6,7 @@ import { escapeCloses } from "@/components/workspace-list";
 import type { Messages } from "@/locales/en";
 
 /** The texts of the job controls, which Settings > Work computers' catalog holds and the server's update reuses. */
-type JobTexts = Pick<Messages["settings"]["machines"], "run" | "back" | "jobStates" | "exitCode" | "jobLog">;
+type JobTexts = Pick<Messages["settings"]["machines"], "run" | "back" | "jobStates" | "exitCode" | "jobLog" | "showLog">;
 
 /** Where a job stands; a cancelled one was stopped by hand. */
 export type JobState = keyof JobTexts["jobStates"];
@@ -47,8 +47,8 @@ export function JobConfirm({ label, pending, error, onRun, onBack, t, children }
 
 /**
  * A job as an item of a list of jobs: its title, where it runs (`meta`), its state with the exit code of a failure, and
- * its action (`action`, such as Stop) in one row; then what it asks or says (`children`), its log, which follows the
- * newest output, and below that why the action failed (`footer`).
+ * its action (`action`, such as Stop) in one row; then what it asks or says (`children`), its log, which starts with
+ * the command it ran and is folded unless the job failed, and below that why the action failed (`footer`).
  */
 export function JobCard({ title, state, exitCode, log, t, meta, action, children, footer }: {
   title: string;
@@ -71,26 +71,41 @@ export function JobCard({ title, state, exitCode, log, t, meta, action, children
         {action}
       </div>
       {children}
-      <JobLog log={log} label={t.jobLog(title)} />
+      <JobLog log={log} label={t.jobLog(title)} summary={t.showLog} open={state === "failed"} />
       {footer}
     </li>
   );
 }
 
-/** A job's output, nothing until there is some; the newest is at the bottom, so it stays in view as the log grows. */
-function JobLog({ log, label }: { log: string; label: string }) {
+/** Scrolls a job's log to its newest output, at the bottom. */
+function scrollToNewest(log: HTMLPreElement | null) {
+  if (log) log.scrollTop = log.scrollHeight;
+}
+
+/**
+ * A job's output, nothing until there is some, folded under Log unless the job failed. The newest output is at the
+ * bottom, so it is in view once the log opens and stays in view as the log grows.
+ */
+function JobLog({ log, label, summary, open }: { log: string; label: string; summary: string; open: boolean }) {
   const pre = useRef<HTMLPreElement>(null);
-  useEffect(() => {
-    if (pre.current) pre.current.scrollTop = pre.current.scrollHeight;
-  }, [log]);
+  useEffect(() => scrollToNewest(pre.current), [log]);
   if (!log) return null;
   return (
-    <pre
-      ref={pre}
-      aria-label={label}
-      className="max-h-64 overflow-auto rounded-md bg-muted px-2 py-1.5 font-mono text-xs whitespace-pre-wrap wrap-anywhere"
+    <details
+      // React sets it only as it changes: a job that fails opens the log, which otherwise stays as the owner left it.
+      open={open}
+      onToggle={(event) => {
+        if (event.currentTarget.open) scrollToNewest(pre.current);
+      }}
     >
-      {log}
-    </pre>
+      <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{summary}</summary>
+      <pre
+        ref={pre}
+        aria-label={label}
+        className="mt-2 max-h-64 overflow-auto rounded-md bg-muted px-2 py-1.5 font-mono text-xs whitespace-pre-wrap wrap-anywhere"
+      >
+        {log}
+      </pre>
+    </details>
   );
 }

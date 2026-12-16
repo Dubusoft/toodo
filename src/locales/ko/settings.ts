@@ -689,6 +689,7 @@ export const settings: Partial<Messages["settings"]> = {
     jobOn: (machine: string) => `${machine}에서`,
     jobStates: { running: "실행 중", succeeded: "완료", failed: "실패", cancelled: "중지됨" },
     jobLog: (title: string) => `${title} 로그`,
+    showLog: "로그",
     stop: "중지",
     exitCode: (code: number) => `종료 코드 ${code}`,
     nowVersion: (tool: string, version: string) => `${tool}이(가) 이제 ${version}입니다.`,

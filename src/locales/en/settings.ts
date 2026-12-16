@@ -707,6 +707,8 @@ export const settings = {
     jobOn: (machine: string) => `on ${machine}`,
     jobStates: { running: "Running", succeeded: "Done", failed: "Failed", cancelled: "Stopped" },
     jobLog: (title: string) => `Log of ${title}`,
+    /** The disclosure a job's log, which starts with the command it ran, is folded under unless the job failed. */
+    showLog: "Log",
     stop: "Stop",
     exitCode: (code: number) => `exit code ${code}`,
     nowVersion: (tool: string, version: string) => `${tool} is now ${version}.`,
