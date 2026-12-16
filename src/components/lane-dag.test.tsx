@@ -544,6 +544,16 @@ describe("LaneDag", () => {
     expect(panelHeight()).toBe(480);
   });
 
+  it("leaves the scrolling to the graph's panel, which takes all the room a filling window has and no more", () => {
+    render(<LaneDag dag={{ at: Date.now(), runs: [shipping] }} fill />);
+    const body = screen.getByRole("heading", { name: "Workflow" }).parentElement!.parentElement!.nextElementSibling!;
+    const panel = body.firstElementChild as HTMLElement;
+
+    // The window's body passes its room on rather than scroll, and no height or least height keeps the panel taller.
+    expect(body.className).not.toMatch(/overflow-(?:y-)?(?:auto|scroll)/);
+    expect([panel.style.height, panel.style.minHeight]).toEqual(["", ""]);
+  });
+
   it("groups buttons that zoom the graph in and out and fit it, outside the drawing a screen reader skips", () => {
     render(<LaneDag dag={{ at: Date.now(), runs: [shipping] }} />);
     const zoom = screen.getByRole("group", { name: "Zoom" });

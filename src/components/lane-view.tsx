@@ -638,9 +638,9 @@ function hasWorkflow(dag: SupervisorLaneDag): boolean {
  * this view follows it so (see `useSupervisorStatus`). A working lane's terminal can be typed into (`ManualLaneScreen`):
  * a web-manual lane's, or an autopilot lane's once the owner takes it over. `takeControl` takes control of a web-manual
  * lane's terminal as the view first shows it.
- * The view fills its container's height and does not scroll: the lane's facts, details, and workflow keep their
- * height (a tall workflow scrolls within a share of the view), and the terminal's window takes the rest, its controls
- * under it.
+ * The view fills its container's height and does not scroll: the lane's facts, details, and workflow keep their height
+ * (the graph's panel of a tall workflow takes at most a share of the view and scrolls the graph itself), and the
+ * terminal's window takes the rest, its controls under it.
  * With a workflow to show beside the terminal, either panel can take the room of both. On a wide window
  * each panel's heading offers to maximize it and to restore both (`PanelControl`: a button at the heading's end, or a
  * double-click on it), and the panel maximized is kept in this browser (`toodo-lane-maximized`). On a narrow window
@@ -799,9 +799,9 @@ export function LaneView({
       )}
       {twoPanels && alone !== "terminal" && (
         <PanelControlContext.Provider value={controlOf("workflow")}>
-          {/* At most a share of the view, and less when the terminal's window and its controls need the room, so a tall
-              workflow scrolls in its window's body rather than push the terminal out of the view. Alone, it takes the
-              view's room, its workflow filling it. */}
+          {/* At most a share of the view, and less when the terminal's window and its controls need the room, so that
+              the graph's panel of a tall workflow takes at most that room and scrolls the graph itself, rather than
+              push the terminal out of the view. Alone, it takes the view's room, its workflow filling it. */}
           <div
             className={cn(
               "flex min-h-0 flex-col",
@@ -914,8 +914,8 @@ function LaneStartFailed({ error }: { error: Error }) {
 /**
  * A closed lane's workflow, its workflow runs and the subagents its omo spawned outside them, `dag`, which holds at
  * least one of either (`useSavedLaneDag`), as the lane last reported them, read only: its key, a note that it is
- * closed, and the graph an open lane's view shows (`LaneDag`), with no terminal and no controls. The graph takes the
- * view's height, scrolling within it.
+ * closed, and the graph an open lane's view shows (`LaneDag`), with no terminal and no controls. The graph's panel
+ * takes at most the view's height and scrolls the graph itself.
  */
 function ClosedLane({ laneKey, dag }: { laneKey: string; dag: SupervisorLaneDag }) {
   const t = useMessages().details.lane;

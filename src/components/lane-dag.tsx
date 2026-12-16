@@ -135,8 +135,8 @@ const MAX_USER_ZOOM = 2;
 const ZOOM_BUTTON = "max-md:min-h-11 max-md:min-w-11";
 /**
  * The least and the most height of the graph's panel, in pixels: room for one row of steps, and a limit past which a
- * tall graph is drawn smaller rather than push the lane's terminal below it out of view. A panel that fills the room it
- * is given (`LaneGraph`'s `fill`) keeps its least height within them, and grows past the most with its room.
+ * tall graph is drawn smaller rather than push the lane's terminal below it out of view. The panel never takes more
+ * than the room it is given, and one that fills that room (`LaneGraph`'s `fill`) takes all of it, however tall.
  */
 const MIN_GRAPH_HEIGHT = 96;
 const MAX_GRAPH_HEIGHT = 480;
@@ -1653,25 +1653,12 @@ function ZoomControls({ host, nodes, held }: { host: HTMLElement; nodes: { id: s
 }
 
 /**
- * How wide `nodes` of `layout` are together, from the left of the first to the right of the last, or the whole graph
- * when undefined.
+ * The height of the panel `layout` is drawn in when the panel is `width` pixels wide, unless its room is less tall:
+ * the graph's height at the zoom that fits its width, with the margin around it, kept within the panel's least and
+ * most height.
  */
-function spanOf(layout: GraphLayout, nodes: { id: string }[] | undefined): number {
-  if (nodes === undefined) return layout.width;
-  const ids = new Set(nodes.map(({ id }) => id));
-  const placed = layout.nodes.filter(({ id }) => ids.has(id));
-  const right = Math.max(...placed.map(({ position, width = 0 }) => position.x + width));
-  return right - Math.min(...placed.map(({ position }) => position.x));
-}
-
-/**
- * The height of the panel `layout` is drawn in when the panel is `width` pixels wide: the graph's height at the zoom
- * that fits its width, with the margin around it, kept within the panel's least and most height. Given the nodes in
- * focus (`focusOf`), the zoom fits them to the width instead: the least height of a panel that fills its room, so that
- * they are drawn as large as its width lets them be, never smaller than in a panel its width sizes.
- */
-function panelHeight(layout: GraphLayout, width: number, focus?: { id: string }[]): number {
-  const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, width / ((1 + FIT_PADDING) * spanOf(layout, focus))));
+function panelHeight(layout: GraphLayout, width: number): number {
+  const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, width / ((1 + FIT_PADDING) * layout.width)));
   return Math.min(MAX_GRAPH_HEIGHT, Math.max(MIN_GRAPH_HEIGHT, Math.ceil(layout.height * zoom * (1 + FIT_PADDING))));
 }
 
@@ -1679,18 +1666,18 @@ function panelHeight(layout: GraphLayout, width: number, focus?: { id: string }[
  * The graph of a lane's runs and subagents, laid out as `layout`, in a panel as tall as the graph is at the zoom that
  * fits it to the panel's width (`panelHeight`), or, filling (`fill`), as tall as the room it is given; fitted to it (to
  * the waves the run in focus is working on, or that run's box, or the subagents' box of a lane with no runs, when the
- * whole graph is too wide for the panel, `focusOf`). A panel that fills its room is never less tall than those nodes
- * need to fit its width (`panelHeight` of them), whatever else shares the room, so their boxes are drawn as large as
- * the panel's width lets them be, rather than small between empty margins; what does not fit then scrolls with the
- * room. React Flow draws the graph read-only: nothing is dragged, connected, selected, or deleted, and dragging pans
- * the view. Buttons at the panel's top right zoom the view in and out, as a pinch does, from `MIN_USER_ZOOM` to
- * `MAX_USER_ZOOM`, past the zoom a fit keeps to, and fit it again (`ZoomControls`); a zoom the user chose holds until
- * they fit the view again (`FitOnChange`). The panel scrolls as far as the graph reaches past its view at its zoom, a
- * scroll panning the view as a drag does (`ScrollSync`): zoomed in, its scrollbars and the wheel reach each end of the
- * graph, and fitted or zoomed out, the graph keeps to the view, the panel has nothing to scroll, and the wheel scrolls
- * past the graph. The graph is drawn for the eye: a screen reader cannot read inside React Flow's application role, so
- * a list for each run that it reads says the same of the run's steps, a list of the subagents says the same of them,
- * and the line above the graph says which waves the run in focus is working on.
+ * whole graph is too wide for the panel, `focusOf`). The panel is never taller than the room it is given, shrinking to
+ * a room less tall than its height, so that the panel alone scrolls the graph, never the window around it. React Flow
+ * draws the graph read-only: nothing is dragged, connected, selected, or deleted, and dragging pans the view. Buttons
+ * at the panel's top right zoom the view in and out, as a pinch does, from `MIN_USER_ZOOM` to `MAX_USER_ZOOM`, past the
+ * zoom a fit keeps to, and fit it again (`ZoomControls`); a zoom the user chose holds until they fit the view again
+ * (`FitOnChange`). The panel scrolls as far as the graph reaches past its view at its zoom, a scroll panning the view
+ * as a drag does (`ScrollSync`): zoomed in, or fitted where the graph is larger than the view even at the least zoom
+ * a fit keeps to (`MIN_ZOOM`), its scrollbars and the wheel reach each end of the graph, and otherwise, fitted or
+ * zoomed out, the graph keeps to the view, the panel has nothing to scroll, and the wheel scrolls past the graph. The
+ * graph is drawn for the eye: a screen reader cannot read inside React Flow's application role, so a list for each
+ * run that it reads says the same of the run's steps, a list of the subagents says the same of them, and the line
+ * above the graph says which waves the run in focus is working on.
  */
 function LaneGraph({ layout, fill }: { layout: GraphLayout; fill: boolean }) {
   const { dag: t, subagents: s } = useMessages().details.lane;
@@ -1700,8 +1687,8 @@ function LaneGraph({ layout, fill }: { layout: GraphLayout; fill: boolean }) {
   const scroller = useRef<HTMLDivElement>(null);
   const spacer = useRef<HTMLDivElement>(null);
   // The panel's top right corner, where the zoom buttons are drawn (`ZoomControls`), clear of the scroller's vertical
-  // scrollbar: the top of a panel taller than the window's body is in view until the body is scrolled, its bottom only
-  // after. It lays the app's background under the buttons, whose own fill would let the graph show through.
+  // scrollbar, and in view however far the graph is scrolled, as the panel is never taller than its room. It lays the
+  // app's background under the buttons, whose own fill would let the graph show through.
   const [zoomHost, setZoomHost] = useState<HTMLDivElement | null>(null);
   // Whether the user has zoomed the view, which holds their zoom until they fit the view again, and the zoom the view
   // had when their latest gesture started: a gesture that leaves it at another zoom was a pinch, and holds it, while a
@@ -1710,8 +1697,9 @@ function LaneGraph({ layout, fill }: { layout: GraphLayout; fill: boolean }) {
   const gestureZoom = useRef(0);
   // The size of the scroller's view, where React Flow draws: the panel's, less the scroller's scrollbars, read before
   // the first paint so that React Flow draws the graph fitted from the start, and again whenever it changes, as when a
-  // scrollbar comes or goes; and the width of the vertical scrollbar, which the zoom buttons keep clear of. The panel's
-  // height follows from the view's width, unless the panel fills its room: CSS sets the height of such a panel.
+  // scrollbar comes or goes or the panel's room changes; and the width of the vertical scrollbar, which the zoom
+  // buttons keep clear of. The panel's height follows from the view's width, unless the panel fills its room: CSS sets
+  // the height of such a panel, and keeps any panel within its room.
   const [width, setWidth] = useState<number | null>(null);
   const [viewHeight, setViewHeight] = useState(0);
   const [scrollbar, setScrollbar] = useState(0);
@@ -1733,17 +1721,18 @@ function LaneGraph({ layout, fill }: { layout: GraphLayout; fill: boolean }) {
     return () => observer.disconnect();
   }, [fill]);
   const focus = focusOf(layout, width ?? 0);
-  // The height inside the panel's border, where the scroller is: the panel's own, or the least of one that fills its
-  // room. The view is measured again as soon as a new layout changes it, so that React Flow takes the view's height
+  // The height inside the panel's border, where the scroller is, unless the panel fills its room or that room is less
+  // tall. The view is measured again as soon as a new layout changes it, so that React Flow takes the view's height
   // before the panel is drawn, rather than once the resize is observed.
-  const height = panelHeight(layout, width ?? 0, fill ? focus : undefined);
+  const height = panelHeight(layout, width ?? 0);
   useLayoutEffect(measure, [height]);
   return (
     <div
       ref={box}
-      style={fill ? { minHeight: height } : { height }}
-      // Kept at its height in the window's body, which scrolls it, or filling the room the body has.
-      className={cn("relative box-content overflow-hidden border-t", fill ? "flex-1" : "shrink-0")}
+      style={fill ? undefined : { height }}
+      // At its height, or filling the room the window's body has, and never taller than that room (`min-h-0`), so that
+      // its scroller, not the body, scrolls what does not fit.
+      className={cn("relative box-content min-h-0 overflow-hidden border-t", fill && "flex-1")}
     >
       {/* The scroller fills the panel, and its spacer spans as far as the graph reaches past the view (`ScrollSync`).
           React Flow, as large as the view, sticks to the view's top left corner however far the scroller scrolls, and
@@ -1855,8 +1844,8 @@ function HeadingEnd({ control, label, children }: { control: PanelControl | null
  * Like the lane's terminal beside it (`ScreenSection` in `lane-view.tsx`), the workflow is one window: a bordered box
  * whose title bar holds that heading's line over the graph. It keeps the app's theme rather than the terminal's dark
  * one, so the graph's boxes and badges read as they do elsewhere in the app. Given less height than the graph needs,
- * the window keeps its title bar and its bottom edge in view and its body scrolls the graph, as the terminal's window
- * scrolls its screen.
+ * the window keeps its title bar and its bottom edge in view, and the graph's panel takes at most the room the title
+ * bar leaves and scrolls the graph itself, as the terminal's window scrolls its screen.
  * Filling (`fill`), as the lane's view has it while its workflow takes the view's room (`LaneView`), it takes the
  * height it is given, and the graph's panel takes all of it the heading leaves. Where the lane's view lets its workflow
  * be maximized (`usePanelControl`), the heading's line ends with the button that does it, and a double-click on the
@@ -1874,8 +1863,8 @@ export function LaneDag({ dag, fill = false }: { dag: SupervisorLaneDag; fill?: 
   return (
     <div
       className={cn(
-        // Clipped to its rounded border, and no taller than the room it is given (`min-h-0`): the body, last,
-        // holds the graph's panel, which scrolls what does not fit under the title bar.
+        // Clipped to its rounded border, and no taller than the room it is given (`min-h-0`): the body, last, passes
+        // the room the title bar leaves on to the graph's panel, which scrolls the graph itself.
         "flex min-h-0 min-w-0 flex-col overflow-clip rounded-md border",
         "[&>:last-child]:flex [&>:last-child]:min-h-0 [&>:last-child]:flex-col",
         // Filling, the body takes the room the heading leaves, so that the graph's panel can.
@@ -1912,7 +1901,7 @@ export function LaneDag({ dag, fill = false }: { dag: SupervisorLaneDag; fill?: 
           <span className="text-xs text-muted-foreground">{t.reported(age(now - dag.at, m.settings.supervisorPanel))}</span>
         </HeadingEnd>
       </div>
-      <div className={cn("flex min-h-0 flex-col overflow-y-auto [scrollbar-gutter:stable]", fill && "flex-1")}>
+      <div className={cn("flex min-h-0 flex-col", fill && "flex-1")}>
         <LaneGraph layout={layout} fill={fill} />
       </div>
     </div>
