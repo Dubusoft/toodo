@@ -88,8 +88,8 @@ test("dori reported takes --what, --how and --result together: a part is a usage
   expect(f.reply).not.toHaveBeenCalled();
   const posted = await f.report({ what: "Measured the page load", how: "Timed ten loads in a browser", result: "It loads in under two seconds" });
   expect(posted.code).toBe(0);
-  expect(String(f.reply.mock.calls[0]?.[1]).split("\n").slice(1, 4))
-    .toEqual(["What: Measured the page load", "How: Timed ten loads in a browser", "Result: It loads in under two seconds"]);
+  expect(String(f.reply.mock.calls[0]?.[1]).split("\n").slice(1, 2))
+    .toEqual(["It loads in under two seconds. Measured the page load. Timed ten loads in a browser."]);
 });
 
 test("dori reported is refused for an open claim whose result the supervisor posts once its PR merges, and allowed once released", async () => {
@@ -125,7 +125,7 @@ test("dori reported takes repeated --follow-up WHAT | WHY, or none alone, and re
   const posted = await f.report({ "follow-up": ["Measure the mobile page too | Phones load it slower", "Cache the fonts | They block the first paint"] });
   expect(posted.code).toBe(0);
   expect(String(f.reply.mock.calls[0]?.[1]).split("\n").slice(-3)).toEqual([
-    "Suggested follow-up work:", "1. Measure the mobile page too (why: Phones load it slower)", "2. Cache the fonts (why: They block the first paint)",
+    "Here is follow-up work worth doing next.", "1. Measure the mobile page too. Phones load it slower.", "2. Cache the fonts. They block the first paint.",
   ]);
   expect(posted.lines.at(-1)).toBe("FOLLOW_UPS_OFFERED alpha 2: open one card each with dori decision open --nonblocking --kind product --task 1");
 });

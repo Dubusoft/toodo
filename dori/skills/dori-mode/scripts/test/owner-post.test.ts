@@ -121,37 +121,37 @@ test("an unknown state is refused as STATE_UNKNOWN", () => {
   expect(codes(post({ state: { stage: "unknown", task: "unknown" } }))).toEqual(["STATE_UNKNOWN"]);
 });
 
-test("the rendered post opens with its conclusion, then the to-do lines that have a value, then the links (Korean)", () => {
+test("the rendered post opens with its conclusion, then the owner and next steps that have a value, then the links (Korean)", () => {
   const title = renderOwnerPost(post({ subject: "로그인 버그", form: "title", next: { by: "auto", what: fixedNext("autoMerge", "Korean") } }), "Korean");
   expect(title.split("\n")).toEqual([
     "로그인 버그: 수정안이 자동 검사를 통과했습니다. 아직 병합 전입니다.",
-    "자동 처리 할 일: 리뷰와 병합 조건이 맞으면 수퍼바이저가 병합합니다.",
-    "결과 보기: https://example.test/pull/1",
+    "리뷰와 병합 조건이 맞으면 수퍼바이저가 병합합니다.",
+    "https://example.test/pull/1",
   ]);
   const sentence = renderOwnerPost(post({ owner: "화면을 한 번 봐 주세요", next: null, reason: "검색 순서가 뒤집혀 있었습니다", links: [] }), "Korean");
   expect(sentence.split("\n")).toEqual([
     "검색 결과 정렬을 고쳤습니다. 수정안이 자동 검사를 통과했습니다. 아직 병합 전입니다.",
     "검색 순서가 뒤집혀 있었습니다",
-    "오너 할 일: 화면을 한 번 봐 주세요",
+    "부탁드릴 일이 있습니다. 화면을 한 번 봐 주세요.",
   ]);
   expect(renderOwnerPost(post({ owner: null, next: null }), "Korean").split("\n")).toEqual([
     "검색 결과 정렬을 고쳤습니다. 수정안이 자동 검사를 통과했습니다. 아직 병합 전입니다.",
-    "결과 보기: https://example.test/pull/1",
+    "https://example.test/pull/1",
   ]);
   const many = renderOwnerPost(post({ links: ["https://e.test/1", "https://e.test/2", "https://e.test/3", "https://e.test/4"] }), "Korean");
-  expect(many.split("\n").at(-1)).toBe("결과 보기: https://e.test/1 https://e.test/2 https://e.test/3 외 1건");
+  expect(many.split("\n").at(-1)).toBe("https://e.test/1 https://e.test/2 https://e.test/3 외 1건");
 });
 
-test("the rendered post in English uses the English labels and leaves empty slots out", () => {
+test("the rendered post in English reads as sentences and leaves empty parts out", () => {
   const text = renderOwnerPost(post({ subject: "Search order", form: "title", next: null }), "English");
   expect(text.split("\n")).toEqual([
     "Search order: The fix passed its checks. Not merged yet.",
-    "See the result: https://example.test/pull/1",
+    "https://example.test/pull/1",
   ]);
-  expect(renderOwnerPost(post({ owner: "Look at the screen.", next: null }), "English").split("\n")).toContain("Owner to do: Look at the screen.");
+  expect(renderOwnerPost(post({ owner: "Look at the screen.", next: null }), "English").split("\n")).toContain("There is one thing for you to do. Look at the screen.");
   expect(renderOwnerPost(post({ subject: "Fixed the search order.", next: { by: "lead", what: "Check the task." } }), "English").split("\n").slice(0, 2)).toEqual([
     "Fixed the search order. The fix passed its checks. Not merged yet.",
-    "Lead to do: Check the task.",
+    "The lead takes it from here. Check the task.",
   ]);
 });
 
@@ -180,17 +180,15 @@ test("an open lane's state is read from its own records: working, paused, or cla
 
 const SUMMARY = { what: "검색 결과 정렬 순서를 고쳤습니다", how: "정렬 기준을 최신순으로 바꾸고 화면에서 확인했습니다", result: "목록이 최신순으로 나오는 것을 확인했습니다" };
 
-test("a summary renders as three labeled lines right after the first line, and a post without one renders as before", () => {
+test("a summary renders as one line of sentences (result, what, how) right after the first line, and a post without one renders as before", () => {
   const without = renderOwnerPost(post(), "Korean").split("\n");
   const withSummary = renderOwnerPost(post({ summary: SUMMARY }), "Korean").split("\n");
   expect(withSummary).toEqual([
     String(without[0]),
-    "무엇을: 검색 결과 정렬 순서를 고쳤습니다",
-    "어떻게: 정렬 기준을 최신순으로 바꾸고 화면에서 확인했습니다",
-    "결론: 목록이 최신순으로 나오는 것을 확인했습니다",
+    "목록이 최신순으로 나오는 것을 확인했습니다. 검색 결과 정렬 순서를 고쳤습니다. 정렬 기준을 최신순으로 바꾸고 화면에서 확인했습니다.",
     ...without.slice(1),
   ]);
-  expect(without).toEqual(["검색 결과 정렬을 고쳤습니다. 수정안이 자동 검사를 통과했습니다. 아직 병합 전입니다.", "자동 처리 할 일: 검토가 끝나면 병합합니다", "결과 보기: https://example.test/pull/1"]);
+  expect(without).toEqual(["검색 결과 정렬을 고쳤습니다. 수정안이 자동 검사를 통과했습니다. 아직 병합 전입니다.", "검토가 끝나면 병합합니다.", "https://example.test/pull/1"]);
   expect(checkOwnerPost(post({ summary: SUMMARY }))).toEqual([]);
 });
 
@@ -271,15 +269,62 @@ test("a post's follow-ups are checked like slots: more than three is TOO_MANY, a
   expect(codes(post({ owner: "Suggested follow-up work: more" }))).toContain("LABEL_FORGED");
 });
 
-test("follow-ups render under their heading after the to-do lines and before the links, in the owner's language", () => {
+test("follow-ups render under their intro line after the owner and next steps and before the links, in the owner's language", () => {
   const without = renderOwnerPost(post(), "Korean").split("\n");
   expect(renderOwnerPost(post({ followUps: FOLLOW_UPS }), "Korean").split("\n")).toEqual([
     ...without.slice(0, -1),
-    "후속 작업 제안:",
-    "1. 검색 결과에 페이지 나누기를 추가합니다 (이유: 결과가 많으면 목록이 너무 길어집니다)",
-    "2. 정렬 기준을 사용자가 고르게 합니다 (이유: 오래된 순으로 보고 싶다는 요청이 있었습니다)",
+    "이어서 하면 좋을 일을 제안합니다.",
+    "1. 검색 결과에 페이지 나누기를 추가합니다. 결과가 많으면 목록이 너무 길어집니다.",
+    "2. 정렬 기준을 사용자가 고르게 합니다. 오래된 순으로 보고 싶다는 요청이 있었습니다.",
     String(without.at(-1)),
   ]);
   expect(renderOwnerPost(post({ followUps: [{ what: "Add paging", why: "The list gets long" }], links: [] }), "English").split("\n").slice(-2))
-    .toEqual(["Suggested follow-up work:", "1. Add paging (why: The list gets long)"]);
+    .toEqual(["Here is follow-up work worth doing next.", "1. Add paging. The list gets long."]);
+});
+
+/** The slot labels the post once drew, in every language: none may show in a rendered post. */
+const OLD_LABELS = [
+  "무엇을", "어떻게", "결론", "오너 할 일", "리드 할 일", "작업 담당 할 일", "자동 처리 할 일", "후속 작업 제안", "결과 보기", "이유",
+  "やったこと", "やり方", "結論", "オーナーのやること", "リードのやること", "後続作業の提案", "結果を見る", "理由",
+  "做了什么", "怎么做", "结论", "所有者待办", "负责人待办", "后续工作建议", "查看结果", "原因",
+  "What", "How", "Result", "Owner to do", "Lead to do", "Lane to do", "Automatic", "Suggested follow-up work", "See the result", "why",
+];
+
+test("a full Korean post reads as sentences, line by line, with no slot label", () => {
+  const lines = renderOwnerPost(post({
+    summary: SUMMARY, reason: "검색 순서가 뒤집혀 있었습니다", owner: "화면을 한 번 봐 주세요", next: { by: "lead", what: "작업 완료 기록을 확인해 주세요" },
+    followUps: FOLLOW_UPS, links: ["https://example.test/pull/1", "https://example.test/pull/2"],
+  }), "Korean").split("\n");
+  expect(lines).toEqual([
+    "검색 결과 정렬을 고쳤습니다. 수정안이 자동 검사를 통과했습니다. 아직 병합 전입니다.",
+    "목록이 최신순으로 나오는 것을 확인했습니다. 검색 결과 정렬 순서를 고쳤습니다. 정렬 기준을 최신순으로 바꾸고 화면에서 확인했습니다.",
+    "검색 순서가 뒤집혀 있었습니다",
+    "부탁드릴 일이 있습니다. 화면을 한 번 봐 주세요.",
+    "이어서 리드가 맡습니다. 작업 완료 기록을 확인해 주세요.",
+    "이어서 하면 좋을 일을 제안합니다.",
+    "1. 검색 결과에 페이지 나누기를 추가합니다. 결과가 많으면 목록이 너무 길어집니다.",
+    "2. 정렬 기준을 사용자가 고르게 합니다. 오래된 순으로 보고 싶다는 요청이 있었습니다.",
+    "https://example.test/pull/1 https://example.test/pull/2",
+  ]);
+  for (const line of lines) for (const label of OLD_LABELS) expect({ line, label, found: line.includes(`${label}:`) || line.includes(`(${label}:`) }).toEqual({ line, label, found: false });
+});
+
+test("a full English post reads as sentences, line by line, with no slot label", () => {
+  const lines = renderOwnerPost(post({
+    subject: "Fixed the search order.",
+    summary: { what: "Fixed the sort order", how: "Sorted by newest first and checked the screen", result: "The list shows newest first" },
+    reason: "The order was reversed", owner: "Look at the screen", next: { by: "lead", what: "Check the task" },
+    followUps: [{ what: "Add paging", why: "The list gets long" }], links: ["https://example.test/pull/1", "https://example.test/pull/2"],
+  }), "English").split("\n");
+  expect(lines).toEqual([
+    "Fixed the search order. The fix passed its checks. Not merged yet.",
+    "The list shows newest first. Fixed the sort order. Sorted by newest first and checked the screen.",
+    "The order was reversed",
+    "There is one thing for you to do. Look at the screen.",
+    "The lead takes it from here. Check the task.",
+    "Here is follow-up work worth doing next.",
+    "1. Add paging. The list gets long.",
+    "https://example.test/pull/1 https://example.test/pull/2",
+  ]);
+  for (const line of lines) for (const label of OLD_LABELS) expect({ line, label, found: line.includes(`${label}:`) || line.includes(`(${label}:`) }).toEqual({ line, label, found: false });
 });
