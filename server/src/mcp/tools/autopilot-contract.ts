@@ -13,7 +13,7 @@ import type { Storage } from "../../storage/storage.ts";
  * :557 (unverified). */
 const OWNER_REF = /^owner:\S+$/;
 /** dori/skills/dori-mode/scripts/src/autopilot-plan.ts:62 (CONTRACT_REF_KEYS). */
-const CONTRACT_REF_KEYS = ["repo", "base", "branch", "mode", "model", "machine", "oracle", "issue", "done", "autoClose", "deliverable"];
+const CONTRACT_REF_KEYS = ["repo", "base", "branch", "mode", "model", "machine", "oracle", "blog", "issue", "done", "autoClose", "deliverable"];
 /** dori/skills/dori-mode/scripts/src/autopilot-plan.ts:186 (REPO), tested on the lowercased value at :284. */
 const REPO = /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\/[a-z0-9._-]{1,100}$/;
 /** dori/skills/dori-mode/scripts/src/runner/protocol.ts:72 (LABEL_PATTERN), tested at autopilot-plan.ts:302. */

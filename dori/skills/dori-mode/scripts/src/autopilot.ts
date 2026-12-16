@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import { blogCheck } from "./autopilot-blog.ts";
 import { oracleCheck } from "./autopilot-oracle.ts";
 import { isRecord } from "./guards.ts";
 import { LAUNCH_ACTION, OPEN_STATES, type Operation, type OperationStore, REARM_ACTION, settleOperation } from "./operations.ts";
@@ -460,7 +461,7 @@ export const ledgerState = (rows: readonly Operation[], taskId: number, openLane
 export type VerdictKind = "LAUNCH" | "HOLD" | "REFUSE";
 
 export const REFUSE_REASONS = [
-  "not-flagged", "owner-ref-missing", "owner-ref-unverified", "criteria-missing", "oracle-missing", "task-missing", "not-planned", "prerequisite-missing",
+  "not-flagged", "owner-ref-missing", "owner-ref-unverified", "criteria-missing", "oracle-missing", "experience-missing", "task-missing", "not-planned", "prerequisite-missing",
   "prerequisite-open", "prerequisite-not-adopted", "cross-workspace-prerequisite", "already-attempted", "ledger-ambiguous",
   "retry-limit",
 ] as const;
@@ -600,6 +601,8 @@ export const judge = (input: JudgeInput): Verdict => {
     else if (ownerWordUnverified(task.refs, input.ownerRefFailures)) found.add("owner-ref-unverified");
     if (task.criteria.length === 0) found.add("criteria-missing");
     if (oracleCheck(task).missing.length > 0) found.add("oracle-missing");
+    const blog = blogCheck(task);
+    if (blog.applies && !blog.recorded) found.add("experience-missing");
     if (task.wait !== null) found.add("waiting");
     else if (task.status !== "planned") found.add("not-planned");
     if (task.refs.some((ref) => ref.startsWith("lane:") && laneRefLive(input, ref.slice("lane:".length)))) found.add("lane-live");

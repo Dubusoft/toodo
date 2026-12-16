@@ -316,6 +316,18 @@ test("a task that needs its oracle gets the oracle bullet in its contract; a pla
   expect(plain.brief).not.toContain("기준 구현이 명세다");
 });
 
+test("a blog-post task gets the narrative bullet in its contract; a plain task does not", () => {
+  const { brief, contract } = ready(plan(task(1, { refs: [...task(1).refs, "blog:post"] })));
+  expect(contract.blog).toBe("blog:post ref");
+  const line = brief.split("\n").find((l) => l.startsWith("- 블로그 글은 오너가 실제로 겪은 일에서 쓴다"));
+  expect(line).toContain("겪은 일 -> 문제 -> 해결 -> 배운 점");
+  expect(line).toEndWith("(blog:post ref)");
+  expect(brief.indexOf(line!)).toBeLessThan(brief.indexOf("- Done = "));
+  const plain = ready(plan(task(1)));
+  expect(plain.contract.blog).toBeUndefined();
+  expect(plain.brief).not.toContain("겪은 일 -> 문제");
+});
+
 test("a brief without dependencies, other refs or guidelines leaves those sections out", () => {
   const { brief } = ready(plan(task(1, { refs: [] }), { guidelines: [] }));
   expect(brief).not.toContain("## 의존성");

@@ -115,6 +115,12 @@ test("a marked task asking to regenerate an output refuses oracle-missing until 
   expect(outcome(ctx([task(12, { description: filled })]), 12)).toEqual(["LAUNCH", []]);
 });
 
+test("a marked blog-post task refuses experience-missing until a linked experience section is added", () => {
+  expect(outcome(ctx([task(12, { title: "블로그 글: 배포 회고" })]), 12)).toEqual(["REFUSE", ["experience-missing"]]);
+  const description = "## 겪은 일\n- 배포가 멈춘 날의 기록: notes/history/2026-11-24.md:24";
+  expect(outcome(ctx([task(12, { title: "블로그 글: 배포 회고", description })]), 12)).toEqual(["LAUNCH", []]);
+});
+
 // Dependencies
 
 test("an unfinished prerequisite refuses prerequisite-open, whatever its status", () => {

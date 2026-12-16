@@ -6,6 +6,7 @@ import {
   ownerWordUnverified, rearmedThrough,
 } from "./autopilot.ts";
 import { isRecord } from "./guards.ts";
+import { blogCheck } from "./autopilot-blog.ts";
 import { oracleCheck } from "./autopilot-oracle.ts";
 import { type AutopilotDeps, EXECUTE_ACTION as EXECUTE, liveJudgeDeps, readPause, reserveAutopilot } from "./autopilot-cli.ts";
 import { type AutopilotContract, type LanePolicy, planTask, REPO_MISMATCH_FIX, taskRepo } from "./autopilot-plan.ts";
@@ -176,6 +177,8 @@ const prepare = async (deps: ExecutorDeps, taskId: number, attempt: number) => {
   }
   if (!task.criteria.length) reasons.push("criteria-missing");
   if (oracleCheck(task).missing.length > 0) reasons.push("oracle-missing");
+  const blog = blogCheck(task);
+  if (blog.applies && !blog.recorded) reasons.push("experience-missing");
   if (task.wait) reasons.push("waiting");
   for (const id of task.dependsOn) {
     const dep = tasks.find((t) => t.id === id);

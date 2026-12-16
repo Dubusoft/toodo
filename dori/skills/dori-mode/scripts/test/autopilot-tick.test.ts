@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 
 import type { CandidatesReport, Verdict } from "../src/autopilot.ts";
 import type { UnfinishedAttempt } from "../src/autopilot.ts";
-import { AUTOPILOT_KICK_MAX_MS, AUTOPILOT_KICK_QUIET_MS, AUTOPILOT_RENOTIFY_MS, AutopilotTick } from "../src/autopilot-tick.ts";
+import { AUTOPILOT_KICK_MAX_MS, AUTOPILOT_KICK_QUIET_MS, AUTOPILOT_RENOTIFY_MS, AutopilotTick, contractLine } from "../src/autopilot-tick.ts";
 
 const T0 = Date.parse("2026-01-01T12:00:00.000Z");
 const AUTOPILOT_TICK_MS = 300_000;
@@ -78,6 +78,13 @@ test("a marked task refused for an empty oracle slot is told as a missing contra
   await h.at(0);
   expect(h.lines).toHaveLength(1);
   expect(h.lines[0]).toStartWith("AUTOPILOT_CONTRACT_MISSING #12 oracle-missing: ");
+});
+
+test("a blog task missing its experience record is told the 겪은 일 fix, not the 기준 구현 one", () => {
+  const line = contractLine(12, ["experience-missing"]);
+  expect(line).toStartWith("AUTOPILOT_CONTRACT_MISSING #12 experience-missing: ");
+  expect(line).toContain('a "## 겪은 일" section');
+  expect(line).not.toContain("기준 구현");
 });
 
 test("a held marked task whose launch would refuse a contract ref or a missing lead file is told on the first pass, once per finding set", async () => {
