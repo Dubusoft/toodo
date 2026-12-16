@@ -502,6 +502,16 @@ test("a mass-ulw launch refuses keywords or a brief path that omo would not bind
   await mass("/mass-ulw set goal and work");
 });
 
+test("a launch refuses an explicit lane model that is not provider/model or an opengateway model that is not DeepSeek", async () => {
+  const base = deps();
+  const launch = (model: string) => validateLaunch(base, { ...input({ cwd: wt }), model });
+  await expect(launch("opengateway/openai/gpt-6.1")).rejects.toThrow("LAUNCH_MODEL_PROVIDER pane-lane: model opengateway/openai/gpt-6.1");
+  await expect(launch("gpt-6.1")).rejects.toThrow("LAUNCH_MODEL_UNQUALIFIED pane-lane: model gpt-6.1");
+  await expect(launch("gpt-6.1")).rejects.toBeInstanceOf(LaunchError);
+  await launch("chatgpt-subscription/gpt-6.1-sol");
+  await launch("opengateway/deepseek/deepseek-v4.1-flash-ultrafast");
+});
+
 test("--grant names travel on the start, the lane record and the footer; an old runner or an unknown name starts nothing and says why", async () => {
   const base = deps();
   const r = await launchLane(base, { ...input({ machine: "m1", cwd: "/home/u/app" }), grants: ["blog-topic"] });

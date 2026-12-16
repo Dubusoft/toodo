@@ -691,6 +691,14 @@ export const providerOf = (model: string): string | undefined => {
   return at > 0 ? model.slice(0, at) : undefined;
 };
 
+/** Why a lane's explicit model id is refused (not "provider/model", or opengateway without deepseek/), as `[code, reason]`; undefined when it is fine. */
+export const laneModelRefusal = (model: string): ["LAUNCH_MODEL_UNQUALIFIED" | "LAUNCH_MODEL_PROVIDER", string] | undefined => {
+  const provider = providerOf(model);
+  if (/\s/.test(model) || !provider || !model.slice(provider.length + 1)) return ["LAUNCH_MODEL_UNQUALIFIED", "is not a provider/model id"];
+  if (provider === "opengateway" && model.slice(provider.length + 1).split("/")[0]!.toLowerCase() !== "deepseek") return ["LAUNCH_MODEL_PROVIDER", "is not a DeepSeek model, the only kind opengateway serves"];
+  return undefined;
+};
+
 /**
  * `model` as "provider/model". A bare name takes the provider of `running` (the "provider/model" a session runs) when
  * that is the same model, else the first provider found in `fallbacks`; with no provider anywhere it stays bare.

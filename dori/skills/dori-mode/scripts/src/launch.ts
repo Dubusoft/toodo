@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 
-import { laneKeyMatches, laneModel } from "./config.ts";
+import { laneKeyMatches, laneModel, laneModelRefusal } from "./config.ts";
 import { laneConversationMode } from "./lane-conversation.ts";
 import { ToodoMcp } from "./toodo-client.ts";
 import { isToodoRef, parseToodoRef, toodoChat, type ToodoChat } from "./messenger/toodo-chat.ts";
@@ -157,6 +157,15 @@ export const validateLaunch = async (deps: FlowDeps, input: LaunchInput): Promis
   if ((input.kind === "task" || input.kind === "manual") && !(Number.isSafeInteger(input.task) && input.task > 0)) throw new LaunchError(`--task must be a positive integer (a Toodo task id), got ${input.task}`);
   if (input.kind === "internal" && !input.brief) throw new LaunchError(`internal lane ${input.key} needs the brief file its generator wrote`);
   if (await deps.registry.read(input.key)) throw new LaunchError(`lane ${input.key} is already registered`);
+  const model = input.model?.trim();
+  const modelRefused = model ? laneModelRefusal(model) : undefined;
+  if (modelRefused) {
+    const [code, reason] = modelRefused;
+    const next = code === "LAUNCH_MODEL_PROVIDER"
+      ? "use opengateway only for opengateway/deepseek/... models; launch GPT with chatgpt-subscription/<model> and Claude with anthropic-subscription/<model>"
+      : "launch again with --model <provider>/<model>, such as anthropic-subscription/claude-opus-5-5";
+    throw new LaunchError(`${code} ${input.key}: model ${model} ${reason}; ${next}`);
+  }
   if (input.kind === "manual") {
     if (!input.manualRequest) throw new LaunchError(`web-manual lane ${input.key} needs its task and its manual request id`);
     if (input.session !== undefined || input.done.trim()) throw new LaunchError(`web-manual lane ${input.key} takes no session, review profile or Done line`);
