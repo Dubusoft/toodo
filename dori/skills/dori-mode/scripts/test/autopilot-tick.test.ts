@@ -79,6 +79,27 @@ test("a marked task refused for an empty oracle slot is told as a missing contra
   expect(h.lines[0]).toStartWith("AUTOPILOT_CONTRACT_MISSING #12 oracle-missing: ");
 });
 
+test("tasks held on quota are told once per hold episode, naming the spent accounts, and never while paused", async () => {
+  const held = (taskId: number, reason: Verdict["reasons"][number]): Verdict => ({ taskId, verdict: "HOLD", reasons: [reason] });
+  const over = (paused = false): CandidatesReport => ({ ...report([held(15, "quota-over-threshold"), held(12, "quota-over-threshold")], 1, paused), quotaOver: ["default", "account-2"], quotaRoom: [] });
+  const h = harness(over(true));
+  await h.at(0);
+  expect(h.lines).toEqual([]);
+  h.set(over());
+  await h.at(AUTOPILOT_TICK_MS);
+  await h.at(2 * AUTOPILOT_TICK_MS);
+  expect(h.lines).toEqual(["AUTOPILOT_QUOTA_HOLD #12,#15 quota-over-threshold: every account is spent (default, account-2); launches resume on their own once an account has room - tell the owner"]);
+  h.set(report([hold(12)]));
+  await h.at(3 * AUTOPILOT_TICK_MS);
+  h.set(over());
+  await h.at(4 * AUTOPILOT_TICK_MS);
+  expect(h.lines).toHaveLength(2);
+  h.set({ ...report([held(12, "quota-unreadable")]), quotaSkipped: ["default: stale-read"] });
+  await h.at(5 * AUTOPILOT_TICK_MS);
+  expect(h.lines).toHaveLength(3);
+  expect(h.lines[2]).toStartWith("AUTOPILOT_QUOTA_HOLD #12 quota-unreadable: no account has a usable quota read (default: stale-read);");
+});
+
 test("no LAUNCH journals nothing, and a set that comes back after an empty tick is news again", async () => {
   const h = harness(report([hold(12)]));
   await h.at(0);

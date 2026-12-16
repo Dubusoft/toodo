@@ -29,6 +29,16 @@ test("quota inside a recalled-memory or Kibitzer block is not a startup failure"
   expect(startupFailure(screen)).toBeUndefined();
 });
 
+test("an expired or missing sign-in is a startup failure, but prose about tokens or login docs is not", () => {
+  expect(startupFailure("Error: OAuth token has expired\n")).toBe("token has expired");
+  expect(startupFailure("Error: 401 Unauthorized\n")).toBe("401 Unauthorized");
+  expect(startupFailure("authentication_error: invalid x-api-key\n")).toBe("authentication_error");
+  expect(startupFailure("Sign-in expired\n")).toBe("Sign-in expired");
+  expect(startupFailure("Please run /login\n")).toBe("Please run /login");
+  expect(startupFailure("Not logged in\n")).toBe("Not logged in");
+  expect(startupFailure("the token expired yesterday so I re-ran it\nsee the login docs\nI was not logged in earlier\n")).toBeUndefined();
+});
+
 test("real omo failure lines are still reported", () => {
   expect(startupFailure("starting\nAll fallback models failed\n$ ")).toBe("All fallback models failed");
   expect(startupFailure("Error: rate limit exceeded for model\n$ ")).toBe("rate limit");
