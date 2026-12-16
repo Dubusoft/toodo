@@ -4,8 +4,8 @@ import { parseArgs } from "node:util";
 
 import {
   type AutopilotConfig, autopilotLaneKey, candidatesJson, type CandidatesReport, formatCandidates, type HostSummary, type Hosts, judgeAll,
-  LAUNCH_ACTION, laneKeyOf, ledgerRows, ledgerState, pendingReservations, type QuotaAccount, quotaAccountText, quotaSplit,
-  type QuotaSummary, type Reason, REARM_ACTION, rearmedThrough, taskFingerprint, type ToodoTask,
+  LAUNCH_ACTION, laneKeyOf, ledgerRows, ledgerState, OWNER_REF_UNVERIFIED_FIX, ownerRefFailureText, pendingReservations, type QuotaAccount,
+  quotaAccountText, quotaSplit, type QuotaSummary, type Reason, REARM_ACTION, rearmedThrough, taskFingerprint, type ToodoTask, type Verdict,
 } from "./autopilot.ts";
 import { autopilotQuotaProviders, type ClaudeSkip, type ClaudeUsage, readUsage } from "./claude-quota.ts";
 import { sharedQuotaLookup } from "./quota-cache.ts";
@@ -78,6 +78,8 @@ export type ToodoReader = {
   readonly tasksByIds: (ids: readonly number[]) => Promise<ToodoTask[]>;
   /** Planned tasks marked for autopilot, of every workspace. */
   readonly flaggedTasks: () => Promise<ToodoTask[]>;
+  /** Why each checkable owner ref among `refs` fails (ToodoClient.ownerRefFailures); reads nothing when none is checkable. */
+  readonly ownerRefFailures: (refs: readonly string[]) => Promise<ReadonlyMap<string, string>>;
 };
 
 /** What judging the candidates reads: toodo, the launch ledger, open lanes, quota and the host. */
@@ -284,9 +286,24 @@ const loadTasks = async (deps: JudgeDeps, extraIds: readonly number[]): Promise<
   return { tasks, ids: [...new Set([...[...tasks.values()].filter((t) => t.autopilot && t.status === "planned").map((t) => t.id), ...extraIds])] };
 };
 
-/** loadTasks, or undefined after printing AUTOPILOT_TOODO_UNREADABLE when toodo cannot be read. */
-const readTasks = async (deps: AutopilotDeps, extraIds: readonly number[]): Promise<ReadTasks | undefined> => {
-  try { return await loadTasks(deps, extraIds); } catch (e) {
+/** Why each failed owner ref of the marked planned tasks among `ids` fails (JudgeContext.ownerRefFailures). Throws ToodoUnreadable. */
+const ownerRefFailures = (deps: JudgeDeps, { tasks, ids }: ReadTasks): Promise<ReadonlyMap<string, string>> =>
+  deps.toodo().ownerRefFailures([...new Set(ids.flatMap((id) => {
+    const task = tasks.get(id);
+    return task?.autopilot && task.status === "planned" ? task.refs : [];
+  }))]);
+
+/** `owner-ref-unverified: <ref> (<why>)` for each failed owner ref of each task refused `owner-ref-unverified`. */
+const ownerRefFindings = (verdicts: readonly Verdict[], tasks: ReadonlyMap<number, ToodoTask>, failures: ReadonlyMap<string, string>): NonNullable<CandidatesReport["contracts"]> =>
+  verdicts.filter((v) => v.reasons.includes("owner-ref-unverified"))
+    .map((v) => ({ taskId: v.taskId, findings: ownerRefFailureText(tasks.get(v.taskId)!.refs, failures).map((text) => `owner-ref-unverified: ${text}`) }));
+
+/** loadTasks and the owner ref failures, or undefined after printing AUTOPILOT_TOODO_UNREADABLE when toodo cannot be read. */
+const readTasks = async (deps: AutopilotDeps, extraIds: readonly number[]): Promise<(ReadTasks & { failures: ReadonlyMap<string, string> }) | undefined> => {
+  try {
+    const read = await loadTasks(deps, extraIds);
+    return { ...read, failures: await ownerRefFailures(deps, read) };
+  } catch (e) {
     if (!(e instanceof ToodoUnreadable)) throw e;
     deps.err(`AUTOPILOT_TOODO_UNREADABLE ${e.message}`);
     return undefined;
@@ -298,15 +315,21 @@ const readTasks = async (deps: AutopilotDeps, extraIds: readonly number[]): Prom
  * Quota and host are probed only when there is a task to judge. Throws ToodoUnreadable when toodo cannot be read.
  */
 export const judgeCandidates = async (deps: JudgeDeps, extraIds: readonly number[] = []): Promise<CandidatesReport> => {
-  const { tasks, ids } = await loadTasks(deps, extraIds);
+  const read = await loadTasks(deps, extraIds);
+  const { tasks, ids } = read;
   const paused = readPause(deps.pauseFile) !== undefined;
   if (!ids.length) return { paused, slots: null, verdicts: [] };
+  const failures = await ownerRefFailures(deps, read);
   const [openLanes, laneTasks, quota, found] = await Promise.all([deps.openLanes(), deps.laneTasks(), deps.quota(), deps.hosts(hostTasks(tasks, ids))]);
   const ledger = ledgerRows(deps.store);
   const hosts = slotted(found, pendingReservations(ledger, new Set([...openLanes, ...[...found.machines.values()].flatMap((h) => h.reservedKeys ?? [])]), found.defaultMachine));
-  const verdicts = judgeAll({ tasks, ledger, openLanes, laneTasks, quota, hosts, config: deps.config, blockingDecisionTasks: deps.blockingDecisionTasks() }, ids);
+  const verdicts = judgeAll({ tasks, ledger, openLanes, laneTasks, quota, hosts, config: deps.config, blockingDecisionTasks: deps.blockingDecisionTasks(), ownerRefFailures: failures }, ids);
   const { over, room } = quotaSplit(quota);
-  const contracts = deps.contracts && !paused ? await contractFindings(deps.contracts, deps.config, tasks, ids) : [];
+  const findings = new Map<number, string[]>();
+  for (const c of [...ownerRefFindings(verdicts, tasks, failures), ...(deps.contracts && !paused ? await contractFindings(deps.contracts, deps.config, tasks, ids) : [])]) {
+    findings.set(c.taskId, [...(findings.get(c.taskId) ?? []), ...c.findings]);
+  }
+  const contracts = [...findings].sort(([a], [b]) => a - b).map(([taskId, findings]) => ({ taskId, findings }));
   return {
     paused, ...slotsOf(hosts), verdicts, ...(contracts.length ? { contracts } : {}),
     ...(quota.skipped?.length ? { quotaSkipped: quota.skipped } : {}),
@@ -349,10 +372,11 @@ export const reserveAutopilot = async (deps: AutopilotDeps, taskId: number, atte
   const ledger = ledgerRows(deps.store);
   const [openLanes, laneTasks, quota, found] = await Promise.all([deps.openLanes(), deps.laneTasks(), deps.quota(), deps.hosts(hostTasks(read.tasks, read.ids))]);
   const hosts = slotted(found, pendingReservations(ledger, new Set([...openLanes, ...[...found.machines.values()].flatMap((h) => h.reservedKeys ?? [])]), found.defaultMachine, taskId));
-  const verdict = judgeAll({ tasks: read.tasks, ledger, openLanes, laneTasks, quota, hosts, config: deps.config, blockingDecisionTasks: deps.blockingDecisionTasks() }, read.ids)
+  const verdict = judgeAll({ tasks: read.tasks, ledger, openLanes, laneTasks, quota, hosts, config: deps.config, blockingDecisionTasks: deps.blockingDecisionTasks(), ownerRefFailures: read.failures }, read.ids)
     .find((v) => v.taskId === taskId)!;
   if (verdict.verdict !== "LAUNCH") {
-    deps.err(`AUTOPILOT_LAUNCH_REFUSED #${taskId} ${verdict.verdict} ${verdict.reasons.join(", ")}`);
+    const owner = ownerRefFindings([verdict], read.tasks, read.failures)[0]?.findings ?? [];
+    deps.err(`AUTOPILOT_LAUNCH_REFUSED #${taskId} ${verdict.verdict} ${verdict.reasons.join(", ")}${owner.length ? ` - ${owner.join("; ")}: ${OWNER_REF_UNVERIFIED_FIX}` : ""}`);
     return 1;
   }
   const number = attempt ?? ledgerState(ledger, taskId, openLanes).last + 1;

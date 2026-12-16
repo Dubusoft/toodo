@@ -1,7 +1,10 @@
 import { mkdirSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
-import { autopilotLaneKey, depSatisfied, laneKeyOf, LAUNCH_ACTION, ledgerRows, ledgerState, OWNER_REF, rearmedThrough } from "./autopilot.ts";
+import {
+  autopilotLaneKey, depSatisfied, laneKeyOf, LAUNCH_ACTION, ledgerRows, ledgerState, OWNER_REF, OWNER_REF_UNVERIFIED_FIX, ownerRefFailureText,
+  ownerWordUnverified, rearmedThrough,
+} from "./autopilot.ts";
 import { isRecord } from "./guards.ts";
 import { oracleCheck } from "./autopilot-oracle.ts";
 import { type AutopilotDeps, EXECUTE_ACTION as EXECUTE, liveJudgeDeps, readPause, reserveAutopilot } from "./autopilot-cli.ts";
@@ -79,7 +82,7 @@ export type ExecutorResult = {
 export type ExecutorDeps = Omit<AutopilotDeps, "toodo"> & {
   readonly stateDir: string;
   readonly ciMergeBase: string;
-  readonly toodo: () => Pick<ToodoClient, "task" | "tasksByIds" | "flaggedTasks" | "guidelines" | "workspaceRepository">;
+  readonly toodo: () => Pick<ToodoClient, "task" | "tasksByIds" | "flaggedTasks" | "guidelines" | "workspaceRepository" | "ownerRefFailures">;
   readonly writer: Pick<ToodoWriter, "startTask" | "read" | "reportBlocker" | "pause">;
   readonly readLane: (key: string) => Promise<Lane | null | undefined>;
   /** done requires STARTUP_OK evidence; not-done requires positive evidence nothing started, not registry absence. */
@@ -148,8 +151,8 @@ const prepare = async (deps: ExecutorDeps, taskId: number, attempt: number) => {
   const reader = deps.toodo();
   const task = await reader.task(taskId);
   if (!task) return { kind: "review" as const, reasons: ["task-missing"] };
-  const [tasks, guidelines, workspaceRepository] = await Promise.all([
-    reader.tasksByIds(task.dependsOn), reader.guidelines(task.workspaceId), reader.workspaceRepository(task.workspaceId),
+  const [tasks, guidelines, workspaceRepository, ownerRefFailures] = await Promise.all([
+    reader.tasksByIds(task.dependsOn), reader.guidelines(task.workspaceId), reader.workspaceRepository(task.workspaceId), reader.ownerRefFailures(task.refs),
   ]);
   const reportFile = laneReportFile(deps.stateDir, autopilotLaneKey(taskId, attempt));
   const repo = taskRepo(workspaceRepository);
@@ -168,6 +171,9 @@ const prepare = async (deps: ExecutorDeps, taskId: number, attempt: number) => {
   if (base === ownBase && base !== deps.ciMergeBase && !(repoFacts && !repoFacts.hasMergeBase && base === repoFacts.defaultBranch)) reasons.push("merge-base-mismatch");
   if (!task.autopilot) reasons.push("not-flagged");
   if (!task.refs.some((ref) => OWNER_REF.test(ref))) reasons.push("owner-ref-missing");
+  else if (ownerWordUnverified(task.refs, ownerRefFailures)) {
+    reasons.push(`owner-ref-unverified: ${ownerRefFailureText(task.refs, ownerRefFailures).join("; ")}; ${OWNER_REF_UNVERIFIED_FIX}`);
+  }
   if (!task.criteria.length) reasons.push("criteria-missing");
   if (oracleCheck(task).missing.length > 0) reasons.push("oracle-missing");
   if (task.wait) reasons.push("waiting");

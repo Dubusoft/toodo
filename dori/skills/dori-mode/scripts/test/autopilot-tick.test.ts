@@ -100,6 +100,18 @@ test("a held marked task whose launch would refuse a contract ref or a missing l
   expect(h.lines).toHaveLength(3);
 });
 
+test("a marked task refused owner-ref-unverified is told with each ref's why and how to point the ref at the owner's message", async () => {
+  const why = "owner-ref-unverified: owner:toodo/99 (message 99 does not exist)";
+  const h = harness({ ...report([{ taskId: 12, verdict: "REFUSE", reasons: ["owner-ref-unverified"] }]), contracts: [{ taskId: 12, findings: [why] }] });
+  await h.at(0);
+  expect(h.lines).toEqual([
+    `AUTOPILOT_CONTRACT_MISSING #12 ${why}: marked for autopilot but refused; point the owner: ref at the owner's message with update_task, e.g. owner:toodo:channel/1/42 for the line \`INBOUND toodo:channel/1 42 owner ...\`, or clear the mark`,
+  ]);
+  h.set(report([{ taskId: 13, verdict: "REFUSE", reasons: ["owner-ref-unverified"] }]));
+  await h.at(AUTOPILOT_TICK_MS);
+  expect(h.lines[1]).toStartWith("AUTOPILOT_CONTRACT_MISSING #13 owner-ref-unverified: marked for autopilot but refused; point the owner: ref");
+});
+
 test("tasks held on quota are told once per hold episode, naming the spent accounts, and never while paused", async () => {
   const held = (taskId: number, reason: Verdict["reasons"][number]): Verdict => ({ taskId, verdict: "HOLD", reasons: [reason] });
   const over = (paused = false): CandidatesReport => ({ ...report([held(15, "quota-over-threshold"), held(12, "quota-over-threshold")], 1, paused), quotaOver: ["default", "account-2"], quotaRoom: [] });

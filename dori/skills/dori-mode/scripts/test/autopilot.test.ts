@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import {
   AUTO_RETRY_LIMIT, autopilotLocalStateKey, candidatesJson, DEFAULT_AUTOPILOT, formatCandidates, type JudgeContext, judge, judgeAll, ledgerRows, ledgerState,
-  parseAutopilotConfig, reservedTaskOf, singleHost, taskFingerprint, type ToodoTask, unfinishedAttempts,
+  ownerMessageWhy, ownerRefTarget, parseAutopilotConfig, reservedTaskOf, singleHost, taskFingerprint, type ToodoTask, unfinishedAttempts,
 } from "../src/autopilot.ts";
 import { SqliteOperations, type Operation, type OperationState } from "../src/operations.ts";
 import { storePath } from "./fakes.ts";
@@ -31,7 +31,7 @@ const merged = (id: number, over: Partial<ToodoTask> = {}): ToodoTask => task(id
 
 const ctx = (tasks: readonly ToodoTask[], over: Partial<JudgeContext> = {}): JudgeContext => ({
   tasks: new Map(tasks.map((t) => [t.id, t])), ledger: [], openLanes: new Set(), laneTasks: new Map(), quota: { readable: true, accounts: [{ name: "default", maxUsedPct: 10 }] },
-  hosts: singleHost({ ok: true }), config: DEFAULT_AUTOPILOT, blockingDecisionTasks: new Set(), ...over,
+  hosts: singleHost({ ok: true }), config: DEFAULT_AUTOPILOT, blockingDecisionTasks: new Set(), ownerRefFailures: new Map(), ...over,
 });
 
 const attempt = (taskId: number, n: number, state: OperationState, laneKey = `lane-${taskId}-${n}`): Operation => ({
@@ -50,6 +50,48 @@ test("a marked planned task with an owner ref, a criterion and a merged or compl
   const t = task(13, { dependsOn: [5] });
   expect(outcome(ctx([merged(5), t]), 13)).toEqual(["LAUNCH", []]);
   expect(outcome(ctx([merged(5, { resolution: "completed" }), t]), 13)).toEqual(["LAUNCH", []]);
+});
+
+test("ownerRefTarget reads the Toodo chat forms; other toodo values are invalid and other owners cannot be checked", () => {
+  expect(ownerRefTarget("owner:toodo:channel/1/42")).toEqual({ kind: "message", message: 42, channel: 1 });
+  expect(ownerRefTarget("owner:toodo:thread/5/7")).toEqual({ kind: "message", message: 7, thread: 5 });
+  expect(ownerRefTarget("owner:toodo/42")).toEqual({ kind: "message", message: 42 });
+  expect(ownerRefTarget("owner:toodo:42")).toEqual({ kind: "message", message: 42 });
+  expect(ownerRefTarget("owner:toodo:thread/5")).toEqual({ kind: "thread", thread: 5 });
+  for (const ref of ["owner:toodo", "owner:toodo:channel/1", "owner:toodo:thread/0", "owner:toodo/abc", "owner:toodo:channel/1/2/3", "owner:toodo:99999999999999999999"]) {
+    expect(ownerRefTarget(ref)).toEqual({ kind: "invalid" });
+  }
+  for (const ref of ["owner:discord:1/2", "owner:toodoist/1", "lane:toodo/1", "owner:"]) expect(ownerRefTarget(ref)).toBeUndefined();
+});
+
+test("ownerMessageWhy accepts only the owner's message in the named channel or thread", () => {
+  const msg = { id: 7, channelId: 1, threadId: 5, author: "user" };
+  expect(ownerMessageWhy({ kind: "message", message: 7, thread: 5 }, msg)).toBeUndefined();
+  expect(ownerMessageWhy({ kind: "message", message: 7, channel: 1 }, msg)).toBeUndefined();
+  expect(ownerMessageWhy({ kind: "message", message: 99 }, null)).toBe("message 99 does not exist");
+  expect(ownerMessageWhy({ kind: "message", message: 7 }, { ...msg, author: "agent" })).toBe("message 7 is from the agent, not the owner");
+  expect(ownerMessageWhy({ kind: "message", message: 7, channel: 2 }, msg)).toBe("message 7 is not in channel 2");
+  expect(ownerMessageWhy({ kind: "message", message: 7, thread: 6 }, msg)).toBe("message 7 is not in thread 6");
+});
+
+test("a task whose owner refs all fail their check refuses owner-ref-unverified; one good or uncheckable ref is enough", () => {
+  const bad = "owner:toodo:channel/1/99";
+  const failures = new Map([[bad, "message 99 does not exist"], ["owner:toodo:thread/5", "thread 5 has no owner message"]]);
+  expect(outcome(ctx([task(12, { refs: [bad] })], { ownerRefFailures: failures }), 12)).toEqual(["REFUSE", ["owner-ref-unverified"]]);
+  expect(outcome(ctx([task(12, { refs: [bad, "owner:toodo:thread/5"] })], { ownerRefFailures: failures }), 12)).toEqual(["REFUSE", ["owner-ref-unverified"]]);
+  expect(outcome(ctx([task(12, { refs: [bad, "owner:toodo:channel/1/42"] })], { ownerRefFailures: failures }), 12)).toEqual(["LAUNCH", []]);
+  expect(outcome(ctx([task(12, { refs: [bad, "owner:discord:1/2"] })], { ownerRefFailures: failures }), 12)).toEqual(["LAUNCH", []]);
+  expect(outcome(ctx([task(12, { refs: ["owner:discord:1/2"] })], { ownerRefFailures: failures }), 12)).toEqual(["LAUNCH", []]);
+  expect(outcome(ctx([task(12, { refs: [] })], { ownerRefFailures: failures }), 12)).toEqual(["REFUSE", ["owner-ref-missing"]]);
+});
+
+test("formatCandidates and candidatesJson carry a task's contract findings, the owner ref's why among them", () => {
+  const report = {
+    paused: false, slots: 1, verdicts: [{ taskId: 12, verdict: "REFUSE" as const, reasons: ["owner-ref-unverified" as const] }],
+    contracts: [{ taskId: 12, findings: ["owner-ref-unverified: owner:toodo/99 (message 99 does not exist)"] }],
+  };
+  expect(formatCandidates(report)[1]).toBe("AUTOPILOT_CANDIDATE #12 REFUSE owner-ref-unverified - owner-ref-unverified: owner:toodo/99 (message 99 does not exist)");
+  expect(candidatesJson(report).candidates).toEqual([{ taskId: 12, verdict: "REFUSE", reasons: ["owner-ref-unverified"], findings: report.contracts[0]!.findings }]);
 });
 
 test("a task not marked for autopilot refuses not-flagged", () => {

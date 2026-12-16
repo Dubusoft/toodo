@@ -14,6 +14,7 @@ import {
   type ChatMessage,
   type ChatMessageId,
   type ChatPlace,
+  type ChatThreadId,
   type ChoiceOf,
   chatChannelId,
   chatMessageId,
@@ -252,6 +253,13 @@ export function personMessage(db: Database, id: ChatMessageId): ChatMessage {
     case "system":
       throw new StorageError({ kind: "not_a_persons_message", message: id });
   }
+}
+
+/** Whether thread `id` holds a person's message. */
+export function threadHasPersonMessage(db: Database, id: ChatThreadId): boolean {
+  return db.query<{ found: number }, [number]>(
+    "SELECT 1 AS found FROM chat_messages WHERE thread_id = ?1 AND author = 'user' LIMIT 1",
+  ).get(id) !== null;
 }
 
 /** The agent's message, the only kind a reply or a choice of a person can point at. */

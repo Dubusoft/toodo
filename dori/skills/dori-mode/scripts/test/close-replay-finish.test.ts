@@ -83,7 +83,7 @@ const checkClose = async (kind: Kind, interruption: Interruption) => {
     const ap: AutopilotDeps = {
       config: { ...DEFAULT_AUTOPILOT, executor: false },
       store, pauseFile: join(state.dir, "autopilot-pause.json"),
-      toodo: () => ({ tasksByIds: async () => [record], flaggedTasks: async () => [record] }),
+      toodo: () => ({ tasksByIds: async () => [record], flaggedTasks: async () => [record], ownerRefFailures: async () => new Map() }),
       openLanes: async () => new Set((await initial.registry.open()).map((lane) => lane.key)),
       laneTasks: async () => new Map(),
       blockingDecisionTasks: () => new Set<number>(),

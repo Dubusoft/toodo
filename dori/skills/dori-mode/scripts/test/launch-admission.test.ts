@@ -53,7 +53,7 @@ const flagged = (n: number): ToodoTask[] => Array.from({ length: n }, (_, i) => 
   refs: ["owner:discord:c/m"], criteria: [{ text: "tests pass", kind: "manual" }], wait: null, autopilot: true, dueDate: null, pausedAt: null, waitSetAt: null,
 }));
 const judgeDeps = (h: ReturnType<typeof world>, store: SqliteOperations, tasks: ToodoTask[]) => ({
-  ...liveJudgeDeps(h.deps, store), toodo: () => ({ flaggedTasks: async () => tasks, tasksByIds: async () => [] }),
+  ...liveJudgeDeps(h.deps, store), toodo: () => ({ flaggedTasks: async () => tasks, tasksByIds: async () => [], ownerRefFailures: async () => new Map() }),
   quota: async () => ({ readable: true, accounts: [{ name: "default", maxUsedPct: 10 }] }),
 });
 

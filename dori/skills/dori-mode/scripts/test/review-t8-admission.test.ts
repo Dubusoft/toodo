@@ -104,6 +104,7 @@ const autopilot = (h: World, count: number) => {
       flaggedTasks: async () => [...tasks.values()],
       guidelines: async () => [],
       workspaceRepository: async () => "acme/app",
+      ownerRefFailures: async () => new Map(),
     }),
     writer: {
       startTask: async (id, opts) => {

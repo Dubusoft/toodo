@@ -1,4 +1,4 @@
-import type { CandidatesReport, Reason, UnfinishedAttempt, Verdict } from "./autopilot.ts";
+import { type CandidatesReport, OWNER_REF_UNVERIFIED_FIX, type Reason, type UnfinishedAttempt, type Verdict } from "./autopilot.ts";
 import { CONTRACT_REF_KEYS, REPO_MISMATCH_FIX } from "./autopilot-plan.ts";
 
 /**
@@ -20,8 +20,8 @@ import { CONTRACT_REF_KEYS, REPO_MISMATCH_FIX } from "./autopilot-plan.ts";
  * resumed next pass) ids are the executor's (it journals its own AUTOPILOT_EXECUTOR_* notices). With the switch off
  * nothing is executed and the wake is exactly the one above.
  *
- * A marked planned task refused only for a contract the lead writes (no `owner:<ref>`, no criterion, an empty oracle slot
- * where autopilot-oracle.ts asks for one), or whose launch would refuse it later (CandidatesReport.contracts: a broken
+ * A marked planned task refused only for a contract the lead writes (no `owner:<ref>`, owner refs that all name no owner's
+ * Toodo chat message, no criterion, an empty oracle slot where autopilot-oracle.ts asks for one), or whose launch would refuse it later (CandidatesReport.contracts: a broken
  * contract ref, lead files its description names that do not exist) while it is held for something else, would otherwise
  * wait unseen until someone asks why it never starts: every unpaused judged pass journals an urgent
  * `AUTOPILOT_CONTRACT_MISSING` for it, under an id of the task and its findings, so the journal sends it once per task and
@@ -73,8 +73,10 @@ export type AutopilotTickDeps = {
 export const readyLine = (ids: readonly number[], slots: number | null, again: boolean): string =>
   `AUTOPILOT_READY ${ids.map((id) => `#${id}`).join(",")} slots=${slots ?? "unlimited"}${again ? " again" : ""}`;
 
-/** The refusals the lead fixes on the task itself (the owner's ref, the criteria, the oracle slot). */
-const CONTRACT_REASONS: readonly Reason[] = ["owner-ref-missing", "criteria-missing", "oracle-missing"];
+/** The refusals the lead fixes by adding to the task (the owner's ref, the criteria, the oracle slot). */
+const MISSING_REASONS: readonly Reason[] = ["owner-ref-missing", "criteria-missing", "oracle-missing"];
+/** The refusals the lead fixes on the task itself. */
+const CONTRACT_REASONS: readonly Reason[] = [...MISSING_REASONS, "owner-ref-unverified"];
 /** Refusals that mean the task is not one autopilot would run anyway, so a missing contract is no news. */
 const NOT_CANDIDATE: readonly Reason[] = ["not-flagged", "task-missing", "not-planned"];
 
@@ -85,9 +87,10 @@ export const contractGaps = (v: Verdict): Reason[] =>
 /** The fix the lead makes for each kind of finding, named in this order when the findings include that kind. */
 const CONTRACT_FIXES: readonly { readonly applies: (finding: string) => boolean; readonly fix: string }[] = [
   {
-    applies: (f) => (CONTRACT_REASONS as readonly string[]).includes(f),
+    applies: (f) => (MISSING_REASONS as readonly string[]).includes(f),
     fix: `add the owner's word as an owner:<ref> ref and the criteria, fill the task's "## 기준 구현" section (implementation, inputs, comparison) or add an oracle:none ref`,
   },
+  { applies: (f) => f === "owner-ref-unverified" || f.startsWith("owner-ref-unverified:"), fix: OWNER_REF_UNVERIFIED_FIX },
   { applies: (f) => f === "repo-mismatch", fix: REPO_MISMATCH_FIX },
   {
     applies: (f) => f === "ref-invalid" || f === "ref-conflict" || f === "repo-missing",
@@ -227,7 +230,9 @@ export class AutopilotTick {
     if (!report.paused) {
       const found = new Map(report.contracts?.map((c) => [c.taskId, c.findings]));
       for (const v of report.verdicts) {
-        const findings = [...contractGaps(v), ...(found.get(v.taskId) ?? [])];
+        const contract = found.get(v.taskId) ?? [];
+        // A gap the report details (`owner-ref-unverified: <ref> (<why>)`) is named once, by its details.
+        const findings = [...contractGaps(v).filter((r) => !contract.some((f) => f.startsWith(`${r}:`))), ...contract];
         if (findings.length) this.deps.enqueue(`autopilot-contract:${v.taskId}:${findings.join(",")}`, contractLine(v.taskId, findings));
       }
     }

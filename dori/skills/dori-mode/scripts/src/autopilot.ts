@@ -33,6 +33,75 @@ export { LAUNCH_ACTION, REARM_ACTION };
 /** A task ref naming the owner's word that marked it, e.g. `owner:discord:<channel>/<message>`. */
 export const OWNER_REF = /^owner:\S+$/;
 
+/**
+ * Where a checkable owner ref points: a Toodo chat message (that must be in `channel` or `thread` when the form names one),
+ * a thread that must hold at least one owner message, or `invalid` for a value starting with `toodo` in no known form.
+ * The same grammar warns when the task is written: server/src/mcp/tools/autopilot-contract.ts.
+ */
+export type OwnerRefTarget =
+  | { readonly kind: "message"; readonly message: number; readonly channel?: number; readonly thread?: number }
+  | { readonly kind: "thread"; readonly thread: number }
+  | { readonly kind: "invalid" };
+
+const ID = "([1-9]\\d*)";
+const OWNER_REF_FORMS: readonly { readonly pattern: RegExp; readonly target: (ids: number[]) => OwnerRefTarget }[] = [
+  { pattern: new RegExp(`^toodo:channel/${ID}/${ID}$`), target: ([channel, message]) => ({ kind: "message", message: message!, channel: channel! }) },
+  { pattern: new RegExp(`^toodo:thread/${ID}/${ID}$`), target: ([thread, message]) => ({ kind: "message", message: message!, thread: thread! }) },
+  { pattern: new RegExp(`^toodo[:/]${ID}$`), target: ([message]) => ({ kind: "message", message: message! }) },
+  { pattern: new RegExp(`^toodo:thread/${ID}$`), target: ([thread]) => ({ kind: "thread", thread: thread! }) },
+];
+
+/**
+ * The target of an owner ref whose value (after `owner:`) is `toodo` or starts with `toodo:` or `toodo/`; undefined for
+ * any other ref, which cannot be checked (e.g. `owner:discord:<channel>/<message>`) and counts as present as it is.
+ */
+export const ownerRefTarget = (ref: string): OwnerRefTarget | undefined => {
+  if (!OWNER_REF.test(ref)) return undefined;
+  const value = ref.slice("owner:".length);
+  if (value !== "toodo" && !value.startsWith("toodo:") && !value.startsWith("toodo/")) return undefined;
+  for (const form of OWNER_REF_FORMS) {
+    const ids = form.pattern.exec(value)?.slice(1).map(Number);
+    if (ids?.every(Number.isSafeInteger)) return form.target(ids);
+  }
+  return { kind: "invalid" };
+};
+
+/** The why of a checkable owner ref in no known form. */
+export const OWNER_REF_INVALID = "not a Toodo chat message ref";
+
+/** A Toodo chat message as an owner ref check reads it (toodo's `get_chat_message`). */
+export type OwnerRefMessage = { readonly id: number; readonly channelId: number; readonly threadId: number | null; readonly author: string };
+
+/**
+ * Why `message` (null: toodo has no such message) does not check out for a message target, else undefined: it must be
+ * written by the owner (author `user`) and lie in the channel or thread the ref names.
+ */
+export const ownerMessageWhy = (target: Extract<OwnerRefTarget, { kind: "message" }>, message: OwnerRefMessage | null): string | undefined => {
+  const id = target.message;
+  if (message === null) return `message ${id} does not exist`;
+  if (message.author !== "user") return `message ${id} is from the ${message.author}, not the owner`;
+  if (target.channel !== undefined && message.channelId !== target.channel) return `message ${id} is not in channel ${target.channel}`;
+  if (target.thread !== undefined && message.threadId !== target.thread) return `message ${id} is not in thread ${target.thread}`;
+  return undefined;
+};
+
+/**
+ * Whether a task's owner word is unverified: it has owner refs and every one of them is checkable and failed (in
+ * `failures`, ref -> why). One ref that checks out, or one that cannot be checked, is enough.
+ */
+export const ownerWordUnverified = (refs: readonly string[], failures: ReadonlyMap<string, string>): boolean => {
+  const owner = refs.filter((ref) => OWNER_REF.test(ref));
+  return owner.length > 0 && owner.every((ref) => failures.has(ref));
+};
+
+/** Each failed owner ref of `refs` as `<ref> (<why>)`. */
+export const ownerRefFailureText = (refs: readonly string[], failures: ReadonlyMap<string, string>): string[] =>
+  refs.filter((ref) => failures.has(ref)).map((ref) => `${ref} (${failures.get(ref)})`);
+
+/** What the lead does about `owner-ref-unverified`. */
+export const OWNER_REF_UNVERIFIED_FIX =
+  "point the owner: ref at the owner's message with update_task, e.g. owner:toodo:channel/1/42 for the line `INBOUND toodo:channel/1 42 owner ...`";
+
 /** The toodo-server task fields the predicate reads (camelCase, as `list_tasks` / `get_task` return them). */
 export type ToodoTask = {
   readonly id: number;
@@ -391,7 +460,7 @@ export const ledgerState = (rows: readonly Operation[], taskId: number, openLane
 export type VerdictKind = "LAUNCH" | "HOLD" | "REFUSE";
 
 export const REFUSE_REASONS = [
-  "not-flagged", "owner-ref-missing", "criteria-missing", "oracle-missing", "task-missing", "not-planned", "prerequisite-missing",
+  "not-flagged", "owner-ref-missing", "owner-ref-unverified", "criteria-missing", "oracle-missing", "task-missing", "not-planned", "prerequisite-missing",
   "prerequisite-open", "prerequisite-not-adopted", "cross-workspace-prerequisite", "already-attempted", "ledger-ambiguous",
   "retry-limit",
 ] as const;
@@ -470,6 +539,11 @@ export type JudgeContext = {
   readonly config: AutopilotConfig;
   /** Ids of tasks with a pending blocking owner decision (pendingBlockingDecisions); such a task holds `decision-open`. */
   readonly blockingDecisionTasks: ReadonlySet<number>;
+  /**
+   * Each checkable owner ref (ownerRefTarget) of the judged tasks that does not name an owner's chat message, with why
+   * (e.g. `message 99 does not exist`); a task whose owner refs all fail refuses `owner-ref-unverified`.
+   */
+  readonly ownerRefFailures: ReadonlyMap<string, string>;
 };
 
 export type JudgeInput = JudgeContext & { readonly taskId: number };
@@ -516,6 +590,7 @@ export const judge = (input: JudgeInput): Verdict => {
   else {
     if (!task.autopilot) found.add("not-flagged");
     if (!task.refs.some((ref) => OWNER_REF.test(ref))) found.add("owner-ref-missing");
+    else if (ownerWordUnverified(task.refs, input.ownerRefFailures)) found.add("owner-ref-unverified");
     if (task.criteria.length === 0) found.add("criteria-missing");
     if (oracleCheck(task).missing.length > 0) found.add("oracle-missing");
     if (task.wait !== null) found.add("waiting");
@@ -599,8 +674,9 @@ export type CandidatesReport = {
   readonly quotaOver?: readonly string[];
   readonly quotaRoom?: readonly string[];
   /**
-   * Marked planned tasks whose launch would refuse their contract (judgeCandidates with `contracts`): the contract-ref
-   * review reasons, or `files-missing: <paths>`. Absent when nothing was checked or found; never part of a verdict.
+   * Marked planned tasks whose launch would refuse their contract: `owner-ref-unverified: <ref> (<why>)` for each failed
+   * owner ref of a task refused `owner-ref-unverified`, and, unpaused with JudgeDeps `contracts`, the contract-ref review
+   * reasons or `files-missing: <paths>`. Absent when nothing was found; never part of a verdict's reasons.
    */
   readonly contracts?: readonly { readonly taskId: number; readonly findings: readonly string[] }[];
 };
@@ -615,8 +691,17 @@ export const formatCandidates = (report: CandidatesReport): string[] => {
     .map(([label, key]) => ` ${label}: ${report[key]!.join(", ")}${key === "quotaOver" ? ` quota-room: ${report.quotaRoom?.length ? report.quotaRoom.join(", ") : "none"}` : ""}`).join("");
   return [
     `AUTOPILOT${report.paused ? " paused: nothing launches" : ""} slots=${report.slots ?? "unlimited"}${report.machines ? ` machines=${report.machines.map((m) => `${m.machine}:${m.slots ?? "unlimited"}`).join(",")}` : ""} candidates=${report.verdicts.length}${quota}`,
-    ...report.verdicts.map((v) => `AUTOPILOT_CANDIDATE #${v.taskId} ${v.verdict} ${v.verdict === "LAUNCH" ? `would-launch${report.machines && v.machine ? ` machine=${v.machine}` : ""}` : v.reasons.join(", ")}`),
+    ...report.verdicts.map((v) => `AUTOPILOT_CANDIDATE #${v.taskId} ${v.verdict} ${v.verdict === "LAUNCH" ? `would-launch${report.machines && v.machine ? ` machine=${v.machine}` : ""}` : v.reasons.join(", ")}${findingsText(report, v.taskId)}`),
   ];
+};
+
+const findingsOf = (report: CandidatesReport, taskId: number): readonly string[] | undefined =>
+  report.contracts?.find((c) => c.taskId === taskId)?.findings;
+
+/** ` - <findings>` of the task's contract findings, else empty. */
+const findingsText = (report: CandidatesReport, taskId: number): string => {
+  const findings = findingsOf(report, taskId);
+  return findings ? ` - ${findings.join("; ")}` : "";
 };
 
 /** The `--json` shape of `dori autopilot candidates`. */
@@ -624,7 +709,10 @@ export const candidatesJson = (report: CandidatesReport) => ({
   paused: report.paused,
   slots: report.slots,
   ...(report.machines ? { machines: report.machines } : {}),
-  candidates: report.verdicts.map((v) => ({ taskId: v.taskId, verdict: v.verdict, reasons: v.reasons, ...(report.machines && v.machine ? { machine: v.machine } : {}) })),
+  candidates: report.verdicts.map((v) => {
+    const findings = findingsOf(report, v.taskId);
+    return { taskId: v.taskId, verdict: v.verdict, reasons: v.reasons, ...(report.machines && v.machine ? { machine: v.machine } : {}), ...(findings ? { findings } : {}) };
+  }),
   ...Object.fromEntries(QUOTA_NOTES.filter(([, key]) => report[key]?.length)
     .flatMap(([, key]): [string, unknown][] => key === "quotaOver" ? [[key, report[key]], ["quotaRoom", report.quotaRoom ?? []]] : [[key, report[key]]])),
 });
