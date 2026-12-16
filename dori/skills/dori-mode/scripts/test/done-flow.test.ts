@@ -1101,8 +1101,9 @@ const recordingPost = (fails?: string) => {
   };
   return { posts, post };
 };
+/** Deps with the auto report `post`, pinned to autoReport `all` (the claim-time post) unless `patch` names another scope. */
 const reporting = (base: FlowDeps, post: AutoReportPost, patch: Partial<DoriConfig> = {}, delivered?: (id: string) => boolean): FlowDeps =>
-  ({ ...base, config: { ...base.config, ownerLanguage: "Korean", ...patch }, autoReport: post, ...(delivered ? { leadDelivered: delivered } : {}) });
+  ({ ...base, config: { ...base.config, ownerLanguage: "Korean", autoReport: "all", ...patch }, autoReport: post, ...(delivered ? { leadDelivered: delivered } : {}) });
 /** Registers `ap` (an autopilot lane unless `autopilot` is false), records its claim with `text` and runs one watch pass. */
 const claimAp = async (post: AutoReportPost, text: string | undefined, opts: { patch?: Partial<DoriConfig>; ap?: Lane; autopilot?: boolean } = {}): Promise<string[]> => {
   if (opts.autopilot !== false) reserveAutopilot(true);
@@ -1280,6 +1281,119 @@ test("autoReport all covers any lane: a clean PR snapshot is auto-reported, pend
   await claimDone(reporting(pending.deps(T0 + MIN), post, { autoReport: "all" }), pending.bound, "PR acme/app#1 pushed", undefined, KO_TEXT);
   expect(await watchTick(reporting(pending.deps(T0 + MIN), post, { autoReport: "all" }))).toEqual(["LANE_DONE_CLAIMED demo-lane w:p1 PR acme/app#1 pushed | verified: pr=#1 head=aaaaaaa checks=pending conflict=no sig=0/1"]);
   expect(posts).toHaveLength(1);
+});
+
+/** A task finisher that records the lanes it finished and answers with a completed task whose merged post was appended. */
+const recordingFinish = () => {
+  const finished: string[] = [];
+  const finishTask: FlowDeps["finishTask"] = async (l, task) => {
+    finished.push(l.key);
+    return { tag: "done", lines: [`TOODO_TASK_COMPLETED ${l.key} #${task} https://github.com/acme/app/pull/7 merge=m; report appended (toodo:9)`] };
+  };
+  return { finished, finishTask };
+};
+/** Under autoReport `final`, with a task finisher: ap-12-1 bound to green PR #7 (`pr`), claimed with a Korean done text. */
+const finalAp = async (pr: { state: string; base: string }, post: AutoReportPost) => {
+  const green = greenPrLane(pr);
+  const finish = recordingFinish();
+  const deps = (ms: number): FlowDeps => ({ ...reporting(green.deps(ms), post, { autoReport: "final" }, () => false), finishTask: finish.finishTask });
+  const ap: Lane = { ...green.bound, key: "ap-12-1", task: 12 };
+  reserveAutopilot(true);
+  await at(T0).registry.write(ap);
+  await claimDone(deps(T0), ap, PR7_EVIDENCE, undefined, KO_TEXT);
+  return { deps, ap, finished: finish.finished };
+};
+const FINAL_CLAIM = `LANE_DONE_AUTO_REPORTED ap-12-1 w:p1 ${PR7_EVIDENCE} | ${PR7_SNAPSHOT} report=final`;
+const claimOf = async () => (await at(T0).registry.read("ap-12-1"))?.claim;
+
+test("autoReport final posts nothing at a clean PR claim, hands it to the lead as digest report=final, and the merged close is its one result", async () => {
+  livePane();
+  const { posts, post } = recordingPost();
+  const pr = { state: "OPEN", base: "dev" };
+  const { deps, finished } = await finalAp(pr, post);
+  const lines = await watchTick(deps(T0));
+  expect(lines).toEqual([FINAL_CLAIM]);
+  expect(eventClass(lines[0] ?? "")).toBe("lead-digest");
+  expect(posts).toEqual([]);
+  expect(await claimOf()).toMatchObject({ finalReport: "owed", emitted: true });
+  expect((await claimOf())?.autoReported).toBeUndefined();
+  // The open PR waits for the supervisor's merge, not for the lead, and nothing is posted meanwhile.
+  expect(await watchTick(deps(T0 + MIN))).toEqual([]);
+  pr.state = "MERGED";
+  const closed = await watchTick(deps(T0 + 2 * MIN));
+  expect(closed[0]).toStartWith("LANE_CLOSED ap-12-1 closed seen-claim toodo=done");
+  expect(finished).toEqual(["ap-12-1"]);
+  expect(posts).toEqual([]);
+  // The close released the claim: its merged post's receipt settles the report, or the lead owes it.
+  expect(await claimOf()).toMatchObject({ finalReport: "released" });
+});
+
+test("autoReport final: a PR not merged within mergeStallMin of the claim gets the claim-time report once, as the fallback", async () => {
+  const { posts, post } = recordingPost();
+  const { deps } = await finalAp({ state: "OPEN", base: "dev" }, post);
+  expect(await watchTick(deps(T0))).toEqual([FINAL_CLAIM]);
+  const stall = at(T0).tunables.mergeStallMin * MIN;
+  expect(await watchTick(deps(T0 + stall - 1))).toEqual([]);
+  expect(posts).toEqual([]);
+  expect(await watchTick(deps(T0 + stall))).toEqual([]);
+  expect(posts).toEqual([{ key: "ap-12-1", text: KO_TEXT }]);
+  expect(await claimOf()).toMatchObject({ finalReport: "released", autoReported: "m-1" });
+  expect(await watchTick(deps(T0 + stall + MIN))).toEqual([]);
+  expect(posts).toHaveLength(1);
+});
+
+test("autoReport final: a fallback post that fails wakes the lead with LANE_AUTO_REPORT_FAILED and releases the claim to it", async () => {
+  const { post } = recordingPost("toodo 503");
+  const { deps } = await finalAp({ state: "OPEN", base: "dev" }, post);
+  expect(await watchTick(deps(T0))).toEqual([FINAL_CLAIM]);
+  const lines = await watchTick(deps(T0 + at(T0).tunables.mergeStallMin * MIN));
+  expect(lines).toEqual(["LANE_AUTO_REPORT_FAILED ap-12-1 toodo 503: the claim was not reported to the owner; run dori reported ap-12-1 --text SUBJECT --owner TEXT|none --next TEXT|none to post the outcome to the owner in its thread"]);
+  expect(eventClass(lines[0] ?? "")).toBe("lead-urgent");
+  const claim = await claimOf();
+  expect(claim).toMatchObject({ finalReport: "released" });
+  expect(claim?.autoReported).toBeUndefined();
+});
+
+test("autoReport final: a pending review that holds the merge gets the claim-time report at once", async () => {
+  const { posts, post } = recordingPost();
+  const { deps } = await finalAp({ state: "OPEN", base: "dev" }, post);
+  const held = (ms: number): FlowDeps => ({ ...deps(ms), reviewHold: async () => true });
+  expect(await watchTick(held(T0))).toEqual([FINAL_CLAIM]);
+  expect(posts).toEqual([{ key: "ap-12-1", text: KO_TEXT }]);
+  expect(await claimOf()).toMatchObject({ finalReport: "released", autoReported: "m-1" });
+});
+
+test("autoReport final: a close with no task follow-up (the lead's close) releases the claim, so its report is the lead's", async () => {
+  livePane();
+  const { posts, post } = recordingPost();
+  const { deps } = await finalAp({ state: "OPEN", base: "dev" }, post);
+  expect(await watchTick(deps(T0))).toEqual([FINAL_CLAIM]);
+  const current = (await at(T0).registry.read("ap-12-1"))!;
+  const { finishTask: _finish, ...lead } = deps(T0 + MIN);
+  expect((await closeLane(lead, current, "closed by the lead", { force: true })).closed).toBe(true);
+  expect(await claimOf()).toMatchObject({ finalReport: "released" });
+  expect(posts).toEqual([]);
+});
+
+test("autoReport final without a task finisher (dori watch) posts at the claim as all does", async () => {
+  const { posts, post } = recordingPost();
+  expect(await claimApPr(post, { autoReport: "final" })).toEqual([`LANE_DONE_AUTO_REPORTED ap-12-1 w:p1 ${PR7_EVIDENCE} | ${PR7_SNAPSHOT} report=m-1`]);
+  expect(posts).toHaveLength(1);
+  expect((await claimOf())?.finalReport).toBeUndefined();
+});
+
+test("autoReport all with a task finisher still posts at the claim and never marks a final report", async () => {
+  const { posts, post } = recordingPost();
+  const green = greenPrLane({ state: "OPEN", base: "dev" });
+  const { finishTask } = recordingFinish();
+  const deps: FlowDeps = { ...reporting(green.deps(T0), post), finishTask };
+  const ap: Lane = { ...green.bound, key: "ap-12-1", task: 12 };
+  reserveAutopilot(true);
+  await at(T0).registry.write(ap);
+  await claimDone(deps, ap, PR7_EVIDENCE, undefined, KO_TEXT);
+  expect(await watchTick(deps)).toEqual([`LANE_DONE_AUTO_REPORTED ap-12-1 w:p1 ${PR7_EVIDENCE} | ${PR7_SNAPSHOT} report=m-1`]);
+  expect(posts).toHaveLength(1);
+  expect((await claimOf())?.finalReport).toBeUndefined();
 });
 
 type LaneDag = NonNullable<Awaited<ReturnType<LaneOps["dag"]>>>;

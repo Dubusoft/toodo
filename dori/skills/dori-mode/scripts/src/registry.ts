@@ -34,6 +34,13 @@ export type Claim = {
    * The message id of the supervisor's auto report of this claim: the claim was reported to the owner without the lead.
    */
   readonly autoReported?: string;
+  /**
+   * Config autoReport `final` (done-flow.ts): `owed` while the supervisor owes this claim's one result post (the merged
+   * follow-up at the close, task-finish.ts), so no report obligation comes due and `dori reported` is refused for it;
+   * `released` once it no longer does (the lane closed, or the claim-time post was made as the fallback or failed), so
+   * the claim's report obligation runs as for any other claim.
+   */
+  readonly finalReport?: "owed" | "released";
 };
 /** Which claim a lane holds: its id, else its time (an older claim), null with none. A report receipt answers one version. */
 export const claimVersion = (claim: Pick<Claim, "at" | "id"> | undefined): string | null => claim?.id ?? claim?.at ?? null;

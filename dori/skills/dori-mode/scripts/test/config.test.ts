@@ -112,17 +112,17 @@ test("laneConversation takes lane key patterns like reportQuietLanes; the questi
   }
 });
 
-test("autoReport defaults to all, takes off|autopilot|all trimmed, and refuses anything else", async () => {
+test("autoReport defaults to final, takes off|autopilot|all|final trimmed, and refuses anything else", async () => {
   const path = join(state.dir, "auto-report.json");
   await Bun.write(path, JSON.stringify({}));
-  expect((await loadConfig(path, "/home/ana")).autoReport).toBe("all");
-  for (const scope of ["off", " autopilot "]) {
+  expect((await loadConfig(path, "/home/ana")).autoReport).toBe("final");
+  for (const scope of ["off", " autopilot ", "all", " final"]) {
     await Bun.write(path, JSON.stringify({ autoReport: scope }));
-    expect((await loadConfig(path, "/home/ana")).autoReport).toBe(scope.trim() as "off" | "autopilot");
+    expect((await loadConfig(path, "/home/ana")).autoReport).toBe(scope.trim() as "off" | "autopilot" | "all" | "final");
   }
   for (const bad of ["none", true, ["all"]]) {
     await Bun.write(path, JSON.stringify({ autoReport: bad }));
-    await expect(loadConfig(path, "/home/ana")).rejects.toThrow("autoReport must be one of off|autopilot|all");
+    await expect(loadConfig(path, "/home/ana")).rejects.toThrow("autoReport must be one of off|autopilot|all|final");
   }
 });
 

@@ -148,7 +148,8 @@ const DIGEST_KINDS = [
   // The same for an autopilot lane that found nothing to change: its task concluded not adopted and read back.
   "LANE_CLOSED * closed seen-claim toodo=not-adopted", "TOODO_TASK_NOT_ADOPTED",
   // A clean done claim the supervisor posted to the owner as the lane's report (config autoReport, auto-report.ts): the
-  // lead checks it at its next wake and corrects it with dori reported --append or dori object-done if it must.
+  // lead checks it at its next wake and corrects it with dori reported --append or dori object-done if it must. With
+  // `report=final` (autoReport final) nothing is posted yet: the supervisor posts the result once the PR merges.
   "LANE_DONE_AUTO_REPORTED",
   // An autopilot lane's done outcome whose task the supervisor completed and read back (task-finish.ts finishedOutcome).
   "AUTOPILOT_LANE_DONE * * * toodo=done:", "AUTOPILOT_LANE_DONE * * * toodo=not-adopted:",

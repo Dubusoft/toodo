@@ -2,7 +2,7 @@ import { expect, spyOn, test, onTestFinished } from "bun:test";
 
 import { depsFor, fakeClock, newWorld, withState } from "../test/fakes.ts";
 import { OutcomeTracking, pendingReported, publishedUnreported, unreported } from "./lane-outcomes.ts";
-import { messageMain } from "./message-cli.ts";
+import { finalReportRefusal, messageMain } from "./message-cli.ts";
 import { ToodoChat } from "./messenger/toodo-chat.ts";
 import type { Lane } from "./registry.ts";
 import { JournalCore } from "./supervise-journal.ts";
@@ -73,6 +73,19 @@ test("reporting a PR-less done claim writes its receipt and stops UNREPORTED", a
     expect(f.reply).toHaveBeenCalledTimes(2);
     expect(pendingReported(f.stateDir)).toMatchObject([{ claim: laterClaim.id }]);
   } finally { core.close(); }
+});
+
+test("dori reported is refused for an open claim whose result the supervisor posts once its PR merges, and allowed once released", async () => {
+  const claim = { at: new Date(1_800_000_000_000).toISOString(), id: "claim-f", evidence: "PR opened", finalReport: "owed" as const };
+  const f = await fixture(claim);
+  await f.deps.registry.patch(f.lane.key, { status: "done-claimed" });
+  await expect(f.report()).rejects.toThrow(finalReportRefusal(f.lane.key));
+  expect(finalReportRefusal(f.lane.key)).toStartWith("REPORT_REFUSED alpha: the supervisor posts this lane's result once its PR merges");
+  expect(f.reply).not.toHaveBeenCalled();
+  expect(pendingReported(f.stateDir)).toEqual([]);
+  await f.deps.registry.patch(f.lane.key, { claim: { ...claim, finalReport: "released" } });
+  expect((await f.report()).lines).toEqual([expect.stringMatching(/^REPORTED_RECORDED alpha /)]);
+  expect(pendingReported(f.stateDir)).toMatchObject([{ lane: f.lane.key, claim: claim.id }]);
 });
 
 for (const effectKey of [true, false]) {

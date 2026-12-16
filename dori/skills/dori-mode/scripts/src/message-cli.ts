@@ -1,6 +1,7 @@
 import { TOODO_DEFAULT_ROOM_REF } from "./config.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { reportRule } from "./lane-outcomes.ts";
+import { type LaneStatus, statusOf } from "./registry.ts";
 import { isToodoRef, ToodoChatError } from "./messenger/toodo-chat.ts";
 
 export type MessageCliDeps = {
@@ -41,6 +42,9 @@ export const messageMain = async (args: string[], { flow: deps, die, flags, opt,
   if (!key || flags.positionals.length > 1 || Object.keys(flags.values).some((name) => !options.includes(name)) || !subject?.trim()
     || opt("owner") === undefined || opt("next") === undefined || (opt("text") !== undefined && opt("append") !== undefined)) die(usage);
   const found = (await deps.registry.read(key ?? "")) ?? die(`no registered lane "${key}"`);
+  // An open claim the supervisor reports once its PR merges (autoReport final) reads claimed or pr-open: a post now would
+  // be a second result for the owner.
+  if (found.claim?.finalReport === "owed" && FINAL_OWED_STATUSES.has(statusOf(found))) die(finalReportRefusal(found.key));
   const input = personPost(flags.values, opt, die, usage);
   const { publishPersonPost } = await import("./lane-state.ts");
   const { OwnerPostRefused } = await import("./lane-toodo.ts");
@@ -67,6 +71,13 @@ export const messageMain = async (args: string[], { flow: deps, die, flags, opt,
   }
   return 0;
 };
+
+/** The lane statuses in which an owed final report refuses `dori reported`: the claim is open, so its stage is claimed or pr-open. */
+const FINAL_OWED_STATUSES: ReadonlySet<LaneStatus> = new Set(["done-claimed", "verified-done"]);
+
+/** `dori reported`'s refusal for a lane whose result the supervisor posts once its PR merges (registry Claim.finalReport). */
+export const finalReportRefusal = (key: string): string =>
+  `REPORT_REFUSED ${key}: the supervisor posts this lane's result once its PR merges (autoReport final), and posts the claim-time report itself if the merge stalls; post nothing now, or use dori send for a conversation reply in the task thread`;
 
 /** `dori reported`'s usage: the subject and both to-do lines are required; the state is never given. */
 export const REPORTED_USAGE = "usage: dori reported <key> --text SUBJECT --owner TEXT|none --next TEXT|none [--next-by lead|lane|auto] [--reason TEXT] [--link URL]... [--title] [--note TEXT]";
