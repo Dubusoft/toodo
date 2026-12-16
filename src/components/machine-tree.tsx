@@ -23,6 +23,7 @@ import { useTasks } from "@/lib/queries";
 import { toneChip, toneText } from "@/lib/status-styles";
 import type { SupervisorLane, SupervisorMachine, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 import { cn } from "@/lib/utils";
+import type { Messages } from "@/locales/en";
 import { useRenameMachine, useRevokeMachine, useSavedMachineNames } from "@/web/machines";
 import { useSupervisorStatus } from "@/web/supervisor-status";
 
@@ -180,8 +181,30 @@ function MachineFacts({ machine }: { machine: SupervisorMachine | null }) {
   );
 }
 
-/** The line a lane shows under its name: its latest report, else its last progress line. */
-export const laneLine = (lane: Pick<SupervisorLane, "progress" | "report">): string | null => lane.report?.text ?? lane.progress;
+/** The lane status lines of the app's language. */
+type LaneReportMessages = Messages["app"]["machines"]["laneReport"];
+
+/** The text `key` names in `texts`, or undefined for a key it lacks. */
+const textOf = (texts: Readonly<Record<string, string>>, key: string | undefined): string | undefined =>
+  key !== undefined && Object.hasOwn(texts, key) ? texts[key] : undefined;
+
+/**
+ * The line a lane shows under its name, in the app's language `t`: its latest report as the status line Dori sets for
+ * it (by its kind, or for a result by its post's stage, and for an open pull request by its checks), else the report's
+ * own text, as Dori wrote it, for a kind or stage this app does not know; else its last progress line.
+ */
+export const laneLine = (lane: Pick<SupervisorLane, "progress" | "report">, t: LaneReportMessages): string | null => {
+  const report = lane.report;
+  if (report === undefined) return lane.progress;
+  const stage = report.kind === "result" ? report.state?.stage : undefined;
+  const local =
+    stage === undefined
+      ? textOf(t.kinds, report.kind)
+      : stage === "pr-open"
+        ? textOf(t.checks, report.state?.checks ?? "pending")
+        : textOf(t.stages, stage);
+  return local ?? report.text;
+};
 
 /**
  * One lane: its task number and status chip. A working lane shows the chat's typing dots in place
@@ -192,7 +215,7 @@ function LaneItem({ lane, viewed, onShowLane }: { lane: SupervisorLane; viewed: 
   const t = useMessages().app.machines;
   const working = laneStatus(lane) === "working";
   // A lane is named by its task; the lane key, also in the tooltip, names one without a task.
-  const line = laneLine(lane);
+  const line = laneLine(lane, t.laneReport);
   const title = line === null ? lane.key : `${lane.key}: ${line}`;
   const { ref, triggerProps, tooltip } = useCursorTooltip<HTMLButtonElement>({ content: title });
   return (

@@ -338,6 +338,25 @@ export const app: Partial<Messages["app"]> = {
       closed: "레인이 닫혔습니다.",
     },
     showLane: (key) => `레인 ${key} 보기`,
+    laneReport: {
+      kinds: { progress: "작업 중", milestone: "진행 단계 갱신", blocked: "리드 확인 중", done: "완료 확인 대기" },
+      stages: {
+        working: "작업 중입니다.",
+        paused: "잠시 멈췄습니다.",
+        claimed: "완료 확인 중입니다.",
+        merged: "병합했습니다.",
+        report: "조사를 마쳤습니다.",
+        "review-failed": "검토 결과가 통과하지 못했습니다.",
+        "not-adopted": "채택하지 않기로 했습니다.",
+        cancelled: "작업을 취소했습니다.",
+        unknown: "상태를 확인하지 못했습니다.",
+      },
+      checks: {
+        pending: "수정안을 올렸고 자동 검사 중입니다.",
+        passed: "수정안이 자동 검사를 통과했습니다.",
+        failed: "수정안의 자동 검사가 실패했습니다.",
+      },
+    },
     stale: "Dori가 한동안 보고하지 않아 아래 상태가 오래됐을 수 있습니다.",
   },
 };

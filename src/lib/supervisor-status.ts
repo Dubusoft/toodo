@@ -130,7 +130,17 @@ export type SupervisorLane = {
    * The lane's latest `dori report` row: its kind (`progress`, `milestone`, `blocked`, `question`, `done`, ...), its text,
    * and `at`, the epoch milliseconds it was reported at. Absent when the lane has no report, and from an older supervisor.
    */
-  readonly report?: { readonly kind: string; readonly text: string; readonly at: number };
+  readonly report?: {
+    readonly kind: string;
+    readonly text: string;
+    readonly at: number;
+    /**
+     * For a `result` report, the state Dori's post stated: its stage (`working`, `pr-open`, `merged`, ...) and, for
+     * `pr-open`, the checks of its pull requests (`pending`, `passed`, `failed`), so the app can show the line in its
+     * own language. Strings, so a stage a newer Dori adds still arrives; absent from an older supervisor.
+     */
+    readonly state?: { readonly stage: string; readonly checks?: string };
+  };
   /** The lane's pull request as an `https` link, when it has one; absent from an older supervisor. */
   readonly prUrl?: string;
   /**

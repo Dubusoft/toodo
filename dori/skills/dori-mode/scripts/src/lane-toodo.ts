@@ -158,11 +158,13 @@ const SETTLING: ReadonlySet<string> = new Set(["done-claimed", "verified-done", 
 /**
  * Sets lane `lane`'s public status (registry `publicStatus`) to `text` and writes it as its task thread's status line,
  * with the lane key as source and a version that only grows (max of the last + 1 and now). A report row's status
- * (`kind` its report kind) never replaces a result post's status while the lane is settling the same claim. Returns
+ * (`kind` its report kind) never replaces a result post's status while the lane is settling the same claim. A result
+ * status keeps `state`, the stage and checks of its post, for readers that word it in their own language. Returns
  * false when nothing was set. The status line is written only on a server that advertises it; its failure throws.
  */
 export const setPublicStatus = async (
   deps: Pick<FlowDeps, "tunables" | "registry" | "clock">, lane: Lane, text: string, kind: string, claimAt?: string | null,
+  state?: NonNullable<Lane["publicStatus"]>["state"],
 ): Promise<boolean> => {
   let version = 0;
   const stored = await deps.registry.update(lane.key, (current) => {
@@ -171,7 +173,8 @@ export const setPublicStatus = async (
     if (kind !== "result" && held?.kind === "result" && SETTLING.has(statusOf(current)) && (held.claimAt ?? null) === claimVersion(current.claim)) return undefined;
     const now = deps.clock.now();
     version = Math.max((held?.version ?? 0) + 1, now);
-    return { ...current, publicStatus: { text, kind, at: now, version, ...(kind === "result" ? { claimAt: claimAt ?? null } : {}) } };
+    const result = kind === "result" ? { claimAt: claimAt ?? null, ...(state ? { state } : {}) } : {};
+    return { ...current, publicStatus: { text, kind, at: now, version, ...result } };
   });
   if (!stored || stored.publicStatus?.version !== version || lane.task === undefined) return Boolean(stored && stored.publicStatus?.version === version);
   const chat = toodoChat(deps.tunables.toodoWriter);
@@ -281,7 +284,8 @@ export const publishOwnerPost = async (
   const posted = (message: string, destination: string, replayed: boolean, receipt: ReceiptStatus): Published =>
     ({ kind: "posted", message, target: destination, replayed, stage: post.state.stage, receipt });
   const status = async (): Promise<void> => {
-    try { await setPublicStatus(deps, fresh, postStatusText(post.state, deps.config.ownerLanguage), "result", claimAt); } catch (e) {
+    const state = { stage: post.state.stage, ...(post.state.checks ? { checks: post.state.checks } : {}) };
+    try { await setPublicStatus(deps, fresh, postStatusText(post.state, deps.config.ownerLanguage), "result", claimAt, state); } catch (e) {
       console.error(`TOODO_STATUS_LINE_FAILED ${lane.key}: ${toodoErrorText(e)}`);
     }
   };

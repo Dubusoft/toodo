@@ -146,6 +146,15 @@ test("a lane's public status wins over its last report row, and a report kind ou
   expect("report" in snapshot.lanes[1]!).toBe(false);
 });
 
+test("a result public status is sent with the stage and checks of its post", async () => {
+  const state = { stage: "pr-open", checks: "passed" };
+  const publicStatus = { text: "public words", kind: "result", at: AT - 5_000, version: 1, claimAt: "claim-1", state };
+  const snapshot = await collectPanel(deps({
+    status: async () => ({ ...status, lanes: [{ ...status.lanes[0]!, publicStatus }, status.lanes[1]!] }),
+  }), false);
+  expect(snapshot.lanes[0]!.report).toEqual({ kind: "result", text: "public words", at: AT - 5_000, state });
+});
+
 test("only a lane the owner took over is sent with takeover", async () => {
   const snapshot = await collectPanel(deps({
     status: async () => ({ ...status, lanes: [{ ...status.lanes[0]!, takeover: true as const }, status.lanes[1]!] }),

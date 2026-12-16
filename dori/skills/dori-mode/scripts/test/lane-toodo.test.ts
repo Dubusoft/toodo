@@ -308,15 +308,17 @@ test("a result posted for a claim the lane replaced before its receipt is writte
 test("a result status stands against a later report row of the same claim and gives way once the claim changes", async () => {
   const toodo = fakeToodo();
   const deps = await publishDeps(toodo);
-  expect(await setPublicStatus(deps, CLAIMED, "수정안이 자동 검사를 통과했습니다.", "result", "claim-1")).toBe(true);
+  const state = { stage: "pr-open", checks: "passed" };
+  expect(await setPublicStatus(deps, CLAIMED, "수정안이 자동 검사를 통과했습니다.", "result", "claim-1", state)).toBe(true);
   expect(await setPublicStatus(deps, CLAIMED, "작업 중", "progress")).toBe(false);
-  expect((await deps.registry.read("ap-12-1"))?.publicStatus).toMatchObject({ text: "수정안이 자동 검사를 통과했습니다.", kind: "result", claimAt: "claim-1" });
+  expect((await deps.registry.read("ap-12-1"))?.publicStatus).toMatchObject({ text: "수정안이 자동 검사를 통과했습니다.", kind: "result", claimAt: "claim-1", state });
   expect(toodo.statusLines.map((s) => s.status_line)).toEqual(["수정안이 자동 검사를 통과했습니다."]);
 
   await deps.registry.update("ap-12-1", (current) => current ? { ...current, claim: { at: new Date(T0 + 1).toISOString(), id: "claim-2", evidence: "e2" } } : undefined);
   expect(await setPublicStatus(deps, CLAIMED, "작업 중", "progress")).toBe(true);
   const held = (await deps.registry.read("ap-12-1"))?.publicStatus;
   expect(held).toMatchObject({ text: "작업 중", kind: "progress" });
+  expect(held?.state).toBeUndefined();
   expect(toodo.statusLines.map((s) => s.status_line)).toEqual(["수정안이 자동 검사를 통과했습니다.", "작업 중"]);
   const versions = toodo.statusLines.map((s) => Number(s.status_version));
   expect(versions[1]).toBeGreaterThan(versions[0] ?? Infinity);

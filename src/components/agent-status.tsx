@@ -5,6 +5,7 @@ import { DecisionFlag, decisionFill } from "@/components/chat/place-list";
 import { useDoriConnected } from "@/components/dori-config-panel";
 import { laneStatus, LaneStatusBadge } from "@/components/lane-view";
 import { MachineStateIcon, useMachineName } from "@/components/machine-state";
+import { laneLine } from "@/components/machine-tree";
 import { STALE_AFTER_MS, useNow } from "@/components/supervisor-status-panel";
 import { EmptyState, toneBadges } from "@/components/task-common";
 import { TaskDetails, taskContext } from "@/components/task-list";
@@ -92,7 +93,7 @@ function LaneCard({
   const t = m.app.agents;
   const machineName = useMachineName();
   const title = task !== undefined ? `#${task.id} ${task.title}` : lane.task !== null ? `#${lane.task}` : lane.key;
-  const report = lane.report?.text ?? lane.progress;
+  const report = laneLine(lane, m.app.machines.laneReport);
   const chip =
     standing === "answer" ? (
       // Filled with a flag as the chat marks a decision, apart from the paler paused chip.
