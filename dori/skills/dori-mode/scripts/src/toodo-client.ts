@@ -133,10 +133,14 @@ const toTasks = (reply: readonly unknown[], log: (line: string) => void): ToodoT
 };
 
 /** A workspace guideline as `list_guidelines` returns it: a `rule` agents follow or a `memory` recorded for the workspace. */
+export type GuidelineEffect = "unrated" | "helped" | "no_effect" | "harmful";
+
 export type ToodoGuideline = {
   readonly id: number;
   readonly workspaceId: number;
   readonly kind: "rule" | "memory";
+  /** How the memory worked out; a server that predates effects reads as `unrated`. */
+  readonly effect: GuidelineEffect;
   /** Markdown. */
   readonly body: string;
   /** Seconds since the epoch. */
@@ -148,9 +152,11 @@ const toGuideline = (raw: unknown): ToodoGuideline => {
   if (!isRecord(raw) || !isId(raw.id)) return bad("no id");
   if (!isId(raw.workspaceId)) return bad(`no workspaceId (${raw.id})`);
   if (raw.kind !== "rule" && raw.kind !== "memory") return bad(`kind ${JSON.stringify(raw.kind)} (${raw.id})`);
+  const effect = raw.effect ?? "unrated";
+  if (effect !== "unrated" && effect !== "helped" && effect !== "no_effect" && effect !== "harmful") return bad(`effect ${JSON.stringify(effect)} (${raw.id})`);
   if (typeof raw.body !== "string") return bad(`no body (${raw.id})`);
   if (typeof raw.updatedAt !== "number") return bad(`no updatedAt (${raw.id})`);
-  return { id: raw.id, workspaceId: raw.workspaceId, kind: raw.kind, body: raw.body, updatedAt: raw.updatedAt };
+  return { id: raw.id, workspaceId: raw.workspaceId, kind: raw.kind, effect, body: raw.body, updatedAt: raw.updatedAt };
 };
 
 export class ToodoClient {

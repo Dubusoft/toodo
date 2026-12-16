@@ -118,7 +118,7 @@ export type GuidelineSnapshot = {
   readonly workspaceId: number;
   /** Ascending by id. */
   readonly guidelines: readonly ToodoGuideline[];
-  /** sha256 (first 12 hex digits) over the guidelines' ids, kinds, bodies and update times. */
+  /** sha256 (first 12 hex digits) over the guidelines' ids, kinds, effects, bodies and update times. */
   readonly hash: string;
 };
 
@@ -232,8 +232,9 @@ export const contractVersion = (task: ToodoTask, workspaceRepository?: string | 
 };
 
 export const snapshotGuidelines = (workspaceId: number, guidelines: readonly ToodoGuideline[]): GuidelineSnapshot => {
-  const sorted = guidelines.filter((g) => g.workspaceId === workspaceId).sort((a, b) => a.id - b.id);
-  return { workspaceId, guidelines: sorted, hash: sha(sorted.map((g) => [g.id, g.kind, g.body, g.updatedAt])) };
+  const pruned = (g: ToodoGuideline): boolean => g.kind === "memory" && (g.effect === "no_effect" || g.effect === "harmful");
+  const sorted = guidelines.filter((g) => g.workspaceId === workspaceId && !pruned(g)).sort((a, b) => a.id - b.id);
+  return { workspaceId, guidelines: sorted, hash: sha(sorted.map((g) => [g.id, g.kind, g.effect, g.body, g.updatedAt])) };
 };
 
 /** One value for `key`: undefined when absent, `conflict` when the task names two different ones. */
