@@ -21,7 +21,7 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
   if (refusal) die(refusal);
   const od = await import("./owner-decisions.ts");
   const ds = await import("./decision-store.ts");
-  const { decisionChoicesProblem, inputRequestProblem } = await import("./runner/decision-text.ts");
+  const { decisionChoicesProblem, inputRequestProblem, ownerDecisionKindProblem } = await import("./runner/decision-text.ts");
   const { toodoAnswerReceipts } = await import("./decision-toodo-cards.ts");
   const [sub, ...subArgs] = rest;
   const chat = () => toodoChat(deps.tunables.toodoWriter);
@@ -29,7 +29,7 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
     taskTitle: async (task) => (await new ToodoClient(deps.tunables.toodoEvents).task(task))?.title,
   };
   if (sub === "open") {
-    const usage = "usage: dori decision open --question TEXT --option TEXT --option TEXT [...] --recommend N --reason TEXT --waiting TEXT [--doc \"<document and item>\"] [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin] [--nonblocking] [--remind-at WHEN] [--from-event EVENT_ID]\n       dori decision open --request --question \"<what is needed>\" --reason TEXT --waiting TEXT [--secret NAME | --file PATH] [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin] [--nonblocking] [--remind-at WHEN] [--from-event EVENT_ID]\n       --remind-at: no owner reminder before WHEN, an ISO-8601 date or date and time in displayTimeZone (2026-12-20, 2026-12-20T10:00) or with an offset (2026-12-20T10:00+09:00)";
+    const usage = "usage: dori decision open --question TEXT --option TEXT --option TEXT [...] --recommend N --reason TEXT --waiting TEXT --kind 2fa|cost|product|secret|irreversible [--doc \"<document and item>\"] [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin] [--nonblocking] [--remind-at WHEN] [--from-event EVENT_ID]\n       dori decision open --request --question \"<what is needed>\" --reason TEXT --waiting TEXT --kind 2fa|cost|product|secret|irreversible [--secret NAME | --file PATH] [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin] [--nonblocking] [--remind-at WHEN] [--from-event EVENT_ID]\n       --remind-at: no owner reminder before WHEN, an ISO-8601 date or date and time in displayTimeZone (2026-12-20, 2026-12-20T10:00) or with an offset (2026-12-20T10:00+09:00)";
     const refuse = (reason: string): never => {
       console.error(`DECISION_REFUSED ${reason}`);
       return die(usage, 2);
@@ -42,7 +42,7 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
             question: { type: "string" }, option: { type: "string", multiple: true }, recommend: { type: "string" }, reason: { type: "string" },
             waiting: { type: "string" }, task: { type: "string" }, lane: { type: "string" }, thread: { type: "string" },
             nonblocking: { type: "boolean" }, "from-event": { type: "string" }, request: { type: "boolean" }, file: { type: "string" }, secret: { type: "string" },
-            "no-origin": { type: "boolean" }, "relay-to": { type: "string" }, doc: { type: "string" }, "remind-at": { type: "string" },
+            "no-origin": { type: "boolean" }, "relay-to": { type: "string" }, doc: { type: "string" }, kind: { type: "string" }, "remind-at": { type: "string" },
           },
         });
       } catch (e) { return refuse(e instanceof Error ? e.message : String(e)); }
@@ -58,6 +58,8 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
       ? inputRequestProblem({ need: v.question, reason: v.reason, waiting: v.waiting, ...(v.file !== undefined ? { file: v.file } : {}), ...(secret !== undefined ? { secret } : {}) })
       : decisionChoicesProblem({ question: v.question, options: v.option, recommend: v.recommend, reason: v.reason, waiting: v.waiting, ...(v.doc !== undefined ? { doc: v.doc } : {}) });
     if (problem) refuse(problem);
+    const kindProblem = ownerDecisionKindProblem({ kind: v.kind?.trim(), question: v.question });
+    if (kindProblem) refuse(kindProblem);
     let remindAt: number | undefined;
     if (v["remind-at"] !== undefined) {
       const { isoInstant } = await import("./display-time.ts");

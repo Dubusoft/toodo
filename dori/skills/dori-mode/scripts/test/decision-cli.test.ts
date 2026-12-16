@@ -65,7 +65,7 @@ test("decision list shows a direct answer's newest revision and where its delive
 });
 
 test("decision open refuses bad input with DECISION_REFUSED and a usage line (exit 2)", async () => {
-  const base = ["decision", "open", "--question", "q", "--recommend", "1", "--reason", "r", "--waiting", "w"];
+  const base = ["decision", "open", "--question", "q", "--recommend", "1", "--reason", "r", "--waiting", "w", "--kind", "cost"];
   for (const [extra, reason] of [
     [["--option", "a"], "DECISION_REFUSED needs 2-9 --option values, got 1"],
     [["--option", "a", "--option", "b", "--task", "x"], "DECISION_REFUSED --task must be a positive integer"],
@@ -88,8 +88,31 @@ test("decision open refuses bad input with DECISION_REFUSED and a usage line (ex
   }
 });
 
+test("decision open takes only an owner-only --kind and refuses a question asking the owner to log in, retry or run QA (exit 2)", async () => {
+  const base = ["decision", "open", "--option", "a", "--option", "b", "--recommend", "1", "--reason", "r", "--waiting", "w", "--no-origin"];
+  for (const [extra, reason] of [
+    [["--question", "Which plan should we buy?"], "DECISION_REFUSED needs --kind 2fa|cost|product|secret|irreversible"],
+    [["--question", "Which plan should we buy?", "--kind", "tech"], "DECISION_REFUSED unknown kind \"tech\": needs --kind"],
+    [["--question", "Should I retry the deploy?", "--kind", "irreversible"], "DECISION_REFUSED the question asks the owner to retry"],
+    [["--question", "Will you log in to the console?", "--kind", "cost"], "DECISION_REFUSED the question asks the owner to log in"],
+  ] as const) {
+    const r = await cli([...base, ...extra]);
+    expect(r.code).toBe(2);
+    expect(r.err).toStartWith(reason);
+  }
+  // Every allowed kind gets past every check and stops only at the missing Toodo token, as before.
+  for (const kind of ["2fa", "cost", "product", "secret", "irreversible"]) {
+    const noToken = await cli([...base, "--question", "Which plan should we buy?", "--kind", kind]);
+    expect(noToken.code).toBe(1);
+    expect(noToken.err).toContain("cannot read the token file");
+  }
+  const twoFactor = await cli(["decision", "open", "--request", "--question", "the code for the console login", "--reason", "r", "--waiting", "w", "--kind", "2fa", "--no-origin"]);
+  expect(twoFactor.code).toBe(1);
+  expect(twoFactor.err).toContain("cannot read the token file");
+});
+
 test("decision open rejects conflicting or invalid Toodo origins", async () => {
-  const base = ["decision", "open", "--question", "q", "--option", "a", "--option", "b", "--recommend", "1", "--reason", "r", "--waiting", "w"];
+  const base = ["decision", "open", "--question", "q", "--option", "a", "--option", "b", "--recommend", "1", "--reason", "r", "--waiting", "w", "--kind", "cost"];
   expect((await cli([...base, "--no-origin", "--thread", "toodo:thread/2"])).err).toStartWith("DECISION_REFUSED --no-origin cannot go with --thread");
   expect((await cli([...base, "--thread", "toodo:channel/1"])).err).toStartWith("DECISION_REFUSED --thread toodo:channel/1 is not a thread ref");
 });
@@ -117,7 +140,7 @@ test("decision open --request refuses options, a bad --secret name, --secret wit
   expect(docRequest.code).toBe(2);
   expect(docRequest.err).toStartWith("DECISION_REFUSED --doc goes only with a decision (--option), not with --request");
   // An accepted request gets past every check and stops only at the missing Toodo token.
-  const noToken = await cli([...base, "--question", "the npm API token", "--secret", "NPM_TOKEN", "--thread", "toodo:thread/2"]);
+  const noToken = await cli([...base, "--question", "the npm API token", "--secret", "NPM_TOKEN", "--thread", "toodo:thread/2", "--kind", "secret"]);
   expect(noToken.code).toBe(1);
   expect(noToken.err).toContain("cannot read the token file");
 });
@@ -166,7 +189,7 @@ test("--remind-at reads an ISO-8601 day or time in displayTimeZone, or one with 
 });
 
 test("decision open refuses a --remind-at that is not an ISO-8601 date and passes one that is", async () => {
-  const base = ["decision", "open", "--question", "q", "--option", "a", "--option", "b", "--recommend", "1", "--reason", "r", "--waiting", "w", "--nonblocking"];
+  const base = ["decision", "open", "--question", "q", "--option", "a", "--option", "b", "--recommend", "1", "--reason", "r", "--waiting", "w", "--nonblocking", "--kind", "product"];
   const bad = await cli([...base, "--remind-at", "next week"]);
   expect(bad.code).toBe(2);
   expect(bad.err).toStartWith('DECISION_REFUSED --remind-at "next week" is not an ISO-8601 date or date and time: pass a day such as 2026-12-20');

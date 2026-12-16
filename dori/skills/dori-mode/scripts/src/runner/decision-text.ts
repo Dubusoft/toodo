@@ -251,6 +251,32 @@ export const inputRequestProblem = (request: {
   return LONG_LIVED_SECRET.test(`${request.need} ${request.reason}`) ? SECRET_NEEDED : undefined;
 };
 
+/** What an owner card may be about: a one-time code, money, product direction, a long-lived secret, or an operation that is hard to undo. */
+export const OWNER_DECISION_KINDS = ["2fa", "cost", "product", "secret", "irreversible"] as const;
+
+const KIND_LIST = OWNER_DECISION_KINDS.join("|");
+const KIND_NEEDED = `--kind ${KIND_LIST}: an owner card is only for a one-time code, money, product direction, a long-lived secret or a hard-to-undo operation; settle any other choice yourself and open no card`;
+
+/** Agent work an owner card must not ask for, each with the wording that gives it away. A 2FA request may name the login it is for. */
+const AGENT_WORK_ASKS: readonly { readonly work: string; readonly pattern: RegExp; readonly exceptKind?: string }[] = [
+  { work: "retry", pattern: /\b(?:retry|re-?run|try\s+again)\b|재시도|다시\s*시도|다시\s*실행|다시\s*돌려/i },
+  { work: "run QA", pattern: /\bQA\b|\btest\s+(?:it|this)\b|검수|테스트해/i },
+  { work: "log in", pattern: /\b(?:log\s?in|sign\s?in)\b|로그인/i, exceptKind: "2fa" },
+];
+
+/**
+ * Why an owner card (decision or request) cannot be opened (one line), or undefined when it can: a `kind` from
+ * OWNER_DECISION_KINDS, and a question that does not ask the owner to log in (except for a 2fa request), retry or run QA.
+ */
+export const ownerDecisionKindProblem = ({ kind, question }: { kind?: string; question?: string }): string | undefined => {
+  if (!kind) return `needs ${KIND_NEEDED}`;
+  if (!(OWNER_DECISION_KINDS as readonly string[]).includes(kind)) return `unknown kind "${oneLine(kind)}": needs ${KIND_NEEDED}`;
+  const text = oneLine(question ?? "");
+  const ask = AGENT_WORK_ASKS.find((a) => a.exceptKind !== kind && a.pattern.test(text));
+  return ask === undefined ? undefined
+    : `the question asks the owner to ${ask.work}: do that yourself (a lane signs in through the browser skill; only a code that reaches the owner's phone is a 2fa request) and open no card`;
+};
+
 /** `request` (already checked with inputRequestProblem) in the fixed text form. */
 export const serializeRequestText = (request: InputRequest): string => [
   REQUEST_TEXT_HEAD,

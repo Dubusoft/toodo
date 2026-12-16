@@ -162,7 +162,8 @@ export const USAGE = `dori <command> [options]
                                        inbox take marks such lines [resolve]; a known event that opens none prints
                                        RESOLVED_NOT_NEEDED and records nothing
   decision open --question TEXT --option TEXT --option TEXT [...] --recommend N --reason TEXT --waiting TEXT
-                [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin] [--nonblocking] [--from-event EVENT_ID]
+                --kind 2fa|cost|product|secret|irreversible [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin]
+                [--nonblocking] [--from-event EVENT_ID]
                                        lead-only: ask the owner one question with 2-9 numbered options, a recommendation and its
                                        reason as a Toodo card in the task's thread (else the asking Toodo thread, --thread or
                                        --lane's, else the Toodo chat's default room); with no task and neither --thread nor --lane
@@ -172,8 +173,11 @@ export const USAGE = `dori <command> [options]
                                        lanes); --nonblocking: work goes ahead on the
                                        recommendation; --from-event resolves that decision event (DECISION_SOURCE_RESOLVED);
                                        --relay-to KEY: --lane KEY, and the close types --text into that lane;
+                                       --kind is required; another kind, or a question asking the owner to log in (except 2fa),
+                                       retry or run QA exits 2 DECISION_REFUSED;
                                        a bad or missing field exits 2 DECISION_REFUSED
-  decision open --request --question "<what is needed>" --reason TEXT --waiting TEXT [--secret NAME | --file PATH] [...]
+  decision open --request --question "<what is needed>" --reason TEXT --waiting TEXT
+                --kind 2fa|cost|product|secret|irreversible [--secret NAME | --file PATH] [...]
                                        lead-only: ask the owner for input only they can give (a one-time code, a file or value) as a
                                        [요청] card, answered and closed like a decision; a long-lived secret (password, API key,
                                        token) needs --secret NAME, which the owner enters in Toodo Settings > Dori > Details >
