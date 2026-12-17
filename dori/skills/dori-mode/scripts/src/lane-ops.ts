@@ -109,7 +109,9 @@ export type LaneOps = {
    * RUNNER_CONVERSATION_UNSUPPORTED when the runner is not connected or its connection did not announce
    * LANE_CONVERSATION_FEATURE, and LANE_OP_FAILED with the runner's detail when the read failed. `after`, the version
    * the reader holds, lets the runner hold the answer until the session changes; it is sent only to a runner whose
-   * connection announced LANE_CONVERSATION_STREAM_FEATURE, and dropped for any other.
+   * connection announced LANE_CONVERSATION_STREAM_FEATURE, and dropped for any other. Such a read also asks for tool
+   * statuses (`toolStatus`, kept only for a connection that announced LANE_CONVERSATION_TOOL_STATUS_FEATURE), so a
+   * tool entry may carry `failed`.
    */
   readonly conversation: (lane: LaneRef, after?: number) => Promise<LaneConversation>;
   // reads (q.*; throw LaneOpsError RUNNER_UNAVAILABLE / RUNNER_OUTDATED / LANE_OP_FAILED)
@@ -227,10 +229,14 @@ const isLaneDag = (v: unknown): boolean =>
 
 /** Whether every key of `v` is one of `keys`. */
 const onlyKeys = (v: Obj, keys: readonly string[]): boolean => Object.keys(v).every((k) => keys.includes(k));
-/** One LaneConversationEntry: a user or assistant text, or a tool call's name and output, with no other field. */
+/**
+ * One LaneConversationEntry: a user or assistant text, or a tool call's name and output (and whether it failed), with
+ * no other field.
+ */
 const isConversationEntry = (v: unknown): boolean => isObj(v) && isStr(v.id) && (v.truncated === undefined || v.truncated === true) && (
   (oneOf(["user", "assistant"])(v.kind) && isStr(v.text) && onlyKeys(v, ["kind", "id", "text", "truncated"]))
-  || (v.kind === "tool" && isStr(v.name) && (v.output === null || isStr(v.output)) && onlyKeys(v, ["kind", "id", "name", "output", "truncated"])));
+  || (v.kind === "tool" && isStr(v.name) && (v.output === null || isStr(v.output)) && (v.failed === undefined || v.failed === true)
+    && onlyKeys(v, ["kind", "id", "name", "output", "truncated", "failed"])));
 
 const QUERY_GUARDS: { readonly [T in QueryType]: (v: unknown) => boolean } = {
   "q.lane.conversation": (v) => isObj(v) && onlyKeys(v, ["version", "live", "entries", "more", "state"])
@@ -383,7 +389,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
         try { stream = (await call.laneConversationStreamSupported?.(label)) ?? false; } catch { stream = false; }
       }
       try {
-        return await query(label, "q.lane.conversation", stream ? { key: lane.key, after } : { key: lane.key });
+        return await query(label, "q.lane.conversation", stream ? { key: lane.key, after, toolStatus: true } : { key: lane.key });
       } catch (e) {
         // The connection changed between the check and the send (call.ts refuses the query as outdated then).
         if (e instanceof LaneOpsError && e.code === "RUNNER_OUTDATED") throw new LaneOpsError("RUNNER_CONVERSATION_UNSUPPORTED", label, e.detail);

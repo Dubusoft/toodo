@@ -101,7 +101,7 @@ afterEach(() => {
 });
 
 describe("LaneConversation", () => {
-  it("shows the lane's messages as bubbles, its agent's text as Markdown, and each tool call as a chip with its output folded", async () => {
+  it("shows the lane's messages as bubbles, its agent's text as Markdown, and each tool call as a card with its output folded", async () => {
     const reads = serve(windowOf(brief, plan, search, build));
     renderConversation();
     const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
@@ -111,19 +111,19 @@ describe("LaneConversation", () => {
     expect(within(conversation).queryByText(/\*\*/)).toBeNull();
     expect(reads).toEqual([`${PATH}?after=0`]);
 
-    const chip = within(conversation).getByText("grep").closest("summary")!;
-    const call = chip.closest("details")!;
+    const header = within(conversation).getByText("grep").closest("summary")!;
+    const call = header.closest("details")!;
     const output = within(call).getByText("src/components/lane-view.tsx:42: export function LaneView");
     expect(output.tagName).toBe("PRE");
     expect(output).not.toBeVisible();
-    fireEvent.click(chip);
+    fireEvent.click(header);
     expect(output).toBeVisible();
     expect(within(call).getByText(t.outputTruncated)).toBeVisible();
 
     // A call whose result has not come has nothing to unfold.
     const pending = within(conversation).getByText("bash");
     expect(pending.closest("details")).toBeNull();
-    expect(within(pending.closest("p")!).getByText(t.noOutput)).toBeVisible();
+    expect(pending.closest("p")).toHaveTextContent(`${t.tool} bash ${t.toolRunning}`);
   });
 
   it("merges each newer window into what it showed by id, keeping the entries it moved past, without duplicates", async () => {
@@ -132,17 +132,71 @@ describe("LaneConversation", () => {
     const reads = serve(windowOf(brief, plan, search, build), windowOf(search, built, done));
     const { queryClient } = renderConversation();
     const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
-    expect(await within(conversation).findByText(t.noOutput)).toBeInTheDocument();
+    expect(await within(conversation).findByText(t.toolRunning)).toBeInTheDocument();
 
     await act(() => queryClient.refetchQueries());
     expect(reads).toEqual([`${PATH}?after=0`, `${PATH}?after=0`]);
     expect(await within(conversation).findByText("The tab is in.")).toBeVisible();
     // The bash call took its output in place, and the brief and plan the window moved past stayed.
-    expect(within(conversation).queryByText(t.noOutput)).toBeNull();
+    expect(within(conversation).queryByText(t.toolRunning)).toBeNull();
+    expect(within(conversation).getByText("bash").closest("summary")).toHaveTextContent(`${t.tool} bash ${t.toolDone}`);
     for (const text of [brief.text, "grep", "bash", "Tests passed.", "The tab is in."]) {
       expect(within(conversation).getAllByText(text)).toHaveLength(1);
     }
     expect(conversation).toHaveTextContent(/Add the Conversation tab\..*Reading lane-view\.tsx first\..*grep.*bash.*The tab is in\./);
+  });
+
+  it("shows each tool call as a card saying whether it runs, is done, failed, or got no result", async () => {
+    // The agent wrote after the read call, so its result will not come.
+    const interrupted: LaneConversationEntry = { kind: "tool", id: "t3", name: "read", output: null };
+    const failing: LaneConversationEntry = {
+      kind: "tool",
+      id: "t4",
+      name: "edit",
+      output: "No match for the text to replace.",
+      failed: true,
+    };
+    const listing: LaneConversationEntry = { kind: "tool", id: "t5", name: "ls", output: "" };
+    const testing: LaneConversationEntry = { kind: "tool", id: "t6", name: "test", output: null };
+    serve(windowOf(brief, interrupted, plan, search, failing, listing, build, testing));
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    await within(conversation).findByText("bash");
+    const header = (name: string) => within(conversation).getByText(name).closest("summary, p")!;
+
+    expect(header("read")).toHaveTextContent(`${t.tool} read ${t.toolNoResult}`);
+    expect(header("grep")).toHaveTextContent(`${t.tool} grep ${t.toolDone}`);
+    expect(header("ls")).toHaveTextContent(`${t.tool} ls ${t.emptyOutput} ${t.toolDone}`);
+    // The calls after the agent's last text run beside one another while the session works.
+    expect(header("bash")).toHaveTextContent(`${t.tool} bash ${t.toolRunning}`);
+    expect(header("test")).toHaveTextContent(`${t.tool} test ${t.toolRunning}`);
+
+    const failed = header("edit");
+    expect(failed).toHaveTextContent(`${t.tool} edit ${t.toolFailed}`);
+    const output = within(failed.closest("details")!).getByText("No match for the text to replace.");
+    expect(output).not.toBeVisible();
+    fireEvent.click(failed);
+    expect(output).toBeVisible();
+  });
+
+  it("takes a call without a result as running while the session works, as the runner read it or else as the lane does", async () => {
+    // A runner that does not watch the session: no version, no call marked failed, and here no state either.
+    const unwatched = (state: string | null): LaneConversationReply => ({
+      ok: true,
+      conversation: { entries: [plan, search, build], more: false, state },
+    });
+    serve(unwatched(null));
+    const first = renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect((await within(conversation).findByText("bash")).closest("p")).toHaveTextContent(`${t.tool} bash ${t.toolRunning}`);
+    expect(within(conversation).getByText("grep").closest("summary")).toHaveTextContent(`${t.tool} grep ${t.toolDone}`);
+    expect(within(conversation).queryByText(t.toolFailed)).toBeNull();
+    first.unmount();
+
+    // The runner read the session idle: the call was left without a result, though the lane still works.
+    serve(unwatched("idle"));
+    renderConversation();
+    expect((await screen.findByText("bash")).closest("p")).toHaveTextContent(`${t.tool} bash ${t.toolNoResult}`);
   });
 
   it("says the lane's runner cannot show conversations yet, and why any other read failed", async () => {

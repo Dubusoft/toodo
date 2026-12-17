@@ -97,11 +97,11 @@ test("a mirrored burst wakes both readers together with only text and message_en
   const second = t.watch.wait(id, initial.version);
   send(peer, delta("private", "thinking_delta"), delta("arguments", "toolcall_delta"),
     { ...delta("foreign"), sessionId: "other" }, delta("hel"), delta("lo"));
-  const next = { version: initial.version + 2, live: "hello" };
+  const next = { version: initial.version + 2, live: "hello", failed: new Set<string>() };
   expect(await Promise.all([first, second])).toEqual([next, next]);
   const end = t.watch.wait(id, next.version);
   send(peer, { type: "message_end" });
-  expect(await end).toEqual({ version: next.version + 1 });
+  expect(await end).toEqual({ version: next.version + 1, failed: new Set() });
 });
 
 test("a terminal refusing selective mirrors still filters records and caps partial text", async () => {
@@ -110,7 +110,7 @@ test("a terminal refusing selective mirrors still filters records and caps parti
   if (!initial) throw new Error("subscription failed");
   const result = t.watch.wait(id, initial.version);
   send(await t.subscribed, { type: "turn_start" }, delta("x".repeat(LANE_CONVERSATION_TEXT_MAX + 1)));
-  expect(await result).toEqual({ version: initial.version + 1, live: "x".repeat(LANE_CONVERSATION_TEXT_MAX) });
+  expect(await result).toEqual({ version: initial.version + 1, live: "x".repeat(LANE_CONVERSATION_TEXT_MAX), failed: new Set() });
 });
 
 test("a held poll expires unchanged and the last reader's idle deadline closes the observer", async () => {
@@ -143,11 +143,38 @@ test("on close the watcher finds a replacement through the registry and resumes 
   t.server.close();
   (await t.subscribed).destroy();
   const peer = await replacement.subscribed;
-  expect(await held).toEqual({ version: initial.version + 1 });
+  expect(await held).toEqual({ version: initial.version + 1, failed: new Set() });
   let version = initial.version + 1;
   for (const type of ["tool_execution_start", "tool_execution_end", "turn_end", "agent_end"]) {
     const changed = t.watch.wait(id, version);
     send(peer, { type });
-    expect(await changed).toEqual({ version: ++version });
+    expect(await changed).toEqual({ version: ++version, failed: new Set() });
   }
+});
+
+test("a call that ended in an error is kept as failed from either row, and a successful or malformed one is not", async () => {
+  const t = await terminal();
+  const initial = await t.watch.wait(id);
+  if (!initial) throw new Error("subscription failed");
+  const peer = await t.subscribed;
+  const result = (message: object) => ({ type: "message_end", message: { role: "toolResult", ...message } });
+  const rows = [
+    { type: "tool_execution_end", toolCallId: "call-ran", isError: false },
+    result({ toolCallId: "call-read", isError: false }),
+    { type: "tool_execution_end", toolCallId: "call-bash", isError: true },
+    result({ toolCallId: "call-edit", isError: true }),
+    { type: "message_end", message: { role: "assistant", toolCallId: "call-said", isError: true } },
+    { type: "tool_execution_end", toolCallId: 7, isError: true },
+    { type: "tool_execution_start", toolCallId: "call-started", isError: true },
+  ];
+  let snapshot = initial;
+  for (const row of rows) {
+    const changed = t.watch.wait(id, snapshot.version);
+    send(peer, row);
+    const next = await changed;
+    if (!next) throw new Error("subscription lost");
+    expect(next.version).toBe(snapshot.version + 1);
+    snapshot = next;
+  }
+  expect(snapshot.failed).toEqual(new Set(["call-bash", "call-edit"]));
 });

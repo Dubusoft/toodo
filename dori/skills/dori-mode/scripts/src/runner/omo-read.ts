@@ -28,7 +28,8 @@ export const OMO_READ_MAX_BYTES = 1_048_576;
  */
 export const CONVERSATION_MAX_BYTES = MAX_FRAME_BYTES - 64 * 1024;
 
-export type OmoReadInput = { readonly session: string; readonly cwd: string };
+/** `failed`: the ids of the tool calls a live watch saw end in an error (omo-watch.ts), whose entries say so. */
+export type OmoReadInput = { readonly session: string; readonly cwd: string; readonly failed?: ReadonlySet<string> };
 
 /** One item of `omo thread read --json`: `content` is a JSON string (a string, or an array of blocks). */
 export type OmoItem = { readonly role: string; readonly content: string };
@@ -62,11 +63,16 @@ const textOf = (value: unknown): string => {
   }).join("\n\n");
 };
 
-/** The names of an assistant message's tool calls, in order; their arguments are never read. */
-const toolCallsOf = (value: unknown): string[] => !Array.isArray(value) ? [] : value.flatMap((block) => {
-  const b = record(block);
-  return b?.type === "toolCall" ? [typeof b.name === "string" ? b.name : "tool"] : [];
-});
+/**
+ * The names and ids of an assistant message's tool calls, in order; their arguments are never read. The id only finds
+ * a call's failure and never goes into an entry.
+ */
+const toolCallsOf = (value: unknown): { readonly name: string; readonly callId?: string }[] =>
+  !Array.isArray(value) ? [] : value.flatMap((block) => {
+    const b = record(block);
+    if (b?.type !== "toolCall") return [];
+    return [{ name: typeof b.name === "string" ? b.name : "tool", ...(typeof b.id === "string" ? { callId: b.id } : {}) }];
+  });
 
 /** The JSON bytes one entry adds to the answer (its separating comma included). */
 const entryBytes = (entry: LaneConversationEntry): number => Buffer.byteLength(JSON.stringify(entry), "utf8") + 1;
@@ -75,17 +81,22 @@ const entryBytes = (entry: LaneConversationEntry): number => Buffer.byteLength(J
  * Sanitizes one window of omo items, oldest first, into conversation entries. User items give their text, assistant
  * items their joined text blocks and one `tool` entry per tool call (its name only); each tool item's text is the
  * output of the next unanswered call of the assistant message before it, in order, so a call without one yet has output
- * null.
+ * null. A tool entry whose output came is marked `failed` when its call's id is in `failed`.
  * System items, thinking blocks and tool call arguments are dropped. An entry's id hashes its item's role, raw content,
  * and how many identical items came earlier in the window, so the same item keeps its id in an overlapping window; a
  * tool entry's id hashes its assistant item's id and the call's index. Only the newest LANE_CONVERSATION_MAX_ENTRIES
  * entries that fit CONVERSATION_MAX_BYTES are kept; `more` says older ones exist (in the session or dropped here).
  */
-export const sanitizeConversation = (items: readonly OmoItem[], truncated: boolean, state: string | null): LaneConversation => {
+export const sanitizeConversation = (
+  items: readonly OmoItem[], truncated: boolean, state: string | null, failed: ReadonlySet<string> = new Set(),
+): LaneConversation => {
   const seen = new Map<string, number>();
   const entries: LaneConversationEntry[] = [];
-  /** The tool entries (indexes into `entries`) of the latest assistant item still waiting for their output. */
-  let pending: number[] = [];
+  /**
+   * The tool entries (`at`, an index into `entries`) of the latest assistant item still waiting for their output, with
+   * their calls' ids.
+   */
+  let pending: { readonly at: number; readonly callId?: string }[] = [];
   for (const item of items) {
     if (item.role !== "user" && item.role !== "assistant" && item.role !== "tool") continue;
     const same = `${item.role}\0${item.content}`;
@@ -94,18 +105,23 @@ export const sanitizeConversation = (items: readonly OmoItem[], truncated: boole
     const id = hash(item.role, item.content, String(occurrence));
     const value = parsed(item.content);
     if (item.role === "tool") {
-      const at = pending.shift();
-      if (at === undefined) continue;
-      const entry = entries[at];
+      const call = pending.shift();
+      if (call === undefined) continue;
+      const entry = entries[call.at];
       if (entry?.kind !== "tool") continue;
       const output = cut(textOf(value), LANE_CONVERSATION_OUTPUT_MAX);
-      entries[at] = { kind: "tool", id: entry.id, name: entry.name, output: output.text, ...(output.truncated ? { truncated: true as const } : {}) };
+      entries[call.at] = {
+        kind: "tool", id: entry.id, name: entry.name, output: output.text, ...(output.truncated ? { truncated: true as const } : {}),
+        ...(call.callId !== undefined && failed.has(call.callId) ? { failed: true as const } : {}),
+      };
       continue;
     }
     const text = cut(textOf(value), LANE_CONVERSATION_TEXT_MAX);
     if (text.text.trim() !== "") entries.push({ kind: item.role, id, text: text.text, ...(text.truncated ? { truncated: true as const } : {}) });
     if (item.role !== "assistant") continue;
-    pending = toolCallsOf(value).map((name, index) => entries.push({ kind: "tool", id: hash(id, String(index)), name, output: null }) - 1);
+    pending = toolCallsOf(value).map(({ name, callId }, index) => ({
+      at: entries.push({ kind: "tool", id: hash(id, String(index)), name, output: null }) - 1, callId,
+    }));
   }
   let kept = 0;
   let bytes = 0;
@@ -149,8 +165,9 @@ const once = async (run: Runner, input: OmoReadInput, allScope: boolean): Promis
 /**
  * Reads omo session `session` with `omo thread read --limit --max-bytes --json` in the lane's `cwd` (omo resolves
  * threads in the caller's workspace), retrying once with `--all-scope` when omo finds no such thread there
- * (`not_found`) or finds it outside that workspace (`scope_denied`), and sanitizes the window (`sanitizeConversation`). Throws an
- * error saying why on a missing binary, a non-zero exit, a timeout, unparsable output, or an omo error.
+ * (`not_found`) or finds it outside that workspace (`scope_denied`), and sanitizes the window (`sanitizeConversation`,
+ * marking the calls in `failed`). Throws an error saying why on a missing binary, a non-zero exit, a timeout,
+ * unparsable output, or an omo error.
  */
 export const omoThreadRead = async (run: Runner, input: OmoReadInput): Promise<LaneConversation> => {
   let read = await once(run, input, false);
@@ -160,5 +177,7 @@ export const omoThreadRead = async (run: Runner, input: OmoReadInput): Promise<L
     const i = record(item);
     return i && typeof i.role === "string" && typeof i.content === "string" ? [{ role: i.role, content: i.content }] : [];
   });
-  return sanitizeConversation(items, read.answer.truncated === true, typeof read.answer.state === "string" ? read.answer.state : null);
+  return sanitizeConversation(
+    items, read.answer.truncated === true, typeof read.answer.state === "string" ? read.answer.state : null, input.failed,
+  );
 };

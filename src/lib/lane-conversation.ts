@@ -36,6 +36,9 @@ export const LANE_CONVERSATION_MAX_ENTRIES = 200;
  * - `user`: a message the lane received (its brief, the lead's and the owner's messages).
  * - `assistant`: the text blocks of one assistant message, joined; a message with only thinking or tool calls has none.
  * - `tool`: one tool call, by its name, with the output of the tool result that answered it (`null` until it came).
+ *   `failed` marks a result the tool reported as an error. Only a runner that watched the session live when the call
+ *   ended knows it, and it sends it only to a supervisor that asked (`toolStatus`), so a call without it may still have
+ *   failed.
  */
 export type LaneConversationEntry =
   | { readonly kind: "user"; readonly id: string; readonly text: string; readonly truncated?: true }
@@ -46,6 +49,7 @@ export type LaneConversationEntry =
       readonly name: string;
       readonly output: string | null;
       readonly truncated?: true;
+      readonly failed?: true;
     };
 
 /** The newest window of a lane's conversation, as its runner read it. */
@@ -62,6 +66,9 @@ export type LaneConversation = {
 };
 
 export type LaneConversationRequest = { readonly laneKey: string; readonly after?: number };
+
+/** How many failed tool call ids a runner keeps per watched session, the newest. */
+export const LANE_CONVERSATION_FAILED_CALLS_MAX = 500;
 
 /**
  * The Worker's answer. `not-found`: no open lane has the key. `unsupported`: the lane's runner is not connected or

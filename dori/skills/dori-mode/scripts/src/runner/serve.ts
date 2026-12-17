@@ -13,6 +13,7 @@ import { checkEffectEpoch } from "./fencing.ts";
 import { checkCommand, rejectionText, type RunnerPolicy } from "./policy.ts";
 import {
   decodeFrame, encodeFrame, LABEL_PATTERN, LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_STREAM_FEATURE,
+  LANE_CONVERSATION_TOOL_STATUS_FEATURE,
   MAX_FRAME_BYTES, ProtocolError, supervisorCommand, supervisorControl,
   type AnyRunnerEvent, type AnySupervisorCommand, type ClosedLaneBody, type CommandResults, type Frame, type FrameHead, type InventoryLane, type JsonValue, type LaneStatus,
   type QueryBodies, type QueryType, type RejectCode, type RunnerControl, type RunnerEventBodies, type SupervisorCommandBodies,
@@ -209,6 +210,8 @@ export type RunnerAccept = (() => void) & {
   laneConversationSupported(label: string): boolean;
   /** Whether this connection can hold a conversation query until its version changes. */
   laneConversationStreamSupported(label: string): boolean;
+  /** Whether this connection marks failed tool calls when asked (`toolStatus`). */
+  laneConversationToolStatusSupported(label: string): boolean;
 };
 
 type Connection = {
@@ -480,6 +483,7 @@ export const acceptRunners = (hub: RunnerHub, listeners: Listener | readonly Lis
     laneAnswerSupported: (name: string): boolean => announced(name, LANE_ANSWER_FEATURE),
     laneConversationSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_FEATURE),
     laneConversationStreamSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_STREAM_FEATURE),
+    laneConversationToolStatusSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_TOOL_STATUS_FEATURE),
     command<T extends SupervisorCommandType>(name: string, type: T, body: SupervisorCommandBodies[T]): number | undefined {
       if (type === "lane.start" || type === "lane.recover") {
         checkFileCapability(name, type);
@@ -499,6 +503,9 @@ export const acceptRunners = (hub: RunnerHub, listeners: Listener | readonly Lis
       const query = { ...body };
       if (type === "q.lane.conversation" && "after" in query && !connection.features.includes(LANE_CONVERSATION_STREAM_FEATURE)) {
         delete query.after;
+      }
+      if (type === "q.lane.conversation" && "toolStatus" in query && !connection.features.includes(LANE_CONVERSATION_TOOL_STATUS_FEATURE)) {
+        delete query.toolStatus;
       }
       connection.send(supervisorControl(head(name, connection.gen), type, query as never) as Frame);
       return true;
