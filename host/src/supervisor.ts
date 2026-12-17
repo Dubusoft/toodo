@@ -2,6 +2,7 @@ import type {
   LaneTerminalOutput, LaneTerminalReply, LaneTerminalRequest, ManualLaneDiscard, ManualLaneDiscardReply, ManualLaneEnd, ManualLaneEndReply, ManualLaneStage, ManualLaneStageReply,
   ServerUpdateStatus,
 } from "../../src/lib/api.ts";
+import type { LaneConversationReply, LaneConversationRequest } from "../../src/lib/lane-conversation.ts";
 import type { MachineJob, MachineReply, MachineRequest } from "../../src/lib/machines.ts";
 import type { ScheduleReply, ScheduleRequest } from "../../src/lib/supervisor-schedules.ts";
 import {
@@ -202,6 +203,11 @@ export class SupervisorHost {
     );
   }
 
+  /** Hands a lane conversation read to the running Worker, which asks the lane's runner; same deadline as the terminal. */
+  conversation(request: LaneConversationRequest): Promise<LaneConversationReply> {
+    return this.#request<LaneConversationReply>((id) => ({ type: "lane-conversation", id, request }), this.#tune.terminalTimeoutMs);
+  }
+
   /** The server's own update as the running Worker reads it from the supervisor's state; rejects when it cannot. */
   serverUpdateStatus(): Promise<ServerUpdateStatus> {
     return this.#serverUpdate({ op: "status" }, this.#tune.requestTimeoutMs).then((reply) => reply.update);
@@ -293,7 +299,8 @@ export class SupervisorHost {
     } else if (message.type === "stopped" && this.#stopping) {
       this.#stopping.finish(false);
     } else if (message.type === "schedules" || message.type === "machines" || message.type === "manual-start"
-      || message.type === "manual-discard" || message.type === "manual-end" || message.type === "lane-terminal" || message.type === "server-update") {
+      || message.type === "manual-discard" || message.type === "manual-end" || message.type === "lane-terminal" || message.type === "lane-conversation"
+      || message.type === "server-update") {
       const request = this.#requests.get(message.id);
       if (request === undefined) return;
       this.#requests.delete(message.id);

@@ -1,0 +1,164 @@
+import { createHash } from "node:crypto";
+
+import {
+  LANE_CONVERSATION_MAX_ENTRIES, LANE_CONVERSATION_OUTPUT_MAX, LANE_CONVERSATION_TEXT_MAX, type LaneConversation, type LaneConversationEntry,
+} from "../../../../../../src/lib/lane-conversation.ts";
+import type { Runner } from "../run.ts";
+import { MAX_FRAME_BYTES } from "./protocol.ts";
+
+/**
+ * Reading a lane's omo session for the web app's Conversation tab (`q.lane.conversation`): `omo thread read` of the
+ * newest window, sanitized here on the runner's host so only the user and assistant text and each tool call's name and
+ * output ever leave it. The assistant's thinking, a tool call's arguments, and system items are dropped before anything
+ * is answered.
+ */
+
+/** How long one `omo thread read` may take; like `omo thread send` (omo-send.ts OMO_SEND_TIMEOUT_MS). */
+export const OMO_READ_TIMEOUT_MS = 10_000;
+/**
+ * The most bytes of items omo is asked for: the largest `--max-bytes` omo takes (1 MiB; more is refused as
+ * `invalid_arguments`), far wider than its default 64KB window. omo counts the items' full content against it (images
+ * and long tool results included), so a busy session's window holds a few dozen turns at this size and only a handful
+ * at a fraction of it.
+ */
+export const OMO_READ_MAX_BYTES = 1_048_576;
+/**
+ * The most bytes the answer's JSON may take: the `q.result` frame around it must stay under MAX_FRAME_BYTES, so the
+ * oldest entries are dropped past this (200 entries of 8000 characters each would not fit).
+ */
+export const CONVERSATION_MAX_BYTES = MAX_FRAME_BYTES - 64 * 1024;
+
+export type OmoReadInput = { readonly session: string; readonly cwd: string };
+
+/** One item of `omo thread read --json`: `content` is a JSON string (a string, or an array of blocks). */
+export type OmoItem = { readonly role: string; readonly content: string };
+
+type Obj = Record<string, unknown>;
+const record = (value: unknown): Obj | undefined =>
+  typeof value === "object" && value !== null && !Array.isArray(value) ? value as Obj : undefined;
+
+/** The first 16 hex digits of the SHA-256 of `parts` joined by NUL. */
+const hash = (...parts: readonly string[]): string => createHash("sha256").update(parts.join("\0")).digest("hex").slice(0, 16);
+
+/** Cuts `text` to `max` characters without splitting a surrogate pair. */
+const cut = (text: string, max: number): { readonly text: string; readonly truncated: boolean } => {
+  if (text.length <= max) return { text, truncated: false };
+  const end = /[\uD800-\uDBFF]/.test(text.charAt(max - 1)) ? max - 1 : max;
+  return { text: text.slice(0, end), truncated: true };
+};
+
+/** An item's content as omo stored it: parsed JSON, or the raw string when it is not JSON. */
+const parsed = (content: string): unknown => {
+  try { return JSON.parse(content); } catch { return content; }
+};
+
+/** The joined `text` blocks of a block array, or the string itself; thinking, tool calls and other blocks add none. */
+const textOf = (value: unknown): string => {
+  if (typeof value === "string") return value;
+  if (!Array.isArray(value)) return "";
+  return value.flatMap((block) => {
+    const b = record(block);
+    return b?.type === "text" && typeof b.text === "string" && b.text !== "" ? [b.text] : [];
+  }).join("\n\n");
+};
+
+/** The names of an assistant message's tool calls, in order; their arguments are never read. */
+const toolCallsOf = (value: unknown): string[] => !Array.isArray(value) ? [] : value.flatMap((block) => {
+  const b = record(block);
+  return b?.type === "toolCall" ? [typeof b.name === "string" ? b.name : "tool"] : [];
+});
+
+/** The JSON bytes one entry adds to the answer (its separating comma included). */
+const entryBytes = (entry: LaneConversationEntry): number => Buffer.byteLength(JSON.stringify(entry), "utf8") + 1;
+
+/**
+ * Sanitizes one window of omo items, oldest first, into conversation entries. User items give their text, assistant
+ * items their joined text blocks and one `tool` entry per tool call (its name only); each tool item's text is the
+ * output of the next unanswered call of the assistant message before it, in order, so a call without one yet has output
+ * null.
+ * System items, thinking blocks and tool call arguments are dropped. An entry's id hashes its item's role, raw content,
+ * and how many identical items came earlier in the window, so the same item keeps its id in an overlapping window; a
+ * tool entry's id hashes its assistant item's id and the call's index. Only the newest LANE_CONVERSATION_MAX_ENTRIES
+ * entries that fit CONVERSATION_MAX_BYTES are kept; `more` says older ones exist (in the session or dropped here).
+ */
+export const sanitizeConversation = (items: readonly OmoItem[], truncated: boolean, state: string | null): LaneConversation => {
+  const seen = new Map<string, number>();
+  const entries: LaneConversationEntry[] = [];
+  /** The tool entries (indexes into `entries`) of the latest assistant item still waiting for their output. */
+  let pending: number[] = [];
+  for (const item of items) {
+    if (item.role !== "user" && item.role !== "assistant" && item.role !== "tool") continue;
+    const same = `${item.role}\0${item.content}`;
+    const occurrence = seen.get(same) ?? 0;
+    seen.set(same, occurrence + 1);
+    const id = hash(item.role, item.content, String(occurrence));
+    const value = parsed(item.content);
+    if (item.role === "tool") {
+      const at = pending.shift();
+      if (at === undefined) continue;
+      const entry = entries[at];
+      if (entry?.kind !== "tool") continue;
+      const output = cut(textOf(value), LANE_CONVERSATION_OUTPUT_MAX);
+      entries[at] = { kind: "tool", id: entry.id, name: entry.name, output: output.text, ...(output.truncated ? { truncated: true as const } : {}) };
+      continue;
+    }
+    const text = cut(textOf(value), LANE_CONVERSATION_TEXT_MAX);
+    if (text.text.trim() !== "") entries.push({ kind: item.role, id, text: text.text, ...(text.truncated ? { truncated: true as const } : {}) });
+    if (item.role !== "assistant") continue;
+    pending = toolCallsOf(value).map((name, index) => entries.push({ kind: "tool", id: hash(id, String(index)), name, output: null }) - 1);
+  }
+  let kept = 0;
+  let bytes = 0;
+  for (let i = entries.length - 1; i >= 0 && kept < LANE_CONVERSATION_MAX_ENTRIES; i -= 1) {
+    const size = entryBytes(entries[i]!);
+    if (bytes + size > CONVERSATION_MAX_BYTES) break;
+    bytes += size;
+    kept += 1;
+  }
+  return { entries: entries.slice(entries.length - kept), more: truncated || kept < entries.length, state };
+};
+
+/** One read's ok answer, or why it failed (`scoped` when omo did not find the thread in the caller's workspace). */
+type Read = { readonly answer: Obj } | { readonly error: string; readonly scoped?: true };
+
+const once = async (run: Runner, input: OmoReadInput, allScope: boolean): Promise<Read> => {
+  const argv = [
+    "omo", "thread", "read", input.session, "--limit", String(LANE_CONVERSATION_MAX_ENTRIES), "--max-bytes", String(OMO_READ_MAX_BYTES), "--json",
+    ...(allScope ? ["--all-scope"] : []),
+  ];
+  let ran;
+  try {
+    ran = await run(argv, { cwd: input.cwd, timeoutMs: OMO_READ_TIMEOUT_MS });
+  } catch (e) {
+    return { error: `omo not run: ${e instanceof Error ? e.message : String(e)}` };
+  }
+  if (ran.timedOut) return { error: `omo thread read timed out after ${OMO_READ_TIMEOUT_MS} ms` };
+  let answer: Obj | undefined;
+  try { answer = record(JSON.parse(ran.out)); } catch { answer = undefined; }
+  const error = record(answer?.error);
+  if (answer?.kind === "error" && error) {
+    const code = typeof error.code === "string" ? error.code : "unknown";
+    const message = typeof error.message === "string" ? `: ${error.message.slice(0, 200)}` : "";
+    return { error: `omo ${code}${message}`, ...(code === "not_found" || code === "scope_denied" ? { scoped: true as const } : {}) };
+  }
+  if (ran.code !== 0) return { error: `omo exit ${ran.code}${ran.err ? `: ${ran.err.slice(0, 160)}` : ""}` };
+  if (answer?.kind !== "ok" || !Array.isArray(answer.items)) return { error: "omo answered no ok JSON with items" };
+  return { answer };
+};
+
+/**
+ * Reads omo session `session` with `omo thread read --limit --max-bytes --json` in the lane's `cwd` (omo resolves
+ * threads in the caller's workspace), retrying once with `--all-scope` when omo finds no such thread there
+ * (`not_found`) or finds it outside that workspace (`scope_denied`), and sanitizes the window (`sanitizeConversation`). Throws an
+ * error saying why on a missing binary, a non-zero exit, a timeout, unparsable output, or an omo error.
+ */
+export const omoThreadRead = async (run: Runner, input: OmoReadInput): Promise<LaneConversation> => {
+  let read = await once(run, input, false);
+  if ("scoped" in read) read = await once(run, input, true);
+  if ("error" in read) throw new Error(read.error);
+  const items = (read.answer.items as unknown[]).flatMap((item) => {
+    const i = record(item);
+    return i && typeof i.role === "string" && typeof i.content === "string" ? [{ role: i.role, content: i.content }] : [];
+  });
+  return sanitizeConversation(items, read.answer.truncated === true, typeof read.answer.state === "string" ? read.answer.state : null);
+};

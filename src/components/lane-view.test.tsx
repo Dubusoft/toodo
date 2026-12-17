@@ -840,6 +840,45 @@ describe("LaneView screen", () => {
   });
 });
 
+describe("LaneView conversation", () => {
+  it("reads the lane's conversation only while its tab shows, keeping the terminal mounted behind it", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    const conversations: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string) => {
+        if (path.endsWith("/conversation")) {
+          conversations.push(path);
+          const brief = { kind: "user", id: "u1", text: "Add the Conversation tab." };
+          return Response.json({ ok: true, conversation: { entries: [brief], more: false, state: "running" } });
+        }
+        return (
+          taskFilesReply(path) ??
+          (path.startsWith("/api/lanes/") ? new Response("Toodo API: not found.\n", { status: 404 }) : streamOf(snapshot()))
+        );
+      }),
+    );
+    render(<Details task={7} />);
+    const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
+    const terminal = await lane.findByLabelText("Recent screen of ap-7-1");
+    const views = within(lane.getByRole("radiogroup", { name: "Terminal or conversation" }));
+    expect(views.getByRole("radio", { name: "Terminal" })).toBeChecked();
+    expect(terminal).toBeVisible();
+    expect(lane.queryByRole("region", { name: "Conversation of ap-7-1" })).toBeNull();
+    expect(conversations).toEqual([]);
+
+    fireEvent.click(views.getByRole("radio", { name: "Conversation" }));
+    expect(await lane.findByText("Add the Conversation tab.")).toBeVisible();
+    expect(conversations).toEqual(["/api/supervisor/lanes/ap-7-1/conversation"]);
+    expect(terminal).toBeInTheDocument();
+    expect(terminal).not.toBeVisible();
+
+    fireEvent.click(views.getByRole("radio", { name: "Terminal" }));
+    expect(terminal).toBeVisible();
+    expect(lane.queryByRole("region", { name: "Conversation of ap-7-1" })).toBeNull();
+  });
+});
+
 /** `snapshot()` with lane ap-7-1's workflow runs and subagents as its omo reported them, `dag`. */
 function reporting(dag: SupervisorLaneDag): SupervisorStatusSnapshot {
   const shown = snapshot();
@@ -980,7 +1019,7 @@ describe("LaneView workflow and subagents", () => {
     const lane = within(screen.getByRole("region", { name: "Lane ap-7-1" }));
     const workflow = await lane.findByRole("radio", { name: "Workflow" });
     const terminal = lane.getByLabelText("Recent screen of ap-7-1");
-    expect(lane.getByRole("radio", { name: "Terminal" })).toBeChecked();
+    expect(within(lane.getByRole("radiogroup", { name: "Panel to show" })).getByRole("radio", { name: "Terminal" })).toBeChecked();
     expect(terminal).toBeVisible();
     expect(lane.queryByRole("heading", { name: "Workflow" })).toBeNull();
     expect(lane.queryByRole("button", { name: /^Maximize/ })).toBeNull();

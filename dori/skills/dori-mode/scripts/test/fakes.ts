@@ -248,6 +248,7 @@ export const fakeLaneOps = (w: World): LaneOps => {
     files: async (lane) => { record("files", lane.key, {}); down(runnerOf(lane)); return w.files; },
     worktreeJob: (lane) => async (_argv, opts) => { record("worktreeJob", lane.key, { cwd: opts?.cwd }); down(runnerOf(lane)); return { code: 0, out: "", err: "" }; },
     dag: async (lane) => { record("dag", lane.key, {}); down(runnerOf(lane)); return undefined; },
+    conversation: async (lane) => { record("conversation", lane.key, {}); down(runnerOf(lane)); return { entries: [], more: false, state: null }; },
     webTerminal: async (lane) => { record("webTerminal", lane.key, {}); down(runnerOf(lane)); throw new LaneOpsError("LANE_OP_FAILED", runnerOf(lane), "no web terminal in the fake World"); },
     panes: async (machine) => { record("panes", undefined, { machine }); down(machineRunner(machine)); return w.panes.map((p) => ({ ...p })); },
     screen: async (ref, lines) => {

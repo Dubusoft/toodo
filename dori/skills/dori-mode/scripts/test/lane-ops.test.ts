@@ -15,6 +15,7 @@ const recording = (answers: {
   readonly calls?: Record<string, () => CallResult<unknown>>;
   readonly queries?: Record<string, () => unknown>;
   readonly connected?: (label: string) => boolean;
+  readonly conversation?: (label: string) => boolean;
 } = {}): RunnerCall & { readonly seen: Invocation[] } => {
   const seen: Invocation[] = [];
   return {
@@ -32,6 +33,7 @@ const recording = (answers: {
       return answer() as never;
     },
     connected: (label) => answers.connected?.(label) ?? true,
+    laneConversationSupported: (label) => answers.conversation?.(label) ?? true,
   };
 };
 
@@ -61,6 +63,15 @@ const DAG = {
     nodes: [{ id: "a", state: "running", dependsOn: [], attempt: 1 }, { id: "b", state: "pending", dependsOn: ["a"], attempt: 0 }],
     waves: [["a"], ["b"]],
   }],
+};
+
+const CONVERSATION = {
+  entries: [
+    { kind: "user", id: "0123456789abcdef", text: "fix it" },
+    { kind: "assistant", id: "1123456789abcdef", text: "on it", truncated: true },
+    { kind: "tool", id: "2123456789abcdef", name: "bash", output: null },
+  ],
+  more: true, state: "running",
 };
 
 const OMO_VIEW = {
@@ -101,6 +112,7 @@ const ALL = {
     "q.machine.observe": () => OBSERVATION,
     "q.lane.files": () => ({}),
     "q.lane.dag": () => ({ dag: DAG }),
+    "q.lane.conversation": () => CONVERSATION,
     "q.tool.job": () => TOOL_JOB,
     "q.omo.config": () => OMO_VIEW,
     "q.lane.web-terminal": () => WEB_TERMINAL,
@@ -134,6 +146,7 @@ describe("laneOps: one runner call per method", () => {
     ["observeMachine", (o) => o.observeMachine("box"), { fn: "query", label: "box", type: "q.machine.observe", body: {} }, OBSERVATION],
     ["files", (o) => o.files(remote), { fn: "query", label: "box", type: "q.lane.files", body: { key: "far" } }, undefined],
     ["dag", (o) => o.dag(remote), { fn: "query", label: "box", type: "q.lane.dag", body: { key: "far" } }, DAG],
+    ["conversation", (o) => o.conversation(remote), { fn: "query", label: "box", type: "q.lane.conversation", body: { key: "far" } }, CONVERSATION],
     ["send", (o) => o.send(remote, "hi", { mode: "guarded", refuseWhileAsking: true, inputCheck: false, cmdId: "op:9" }),
       { fn: "call", label: "box", type: "lane.send", body: { key: "far", text: "hi", verify: false, mode: "guarded", refuseWhileAsking: true }, opts: { cmdId: "op:9" } }, "delivered"],
     ["pause", (o) => o.pause(local, "stop"), { fn: "call", label: LOCAL_RUNNER, type: "lane.pause", body: { key: "demo", step: "stop" } },
@@ -270,6 +283,30 @@ describe("laneOps routing", () => {
     for (const value of [{ dag: null }, { extra: true }, { dag: { at: 5, runs: [{ runId: "r" }] } }]) {
       const call = recording({ queries: { "q.lane.dag": () => value } });
       await expect(laneOps(call, clock()).dag(remote)).rejects.toThrow("malformed q.result q.lane.dag");
+    }
+  });
+
+  test("conversation is refused unsupported without the runner's feature, and rejects a malformed answer", async () => {
+    const unsupported = recording({ queries: { "q.lane.conversation": () => CONVERSATION }, conversation: () => false });
+    await expect(laneOps(unsupported, clock()).conversation(remote)).rejects.toThrow(/^RUNNER_CONVERSATION_UNSUPPORTED runner=box the runner does not announce/);
+    expect(unsupported.seen).toEqual([]);
+    const gone = recording({ connected: () => false, conversation: () => false });
+    await expect(laneOps(gone, clock()).conversation(remote)).rejects.toThrow("RUNNER_CONVERSATION_UNSUPPORTED runner=box the runner is not connected");
+    const { laneConversationSupported: _view, ...blind } = recording({ queries: { "q.lane.conversation": () => CONVERSATION } });
+    await expect(laneOps(blind, clock()).conversation(remote)).rejects.toThrow("RUNNER_CONVERSATION_UNSUPPORTED");
+    const raced = recording({ queries: { "q.lane.conversation": down("box", "outdated") } });
+    await expect(laneOps(raced, clock()).conversation(remote)).rejects.toThrow("RUNNER_CONVERSATION_UNSUPPORTED");
+    const failing = recording({ queries: { "q.lane.conversation": () => { throw new Error("RUNNER_QUERY_FAILED q.lane.conversation omo host_unavailable"); } } });
+    await expect(laneOps(failing, clock()).conversation(remote)).rejects.toThrow("LANE_OP_FAILED runner=box RUNNER_QUERY_FAILED q.lane.conversation omo host_unavailable");
+    const entry = CONVERSATION.entries[0]!;
+    for (const value of [
+      { ...CONVERSATION, extra: 1 }, { ...CONVERSATION, state: undefined }, { ...CONVERSATION, more: "yes" },
+      { ...CONVERSATION, entries: [{ ...entry, arguments: {} }] }, { ...CONVERSATION, entries: [{ ...entry, kind: "system" }] },
+      { ...CONVERSATION, entries: [{ kind: "tool", id: "x", name: "bash" }] }, { ...CONVERSATION, entries: [{ ...entry, truncated: false }] },
+      { ...CONVERSATION, entries: Array.from({ length: 201 }, () => entry) },
+    ]) {
+      const call = recording({ queries: { "q.lane.conversation": () => value } });
+      await expect(laneOps(call, clock()).conversation(remote)).rejects.toThrow("malformed q.result q.lane.conversation");
     }
   });
 

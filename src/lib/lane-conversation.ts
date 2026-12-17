@@ -1,0 +1,64 @@
+// A lane's conversation, read only: the lane's omo session as the web app's lane panel shows it in its Conversation
+// tab. The web app calls the core (`GET /api/supervisor/lanes/<key>/conversation`) only while that tab shows, the core
+// hands the request to the host, the host to the supervisor Worker, and the Worker asks the lane's runner
+// (`q.lane.conversation`), which reads the newest window of the session with `omo thread read` on its own host and
+// answers with these entries. Nothing is read while no tab shows, and nothing is kept.
+//
+// The runner sanitizes on its own host, so nothing else ever crosses the wire: the entries hold the user and
+// assistant text and, for each tool call, the tool's name and its output, never a tool call's arguments or the
+// assistant's thinking. `omo thread read` numbers items within the window it returns, so an entry's `id` is a hash of
+// its content instead, and the app merges overlapping windows by it.
+// Types and constants only: the server, the host, the web app, and the supervisor in `dori/` all import this file.
+
+/** The route of lane `key`'s conversation. */
+export const laneConversationPath = (key: string): string => `/api/supervisor/lanes/${encodeURIComponent(key)}/conversation`;
+
+/** How often the app reads the conversation while the tab shows a working lane (the runner screen's poll). */
+export const LANE_CONVERSATION_WORKING_POLL_MS = 1_000;
+/** How often the app reads it while the tab shows a lane that does not work. */
+export const LANE_CONVERSATION_IDLE_POLL_MS = 7_000;
+
+/** The longest text one entry carries, in characters; a longer one is cut and marked `truncated`. */
+export const LANE_CONVERSATION_TEXT_MAX = 8_000;
+/** The longest tool output one entry carries, in characters; a longer one is cut and marked `truncated`. */
+export const LANE_CONVERSATION_OUTPUT_MAX = 4_000;
+/** The most entries one answer carries: the newest. */
+export const LANE_CONVERSATION_MAX_ENTRIES = 200;
+
+/**
+ * One entry of the conversation, oldest first. `id` is stable for the same content at the same place in the session
+ * (a hash of the role, the content, and how many identical items came before it in the window).
+ * - `user`: a message the lane received (its brief, the lead's and the owner's messages).
+ * - `assistant`: the text blocks of one assistant message, joined; a message with only thinking or tool calls has none.
+ * - `tool`: one tool call, by its name, with the output of the tool result that answered it (`null` until it came).
+ */
+export type LaneConversationEntry =
+  | { readonly kind: "user"; readonly id: string; readonly text: string; readonly truncated?: true }
+  | { readonly kind: "assistant"; readonly id: string; readonly text: string; readonly truncated?: true }
+  | {
+      readonly kind: "tool";
+      readonly id: string;
+      readonly name: string;
+      readonly output: string | null;
+      readonly truncated?: true;
+    };
+
+/** The newest window of a lane's conversation, as its runner read it. */
+export type LaneConversation = {
+  readonly entries: readonly LaneConversationEntry[];
+  /** Whether older entries exist than the window holds. */
+  readonly more: boolean;
+  /** The omo session's state when it was read (`running`, `idle`, ...); `null` when omo did not say. */
+  readonly state: string | null;
+};
+
+export type LaneConversationRequest = { readonly laneKey: string };
+
+/**
+ * The Worker's answer. `not-found`: no open lane has the key. `unsupported`: the lane's runner is not connected or
+ * cannot read conversations (an older runner). `unavailable`: the read failed (no omo session in the lane's pane, an
+ * omo error, a timeout); `error` says why.
+ */
+export type LaneConversationReply =
+  | { readonly ok: true; readonly conversation: LaneConversation }
+  | { readonly ok: false; readonly code: "not-found" | "unsupported" | "unavailable"; readonly error: string };

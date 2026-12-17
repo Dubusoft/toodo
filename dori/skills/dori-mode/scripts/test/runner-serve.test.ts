@@ -9,7 +9,7 @@ import { runStartupCheck } from "../src/runner/fs-safety.ts";
 import { HUB_FILE, readRunnerRows, RUNNER_OFFLINE_MS, RUNNER_SILENT_CLOSE_MS, RunnerHub } from "../src/runner/hub.ts";
 import { Outbox } from "../src/runner/outbox.ts";
 import { acceptRunners, drainRunnerAdmin, loadIdentity, type ObservedLane, queueRunnerAdmin, runnerAdminResult, serveRunner, trackedConnector } from "../src/runner/serve.ts";
-import { decodeFrame, encodeFrame, LANE_ANSWER_FEATURE, MAX_FRAME_BYTES, MIN_PROTO, PROTO, runnerControl } from "../src/runner/protocol.ts";
+import { decodeFrame, encodeFrame, LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE, MAX_FRAME_BYTES, MIN_PROTO, PROTO, runnerControl } from "../src/runner/protocol.ts";
 import type { Timers } from "../src/runner/call.ts";
 import { memoryNetwork } from "./support/memory-transport.ts";
 import { RunnerState } from "../src/runner/state.ts";
@@ -123,6 +123,17 @@ test("laneAnswerSupported reads the live connection's hello features and is fals
   w.timers.advance(RUNNER_SILENT_CLOSE_MS);
   await w.link(3);
   expect(w.accept.laneAnswerSupported("box")).toBe(false);
+});
+
+test("laneConversationSupported reads its own feature from the live connection, apart from the answer feature", async () => {
+  const w = silenceWorld();
+  await w.link(1, [LANE_ANSWER_FEATURE]);
+  expect([w.accept.laneAnswerSupported("box"), w.accept.laneConversationSupported("box")]).toEqual([true, false]);
+  w.timers.advance(RUNNER_SILENT_CLOSE_MS);
+  await w.link(2, [LANE_CONVERSATION_FEATURE]);
+  expect([w.accept.laneAnswerSupported("box"), w.accept.laneConversationSupported("box")]).toEqual([false, true]);
+  w.timers.advance(RUNNER_SILENT_CLOSE_MS);
+  expect(w.accept.laneConversationSupported("box")).toBe(false);
 });
 
 test("a same-gen hello while the old link still looks open is a conflict, and admitted once the silence closed that link", async () => {

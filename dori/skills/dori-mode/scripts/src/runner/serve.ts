@@ -12,7 +12,7 @@ import { BadMacTally, fingerprint, type PendingHello, type Session, type Supervi
 import { checkEffectEpoch } from "./fencing.ts";
 import { checkCommand, rejectionText, type RunnerPolicy } from "./policy.ts";
 import {
-  decodeFrame, encodeFrame, LABEL_PATTERN, LANE_ANSWER_FEATURE, MAX_FRAME_BYTES, ProtocolError, supervisorCommand, supervisorControl,
+  decodeFrame, encodeFrame, LABEL_PATTERN, LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE, MAX_FRAME_BYTES, ProtocolError, supervisorCommand, supervisorControl,
   type AnyRunnerEvent, type AnySupervisorCommand, type ClosedLaneBody, type CommandResults, type Frame, type FrameHead, type InventoryLane, type JsonValue, type LaneStatus,
   type QueryBodies, type QueryType, type RejectCode, type RunnerControl, type RunnerEventBodies, type SupervisorCommandBodies,
   type SupervisorCommandType, type SupervisorControlBodies,
@@ -204,6 +204,8 @@ export type RunnerAccept = (() => void) & {
    * (never the persisted hello row), so it is false while the runner is disconnected.
    */
   laneAnswerSupported(label: string): boolean;
+  /** Whether the label's admitted connection now announced `lane-conversation-v1`, read like `laneAnswerSupported`. */
+  laneConversationSupported(label: string): boolean;
 };
 
 type Connection = {
@@ -464,13 +466,16 @@ export const acceptRunners = (hub: RunnerHub, listeners: Listener | readonly Lis
     });
   };
   const stops = (Array.isArray(listeners) ? listeners : [listeners as Listener]).map((listener) => listener.onConnection(serve));
+  /** Whether `name`'s live connection (never the persisted hello row) announced `feature` in its hello. */
+  const announced = (name: string, feature: string): boolean => {
+    const connection = current.get(name);
+    return connection?.transport.open === true && connection.features.includes(feature);
+  };
   return Object.assign(() => { for (const stop of stops) stop(); for (const unwatch of watchdogs) unwatch(); watchdogs.clear(); }, {
     checkFileCapability,
     connected: (name: string): boolean => current.get(name)?.transport.open === true,
-    laneAnswerSupported: (name: string): boolean => {
-      const connection = current.get(name);
-      return connection?.transport.open === true && connection.features.includes(LANE_ANSWER_FEATURE);
-    },
+    laneAnswerSupported: (name: string): boolean => announced(name, LANE_ANSWER_FEATURE),
+    laneConversationSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_FEATURE),
     command<T extends SupervisorCommandType>(name: string, type: T, body: SupervisorCommandBodies[T]): number | undefined {
       if (type === "lane.start" || type === "lane.recover") {
         checkFileCapability(name, type);

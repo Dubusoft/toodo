@@ -1,0 +1,171 @@
+import { expect, test } from "bun:test";
+
+import {
+  LANE_CONVERSATION_MAX_ENTRIES, LANE_CONVERSATION_OUTPUT_MAX, LANE_CONVERSATION_TEXT_MAX,
+} from "../../../../../src/lib/lane-conversation.ts";
+import type { Ran, RunOptions } from "../src/run.ts";
+import { CONVERSATION_MAX_BYTES, OMO_READ_MAX_BYTES, OMO_READ_TIMEOUT_MS, type OmoItem, omoThreadRead, sanitizeConversation } from "../src/runner/omo-read.ts";
+import { MAX_FRAME_BYTES } from "../src/runner/protocol.ts";
+import { queryLaneConversation } from "../src/runner/queries.ts";
+import { hcAnswer, newHcWorld } from "./runner-hc-world.ts";
+
+const SESSION = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
+const SECRET_ARGUMENT = "secret-argument-7f3a";
+const SECRET_THINKING = "secret-thinking-91bc";
+const SECRET_SYSTEM = "secret-system-44d0";
+
+const user = (text: string): OmoItem => ({ role: "user", content: JSON.stringify(text) });
+const userBlocks = (...texts: string[]): OmoItem => ({ role: "user", content: JSON.stringify(texts.map((text) => ({ type: "text", text }))) });
+const assistant = (...blocks: object[]): OmoItem => ({ role: "assistant", content: JSON.stringify(blocks) });
+const tool = (text: string): OmoItem => ({ role: "tool", content: JSON.stringify([{ type: "text", text }]) });
+const text = (t: string) => ({ type: "text", text: t });
+const thinking = (t: string) => ({ type: "thinking", thinking: t });
+const call = (name: string, id = name) => ({ type: "toolCall", id, name, arguments: { command: `run ${SECRET_ARGUMENT}` } });
+
+/** A Runner whose `omo` answers are scripted in order; every omo argv and its options are recorded. */
+const fakeOmo = (...answers: (Ran | Error)[]) => {
+  const calls: { argv: string[]; opts?: RunOptions }[] = [];
+  const run = async (argv: readonly string[], opts?: RunOptions): Promise<Ran> => {
+    calls.push({ argv: [...argv], ...(opts ? { opts } : {}) });
+    const answer = answers.shift();
+    if (answer === undefined) throw new Error("no scripted omo answer");
+    if (answer instanceof Error) throw answer;
+    return answer;
+  };
+  return { run, calls };
+};
+const ok = (items: readonly OmoItem[], extra: object = {}): Ran =>
+  ({ code: 0, out: JSON.stringify({ kind: "ok", thread: SESSION, items: items.map((item, i) => ({ seq: i + 1, ...item })), truncated: false, state: "idle", ...extra }), err: "" });
+const omoError = (code: string): Ran => ({ code: 1, out: JSON.stringify({ kind: "error", error: { code, message: `omo says ${code}` } }), err: "" });
+const readArgv = (allScope: boolean) => [
+  "omo", "thread", "read", SESSION, "--limit", String(LANE_CONVERSATION_MAX_ENTRIES), "--max-bytes", String(OMO_READ_MAX_BYTES), "--json",
+  ...(allScope ? ["--all-scope"] : []),
+];
+
+test("sanitizing keeps user and assistant text and tool names, and drops thinking, tool arguments and system items", () => {
+  const result = sanitizeConversation([
+    { role: "system", content: JSON.stringify(`You are a lane ${SECRET_SYSTEM}`) },
+    user("fix the build"),
+    assistant(thinking(`plan ${SECRET_THINKING}`), text("Looking at it."), call("bash"), text("Then reading.")),
+    tool("build ok"),
+    assistant(thinking(`only thinking ${SECRET_THINKING}`)),
+    userBlocks("first", "second"),
+  ], false, "running");
+  expect(result.entries.map(({ id: _id, ...entry }) => entry)).toEqual([
+    { kind: "user", text: "fix the build" },
+    { kind: "assistant", text: "Looking at it.\n\nThen reading." },
+    { kind: "tool", name: "bash", output: "build ok" },
+    { kind: "user", text: "first\n\nsecond" },
+  ]);
+  expect(result).toMatchObject({ more: false, state: "running" });
+  const json = JSON.stringify(result);
+  for (const secret of [SECRET_ARGUMENT, SECRET_THINKING, SECRET_SYSTEM, "arguments", "thinking"]) expect(json).not.toContain(secret);
+});
+
+test("each tool item answers the next call of the assistant message before it, in order; an unanswered call has output null", () => {
+  const result = sanitizeConversation([
+    // A tool result whose call fell outside the window answers nothing.
+    tool("orphan"),
+    assistant(call("read"), call("grep"), call("edit")),
+    tool("file text"),
+    tool("3 matches"),
+    // A new assistant message: the earlier message's unanswered call stays without output.
+    assistant(call("bash")),
+    tool("done"),
+    assistant(call("write")),
+  ], true, null);
+  expect(result.entries.map((e) => e.kind === "tool" ? [e.name, e.output] : [e.kind])).toEqual([
+    ["read", "file text"], ["grep", "3 matches"], ["edit", null], ["bash", "done"], ["write", null],
+  ]);
+  expect(result).toMatchObject({ more: true, state: null });
+});
+
+test("long text and outputs are cut and marked truncated, and only the newest entries are kept", () => {
+  const long = sanitizeConversation([user("u".repeat(LANE_CONVERSATION_TEXT_MAX + 1)), assistant(call("bash")), tool("o".repeat(LANE_CONVERSATION_OUTPUT_MAX + 5))], false, null);
+  expect(long.entries.map((e) => [e.kind, e.kind === "tool" ? e.output?.length : e.text.length, e.truncated])).toEqual([
+    ["user", LANE_CONVERSATION_TEXT_MAX, true], ["tool", LANE_CONVERSATION_OUTPUT_MAX, true],
+  ]);
+  const exact = sanitizeConversation([user("u".repeat(LANE_CONVERSATION_TEXT_MAX))], false, null);
+  expect(exact.entries[0]?.truncated).toBeUndefined();
+
+  const many = sanitizeConversation(Array.from({ length: LANE_CONVERSATION_MAX_ENTRIES + 3 }, (_, i) => user(`m${i}`)), false, null);
+  expect(many.entries).toHaveLength(LANE_CONVERSATION_MAX_ENTRIES);
+  expect(many.entries[0]).toMatchObject({ text: "m3" });
+  expect(many.more).toBe(true);
+
+  // 200 entries of the longest multibyte text would overflow a frame: the oldest are dropped to fit.
+  const big = sanitizeConversation(Array.from({ length: LANE_CONVERSATION_MAX_ENTRIES }, (_, i) => user(`${i} ${"한".repeat(LANE_CONVERSATION_TEXT_MAX)}`)), false, null);
+  const bytes = Buffer.byteLength(JSON.stringify(big));
+  expect(bytes).toBeLessThanOrEqual(CONVERSATION_MAX_BYTES);
+  expect(bytes).toBeLessThan(MAX_FRAME_BYTES);
+  expect(big.entries.length).toBeLessThan(LANE_CONVERSATION_MAX_ENTRIES);
+  const newest = big.entries.at(-1);
+  expect(newest?.kind === "user" && newest.text.startsWith(`${LANE_CONVERSATION_MAX_ENTRIES - 1} `)).toBe(true);
+  expect(big.more).toBe(true);
+});
+
+test("an item keeps its id in two overlapping windows, and identical items in one window get distinct ids", () => {
+  const items = [user("a"), assistant(text("b"), call("bash")), tool("c"), user("ok"), user("ok"), assistant(text("d")), user("e")];
+  const first = sanitizeConversation(items.slice(0, 5), false, null);
+  const second = sanitizeConversation(items.slice(1), false, null);
+  const ids = (r: typeof first) => new Map(r.entries.map((e) => [JSON.stringify({ ...e, id: undefined }), e.id]));
+  const shared = [...ids(first)].filter(([key]) => ids(second).has(key));
+  // The assistant text, its tool entry and the "ok" messages are in both windows (checked one by one below).
+  expect(shared).toHaveLength(3);
+  for (const [key, id] of shared) expect(ids(second).get(key)).toBe(id);
+  const oks = second.entries.filter((e) => e.kind === "user" && e.text === "ok");
+  expect(oks.map((e) => e.id)).toEqual(first.entries.filter((e) => e.kind === "user" && e.text === "ok").map((e) => e.id));
+  expect(new Set(oks.map((e) => e.id)).size).toBe(2);
+  for (const e of second.entries) expect(e.id).toMatch(/^[0-9a-f]{16}$/);
+  expect(new Set(second.entries.map((e) => e.id)).size).toBe(second.entries.length);
+});
+
+test("a read runs omo thread read in the lane's cwd with the timeout, and retries once with --all-scope on not_found or scope_denied", async () => {
+  const plain = fakeOmo(ok([user("hi")], { truncated: true, state: "running" }));
+  expect(await omoThreadRead(plain.run, { session: SESSION, cwd: "/repo" })).toMatchObject({ entries: [{ kind: "user", text: "hi" }], more: true, state: "running" });
+  expect(plain.calls).toEqual([{ argv: readArgv(false), opts: { cwd: "/repo", timeoutMs: OMO_READ_TIMEOUT_MS } }]);
+
+  for (const code of ["not_found", "scope_denied"]) {
+    const scoped = fakeOmo(omoError(code), ok([user("there")]));
+    expect((await omoThreadRead(scoped.run, { session: SESSION, cwd: "/repo" })).entries).toMatchObject([{ text: "there" }]);
+    expect(scoped.calls.map((c) => c.argv)).toEqual([readArgv(false), readArgv(true)]);
+  }
+});
+
+test("an omo error, a timeout, a failed exit, unparsable output or a missing binary rejects with why, retrying only scope errors", async () => {
+  const cases: [string, (Ran | Error)[], string, number][] = [
+    ["host down", [omoError("host_unavailable")], "omo host_unavailable: omo says host_unavailable", 1],
+    ["not found anywhere", [omoError("not_found"), omoError("not_found")], "omo not_found", 2],
+    ["timeout", [{ code: 124, out: "", err: "", timedOut: true }], `omo thread read timed out after ${OMO_READ_TIMEOUT_MS} ms`, 1],
+    ["exit", [{ code: 2, out: "", err: "boom" }], "omo exit 2: boom", 1],
+    ["garbage", [{ code: 0, out: "not json", err: "" }], "omo answered no ok JSON with items", 1],
+    ["no binary", [new Error("ENOENT omo")], "omo not run: ENOENT omo", 1],
+  ];
+  for (const [why, answers, message, runs] of cases) {
+    const omo = fakeOmo(...answers);
+    await expect(omoThreadRead(omo.run, { session: SESSION, cwd: "/repo" }), why).rejects.toThrow(message);
+    expect([why, omo.calls.length]).toEqual([why, runs]);
+  }
+});
+
+test("q.lane.conversation reads the lane's own omo session in its cwd, and says why for a lane it cannot read", async () => {
+  const world = newHcWorld();
+  world.panes = [{ pane_id: "hc:t1", agent: "omo", agent_status: "idle" }];
+  const omoCalls: { argv: string[]; opts?: RunOptions }[] = [];
+  const run = async (argv: readonly string[], opts?: RunOptions): Promise<Ran> => {
+    if (argv[0] === "ps" && argv[1] === "-A") return { code: 0, out: `  100     1 -zsh\n  200   100 omo --session ${SESSION} --model m1`, err: "" };
+    if (argv[0] === "omo") { omoCalls.push({ argv: [...argv], ...(opts ? { opts } : {}) }); return ok([user("brief"), assistant(text("on it"))]); }
+    return hcAnswer(world, argv) ?? { code: 0, out: "", err: "" };
+  };
+  const lanes: Record<string, { pane?: string; cwd?: string }> = { "lane-a": { pane: "hc:t1", cwd: "/repo" }, "lane-b": { cwd: "/repo" } };
+  const deps = { run, lane: (key: string) => lanes[key], sessionsDir: "/nonexistent-sessions" };
+  expect((await queryLaneConversation(deps, { key: "lane-a" })).entries.map((e) => e.kind)).toEqual(["user", "assistant"]);
+  expect(omoCalls).toEqual([{ argv: readArgv(false), opts: { cwd: "/repo", timeoutMs: OMO_READ_TIMEOUT_MS } }]);
+
+  await expect(queryLaneConversation(deps, { key: "lane-z" })).rejects.toThrow("RUNNER_LANE_CONVERSATION lane-z is not a lane this runner holds");
+  await expect(queryLaneConversation(deps, { key: "lane-b" })).rejects.toThrow("RUNNER_LANE_CONVERSATION lane-b has no pane");
+  await expect(queryLaneConversation(deps, { key: "../x" })).rejects.toThrow("RUNNER_LANE_KEY_INVALID");
+  const noAgent = { ...deps, run: async (argv: readonly string[]): Promise<Ran> => argv[0] === "ps" ? { code: 0, out: "  100     1 -zsh", err: "" } : hcAnswer(world, argv) ?? { code: 0, out: "", err: "" } };
+  await expect(queryLaneConversation(noAgent, { key: "lane-a" })).rejects.toThrow("RUNNER_LANE_CONVERSATION lane-a runs no omo session in its pane");
+  expect(omoCalls).toHaveLength(1);
+});

@@ -17,6 +17,7 @@ import { procTable, resolveSession } from "../session-id.ts";
 import { checkDone, type SignalIo } from "../signals.ts";
 import { gitTools, toolVersions } from "../tool-versions.ts";
 import { gitFacts } from "./lane-git.ts";
+import { omoThreadRead } from "./omo-read.ts";
 import { checkQuery, type RunnerPolicy } from "./policy.ts";
 import type {
   AnySupervisorControl, JsonValue, LaneInspection, MachineObservation, QueryBodies, QueryResults, QueryType, RunnerControlBodies, WebTerminalAttestation,
@@ -170,6 +171,24 @@ export const queryLaneDag = async (deps: Pick<QueryDeps, "home">, body: Body<"q.
 };
 
 /**
+ * `q.lane.conversation`: lane `key`'s own omo session, resolved from its pane and cwd as `lane.send` resolves it
+ * (runner/lanes.ts `send`), read and sanitized with omo-read.ts `omoThreadRead`. A bad key, a lane this runner holds no
+ * record or pane of, or a pane running no omo session throws an error saying so, as does a failed read.
+ */
+export const queryLaneConversation = async (
+  deps: Pick<QueryDeps, "run" | "lane" | "sessionsDir">, body: Body<"q.lane.conversation">,
+): Promise<QueryResults["q.lane.conversation"]> => {
+  if (!LANE_KEY.test(body.key)) throw new Error(`RUNNER_LANE_KEY_INVALID ${JSON.stringify(body.key)}`);
+  const record = deps.lane(body.key);
+  if (!record) throw new Error(`RUNNER_LANE_CONVERSATION ${body.key} is not a lane this runner holds`);
+  if (!record.pane) throw new Error(`RUNNER_LANE_CONVERSATION ${body.key} has no pane`);
+  const cwd = record.cwd ?? "";
+  const hit = await resolveSession(record.pane, cwd, await procTable(deps.run), { run: deps.run, sessionsDir: deps.sessionsDir ?? defaultSessionsDir() });
+  if (!hit.id) throw new Error(`RUNNER_LANE_CONVERSATION ${body.key} runs no omo session in its pane`);
+  return omoThreadRead(deps.run, { session: hit.id, cwd });
+};
+
+/**
  * `q.lane.web-terminal`: lane `key`'s launch generation and live hc terminal (`currentPane`: the record's hc instance and
  * terminal identity), for any lane this runner started (a web-manual lane, or one the owner takes over). Only a successful hc list proving the recorded
  * pane is absent answers GONE; a recycled address, changed record or failed read is a refusal.
@@ -235,6 +254,7 @@ export const answerQuery = async (deps: QueryDeps, query: AnySupervisorControl):
         return files ? { files } : {};
       }
       case "q.lane.dag": return queryLaneDag(deps, body as Body<"q.lane.dag">);
+      case "q.lane.conversation": return queryLaneConversation(deps, body as Body<"q.lane.conversation">);
       case "q.panes": return queryPanes(deps);
       case "q.screen": return queryScreen(deps, body as Body<"q.screen">);
       case "q.process": return queryProcess(deps, body as Body<"q.process">);
