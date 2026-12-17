@@ -55,6 +55,8 @@ type Attached = {
   used: number;
   sent: number;
   posted: number;
+  // When the writer last wrote input.
+  input: number;
   through: number;
   seq: number;
   start?: ReturnType<typeof setTimeout>;
@@ -75,6 +77,11 @@ type Lease = {
 
 // A lease posts at most ~60 data events per second: the first output after an idle gap goes out at once.
 const FRAME_MS = 16;
+// For ECHO_WINDOW_MS after the writer's last input, partial output waits at most ECHO_FRAME_MS after the previous post
+// instead of FRAME_MS, so an echo is not held behind streaming output; at most ~ECHO_WINDOW_MS/ECHO_FRAME_MS extra
+// posts follow a key.
+const ECHO_WINDOW_MS = 32;
+const ECHO_FRAME_MS = 1;
 const WATCH_RESIZE_SETTLE_MS = 50;
 const RECHECK_MS = 5000;
 const SCREEN_TAIL_CHARS = 64;
@@ -186,6 +193,12 @@ export class WebTerminals {
         if (!(request.bytes instanceof Uint8Array) || request.bytes.length > LANE_TERMINAL_INPUT_MAX_BYTES) return unavailable();
         if (terminal.mode !== "writer") return stale();
         terminal.channel.write(request.bytes);
+        attached.input = this.deps.now();
+        if (attached.used && attached.flush !== undefined) {
+          clearTimeout(attached.flush);
+          attached.flush = undefined;
+          this.pump(lease, attached);
+        }
       } else {
         if (!validSize(request.cols) || !validSize(request.rows)) return unavailable();
         if (terminal.mode === "watch") {
@@ -320,7 +333,7 @@ export class WebTerminals {
       }
       const attached: Attached = {
         terminal, size, buffer: new Uint8Array(LANE_TERMINAL_DATA_MAX_BYTES), backlog: [], received: 0, used: 0, sent: 0,
-        posted: -Infinity, through: 0, seq: 0,
+        posted: -Infinity, input: -Infinity, through: 0, seq: 0,
         ...(terminal.mode === "watch" && !polled ? { screen: { alternate: false, tail: "", size: terminal.channel.size } } : {}),
       };
       clearTimeout(lease.pending);
@@ -506,7 +519,7 @@ export class WebTerminals {
   }
 
   // Moves backlogged output into the browser's window, in order, posting full
-  // chunks at once and the rest at most once a frame.
+  // chunks at once and the rest at most once a frame (ECHO_FRAME_MS shortly after the writer's input).
   private pump(lease: Lease, attached: Attached): void {
     const { backlog, buffer } = attached;
     for (let item = backlog[0]; item && this.active(lease); item = backlog[0]) {
@@ -527,7 +540,8 @@ export class WebTerminals {
       if (attached.used === buffer.length) this.flush(lease, attached);
     }
     if (!this.active(lease) || !attached.used || attached.flush !== undefined) return;
-    const wait = attached.posted + FRAME_MS - this.deps.now();
+    const frame = this.deps.now() - attached.input < ECHO_WINDOW_MS ? ECHO_FRAME_MS : FRAME_MS;
+    const wait = attached.posted + frame - this.deps.now();
     if (wait <= 0) this.flush(lease, attached);
     else attached.flush = setTimeout(() => this.flush(lease, attached), wait);
   }
