@@ -173,7 +173,7 @@ CI は型チェックだけを回します。テストはローカルで回し�
 cd skills/dori-mode/scripts
 bun install
 bun test           # 偽の hc、git、gh で振る舞いを確かめるテスト
-bunx tsc --noEmit  # 型チェック
+bunx tsgo --noEmit # 型チェック
 ```
 
 テストが本物の pane、リポジトリ、GitHub に触れることはありません。

@@ -175,7 +175,7 @@ CI runs only the typecheck. Run the tests locally:
 cd skills/dori-mode/scripts
 bun install
 bun test           # behaviour tests against fake hc, git and gh
-bunx tsc --noEmit  # typecheck
+bunx tsgo --noEmit # typecheck
 ```
 
 The tests never touch a real pane, repo or GitHub.

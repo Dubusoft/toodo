@@ -9,7 +9,7 @@
   },
   "scripts": {
     "test": "bun test",
-    "typecheck": "bunx tsc --noEmit && bun src/runner/graph-check.ts"
+    "typecheck": "tsgo --noEmit && bun src/runner/graph-check.ts"
   },
   "engines": {
     "bun": ">=1.3.0"
@@ -21,6 +21,7 @@
   },
   "devDependencies": {
     "@types/bun": "^1.3.0",
+    "@typescript/native-preview": "^7.0.0-dev.20260707.2",
     "typescript": "~6.0.3"
   }
 }
