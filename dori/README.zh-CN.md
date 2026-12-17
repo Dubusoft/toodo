@@ -173,7 +173,7 @@ CI 只做类型检查,测试在本地运行:
 cd skills/dori-mode/scripts
 bun install
 bun test           # 用假的 hc、git、gh 验证行为
-bunx tsc --noEmit  # 类型检查
+bunx tsgo --noEmit # 类型检查
 ```
 
 测试不会碰真实的 pane、仓库或 GitHub。

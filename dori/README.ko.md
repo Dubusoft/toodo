@@ -173,7 +173,7 @@ CI는 타입 검사만 돌립니다. 테스트는 로컬에서 돌립니다.
 cd skills/dori-mode/scripts
 bun install
 bun test           # 가짜 hc, git, gh로 동작을 확인하는 테스트
-bunx tsc --noEmit  # 타입 검사
+bunx tsgo --noEmit # 타입 검사
 ```
 
 실제 pane이나 저장소, GitHub는 건드리지 않아요.
