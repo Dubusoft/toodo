@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { QueryFailed, RunnerUnavailable } from "../src/runner/call.ts";
 import type { RunnerCall, Timers } from "../src/runner/call.ts";
 import { CLI_SOCKET, cliRunnerCall, cliSocketPath, serveCliRelay } from "../src/runner/cli-relay.ts";
+import { laneOps, type LaneRef } from "../src/lane-ops.ts";
 import { memoryNetwork } from "./support/memory-transport.ts";
 import type { Connector, Listener, Transport } from "../src/runner/transport.ts";
 import { listenUnix } from "../src/runner/unix-transport.ts";
@@ -105,6 +106,47 @@ describe("CLI relay over an in-memory listener/connector", () => {
     const stopBare = serveCliRelay(bare.listener, fakeCalls(), () => {});
     expect(await cliRunnerCall("unused", { connect: bare.connect }).laneAnswerSupported!("local")).toBe(false);
     stopBare();
+  });
+
+  test("the conversation feature checks ask the supervisor's live view each time; a call without one answers false", async () => {
+    const net = autoNetwork();
+    let live = true;
+    const stop = serveCliRelay(net.listener, {
+      ...fakeCalls(),
+      laneConversationSupported: (label) => live && label === "local",
+      laneConversationStreamSupported: async (label) => live && label === "local",
+    }, () => {});
+    const client = cliRunnerCall("unused", { connect: net.connect });
+    expect([await client.laneConversationSupported!("local"), await client.laneConversationSupported!("m1")]).toEqual([true, false]);
+    expect([await client.laneConversationStreamSupported!("local"), await client.laneConversationStreamSupported!("m1")]).toEqual([true, false]);
+    live = false;
+    expect(await client.laneConversationSupported!("local")).toBe(false);
+    expect(await client.laneConversationStreamSupported!("local")).toBe(false);
+    // Asking does not count as hearing from the runner.
+    expect(client.connected("local")).toBe(false);
+    stop();
+    const bare = autoNetwork();
+    const stopBare = serveCliRelay(bare.listener, fakeCalls(), () => {});
+    const bareClient = cliRunnerCall("unused", { connect: bare.connect });
+    expect(await bareClient.laneConversationSupported!("local")).toBe(false);
+    expect(await bareClient.laneConversationStreamSupported!("local")).toBe(false);
+    stopBare();
+  });
+
+  test("laneOps reads a conversation over the relay when the served runner announces lane-conversation-v1", async () => {
+    const net = autoNetwork();
+    const conversation = { entries: [{ kind: "user", id: "0123456789abcdef", text: "fix it" }], more: false, state: "running" };
+    const calls = { ...fakeCalls(), laneConversationSupported: () => true };
+    calls.query = (async (label: string, type: string, body: unknown) => {
+      calls.seen.push({ label, type, body });
+      return conversation;
+    }) as never;
+    const stop = serveCliRelay(net.listener, calls, () => {});
+    const ops = laneOps(cliRunnerCall("unused", { connect: net.connect }), { now: () => 1_000_000 });
+    const lane: LaneRef = { key: "far", machine: "box", runner: "box", pane: "w9:p2", tab: "w9:t2", remoteCwd: "/srv/far", mode: "ulw", model: "m" };
+    expect<unknown>(await ops.conversation(lane)).toEqual(conversation);
+    expect(calls.seen).toEqual([{ label: "box", type: "q.lane.conversation", body: { key: "far" } }]);
+    stop();
   });
 
   test("a malformed request line is answered, not dropped", async () => {

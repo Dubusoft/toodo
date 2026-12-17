@@ -1,6 +1,9 @@
 import { join } from "node:path";
 import { RUNNER_PATHS } from "./fs-safety.ts";
-import { QueryFailed, RunnerUnavailable, realTimers, CALL_TIMEOUT_MS, COMMAND_TIMEOUTS, QUERY_TIMEOUT_MS } from "./call.ts";
+import {
+  QueryFailed, RunnerUnavailable, realTimers, CALL_TIMEOUT_MS, COMMAND_TIMEOUTS, LANE_CONVERSATION_HELD_TIMEOUT_MS, QUERY_TIMEOUT_MS,
+  QUERY_TIMEOUTS,
+} from "./call.ts";
 import type { CallOptions, CallResult, CallWhy, RunnerCall, Timers } from "./call.ts";
 import type { CommandResults, DurableCommandType, QueryBodies, QueryResults, QueryType, SupervisorCommandBodies } from "./protocol.ts";
 import type { Connector, Listener, Transport } from "./transport.ts";
@@ -17,9 +20,17 @@ export const CLI_SOCKET = "cli";
 /** `<runnerDir>/sock/cli`. */
 export const cliSocketPath = (runnerDir: string): string => join(runnerDir, RUNNER_PATHS.sock, CLI_SOCKET);
 
+/**
+ * The feature checks the relay answers from the supervisor's live view of the runner connections: a boolean each, and
+ * never a sign that the runner was heard from.
+ */
+const FEATURE_OPS = ["lane-answer", "lane-conversation", "lane-conversation-stream"] as const;
+type FeatureOp = typeof FEATURE_OPS[number];
+const isFeatureOp = (op: unknown): op is FeatureOp => FEATURE_OPS.some((feature) => feature === op);
+
 export type RelayRequest = {
   readonly id: string;
-  readonly op: "call" | "query" | "connected" | "lane-answer";
+  readonly op: "call" | "query" | "connected" | FeatureOp;
   readonly label: string;
   readonly type?: string;
   readonly body?: Record<string, unknown>;
@@ -41,12 +52,16 @@ const handle = async (request: unknown, calls: RunnerCall): Promise<RelayReply> 
   const raw = isObject(request) ? request : {};
   const id = typeof raw.id === "string" ? raw.id : "";
   const label = typeof raw.label === "string" ? raw.label : "";
-  if (!isObject(request) || !id || !label || (raw.op !== "call" && raw.op !== "query" && raw.op !== "connected" && raw.op !== "lane-answer")) {
+  if (!isObject(request) || !id || !label || (raw.op !== "call" && raw.op !== "query" && raw.op !== "connected" && !isFeatureOp(raw.op))) {
     return { id, ok: false, code: "LANE_OP_FAILED", label, detail: "malformed relay request" };
   }
   try {
     if (raw.op === "connected") return { id, ok: true, value: calls.connected(label) };
     if (raw.op === "lane-answer") return { id, ok: true, value: (await calls.laneAnswerSupported?.(label)) ?? false };
+    if (raw.op === "lane-conversation") return { id, ok: true, value: (await calls.laneConversationSupported?.(label)) ?? false };
+    if (raw.op === "lane-conversation-stream") {
+      return { id, ok: true, value: (await calls.laneConversationStreamSupported?.(label)) ?? false };
+    }
     if (typeof raw.type !== "string" || !isObject(raw.body)) return { id, ok: false, code: "LANE_OP_FAILED", label, detail: "malformed relay request" };
     const opts = isObject(raw.opts) ? raw.opts : {};
     const timeoutMs = isTimeout(opts.timeoutMs) ? opts.timeoutMs : undefined;
@@ -139,7 +154,7 @@ export const cliRunnerCall = (socketPath: string, deps: { readonly connect?: Con
         }
       });
       if (reply.ok) {
-        if (req.op !== "connected" && req.op !== "lane-answer") known.set(label, true);
+        if (req.op !== "connected" && !isFeatureOp(req.op)) known.set(label, true);
         return reply.value;
       }
       if (reply.code === "RUNNER_UNAVAILABLE") {
@@ -156,10 +171,15 @@ export const cliRunnerCall = (socketPath: string, deps: { readonly connect?: Con
     call: <T extends DurableCommandType>(label: string, type: T, body: Omit<SupervisorCommandBodies[T], "cmdId">, opts?: CallOptions) =>
       request(label, { op: "call", type, body: body as Record<string, unknown>, opts }, (opts?.timeoutMs ?? COMMAND_TIMEOUTS[type] ?? CALL_TIMEOUT_MS) + CLIENT_SLACK_MS) as Promise<CallResult<CommandResults[T]>>,
     query: <T extends QueryType>(label: string, type: T, body: Omit<QueryBodies[T], "qid">, opts?: { readonly timeoutMs?: number }) =>
-      request(label, { op: "query", type, body: body as Record<string, unknown>, opts }, (opts?.timeoutMs ?? QUERY_TIMEOUT_MS) + CLIENT_SLACK_MS) as Promise<QueryResults[T]>,
+      // A conversation read with `after` may be held by the runner; wait out the supervisor's own deadline for it.
+      request(label, { op: "query", type, body: body as Record<string, unknown>, opts },
+        (opts?.timeoutMs ?? (type === "q.lane.conversation" && "after" in body ? LANE_CONVERSATION_HELD_TIMEOUT_MS : QUERY_TIMEOUTS[type] ?? QUERY_TIMEOUT_MS))
+          + CLIENT_SLACK_MS) as Promise<QueryResults[T]>,
     connected: (label) => known.get(label) ?? false,
     // Asked of the supervisor each time: it alone holds the live connections and their hellos.
     laneAnswerSupported: async (label) => (await request(label, { op: "lane-answer" }, QUERY_TIMEOUT_MS)) === true,
+    laneConversationSupported: async (label) => (await request(label, { op: "lane-conversation" }, QUERY_TIMEOUT_MS)) === true,
+    laneConversationStreamSupported: async (label) => (await request(label, { op: "lane-conversation-stream" }, QUERY_TIMEOUT_MS)) === true,
     refresh: async (label) => {
       const value = (await request(label, { op: "connected" }, QUERY_TIMEOUT_MS)) === true;
       known.set(label, value);
