@@ -203,6 +203,9 @@ export const within = async <T>(ms: number, work: () => Promise<T>, fallback: (w
 
 const PROBE_MS = 15_000;
 
+/** The quota read's deadline, the Usage panel's and `dori quota`'s: the lock wait plus the CLI token refresh fit. */
+const QUOTA_PROBE_MS = 30_000;
+
 /**
  * JudgeDeps over the live world: toodo-server, the registry's open lanes, the Claude quota and the can-launch check of
  * every machine a task's launch may be placed on (launch-service's machineHosts, without recording a launch verdict).
@@ -216,10 +219,10 @@ export const liveJudgeDeps = (flow: Pick<FlowDeps, "ops" | "config" | "registry"
   openLanes: async () => new Set((await flow.registry.open()).map((l) => l.key)),
   laneTasks: async () => new Map((await flow.registry.open()).flatMap((l) => l.task === undefined ? [] : [[l.key, l.task] as const])),
   blockingDecisionTasks: () => new Set(pendingBlockingDecisions(readDecisions(flow.config.stateDir).decisions, {}).flatMap((d) => d.task === undefined ? [] : [d.task])),
-  quota: () => within(PROBE_MS, async () => {
-    const read = await readUsage(sharedQuotaLookup(flow.config), flow.clock.now(), AbortSignal.timeout(PROBE_MS), autopilotQuotaProviders(flow.config).providers);
+  quota: () => within(QUOTA_PROBE_MS, async () => {
+    const read = await readUsage(sharedQuotaLookup(flow.config), flow.clock.now(), AbortSignal.timeout(QUOTA_PROBE_MS), autopilotQuotaProviders(flow.config).providers);
     return quotaSummary(read.usage, read.skipped, read.cache, flow.clock.now());
-  }, () => ({ readable: false })),
+  }, (why) => ({ readable: false, skipped: [`quota read (${why})`] })),
   hosts: async (tasks) => {
     const { defaultMachine } = flow.config.placement;
     const probe = (machine: string) => within(PROBE_MS, async () => hostSummary(await checkMachine(flow.ops, flow.config, machine), flow.config.stateDir, flow.clock.now()), (why): HostSummary => ({ ok: false, reason: why }));
