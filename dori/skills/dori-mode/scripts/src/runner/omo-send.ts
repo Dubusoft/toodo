@@ -53,7 +53,7 @@ const once = async (run: Runner, input: OmoSendInput, allScope: boolean): Promis
   const error = record(answer?.error);
   if (answer?.kind === "error" && error) {
     const code = typeof error.code === "string" ? error.code : "unknown";
-    return { kind: "unavailable", reason: `omo ${code}`, ...(code === "not_found" ? { notFound: true as const } : {}) };
+    return { kind: "unavailable", reason: `omo ${code}`, ...(code === "not_found" || code === "scope_denied" ? { notFound: true as const } : {}) };
   }
   if (ran.code !== 0) return { kind: "unavailable", reason: `omo exit ${ran.code}${ran.err ? `: ${ran.err.slice(0, 160)}` : ""}` };
   if (answer?.kind !== "ok") return { kind: "unavailable", reason: "omo answered no ok JSON" };
@@ -65,8 +65,8 @@ const once = async (run: Runner, input: OmoSendInput, allScope: boolean): Promis
 
 /**
  * Sends `text` to omo session `session` with `omo thread send --mode auto` in the lane's `cwd` (omo resolves threads in
- * the caller's workspace), retrying once with `--all-scope` when omo finds no such thread there. Anything short of a
- * delivery omo reports reads `unavailable`: a missing binary, a non-zero exit, a timeout, unparsable output, an omo
+ * the caller's workspace), retrying once with `--all-scope` when omo finds no such thread there (`not_found`) or finds
+ * it outside that workspace (`scope_denied`). Anything short of a delivery omo reports reads `unavailable`: a missing binary, a non-zero exit, a timeout, unparsable output, an omo
  * error (`host_unavailable` when the host runs no omo session, `not_found`, `not_resumable`, ...), or a conflict or
  * hold.
  */

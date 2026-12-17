@@ -31,6 +31,19 @@ test("a lead launched with --session-dir reports that directory, and its start-t
   expect(fallback.listed).toEqual(["/s/--new-lead--"]);
 });
 
+test("a child task session's shell is skipped and a later child's own session id resolves", async () => {
+  const CHILD = "33333333-3333-4333-8333-333333333333";
+  const childFile = `/h/.omo/agent/projects/p/senpi-task/children/st_x/sessions/st_x/2027-01-15T08-00-01-000Z_${CHILD}.jsonl`;
+  const mainFile = `/h/.omo/agent/sessions/--old-lead--/${FILE}`;
+  const psRun: Runner = async (argv) => argv[0] === "ps" && argv[1] === "eww"
+    ? { code: 0, err: "", out: ` 102 -zsh PI_SESSION_ID=${CHILD} PI_SESSION_FILE=${childFile} PWD=/x\n 103 -zsh PWD=/x PI_SESSION_ID=${SESSION} PI_SESSION_FILE=${mainFile}\n` }
+    : run(argv);
+  const hit = await resolveSession("hc:t1", "/old/lead", [
+    { pid: 101, ppid: 10, cmd: "omo" }, { pid: 102, ppid: 101, cmd: "-zsh" }, { pid: 103, ppid: 101, cmd: "-zsh" },
+  ], { run: psRun, sessionsDir: "/s", listDir: () => [] });
+  expect(hit).toEqual({ id: SESSION, via: "child-env", pid: 101 });
+});
+
 test("without --session-dir the session directory still comes from the cwd", async () => {
   const { hit, listed } = await resolve("omo");
   expect(hit).toEqual({ id: SESSION, via: "start-time", pid: 101 });

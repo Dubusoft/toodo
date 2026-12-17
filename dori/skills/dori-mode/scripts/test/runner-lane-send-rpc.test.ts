@@ -95,6 +95,17 @@ test("omo not finding the thread retries once across scopes, then the pane is ty
   expect(sentTo(t.calls, "hc:t1")).toContain("hello");
 });
 
+test("omo denying the thread's scope retries once across scopes and the text is delivered without typing", async () => {
+  const denied = JSON.stringify({ kind: "error", error: { code: "scope_denied", message: `Thread ${SESSION} exists outside this workspace.` } });
+  const taken = JSON.stringify({ kind: "ok", delivery: { kind: "new_turn" }, deduplicated: false });
+  const t = await setup((argv) => ({ code: argv.includes("--all-scope") ? 0 : 1, out: argv.includes("--all-scope") ? taken : denied, err: "" }));
+  const typedBefore = sentTo(t.calls, "hc:t1").length;
+  const sent = await t.lanes.send("lane-a", "hello", true);
+  expect(sent).toEqual({ detail: "sent rpc new_turn", result: { delivery: "delivered" } });
+  expect(t.omoCalls.map((c) => c.argv.includes("--all-scope"))).toEqual([false, true]);
+  expect(sentTo(t.calls, "hc:t1").length).toBe(typedBefore);
+});
+
 test("a failing or missing omo falls back to typing into the pane", async () => {
   for (const [omo, reason] of [
     [() => ({ code: 1, out: JSON.stringify({ kind: "error", error: { code: "host_unavailable", message: "rpc.sock is missing" } }), err: "" }), "omo host_unavailable"],

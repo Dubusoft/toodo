@@ -10,6 +10,7 @@ export type SessionHit = { readonly id: string; readonly via: "argv" | "child-en
 
 const AGENT = /senpi\/dist\/bundle\/cli\.js|(^|\/)omo(\s|$)/;
 const ENV_ID = /(?:^|\s)PI_SESSION_ID=([0-9a-f-]{36})(?:\s|$)/;
+const ENV_FILE = /(?:^|\s)PI_SESSION_FILE=(\S+)/;
 const SESSION_FILE = /^(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\d)-(\d{3})Z_([0-9a-f-]{36})\.jsonl$/;
 const START_WINDOW_MS = 180_000;
 
@@ -94,11 +95,13 @@ export const resolveSession = async (pane: string, cwd: string, table: readonly 
   if (children.length > 0) {
     // One ps for every child; exited pids make ps exit nonzero but the rest still print.
     const env = await deps.run(["ps", "eww", "-o", "pid=,command=", "-p", children.map((c) => c.pid).join(",")]);
+    // A tool shell of a subagent (task child, workflow node) is a direct child of the agent but carries the child's
+    // session id; child task sessions live under /senpi-task/children/ and are never the agent's own thread.
     const idByPid = new Map<number, string>();
     for (const line of env.out.split("\n")) {
       const m = /^\s*(\d+)\s+(.*)$/.exec(line);
       const id = m ? ENV_ID.exec(m[2] ?? "")?.[1] : undefined;
-      if (m && id) idByPid.set(Number(m[1]), id);
+      if (m && id && !ENV_FILE.exec(m[2] ?? "")?.[1]?.includes("/senpi-task/children/")) idByPid.set(Number(m[1]), id);
     }
     for (const child of children) {
       const id = idByPid.get(child.pid);
