@@ -244,9 +244,11 @@ session tries every kept endpoint at once and the relay after a one second head 
 attempt failed; the first session to open wins and the others are closed. A host out of reach costs a second at
 most.
 
-An https page can only use a loopback endpoint: browsers refuse a `ws:` socket to any other address from an https
-page, so `app.toodo.dev` in a browser reaches a host on its own machine directly and falls back to the relay
-everywhere else. The desktop shell reaches LAN addresses too.
+The app uses only loopback and private-network endpoints (IPv4 literals) and ignores any other. An https page can
+only use a loopback endpoint: browsers refuse a `ws:` socket to any other address from an https page, so
+`app.toodo.dev` in a browser reaches a host on its own machine directly and falls back to the relay everywhere else.
+The desktop shell and the Android app reach LAN addresses too: the Android app allows mixed content and cleartext
+traffic for this, except to `toodo.dev` and its subdomains.
 
 ## Running it
 

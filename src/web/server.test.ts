@@ -174,6 +174,29 @@ describe("relayedServer", () => {
       expect(tried).toEqual([DIRECT]);
     });
 
+    it("ignores stored endpoints that are public addresses or names and keeps loopback and private ones", async () => {
+      localStorage.setItem(directKey, JSON.stringify(["ws://203.0.113.5:47618", "ws://example.com:47618"]));
+      const ignored: string[] = [];
+      const relayOnly = relayedServer("wss://relay.test", HOST, async ({ relay }) => {
+        ignored.push(relay);
+        return fakeSession([]);
+      });
+      expect((await relayOnly.fetch("/api")).ok).toBe(true);
+      expect(ignored).toEqual(["wss://relay.test"]);
+
+      localStorage.setItem(
+        directKey,
+        JSON.stringify(["ws://203.0.113.5:47618", "ws://10.0.0.5:47618", "ws://example.com:47618", "ws://127.0.0.1:47618"]),
+      );
+      const tried: string[] = [];
+      const server = relayedServer("wss://relay.test", HOST, async ({ relay }) => {
+        tried.push(relay);
+        return fakeSession([]);
+      });
+      expect((await server.fetch("/api")).ok).toBe(true);
+      expect(tried).toEqual(["ws://10.0.0.5:47618", "ws://127.0.0.1:47618"]);
+    });
+
     it("falls back to the relay at once when every direct endpoint fails", async () => {
       vi.useFakeTimers();
       localStorage.setItem(directKey, JSON.stringify([DIRECT]));
