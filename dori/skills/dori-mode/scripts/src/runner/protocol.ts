@@ -24,6 +24,7 @@ import type { ProviderAccount, SignIn } from "../provider-login.ts";
 import type { Check } from "../signals.ts";
 import { isRecord } from "../guards.ts";
 import type { SupervisorLaneDag } from "../../../../../../src/lib/supervisor-status.ts";
+import type { LaneConversation } from "../../../../../../src/lib/lane-conversation.ts";
 
 /**
  * The protocol version this code speaks. A runner speaks exactly this; a supervisor also accepts `PROTO - 1`. Proto 6
@@ -57,8 +58,14 @@ export const NUDGE_RPC_PROTO = 16;
  * proto alone does not say it: a build of proto 15 without this feature never gets a conversation lane.
  */
 export const LANE_ANSWER_FEATURE = "lane-answer-v1";
+/**
+ * The hello feature of a runner that answers `q.lane.conversation` (a lane's omo session, read only,
+ * runner/omo-read.ts). A feature rather than a proto bump, so runners of MIN_PROTO stay admitted; the supervisor sends
+ * the query only to a live connection that announced it.
+ */
+export const LANE_CONVERSATION_FEATURE = "lane-conversation-v1";
 /** The features this runner build announces in its hello. */
-export const RUNNER_FEATURES: readonly string[] = [LANE_ANSWER_FEATURE];
+export const RUNNER_FEATURES: readonly string[] = [LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE];
 /** The first protocol version with the secret frames (`secret.get`, `secret.value`, `secret.run`, `secret.run.result`). */
 export const SECRET_PROTO = 6;
 /** Whether a peer that announced `proto` understands the secret frames; an unknown version does not. */
@@ -360,6 +367,8 @@ export type QueryResults = {
   readonly "q.lane.files": { readonly files?: LaneOutputFiles };
   /** Since proto 14 (LANE_DAG_PROTO); `dag` is absent for a lane whose DAG bridge has written no readable file. */
   readonly "q.lane.dag": { readonly dag?: SupervisorLaneDag };
+  /** With LANE_CONVERSATION_FEATURE only: the newest window of the lane's omo session, sanitized. */
+  readonly "q.lane.conversation": LaneConversation;
   readonly "q.tool.job": ToolJobView;
   /** The runner host's omo.jsonc categories and the models omo there can run (`where` is the file's path there). */
   readonly "q.omo.config": OmoConfigView;
@@ -728,6 +737,8 @@ const QUERY_SCHEMAS = {
   "q.lane.files": query({ key: req("string") }),
   /** Since proto 14: lane `key`'s workflow runs, as its DAG bridge last wrote them (lane-dag.ts). */
   "q.lane.dag": query({ key: req("string") }),
+  /** With LANE_CONVERSATION_FEATURE: lane `key`'s omo session conversation, read and sanitized on the runner's host. */
+  "q.lane.conversation": query({ key: req("string") }),
   /** The state and log so far of the runner's tool job `job` (`tool.job`). */
   "q.tool.job": query({ job: req("string") }),
   /**

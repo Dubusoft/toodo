@@ -50,6 +50,7 @@ class FakeLanes {
       this.terminal.push(request);
       return this.terminalReply(request);
     },
+    conversation: async () => ({ ok: false, code: "unsupported", error: "the lane's runner cannot read conversations" }),
     onOutput: (listener) => {
       this.#listeners.add(listener);
       return () => this.#listeners.delete(listener);

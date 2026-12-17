@@ -374,7 +374,9 @@ describe("proto 3 frames", () => {
   });
 
   test("queries are supervisor control frames without cmdSeq, answered by the runner's q.result", () => {
-    expect(QUERY_TYPES).toEqual(["q.panes", "q.screen", "q.process", "q.stat", "q.lane.inspect", "q.machine.observe", "q.lane.files", "q.lane.dag", "q.tool.job", "q.omo.config", "q.lane.web-terminal"]);
+    expect(QUERY_TYPES).toEqual(["q.panes", "q.screen", "q.process", "q.stat", "q.lane.inspect", "q.machine.observe", "q.lane.files", "q.lane.dag", "q.lane.conversation", "q.tool.job", "q.omo.config", "q.lane.web-terminal"]);
+    expect(roundTrip(supervisorControl(HEAD, "q.lane.conversation", { qid: "q2", key: "lane-a" }), "supervisor").body).toEqual({ qid: "q2", key: "lane-a" });
+    expect(() => decodeFrame(encodeFrame(supervisorControl(HEAD, "q.lane.conversation", { qid: "q2" } as never)), "supervisor")).toThrow("missing-field body.key");
     for (const type of QUERY_TYPES) expect(SUPERVISOR_CONTROL_TYPES).toContain(type);
     expect(isQueryType("q.panes")).toBe(true);
     expect(isQueryType("ack")).toBe(false);

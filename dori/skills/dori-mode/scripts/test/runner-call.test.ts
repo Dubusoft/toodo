@@ -13,7 +13,7 @@ const fakeTimers = () => {
   return { api, timers, fire: (i = 0) => { const t = timers.filter((x) => x.live)[i]!; t.live = false; t.fn(); } };
 };
 
-const setup = (over: { connected?: boolean; proto?: number; lowRefusal?: Error; attemptFailure?: Error } = {}) => {
+const setup = (over: { connected?: boolean; proto?: number; lowRefusal?: Error; attemptFailure?: Error; conversation?: boolean } = {}) => {
   const sent: { label: string; type: string; body: Record<string, unknown> }[] = [];
   const controls: { label: string; type: string; body: Record<string, unknown> }[] = [];
   const logs: string[] = [];
@@ -25,6 +25,7 @@ const setup = (over: { connected?: boolean; proto?: number; lowRefusal?: Error; 
       command: ((label: string, type: string, body: Record<string, unknown>) => { if (over.lowRefusal) throw over.lowRefusal; if (!connected) return undefined; sent.push({ label, type, body }); return sent.length; }) as never,
       control: ((label: string, type: string, body: Record<string, unknown>) => { if (!connected) return false; controls.push({ label, type, body }); return true; }) as never,
       connected: () => connected,
+      laneConversationSupported: () => over.conversation ?? false,
     },
     proto: () => "proto" in over ? over.proto : MIN_PROTO,
     now: () => 1000,
@@ -179,6 +180,15 @@ test("a q.lane.dag is refused as outdated before a send or timer for a runner ol
   const current = setup({ proto: LANE_DAG_PROTO });
   void current.calls.query("box", "q.lane.dag", { key: "a" });
   expect(current.controls.map((c) => c.type)).toEqual(["q.lane.dag"]);
+});
+
+test("a q.lane.conversation is refused as outdated before a send or timer unless the live connection announced the feature", async () => {
+  const old = setup({ conversation: false });
+  await expect(old.calls.query("box", "q.lane.conversation", { key: "a" })).rejects.toMatchObject({ why: "outdated" });
+  expect([old.controls.length, old.t.timers.length, old.calls.pending()]).toEqual([0, 0, 0]);
+  const current = setup({ conversation: true });
+  void current.calls.query("box", "q.lane.conversation", { key: "a" });
+  expect(current.controls.map((c) => c.type)).toEqual(["q.lane.conversation"]);
 });
 
 test("an rpc-only lane.send is refused as outdated before a send or timer for a runner older than it, and sent to one that has it", async () => {

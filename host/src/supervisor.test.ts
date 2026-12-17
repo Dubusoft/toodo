@@ -186,6 +186,21 @@ describe("SupervisorHost", () => {
     await expect(silent).rejects.toThrow("the supervisor did not answer within 5000 ms");
   });
 
+  test("answers a lane conversation request by id with the terminal deadline, and rejects while the Worker is down", async () => {
+    const { host, timers, latest } = setup({ terminalTimeoutMs: 5_000 });
+    await expect(host.conversation({ laneKey: "ap-7-1" })).rejects.toThrow("the supervisor is idle");
+    host.start();
+    latest().events.message({ type: "ready" });
+    const read = host.conversation({ laneKey: "ap-7-1" });
+    expect(latest().posted).toEqual([{ type: "lane-conversation", id: 1, request: { laneKey: "ap-7-1" } }]);
+    const conversation = { entries: [{ kind: "user" as const, id: "u1", text: "hi" }], more: false, state: "idle" };
+    latest().events.message({ type: "lane-conversation", id: 1, reply: { ok: true, conversation } });
+    expect(await read).toEqual({ ok: true, conversation });
+    const silent = host.conversation({ laneKey: "ap-7-1" });
+    timers.advance(5_000);
+    await expect(silent).rejects.toThrow("the supervisor did not answer within 5000 ms");
+  });
+
   test("hands on the terminal output the Worker sends and ends each attached lease as lost when the Worker dies", async () => {
     const { host, timers, latest } = setup();
     const seen: LaneTerminalOutput[] = [];

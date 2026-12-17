@@ -12,6 +12,7 @@ import { LOCAL_RUNNER } from "./runner/serve.ts";
 import { isLaneOutputFiles } from "./lane-files.ts";
 import { LANE_DAG_VERSION, parseLaneDag } from "./lane-dag.ts";
 import type { SupervisorLaneDag } from "../../../../../src/lib/supervisor-status.ts";
+import { LANE_CONVERSATION_MAX_ENTRIES, type LaneConversation } from "../../../../../src/lib/lane-conversation.ts";
 import { checkLaneFilesBody } from "./lane-file-contract.ts";
 import type { LaneBriefFiles, LaneFileTree, LaneOutputFiles } from "./runner/protocol.ts";
 import { errText } from "./line-text.ts";
@@ -72,7 +73,8 @@ export type GitOp =
   | { readonly op: "leftover-remove"; readonly root: string; readonly path: string };
 export type LaneNotice = { readonly status: string; readonly objection?: Objection; readonly claim?: { readonly at: string; readonly evidence: string } };
 
-export type LaneOpsErrorCode = "RUNNER_UNAVAILABLE" | "RUNNER_OUTDATED" | "LANE_OP_FAILED" | "LANE_OP_AMBIGUOUS";
+/** `RUNNER_CONVERSATION_UNSUPPORTED`: the lane's runner is not connected or lacks LANE_CONVERSATION_FEATURE. */
+export type LaneOpsErrorCode = "RUNNER_UNAVAILABLE" | "RUNNER_OUTDATED" | "RUNNER_CONVERSATION_UNSUPPORTED" | "LANE_OP_FAILED" | "LANE_OP_AMBIGUOUS";
 
 export class LaneOpsError extends Error {
   readonly detail: string;
@@ -102,6 +104,12 @@ export type LaneOps = {
    * runner is older than LANE_DAG_PROTO.
    */
   readonly dag: (lane: LaneRef) => Promise<SupervisorLaneDag | undefined>;
+  /**
+   * The newest window of the lane's omo session as its runner reads and sanitizes it (`q.lane.conversation`); throws
+   * RUNNER_CONVERSATION_UNSUPPORTED when the runner is not connected or its connection did not announce
+   * LANE_CONVERSATION_FEATURE, and LANE_OP_FAILED with the runner's detail when the read failed.
+   */
+  readonly conversation: (lane: LaneRef) => Promise<LaneConversation>;
   // reads (q.*; throw LaneOpsError RUNNER_UNAVAILABLE / RUNNER_OUTDATED / LANE_OP_FAILED)
   readonly panes: (machine?: string) => Promise<Pane[]>;
   /** `lines` undefined: the visible screen; n: the last n lines of scrollback and screen ("recent"). */
@@ -215,7 +223,16 @@ const isTurn = (v: unknown): boolean => isObj(v) && isNum(v.gen) && isNum(v.stop
 const isLaneDag = (v: unknown): boolean =>
   isObj(v) && parseLaneDag(JSON.stringify({ v: LANE_DAG_VERSION, session: "", at: v.at, runs: v.runs, tasks: v.tasks })) !== undefined;
 
+/** Whether every key of `v` is one of `keys`. */
+const onlyKeys = (v: Obj, keys: readonly string[]): boolean => Object.keys(v).every((k) => keys.includes(k));
+/** One LaneConversationEntry: a user or assistant text, or a tool call's name and output, with no other field. */
+const isConversationEntry = (v: unknown): boolean => isObj(v) && isStr(v.id) && (v.truncated === undefined || v.truncated === true) && (
+  (oneOf(["user", "assistant"])(v.kind) && isStr(v.text) && onlyKeys(v, ["kind", "id", "text", "truncated"]))
+  || (v.kind === "tool" && isStr(v.name) && (v.output === null || isStr(v.output)) && onlyKeys(v, ["kind", "id", "name", "output", "truncated"])));
+
 const QUERY_GUARDS: { readonly [T in QueryType]: (v: unknown) => boolean } = {
+  "q.lane.conversation": (v) => isObj(v) && onlyKeys(v, ["entries", "more", "state"]) && listOf(v.entries, isConversationEntry)
+    && v.entries.length <= LANE_CONVERSATION_MAX_ENTRIES && isBool(v.more) && (v.state === null || isStr(v.state)),
   "q.lane.dag": (v) => isObj(v) && Object.keys(v).every((k) => k === "dag") && (v.dag === undefined || isLaneDag(v.dag)),
   "q.lane.files": (v) => isObj(v) && Object.keys(v).every((k) => k === "files") && (v.files === undefined || isLaneOutputFiles(v.files)),
   "q.panes": (v) => isObj(v) && listOf(v.panes, isPane),
@@ -345,6 +362,22 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
         return (await query(runnerOf(lane), "q.lane.dag", { key: lane.key })).dag;
       } catch (e) {
         if (e instanceof LaneOpsError && e.code === "RUNNER_OUTDATED") return undefined;
+        throw e;
+      }
+    },
+    conversation: async (lane) => {
+      const label = runnerOf(lane);
+      let supported: boolean;
+      try { supported = (await call.laneConversationSupported?.(label)) ?? false; } catch { supported = false; }
+      if (!supported) {
+        const why = call.connected(label) ? "the runner does not announce lane-conversation-v1" : "the runner is not connected";
+        throw new LaneOpsError("RUNNER_CONVERSATION_UNSUPPORTED", label, why);
+      }
+      try {
+        return await query(label, "q.lane.conversation", { key: lane.key });
+      } catch (e) {
+        // The connection changed between the check and the send (call.ts refuses the query as outdated then).
+        if (e instanceof LaneOpsError && e.code === "RUNNER_OUTDATED") throw new LaneOpsError("RUNNER_CONVERSATION_UNSUPPORTED", label, e.detail);
         throw e;
       }
     },

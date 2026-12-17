@@ -20,6 +20,7 @@ import { createHandler } from "./server.ts";
 import { Services } from "./services.ts";
 import type { MachineBridge, MachineJobFeed } from "./machines.ts";
 import type { RemoteBridge } from "./remote.ts";
+import type { LaneBridge } from "./lane-terminal.ts";
 import type { ScheduleBridge } from "./supervisor-schedules.ts";
 import type { ServerUpdateBridge } from "./server-update.ts";
 
@@ -52,6 +53,8 @@ export type TestServerOptions = {
   clientMetadata?: ClientMetadataFetcher;
   /** The supervisor's scheduled jobs, as the host hands them over. */
   schedules?: ScheduleBridge;
+  /** Manual lanes, their terminals, and their conversations, as the host hands them over. */
+  lanes?: LaneBridge;
   doriConfig?: DoriConfigStore;
   doriSecrets?: DoriSecretStore;
   /** Settings > Dori, as the host hands it over, and the jobs the supervisor sends. */
@@ -127,6 +130,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     webDir: options.webDir ?? null,
     clientMetadata: options.clientMetadata ?? noClientMetadata,
     ...(options.schedules ? { schedules: options.schedules } : {}),
+    ...(options.lanes ? { lanes: options.lanes } : {}),
     ...(options.doriConfig ? { doriConfig: options.doriConfig } : {}),
     ...(options.doriSecrets ? { doriSecrets: options.doriSecrets } : {}),
     ...(options.machines ? { machines: options.machines } : {}),

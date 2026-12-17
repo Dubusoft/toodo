@@ -251,6 +251,7 @@ export const runHost = async (): Promise<void> => {
           end: (request) => supervisor?.manualEnd(request) ?? Promise.reject(new Error("the supervisor has not started")),
           onEnded: (listener) => supervisor?.onManualLaneEnded((event) => listener(event, event.cause)) ?? (() => {}),
           terminal: (request) => supervisor?.terminal(request) ?? Promise.reject(new Error("the supervisor has not started")),
+          conversation: (request) => supervisor?.conversation(request) ?? Promise.reject(new Error("the supervisor has not started")),
           onOutput: (listener) => supervisor?.onTerminalOutput(listener) ?? (() => {}),
         },
         serverUpdate: {

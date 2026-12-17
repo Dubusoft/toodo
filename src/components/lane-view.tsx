@@ -19,6 +19,7 @@ import { Badge } from "@astryxdesign/core/Badge";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { Button, IconButton } from "@/components/button";
+import { LaneConversation } from "@/components/lane-conversation";
 import type { TerminalEnding } from "@/components/lane-xterm";
 import { age, STALE_AFTER_MS, useNow } from "@/components/supervisor-status-panel";
 import { MachineStateIcon, useMachineName } from "@/components/machine-state";
@@ -627,10 +628,53 @@ function hasWorkflow(dag: SupervisorLaneDag): boolean {
 }
 
 /**
+ * The terminal panel of an open lane's view: a switch above `children`, the lane's terminal, that shows the lane's
+ * conversation in the terminal's place, read only (`LaneConversation`). The terminal shows first every time, as the
+ * choice is not kept. While the conversation shows, the terminal stays mounted, hidden, so that its watch and any
+ * control of it go on; the conversation is mounted only while it shows, so it is read just while someone looks at it.
+ * Callers key it by lane.
+ */
+function TerminalOrConversation({
+  laneKey,
+  working,
+  narrow,
+  children,
+}: {
+  laneKey: string;
+  working: boolean;
+  narrow: boolean;
+  children: ReactNode;
+}) {
+  const t = useMessages().details.lane;
+  const [conversation, setConversation] = useState(false);
+  return (
+    <>
+      <SegmentedControl
+        label={t.terminalOrConversation}
+        size="sm"
+        layout={narrow ? "fill" : "hug"}
+        className="shrink-0 md:self-start max-md:[&_[role=radio]]:min-h-11"
+        value={conversation ? "conversation" : "terminal"}
+        onChange={(value) => setConversation(value === "conversation")}
+      >
+        <SegmentedControlItem value="terminal" label={t.terminal} />
+        <SegmentedControlItem value="conversation" label={t.conversation.title} />
+      </SegmentedControl>
+      <div hidden={conversation} className="flex min-w-0 flex-1 flex-col">
+        {children}
+      </div>
+      {conversation && <LaneConversation laneKey={laneKey} working={working} />}
+    </>
+  );
+}
+
+/**
  * One lane as the Dori status snapshot shows it: its live status, machine, model and age, its last
  * progress line, its thread and pull request, its workflow, its workflow runs and the subagents its omo spawned outside
  * them drawn as one graph, as last reported and live while it works, whatever its status (`LaneDag`), and its terminal,
  * live until the lane closes (`LiveLaneScreen`), though the snapshot reads its recent screen only while it works.
+ * Until the lane closes, a switch above its terminal shows the lane's conversation in the terminal's place, read only,
+ * the terminal first every time (`TerminalOrConversation`).
  * The terminal's status line says how old the snapshot is: of the screen it read when that is what shows, of the
  * status otherwise; a stale snapshot or an error shows in its place, and beside the Live badge too, which states
  * no age.
@@ -816,20 +860,26 @@ export function LaneView({
       )}
       <PanelControlContext.Provider value={controlOf("terminal")}>
         {/* Hidden rather than unmounted while the workflow is alone, so that its watch and any control of it go on. */}
-        <div hidden={alone === "workflow"} className="flex min-w-0 flex-1 flex-col">
-          {working ? (
-            <ManualLaneScreen
-              key={lane.key}
-              laneKey={lane.key}
-              task={lane.task}
-              takeover={lane.webManual !== true}
-              takenOver={lane.takeover === true}
-              takeControl={lane.webManual === true && takeControl}
-            >
-              {screen}
-            </ManualLaneScreen>
-          ) : (
+        <div hidden={alone === "workflow"} className="flex min-w-0 flex-1 flex-col gap-2">
+          {status === "closed" ? (
             screen
+          ) : (
+            <TerminalOrConversation key={lane.key} laneKey={lane.key} working={working} narrow={narrow}>
+              {working ? (
+                <ManualLaneScreen
+                  key={lane.key}
+                  laneKey={lane.key}
+                  task={lane.task}
+                  takeover={lane.webManual !== true}
+                  takenOver={lane.takeover === true}
+                  takeControl={lane.webManual === true && takeControl}
+                >
+                  {screen}
+                </ManualLaneScreen>
+              ) : (
+                screen
+              )}
+            </TerminalOrConversation>
           )}
         </div>
       </PanelControlContext.Provider>

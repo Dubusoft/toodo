@@ -11,6 +11,8 @@ import { envFilePath, loadEnvFile } from "./credentials.ts";
 import { runSupervisor } from "./commands/supervise.ts";
 import { loadConfig } from "./config.ts";
 import { MachineAdmin } from "./machine-admin.ts";
+import { LaneOpsError } from "./lane-ops.ts";
+import { errText } from "./line-text.ts";
 import { discardManualLane, endManualLane, startManualLane } from "./manual-start.ts";
 import { Registry } from "./registry.ts";
 import { handleScheduleRequest } from "./schedule-admin.ts";
@@ -57,6 +59,19 @@ const handleLaneRequest = async (message: LaneHostToWorker): Promise<void> => {
     case "lane-terminal":
       try { post({ type, id, reply: await terminals.handle(message.request) }); }
       catch { post({ type, id, reply: { ok: false, code: "unavailable", detail: "The terminal is unavailable" } }); }
+      return;
+    case "lane-conversation": {
+      // Read through the lane's runner on each request, never kept: only an open lane is read.
+      const { laneKey } = message.request;
+      try {
+        const lane = (await deps.registry.open()).find((l) => l.key === laneKey);
+        if (!lane) { post({ type, id, reply: { ok: false, code: "not-found", error: `No open lane ${laneKey}` } }); return; }
+        post({ type, id, reply: { ok: true, conversation: await deps.ops.conversation(lane) } });
+      } catch (e) {
+        const code = e instanceof LaneOpsError && e.code === "RUNNER_CONVERSATION_UNSUPPORTED" ? "unsupported" : "unavailable";
+        post({ type, id, reply: { ok: false, code, error: errText(e) } });
+      }
+    }
   }
 };
 // The app's server update: its status is read from the state dir, a start goes to the sweeps' AutoUpdate once it exists.
@@ -78,7 +93,9 @@ self.addEventListener("message", (event: MessageEvent<HostToWorker | LaneHostToW
   }
   // The Toodo web app's scheduled-jobs panel, relayed by the host: applied to sources.json, which the next pass reads.
   else if (message.type === "schedules") void configured.then((config) => { post({ type: "schedules", id: message.id, reply: handleScheduleRequest(config.stateDir, config.displayTimeZone, message.request, Date.now()) }); });
-  else if (message.type === "manual-start" || message.type === "manual-discard" || message.type === "manual-end" || message.type === "lane-terminal") void handleLaneRequest(message);
+  else if (message.type === "manual-start" || message.type === "manual-discard" || message.type === "manual-end" || message.type === "lane-terminal" || message.type === "lane-conversation") {
+    void handleLaneRequest(message);
+  }
   else if (message.type === "server-update") void handleServerUpdate(message.id, message.request);
   else void machinesReady.promise.then((admin) => admin.handle(message.request)).then((reply) => { post({ type: "machines", id: message.id, reply }); });
 });
