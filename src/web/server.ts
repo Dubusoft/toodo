@@ -34,8 +34,23 @@ export const DIRECT_HEAD_START_MS = 1000;
 const DIRECT_KEY = "toodo-direct";
 
 /**
+ * Whether `hostname` is an IPv4 literal on loopback or a private network: the ranges the host's direct listener accepts
+ * peers from (`isPrivateNetwork` in `server/src/http/auth.ts`), so the app dials only addresses it can serve.
+ */
+function isLocalIPv4(hostname: string): boolean {
+  const octets = hostname.split(".");
+  if (octets.length !== 4 || !octets.every((octet) => /^\d{1,3}$/.test(octet))) return false;
+  const [a = 0, b = 0] = octets.map(Number);
+  return (
+    a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) ||
+    (a === 100 && b >= 64 && b <= 127)
+  );
+}
+
+/**
  * The direct endpoints in `value`: the base URLs of a host's direct listener, `ws:` or `wss:` with no path beyond "/",
- * as `ws://<host:port>`. Anything else is ignored, so a malformed list or entry never reaches `connect`.
+ * as `ws://<host:port>`, whose host is an IPv4 address on loopback or a private network (the host advertises no other).
+ * Anything else is ignored, so a malformed list or entry, or a public address or name, never reaches `connect`.
  */
 function directEndpoints(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
@@ -43,7 +58,8 @@ function directEndpoints(value: unknown): string[] {
     if (typeof entry !== "string" || !URL.canParse(entry)) return [];
     const url = new URL(entry);
     const bare = url.pathname === "/" && url.search === "" && url.hash === "" && url.username === "" && url.password === "";
-    return (url.protocol === "ws:" || url.protocol === "wss:") && bare ? [`${url.protocol}//${url.host}`] : [];
+    const direct = (url.protocol === "ws:" || url.protocol === "wss:") && bare && isLocalIPv4(url.hostname);
+    return direct ? [`${url.protocol}//${url.host}`] : [];
   });
 }
 
@@ -172,8 +188,9 @@ function failure(error: unknown): TypeError {
  * A browser tab keeps its session while hidden: the browser does not cut it.
  * A session is opened directly when the host's direct endpoints are known (kept under `key("toodo-direct")`): each is
  * tried at once, and the relay too once they had `DIRECT_HEAD_START_MS` or all failed, so a host on the same machine
- * or LAN is reached without the relay's round trip while one out of reach costs a second at most. A browser on an
- * https page refuses a `ws:` socket to a LAN address at once, which just falls back to the relay. The client pins
+ * or LAN is reached without the relay's round trip while one out of reach costs a second at most. Only loopback and
+ * private-network addresses are used. A browser on an https page refuses a `ws:` socket to a LAN address at once, which
+ * just falls back to the relay; the desktop shell and the Android shell allow these sockets. The client pins
  * the host id in the handshake either way, so a direct endpoint is trusted no more than the relay. Once a session
  * opens, the app learns the endpoints in the background from `GET /api/host` when it is signed in, keeping them for
  * the next session and forgetting them when the host has its direct listener off.

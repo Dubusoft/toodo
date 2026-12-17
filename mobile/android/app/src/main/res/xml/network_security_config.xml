@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Allows the cleartext ws: sockets of direct LAN sessions (IP literals, which a domain-config cannot match),
+     but never to toodo.dev, whose services stay on TLS. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">toodo.dev</domain>
+    </domain-config>
+</network-security-config>

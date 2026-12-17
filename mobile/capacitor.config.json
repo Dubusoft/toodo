@@ -2,6 +2,9 @@
   "appId": "com.dubusoft.toodo",
   "appName": "Toodo",
   "webDir": "../dist-web",
+  "android": {
+    "allowMixedContent": true
+  },
   "plugins": {
     "PushNotifications": {
       "presentationOptions": ["badge", "sound", "alert"]
