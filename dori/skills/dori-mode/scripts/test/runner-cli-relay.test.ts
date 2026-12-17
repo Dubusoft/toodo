@@ -145,7 +145,7 @@ describe("CLI relay over an in-memory listener/connector", () => {
     const ops = laneOps(cliRunnerCall("unused", { connect: net.connect }), { now: () => 1_000_000 });
     const lane: LaneRef = { key: "far", machine: "box", runner: "box", pane: "w9:p2", tab: "w9:t2", remoteCwd: "/srv/far", mode: "ulw", model: "m" };
     expect<unknown>(await ops.conversation(lane)).toEqual(conversation);
-    expect(calls.seen).toEqual([{ label: "box", type: "q.lane.conversation", body: { key: "far" } }]);
+    expect(calls.seen).toEqual([{ label: "box", type: "q.lane.conversation", body: { key: "far", toolTitle: true } }]);
     stop();
   });
 

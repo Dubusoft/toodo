@@ -893,7 +893,14 @@ working lanes get no nudge until it is upgraded. Protocol 15 added the `reply` r
 `lane.report` (a lane's linked answer to an owner question), the hello's optional `features`, and `conversation` on
 `lane.start` and `lane.recover`. A runner announces `lane-answer-v1` in `features`; the supervisor reads it from the live
 connection only, and gives a lane the conversation mode of `references/messaging.md` (Lane conversation) only while its
-runner announces it, so a runner without it never sees the new fields. Protocol 14 added `q.lane.dag`; the supervisor shows a proto 13 runner's lanes
+runner announces it, so a runner without it never sees the new fields. The lane conversation reads
+(`q.lane.conversation`, `runner/omo-read.ts`) grow the same way, by feature rather than protocol: a runner announces
+`lane-conversation-v1` when it answers the query at all, `lane-conversation-stream-v1` when it accepts `after` and holds
+the answer until the session changes, `lane-conversation-tool-status-v1` when it accepts `toolStatus` and then marks a
+tool entry `failed`, and `lane-conversation-tool-title-v1` when it accepts `toolTitle` and then gives a tool entry its
+call's one-line `title` (an eval step's summary, a command, a path relative to the lane's cwd; no other argument). The
+supervisor asks `toolTitle` on every read and `toolStatus` on a streaming one, and the hub strips each field for a live
+connection that did not announce its feature, as an older runner's schema refuses it. Protocol 14 added `q.lane.dag`; the supervisor shows a proto 13 runner's lanes
 without their workflow graphs (`RUNNER_UNAVAILABLE outdated` from the call, see `LANE_DAG_PROTO`). Protocol 13 added
 the web-manual lane (`lane.start` `webManual`, `q.lane.web-terminal`); a current runner attests `q.lane.web-terminal` for any lane it started (the owner's takeover of a lane), while an older one refuses every lane that is not web-manual, so its lanes cannot be taken over. Protocol 12 added the `styled` source of `q.screen`; the supervisor asks a proto 11
 runner for the plain `recent` screen instead (`RUNNER_UNAVAILABLE outdated` from the call, see `STYLED_SCREEN_PROTO`),

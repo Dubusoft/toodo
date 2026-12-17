@@ -179,6 +179,25 @@ test("a tool status ask goes only to the live runner that announced it", async (
   expect(() => validateFrame(frame, "supervisor")).toThrow("body.toolStatus");
 });
 
+test("a tool title ask goes only to the live runner that announced it", async () => {
+  const w = silenceWorld();
+  const plain = { key: "lane", qid: "read" };
+  const query = { ...plain, toolTitle: true };
+  const older = [LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_STREAM_FEATURE];
+  for (const [gen, features, expected] of [[1, RUNNER_FEATURES, query], [2, older, plain]] as const) {
+    const link = await w.link(gen, [...features]);
+    const received: unknown[] = [];
+    link.transport.onLine((line) => received.push(decodeFrame(line, "supervisor").body));
+    expect(w.accept.laneConversationToolTitleSupported("box")).toBe(gen === 1);
+    w.accept.control("box", "q.lane.conversation", query);
+    link.pump();
+    expect(received).toEqual([expected]);
+    link.transport.close();
+  }
+  const frame = supervisorControl({ runner: "box", gen: 1, epoch: 1 }, "q.lane.conversation", { ...plain, toolTitle: "yes" as never });
+  expect(() => validateFrame(frame, "supervisor")).toThrow("body.toolTitle");
+});
+
 test("a same-gen hello while the old link still looks open is a conflict, and admitted once the silence closed that link", async () => {
   const w = silenceWorld();
   await w.link(1);

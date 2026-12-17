@@ -5,7 +5,7 @@ import { type CallOptions, type CallResult, type RunnerCall, RunnerUnavailable }
 import type { JsonValue } from "../src/runner/protocol.ts";
 import { LOCAL_RUNNER } from "../src/runner/serve.ts";
 import { fakeLaneOps, newWorld, sent, WT } from "./fakes.ts";
-import { LANE_CONVERSATION_TEXT_MAX } from "../../../../../src/lib/lane-conversation.ts";
+import { LANE_CONVERSATION_TEXT_MAX, LANE_CONVERSATION_TITLE_MAX } from "../../../../../src/lib/lane-conversation.ts";
 
 type Invocation =
   | { readonly fn: "call"; readonly label: string; readonly type: string; readonly body: unknown; readonly opts?: CallOptions }
@@ -149,7 +149,7 @@ describe("laneOps: one runner call per method", () => {
     ["observeMachine", (o) => o.observeMachine("box"), { fn: "query", label: "box", type: "q.machine.observe", body: {} }, OBSERVATION],
     ["files", (o) => o.files(remote), { fn: "query", label: "box", type: "q.lane.files", body: { key: "far" } }, undefined],
     ["dag", (o) => o.dag(remote), { fn: "query", label: "box", type: "q.lane.dag", body: { key: "far" } }, DAG],
-    ["conversation", (o) => o.conversation(remote), { fn: "query", label: "box", type: "q.lane.conversation", body: { key: "far" } }, CONVERSATION],
+    ["conversation", (o) => o.conversation(remote), { fn: "query", label: "box", type: "q.lane.conversation", body: { key: "far", toolTitle: true } }, CONVERSATION],
     ["send", (o) => o.send(remote, "hi", { mode: "guarded", refuseWhileAsking: true, inputCheck: false, cmdId: "op:9" }),
       { fn: "call", label: "box", type: "lane.send", body: { key: "far", text: "hi", verify: false, mode: "guarded", refuseWhileAsking: true }, opts: { cmdId: "op:9" } }, "delivered"],
     ["pause", (o) => o.pause(local, "stop"), { fn: "call", label: LOCAL_RUNNER, type: "lane.pause", body: { key: "demo", step: "stop" } },
@@ -308,6 +308,8 @@ describe("laneOps routing", () => {
       { ...CONVERSATION, entries: [{ kind: "tool", id: "x", name: "bash" }] }, { ...CONVERSATION, entries: [{ ...entry, truncated: false }] },
       { ...CONVERSATION, entries: [{ kind: "tool", id: "x", name: "bash", output: "boom", failed: false }] },
       { ...CONVERSATION, entries: [{ ...entry, failed: true }] },
+      { ...CONVERSATION, entries: [{ kind: "tool", id: "x", name: "bash", title: 7, output: null }] },
+      { ...CONVERSATION, entries: [{ kind: "tool", id: "x", name: "bash", title: "t".repeat(LANE_CONVERSATION_TITLE_MAX + 1), output: null }] },
       { ...CONVERSATION, entries: Array.from({ length: 201 }, () => entry) },
     ]) {
       const call = recording({ queries: { "q.lane.conversation": () => value } });
@@ -321,6 +323,12 @@ describe("laneOps routing", () => {
     expect<unknown>(await laneOps(call, clock()).conversation(remote)).toEqual(failed);
   });
 
+  test("conversation takes a tool entry with a title of at most the longest a title may be", async () => {
+    const titled = { ...CONVERSATION, entries: [{ kind: "tool", id: "x", name: "bash", title: "t".repeat(LANE_CONVERSATION_TITLE_MAX), output: null }] };
+    const call = recording({ queries: { "q.lane.conversation": () => titled } });
+    expect<unknown>(await laneOps(call, clock()).conversation(remote)).toEqual(titled);
+  });
+
   test("conversation sends after only to a runner that announced the stream, and takes its version and live text", async () => {
     const window = { ...CONVERSATION, version: 9, live: "Writing the tab" };
     const stream = recording({ queries: { "q.lane.conversation": () => window }, stream: () => true });
@@ -331,7 +339,8 @@ describe("laneOps routing", () => {
     const throwing = recording({ queries: { "q.lane.conversation": () => CONVERSATION }, stream: () => { throw new Error("hub closed"); } });
     await laneOps(throwing, clock()).conversation(remote, 8);
     expect([...stream.seen, ...older.seen, ...throwing.seen].map((s) => s.body)).toEqual([
-      { key: "far", after: 8, toolStatus: true }, { key: "far" }, { key: "far" }, { key: "far" },
+      { key: "far", after: 8, toolStatus: true, toolTitle: true }, { key: "far", toolTitle: true },
+      { key: "far", toolTitle: true }, { key: "far", toolTitle: true },
     ]);
     for (const value of [
       { ...CONVERSATION, version: -1 }, { ...CONVERSATION, version: 1.5 }, { ...CONVERSATION, version: "9" },

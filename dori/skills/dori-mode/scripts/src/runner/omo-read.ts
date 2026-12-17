@@ -1,15 +1,18 @@
 import { createHash } from "node:crypto";
+import { isAbsolute, relative } from "node:path";
 
 import {
-  LANE_CONVERSATION_MAX_ENTRIES, LANE_CONVERSATION_OUTPUT_MAX, LANE_CONVERSATION_TEXT_MAX, type LaneConversation, type LaneConversationEntry,
+  LANE_CONVERSATION_MAX_ENTRIES, LANE_CONVERSATION_OUTPUT_MAX, LANE_CONVERSATION_TEXT_MAX, LANE_CONVERSATION_TITLE_MAX,
+  type LaneConversation, type LaneConversationEntry,
 } from "../../../../../../src/lib/lane-conversation.ts";
 import type { Runner } from "../run.ts";
 import { MAX_FRAME_BYTES } from "./protocol.ts";
 
 /**
  * Reading a lane's omo session for the web app's Conversation tab (`q.lane.conversation`): `omo thread read` of the
- * newest window, sanitized here on the runner's host so only the user and assistant text and each tool call's name and
- * output ever leave it. The assistant's thinking, a tool call's arguments, and system items are dropped before anything
+ * newest window, sanitized here on the runner's host so only the user and assistant text and each tool call's name,
+ * output and, when asked, one-line title ever leave it. The title is read from a few descriptive arguments only
+ * (TITLE_KEYS); the assistant's thinking, every other tool call argument, and system items are dropped before anything
  * is answered.
  */
 
@@ -28,8 +31,13 @@ export const OMO_READ_MAX_BYTES = 1_048_576;
  */
 export const CONVERSATION_MAX_BYTES = MAX_FRAME_BYTES - 64 * 1024;
 
-/** `failed`: the ids of the tool calls a live watch saw end in an error (omo-watch.ts), whose entries say so. */
-export type OmoReadInput = { readonly session: string; readonly cwd: string; readonly failed?: ReadonlySet<string> };
+/**
+ * `failed`: the ids of the tool calls a live watch saw end in an error (omo-watch.ts), whose entries say so. `titles`:
+ * whether tool entries carry their call's one-line title (`toolTitle`); without it they are as they were before titles.
+ */
+export type OmoReadInput = {
+  readonly session: string; readonly cwd: string; readonly failed?: ReadonlySet<string>; readonly titles?: boolean;
+};
 
 /** One item of `omo thread read --json`: `content` is a JSON string (a string, or an array of blocks). */
 export type OmoItem = { readonly role: string; readonly content: string };
@@ -64,14 +72,49 @@ const textOf = (value: unknown): string => {
 };
 
 /**
- * The names and ids of an assistant message's tool calls, in order; their arguments are never read. The id only finds
- * a call's failure and never goes into an entry.
+ * The arguments a tool call's title is read from, in order of preference: the first that holds a non-empty string
+ * wins. They are the line a terminal shows for the call (an eval step's summary, a command, a file's path); no other
+ * argument is ever read.
  */
-const toolCallsOf = (value: unknown): { readonly name: string; readonly callId?: string }[] =>
+const TITLE_KEYS = [
+  "summary", "task_summary", "description", "command", "query", "url", "path", "file_path", "pattern", "objective",
+  "task", "phase", "to", "op",
+] as const;
+
+/**
+ * A tool call's one-line title from its `arguments`, or undefined when none of TITLE_KEYS holds text. A string `op` is
+ * put before another key's value (a todo's `done X`), and a path inside the lane's `cwd` is shown relative to it. Runs
+ * of whitespace become one space, and the line is cut to LANE_CONVERSATION_TITLE_MAX.
+ */
+const titleOf = (args: Obj | undefined, cwd: string): string | undefined => {
+  if (!args) return undefined;
+  const key = TITLE_KEYS.find((k) => typeof args[k] === "string" && args[k].trim() !== "");
+  if (key === undefined) return undefined;
+  let value = args[key] as string;
+  if ((key === "path" || key === "file_path") && cwd !== "" && isAbsolute(value)) {
+    const inside = relative(cwd, value);
+    if (inside !== "" && !inside.startsWith("..") && !isAbsolute(inside)) value = inside;
+  }
+  if (key !== "op" && typeof args.op === "string" && args.op.trim() !== "") value = `${args.op} ${value}`;
+  const line = value.replace(/\s+/g, " ").trim();
+  return line === "" ? undefined : cut(line, LANE_CONVERSATION_TITLE_MAX).text;
+};
+
+/**
+ * The names and ids of an assistant message's tool calls, in order, and their titles when `titles` gives the lane's
+ * cwd; no other argument is read. The id only finds a call's failure and never goes into an entry.
+ */
+const toolCallsOf = (
+  value: unknown, titles: { readonly cwd: string } | undefined,
+): { readonly name: string; readonly title?: string; readonly callId?: string }[] =>
   !Array.isArray(value) ? [] : value.flatMap((block) => {
     const b = record(block);
     if (b?.type !== "toolCall") return [];
-    return [{ name: typeof b.name === "string" ? b.name : "tool", ...(typeof b.id === "string" ? { callId: b.id } : {}) }];
+    const title = titles ? titleOf(record(b.arguments), titles.cwd) : undefined;
+    return [{
+      name: typeof b.name === "string" ? b.name : "tool", ...(title !== undefined ? { title } : {}),
+      ...(typeof b.id === "string" ? { callId: b.id } : {}),
+    }];
   });
 
 /** The JSON bytes one entry adds to the answer (its separating comma included). */
@@ -79,16 +122,18 @@ const entryBytes = (entry: LaneConversationEntry): number => Buffer.byteLength(J
 
 /**
  * Sanitizes one window of omo items, oldest first, into conversation entries. User items give their text, assistant
- * items their joined text blocks and one `tool` entry per tool call (its name only); each tool item's text is the
- * output of the next unanswered call of the assistant message before it, in order, so a call without one yet has output
- * null. A tool entry whose output came is marked `failed` when its call's id is in `failed`.
- * System items, thinking blocks and tool call arguments are dropped. An entry's id hashes its item's role, raw content,
- * and how many identical items came earlier in the window, so the same item keeps its id in an overlapping window; a
- * tool entry's id hashes its assistant item's id and the call's index. Only the newest LANE_CONVERSATION_MAX_ENTRIES
- * entries that fit CONVERSATION_MAX_BYTES are kept; `more` says older ones exist (in the session or dropped here).
+ * items their joined text blocks and one `tool` entry per tool call (its name, and its title when `titles` gives the
+ * lane's cwd); each tool item's text is the output of the next unanswered call of the assistant message before it, in
+ * order, so a call without one yet has output null. A tool entry whose output came is marked `failed` when its call's
+ * id is in `failed`. System items, thinking blocks and tool call arguments other than the title's are dropped. An
+ * entry's id hashes its item's role, raw content, and how many identical items came earlier in the window, so the same
+ * item keeps its id in an overlapping window; a tool entry's id hashes its assistant item's id and the call's index.
+ * Only the newest LANE_CONVERSATION_MAX_ENTRIES entries that fit CONVERSATION_MAX_BYTES are kept; `more` says older ones
+ * exist (in the session or dropped here).
  */
 export const sanitizeConversation = (
   items: readonly OmoItem[], truncated: boolean, state: string | null, failed: ReadonlySet<string> = new Set(),
+  titles?: { readonly cwd: string },
 ): LaneConversation => {
   const seen = new Map<string, number>();
   const entries: LaneConversationEntry[] = [];
@@ -111,7 +156,8 @@ export const sanitizeConversation = (
       if (entry?.kind !== "tool") continue;
       const output = cut(textOf(value), LANE_CONVERSATION_OUTPUT_MAX);
       entries[call.at] = {
-        kind: "tool", id: entry.id, name: entry.name, output: output.text, ...(output.truncated ? { truncated: true as const } : {}),
+        kind: "tool", id: entry.id, name: entry.name, ...(entry.title !== undefined ? { title: entry.title } : {}),
+        output: output.text, ...(output.truncated ? { truncated: true as const } : {}),
         ...(call.callId !== undefined && failed.has(call.callId) ? { failed: true as const } : {}),
       };
       continue;
@@ -119,8 +165,11 @@ export const sanitizeConversation = (
     const text = cut(textOf(value), LANE_CONVERSATION_TEXT_MAX);
     if (text.text.trim() !== "") entries.push({ kind: item.role, id, text: text.text, ...(text.truncated ? { truncated: true as const } : {}) });
     if (item.role !== "assistant") continue;
-    pending = toolCallsOf(value).map(({ name, callId }, index) => ({
-      at: entries.push({ kind: "tool", id: hash(id, String(index)), name, output: null }) - 1, callId,
+    pending = toolCallsOf(value, titles).map(({ name, title, callId }, index) => ({
+      at: entries.push({
+        kind: "tool", id: hash(id, String(index)), name, ...(title !== undefined ? { title } : {}), output: null,
+      }) - 1,
+      callId,
     }));
   }
   let kept = 0;
@@ -179,5 +228,6 @@ export const omoThreadRead = async (run: Runner, input: OmoReadInput): Promise<L
   });
   return sanitizeConversation(
     items, read.answer.truncated === true, typeof read.answer.state === "string" ? read.answer.state : null, input.failed,
+    input.titles === true ? { cwd: input.cwd } : undefined,
   );
 };
