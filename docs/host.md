@@ -97,6 +97,10 @@ check stays off on its own:
 TOODO_DATA_DIR=/tmp/toodo-qa TOODO_LISTEN=127.0.0.1:0 TOODO_SUPERVISOR=off TOODO_RELAY=off TOODO_DIRECT=off bun host/src/main.ts
 ```
 
+Such a server runs no supervisor, so its Dori screens show Dori off and supervisor-backed
+requests answer "the Dori supervisor does not run in this server"; label any screenshot
+from it as a scratch-server screen.
+
 When `toodo.service` stops, nothing pings, and healthchecks.io alerts the owner after the
 checks' grace time, without the Toodo chat.
 
