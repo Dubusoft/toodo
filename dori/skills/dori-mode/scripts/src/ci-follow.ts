@@ -177,16 +177,17 @@ const panesReader = (deps: FlowDeps): ((lane: Lane) => Promise<Pane[] | Error>) 
 /**
  * Queues a lead steering message to `lane` (`whileWorking`) with its intent `id` and the line the lane confirms it with
  * (`<dori> report ack <id>`), superseding any open message of the same lane and `subject` it replaces (a newer claim
- * notice or objection). Returns the stored message; a known id is the same intent and stays as it is.
+ * notice or objection). `confirm: false` types the text as it is, with no confirmation line (the owner's own words).
+ * Returns the stored message; a known id is the same intent and stays as it is.
  */
 export const queueSteering = (
-  store: LaneMessageStore, now: number, lane: Pick<Lane, "key" | "machine">, message: Pick<LaneMessage, "id" | "subject" | "text" | "refuseWhileAsking">,
+  store: LaneMessageStore, now: number, lane: Pick<Lane, "key" | "machine">, message: Pick<LaneMessage, "id" | "subject" | "text" | "refuseWhileAsking"> & { readonly confirm?: boolean },
 ): LaneMessage => {
   const dori = lane.machine ? RUNNER_LANE_CLI : "dori";
   const queued = queueLaneMessage(store, now, {
     id: message.id, lane: lane.key, subject: message.subject, whileWorking: true,
     ...(message.refuseWhileAsking ? { refuseWhileAsking: true } : {}),
-    text: `${message.text.replace(/\.$/, "")}. Confirm you got this message: ${dori} report ack ${message.id}`,
+    text: message.confirm === false ? message.text : `${message.text.replace(/\.$/, "")}. Confirm you got this message: ${dori} report ack ${message.id}`,
   });
   for (const old of store.list({ lane: lane.key, states: OPEN_MESSAGE_STATES })) {
     if (old.subject === message.subject && old.id !== queued.id) updateLaneMessage(store, old, { state: "superseded", blocked: `replaced by ${queued.id}` }, now);

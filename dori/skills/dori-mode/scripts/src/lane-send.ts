@@ -12,8 +12,9 @@ import type { Lane } from "./registry.ts";
  * back: the lead reads the line and decides. A lane its owner took over in the web terminal (Lane.ownerTakeover) is
  * refused before anything is queued.
  *
- * The owner's message from the web app's lane panel (the supervisor Worker's `lane-send`) takes the same way, marked as
- * the owner's (`ownerSendText`) instead of the lead's.
+ * The owner's message from the web app's lane panel (the supervisor Worker's `lane-send`) takes the same way, but is
+ * typed as the owner wrote it: no marker and no ack line. Its delivery closes it, so it is never escalated as
+ * unconfirmed; the lane answers it in the conversation.
  */
 
 /**
@@ -39,10 +40,6 @@ export const laneSendText = (text: string): string => {
   return body.startsWith("[LEAD]") ? body : `[LEAD] ${body}`;
 };
 
-/** The owner's text as written (line breaks kept, only the ends trimmed), under a line that says the owner wrote it. */
-export const ownerSendText = (text: string): string =>
-  `[dori] Owner wrote in the lane panel:\n${text.replace(/\r\n?/g, "\n").trim()}`;
-
 export const sendToLane = async (deps: FlowDeps, lane: Lane, text: string, from: LaneSendFrom = "lead"): Promise<LaneSendResult> => {
   const messages = openLaneMessages(deps.config);
   const ops = deps.operations ?? openOperations(deps.config);
@@ -52,9 +49,20 @@ export const sendToLane = async (deps: FlowDeps, lane: Lane, text: string, from:
     if ((await deps.registry.read(lane.key) ?? lane).ownerTakeover) {
       return { ok: false, refusal: "takeover", line: `LANE_SEND_REFUSED ${lane.key} ${id}: the owner took over this lane in the web terminal; nothing was typed; send again after the owner releases it (dori status shows takeover)` };
     }
-    const marked = from === "owner" ? ownerSendText(text) : laneSendText(text);
-    const queued = queueSteering(messages, now, lane, { id, subject: id, text: marked, refuseWhileAsking: true });
-    const sent = await deliverLaneMessage(deps, ops, messages, lane, queued);
+    const owner = from === "owner";
+    const typed = owner ? text.replace(/\r\n?/g, "\n").trim() : laneSendText(text);
+    const queued = queueSteering(messages, now, lane, { id, subject: id, text: typed, refuseWhileAsking: true, confirm: !owner });
+    let sent = await deliverLaneMessage(deps, ops, messages, lane, queued);
+    if (owner && sent.state === "delivered") {
+      sent = updateLaneMessage(messages, sent, { state: "acked", ackedAt: deps.clock.now() }, deps.clock.now());
+      return {
+        ok: true,
+        delivery: sent.unconfirmed ? "unconfirmed" : "delivered",
+        line: sent.unconfirmed
+          ? `LANE_SEND_UNCONFIRMED ${lane.key} ${id}: typed as the owner's message, but the pane did not confirm it took the text; read the pane`
+          : `LANE_SEND_DELIVERED ${lane.key} ${id}: typed as the owner's message`,
+      };
+    }
     if (sent.state === "acked" || (sent.state === "delivered" && !sent.unconfirmed)) {
       return { ok: true, delivery: "delivered", line: `LANE_SEND_DELIVERED ${lane.key} ${id}: the lane confirms with dori report ack ${id}` };
     }
