@@ -499,6 +499,44 @@ test("posts the first output after an idle period at once and holds the next unt
   }
 });
 
+test("holds output that follows the writer's input for the echo frame inside the echo window, the full frame after it", async () => {
+  let clock = 1_000_000;
+  const f = await setup({ now: () => clock });
+  await f.open();
+  const realSetTimeout = globalThis.setTimeout;
+  const delays: unknown[] = [];
+  const timer = spyOn(globalThis, "setTimeout").mockImplementation(new Proxy(realSetTimeout, {
+    apply(target, receiver, args) {
+      delays.push(args[1]);
+      return Reflect.apply(target, receiver, args);
+    },
+  }));
+  // A full buffer posts at once and stamps the frame clock; the echo of "typed" then comes after the writer's input.
+  // The clock moves by `elapsed` between the two inputs and their output, which hc answers a process round trip later.
+  const streamThenEcho = async (seq: number, elapsed: number) => {
+    delays.length = 0;
+    const echo = f.next((event) => event.type === "data" && text(event).includes("typed"));
+    expect(await f.input(seq, "block")).toEqual({ ok: true });
+    expect(await f.input(seq + 1, "typed")).toEqual({ ok: true });
+    clock += elapsed;
+    await echo;
+    let through = 0;
+    for (const event of f.output) if (event.type === "data") through = event.offset + event.bytes.length;
+    expect(await f.terminals.handle({ op: "credit", lease: attach.lease, through })).toEqual({ ok: true });
+  };
+  try {
+    await streamThenEcho(1, 0);
+    expect(delays).toContain(1);
+    expect(delays).not.toContain(16);
+    // 40 ms is past the 32 ms echo window, and the full buffer was posted just now.
+    await streamThenEcho(3, 40);
+    expect(delays).toContain(16);
+    expect(delays).not.toContain(1);
+  } finally {
+    timer.mockRestore();
+  }
+});
+
 test("watches a remote autopilot lane through the bound hc machine", async () => {
   const lane = { ...manual, runner: "remote", webManual: undefined };
   const bound = await setup({ lane, mode: "observe-only", binding: "mini" });
