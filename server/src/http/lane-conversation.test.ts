@@ -1,19 +1,23 @@
 import { afterEach, describe, expect, test } from "bun:test";
 
-import type { LaneConversation, LaneConversationReply, LaneConversationRequest } from "../../../src/lib/lane-conversation.ts";
+import {
+  LANE_SEND_TEXT_MAX, type LaneConversation, type LaneConversationReply, type LaneConversationRequest, laneMessagesPath,
+  type LaneSendReply, type LaneSendRequest,
+} from "../../../src/lib/lane-conversation.ts";
 import { AGENT, signInDevice, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
 import type { LaneBridge } from "./lane-terminal.ts";
 
 let servers: TestServer[] = [];
 
-/** A bridge whose terminal and lifecycle calls are never made: only the conversation answers. */
-function bridge(conversation: LaneBridge["conversation"]): LaneBridge {
-  const unused = () => Promise.reject(new Error("not used by the conversation route"));
-  return { stage: unused, discard: unused, end: unused, terminal: unused, onEnded: () => () => {}, onOutput: () => () => {}, conversation };
+/** A bridge whose terminal and lifecycle calls are never made: only the conversation and the send answer. */
+function bridge(conversation: LaneBridge["conversation"], send: LaneBridge["send"]): LaneBridge {
+  const unused = () => Promise.reject(new Error("not used by the conversation routes"));
+  return { stage: unused, discard: unused, end: unused, terminal: unused, onEnded: () => () => {}, onOutput: () => () => {}, conversation, send };
 }
 
-async function start(conversation?: LaneBridge["conversation"]): Promise<TestServer> {
-  const server = await startTestServer(conversation ? { lanes: bridge(conversation) } : {});
+async function start(conversation?: LaneBridge["conversation"], send?: LaneBridge["send"]): Promise<TestServer> {
+  const unused = () => Promise.reject(new Error("not used by this test"));
+  const server = await startTestServer(conversation || send ? { lanes: bridge(conversation ?? unused, send ?? unused) } : {});
   servers.push(server);
   return server;
 }
@@ -117,5 +121,77 @@ describe("lane conversation", () => {
       expect(answer.status).toBe(400);
     }
     expect(asked).toBe(0);
+  });
+});
+
+describe("lane message", () => {
+  const SEND_PATH = laneMessagesPath("ap-2730-1");
+  const post = (server: TestServer, token: string, body: string) =>
+    server.fetch("POST", SEND_PATH, { token, body, headers: { "content-type": "application/json" } });
+
+  test("relays the owner's text to the lane for the web token and a full device, as the supervisor answers", async () => {
+    const seen: LaneSendRequest[] = [];
+    const server = await start(undefined, async (request) => {
+      seen.push(request);
+      return { ok: true, delivery: "delivered" };
+    });
+    const full = (await signInDevice(server, { label: "Phone", scope: "full" })).body.token as string;
+    for (const token of [WEB, full]) {
+      const answer = await post(server, token, JSON.stringify({ text: "rebase onto dev,\n then push" }));
+      expect(answer.status).toBe(200);
+      expect(answer.headers.get("cache-control")).toBe("no-store");
+      expect(await answer.json()).toEqual({ ok: true, delivery: "delivered" });
+    }
+    expect(seen).toEqual([
+      { laneKey: "ap-2730-1", text: "rebase onto dev,\n then push" },
+      { laneKey: "ap-2730-1", text: "rebase onto dev,\n then push" },
+    ]);
+  });
+
+  test("refuses a read-only device and a caller without a token without asking the supervisor", async () => {
+    let asked = 0;
+    const server = await start(undefined, async () => { asked++; return { ok: true, delivery: "delivered" }; });
+    const reader = (await signInDevice(server, { label: "Reader", scope: "read" })).body.token as string;
+    expect((await post(server, reader, JSON.stringify({ text: "hi" }))).status).toBe(403);
+    expect((await server.fetch("POST", SEND_PATH, { body: JSON.stringify({ text: "hi" }) })).status).toBe(401);
+    expect(asked).toBe(0);
+  });
+
+  test("refuses an empty, overlong, or malformed text with 400 invalid and an oversized body with 413", async () => {
+    let asked = 0;
+    const server = await start(undefined, async () => { asked++; return { ok: true, delivery: "delivered" }; });
+    for (const body of [JSON.stringify({ text: "  \n " }), JSON.stringify({ text: "x".repeat(LANE_SEND_TEXT_MAX + 1) }), "{", "[]", JSON.stringify({ text: 3 })]) {
+      const answer = await post(server, WEB, body);
+      expect(answer.status).toBe(400);
+      expect(await answer.json()).toMatchObject({ ok: false, code: "invalid" });
+    }
+    const huge = await post(server, WEB, JSON.stringify({ text: "x".repeat(70 * 1024) }));
+    expect(huge.status).toBe(413);
+    expect(await huge.json()).toMatchObject({ ok: false, code: "invalid" });
+    expect(asked).toBe(0);
+  });
+
+  test("answers each refusal with its status: asking and takeover 409, not-found 404, unavailable and no supervisor 503", async () => {
+    let reply: LaneSendReply | Error = { ok: false, code: "asking", error: "LANE_SEND_REFUSED ap-2730-1: RUNNER_LANE_ASKING" };
+    const server = await start(undefined, async () => {
+      if (reply instanceof Error) throw reply;
+      return reply;
+    });
+    const ask = async () => {
+      const answer = await post(server, WEB, JSON.stringify({ text: "hi" }));
+      return { status: answer.status, body: await answer.json() };
+    };
+    expect(await ask()).toEqual({ status: 409, body: reply });
+    reply = { ok: false, code: "takeover", error: "the owner took over this lane" };
+    expect(await ask()).toEqual({ status: 409, body: reply });
+    reply = { ok: false, code: "not-found", error: "No open lane ap-2730-1" };
+    expect(await ask()).toEqual({ status: 404, body: reply });
+    reply = new Error("the supervisor is backoff");
+    expect(await ask()).toEqual({ status: 503, body: { ok: false, code: "unavailable", error: "the supervisor is backoff" } });
+
+    const alone = await start();
+    const answer = await post(alone, WEB, JSON.stringify({ text: "hi" }));
+    expect(answer.status).toBe(503);
+    expect(await answer.json()).toEqual({ ok: false, code: "unavailable", error: "the Dori supervisor does not run in this server" });
   });
 });

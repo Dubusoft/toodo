@@ -1,20 +1,39 @@
 import { memo, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type QueryState, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, CircleCheck, CircleDashed, CircleX, LoaderCircle, type LucideIcon } from "lucide-react";
-import { ChatMessage, ChatMessageBubble, ChatMessageList, ChatMessageMetadata } from "@astryxdesign/core/Chat";
+import {
+  ChevronRight,
+  CircleCheck,
+  CircleDashed,
+  CircleX,
+  LoaderCircle,
+  SendHorizontal,
+  SquareTerminal,
+  type LucideIcon,
+} from "lucide-react";
+import {
+  ChatComposerInput,
+  ChatMessage,
+  ChatMessageBubble,
+  ChatMessageList,
+  ChatMessageMetadata,
+} from "@astryxdesign/core/Chat";
+import { Button, IconButton } from "@/components/button";
+import { hasTouchKeyboard } from "@/components/chat/composer";
 import { Markdown } from "@/components/task-common";
 import { errorMessage } from "@/lib/error-messages";
 import { useMessages } from "@/lib/i18n";
 import {
   LANE_CONVERSATION_IDLE_POLL_MS,
   LANE_CONVERSATION_WORKING_POLL_MS,
+  LANE_SEND_TEXT_MAX,
   type LaneConversation as ConversationWindow,
   type LaneConversationEntry,
   type LaneConversationReply,
 } from "@/lib/lane-conversation";
 import { toneText } from "@/lib/status-styles";
 import { cn } from "@/lib/utils";
-import { readLaneConversation } from "@/web/lane-conversation";
+import { reachability, subscribeReachability } from "@/web/connection";
+import { readLaneConversation, sendLaneMessage } from "@/web/lane-conversation";
 
 function subscribeVisibility(onChange: () => void): () => void {
   document.addEventListener("visibilitychange", onChange);
@@ -179,7 +198,8 @@ const Entry = memo(function Entry({ entry }: { entry: Exclude<LaneConversationEn
   const plain = <span className="whitespace-pre-wrap break-words-keep">{entry.text}</span>;
   return entry.kind === "user" ? (
     <ChatMessage sender="user">
-      {/* Muted rather than the chat's own tint: whoever reads a lane's conversation did not write its messages. */}
+      {/* Muted rather than the chat's own tint: a lane gets its messages through Dori, the owner's too, which
+          show in the tint only while on their way (`SentMessage`). */}
       <ChatMessageBubble className="bg-muted" metadata={cut}>
         {plain}
       </ChatMessageBubble>
@@ -211,11 +231,195 @@ function LiveMessage({ text }: { text: string }) {
   );
 }
 
+/** A text the owner sent the lane, shown as theirs until the lane's copy of it shows. */
+type Sent = {
+  readonly key: number;
+  readonly text: string;
+  /** How many entries showed as it was sent: the lane's copy of it comes after them. */
+  readonly after: number;
+  /** The lane did not confirm that it took the text. */
+  readonly unconfirmed: boolean;
+};
+
+/** How much of a sent text's start finds where a copy of it that was cut short starts. */
+const COPY_START = 80;
+
 /**
- * Lane `laneKey`'s conversation, read only: the messages the lane received as bubbles on the right, its agent's text as
- * Markdown on the left, and each tool call its agent made as a card saying whether it runs, is done, failed, or got no
- * result, whose output unfolds under it. A call runs while its result has not come, the session works, and no message
- * came after it. Only a runner that watches the session live says that a call failed: read otherwise, it shows as done.
+ * Whether `entry` is the lane's copy of `text`, a text the owner sent it: a message the lane received that holds the
+ * text under the line Dori puts above it, or, cut short (`truncated`), holds the text from its start up to the cut.
+ */
+function isCopyOf(entry: LaneConversationEntry, text: string): boolean {
+  if (entry.kind !== "user") return false;
+  if (entry.text.includes(text)) return true;
+  const start = entry.truncated === true ? entry.text.indexOf(text.slice(0, COPY_START)) : -1;
+  return start !== -1 && text.startsWith(entry.text.slice(start));
+}
+
+/** A text the owner sent, in the chat's own tint as theirs, marked while the lane did not confirm that it took it. */
+function SentMessage({ text, unconfirmed }: { text: string; unconfirmed: boolean }) {
+  const t = useMessages().details.lane.conversation;
+  return (
+    <ChatMessage sender="user">
+      <ChatMessageBubble metadata={unconfirmed ? <ChatMessageMetadata footer={t.notConfirmed} /> : undefined}>
+        <span className="whitespace-pre-wrap break-words-keep">{text}</span>
+      </ChatMessageBubble>
+    </ChatMessage>
+  );
+}
+
+/** Why the last send did not go: the lane shows a question prompt, the owner holds its terminal, or what failed. */
+type Refusal = { readonly code: "asking" | "takeover" } | { readonly code: "failed"; readonly reason: string };
+
+/**
+ * The composer under lane `laneKey`'s conversation, which sends the owner's message to the lane (`sendLaneMessage`):
+ * Enter or Send sends it and Shift+Enter starts a new line, though on a touch keyboard, as in the chat, Enter starts a
+ * new line and only Send sends. Its text is `draft`, which its caller keeps. Nothing is sent while the text is empty or
+ * longer than a lane takes (LANE_SEND_TEXT_MAX, which it says), while a send is under way, or while the server is
+ * unreachable. A text the lane took leaves the input for the conversation (`onSent`, with `entries`, how many entries
+ * showed as it was sent); one refused or that did not go stays in the input, with why under it.
+ * While the lane waits on a question or approval prompt (`asking`, or a send refused for one until the lane lists the
+ * prompt answered), a hint to answer it in the Terminal tab, with a button that opens the tab (`onShowTerminal`), takes
+ * the composer's place. While the owner holds the lane's terminal (`takeover`), a note says the lane takes no messages.
+ */
+function Composer({
+  laneKey,
+  entries,
+  asking,
+  takeover,
+  draft,
+  onDraftChange,
+  onShowTerminal,
+  onSent,
+}: {
+  laneKey: string;
+  entries: number;
+  asking: boolean;
+  takeover: boolean;
+  draft: string;
+  onDraftChange: (draft: string) => void;
+  onShowTerminal: () => void;
+  onSent: (sent: Omit<Sent, "key">) => void;
+}) {
+  const m = useMessages();
+  const t = m.details.lane.conversation;
+  const reach = useSyncExternalStore(subscribeReachability, reachability);
+  const [sending, setSending] = useState(false);
+  const [refusal, setRefusal] = useState<Refusal | null>(null);
+  // A prompt the lane listed and lists no more was answered: a send refused for one may go through now.
+  const [listedAsking, setListedAsking] = useState(asking);
+  if (listedAsking !== asking) {
+    setListedAsking(asking);
+    if (!asking && refusal?.code === "asking") setRefusal(null);
+  }
+  const text = draft.trim();
+  const tooLong = text.length > LANE_SEND_TEXT_MAX;
+  const ready = text !== "" && !tooLong && !sending && reach !== "unreachable" && reach !== "retrying";
+  const send = async () => {
+    if (!ready) return;
+    setSending(true);
+    setRefusal(null);
+    let refused: Refusal | null = null;
+    try {
+      const reply = await sendLaneMessage(laneKey, text);
+      if (reply.ok) onSent({ text, after: entries, unconfirmed: reply.delivery === "unconfirmed" });
+      else
+        refused =
+          reply.code === "asking" || reply.code === "takeover" ? { code: reply.code } : { code: "failed", reason: reply.error };
+    } catch (error) {
+      refused = { code: "failed", reason: errorMessage(error instanceof Error ? error : new Error(String(error)), m) };
+    }
+    setSending(false);
+    setRefusal(refused);
+    // Enter empties the input as it sends: a text that did not go goes back in it.
+    onDraftChange(refused === null ? "" : text);
+  };
+
+  if (asking || refusal?.code === "asking") {
+    return (
+      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-t px-3 py-2">
+        <p role="status" className={cn("min-w-0 flex-1 basis-48 text-xs break-words-keep", toneText.attention)}>
+          {t.askingHint}
+        </p>
+        <Button
+          size="sm"
+          variant="secondary"
+          className="max-md:min-h-11"
+          label={t.openTerminal}
+          icon={<SquareTerminal />}
+          onClick={onShowTerminal}
+        />
+      </div>
+    );
+  }
+  const problem =
+    refusal === null ? null : refusal.code === "failed" ? t.sendFailed(refusal.reason) : t.sendTakeover;
+  return (
+    <div className="shrink-0 border-t p-2">
+      <div className="flex items-end gap-1 rounded-2xl border border-input bg-background p-1 focus-within:border-ring">
+        <ChatComposerInput
+          label={t.message(laneKey)}
+          placeholder={t.placeholder}
+          // On a phone the input is a touch target of at least 44px: its lines are padded, and its placeholder moved
+          // down as far, so that one line sits at the button's middle whatever the phone's font size makes it. Hangul
+          // keeps whole words, as in the chat.
+          className="min-w-0 flex-1 self-center max-md:[&>[contenteditable]]:py-3 max-md:[&>[aria-hidden]]:top-3 break-words-keep [&>[contenteditable]]:[word-break:keep-all] [&>[contenteditable]]:[overflow-wrap:anywhere]"
+          maxRows={6}
+          // The lane gets the text as typed: a long paste stays text rather than becoming a token.
+          pasteAsToken={false}
+          isDisabled={sending}
+          value={draft}
+          onChange={onDraftChange}
+          onSubmit={() => void send()}
+          enterKeyHint={hasTouchKeyboard() ? "enter" : "send"}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+            if (hasTouchKeyboard()) {
+              event.preventDefault();
+              // The input's own Enter sends, so the line break is inserted here instead, as in the chat.
+              document.execCommand("insertLineBreak");
+            } else if (!event.shiftKey && !ready) {
+              // The input empties itself as Enter sends: a text that cannot go now stays in it.
+              event.preventDefault();
+            }
+          }}
+        />
+        <IconButton
+          variant="primary"
+          size="sm"
+          className="shrink-0 max-md:min-h-11 max-md:min-w-11"
+          label={t.send}
+          icon={<SendHorizontal />}
+          changesData
+          isLoading={sending}
+          isDisabled={text === "" || tooLong}
+          onClick={() => void send()}
+        />
+      </div>
+      {tooLong ? (
+        <p role="status" className="px-1 pt-1 text-xs break-words-keep text-destructive">
+          {t.tooLong(text.length, LANE_SEND_TEXT_MAX)}
+        </p>
+      ) : problem !== null ? (
+        <p role="alert" className="px-1 pt-1 text-xs break-words-keep text-destructive">
+          {problem}
+        </p>
+      ) : (
+        takeover && (
+          <p role="status" className="px-1 pt-1 text-xs break-words-keep text-muted-foreground">
+            {t.takeoverNote}
+          </p>
+        )
+      )}
+    </div>
+  );
+}
+
+/**
+ * Lane `laneKey`'s conversation, and a composer to message the lane (`Composer`): the messages the lane received as
+ * bubbles on the right, its agent's text as Markdown on the left, and each tool call its agent made as a card saying
+ * whether it runs, is done, failed, or got no result, whose output unfolds under it. A call runs while its result has
+ * not come, the session works, and no message came after it. Only a runner that watches the session live says that a
+ * call failed: read otherwise, it shows as done.
  * Mounted only while its tab shows, it reads the conversation while the page shows (`document.visibilityState`). While
  * the runner watches the session, a window carries its `version`, and the next read asks for what comes after it at
  * once: the runner holds that read until the conversation changes, and the message being written (`live`) shows after
@@ -226,8 +430,28 @@ function LiveMessage({ text }: { text: string }) {
  * is scrolled to its end it follows new entries; scrolled up, it stays where it is.
  * A runner that cannot read conversations, or a read that failed, says so in place of the entries, or under the
  * entries already shown.
+ * A text the owner sent shows as theirs after the entries until the lane's copy of it shows among the entries that came
+ * after it was sent (`isCopyOf`), and sending one reads the conversation again at once. The composer's text, `draft`,
+ * is kept by the caller (`onDraftChange`), so that it outlives the tab; `asking`, `takeover`, and `onShowTerminal` are
+ * the composer's (`Composer`).
  */
-export function LaneConversation({ laneKey, working }: { laneKey: string; working: boolean }) {
+export function LaneConversation({
+  laneKey,
+  working,
+  asking,
+  takeover,
+  draft,
+  onDraftChange,
+  onShowTerminal,
+}: {
+  laneKey: string;
+  working: boolean;
+  asking: boolean;
+  takeover: boolean;
+  draft: string;
+  onDraftChange: (draft: string) => void;
+  onShowTerminal: () => void;
+}) {
   const m = useMessages();
   const t = m.details.lane.conversation;
   const visible = useSyncExternalStore(subscribeVisibility, pageVisible);
@@ -268,6 +492,10 @@ export function LaneConversation({ laneKey, working }: { laneKey: string; workin
     setShown({ from: latest, entries: mergeEntries(shown.entries, latest.entries) });
   }
   const { entries } = shown;
+  const [sent, setSent] = useState<readonly Sent[]>([]);
+  const arrived = (message: Sent) => entries.slice(message.after).some((entry) => isCopyOf(entry, message.text));
+  if (sent.some(arrived)) setSent(sent.filter((message) => !arrived(message)));
+  const sentKeys = useRef(0);
   // The session works as the runner last read it, or, when the runner did not say, as the lane does.
   const works = latest === null || latest.state === null ? working : latest.state === "running";
   const lastMessage = entries.reduce((last, entry, index) => (entry.kind === "tool" ? last : index), -1);
@@ -288,9 +516,17 @@ export function LaneConversation({ laneKey, working }: { laneKey: string; workin
   useLayoutEffect(() => {
     const element = scroller.current;
     if (element !== null && atEnd.current) element.scrollTop = element.scrollHeight;
-  }, [newest, live]);
+  }, [newest, live, sent.length]);
+  const showSent = (message: Omit<Sent, "key">) => {
+    // It follows to the text the owner sent, as the chat does, and reads the lane's copy of it at once.
+    atEnd.current = true;
+    const key = ++sentKeys.current;
+    setSent((current) => [...current, { ...message, key }]);
+    void refetch();
+  };
 
   const alarming = problem !== null && !unsupported;
+  const listed = entries.length > 0 || sent.length > 0 || live !== undefined;
   return (
     <div className="flex min-h-40 min-w-0 flex-1 basis-0 flex-col overflow-hidden rounded-md border">
       <div
@@ -303,7 +539,7 @@ export function LaneConversation({ laneKey, working }: { laneKey: string; workin
           atEnd.current = element.scrollHeight - element.scrollTop - element.clientHeight < NEAR_END_PX;
         }}
       >
-        {entries.length > 0 || live !== undefined ? (
+        {listed ? (
           // The entries start at the bottom, as in a chat, until they fill the view.
           <div className="mt-auto">
             <ChatMessageList density="compact">
@@ -320,6 +556,9 @@ export function LaneConversation({ laneKey, working }: { laneKey: string; workin
                   <Entry key={entry.id} entry={entry} />
                 ),
               )}
+              {sent.map((message) => (
+                <SentMessage key={message.key} text={message.text} unconfirmed={message.unconfirmed} />
+              ))}
               {live !== undefined && <LiveMessage text={live} />}
             </ChatMessageList>
           </div>
@@ -332,7 +571,7 @@ export function LaneConversation({ laneKey, working }: { laneKey: string; workin
           </p>
         )}
       </div>
-      {entries.length > 0 && problem !== null && (
+      {listed && problem !== null && (
         <p
           role={alarming ? "alert" : "status"}
           className={cn("shrink-0 border-t px-3 py-1.5 text-xs break-words-keep", alarming ? "text-destructive" : "text-muted-foreground")}
@@ -340,6 +579,16 @@ export function LaneConversation({ laneKey, working }: { laneKey: string; workin
           {problem}
         </p>
       )}
+      <Composer
+        laneKey={laneKey}
+        entries={entries.length}
+        asking={asking}
+        takeover={takeover}
+        draft={draft}
+        onDraftChange={onDraftChange}
+        onShowTerminal={onShowTerminal}
+        onSent={showSent}
+      />
     </div>
   );
 }

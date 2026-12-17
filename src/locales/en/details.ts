@@ -220,9 +220,11 @@ export const details = {
     endFailed: (reason: string) => `Could not end the lane: ${reason}`,
     endUnconfirmed: (detail: string) => `Could not confirm that the lane ended: ${detail}`,
     terminal: "Terminal",
+    // The terminal's tab beside the conversation, which an open lane's panel shows first.
+    terminalDebug: "Terminal (debug)",
     terminalOf: (key: string) => `Terminal of ${key}`,
-    terminalOrConversation: "Terminal or conversation",
-    // The Conversation tab beside the terminal: the lane's omo session, read only.
+    conversationOrTerminal: "Conversation or terminal",
+    // The Conversation tab an open lane's panel opens on: the lane's omo session, and a composer to message the lane.
     conversation: {
       title: "Conversation",
       label: (key: string) => `Conversation of ${key}`,
@@ -238,6 +240,16 @@ export const details = {
       toolNoResult: "No result",
       emptyOutput: "No output",
       outputTruncated: "Output truncated",
+      message: (key: string) => `Message to ${key}`,
+      placeholder: "Message the lane",
+      send: "Send",
+      notConfirmed: "Not confirmed yet",
+      tooLong: (length: number, max: number) => `Too long to send: ${length} characters, at most ${max}.`,
+      sendFailed: (reason: string) => `Could not send the message: ${reason}`,
+      takeoverNote: "You control this lane's terminal, so it takes no messages from here until you release control.",
+      sendTakeover: "Not sent: you control this lane's terminal. Release control, then send the message again.",
+      askingHint: "The lane is waiting on a question or approval prompt. Answer it in the Terminal tab.",
+      openTerminal: "Open terminal",
     },
     connecting: "Connecting...",
     inControl: "Typing here",

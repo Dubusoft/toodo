@@ -628,42 +628,62 @@ function hasWorkflow(dag: SupervisorLaneDag): boolean {
 }
 
 /**
- * The terminal panel of an open lane's view: a switch above `children`, the lane's terminal, that shows the lane's
- * conversation in the terminal's place, read only (`LaneConversation`). The terminal shows first every time, as the
- * choice is not kept. While the conversation shows, the terminal stays mounted, hidden, so that its watch and any
- * control of it go on; the conversation is mounted only while it shows, so it is read just while someone looks at it.
- * Callers key it by lane.
+ * The terminal panel of an open lane's view: a switch between the lane's conversation, where the owner messages the
+ * lane (`LaneConversation`), and `children`, the lane's terminal, kept for debugging. The conversation shows first
+ * every time, as the choice is not kept, unless the view takes control of the lane's terminal as it first shows
+ * (`takeControl`, a web-manual lane the owner just started there): then the terminal does. The conversation's
+ * composer opens the terminal too, to answer a question prompt the lane waits on (`asking`). While the conversation
+ * shows, the terminal stays mounted, hidden, so that its watch and any control of it go on; the conversation is mounted
+ * only while it shows, so it is read just while someone looks at it, and what was typed in its composer and not sent
+ * is kept here, so that it outlives a look at the terminal. Callers key it by lane.
  */
 function TerminalOrConversation({
   laneKey,
   working,
+  asking,
+  takeover,
+  takeControl,
   narrow,
   children,
 }: {
   laneKey: string;
   working: boolean;
+  asking: boolean;
+  takeover: boolean;
+  takeControl: boolean;
   narrow: boolean;
   children: ReactNode;
 }) {
   const t = useMessages().details.lane;
-  const [conversation, setConversation] = useState(false);
+  const [terminal, setTerminal] = useState(takeControl);
+  const [draft, setDraft] = useState("");
   return (
     <>
       <SegmentedControl
-        label={t.terminalOrConversation}
+        label={t.conversationOrTerminal}
         size="sm"
         layout={narrow ? "fill" : "hug"}
         className="shrink-0 md:self-start max-md:[&_[role=radio]]:min-h-11"
-        value={conversation ? "conversation" : "terminal"}
-        onChange={(value) => setConversation(value === "conversation")}
+        value={terminal ? "terminal" : "conversation"}
+        onChange={(value) => setTerminal(value === "terminal")}
       >
-        <SegmentedControlItem value="terminal" label={t.terminal} />
         <SegmentedControlItem value="conversation" label={t.conversation.title} />
+        <SegmentedControlItem value="terminal" label={t.terminalDebug} />
       </SegmentedControl>
-      <div hidden={conversation} className="flex min-w-0 flex-1 flex-col">
+      <div hidden={!terminal} className="flex min-w-0 flex-1 flex-col">
         {children}
       </div>
-      {conversation && <LaneConversation laneKey={laneKey} working={working} />}
+      {!terminal && (
+        <LaneConversation
+          laneKey={laneKey}
+          working={working}
+          asking={asking}
+          takeover={takeover}
+          draft={draft}
+          onDraftChange={setDraft}
+          onShowTerminal={() => setTerminal(true)}
+        />
+      )}
     </>
   );
 }
@@ -673,8 +693,8 @@ function TerminalOrConversation({
  * progress line, its thread and pull request, its workflow, its workflow runs and the subagents its omo spawned outside
  * them drawn as one graph, as last reported and live while it works, whatever its status (`LaneDag`), and its terminal,
  * live until the lane closes (`LiveLaneScreen`), though the snapshot reads its recent screen only while it works.
- * Until the lane closes, a switch above its terminal shows the lane's conversation in the terminal's place, read only,
- * the terminal first every time (`TerminalOrConversation`).
+ * Until the lane closes, its terminal's panel opens on the lane's conversation, where the owner messages the lane, and
+ * a switch above it shows the terminal instead, for debugging (`TerminalOrConversation`).
  * The terminal's status line says how old the snapshot is: of the screen it read when that is what shows, of the
  * status otherwise; a stale snapshot or an error shows in its place, and beside the Live badge too, which states
  * no age.
@@ -864,7 +884,15 @@ export function LaneView({
           {status === "closed" ? (
             screen
           ) : (
-            <TerminalOrConversation key={lane.key} laneKey={lane.key} working={working} narrow={narrow}>
+            <TerminalOrConversation
+              key={lane.key}
+              laneKey={lane.key}
+              working={working}
+              asking={lane.asking === true}
+              takeover={lane.takeover === true}
+              takeControl={working && lane.webManual === true && takeControl}
+              narrow={narrow}
+            >
               {working ? (
                 <ManualLaneScreen
                   key={lane.key}

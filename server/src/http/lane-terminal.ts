@@ -48,7 +48,9 @@ import {
   type ManualLaneStartNoLane,
   type ManualLaneStartReply,
 } from "../../../src/lib/api.ts";
-import type { LaneConversationReply, LaneConversationRequest } from "../../../src/lib/lane-conversation.ts";
+import type {
+  LaneConversationReply, LaneConversationRequest, LaneSendReply, LaneSendRequest,
+} from "../../../src/lib/lane-conversation.ts";
 import { commandError } from "../commands/errors.ts";
 import { mergeRefs, task as taskView } from "../commands/types.ts";
 import { isExpiredAt } from "../domain/device.ts";
@@ -68,6 +70,8 @@ export type LaneBridge = {
   readonly terminal: (request: LaneTerminalRequest) => Promise<LaneTerminalReply>;
   /** The newest window of an open lane's omo conversation, read on its runner (`lane-conversation.ts`). */
   readonly conversation: (request: LaneConversationRequest) => Promise<LaneConversationReply>;
+  /** Sends the owner's text to an open lane, as `dori lane send` does (`lane-conversation.ts`). */
+  readonly send: (request: LaneSendRequest) => Promise<LaneSendReply>;
   /** Every lease's output; the returned function stops listening. */
   readonly onOutput: (listener: (output: LaneTerminalOutput) => void) => () => void;
 };
@@ -319,6 +323,11 @@ export class LaneRoutes {
   /** The refusal response for a caller that may not read lane screens (a revoked or expired device), or `null`. */
   refuseWatch(caller: Caller, reach: Reach): Response | null {
     return this.#refuse(caller, reach, "watch");
+  }
+
+  /** The refusal response for a caller that may not control a lane's terminal (a read-only device, ...), or `null`. */
+  refuseControl(caller: Caller, reach: Reach): Response | null {
+    return this.#refuse(caller, reach);
   }
 
   /** The refusal response for `mode`, or `null` when `caller` may go on. */

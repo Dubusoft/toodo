@@ -78,3 +78,26 @@ export const LANE_CONVERSATION_FAILED_CALLS_MAX = 500;
 export type LaneConversationReply =
   | { readonly ok: true; readonly conversation: LaneConversation }
   | { readonly ok: false; readonly code: "not-found" | "unsupported" | "unavailable"; readonly error: string };
+
+// The owner's message to a lane: `POST /api/supervisor/lanes/<key>/messages` with the JSON body `{ text }`. The core
+// hands it to the host, the host to the supervisor Worker, which delivers it as `dori lane send` does (`sendToLane`):
+// typed once through the lane's runner, marked as the owner's, refused while the owner holds the lane's web terminal
+// or the lane shows a question prompt. A text the lane does not take now is dropped, never typed later.
+
+/** The route of the owner's messages to lane `key`. */
+export const laneMessagesPath = (key: string): string => `/api/supervisor/lanes/${encodeURIComponent(key)}/messages`;
+
+/** The longest text the owner may send a lane, in characters (UTF-16 code units), after trimming its ends. */
+export const LANE_SEND_TEXT_MAX = 8_000;
+
+export type LaneSendRequest = { readonly laneKey: string; readonly text: string };
+
+/**
+ * The Worker's answer. `delivered`: the lane took the text; `unconfirmed`: it was typed, but the pane did not confirm.
+ * `asking`: the lane shows a question or approval prompt, so nothing was typed. `takeover`: the owner holds the lane's
+ * web terminal. `not-found`: no open lane has the key. `unavailable`: the delivery failed (the runner is away, the pane did
+ * not take the text) or the supervisor cannot answer. `invalid`: the request was not a text to send.
+ */
+export type LaneSendReply =
+  | { readonly ok: true; readonly delivery: "delivered" | "unconfirmed" }
+  | { readonly ok: false; readonly code: "asking" | "takeover" | "not-found" | "unavailable" | "invalid"; readonly error: string };
