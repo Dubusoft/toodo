@@ -189,10 +189,13 @@ export const queryLaneConversation = async (
   if (!hit.id) throw new Error(`RUNNER_LANE_CONVERSATION ${body.key} runs no omo session in its pane`);
   // Only a supervisor that streams sends `after`, and only it accepts `version` and `live` in the answer: an older
   // one refuses keys it does not know. Take the cursor before reading so a change during the read still wakes the
-  // next poll.
+  // next poll. Likewise only one that asks (`toolStatus`) accepts `failed` on a tool entry; the failed call ids mark
+  // entries and never go into the answer themselves.
   const snapshot = body.after === undefined ? undefined : await deps.omoWatch?.wait(hit.id, body.after).catch(() => undefined);
-  const conversation = await omoThreadRead(deps.run, { session: hit.id, cwd });
-  return snapshot ? { ...conversation, ...snapshot } : conversation;
+  const failed = body.toolStatus === true ? snapshot?.failed : undefined;
+  const conversation = await omoThreadRead(deps.run, { session: hit.id, cwd, ...(failed ? { failed } : {}) });
+  if (!snapshot) return conversation;
+  return { ...conversation, version: snapshot.version, ...(snapshot.live !== undefined ? { live: snapshot.live } : {}) };
 };
 
 /**

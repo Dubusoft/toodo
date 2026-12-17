@@ -118,7 +118,8 @@ export type AttemptLog = {
 export const ATTEMPT_TYPES: ReadonlySet<DurableCommandType> = new Set(["lane.start"]);
 
 export type RunnerCallsDeps = {
-  readonly accept: Pick<RunnerAccept, "command" | "control" | "connected"> & Partial<Pick<RunnerAccept, "status" | "laneAnswerSupported" | "laneConversationSupported" | "laneConversationStreamSupported">>;
+  readonly accept: Pick<RunnerAccept, "command" | "control" | "connected"> & Partial<Pick<RunnerAccept,
+    "status" | "laneAnswerSupported" | "laneConversationSupported" | "laneConversationStreamSupported" | "laneConversationToolStatusSupported">>;
   readonly attempts?: AttemptLog;
   /** The proto the label said hello with (hub row), undefined when unknown. */
   readonly proto: (label: string) => number | undefined;
@@ -173,6 +174,11 @@ export class RunnerCalls implements RunnerCall {
   /** Whether the label's live connection announced `lane-conversation-stream-v1` (`RunnerAccept`'s check of it). */
   laneConversationStreamSupported(label: string): boolean {
     return this.deps.accept.laneConversationStreamSupported?.(label) ?? false;
+  }
+
+  /** Whether the label's live connection announced `lane-conversation-tool-status-v1` (`RunnerAccept`'s check). */
+  laneConversationToolStatusSupported(label: string): boolean {
+    return this.deps.accept.laneConversationToolStatusSupported?.(label) ?? false;
   }
 
   private gate(label: string, type: DurableCommandType | QueryType): void {
@@ -241,7 +247,8 @@ export class RunnerCalls implements RunnerCall {
       throw new RunnerUnavailable(label, "outdated", "q.lane.conversation needs a runner that announces lane-conversation-v1");
     }
     // A conversation cursor goes only to a connection that announced the stream now, and only then waits for a held
-    // answer; an older runner reads at once without it.
+    // answer; an older runner reads at once without it. The ask for tool statuses goes only to a connection that
+    // announced it, as an older runner's schema refuses the field.
     let held = false;
     let sending: object = body;
     if (type === "q.lane.conversation" && "after" in body) {
@@ -250,6 +257,10 @@ export class RunnerCalls implements RunnerCall {
         const { after: _after, ...rest } = body;
         sending = rest;
       }
+    }
+    if (type === "q.lane.conversation" && "toolStatus" in sending && !this.laneConversationToolStatusSupported(label)) {
+      const { toolStatus: _toolStatus, ...rest } = sending;
+      sending = rest;
     }
     this.n += 1;
     const qid = `q:${this.deps.now()}:${this.n}`;

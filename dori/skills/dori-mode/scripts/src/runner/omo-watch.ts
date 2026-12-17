@@ -3,7 +3,7 @@ import { createConnection, type Socket } from "node:net";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
-import { LANE_CONVERSATION_TEXT_MAX, LANE_CONVERSATION_WAIT_MS } from "../../../../../../src/lib/lane-conversation.ts";
+import { LANE_CONVERSATION_FAILED_CALLS_MAX, LANE_CONVERSATION_TEXT_MAX, LANE_CONVERSATION_WAIT_MS } from "../../../../../../src/lib/lane-conversation.ts";
 import { isRecord } from "../guards.ts";
 import { realTimers, type Timers } from "./call.ts";
 import { LineSplitter } from "./protocol.ts";
@@ -13,8 +13,9 @@ import { LineSplitter } from "./protocol.ts";
  * lane's omo TUI serves a control endpoint on this host, authenticated by the secret file beside its socket, and an
  * observer subscribed to its one session gets the session's records as they happen, without attaching to it or
  * changing it.
- * Only a change counter and the text deltas of the message being written are kept; the records, thinking, tool call
- * arguments and the secret never leave this module.
+ * Only a change counter, the text deltas of the message being written, and the ids of the tool calls whose result was
+ * an error are kept; the records, thinking, tool call arguments and the secret never leave this module, and the ids
+ * leave the runner only as the `failed` marks of the entries they answer (omo-read.ts).
  */
 
 /** The records that change what the tab shows at once; text deltas are batched (`TEXT_BATCH_MS`). */
@@ -35,13 +36,29 @@ export type OmoWatchDeps = {
   readonly connect?: (path: string) => Socket;
 };
 
-type Snapshot = { readonly version: number; readonly live?: string };
+/** `failed`: the ids of the calls seen ending in an error, the newest LANE_CONVERSATION_FAILED_CALLS_MAX. */
+type Snapshot = { readonly version: number; readonly live?: string; readonly failed: ReadonlySet<string> };
+
+/**
+ * The id of the tool call a row reports as ended in an error: a `tool_execution_end` with `isError`, or the
+ * `message_end` of a tool result message with `isError`. The rows are the terminal's, so every field is checked.
+ */
+const failedCallOf = (row: Record<string, unknown>): string | undefined => {
+  if (row.type === "tool_execution_end") {
+    return row.isError === true && typeof row.toolCallId === "string" && row.toolCallId ? row.toolCallId : undefined;
+  }
+  const message = row.type === "message_end" ? row.message : undefined;
+  if (!isRecord(message) || message.role !== "toolResult" || message.isError !== true) return undefined;
+  return typeof message.toolCallId === "string" && message.toolCallId ? message.toolCallId : undefined;
+};
 
 /** One observer per session. A reconnect has no replay, so invalidate the old version and discard partial text. */
 class Session {
   private socket?: Socket;
   private version = Date.now();
   private text = "";
+  /** Kept across reconnects for the session's life, oldest first, so a call that failed before one still shows. */
+  private readonly failed = new Set<string>();
   private batch?: unknown;
   private idle?: unknown;
   private retry?: unknown;
@@ -99,6 +116,12 @@ class Session {
       this.batch ??= this.timers.set(() => this.notify(), TEXT_BATCH_MS);
     } else if (typeof row.type === "string" && changes.includes(row.type)) {
       if (row.type === "message_end" || row.type === "turn_end" || row.type === "agent_end") this.text = "";
+      const failed = failedCallOf(row);
+      if (failed !== undefined) {
+        // A repeated id keeps its place; past the cap the oldest is dropped.
+        this.failed.add(failed);
+        if (this.failed.size > LANE_CONVERSATION_FAILED_CALLS_MAX) this.failed.delete(this.failed.values().next().value!);
+      }
       this.version++;
       this.notify();
     }
@@ -122,7 +145,7 @@ class Session {
         this.readers.delete(finish);
         if (!this.readers.size && !this.stopped) this.idle = this.timers.set(this.expire, 60_000);
         const live = this.text.replace(/[\uD800-\uDBFF]$/, "");
-        resolve(this.socket ? { version: this.version, ...(live ? { live } : {}) } : undefined);
+        resolve(this.socket ? { version: this.version, ...(live ? { live } : {}), failed: new Set(this.failed) } : undefined);
       };
       const deadline = this.timers.set(finish, ms);
       this.readers.add(finish);

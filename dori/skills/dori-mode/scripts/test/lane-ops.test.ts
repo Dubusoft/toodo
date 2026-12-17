@@ -306,11 +306,19 @@ describe("laneOps routing", () => {
       { ...CONVERSATION, extra: 1 }, { ...CONVERSATION, state: undefined }, { ...CONVERSATION, more: "yes" },
       { ...CONVERSATION, entries: [{ ...entry, arguments: {} }] }, { ...CONVERSATION, entries: [{ ...entry, kind: "system" }] },
       { ...CONVERSATION, entries: [{ kind: "tool", id: "x", name: "bash" }] }, { ...CONVERSATION, entries: [{ ...entry, truncated: false }] },
+      { ...CONVERSATION, entries: [{ kind: "tool", id: "x", name: "bash", output: "boom", failed: false }] },
+      { ...CONVERSATION, entries: [{ ...entry, failed: true }] },
       { ...CONVERSATION, entries: Array.from({ length: 201 }, () => entry) },
     ]) {
       const call = recording({ queries: { "q.lane.conversation": () => value } });
       await expect(laneOps(call, clock()).conversation(remote)).rejects.toThrow("malformed q.result q.lane.conversation");
     }
+  });
+
+  test("conversation takes a tool entry marked failed", async () => {
+    const failed = { ...CONVERSATION, entries: [{ kind: "tool", id: "x", name: "bash", output: "boom", failed: true }] };
+    const call = recording({ queries: { "q.lane.conversation": () => failed } });
+    expect<unknown>(await laneOps(call, clock()).conversation(remote)).toEqual(failed);
   });
 
   test("conversation sends after only to a runner that announced the stream, and takes its version and live text", async () => {
@@ -323,7 +331,7 @@ describe("laneOps routing", () => {
     const throwing = recording({ queries: { "q.lane.conversation": () => CONVERSATION }, stream: () => { throw new Error("hub closed"); } });
     await laneOps(throwing, clock()).conversation(remote, 8);
     expect([...stream.seen, ...older.seen, ...throwing.seen].map((s) => s.body)).toEqual([
-      { key: "far", after: 8 }, { key: "far" }, { key: "far" }, { key: "far" },
+      { key: "far", after: 8, toolStatus: true }, { key: "far" }, { key: "far" }, { key: "far" },
     ]);
     for (const value of [
       { ...CONVERSATION, version: -1 }, { ...CONVERSATION, version: 1.5 }, { ...CONVERSATION, version: "9" },
