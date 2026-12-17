@@ -667,12 +667,23 @@ export const settings = {
     accounts: "AI sign-ins",
     accountsOf: (machine: string) => `AI provider sign-ins on ${machine}`,
     noneSignedIn:
-      "No AI account is signed in on this computer yet. Agents cannot work here until one is: sign in to a subscription you already have, such as Claude Pro/Max or ChatGPT Plus/Pro.",
-    allProviders: (count: number) => `All AI providers (${count})`,
-    otherProvidersOf: (machine: string) => `Other providers on ${machine}`,
-    /** The providers signed in with an API key, folded under the sign-ins. */
-    apiKeys: (count: number) => `API keys (${count})`,
-    apiKeysOf: (machine: string) => `API key providers on ${machine}`,
+      "No AI account is signed in on this computer yet, so agents cannot work here. Sign in with a subscription you already have, such as Claude Pro/Max or ChatGPT Plus/Pro.",
+    /**
+     * The Sign in button under a computer's AI sign-ins, named after the computer, and its menu of the providers not
+     * signed in there: the sign-ins, then the API keys. A provider that cannot be signed in from here is disabled with
+     * why in short (`blocked` says it in full on a provider's row).
+     */
+    signInMenu: {
+      button: "Sign in",
+      label: (machine: string) => `Sign in to an AI provider on ${machine}`,
+      signIns: "Sign in with an account",
+      apiKeys: "Enter an API key",
+      keyReplacesOAuth: "Replaces this provider's sign-in (backed up first).",
+      blocked: {
+        "device-code-hidden": "Sign in on that computer: the code to enter does not reach here.",
+        "browser-only": "Sign in on that computer: it returns only to a browser there.",
+      },
+    },
     authTypes: { oauth: "Sign-in", api_key: "API key" },
     signedIn: (accounts: number | null) => (accounts !== null && accounts > 1 ? `Signed in (${accounts} accounts)` : "Signed in"),
     fromEnvironment: (name: string | null) => (name ? `Set by ${name}` : "Set by the environment"),

@@ -2,6 +2,8 @@ import { type FormEvent, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
+import { DropdownMenu, DropdownMenuGroup, DropdownMenuItem } from "@astryxdesign/core/DropdownMenu";
+import { Icon } from "@astryxdesign/core/Icon";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { InternationalizationProvider } from "@astryxdesign/core/i18n";
@@ -198,58 +200,121 @@ function SignInDialog({ job, onClose, t }: { job: MachineJob; onClose: () => voi
 }
 
 /**
- * The providers omo signs in on a machine. What needs the owner is in the open: that the sign-ins are unknown, that
- * none is signed in, or a sign-in omo can no longer use, with its Sign in again button. Every other provider, signed
- * in or not, is in one disclosure, open only while none is signed in: the signed-in ones, then the sign-ins (the
- * subscriptions), then the API keys, folded on their own since few use one. A sign-in started here, or continued from
- * its row, shows in a dialog over the list, followed in `jobs`.
+ * The Sign in button under a machine's AI sign-ins, named after the machine (`name`), and its menu of the providers
+ * `offered` there: the sign-ins (the subscriptions) first, then the API keys. A provider omo cannot sign in from here
+ * is offered disabled, saying why, and a key that would replace a provider's sign-in says so. The sign-in a choice
+ * starts shows in the sign-in dialog (`onShow`). It is the section's primary action while nothing is signed in.
+ */
+function SignInMenu({ machine, name, offered, replacesOAuth, primary, busy, onShow, t }: {
+  machine: string; name: string; offered: readonly MachineAccount[]; replacesOAuth: (account: MachineAccount) => boolean;
+  primary: boolean; busy: boolean; onShow: (job: MachineJob) => void; t: Texts;
+}) {
+  const action = useMachineJobAction();
+  const item = (account: MachineAccount) => {
+    const note = account.blocked !== null ? t.signInMenu.blocked[account.blocked]
+      : replacesOAuth(account) ? t.signInMenu.keyReplacesOAuth
+      : undefined;
+    return (
+      <DropdownMenuItem
+        key={accountKey(account)}
+        // A provider can be in both groups, so a row is named after what it starts, as the rows' buttons are; the name
+        // replaces the row's text for screen readers, so the note is its description.
+        aria-label={account.authType === "api_key" ? t.enterKey(account.name) : t.signIn(account.name)}
+        aria-description={note}
+        label={account.name}
+        // Item cuts a string description to one line; as an element the note wraps, so a phone's menu shows all of it.
+        description={note && <span>{note}</span>}
+        isDisabled={account.blocked !== null}
+        onClick={() => action.mutate({ op: "login", machine, provider: account.id, authType: account.authType }, { onSuccess: onShow })}
+      />
+    );
+  };
+  const signIns = offered.filter((account) => account.authType === "oauth");
+  const keys = offered.filter((account) => account.authType === "api_key");
+  return (
+    <>
+      <DropdownMenu
+        menuWidth={320}
+        menuMaxHeight={480}
+        renderTrigger={(trigger) => (
+          <Button
+            {...trigger}
+            changesData
+            size="sm"
+            variant={primary ? "primary" : "secondary"}
+            label={t.signInMenu.label(name)}
+            className="self-start pointer-coarse:min-h-11"
+            isDisabled={busy || action.isPending}
+            // The chevron of the design system's own menu button: this one opens a menu too.
+            endContent={<Icon icon="chevronDown" size="sm" color="inherit" />}
+          >
+            {t.signInMenu.button}
+          </Button>
+        )}
+      >
+        {signIns.length > 0 && <DropdownMenuGroup title={t.signInMenu.signIns}>{signIns.map(item)}</DropdownMenuGroup>}
+        {keys.length > 0 && <DropdownMenuGroup title={t.signInMenu.apiKeys}>{keys.map(item)}</DropdownMenuGroup>}
+      </DropdownMenu>
+      {action.error && <p role="alert" className="break-words text-destructive">{action.error.message}</p>}
+    </>
+  );
+}
+
+/**
+ * The AI accounts omo signs in on a machine. Its list holds only the providers signed in there, those omo can no
+ * longer use first with their Sign in again button, and any other provider whose sign-in still runs, so its row can
+ * open that sign-in again. Every other provider is in the menu of the Sign in button under the list, which is hidden
+ * once none is left. Until a provider is signed in or being signed in, a hint asks for one and the Sign in button is
+ * the primary action; the section is titled while none is signed in or one must sign in again. A sign-in started
+ * here, or continued from its row, shows in a dialog over the list, followed in `jobs`.
  */
 export function AgentAccounts({ row, jobs, busy, t }: { row: MachineRow; jobs: readonly MachineJob[]; busy: boolean; t: Texts }) {
   const [shown, setShown] = useState<MachineJob | null>(null);
   const accounts = row.accounts;
   if (accounts === null) return <p className="text-muted-foreground">{t.loginsUnknown}</p>;
   const oauthSignedIn = new Set(accounts.filter((a) => a.authType === "oauth" && a.configured).map((a) => a.id));
+  const replacesOAuth = (account: MachineAccount) => account.authType === "api_key" && oauthSignedIn.has(account.id);
   const running = (account: MachineAccount) => jobs.find((job) =>
     job.kind === "login" && job.state === "running" && job.machine === row.label
     && job.provider?.id === account.id && job.provider.authType === account.authType);
-  const item = (account: MachineAccount) => (
-    <AccountRow
-      key={accountKey(account)}
-      machine={row.label}
-      account={account}
-      replacesOAuth={account.authType === "api_key" && oauthSignedIn.has(account.id)}
-      busy={busy}
-      running={running(account)}
-      onShow={setShown}
-      t={t}
-    />
-  );
   const rejected = accounts.filter((a) => a.configured && (a.needsSignIn?.length ?? 0) > 0);
   const signedIn = accounts.filter((a) => a.configured && !rejected.includes(a));
-  const signIns = accounts.filter((a) => !a.configured && a.authType === "oauth");
-  const keys = accounts.filter((a) => !a.configured && a.authType === "api_key");
+  const signingIn = accounts.filter((a) => !a.configured && running(a) !== undefined);
+  const offered = accounts.filter((a) => !a.configured && running(a) === undefined);
+  const listed = [...rejected, ...signedIn, ...signingIn];
   const noneSignedIn = signedIn.length === 0 && rejected.length === 0;
-  const signInAttention = noneSignedIn || rejected.length > 0;
   const name = machineName(row, t);
   return (
     <div className="flex flex-col gap-2">
-      {signInAttention && <span className="text-muted-foreground">{t.accounts}</span>}
-      {noneSignedIn && <p className="text-muted-foreground">{t.noneSignedIn}</p>}
-      {rejected.length > 0 && <ul className="flex flex-col gap-2">{rejected.map(item)}</ul>}
-      {accounts.length > 0 && (
-        <details open={noneSignedIn}>
-          <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.allProviders(accounts.length)}</summary>
-          <div className="flex flex-col gap-2 pt-2">
-            {signedIn.length > 0 && <ul aria-label={t.accountsOf(name)} className="flex flex-col gap-2">{signedIn.map(item)}</ul>}
-            {signIns.length > 0 && <ul aria-label={t.otherProvidersOf(name)} className="flex flex-col gap-2">{signIns.map(item)}</ul>}
-            {keys.length > 0 && (
-              <details>
-                <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.apiKeys(keys.length)}</summary>
-                <ul aria-label={t.apiKeysOf(name)} className="flex flex-col gap-2 pt-2">{keys.map(item)}</ul>
-              </details>
-            )}
-          </div>
-        </details>
+      {(noneSignedIn || rejected.length > 0) && <span className="text-muted-foreground">{t.accounts}</span>}
+      {listed.length === 0 && <p className="text-muted-foreground">{t.noneSignedIn}</p>}
+      {listed.length > 0 && (
+        <ul aria-label={t.accountsOf(name)} className="flex flex-col gap-2">
+          {listed.map((account) => (
+            <AccountRow
+              key={accountKey(account)}
+              machine={row.label}
+              account={account}
+              replacesOAuth={replacesOAuth(account)}
+              busy={busy}
+              running={running(account)}
+              onShow={setShown}
+              t={t}
+            />
+          ))}
+        </ul>
+      )}
+      {offered.length > 0 && (
+        <SignInMenu
+          machine={row.label}
+          name={name}
+          offered={offered}
+          replacesOAuth={replacesOAuth}
+          primary={listed.length === 0}
+          busy={busy}
+          onShow={setShown}
+          t={t}
+        />
       )}
       {shown && <SignInDialog job={jobs.find((job) => job.id === shown.id) ?? shown} onClose={() => setShown(null)} t={t} />}
     </div>
