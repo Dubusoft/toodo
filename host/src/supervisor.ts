@@ -2,7 +2,7 @@ import type {
   LaneTerminalOutput, LaneTerminalReply, LaneTerminalRequest, ManualLaneDiscard, ManualLaneDiscardReply, ManualLaneEnd, ManualLaneEndReply, ManualLaneStage, ManualLaneStageReply,
   ServerUpdateStatus,
 } from "../../src/lib/api.ts";
-import type { LaneConversationReply, LaneConversationRequest } from "../../src/lib/lane-conversation.ts";
+import { LANE_CONVERSATION_WAIT_MS, type LaneConversationReply, type LaneConversationRequest } from "../../src/lib/lane-conversation.ts";
 import type { MachineJob, MachineReply, MachineRequest } from "../../src/lib/machines.ts";
 import type { ScheduleReply, ScheduleRequest } from "../../src/lib/supervisor-schedules.ts";
 import {
@@ -203,9 +203,13 @@ export class SupervisorHost {
     );
   }
 
-  /** Hands a lane conversation read to the running Worker, which asks the lane's runner; same deadline as the terminal. */
+  /**
+   * Hands a lane conversation read to the running Worker, which asks the lane's runner; same deadline as the terminal,
+   * plus LANE_CONVERSATION_WAIT_MS for a read with `after`, which the runner may hold until the session changes.
+   */
   conversation(request: LaneConversationRequest): Promise<LaneConversationReply> {
-    return this.#request<LaneConversationReply>((id) => ({ type: "lane-conversation", id, request }), this.#tune.terminalTimeoutMs);
+    const timeoutMs = this.#tune.terminalTimeoutMs + (request.after === undefined ? 0 : LANE_CONVERSATION_WAIT_MS);
+    return this.#request<LaneConversationReply>((id) => ({ type: "lane-conversation", id, request }), timeoutMs);
   }
 
   /** The server's own update as the running Worker reads it from the supervisor's state; rejects when it cannot. */

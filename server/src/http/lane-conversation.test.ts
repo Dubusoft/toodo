@@ -60,6 +60,28 @@ describe("lane conversation", () => {
     expect(seen).toEqual([{ laneKey: "ap-2730-1" }, { laneKey: "ap-2730-1" }, { laneKey: "ap-2730-1" }]);
   });
 
+  test("passes the version the app holds on as after, and refuses one that is not a non-negative safe integer", async () => {
+    const seen: LaneConversationRequest[] = [];
+    const live: LaneConversation = { ...conversation, version: 13, live: "Writing" };
+    const server = await start(async (request) => {
+      seen.push(request);
+      return { ok: true, conversation: live };
+    });
+    for (const after of ["12", "0"]) {
+      const answer = await server.fetch("GET", `${PATH}?after=${after}`, { token: WEB });
+      expect(answer.status).toBe(200);
+      expect(await answer.json()).toEqual({ ok: true, conversation: live });
+    }
+    expect(seen).toEqual([{ laneKey: "ap-2730-1", after: 12 }, { laneKey: "ap-2730-1", after: 0 }]);
+
+    for (const after of ["-1", "1.5", "abc", "", "1e3", "9007199254740992", "12345678901234567"]) {
+      const answer = await server.fetch("GET", `${PATH}?after=${after}`, { token: WEB });
+      expect(answer.status).toBe(400);
+      expect(await answer.json()).toEqual({ ok: false, code: "unavailable", error: "after is not a conversation version" });
+    }
+    expect(seen).toHaveLength(2);
+  });
+
   test("answers 404 for a lane that is not open, and 503 when the runner cannot read or the supervisor is down", async () => {
     let reply: LaneConversationReply | Error = { ok: false, code: "not-found", error: "no open lane ap-2730-1" };
     const server = await start(async () => {

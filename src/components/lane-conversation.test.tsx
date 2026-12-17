@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LaneConversation } from "@/components/lane-conversation";
-import type { LaneConversationEntry, LaneConversationReply } from "@/lib/lane-conversation";
+import { LANE_CONVERSATION_WORKING_POLL_MS, type LaneConversationEntry, type LaneConversationReply } from "@/lib/lane-conversation";
 import { en } from "@/locales/en";
 
 const t = en.details.lane.conversation;
@@ -44,6 +44,39 @@ function serve(...replies: LaneConversationReply[]): string[] {
   return reads;
 }
 
+/** A window the runner read while it watches the session: `version` and the message being written, `live`. */
+const streamed = (version: number, live: string | undefined, ...entries: LaneConversationEntry[]): LaneConversationReply => ({
+  ok: true,
+  conversation: { version, ...(live === undefined ? {} : { live }), entries, more: false, state: "running" },
+});
+
+/**
+ * Answers the reads of lane ap-7-1's conversation with `answers` in turn (a reply, or a response of the server's own);
+ * once they ran out, a read is held as the runner holds it until nothing changes, until its signal aborts it. Returns
+ * the paths read and the signal of each.
+ */
+function serveStream(...answers: (LaneConversationReply | (() => Response))[]) {
+  localStorage.setItem("toodo-server-token", "secret");
+  const reads: string[] = [];
+  const signals: (AbortSignal | undefined)[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((path: string, init?: RequestInit) => {
+      reads.push(path);
+      const signal = init?.signal ?? undefined;
+      signals.push(signal);
+      const answer = answers[reads.length - 1];
+      if (answer === undefined) {
+        return new Promise<Response>((_resolve, reject) => {
+          signal?.addEventListener("abort", () => reject(signal.reason));
+        });
+      }
+      return Promise.resolve(typeof answer === "function" ? answer() : Response.json(answer, { status: answer.ok ? 200 : 503 }));
+    }),
+  );
+  return { reads, signals };
+}
+
 /** Shows lane ap-7-1's conversation as its tab does while the lane works. */
 function renderConversation() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -61,6 +94,7 @@ function setVisibility(state: DocumentVisibilityState) {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
   vi.unstubAllGlobals();
   localStorage.clear();
@@ -75,7 +109,7 @@ describe("LaneConversation", () => {
     // Markdown, so the agent's strong text is bold rather than starred.
     expect(await within(conversation).findByText("lane-view.tsx", { selector: "strong" })).toBeVisible();
     expect(within(conversation).queryByText(/\*\*/)).toBeNull();
-    expect(reads).toEqual([PATH]);
+    expect(reads).toEqual([`${PATH}?after=0`]);
 
     const chip = within(conversation).getByText("grep").closest("summary")!;
     const call = chip.closest("details")!;
@@ -101,7 +135,7 @@ describe("LaneConversation", () => {
     expect(await within(conversation).findByText(t.noOutput)).toBeInTheDocument();
 
     await act(() => queryClient.refetchQueries());
-    expect(reads).toEqual([PATH, PATH]);
+    expect(reads).toEqual([`${PATH}?after=0`, `${PATH}?after=0`]);
     expect(await within(conversation).findByText("The tab is in.")).toBeVisible();
     // The bash call took its output in place, and the brief and plan the window moved past stayed.
     expect(within(conversation).queryByText(t.noOutput)).toBeNull();
@@ -134,6 +168,44 @@ describe("LaneConversation", () => {
     expect(screen.getByText(brief.text)).toBeVisible();
   });
 
+  it("shows the message being written after the entries, asks at once for what follows its version, and aborts that read when the tab closes", async () => {
+    const { reads, signals } = serveStream(streamed(3, "Writing the **tab** now", brief));
+    const { unmount } = renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(await within(conversation).findByText("tab", { selector: "strong" })).toBeVisible();
+    expect(conversation).toHaveTextContent(/Add the Conversation tab\..*Writing the tab now/);
+    await waitFor(() => expect(reads).toEqual([`${PATH}?after=0`, `${PATH}?after=3`]));
+    expect(signals[1]?.aborted).toBe(false);
+
+    unmount();
+    expect(signals[1]?.aborted).toBe(true);
+    expect(reads).toHaveLength(2);
+  });
+
+  it("follows each version as it answers, and drops the message being written once it ended", async () => {
+    const { reads } = serveStream(streamed(3, "Reading lane-", brief), streamed(4, undefined, brief, plan));
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(await within(conversation).findByText("lane-view.tsx", { selector: "strong" })).toBeVisible();
+    await waitFor(() => expect(reads).toEqual([`${PATH}?after=0`, `${PATH}?after=3`, `${PATH}?after=4`]));
+    expect(within(conversation).queryByText("Reading lane-")).toBeNull();
+    expect(within(conversation).getAllByText(brief.text)).toHaveLength(1);
+  });
+
+  it("waits the poll interval after a streaming read failed, then asks after the version it holds", async () => {
+    // Only the poll's interval is fake: the reads and their renders still run on their own.
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const { reads } = serveStream(streamed(3, undefined, brief), () => new Response("proxy failed", { status: 500 }));
+    renderConversation();
+    expect(await screen.findByRole("alert")).toHaveTextContent(t.failed("proxy failed"));
+    expect(reads).toEqual([`${PATH}?after=0`, `${PATH}?after=3`]);
+
+    await act(() => vi.advanceTimersByTimeAsync(LANE_CONVERSATION_WORKING_POLL_MS - 1));
+    expect(reads).toHaveLength(2);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    await waitFor(() => expect(reads).toEqual([`${PATH}?after=0`, `${PATH}?after=3`, `${PATH}?after=3`]));
+  });
+
   it("reads nothing while the page is hidden, and reads as it shows again", async () => {
     setVisibility("hidden");
     const reads = serve(windowOf(brief));
@@ -144,6 +216,6 @@ describe("LaneConversation", () => {
 
     setVisibility("visible");
     expect(await screen.findByText(brief.text)).toBeVisible();
-    expect(reads).toEqual([PATH]);
+    expect(reads).toEqual([`${PATH}?after=0`]);
   });
 });

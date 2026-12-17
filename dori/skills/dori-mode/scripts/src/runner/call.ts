@@ -2,6 +2,7 @@ import type {
   AnyRunnerEvent, CommandResults, CommandStatusState, DurableCommandType, QueryBodies, QueryResults, QueryType, RunnerControl, SupervisorCommandBodies,
 } from "./protocol.ts";
 import { LANE_DAG_PROTO, NUDGE_RPC_PROTO, STYLED_SCREEN_PROTO, WEB_MANUAL_PROTO } from "./protocol.ts";
+import { LANE_CONVERSATION_WAIT_MS } from "../../../../../../src/lib/lane-conversation.ts";
 import type { RunnerAccept } from "./serve.ts";
 import { checkLaneFilesBody } from "../lane-file-contract.ts";
 
@@ -54,6 +55,11 @@ export type RunnerCall = {
    * then); absent on a call with no view of live connections, which never reads a conversation.
    */
   laneConversationSupported?(label: string): boolean | Promise<boolean>;
+  /**
+   * Whether the label's live connection announced LANE_CONVERSATION_STREAM_FEATURE now (`q.lane.conversation` carries
+   * `after` only then); absent on a call with no view of live connections, which never holds a conversation read.
+   */
+  laneConversationStreamSupported?(label: string): boolean | Promise<boolean>;
 };
 
 export const CALL_TIMEOUT_MS = 30_000;
@@ -66,6 +72,8 @@ export const COMMAND_TIMEOUTS: Partial<Record<DurableCommandType, number>> = {
 };
 /** Per-type query timeouts; a type not listed waits `QUERY_TIMEOUT_MS`. */
 export const QUERY_TIMEOUTS: Partial<Record<QueryType, number>> = { "q.omo.config": 120_000 };
+/** A `q.lane.conversation` with `after` may be held by the runner for LANE_CONVERSATION_WAIT_MS before its read. */
+export const LANE_CONVERSATION_HELD_TIMEOUT_MS = LANE_CONVERSATION_WAIT_MS + QUERY_TIMEOUT_MS;
 
 export const isFileOperation = (type: string): type is "lane.start" | "lane.recover" | "q.lane.files" =>
   type === "lane.start" || type === "lane.recover" || type === "q.lane.files";
@@ -110,7 +118,7 @@ export type AttemptLog = {
 export const ATTEMPT_TYPES: ReadonlySet<DurableCommandType> = new Set(["lane.start"]);
 
 export type RunnerCallsDeps = {
-  readonly accept: Pick<RunnerAccept, "command" | "control" | "connected"> & Partial<Pick<RunnerAccept, "status" | "laneAnswerSupported" | "laneConversationSupported">>;
+  readonly accept: Pick<RunnerAccept, "command" | "control" | "connected"> & Partial<Pick<RunnerAccept, "status" | "laneAnswerSupported" | "laneConversationSupported" | "laneConversationStreamSupported">>;
   readonly attempts?: AttemptLog;
   /** The proto the label said hello with (hub row), undefined when unknown. */
   readonly proto: (label: string) => number | undefined;
@@ -160,6 +168,11 @@ export class RunnerCalls implements RunnerCall {
   /** Whether the label's live connection announced `lane-conversation-v1` (`RunnerAccept`'s check of it). */
   laneConversationSupported(label: string): boolean {
     return this.deps.accept.laneConversationSupported?.(label) ?? false;
+  }
+
+  /** Whether the label's live connection announced `lane-conversation-stream-v1` (`RunnerAccept`'s check of it). */
+  laneConversationStreamSupported(label: string): boolean {
+    return this.deps.accept.laneConversationStreamSupported?.(label) ?? false;
   }
 
   private gate(label: string, type: DurableCommandType | QueryType): void {
@@ -227,13 +240,24 @@ export class RunnerCalls implements RunnerCall {
     if (type === "q.lane.conversation" && !this.laneConversationSupported(label)) {
       throw new RunnerUnavailable(label, "outdated", "q.lane.conversation needs a runner that announces lane-conversation-v1");
     }
+    // A conversation cursor goes only to a connection that announced the stream now, and only then waits for a held
+    // answer; an older runner reads at once without it.
+    let held = false;
+    let sending: object = body;
+    if (type === "q.lane.conversation" && "after" in body) {
+      if (this.laneConversationStreamSupported(label)) held = true;
+      else {
+        const { after: _after, ...rest } = body;
+        sending = rest;
+      }
+    }
     this.n += 1;
     const qid = `q:${this.deps.now()}:${this.n}`;
-    const timeoutMs = opts.timeoutMs ?? QUERY_TIMEOUTS[type] ?? QUERY_TIMEOUT_MS;
+    const timeoutMs = opts.timeoutMs ?? (held ? LANE_CONVERSATION_HELD_TIMEOUT_MS : QUERY_TIMEOUTS[type] ?? QUERY_TIMEOUT_MS);
     const answer = this.wait(this.queryWaiters, qid, label, timeoutMs,
       () => new RunnerUnavailable(label, "timeout", `no q.result for ${type} ${qid} within ${timeoutMs} ms`));
     let sent;
-    try { sent = this.deps.accept.control(label, type, { ...body, qid } as QueryBodies[T]); }
+    try { sent = this.deps.accept.control(label, type, { ...sending, qid } as QueryBodies[T]); }
     catch (e) {
       for (const waiter of [...(this.queryWaiters.get(qid) ?? [])]) this.dropWaiter(this.queryWaiters, qid, waiter);
       throw e;

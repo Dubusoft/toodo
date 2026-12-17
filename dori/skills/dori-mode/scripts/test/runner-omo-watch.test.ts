@@ -1,0 +1,153 @@
+import { afterEach, expect, test } from "bun:test";
+import { once } from "node:events";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { LANE_CONVERSATION_TEXT_MAX } from "../../../../../src/lib/lane-conversation.ts";
+import type { Timers } from "../src/runner/call.ts";
+import { OmoWatch } from "../src/runner/omo-watch.ts";
+
+const id = "lane-session";
+const cleanups: (() => Promise<void>)[] = [];
+afterEach(async () => { for (const done of cleanups.splice(0).reverse()) await done(); });
+
+/** A terminal with a binary handshake. It accepts only observation of its own session. */
+const terminal = async (options: { refuse?: boolean; legacy?: boolean; timers?: Timers } = {}) => {
+  const root = await mkdtemp(join(tmpdir(), "tui-"));
+  const dir = join(root, "rpc", "tui");
+  await mkdir(dir, { recursive: true });
+  const watch = new OmoWatch({ agentDir: root, timers: options.timers });
+  cleanups.push(async () => { watch.close(); await rm(root, { recursive: true, force: true }); });
+  const listen = async (registry: boolean) => {
+    const path = join(registry ? root : dir, "t.sock");
+    const secret = Buffer.alloc(32, 0xff);
+    await writeFile(`${path}.secret`, secret, { mode: 0o600 });
+    if (registry) {
+      const entry = join(root, "rpc-host-daemon", "0123456789abcdef");
+      await mkdir(entry, { recursive: true });
+      await writeFile(join(entry, "endpoint.json"), JSON.stringify({ endpoint_kind: "tui", socket: path }));
+    }
+    const subscribed = Promise.withResolvers<Socket>();
+    const refused = Promise.withResolvers<void>();
+    const peers = new Set<Socket>();
+    const server = createServer((peer) => {
+      peers.add(peer);
+      peer.once("close", () => peers.delete(peer));
+      let pending = Buffer.alloc(0);
+      let authenticated = false;
+      peer.on("data", (chunk: Buffer) => {
+        pending = Buffer.concat([pending, chunk]);
+        if (!authenticated) {
+          if (pending.length < 32) return;
+          if (!pending.subarray(0, 32).equals(secret)) return peer.destroy();
+          if (options.refuse) { refused.resolve(); return peer.destroy(); }
+          authenticated = true;
+          pending = pending.subarray(32);
+        }
+        while (pending.includes(10)) {
+          const end = pending.indexOf(10);
+          const request = JSON.parse(pending.subarray(0, end).toString());
+          pending = pending.subarray(end + 1);
+          const reply = (data: object, success = true) =>
+            peer.write(JSON.stringify({ type: "response", id: request.id, command: request.type, success, data }) + "\n");
+          const sessions = [{ sessionId: id }];
+          if (request.type === "get_protocol_info") reply({ mode: "tui", capabilities: ["tui_observer"] });
+          else if (request.type === "list_sessions" && request.observe) reply({ sessions });
+          else if (request.type === "subscribe_sessions" && request.observe && request.sessions.ids[0] === id) {
+            if (options.legacy && Array.isArray(request.mirror)) { reply({}, false); continue; }
+            if (options.legacy ? request.mirror !== "all" : !Array.isArray(request.mirror)) return peer.destroy();
+            reply({ snapshot: sessions });
+            subscribed.resolve(peer);
+          } else return peer.destroy();
+        }
+      });
+    });
+    const ready = once(server, "listening");
+    server.listen(path);
+    await ready;
+    cleanups.push(async () => {
+      for (const peer of peers) peer.destroy();
+      if (server.listening) server.close();
+    });
+    return { server, subscribed: subscribed.promise, refused: refused.promise };
+  };
+  return { watch, listen, ...await listen(false) };
+};
+
+const delta = (delta: string, type = "text_delta") => ({ type: "message_update", assistantMessageEvent: { type, delta } });
+const send = (peer: Socket, ...rows: object[]) =>
+  peer.write(rows.map((row) => JSON.stringify({ sessionId: id, ...row }) + "\n").join(""));
+
+test("a refused binary handshake leaves the reader without a version", async () => {
+  const t = await terminal({ refuse: true });
+  const result = t.watch.wait(id);
+  await t.refused;
+  expect(await result).toBeUndefined();
+});
+
+test("a mirrored burst wakes both readers together with only text and message_end clears it", async () => {
+  const t = await terminal();
+  expect(await t.watch.wait("other")).toBeUndefined();
+  const initial = await t.watch.wait(id);
+  if (!initial) throw new Error("subscription failed");
+  const peer = await t.subscribed;
+  const first = t.watch.wait(id, initial.version);
+  const second = t.watch.wait(id, initial.version);
+  send(peer, delta("private", "thinking_delta"), delta("arguments", "toolcall_delta"),
+    { ...delta("foreign"), sessionId: "other" }, delta("hel"), delta("lo"));
+  const next = { version: initial.version + 2, live: "hello" };
+  expect(await Promise.all([first, second])).toEqual([next, next]);
+  const end = t.watch.wait(id, next.version);
+  send(peer, { type: "message_end" });
+  expect(await end).toEqual({ version: next.version + 1 });
+});
+
+test("a terminal refusing selective mirrors still filters records and caps partial text", async () => {
+  const t = await terminal({ legacy: true });
+  const initial = await t.watch.wait(id);
+  if (!initial) throw new Error("subscription failed");
+  const result = t.watch.wait(id, initial.version);
+  send(await t.subscribed, { type: "turn_start" }, delta("x".repeat(LANE_CONVERSATION_TEXT_MAX + 1)));
+  expect(await result).toEqual({ version: initial.version + 1, live: "x".repeat(LANE_CONVERSATION_TEXT_MAX) });
+});
+
+test("a held poll expires unchanged and the last reader's idle deadline closes the observer", async () => {
+  const alarms = new Map<unknown, number>();
+  const timers: Timers = { set: (fn, ms) => { alarms.set(fn, ms); return fn; }, clear: (key) => alarms.delete(key) };
+  const fire = (delay: number) => {
+    const alarm = [...alarms].find(([, ms]) => ms === delay)?.[0];
+    if (typeof alarm !== "function") throw new Error(`missing deadline ${delay}`);
+    alarms.delete(alarm);
+    alarm();
+  };
+  const t = await terminal({ timers });
+  const initial = await t.watch.wait(id);
+  if (!initial) throw new Error("subscription failed");
+  const held = t.watch.wait(id, initial.version);
+  fire(20_000);
+  expect(await held).toEqual(initial);
+  const closed = once(await t.subscribed, "close");
+  fire(60_000);
+  await closed;
+  expect(alarms.size).toBe(0);
+});
+
+test("on close the watcher finds a replacement through the registry and resumes the same counter", async () => {
+  const t = await terminal();
+  const initial = await t.watch.wait(id);
+  if (!initial) throw new Error("subscription failed");
+  const replacement = await t.listen(true);
+  const held = t.watch.wait(id, initial.version);
+  t.server.close();
+  (await t.subscribed).destroy();
+  const peer = await replacement.subscribed;
+  expect(await held).toEqual({ version: initial.version + 1 });
+  let version = initial.version + 1;
+  for (const type of ["tool_execution_start", "tool_execution_end", "turn_end", "agent_end"]) {
+    const changed = t.watch.wait(id, version);
+    send(peer, { type });
+    expect(await changed).toEqual({ version: ++version });
+  }
+});

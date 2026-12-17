@@ -64,8 +64,10 @@ export const LANE_ANSWER_FEATURE = "lane-answer-v1";
  * the query only to a live connection that announced it.
  */
 export const LANE_CONVERSATION_FEATURE = "lane-conversation-v1";
+/** A runner that accepts `after` and can watch the lane's session for changes. */
+export const LANE_CONVERSATION_STREAM_FEATURE = "lane-conversation-stream-v1";
 /** The features this runner build announces in its hello. */
-export const RUNNER_FEATURES: readonly string[] = [LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE];
+export const RUNNER_FEATURES: readonly string[] = [LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_STREAM_FEATURE];
 /** The first protocol version with the secret frames (`secret.get`, `secret.value`, `secret.run`, `secret.run.result`). */
 export const SECRET_PROTO = 6;
 /** Whether a peer that announced `proto` understands the secret frames; an unknown version does not. */
@@ -738,7 +740,7 @@ const QUERY_SCHEMAS = {
   /** Since proto 14: lane `key`'s workflow runs, as its DAG bridge last wrote them (lane-dag.ts). */
   "q.lane.dag": query({ key: req("string") }),
   /** With LANE_CONVERSATION_FEATURE: lane `key`'s omo session conversation, read and sanitized on the runner's host. */
-  "q.lane.conversation": query({ key: req("string") }),
+  "q.lane.conversation": query({ key: req("string"), after: opt("int") }),
   /** The state and log so far of the runner's tool job `job` (`tool.job`). */
   "q.tool.job": query({ job: req("string") }),
   /**

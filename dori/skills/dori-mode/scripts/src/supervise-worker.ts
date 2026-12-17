@@ -61,12 +61,13 @@ const handleLaneRequest = async (message: LaneHostToWorker): Promise<void> => {
       catch { post({ type, id, reply: { ok: false, code: "unavailable", detail: "The terminal is unavailable" } }); }
       return;
     case "lane-conversation": {
-      // Read through the lane's runner on each request, never kept: only an open lane is read.
-      const { laneKey } = message.request;
+      // Read through the lane's runner on each request, never kept: only an open lane is read. With `after` the runner
+      // may hold the answer; the deadlines on the way (call.ts, the host's) allow for that, so none is set here.
+      const { laneKey, after } = message.request;
       try {
         const lane = (await deps.registry.open()).find((l) => l.key === laneKey);
         if (!lane) { post({ type, id, reply: { ok: false, code: "not-found", error: `No open lane ${laneKey}` } }); return; }
-        post({ type, id, reply: { ok: true, conversation: await deps.ops.conversation(lane) } });
+        post({ type, id, reply: { ok: true, conversation: await deps.ops.conversation(lane, after) } });
       } catch (e) {
         const code = e instanceof LaneOpsError && e.code === "RUNNER_CONVERSATION_UNSUPPORTED" ? "unsupported" : "unavailable";
         post({ type, id, reply: { ok: false, code, error: errText(e) } });

@@ -275,8 +275,9 @@ export function createHandler(options: RouterOptions): Handler {
       doriSecrets ? secretName(name!, async (decoded) => doriSecrets.remove(caller, connection, decoded, await secretsBody(request))) : NOT_FOUND()],
     ["POST", /^\/api\/tasks\/([^/]+)\/manual-start$/, (request, caller, [id], connection) =>
       int(id!, async (value) => lanes.manualStart(caller, connection, value, await smallBody(request, LANE_OPEN_BODY_LIMIT)))],
-    ["GET", /^\/api\/supervisor\/lanes\/([^/]+)\/conversation$/, (_request, caller, [key], connection) =>
-      lanes.refuseWatch(caller, connection) ?? laneKey(key!, (decoded) => laneConversation(options.lanes ?? null, decoded))],
+    ["GET", /^\/api\/supervisor\/lanes\/([^/]+)\/conversation$/, (request, caller, [key], connection) =>
+      lanes.refuseWatch(caller, connection)
+        ?? laneKey(key!, (decoded) => laneConversation(options.lanes ?? null, decoded, request, connection.keepOpen))],
     ["POST", /^\/api\/lanes\/([^/]+)\/end$/, (request, caller, [key], connection) =>
       laneKey(key!, async (decoded) => lanes.endManualLane(caller, connection, decoded, await smallBody(request, LANE_OPEN_BODY_LIMIT)))],
     ["POST", /^\/api\/lanes\/([^/]+)\/terminal$/, (request, caller, [key], connection) =>

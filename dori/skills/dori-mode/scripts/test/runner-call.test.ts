@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { RunnerCalls, RunnerUnavailable, QueryFailed } from "../src/runner/call.ts";
+import { LANE_CONVERSATION_HELD_TIMEOUT_MS, QUERY_TIMEOUT_MS, RunnerCalls, RunnerUnavailable, QueryFailed } from "../src/runner/call.ts";
 import type { RunnerCallsDeps, Timers } from "../src/runner/call.ts";
 import { LANE_DAG_PROTO, MIN_PROTO, NUDGE_RPC_PROTO, STYLED_SCREEN_PROTO, type AnyRunnerEvent, type RunnerControl } from "../src/runner/protocol.ts";
 
@@ -13,7 +13,7 @@ const fakeTimers = () => {
   return { api, timers, fire: (i = 0) => { const t = timers.filter((x) => x.live)[i]!; t.live = false; t.fn(); } };
 };
 
-const setup = (over: { connected?: boolean; proto?: number; lowRefusal?: Error; attemptFailure?: Error; conversation?: boolean } = {}) => {
+const setup = (over: { connected?: boolean; proto?: number; lowRefusal?: Error; attemptFailure?: Error; conversation?: boolean; stream?: boolean } = {}) => {
   const sent: { label: string; type: string; body: Record<string, unknown> }[] = [];
   const controls: { label: string; type: string; body: Record<string, unknown> }[] = [];
   const logs: string[] = [];
@@ -26,6 +26,7 @@ const setup = (over: { connected?: boolean; proto?: number; lowRefusal?: Error; 
       control: ((label: string, type: string, body: Record<string, unknown>) => { if (!connected) return false; controls.push({ label, type, body }); return true; }) as never,
       connected: () => connected,
       laneConversationSupported: () => over.conversation ?? false,
+      laneConversationStreamSupported: () => over.stream ?? false,
     },
     proto: () => "proto" in over ? over.proto : MIN_PROTO,
     now: () => 1000,
@@ -189,6 +190,19 @@ test("a q.lane.conversation is refused as outdated before a send or timer unless
   const current = setup({ conversation: true });
   void current.calls.query("box", "q.lane.conversation", { key: "a" });
   expect(current.controls.map((c) => c.type)).toEqual(["q.lane.conversation"]);
+});
+
+test("a q.lane.conversation carries after, with the held deadline, only to a connection that announced the stream", () => {
+  const plain = setup({ conversation: true });
+  void plain.calls.query("box", "q.lane.conversation", { key: "a", after: 5 }).catch(() => undefined);
+  expect(plain.controls.map((c) => c.body)).toEqual([{ key: "a", qid: "q:1000:1" }]);
+  expect(plain.t.timers.map((t) => t.ms)).toEqual([QUERY_TIMEOUT_MS]);
+
+  const stream = setup({ conversation: true, stream: true });
+  void stream.calls.query("box", "q.lane.conversation", { key: "a", after: 5 }).catch(() => undefined);
+  void stream.calls.query("box", "q.lane.conversation", { key: "a" }).catch(() => undefined);
+  expect(stream.controls.map((c) => c.body)).toEqual([{ key: "a", after: 5, qid: "q:1000:1" }, { key: "a", qid: "q:1000:2" }]);
+  expect(stream.t.timers.map((t) => t.ms)).toEqual([LANE_CONVERSATION_HELD_TIMEOUT_MS, QUERY_TIMEOUT_MS]);
 });
 
 test("an rpc-only lane.send is refused as outdated before a send or timer for a runner older than it, and sent to one that has it", async () => {

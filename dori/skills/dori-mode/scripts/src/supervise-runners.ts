@@ -49,6 +49,7 @@ export const runnerCallsOf = (hub: () => RunnerHubHandle | undefined): RunnerCal
   connected: (label) => hub()?.calls.connected(label) ?? false,
   laneAnswerSupported: (label) => hub()?.calls.laneAnswerSupported(label) ?? false,
   laneConversationSupported: (label) => hub()?.calls.laneConversationSupported(label) ?? false,
+  laneConversationStreamSupported: (label) => hub()?.calls.laneConversationStreamSupported(label) ?? false,
 });
 
 /** What the supervisor's runner side reads and reports through. */
