@@ -107,6 +107,11 @@ export class RelayUplink {
     return this.#state;
   }
 
+  /** The identity sessions are answered with, shared by the host's direct listener so clients see one host. */
+  get identity(): HostIdentity {
+    return this.#identity;
+  }
+
   /** The toodo.dev machine token the uplink proves its link with; `null` (remote access off) takes it down. */
   setToken(token: string | null): void {
     if (token === this.#token) return;

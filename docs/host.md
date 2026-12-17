@@ -94,7 +94,7 @@ To start a temporary server (QA, experiments), give it its own data directory; t
 check stays off on its own:
 
 ```sh
-TOODO_DATA_DIR=/tmp/toodo-qa TOODO_LISTEN=127.0.0.1:0 TOODO_SUPERVISOR=off TOODO_RELAY=off bun host/src/main.ts
+TOODO_DATA_DIR=/tmp/toodo-qa TOODO_LISTEN=127.0.0.1:0 TOODO_SUPERVISOR=off TOODO_RELAY=off TOODO_DIRECT=off bun host/src/main.ts
 ```
 
 When `toodo.service` stops, nothing pings, and healthchecks.io alerts the owner after the

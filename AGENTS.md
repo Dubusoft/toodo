@@ -258,7 +258,8 @@ Layout:
   the relay alone: no tunnel or connector runs on the machine. `host/src/relay/` is the uplink to `relay.toodo.dev` (`docs/relay.md`):
   while remote access is on it keeps the host's relay key in `relay-identity.json`, proves it
   and the toodo.dev link to the relay, and answers each end-to-end session by forwarding its
-  requests to the core's remote port on loopback (`uplink.ts`); `probe.ts` measures a session
+  requests to the core's remote port on loopback (`uplink.ts`), serves the same sessions straight to loopback and LAN
+  peers on `TOODO_DIRECT` (`direct.ts`); `probe.ts` measures a session
   through the relay.
   `src/lib/relay/` is the protocol it, the relay, and clients share: the wire format
   (`wire.ts`), the Noise NX handshake on @noble (`noise.ts`), and sessions (`session.ts`).
