@@ -179,8 +179,8 @@ const hasWindows = (r: QuotaResult): boolean => r.kind === "success" && (r.windo
 /**
  * `lookup` with every Claude account omo has not read within CLI_READ_AFTER_MS replaced by its newest read: the
  * shared cache's when that one is recent enough, else a fresh `claude -p /usage`. An account the CLI cannot read
- * either keeps omo's result when that one has windows (the cache still counts it stale by its age), else becomes
- * unavailable with omo's reason and why the CLI read failed.
+ * either keeps omo's windows when that one has some (the cache still counts it stale by its age) with `reason` saying
+ * why the CLI read failed, else becomes unavailable with omo's reason and why the CLI read failed.
  */
 export const withClaudeCliReads = (lookup: UsageLookup, { accounts, cached, read, now }: ClaudeCliReadsOptions): UsageLookup => async (signal) => {
   const looked = await lookup(signal);
@@ -198,8 +198,8 @@ export const withClaudeCliReads = (lookup: UsageLookup, { accounts, cached, read
     if (!account) return [r, r];
     const got = await read(account, signal);
     if (Array.isArray(got)) return [r, { kind: "success", provider: r.provider, ...(r.account !== undefined ? { account: r.account } : {}), windows: got, reportedAt: now() }];
-    if (hasWindows(r)) return [r, r];
     const why = (got as { failed: string }).failed;
+    if (hasWindows(r)) return [r, { ...r, reason: `cli read: ${why}` }];
     return [r, { kind: "unavailable", provider: r.provider, ...(r.account !== undefined ? { account: r.account } : {}), reason: `${skipReason(r)}; cli read: ${why}` }];
   })));
   const results = looked.results.map((r) => replaced.get(r) ?? r);
