@@ -702,6 +702,18 @@ test("the live judge deps the CLI and the supervisor's tick share check every ma
   expect(report.verdicts).toEqual([{ taskId: 12, verdict: "LAUNCH", reasons: [], machine: "mac-mini" }]);
 });
 
+test("a live quota read that fails is unreadable and names why, so the quota hold carries a reason", async () => {
+  const blocker = join(dir, "not-a-directory");
+  writeFileSync(blocker, "");
+  const config = { ...defaultConfig("/home/test"), stateDir: join(blocker, "state") };
+  const flow = { ops: {}, config, registry: { open: async () => [] }, tunables: { toodoEvents: { url: "http://toodo.test", tokenFile } }, clock: { now: () => T0 } };
+  const live = liveJudgeDeps(flow as unknown as Parameters<typeof liveJudgeDeps>[0], store);
+  const summary = await live.quota();
+  expect(summary.readable).toBe(false);
+  expect(summary.skipped).toHaveLength(1);
+  expect(summary.skipped?.[0]).toStartWith("quota read (");
+});
+
 test("with contracts, marked planned tasks whose launch would refuse a contract ref or a missing lead file are reported on the first judgment", async () => {
   const research = join(dir, "research");
   mkdirSync(research, { recursive: true });

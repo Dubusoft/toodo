@@ -44,7 +44,7 @@ const WEEKLY = /week|7\s*d/i;
 /** A Claude account whose usage could not be read (expired token, failed request, no window), so it is left out. */
 export type ClaudeSkip = { readonly name: string; readonly reason: string };
 
-const skipReason = (r: QuotaResult): string => {
+export const skipReason = (r: QuotaResult): string => {
   if (typeof r.reason === "string") return r.reason;
   if (typeof r.reason === "object" && r.reason !== null) {
     const { type, status } = r.reason as { type?: unknown; status?: unknown };
