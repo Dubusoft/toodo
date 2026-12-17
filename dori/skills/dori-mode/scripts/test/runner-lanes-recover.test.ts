@@ -543,8 +543,8 @@ test("B7: adopt checks the pane's own cwd against allowedRoots (real paths, syml
   expect((await adopt("lane-4", "hc:t4")).result.pane).toBe("hc:t4");
 });
 
-test("send refuses while a question shows when asked to, guarded mode answers sent, and close reads the pane back", async () => {
-  const t = setup();
+test("with RPC off, send respects question guards, guarded mode answers sent, and close reads the pane back", async () => {
+  const t = setup({ sendRpc: false });
   await t.lanes.start(START);
   t.world.panes = [{ pane_id: "hc:t1", agent: "omo", agent_status: "idle" }];
   t.world.screen = QUESTION;

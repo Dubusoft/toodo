@@ -121,14 +121,19 @@ export const agentArgv = (
   return parts.map((part) => part.replaceAll("{prompt}", values.prompt).replaceAll("{model}", values.model).replaceAll("{brief}", values.brief));
 };
 
+/** Index of omo in `argv`'s leading command chain (the parts before its first flag, e.g. `lane-sandbox omo`); -1 when it runs no omo. */
+export const omoCommandIndex = (argv: readonly string[]): number => {
+  const flag = argv.findIndex((part) => part.startsWith("-"));
+  return (flag < 0 ? argv : argv.slice(0, flag)).findIndex((part) => part.split(/[\\/]/).pop()?.replace(/\.(?:exe|cmd)$/i, "") === "omo");
+};
+
 /**
  * `argv` with omo's `--extension <bridge>` (the DAG bridge, omo-dag-bridge.ts) right after omo when its leading command
  * chain (the parts before its first flag, e.g. `lane-sandbox omo`) runs omo (by basename, without `.exe` or `.cmd`); any
  * other argv unchanged.
  */
 export const omoBridgeArgv = (argv: readonly string[], bridge: string): string[] => {
-  const flag = argv.findIndex((part) => part.startsWith("-"));
-  const at = (flag < 0 ? argv : argv.slice(0, flag)).findIndex((part) => part.split(/[\\/]/).pop()?.replace(/\.(?:exe|cmd)$/i, "") === "omo");
+  const at = omoCommandIndex(argv);
   return at < 0 ? [...argv] : [...argv.slice(0, at + 1), "--extension", bridge, ...argv.slice(at + 1)];
 };
 
