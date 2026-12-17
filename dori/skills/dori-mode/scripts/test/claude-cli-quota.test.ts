@@ -88,7 +88,7 @@ test("a CLI read the cache made recently is reused without another CLI run, and 
 
   const failed = await run([old, omoRead("b", NOW - 3_600_000)], { read: async () => ({ failed: "exit 1" }) });
   expect(failed.reads).toEqual(["a", "b"]);
-  expect(failed.looked.results).toEqual([old, omoRead("b", NOW - 3_600_000)]);
+  expect(failed.looked.results).toEqual([{ ...old, reason: "cli read: exit 1" }, { ...omoRead("b", NOW - 3_600_000), reason: "cli read: exit 1" }]);
 });
 
 test("a failed CLI read says why in the reason of an account omo could not read", async () => {
@@ -103,11 +103,11 @@ test("a failed CLI read says why in the reason of an account omo could not read"
   ]);
 });
 
-test("a stale success result stays unchanged after a failed CLI read", async () => {
+test("a stale success result keeps its windows and says why after a failed CLI read", async () => {
   const stale = omoRead("a", NOW - 20 * 60_000);
   const { looked, reads } = await run([stale], { read: async () => ({ failed: "unreadable output" }) });
   expect(reads).toEqual(["a"]);
-  expect(looked.results).toEqual([stale]);
+  expect(looked.results).toEqual([{ ...stale, reason: "cli read: unreadable output" }]);
 });
 
 test("the single unnamed Claude result is the single CLI account; an account omo has no dir for is not read", async () => {
