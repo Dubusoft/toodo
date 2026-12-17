@@ -112,7 +112,9 @@ const toolHeader = "flex min-w-0 items-center gap-1.5 px-2 py-1 text-xs";
  * monospace, marked when it was cut. As in the terminal, a title is the header's main text, cut to one line, and the
  * name a muted label before it; the two share the room the header leaves them, so that a long name leaves a long title
  * at least half of it, on a phone too. Without a title, the name is the main text. A call without output, or with empty
- * output, is the header alone. It is memoized like `Entry`, and the conversation decides its status.
+ * output, is the header alone. Opened, the output runs at its full length, wrapped, in the conversation's own scroll
+ * rather than a scroll of its own; the runner caps a long one and marks it cut. It is memoized like `Entry`, and the
+ * conversation decides its status.
  */
 const ToolCall = memo(function ToolCall({
   name,
@@ -189,7 +191,7 @@ const ToolCall = memo(function ToolCall({
             </summary>
             <pre
               className={cn(
-                "max-h-72 overflow-auto border-t bg-muted px-2 py-1.5 font-mono text-xs whitespace-pre-wrap wrap-anywhere last:rounded-b-md",
+                "border-t bg-muted px-2 py-1.5 font-mono text-xs whitespace-pre-wrap wrap-anywhere last:rounded-b-md",
                 edge,
               )}
             >
