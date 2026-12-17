@@ -121,6 +121,13 @@ async function openModels(machine: string) {
   return within(card).findByRole("list", { name: `AI model categories on ${machine}` });
 }
 
+/** Opens the Sign in menu under the AI sign-ins of `machine`, which offers the providers not signed in there. */
+async function openSignInMenu(machine: string) {
+  const name = `Sign in to an AI provider on ${machine}`;
+  fireEvent.click(await screen.findByRole("button", { name }));
+  return screen.findByRole("menu", { name });
+}
+
 function openOptions(picker: HTMLElement) {
   if (picker.getAttribute("aria-expanded") !== "true") fireEvent.click(picker);
   return document.getElementById(picker.getAttribute("aria-controls")!)!;
@@ -197,49 +204,53 @@ describe("MachinesPanel", () => {
     expect(within(row).getByRole("button", { name: "Sign in to Anthropic Subscription (Claude Pro/Max) again" })).toBeInTheDocument();
   });
 
-  it("lists the providers omo reports with their sign-ins, says why one cannot be signed in here, and starts a sign-in or a key", async () => {
+  it("lists only the providers signed in on a computer, and offers the others in its Sign in menu, saying why one cannot be signed in here", async () => {
     const posted = serve([{ ...host, tools: { hc: "0.1.22", omo: "5.1.84" }, accounts }]);
     renderPanel();
 
     const signedIn = await screen.findByRole("list", { name: "AI provider sign-ins on This server" });
-    expect(screen.getByText("All AI providers (5)").closest("details")).not.toHaveAttribute("open");
+    expect(within(signedIn).getAllByRole("listitem").map((row) => row.getAttribute("aria-label"))).toEqual([
+      "Anthropic Subscription (Claude Pro/Max) (Sign-in)", "OpenRouter (API key)",
+    ]);
     const claudeRow = within(signedIn).getByRole("listitem", { name: "Anthropic Subscription (Claude Pro/Max) (Sign-in)" });
     expect(within(claudeRow).getByText("Signed in (2 accounts)")).toBeInTheDocument();
     expect(within(claudeRow).getByRole("button", { name: "Sign in to Anthropic Subscription (Claude Pro/Max) again" })).toBeInTheDocument();
     const openrouter = within(signedIn).getByRole("listitem", { name: "OpenRouter (API key)" });
     expect(within(openrouter).getByText("Set by OPENROUTER_API_KEY")).toBeInTheDocument();
 
-    const others = screen.getByRole("list", { name: "Other providers on This server" });
-    expect(within(others).getAllByRole("listitem")).toHaveLength(2);
-    const copilot = within(others).getByRole("listitem", { name: "GitHub Copilot (Sign-in)" });
-    expect(within(copilot).getByText(/without the code to enter there/)).toBeInTheDocument();
-    expect(within(copilot).queryByRole("button")).not.toBeInTheDocument();
-    // The providers signed in with an API key are folded on their own.
-    const keys = screen.getByRole("list", { name: "API key providers on This server" });
-    expect(within(keys).getAllByRole("listitem")).toHaveLength(1);
-    expect(screen.getByText("API keys (1)").closest("details")).not.toHaveAttribute("open");
-    const claudeKey = within(keys).getByRole("listitem", { name: "Anthropic Subscription (Claude Pro/Max) (API key)" });
-    expect(within(claudeKey).getByRole("button", { name: "Enter an API key for Anthropic Subscription (Claude Pro/Max)" })).toHaveTextContent("Enter key");
-    expect(within(claudeKey).getByText(/a key replaces this provider's sign-in/)).toBeInTheDocument();
+    // The sign-ins first, then the API keys; a provider in both is told apart by what its row starts.
+    const menu = await openSignInMenu("This server");
+    const signIns = within(menu).getByRole("group", { name: "Sign in with an account" });
+    expect(within(signIns).getAllByRole("menuitem").map((item) => item.getAttribute("aria-label"))).toEqual([
+      "Sign in to ChatGPT Subscription (Plus/Pro)", "Sign in to GitHub Copilot",
+    ]);
+    const copilot = within(signIns).getByRole("menuitem", { name: "Sign in to GitHub Copilot" });
+    expect(copilot).toHaveAttribute("aria-disabled", "true");
+    expect(copilot).toHaveTextContent(/the code to enter does not reach here/);
+    const keys = within(menu).getByRole("group", { name: "Enter an API key" });
+    expect(within(keys).getAllByRole("menuitem").map((item) => item.getAttribute("aria-label"))).toEqual([
+      "Enter an API key for Anthropic Subscription (Claude Pro/Max)",
+    ]);
+    const claudeKey = within(keys).getByRole("menuitem", { name: "Enter an API key for Anthropic Subscription (Claude Pro/Max)" });
+    expect(claudeKey).toHaveTextContent(/Replaces this provider's sign-in/);
 
-    fireEvent.click(within(others).getByRole("button", { name: "Sign in to ChatGPT Subscription (Plus/Pro)" }));
-    fireEvent.click(within(claudeKey).getByRole("button", { name: "Enter an API key for Anthropic Subscription (Claude Pro/Max)" }));
-    await vi.waitFor(() => expect(posted).toEqual([
-      { op: "login", machine: "local", provider: "chatgpt-subscription", authType: "oauth" },
-      { op: "login", machine: "local", provider: "anthropic-subscription", authType: "api_key" },
-    ]));
+    fireEvent.click(copilot);
+    fireEvent.click(claudeKey);
+    await vi.waitFor(() => expect(posted).toEqual([{ op: "login", machine: "local", provider: "anthropic-subscription", authType: "api_key" }]));
+    expect(await screen.findByRole("dialog", { name: "AI sign-ins" })).toBeInTheDocument();
   });
 
-  it("shows the sign-in a provider's button starts in a dialog over the list, and continues a running one from its row", async () => {
+  it("shows the sign-in a provider chosen in the Sign in menu starts in a dialog over the list", async () => {
     const chatgpt = { id: "chatgpt-subscription", name: "ChatGPT Subscription (Plus/Pro)", authType: "oauth" } as const;
     const started: MachineJob = { ...login, id: "job-4", provider: chatgpt, signIn: { url: null, ask: null, options: null, secret: false } };
     const posted = serve([{ ...host, tools: { hc: "0.1.22", omo: "5.1.84" }, accounts }], [], undefined, started);
     renderPanel();
 
-    const others = await screen.findByRole("list", { name: "Other providers on This server" });
-    const button = within(others).getByRole("button", { name: "Sign in to ChatGPT Subscription (Plus/Pro)" });
-    expect(button).toHaveTextContent(/^Sign in$/);
-    fireEvent.click(button);
+    const trigger = await screen.findByRole("button", { name: "Sign in to an AI provider on This server" });
+    expect(trigger).toHaveTextContent(/^Sign in$/);
+    fireEvent.click(trigger);
+    const menu = await screen.findByRole("menu", { name: "Sign in to an AI provider on This server" });
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Sign in to ChatGPT Subscription (Plus/Pro)" }));
     const dialog = await screen.findByRole("dialog", { name: "AI sign-ins" });
     expect(posted).toEqual([{ op: "login", machine: "local", provider: "chatgpt-subscription", authType: "oauth" }]);
     expect(within(dialog).getByText("Preparing the sign-in...")).toHaveAttribute("role", "status");
@@ -260,6 +271,19 @@ describe("MachinesPanel", () => {
     expect(within(dialog).getByRole("form", { name: "Finish the sign-in" })).toBeInTheDocument();
   });
 
+  it("keeps a provider that is not signed in on the list while its sign-in runs, so its row opens that sign-in again", async () => {
+    const chatgpt = { id: "chatgpt-subscription", name: "ChatGPT Subscription (Plus/Pro)", authType: "oauth" } as const;
+    serve([{ ...host, tools: { hc: "0.1.22", omo: "5.1.84" }, accounts }], [{ ...login, provider: chatgpt }]);
+    renderPanel();
+
+    const signedIn = await screen.findByRole("list", { name: "AI provider sign-ins on This server" });
+    const row = within(signedIn).getByRole("listitem", { name: "ChatGPT Subscription (Plus/Pro) (Sign-in)" });
+    expect(within(row).getByText("Not signed in")).toBeInTheDocument();
+    fireEvent.click(within(row).getByRole("button", { name: "Continue the sign-in to ChatGPT Subscription (Plus/Pro)" }));
+    const dialog = await screen.findByRole("dialog", { name: "AI sign-ins" });
+    expect(within(dialog).getByRole("listitem", { name: "ChatGPT Subscription (Plus/Pro) sign-in" })).toBeInTheDocument();
+  });
+
   it("shows a running sign-in's page and sends the code pasted from it, with its log", async () => {
     const posted = serve([{ ...host, tools: { hc: "0.1.22", omo: "5.1.84" }, accounts }], [login]);
     renderPanel();
@@ -268,7 +292,7 @@ describe("MachinesPanel", () => {
     expect(within(job).getByRole("link", { name: "Open the sign-in page" })).toHaveAttribute("href", "https://claude.com/cai/oauth/authorize?code=true");
     expect(within(job).getByLabelText("Log of Anthropic Subscription (Claude Pro/Max) sign-in")).toHaveTextContent("Sign-in page: https://claude.com/cai/oauth/authorize");
     expect(within(job).getByRole("button", { name: "Stop" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Sign in to ChatGPT Subscription (Plus/Pro)" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("button", { name: "Sign in to an AI provider on This server" })).toHaveAttribute("aria-disabled", "true");
     const form = within(job).getByRole("form", { name: "Finish the sign-in" });
     expect(within(form).getByRole("button", { name: "Send" })).toHaveAttribute("aria-disabled", "true");
     const field = within(form).getByLabelText("Paste the code Anthropic shows after you sign in:");
@@ -354,18 +378,26 @@ describe("MachinesPanel", () => {
     within(outside).getByText("Technical details").closest("details")!.remove();
     expect(within(outside).queryAllByText(/\b(hc|omo|gh)\b/)).toEqual([]);
     expect(within(outside).queryByText("AI sign-ins")).not.toBeInTheDocument();
-    expect(within(outside).getByText("All AI providers (2)").closest("details")).not.toHaveAttribute("open");
+    // Both providers omo lists are signed in: the list shows them, and no Sign in button is left.
+    const list = within(server).getByRole("list", { name: "AI provider sign-ins on This server" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(server).queryByRole("button", { name: "Sign in to an AI provider on This server" })).not.toBeInTheDocument();
   });
 
-  it("opens the list of AI providers on a computer where none is signed in", async () => {
-    serve([{ ...host, tools: { hc: "0.1.22", omo: "5.1.84" }, accounts: accounts.filter((a) => !a.configured) }]);
+  it("asks for a sign-in on a computer where none is signed in, and starts one from the Sign in menu", async () => {
+    const posted = serve([{ ...host, tools: { hc: "0.1.22", omo: "5.1.84" }, accounts: accounts.filter((a) => !a.configured) }]);
     renderPanel();
 
     const server = await screen.findByRole("listitem", { name: "Work computer This server" });
+    expect(within(server).getByText("AI sign-ins")).toBeInTheDocument();
     expect(within(server).getByText(/No AI account is signed in on this computer yet/)).toBeInTheDocument();
-    expect(within(server).getByText("All AI providers (3)").closest("details")).toHaveAttribute("open");
-    // The sign-ins are in the open; the API keys stay folded.
-    expect(within(server).getByText("API keys (1)").closest("details")).not.toHaveAttribute("open");
+    expect(within(server).queryByRole("list", { name: "AI provider sign-ins on This server" })).not.toBeInTheDocument();
+    const menu = await openSignInMenu("This server");
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.getAttribute("aria-label"))).toEqual([
+      "Sign in to ChatGPT Subscription (Plus/Pro)", "Sign in to GitHub Copilot", "Enter an API key for Anthropic Subscription (Claude Pro/Max)",
+    ]);
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Sign in to ChatGPT Subscription (Plus/Pro)" }));
+    await vi.waitFor(() => expect(posted).toEqual([{ op: "login", machine: "local", provider: "chatgpt-subscription", authType: "oauth" }]));
   });
 
   it("asks for a computer's AI models by category only once they are opened, the built-in categories first", async () => {

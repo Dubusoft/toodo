@@ -654,11 +654,18 @@ export const settings: Partial<Messages["settings"]> = {
     accounts: "AI 로그인",
     accountsOf: (machine: string) => `${machine}의 AI 프로바이더 로그인`,
     noneSignedIn:
-      "이 컴퓨터에는 로그인한 AI 계정이 아직 없습니다. 하나 이상 로그인해야 에이전트가 일할 수 있습니다. Claude Pro/Max나 ChatGPT Plus/Pro처럼 이미 쓰는 구독으로 로그인하세요.",
-    allProviders: (count: number) => `전체 AI 프로바이더 (${count})`,
-    otherProvidersOf: (machine: string) => `${machine}의 다른 프로바이더`,
-    apiKeys: (count: number) => `API 키 (${count})`,
-    apiKeysOf: (machine: string) => `${machine}의 API 키 프로바이더`,
+      "이 컴퓨터에는 로그인한 AI 계정이 아직 없어 에이전트가 여기서 일할 수 없습니다. Claude Pro/Max나 ChatGPT Plus/Pro처럼 이미 쓰는 구독으로 로그인하세요.",
+    signInMenu: {
+      button: "로그인",
+      label: (machine: string) => `${machine}에서 AI 프로바이더 로그인`,
+      signIns: "계정으로 로그인",
+      apiKeys: "API 키 입력",
+      keyReplacesOAuth: "이 프로바이더의 로그인을 대신합니다(먼저 백업합니다).",
+      blocked: {
+        "device-code-hidden": "그 컴퓨터에서 로그인하세요. 입력할 코드가 여기로 오지 않습니다.",
+        "browser-only": "그 컴퓨터에서 로그인하세요. 그 컴퓨터의 브라우저로만 돌아옵니다.",
+      },
+    },
     authTypes: { oauth: "로그인", api_key: "API 키" },
     signedIn: (accounts: number | null) => (accounts !== null && accounts > 1 ? `로그인됨 (계정 ${accounts}개)` : "로그인됨"),
     fromEnvironment: (name: string | null) => (name ? `${name}로 설정됨` : "환경 변수로 설정됨"),

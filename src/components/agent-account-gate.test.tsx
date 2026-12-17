@@ -89,22 +89,26 @@ describe("AgentAccountGate", () => {
     {
       case: "no AI account is signed in",
       accounts: [claude, chatgpt],
-      button: "Sign in to ChatGPT Subscription (Plus/Pro)",
+      // The providers that are not signed in are offered in the Sign in menu.
+      press: [
+        { role: "button", name: "Sign in to an AI provider on This server" },
+        { role: "menuitem", name: "Sign in to ChatGPT Subscription (Plus/Pro)" },
+      ],
       provider: "chatgpt-subscription",
     },
     {
       case: "every AI account signed in must sign in again",
       accounts: [expired(claude), chatgpt],
-      button: "Sign in to Anthropic Subscription (Claude Pro/Max) again",
+      press: [{ role: "button", name: "Sign in to Anthropic Subscription (Claude Pro/Max) again" }],
       provider: "anthropic-subscription",
     },
-  ])("says Dori cannot start when $case on the server, and starts a sign-in there", async ({ accounts, button, provider }) => {
+  ])("says Dori cannot start when $case on the server, and starts a sign-in there", async ({ accounts, press, provider }) => {
     const server = serve([host(accounts), runner]);
     renderGate();
 
     const gate = await screen.findByRole("region", { name: TITLE });
     expect(gate).toHaveTextContent("Dori's lead and lanes cannot start until an AI account is signed in on this server.");
-    fireEvent.click(within(gate).getByRole("button", { name: button }));
+    for (const { role, name } of press) fireEvent.click(await screen.findByRole(role, { name }));
     await waitFor(() => expect(server.posted).toEqual([{ op: "login", machine: "local", provider, authType: "oauth" }]));
     // What the sign-in asks shows over the conversation, where its button was pressed.
     const dialog = await screen.findByRole("dialog", { name: "AI sign-ins" });
@@ -132,7 +136,7 @@ describe("AgentAccountGate", () => {
     const gate = await screen.findByRole("region", { name: TITLE });
     const job = within(gate).getByRole("listitem", { name: "Anthropic Subscription (Claude Pro/Max) sign-in" });
     expect(within(job).getByRole("link", { name: "Open the sign-in page" })).toHaveAttribute("href", "https://claude.com/cai/oauth/authorize?code=true");
-    expect(within(gate).getByRole("button", { name: "Sign in to ChatGPT Subscription (Plus/Pro)" })).toHaveAttribute("aria-disabled", "true");
+    expect(within(gate).getByRole("button", { name: "Sign in to an AI provider on This server" })).toHaveAttribute("aria-disabled", "true");
     fireEvent.change(within(job).getByLabelText("Paste the code Anthropic shows after you sign in:"), { target: { value: "abc#def" } });
     server.machines = [host([signedIn(claude), chatgpt])];
     server.jobs = [{ ...signIn, state: "succeeded", endedAt: 2, signIn: null }];
