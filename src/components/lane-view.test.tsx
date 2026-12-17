@@ -1106,7 +1106,7 @@ describe("LaneView workflow and subagents", () => {
     expect(localStorage.getItem("toodo-lane-maximized")).toBe("terminal");
   });
 
-  it("on a phone shows the terminal or, once chosen, the workflow, one at a time and with nothing to maximize", async () => {
+  it("on a phone shows the conversation or, once chosen, the workflow, one at a time and with nothing to maximize", async () => {
     localStorage.setItem("toodo-server-token", "secret");
     phoneWindow();
     serveStatus(reporting(lastWorkflow));
@@ -1115,7 +1115,7 @@ describe("LaneView workflow and subagents", () => {
     const lane = within(screen.getByRole("region", { name: "Lane ap-7-1" }));
     const workflow = await lane.findByRole("radio", { name: "Workflow" });
     const terminal = lane.getByLabelText("Recent screen of ap-7-1");
-    expect(within(lane.getByRole("radiogroup", { name: "Panel to show" })).getByRole("radio", { name: "Terminal" })).toBeChecked();
+    expect(within(lane.getByRole("radiogroup", { name: "Panel to show" })).getByRole("radio", { name: "Conversation" })).toBeChecked();
     await showTerminal();
     expect(terminal).toBeVisible();
     expect(lane.queryByRole("heading", { name: "Workflow" })).toBeNull();
