@@ -708,11 +708,11 @@ function TerminalOrConversation({
  * With a workflow to show beside the terminal, either panel can take the room of both. On a wide window
  * each panel's heading offers to maximize it and to restore both (`PanelControl`: a button at the heading's end, or a
  * double-click on it), and the panel maximized is kept in this browser (`toodo-lane-maximized`). On a narrow window
- * (`useNarrow`) a switch above them shows one panel at a time, at the view's full height: the terminal, unless the
- * workflow was chosen last in this browser (`toodo-lane-narrow-panel`). A workflow that takes the room fills it
- * (`LaneDag`'s `fill`). The terminal, while it does not show, stays mounted, hidden, so that its watch and any control
- * of it go on; the workflow is drawn only while it shows, as a graph laid out with no room would have to fit itself to
- * the room all over again once it shows.
+ * (`useNarrow`) a switch above them shows one panel at a time, at the view's full height: the lane's conversation
+ * (its terminal once the lane is closed), unless the workflow was chosen last in this browser
+ * (`toodo-lane-narrow-panel`). A workflow that takes the room fills it (`LaneDag`'s `fill`). The terminal, while it
+ * does not show, stays mounted, hidden, so that its watch and any control of it go on; the workflow is drawn only while
+ * it shows, as a graph laid out with no room would have to fit itself to the room all over again once it shows.
  */
 export function LaneView({
   laneKey,
@@ -858,7 +858,7 @@ export function LaneView({
           onChange={showNarrow}
         >
           <SegmentedControlItem value="workflow" label={dag.runs.length > 0 ? t.dag.title : t.subagents.title} />
-          <SegmentedControlItem value="terminal" label={t.terminal} />
+          <SegmentedControlItem value="terminal" label={status === "closed" ? t.terminal : t.conversation.title} />
         </SegmentedControl>
       )}
       {twoPanels && alone !== "terminal" && (
