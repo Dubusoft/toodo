@@ -190,10 +190,12 @@ export const queryLaneConversation = async (
   // Only a supervisor that streams sends `after`, and only it accepts `version` and `live` in the answer: an older
   // one refuses keys it does not know. Take the cursor before reading so a change during the read still wakes the
   // next poll. Likewise only one that asks (`toolStatus`) accepts `failed` on a tool entry; the failed call ids mark
-  // entries and never go into the answer themselves.
+  // entries and never go into the answer themselves. Tool entries carry titles only for one that asks (`toolTitle`).
   const snapshot = body.after === undefined ? undefined : await deps.omoWatch?.wait(hit.id, body.after).catch(() => undefined);
   const failed = body.toolStatus === true ? snapshot?.failed : undefined;
-  const conversation = await omoThreadRead(deps.run, { session: hit.id, cwd, ...(failed ? { failed } : {}) });
+  const conversation = await omoThreadRead(deps.run, {
+    session: hit.id, cwd, ...(failed ? { failed } : {}), ...(body.toolTitle === true ? { titles: true } : {}),
+  });
   if (!snapshot) return conversation;
   return { ...conversation, version: snapshot.version, ...(snapshot.live !== undefined ? { live: snapshot.live } : {}) };
 };

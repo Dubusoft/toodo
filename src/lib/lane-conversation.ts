@@ -6,9 +6,11 @@
 // session (`version`, `live`) drops its subscription after a minute without readers.
 //
 // The runner sanitizes on its own host, so nothing else ever crosses the wire: the entries hold the user and
-// assistant text and, for each tool call, the tool's name and its output, never a tool call's arguments or the
-// assistant's thinking. `omo thread read` numbers items within the window it returns, so an entry's `id` is a hash of
-// its content instead, and the app merges overlapping windows by it.
+// assistant text and, for each tool call, the tool's name, a one-line title the runner picks from the call's
+// descriptive arguments (the line a terminal shows for it, such as a step's summary, a file's path, or a command), and
+// its output; never the rest of a tool call's arguments, such as code or file contents, nor the assistant's thinking.
+// `omo thread read` numbers items within the window it returns, so an entry's `id` is a hash of its content instead,
+// and the app merges overlapping windows by it.
 // Types and constants only: the server, the host, the web app, and the supervisor in `dori/` all import this file.
 
 /** The route of lane `key`'s conversation. */
@@ -25,6 +27,8 @@ export const LANE_CONVERSATION_IDLE_POLL_MS = 7_000;
 
 /** The longest text one entry carries, in characters; a longer one is cut and marked `truncated`. */
 export const LANE_CONVERSATION_TEXT_MAX = 8_000;
+/** The longest title one tool entry carries, in characters; a longer one is cut. */
+export const LANE_CONVERSATION_TITLE_MAX = 200;
 /** The longest tool output one entry carries, in characters; a longer one is cut and marked `truncated`. */
 export const LANE_CONVERSATION_OUTPUT_MAX = 4_000;
 /** The most entries one answer carries: the newest. */
@@ -36,6 +40,8 @@ export const LANE_CONVERSATION_MAX_ENTRIES = 200;
  * - `user`: a message the lane received (its brief, the lead's and the owner's messages).
  * - `assistant`: the text blocks of one assistant message, joined; a message with only thinking or tool calls has none.
  * - `tool`: one tool call, by its name, with the output of the tool result that answered it (`null` until it came).
+ *   `title` is the call's one line, up to LANE_CONVERSATION_TITLE_MAX characters, which only a runner that announced
+ *   titles sends, and only to a supervisor that asked (`toolTitle`); a call without one shows by its name alone.
  *   `failed` marks a result the tool reported as an error. Only a runner that watched the session live when the call
  *   ended knows it, and it sends it only to a supervisor that asked (`toolStatus`), so a call without it may still have
  *   failed.
@@ -47,6 +53,7 @@ export type LaneConversationEntry =
       readonly kind: "tool";
       readonly id: string;
       readonly name: string;
+      readonly title?: string;
       readonly output: string | null;
       readonly truncated?: true;
       readonly failed?: true;

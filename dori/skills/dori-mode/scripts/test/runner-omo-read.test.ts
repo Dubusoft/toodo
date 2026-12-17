@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 
 import {
-  LANE_CONVERSATION_MAX_ENTRIES, LANE_CONVERSATION_OUTPUT_MAX, LANE_CONVERSATION_TEXT_MAX,
+  LANE_CONVERSATION_MAX_ENTRIES, LANE_CONVERSATION_OUTPUT_MAX, LANE_CONVERSATION_TEXT_MAX, LANE_CONVERSATION_TITLE_MAX,
 } from "../../../../../src/lib/lane-conversation.ts";
 import type { Ran, RunOptions } from "../src/run.ts";
 import { CONVERSATION_MAX_BYTES, OMO_READ_MAX_BYTES, OMO_READ_TIMEOUT_MS, type OmoItem, omoThreadRead, sanitizeConversation } from "../src/runner/omo-read.ts";
@@ -92,6 +92,30 @@ test("a tool entry is marked failed only when its call's id is in the failed set
   const plain = sanitizeConversation(items, false, null);
   expect(plain.entries.map((e) => e.id)).toEqual(result.entries.map((e) => e.id));
   expect(plain.entries.some((e) => e.kind === "tool" && e.failed)).toBe(false);
+});
+
+test("a tool entry carries a one-line title from its call's descriptive arguments only when asked", () => {
+  const titled = (name: string, args: object) => ({ type: "toolCall", id: name, name, arguments: args });
+  const items = [assistant(
+    titled("eval", { code: `print("${SECRET_ARGUMENT}")`, summary: "Reading\n  the   files " }),
+    titled("todo", { op: "done", task: "Ship it" }),
+    titled("todo", { op: "view" }),
+    titled("read", { path: "/repo/src/a.ts", offset: 3 }),
+    titled("edit", { file_path: "/elsewhere/b.ts", summary: "  " }),
+    titled("bash", { command: "x".repeat(LANE_CONVERSATION_TITLE_MAX + 10) }),
+    titled("ask", { questions: [SECRET_ARGUMENT] }),
+    { type: "toolCall", id: "bare", name: "bare" },
+  ), tool("files")];
+  const result = sanitizeConversation(items, false, null, new Set(), { cwd: "/repo" });
+  expect(result.entries.map((e) => e.kind === "tool" ? e.title : e.kind)).toEqual([
+    "Reading the files", "done Ship it", "view", "src/a.ts", "/elsewhere/b.ts", "x".repeat(LANE_CONVERSATION_TITLE_MAX),
+    undefined, undefined,
+  ]);
+  expect(result.entries[0]).toMatchObject({ title: "Reading the files", output: "files" });
+  expect(JSON.stringify(result)).not.toContain(SECRET_ARGUMENT);
+  const plain = sanitizeConversation(items, false, null);
+  expect(plain.entries.map((e) => e.id)).toEqual(result.entries.map((e) => e.id));
+  expect(JSON.stringify(plain)).not.toContain("title");
 });
 
 test("long text and outputs are cut and marked truncated, and only the newest entries are kept", () => {
@@ -215,4 +239,9 @@ test("q.lane.conversation reads the lane's own omo session in its cwd, and says 
   expect(quiet.entries[0]).not.toHaveProperty("failed");
   expect(Object.keys(quiet).sort()).toEqual(["entries", "more", "state", "version"]);
   expect(JSON.stringify([asked, quiet])).not.toContain("call-bash");
+
+  // Likewise only one that asks for titles gets them.
+  const titled = await queryLaneConversation({ ...deps, omoWatch: watching }, { key: "lane-a", toolTitle: true });
+  expect(titled.entries[0]).toMatchObject({ name: "bash", title: `run ${SECRET_ARGUMENT}` });
+  expect(quiet.entries[0]).not.toHaveProperty("title");
 });

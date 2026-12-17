@@ -107,17 +107,22 @@ const toolCard = "min-w-0 rounded-md border bg-card";
 const toolHeader = "flex min-w-0 items-center gap-1.5 px-2 py-1 text-xs";
 
 /**
- * One tool call of the lane's agent as a card: a header with its status's icon, the tool's name, and the status's name,
- * and the call's output folded under the header in monospace, marked when it was cut. A call without output, or with
- * empty output, is the header alone. It is memoized like `Entry`, and the conversation decides its status.
+ * One tool call of the lane's agent as a card: a header with its status's icon, the tool's name, the call's one line
+ * (`title`) when the runner sent one, and the status's name, and the call's output folded under the header in
+ * monospace, marked when it was cut. As in the terminal, a title is the header's main text, cut to one line, and the
+ * name a muted label before it; the two share the room the header leaves them, so that a long name leaves a long title
+ * at least half of it, on a phone too. Without a title, the name is the main text. A call without output, or with empty
+ * output, is the header alone. It is memoized like `Entry`, and the conversation decides its status.
  */
 const ToolCall = memo(function ToolCall({
   name,
+  title,
   output,
   truncated,
   status,
 }: {
   name: string;
+  title: string | undefined;
   output: string | null;
   truncated: boolean;
   status: ToolStatus;
@@ -131,15 +136,29 @@ const ToolCall = memo(function ToolCall({
     "no-result": t.toolNoResult,
   }[status];
   const foldable = output !== null && output !== "";
+  const label = (
+    <span title={name} className={cn("min-w-0 truncate font-mono", title && "text-muted-foreground")}>
+      {name}
+    </span>
+  );
   // A flex row draws no space between its parts; the spaces keep the words apart where the header is read as one text,
-  // as a screen reader reads it: the tool's name, then its status.
+  // as a screen reader reads it: the tool's name, its title, then its status.
   const header = (
     <>
       <Icon aria-hidden className={cn("size-3.5 shrink-0", tone, status === "running" && "motion-safe:animate-spin")} />
       <span className="sr-only">{t.tool} </span>
-      <span title={name} className="min-w-0 truncate font-mono">
-        {name}
-      </span>
+      {title ? (
+        // Columns of `minmax(0, max-content)` share the room: each part gets all it needs while the other leaves it
+        // enough, and else an equal share.
+        <span className="grid min-w-0 grid-cols-[minmax(0,max-content)_minmax(0,max-content)] items-center gap-1.5">
+          {label}{" "}
+          <span title={title} className="min-w-0 truncate">
+            {title}
+          </span>
+        </span>
+      ) : (
+        label
+      )}
       {foldable && (
         <ChevronRight aria-hidden className="size-3 shrink-0 text-muted-foreground transition-transform group-open:rotate-90" />
       )}
@@ -226,6 +245,24 @@ function LiveMessage({ text }: { text: string }) {
             <Markdown source={text} className="text-inherit" />
           </Suspense>
         </div>
+      </ChatMessageBubble>
+    </ChatMessage>
+  );
+}
+
+/**
+ * The line that says the lane's session works while nothing else on screen does, as the terminal says it. It is
+ * boxed as a tool call's header is, so that its icon lines up with those of the calls.
+ */
+function WorkingLine() {
+  const t = useMessages().details.lane.conversation;
+  return (
+    <ChatMessage sender="assistant">
+      <ChatMessageBubble variant="ghost" width="100%">
+        <p role="status" className={cn(toolHeader, "border border-transparent text-muted-foreground")}>
+          <LoaderCircle aria-hidden className="size-3.5 shrink-0 motion-safe:animate-spin" />
+          {t.working}
+        </p>
       </ChatMessageBubble>
     </ChatMessage>
   );
@@ -416,10 +453,12 @@ function Composer({
 
 /**
  * Lane `laneKey`'s conversation, and a composer to message the lane (`Composer`): the messages the lane received as
- * bubbles on the right, its agent's text as Markdown on the left, and each tool call its agent made as a card saying
- * whether it runs, is done, failed, or got no result, whose output unfolds under it. A call runs while its result has
- * not come, the session works, and no message came after it. Only a runner that watches the session live says that a
- * call failed: read otherwise, it shows as done.
+ * bubbles on the right, its agent's text as Markdown on the left, and each tool call its agent made as a card with the
+ * call's one line (`title`) when the runner sent one, as the terminal shows it, saying whether the call runs, is done,
+ * failed, or got no result, whose output unfolds under it. A call runs while its result has not come, the session
+ * works, and no message came after it. Only a runner that watches the session live says that a call failed: read
+ * otherwise, it shows as done. While the session works and nothing else on screen says so (no call runs, no message is
+ * being written, and no prompt waits on the owner), a line after the entries says that it works, as the terminal does.
  * Mounted only while its tab shows, it reads the conversation while the page shows (`document.visibilityState`). While
  * the runner watches the session, a window carries its `version`, and the next read asks for what comes after it at
  * once: the runner holds that read until the conversation changes, and the message being written (`live`) shows after
@@ -427,7 +466,7 @@ function Composer({
  * `LANE_CONVERSATION_WORKING_POLL_MS` while the lane works (`working`), else every `LANE_CONVERSATION_IDLE_POLL_MS`.
  * Leaving the tab aborts a held read.
  * Each window read is merged into what it showed (`mergeEntries`), so the entries the window moved past stay. While it
- * is scrolled to its end it follows new entries; scrolled up, it stays where it is.
+ * is scrolled to its end it follows new entries and that line; scrolled up, it stays where it is.
  * A runner that cannot read conversations, or a read that failed, says so in place of the entries, or under the
  * entries already shown.
  * A text the owner sent shows as theirs after the entries until the lane's copy of it shows among the entries that came
@@ -499,6 +538,15 @@ export function LaneConversation({
   // The session works as the runner last read it, or, when the runner did not say, as the lane does.
   const works = latest === null || latest.state === null ? working : latest.state === "running";
   const lastMessage = entries.reduce((last, entry, index) => (entry.kind === "tool" ? last : index), -1);
+  // Whether the session still works on the call at `index`, should it have no result (`toolStatus`).
+  const awaited = (index: number) => works && index > lastMessage;
+  // The session works and nothing on screen says so, as while its agent thinks between calls: no call runs, no message
+  // is being written, and no prompt waits on the owner. A line after the entries says so then, as the terminal does.
+  const quiet =
+    works &&
+    !asking &&
+    live === undefined &&
+    !entries.some((entry, index) => entry.kind === "tool" && toolStatus(entry, awaited(index)) === "running");
   const refusal = read.data?.ok === false ? read.data : null;
   // The newest read decides: a failure after a refusal, or a refusal after a failure, replaces it.
   const unsupported = !read.isError && refusal?.code === "unsupported";
@@ -516,7 +564,7 @@ export function LaneConversation({
   useLayoutEffect(() => {
     const element = scroller.current;
     if (element !== null && atEnd.current) element.scrollTop = element.scrollHeight;
-  }, [newest, live, sent.length]);
+  }, [newest, live, sent.length, quiet]);
   const showSent = (message: Omit<Sent, "key">) => {
     // It follows to the text the owner sent, as the chat does, and reads the lane's copy of it at once.
     atEnd.current = true;
@@ -548,9 +596,10 @@ export function LaneConversation({
                   <ToolCall
                     key={entry.id}
                     name={entry.name}
+                    title={entry.title}
                     output={entry.output}
                     truncated={entry.truncated === true}
-                    status={toolStatus(entry, works && index > lastMessage)}
+                    status={toolStatus(entry, awaited(index))}
                   />
                 ) : (
                   <Entry key={entry.id} entry={entry} />
@@ -560,6 +609,7 @@ export function LaneConversation({
                 <SentMessage key={message.key} text={message.text} unconfirmed={message.unconfirmed} />
               ))}
               {live !== undefined && <LiveMessage text={live} />}
+              {quiet && <WorkingLine />}
             </ChatMessageList>
           </div>
         ) : (

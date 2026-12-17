@@ -240,6 +240,8 @@ export const details = {
       toolNoResult: "No result",
       emptyOutput: "No output",
       outputTruncated: "Output truncated",
+      // After the entries while the lane's session works with no call running and no message being written.
+      working: "Working…",
       message: (key: string) => `Message to ${key}`,
       placeholder: "Message the lane",
       send: "Send",

@@ -13,7 +13,7 @@ const fakeTimers = () => {
   return { api, timers, fire: (i = 0) => { const t = timers.filter((x) => x.live)[i]!; t.live = false; t.fn(); } };
 };
 
-const setup = (over: { connected?: boolean; proto?: number; lowRefusal?: Error; attemptFailure?: Error; conversation?: boolean; stream?: boolean; toolStatus?: boolean } = {}) => {
+const setup = (over: { connected?: boolean; proto?: number; lowRefusal?: Error; attemptFailure?: Error; conversation?: boolean; stream?: boolean; toolStatus?: boolean; toolTitle?: boolean } = {}) => {
   const sent: { label: string; type: string; body: Record<string, unknown> }[] = [];
   const controls: { label: string; type: string; body: Record<string, unknown> }[] = [];
   const logs: string[] = [];
@@ -28,6 +28,7 @@ const setup = (over: { connected?: boolean; proto?: number; lowRefusal?: Error; 
       laneConversationSupported: () => over.conversation ?? false,
       laneConversationStreamSupported: () => over.stream ?? false,
       laneConversationToolStatusSupported: () => over.toolStatus ?? false,
+      laneConversationToolTitleSupported: () => over.toolTitle ?? false,
     },
     proto: () => "proto" in over ? over.proto : MIN_PROTO,
     now: () => 1000,
@@ -214,6 +215,17 @@ test("a q.lane.conversation asks for tool statuses only of a connection that ann
   void status.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
   expect([...stream.controls, ...status.controls].map((c) => c.body)).toEqual([
     { key: "a", after: 5, qid: "q:1000:1" }, { ...ask, qid: "q:1000:1" },
+  ]);
+});
+
+test("a q.lane.conversation asks for tool titles only of a connection that announced them", () => {
+  const ask = { key: "a", toolTitle: true };
+  const older = setup({ conversation: true });
+  void older.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  const titled = setup({ conversation: true, toolTitle: true });
+  void titled.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  expect([...older.controls, ...titled.controls].map((c) => c.body)).toEqual([
+    { key: "a", qid: "q:1000:1" }, { ...ask, qid: "q:1000:1" },
   ]);
 });
 

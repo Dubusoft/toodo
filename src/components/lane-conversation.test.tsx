@@ -254,6 +254,60 @@ describe("LaneConversation", () => {
     expect((await screen.findByText("bash")).closest("p")).toHaveTextContent(`${t.tool} bash ${t.toolNoResult}`);
   });
 
+  it("shows a tool call's title on its card between the tool's name and its status, and a call without one by its name alone", async () => {
+    const reading: LaneConversationEntry = {
+      kind: "tool",
+      id: "t7",
+      name: "read",
+      title: "src/components/lane-view.tsx",
+      output: "export function LaneView",
+    };
+    serve(windowOf(brief, reading, search));
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    const title = await within(conversation).findByText("src/components/lane-view.tsx");
+    // The header cuts the title to one line, so the whole of it shows on hover.
+    expect(title).toHaveAttribute("title", "src/components/lane-view.tsx");
+    expect(title.closest("summary")).toHaveTextContent(`${t.tool} read src/components/lane-view.tsx ${t.toolDone}`);
+    expect(within(conversation).getByText("grep").closest("summary")).toHaveTextContent(`${t.tool} grep ${t.toolDone}`);
+  });
+
+  it("says that the session works after the entries while no call of it runs and no message is being written", async () => {
+    // The agent thinks after its search: the session works, and nothing else on screen says so.
+    serve(windowOf(brief, plan, search), windowOf(brief, plan, search, build));
+    const { queryClient } = renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(await within(conversation).findByText(t.working)).toHaveAttribute("role", "status");
+    expect(conversation).toHaveTextContent(new RegExp(`grep.*${t.working}$`));
+
+    // A call that runs says so on its card.
+    await act(() => queryClient.refetchQueries());
+    expect((await within(conversation).findByText("bash")).closest("p")).toHaveTextContent(`${t.tool} bash ${t.toolRunning}`);
+    expect(within(conversation).queryByText(t.working)).toBeNull();
+  });
+
+  it("says nothing of the session working while it is idle, writes a message, or the lane waits on a prompt", async () => {
+    serve({ ok: true, conversation: { entries: [brief, plan], more: false, state: "idle" } });
+    const first = renderConversation();
+    expect(await screen.findByText(brief.text)).toBeVisible();
+    expect(screen.queryByText(t.working)).toBeNull();
+    first.unmount();
+
+    // The message being written shows that the session works.
+    serveStream(streamed(3, "Writing the tab now", brief));
+    const second = renderConversation();
+    expect(await screen.findByText("Writing the tab now")).toBeVisible();
+    expect(screen.queryByText(t.working)).toBeNull();
+    second.unmount();
+
+    // The hint to answer the prompt says what the lane waits on.
+    serve(windowOf(brief));
+    renderConversation({ asking: true });
+    expect(await screen.findByText(brief.text)).toBeVisible();
+    expect(screen.getByText(t.askingHint)).toBeVisible();
+    expect(screen.queryByText(t.working)).toBeNull();
+  });
+
   it("says the lane's runner cannot show conversations yet, and why any other read failed", async () => {
     serve({ ok: false, code: "unsupported", error: "the lane's runner cannot read conversations" });
     const first = renderConversation();
