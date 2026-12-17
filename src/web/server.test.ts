@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionClosed, type ClientSession, type SessionRequest } from "@/lib/relay/session";
-import { followOpenedLinks, hostIn, openedLinkHash, relayedServer } from "@/web/server";
+import { DIRECT_HEAD_START_MS, followOpenedLinks, hostIn, openedLinkHash, relayedServer } from "@/web/server";
 
 const HOST = "abcdefghijklmnopqrstuvwxya";
 
@@ -152,6 +152,103 @@ describe("relayedServer", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe("direct endpoints", () => {
+    const DIRECT = "ws://127.0.0.1:48018";
+    const directKey = `relay:${HOST}:toodo-direct`;
+
+    afterEach(() => {
+      vi.useRealTimers();
+      localStorage.clear();
+    });
+
+    it("opens the session at a stored endpoint first and uses it when it opens, ignoring malformed entries", async () => {
+      localStorage.setItem(directKey, JSON.stringify([DIRECT, "http://127.0.0.1:1", "ws://127.0.0.1:2/v1", 3]));
+      const tried: string[] = [];
+      const server = relayedServer("wss://relay.test", HOST, async ({ relay }) => {
+        tried.push(relay);
+        return fakeSession([]);
+      });
+      expect((await server.fetch("/api")).ok).toBe(true);
+      expect(tried).toEqual([DIRECT]);
+    });
+
+    it("falls back to the relay at once when every direct endpoint fails", async () => {
+      vi.useFakeTimers();
+      localStorage.setItem(directKey, JSON.stringify([DIRECT]));
+      const tried: string[] = [];
+      const server = relayedServer("wss://relay.test", HOST, async ({ relay }) => {
+        tried.push(relay);
+        if (relay === DIRECT) throw new Error("refused");
+        return fakeSession([]);
+      });
+      // No timer runs: the relay starts as soon as the direct attempt failed.
+      expect((await server.fetch("/api")).ok).toBe(true);
+      expect(tried).toEqual([DIRECT, "wss://relay.test"]);
+    });
+
+    it("rejects with the relay's error when every attempt fails", async () => {
+      localStorage.setItem(directKey, JSON.stringify([DIRECT]));
+      const offline = new SessionClosed(4404, "the host is offline");
+      const server = relayedServer("wss://relay.test", HOST, async ({ relay }) => {
+        throw relay === DIRECT ? new Error("refused") : offline;
+      });
+      const error = await server.fetch("/api").catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(TypeError);
+      expect((error as TypeError).cause).toBe(offline);
+    });
+
+    it("starts the relay after the head start while a direct endpoint hangs, and closes the late direct session", async () => {
+      vi.useFakeTimers();
+      localStorage.setItem(directKey, JSON.stringify([DIRECT]));
+      let arrive!: (session: ClientSession) => void;
+      const hung = new Promise<ClientSession>((resolve) => (arrive = resolve));
+      const tried: string[] = [];
+      const relayed = fakeSession([]);
+      const server = relayedServer("wss://relay.test", HOST, async ({ relay }) => {
+        tried.push(relay);
+        return relay === DIRECT ? hung : relayed;
+      });
+      const pending = server.fetch("/api");
+
+      await vi.advanceTimersByTimeAsync(DIRECT_HEAD_START_MS - 1);
+      expect(tried).toEqual([DIRECT]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect((await pending).ok).toBe(true);
+      expect(tried).toEqual([DIRECT, "wss://relay.test"]);
+
+      const late = fakeSession([]);
+      arrive(late);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(late.closed).toBeDefined();
+      expect(relayed.closed).toBeUndefined();
+    });
+
+    it("learns the endpoints from /api/host once signed in, and forgets them when the direct listener is off", async () => {
+      localStorage.setItem(`relay:${HOST}:toodo-server-token`, "secret");
+      const asked: SessionRequest[] = [];
+      const serverAnswering = (direct: unknown) =>
+        relayedServer("wss://relay.test", HOST, async () => {
+          const session = fakeSession([]);
+          const fetch = session.fetch.bind(session);
+          return Object.assign(session, {
+            fetch: async (request: SessionRequest) => {
+              if (request.path !== "/api/host") return fetch(request);
+              asked.push(request);
+              return Response.json({ supervisor: "running", direct });
+            },
+          });
+        });
+
+      const endpoints = [DIRECT, "ws://192.168.1.5:48018"];
+      expect((await serverAnswering({ state: "on", listen: "0.0.0.0:48018", endpoints }).fetch("/api")).ok).toBe(true);
+      await vi.waitFor(() => expect(JSON.parse(localStorage.getItem(directKey) ?? "null")).toEqual(endpoints));
+      expect(asked[0]!.headers).toEqual({ Authorization: "Bearer secret" });
+
+      expect((await serverAnswering({ state: "off" }).fetch("/api")).ok).toBe(true);
+      await vi.waitFor(() => expect(localStorage.getItem(directKey)).toBeNull());
+    });
   });
 
   it("keeps each host's local storage apart", () => {

@@ -15,6 +15,7 @@ import { inCompiledBinary, VERSION } from "../../server/src/surface/version.ts";
 import { DEFAULT_REMOTE_SERVICE, RELAY_APPS } from "../../src/lib/remote-access.ts";
 import { RemoteAccess } from "./remote/remote-access.ts";
 import { DEFAULT_RELAY, loadRelayKey, RelayUplink, type RelayState, relayForward } from "./relay/uplink.ts";
+import { DirectListener, type DirectState } from "./relay/direct.ts";
 import type { DoriConfigStore } from "../../src/lib/dori-config.ts";
 import type { DoriSecretStore } from "../../src/lib/dori-secrets.ts";
 import { defaultDataDirs, doriMaxAge, gatewayProbe, healthcheckPaths, healthcheckSwitch, httpProbe, readPingFile, startHealthcheck } from "./healthcheck.ts";
@@ -66,6 +67,8 @@ export type HostOptions = {
   readonly log?: (line: string) => void;
   /** The relay uplink's state, when the host keeps one. */
   readonly relay?: () => RelayState;
+  /** The direct listener's state, when the host keeps one. */
+  readonly direct?: () => DirectState;
   /** The bearer token `POST /admin/reload-supervisor` takes; without one that path goes to the core like any other. */
   readonly adminToken?: string;
 };
@@ -80,6 +83,7 @@ export const RELOAD_PATH = "/admin/reload-supervisor";
 export type HostStatus = {
   readonly supervisor: SupervisorSnapshot | { readonly state: "off" };
   readonly relay?: RelayState;
+  readonly direct?: DirectState;
 };
 
 export type Host = {
@@ -110,6 +114,7 @@ export const startHost = (options: HostOptions): Host => {
   const status = (): HostStatus => ({
     supervisor: supervisor?.snapshot() ?? { state: "off" },
     ...(options.relay === undefined ? {} : { relay: options.relay() }),
+    ...(options.direct === undefined ? {} : { direct: options.direct() }),
   });
   const reloadSupervisor = async () => {
     if (!supervisor) return;
@@ -182,6 +187,21 @@ export const parseRelay = (value: string | undefined): string | "off" => {
   return url.origin;
 };
 
+/** The direct listener's address when `TOODO_DIRECT` is unset: every interface, on the port after the core's. */
+export const DEFAULT_DIRECT = { hostname: "0.0.0.0", port: 47618 } as const;
+
+/** `TOODO_DIRECT`: the direct listener's `a.b.c.d:port` or `[v6]:port`, {@link DEFAULT_DIRECT} when unset, or `off`. */
+export const parseDirect = (value: string | undefined): { readonly hostname: string; readonly port: number } | "off" => {
+  if (value === undefined || value === "") return DEFAULT_DIRECT;
+  if (value === "off") return "off";
+  const match = /^(?:(\d{1,3}(?:\.\d{1,3}){3})|\[([0-9A-Fa-f:.]+)\]):(\d{1,5})$/.exec(value);
+  const port = Number(match?.[3]);
+  const v4 = match?.[1];
+  if (match === null || port > 65535 || (v4 !== undefined && v4.split(".").some((part) => Number(part) > 255)))
+    throw new Error(`TOODO_DIRECT must be host:port or off, got ${JSON.stringify(value)}`);
+  return { hostname: v4 ?? match[2]!, port };
+};
+
 /** Runs the host until SIGTERM or SIGINT: `bun host/src/main.ts` in a checkout, `toodo serve` in a release. */
 export const runHost = async (): Promise<void> => {
   // The core reads the same TOODO_* environment as toodo-server (server/src/http/config.ts).
@@ -189,12 +209,14 @@ export const runHost = async (): Promise<void> => {
   let mode: "on" | "off";
   let service: string;
   let relayOrigin: string;
+  let directListen: ReturnType<typeof parseDirect>;
   let healthcheck: Awaited<ReturnType<typeof healthcheckSwitch>>;
   try {
     config = configFromEnv((name) => process.env[name]);
     mode = parseSupervisorSwitch(process.env.TOODO_SUPERVISOR, COMPILED, Boolean(process.env.DORI_BUN));
     service = parsePublicUrl(process.env.TOODO_REMOTE_SERVICE ?? DEFAULT_REMOTE_SERVICE);
     relayOrigin = parseRelay(process.env.TOODO_RELAY);
+    directListen = parseDirect(process.env.TOODO_DIRECT);
     healthcheck = await healthcheckSwitch(process.env.TOODO_HEALTHCHECK, config.dataDir, await defaultDataDirs(process.env));
   } catch (e) {
     console.error(`toodo: ${errorMessage(e)}`);
@@ -246,14 +268,20 @@ export const runHost = async (): Promise<void> => {
     process.exit(1);
   }
   // Remote paths through the relay run only while remote access is on (signed in to toodo.dev and switched on).
+  const forward = relayForward(remotePortNumber);
   const relay = relayKey === undefined
     ? undefined
-    : new RelayUplink({ relay: relayOrigin, key: relayKey, forward: relayForward(remotePortNumber) });
+    : new RelayUplink({ relay: relayOrigin, key: relayKey, forward });
+  // The same sessions straight from the LAN or this machine, with the uplink's identity, while remote access is on.
+  const direct = relay === undefined || directListen === "off"
+    ? undefined
+    : new DirectListener({ listen: directListen, hostId: relay.state.hostId, identity: relay.identity, forward });
   const host = startHost({
     listen: config.listen,
     core: core.fetch,
     supervisor: mode === "off" ? "off" : SUPERVISOR_ENTRY,
     ...(relay === undefined ? {} : { relay: () => relay.state }),
+    ...(direct === undefined ? {} : { direct: () => direct.state }),
     // Created once with the core's data directory, which only the owner may enter.
     adminToken: loadToken(join(config.dataDir, ADMIN_TOKEN_FILE)),
   });
@@ -268,6 +296,7 @@ export const runHost = async (): Promise<void> => {
     // A ping in flight may retry for 40 s; stopping must not wait for it (TimeoutStopSec in host/toodo.service).
     void health?.stop();
     relay?.stop();
+    direct?.setOn(false);
     void Promise.all([host.stop(), remote.stop(), remotePort && stopServing(remotePort, "toodo remote port")]).then(() => core.close()).then(() => {
       console.log("HOST_STOPPED");
       process.exit(0);
@@ -283,6 +312,7 @@ export const runHost = async (): Promise<void> => {
     console.log(`HOST_RELAY host ${relay.state.hostId} at ${relayOrigin}, online while remote access is on`);
     const follow = () => {
       relay.setToken(remote.relayToken());
+      direct?.setOn(remote.relayToken() !== null);
       // Remote access came on, so toodo.dev answers: an uplink the relay refused while it could not tell dials now.
       const { state } = remote.view();
       if (state === "online") relay.redial();
