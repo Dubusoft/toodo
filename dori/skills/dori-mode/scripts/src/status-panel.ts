@@ -16,6 +16,7 @@
 // watched pass that is not otherwise due reads them again and pushes at once when any lane's runs differ from what the
 // last push carried (the runs alone: a rewrite with the same runs is no change).
 import type { SupervisorLane, SupervisorLaneDag, SupervisorMachine, SupervisorScreen, SupervisorStatusSnapshot, SupervisorStatusWatchers } from "../../../../../src/lib/supervisor-status.ts";
+import { screenQuestion } from "./ask-user.ts";
 import { quotaAccounts, quotaReportText, type UsageLookup } from "./claude-quota.ts";
 import type { QuotaPeek } from "./quota-cache.ts";
 import { kindStatusText } from "./owner-post.ts";
@@ -139,6 +140,8 @@ export const collectPanel = async (deps: StatusPanelDeps, watched: boolean): Pro
       ...(lane.webManual ? { webManual: true as const } : {}),
       ...(lane.takeover ? { takeover: true as const } : {}),
       screen,
+      // The same prompt read as the runner's ask-user sweep: a question, a permission or approval selection list.
+      ...(screen !== null && "text" in screen && screenQuestion(screen.text) !== null ? { asking: true as const } : {}),
       ...(deps.dag ? { dag } : {}),
     };
   }));

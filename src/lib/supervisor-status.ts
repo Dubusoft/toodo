@@ -160,6 +160,11 @@ export type SupervisorLane = {
    */
   readonly screen: SupervisorScreen | { readonly error: string } | null;
   /**
+   * The lane's screen read for this snapshot shows a question or approval prompt, which the lane waits on: a message
+   * sent to it now is refused. Absent otherwise (no screen read, or none shows one), and from an older supervisor.
+   */
+  readonly asking?: true;
+  /**
    * The lane's workflow runs, read with its screen while a panel is watching: `null` when nobody was, or when its omo
    * has reported none (an agent without the DAG bridge, a runner too old to read it); an error when the read failed.
    * Absent from an older supervisor.

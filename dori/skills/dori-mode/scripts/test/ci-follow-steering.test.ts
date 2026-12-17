@@ -267,7 +267,7 @@ test("dori lane send types the lead's text once into a local and a remote lane t
   t.control.pane = "take";
   const local = await sendToLane(t.deps, lane, "rebase onto dev,\n then push");
   const id = `lane-send-demo-lane-${T0}`;
-  expect(local).toEqual({ ok: true, line: `LANE_SEND_DELIVERED demo-lane ${id}: the lane confirms with dori report ack ${id}` });
+  expect(local).toEqual({ ok: true, delivery: "delivered", line: `LANE_SEND_DELIVERED demo-lane ${id}: the lane confirms with dori report ack ${id}` });
   expect(t.messages.get(id)).toMatchObject({ state: "delivered", refuseWhileAsking: true });
 
   const remote: Lane = { ...lane, key: "mac-lane", machine: "mac-mini" };
@@ -287,6 +287,7 @@ test("dori lane send to a lane showing a question prompt is refused, types nothi
   const sent = await sendToLane(t.deps, lane, "hello");
   const id = `lane-send-demo-lane-${T0}`;
   expect(sent.ok).toBe(false);
+  expect(sent.refusal).toBe("asking");
   expect(sent.line).toStartWith(`LANE_SEND_REFUSED demo-lane ${id}: send failed (pane hc:t1 idle): `);
   expect(sent.line).toContain("RUNNER_LANE_ASKING demo-lane shows a question prompt");
   expect(t.messages.get(id)?.state).toBe("superseded");
@@ -307,6 +308,7 @@ test("a lane the owner took over keeps its steering queued and gets it after the
   const id = `lane-send-demo-lane-${T0}`;
   expect(await sendToLane(t.deps, lane, "hello")).toEqual({
     ok: false,
+    refusal: "takeover",
     line: `LANE_SEND_REFUSED demo-lane ${id}: the owner took over this lane in the web terminal; nothing was typed; send again after the owner releases it (dori status shows takeover)`,
   });
   expect(t.messages.get(id)).toBeUndefined();
@@ -322,13 +324,28 @@ test("a lane the owner took over keeps its steering queued and gets it after the
 test("dori lane send prints LANE_SEND_UNCONFIRMED when the pane does not confirm it took the text, and LANE_SEND_FAILED when the runner is away", async () => {
   const t = await setup();
   t.control.pane = "unconfirmed";
-  expect((await sendToLane(t.deps, lane, "hi")).line).toStartWith(`LANE_SEND_UNCONFIRMED demo-lane lane-send-demo-lane-${T0}: typed`);
+  const unconfirmed = await sendToLane(t.deps, lane, "hi");
+  expect(unconfirmed.line).toStartWith(`LANE_SEND_UNCONFIRMED demo-lane lane-send-demo-lane-${T0}: typed`);
+  expect(unconfirmed.delivery).toBe("unconfirmed");
   t.control.pane = "down";
   t.clock.at += MIN;
   const failed = await sendToLane(t.deps, lane, "hi");
   expect(failed.ok).toBe(false);
+  expect(failed.refusal).toBeUndefined();
   expect(failed.line).toStartWith(`LANE_SEND_FAILED demo-lane lane-send-demo-lane-${T0 + MIN}: `);
   expect(t.typed).toHaveLength(1);
+});
+
+test("the owner's message from the lane panel is typed under the owner's marking instead of the lead's", async () => {
+  const t = await setup();
+  t.control.pane = "take";
+  const id = `lane-send-demo-lane-${T0}`;
+  expect(await sendToLane(t.deps, lane, "  [LEAD] check the logs,\r\n then stop ", "owner")).toEqual({
+    ok: true, delivery: "delivered", line: `LANE_SEND_DELIVERED demo-lane ${id}: the lane confirms with dori report ack ${id}`,
+  });
+  expect(t.typed).toEqual([
+    `[dori] Owner wrote in the lane panel:\n[LEAD] check the logs,\n then stop. Confirm you got this message: dori report ack ${id}`,
+  ]);
 });
 
 test("a close text the pane keeps refusing is retried, never typed by the general pass, and wakes the lead once after the last attempt", async () => {

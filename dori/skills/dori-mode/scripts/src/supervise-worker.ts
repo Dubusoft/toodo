@@ -12,6 +12,7 @@ import { runSupervisor } from "./commands/supervise.ts";
 import { loadConfig } from "./config.ts";
 import { MachineAdmin } from "./machine-admin.ts";
 import { LaneOpsError } from "./lane-ops.ts";
+import { sendToLane } from "./lane-send.ts";
 import { errText } from "./line-text.ts";
 import { discardManualLane, endManualLane, startManualLane } from "./manual-start.ts";
 import { Registry } from "./registry.ts";
@@ -72,6 +73,23 @@ const handleLaneRequest = async (message: LaneHostToWorker): Promise<void> => {
         const code = e instanceof LaneOpsError && e.code === "RUNNER_CONVERSATION_UNSUPPORTED" ? "unsupported" : "unavailable";
         post({ type, id, reply: { ok: false, code, error: errText(e) } });
       }
+      return;
+    }
+    case "lane-send": {
+      // The owner's message from the lane panel, delivered as `dori lane send` delivers the lead's, marked as the
+      // owner's. Only an open lane gets it; a refusal says why, any other failure is unavailable with its line.
+      const { laneKey, text } = message.request;
+      try {
+        const lane = (await deps.registry.open()).find((l) => l.key === laneKey);
+        if (!lane) { post({ type, id, reply: { ok: false, code: "not-found", error: `No open lane ${laneKey}` } }); return; }
+        const sent = await sendToLane(deps, lane, text, "owner");
+        post({
+          type, id,
+          reply: sent.ok ? { ok: true, delivery: sent.delivery ?? "delivered" } : { ok: false, code: sent.refusal ?? "unavailable", error: sent.line },
+        });
+      } catch (e) {
+        post({ type, id, reply: { ok: false, code: "unavailable", error: errText(e) } });
+      }
     }
   }
 };
@@ -94,7 +112,8 @@ self.addEventListener("message", (event: MessageEvent<HostToWorker | LaneHostToW
   }
   // The Toodo web app's scheduled-jobs panel, relayed by the host: applied to sources.json, which the next pass reads.
   else if (message.type === "schedules") void configured.then((config) => { post({ type: "schedules", id: message.id, reply: handleScheduleRequest(config.stateDir, config.displayTimeZone, message.request, Date.now()) }); });
-  else if (message.type === "manual-start" || message.type === "manual-discard" || message.type === "manual-end" || message.type === "lane-terminal" || message.type === "lane-conversation") {
+  else if (message.type === "manual-start" || message.type === "manual-discard" || message.type === "manual-end" || message.type === "lane-terminal" || message.type === "lane-conversation"
+    || message.type === "lane-send") {
     void handleLaneRequest(message);
   }
   else if (message.type === "server-update") void handleServerUpdate(message.id, message.request);

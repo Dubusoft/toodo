@@ -163,6 +163,18 @@ test("only a lane the owner took over is sent with takeover", async () => {
   expect("takeover" in snapshot.lanes[1]!).toBe(false);
 });
 
+test("only a lane whose read screen shows a question prompt is sent with asking", async () => {
+  const question = "working\n? Question pending (1 unanswered) · 30m\n Deploy - which target should I use?\n [ staging ]  [ production ]";
+  const snapshot = await collectPanel(deps({
+    screen: async (key) => ({ text: key === "ap-1-1" ? question : "❯ " }),
+  }), true);
+  expect(snapshot.lanes.map((lane) => [lane.key, lane.asking])).toEqual([["ap-1-1", true], ["ap-2-1", undefined]]);
+  expect("asking" in snapshot.lanes[1]!).toBe(false);
+  // Unwatched, no screen is read, so no lane is asking.
+  const unwatched = await collectPanel(deps({ screen: async () => ({ text: question }) }), false);
+  expect(unwatched.lanes.some((lane) => "asking" in lane)).toBe(false);
+});
+
 test("only a lane with an owner/name repo links its pull request", async () => {
   const snapshot = await collectPanel(deps({
     status: async () => ({

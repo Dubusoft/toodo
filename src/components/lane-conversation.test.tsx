@@ -1,12 +1,20 @@
+import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LaneConversation } from "@/components/lane-conversation";
-import { LANE_CONVERSATION_WORKING_POLL_MS, type LaneConversationEntry, type LaneConversationReply } from "@/lib/lane-conversation";
+import {
+  LANE_CONVERSATION_WORKING_POLL_MS,
+  LANE_SEND_TEXT_MAX,
+  type LaneConversationEntry,
+  type LaneConversationReply,
+  type LaneSendReply,
+} from "@/lib/lane-conversation";
 import { en } from "@/locales/en";
 
 const t = en.details.lane.conversation;
 const PATH = "/api/supervisor/lanes/ap-7-1/conversation";
+const MESSAGES = "/api/supervisor/lanes/ap-7-1/messages";
 
 const brief: LaneConversationEntry = { kind: "user", id: "u1", text: "Add the Conversation tab." };
 const plan: LaneConversationEntry = { kind: "assistant", id: "a1", text: "Reading **lane-view.tsx** first." };
@@ -77,16 +85,63 @@ function serveStream(...answers: (LaneConversationReply | (() => Response))[]) {
   return { reads, signals };
 }
 
-/** Shows lane ap-7-1's conversation as its tab does while the lane works. */
-function renderConversation() {
+/**
+ * Answers the owner's messages to lane ap-7-1 with `replies` in turn, each with the status the core gives it, and
+ * leaves every other request to the fetch stubbed before; returns the bodies sent.
+ */
+function answerSends(...replies: LaneSendReply[]): unknown[] {
+  const sends: unknown[] = [];
+  const other = globalThis.fetch;
+  const refused = { asking: 409, takeover: 409, "not-found": 404, unavailable: 503, invalid: 400 } as const;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path !== MESSAGES) return other(path, init);
+      expect(init?.method).toBe("POST");
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer secret");
+      expect(new Headers(init?.headers).get("content-type")).toBe("application/json");
+      sends.push(JSON.parse(String(init?.body)));
+      const reply = replies[sends.length - 1];
+      return Response.json(reply, { status: reply.ok ? 200 : refused[reply.code] });
+    }),
+  );
+  return sends;
+}
+
+/**
+ * Shows lane ap-7-1's conversation as its tab does while the lane works, keeping what was typed in its composer as the
+ * tab does. `asking` and `takeover` are what the status lists for the lane, and `onShowTerminal` opens the terminal.
+ */
+function renderConversation({
+  asking = false,
+  takeover = false,
+  onShowTerminal = () => {},
+}: { asking?: boolean; takeover?: boolean; onShowTerminal?: () => void } = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  function Tab() {
+    const [draft, setDraft] = useState("");
+    return (
+      <LaneConversation
+        laneKey="ap-7-1"
+        working
+        asking={asking}
+        takeover={takeover}
+        draft={draft}
+        onDraftChange={setDraft}
+        onShowTerminal={onShowTerminal}
+      />
+    );
+  }
   const rendered = render(
     <QueryClientProvider client={queryClient}>
-      <LaneConversation laneKey="ap-7-1" working />
+      <Tab />
     </QueryClientProvider>,
   );
   return { queryClient, unmount: rendered.unmount };
 }
+
+/** The composer's input under lane ap-7-1's conversation. */
+const composerInput = () => screen.getByRole("textbox", { name: t.message("ap-7-1") });
 
 function setVisibility(state: DocumentVisibilityState) {
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
@@ -258,6 +313,129 @@ describe("LaneConversation", () => {
     expect(reads).toHaveLength(2);
     await act(() => vi.advanceTimersByTimeAsync(1));
     await waitFor(() => expect(reads).toEqual([`${PATH}?after=0`, `${PATH}?after=3`, `${PATH}?after=3`]));
+  });
+
+  it("sends the owner's text with Enter, shows it as theirs until the lane's copy of it shows, and reads again at once", async () => {
+    // Only the poll's interval is fake, so that the conversation is read again only as the send asks.
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const copy: LaneConversationEntry = {
+      kind: "user",
+      id: "u2",
+      text: "[dori] Owner wrote in the lane panel:\nShip it. Confirm you got this message: dori report ack lane-send-ap-7-1-1",
+    };
+    const reads = serve(windowOf(brief), windowOf(brief), windowOf(brief, copy));
+    const sends = answerSends({ ok: true, delivery: "delivered" });
+    const { queryClient } = renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    await within(conversation).findByText(brief.text);
+    const input = composerInput();
+    const send = screen.getByRole("button", { name: t.send });
+    expect(send).toHaveAttribute("aria-disabled", "true");
+
+    fireEvent.input(input, { target: { textContent: "Ship it" } });
+    expect(send).not.toHaveAttribute("aria-disabled", "true");
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(reads).toHaveLength(2));
+    expect(sends).toEqual([{ text: "Ship it" }]);
+    // The text left the input for a bubble of its own, which stays while the lane's copy of it has not come.
+    expect(await within(conversation).findByText("Ship it")).toBeVisible();
+    expect(input).toHaveTextContent("");
+    expect(within(conversation).queryByText(t.notConfirmed)).toBeNull();
+
+    await act(() => queryClient.refetchQueries());
+    expect(await within(conversation).findByText(/Owner wrote in the lane panel: Ship it\./)).toBeVisible();
+    expect(within(conversation).queryByText("Ship it")).toBeNull();
+    expect(reads).toHaveLength(3);
+  });
+
+  it("keeps showing a text the lane did not confirm it took, saying so", async () => {
+    serve(windowOf(brief));
+    const sends = answerSends({ ok: true, delivery: "unconfirmed" });
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    await within(conversation).findByText(brief.text);
+
+    fireEvent.input(composerInput(), { target: { textContent: "Ship it" } });
+    fireEvent.click(screen.getByRole("button", { name: t.send }));
+    expect(await within(conversation).findByText(t.notConfirmed)).toBeVisible();
+    expect(within(conversation).getByText("Ship it")).toBeVisible();
+    expect(sends).toEqual([{ text: "Ship it" }]);
+  });
+
+  it("keeps a text that did not go in the input, saying why under it, and how to send it again once taken over", async () => {
+    serve(windowOf(brief));
+    const sends = answerSends(
+      { ok: false, code: "unavailable", error: "the lane's runner is away" },
+      { ok: false, code: "takeover", error: "the owner took over this lane in the web terminal" },
+    );
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    await within(conversation).findByText(brief.text);
+    const input = composerInput();
+
+    fireEvent.input(input, { target: { textContent: "Ship it" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(await screen.findByRole("alert")).toHaveTextContent(t.sendFailed("the lane's runner is away"));
+    expect(input).toHaveTextContent("Ship it");
+
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(t.sendTakeover));
+    expect(input).toHaveTextContent("Ship it");
+    expect(sends).toEqual([{ text: "Ship it" }, { text: "Ship it" }]);
+    expect(within(conversation).queryByText("Ship it")).toBeNull();
+  });
+
+  it("sends nothing longer than a lane takes, saying so and keeping the text", async () => {
+    serve(windowOf(brief));
+    const sends = answerSends();
+    renderConversation();
+    await screen.findByText(brief.text);
+    const input = composerInput();
+    const text = "x".repeat(LANE_SEND_TEXT_MAX + 1);
+
+    fireEvent.input(input, { target: { textContent: text } });
+    expect(await screen.findByText(t.tooLong(LANE_SEND_TEXT_MAX + 1, LANE_SEND_TEXT_MAX))).toBeVisible();
+    expect(screen.getByRole("button", { name: t.send })).toHaveAttribute("aria-disabled", "true");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input).toHaveTextContent(text);
+    expect(sends).toEqual([]);
+  });
+
+  it("asks for the answer in the terminal in the composer's place while the lane waits on a question prompt", async () => {
+    serve(windowOf(brief));
+    const onShowTerminal = vi.fn();
+    renderConversation({ asking: true, onShowTerminal });
+    expect(await screen.findByText(t.askingHint)).toBeVisible();
+    expect(screen.queryByRole("textbox", { name: t.message("ap-7-1") })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: t.openTerminal }));
+    expect(onShowTerminal).toHaveBeenCalledOnce();
+  });
+
+  it("asks for the answer in the terminal once the lane refused a send for a question prompt", async () => {
+    serve(windowOf(brief));
+    const sends = answerSends({ ok: false, code: "asking", error: "RUNNER_LANE_ASKING: the lane shows a question prompt" });
+    const onShowTerminal = vi.fn();
+    renderConversation({ onShowTerminal });
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    await within(conversation).findByText(brief.text);
+    const input = composerInput();
+
+    fireEvent.input(input, { target: { textContent: "Ship it" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(await screen.findByText(t.askingHint)).toBeVisible();
+    expect(sends).toEqual([{ text: "Ship it" }]);
+    expect(input).not.toBeInTheDocument();
+    expect(within(conversation).queryByText("Ship it")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: t.openTerminal }));
+    expect(onShowTerminal).toHaveBeenCalledOnce();
+  });
+
+  it("says the lane takes no messages while the owner holds its terminal", async () => {
+    serve(windowOf(brief));
+    renderConversation({ takeover: true });
+    expect(await screen.findByText(t.takeoverNote)).toBeVisible();
+    expect(composerInput()).toBeInTheDocument();
   });
 
   it("reads nothing while the page is hidden, and reads as it shows again", async () => {
