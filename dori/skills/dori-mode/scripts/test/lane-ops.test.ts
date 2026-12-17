@@ -5,6 +5,7 @@ import { type CallOptions, type CallResult, type RunnerCall, RunnerUnavailable }
 import type { JsonValue } from "../src/runner/protocol.ts";
 import { LOCAL_RUNNER } from "../src/runner/serve.ts";
 import { fakeLaneOps, newWorld, sent, WT } from "./fakes.ts";
+import { LANE_CONVERSATION_TEXT_MAX } from "../../../../../src/lib/lane-conversation.ts";
 
 type Invocation =
   | { readonly fn: "call"; readonly label: string; readonly type: string; readonly body: unknown; readonly opts?: CallOptions }
@@ -16,6 +17,7 @@ const recording = (answers: {
   readonly queries?: Record<string, () => unknown>;
   readonly connected?: (label: string) => boolean;
   readonly conversation?: (label: string) => boolean;
+  readonly stream?: (label: string) => boolean;
 } = {}): RunnerCall & { readonly seen: Invocation[] } => {
   const seen: Invocation[] = [];
   return {
@@ -34,6 +36,7 @@ const recording = (answers: {
     },
     connected: (label) => answers.connected?.(label) ?? true,
     laneConversationSupported: (label) => answers.conversation?.(label) ?? true,
+    laneConversationStreamSupported: (label) => answers.stream?.(label) ?? false,
   };
 };
 
@@ -304,6 +307,27 @@ describe("laneOps routing", () => {
       { ...CONVERSATION, entries: [{ ...entry, arguments: {} }] }, { ...CONVERSATION, entries: [{ ...entry, kind: "system" }] },
       { ...CONVERSATION, entries: [{ kind: "tool", id: "x", name: "bash" }] }, { ...CONVERSATION, entries: [{ ...entry, truncated: false }] },
       { ...CONVERSATION, entries: Array.from({ length: 201 }, () => entry) },
+    ]) {
+      const call = recording({ queries: { "q.lane.conversation": () => value } });
+      await expect(laneOps(call, clock()).conversation(remote)).rejects.toThrow("malformed q.result q.lane.conversation");
+    }
+  });
+
+  test("conversation sends after only to a runner that announced the stream, and takes its version and live text", async () => {
+    const window = { ...CONVERSATION, version: 9, live: "Writing the tab" };
+    const stream = recording({ queries: { "q.lane.conversation": () => window }, stream: () => true });
+    expect<unknown>(await laneOps(stream, clock()).conversation(remote, 8)).toEqual(window);
+    expect<unknown>(await laneOps(stream, clock()).conversation(remote)).toEqual(window);
+    const older = recording({ queries: { "q.lane.conversation": () => CONVERSATION } });
+    expect<unknown>(await laneOps(older, clock()).conversation(remote, 8)).toEqual(CONVERSATION);
+    const throwing = recording({ queries: { "q.lane.conversation": () => CONVERSATION }, stream: () => { throw new Error("hub closed"); } });
+    await laneOps(throwing, clock()).conversation(remote, 8);
+    expect([...stream.seen, ...older.seen, ...throwing.seen].map((s) => s.body)).toEqual([
+      { key: "far", after: 8 }, { key: "far" }, { key: "far" }, { key: "far" },
+    ]);
+    for (const value of [
+      { ...CONVERSATION, version: -1 }, { ...CONVERSATION, version: 1.5 }, { ...CONVERSATION, version: "9" },
+      { ...CONVERSATION, live: 7 }, { ...CONVERSATION, live: "x".repeat(LANE_CONVERSATION_TEXT_MAX + 1) },
     ]) {
       const call = recording({ queries: { "q.lane.conversation": () => value } });
       await expect(laneOps(call, clock()).conversation(remote)).rejects.toThrow("malformed q.result q.lane.conversation");

@@ -12,7 +12,8 @@ import { BadMacTally, fingerprint, type PendingHello, type Session, type Supervi
 import { checkEffectEpoch } from "./fencing.ts";
 import { checkCommand, rejectionText, type RunnerPolicy } from "./policy.ts";
 import {
-  decodeFrame, encodeFrame, LABEL_PATTERN, LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE, MAX_FRAME_BYTES, ProtocolError, supervisorCommand, supervisorControl,
+  decodeFrame, encodeFrame, LABEL_PATTERN, LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_STREAM_FEATURE,
+  MAX_FRAME_BYTES, ProtocolError, supervisorCommand, supervisorControl,
   type AnyRunnerEvent, type AnySupervisorCommand, type ClosedLaneBody, type CommandResults, type Frame, type FrameHead, type InventoryLane, type JsonValue, type LaneStatus,
   type QueryBodies, type QueryType, type RejectCode, type RunnerControl, type RunnerEventBodies, type SupervisorCommandBodies,
   type SupervisorCommandType, type SupervisorControlBodies,
@@ -206,6 +207,8 @@ export type RunnerAccept = (() => void) & {
   laneAnswerSupported(label: string): boolean;
   /** Whether the label's admitted connection now announced `lane-conversation-v1`, read like `laneAnswerSupported`. */
   laneConversationSupported(label: string): boolean;
+  /** Whether this connection can hold a conversation query until its version changes. */
+  laneConversationStreamSupported(label: string): boolean;
 };
 
 type Connection = {
@@ -476,6 +479,7 @@ export const acceptRunners = (hub: RunnerHub, listeners: Listener | readonly Lis
     connected: (name: string): boolean => current.get(name)?.transport.open === true,
     laneAnswerSupported: (name: string): boolean => announced(name, LANE_ANSWER_FEATURE),
     laneConversationSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_FEATURE),
+    laneConversationStreamSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_STREAM_FEATURE),
     command<T extends SupervisorCommandType>(name: string, type: T, body: SupervisorCommandBodies[T]): number | undefined {
       if (type === "lane.start" || type === "lane.recover") {
         checkFileCapability(name, type);
@@ -491,7 +495,12 @@ export const acceptRunners = (hub: RunnerHub, listeners: Listener | readonly Lis
       if (isFileOperation(type)) checkFileCapability(name, type);
       const connection = current.get(name);
       if (!connection?.transport.open) return false;
-      connection.send(supervisorControl(head(name, connection.gen), type, body as never) as Frame);
+      // A reconnect can replace a streaming runner with one whose schema refuses the extra field.
+      const query = { ...body };
+      if (type === "q.lane.conversation" && "after" in query && !connection.features.includes(LANE_CONVERSATION_STREAM_FEATURE)) {
+        delete query.after;
+      }
+      connection.send(supervisorControl(head(name, connection.gen), type, query as never) as Frame);
       return true;
     },
     status(name: string, cmdId: string): boolean {

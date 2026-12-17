@@ -168,4 +168,24 @@ test("q.lane.conversation reads the lane's own omo session in its cwd, and says 
   const noAgent = { ...deps, run: async (argv: readonly string[]): Promise<Ran> => argv[0] === "ps" ? { code: 0, out: "  100     1 -zsh", err: "" } : hcAnswer(world, argv) ?? { code: 0, out: "", err: "" } };
   await expect(queryLaneConversation(noAgent, { key: "lane-a" })).rejects.toThrow("RUNNER_LANE_CONVERSATION lane-a runs no omo session in its pane");
   expect(omoCalls).toHaveLength(1);
+
+  const ready = Promise.withResolvers<void>();
+  const changed = Promise.withResolvers<{ version: number; live: string }>();
+  const omoWatch = { wait: (session: string, after?: number) => {
+    expect([session, after]).toEqual([SESSION, 0]);
+    ready.resolve();
+    return changed.promise;
+  } };
+  const held = queryLaneConversation({ ...deps, omoWatch }, { key: "lane-a", after: 0 });
+  await ready.promise;
+  expect(omoCalls).toHaveLength(1);
+  changed.resolve({ version: 1, live: "starting" });
+  expect(await held).toMatchObject({ version: 1, live: "starting", entries: [{ text: "brief" }, { text: "on it" }] });
+  expect(omoCalls).toHaveLength(2);
+  const failed = { wait: async () => { throw new Error("unavailable"); } };
+  const plain = await queryLaneConversation({ ...deps, omoWatch: failed }, { key: "lane-a", after: 1 });
+  expect(plain.version).toBeUndefined();
+  expect(plain.entries).toHaveLength(2);
+  const unasked = { wait: () => { throw new Error("a read without after must not watch"); } };
+  expect((await queryLaneConversation({ ...deps, omoWatch: unasked }, { key: "lane-a" })).version).toBeUndefined();
 });

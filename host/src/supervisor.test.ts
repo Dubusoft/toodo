@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import type { LaneTerminalOutput } from "../../src/lib/api.ts";
+import { LANE_CONVERSATION_WAIT_MS } from "../../src/lib/lane-conversation.ts";
 import type { HostToWorker } from "./protocol.ts";
 import { type Spawn, type SupervisorEvent, SupervisorHost, type SupervisorTunables, type Timers, type WorkerEvents } from "./supervisor.ts";
 
@@ -199,6 +200,21 @@ describe("SupervisorHost", () => {
     const silent = host.conversation({ laneKey: "ap-7-1" });
     timers.advance(5_000);
     await expect(silent).rejects.toThrow("the supervisor did not answer within 5000 ms");
+  });
+
+  test("gives a lane conversation read with after the runner's hold on top of the terminal deadline", async () => {
+    const { host, timers, latest } = setup({ terminalTimeoutMs: 5_000 });
+    host.start();
+    latest().events.message({ type: "ready" });
+    let failed = false;
+    const held = host.conversation({ laneKey: "ap-7-1", after: 4 });
+    held.catch(() => { failed = true; });
+    expect(latest().posted).toEqual([{ type: "lane-conversation", id: 1, request: { laneKey: "ap-7-1", after: 4 } }]);
+    timers.advance(5_000 + LANE_CONVERSATION_WAIT_MS - 1);
+    await Promise.resolve();
+    expect(failed).toBe(false);
+    timers.advance(1);
+    await expect(held).rejects.toThrow(`the supervisor did not answer within ${5_000 + LANE_CONVERSATION_WAIT_MS} ms`);
   });
 
   test("hands on the terminal output the Worker sends and ends each attached lease as lost when the Worker dies", async () => {

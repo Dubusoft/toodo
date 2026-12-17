@@ -12,7 +12,7 @@ import { LOCAL_RUNNER } from "./runner/serve.ts";
 import { isLaneOutputFiles } from "./lane-files.ts";
 import { LANE_DAG_VERSION, parseLaneDag } from "./lane-dag.ts";
 import type { SupervisorLaneDag } from "../../../../../src/lib/supervisor-status.ts";
-import { LANE_CONVERSATION_MAX_ENTRIES, type LaneConversation } from "../../../../../src/lib/lane-conversation.ts";
+import { LANE_CONVERSATION_MAX_ENTRIES, LANE_CONVERSATION_TEXT_MAX, type LaneConversation } from "../../../../../src/lib/lane-conversation.ts";
 import { checkLaneFilesBody } from "./lane-file-contract.ts";
 import type { LaneBriefFiles, LaneFileTree, LaneOutputFiles } from "./runner/protocol.ts";
 import { errText } from "./line-text.ts";
@@ -107,9 +107,11 @@ export type LaneOps = {
   /**
    * The newest window of the lane's omo session as its runner reads and sanitizes it (`q.lane.conversation`); throws
    * RUNNER_CONVERSATION_UNSUPPORTED when the runner is not connected or its connection did not announce
-   * LANE_CONVERSATION_FEATURE, and LANE_OP_FAILED with the runner's detail when the read failed.
+   * LANE_CONVERSATION_FEATURE, and LANE_OP_FAILED with the runner's detail when the read failed. `after`, the version
+   * the reader holds, lets the runner hold the answer until the session changes; it is sent only to a runner whose
+   * connection announced LANE_CONVERSATION_STREAM_FEATURE, and dropped for any other.
    */
-  readonly conversation: (lane: LaneRef) => Promise<LaneConversation>;
+  readonly conversation: (lane: LaneRef, after?: number) => Promise<LaneConversation>;
   // reads (q.*; throw LaneOpsError RUNNER_UNAVAILABLE / RUNNER_OUTDATED / LANE_OP_FAILED)
   readonly panes: (machine?: string) => Promise<Pane[]>;
   /** `lines` undefined: the visible screen; n: the last n lines of scrollback and screen ("recent"). */
@@ -231,8 +233,11 @@ const isConversationEntry = (v: unknown): boolean => isObj(v) && isStr(v.id) && 
   || (v.kind === "tool" && isStr(v.name) && (v.output === null || isStr(v.output)) && onlyKeys(v, ["kind", "id", "name", "output", "truncated"])));
 
 const QUERY_GUARDS: { readonly [T in QueryType]: (v: unknown) => boolean } = {
-  "q.lane.conversation": (v) => isObj(v) && onlyKeys(v, ["entries", "more", "state"]) && listOf(v.entries, isConversationEntry)
-    && v.entries.length <= LANE_CONVERSATION_MAX_ENTRIES && isBool(v.more) && (v.state === null || isStr(v.state)),
+  "q.lane.conversation": (v) => isObj(v) && onlyKeys(v, ["version", "live", "entries", "more", "state"])
+    && listOf(v.entries, isConversationEntry) && v.entries.length <= LANE_CONVERSATION_MAX_ENTRIES && isBool(v.more)
+    && (v.state === null || isStr(v.state))
+    && (v.version === undefined || (Number.isSafeInteger(v.version) && (v.version as number) >= 0))
+    && (v.live === undefined || (isStr(v.live) && v.live.length <= LANE_CONVERSATION_TEXT_MAX)),
   "q.lane.dag": (v) => isObj(v) && Object.keys(v).every((k) => k === "dag") && (v.dag === undefined || isLaneDag(v.dag)),
   "q.lane.files": (v) => isObj(v) && Object.keys(v).every((k) => k === "files") && (v.files === undefined || isLaneOutputFiles(v.files)),
   "q.panes": (v) => isObj(v) && listOf(v.panes, isPane),
@@ -365,7 +370,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
         throw e;
       }
     },
-    conversation: async (lane) => {
+    conversation: async (lane, after) => {
       const label = runnerOf(lane);
       let supported: boolean;
       try { supported = (await call.laneConversationSupported?.(label)) ?? false; } catch { supported = false; }
@@ -373,8 +378,12 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
         const why = call.connected(label) ? "the runner does not announce lane-conversation-v1" : "the runner is not connected";
         throw new LaneOpsError("RUNNER_CONVERSATION_UNSUPPORTED", label, why);
       }
+      let stream = false;
+      if (after !== undefined) {
+        try { stream = (await call.laneConversationStreamSupported?.(label)) ?? false; } catch { stream = false; }
+      }
       try {
-        return await query(label, "q.lane.conversation", { key: lane.key });
+        return await query(label, "q.lane.conversation", stream ? { key: lane.key, after } : { key: lane.key });
       } catch (e) {
         // The connection changed between the check and the send (call.ts refuses the query as outdated then).
         if (e instanceof LaneOpsError && e.code === "RUNNER_OUTDATED") throw new LaneOpsError("RUNNER_CONVERSATION_UNSUPPORTED", label, e.detail);

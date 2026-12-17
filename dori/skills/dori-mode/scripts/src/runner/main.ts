@@ -24,6 +24,7 @@ import { policyReloader } from "./policy-reload.ts";
 import { watchConfigFiles } from "../config-watch.ts";
 import { workspaceReport, type WorkspaceReport } from "./workspaces.ts";
 import { queryDispatcher } from "./queries.ts";
+import { OmoWatch } from "./omo-watch.ts";
 import { checkLaneFilesBody } from "../lane-file-contract.ts";
 import { ensureRunnerSubdir, RUNNER_PATHS } from "./fs-safety.ts";
 import { connectUnix as connectLane, listenUnix } from "./unix-transport.ts";
@@ -321,7 +322,9 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
       }),
     });
     // Read-only q.* control frames: answered on this host, never queued or recorded.
+    const omoWatch = new OmoWatch();
     const onQuery = queryDispatcher({
+      omoWatch,
       files: (key) => runnerLanes.reportFiles(key),
       run, clock: realClock, policy, log, dataPath, os: process.platform, toolJobs, omoConfig,
       lane: (key) => {
@@ -523,6 +526,7 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
         watch: (onChange) => watchHcEvents({ spawn: spawnHcEvents, now: realClock.now, sleep: realClock.sleep, every: realEvery, log }, onChange),
       }, controller.signal);
     } finally {
+      omoWatch.close();
       stopConfigWatch();
       stopRescan();
       clearTimeout(reposDebounce);

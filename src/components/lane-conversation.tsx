@@ -1,5 +1,5 @@
-import { memo, Suspense, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { memo, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type QueryState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, Wrench } from "lucide-react";
 import { ChatMessage, ChatMessageBubble, ChatMessageList, ChatMessageMetadata } from "@astryxdesign/core/Chat";
 import { Markdown } from "@/components/task-common";
@@ -10,6 +10,7 @@ import {
   LANE_CONVERSATION_WORKING_POLL_MS,
   type LaneConversation as ConversationWindow,
   type LaneConversationEntry,
+  type LaneConversationReply,
 } from "@/lib/lane-conversation";
 import { cn } from "@/lib/utils";
 import { readLaneConversation } from "@/web/lane-conversation";
@@ -20,6 +21,11 @@ function subscribeVisibility(onChange: () => void): () => void {
 }
 
 const pageVisible = () => document.visibilityState === "visible";
+
+/** The version the runner gave the last window read, while that read succeeded: the reads stream from it. */
+function streamVersion(state: QueryState<LaneConversationReply, Error>): number | undefined {
+  return state.status === "success" && state.data?.ok === true ? state.data.conversation.version : undefined;
+}
 
 /** How near its end, in pixels, the conversation counts as scrolled to its end, as the chat counts it. */
 const NEAR_END_PX = 40;
@@ -129,11 +135,31 @@ const Entry = memo(function Entry({ entry }: { entry: LaneConversationEntry }) {
   );
 });
 
+/** The assistant message the lane's agent is writing now, as far as it came; replaced by its entry once it ends. */
+function LiveMessage({ text }: { text: string }) {
+  const plain = <span className="whitespace-pre-wrap break-words-keep">{text}</span>;
+  return (
+    <ChatMessage sender="assistant">
+      <ChatMessageBubble variant="ghost" width="100%">
+        <div aria-live="polite" aria-busy>
+          <Suspense fallback={plain}>
+            <Markdown source={text} className="text-inherit" />
+          </Suspense>
+        </div>
+      </ChatMessageBubble>
+    </ChatMessage>
+  );
+}
+
 /**
  * Lane `laneKey`'s conversation, read only: the messages the lane received as bubbles on the right, its agent's text as
  * Markdown on the left, and each tool call its agent made as a chip whose output unfolds under it.
- * Mounted only while its tab shows, it reads the conversation while the page shows (`document.visibilityState`): every
+ * Mounted only while its tab shows, it reads the conversation while the page shows (`document.visibilityState`). While
+ * the runner watches the session, a window carries its `version`, and the next read asks for what comes after it at
+ * once: the runner holds that read until the conversation changes, and the message being written (`live`) shows after
+ * the entries as it grows. Without a version, or after a failed read, it reads every
  * `LANE_CONVERSATION_WORKING_POLL_MS` while the lane works (`working`), else every `LANE_CONVERSATION_IDLE_POLL_MS`.
+ * Leaving the tab aborts a held read.
  * Each window read is merged into what it showed (`mergeEntries`), so the entries the window moved past stay. While it
  * is scrolled to its end it follows new entries; scrolled up, it stays where it is.
  * A runner that cannot read conversations, or a read that failed, says so in place of the entries, or under the
@@ -143,16 +169,35 @@ export function LaneConversation({ laneKey, working }: { laneKey: string; workin
   const m = useMessages();
   const t = m.details.lane.conversation;
   const visible = useSyncExternalStore(subscribeVisibility, pageVisible);
+  const queryClient = useQueryClient();
   const read = useQuery({
     queryKey: ["lane-conversation", laneKey],
-    queryFn: () => readLaneConversation(laneKey),
+    queryFn: ({ queryKey, signal }) => {
+      const prior = queryClient.getQueryState<LaneConversationReply, Error>(queryKey);
+      // `0` asks a runner that can stream for its first version; the supervisor drops it for one that cannot.
+      const after = prior?.data?.ok === true ? prior.data.conversation.version ?? 0 : 0;
+      return readLaneConversation(laneKey, { after, signal });
+    },
     enabled: visible,
-    refetchInterval: working ? LANE_CONVERSATION_WORKING_POLL_MS : LANE_CONVERSATION_IDLE_POLL_MS,
+    // A streaming read is asked again as soon as it answers (below); a failed one waits like a poll.
+    refetchInterval: (query) =>
+      streamVersion(query.state) !== undefined
+        ? false
+        : working
+          ? LANE_CONVERSATION_WORKING_POLL_MS
+          : LANE_CONVERSATION_IDLE_POLL_MS,
     refetchIntervalInBackground: false,
     // The next read comes within seconds anyway; retrying would only hold back why this one failed.
     retry: false,
   });
   const latest = read.data?.ok === true ? read.data.conversation : null;
+  const streaming = visible && !read.isError && latest?.version !== undefined;
+  const { refetch, dataUpdatedAt } = read;
+  useEffect(() => {
+    // Each window that came with a version starts the next read, which the runner holds until something changes.
+    if (streaming) void refetch({ cancelRefetch: false });
+  }, [streaming, dataUpdatedAt, refetch]);
+  const live = read.isError ? undefined : latest?.live || undefined;
   const [shown, setShown] = useState<{ from: ConversationWindow | null; entries: readonly LaneConversationEntry[] }>({
     from: null,
     entries: [],
@@ -178,7 +223,7 @@ export function LaneConversation({ laneKey, working }: { laneKey: string; workin
   useLayoutEffect(() => {
     const element = scroller.current;
     if (element !== null && atEnd.current) element.scrollTop = element.scrollHeight;
-  }, [newest]);
+  }, [newest, live]);
 
   const alarming = problem !== null && !unsupported;
   return (
@@ -193,13 +238,14 @@ export function LaneConversation({ laneKey, working }: { laneKey: string; workin
           atEnd.current = element.scrollHeight - element.scrollTop - element.clientHeight < NEAR_END_PX;
         }}
       >
-        {entries.length > 0 ? (
+        {entries.length > 0 || live !== undefined ? (
           // The entries start at the bottom, as in a chat, until they fill the view.
           <div className="mt-auto">
             <ChatMessageList density="compact">
               {entries.map((entry) => (
                 <Entry key={entry.id} entry={entry} />
               ))}
+              {live !== undefined && <LiveMessage text={live} />}
             </ChatMessageList>
           </div>
         ) : (

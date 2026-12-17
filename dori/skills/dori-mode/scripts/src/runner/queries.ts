@@ -18,6 +18,7 @@ import { checkDone, type SignalIo } from "../signals.ts";
 import { gitTools, toolVersions } from "../tool-versions.ts";
 import { gitFacts } from "./lane-git.ts";
 import { omoThreadRead } from "./omo-read.ts";
+import type { OmoWatch } from "./omo-watch.ts";
 import { checkQuery, type RunnerPolicy } from "./policy.ts";
 import type {
   AnySupervisorControl, JsonValue, LaneInspection, MachineObservation, QueryBodies, QueryResults, QueryType, RunnerControlBodies, WebTerminalAttestation,
@@ -44,6 +45,7 @@ export const SCREEN_MAX_LINES = 400;
 export type QueryLane = { readonly pane?: string; readonly cwd?: string; readonly webManual?: true; readonly gen?: number };
 
 export type QueryDeps = {
+  readonly omoWatch?: Pick<OmoWatch, "wait">;
   readonly files?: (key: string) => LaneOutputFiles | undefined;
   readonly currentPane?: (key: string, panes: readonly Pane[]) => Promise<Pane | undefined>;
   readonly run: Runner;
@@ -176,7 +178,7 @@ export const queryLaneDag = async (deps: Pick<QueryDeps, "home">, body: Body<"q.
  * record or pane of, or a pane running no omo session throws an error saying so, as does a failed read.
  */
 export const queryLaneConversation = async (
-  deps: Pick<QueryDeps, "run" | "lane" | "sessionsDir">, body: Body<"q.lane.conversation">,
+  deps: Pick<QueryDeps, "run" | "lane" | "sessionsDir" | "omoWatch">, body: Body<"q.lane.conversation">,
 ): Promise<QueryResults["q.lane.conversation"]> => {
   if (!LANE_KEY.test(body.key)) throw new Error(`RUNNER_LANE_KEY_INVALID ${JSON.stringify(body.key)}`);
   const record = deps.lane(body.key);
@@ -185,7 +187,12 @@ export const queryLaneConversation = async (
   const cwd = record.cwd ?? "";
   const hit = await resolveSession(record.pane, cwd, await procTable(deps.run), { run: deps.run, sessionsDir: deps.sessionsDir ?? defaultSessionsDir() });
   if (!hit.id) throw new Error(`RUNNER_LANE_CONVERSATION ${body.key} runs no omo session in its pane`);
-  return omoThreadRead(deps.run, { session: hit.id, cwd });
+  // Only a supervisor that streams sends `after`, and only it accepts `version` and `live` in the answer: an older
+  // one refuses keys it does not know. Take the cursor before reading so a change during the read still wakes the
+  // next poll.
+  const snapshot = body.after === undefined ? undefined : await deps.omoWatch?.wait(hit.id, body.after).catch(() => undefined);
+  const conversation = await omoThreadRead(deps.run, { session: hit.id, cwd });
+  return snapshot ? { ...conversation, ...snapshot } : conversation;
 };
 
 /**

@@ -847,7 +847,7 @@ describe("LaneView conversation", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (path: string) => {
-        if (path.endsWith("/conversation")) {
+        if (path.endsWith("/conversation?after=0")) {
           conversations.push(path);
           const brief = { kind: "user", id: "u1", text: "Add the Conversation tab." };
           return Response.json({ ok: true, conversation: { entries: [brief], more: false, state: "running" } });
@@ -869,7 +869,7 @@ describe("LaneView conversation", () => {
 
     fireEvent.click(views.getByRole("radio", { name: "Conversation" }));
     expect(await lane.findByText("Add the Conversation tab.")).toBeVisible();
-    expect(conversations).toEqual(["/api/supervisor/lanes/ap-7-1/conversation"]);
+    expect(conversations).toEqual(["/api/supervisor/lanes/ap-7-1/conversation?after=0"]);
     expect(terminal).toBeInTheDocument();
     expect(terminal).not.toBeVisible();
 

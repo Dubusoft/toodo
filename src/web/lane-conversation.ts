@@ -26,14 +26,18 @@ function isReply(body: unknown): body is LaneConversationReply {
  * Reads lane `key`'s conversation. The core answers with a `LaneConversationReply` whatever its status (a lane it does
  * not know is a 404, a runner that cannot read it a 503), so such a refusal is the reply too. An answer that is not
  * one, such as a proxy's or an older server's, throws with its message, and a request that did not reach the server
- * says there is no connection.
+ * says there is no connection. `after`, the version of the last window read, lets the runner hold the answer until
+ * the conversation changes; `signal` aborts such a held read.
  */
-export async function readLaneConversation(key: string): Promise<LaneConversationReply> {
+export async function readLaneConversation(
+  key: string,
+  options: { readonly after?: number; readonly signal?: AbortSignal } = {},
+): Promise<LaneConversationReply> {
   const signedIn = credentials();
   if (signedIn === null) throw new LocalizedError((m) => m.app.connection.noToken);
   let response: Response;
   try {
-    response = await serverFetch(laneConversationPath(key), { headers: signedIn });
+    response = await serverFetch(laneConversationPath(key, options.after), { headers: signedIn, signal: options.signal });
   } catch (error) {
     if (error instanceof TypeError) throw new LocalizedError((m) => m.app.connection.disconnected);
     throw error;

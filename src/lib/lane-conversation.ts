@@ -2,7 +2,8 @@
 // tab. The web app calls the core (`GET /api/supervisor/lanes/<key>/conversation`) only while that tab shows, the core
 // hands the request to the host, the host to the supervisor Worker, and the Worker asks the lane's runner
 // (`q.lane.conversation`), which reads the newest window of the session with `omo thread read` on its own host and
-// answers with these entries. Nothing is read while no tab shows, and nothing is kept.
+// answers with these entries. Nothing is read while no tab shows, and nothing is kept. A runner that watches the
+// session (`version`, `live`) drops its subscription after a minute without readers.
 //
 // The runner sanitizes on its own host, so nothing else ever crosses the wire: the entries hold the user and
 // assistant text and, for each tool call, the tool's name and its output, never a tool call's arguments or the
@@ -11,7 +12,11 @@
 // Types and constants only: the server, the host, the web app, and the supervisor in `dori/` all import this file.
 
 /** The route of lane `key`'s conversation. */
-export const laneConversationPath = (key: string): string => `/api/supervisor/lanes/${encodeURIComponent(key)}/conversation`;
+export const laneConversationPath = (key: string, after?: number): string =>
+  `/api/supervisor/lanes/${encodeURIComponent(key)}/conversation${after === undefined ? "" : `?after=${after}`}`;
+
+/** How long the runner waits for a change when the reader already has the current version. */
+export const LANE_CONVERSATION_WAIT_MS = 20_000;
 
 /** How often the app reads the conversation while the tab shows a working lane (the runner screen's poll). */
 export const LANE_CONVERSATION_WORKING_POLL_MS = 1_000;
@@ -45,6 +50,10 @@ export type LaneConversationEntry =
 
 /** The newest window of a lane's conversation, as its runner read it. */
 export type LaneConversation = {
+  /** The session's change counter, only while the runner has a live subscription. */
+  readonly version?: number;
+  /** The current assistant message's text deltas only, up to LANE_CONVERSATION_TEXT_MAX. */
+  readonly live?: string;
   readonly entries: readonly LaneConversationEntry[];
   /** Whether older entries exist than the window holds. */
   readonly more: boolean;
@@ -52,7 +61,7 @@ export type LaneConversation = {
   readonly state: string | null;
 };
 
-export type LaneConversationRequest = { readonly laneKey: string };
+export type LaneConversationRequest = { readonly laneKey: string; readonly after?: number };
 
 /**
  * The Worker's answer. `not-found`: no open lane has the key. `unsupported`: the lane's runner is not connected or
