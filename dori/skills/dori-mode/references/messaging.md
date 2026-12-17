@@ -2,7 +2,7 @@
 
 This is the one home of the pre-send check. Other docs point here instead of repeating it.
 
-To message a lane, local or remote, use `dori lane send <key> --text - <<'EOF'` instead of typing into its pane: it runs the check below through the lane's runner, refuses while the lane shows a question prompt, and prints one line (`LANE_SEND_DELIVERED`, `LANE_SEND_UNCONFIRMED`, or `LANE_SEND_REFUSED`/`LANE_SEND_FAILED` with nothing typed and nothing retried). The steps below are for a pane that is not a lane.
+To message a lane, local or remote, use `dori lane send <key> --text - <<'EOF'` instead of typing into its pane. The runner refuses while the lane shows a question prompt. The command prints one line (`LANE_SEND_DELIVERED`, `LANE_SEND_UNCONFIRMED`, or `LANE_SEND_REFUSED`/`LANE_SEND_FAILED` with no automatic retry). The steps below are for a pane that is not a lane.
 
 Pass a text you did not write yourself (an owner's answer, anything with backticks, quotes, `$` or line breaks) on stdin through a quoted heredoc, never inside shell quotes: `dori lane send <key> --text - <<'EOF'` or `dori decision close <id> --text - <<'EOF'`, then the text, then `EOF` alone on a line. Inside double quotes the shell runs backticks and `$(...)` as commands and the lane gets the corrupted text.
 
@@ -13,7 +13,9 @@ Never send to a shell, a stopped agent or an approval prompt. Before you type in
 3. send once, as one argument;
 4. confirm delivery from a state change: the pane's `agent_status` moving to working, or the message showing up in the session record. Short of that, read the input line back: only when your own text is still sitting there unsubmitted, press Enter once more; still there after that, the send failed. An agent that was already working cannot show that change: omo lists a message typed mid-turn above its input box as queued (`Steering: <start of the text>...`) and then in its transcript, so the start of your text showing up above the input box more often than before you sent it confirms delivery. If the line is empty but neither shows up, treat the send as unconfirmed.
 
-The scripts' pane sends (`sendVerified`, `sendGuarded`, the queued lane messages: CI, rebase, done-claim notice, objection, `dori lane send`) do all of this: they type nothing into an input line that holds other text or shows no prompt and retry on a later pass, and our own text left there unsubmitted only gets Enter, never a second copy. Before typing, a lane's runner hands answers and lead messages to the lane's omo session with `omo thread send` (steered into a running turn, or starting one when idle); text sent that way passes unchanged, backticks, quotes, `$(...)` and newlines included. Pane typing is the fallback when that is not possible (no omo session found, any omo error such as `host_unavailable`, a timeout, or `DORI_LANE_SEND_RPC=off`).
+For omo lanes the runner sends messages, including the release message after `/goal resume`, only through `omo thread send`. A missing session, an omo error or a timeout never triggers pane typing. The supervisor retries queued messages over RPC; for a failed one-shot `dori lane send`, check the lane's omo session before sending again.
+
+Only non-omo agents or runners with `DORI_LANE_SEND_RPC=off` allow pane delivery. `sendVerified` and `sendGuarded` refuse an input line that holds other text or shows no prompt. Our own unsubmitted text only gets Enter, never a second copy. An explicit `rpcOnly` request never allows typing.
 
 Exit code 0 and echoed input aren't proof the agent got the message. A reply from the session, or its record of handling the message, is.
 
@@ -171,7 +173,7 @@ An answer that goes to the lead gets no notice from the supervisor: the lead's `
 ### Failures
 
 - **Lane closed, replaced or moved**: the undelivered message is superseded, never redirected to another session; the owner gets the "not delivered" notice and the lead is woken once to take the answer over with `dori decision close`.
-- **Pane busy**: a working agent takes the answer as a queued message; a pane showing a question prompt, or an input line holding other text, keeps it waiting in the queue. The runner never clears an input line, presses Escape or types over other text; it only presses Enter on its own unsubmitted text. The runner serializes its own sends, but the gap between reading the screen and typing is not atomic, so text typed into the pane in that gap can still collide. Strict isolation needs an atomic input condition in hc or a direct session channel.
+- **Pane busy**: a question prompt can keep the answer queued. RPC leaves the input line alone. For pane delivery only, other text in the input line also blocks delivery. The runner never clears the line and only presses Enter on its own unsubmitted text. The check and typing are not atomic, so concurrent input can still collide.
 - **Lane paused**: the message waits; delivery never resumes a paused lane.
 - **Runner offline or unreachable**: a send that surely did not happen waits for the reconnect. A send whose result was lost is retried under the same id, never as a new message, so the lane sees one copy.
 - **No ack**: an unconfirmed message reaches the lead after `ciConfirmMin` as `LANE_MESSAGE_UNCONFIRMED`, once, like any other lane message; until then the owner's notice says it waits.

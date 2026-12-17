@@ -18,7 +18,7 @@ const TAKEN = new Set(["started", "queued", "steered", "new_turn", "steer", "fol
 
 /**
  * - `delivered`: omo took the text (`delivery` is omo's delivery kind; `deduplicated` when the key was already applied).
- * - `unavailable`: omo did not take it, or did not say so in time (`reason` says why), so another path delivers it.
+ * - `unavailable`: omo did not take it, or did not say so in time (`reason` says why); never retry by typing.
  */
 export type OmoSendResult =
   | { readonly kind: "delivered"; readonly delivery: string; readonly deduplicated: boolean }
