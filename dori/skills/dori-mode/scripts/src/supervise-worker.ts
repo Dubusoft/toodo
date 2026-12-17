@@ -76,8 +76,9 @@ const handleLaneRequest = async (message: LaneHostToWorker): Promise<void> => {
       return;
     }
     case "lane-send": {
-      // The owner's message from the lane panel, delivered as `dori lane send` delivers the lead's, marked as the
-      // owner's. Only an open lane gets it; a refusal says why, any other failure is unavailable with its line.
+      // The owner's message from the lane panel, delivered as `dori lane send` delivers the lead's, but typed as the
+      // owner wrote it, with no marker and no ack line. Only an open lane gets it; a refusal says why, any other
+      // failure is unavailable with its line.
       const { laneKey, text } = message.request;
       try {
         const lane = (await deps.registry.open()).find((l) => l.key === laneKey);

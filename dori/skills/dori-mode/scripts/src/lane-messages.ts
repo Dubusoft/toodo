@@ -6,7 +6,8 @@ import { openStateDbFile, storeFile } from "./store.ts";
  * Messages the supervisor owes a lane (design 4.5): each has an ID the lane confirms with `dori report ack <id>`.
  * `queued` waits for a safe moment (the pane exists, runs an agent, is idle, the lane is not paused); `delivered` was
  * typed once into that pane; `acked` is the lane's explicit confirmation; `superseded` is no longer true (a newer head
- * SHA, checks no longer failing, the lane closed). Pane activity never counts as a confirmation.
+ * SHA, checks no longer failing, the lane closed). Pane activity never counts as a confirmation; the one exception is
+ * the owner's own words from the lane panel, which ask for no ack and count as confirmed by their delivery.
  */
 export type LaneMessageState = "queued" | "delivered" | "acked" | "superseded";
 

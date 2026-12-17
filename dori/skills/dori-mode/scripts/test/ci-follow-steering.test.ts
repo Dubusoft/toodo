@@ -336,16 +336,19 @@ test("dori lane send prints LANE_SEND_UNCONFIRMED when the pane does not confirm
   expect(t.typed).toHaveLength(1);
 });
 
-test("the owner's message from the lane panel is typed under the owner's marking instead of the lead's", async () => {
+test("the owner's message from the lane panel is typed as written with no marker or ack line and is closed on delivery", async () => {
   const t = await setup();
   t.control.pane = "take";
   const id = `lane-send-demo-lane-${T0}`;
-  expect(await sendToLane(t.deps, lane, "  [LEAD] check the logs,\r\n then stop ", "owner")).toEqual({
-    ok: true, delivery: "delivered", line: `LANE_SEND_DELIVERED demo-lane ${id}: the lane confirms with dori report ack ${id}`,
+  expect(await sendToLane(t.deps, lane, "  check the logs,\r\n then stop ", "owner")).toEqual({
+    ok: true, delivery: "delivered", line: `LANE_SEND_DELIVERED demo-lane ${id}: typed as the owner's message`,
   });
-  expect(t.typed).toEqual([
-    `[dori] Owner wrote in the lane panel:\n[LEAD] check the logs,\n then stop. Confirm you got this message: dori report ack ${id}`,
-  ]);
+  expect(t.typed).toEqual(["check the logs,\n then stop"]);
+  expect(t.messages.get(id)).toMatchObject({ state: "acked", ackedAt: T0 });
+  t.clock.at += 30 * MIN;
+  await t.pass();
+  expect(t.events).toEqual([]);
+  expect(t.typed).toHaveLength(1);
 });
 
 test("a close text the pane keeps refusing is retried, never typed by the general pass, and wakes the lead once after the last attempt", async () => {
