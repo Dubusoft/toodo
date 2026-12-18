@@ -261,6 +261,61 @@ describe("AgentStatus", () => {
     expect(card).not.toHaveTextContent("Closed without a result report.");
   });
 
+  it("says what a working lane is doing now, from its conversation's newest item, with the time it was seen", () => {
+    const seen = Date.now() - 120_000;
+    const report = { kind: "milestone", text: "", at: seen - 3_600_000 };
+    show({
+      snapshot: snapshot([
+        lane("ap-7-1", { task: 7, progress: "old line", report, activity: { doing: "reading", text: "Lane view layout", at: seen } }),
+        lane("ap-8-1", { task: 8, report, activity: { doing: "writing", text: "The chip now sits by the title.", at: seen } }),
+      ]),
+    });
+
+    const list = screen.getByRole("list", { name: "Agents at work" });
+    const tool = list.querySelector<HTMLElement>('[data-lane="ap-7-1"]')!;
+    expect(tool).toHaveTextContent("Reading files · Lane view layout");
+    expect(tool).not.toHaveTextContent("Progress updated");
+    expect(tool).not.toHaveTextContent("old line");
+    expect(tool.querySelector("time")).toHaveAttribute("dateTime", new Date(seen).toISOString());
+    const reply = list.querySelector<HTMLElement>('[data-lane="ap-8-1"]')!;
+    expect(within(reply).getByText("The chip now sits by the title.")).toBeInTheDocument();
+    expect(reply).not.toHaveTextContent("Writing a reply");
+  });
+
+  it("keeps the chip and the report line of a lane that waits on an answer or reported a block, whatever it did last", () => {
+    const activity = { doing: "running", text: "Unit tests", at: Date.now() };
+    show(
+      {
+        snapshot: snapshot([
+          lane("ap-8-1", { task: 8, report: { kind: "milestone", text: "", at: 1 }, activity }),
+          lane("ap-7-1", { task: 7, report: { kind: "blocked", text: "", at: 1 }, activity }),
+        ]),
+      },
+      [waitingThread(8)],
+    );
+
+    const list = screen.getByRole("list", { name: "Agents at work" });
+    const asking = list.querySelector<HTMLElement>('[data-lane="ap-8-1"]')!;
+    expect(within(asking).getByText("Needs answer")).toBeInTheDocument();
+    expect(asking).toHaveTextContent("Progress updated");
+    const blocked = list.querySelector<HTMLElement>('[data-lane="ap-7-1"]')!;
+    expect(within(blocked).getByText("Blocked")).toBeInTheDocument();
+    expect(blocked).toHaveTextContent("Lead is checking");
+    for (const card of [asking, blocked]) expect(card).not.toHaveTextContent("Unit tests");
+  });
+
+  it("puts the chip and the time in the title's row, and the line in a row of its own under it", () => {
+    const at = Date.now() - 300_000;
+    show({ snapshot: snapshot([lane("ap-8-1", { task: 8, report: { kind: "milestone", text: "", at } })]) }, [waitingThread(8)]);
+
+    const card = within(screen.getByRole("list", { name: "Agents at work" })).getByRole("listitem");
+    const titleRow = within(card).getByText("#8 Fix login").parentElement!;
+    expect(within(titleRow).getByText("Needs answer")).toBeInTheDocument();
+    expect(titleRow.querySelector("time")).toHaveAttribute("dateTime", new Date(at).toISOString());
+    expect(titleRow).not.toHaveTextContent("Progress updated");
+    expect(within(card).getByText("Progress updated").parentElement).toBe(within(card).getByRole("button"));
+  });
+
   it("shows why the status cannot be read", () => {
     show({ snapshot: null, error: "The stream ended." });
 

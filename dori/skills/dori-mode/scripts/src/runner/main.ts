@@ -3,7 +3,7 @@ import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { laneCliMain } from "./lane-cli.ts";
 import { type LaneSighting, pruneCommandRecords, resolveInterrupted } from "./durability.ts";
-import { laneSendRpc, REVIEW_PROFILE, RunnerLanes, type LaneRecord } from "./lanes.ts";
+import { laneActivityPass, laneSendRpc, REVIEW_PROFILE, RunnerLanes, type LaneRecord } from "./lanes.ts";
 import { sendMessageId } from "./omo-send.ts";
 import { browserWindowCheck } from "./browser-window.ts";
 import { connectLaneSocket, LANE_SOCKET_DIR, laneSocketPath, type LaneSocketLanes, serveLaneSocket } from "./lane-socket.ts";
@@ -522,6 +522,12 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
       log,
     });
     const stopConfigWatch = watchConfigFiles(remote ? [join(runnerDir, POLICY_FILE)] : [join(runnerDir, POLICY_FILE), configPath()], reloadPolicy, { log });
+    const activity = laneActivityPass({
+      watch: omoWatch, client, lanes: runnerLanes, now: realClock.now, signal: controller.signal,
+    });
+    const stopActivity = realEvery(2_000, () => {
+      void activity().catch((e: unknown) => { log(`RUNNER_ACTIVITY_FAILED ${e instanceof Error ? e.message : String(e)}`); });
+    });
     try {
       await serveRunner({
         client, latest: tracked.latest, clock: realClock, every: realEvery, heartbeatMs: HEARTBEAT_MS,
@@ -530,6 +536,8 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
         watch: (onChange) => watchHcEvents({ spawn: spawnHcEvents, now: realClock.now, sleep: realClock.sleep, every: realEvery, log }, onChange),
       }, controller.signal);
     } finally {
+      stopActivity();
+      controller.abort();
       omoWatch.close();
       stopConfigWatch();
       stopRescan();

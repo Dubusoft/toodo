@@ -22,7 +22,7 @@ import { HOST_MACHINE, MACHINE_NAME_LIMIT } from "@/lib/machines";
 import { useNarrow } from "@/lib/narrow";
 import { useChatThreads, useTasks } from "@/lib/queries";
 import { toneChip, toneText } from "@/lib/status-styles";
-import type { SupervisorLane, SupervisorMachine, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
+import type { SupervisorLane, SupervisorLaneActivity, SupervisorMachine, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 import { lanesAwaitingAnswer } from "@/lib/task-chats";
 import { cn } from "@/lib/utils";
 import type { Messages } from "@/locales/en";
@@ -209,10 +209,27 @@ export const laneLine = (lane: Pick<SupervisorLane, "progress" | "report">, t: L
 };
 
 /**
+ * The line a working lane shows for the newest item of its conversation (`SupervisorLane.activity`), in the app's
+ * language `m`, with the labels the chat gives the agent's activity: the item's own words as its runner kept them,
+ * never translated, alone for a reply and after its kind's label for a tool call or thinking (`Reading files · ...`);
+ * without words, the label with the to-do step the lane marked under way, as the chat's typing line shows it, or the
+ * label alone. A kind this app does not know reads as working.
+ */
+export const activityLine = (activity: SupervisorLaneActivity, m: Messages): string => {
+  const label = textOf(m.chat.activity, activity.doing) ?? m.chat.activity.working;
+  if (activity.text !== undefined) {
+    return activity.doing === "writing" ? activity.text : m.chat.activityStep(label, activity.text);
+  }
+  return activity.step === undefined ? label : m.chat.activityStep(label, activity.step);
+};
+
+/**
  * One lane: its task number and title, cut to one line, and its status chip. A working lane shows the chat's typing
- * dots in place of its chip, with its last progress line under it, so it is the one thing in the list that moves while
- * every other lane stays still. A lane that waits on the owner's answer shows, in place of either, the chat's mark of a
- * decision waiting on the owner, and its name as strongly as a working lane. Its tooltip shows the whole task title.
+ * dots in place of its chip, with a line under it that says what it is doing (`activityLine`), else its latest
+ * report's line, so it is the one thing in the list that moves while every other lane stays still. A lane that waits
+ * on the owner's answer shows, in place of either, the chat's mark of a decision waiting on the owner, and its name as
+ * strongly as a working lane; it keeps its report's line, as does a lane that reported a block, since that line says
+ * so. Its tooltip shows the whole task title and the line.
  */
 function LaneItem({ lane, taskTitle, viewed, needsAnswer, onShowLane }: {
   lane: SupervisorLane;
@@ -225,8 +242,9 @@ function LaneItem({ lane, taskTitle, viewed, needsAnswer, onShowLane }: {
   const m = useMessages();
   const t = m.app.machines;
   const working = laneStatus(lane) === "working";
+  const activity = working && !needsAnswer && lane.report?.kind !== "blocked" ? lane.activity : undefined;
   // A lane is named by its task; the lane key, also in the tooltip, names one without a task.
-  const line = laneLine(lane, t.laneReport);
+  const line = activity === undefined ? laneLine(lane, t.laneReport) : activityLine(activity, m);
   const hint = (
     <>
       {taskTitle !== undefined && <span className="block break-words-keep">{`#${lane.task} ${taskTitle}`}</span>}

@@ -5,7 +5,7 @@ import { DecisionFlag, decisionFill } from "@/components/chat/place-list";
 import { useDoriConnected } from "@/components/dori-config-panel";
 import { laneStatus, LaneStatusBadge } from "@/components/lane-view";
 import { MachineStateIcon, useMachineName } from "@/components/machine-state";
-import { laneLine } from "@/components/machine-tree";
+import { activityLine, laneLine } from "@/components/machine-tree";
 import { STALE_AFTER_MS, useNow } from "@/components/supervisor-status-panel";
 import { EmptyState, toneBadges } from "@/components/task-common";
 import { TaskDetails, taskContext } from "@/components/task-list";
@@ -98,6 +98,13 @@ function unreachable(machine: SupervisorMachine | undefined): machine is Supervi
   return machine !== undefined && machine.state !== "connected";
 }
 
+/**
+ * One lane's card: its title with its chip and the time of its line right after it, where the eye reads the title (on
+ * the next line when the title leaves them no room, so they never squeeze it), then its workspace and machine, then its
+ * line. A lane that simply works says what it is doing (`activityLine`) and when it was seen doing it; a lane in any
+ * other standing keeps its latest report's line and time, which say what the owner must know, and a finished one says
+ * how and when it ended.
+ */
 function LaneCard({
   lane,
   standing,
@@ -121,9 +128,15 @@ function LaneCard({
   const t = m.app.agents;
   const machineName = useMachineName();
   const title = task !== undefined ? `#${task.id} ${task.title}` : lane.task !== null ? `#${lane.task}` : lane.key;
-  const report = standing === null ? finishedLine(lane, m) : laneLine(lane, m.app.machines.laneReport);
-  // A finished lane shows when it finished; an open one, when it last reported.
-  const at = standing === null ? finishedAt(lane) : (lane.report?.at ?? -Infinity);
+  const activity = standing === "working" ? lane.activity : undefined;
+  const line =
+    activity !== undefined
+      ? activityLine(activity, m)
+      : standing === null
+        ? finishedLine(lane, m)
+        : laneLine(lane, m.app.machines.laneReport);
+  const at =
+    activity !== undefined ? activity.at : standing === null ? finishedAt(lane) : (lane.report?.at ?? -Infinity);
   const chip =
     standing === "answer" ? (
       // Filled with a flag as the chat marks a decision, apart from the paler paused chip.
@@ -146,9 +159,21 @@ function LaneCard({
         onClick={onOpen}
         className="flex w-full min-w-0 cursor-pointer flex-col gap-1 px-4 py-3 text-left hover:bg-muted/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
       >
-        <span className="flex min-w-0 items-start gap-2">
-          <span className={cn("line-clamp-2 min-w-0 flex-1 font-medium break-words-keep", muted && "text-foreground/80")}>{title}</span>
-          <span className="shrink-0">{chip}</span>
+        <span className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1">
+          <span className={cn("line-clamp-2 min-w-0 font-medium break-words-keep", muted && "text-foreground/80")}>{title}</span>
+          {/* At least one title line tall, so the chip and the time center on the title's first line. */}
+          <span className="flex min-h-lh shrink-0 items-center gap-2">
+            {chip}
+            {Number.isFinite(at) && (
+              <time
+                className="text-xs text-muted-foreground"
+                dateTime={new Date(at).toISOString()}
+                title={formatFull(at / 1000, locale)}
+              >
+                {formatWhen(at / 1000, now / 1000, locale, m)}
+              </time>
+            )}
+          </span>
         </span>
         <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
           <span className="truncate">{[workspace, machineName(lane.machine, machine)].filter((part) => part !== null).join(" · ")}</span>
@@ -160,14 +185,7 @@ function LaneCard({
             </>
           )}
         </span>
-        <span className="flex min-w-0 items-baseline gap-2 text-sm text-muted-foreground">
-          <span className="line-clamp-2 min-w-0 flex-1 break-words-keep">{report ?? t.noReport}</span>
-          {Number.isFinite(at) && (
-            <time className="shrink-0 text-xs" dateTime={new Date(at).toISOString()} title={formatFull(at / 1000, locale)}>
-              {formatWhen(at / 1000, now / 1000, locale, m)}
-            </time>
-          )}
-        </span>
+        <span className="line-clamp-2 text-sm text-muted-foreground break-words-keep">{line ?? t.noReport}</span>
       </button>
     </li>
   );

@@ -153,6 +153,12 @@ export class RunnerClient {
   /** The `proto` of the current connection's `hello.ok`; undefined before it and after a close. */
   private helloProto: number | undefined;
   private trackAsking = false;
+  private activitySender?: (body: RunnerControlBodies["lane.activity"]) => boolean;
+
+  /** A new sender for each opted-in connection, so the first sample after reconnect is sent even if unchanged. */
+  get activity() {
+    return this.connected ? this.activitySender : undefined;
+  }
   /** Open `secretRequest`s by rid, each bound to the connection it went out on. */
   private readonly secrets = new Map<string, PendingSecret>();
   /** Open `closedLanes` requests by rid, each bound to the connection it went out on. */
@@ -308,7 +314,7 @@ export class RunnerClient {
    * outbox. Returns false, sending nothing, when not connected: a query answer has no use on a later connection.
    */
   control<T extends RunnerControlType>(type: T, body: RunnerControlBodies[T]): boolean {
-    if (!this.connected) return false;
+    if (!this.connected || (type === "lane.activity" && !this.activitySender)) return false;
     this.sendFrame(runnerControl(this.head(), type, body) as AnyRunnerControl);
     return true;
   }
@@ -450,6 +456,7 @@ export class RunnerClient {
     switch (frame.type) {
       case "hello.ok": {
         this.trackAsking = frame.body.trackAsking === true;
+        this.activitySender = frame.body.trackActivity === true ? (body) => this.control("lane.activity", body) : undefined;
         this.deps.state.observeEpoch(frame.body.epoch);
         this.cursor = frame.body.eventAck;
         this.deps.outbox.ack(this.cursor);

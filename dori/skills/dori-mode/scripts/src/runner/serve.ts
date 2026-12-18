@@ -16,7 +16,7 @@ import {
   LANE_CONVERSATION_TOOL_STATUS_FEATURE, LANE_CONVERSATION_TOOL_TITLE_FEATURE, LANE_CONVERSATION_TOOL_PROGRESS_FEATURE,
   LANE_CONVERSATION_ENTRY_TIME_FEATURE, LANE_CONVERSATION_THINKING_TIME_FEATURE, LANE_CONVERSATION_STATUS_FEATURE,
   LANE_CONVERSATION_LIVE_THOUGHT_FEATURE,
-  LANE_DIR_FEATURE, LANE_PROMPT_ANSWER_FEATURE,
+  LANE_ACTIVITY_FEATURE, LANE_DIR_FEATURE, LANE_PROMPT_ANSWER_FEATURE,
   MAX_FRAME_BYTES, ProtocolError, supervisorCommand, supervisorControl,
   type AnyRunnerEvent, type AnySupervisorCommand, type ClosedLaneBody, type CommandResults, type Frame, type FrameHead, type InventoryLane, type JsonValue, type LaneStatus,
   type QueryBodies, type QueryType, type RejectCode, type RunnerControl, type RunnerEventBodies, type SupervisorCommandBodies,
@@ -165,6 +165,7 @@ export type HubHooks = {
   /** An event the hub committed just now. */
   readonly onEvent?: (label: string, frame: AnyRunnerEvent) => void;
   readonly onHeartbeat?: (label: string) => void;
+  readonly onActivity?: (label: string, body: RunnerControl<"lane.activity">["body"]) => void;
   /** Every admitted, MAC-checked `q.result` (the answer to a query sent with `RunnerAccept.control`). Never journaled. */
   readonly onControl?: (label: string, frame: RunnerControl<"q.result">) => void;
   /** Every admitted, MAC-checked `cmd.status.result` (the answer to `RunnerAccept.status`). Never journaled. */
@@ -452,6 +453,13 @@ export const acceptRunners = (hub: RunnerHub, listeners: Listener | readonly Lis
         }
         if (frame.type === "enroll" || frame.type === "hello" || frame.type === "auth.proof") {
           throw new ProtocolError("sequence", `${frame.type} on an admitted connection`);
+        }
+        if (frame.type === "lane.activity") {
+          const connection = current.get(label);
+          if (connection?.transport === transport && connection.features.includes(LANE_ACTIVITY_FEATURE)) {
+            hooks.onActivity?.(label, frame.body);
+          }
+          return;
         }
         if (frame.type === "q.result") {
           hooks.onControl?.(label, frame as RunnerControl<"q.result">);

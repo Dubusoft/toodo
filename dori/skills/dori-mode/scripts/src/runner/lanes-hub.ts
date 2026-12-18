@@ -9,7 +9,9 @@ import type { RecoveryLane } from "../recover.ts";
 import { type Observation, settleAttempted, type SupervisorReadback } from "./durability.ts";
 import { type AttemptRow, HUB_FILE } from "./hub.ts";
 import { LOCAL_RUNNER } from "./serve.ts";
-import type { Lane, Registry } from "../registry.ts";
+import { LANE_KEY, statusOf, type Lane, type Registry } from "../registry.ts";
+import { laneLineText } from "../lead-activity.ts";
+import type { SupervisorLaneActivity } from "../../../../../../src/lib/supervisor-status.ts";
 import { journalId, type AnyRunnerEvent, type CommandStatusState, type InventoryLane } from "./protocol.ts";
 import type { LaneBriefFiles, LaneFileReceipt } from "./protocol.ts";
 import { installLaneReports, validateLaneOutput, checkLaneReportText } from "../lane-files.ts";
@@ -88,6 +90,36 @@ export type LaneHubDeps = {
   /** Pushes the lane's current notice (status, objection, claim) to its runner; called for every lane the runner owns at its hello. */
   readonly notify?: (label: string, lane: Lane) => Promise<void> | void;
 };
+
+/** Live lines are not journal events. Check the authenticated owner before taking one, and retire it on the
+ * next panel pass if the lane stopped working, changed hands or was relaunched. */
+export class LaneActivities {
+  private readonly items = new Map<string, { owner: string; generation: number; item: SupervisorLaneActivity }>();
+
+  async accept(registry: Pick<Registry, "read">, label: string, body: SupervisorLaneActivity & { key: string }) {
+    const { key, doing, at } = body;
+    if (!LANE_KEY.test(key) || !/^[a-z][a-z0-9-]{0,63}$/.test(doing)) return;
+    const lane = await registry.read(key);
+    if (!lane || lane.runner !== label || statusOf(lane) !== "working") return;
+    const text = doing !== "thinking" && body.text && laneLineText(body.text);
+    const step = body.step && laneLineText(body.step);
+    this.items.set(key, {
+      owner: label, generation: laneGeneration(lane),
+      item: { doing, at, ...(text ? { text } : {}), ...(step ? { step } : {}) },
+    });
+  }
+
+  snapshot(open: readonly Lane[]): ReadonlyMap<string, SupervisorLaneActivity> {
+    const working = new Map(open.filter((lane) => statusOf(lane) === "working").map((lane) => [lane.key, lane]));
+    const lines = new Map<string, SupervisorLaneActivity>();
+    for (const [key, { owner, generation, item }] of this.items) {
+      const lane = working.get(key);
+      if (lane?.runner === owner && laneGeneration(lane) === generation) lines.set(key, item);
+      else this.items.delete(key);
+    }
+    return lines;
+  }
+}
 
 const patch = async (deps: LaneHubDeps, key: string, fields: Partial<RecoveryLane>): Promise<void> => {
   await deps.registry.update(key, (current) => (current ? { ...current, ...fields } : undefined));

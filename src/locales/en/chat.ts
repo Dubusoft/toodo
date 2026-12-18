@@ -22,7 +22,10 @@ export const chat = {
   choices: "Choices",
   typing: "Typing",
   agentWriting: (name: string) => `${name} is writing`,
-  /** What the agent is doing, shown under its typing dots in place of "Typing": one label per kind of work. */
+  /**
+   * What the agent is doing, shown under its typing dots in place of "Typing", and what a working lane is doing, in its
+   * line on the Agents page and in the navigation (`activityLine`): one label per kind of work.
+   */
   activity: {
     thinking: "Thinking",
     writing: "Writing a reply",
@@ -37,7 +40,10 @@ export const chat = {
     delegating: "Handing work to helpers",
     working: "Working",
   },
-  /** The agent's activity with the step of its to-do it marked under way, in the words it wrote the step in. */
+  /**
+   * The agent's activity with the step of its to-do it marked under way, in the words it wrote the step in; a lane's
+   * line joins its activity the same way to the words of its conversation's newest item.
+   */
   activityStep: (activity: string, step: string) => `${activity} · ${step}`,
   chose: "Chose {choice}",
   chooseFailed: (error: string) => `Your choice was not sent: ${error}`,

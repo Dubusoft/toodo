@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { onServerHost } from "@/components/machine-state";
-import { collapsedView, isViewed, laneLine, machineTree } from "@/components/machine-tree";
+import { activityLine, collapsedView, isViewed, laneLine, machineTree } from "@/components/machine-tree";
 import { parseCollapsedMachines } from "@/lib/collapsed-machines";
 import { messagesFor } from "@/lib/i18n";
 import type { Task, TaskId, Workspace } from "@/lib/bindings";
@@ -129,6 +129,38 @@ describe("laneLine", () => {
     const later = { kind: "result", text: "Checks were skipped.", at: 1, state: { stage: "pr-open", checks: "skipped" } };
     expect(laneLine({ progress: null, report: later }, ko)).toBe("Checks were skipped.");
     expect(laneLine({ progress: null, report: { ...later, state: { stage: "toString" } } }, ko)).toBe("Checks were skipped.");
+  });
+});
+
+describe("activityLine", () => {
+  const en = messagesFor("en");
+  const ko = messagesFor("ko");
+
+  it("shows a reply's newest line as it is, never translated, in place of the step under way", () => {
+    const reply = { doing: "writing", text: "레인 줄을 고쳤습니다.", step: "Move the chip", at: 1 };
+    expect(activityLine(reply, en)).toBe("레인 줄을 고쳤습니다.");
+    expect(activityLine(reply, ko)).toBe("레인 줄을 고쳤습니다.");
+  });
+
+  it("shows a tool call's title after its kind's label in the app's language, in place of the step under way", () => {
+    const tool = { doing: "reading", text: "Lane view layout", step: "Move the chip", at: 1 };
+    expect(activityLine(tool, en)).toBe("Reading files · Lane view layout");
+    expect(activityLine(tool, ko)).toBe("파일을 읽는 중 · Lane view layout");
+  });
+
+  it("shows the step under way after the kind's label when the item has no words, else the label alone", () => {
+    expect(activityLine({ doing: "editing", step: "Move the chip", at: 1 }, en)).toBe("Editing files · Move the chip");
+    expect(activityLine({ doing: "running", at: 1 }, ko)).toBe("명령을 실행하는 중");
+  });
+
+  it("labels thinking as the chat does, before its words when it has them", () => {
+    expect(activityLine({ doing: "thinking", at: 1 }, en)).toBe("Thinking");
+    expect(activityLine({ doing: "thinking", text: "Weighing two layouts", at: 1 }, en)).toBe("Thinking · Weighing two layouts");
+  });
+
+  it("reads a kind this app does not know as working", () => {
+    expect(activityLine({ doing: "compiling", at: 1 }, en)).toBe("Working");
+    expect(activityLine({ doing: "toString", text: "Build", at: 1 }, ko)).toBe("일하는 중 · Build");
   });
 });
 

@@ -4,12 +4,14 @@ import { homedir } from "node:os";
 import { isAbsolute, join, sep } from "node:path";
 
 import type { ChatActivity, ChatActivityDoing } from "../../../../../../src/lib/api.ts";
+import type { SupervisorLaneActivity } from "../../../../../../src/lib/supervisor-status.ts";
 import {
   LANE_CONVERSATION_FAILED_CALLS_MAX, LANE_CONVERSATION_OUTPUT_MAX, LANE_CONVERSATION_TEXT_MAX, LANE_CONVERSATION_WAIT_MS,
   LANE_STATUS_NAMES_MAX, LANE_STATUS_TEXT_MAX, type LaneSessionJobs, type LaneSessionStatus,
 } from "../../../../../../src/lib/lane-conversation.ts";
 import { isRecord } from "../guards.ts";
-import { activityStep, toolDoing } from "../lead-activity.ts";
+import { activityStep, laneLineText, toolDoing } from "../lead-activity.ts";
+import { textOf, titleOf } from "./omo-read.ts";
 import { realTimers, type Timers } from "./call.ts";
 import { LineSplitter } from "./protocol.ts";
 
@@ -206,6 +208,12 @@ class Session {
   private handoffTimer?: unknown;
   private busy = false;
   private step: string | null = null;
+  /** Unlike the lead's busy indicator, the newest conversation item survives the end of a turn. */
+  private latest?: SupervisorLaneActivity;
+  private laneStep?: string;
+  private line = "";
+  private pendingLine?: string;
+  private pinned = false;
   private readonly running = new Map<string, ChatActivityDoing>();
   /** The endpoint the subscription lives on, which the status line is read from. */
   private path?: string;
@@ -243,8 +251,8 @@ class Session {
     };
     await Promise.allSettled(Array.from(paths, (path) => probe(this.deps, path, observer)));
     if (this.stopped || this.socket || generation !== this.generation) return;
-    // A lane with no terminal should cost nothing between plain reads. Retry only a lost subscription.
-    if (generation === 1) return this.expire();
+    // Retry lost subscriptions and working lanes still waiting for their terminal, never plain reads alone.
+    if (generation === 1 && !this.pinned) return this.expire();
     this.notify();
     this.retry = this.timers.set(() => { void this.discover(); }, 2_000);
   }
@@ -272,8 +280,11 @@ class Session {
 
   /** No work survives the agent or the connection that observed it. */
   private resetAgent(busy: boolean): void {
+    this.finishLine();
     this.busy = busy;
     this.step = null;
+    this.laneStep = undefined;
+    this.line = "";
     this.running.clear();
     this.text = "";
     this.progress.clear();
@@ -313,6 +324,43 @@ class Session {
   /** A read held the entries of handoff `seq`: no read needs it any more. */
   settle(seq: number): void {
     if (this.handoff?.seq === seq) this.letGo();
+  }
+
+  /** The conversation's live text stops at its cap. Track the newest line separately, refusing an overlong
+   * line rather than checking a fragment that might leave out a path or secret. */
+  private reply(delta: string): void {
+    const lines = delta.split(/\r\n?|\n/);
+    for (const [index, piece] of lines.entries()) {
+      if (index) this.line = "";
+      if (this.line.length <= LANE_CONVERSATION_TEXT_MAX) {
+        this.line += piece.slice(0, LANE_CONVERSATION_TEXT_MAX + 1 - this.line.length);
+      }
+      if (!piece.trim()) continue;
+      this.pendingLine = this.line;
+      this.latest = { doing: "writing", at: this.now() };
+    }
+  }
+
+  /** Check credentials once per sample or completed message, not for every streamed token. */
+  private finishLine(): void {
+    const line = this.pendingLine;
+    this.pendingLine = undefined;
+    if (!line || line.length > LANE_CONVERSATION_TEXT_MAX || this.latest?.doing !== "writing") return;
+    const text = laneLineText(line);
+    if (text) this.latest = { ...this.latest, text };
+  }
+
+  /** Keep the shared observer alive between activity samples, without holding a conversation poll. */
+  activity(): SupervisorLaneActivity | undefined {
+    this.pinned = true;
+    this.timers.clear(this.idle);
+    this.finishLine();
+    return this.latest && this.laneStep ? { ...this.latest, step: this.laneStep } : this.latest;
+  }
+
+  release(): void {
+    this.pinned = false;
+    if (!this.readers.size) this.expire();
   }
 
   /**
@@ -371,6 +419,7 @@ class Session {
           // An observer that joined mid-turn saw no agent_start: any sign of work says the agent works.
           this.busy = true;
           this.thinkingSince = now;
+          this.latest = { doing: "thinking", at: now };
           this.letGo();
         }
         this.version++;
@@ -385,6 +434,7 @@ class Session {
         this.thinkingSince = undefined;
       }
       this.text += event.delta.slice(0, LANE_CONVERSATION_TEXT_MAX - this.text.length);
+      this.reply(event.delta);
       this.busy = true;
       this.version++;
       // Count every delta but wake readers together, without postponing the first wake on a continuous stream.
@@ -402,6 +452,12 @@ class Session {
         this.resetAgent(row.type === "agent_start");
       } else if (row.type === "message_end" || row.type === "turn_end") {
         if (this.text !== "") this.handOff(this.text.replace(/[\uD800-\uDBFF]$/, ""), this.thought);
+        if (row.type === "message_end" && isRecord(row.message) && row.message.role === "assistant") {
+          this.line = "";
+          this.reply(textOf(row.message.content));
+        }
+        this.finishLine();
+        this.line = "";
         this.text = "";
         this.thinkingSince = undefined;
         this.thought = undefined;
@@ -409,7 +465,12 @@ class Session {
         && typeof row.toolName === "string") {
         this.busy = true;
         const doing = toolDoing(row.toolName, row.args);
-        if (doing) this.running.set(row.toolCallId, doing);
+        if (doing) {
+          this.running.set(row.toolCallId, doing);
+          const title = isRecord(row.args) ? titleOf(row.args) : undefined;
+          const text = title && laneLineText(title);
+          this.latest = { doing, at: this.now(), ...(text ? { text } : {}) };
+        }
       } else if (row.type === "tool_execution_end" && typeof row.toolCallId === "string") {
         this.progress.delete(row.toolCallId);
         this.running.delete(row.toolCallId);
@@ -418,7 +479,10 @@ class Session {
           const output = resultText(row.result);
           const list = output.slice(Math.max(0, output.lastIndexOf("\nActive phase ")));
           const marked = list.matchAll(/^    - \[ \] (.+) \(in progress\)$/gm);
-          this.step = activityStep(Array.from(marked).at(-1)?.[1] ?? "");
+          const step = Array.from(marked).at(-1)?.[1] ?? "";
+          this.step = activityStep(step);
+          this.laneStep = laneLineText(step);
+          if (this.laneStep && !this.latest) this.latest = { doing: "working", at: this.now() };
         }
       }
       const failed = failedCallOf(row);
@@ -448,7 +512,7 @@ class Session {
       const finish = () => {
         this.timers.clear(deadline);
         this.readers.delete(finish);
-        if (!this.readers.size && !this.stopped) this.idle = this.timers.set(this.expire, 60_000);
+        if (!this.readers.size && !this.stopped && !this.pinned) this.idle = this.timers.set(this.expire, 60_000);
         const live = this.text.replace(/[\uD800-\uDBFF]$/, "");
         const thinking = this.thinkingSince !== undefined
           ? { thinking: (this.thought ?? 0) + Math.max(0, this.now() - this.thinkingSince) }
@@ -484,7 +548,7 @@ export class OmoWatch {
 
   constructor(private readonly deps: OmoWatchDeps = {}) {}
 
-  wait(id: string, after?: number, ms = LANE_CONVERSATION_WAIT_MS): Promise<Snapshot | undefined> {
+  private session(id: string): Session {
     let session = this.sessions.get(id);
     if (!session) {
       session = new Session(id, this.deps, () => {
@@ -493,7 +557,19 @@ export class OmoWatch {
       });
       this.sessions.set(id, session);
     }
-    return session.wait(after, ms);
+    return session;
+  }
+
+  wait(id: string, after?: number, ms = LANE_CONVERSATION_WAIT_MS): Promise<Snapshot | undefined> {
+    return this.session(id).wait(after, ms);
+  }
+
+  activity(id: string): SupervisorLaneActivity | undefined {
+    return this.session(id).activity();
+  }
+
+  release(id: string): void {
+    this.sessions.get(id)?.release();
   }
 
   /** The handoff of session `id`'s newest message that ended with text (`Handoff`), while one is kept. */

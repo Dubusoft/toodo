@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { askingLine } from "../src/ask-user.ts";
 import { eventClass } from "../src/event-policy.ts";
@@ -10,7 +11,10 @@ import { openRunnerJournal } from "../src/runner/serve.ts";
 import { laneEventReader } from "../src/supervise-hub.ts";
 import { collectStatus } from "../src/status.ts";
 import { queueLaneMessage, openLaneMessages } from "../src/lane-messages.ts";
-import { acceptLaneEvent, type LaneHubDeps, reconcileInventory } from "../src/runner/lanes-hub.ts";
+import { acceptLaneEvent, LaneActivities, type LaneHubDeps, reconcileInventory } from "../src/runner/lanes-hub.ts";
+import { laneActivityPass } from "../src/runner/lanes.ts";
+import { LANE_ACTIVITY_FEATURE, type RunnerControlBodies } from "../src/runner/protocol.ts";
+import { statusPanelPass } from "../src/status-panel.ts";
 import { type AnyRunnerEvent, LANE_ASKING_FEATURE, PROTO, runnerControl, type RunnerEventType } from "../src/runner/protocol.ts";
 import { RunnerUnavailable } from "../src/runner/call.ts";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
@@ -43,6 +47,77 @@ const setup = async (extra: Partial<Lane> = {}) => {
   const read = async () => (await deps.registry.read("lane-a")) as RecoveryLane | undefined;
   return { deps, hub, emitted, recovers, event, read };
 };
+
+test("only an opted-in connection gets changed lines and a paused lane releases its observer", async () => {
+  const key = "lane-a";
+  const record = {
+    key, pane: "p1", tab: "", cwd: "/work", tokenHash: "", profile: "", mode: "", model: "", startedAt: T0, hcInstance: "hc",
+  };
+  const frames: RunnerControlBodies["lane.activity"][] = [];
+  const released: string[] = [];
+  let status = "working";
+  let latest = { doing: "writing", text: "First", at: T0 };
+  const client = {
+    connected: true, activity: undefined as ((body: RunnerControlBodies["lane.activity"]) => boolean) | undefined,
+  };
+  const pass = laneActivityPass({
+    client, now: () => T0, signal: new AbortController().signal,
+    lanes: {
+      records: () => ({ [key]: { ...record, notice: { status } } }),
+      activitySessions: async () => new Map([[key, "session"]]),
+    },
+    watch: { activity: () => latest, release: (id) => { released.push(id); } },
+  });
+  await pass();
+  await pass();
+  expect(frames).toEqual([]);
+  client.activity = (body) => { frames.push(body); return true; };
+  await pass();
+  await pass();
+  latest = { ...latest, at: T0 + 1 };
+  await pass();
+  latest = { ...latest, text: "Second" };
+  await pass();
+  status = "paused";
+  latest = { ...latest, text: "Paused" };
+  await pass();
+  expect(frames.map(({ key, text }) => [key, text])).toEqual([[key, "First"], [key, "Second"]]);
+  expect(released).toEqual(["session"]);
+});
+
+test("only the owner's live activity wakes quiet panels, without writing the registry", async () => {
+  const { deps, hub, read } = await setup();
+  const activities = new LaneActivities();
+  const tokenFile = join(hub.stateDir, "test-token");
+  writeFileSync(tokenFile, "test");
+  const pushed: unknown[] = [];
+  const pass = statusPanelPass({
+    endpoint: { url: "http://example.test", tokenFile }, now: hub.now, status: () => collectStatus(deps),
+    quota: async () => ({ results: [], text: "" }), cachedQuota: () => undefined, screen: async () => ({ text: "" }),
+    activities: async () => activities.snapshot(await deps.registry.open()),
+    fetch: async (_, init) => {
+      if (typeof init.body === "string") pushed.push(JSON.parse(init.body).lanes[0].activity);
+      return Response.json({ watchers: 0 });
+    },
+  });
+  const before = await read();
+  const item = { doing: "editing", text: "Update settings", at: T0 };
+  const body = { key: "lane-a", ...item };
+  await pass();
+  await activities.accept(deps.registry, "worker-b", body);
+  await pass();
+  expect(pushed).toEqual([undefined]);
+  await activities.accept(deps.registry, "worker-a", body);
+  await pass();
+  await pass();
+  expect(await read()).toEqual(before);
+  await deps.registry.patch("lane-a", { status: "paused" });
+  await pass();
+  expect(pushed).toEqual([undefined, item, undefined]);
+  await activities.accept(deps.registry, "worker-a", body);
+  await deps.registry.patch("lane-a", { status: "working" });
+  expect(activities.snapshot(await deps.registry.open()).size).toBe(0);
+});
 
 test("P1: the owner's lane.started after a hello recovery clears recoveryPending", async () => {
   const t = await setup({ recoveryPreviousPane: "p0", recoveryExhausted: true } as Partial<Lane>);
@@ -250,9 +325,10 @@ test.each([false, true])("journaled questions follow the admitted runner's clear
   const drain = laneEventReader(stateDir, t.hub);
   const head = { runner: "worker-a", gen: 1, epoch: 1 };
   const hello = hub.hello(runnerControl(head, "hello", {
-    label: head.runner, gen: 1, proto: PROTO, hostId: "host", cmdAck: 0, features: supports ? [LANE_ASKING_FEATURE] : [],
+    label: head.runner, gen: 1, proto: PROTO, hostId: "host", cmdAck: 0, features: supports ? [LANE_ASKING_FEATURE, LANE_ACTIVITY_FEATURE] : [],
   }));
   expect(hello.ok && hello.reply.body.trackAsking).toBe(supports ? true : undefined);
+  expect(hello.ok && hello.reply.body.trackActivity).toBe(supports ? true : undefined);
   hub.heartbeat(runnerControl(head, "heartbeat", {}));
   const ask = () => hub.receive(t.event("lane.asking", { key: "lane-a", text: "Proceed?" }));
   ask();

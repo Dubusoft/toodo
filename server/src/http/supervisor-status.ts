@@ -5,6 +5,7 @@
 // out of `/api/events`, whose replay they would crowd out.
 
 import {
+  LANE_ACTIVITY_TEXT_MAX,
   SUPERVISOR_RECENT_CLOSED_MAX,
   SUPERVISOR_STATUS_EVENT,
   type SupervisorLaneStatus,
@@ -142,10 +143,21 @@ const isDag = (value: unknown): boolean =>
     value.runs.every(isDagRun) &&
     (value.tasks === undefined || (Array.isArray(value.tasks) && value.tasks.length <= 12 && value.tasks.every(isLaneTask))));
 
+const isActivityLine = (value: unknown): boolean =>
+  isText(value) && value.trim() !== "" && !/[\r\n\u2028\u2029]/.test(value) && Array.from(value).length <= LANE_ACTIVITY_TEXT_MAX;
+
+const isActivity = (value: unknown): boolean =>
+  isObject(value) &&
+  isActivityLine(value.doing) &&
+  typeof value.at === "number" && Number.isSafeInteger(value.at) && value.at >= 0 &&
+  (value.text === undefined || isActivityLine(value.text)) &&
+  (value.step === undefined || isActivityLine(value.step));
+
 const isLane = (value: unknown): boolean =>
   isObject(value) &&
   isText(value.key) &&
   (value.status === undefined || LANE_STATUSES.has(value.status)) &&
+  (value.activity === undefined || (value.status === "working" && isActivity(value.activity))) &&
   (value.task === null || Number.isSafeInteger(value.task)) &&
   isText(value.machine) &&
   isNullableText(value.model) &&
