@@ -1,5 +1,4 @@
 import { guardText } from "./messenger/http.ts";
-import { oneLine } from "./line-text.ts";
 import { fileSecretKind, secretKind, type SecretKind } from "./redact.ts";
 
 /*
@@ -467,36 +466,6 @@ export const stateSentence = (state: PostState, language: string | undefined): s
 
 /** The fixed status line of report kind `kind` in `language`: never the lane's text. */
 export const kindStatusText = (kind: StatusKind, language: string | undefined): string => SENTENCES[factLanguage(language)].kinds[kind];
-
-/** How the supervisor finished a lane's task: completed, or concluded not adopted. */
-export type TaskFinishOutcome = "done" | "not-adopted";
-
-/**
- * The default room's line about a finished task, in Dori's language (Korean or English), as the result sentence of
- * each outcome: `titled` follows `#<id> <title>: ` and `bare` follows `#<id> ` when the task has no title. `#<id>`
- * stays plain text so the web chat links it to the task.
- */
-const TASK_FINISHED: Readonly<Record<"ko" | "en", Readonly<Record<TaskFinishOutcome, { titled: string; bare: string }>>>> = {
-  ko: {
-    done: { titled: "작업이 끝났습니다.", bare: "작업이 끝났습니다." },
-    "not-adopted": { titled: "채택되지 않고 마무리되었습니다.", bare: "작업은 채택되지 않고 마무리되었습니다." },
-  },
-  en: {
-    done: { titled: "finished.", bare: "has been finished." },
-    "not-adopted": { titled: "closed without being adopted.", bare: "was closed without being adopted." },
-  },
-};
-
-/**
- * The one line telling the owner task `task` was finished with `outcome`, in `language` (Korean when it reads as
- * Korean, else English): the number and the title (on one line, clipped to SLOT_MAX) first, then the result, as
- * `#<id> <title>: <result>.`, or `#<id> <result>.` when the task has no title.
- */
-export const taskFinishedText = (task: number, title: string | undefined, outcome: TaskFinishOutcome, language: string | undefined): string => {
-  const result = TASK_FINISHED[factLanguage(language) === "ko" ? "ko" : "en"][outcome];
-  const shown = oneLine(title ?? "", SLOT_MAX);
-  return shown ? `#${task} ${shown}: ${result.titled}` : `#${task} ${result.bare}`;
-};
 
 /** The status line a published post leaves on its thread: its state sentence's first sentence. */
 export const postStatusText = (state: PostState, language: string | undefined): string => {

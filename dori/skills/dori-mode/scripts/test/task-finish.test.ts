@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -11,11 +11,10 @@ import { openOperations, plan, settleOperation } from "../src/operations.ts";
 import { fixedNext, type OwnerPost, renderOwnerPost } from "../src/owner-post.ts";
 import { mergeAnchor } from "../src/owner-post-store.ts";
 import {
-  criterionEvidence, mergePost, needsRealDevice, taskBlocker, type TaskFinish, type TaskFinishedNotice, taskFinishedNotice, type TaskFinishedNoticeDeps,
+  criterionEvidence, mergePost, needsRealDevice, taskBlocker,
   taskFinisher, type TaskFinisherDeps,
 } from "../src/task-finish.ts";
-import { TOODO_DEFAULT_ROOM, type ToodoChat } from "../src/messenger/toodo-chat.ts";
-import { ToodoClient, ToodoUnreadable, ToodoWriter } from "../src/toodo-client.ts";
+import { ToodoWriter } from "../src/toodo-client.ts";
 import { depsFor, fakeClock, newWorld, withSqliteStore, withState, type World } from "./fakes.ts";
 
 type Criterion = { id: number; text: string; kind: string; state: string; evidence: string | null };
@@ -713,86 +712,6 @@ test("a merge leaves a real-device criterion unchecked, checks the others, does 
   expect(notCompleted).toStartWith('TOODO_TASK_NOT_COMPLETED demo-lane #951 the merge does not show the real-device criteria #2 "Verified on a real device"; check them with check_criterion and real-device evidence, then complete the task;');
   expect(lines.some((l) => l.startsWith("MERGE_FACT demo-lane "))).toBe(true);
   expect(appended.map((a) => a.post.state)).toEqual([{ stage: "merged", task: "unknown" }]);
-});
-
-/** A finishTask that reports the task finished with `tag` and writes nothing. */
-const finishedAs = (tag: TaskFinish["tag"], lines: string[] = []): FlowDeps["finishTask"] => async () => ({ tag, lines });
-
-/** An announceTaskFinished that records each notice with the launch attempt's Toodo mark at the time it was posted. */
-const recordingNotice = () => {
-  const notices: { task: number; outcome: string; mark: unknown }[] = [];
-  const announceTaskFinished: TaskFinishedNotice = async (task, outcome) => { notices.push({ task, outcome, mark: attemptData().toodo }); };
-  return { notices, announceTaskFinished };
-};
-
-test("a task the supervisor finishes is announced once, before its mark is written, and a resumed close announces nothing", async () => {
-  reserveAutopilot();
-  const { notices, announceTaskFinished } = recordingNotice();
-  const finish = await finishClosedTask({ ...at(T0), finishTask: finishedAs("not-adopted"), announceTaskFinished }, apLane);
-  expect(finish).toEqual({ tag: "not-adopted", lines: [] });
-  expect(notices).toEqual([{ task: 951, outcome: "not-adopted", mark: undefined }]);
-  expect(attemptData()).toMatchObject({ toodo: "not-adopted" });
-  await finishClosedTask({ ...at(T0 + MIN), finishTask: finishedAs("not-adopted"), announceTaskFinished }, apLane);
-  expect(notices).toHaveLength(1);
-
-  // A lane with its own task and no launch attempt is announced as completed too.
-  const plain = recordingNotice();
-  await finishClosedTask({ ...at(T0), finishTask: finishedAs("append-failed"), announceTaskFinished: plain.announceTaskFinished }, lane);
-  expect(plain.notices.map(({ task, outcome }) => [task, outcome])).toEqual([[951, "done"]]);
-});
-
-test("a task left unfinished, a lane with no task and a web-manual lane announce nothing", async () => {
-  const { notices, announceTaskFinished } = recordingNotice();
-  for (const tag of ["failed", "unmerged"] as const) {
-    expect((await finishClosedTask({ ...at(T0), finishTask: finishedAs(tag, ["why"]), announceTaskFinished }, lane))?.tag).toBe(tag);
-  }
-  await finishClosedTask({ ...at(T0), finishTask: finishedAs("no-task"), announceTaskFinished }, plainLane);
-  expect(await finishClosedTask({ ...at(T0), finishTask: finishedAs("done"), announceTaskFinished }, { ...lane, webManual: true })).toBeUndefined();
-  expect(notices).toEqual([]);
-});
-
-test("a notice that cannot be posted is logged and changes neither the finish nor the task's mark", async () => {
-  reserveAutopilot();
-  const logged = spyOn(console, "error").mockImplementation(() => {});
-  try {
-    const finish = await finishClosedTask({
-      ...at(T0), finishTask: finishedAs("done", ["TOODO_TASK_COMPLETED ap-951-1 #951"]),
-      announceTaskFinished: async () => { throw new Error("chat unavailable"); },
-    }, apLane);
-    expect(finish).toEqual({ tag: "done", lines: ["TOODO_TASK_COMPLETED ap-951-1 #951"] });
-    expect(logged.mock.calls.map((c) => String(c[0]))).toContain("TASK_FINISHED_NOTICE_FAILED ap-951-1 #951 chat unavailable");
-  } finally { logged.mockRestore(); }
-  expect(attemptData()).toMatchObject({ toodo: "done" });
-});
-
-/** A chat that records each post, whose server takes effect keys when `effectKey`. */
-const recordingChat = (effectKey: boolean) => {
-  const posts: Parameters<ToodoChat["reply"]>[] = [];
-  const chat: TaskFinishedNoticeDeps["chat"] = () => ({
-    capabilities: async () => ({ effectKey, statusLine: false, takeIds: false }),
-    reply: async (...args) => { posts.push(args); return { id: posts.length } as unknown as Awaited<ReturnType<ToodoChat["reply"]>>; },
-  });
-  return { posts, chat };
-};
-
-test("the notice goes to the default room in Dori's language with its task key", async () => {
-  const keyed = recordingChat(true);
-  await taskFinishedNotice({
-    chat: keyed.chat, language: () => "Korean",
-    client: { task: async () => ({ title: "Ship the chat notice" }) as Awaited<ReturnType<ToodoClient["task"]>> },
-  })(951, "done");
-  expect(keyed.posts).toEqual([[TOODO_DEFAULT_ROOM, "#951 Ship the chat notice: 작업이 끝났습니다.", [], [], [], false, undefined, "task-finished:951"]]);
-
-  // An older server's chat gets the post without a key.
-  const unkeyed = recordingChat(false);
-  await taskFinishedNotice({ chat: unkeyed.chat, language: () => "Korean", client: { task: async () => undefined } })(952, "not-adopted");
-  expect(unkeyed.posts.map((p) => [p[1], p[7]])).toEqual([["#952 작업은 채택되지 않고 마무리되었습니다.", undefined]]);
-
-  // The title does not read back: the number alone, in English while Dori's language is English.
-  const unread = recordingChat(true);
-  const fail = async (): Promise<never> => { throw new ToodoUnreadable("toodo-server is down"); };
-  await taskFinishedNotice({ chat: unread.chat, language: () => "English", client: { task: fail } })(953, "done");
-  expect(unread.posts.map((p) => p[1])).toEqual(["#953 has been finished."]);
 });
 
 test("needsRealDevice matches criteria asking for a real device or screen and nothing else", () => {

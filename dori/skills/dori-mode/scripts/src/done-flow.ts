@@ -19,7 +19,7 @@ import { LaneOpsError, type LaneOps, type PaneRef } from "./lane-ops.ts";
 import { deliverLaneMessage, MERGE_VERIFY, queueSteering } from "./ci-follow.ts";
 import {
   blockedOutcome, finishedOutcome, type LaneMerge, type LaneMergeRead, notCompletedLine, type TaskBlocker, taskCompleted, type TaskFinish,
-  type TaskFinishedNotice, type TaskFinisher,
+  type TaskFinisher,
 } from "./task-finish.ts";
 import { openLaneMessages } from "./lane-messages.ts";
 import { checkLaneReportText, installLaneReports, laneNotAdoptedFile, laneReportFile, validateLaneOutput, verifyLaneFileReceipt } from "./lane-files.ts";
@@ -83,11 +83,6 @@ export type FlowDeps = {
    * not complete (task-finish.ts taskBlocker). Absent, the failure line goes to the lead with nothing written.
    */
   readonly blockTask?: TaskBlocker;
-  /**
-   * Posts the Toodo chat default room's line about a task finishTask just finished (task-finish.ts taskFinishedNotice).
-   * Absent (`dori watch`), nothing is posted.
-   */
-  readonly announceTaskFinished?: TaskFinishedNotice;
   /**
    * Records a lane's status changes (done claim, objection, pause, resume) on its Toodo task (lane-toodo.ts
    * recordLaneTransition). Absent, a ToodoWriter on tunables.toodoWriter.
@@ -1252,15 +1247,6 @@ export const finishClosedTask = async (deps: FlowDeps, lane: Lane): Promise<Task
   } catch (e) {
     why = e instanceof Error ? e.message : String(e);
     finish = { tag: "failed", lines: [notCompletedLine(lane, task, why)] };
-  }
-  // A task just finished is announced before its mark is written, so a crash between the two replays the notice (keyed
-  // by the task, so the chat keeps one message). The lane is already closed: a failed post is only logged.
-  if (deps.announceTaskFinished && taskCompleted(finish)) {
-    try {
-      await deps.announceTaskFinished(task, finish.tag === "not-adopted" ? "not-adopted" : "done");
-    } catch (e) {
-      console.error(`TASK_FINISHED_NOTICE_FAILED ${lane.key} #${task} ${e instanceof Error ? e.message : String(e)}`);
-    }
   }
   if (!attempt) return finish;
   // An autopilot task left unfinished: its blocker is recorded and its one failure line (TOODO_TASK_NOT_COMPLETED) says so.
