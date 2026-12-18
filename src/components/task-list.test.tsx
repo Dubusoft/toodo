@@ -120,7 +120,9 @@ function listed(tasks: Task[], filter: TaskListFilter | null): Task[] {
       (filter?.ids == null || filter.ids.includes(task.id)) &&
       (filter?.workspaceId == null || task.workspaceId === filter.workspaceId) &&
       (!filter?.statuses?.length || filter.statuses.includes(task.status)) &&
-      (filter?.before == null || task.id < filter.before),
+      (filter?.before == null || task.id < filter.before) &&
+      (filter?.completedSince == null ||
+        (task.status === "done" && (task.milestones.completedAt ?? -Infinity) >= filter.completedSince)),
   );
   return filter?.limit == null ? found : found.sort((a, b) => b.id - a.id).slice(0, filter.limit);
 }
@@ -263,6 +265,29 @@ describe("TaskList of a workspace", () => {
     ).toHaveTextContent("Unblocks 1 → #10 (due 2026-12-24)");
     expect(within(rows[1]).getByRole("note", { name: "#4 unblocks 2 waiting tasks" })).toHaveTextContent("Unblocks 2");
     expect(within(rows[3]).queryByRole("note")).toBeNull();
+  });
+
+  it("orders the tasks filtered to Done by when each was completed, also one completed lately beyond the loaded pages", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const done = (id: number, completedAt: number) =>
+      task(id, app, `Finished ${id}`, {
+        status: "done",
+        resolution: "completed",
+        milestones: { ...task(id, app, "").milestones, completedAt },
+      });
+    // A page holds the 100 newest finished tasks by ID, so #1, completed last, is on a page not loaded yet.
+    const old = Array.from({ length: 100 }, (_, index) => done(index + 2, now - 30 * 86400 + index));
+    renderTasks(app, [done(1, now - 60), ...old, task(200, app, "Write outline")]);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Done" }));
+
+    await waitFor(() =>
+      expect(within(screen.getByRole("list", { name: "Task list" })).getAllByRole("listitem")[0].dataset.taskRow).toBe("1"),
+    );
+    const rows = within(screen.getByRole("list", { name: "Task list" })).getAllByRole("listitem");
+    expect(rows.slice(0, 4).map((row) => row.dataset.taskRow)).toEqual(["1", "101", "100", "99"]);
+    expect(rows).toHaveLength(101);
+    expect(screen.getByText("Most recently completed first")).toBeInTheDocument();
   });
 
   it("shows only the Ready, In progress and Done status chips until More is pressed", async () => {

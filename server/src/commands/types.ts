@@ -207,7 +207,7 @@ export function taskPageLimit(limit: number): void {
 }
 
 export function taskQuery(filter: B.TaskListFilter | null): TaskQuery {
-  const { workspaceId: workspace, statuses, ids, before, limit } = filter ?? {};
+  const { workspaceId: workspace, statuses, ids, before, completedSince, limit } = filter ?? {};
   if (limit !== undefined && limit !== null) taskPageLimit(limit);
   if (ids !== undefined && ids !== null && ids.length > MAX_TASK_PAGE) {
     throw invalidInput(
@@ -219,6 +219,7 @@ export function taskQuery(filter: B.TaskListFilter | null): TaskQuery {
     statuses: statuses ?? [],
     ids: ids === undefined || ids === null ? null : ids.map(taskId),
     before: before === undefined || before === null ? null : taskId(before),
+    completedSince: completedSince ?? null,
     limit: limit ?? null,
     autopilot: null,
   };

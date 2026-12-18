@@ -1544,6 +1544,8 @@ export type TaskListFilter = {
 	ids?: TaskId[] | null,
 	/**  Only tasks with a lower ID: the lowest ID of the previous page, to read the next. */
 	before?: TaskId | null,
+	/**  Only done tasks whose latest completion is at or after this time. */
+	completedSince?: Timestamp | null,
 	/**
 	 *  At most this many tasks (1 to 500), those with the highest IDs; a full page means
 	 *  older ones may follow.

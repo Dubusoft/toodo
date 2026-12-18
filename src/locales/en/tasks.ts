@@ -96,6 +96,7 @@ export const tasks = {
   numberedTask: "Task {number}",
   doneCountStyled: "Done {count}",
   doneCount: (n: number) => `Done ${n}`,
+  latestCompletedFirst: "Most recently completed first",
   deleteDoneQuestion: (n?: number) => `Delete ${n === undefined ? "done tasks" : `${n} done ${n === 1 ? "task" : "tasks"}`}?`,
   deleteDoneDescription: (n: number) => `Delete ${n} done ${n === 1 ? "task? It moves to Settings > Trash with its history, where it can be restored." : "tasks? They move to Settings > Trash with their history, where they can be restored."}`,
   countDoneError: (error: string) => `Could not count the done tasks: ${error} Choose Back, then Delete done to count them again.`,

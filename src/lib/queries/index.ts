@@ -73,6 +73,7 @@ export {
   loadedTasks,
   cachedTasks,
   useOlderTasksWhileShown,
+  useRecentlyCompleted,
   useTasks,
   useTaskSearch,
   startTaskKey,

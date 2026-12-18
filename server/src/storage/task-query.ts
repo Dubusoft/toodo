@@ -159,6 +159,8 @@ export type TaskQuery = {
   readonly statuses?: readonly TaskStatus[];
   readonly ids?: readonly TaskId[] | null;
   readonly before?: TaskId | null;
+  /** Only done tasks whose latest completion, the newest `done` event, is at or after this time. */
+  readonly completedSince?: number | null;
   readonly limit?: number | null;
   readonly autopilot?: boolean | null;
 };
@@ -182,6 +184,12 @@ export function queryTasks(storage: Storage, query: TaskQuery): Task[] {
   if (query.before != null) {
     conditions.push("t.id < ?");
     parameters.push(query.before);
+  }
+  if (query.completedSince != null) {
+    conditions.push(
+      "t.status = 'done' AND (SELECT max(e.at) FROM task_events e WHERE e.task_id = t.id AND e.status = 'done') >= ?",
+    );
+    parameters.push(query.completedSince);
   }
   if (query.autopilot != null) {
     conditions.push("t.autopilot = ?");
