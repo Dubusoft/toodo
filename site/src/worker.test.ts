@@ -144,6 +144,28 @@ test("Apple signs in with a signed client secret, keeps the first name it sends,
   expect(await handleOf(f, later.cookie ?? {})).toBe("x7k2");
 });
 
+const originOf = (f: Fixture) =>
+  f.db.query("SELECT created_at, signup_country, signup_asn, signup_as_org FROM users").all();
+
+test("a new account records when it was created and the country, ASN and organization of its request", async () => {
+  using f = fixture();
+  const cf = { country: "KR", asn: 4766, asOrganization: "Korea Telecom" };
+  await f.signIn({}, { cf });
+  const stored = { created_at: f.now(), signup_country: "KR", signup_asn: 4766, signup_as_org: "Korea Telecom" };
+  expect(originOf(f)).toEqual([stored]);
+  f.advance(60);
+  await f.signIn({}, { cf: { country: "US", asn: 15169, asOrganization: "Google" } });
+  expect(originOf(f)).toEqual([stored]);
+});
+
+test("a new account without Cloudflare origin data keeps its creation time and no origin", async () => {
+  using f = fixture();
+  await f.signIn();
+  expect(originOf(f)).toEqual([{ created_at: f.now(), signup_country: null, signup_asn: null, signup_as_org: null }]);
+  await f.signIn({ subject: "odd" }, { cf: { country: "korea", asn: -1, asOrganization: "bad\norg" } });
+  expect(originOf(f)[1]).toEqual({ created_at: f.now(), signup_country: null, signup_asn: null, signup_as_org: null });
+});
+
 test("the same email from another provider makes a separate account, and an unverified email is not kept", async () => {
   using f = fixture();
   const google = await f.signIn({ subject: "g-1", email: "shared@example.com" });
