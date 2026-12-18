@@ -49,6 +49,8 @@ export function createWebPlatform(): Platform {
     clearChatNotifications: closeReadChatNotifications,
     // The browser's back button is its own, and a page cannot close the browser.
     onBackButton: () => () => {},
+    // A browser loads its build from the server and has no bundle to keep.
+    appReady: async () => {},
     exitApp: async () => {
       throw new PlatformError("unsupported", "A browser tab cannot close the app.");
     },

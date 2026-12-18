@@ -2,7 +2,7 @@
 import "@/index.css";
 import { Theme } from "@astryxdesign/core/theme";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import React, { type ReactNode } from "react";
+import React, { type ReactNode, useEffect } from "react";
 import ReactDOM from "react-dom/client";
 import App from "@/App";
 import { DemoBanner, exitDemo } from "@/components/demo-banner";
@@ -43,12 +43,29 @@ function ThemedApp({ children }: { children: ReactNode }) {
   );
 }
 
+let appReadyReported = false;
+
+/**
+ * Reports to the native shell, once and only after a first commit, that this bundle rendered: a live-updated bundle
+ * that never gets here is rolled back. It sits in `render`, which every start path ends in, so the sign-in screen, the
+ * demo, and the offline screen confirm the bundle too.
+ */
+function AppReady() {
+  useEffect(() => {
+    if (appReadyReported) return;
+    appReadyReported = true;
+    platform.appReady().catch((error: unknown) => console.error("Toodo: could not confirm the app bundle", error));
+  }, []);
+  return null;
+}
+
 function render(app: ReactNode) {
   root.render(
     <React.StrictMode>
       <QueryClientProvider client={queryClient}>
         <I18nProvider>
           <ThemedApp>
+            <AppReady />
             {/* Outside the boundary: an earlier build that fails against a newer server still offers the reload. */}
             <UpdateBanner />
             {demoMode && <DemoBanner />}

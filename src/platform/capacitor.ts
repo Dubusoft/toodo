@@ -35,6 +35,12 @@ export const PUSH_KEY_PLUGIN = "ToodoPushKey";
 export const FILES_PLUGIN = "ToodoFiles";
 
 /**
+ * The live-update plugin, `@capgo/capacitor-updater`, which swaps the web bundle from our own update endpoint. A store
+ * build older than the plugin does not have it.
+ */
+export const UPDATER_PLUGIN = "CapacitorUpdater";
+
+/**
  * The injected `Capacitor.Plugins` hand back the listener handle itself (`native-bridge.js`), while plugins
  * built with `@capacitor/core` hand back a promise of it; the adapter takes either.
  */
@@ -83,6 +89,10 @@ type PushKeyPlugin = {
 type FilesPlugin = {
   open(options: { name: string; type: string; data: string }): Promise<void>;
 };
+type UpdaterPlugin = {
+  /** Marks the running bundle as good; a downloaded bundle that never calls it is rolled back. */
+  notifyAppReady(): Promise<unknown>;
+};
 type BarcodeScannerPlugin = {
   isSupported(): Promise<{ supported: boolean }>;
   requestPermissions(): Promise<{ camera: string }>;
@@ -98,6 +108,7 @@ type Plugins = {
   [BARCODE_SCANNER_PLUGIN]: BarcodeScannerPlugin;
   [PUSH_KEY_PLUGIN]: PushKeyPlugin;
   [FILES_PLUGIN]: FilesPlugin;
+  [UPDATER_PLUGIN]: UpdaterPlugin;
 };
 
 /** The bytes of `file` in base64, as the bridge carries them. */
@@ -219,6 +230,10 @@ export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
       ),
     clearChatNotifications,
     onBackButton: (cb) => listen(plugin("App").addListener("backButton", ({ canGoBack }) => cb(canGoBack))),
+    // Optional, unlike the other plugins: without it nothing replaces the bundle, so there is nothing to confirm.
+    appReady: async () => {
+      if (capacitor.Plugins[UPDATER_PLUGIN] !== undefined) await plugin(UPDATER_PLUGIN).notifyAppReady();
+    },
     exitApp: () => plugin("App").exitApp(),
     secureStore: {
       get: async (key) => (await plugin(SECURE_STORAGE_PLUGIN).get({ key })).value,

@@ -1,0 +1,12 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "toodo-app-updates",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-11-01",
+  // A zone route outranks the `toodo-app` custom domain on the same hostname, so this Worker takes only the update
+  // path of app.toodo.dev and the web app there is untouched (it is deployed separately, see ../wrangler.jsonc).
+  "routes": [{ "pattern": "app.toodo.dev/mobile-updates/*", "zone_name": "toodo.dev" }],
+  "workers_dev": false,
+  // The Release job writes dist/mobile-updates/<channel>/{manifest.json,bundle-<sha>.zip} before it deploys.
+  "assets": { "directory": "./dist", "binding": "ASSETS" }
+}

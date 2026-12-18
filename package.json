@@ -12,7 +12,7 @@
     "build": "npm run typecheck && vite build",
     "build:shell": "npm run typecheck && vite build --mode shell",
     "preview": "vite preview",
-    "typecheck": "tsgo -p tsconfig.json && tsgo -p tsconfig.node.json && tsgo -p server/tsconfig.json && tsgo -p host/tsconfig.json && tsgo -p site/tsconfig.json && tsgo -p site/tsconfig.test.json && tsgo -p relay/tsconfig.json && tsgo -p push/tsconfig.json",
+    "typecheck": "tsgo -p tsconfig.json && tsgo -p tsconfig.node.json && tsgo -p server/tsconfig.json && tsgo -p host/tsconfig.json && tsgo -p site/tsconfig.json && tsgo -p site/tsconfig.test.json && tsgo -p relay/tsconfig.json && tsgo -p push/tsconfig.json && tsgo -p app/updates/tsconfig.json",
     "test": "vitest run",
     "test:server": "bun test ./server",
     "test:host": "bun test ./host",

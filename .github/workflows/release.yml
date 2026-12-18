@@ -6,6 +6,10 @@ name: Release
 # under the npm dist-tag latest, and uploads the desktop apps (macOS, Linux, and Windows).
 # It is skipped when the release is published with every asset and npm has the version, so a
 # re-run completes a half-done release. Release notes come from docs/releases/v<version>.md when it exists.
+#
+# Independently of that, the mobile-bundle job builds the mobile app's live update (the web app, signed
+# with MOBILE_UPDATE_PRIVATE_KEY) for the production channel and deploys it with the toodo-app-updates
+# Worker (app/updates), which the mobile apps check for updates.
 on:
   push:
     branches:
@@ -102,3 +106,44 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: gh workflow run npm.yml --ref "$GITHUB_REF_NAME" -f dist-tag=latest
+
+  # Not gated on the version job: publishing the same commit again gives the same bundle version,
+  # which the apps already have. Only main publishes, also when the workflow is dispatched by hand.
+  mobile-bundle:
+    name: Publish the mobile app's live update
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: mobile-bundle
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            mobile/package-lock.json
+
+      - run: npm ci
+
+      # The Capgo CLI reads the installed @capgo/capacitor-updater version from mobile/node_modules.
+      - run: npm --prefix mobile ci
+
+      - run: npm --prefix mobile run build:web
+
+      - name: Build, sign, and deploy the bundle
+        env:
+          MOBILE_UPDATE_PRIVATE_KEY: ${{ secrets.MOBILE_UPDATE_PRIVATE_KEY }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$MOBILE_UPDATE_PRIVATE_KEY" ]; then
+            echo "::warning::MOBILE_UPDATE_PRIVATE_KEY is empty; skipping the mobile live update"
+            exit 0
+          fi
+          node scripts/mobile-bundle.mjs
+          cd app/updates
+          npx --yes wrangler@4 deploy

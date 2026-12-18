@@ -202,6 +202,15 @@ describe("capacitor platform", () => {
     expect(ToodoFiles.open).toHaveBeenCalledWith({ name: "report.pdf", type: "application/pdf", data: btoa("%PDF-1.4\n") });
   });
 
+  it("confirms the bundle through the live-update plugin, and does nothing without it", async () => {
+    const CapacitorUpdater = { notifyAppReady: vi.fn(async () => ({})) };
+
+    await createCapacitorPlatform({ Plugins: { CapacitorUpdater } }).appReady();
+    expect(CapacitorUpdater.notifyAppReady).toHaveBeenCalledOnce();
+
+    await expect(createCapacitorPlatform({ Plugins: {} }).appReady()).resolves.toBeUndefined();
+  });
+
   it("maps network status changes and removes its listener", async () => {
     let listener: (status: { connected: boolean }) => void = () => {};
     const remove = vi.fn(async () => {});
