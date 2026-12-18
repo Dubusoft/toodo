@@ -1,4 +1,5 @@
 import {
+  Fragment,
   memo,
   type ReactNode,
   type RefObject,
@@ -11,7 +12,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { type QueryState, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryState, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Brain,
   ChevronRight,
@@ -39,6 +40,7 @@ import {
   ChatMessageMetadata,
 } from "@astryxdesign/core/Chat";
 import { InternationalizationProvider } from "@astryxdesign/core/i18n";
+import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { type SearchableItem, TypeaheadItem } from "@astryxdesign/core/Typeahead";
 import { Button, IconButton } from "@/components/button";
@@ -47,7 +49,7 @@ import { earlierPrefetchMargin, LoadFailed, useLoadEarlier } from "@/components/
 import { ConversationMessage } from "@/components/chat/messages";
 import { Collapse, CollapseChevron } from "@/components/collapse";
 import { Markdown } from "@/components/task-common";
-import type { ChatMessage as ThreadMessage, ChatPlace, ChatThread } from "@/lib/bindings";
+import { commands, type ChatMessage as ThreadMessage, type ChatPlace, type ChatThread } from "@/lib/bindings";
 import { errorMessage } from "@/lib/error-messages";
 import { useI18n, useMessages } from "@/lib/i18n";
 import {
@@ -62,7 +64,8 @@ import {
 } from "@/lib/lane-conversation";
 import { laneTodos, type LaneTodo, type LaneTodoPhase, type LaneTodoStatus } from "@/lib/lane-todos";
 import { useNarrow } from "@/lib/narrow";
-import { chatMessages, useChat } from "@/lib/queries";
+import { chatMessages, queryKeys, unwrap, useChat } from "@/lib/queries";
+import { randomId } from "@/lib/random-id";
 import { toneText } from "@/lib/status-styles";
 import type { SupervisorLaneQuestion } from "@/lib/supervisor-status";
 import { cn } from "@/lib/utils";
@@ -128,17 +131,57 @@ function mergeEntries(
   ];
 }
 
-/** Keep decision and request cards and only the owner's answers to those cards, across all loaded pages. */
+/**
+ * The longest answer in the owner's own words a lane's decision takes, in UTF-16 code units: Dori's DECISION_TEXT_MAX
+ * (decision-store.ts), which holds such an answer to it.
+ */
+export const DECISION_TEXT_MAX = 2000;
+
+/** A lane decision card's button key, as Dori writes it (TOODO_CHOICE_KEY): `d17:2`, for option 2 of decision d17. */
+const DECISION_KEY = /^d(\d{1,9}):[1-9]$/;
+
+/** An answer in the owner's own words to a lane's decision, as Dori reads it (parseAnswerForm): `d17: <text>`. */
+const OWN_WORDS = /^d(\d{1,9}):\s*(\S[\s\S]*)$/i;
+
+/** The id of decision `digits` as Dori names it, by their number: `017` is `d17`. */
+const decisionId = (digits: string) => `d${Number(digits)}`;
+
+/** The decision a lane's decision card `message` asks, such as `d17`, named by its buttons' keys; else `null`. */
+function decisionOf(message: ThreadMessage): string | null {
+  for (const action of message.actions) {
+    const key = DECISION_KEY.exec(action.key);
+    if (key !== null) return decisionId(key[1]);
+  }
+  return null;
+}
+
+/**
+ * The decision the owner's chat `message` answers in their own words, and those words, as Dori reads them
+ * (parseAnswerForm): a message with no attachments whose whole trimmed body is `d17: <text>`, the text trimmed and at
+ * most DECISION_TEXT_MAX characters; `null` for another.
+ */
+function ownWordsOf(message: ThreadMessage): { readonly decision: string; readonly text: string } | null {
+  const match = message.attachments.length === 0 ? OWN_WORDS.exec(message.body.trim()) : null;
+  if (match === null) return null;
+  const text = match[2].trim();
+  return text.length <= DECISION_TEXT_MAX ? { decision: decisionId(match[1]), text } : null;
+}
+
+/**
+ * Keep decision and request cards and only the owner's answers to those cards, across all loaded pages: a choice, a
+ * form's answers, or an answer in their own words to a decision card (`ownWordsOf`), as a copy that holds those words
+ * alone, without the decision's id before them, so that it pairs with the card as a choice does.
+ */
 function interactions(messages: readonly ThreadMessage[]): ThreadMessage[] {
-  const cards = new Set(
-    messages.filter((m) => m.author === "agent" && (m.actions.length > 0 || m.form !== null)).map((m) => m.id),
-  );
-  return messages.filter((message) => {
-    if (message.author !== "user") return cards.has(message.id);
-    return (
-      (message.choiceOf !== null && cards.has(message.choiceOf.messageId)) ||
-      (message.formOf !== null && cards.has(message.formOf.messageId))
-    );
+  const cards = messages.filter((m) => m.author === "agent" && (m.actions.length > 0 || m.form !== null));
+  const kept = new Set(cards.map((m) => m.id));
+  const decisions = new Set(cards.flatMap((card) => decisionOf(card) ?? []));
+  return messages.flatMap((message) => {
+    if (message.author !== "user") return kept.has(message.id) ? [message] : [];
+    if (message.choiceOf !== null) return kept.has(message.choiceOf.messageId) ? [message] : [];
+    if (message.formOf !== null) return kept.has(message.formOf.messageId) ? [message] : [];
+    const own = ownWordsOf(message);
+    return own !== null && decisions.has(own.decision) ? [{ ...message, body: own.text }] : [];
   });
 }
 
@@ -1214,6 +1257,91 @@ function laneDirTrigger(laneKey: string, m: Messages, composer: RefObject<HTMLEl
   };
 }
 
+/**
+ * Under a lane's decision card that still takes answers, a field for the owner's answer to decision `decision` (`d17`)
+ * in their own words, and a button that posts it to the task's thread (`place`) as the message Dori takes for that
+ * answer, `d17: <text>` (`ownWordsOf`). The text is trimmed and at most DECISION_TEXT_MAX characters, which it says;
+ * nothing is sent while it is empty or too long, or while a send is under way. The field empties once the answer is
+ * posted and the thread read again, which lists it as the card's pair; an answer that did not go stays in it, with why
+ * under it. Sent again unchanged, it goes under the same client id, so the thread stores it once should the first try
+ * have reached the server.
+ */
+function DecisionAnswer({ decision, place }: { decision: string; place: ChatPlace }) {
+  const m = useMessages();
+  const t = m.details.lane.conversation;
+  const queryClient = useQueryClient();
+  const [own, setOwn] = useState("");
+  // The body last sent and its client id, which sending that body again reuses.
+  const sent = useRef<{ readonly body: string; readonly clientId: string } | null>(null);
+  const answer = useMutation({
+    mutationFn: (body: string) => {
+      const clientId = sent.current?.body === body ? sent.current.clientId : randomId();
+      sent.current = { body, clientId };
+      return unwrap(commands.sendChatMessage(place, body, clientId, []));
+    },
+    // The thread is read again, as the chat does after a send, before the field empties: the answer shows as it does.
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.chat }),
+  });
+  const sending = answer.isPending;
+  const text = own.trim();
+  const tooLong = text.length > DECISION_TEXT_MAX;
+  // A ghost bubble the message column wide lines the field up with the card above it, as the tool calls are.
+  return (
+    <ChatMessage sender="assistant">
+      <ChatMessageBubble variant="ghost" width="100%">
+        <form
+          className="flex flex-col gap-1"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (text === "" || tooLong || sending) return;
+            answer.mutate(`${decision}: ${text}`, {
+              onSuccess: () => {
+                sent.current = null;
+                setOwn("");
+              },
+            });
+          }}
+        >
+          <div className="flex items-end gap-2">
+            <TextArea
+              size="sm"
+              label={t.decisionAnswer(decision)}
+              isLabelHidden
+              placeholder={t.ownAnswerPlaceholder}
+              rows={2}
+              containerClassName="min-w-0 flex-1"
+              controlClassName="max-md:min-h-11"
+              value={own}
+              onChange={setOwn}
+              isDisabled={sending}
+            />
+            <Button
+              type="submit"
+              size="sm"
+              variant="primary"
+              className="shrink-0 max-md:min-h-11"
+              label={t.answer}
+              isLoading={sending}
+              isDisabled={text === "" || tooLong}
+            />
+          </div>
+          {tooLong ? (
+            <p role="status" className="text-xs break-words-keep text-destructive">
+              {t.tooLong(text.length, DECISION_TEXT_MAX)}
+            </p>
+          ) : (
+            answer.isError && (
+              <p role="alert" className="text-xs break-words-keep text-destructive">
+                {t.answerFailed(errorMessage(answer.error, m))}
+              </p>
+            )
+          )}
+        </form>
+      </ChatMessageBubble>
+    </ChatMessage>
+  );
+}
+
 /** Why the last send did not go: the lane shows a question prompt, the owner holds its terminal, or what failed. */
 type Refusal = { readonly code: "asking" | "takeover" } | { readonly code: "failed"; readonly reason: string };
 
@@ -1422,7 +1550,9 @@ type OpenLane = {
  * follow, and again only on Retry, which shows under why a read failed, said muted rather than as an alert. Nothing in
  * it works any more (a call without a result got none, and no line says that the session works or its agent thinks),
  * and it has no composer. From the task's thread it shows only decisions, requests and their answers in time order
- * (`interleave`). Cards take answers in place. Reports, follow-ups and links to messages open in `TaskThread` instead.
+ * (`interleave`). Cards take answers in place, and while the lane is open, a decision that still takes answers takes
+ * one in the owner's own words under its card too (`DecisionAnswer`). Reports, follow-ups and links to messages open
+ * in `TaskThread` instead.
  */
 export function LaneConversation(props: { laneKey: string; thread?: ChatThread } & (OpenLane | { closed: true })) {
   const { laneKey, thread } = props;
@@ -1585,13 +1715,13 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
       return <ToolGroup key={row.members[0].entry.id} members={row.members} awaited={awaited} />;
     }
     if (row.kind === "message") {
+      const { message } = row;
+      const decision = lane !== null && message.actionsClosed === null ? decisionOf(message) : null;
       return (
-        <ConversationMessage
-          key={`message:${row.message.id}`}
-          message={row.message}
-          agent={null}
-          highlighted={false}
-        />
+        <Fragment key={`message:${message.id}`}>
+          <ConversationMessage message={message} agent={null} highlighted={false} />
+          {decision !== null && place !== null && <DecisionAnswer decision={decision} place={place} />}
+        </Fragment>
       );
     }
     const { entry, index } = row;

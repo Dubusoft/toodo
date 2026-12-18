@@ -284,6 +284,9 @@ export const details = {
       answerTakeover: "Not answered: you control this lane's terminal. Answer there, or release control and try again.",
       answerUnsupported: "This lane's runner cannot answer questions from here yet. Answer in the terminal.",
       answerFailed: (reason: string) => `Could not answer the question: ${reason}`,
+      // Under a lane's decision card that still takes answers: the field for an answer in the owner's own words, which
+      // goes to the task's thread. `decision` is the decision's id as its card shows it, such as `d17`.
+      decisionAnswer: (decision: string) => `Your own answer to ${decision}`,
       // The lane's to-do list, as its agent's omo `todo` tool last showed it, pinned under the conversation.
       todos: "To-dos",
       todosLabel: "The lane's to-do list",

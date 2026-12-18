@@ -273,6 +273,7 @@ export const details: Partial<Messages["details"]> = {
       answerTakeover: "답하지 못했습니다: 이 레인의 터미널을 직접 조작하고 있습니다. 터미널에서 답하거나, 제어를 반납한 뒤 다시 시도하세요.",
       answerUnsupported: "이 레인의 러너는 아직 여기서 질문에 답할 수 없습니다. 터미널에서 답해 주세요.",
       answerFailed: (reason) => `질문에 답하지 못했습니다: ${reason}`,
+      decisionAnswer: (decision) => `${decision}에 대한 직접 답변`,
       todos: "할 일",
       todosLabel: "레인의 할 일 목록",
       todosCount: (done, total) => `${done}/${total} 완료`,
