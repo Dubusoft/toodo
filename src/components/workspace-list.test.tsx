@@ -228,6 +228,27 @@ describe("Workspace list", () => {
     expect(within(paused).queryByRole("img", { name: "Working" })).toBeNull();
   });
 
+  it("names a lane by its task's number and title, and a lane with no task by its key", () => {
+    workspaces = [{ id: 1, name: "toodo", description: null, repository: null, machine: "local", archivedAt: null }];
+    tasks = [{ id: 10, workspaceId: 1, title: "Show task titles in the navigation" }] as Task[];
+    const lane = (key: string, task: number | null): SupervisorLane => ({
+      key, status: "working", task, machine: "local", model: null, ageMin: 1, progress: null, screen: null,
+    });
+    snapshot = {
+      at: Date.now(),
+      status: [],
+      quota: null,
+      lanes: [lane("ap-10-1", 10), lane("solo", null)],
+      machines: [{ label: "local", state: "connected", version: null, sample: null }],
+    };
+    render(<WorkspaceList selectedId={null} onSelect={() => {}} onShowLane={() => {}} />);
+
+    expect(screen.getByRole("button", { name: "Show lane ap-10-1" })).toHaveTextContent("#10 Show task titles in the navigation");
+    const solo = screen.getByRole("button", { name: "Show lane solo" });
+    expect(solo).toHaveTextContent("solo");
+    expect(solo.querySelector("[data-lane-title]")).toBeNull();
+  });
+
   it("flags a lane whose screen asks with the chat's decision mark in place of its dots or chip, until it no longer asks", () => {
     workspaces = [{ id: 1, name: "toodo", description: null, repository: null, machine: "local", archivedAt: null }];
     tasks = [{ id: 10, workspaceId: 1 }, { id: 11, workspaceId: 1 }] as Task[];

@@ -209,13 +209,15 @@ export const laneLine = (lane: Pick<SupervisorLane, "progress" | "report">, t: L
 };
 
 /**
- * One lane: its task number and status chip. A working lane shows the chat's typing dots in place
- * of its chip, with its last progress line under it, so it is the one thing in the list that moves
- * while every other lane stays still. A lane that waits on the owner's answer shows, in place of
- * either, the chat's mark of a decision waiting on the owner, and its name as strongly as a working lane.
+ * One lane: its task number and title, cut to one line, and its status chip. A working lane shows the chat's typing
+ * dots in place of its chip, with its last progress line under it, so it is the one thing in the list that moves while
+ * every other lane stays still. A lane that waits on the owner's answer shows, in place of either, the chat's mark of a
+ * decision waiting on the owner, and its name as strongly as a working lane. Its tooltip shows the whole task title.
  */
-function LaneItem({ lane, viewed, needsAnswer, onShowLane }: {
+function LaneItem({ lane, taskTitle, viewed, needsAnswer, onShowLane }: {
   lane: SupervisorLane;
+  /** The title of the lane's task, undefined while it loads or for a lane with no task. */
+  taskTitle: string | undefined;
   viewed: boolean;
   needsAnswer: boolean;
   onShowLane: (lane: SupervisorLane) => void;
@@ -225,8 +227,13 @@ function LaneItem({ lane, viewed, needsAnswer, onShowLane }: {
   const working = laneStatus(lane) === "working";
   // A lane is named by its task; the lane key, also in the tooltip, names one without a task.
   const line = laneLine(lane, t.laneReport);
-  const title = line === null ? lane.key : `${lane.key}: ${line}`;
-  const { ref, triggerProps, tooltip } = useCursorTooltip<HTMLButtonElement>({ content: title });
+  const hint = (
+    <>
+      {taskTitle !== undefined && <span className="block break-words-keep">{`#${lane.task} ${taskTitle}`}</span>}
+      <span className="block">{line === null ? lane.key : `${lane.key}: ${line}`}</span>
+    </>
+  );
+  const { ref, triggerProps, tooltip } = useCursorTooltip<HTMLButtonElement>({ content: hint });
   return (
     <li data-lane={lane.key}>
       <button
@@ -251,6 +258,7 @@ function LaneItem({ lane, viewed, needsAnswer, onShowLane }: {
           />
           <span className={cn("min-w-0 flex-1 truncate", working || needsAnswer ? "font-medium" : "text-muted-foreground")}>
             {lane.task === null ? lane.key : `#${lane.task}`}
+            {taskTitle !== undefined && <span data-lane-title className="font-normal">{` ${taskTitle}`}</span>}
           </span>
           {needsAnswer ? (
             // The flag alone in its filled chip, as the chat's list marks a thread waiting on the owner's answer.
@@ -284,9 +292,11 @@ function LaneItem({ lane, viewed, needsAnswer, onShowLane }: {
   );
 }
 
-function LaneList({ name, lanes, viewing, needsAnswer, onShowLane }: {
+function LaneList({ name, lanes, titleOf, viewing, needsAnswer, onShowLane }: {
   name: string;
   lanes: readonly SupervisorLane[];
+  /** The title of a lane's task, undefined when it has none or it has not loaded. */
+  titleOf: (lane: SupervisorLane) => string | undefined;
   viewing: Viewing | null | undefined;
   /** Whether a lane waits on the owner's answer. */
   needsAnswer: (lane: SupervisorLane) => boolean;
@@ -296,7 +306,7 @@ function LaneList({ name, lanes, viewing, needsAnswer, onShowLane }: {
   return (
     <ul aria-label={t.lanesOf(name)} className="ml-5 flex flex-col gap-0.5 border-l border-dashed pl-1">
       {lanes.map((lane) => (
-        <LaneItem key={lane.key} lane={lane} viewed={isViewed(lane, viewing)} needsAnswer={needsAnswer(lane)} onShowLane={onShowLane} />
+        <LaneItem key={lane.key} lane={lane} taskTitle={titleOf(lane)} viewed={isViewed(lane, viewing)} needsAnswer={needsAnswer(lane)} onShowLane={onShowLane} />
       ))}
     </ul>
   );
@@ -627,6 +637,7 @@ export function MachineTree({
   const { collapsed, toggle } = useCollapsedMachines();
   const byId = new Map((tasks.data ?? []).map((task) => [task.id, task]));
   const tree = machineTree(snapshot, byId, workspaces);
+  const titleOf = (lane: SupervisorLane) => (lane.task === null ? undefined : byId.get(lane.task as TaskId)?.title);
   // A closed lane waits on nothing, even while its task's thread waits on an answer for a later lane of the task, which
   // alone is flagged. A flagged lane is thus never closed, so a folded machine still lists it (see `collapsedView`).
   const awaitingAnswer = lanesAwaitingAnswer(threads.data ?? []);
@@ -657,7 +668,7 @@ export function MachineTree({
                     {renderWorkspace(
                       workspace,
                       lanes.length > 0 ? (
-                        <LaneList name={workspace.name} lanes={lanes} viewing={viewing} needsAnswer={needsAnswer} onShowLane={onShowLane} />
+                        <LaneList name={workspace.name} lanes={lanes} titleOf={titleOf} viewing={viewing} needsAnswer={needsAnswer} onShowLane={onShowLane} />
                       ) : null,
                       workingCount(lanes),
                     )}
@@ -666,7 +677,7 @@ export function MachineTree({
                 {shown.loose.length > 0 && (
                   <li className="flex flex-col">
                     <span className="block w-full truncate px-2.5 py-1 text-sm text-muted-foreground">{t.noWorkspace}</span>
-                    <LaneList name={t.noWorkspace} lanes={shown.loose} viewing={viewing} needsAnswer={needsAnswer} onShowLane={onShowLane} />
+                    <LaneList name={t.noWorkspace} lanes={shown.loose} titleOf={titleOf} viewing={viewing} needsAnswer={needsAnswer} onShowLane={onShowLane} />
                   </li>
                 )}
               </ul>
