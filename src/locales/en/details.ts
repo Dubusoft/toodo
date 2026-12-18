@@ -247,6 +247,10 @@ export const details = {
       outputTruncated: "Output truncated",
       // After the entries while the lane's session works with no call running and no message being written.
       working: "Working…",
+      // How long the lane's agent thought before a message, the duration as omo's terminal writes it, such as `1.2s`.
+      thought: (duration: string) => `Thought: ${duration}`,
+      // In the working line's place while the lane's agent thinks, counting on how long it has thought so far.
+      thinking: (duration: string) => `Thinking… ${duration}`,
       message: (key: string) => `Message to ${key}`,
       placeholder: "Message the lane",
       send: "Send",

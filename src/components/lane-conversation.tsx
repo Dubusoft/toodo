@@ -1,5 +1,6 @@
 import {
   memo,
+  type ReactNode,
   Suspense,
   useContext,
   useEffect,
@@ -12,6 +13,7 @@ import {
 } from "react";
 import { type QueryState, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Brain,
   ChevronRight,
   Circle,
   CircleCheck,
@@ -340,7 +342,11 @@ const ToolCall = memo(function ToolCall({
  * text's own colour, so that they stand apart from the muted tool calls between them. It is memoized, so a read that
  * left the message as it was neither renders it nor parses its Markdown again.
  */
-const Entry = memo(function Entry({ entry }: { entry: Exclude<LaneConversationEntry, ToolEntry> }) {
+const Entry = memo(function Entry({
+  entry,
+}: {
+  entry: Extract<LaneConversationEntry, { kind: "user" | "assistant" }>;
+}) {
   const t = useMessages().details.lane.conversation;
   const cut = entry.truncated === true ? <ChatMessageMetadata footer={t.truncated} /> : undefined;
   const plain = <span className="whitespace-pre-wrap break-words-keep">{entry.text}</span>;
@@ -382,20 +388,82 @@ function LiveMessage({ text }: { text: string }) {
 }
 
 /**
- * The line that says the lane's session works while nothing else on screen does, as the terminal says it. It is
- * laid out as a tool call's header is, so that its icon lines up with those of the calls.
+ * A muted line of small text after `icon` that says something of the lane's agent and is no message or call of its
+ * own. It is laid out as a tool call's header is, in a ghost bubble the message column wide, so that its icon lines up
+ * with those of the calls, but without the rule down a call's edge. `role` is that of a line that says what happens
+ * now.
  */
-function WorkingLine() {
-  const t = useMessages().details.lane.conversation;
+function MutedLine({
+  icon: Icon,
+  iconClassName,
+  role,
+  children,
+}: {
+  icon: LucideIcon;
+  iconClassName?: string;
+  role?: "status" | "timer";
+  children: ReactNode;
+}) {
   return (
     <ChatMessage sender="assistant">
       <ChatMessageBubble variant="ghost" width="100%">
-        <p role="status" className={cn(toolHeader, "border-s-2 border-transparent")}>
-          <LoaderCircle aria-hidden className="size-3.5 shrink-0 motion-safe:animate-spin" />
-          {t.working}
+        <p role={role} className={cn(toolHeader, "border-s-2 border-transparent")}>
+          <Icon aria-hidden className={cn("size-3.5 shrink-0", iconClassName)} />
+          {children}
         </p>
       </ChatMessageBubble>
     </ChatMessage>
+  );
+}
+
+/** The line that says the lane's session works while nothing else on screen does, as the terminal says it. */
+function WorkingLine() {
+  const t = useMessages().details.lane.conversation;
+  return (
+    <MutedLine icon={LoaderCircle} iconClassName="motion-safe:animate-spin" role="status">
+      {t.working}
+    </MutedLine>
+  );
+}
+
+/**
+ * `ms` milliseconds as omo's terminal writes how long its agent thought (`Thought: 20ms`): in milliseconds under a
+ * second, in seconds to a tenth under a minute, and past that in the two largest units of days, hours, minutes, and
+ * seconds, each whole.
+ */
+export function thinkingDuration(ms: number): string {
+  if (ms < 1_000) return `${ms}ms`;
+  if (ms < 60_000) return `${(ms / 1_000).toFixed(1)}s`;
+  if (ms < 3_600_000) return `${Math.floor(ms / 60_000)}m ${Math.floor((ms % 60_000) / 1_000)}s`;
+  if (ms < 86_400_000) return `${Math.floor(ms / 3_600_000)}h ${Math.floor((ms % 3_600_000) / 60_000)}m`;
+  return `${Math.floor(ms / 86_400_000)}d ${Math.floor((ms % 86_400_000) / 3_600_000)}h`;
+}
+
+/**
+ * How long the lane's agent thought before a message of its, `ms`, as the terminal says it: a muted line rather than a
+ * bubble, as it holds nothing of what the agent thought, which the runner never sends.
+ */
+function Thought({ ms }: { ms: number }) {
+  const t = useMessages().details.lane.conversation;
+  return <MutedLine icon={Brain}>{t.thought(thinkingDuration(ms))}</MutedLine>;
+}
+
+/**
+ * The line that says the lane's agent thinks now, in the working line's place, and how long it has thought so far:
+ * `ms`, as long as it had thought when the read that said so answered at `since` (milliseconds since the epoch),
+ * counted on here each second. A timer rather than a status, so that a screen reader does not read it out each second.
+ */
+function ThinkingLine({ ms, since }: { ms: number; since: number }) {
+  const t = useMessages().details.lane.conversation;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const tick = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(tick);
+  }, []);
+  return (
+    <MutedLine icon={Brain} iconClassName="motion-safe:animate-pulse" role="timer">
+      {t.thinking(thinkingDuration(ms + Math.max(0, now - since)))}
+    </MutedLine>
   );
 }
 
@@ -1039,8 +1107,11 @@ export type LaneThread = {
  * failed, or got no result, whose output unfolds under it. A call runs while its result has not come, the session
  * works, and no message came after it; its card shows open with what the call wrote so far, and folds once the call
  * ends (`ToolCall`). Only a runner that watches the session live says that a call failed: read otherwise, it shows as
- * done. While the session works and nothing else on screen says so (no call runs, no message is being written, and no
- * prompt waits on the owner), a line after the entries says that it works, as the terminal does.
+ * done. How long its agent thought before a message shows as a muted line before the message's text and calls, as the
+ * terminal shows it (`Thought`); while it thinks now, which only a runner that watches the session live says
+ * (`thinking`), a line after the entries counts how long it has thought so far (`ThinkingLine`). While the session
+ * works and nothing else on screen says so (no call runs, no message is being written, its agent is not said to think,
+ * and no prompt waits on the owner), a line after the entries says that it works, as the terminal does.
  * Mounted only while its tab shows, it reads the conversation while the page shows (`document.visibilityState`). While
  * the runner watches the session, a window carries its `version`, and the next read asks for what comes after it at
  * once: the runner holds that read until the conversation changes, and the message being written (`live`) shows after
@@ -1060,8 +1131,8 @@ export type LaneThread = {
  * `takeover`, and `onShowTerminal` are the composer's (`Composer`).
  * A closed lane's conversation (`closed`) is read only, as the lane left it: it is read once, with no version to
  * follow, and again only on Retry, which shows under why a read failed, said muted rather than as an alert. Nothing in
- * it works any more (a call without a result got none, and no line says that the session works), and it has no
- * composer to message the lane.
+ * it works any more (a call without a result got none, and no line says that the session works or its agent thinks),
+ * and it has no composer to message the lane.
  * With the task's thread (`thread`), it shows the thread's messages among the entries in time order (`interleave`) as
  * the chat shows them: Dori's with its avatar, in Markdown, with their files and the choices of a decision or a
  * request, which record the owner's choice in place, and the owner's own with their receipts, one on its way after the
@@ -1118,6 +1189,9 @@ export function LaneConversation(props: { laneKey: string; thread?: LaneThread }
   }, [streaming, dataUpdatedAt, refetch]);
   // A closed lane's session writes nothing more.
   const live = closed || read.isError ? undefined : latest?.live || undefined;
+  // How long its agent had thought when the newest read answered, while it thinks now; as with `live`, never on a
+  // closed lane's session or while the newest read failed.
+  const thinking = closed || read.isError ? undefined : latest?.thinking;
   const [shown, setShown] = useState<{ from: ConversationWindow | null; entries: readonly LaneConversationEntry[] }>({
     from: null,
     entries: [],
@@ -1134,15 +1208,18 @@ export function LaneConversation(props: { laneKey: string; thread?: LaneThread }
   // The session works as the runner last read it, or, when the runner did not say, as the lane does; a closed lane's
   // works no more, whatever omo last recorded of it.
   const works = !closed && (latest === null || latest.state === null ? working : latest.state === "running");
+  // The newest entry that is no call: a message, or the thinking that starts one.
   const lastMessage = entries.reduce((last, entry, index) => (entry.kind === "tool" ? last : index), -1);
   // Whether the session still works on the call at `index`, should it have no result (`toolStatus`).
   const awaited = (index: number) => works && index > lastMessage;
-  // The session works and nothing on screen says so, as while its agent thinks between calls: no call runs, no message
-  // is being written, and no prompt waits on the owner. A line after the entries says so then, as the terminal does.
+  // The session works and nothing on screen says so, as while its agent thinks between calls and the runner does not
+  // say so (`thinking`): no call runs, no message is being written, the agent is not said to think, and no prompt
+  // waits on the owner. A line after the entries says so then, as the terminal does.
   const quiet =
     works &&
     !asking &&
     live === undefined &&
+    thinking === undefined &&
     !entries.some((entry, index) => entry.kind === "tool" && toolStatus(entry, awaited(index)) === "running");
   const refusal = read.data?.ok === false ? read.data : null;
   // The newest read decides: a failure after a refusal, or a refusal after a failure, replaces it.
@@ -1179,7 +1256,8 @@ export function LaneConversation(props: { laneKey: string; thread?: LaneThread }
   // A new object each render would renew the i18n context, and every message under it would render again.
   const i18nOverrides = useMemo(() => ({ [locale]: m.chat.astryx }), [locale, m]);
 
-  const listed = items.length > 0 || outgoing.length > 0 || sent.length > 0 || live !== undefined;
+  const listed =
+    items.length > 0 || outgoing.length > 0 || sent.length > 0 || live !== undefined || thinking !== undefined;
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
@@ -1267,6 +1345,7 @@ export function LaneConversation(props: { laneKey: string; thread?: LaneThread }
       );
     }
     const { entry, index } = item;
+    if (entry.kind === "thinking") return <Thought key={entry.id} ms={entry.ms} />;
     return entry.kind === "tool" ? (
       <ToolCall
         key={entry.id}
@@ -1314,6 +1393,7 @@ export function LaneConversation(props: { laneKey: string; thread?: LaneThread }
                   <SentMessage key={message.key} text={message.text} unconfirmed={message.unconfirmed} />
                 ))}
                 {live !== undefined && <LiveMessage text={live} />}
+                {thinking !== undefined && <ThinkingLine ms={thinking} since={dataUpdatedAt} />}
                 {quiet && <WorkingLine />}
               </ChatMessageList>
             </InternationalizationProvider>

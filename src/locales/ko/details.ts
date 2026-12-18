@@ -244,6 +244,8 @@ export const details: Partial<Messages["details"]> = {
       emptyOutput: "출력 없음",
       outputTruncated: "출력 일부만 표시됨",
       working: "작업 중…",
+      thought: (duration) => `생각: ${duration}`,
+      thinking: (duration) => `생각 중… ${duration}`,
       message: (key) => `${key}에 보낼 메시지`,
       placeholder: "레인에 메시지 보내기",
       send: "보내기",

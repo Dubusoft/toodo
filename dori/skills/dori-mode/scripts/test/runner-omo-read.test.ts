@@ -63,7 +63,8 @@ const readWith = (items: readonly OmoItem[], transcript: string | undefined | Er
     session: SESSION, cwd: "/repo", ...(times ? { times: true } : {}),
     transcript: async () => { if (transcript instanceof Error) throw transcript; return transcript; },
   });
-const said = (r: ReturnType<typeof sanitizeConversation>) => r.entries.map((e) => e.kind === "tool" ? `tool:${e.name}` : `${e.kind}:${e.text}`);
+const said = (r: ReturnType<typeof sanitizeConversation>) => r.entries.map((e) =>
+  e.kind === "tool" ? `tool:${e.name}` : e.kind === "thinking" ? `thinking:${e.ms}` : `${e.kind}:${e.text}`);
 const readArgv = (allScope: boolean) => [
   "omo", "thread", "read", SESSION, "--limit", String(LANE_CONVERSATION_MAX_ENTRIES), "--max-bytes", String(OMO_READ_MAX_BYTES), "--json",
   ...(allScope ? ["--all-scope"] : []),
@@ -87,6 +88,34 @@ test("sanitizing keeps user and assistant text and tool names, and drops thinkin
   expect(result).toMatchObject({ more: false, state: "running" });
   const json = JSON.stringify(result);
   for (const secret of [SECRET_ARGUMENT, SECRET_THINKING, SECRET_SYSTEM, "arguments", "thinking"]) expect(json).not.toContain(secret);
+});
+
+test("only when asked, a message that thought gives one thinking entry with its summed time before its text and calls", () => {
+  const timed = (t: string, startedAt: unknown, endedAt: unknown) => ({ ...thinking(t), thinkingSignature: "sig-55e1", startedAt, endedAt });
+  const items = [
+    user("fix it"),
+    assistant(timed(`plan ${SECRET_THINKING}`, 1_000, 1_020), timed("more", 2_000, 2_500), timed("backwards", 3_000, 2_000),
+      timed("untimed", "1", 5), text("Fixing."), call("bash"), call("read")),
+    tool("built"),
+    tool("read it"),
+    assistant(thinking(`no times ${SECRET_THINKING}`), text("Done.")),
+  ];
+  const plain = sanitizeConversation(items, false, null);
+  const asked = sanitizeConversation(items, false, null, new Set(), undefined, new Map(), true);
+  expect(plain.entries.map((e) => e.kind)).toEqual(["user", "assistant", "tool", "tool", "assistant"]);
+  expect(asked.entries.map(({ id: _id, ...entry }) => entry)).toEqual([
+    { kind: "user", text: "fix it" },
+    { kind: "thinking", ms: 520 },
+    { kind: "assistant", text: "Fixing." },
+    { kind: "tool", name: "bash", output: "built" },
+    { kind: "tool", name: "read", output: "read it" },
+    { kind: "assistant", text: "Done." },
+  ]);
+  expect<unknown>(asked.entries.filter((e) => e.kind !== "thinking")).toEqual(plain.entries);
+  expect(new Set(asked.entries.map((e) => e.id)).size).toBe(asked.entries.length);
+  expect(JSON.stringify(plain)).not.toContain("thinking");
+  const json = JSON.stringify(asked);
+  for (const secret of [SECRET_THINKING, SECRET_ARGUMENT, "sig-55e1", "backwards", "startedAt"]) expect(json).not.toContain(secret);
 });
 
 test("each tool item answers the next call of the assistant message before it, in order; an unanswered call has output null", () => {
@@ -159,11 +188,14 @@ test("only a tool entry still waiting for its output carries its call's progress
 
 test("long text and outputs are cut and marked truncated, and only the newest entries are kept", () => {
   const long = sanitizeConversation([user("u".repeat(LANE_CONVERSATION_TEXT_MAX + 1)), assistant(call("bash")), tool("o".repeat(LANE_CONVERSATION_OUTPUT_MAX + 5))], false, null);
-  expect(long.entries.map((e) => [e.kind, e.kind === "tool" ? e.output?.length : e.text.length, e.truncated])).toEqual([
+  expect(long.entries.map((e) => [
+    e.kind, e.kind === "tool" ? e.output?.length : e.kind === "thinking" ? e.ms : e.text.length,
+    "truncated" in e ? e.truncated : undefined,
+  ])).toEqual([
     ["user", LANE_CONVERSATION_TEXT_MAX, true], ["tool", LANE_CONVERSATION_OUTPUT_MAX, true],
   ]);
   const exact = sanitizeConversation([user("u".repeat(LANE_CONVERSATION_TEXT_MAX))], false, null);
-  expect(exact.entries[0]?.truncated).toBeUndefined();
+  expect(exact.entries[0]).not.toHaveProperty("truncated");
 
   const many = sanitizeConversation(Array.from({ length: LANE_CONVERSATION_MAX_ENTRIES + 3 }, (_, i) => user(`m${i}`)), false, null);
   expect(many.entries).toHaveLength(LANE_CONVERSATION_MAX_ENTRIES);
@@ -269,7 +301,9 @@ test("entries carry the time the file recorded their message only when asked, a 
     stamped(fileLine(a2), "2026-12-18T01:00:20.000Z"),
   );
   const timed = await readWith([brief, a1, done, a2], transcript, true);
-  expect(timed.entries.map((e) => [e.kind === "tool" ? `tool:${e.name}:${e.output}` : `${e.kind}:${e.text}`, e.at])).toEqual([
+  expect(timed.entries.map((e) => [
+    e.kind === "tool" ? `tool:${e.name}:${e.output}` : e.kind === "thinking" ? `thinking:${e.ms}` : `${e.kind}:${e.text}`, e.at,
+  ])).toEqual([
     ["user:brief", Date.parse("2026-12-18T01:00:00.000Z")], ["assistant:one", Date.parse("2026-12-18T01:00:05.000Z")],
     ["tool:bash:ok", Date.parse("2026-12-18T01:00:05.000Z")], ["tool:read:null", Date.parse("2026-12-18T01:00:05.000Z")],
     ["user:hello", Date.parse("2026-12-18T01:00:12.000Z")], ["assistant:two", Date.parse("2026-12-18T01:00:20.000Z")],
@@ -423,6 +457,24 @@ test("q.lane.conversation reads the lane's own omo session in its cwd, and says 
   expect(progressing.entries).toEqual([{ kind: "tool", id: expect.any(String), name: "bash", output: null, progress: "building" }]);
   const unprogressed = await queryLaneConversation({ ...deps, omoWatch: running }, { key: "lane-a", after: 3 });
   expect(unprogressed.entries[0]).not.toHaveProperty("progress");
+
+  // And only one that asks for thinking times gets a message's thinking entry and how long the lane thinks now.
+  items = [assistant({ ...thinking(SECRET_THINKING), startedAt: 10, endedAt: 70 }, text("planned"))];
+  const thinkingNow = {
+    wait: async () => ({ version: 5, failed: new Set<string>(), progress: new Map<string, string>(), thinking: 1_200 }),
+  };
+  const thought = await queryLaneConversation({ ...deps, omoWatch: thinkingNow }, { key: "lane-a", after: 4, thinkingTime: true });
+  expect(thought).toEqual({
+    entries: [{ kind: "thinking", id: expect.any(String), ms: 60 }, { kind: "assistant", id: expect.any(String), text: "planned" }],
+    more: false, state: "idle", version: 5, thinking: 1_200,
+  });
+  const unthought = await queryLaneConversation({ ...deps, omoWatch: thinkingNow }, { key: "lane-a", after: 4 });
+  expect(Object.keys(unthought).sort()).toEqual(["entries", "more", "state", "version"]);
+  expect(unthought.entries.map((e) => e.kind)).toEqual(["assistant"]);
+  const plainThought = await queryLaneConversation({ ...deps, omoWatch: thinkingNow }, { key: "lane-a", thinkingTime: true });
+  expect(plainThought.entries.map((e) => e.kind)).toEqual(["thinking", "assistant"]);
+  expect(plainThought).not.toHaveProperty("thinking");
+  expect(JSON.stringify([thought, unthought, plainThought])).not.toContain(SECRET_THINKING);
 });
 
 test("q.lane.conversation reads a closed lane's newest non-empty session file at once, in its cwd or else at home", async () => {

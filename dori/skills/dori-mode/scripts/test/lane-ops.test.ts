@@ -154,7 +154,7 @@ describe("laneOps: one runner call per method", () => {
     ["observeMachine", (o) => o.observeMachine("box"), { fn: "query", label: "box", type: "q.machine.observe", body: {} }, OBSERVATION],
     ["files", (o) => o.files(remote), { fn: "query", label: "box", type: "q.lane.files", body: { key: "far" } }, undefined],
     ["dag", (o) => o.dag(remote), { fn: "query", label: "box", type: "q.lane.dag", body: { key: "far" } }, DAG],
-    ["conversation", (o) => o.conversation(remote), { fn: "query", label: "box", type: "q.lane.conversation", body: { key: "far", toolTitle: true, entryTime: true } }, CONVERSATION],
+    ["conversation", (o) => o.conversation(remote), { fn: "query", label: "box", type: "q.lane.conversation", body: { key: "far", toolTitle: true, entryTime: true, thinkingTime: true } }, CONVERSATION],
     ["send", (o) => o.send(remote, "hi", { mode: "guarded", refuseWhileAsking: true, inputCheck: false, cmdId: "op:9" }),
       { fn: "call", label: "box", type: "lane.send", body: { key: "far", text: "hi", verify: false, mode: "guarded", refuseWhileAsking: true }, opts: { cmdId: "op:9" } }, "delivered"],
     ["answer", (o) => o.answer(remote, { question: "k1", option: 1 }), { fn: "call", label: "box", type: "lane.answer", body: { key: "far", question: "k1", option: 1 } },
@@ -372,6 +372,26 @@ describe("laneOps routing", () => {
     }
   });
 
+  test("conversation takes thinking entries and how long the lane thinks now, and refuses malformed ones", async () => {
+    const thought = { ...CONVERSATION, version: 3, thinking: 1_250, entries: [
+      { kind: "thinking", id: "t", at: 1_797_000_000_000, ms: 20 }, { kind: "thinking", id: "z", ms: 0 },
+    ] };
+    const call = recording({ queries: { "q.lane.conversation": () => thought } });
+    expect<unknown>(await laneOps(call, clock()).conversation(remote)).toEqual(thought);
+    for (const bad of [
+      { ...CONVERSATION, entries: [{ kind: "thinking", id: "t", ms: -1 }] },
+      { ...CONVERSATION, entries: [{ kind: "thinking", id: "t", ms: "20" }] },
+      { ...CONVERSATION, entries: [{ kind: "thinking", id: "t", ms: Number.POSITIVE_INFINITY }] },
+      { ...CONVERSATION, entries: [{ kind: "thinking", id: "t" }] },
+      { ...CONVERSATION, entries: [{ kind: "thinking", id: 7, ms: 20 }] },
+      { ...CONVERSATION, entries: [{ kind: "thinking", id: "t", ms: 20, thinking: "what it thought" }] },
+      { ...CONVERSATION, thinking: -5 }, { ...CONVERSATION, thinking: "5" },
+    ]) {
+      const refusing = recording({ queries: { "q.lane.conversation": () => bad } });
+      await expect(laneOps(refusing, clock()).conversation(remote)).rejects.toThrow("malformed q.result q.lane.conversation");
+    }
+  });
+
   test("conversation sends after only to a runner that announced the stream, and takes its version and live text", async () => {
     const window = { ...CONVERSATION, version: 9, live: "Writing the tab" };
     const stream = recording({ queries: { "q.lane.conversation": () => window }, stream: () => true });
@@ -382,9 +402,10 @@ describe("laneOps routing", () => {
     const throwing = recording({ queries: { "q.lane.conversation": () => CONVERSATION }, stream: () => { throw new Error("hub closed"); } });
     await laneOps(throwing, clock()).conversation(remote, 8);
     expect([...stream.seen, ...older.seen, ...throwing.seen].map((s) => s.body)).toEqual([
-      { key: "far", after: 8, toolStatus: true, toolTitle: true, toolProgress: true, entryTime: true },
-      { key: "far", toolTitle: true, entryTime: true }, { key: "far", toolTitle: true, entryTime: true },
-      { key: "far", toolTitle: true, entryTime: true },
+      { key: "far", after: 8, toolStatus: true, toolTitle: true, toolProgress: true, entryTime: true, thinkingTime: true },
+      { key: "far", toolTitle: true, entryTime: true, thinkingTime: true },
+      { key: "far", toolTitle: true, entryTime: true, thinkingTime: true },
+      { key: "far", toolTitle: true, entryTime: true, thinkingTime: true },
     ]);
     for (const value of [
       { ...CONVERSATION, version: -1 }, { ...CONVERSATION, version: 1.5 }, { ...CONVERSATION, version: "9" },

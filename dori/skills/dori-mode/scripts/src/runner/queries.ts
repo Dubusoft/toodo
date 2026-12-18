@@ -213,6 +213,8 @@ export const queryLaneConversation = async (
   const titles = body.toolTitle === true ? { titles: true } : {};
   // Entries carry the times their session recorded them only for one that asks (`entryTime`), closed lanes included.
   const times = body.entryTime === true ? { times: true } : {};
+  // Assistant messages give how long they thought only to one that asks (`thinkingTime`), closed lanes included.
+  const thinking = body.thinkingTime === true ? { thinking: true } : {};
   if (!hit?.id) {
     const lane = { key: body.key, ...(cwd ? { cwd } : {}) };
     const closed = findSessionFile(sessionsDir, lane) ?? findSessionFile(join(dirname(sessionsDir), "sessions-archive"), lane);
@@ -222,24 +224,28 @@ export const queryLaneConversation = async (
     }
     const runCwd = cwd !== "" && (deps.exists ?? existsSync)(cwd) ? cwd : homedir();
     return omoThreadRead(deps.run, {
-      session: closed.id, cwd, runCwd, ...titles, ...times, transcript: () => readSession(dirname(closed.file), closed.id),
+      session: closed.id, cwd, runCwd, ...titles, ...times, ...thinking, transcript: () => readSession(dirname(closed.file), closed.id),
     });
   }
   // Only a supervisor that streams sends `after`, and only it accepts `version` and `live` in the answer: an older
   // one refuses keys it does not know. Take the cursor before reading so a change during the read still wakes the
   // next poll. Likewise only one that asks (`toolStatus`) accepts `failed` on a tool entry; the failed call ids mark
   // entries and never go into the answer themselves. Tool entries carry titles only for one that asks (`toolTitle`),
-  // and running calls their output so far only for one that asks (`toolProgress`).
+  // and running calls their output so far only for one that asks (`toolProgress`). How long the assistant has been
+  // thinking now, which only the watch knows, goes to one that asks (`thinkingTime`) as well.
   const hold = body.after === 0 ? [LANE_CONVERSATION_FIRST_READ_HOLD_MS] : [];
   const snapshot = body.after === undefined ? undefined : await deps.omoWatch?.wait(hit.id, body.after, ...hold).catch(() => undefined);
   const failed = body.toolStatus === true ? snapshot?.failed : undefined;
   const progress = body.toolProgress === true ? snapshot?.progress : undefined;
   const conversation = await omoThreadRead(deps.run, {
-    session: hit.id, cwd, ...(failed ? { failed } : {}), ...titles, ...times, ...(progress ? { progress } : {}),
+    session: hit.id, cwd, ...(failed ? { failed } : {}), ...titles, ...times, ...thinking, ...(progress ? { progress } : {}),
     transcript: () => readSession(sessionDirOf(hit, sessionsDir, cwd), hit.id),
   });
   if (!snapshot) return conversation;
-  return { ...conversation, version: snapshot.version, ...(snapshot.live !== undefined ? { live: snapshot.live } : {}) };
+  return {
+    ...conversation, version: snapshot.version, ...(snapshot.live !== undefined ? { live: snapshot.live } : {}),
+    ...(body.thinkingTime === true && snapshot.thinking !== undefined ? { thinking: snapshot.thinking } : {}),
+  };
 };
 
 /**

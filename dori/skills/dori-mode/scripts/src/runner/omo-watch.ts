@@ -16,8 +16,9 @@ import { LineSplitter } from "./protocol.ts";
  * observer subscribed to its one session gets the session's records as they happen, without attaching to it or
  * changing it.
  * Only a change counter, the text deltas of the message being written, the ids of the tool calls whose result was an
- * error, and the output each running call has written so far (its newest LANE_CONVERSATION_OUTPUT_MAX characters) are
- * kept; the records, thinking, tool call arguments and the secret never leave this module, and the ids leave the runner
+ * error, the output each running call has written so far (its newest LANE_CONVERSATION_OUTPUT_MAX characters), and
+ * when the assistant started thinking while it thinks now are kept; the records, what it thinks, tool call arguments
+ * and the secret never leave this module, and the ids leave the runner
  * only as the `failed` marks and `progress` of the entries they answer (omo-read.ts).
  */
 
@@ -32,9 +33,11 @@ const mirror = ["message_update", "tool_execution_update", ...changes];
 /** The most running calls whose progress is kept; past it the oldest updated is dropped. */
 const PROGRESS_CALLS_MAX = 32;
 
-/** What the watch reaches outside itself, injected by tests: the agent dir, its files, sockets and timers. */
+/** What the watch reaches outside itself, injected by tests: the agent dir, its files, sockets, timers and clock. */
 export type OmoWatchDeps = {
   readonly timers?: Timers;
+  /** The time in milliseconds a thinking run is measured by; `Date.now` by default. */
+  readonly now?: () => number;
   readonly agentDir?: string;
   readonly list?: (dir: string) => Promise<string[]>;
   readonly read?: (file: string) => Promise<Buffer>;
@@ -44,10 +47,11 @@ export type OmoWatchDeps = {
 /**
  * `failed`: the ids of the calls seen ending in an error, the newest LANE_CONVERSATION_FAILED_CALLS_MAX. `progress`:
  * the output each running call has written so far by its id, the newest LANE_CONVERSATION_OUTPUT_MAX characters of it.
+ * `thinking`: how long the assistant has been thinking when the reader woke, in milliseconds, only while it thinks.
  */
 type Snapshot = {
   readonly version: number; readonly live?: string; readonly failed: ReadonlySet<string>;
-  readonly progress: ReadonlyMap<string, string>;
+  readonly progress: ReadonlyMap<string, string>; readonly thinking?: number;
 };
 
 /**
@@ -90,16 +94,20 @@ class Session {
   private readonly failed = new Set<string>();
   /** The running calls' output so far by call id, least recently updated first; gone when the call or agent ends. */
   private readonly progress = new Map<string, string>();
+  /** When the current thinking run started (`thinking_start`), until it, its message, or the connection ends. */
+  private thinkingSince?: number;
   private batch?: unknown;
   private idle?: unknown;
   private retry?: unknown;
   private generation = 0;
   private stopped = false;
   private readonly timers: Timers;
+  private readonly now: () => number;
   private readonly readers = new Set<() => void>();
 
   constructor(readonly id: string, private readonly deps: OmoWatchDeps, private readonly expire: () => void) {
     this.timers = deps.timers ?? realTimers;
+    this.now = deps.now ?? Date.now;
     void this.discover();
   }
 
@@ -130,6 +138,7 @@ class Session {
       this.socket = undefined;
       this.text = "";
       this.progress.clear();
+      this.thinkingSince = undefined;
       this.version++;
       this.clearBatch();
       void this.discover();
@@ -141,6 +150,15 @@ class Session {
   private record(row: Record<string, unknown>): void {
     if (row.type === "message_update") {
       const event = row.assistantMessageEvent;
+      // A thinking run's start and end wake readers at once; its deltas, what it thinks, are never read.
+      if (isRecord(event) && (event.type === "thinking_start" || event.type === "thinking_end")) {
+        const since = event.type === "thinking_start" ? this.now() : undefined;
+        if (since === undefined && this.thinkingSince === undefined) return;
+        this.thinkingSince = since;
+        this.version++;
+        this.notify();
+        return;
+      }
       if (!isRecord(event) || event.type !== "text_delta" || typeof event.delta !== "string" || !event.delta) return;
       this.text += event.delta.slice(0, LANE_CONVERSATION_TEXT_MAX - this.text.length);
       this.version++;
@@ -155,7 +173,10 @@ class Session {
       this.version++;
       this.batch ??= this.timers.set(() => this.notify(), TEXT_BATCH_MS);
     } else if (typeof row.type === "string" && changes.includes(row.type)) {
-      if (row.type === "message_end" || row.type === "turn_end" || row.type === "agent_end") this.text = "";
+      if (row.type === "message_end" || row.type === "turn_end" || row.type === "agent_end") {
+        this.text = "";
+        this.thinkingSince = undefined;
+      }
       if (row.type === "agent_end") this.progress.clear();
       else if (row.type === "tool_execution_end" && typeof row.toolCallId === "string") this.progress.delete(row.toolCallId);
       const failed = failedCallOf(row);
@@ -187,8 +208,10 @@ class Session {
         this.readers.delete(finish);
         if (!this.readers.size && !this.stopped) this.idle = this.timers.set(this.expire, 60_000);
         const live = this.text.replace(/[\uD800-\uDBFF]$/, "");
+        const thinking = this.thinkingSince === undefined ? {} : { thinking: Math.max(0, this.now() - this.thinkingSince) };
         resolve(this.socket ? {
           version: this.version, ...(live ? { live } : {}), failed: new Set(this.failed), progress: new Map(this.progress),
+          ...thinking,
         } : undefined);
       };
       const deadline = this.timers.set(finish, ms);

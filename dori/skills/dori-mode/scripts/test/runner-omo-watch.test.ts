@@ -14,11 +14,11 @@ const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const done of cleanups.splice(0).reverse()) await done(); });
 
 /** A terminal with a binary handshake. It accepts only observation of its own session. */
-const terminal = async (options: { refuse?: boolean; legacy?: boolean; timers?: Timers } = {}) => {
+const terminal = async (options: { refuse?: boolean; legacy?: boolean; timers?: Timers; now?: () => number } = {}) => {
   const root = await mkdtemp(join(tmpdir(), "tui-"));
   const dir = join(root, "rpc", "tui");
   await mkdir(dir, { recursive: true });
-  const watch = new OmoWatch({ agentDir: root, timers: options.timers });
+  const watch = new OmoWatch({ agentDir: root, timers: options.timers, now: options.now });
   cleanups.push(async () => { watch.close(); await rm(root, { recursive: true, force: true }); });
   const listen = async (registry: boolean) => {
     const path = join(registry ? root : dir, "t.sock");
@@ -178,6 +178,38 @@ test("a running call's output so far is kept per call, replaced by each update, 
   const done = t.watch.wait(id, kept.version + 1);
   send(peer, { type: "agent_end" });
   expect((await done)?.progress).toEqual(new Map());
+});
+
+test("a thinking run is timed from its start until it, its message or the agent ends, and its deltas wake no one", async () => {
+  let clock = 50_000;
+  const t = await terminal({ now: () => clock });
+  const initial = await t.watch.wait(id);
+  if (!initial) throw new Error("subscription failed");
+  const peer = await t.subscribed;
+  const thinkingEvent = (type: string) => ({ type: "message_update", assistantMessageEvent: { type } });
+  const started = t.watch.wait(id, initial.version);
+  send(peer, thinkingEvent("thinking_start"));
+  const thinking = await started;
+  expect(thinking).toEqual({ version: initial.version + 1, failed: new Set(), progress: new Map(), thinking: 0 });
+  if (!thinking) throw new Error("subscription lost");
+  clock += 1_500;
+  expect((await t.watch.wait(id))?.thinking).toBe(1_500);
+  const ended = t.watch.wait(id, thinking.version);
+  send(peer, delta("secret thoughts", "thinking_delta"), thinkingEvent("thinking_end"));
+  expect(await ended).toEqual({ version: thinking.version + 1, failed: new Set(), progress: new Map() });
+  let version = thinking.version + 1;
+  for (const type of ["message_end", "turn_end", "agent_end"]) {
+    const start = t.watch.wait(id, version);
+    send(peer, thinkingEvent("thinking_start"));
+    expect((await start)?.thinking).toBe(0);
+    const end = t.watch.wait(id, ++version);
+    send(peer, { type });
+    expect(await end).toEqual({ version: ++version, failed: new Set(), progress: new Map() });
+  }
+  // An end with no run going changes nothing, so the next change is the turn's end alone.
+  const stray = t.watch.wait(id, version);
+  send(peer, thinkingEvent("thinking_end"), { type: "turn_end" });
+  expect((await stray)?.version).toBe(version + 1);
 });
 
 test("a call that ended in an error is kept as failed from either row, and a successful or malformed one is not", async () => {

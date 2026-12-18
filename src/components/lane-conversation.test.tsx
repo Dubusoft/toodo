@@ -3,7 +3,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { message as chatMessage, thread as chatThread } from "@/components/chat/test-fixtures";
-import { LaneConversation, type LaneThread, type ThreadRequest } from "@/components/lane-conversation";
+import {
+  LaneConversation,
+  thinkingDuration,
+  type LaneThread,
+  type ThreadRequest,
+} from "@/components/lane-conversation";
 import type { ChatMessage, ChatThread, ChatView, TaskId } from "@/lib/bindings";
 import {
   LANE_CONVERSATION_IDLE_POLL_MS,
@@ -93,12 +98,18 @@ const streamed = (version: number, live: string | undefined, ...entries: LaneCon
   conversation: { version, ...(live === undefined ? {} : { live }), entries, more: false, state: "running" },
 });
 
+/** A window the runner read while it watches the session and its agent thinks, `thinking` milliseconds in so far. */
+const thinkingWindow = (version: number, thinking: number, ...entries: LaneConversationEntry[]): LaneConversationReply => ({
+  ok: true,
+  conversation: { version, thinking, entries, more: false, state: "running" },
+});
+
 /**
- * Answers the reads of lane ap-7-1's conversation with `answers` in turn (a reply, or a response of the server's own);
- * once they ran out, a read is held as the runner holds it until nothing changes, until its signal aborts it. Returns
- * the paths read and the signal of each.
+ * Answers the reads of lane ap-7-1's conversation with `answers` in turn (a reply, one once its promise settles, or a
+ * response of the server's own); once they ran out, a read is held as the runner holds it until nothing changes, until
+ * its signal aborts it. Returns the paths read and the signal of each.
  */
-function serveStream(...answers: (LaneConversationReply | (() => Response))[]) {
+function serveStream(...answers: (LaneConversationReply | Promise<LaneConversationReply> | (() => Response))[]) {
   localStorage.setItem("toodo-server-token", "secret");
   const reads: string[] = [];
   const signals: (AbortSignal | undefined)[] = [];
@@ -114,7 +125,8 @@ function serveStream(...answers: (LaneConversationReply | (() => Response))[]) {
           signal?.addEventListener("abort", () => reject(signal.reason));
         });
       }
-      return Promise.resolve(typeof answer === "function" ? answer() : Response.json(answer, { status: answer.ok ? 200 : 503 }));
+      if (typeof answer === "function") return Promise.resolve(answer());
+      return Promise.resolve(answer).then((reply) => Response.json(reply, { status: reply.ok ? 200 : 503 }));
     }),
   );
   return { reads, signals };
@@ -612,6 +624,57 @@ describe("LaneConversation", () => {
     expect(await screen.findByText(brief.text)).toBeVisible();
     expect(screen.getByText(t.askingHint)).toBeVisible();
     expect(screen.queryByText(t.working)).toBeNull();
+  });
+
+  it("shows how long the agent thought before a message as a muted line of its own, before the message's text and calls", async () => {
+    const pondered: LaneConversationEntry = { kind: "thinking", id: "h1", ms: 1_234 };
+    const glanced: LaneConversationEntry = { kind: "thinking", id: "h2", ms: 20 };
+    serve(windowOf(brief, pondered, plan, search, glanced, build));
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    const line = await within(conversation).findByText(t.thought("1.2s"));
+    expect(line).toHaveClass("text-xs", "text-muted-foreground");
+    expect(within(conversation).getByText(t.thought("20ms"))).toBeVisible();
+    expect(conversation).toHaveTextContent(
+      /Add the Conversation tab\..*Thought: 1\.2s.*Reading lane-view\.tsx first\..*grep.*Thought: 20ms.*bash/,
+    );
+  });
+
+  it("counts how long the agent has thought so far in the working line's place while it thinks, until its thought shows", async () => {
+    // The clock is fake, as is the poll's interval, so that the count goes on only as the test moves the time.
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    const thought: LaneConversationEntry = { kind: "thinking", id: "h1", ms: 3_400 };
+    let answer: (reply: LaneConversationReply) => void = () => {};
+    serveStream(thinkingWindow(3, 1_200, brief, plan, search), new Promise((resolve) => (answer = resolve)));
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    const line = await within(conversation).findByRole("timer");
+    expect(line).toHaveTextContent(t.thinking("1.2s"));
+    expect(conversation).toHaveTextContent(/grep.*Thinking… 1\.2s$/);
+    expect(within(conversation).queryByText(t.working)).toBeNull();
+
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(line).toHaveTextContent(t.thinking("3.2s"));
+
+    // Its message ended in a call: the line goes, and how long it thought shows before the call.
+    await act(async () => answer(streamed(4, undefined, brief, plan, search, thought, build)));
+    expect(await within(conversation).findByText(t.thought("3.4s"))).toBeVisible();
+    expect(within(conversation).queryByRole("timer")).toBeNull();
+    expect(conversation).toHaveTextContent(/grep.*Thought: 3\.4s.*bash/);
+  });
+
+  it("says nothing of the agent thinking in a closed lane's conversation or once a read failed", async () => {
+    serve(thinkingWindow(3, 1_200, brief, plan));
+    const first = renderClosedConversation();
+    expect(await screen.findByText(brief.text)).toBeVisible();
+    expect(screen.queryByRole("timer")).toBeNull();
+    first.unmount();
+
+    serveStream(thinkingWindow(3, 1_200, brief, plan), () => new Response("proxy failed", { status: 500 }));
+    renderConversation();
+    expect(await screen.findByRole("alert")).toHaveTextContent(t.failed("proxy failed"));
+    expect(screen.getByText(brief.text)).toBeVisible();
+    expect(screen.queryByRole("timer")).toBeNull();
   });
 
   it("says the lane's runner cannot show conversations yet, and why any other read failed", async () => {
@@ -1133,5 +1196,23 @@ describe("LaneConversation with the task's thread", () => {
     expect(row).toHaveAttribute("data-message-id", "1");
     await waitFor(() => expect(row).toHaveAttribute("data-highlighted", "true"));
     await waitFor(() => expect(sent).toContainEqual({ name: "mark_chat_read", args: { place: { thread: THREAD }, upTo: 2 } }));
+  });
+});
+
+describe("thinkingDuration", () => {
+  it("writes a duration as omo's terminal does: milliseconds, then seconds to a tenth, then two whole units", () => {
+    expect(thinkingDuration(0)).toBe("0ms");
+    expect(thinkingDuration(20)).toBe("20ms");
+    expect(thinkingDuration(999)).toBe("999ms");
+    // Seconds to a tenth under a minute, a whole second included.
+    expect(thinkingDuration(1_000)).toBe("1.0s");
+    expect(thinkingDuration(1_234)).toBe("1.2s");
+    expect(thinkingDuration(59_900)).toBe("59.9s");
+    // Past that, whole minutes and seconds, then hours and minutes, then days and hours.
+    expect(thinkingDuration(60_000)).toBe("1m 0s");
+    expect(thinkingDuration(65_432)).toBe("1m 5s");
+    expect(thinkingDuration(3_599_999)).toBe("59m 59s");
+    expect(thinkingDuration(3_725_000)).toBe("1h 2m");
+    expect(thinkingDuration(97_200_000)).toBe("1d 3h");
   });
 });
