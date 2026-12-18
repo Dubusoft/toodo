@@ -726,7 +726,7 @@ describe("LaneConversation", () => {
     expect(within(conversation).getByText("grep").closest("summary")).toHaveTextContent(`${t.tool} grep ${t.toolDone}`);
   });
 
-  it("shows consecutive calls of one tool as one row that counts them, and each of the calls once the row unfolds", async () => {
+  it("shows consecutive calls of one tool as one row that counts them, and a thought ends the row", async () => {
     const read = (id: string, file: string): LaneConversationEntry => ({
       kind: "tool",
       id,
@@ -734,7 +734,7 @@ describe("LaneConversation", () => {
       title: `src/components/${file}`,
       output: `The contents of ${file}`,
     });
-    // How long the agent thought between two of the calls stays in their run.
+    // How long the agent thought ends the run of reads: it shows in its place, and the calls around it do not group.
     const glanced: LaneConversationEntry = { kind: "thinking", id: "h1", ms: 20 };
     serve(
       windowOf(
@@ -749,22 +749,46 @@ describe("LaneConversation", () => {
     );
     renderConversation();
     const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
-    const group = await within(conversation).findByRole("button", { name: new RegExp(t.toolCalls(3)) });
-    // One folded row for the three calls, with the newest call's title; the grep call after them is a row of its own.
+    const group = await within(conversation).findByRole("button", { name: new RegExp(t.toolCalls(2)) });
+    // One folded row for the two reads before the thought, with the newest one's title.
     expect(group).toHaveAttribute("aria-expanded", "false");
-    expect(group).toHaveTextContent(`${t.tool} read ${t.toolCalls(3)} src/components/lane-conversation.tsx ${t.toolDone}`);
-    expect(within(conversation).getAllByText("read")).toHaveLength(1);
+    expect(group).toHaveTextContent(`${t.tool} read ${t.toolCalls(2)} src/components/lane-dag.tsx ${t.toolDone}`);
     expect(within(conversation).queryByText("src/components/lane-view.tsx")).toBeNull();
-    expect(within(conversation).queryByText(t.thought("20ms"))).toBeNull();
+    // The thought shows at the top level, then the read after it is a row of its own, then the grep call.
+    expect(within(conversation).getByText(t.thought("20ms"))).toBeVisible();
+    expect(within(conversation).getAllByText("read")).toHaveLength(2);
+    expect(
+      within(conversation).getByText("src/components/lane-conversation.tsx").closest("summary"),
+    ).toHaveTextContent(`${t.tool} read src/components/lane-conversation.tsx ${t.toolDone}`);
     expect(within(conversation).getByText("grep").closest("summary")).toHaveTextContent(`${t.tool} grep ${t.toolDone}`);
+    expect(conversation).toHaveTextContent(/lane-dag\.tsx.*Thought: 20ms.*lane-conversation\.tsx.*grep/);
 
     fireEvent.click(group);
     expect(group).toHaveAttribute("aria-expanded", "true");
     const calls = document.getElementById(group.getAttribute("aria-controls")!)!;
-    expect(within(calls).getAllByText("read")).toHaveLength(3);
-    expect(calls).toHaveTextContent(/lane-view\.tsx.*lane-dag\.tsx.*Thought: 20ms.*lane-conversation\.tsx/);
+    expect(within(calls).getAllByText("read")).toHaveLength(2);
+    expect(calls).toHaveTextContent(/lane-view\.tsx.*lane-dag\.tsx/);
     expect(within(calls).getByText("src/components/lane-view.tsx").closest("summary")).toHaveTextContent(
       `${t.tool} read src/components/lane-view.tsx ${t.toolDone}`,
+    );
+  });
+
+  it("shows every thought in order when each call of one tool follows a thought, as a session writes them", async () => {
+    const entries: LaneConversationEntry[] = [1, 2, 3].flatMap((n) => [
+      { kind: "thinking" as const, id: `h${n}`, ms: n * 1_000 },
+      { kind: "tool" as const, id: `e${n}`, name: "eval", title: `step ${n}`, output: `Output ${n}` },
+    ]);
+    serve(windowOf(brief, plan, ...entries));
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    await within(conversation).findByText(t.thought("1.0s"));
+    for (const seconds of ["1.0s", "2.0s", "3.0s"]) {
+      expect(within(conversation).getByText(t.thought(seconds))).toBeVisible();
+    }
+    // No call groups, as none has a neighbor of its own tool: each is a row with its thought before it.
+    expect(within(conversation).queryByRole("button", { name: new RegExp(t.toolCalls(2)) })).toBeNull();
+    expect(conversation).toHaveTextContent(
+      /Thought: 1\.0s.*step 1.*Thought: 2\.0s.*step 2.*Thought: 3\.0s.*step 3/,
     );
   });
 
