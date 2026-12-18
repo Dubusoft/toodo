@@ -2,6 +2,7 @@ import { act, createEvent, fireEvent, render, screen, within } from "@testing-li
 import type { FitViewOptions } from "@xyflow/react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { LaneDag } from "@/components/lane-dag";
+import { barStyles } from "@/lib/status-styles";
 import type { SupervisorDagNode, SupervisorDagRun, SupervisorLaneTask } from "@/lib/supervisor-status";
 
 function step(id: string, state: string, dependsOn: string[] = [], more: Partial<SupervisorDagNode> = {}): SupervisorDagNode {
@@ -91,6 +92,9 @@ function fanOut(count: number): SupervisorDagRun {
 /** The box the graph draws for the step named `name`. */
 const box = (name: string) => screen.getByText(name).closest<HTMLElement>("[data-state]");
 
+/** The classes of the tint a completed step's box is drawn in, which a dimmed step's box drops for the card's. */
+const doneTint = barStyles.done.split(" ");
+
 /** Where React Flow places the node `element` is drawn in, and the node's size, in pixels at zoom 1. */
 function placed(element: Element) {
   const node = element.closest<HTMLElement>(".react-flow__node")!;
@@ -148,8 +152,8 @@ const header = () => within(screen.getByRole("heading", { name: "Workflow" }).pa
 /** What the graph asked React Flow to fit: its first fit, as the `fitViewOptions` it was drawn with, and each later fit. */
 const fits = vi.hoisted(() => ({ first: [] as FitViewOptions[], later: [] as FitViewOptions[] }));
 
-/** A fit as the graph asks for it: to `nodes`, or the whole graph, with a margin, within a zoom of 0.5 to 1. */
-const fitTo = (nodes?: { id: string }[]) => ({ padding: 0.1, nodes, minZoom: 0.5, maxZoom: 1 });
+/** A fit as the graph asks for it: to `nodes`, or the whole graph, with a margin, within a zoom of 0.75 to 1. */
+const fitTo = (nodes?: { id: string }[]) => ({ padding: 0.1, nodes, minZoom: 0.75, maxZoom: 1 });
 
 /** The scale React Flow draws the graph at. */
 const zoomOf = () => Number(/scale\(([\d.]+)\)/.exec(document.querySelector<HTMLElement>(".react-flow__viewport")!.style.transform)![1]);
@@ -318,20 +322,25 @@ describe("LaneDag", () => {
 
     expect(screen.getByText("Wave 1 · 1/1")).toHaveAttribute("data-done", "true");
     expect(box("scan")).toHaveAttribute("data-dimmed", "true");
-    expect(box("scan")?.firstElementChild).toHaveClass("opacity-60");
+    expect(box("scan")?.firstElementChild).toHaveClass("border-border", "bg-card");
     expect(screen.getByText("Wave 2 · 1/2")).not.toHaveAttribute("data-done");
     expect(box("g")).not.toHaveAttribute("data-dimmed");
-    expect(box("g")?.firstElementChild).not.toHaveClass("opacity-60");
+    expect(box("g")?.firstElementChild).toHaveClass(...doneTint);
   });
 
-  it("keeps an opaque card beneath the dimmed step's tint and contents", () => {
+  it("draws a dimmed step on its opaque card in the card's border and fill, not its tint, and fades none of it", () => {
     render(<LaneDag dag={{ at: Date.now(), runs: [overlapping] }} />);
 
     const card = box("scan")!;
     expect(card).toHaveAttribute("data-dimmed", "true");
     expect(card).toHaveClass("bg-card");
     expect(Array.from(card.classList).some((name) => name.includes("opacity-"))).toBe(false);
-    expect(card.firstElementChild).toHaveClass("opacity-60");
+    const dimmed = card.firstElementChild!;
+    expect(dimmed).toHaveClass("border-border", "bg-card");
+    expect(doneTint.filter((name) => dimmed.classList.contains(name))).toEqual([]);
+    for (const element of [dimmed, ...Array.from(dimmed.querySelectorAll("*"))]) {
+      expect(Array.from(element.classList).filter((name) => name.includes("opacity-"))).toEqual([]);
+    }
   });
 
   it("sets apart no wave of a run that has ended, nor dims its steps", () => {
@@ -341,7 +350,7 @@ describe("LaneDag", () => {
     expect(document.querySelector("[data-current]")).toBeNull();
     expect(screen.getByText("Wave 2 · 1/1")).toHaveAttribute("data-wave", "1");
     expect(box("b")).not.toHaveAttribute("data-dimmed");
-    expect(box("b")?.firstElementChild).not.toHaveClass("opacity-60");
+    expect(box("b")?.firstElementChild).toHaveClass(...doneTint);
   });
 
   it("starts every column's steps at its top, right below the waves' labels, however many steps it has", () => {
@@ -728,9 +737,16 @@ describe("LaneDag", () => {
       expect(fits.first.at(-1)).toEqual(fitTo([{ id: "wave:1:1" }, { id: "wave:1:2" }]));
     });
 
-    it("fits the whole graph when it fits the panel", () => {
+    it("fits the wave the run is at in a graph of two waves, wider than the panel at the least zoom", () => {
       narrow();
       render(<LaneDag dag={{ at: Date.now(), runs: [chain(2, 1)] }} />);
+
+      expect(fits.first.at(-1)).toEqual(fitTo([{ id: "wave:0:1" }]));
+    });
+
+    it("fits the whole graph when it fits the panel, as a graph of one wave does at the least zoom", () => {
+      narrow();
+      render(<LaneDag dag={{ at: Date.now(), runs: [chain(1, 0)] }} />);
 
       expect(fits.first.at(-1)).toEqual(fitTo());
     });

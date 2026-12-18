@@ -59,6 +59,16 @@ function QuotaWindow({ name, window, now }: { name: string; window: SupervisorQu
   );
 }
 
+/**
+ * Why an account has no usage: the sentence for the reason the supervisor names first (`stale-read; cli read: ...`
+ * names `stale-read`), else the reason as it came, for one this app has no sentence for.
+ */
+function unavailableLine(reason: string, t: Messages["settings"]["supervisorPanel"]): string {
+  const sentences: Readonly<Record<string, string>> = t.unavailableReasons;
+  const code = reason.split(";")[0].trim();
+  return Object.hasOwn(sentences, code) ? sentences[code] : t.unavailable(reason);
+}
+
 /** One account's usage: a bar per window with its reset, and one line on how old the read is. */
 function QuotaAccountCard({ account, fetchedAt, now }: { account: SupervisorQuotaAccount; fetchedAt: number | null; now: number }) {
   const t = useMessages().settings.supervisorPanel;
@@ -75,11 +85,11 @@ function QuotaAccountCard({ account, fetchedAt, now }: { account: SupervisorQuot
     <Card padding={3}>
       <section aria-label={name} className="flex flex-col gap-3">
         <h3 className="flex min-w-0 items-baseline gap-2">
-          <span className="truncate font-medium">{name}</span>
+          <span className="truncate font-medium" title={name}>{name}</span>
           {account.account !== null && <span className="shrink-0 text-xs text-muted-foreground">{account.provider}</span>}
         </h3>
         {account.windows.length === 0 ? (
-          <p className="break-words text-muted-foreground">{t.unavailable(account.unavailable ?? "")}</p>
+          <p className="break-words text-muted-foreground">{unavailableLine(account.unavailable ?? "", t)}</p>
         ) : (
           account.windows.map((window) => <QuotaWindow key={window.window} name={name} window={window} now={now} />)
         )}
@@ -128,7 +138,7 @@ function Lane({ lane }: { lane: SupervisorLane }) {
       </span>
       {lane.progress !== null && <span className="break-words text-muted-foreground">{lane.progress}</span>}
       <details>
-        <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.screen}</summary>
+        <summary className="cursor-pointer py-0.5 text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.screen}</summary>
         {lane.screen === null ? (
           <p className="text-muted-foreground">{t.readingScreen}</p>
         ) : "error" in lane.screen ? (
@@ -160,7 +170,7 @@ export function SupervisorStatusPanel({ active }: { active: boolean }) {
     <div role="alert" className="flex flex-col gap-1 break-words">
       <p className="text-destructive">{notice.message}</p>
       <details>
-        <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.advanced}</summary>
+        <summary className="cursor-pointer py-0.5 text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.advanced}</summary>
         <p className="pt-1 text-muted-foreground">{notice.advanced}</p>
       </details>
     </div>
