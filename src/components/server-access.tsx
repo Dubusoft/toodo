@@ -1,6 +1,8 @@
 import { lazy, Suspense, useEffect, useId, useState, useSyncExternalStore, type ReactNode } from "react";
-import { useI18n, useMessages } from "@/lib/i18n";
+import { fill, useI18n, useMessages } from "@/lib/i18n";
 import { formatFull } from "@/lib/timeline";
+import { InternationalizationProvider } from "@astryxdesign/core/i18n";
+import koKR from "@astryxdesign/core/locales/ko-KR.generated.js";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { BrowserAccountSignIn } from "@/components/browser-account-sign-in";
@@ -24,11 +26,26 @@ import {
 } from "@/web/devices";
 import { reachability, serverFetch, subscribeReachability } from "@/web/connection";
 import { accountGrant, relayHost } from "@/web/server";
-import { isSignedIn, setToken, subscribeToken } from "@/web/session";
+import { isSignedIn, setToken, subscribeToken, tokenWasRejected } from "@/web/session";
 import { setupState, type SetupState } from "@/web/setup";
 
 /** How often the sign-in screen asks whether its command ran. */
 const WAIT_INTERVAL_MS = 2000;
+
+/**
+ * Astryx's own Korean strings, such as the platform tabs' keyboard hint: the app mounts no Astryx
+ * `InternationalizationProvider` of its own, so without them the hint stays English on Korean screens.
+ */
+const controlMessages = { "ko-KR": koKR };
+
+/** The class of a link styled as the primary button, with Astryx's focus ring and a 44px target on phones. */
+const linkButton =
+  "self-start rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground " +
+  "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring " +
+  "max-md:flex max-md:min-h-11 max-md:items-center";
+
+/** The class of the disclosure toggles of these screens, with Astryx's focus ring instead of the browser's own. */
+const summaryFocus = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 /** The first-run setup, loaded only for a server that needs it. */
 const SetupWizard = lazy(() => import("@/components/setup-wizard").then((module) => ({ default: module.SetupWizard })));
@@ -135,7 +152,7 @@ function Unreachable({ error }: { error: string }) {
     <AccessCard title={t.title}>
       <p role="alert" className="text-sm text-destructive">{t.relayUnreachable}</p>
       <details className="text-xs text-muted-foreground">
-        <summary className="cursor-pointer py-3.5">{t.accountOpenFailedDetails}</summary>
+        <summary className={`cursor-pointer py-3.5 ${summaryFocus}`}>{t.accountOpenFailedDetails}</summary>
         <p className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">{error}</p>
       </details>
       <div className="flex flex-col gap-2">
@@ -143,10 +160,7 @@ function Unreachable({ error }: { error: string }) {
         {accountSignInInBrowser() ? (
           <BrowserAccountSignIn hostId={null} />
         ) : (
-          <a
-            href={accountSignInUrl(null)}
-            className="self-start rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground"
-          >
+          <a href={accountSignInUrl(null)} className={linkButton}>
             {t.account}
           </a>
         )}
@@ -180,6 +194,8 @@ function SignIn() {
   const [password, setPassword] = useState("");
   const [passwordSigningIn, setPasswordSigningIn] = useState(false);
   const [passwordError, setPasswordError] = useState<string | null>(null);
+  // Read once: why this screen shows, when the server rejected the token this browser held.
+  const [rejected] = useState(tokenWasRejected);
   const id = useId();
   const panelId = `${id}-command`;
   // A server opened directly offers the command and the password once it has answered; a linked one folds them under
@@ -288,7 +304,7 @@ function SignIn() {
           <p className="text-sm text-muted-foreground">{t.passwordNeedsHttps}</p>
         ) : (
           <div className="flex flex-col gap-2">
-            <p className="text-sm text-muted-foreground">{t.passwordIntro}</p>
+            <p className="text-sm text-muted-foreground">{fill(t.passwordIntro, { command: <code>toodo password</code> })}</p>
             <PasswordUnencrypted />
             <TextInput
               type="password"
@@ -319,11 +335,13 @@ function SignIn() {
       <p className="text-sm text-muted-foreground">{t.intro}</p>
       {pending && (
         <div className="flex flex-col gap-2">
-          <TabList role="tablist" size="sm" hasDivider className="max-md:[&_[role=tab]]:min-h-11" value={platform} onChange={(value) => { setPlatform(value as SignInPlatform); setCopied(false); }}>
-            {SIGN_IN_PLATFORMS.map((name) => (
-              <Tab key={name} value={name} label={t.platformTabs[name]} panelId={panelId} />
-            ))}
-          </TabList>
+          <InternationalizationProvider locale={locale === "ko" ? "ko-KR" : locale} messages={controlMessages}>
+            <TabList role="tablist" size="sm" hasDivider className="max-md:[&_[role=tab]]:min-h-11" value={platform} onChange={(value) => { setPlatform(value as SignInPlatform); setCopied(false); }}>
+              {SIGN_IN_PLATFORMS.map((name) => (
+                <Tab key={name} value={name} label={t.platformTabs[name]} panelId={panelId} />
+              ))}
+            </TabList>
+          </InternationalizationProvider>
           <div id={panelId} role="tabpanel" aria-label={t.command} className="flex flex-col gap-2">
             <code className="block select-all whitespace-pre-wrap [overflow-wrap:anywhere] rounded-md bg-muted p-3 font-mono text-xs">{command}</code>
             {platform === "windows" && <p className="text-xs text-muted-foreground">{t.windowsHint}</p>}
@@ -370,6 +388,7 @@ function SignIn() {
 
   return (
     <AccessCard title={t.title} onSubmit={() => void start()}>
+      {rejected && <p role="status" className="text-sm">{m.app.connection.tokenRejected}</p>}
       {signInHost !== null && (
         <div className="flex flex-col gap-2">
           <p className="text-sm text-muted-foreground">{relayHost === null ? t.accountDirectIntro : t.accountIntro}</p>
@@ -378,10 +397,7 @@ function SignIn() {
           ) : accountSignInInBrowser() ? (
             <BrowserAccountSignIn hostId={signInHost} />
           ) : (
-            <a
-              href={accountSignInUrl(signInHost)}
-              className="self-start rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground"
-            >
+            <a href={accountSignInUrl(signInHost)} className={linkButton}>
               {t.account}
             </a>
           )}
@@ -397,7 +413,7 @@ function SignIn() {
             if (event.currentTarget.open) setOtherWaysOpened(true);
           }}
         >
-          <summary className="cursor-pointer py-3.5 text-sm text-muted-foreground">{t.otherWays}</summary>
+          <summary className={`cursor-pointer py-3.5 text-sm text-muted-foreground ${summaryFocus}`}>{t.otherWays}</summary>
           {otherWaysOpened && <div className="flex flex-col gap-3">{signInByCommand}</div>}
         </details>
       ) : (

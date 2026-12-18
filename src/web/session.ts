@@ -19,6 +19,12 @@ import { activeServer } from "@/web/server";
 
 const STORAGE_KEY = activeServer.key("toodo-server-token");
 
+/**
+ * Marks, for this tab's session, that the server rejected the token this browser held, so the sign-in screen can say why
+ * it shows. A new token clears it.
+ */
+const REJECTED_KEY = activeServer.key("toodo-token-rejected");
+
 /** The cookie that carries Safari's token into the app added to the Home Screen. */
 const HANDOFF_COOKIE = "__Host-toodo-token";
 
@@ -61,6 +67,7 @@ export function getToken(): string | null {
 
 export function setToken(token: string): void {
   localStorage.setItem(STORAGE_KEY, token);
+  sessionStorage.removeItem(REJECTED_KEY);
   if (isAppleMobile() && !runsInstalled()) writeHandoff(token, HANDOFF_SECONDS);
   changed();
 }
@@ -78,7 +85,14 @@ export function forgetToken(): void {
  */
 export function forgetRejected(signedIn: Record<string, string>): void {
   const token = getToken();
-  if (token !== null && authorization(token).Authorization === signedIn.Authorization) forgetToken();
+  if (token === null || authorization(token).Authorization !== signedIn.Authorization) return;
+  sessionStorage.setItem(REJECTED_KEY, "1");
+  forgetToken();
+}
+
+/** Whether this browser was signed out because the server rejected its token, and has not signed in since. */
+export function tokenWasRejected(): boolean {
+  return sessionStorage.getItem(REJECTED_KEY) !== null;
 }
 
 /** Whether this browser has a token. */

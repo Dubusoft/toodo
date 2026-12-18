@@ -1,4 +1,4 @@
-import { type ComponentProps, useState } from "react";
+import { type ComponentProps, useLayoutEffect, useRef, useState } from "react";
 import { type UseQueryResult, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Selector } from "@astryxdesign/core/Selector";
@@ -135,9 +135,13 @@ export function ChoiceSetting({
         hasSearch={searchable}
         value={unset ? undefined : entry.value}
         placeholder={placeholder}
-        isLoading={loading !== undefined}
+        // A value too long for the field wraps in the list and can be read whole from the trigger's title.
+        renderOption={(option) => <span className="whitespace-normal break-all">{option.label}</span>}
+        renderValue={(option) => <span className="block truncate" title={option.label}>{option.label}</span>}
+        isLoading={loading !== undefined || save.isPending}
         status={warning === undefined ? undefined : { type: "warning", message: warning }}
-        isDisabled={save.isPending || entry.access !== "edit"}
+        // A value only the host changes, or one being saved, stays legible rather than drawn as an inactive control.
+        isReadOnly={save.isPending || entry.access !== "edit"}
         onChange={(value) => {
           setNotice(null);
           save.mutate({ key: entry.key, value: value ?? UNSET });
@@ -198,13 +202,21 @@ function hint(entry: DoriConfigEntry, m: Messages): string {
   return "";
 }
 
-const ROW = "flex flex-col gap-1 border-b pb-3 last:border-b-0";
+/** How many badges `EntryMeta` shows for a key: masked and read-only never come together. */
+const badgeCount = (entry: DoriConfigEntry) => (entry.access === "edit" ? 0 : 1) + (entry.restart ? 1 : 0);
+
+/** Room kept at the end of the field's label line for `EntryMeta`'s badges, by how many there are. */
+const LABEL_ROOM = ["", "[&_label]:pe-32", "[&_label]:pe-52"] as const;
+
+/** A key's row: its badges sit at the end of its label line, which wraps short of them. */
+const rowClass = (entry: DoriConfigEntry) =>
+  `relative flex flex-col gap-1 border-b pb-3 last:border-b-0 ${LABEL_ROOM[badgeCount(entry)]}`;
 
 function EntryMeta({ entry }: { entry: DoriConfigEntry }) {
   const m = useMessages();
   if (entry.access !== "masked" && entry.access !== "readOnly" && !entry.restart) return null;
   return (
-    <div className="flex flex-wrap items-center gap-1">
+    <div className="absolute end-0 top-0 flex items-center gap-1">
       {entry.access === "masked" && <Badge variant="warning" label={m.settings.hidden} />}
       {entry.access === "readOnly" && <Badge label={m.settings.readOnly} />}
       {entry.restart && <Badge variant="info" label={m.settings.restartToApply} />}
@@ -241,6 +253,31 @@ export function ConfigEntryRow({ entry, text, save: store, readOnlyNote }: {
   const label = text?.label ?? entry.key;
   const description = [text?.description ?? asSentence(entry.describe), editable ? hint(entry, m) : readOnlyNote].filter(Boolean).join(" ");
   const field = { label, description, value: draft, isReadOnly: !editable, isRequired: entry.required };
+  // Lists and JSON wrap in a field as tall as their wrapped lines, up to 12, so a long value reads without scrolling.
+  const minRows = entry.kind === "json" ? 3 : 2;
+  const area = useRef<HTMLTextAreaElement>(null);
+  const [rows, setRows] = useState(minRows);
+  useLayoutEffect(() => {
+    const element = area.current;
+    if (!element) return;
+    const measure = () => {
+      const style = getComputedStyle(element);
+      const line = parseFloat(style.lineHeight);
+      if (Number.isNaN(line)) return;
+      // At one row the scroll height is the height the wrapped value needs. It is a whole number of pixels while a
+      // line need not be, so a quotient a hair above a whole line count is that count.
+      const shown = element.rows;
+      element.rows = 1;
+      const lines = (element.scrollHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)) / line;
+      element.rows = shown;
+      setRows(Math.min(12, Math.max(minRows, Math.ceil(lines - 0.05))));
+    };
+    measure();
+    // A narrower field or a larger text size wraps the value onto more lines.
+    const resized = new ResizeObserver(measure);
+    resized.observe(element);
+    return () => resized.disconnect();
+  }, [draft, minRows]);
   const onChange = (value: string) => {
     setDraft(value);
     setNotice(null);
@@ -248,17 +285,22 @@ export function ConfigEntryRow({ entry, text, save: store, readOnlyNote }: {
   };
   return (
     <InternationalizationProvider locale={locale === "ko" ? "ko-KR" : locale} messages={controlMessages}>
-      <li aria-label={label} title={text !== undefined ? entry.key : undefined} className={ROW}>
+      <li aria-label={label} title={text !== undefined ? entry.key : undefined} className={rowClass(entry)}>
         <EntryMeta entry={entry} />
-        {entry.kind === "json" ? <TextArea {...field} onChange={onChange} /> : <TextInput {...field} size="sm" onChange={onChange} />}
+        {entry.kind === "json" || entry.kind === "list" ? (
+          <TextArea {...field} ref={area} rows={rows} onChange={onChange} />
+        ) : (
+          <TextInput {...field} onChange={onChange} />
+        )}
         {editable && changed && (
-          <div className="flex gap-1">
+          // Under a finger the buttons grow toward 44px; the margin leaves them room above, clear of the field.
+          <div className="flex gap-1 pointer-coarse:mt-4">
             <Button
               changesData
               size="sm"
               variant="primary"
               label={m.settings.saveKey(label)}
-              isDisabled={save.isPending}
+              isLoading={save.isPending}
               onClick={() => save.mutate(draft)}
             >
               {m.common.save}
@@ -331,7 +373,7 @@ function DoriEntryRow({ entry, models }: { entry: DoriConfigEntry; models: Model
     .filter(Boolean)
     .join(" ");
   return (
-    <li aria-label={label} title={text !== undefined ? entry.key : undefined} className={ROW}>
+    <li aria-label={label} title={text !== undefined ? entry.key : undefined} className={rowClass(entry)}>
       <EntryMeta entry={entry} />
       <ChoiceSetting entry={entry} label={label} description={description} {...choice} />
     </li>
@@ -347,7 +389,17 @@ export const DORI_KEYS_SHOWN_ELSEWHERE: readonly string[] = [DORI_LANGUAGE_KEY, 
 /** The headed groups of the panel, each with its keys in the order shown. A key no group names goes last in the last one. */
 const GROUPS = {
   models: ["defaultModel", "leadModel", "leadThinking", "agentCommand", "leadArgs"],
-  lanes: ["laneRules", "reportQuietLanes", "ignorePanes", "leadCwd", "worktreeRoot"],
+  lanes: [
+    "laneRules",
+    "reportQuietLanes",
+    "laneConversation",
+    "laneQuestionAckMs",
+    "laneQuestionAnswerMs",
+    "ownerBannedTerms",
+    "ignorePanes",
+    "leadCwd",
+    "worktreeRoot",
+  ],
   github: ["githubIssueAuthors", "ciMergeBase", "review", "autopilot"],
   advanced: ["placement", "memoryLimits", "laneSandbox", "runners", "guardMachines", "hooks", "secretCommands", "stateDir"],
 } satisfies Record<keyof Messages["settings"]["doriConfig"]["groups"], readonly string[]>;

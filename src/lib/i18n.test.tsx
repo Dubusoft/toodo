@@ -31,8 +31,8 @@ describe("currentMessages", () => {
 
 describe("messagesFor", () => {
   it("shows a key the Korean catalog lacks in English", () => {
-    expect(ko.settings?.hintJson).toBeUndefined();
-    expect(messagesFor("ko").settings.hintJson).toBe(en.settings.hintJson);
+    expect(ko.sticky?.task).toBeUndefined();
+    expect(messagesFor("ko").sticky.task).toBe(en.sticky.task);
     expect(messagesFor("ko").settings.title).toBe(ko.settings?.title);
   });
 

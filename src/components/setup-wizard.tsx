@@ -42,7 +42,7 @@ function SetupCodeInput({ state, setupCode, autoFocus = false }: { state: SetupS
         hasAutoFocus={autoFocus}
         onChange={setupCode.onChange}
       />
-      <p className="text-xs text-muted-foreground">{t.setupCodeHint}</p>
+      <p className="text-xs text-muted-foreground">{fill(t.setupCodeHint, { command: <code>toodo init</code> })}</p>
     </>
   );
 }
@@ -91,10 +91,12 @@ function LinkAccount({
       />
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
       <details className="self-center text-center text-xs text-muted-foreground">
-        <summary className="cursor-pointer py-2">{t.otherWays}</summary>
-        <div className="flex flex-col items-center gap-1">
-          <Button size="sm" variant="ghost" label={t.usePassword} isDisabled={opening} onClick={onPassword} />
-          <Button size="sm" variant="ghost" label={t.otherWay} onClick={onSignIn} />
+        <summary className="cursor-pointer py-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:py-3">
+          {t.otherWays}
+        </summary>
+        <div className="flex flex-col items-center gap-1 max-md:gap-2">
+          <Button size="sm" variant="ghost" className="max-md:min-h-11" label={t.usePassword} isDisabled={opening} onClick={onPassword} />
+          <Button size="sm" variant="ghost" className="max-md:min-h-11" label={t.otherWay} onClick={onSignIn} />
         </div>
       </details>
     </AccessCard>

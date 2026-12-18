@@ -67,7 +67,9 @@ export function PageLink({ href, label = href.replace(/^https:\/\//, "") }: { hr
  */
 function GitHubProblems({ git, os, machine, t }: { git: MachineGit; os: string | null; machine: string; t: Texts }) {
   const g = t.github;
-  const where = machineHere(machine, t);
+  const here = machineHere(machine, t);
+  // A runner's label breaks after its hyphens rather than inside a word; "this server" keeps the section's rules.
+  const where = here === machine ? <span className="[word-break:normal]">{here}</span> : here;
   const signedOut = git.gh !== null && git.ghAuth !== true;
   if (git.git !== null && git.gh !== null && !signedOut) return null;
   return (
@@ -203,7 +205,8 @@ function SignInDialog({ job, onClose, t }: { job: MachineJob; onClose: () => voi
  * The Sign in button under a machine's AI sign-ins, named after the machine (`name`), and its menu of the providers
  * `offered` there: the sign-ins (the subscriptions) first, then the API keys. A provider omo cannot sign in from here
  * is offered disabled, saying why, and a key that would replace a provider's sign-in says so. The sign-in a choice
- * starts shows in the sign-in dialog (`onShow`). It is the section's primary action while nothing is signed in.
+ * starts shows in the sign-in dialog (`onShow`). It is the section's primary action while nothing is signed in. The
+ * reasons of disabled providers sit in the menu's footer, outside the rows' dimming, so they stay readable.
  */
 function SignInMenu({ machine, name, offered, replacesOAuth, primary, busy, onShow, t }: {
   machine: string; name: string; offered: readonly MachineAccount[]; replacesOAuth: (account: MachineAccount) => boolean;
@@ -223,7 +226,8 @@ function SignInMenu({ machine, name, offered, replacesOAuth, primary, busy, onSh
         aria-description={note}
         label={account.name}
         // Item cuts a string description to one line; as an element the note wraps, so a phone's menu shows all of it.
-        description={note && <span>{note}</span>}
+        // A disabled row is drawn faint, so its reason is shown in the footer instead.
+        description={account.blocked === null && note && <span>{note}</span>}
         isDisabled={account.blocked !== null}
         onClick={() => action.mutate({ op: "login", machine, provider: account.id, authType: account.authType }, { onSuccess: onShow })}
       />
@@ -231,11 +235,21 @@ function SignInMenu({ machine, name, offered, replacesOAuth, primary, busy, onSh
   };
   const signIns = offered.filter((account) => account.authType === "oauth");
   const keys = offered.filter((account) => account.authType === "api_key");
+  const blocked = offered.flatMap((account) => (account.blocked === null ? [] : [{ account, reason: account.blocked }]));
   return (
     <>
       <DropdownMenu
+        // The menu renders outside the section, so it keeps Korean words whole itself.
+        className="break-words-keep"
         menuWidth={320}
-        menuMaxHeight={480}
+        menuMaxHeight={560}
+        footer={blocked.length > 0 && (
+          <ul className="flex max-w-80 flex-col gap-1 px-3 py-2 text-xs text-muted-foreground break-words-keep">
+            {blocked.map(({ account, reason }) => (
+              <li key={accountKey(account)}>{t.signInMenu.blockedNote(account.name, t.signInMenu.blocked[reason])}</li>
+            ))}
+          </ul>
+        )}
         renderTrigger={(trigger) => (
           <Button
             {...trigger}
@@ -422,6 +436,7 @@ function OmoCategoryRow({ entry, models, editable, save, t }: {
   t: Texts;
 }) {
   const m = useMessages();
+  const narrow = useNarrow();
   const { notSet, thinkingLevels } = m.settings.doriConfig;
   const saved: OmoChoice = { model: entry.model ?? UNSET, reasoning: entry.reasoning ?? UNSET };
   const [draft, setDraft] = useState(saved);
@@ -449,7 +464,8 @@ function OmoCategoryRow({ entry, models, editable, save, t }: {
     <li aria-label={entry.category} className="flex flex-col gap-2 border-b pb-3 last:border-b-0">
       <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,10rem)]">
         <Selector
-          size="sm"
+          size={narrow ? "lg" : "sm"}
+          controlClassName="pointer-coarse:min-h-11"
           label={entry.category}
           options={modelOptions}
           hasSearch
@@ -462,7 +478,8 @@ function OmoCategoryRow({ entry, models, editable, save, t }: {
           }}
         />
         <Selector
-          size="sm"
+          size={narrow ? "lg" : "sm"}
+          controlClassName="pointer-coarse:min-h-11"
           label={t.omoModels.reasoning}
           options={reasoningOptions}
           value={draft.reasoning}
@@ -472,6 +489,8 @@ function OmoCategoryRow({ entry, models, editable, save, t }: {
           onChange={(value) => edit({ ...draft, reasoning: value ?? UNSET })}
         />
       </div>
+      {/* A phone's selector cuts a long model id, and the suffix that tells similar models apart is at its end. */}
+      {narrow && draft.model !== UNSET && <p className="font-mono text-xs break-all text-muted-foreground">{draft.model}</p>}
       {entry.extraModels > 0 && <p className="text-muted-foreground">{t.omoModels.fallbacks(entry.extraModels)}</p>}
       {changed && (
         <div className="flex gap-1">
@@ -578,9 +597,9 @@ function MachineCard({ row, jobs, t }: { row: MachineRow; jobs: readonly Machine
       <div className="flex flex-wrap items-center gap-2">
         <MachineStateIcon state={row.state} label={t.states[row.state]} />
         <span className="min-w-0 font-medium">{machineName(row, t)}</span>
-        {(host || row.name !== null) && <span className="font-mono text-xs whitespace-nowrap text-muted-foreground">{row.label}</span>}
+        {(host || row.name !== null) && <span className="min-w-0 font-mono text-xs [word-break:normal] text-muted-foreground">{row.label}</span>}
       </div>
-      {row.os && <p className="text-muted-foreground">{row.os}</p>}
+      {row.os && <p className="text-muted-foreground">{t.osNames[row.os] ?? row.os}</p>}
       {toolAttention && (
         <div className="flex flex-col gap-2">
           {tools === null && row.toolsError && <p className="break-words text-muted-foreground">{t.toolsUnknown(row.toolsError)}</p>}
@@ -627,6 +646,7 @@ function MachineCard({ row, jobs, t }: { row: MachineRow; jobs: readonly Machine
 function SignInBox({ job, signIn, t }: { job: MachineJob; signIn: SignInPrompt; t: Texts }) {
   const [value, setValue] = useState("");
   const answer = useMachineJobAction();
+  const narrow = useNarrow();
   if (signIn.url === null && signIn.ask === null) return <p role="status" className="text-muted-foreground">{t.signInPreparing}</p>;
   const reply = (text: string) => answer.mutate({ op: "login-answer", job: job.id, value: text }, { onSuccess: () => setValue("") });
   const send = (event: FormEvent) => {
@@ -638,7 +658,7 @@ function SignInBox({ job, signIn, t }: { job: MachineJob; signIn: SignInPrompt; 
       {signIn.url !== null && (
         <>
           <p>{signIn.ask === null ? t.signInApprove : t.signInOpen}</p>
-          <a href={signIn.url} target="_blank" rel="noreferrer" className="self-start font-medium text-primary underline underline-offset-2 break-all">
+          <a href={signIn.url} target="_blank" rel="noreferrer" className="self-start font-medium text-primary underline underline-offset-2 pointer-coarse:-mt-3 pointer-coarse:-mb-2 pointer-coarse:py-3">
             {t.openSignIn}
           </a>
         </>
@@ -650,7 +670,16 @@ function SignInBox({ job, signIn, t }: { job: MachineJob; signIn: SignInPrompt; 
           <p>{signIn.ask}</p>
           <div className="flex flex-wrap gap-2">
             {signIn.options.map((option) => (
-              <Button key={option} changesData size="sm" variant="secondary" label={option} isDisabled={answer.isPending} onClick={() => reply(option)} />
+              <Button
+                key={option}
+                changesData
+                size="sm"
+                variant="secondary"
+                className="pointer-coarse:min-h-11"
+                label={option}
+                isDisabled={answer.isPending}
+                onClick={() => reply(option)}
+              />
             ))}
           </div>
         </div>
@@ -658,7 +687,8 @@ function SignInBox({ job, signIn, t }: { job: MachineJob; signIn: SignInPrompt; 
         <form aria-label={t.answerForm} className="flex flex-col gap-2" onSubmit={send}>
           {signIn.secret && <p className="text-muted-foreground">{t.keyNote}</p>}
           <TextInput
-            size="sm"
+            size={narrow ? "lg" : "sm"}
+            controlClassName="pointer-coarse:min-h-11"
             type={signIn.secret ? "password" : "text"}
             label={signIn.ask}
             hasSpellCheck={false}
@@ -671,7 +701,7 @@ function SignInBox({ job, signIn, t }: { job: MachineJob; signIn: SignInPrompt; 
             type="submit"
             size="sm"
             variant="primary"
-            className="self-start"
+            className="self-start pointer-coarse:min-h-11"
             label={t.sendAnswer}
             isDisabled={answer.isPending || value.trim() === ""}
           />
@@ -702,7 +732,7 @@ export function MachineJobCard({ job, t }: { job: MachineJob; t: Texts }) {
           changesData
           size="sm"
           variant="ghost"
-          className="ml-auto"
+          className="ml-auto pointer-coarse:min-h-11"
           label={t.stop}
           isDisabled={cancel.isPending}
           onClick={() => cancel.mutate({ op: "cancel", job: job.id })}

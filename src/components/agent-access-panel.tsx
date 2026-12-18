@@ -35,7 +35,7 @@ const TEST_TIMEOUT_MS = 10_000;
 
 /**
  * Sends the MCP `initialize` an agent sends, with the token shown, to this server's `/mcp`, and tells whether the server
- * accepted it and is the instance shown; a 401 gives the server's reason.
+ * accepted it and is the instance shown; a 401 gives the server's reason in the app's language.
  */
 export async function testMcpConnection(info: McpServerInfo, t: Messages["settings"]["agentAccess"]): Promise<ConnectionTest> {
   const headers = {
@@ -53,6 +53,8 @@ export async function testMcpConnection(info: McpServerInfo, t: Messages["settin
   const response = await serverFetch("/mcp", { method: "POST", headers, body: JSON.stringify(initialize), signal: AbortSignal.timeout(TEST_TIMEOUT_MS) });
   const text = await response.text();
   if (!response.ok) {
+    const reason = response.status === 401 ? rejectionReason(text) : null;
+    if (reason) return { ok: false, message: t.testRejected(t.reasons[reason]) };
     return { ok: false, message: text.trim() || t.badResponse(response.status, response.statusText) };
   }
   const session = response.headers.get("mcp-session-id");
@@ -72,14 +74,42 @@ export async function testMcpConnection(info: McpServerInfo, t: Messages["settin
   return { ok: true, message: t.connected(info.instance) };
 }
 
-/** `url` with a line break opportunity after each "." and each "/" that does not start "//", never at a "-". */
+/**
+ * The reason behind a 401 from `/mcp`. The server sends it only as one of four fixed sentences (`server/src/surface/auth.ts`),
+ * with no header or code beside it, so the sentence is matched; null for a body that is none of them.
+ */
+function rejectionReason(body: string): keyof Messages["settings"]["agentAccess"]["reasons"] | null {
+  if (body.includes("has no Authorization header")) return "no_header";
+  if (body.includes("is not `Bearer <token>`")) return "not_bearer";
+  if (body.includes("does not accept the token")) return "wrong_token";
+  if (body.includes("web sign-in token")) return "web_token";
+  return null;
+}
+
+/** A part longer than this may break after a "-", so a long host label cannot run past a narrow box. */
+const LONG_URL_PART = 24;
+
+/**
+ * `url` with a line break opportunity after each "." and each "/" that does not start "//"; a "-" breaks only inside a
+ * part longer than `LONG_URL_PART`.
+ */
 export function breakableUrl(url: string) {
-  return url.split(/(?<=[/.])(?!\/)/).map((part, index) => (
-    <span key={index} className="whitespace-nowrap">
-      {index > 0 && <wbr />}
-      {part}
-    </span>
-  ));
+  return url.split(/(?<=[/.])(?!\/)/).map((part, index) => {
+    const long = part.length > LONG_URL_PART;
+    return (
+      <span key={index} className={long ? undefined : "whitespace-nowrap"}>
+        {index > 0 && <wbr />}
+        {long
+          ? part.split(/(?<=-)/).map((piece, at) => (
+              <span key={at}>
+                {at > 0 && <wbr />}
+                {piece}
+              </span>
+            ))
+          : part}
+      </span>
+    );
+  });
 }
 
 /**
@@ -125,13 +155,13 @@ export function CodingAgentsCard() {
           <li key={step}>{step}</li>
         ))}
       </ol>
-      {info.isPending && <p role="status">{m.settings.connecting}</p>}
+      {info.isPending && <p role="status" className="text-muted-foreground">{m.settings.connecting}</p>}
       {info.error && (
         <div className="flex flex-wrap items-center gap-1.5">
           <p role="alert" className="break-words text-destructive">
             {t.readFailed(info.error.message)}
           </p>
-          <Button size="sm" variant="secondary" label={m.app.retryNow} onClick={() => void info.refetch()} />
+          <Button size="sm" variant="secondary" className="max-md:min-h-11" label={m.app.retryNow} onClick={() => void info.refetch()} />
         </div>
       )}
       {data && (

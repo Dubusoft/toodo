@@ -174,6 +174,22 @@ export const settings = {
         label: "Lanes that report themselves",
         description: "Lane name patterns (* matches anything) whose lanes post their own results: their finished work is recorded as reported, with no post and no report from the lead.",
       },
+      laneConversation: {
+        label: "Lanes that answer in their threads",
+        description: "Lane name patterns (* matches anything) whose new lanes answer you in their task threads themselves, when the server and the lane's runner support it.",
+      },
+      laneQuestionAckMs: {
+        label: "Time to acknowledge a question",
+        description: "Milliseconds a conversation lane has to acknowledge your question before the lead takes it (default 120000).",
+      },
+      laneQuestionAnswerMs: {
+        label: "Time to answer a question",
+        description: "Milliseconds a conversation lane has, after acknowledging, to answer your question before the lead takes it (default 300000).",
+      },
+      ownerBannedTerms: {
+        label: "Banned terms",
+        description: "Terms Dori's messages to you must not contain: a literal term (case-insensitive) or /pattern/flags. Unset uses the built-in list; an empty list turns the check off.",
+      },
     },
   },
   schedules: {
@@ -379,6 +395,7 @@ export const settings = {
       wrong_token: "a token this server does not accept (old, mistyped, or another server's)",
       web_token: "the web sign-in token instead of the agents' token",
     },
+    testRejected: (reason: string) => `The server turned the token away: ${reason}.`,
     badResponse: (status: number, detail: string) => `The server refused the connection (${status} ${detail}).`,
     wrongInstance: (title: string, instance: string) => `The answer came from another server (${title}), not instance ${instance}.`,
     connected: (instance: string) => `Connected: instance ${instance} accepts this token.`,
@@ -465,7 +482,7 @@ export const settings = {
     accountNoMachineHere: "You are signed in to toodo.dev, but no server is linked to that account yet. Start Toodo on this computer to set one up.",
     accountServerOffline: "You are signed in to toodo.dev, but your account's server is not online. Check that Toodo is running there, then sign in again. To use another server, disconnect this one in your toodo.dev account first.",
     serverLeft: "This app no longer opens your server. Its tasks and data stay on it. Once you have disconnected it on toodo.dev, sign in to install or connect your new server, or sign in now to open it again.",
-    passwordIntro: "Enter the server password, set with toodo password on the server's machine. This browser gets a sign-in of its own that you can sign out under Devices.",
+    passwordIntro: "Enter the server password, set with {command} on the server's machine. This browser gets a sign-in of its own that you can sign out under Devices.",
     password: "Server password",
     passwordSignIn: "Sign in with password",
     passwordSigningIn: "Signing in...",
@@ -546,7 +563,7 @@ export const settings = {
     resetLater: "You can reset it later by running {command} on the server's machine.",
     passwordUnavailable: "This page cannot set the server password: the server takes it only over HTTPS, on its own machine, or from a private network such as your LAN or VPN. Sign in another way, or open this page there.",
     setupCode: "Setup code",
-    setupCodeHint: "The code toodo init printed on the server's machine.",
+    setupCodeHint: "The code {command} printed on the server's machine.",
     setPassword: "Set password and sign in",
     settingPassword: "Setting the password...",
     back: "Back",
@@ -636,6 +653,8 @@ export const settings = {
     notInstalled: (tool: string) => `${tool} not installed`,
     toolsUnknown: (reason: string) => `Could not check this computer's tools: ${reason}`,
     details: "Technical details",
+    /** A computer's OS by the platform id Dori reports; an id not named here is shown as is. */
+    osNames: { darwin: "macOS", linux: "Linux", win32: "Windows" } as Record<string, string>,
     /**
      * git and gh on a machine card. A hint names where to run its command ({machine}: "this server" or a runner's label)
      * and fills in the command ({command}, {xcode}, {brew}: gh auth login, brew install gh, xcode-select --install, ...)
@@ -687,12 +706,14 @@ export const settings = {
         "device-code-hidden": "Sign in on that computer: the code to enter does not reach here.",
         "browser-only": "Sign in on that computer: it returns only to a browser there.",
       },
+      /** A disabled provider and its `blocked` reason, listed under the menu's rows. */
+      blockedNote: (provider: string, reason: string) => `${provider}: ${reason}`,
     },
     authTypes: { oauth: "Sign-in", api_key: "API key" },
     signedIn: (accounts: number | null) => (accounts !== null && accounts > 1 ? `Signed in (${accounts} accounts)` : "Signed in"),
     fromEnvironment: (name: string | null) => (name ? `Set by ${name}` : "Set by the environment"),
     signedOut: "Not signed in",
-    signInNeeded: "Sign in again",
+    signInNeeded: "Needs sign-in",
     signInRejected: (names: string) =>
       `Agents cannot use ${names}: its sign-in expired and could not be refreshed, or the provider rejected it. Agents on this computer fail until you sign in again.`,
     signIn: (provider: string) => `Sign in to ${provider}`,
@@ -790,6 +811,7 @@ export const settings = {
       pasteLabelHelp: "How Dori and the lanes call this computer. The commands follow a new name by themselves.",
       making: "Making the command...",
       shells: { posix: "macOS or Linux (Terminal)", windows: "Windows (PowerShell)" },
+      makeFailed: (message: string) => `Couldn't make the commands: ${message}`,
       copy: "Copy",
       copied: "Copied",
       expiresIn: (time: string) => `It works once, for ${time} more.`,
@@ -803,6 +825,7 @@ export const settings = {
     empty: "No secret keys yet.",
     list: "Secret keys",
     storeError: (code: string) => `The secrets cannot be read (${code}).`,
+    unavailable: "This server's host cannot list Dori's secret keys yet. Update Toodo on the host.",
     serverOnly: "Can be changed only on the server computer.",
     unreadable: "Cannot be read",
     updated: "Updated {at}",

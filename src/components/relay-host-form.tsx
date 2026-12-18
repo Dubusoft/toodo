@@ -261,6 +261,12 @@ function InstallElsewhere({ onConnect }: { onConnect: () => void }) {
 
 const INSTALL_DOCS_URL = "https://github.com/Dubusoft/toodo/blob/main/docs/server.md#install-and-update";
 
+/**
+ * The class of the first screen's stand-alone ghost buttons: their labels line up with the text column above them, and
+ * phones get a 44px target.
+ */
+const textAction = "-ml-3 self-start max-md:min-h-11";
+
 /** Where the desktop first screen stands: the way in, the start button, or one of the two ways to install. */
 type DesktopView = "connect" | "start" | "installHere" | "installElsewhere";
 
@@ -279,7 +285,7 @@ function DesktopStart({ server, connect }: { server: DesktopServer; connect: Rea
   const t = m.settings.serverAccess;
   const [view, setView] = useState<DesktopView>(accountSignInError === "machine" ? "start" : "connect");
   const back = (to: DesktopView) => (
-    <Button type="button" variant="ghost" size="sm" className="self-start" label={m.settings.setup.back} onClick={() => setView(to)} />
+    <Button type="button" variant="ghost" size="sm" className={textAction} label={m.settings.setup.back} onClick={() => setView(to)} />
   );
 
   switch (view) {
@@ -302,16 +308,18 @@ function DesktopStart({ server, connect }: { server: DesktopServer; connect: Rea
             type="button"
             variant="ghost"
             size="sm"
-            className="self-start"
+            className={textAction}
             label={t.installElsewhereDocs}
             onClick={() => {
               openUrl(INSTALL_DOCS_URL).catch((error: unknown) => console.error("Failed to open the install docs", error));
             }}
           />
           <details className="text-sm">
-            <summary className="cursor-pointer text-muted-foreground">{m.settings.accountPanel.advanced}</summary>
+            <summary className="cursor-pointer text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:py-3">
+              {m.settings.accountPanel.advanced}
+            </summary>
             <div className="mt-2">
-              <Button type="button" variant="ghost" size="sm" className="self-start" label={t.installElsewhere} onClick={() => setView("installElsewhere")} />
+              <Button type="button" variant="ghost" size="sm" className={textAction} label={t.installElsewhere} onClick={() => setView("installElsewhere")} />
             </div>
           </details>
           {back("connect")}
@@ -356,7 +364,11 @@ export function RelayHostForm() {
       ) : (
         <a
           href={accountSignInUrl(null)}
-          className="self-start rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground"
+          className={
+            "self-start rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground " +
+            "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring " +
+            "max-md:flex max-md:min-h-11 max-md:items-center"
+          }
         >
           {t.account}
         </a>

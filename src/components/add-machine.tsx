@@ -20,7 +20,7 @@ export function ProblemText({ problem, t }: { problem: Pick<RunnerProblem, "code
   const text = t.add.problems[problem.code];
   return (
     <>
-      <p>{problem.code === "no-hc" ? fill(text, { command: <code className="break-all">{HC_INSTALL_COMMAND}</code> }) : text}</p>
+      <p>{problem.code === "no-hc" ? fill(text, { command: <code className="wrap-anywhere">{HC_INSTALL_COMMAND}</code> }) : text}</p>
       {problem.detail && <p className="break-words text-xs text-muted-foreground">{t.add.detail(problem.detail)}</p>}
     </>
   );
@@ -62,7 +62,7 @@ function CommandBlock({ shell, command, isDisabled, t }: { shell: EnrollShell; c
     <div className="flex flex-col gap-1.5">
       <p className="font-medium">{t.add.shells[shell]}</p>
       <pre aria-label={t.add.shells[shell]} className="overflow-x-auto rounded-md bg-muted px-2 py-1.5 font-mono text-xs whitespace-pre-wrap break-all">{command}</pre>
-      <Button size="sm" variant="primary" className="self-start" label={copied === command ? t.add.copied : t.add.copy} isDisabled={isDisabled} onClick={() => void copy()} />
+      <Button size="sm" variant="primary" className="self-start pointer-coarse:min-h-11" label={copied === command ? t.add.copied : t.add.copy} isDisabled={isDisabled} onClick={() => void copy()} />
     </div>
   );
 }
@@ -77,6 +77,8 @@ const NAME_SETTLE_MS = 600;
  * for while `finding` where the new computer reaches this server, or when it has nowhere to (`source` null).
  */
 function PasteForm({ source, finding, onConnected, t }: { source: EnrollSource | null; finding: boolean; onConnected: () => void; t: Texts }) {
+  const m = useMessages();
+  const narrow = useNarrow();
   const issue = useEnrollCode();
   const enrollment = issue.data;
   const now = useNow(enrollment?.expiresAt);
@@ -123,9 +125,16 @@ function PasteForm({ source, finding, onConnected, t }: { source: EnrollSource |
   return (
     <form aria-label={t.add.methods.paste} className="flex flex-col gap-3" onSubmit={submit}>
       {!remoteOnly && <p className="text-muted-foreground">{t.add.pasteIntro}</p>}
-      {!remoteOnly && <TextInput size="sm" label={t.add.label} description={t.add.pasteLabelHelp} hasSpellCheck={false} value={label ?? name} onChange={setLabel} />}
+      {!remoteOnly && <TextInput size={narrow ? "lg" : "sm"} controlClassName="pointer-coarse:min-h-11" label={t.add.label} description={t.add.pasteLabelHelp} hasSpellCheck={false} value={label ?? name} onChange={setLabel} />}
       {(issue.isPending || finding || (wanted !== null && issue.error === null)) && <p role="status" className="text-muted-foreground">{t.add.making}</p>}
-      {issue.error && <p role="alert" className="break-words text-destructive">{issue.error.message}</p>}
+      {/* The first name and command wait for the machines list, so a failed list would leave the form empty. */}
+      {machines.error && rows === undefined && (
+        <div role="alert" className="flex flex-col items-start gap-2">
+          <p className="break-words text-destructive">{m.app.machines.loadFailed(machines.error.message)}</p>
+          <Button size="sm" variant="secondary" className="pointer-coarse:min-h-11" label={m.app.retryNow} onClick={() => void machines.refetch()} />
+        </div>
+      )}
+      {issue.error && <p role="alert" className="break-words text-destructive">{t.add.makeFailed(issue.error.message)}</p>}
       {!downloadable && !finding && <p role="status" className="text-muted-foreground">{t.add.remoteNeeded}</p>}
       {enrollment && commands && current && (
         <div className="flex flex-col gap-3 rounded-md border border-primary/40 p-3">

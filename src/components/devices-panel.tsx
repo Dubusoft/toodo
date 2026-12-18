@@ -106,7 +106,7 @@ function DeviceRow({
           <Button
             size="sm"
             variant="secondary"
-            className="self-start"
+            className="self-start max-md:min-h-11"
             label={t.revokeNamed(name)}
             onClick={() => setConfirming(true)}
           >
@@ -181,7 +181,7 @@ export function DevicesPanel({ active = false }: { active?: boolean }) {
   const row = (device: Device, earlier: Device[] = []) => (
     <DeviceRow key={device.id} device={device} canRevoke={current?.scope !== "read"} accountShown={accountShown}>
       {earlier.length > 0 && (
-        <details>
+        <details className="pointer-coarse:mt-2.5 pointer-coarse:mb-1">
           <summary className="cursor-pointer rounded-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:-my-3 pointer-coarse:py-3">{t.earlier(earlier.length)}</summary>
           <ul aria-label={t.earlierList(localizeDeviceLabel(device.label, m))} className="mt-2 flex flex-col gap-2 border-l-2 border-border pl-3">
             {earlier.map((other) => row(other))}
@@ -217,7 +217,7 @@ export function DevicesPanel({ active = false }: { active?: boolean }) {
           </ul>
         )}
         {signedOut.length > 0 && (
-          <details>
+          <details className="pointer-coarse:mt-4">
             <summary className="cursor-pointer rounded-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:-my-3 pointer-coarse:py-3">{t.signedOut(signedOut.length)}</summary>
             <ul aria-label={t.signedOutList} className="flex flex-col gap-2 pt-2">
               {signedOut.map((device) => row(device))}
@@ -225,7 +225,7 @@ export function DevicesPanel({ active = false }: { active?: boolean }) {
           </details>
         )}
         {devices.data && (
-          <details>
+          <details className="pointer-coarse:mt-4">
             <summary className="cursor-pointer rounded-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:-my-3 pointer-coarse:py-3">{t.adminHelp}</summary>
             <div className="flex flex-col gap-2 pt-2 text-muted-foreground">
               <p className="text-muted-foreground">{t.signInHelp}</p>

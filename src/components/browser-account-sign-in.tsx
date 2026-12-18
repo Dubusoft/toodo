@@ -55,7 +55,7 @@ export function BrowserAccountSignIn({ hostId }: { hostId: string | null }) {
             {t.accountOpenFailed}
           </p>
           <details className="text-xs text-muted-foreground">
-            <summary className="cursor-pointer py-3.5">{t.accountOpenFailedDetails}</summary>
+            <summary className="cursor-pointer py-3.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">{t.accountOpenFailedDetails}</summary>
             <p className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">{openFailure}</p>
           </details>
         </>

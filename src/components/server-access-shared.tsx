@@ -84,7 +84,9 @@ export function DeviceSettings({ choice, children }: { choice: DeviceChoice; chi
   const lifetimeOptions = LIFETIMES.map(({ label, days }) => ({ value: days === null ? "never" : String(days), label: t.lifetimes[label] }));
   return (
     <details className="text-sm">
-      <summary className="cursor-pointer text-muted-foreground">{t.settings}</summary>
+      <summary className="cursor-pointer text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:py-3">
+        {t.settings}
+      </summary>
       <div className="mt-2 flex flex-col gap-3">
         <TextInput
           label={t.device}
@@ -92,7 +94,7 @@ export function DeviceSettings({ choice, children }: { choice: DeviceChoice; chi
           value={choice.label}
           onChange={(value) => choice.setLabel(value.slice(0, 80))}
         />
-        <div className="grid grid-cols-2 items-end gap-2">
+        <div className="grid grid-cols-2 items-end gap-2 max-sm:grid-cols-1 max-sm:gap-3">
           <Selector
             label={t.access}
             options={scopeOptions}
