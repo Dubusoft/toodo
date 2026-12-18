@@ -95,7 +95,8 @@ function saveWorkflow(id: number, laneKey: string, dag: SupervisorLaneDag) {
 let listedTasks: Task[] = [];
 
 /** Task 9, finished, as the server lists it with `refs`: only what a task's lane view reads of it. */
-const finishedTask = (refs: string[]) => ({ id: 9, status: "done", refs, dependsOn: [] }) as unknown as Task;
+const finishedTask = (refs: string[]) =>
+  ({ id: 9, title: "Finished task", status: "done", resolution: "completed", wait: null, refs, dependsOn: [] }) as unknown as Task;
 
 /**
  * Answers a request for the tasks, from `listedTasks`, or for the task's files, or for the content of one of them, from
@@ -392,8 +393,12 @@ describe("TaskWithLane", () => {
   it("shows the working lane in a view of its own beside the task, watching the status until it is closed", async () => {
     localStorage.setItem("toodo-server-token", "secret");
     const { paths, watches } = followStatusRecordingPaths();
+    listedTasks = [chatTask(7)];
     render(<Details task={7} />);
     const panel = await screen.findByRole("complementary", { name: "Lane ap-7-1" });
+    // The task's status and title head the view, right above the lane's work.
+    const heading = await within(panel).findByRole("heading", { name: "#7 Ship it" });
+    expect(within(heading.parentElement!).getByText("In progress")).toBeInTheDocument();
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
     expect(screen.getByText("task details")).toBeVisible();
     expect(panel.closest("ul")).toBeNull();
@@ -431,6 +436,7 @@ describe("TaskWithLane", () => {
     localStorage.setItem("toodo-server-token", "secret");
     narrowWindow();
     const { paths } = followStatusRecordingPaths();
+    listedTasks = [chatTask(7)];
     render(<Details task={7} />);
     const laneTab = await screen.findByRole("tab", { name: "Lane" });
     const taskTab = screen.getByRole("tab", { name: "Task" });
@@ -444,7 +450,9 @@ describe("TaskWithLane", () => {
 
     fireEvent.click(laneTab);
     expect(laneTab).toHaveAttribute("aria-selected", "true");
-    const lane = within(screen.getByRole("tabpanel", { name: "Lane" })).getByRole("region", { name: "Lane ap-7-1" });
+    const lanePanel = within(screen.getByRole("tabpanel", { name: "Lane" }));
+    const lane = lanePanel.getByRole("region", { name: "Lane ap-7-1" });
+    expect(await lanePanel.findByRole("heading", { name: "#7 Ship it" })).toBeInTheDocument();
     expect(within(lane).getByText("writing the view")).toBeInTheDocument();
     expect(await within(lane).findByLabelText("Recent screen of ap-7-1")).toHaveTextContent("$ npm test");
     // The task stays mounted behind the Lane tab, so an edit in progress survives a look at the lane.

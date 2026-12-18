@@ -25,10 +25,10 @@ import type { TerminalEnding } from "@/components/lane-xterm";
 import { age, STALE_AFTER_MS, useNow } from "@/components/supervisor-status-panel";
 import { MachineStateIcon, useMachineName } from "@/components/machine-state";
 import { Progress } from "@/components/progress";
-import { toneBadges } from "@/components/task-common";
+import { StatusBadge, toneBadges } from "@/components/task-common";
 import { TerminalScreen } from "@/components/terminal-screen";
 import type { LaneTerminalCloseReason, ManualLaneEndReply } from "@/lib/api";
-import type { ChatAttachment, ChatAttachmentId, ChatMessageId, TaskId } from "@/lib/bindings";
+import type { ChatAttachment, ChatAttachmentId, ChatMessageId, Task, TaskId } from "@/lib/bindings";
 import { errorMessage } from "@/lib/error-messages";
 import { bringToFront } from "@/lib/front-panel";
 import { useMessages } from "@/lib/i18n";
@@ -1059,22 +1059,40 @@ export function LoneLane({ laneKey }: { laneKey: string }) {
 }
 
 /**
- * The header of a task's lane view on a wide window: its title (the lane's, unless `title` names what the view shows
- * instead) and the button that closes it.
+ * The head of a task's lane area: the task's status, number, and title, so that they read right above the lane's work
+ * rather than only in the details beside it, under `label` when the area shows something other than a lane (its
+ * reports and decisions). While the task loads, the label alone, else the lane's. On a wide window it also holds the
+ * button that closes the area (`onClose`).
  */
-function LaneAsideHeader({ title, onClose }: { title?: string; onClose: () => void }) {
+function LaneTaskHeading({ task, label, onClose }: { task: Task | undefined; label?: string; onClose?: () => void }) {
   const m = useMessages();
+  // Its prerequisites, which decide whether a planned or paused task shows as ready.
+  const byId = new Map(useTasks(task?.dependsOn ?? []).data?.map((shown) => [shown.id, shown]));
   return (
-    <div className="flex shrink-0 items-center justify-between border-b px-4 py-2">
-      <h3 className="text-xs font-medium text-muted-foreground">{title ?? m.details.sheet.laneTitle}</h3>
-      <IconButton
-        size="sm"
-        variant="ghost"
-        label={m.details.lane.close}
-        tooltip={m.details.lane.close}
-        icon={<XIcon />}
-        onClick={onClose}
-      />
+    <div className="flex shrink-0 items-center gap-2 border-b px-4 py-2">
+      <div className="min-w-0 flex-1">
+        {(label !== undefined || task === undefined) && (
+          <p className="text-xs font-medium text-muted-foreground">{label ?? m.details.sheet.laneTitle}</p>
+        )}
+        {task !== undefined && (
+          <div className="flex min-w-0 items-start gap-2">
+            <StatusBadge task={task} byId={byId} />
+            <h2 className="min-w-0 text-sm font-semibold break-words">
+              <span className="font-normal text-muted-foreground">#{task.id}</span> {task.title}
+            </h2>
+          </div>
+        )}
+      </div>
+      {onClose !== undefined && (
+        <IconButton
+          size="sm"
+          variant="ghost"
+          label={m.details.lane.close}
+          tooltip={m.details.lane.close}
+          icon={<XIcon />}
+          onClick={onClose}
+        />
+      )}
     </div>
   );
 }
@@ -1358,6 +1376,9 @@ function useLastLane(task: TaskId): string | null {
  * names. A task with no thread, unfinished, offers to write to Dori in the area's place while Dori is connected
  * (`WriteToDori`), which creates the thread and opens it.
  *
+ * The area opens on the task's status, number, and title (`LaneTaskHeading`), so that they read right above the lane's
+ * work rather than only in the details beside it, on a wide window and in the Lane tab alike.
+ *
  * The status is followed with `watch` only while an open lane is shown (a closed one has no screen to read), so the
  * supervisor reads the lane's screen just then. Callers key it by task, so another task opens on the Task tab, and a view
  * closed for one task shows again for the next.
@@ -1528,8 +1549,13 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
             {children}
           </ul>
         </div>
-        <div id={lanePanel} role="tabpanel" aria-label={areaTab} data-lane-panel="tab" hidden={!laneTab} className="flex min-h-0 flex-1 flex-col p-4">
-          {laneTab && body}
+        <div id={lanePanel} role="tabpanel" aria-label={areaTab} data-lane-panel="tab" hidden={!laneTab} className="flex min-h-0 flex-1 flex-col">
+          {laneTab && (
+            <>
+              <LaneTaskHeading task={shownTask} />
+              <div className="flex min-h-0 flex-1 flex-col p-4">{body}</div>
+            </>
+          )}
         </div>
       </li>
     );
@@ -1564,8 +1590,9 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
               "lg:inset-y-0 lg:left-(--sidebar-width) lg:right-(--details-alone-width,var(--details-width)) lg:pt-[env(safe-area-inset-top)] lg:pb-[env(safe-area-inset-bottom)]",
             )}
           >
-            <LaneAsideHeader
-              title={hasLane ? undefined : t.reportsTab}
+            <LaneTaskHeading
+              task={shownTask}
+              label={hasLane ? undefined : t.reportsTab}
               onClose={() => (area ? setDismissed(true) : setRestShown(false))}
             />
             {/* A column that does not scroll: the lane fills it and its terminal takes the room left. */}
