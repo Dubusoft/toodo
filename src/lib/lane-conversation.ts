@@ -129,6 +129,47 @@ export type LaneSendReply =
   | { readonly ok: true; readonly delivery: "delivered" | "unconfirmed" }
   | { readonly ok: false; readonly code: "asking" | "takeover" | "not-found" | "unavailable" | "invalid"; readonly error: string };
 
+// One folder of a lane's working folder (its worktree), for the composer's `@` mention of a file or folder:
+// `GET /api/supervisor/lanes/<key>/dir?path=<path>`. The core hands it to the host, the host to the supervisor Worker,
+// and the Worker asks the lane's runner (`q.lane.dir`, sent only to a runner that announced `lane-dir-v1`), which lists
+// that one folder on its own host. The runner lists neither hidden entries (a name that starts with `.`) nor what git
+// ignores there, and refuses a path that leaves the working folder, symbolic links included. Nothing is kept.
+
+/** The route of folder `path` (relative to lane `key`'s working folder; "" is the folder itself). */
+export const laneDirPath = (key: string, path: string): string =>
+  `/api/supervisor/lanes/${encodeURIComponent(key)}/dir?path=${encodeURIComponent(path)}`;
+
+/** The longest folder path a listing may name, in characters. */
+export const LANE_DIR_PATH_MAX = 1_000;
+/** The most entries one listing carries; a folder with more sets `more`. */
+export const LANE_DIR_MAX_ENTRIES = 500;
+
+/**
+ * Whether `path` is a folder path a listing may name: "" or `/`-separated names relative to the working folder, with no
+ * empty, `.`, `..` or hidden segment, no backslash or NUL, and at most LANE_DIR_PATH_MAX characters. The core and the
+ * runner both check it.
+ */
+export const isLaneDirPath = (path: string): boolean =>
+  path === ""
+  || (path.length <= LANE_DIR_PATH_MAX && !/[\\\0]/.test(path) && path.split("/").every((name) => name !== "" && !name.startsWith(".")));
+
+/** One entry of a folder: its name, and `dir` for a folder (a symbolic link to a folder inside the working folder too). */
+export type LaneDirEntry = { readonly name: string; readonly dir?: true };
+
+/** A folder's entries, folders first, then by name; `more` when the folder held more than LANE_DIR_MAX_ENTRIES. */
+export type LaneDir = { readonly entries: readonly LaneDirEntry[]; readonly more: boolean };
+
+export type LaneDirRequest = { readonly laneKey: string; readonly path: string };
+
+/**
+ * The Worker's answer. `not-found`: no lane has the key, or the path is no folder of its working folder. `unsupported`:
+ * the lane's runner is not connected or cannot list folders (an older runner). `unavailable`: the listing failed (no
+ * working folder, a timeout); `error` says why. `invalid`: the path is no folder path (`isLaneDirPath`).
+ */
+export type LaneDirReply =
+  | { readonly ok: true; readonly dir: LaneDir }
+  | { readonly ok: false; readonly code: "not-found" | "unsupported" | "unavailable" | "invalid"; readonly error: string };
+
 // The owner's answer to the question or approval prompt a lane's screen shows (`SupervisorLane.question`):
 // `POST /api/supervisor/lanes/<key>/answer` with the JSON body `{ question, option }` or `{ question, text }`. The core
 // hands it to the host, the host to the supervisor Worker, which answers it as `dori lane answer` does: the lane's runner

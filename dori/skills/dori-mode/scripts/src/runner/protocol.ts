@@ -24,7 +24,7 @@ import type { ProviderAccount, SignIn } from "../provider-login.ts";
 import type { Check } from "../signals.ts";
 import { isRecord } from "../guards.ts";
 import type { SupervisorLaneDag } from "../../../../../../src/lib/supervisor-status.ts";
-import type { LaneConversation } from "../../../../../../src/lib/lane-conversation.ts";
+import type { LaneConversation, LaneDir } from "../../../../../../src/lib/lane-conversation.ts";
 
 /**
  * The protocol version this code speaks. A runner speaks exactly this; a supervisor also accepts `PROTO - 1`. Proto 6
@@ -103,11 +103,17 @@ export const LANE_ASKING_FEATURE = "lane-asking-v1";
  * connection that announced it, since an older runner refuses it `RUNNER_CMD_REJECTED unknown-type`.
  */
 export const LANE_PROMPT_ANSWER_FEATURE = "lane-prompt-answer-v1";
+/**
+ * The hello feature of a runner that answers `q.lane.dir` (one folder of a lane's working folder, listed on its host
+ * for the composer's `@` mention). A feature rather than a proto bump; the supervisor sends the query only to a live
+ * connection that announced it, since an older runner refuses it.
+ */
+export const LANE_DIR_FEATURE = "lane-dir-v1";
 /** The features this runner build announces in its hello. */
 export const RUNNER_FEATURES: readonly string[] = [
   LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_STREAM_FEATURE, LANE_CONVERSATION_TOOL_STATUS_FEATURE,
   LANE_CONVERSATION_TOOL_TITLE_FEATURE, LANE_CONVERSATION_TOOL_PROGRESS_FEATURE, LANE_CONVERSATION_ENTRY_TIME_FEATURE,
-  LANE_CONVERSATION_THINKING_TIME_FEATURE, LANE_ASKING_FEATURE, LANE_PROMPT_ANSWER_FEATURE,
+  LANE_CONVERSATION_THINKING_TIME_FEATURE, LANE_ASKING_FEATURE, LANE_PROMPT_ANSWER_FEATURE, LANE_DIR_FEATURE,
 ];
 /** The first protocol version with the secret frames (`secret.get`, `secret.value`, `secret.run`, `secret.run.result`). */
 export const SECRET_PROTO = 6;
@@ -419,6 +425,8 @@ export type QueryResults = {
   readonly "q.lane.dag": { readonly dag?: SupervisorLaneDag };
   /** With LANE_CONVERSATION_FEATURE only: the newest window of the lane's omo session, sanitized. */
   readonly "q.lane.conversation": LaneConversation;
+  /** With LANE_DIR_FEATURE only: one folder of the lane's working folder, without hidden or git-ignored entries. */
+  readonly "q.lane.dir": LaneDir;
   readonly "q.tool.job": ToolJobView;
   /** The runner host's omo.jsonc categories and the models omo there can run (`where` is the file's path there). */
   readonly "q.omo.config": OmoConfigView;
@@ -797,6 +805,8 @@ const QUERY_SCHEMAS = {
   /** With LANE_CONVERSATION_FEATURE: lane `key`'s omo session conversation, read and sanitized on the runner's host. */
   "q.lane.conversation": query({ key: req("string"), after: opt("int"), toolStatus: opt("bool"), toolTitle: opt("bool"),
     toolProgress: opt("bool"), entryTime: opt("bool"), thinkingTime: opt("bool") }),
+  /** With LANE_DIR_FEATURE: folder `path` ("" for itself) of lane `key`'s working folder, on the runner's host. */
+  "q.lane.dir": query({ key: req("string"), path: req("string") }),
   /** The state and log so far of the runner's tool job `job` (`tool.job`). */
   "q.tool.job": query({ job: req("string") }),
   /**

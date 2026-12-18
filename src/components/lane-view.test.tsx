@@ -1138,7 +1138,7 @@ describe("LaneView conversation", () => {
     expect(terminal).toHaveAccessibleName(t.terminalDebug);
     expect(conversation).toBeChecked();
     expect(await lane.findByText(brief.text)).toBeVisible();
-    expect(lane.getByRole("textbox", { name: message })).toBeVisible();
+    expect(lane.getByRole("combobox", { name: message })).toBeVisible();
     expect(reads).toEqual(["/api/supervisor/lanes/ap-7-1/conversation?after=0"]);
     const recent = lane.getByLabelText("Recent screen of ap-7-1");
     expect(recent).not.toBeVisible();
@@ -1160,7 +1160,7 @@ describe("LaneView conversation", () => {
     await openWork();
     const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
     expect(await lane.findByText(t.conversation.askingHint)).toBeVisible();
-    expect(lane.queryByRole("textbox", { name: message })).toBeNull();
+    expect(lane.queryByRole("combobox", { name: message })).toBeNull();
 
     fireEvent.click(lane.getByRole("button", { name: t.conversation.openTerminal }));
     expect(lane.getByRole("radio", { name: t.terminalDebug })).toBeChecked();
@@ -1179,7 +1179,7 @@ describe("LaneView conversation", () => {
     expect(card.getByText("Which region?")).toBeVisible();
     expect(card.getAllByRole("button", { name: /^(seoul|tokyo)$/ }).map((button) => button.textContent)).toEqual(["seoul", "tokyo"]);
     expect(lane.queryByText(t.conversation.askingHint)).toBeNull();
-    expect(lane.queryByRole("textbox", { name: message })).toBeNull();
+    expect(lane.queryByRole("combobox", { name: message })).toBeNull();
   });
 
   it("keeps what was typed while the owner answers in the terminal the question prompt a send was refused for", async () => {
@@ -1187,7 +1187,7 @@ describe("LaneView conversation", () => {
     render(<Details task={7} />);
     await openWork();
     const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
-    const input = await lane.findByRole("textbox", { name: message });
+    const input = await lane.findByRole("combobox", { name: message });
     fireEvent.input(input, { target: { textContent: "Ship it" } });
     fireEvent.keyDown(input, { key: "Enter" });
     fireEvent.click(await lane.findByRole("button", { name: t.conversation.openTerminal }));
@@ -1195,7 +1195,7 @@ describe("LaneView conversation", () => {
     expect(lane.getByLabelText("Recent screen of ap-7-1")).toBeVisible();
 
     fireEvent.click(lane.getByRole("radio", { name: t.conversation.title }));
-    expect(await lane.findByRole("textbox", { name: message })).toHaveTextContent("Ship it");
+    expect(await lane.findByRole("combobox", { name: message })).toHaveTextContent("Ship it");
   });
 });
 
@@ -1669,7 +1669,7 @@ describe("TaskWithLane of a closed lane", () => {
     expect(await within(conversation).findByText("The tab is in.")).toBeVisible();
     expect(within(conversation).getByText("Add the Conversation tab.")).toBeVisible();
     expect(reads).toEqual(["/api/supervisor/lanes/ap-9-1/conversation"]);
-    expect(lane.queryByRole("textbox")).toBeNull();
+    expect(lane.queryByRole("combobox")).toBeNull();
   });
 
   it("on a phone shows the closed lane's conversation or its saved workflow under a switch, the conversation first", async () => {
@@ -1708,7 +1708,7 @@ describe("TaskWithLane of a closed lane", () => {
     expect(lane.getByText(en.details.lane.closedConversationNote)).toBeInTheDocument();
     expect(lane.queryByRole("radiogroup")).toBeNull();
     expect(await lane.findByText("The tab is in.")).toBeVisible();
-    expect(lane.queryByRole("textbox")).toBeNull();
+    expect(lane.queryByRole("combobox")).toBeNull();
     expect(reads).toEqual(["/api/supervisor/lanes/ap-9-1/conversation"]);
   });
 });
@@ -1782,7 +1782,7 @@ describe("TaskWithLane of a task's thread", () => {
     const conversation = within(await panel.findByRole("region", { name: "Conversation of ap-7-1" }));
     expect(await conversation.findByText("Which path should the view take?")).toBeInTheDocument();
     expect(panel.queryByRole("radio", { name: "Reports & decisions" })).toBeNull();
-    expect(panel.getByRole("textbox", { name: t.message("ap-7-1") })).toBeVisible();
+    expect(panel.getByRole("combobox", { name: t.message("ap-7-1") })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Open work" })).toBeNull();
   });
 
@@ -1800,7 +1800,7 @@ describe("TaskWithLane of a task's thread", () => {
     expect(await panel.findByRole("region", { name: "Conversation of ap-7-1" })).toBeVisible();
     expect(panel.queryByRole("radio", { name: "Reports & decisions" })).toBeNull();
     expect(panel.queryByRole("radio", { name: "Lane" })).toBeNull();
-    expect(panel.getByRole("textbox", { name: t.message("ap-7-1") })).toBeInTheDocument();
+    expect(panel.getByRole("combobox", { name: t.message("ap-7-1") })).toBeInTheDocument();
   });
 
   it("opens a thread-only task's work on the requested report", async () => {

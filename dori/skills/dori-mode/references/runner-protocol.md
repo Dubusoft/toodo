@@ -917,6 +917,11 @@ a `thinking` entry before its text and tool calls with how long its thinking blo
 the runner. The supervisor asks `toolTitle`, `entryTime`, and `thinkingTime` on every read and `toolStatus` and
 `toolProgress` on a streaming one, and the hub strips each field for a live connection that did not announce its
 feature, as an older runner's schema refuses it.
+The query `q.lane.dir {key, path}` grows the same way: a runner announces `lane-dir-v1` when it lists folder `path`
+("" for the folder itself) of lane `key`'s working folder for the web app's `@` mention, without hidden entries and what
+git ignores there, refusing a path that leaves the working folder (`RUNNER_LANE_DIR_NOT_FOUND`, through a link too) or
+is no folder path (`RUNNER_LANE_DIR_INVALID`). The supervisor refuses to send it to a live connection that did not
+announce it (`RUNNER_UNAVAILABLE outdated`), and the listing is then `unsupported`.
 The command `lane.answer` grows the same way: a runner announces `lane-prompt-answer-v1` when it takes it, and the
 supervisor refuses to send it to a live connection that did not (`RUNNER_UNAVAILABLE outdated` from the call), since an
 older runner would refuse it `RUNNER_CMD_REJECTED unknown-type`; the owner's answer from the web app is then

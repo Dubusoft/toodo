@@ -1,6 +1,7 @@
 import {
   memo,
   type ReactNode,
+  type RefObject,
   Suspense,
   useEffect,
   useId,
@@ -20,6 +21,8 @@ import {
   CircleDot,
   CircleSlash,
   CircleX,
+  FileIcon,
+  Folder,
   ListTodo,
   LoaderCircle,
   MessageCircleQuestion,
@@ -29,6 +32,7 @@ import {
 } from "lucide-react";
 import {
   ChatComposerInput,
+  type ChatComposerTrigger,
   ChatMessage,
   ChatMessageBubble,
   ChatMessageList,
@@ -36,8 +40,9 @@ import {
 } from "@astryxdesign/core/Chat";
 import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import { TextInput } from "@astryxdesign/core/TextInput";
+import { type SearchableItem, TypeaheadItem } from "@astryxdesign/core/Typeahead";
 import { Button, IconButton } from "@/components/button";
-import { hasTouchKeyboard } from "@/components/chat/composer";
+import { hasTouchKeyboard, useTriggerMenuAboveComposer } from "@/components/chat/composer";
 import { earlierPrefetchMargin, LoadFailed, useLoadEarlier } from "@/components/chat/conversation";
 import { ConversationMessage } from "@/components/chat/messages";
 import { Collapse, CollapseChevron } from "@/components/collapse";
@@ -46,12 +51,14 @@ import type { ChatMessage as ThreadMessage, ChatPlace, ChatThread } from "@/lib/
 import { errorMessage } from "@/lib/error-messages";
 import { useI18n, useMessages } from "@/lib/i18n";
 import {
+  isLaneDirPath,
   LANE_CONVERSATION_IDLE_POLL_MS,
   LANE_CONVERSATION_WORKING_POLL_MS,
   LANE_SEND_TEXT_MAX,
   type LaneConversation as ConversationWindow,
   type LaneConversationEntry,
   type LaneConversationReply,
+  type LaneDirEntry,
 } from "@/lib/lane-conversation";
 import { laneTodos, type LaneTodo, type LaneTodoPhase, type LaneTodoStatus } from "@/lib/lane-todos";
 import { useNarrow } from "@/lib/narrow";
@@ -59,8 +66,9 @@ import { chatMessages, useChat } from "@/lib/queries";
 import { toneText } from "@/lib/status-styles";
 import type { SupervisorLaneQuestion } from "@/lib/supervisor-status";
 import { cn } from "@/lib/utils";
+import type { Messages } from "@/locales/en";
 import { reachability, subscribeReachability } from "@/web/connection";
-import { answerLaneQuestion, readLaneConversation, sendLaneMessage } from "@/web/lane-conversation";
+import { answerLaneQuestion, readLaneConversation, readLaneDir, sendLaneMessage } from "@/web/lane-conversation";
 
 function subscribeVisibility(onChange: () => void): () => void {
   document.addEventListener("visibilitychange", onChange);
@@ -1079,6 +1087,133 @@ function QuestionCard({
   );
 }
 
+/** How many entries of a folder the composer's `@` menu lists at most. */
+const suggestedEntryCount = 50;
+
+/**
+ * The entries of a folder that the composer's `@` menu suggests for `filter`, the text typed after the folder's path,
+ * ignoring case: those whose name starts with it, then those whose name holds it further on, with folders before files
+ * in each. A bare folder path lists the folder as its runner does, folders first.
+ */
+export function suggestedEntries(entries: readonly LaneDirEntry[], filter: string): LaneDirEntry[] {
+  const text = filter.toLocaleLowerCase();
+  const named = entries.map((entry) => ({ entry, name: entry.name.toLocaleLowerCase() }));
+  const foldersFirst = (matching: typeof named) => [
+    ...matching.filter(({ entry }) => entry.dir),
+    ...matching.filter(({ entry }) => !entry.dir),
+  ];
+  return [
+    ...foldersFirst(named.filter(({ name }) => name.startsWith(text))),
+    ...foldersFirst(named.filter(({ name }) => !name.startsWith(text) && name.includes(text))),
+  ]
+    .slice(0, suggestedEntryCount)
+    .map(({ entry }) => entry);
+}
+
+/**
+ * What picking `path` in the composer's `@` menu writes: `@` and the path, quoted after the `@` when it holds
+ * whitespace, as omo writes a mention. A folder's path ends with `/` and nothing follows it, so that the menu goes on
+ * into the folder; a file's is followed by a space, which ends the mention.
+ */
+function mention(path: string, dir: boolean): string {
+  const written = dir ? `${path}/` : path;
+  return `@${/\s/.test(written) ? `"${written}"` : written}${dir ? "" : " "}`;
+}
+
+/** A folder of a lane's working folder as the composer's `@` menu knows it: its entries, or why they are not listed. */
+type Listing =
+  | { readonly entries: readonly LaneDirEntry[] }
+  // `again` when the core did not answer, such as with no connection, so the folder is read again when next typed.
+  | { readonly failure: string; readonly again: boolean };
+
+/**
+ * The composer's `@` menu, which completes the path of a file or folder in lane `laneKey`'s working folder one folder
+ * at a time: the text after the `@` up to its last `/` names the folder (none, the working folder itself), and what
+ * follows picks among its entries (`suggestedEntries`). Each folder is read once (`readLaneDir`) while the menu lasts,
+ * so typing only filters what was read. A folder path the core refuses (`isLaneDirPath`) is not read and lists nothing,
+ * as a folder that could not be read does, whose menu says why. Picking an entry writes its mention (`mention`).
+ * Astryx closes its menu on a pick and opens one only on input, so picking a folder sends an input event to the
+ * editable in `composer`, the input box, once the folder's path is in it, which opens the menu on that folder.
+ */
+function laneDirTrigger(laneKey: string, m: Messages, composer: RefObject<HTMLElement | null>): ChatComposerTrigger {
+  const t = m.details.lane.conversation;
+  // Each folder's listing by its path, or the read under way, which every query of the folder shares.
+  const listings = new Map<string, Listing | Promise<Listing>>();
+  // The folder the menu last asked for, whose failure its empty text says.
+  let asked = "";
+  const listing = (folder: string): Listing | Promise<Listing> => {
+    const known = listings.get(folder);
+    if (known !== undefined && !("again" in known && known.again)) return known;
+    const read = readLaneDir(laneKey, folder)
+      .then(
+        (reply): Listing => {
+          if (reply.ok) return { entries: reply.dir.entries };
+          // A path that names no folder holds nothing to list.
+          if (reply.code === "not-found" || reply.code === "invalid") return { entries: [] };
+          return { failure: reply.error, again: false };
+        },
+        (error: unknown): Listing => ({
+          failure: errorMessage(error instanceof Error ? error : new Error(String(error)), m),
+          again: true,
+        }),
+      )
+      .then((settled) => {
+        listings.set(folder, settled);
+        return settled;
+      });
+    listings.set(folder, read);
+    return read;
+  };
+  const search = (query: string): SearchableItem[] | Promise<SearchableItem[]> => {
+    const slash = query.lastIndexOf("/");
+    const folder = slash < 0 ? "" : query.slice(0, slash);
+    asked = folder;
+    if (!isLaneDirPath(folder)) return [];
+    const items = (known: Listing): SearchableItem[] =>
+      "failure" in known
+        ? []
+        : suggestedEntries(known.entries, query.slice(slash + 1)).map((entry) => ({
+            id: folder === "" ? entry.name : `${folder}/${entry.name}`,
+            label: entry.dir ? `${entry.name}/` : entry.name,
+          }));
+    const known = listing(folder);
+    return known instanceof Promise ? known.then(items) : items(known);
+  };
+  return {
+    character: "@",
+    menuLabel: t.filesMenu,
+    loadingText: t.filesLoading,
+    // Astryx reads it each time it draws the menu, so it says why the folder last asked for could not be read.
+    get emptySearchText() {
+      const known = listings.get(asked);
+      return known !== undefined && "failure" in known ? t.filesFailed(known.failure) : t.noMatchingFiles;
+    },
+    searchSource: { bootstrap: () => search(""), search },
+    // A row is the entry's name, a folder's ending in `/`, over its path in the working folder, which is its ID.
+    renderItem: (item) => {
+      const Icon = item.label.endsWith("/") ? Folder : FileIcon;
+      return (
+        <TypeaheadItem
+          // Astryx sizes the item to its text: a long path would widen the menu rather than end in an ellipsis.
+          className="min-w-0 flex-1"
+          item={item}
+          icon={<Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />}
+          description={item.id}
+        />
+      );
+    },
+    onSelect: (item) => {
+      const dir = item.label.endsWith("/");
+      if (dir) {
+        setTimeout(() =>
+          composer.current?.querySelector("[contenteditable]")?.dispatchEvent(new Event("input", { bubbles: true })),
+        );
+      }
+      return mention(item.id, dir);
+    },
+  };
+}
+
 /** Why the last send did not go: the lane shows a question prompt, the owner holds its terminal, or what failed. */
 type Refusal = { readonly code: "asking" | "takeover" } | { readonly code: "failed"; readonly reason: string };
 
@@ -1089,6 +1224,8 @@ type Refusal = { readonly code: "asking" | "takeover" } | { readonly code: "fail
  * while it is longer than a lane takes (LANE_SEND_TEXT_MAX, which it says), while a send is under way,
  * or while the server is unreachable. A text the lane took leaves the input for the conversation (`onSent`); one
  * refused or that did not go stays in the input, with why under it.
+ * An `@` opens a menu just above the input box that completes the path of a file or folder in the lane's working
+ * folder (`laneDirTrigger`); while it lists any, Enter or Tab picks the one highlighted.
  * While the lane waits on a question or approval prompt that the status lists (`question`), a card that answers it
  * takes the composer's place (`QuestionCard`). While it waits on one the status does not list (`asking` from an older
  * supervisor, or a send refused for one until the lane lists the prompt answered), a hint to answer it in the Terminal
@@ -1109,6 +1246,10 @@ function Composer({
   const reach = useSyncExternalStore(subscribeReachability, reachability);
   const [sending, setSending] = useState(false);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
+  // The `@` menu opens above the input box, as the chat's `#` menu does, and keeps the folders it read while it lasts.
+  const box = useRef<HTMLDivElement>(null);
+  useTriggerMenuAboveComposer(box);
+  const triggers = useMemo(() => [laneDirTrigger(laneKey, m, box)], [laneKey, m]);
   const { asking, question, draft, onDraftChange } = lane;
   // A prompt the lane listed and lists no more was answered: a send refused for one may go through now.
   const [listedAsking, setListedAsking] = useState(asking);
@@ -1165,10 +1306,14 @@ function Composer({
   const problem = refusal === null ? null : refusal.code === "failed" ? t.sendFailed(refusal.reason) : t.sendTakeover;
   return (
     <div className="shrink-0 border-t p-2">
-      <div className="flex items-end gap-1 rounded-2xl border border-input bg-background p-1 focus-within:border-ring">
+      <div
+        ref={box}
+        className="relative flex items-end gap-1 rounded-2xl border border-input bg-background p-1 focus-within:border-ring"
+      >
         <ChatComposerInput
           label={t.message(laneKey)}
           placeholder={t.placeholder}
+          triggers={triggers}
           // On a phone the input is a touch target of at least 44px: its lines are padded, and its placeholder moved
           // down as far, so that one line sits at the button's middle whatever the phone's font size makes it. Hangul
           // keeps whole words, as in the chat.

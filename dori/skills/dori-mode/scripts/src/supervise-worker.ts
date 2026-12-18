@@ -14,6 +14,7 @@ import { MachineAdmin } from "./machine-admin.ts";
 import { LaneOpsError } from "./lane-ops.ts";
 import { answerLane } from "./lane-answer.ts";
 import { sendToLane } from "./lane-send.ts";
+import { isLaneDirPath } from "../../../../../src/lib/lane-conversation.ts";
 import { errText } from "./line-text.ts";
 import { discardManualLane, endManualLane, startManualLane } from "./manual-start.ts";
 import { Registry } from "./registry.ts";
@@ -76,6 +77,23 @@ const handleLaneRequest = async (message: LaneHostToWorker): Promise<void> => {
       }
       return;
     }
+    case "lane-dir": {
+      // One folder of the lane's working folder for the composer's `@` mention, listed by the lane's runner on each
+      // request, never kept. Only an open lane has a composer. The runner's refusals say which reply code they are.
+      const { laneKey, path } = message.request;
+      if (!isLaneDirPath(path)) { post({ type, id, reply: { ok: false, code: "invalid", error: `No folder path ${JSON.stringify(path)}` } }); return; }
+      try {
+        const lane = (await deps.registry.open()).find((l) => l.key === laneKey);
+        if (!lane) { post({ type, id, reply: { ok: false, code: "not-found", error: `No open lane ${laneKey}` } }); return; }
+        post({ type, id, reply: { ok: true, dir: await deps.ops.dir(lane, path) } });
+      } catch (e) {
+        const error = errText(e);
+        const code = e instanceof LaneOpsError && e.code === "RUNNER_DIR_UNSUPPORTED" ? "unsupported"
+          : error.includes("RUNNER_LANE_DIR_NOT_FOUND") ? "not-found" : error.includes("RUNNER_LANE_DIR_INVALID") ? "invalid" : "unavailable";
+        post({ type, id, reply: { ok: false, code, error } });
+      }
+      return;
+    }
     case "lane-send": {
       // The owner's message from the lane panel, delivered as `dori lane send` delivers the lead's, but typed as the
       // owner wrote it, with no marker and no ack line. Only an open lane gets it; a refusal says why, any other
@@ -131,7 +149,7 @@ self.addEventListener("message", (event: MessageEvent<HostToWorker | LaneHostToW
   // The Toodo web app's scheduled-jobs panel, relayed by the host: applied to sources.json, which the next pass reads.
   else if (message.type === "schedules") void configured.then((config) => { post({ type: "schedules", id: message.id, reply: handleScheduleRequest(config.stateDir, config.displayTimeZone, message.request, Date.now()) }); });
   else if (message.type === "manual-start" || message.type === "manual-discard" || message.type === "manual-end" || message.type === "lane-terminal" || message.type === "lane-conversation"
-    || message.type === "lane-send" || message.type === "lane-answer") {
+    || message.type === "lane-dir" || message.type === "lane-send" || message.type === "lane-answer") {
     void handleLaneRequest(message);
   }
   else if (message.type === "server-update") void handleServerUpdate(message.id, message.request);

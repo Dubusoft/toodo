@@ -251,6 +251,7 @@ export const fakeLaneOps = (w: World): LaneOps => {
     worktreeJob: (lane) => async (_argv, opts) => { record("worktreeJob", lane.key, { cwd: opts?.cwd }); down(runnerOf(lane)); return { code: 0, out: "", err: "" }; },
     dag: async (lane) => { record("dag", lane.key, {}); down(runnerOf(lane)); return undefined; },
     conversation: async (lane) => { record("conversation", lane.key, {}); down(runnerOf(lane)); return { entries: [], more: false, state: null }; },
+    dir: async (lane, path) => { record("dir", lane.key, { path }); down(runnerOf(lane)); return { entries: [], more: false }; },
     answer: async (lane, answer) => {
       record("answer", lane.key, answer); down(runnerOf(lane));
       if (w.answer instanceof LaneOpsError) throw w.answer;

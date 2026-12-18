@@ -1,7 +1,9 @@
 import { existsSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir, platform } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
+
+import { isLaneDirPath, LANE_DIR_MAX_ENTRIES, type LaneDirEntry } from "../../../../../../src/lib/lane-conversation.ts";
 
 import { omoSessionsDir } from "../config.ts";
 import { isRecord } from "../guards.ts";
@@ -248,6 +250,60 @@ export const queryLaneConversation = async (
   };
 };
 
+/** The limit of the `git check-ignore` a folder listing runs; it answers in well under a second. */
+export const LANE_DIR_GIT_TIMEOUT_MS = 5_000;
+
+/**
+ * `q.lane.dir`: folder `path` of lane `key`'s working folder (its record's cwd), listed on this host for the composer's
+ * `@` mention, folders first, then by name, at most LANE_DIR_MAX_ENTRIES. Hidden entries (a name that starts with `.`)
+ * and what git ignores there are left out; where git cannot say (no repository), every other entry stays. A symbolic
+ * link is listed only when it leads inside the working folder, as a folder or a file by what it leads to. A bad key or
+ * path is refused, a path that names no folder inside the working folder (through a link too) is
+ * RUNNER_LANE_DIR_NOT_FOUND, and a lane without a working folder here throws an error saying why.
+ */
+export const queryLaneDir = async (deps: Pick<QueryDeps, "run" | "lane">, body: Body<"q.lane.dir">): Promise<QueryResults["q.lane.dir"]> => {
+  if (!LANE_KEY.test(body.key)) throw new Error(`RUNNER_LANE_KEY_INVALID ${JSON.stringify(body.key)}`);
+  if (!isLaneDirPath(body.path)) throw new Error(`RUNNER_LANE_DIR_INVALID ${JSON.stringify(body.path)}`);
+  const record = deps.lane(body.key);
+  if (!record?.cwd) throw new Error(`RUNNER_LANE_DIR ${body.key} ${!record ? "is not a lane this runner holds" : "has no working folder"}`);
+  let root: string;
+  try {
+    root = await realpath(record.cwd);
+  } catch {
+    throw new Error(`RUNNER_LANE_DIR ${body.key} has no working folder at ${record.cwd} any more`);
+  }
+  const inside = (path: string): boolean => {
+    const rel = relative(root, path);
+    return rel === "" || (!isAbsolute(rel) && rel.split(sep)[0] !== "..");
+  };
+  const notFound = new Error(`RUNNER_LANE_DIR_NOT_FOUND ${body.key} ${JSON.stringify(body.path)} is no folder of the working folder`);
+  const target = await realpath(join(root, body.path)).catch(() => undefined);
+  if (target === undefined || !inside(target) || !(await stat(target).then((s) => s.isDirectory(), () => false))) throw notFound;
+  // Each entry with the name git is asked about: a folder's ends in `/` so a folder-only pattern (`dist/`) matches it;
+  // a link's never does, as git does not follow it.
+  const found: { readonly entry: LaneDirEntry; readonly asked: string }[] = [];
+  for (const dirent of await readdir(target, { withFileTypes: true })) {
+    const name = dirent.name;
+    if (name.startsWith(".")) continue;
+    if (dirent.isDirectory()) found.push({ entry: { name, dir: true }, asked: `${name}/` });
+    else if (dirent.isFile()) found.push({ entry: { name }, asked: name });
+    else if (dirent.isSymbolicLink()) {
+      const to = await realpath(join(target, name)).then((real) => (inside(real) ? stat(real) : undefined)).catch(() => undefined);
+      if (to?.isDirectory()) found.push({ entry: { name, dir: true }, asked: name });
+      else if (to?.isFile()) found.push({ entry: { name }, asked: name });
+    }
+  }
+  // Exit 0: some names are ignored, listed NUL-separated; 1: none is. Anything else (no repository, a failure) keeps
+  // them all.
+  const ran = found.length === 0 ? undefined : await deps.run(["git", "-C", target, "check-ignore", "--stdin", "-z"], {
+    stdin: found.map((f) => `${f.asked}\0`).join(""), timeoutMs: LANE_DIR_GIT_TIMEOUT_MS,
+  });
+  const ignored = new Set(ran?.code === 0 ? ran.out.split("\0") : []);
+  const entries = found.filter((f) => !ignored.has(f.asked)).map((f) => f.entry)
+    .sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name, "en") : a.dir ? -1 : 1));
+  return { entries: entries.slice(0, LANE_DIR_MAX_ENTRIES), more: entries.length > LANE_DIR_MAX_ENTRIES };
+};
+
 /**
  * `q.lane.web-terminal`: lane `key`'s launch generation and live hc terminal (`currentPane`: the record's hc instance and
  * terminal identity), for any lane this runner started (a web-manual lane, or one the owner takes over). Only a successful hc list proving the recorded
@@ -315,6 +371,7 @@ export const answerQuery = async (deps: QueryDeps, query: AnySupervisorControl):
       }
       case "q.lane.dag": return queryLaneDag(deps, body as Body<"q.lane.dag">);
       case "q.lane.conversation": return queryLaneConversation(deps, body as Body<"q.lane.conversation">);
+      case "q.lane.dir": return queryLaneDir(deps, body as Body<"q.lane.dir">);
       case "q.panes": return queryPanes(deps);
       case "q.screen": return queryScreen(deps, body as Body<"q.screen">);
       case "q.process": return queryProcess(deps, body as Body<"q.process">);

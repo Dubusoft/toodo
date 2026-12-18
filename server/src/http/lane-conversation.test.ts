@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 
 import {
   type LaneAnswerReply, type LaneAnswerRequest, laneAnswerPath, LANE_SEND_TEXT_MAX, type LaneConversation, type LaneConversationReply, type LaneConversationRequest, laneMessagesPath,
-  type LaneSendReply, type LaneSendRequest,
+  type LaneDirReply, type LaneDirRequest, type LaneSendReply, type LaneSendRequest,
 } from "../../../src/lib/lane-conversation.ts";
 import { AGENT, signInDevice, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
 import type { LaneBridge } from "./lane-terminal.ts";
@@ -10,18 +10,28 @@ import type { LaneBridge } from "./lane-terminal.ts";
 let servers: TestServer[] = [];
 
 /** A bridge whose terminal and lifecycle calls are never made: only the conversation, the send and the answer reply. */
-function bridge(conversation: LaneBridge["conversation"], send: LaneBridge["send"], answer: LaneBridge["answer"]): LaneBridge {
+function bridge(
+  conversation: LaneBridge["conversation"],
+  send: LaneBridge["send"],
+  answer: LaneBridge["answer"],
+  dir: LaneBridge["dir"],
+): LaneBridge {
   const unused = () => Promise.reject(new Error("not used by the conversation routes"));
-  return { stage: unused, discard: unused, end: unused, terminal: unused, onEnded: () => () => {}, onOutput: () => () => {}, conversation, send, answer };
+  return { stage: unused, discard: unused, end: unused, terminal: unused, onEnded: () => () => {}, onOutput: () => () => {}, conversation, dir, send, answer };
 }
 
 async function start(
   conversation?: LaneBridge["conversation"],
   send?: LaneBridge["send"],
   answer?: LaneBridge["answer"],
+  dir?: LaneBridge["dir"],
 ): Promise<TestServer> {
   const unused = () => Promise.reject(new Error("not used by this test"));
-  const server = await startTestServer(conversation || send || answer ? { lanes: bridge(conversation ?? unused, send ?? unused, answer ?? unused) } : {});
+  const server = await startTestServer(
+    conversation || send || answer || dir
+      ? { lanes: bridge(conversation ?? unused, send ?? unused, answer ?? unused, dir ?? unused) }
+      : {},
+  );
   servers.push(server);
   return server;
 }
@@ -41,6 +51,69 @@ const conversation: LaneConversation = {
   more: false,
   state: "idle",
 };
+
+describe("lane folder", () => {
+  const DIR = "/api/supervisor/lanes/ap-2730-1/dir";
+  const dir = { entries: [{ name: "src", dir: true as const }, { name: "README.md" }], more: false };
+
+  test("relays one folder to the web token, a read-only device, and a relayed caller", async () => {
+    const seen: LaneDirRequest[] = [];
+    const server = await start(undefined, undefined, undefined, async (request) => {
+      seen.push(request);
+      return { ok: true, dir };
+    });
+    const reader = (await signInDevice(server, { label: "Reader", scope: "read" })).body.token as string;
+
+    for (const token of [WEB, reader]) {
+      const answer = await server.fetch("GET", `${DIR}?path=src/lib`, { token });
+      expect(answer.status).toBe(200);
+      expect(answer.headers.get("cache-control")).toBe("no-store");
+      expect(await answer.json()).toEqual({ ok: true, dir });
+    }
+    const relayed = await fetch(`${server.remoteUrl}${DIR}`, { headers: { authorization: `Bearer ${WEB}` } });
+    expect(relayed.status).toBe(200);
+    expect(seen).toEqual([
+      { laneKey: "ap-2730-1", path: "src/lib" },
+      { laneKey: "ap-2730-1", path: "src/lib" },
+      { laneKey: "ap-2730-1", path: "" },
+    ]);
+  });
+
+  test("refuses a path that is no folder path before it reaches the runner", async () => {
+    let asked = 0;
+    const server = await start(undefined, undefined, undefined, async () => { asked++; return { ok: true, dir }; });
+    for (const path of ["../x", ".git", "a//b", "a/.hidden"]) {
+      const answer = await server.fetch("GET", `${DIR}?path=${encodeURIComponent(path)}`, { token: WEB });
+      expect(answer.status).toBe(400);
+      expect(await answer.json()).toMatchObject({ ok: false, code: "invalid" });
+    }
+    expect(asked).toBe(0);
+  });
+
+  test("answers 404 for a lane that is not open, 503 when the runner cannot read or the supervisor is down", async () => {
+    let reply: LaneDirReply | Error = { ok: false, code: "not-found", error: "no open lane ap-2730-1" };
+    const server = await start(undefined, undefined, undefined, async () => {
+      if (reply instanceof Error) throw reply;
+      return reply;
+    });
+    const ask = async () => {
+      const answer = await server.fetch("GET", DIR, { token: WEB });
+      return { status: answer.status, body: await answer.json() };
+    };
+    expect(await ask()).toEqual({ status: 404, body: reply });
+    reply = { ok: false, code: "unsupported", error: "the lane's runner cannot list folders" };
+    expect(await ask()).toEqual({ status: 503, body: reply });
+    reply = new Error("the supervisor is idle");
+    expect(await ask()).toEqual({ status: 503, body: { ok: false, code: "unavailable", error: "the supervisor is idle" } });
+
+    const without = await start();
+    const answer = await without.fetch("GET", DIR, { token: WEB });
+    expect(answer.status).toBe(503);
+    expect(await answer.json()).toEqual({
+      ok: false, code: "unavailable", error: "the Dori supervisor does not run in this server",
+    });
+  });
+});
 
 describe("lane conversation", () => {
   test("refuses a caller without the web token or a device token", async () => {
