@@ -221,12 +221,39 @@ const deliveryText = (details: Obj | undefined): string | undefined => {
 };
 
 /**
+ * The properties omo's session file keeps on the blocks of a message's content that a live `omo thread read` leaves
+ * out (each tool call block carries a `runtimeItemKey` in the file only). They are bookkeeping, not content, so they
+ * are dropped before an item is compared with a file message.
+ */
+const FILE_ONLY_BLOCK_PROPERTIES: ReadonlySet<string> = new Set(["runtimeItemKey"]);
+
+/** `content` (a message's parsed content) as the string items and file messages are compared by. */
+const comparableContent = (content: unknown): string =>
+  JSON.stringify(Array.isArray(content)
+    ? content.map((block) => {
+      const fields = record(block);
+      if (fields === undefined) return block;
+      return Object.fromEntries(Object.entries(fields).filter(([name]) => !FILE_ONLY_BLOCK_PROPERTIES.has(name)));
+    })
+    : content);
+
+/** The comparison key of a window item: its role and its content as `comparableContent` (raw when not JSON). */
+const itemKey = (item: OmoItem): string => {
+  let content: string;
+  try { content = comparableContent(JSON.parse(item.content)); } catch { content = item.content; }
+  return `${item.role}\0${content}`;
+};
+
+/**
  * The window `items` with the messages delivered to the session (`session_control_delivery` entries of its JSONL file,
  * whose tail is `transcript`) put back as `user` items, each right after the item it follows in the file. The file's
  * messages (user, assistant and toolResult lines, their `content` as JSON) are matched to the window's items to find
- * where the window sits; the newest place that matches wins, since the file may have grown since the read. A delivery
- * after the window's last item is kept, one before its first item is left out. When the window cannot be placed in
- * the file the window is answered as it is.
+ * where the window sits; the newest place that matches wins, since the file may have grown since the read. A live
+ * session's read differs from its file: it also lists the session's other custom messages as `system` items, which
+ * the file's messages do not include, and its tool call blocks lack the file's bookkeeping properties
+ * (`FILE_ONLY_BLOCK_PROPERTIES`). So only the non-system items are placed, compared without those properties; every
+ * item, system ones included, stays in its order. A delivery after the window's last placed item is kept, one before
+ * its first item is left out. When the window cannot be placed in the file the window is answered as it is.
  */
 export const withDeliveries = (items: readonly OmoItem[], transcript: string): readonly OmoItem[] => {
   if (items.length === 0) return items;
@@ -240,7 +267,7 @@ export const withDeliveries = (items: readonly OmoItem[], transcript: string): r
     if (entry?.type === "message") {
       const message = record(entry.message);
       const role = typeof message?.role === "string" ? ITEM_ROLES[message.role] : undefined;
-      if (role !== undefined && message?.content !== undefined) keys.push(`${role}\0${JSON.stringify(message.content)}`);
+      if (role !== undefined && message?.content !== undefined) keys.push(`${role}\0${comparableContent(message.content)}`);
     } else if (entry?.type === "custom_message" && entry.customType === "session_control_delivery") {
       const text = deliveryText(record(entry.details));
       if (text === undefined) continue;
@@ -248,13 +275,15 @@ export const withDeliveries = (items: readonly OmoItem[], transcript: string): r
       after.set(at, [...(after.get(at) ?? []), { role: "user", content: JSON.stringify(text) }]);
     }
   }
-  const window = items.map((item) => `${item.role}\0${item.content}`);
+  const placed = items.filter((item) => item.role !== "system");
+  const window = placed.map(itemKey);
   let start = -1;
   for (let s = keys.length - window.length; s >= 0 && start < 0; s -= 1) {
     if (window.every((key, i) => keys[s + i] === key)) start = s;
   }
   if (start < 0) return items;
-  return items.flatMap((item, i) => [item, ...(after.get(start + i) ?? [])]);
+  let next = 0;
+  return items.flatMap((item) => item.role === "system" ? [item] : [item, ...(after.get(start + next++) ?? [])]);
 };
 
 /**
