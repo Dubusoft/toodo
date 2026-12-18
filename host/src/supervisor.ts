@@ -8,7 +8,7 @@ import {
 import type { MachineJob, MachineReply, MachineRequest } from "../../src/lib/machines.ts";
 import type { ScheduleReply, ScheduleRequest } from "../../src/lib/supervisor-schedules.ts";
 import {
-  HEARTBEAT_INTERVAL_MS, type HostToWorker, type ManualLaneEnded, type ServerUpdateReply, type ServerUpdateRequest, type WorkerToHost,
+  type GitHubSignal, HEARTBEAT_INTERVAL_MS, type HostToWorker, type ManualLaneEnded, type ServerUpdateReply, type ServerUpdateRequest, type WorkerToHost,
 } from "./protocol.ts";
 
 export type WorkerHandle = {
@@ -252,6 +252,16 @@ export class SupervisorHost {
     const reply = await this.#request<ServerUpdateReply>((id) => ({ type: "server-update", id, request }), timeoutMs);
     if (!reply.ok) throw new Error(reply.error);
     return reply;
+  }
+
+  /**
+   * Hands one page of the GitHub event queue to the running Worker, unanswered. False when no Worker runs: the host
+   * then leaves the page unacked, so it comes again once one does.
+   */
+  githubEvents(events: readonly GitHubSignal[]): boolean {
+    if (this.#worker === undefined || this.#state !== "running") return false;
+    this.#worker.post({ type: "github-events", events });
+    return true;
   }
 
   /** Follows the output and end of every attached web terminal lease, as the Worker sends them. */

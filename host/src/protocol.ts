@@ -9,10 +9,17 @@ import type {
   LaneSendReply, LaneSendRequest,
 } from "../../src/lib/lane-conversation.ts";
 import type { MachineJob, MachineReply, MachineRequest } from "../../src/lib/machines.ts";
+import type { GitHubEvent } from "../../src/lib/remote-access.ts";
 import type { ScheduleReply, ScheduleRequest } from "../../src/lib/supervisor-schedules.ts";
 
 /** How often the Worker reports that its event loop still runs. */
 export const HEARTBEAT_INTERVAL_MS = 30_000;
+
+/**
+ * A GitHub change toodo.dev queued for this server, reduced to what says which PR, commit or branch to read again. It is
+ * only a signal: the supervisor reads GitHub itself before acting, so a lost or forged one only delays a reaction.
+ */
+export type GitHubSignal = Pick<GitHubEvent, "event" | "repo" | "number" | "headSha" | "ref">;
 
 /** The server's own update, read or started from the app: `status` reads it, `start` starts the supervisor's update now. */
 export type ServerUpdateRequest = { readonly op: "status" } | { readonly op: "start" };
@@ -23,10 +30,12 @@ export type ServerUpdateReply =
 
 /**
  * Host to Worker: shut down and post `stopped` once done; or apply a scheduled-jobs, machines, manual-lane or web terminal
- * request and answer with its `id`.
+ * request and answer with its `id`. `github-events` is unanswered: one page of the GitHub event queue the host read, sent
+ * after every successful read, an empty one included, so the Worker also learns that the queue is being followed.
  */
 export type HostToWorker =
   | { readonly type: "stop" }
+  | { readonly type: "github-events"; readonly events: readonly GitHubSignal[] }
   | { readonly type: "schedules"; readonly id: number; readonly request: ScheduleRequest }
   | { readonly type: "machines"; readonly id: number; readonly request: MachineRequest }
   | { readonly type: "server-update"; readonly id: number; readonly request: ServerUpdateRequest }

@@ -89,6 +89,20 @@ describe("SupervisorHost", () => {
     expect(await answer).toEqual({ ok: true, jobs: [], timeZone: { name: "Asia/Seoul", label: "KST" } });
   });
 
+  test("hands GitHub event pages to the Worker only while it runs", () => {
+    const { host, latest } = setup();
+    const events = [{ event: "pull_request", repo: "acme/app", number: 7, headSha: "abc", ref: null }];
+    expect(host.githubEvents(events)).toBe(false);
+    host.start();
+    expect(host.githubEvents(events)).toBe(false);
+    latest().events.message({ type: "ready" });
+    expect(host.githubEvents(events)).toBe(true);
+    expect(host.githubEvents([])).toBe(true);
+    expect(latest().posted).toEqual([{ type: "github-events", events }, { type: "github-events", events: [] }]);
+    latest().events.exit(1);
+    expect(host.githubEvents(events)).toBe(false);
+  });
+
   test("relays a machines request beside a scheduled-jobs one, each answer to its own request, and hands on the jobs the Worker sends", async () => {
     const { host, latest } = setup();
     const jobs: unknown[] = [];

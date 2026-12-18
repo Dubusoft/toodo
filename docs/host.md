@@ -49,6 +49,13 @@ in a new data directory.
   start that toodo.dev or the network fails (an outage, a `5xx`) logs `REMOTE_ACCESS_RETRY`
   and is tried again, from 5 s up to every 5 minutes, until toodo.dev answers; once it is
   back on, the relay uplink dials again at once.
+- While the machine is signed in to toodo.dev (remote access on or off) and the supervisor
+  is not off, the host reads the account's GitHub event queue there every 30 seconds
+  (`host/src/github-feed.ts`) and hands each page to the supervisor Worker as signals of
+  which pull request, commit, or branch to read again; it acks a page once the Worker took
+  it. The supervisor still reads GitHub itself before acting, so a lost event only delays a
+  reaction. A machine that is not the account's server gets `403` and reads again after 30
+  minutes; the journal shows one `HOST_GITHUB_EVENTS` line per change of state.
 
 The journal (`journalctl --user -u toodo.service`) shows `HOST_LISTENING`, the core's
 `toodo-server ... listening on` line, `SUPERVISOR_ENV <n> entries from ~/.toodo/env`,
