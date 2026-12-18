@@ -191,25 +191,27 @@ const toolLooks: Record<ToolStatus, { readonly icon: LucideIcon; readonly tone: 
   "no-result": { icon: CircleDashed, tone: toneText.neutral },
 };
 
-// A tool call on the message column, and the row that heads it. Unlike the lane's and the owner's words, which show in
-// bubbles in the text's own colour, a call is a muted line of small text on a rule down its left edge, so that a run
-// of calls reads as one strip of work beside the conversation; its output unfolds under it in a box of its own.
-const toolCard = "min-w-0 border-s-2";
-const toolHeader = "flex min-w-0 items-center gap-1.5 px-2 py-1 text-xs text-muted-foreground";
+// The row of a tool call on the message column, which heads the call's output. As in the terminal, a call is one
+// compact line of muted small text with no box or rule of its own, so that the agent's words read as the conversation
+// and its calls as the quiet work between them. The row reaches past the column's edges by its own padding, so that
+// its icon lines up with the start of the agent's text while a tint on the row runs wider.
+const toolHeader = "-mx-2 flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground";
 
 /**
- * One tool call of the lane's agent as a card: a header with its status's icon, the tool's name, the call's one line
- * (`title`) when the runner sent one, and the status's name, and the call's output folded under the header in
- * monospace, marked when it was cut. As in the terminal, a title is the header's main text, cut to one line, and the
- * name a muted label before it; the two share the room the header leaves them, so that a long name leaves a long title
- * at least half of it, on a phone too. Without a title, the name is the main text. Until its result comes, a call
+ * One tool call of the lane's agent as one compact row, as the terminal lists the calls: its status's icon, the
+ * tool's name, the call's one line (`title`) when the runner sent one, and the status's name, with the call's output
+ * folded under the row in monospace, marked when it was cut. As in the terminal, a title is the row's main text, cut
+ * to one line, and the name a monospace label before it; the two share the room the row leaves them, so that a long
+ * name leaves a long title at least half of it, on a phone too. Without a title, the name is the main text. A call
+ * that is done says so only to a screen reader, as most are; the others say how they ended at the row's end, and a
+ * failed one's row and output take the destructive tint, so that it shows at a glance. Until its result comes, a call
  * shows what it wrote so far (`progress`) in place of its output. A call without output, or with empty output, is the
- * header alone, as is a running one that wrote nothing yet. A running call's card shows open, and folds by itself once
- * the call ends; a card the owner opened or closed stays as they left it. While the call runs, its output shows in a
- * box of fixed height, the same on a phone, with a scroll of its own that keeps the newest line in view as it comes;
- * scrolled up by the owner, the box stays where they put it until they scroll back to its end. Once the call ended, an
- * opened card's output runs at its full length, wrapped, in the conversation's own scroll; the runner caps a long one
- * and marks it cut. It is memoized like `Entry`, and the conversation decides its status.
+ * row alone, as is a running one that wrote nothing yet. A running call shows open, and folds by itself once the call
+ * ends; a call the owner opened or closed stays as they left it. While the call runs, its output shows in a box of
+ * fixed height, the same on a phone, with a scroll of its own that keeps the newest line in view as it comes; scrolled
+ * up by the owner, the box stays where they put it until they scroll back to its end. Once the call ended, an opened
+ * call's output runs at its full length, wrapped, in the conversation's own scroll; the runner caps a long one and
+ * marks it cut. It is memoized like `Entry`, and the conversation decides its status.
  */
 const ToolCall = memo(function ToolCall({
   name,
@@ -227,7 +229,7 @@ const ToolCall = memo(function ToolCall({
   status: ToolStatus;
 }) {
   const t = useMessages().details.lane.conversation;
-  // The owner's choice once they opened (`true`) or closed the card; until then it is open while the call runs.
+  // The owner's choice once they opened (`true`) or closed the call; until then it is open while the call runs.
   const [userOpen, setUserOpen] = useState<boolean | null>(null);
   const running = status === "running";
   const open = userOpen ?? running;
@@ -248,7 +250,7 @@ const ToolCall = memo(function ToolCall({
     if (element !== null && running && following.current) element.scrollTop = element.scrollHeight;
   }, [body, running, open]);
   const label = (
-    <span title={name} className={cn("min-w-0 truncate font-mono", title && "text-muted-foreground")}>
+    <span title={name} className="min-w-0 truncate font-mono">
       {name}
     </span>
   );
@@ -280,29 +282,32 @@ const ToolCall = memo(function ToolCall({
         </>
       )}
       {" "}
-      <span className={cn("ms-auto shrink-0", tone)}>{statusName}</span>
+      {/* A call that is done stays quiet, as most do: only a screen reader says so. */}
+      <span className={status === "done" ? "sr-only" : cn("ms-auto shrink-0", tone)}>{statusName}</span>
     </>
   );
-  const edge = status === "failed" && "border-destructive/60";
-  // A ghost bubble the message column wide lines the call up with the bubbles' edges and leaves it the whole width.
+  // A failed call's row and output take the destructive tint, so that it stands out among the quiet calls.
+  const failed = status === "failed";
+  // Ghost bubbles the message column wide line the agent's text and its tool calls up with the column's text.
   return (
     <ChatMessage sender="assistant">
       <ChatMessageBubble variant="ghost" width="100%">
         {foldable ? (
           <details
             open={open}
-            // The browser opens a folded card itself to show a match of find in page: the owner opened it.
+            // The browser opens a folded call itself to show a match of find in page: the owner opened it.
             onToggle={(event) => {
               if (event.currentTarget.open !== open) setUserOpen(event.currentTarget.open);
             }}
-            className={cn("group", toolCard, edge)}
+            className="group min-w-0"
           >
             <summary
               className={cn(
                 toolHeader,
-                "cursor-pointer list-none rounded-e-md hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden",
+                "cursor-pointer list-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden",
+                failed ? "bg-destructive/10 hover:bg-destructive/15" : "hover:bg-muted",
               )}
-              // A click opens or closes the card through `open` rather than by itself, so that the two never disagree.
+              // A click opens or closes the call through `open` rather than by itself, so that the two never disagree.
               onClick={(event) => {
                 event.preventDefault();
                 // Opened again, a running call's box shows its newest line, wherever it was left.
@@ -319,17 +324,19 @@ const ToolCall = memo(function ToolCall({
                 following.current = element.scrollHeight - element.scrollTop - element.clientHeight < NEAR_END_PX;
               }}
               className={cn(
-                "ms-2 rounded-md bg-muted px-2 py-1.5 font-mono text-xs whitespace-pre-wrap wrap-anywhere",
+                // The box starts under the tool's name, past the icon.
+                "ms-5 mt-0.5 rounded-md px-2 py-1.5 font-mono text-xs whitespace-pre-wrap wrap-anywhere",
+                failed ? "bg-destructive/10" : "bg-muted",
                 // A running call's output scrolls in its own box rather than growing the conversation.
                 running && "max-h-48 overflow-y-auto",
               )}
             >
               {body}
             </pre>
-            {truncated && <p className="ms-2 px-2 py-1 text-xs text-muted-foreground">{t.outputTruncated}</p>}
+            {truncated && <p className="ms-5 px-2 py-1 text-xs text-muted-foreground">{t.outputTruncated}</p>}
           </details>
         ) : (
-          <p className={cn(toolCard, toolHeader, edge)}>{header}</p>
+          <p className={cn(toolHeader, failed && "bg-destructive/10")}>{header}</p>
         )}
       </ChatMessageBubble>
     </ChatMessage>
@@ -337,10 +344,10 @@ const ToolCall = memo(function ToolCall({
 });
 
 /**
- * One message of the conversation: the owner's or its agent's text, each in a bubble of its own in the text's own
- * colour, so that they stand apart from the muted tool calls between them. The session calls the supervisor a user
- * too, so what it types, marked `[LEAD]` or `[dori]`, folds into a muted system line instead of an owner's bubble. It
- * is memoized, so a read that left the message as it was neither renders it nor parses its Markdown again.
+ * One message of the conversation: the owner's, in a bubble, or its agent's text, across the column without one. The
+ * session calls the supervisor a user too, so what it types, marked `[LEAD]` or `[dori]`, folds into a muted system
+ * line instead of an owner's bubble. It is memoized, so a read that left the message as it was neither renders it nor
+ * parses its Markdown again.
  */
 const Entry = memo(function Entry({
   entry,
@@ -354,7 +361,7 @@ const Entry = memo(function Entry({
     return (
       <ChatMessage sender="assistant">
         <ChatMessageBubble variant="ghost" width="100%">
-          <details className="px-2 py-1 text-xs text-muted-foreground">
+          <details className="-mx-2 px-2 py-1 text-xs text-muted-foreground">
             <summary className="cursor-pointer">{t.systemMessage}</summary>
             {plain}
             {cut}
@@ -373,7 +380,7 @@ const Entry = memo(function Entry({
     </ChatMessage>
   ) : (
     <ChatMessage sender="assistant">
-      <ChatMessageBubble metadata={cut}>
+      <ChatMessageBubble variant="ghost" width="100%" metadata={cut}>
         <Suspense fallback={plain}>
           <Markdown source={entry.text} className="text-inherit" />
         </Suspense>
@@ -382,14 +389,12 @@ const Entry = memo(function Entry({
   );
 });
 
-/**
- * The assistant message the lane's agent is writing now, as far as it came, in the bubble its entry takes once it ends.
- */
+/** The assistant message the lane's agent is writing now, as far as it came; replaced by its entry once it ends. */
 function LiveMessage({ text }: { text: string }) {
   const plain = <span className="whitespace-pre-wrap break-words-keep">{text}</span>;
   return (
     <ChatMessage sender="assistant">
-      <ChatMessageBubble>
+      <ChatMessageBubble variant="ghost" width="100%">
         <div aria-live="polite" aria-busy>
           <Suspense fallback={plain}>
             <Markdown source={text} className="text-inherit" />
@@ -402,9 +407,8 @@ function LiveMessage({ text }: { text: string }) {
 
 /**
  * A muted line of small text after `icon` that says something of the lane's agent and is no message or call of its
- * own. It is laid out as a tool call's header is, in a ghost bubble the message column wide, so that its icon lines up
- * with those of the calls, but without the rule down a call's edge. `role` is that of a line that says what happens
- * now.
+ * own. It is laid out as a tool call's row is, in a ghost bubble the message column wide, so that its icon lines up
+ * with those of the calls. `role` is that of a line that says what happens now.
  */
 function MutedLine({
   icon: Icon,
@@ -420,7 +424,7 @@ function MutedLine({
   return (
     <ChatMessage sender="assistant">
       <ChatMessageBubble variant="ghost" width="100%">
-        <p role={role} className={cn(toolHeader, "border-s-2 border-transparent")}>
+        <p role={role} className={toolHeader}>
           <Icon aria-hidden className={cn("size-3.5 shrink-0", iconClassName)} />
           {children}
         </p>
@@ -454,7 +458,7 @@ export function thinkingDuration(ms: number): string {
 
 /**
  * How long the lane's agent thought before a message of its, `ms`, as the terminal says it: a muted line rather than a
- * bubble, as it holds nothing of what the agent thought, which the runner never sends.
+ * message, as it holds nothing of what the agent thought, which the runner never sends.
  */
 function Thought({ ms }: { ms: number }) {
   const t = useMessages().details.lane.conversation;
@@ -1055,12 +1059,13 @@ type OpenLane = {
 };
 
 /**
- * Lane `laneKey`'s conversation, and a composer to message the lane (`Composer`): the owner's messages as
- * bubbles on the right, its agent's text as Markdown on the left, and each tool call its agent made as a card with the
- * call's one line (`title`) when the runner sent one, as the terminal shows it, saying whether the call runs, is done,
- * failed, or got no result, whose output unfolds under it. A call runs while its result has not come, the session
- * works, and no message came after it; its card shows open with what the call wrote so far, and folds once the call
- * ends (`ToolCall`). Only a runner that watches the session live says that a call failed: read otherwise, it shows as
+ * Lane `laneKey`'s conversation, and a composer to message the lane (`Composer`): the owner's messages as bubbles on
+ * the right, its agent's text as Markdown across the column without a bubble, and each tool call its agent
+ * made as one compact, muted row with the call's one line (`title`) when the runner sent one, as the terminal shows
+ * it, saying whether the call runs, failed, or got no result (a call that is done says so only to a screen reader,
+ * and a failed one is tinted), whose output unfolds under it. A call runs while its result has not come, the session
+ * works, and no message came after it; it shows open with what the call wrote so far, and folds once the call ends
+ * (`ToolCall`). Only a runner that watches the session live says that a call failed: read otherwise, it shows as
  * done. How long its agent thought before a message shows as a muted line before the message's text and calls, as the
  * terminal shows it (`Thought`); while it thinks now, which only a runner that watches the session live says
  * (`thinking`), a line after the entries counts how long it has thought so far (`ThinkingLine`). While the session
@@ -1075,8 +1080,8 @@ type OpenLane = {
  * Each window read is merged into what it showed (`mergeEntries`): the entries the window moved past stay, and a new
  * entry shows at its place in the session, even between entries already shown. While it is scrolled to its end it
  * stays there whatever changes its height or its view's: new entries, that line, a running call's output as it grows,
- * a card that folds, or a view that shrinks. Scrolled up, it stays where it is: running calls are the last entries, so
- * a card that folds sits below what shows, unless the view is so near the end that it ends where the entries now do.
+ * a call that folds, or a view that shrinks. Scrolled up, it stays where it is: running calls are the last entries, so
+ * a call that folds sits below what shows, unless the view is so near the end that it ends where the entries now do.
  * A runner that cannot read conversations, or a read that failed, says so in place of the entries, or under the
  * entries already shown. The lane's to-do list, as its agent last showed it, stays pinned under them (`LaneTodos`).
  * A text the owner sent shows as theirs after the entries until the lane's copy of it shows among the entries that were
@@ -1195,7 +1200,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
     const element = scroller.current;
     if (element === null) return;
     // Scrolled to its end, it stays there as the entries change height (an entry comes, a running call's output grows
-    // or its card folds, the message being written grows) or the view shrinks (the to-do list under it unfolds or
+    // or folds, the message being written grows) or the view shrinks (the to-do list under it unfolds or
     // grows, or the composer takes more lines). Observed before the first paint, it opens at its end.
     const observer = new ResizeObserver(() => {
       if (!atEnd.current) return;
