@@ -594,8 +594,9 @@ plugins are `ToodoSecureStorage` (`SecureStoragePlugin.java`: values encrypted w
 key in the Android Keystore, kept out of backups) and `BarcodeScanner`
 (`BarcodeScannerPlugin.java`: Google Play services' code scanner, which needs no camera
 permission; unsupported on a device without Play services). Both apps also provide `ToodoFiles`
-(`FilesPlugin.java`, `FilesPlugin.swift`), which `platform.saveFile` uses for attachments: the web
-view downloads nothing, so the file is kept in the app's cache and opened in the system's viewer for
+(`FilesPlugin.java`, `FilesPlugin.swift`), which `platform.saveFile` uses for attachments, review
+reports, and backups: the web view downloads nothing, so the file is kept in the app's cache and
+opened in the system's viewer for
 its type (Android, through the app's `FileProvider`, or the share sheet when no app views the type)
 or in Quick Look (iOS), whose share button saves it. A release build is signed when
 `TOODO_ANDROID_KEYSTORE_FILE`, `TOODO_ANDROID_KEYSTORE_PASSWORD`, `TOODO_ANDROID_KEY_ALIAS`, and
