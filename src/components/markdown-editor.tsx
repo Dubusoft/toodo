@@ -40,7 +40,8 @@ export function MarkdownEditor({
         <div
           role="region"
           aria-label={copy.previewOf(label)}
-          className="min-h-16 rounded-lg border border-input px-2.5 py-1.5"
+          // As tall as the three-row write box at least, so switching modes does not move what is below.
+          className="min-h-17.5 rounded-lg border border-input px-2.5 py-1.5"
         >
           {value.trim() ? (
             <Suspense fallback={<p className="whitespace-pre-line break-words-keep text-sm text-foreground">{value}</p>}>
