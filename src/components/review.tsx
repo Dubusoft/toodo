@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, Download } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
 import type { ISODateString } from "@astryxdesign/core/Calendar";
@@ -228,15 +228,34 @@ interface Shown {
   now: Timestamp;
 }
 
-export function Review({ onShowTask }: { onShowTask?: (id: TaskId) => void }) {
+/** What the review shows that a caller can keep: the period, the filters, and the open saved review. */
+export interface ReviewView {
+  period: ReviewPeriod;
+  filter: ReviewFilter;
+  snapshotId: ReviewSnapshotId | null;
+}
+
+export function Review({
+  onShowTask,
+  view,
+  onViewChange,
+}: {
+  onShowTask?: (id: TaskId) => void;
+  /** The view to start from, as `onViewChange` last reported it; this week with no filter when null. */
+  view?: ReviewView | null;
+  onViewChange?: (view: ReviewView) => void;
+}) {
   const { m, locale } = useI18n();
-  const [period, setPeriod] = useState<ReviewPeriod>(() => periodContaining("week", formatDate(Date.now() / 1000)));
+  const [period, setPeriod] = useState<ReviewPeriod>(
+    () => view?.period ?? periodContaining("week", formatDate(Date.now() / 1000)),
+  );
   const [notice, setNotice] = useState<((messages: Messages["review"]) => ReactNode) | null>(null);
-  const [filter, setFilter] = useState<ReviewFilter>(noReviewFilter);
+  const [filter, setFilter] = useState<ReviewFilter>(view?.filter ?? noReviewFilter);
   // The task whose edit form a missing-plan mark opened, and the field it focuses.
   const [editingPlan, setEditingPlan] = useState<{ id: TaskId; field: MissingPlanField } | null>(null);
   // The saved review on screen; null for the live review of `period`.
-  const [snapshotId, setSnapshotId] = useState<ReviewSnapshotId | null>(null);
+  const [snapshotId, setSnapshotId] = useState<ReviewSnapshotId | null>(view?.snapshotId ?? null);
+  useEffect(() => onViewChange?.({ period, filter, snapshotId }), [period, filter, snapshotId, onViewChange]);
   // Whether Delete of the saved review on screen asks for confirmation, in place of its button.
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   // Engineering metrics, the time zone, and saved recaps are advanced details, off by default.
