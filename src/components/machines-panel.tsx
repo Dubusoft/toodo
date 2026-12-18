@@ -67,7 +67,9 @@ export function PageLink({ href, label = href.replace(/^https:\/\//, "") }: { hr
  */
 function GitHubProblems({ git, os, machine, t }: { git: MachineGit; os: string | null; machine: string; t: Texts }) {
   const g = t.github;
-  const where = machineHere(machine, t);
+  const here = machineHere(machine, t);
+  // A runner's label breaks after its hyphens rather than inside a word; "this server" keeps the section's rules.
+  const where = here === machine ? <span className="[word-break:normal]">{here}</span> : here;
   const signedOut = git.gh !== null && git.ghAuth !== true;
   if (git.git !== null && git.gh !== null && !signedOut) return null;
   return (

@@ -260,15 +260,23 @@ export function ConfigEntryRow({ entry, text, save: store, readOnlyNote }: {
   useLayoutEffect(() => {
     const element = area.current;
     if (!element) return;
-    const style = getComputedStyle(element);
-    const line = parseFloat(style.lineHeight);
-    if (Number.isNaN(line)) return;
-    // At one row the scroll height is the height the wrapped value needs.
-    const shown = element.rows;
-    element.rows = 1;
-    const needed = Math.ceil((element.scrollHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)) / line);
-    element.rows = shown;
-    setRows(Math.min(12, Math.max(minRows, needed)));
+    const measure = () => {
+      const style = getComputedStyle(element);
+      const line = parseFloat(style.lineHeight);
+      if (Number.isNaN(line)) return;
+      // At one row the scroll height is the height the wrapped value needs. It is a whole number of pixels while a
+      // line need not be, so a quotient a hair above a whole line count is that count.
+      const shown = element.rows;
+      element.rows = 1;
+      const lines = (element.scrollHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)) / line;
+      element.rows = shown;
+      setRows(Math.min(12, Math.max(minRows, Math.ceil(lines - 0.05))));
+    };
+    measure();
+    // A narrower field or a larger text size wraps the value onto more lines.
+    const resized = new ResizeObserver(measure);
+    resized.observe(element);
+    return () => resized.disconnect();
   }, [draft, minRows]);
   const onChange = (value: string) => {
     setDraft(value);
