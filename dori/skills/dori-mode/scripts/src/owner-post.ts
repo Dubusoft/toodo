@@ -472,22 +472,30 @@ export const kindStatusText = (kind: StatusKind, language: string | undefined): 
 export type TaskFinishOutcome = "done" | "not-adopted";
 
 /**
- * The default room's line about a finished task, in Dori's language (Korean or English); `#<id>` stays plain text so
- * the web chat links it to the task.
+ * The default room's line about a finished task, in Dori's language (Korean or English), as the result sentence of
+ * each outcome: `titled` follows `#<id> <title>: ` and `bare` follows `#<id> ` when the task has no title. `#<id>`
+ * stays plain text so the web chat links it to the task.
  */
-const TASK_FINISHED: Readonly<Record<"ko" | "en", Readonly<Record<TaskFinishOutcome, (task: number) => string>>>> = {
-  ko: { done: (task) => `#${task} 작업이 끝났습니다`, "not-adopted": (task) => `#${task} 작업은 채택되지 않고 마무리되었습니다` },
-  en: { done: (task) => `#${task} has been finished`, "not-adopted": (task) => `#${task} was closed without being adopted` },
+const TASK_FINISHED: Readonly<Record<"ko" | "en", Readonly<Record<TaskFinishOutcome, { titled: string; bare: string }>>>> = {
+  ko: {
+    done: { titled: "작업이 끝났습니다.", bare: "작업이 끝났습니다." },
+    "not-adopted": { titled: "채택되지 않고 마무리되었습니다.", bare: "작업은 채택되지 않고 마무리되었습니다." },
+  },
+  en: {
+    done: { titled: "finished.", bare: "has been finished." },
+    "not-adopted": { titled: "closed without being adopted.", bare: "was closed without being adopted." },
+  },
 };
 
 /**
  * The one line telling the owner task `task` was finished with `outcome`, in `language` (Korean when it reads as
- * Korean, else English), with the task's title on one line and clipped to SLOT_MAX when it has one.
+ * Korean, else English): the number and the title (on one line, clipped to SLOT_MAX) first, then the result, as
+ * `#<id> <title>: <result>.`, or `#<id> <result>.` when the task has no title.
  */
 export const taskFinishedText = (task: number, title: string | undefined, outcome: TaskFinishOutcome, language: string | undefined): string => {
-  const head = TASK_FINISHED[factLanguage(language) === "ko" ? "ko" : "en"][outcome](task);
+  const result = TASK_FINISHED[factLanguage(language) === "ko" ? "ko" : "en"][outcome];
   const shown = oneLine(title ?? "", SLOT_MAX);
-  return shown ? `${head}: ${shown}` : head;
+  return shown ? `#${task} ${shown}: ${result.titled}` : `#${task} ${result.bare}`;
 };
 
 /** The status line a published post leaves on its thread: its state sentence's first sentence. */

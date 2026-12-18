@@ -781,18 +781,18 @@ test("the notice goes to the default room in Dori's language with its task key",
     chat: keyed.chat, language: () => "Korean",
     client: { task: async () => ({ title: "Ship the chat notice" }) as Awaited<ReturnType<ToodoClient["task"]>> },
   })(951, "done");
-  expect(keyed.posts).toEqual([[TOODO_DEFAULT_ROOM, "#951 작업이 끝났습니다: Ship the chat notice", [], [], [], false, undefined, "task-finished:951"]]);
+  expect(keyed.posts).toEqual([[TOODO_DEFAULT_ROOM, "#951 Ship the chat notice: 작업이 끝났습니다.", [], [], [], false, undefined, "task-finished:951"]]);
 
   // An older server's chat gets the post without a key.
   const unkeyed = recordingChat(false);
   await taskFinishedNotice({ chat: unkeyed.chat, language: () => "Korean", client: { task: async () => undefined } })(952, "not-adopted");
-  expect(unkeyed.posts.map((p) => [p[1], p[7]])).toEqual([["#952 작업은 채택되지 않고 마무리되었습니다", undefined]]);
+  expect(unkeyed.posts.map((p) => [p[1], p[7]])).toEqual([["#952 작업은 채택되지 않고 마무리되었습니다.", undefined]]);
 
   // The title does not read back: the number alone, in English while Dori's language is English.
   const unread = recordingChat(true);
   const fail = async (): Promise<never> => { throw new ToodoUnreadable("toodo-server is down"); };
   await taskFinishedNotice({ chat: unread.chat, language: () => "English", client: { task: fail } })(953, "done");
-  expect(unread.posts.map((p) => p[1])).toEqual(["#953 has been finished"]);
+  expect(unread.posts.map((p) => p[1])).toEqual(["#953 has been finished."]);
 });
 
 test("needsRealDevice matches criteria asking for a real device or screen and nothing else", () => {
