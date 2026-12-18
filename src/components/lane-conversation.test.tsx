@@ -794,6 +794,71 @@ describe("LaneConversation", () => {
     expect(conversation).toHaveTextContent(/grep.*Thought: 3\.4s.*bash/);
   });
 
+  it("keeps the agent's thinking in its own place before the message it writes, until the message's entries replace both", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    const thought: LaneConversationEntry = { kind: "thinking", id: "h1", ms: 3_400 };
+    const written: LaneConversationEntry = { kind: "assistant", id: "a2", text: "Writing the tab now." };
+    /** A window read once the agent no longer thinks, `liveThought` in, with the text written so far, `live`. */
+    const frozen = (version: number, live: string | undefined, ...entries: LaneConversationEntry[]): LaneConversationReply => ({
+      ok: true,
+      conversation: { version, ...(live === undefined ? {} : { live }), liveThought: 3_400, entries, more: false, state: "running" },
+    });
+    const replies: ((reply: LaneConversationReply) => void)[] = [];
+    const next = () => new Promise<LaneConversationReply>((resolve) => replies.push(resolve));
+    serveStream(thinkingWindow(3, 1_200, brief), next(), next(), next(), next(), next());
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(await within(conversation).findByRole("timer")).toHaveTextContent(t.thinking("1.2s"));
+    const once = (text: string) => expect(within(conversation).getAllByText(text)).toHaveLength(1);
+    /** Answers read `index` a second on, as each answer starts the next read once it is newer than the last. */
+    const answer = async (index: number, reply: LaneConversationReply) => {
+      await act(() => vi.advanceTimersByTimeAsync(1_000));
+      await act(async () => replies[index](reply));
+    };
+
+    // It no longer thinks and writes nothing yet: how long it thought shows in the line's place, and stays still.
+    await answer(0, frozen(4, undefined, brief));
+    expect(await within(conversation).findByText(t.thought("3.4s"))).toBeVisible();
+    expect(within(conversation).queryByRole("timer")).toBeNull();
+    expect(within(conversation).queryByText(t.working)).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    once(t.thought("3.4s"));
+
+    // Its message comes under it as it is written.
+    for (const [index, live] of [[1, "Writing the"], [2, "Writing the tab"]] as const) {
+      await answer(index, frozen(4 + index, live, brief));
+      expect(await within(conversation).findByText(live)).toBeVisible();
+      once(t.thought("3.4s"));
+      expect(conversation).toHaveTextContent(new RegExp(`Add the Conversation tab\\..*Thought: 3\\.4s.*${live}$`));
+    }
+
+    // Its entries replace both at once, in the same order.
+    await answer(3, streamed(7, undefined, brief, thought, written));
+    expect(await within(conversation).findByText(written.text)).toBeVisible();
+    once(t.thought("3.4s"));
+    expect(within(conversation).queryByText("Writing the tab")).toBeNull();
+    expect(conversation).toHaveTextContent(/Add the Conversation tab\..*Thought: 3\.4s.*Writing the tab now\./);
+
+    // The next message, which did not think, carries none of it.
+    await answer(4, streamed(8, "Done.", brief, thought, written));
+    expect(await within(conversation).findByText("Done.")).toBeVisible();
+    once(t.thought("3.4s"));
+    expect(conversation).toHaveTextContent(/Thought: 3\.4s.*Writing the tab now\.Done\.$/);
+    expect(within(conversation).queryByText(t.working)).toBeNull();
+  });
+
+  it("shows how long the agent thought before the message it writes from a first read that finds it writing", async () => {
+    serveStream({
+      ok: true,
+      conversation: { version: 3, live: "Writing the tab", liveThought: 20, entries: [], more: false, state: "running" },
+    });
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(await within(conversation).findByText("Writing the tab")).toBeVisible();
+    expect(conversation).toHaveTextContent(/^Thought: 20msWriting the tab$/);
+    expect(within(conversation).queryByRole("timer")).toBeNull();
+  });
+
   it("says nothing of the agent thinking in a closed lane's conversation or once a read failed", async () => {
     serve(thinkingWindow(3, 1_200, brief, plan));
     const first = renderClosedConversation();

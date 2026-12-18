@@ -12,6 +12,7 @@ import { acceptRunners, drainRunnerAdmin, loadIdentity, type ObservedLane, queue
 import {
   decodeFrame, encodeFrame, LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_STREAM_FEATURE, LANE_PROMPT_ANSWER_FEATURE, MAX_FRAME_BYTES, MIN_PROTO, PROTO,
   LANE_CONVERSATION_ENTRY_TIME_FEATURE, LANE_CONVERSATION_THINKING_TIME_FEATURE, LANE_CONVERSATION_STATUS_FEATURE, LANE_DIR_FEATURE,
+  LANE_CONVERSATION_LIVE_THOUGHT_FEATURE,
   RUNNER_FEATURES, runnerControl, supervisorControl, validateFrame,
 } from "../src/runner/protocol.ts";
 import type { Timers } from "../src/runner/call.ts";
@@ -297,6 +298,26 @@ test("a session status ask goes only to the live runner that announced it", asyn
   expect(RUNNER_FEATURES).toContain(LANE_CONVERSATION_STATUS_FEATURE);
   const frame = supervisorControl({ runner: "box", gen: 1, epoch: 1 }, "q.lane.conversation", { ...plain, sessionStatus: "yes" as never });
   expect(() => validateFrame(frame, "supervisor")).toThrow("body.sessionStatus");
+});
+
+test("an ask for the time the message being written thought goes only to the live runner that announced it", async () => {
+  const w = silenceWorld();
+  const plain = { key: "lane", qid: "read", thinkingTime: true };
+  const query = { ...plain, liveThought: true };
+  const older = [LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_STREAM_FEATURE, LANE_CONVERSATION_THINKING_TIME_FEATURE];
+  for (const [gen, features, expected] of [[1, RUNNER_FEATURES, query], [2, older, plain]] as const) {
+    const link = await w.link(gen, [...features]);
+    const received: unknown[] = [];
+    link.transport.onLine((line) => received.push(decodeFrame(line, "supervisor").body));
+    expect(w.accept.laneConversationLiveThoughtSupported("box")).toBe(gen === 1);
+    w.accept.control("box", "q.lane.conversation", query);
+    link.pump();
+    expect(received).toEqual([expected]);
+    link.transport.close();
+  }
+  expect(RUNNER_FEATURES).toContain(LANE_CONVERSATION_LIVE_THOUGHT_FEATURE);
+  const frame = supervisorControl({ runner: "box", gen: 1, epoch: 1 }, "q.lane.conversation", { ...plain, liveThought: "yes" as never });
+  expect(() => validateFrame(frame, "supervisor")).toThrow("body.liveThought");
 });
 
 test("a same-gen hello while the old link still looks open is a conflict, and admitted once the silence closed that link", async () => {

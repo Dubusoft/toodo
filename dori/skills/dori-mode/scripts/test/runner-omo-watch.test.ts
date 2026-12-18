@@ -138,7 +138,7 @@ test("a refused binary handshake leaves the reader without a version", async () 
 });
 
 test("a mirrored burst wakes both readers together with only text and message_end clears it", async () => {
-  const t = await terminal();
+  const t = await terminal({ now: () => 50_000 });
   expect(await t.watch.wait("other")).toBeUndefined();
   const initial = await t.watch.wait(id);
   if (!initial) throw new Error("subscription failed");
@@ -147,12 +147,18 @@ test("a mirrored burst wakes both readers together with only text and message_en
   const second = t.watch.wait(id, initial.version);
   send(peer, delta("private", "thinking_delta"), delta("arguments", "toolcall_delta"),
     { ...delta("foreign"), sessionId: "other" }, delta("hel"), delta("lo"));
-  // Text seen mid-turn says the agent works, though no agent_start was observed.
+  // A thinking run whose start was missed starts at its first delta and wakes readers at once, with none of it.
+  const thinking = {
+    version: initial.version + 1, thinking: 0, failed: new Set<string>(), progress: new Map(),
+    activity: { doing: "thinking" as const, step: null },
+  };
+  expect(await Promise.all([first, second])).toEqual([thinking, thinking]);
+  // Text seen mid-turn says the agent works, though no agent_start was observed, and ends the thinking run.
   const next = {
-    version: initial.version + 2, live: "hello", failed: new Set<string>(), progress: new Map(),
+    version: initial.version + 3, live: "hello", liveThought: 0, failed: new Set<string>(), progress: new Map(),
     activity: { doing: "writing" as const, step: null },
   };
-  expect(await Promise.all([first, second])).toEqual([next, next]);
+  expect(await t.watch.wait(id, thinking.version)).toEqual(next);
   const end = t.watch.wait(id, next.version);
   send(peer, { type: "message_end" });
   expect(await end).toEqual({
@@ -256,12 +262,16 @@ test("a thinking run is timed from its start until it, its message or the agent 
   const ended = t.watch.wait(id, thinking.version);
   send(peer, delta("secret thoughts", "thinking_delta"), thinkingEvent("thinking_end"));
   const working = { activity: { doing: "working" as const, step: null } };
-  expect(await ended).toEqual({ version: thinking.version + 1, failed: new Set(), progress: new Map(), ...working });
+  // How long it thought stays with its message once it no longer thinks.
+  expect(await ended).toEqual({
+    version: thinking.version + 1, failed: new Set(), progress: new Map(), liveThought: 1_500, ...working,
+  });
   let version = thinking.version + 1;
   for (const type of ["message_end", "turn_end", "agent_end"]) {
     const start = t.watch.wait(id, version);
     send(peer, thinkingEvent("thinking_start"));
-    expect((await start)?.thinking).toBe(0);
+    // A second run of the same message counts on from the first; the end of a message starts the next at none.
+    expect((await start)?.thinking).toBe(type === "message_end" ? 1_500 : 0);
     const end = t.watch.wait(id, ++version);
     send(peer, { type });
     // The agent works until its end; only agent_end leaves no activity.
@@ -273,6 +283,94 @@ test("a thinking run is timed from its start until it, its message or the agent 
   const stray = t.watch.wait(id, version);
   send(peer, thinkingEvent("thinking_end"), { type: "turn_end" });
   expect((await stray)?.version).toBe(version + 1);
+});
+
+test("a message's thought stays with it as it is written, and its text is handed off from its end until a read holds it", async () => {
+  const alarms = new Map<unknown, number>();
+  const timers: Timers = { set: (fn, ms) => { alarms.set(fn, ms); return fn; }, clear: (key) => alarms.delete(key) };
+  const fire = (delay: number) => {
+    const alarm = [...alarms].find(([, ms]) => ms === delay)?.[0];
+    if (typeof alarm !== "function") throw new Error(`missing deadline ${delay}`);
+    alarms.delete(alarm);
+    alarm();
+  };
+  /** Yields to the event loop until an alarm of `delay` is set, as one is once the terminal's rows arrived. */
+  const armed = async (delay: number) => {
+    for (let turn = 0; ![...alarms.values()].includes(delay); turn++) {
+      if (turn === 1_000) throw new Error(`no deadline ${delay}`);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  let clock = 10_000;
+  const t = await terminal({ timers, now: () => clock });
+  const initial = await t.watch.wait(id);
+  if (!initial) throw new Error("subscription failed");
+  const peer = await t.subscribed;
+  let version = initial.version;
+  const next = async (...rows: object[]) => {
+    const held = t.watch.wait(id, version);
+    send(peer, ...rows);
+    const snapshot = await held;
+    if (!snapshot) throw new Error("subscription lost");
+    version = snapshot.version;
+    return snapshot;
+  };
+  const thinkingEvent = (type: string) => ({ type: "message_update", assistantMessageEvent: { type } });
+
+  // Two runs of one message add up, and once it no longer thinks their sum stays with it.
+  await next(thinkingEvent("thinking_start"));
+  clock += 300;
+  expect(await next(thinkingEvent("thinking_end"))).toMatchObject({ liveThought: 300 });
+  await next(thinkingEvent("thinking_start"));
+  clock += 200;
+  expect((await t.watch.wait(id))?.thinking).toBe(500);
+  const thought = await next(thinkingEvent("thinking_end"));
+  expect(thought.liveThought).toBe(500);
+  expect(thought).not.toHaveProperty("thinking");
+
+  // It stays as the message's text is written, with no thinking going.
+  const writing = t.watch.wait(id, version);
+  send(peer, delta("The answer"));
+  await armed(500);
+  fire(500);
+  const written = await writing;
+  expect(written).toMatchObject({ live: "The answer", liveThought: 500, activity: { doing: "writing" } });
+  expect(written).not.toHaveProperty("thinking");
+  version = written!.version;
+
+  // Its end clears both and hands the message off, waking readers each second until a read holds it.
+  const end = await next({ type: "message_end" });
+  expect(end).not.toHaveProperty("live");
+  expect(end).not.toHaveProperty("liveThought");
+  expect(t.watch.ended(id)).toEqual({ seq: 1, text: "The answer", thought: 500 });
+  const pulse = t.watch.wait(id, end.version);
+  fire(1_000);
+  version = (await pulse)!.version;
+  expect(version).toBe(end.version + 1);
+  t.watch.settle(id, 2);
+  expect(t.watch.ended(id)?.seq).toBe(1);
+  t.watch.settle(id, 1);
+  expect(t.watch.ended(id)).toBeUndefined();
+  expect([...alarms.values()]).not.toContain(1_000);
+
+  // One no read held is let go after ten wakes, and a message that ended with no text hands nothing off.
+  await next(delta("Again"), { type: "message_end" });
+  expect(t.watch.ended(id)).toEqual({ seq: 2, text: "Again" });
+  for (let i = 0; i < 9; i++) fire(1_000);
+  expect(t.watch.ended(id)?.seq).toBe(2);
+  fire(1_000);
+  expect(t.watch.ended(id)).toBeUndefined();
+  version = (await t.watch.wait(id))!.version;
+  await next(thinkingEvent("thinking_start"));
+  await next(thinkingEvent("thinking_end"));
+  await next({ type: "message_end" });
+  expect(t.watch.ended(id)).toBeUndefined();
+
+  // The next message's start lets it go.
+  await next(delta("Third"), { type: "message_end" });
+  expect(t.watch.ended(id)?.text).toBe("Third");
+  await next(thinkingEvent("thinking_start"));
+  expect(t.watch.ended(id)).toBeUndefined();
 });
 
 /** A `get_state` answer as omo 5.1.129's TUI endpoint gives it, trimmed to the fields the status line reads and a few it does not. */
