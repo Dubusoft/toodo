@@ -161,13 +161,20 @@ type WorkspaceItemProps = {
  * the primary colour, so it reads apart from a hovered row. Its "More" button, holding Remove,
  * shows on the selected row, and on another row only while it is hovered or has the focus within
  * (or its menu is open); on a device without hover it always shows, so it never takes taps while
- * invisible. Remove asks for confirmation inline first.
+ * invisible. Remove asks for confirmation inline first; Escape or Back leaves the question and
+ * gives the focus back to the row.
  */
 function WorkspaceItem({ workspace, selected, working, onSelect, children }: WorkspaceItemProps) {
   const m = useMessages();
   const copy = m.app.workspace;
   const deleteWorkspace = useDeleteWorkspace();
   const [confirming, setConfirming] = useState(false);
+  // The question's Back button, which has the focus, goes away with it, so the row takes the focus at once.
+  const rowButton = useRef<HTMLButtonElement>(null);
+  const closeConfirm = () => {
+    setConfirming(false);
+    rowButton.current?.focus();
+  };
   const Icon = selected ? FolderOpen : Folder;
 
   return (
@@ -179,6 +186,7 @@ function WorkspaceItem({ workspace, selected, working, onSelect, children }: Wor
         )}
       >
         <button
+          ref={rowButton}
           type="button"
           aria-current={selected ? "true" : undefined}
           onClick={() => onSelect(workspace.id)}
@@ -205,7 +213,7 @@ function WorkspaceItem({ workspace, selected, working, onSelect, children }: Wor
             label={copy.more(workspace.name)}
             variant="ghost"
             className={cn(
-              "mr-1 shrink-0 group-hover:opacity-100 group-focus-within:opacity-100 aria-expanded:opacity-100 [@media(hover:none)]:opacity-100 max-md:min-h-11 max-md:min-w-11",
+              "mr-1 shrink-0 group-hover:opacity-100 group-focus-within:opacity-100 aria-expanded:opacity-100 [@media(hover:none)]:opacity-100",
               selected ? "opacity-100" : "opacity-0",
             )}
             actions={[
@@ -234,7 +242,7 @@ function WorkspaceItem({ workspace, selected, working, onSelect, children }: Wor
           onKeyDown={(event) => {
             if (event.key === "Escape" && !deleteWorkspace.isPending) {
               event.preventDefault();
-              setConfirming(false);
+              closeConfirm();
             }
           }}
         >
@@ -263,7 +271,7 @@ function WorkspaceItem({ workspace, selected, working, onSelect, children }: Wor
               className="max-md:min-h-11"
               label={m.app.back}
               autoFocus
-              onClick={() => setConfirming(false)}
+              onClick={closeConfirm}
             />
           </div>
         </div>

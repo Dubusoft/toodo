@@ -6,7 +6,6 @@ import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import {
   DropdownMenu,
   DropdownMenuDivider,
-  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
@@ -14,6 +13,7 @@ import {
   type DropdownMenuTriggerProps,
 } from "@astryxdesign/core/DropdownMenu";
 import { Item } from "@astryxdesign/core/Item";
+import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import { Gauge, Languages, LogOut, Settings } from "lucide-react";
 import { useAppLanguageChoice } from "@/components/app-language-setting";
 import { BackupStatusLabel } from "@/components/backup-panel";
@@ -21,7 +21,7 @@ import { useDoriLanguageChoice } from "@/components/dori-config-panel";
 import { Quota } from "@/components/supervisor-status-panel";
 import { useServerDown } from "@/components/task-common";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { useMessages } from "@/lib/i18n";
+import { useI18n, useMessages } from "@/lib/i18n";
 import { useBackupStatus } from "@/lib/queries";
 import { devicesKey } from "@/lib/queries/keys";
 import { listDevices, localizeDeviceLabel, signOutThisDevice } from "@/web/devices";
@@ -58,12 +58,19 @@ function useTriggerRef(menu: (element: HTMLElement | null) => void, caller: Ref<
 
 /** Dori's usage of its AI accounts, the same as Settings > Dori shows, following the supervisor's snapshots while it is shown. */
 function UsageDialog({ onClose }: { onClose: () => void }) {
-  const m = useMessages();
+  const { locale, m } = useI18n();
   const { snapshot, error } = useSupervisorStatus(true);
   const notice = useSupervisorNotice(true);
   const problem = notice?.message ?? (snapshot === null ? error : null);
-  return (
-    <Dialog isOpen onOpenChange={(isOpen) => !isOpen && onClose()} width={560}>
+  const dialog = (
+    // Its close button, the only visible way out, is big enough to tap on a phone. It bleeds 6px above and below,
+    // so the header keeps the height its title is centred in.
+    <Dialog
+      isOpen
+      onOpenChange={(isOpen) => !isOpen && onClose()}
+      width={560}
+      className="max-md:[&_.astryx-dialog-header-end-content_button]:-my-1.5 max-md:[&_.astryx-dialog-header-end-content_button]:min-h-11 max-md:[&_.astryx-dialog-header-end-content_button]:min-w-11"
+    >
       <DialogHeader title={m.app.account.usage} onOpenChange={(isOpen) => !isOpen && onClose()} />
       {/* The dialog keeps to the screen's height, so the accounts scroll inside it rather than run off its foot. */}
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain py-4 text-sm">
@@ -79,6 +86,11 @@ function UsageDialog({ onClose }: { onClose: () => void }) {
         )}
       </div>
     </Dialog>
+  );
+  return (
+    <InternationalizationProvider locale={locale} overrides={{ [locale]: { "@astryx.dialog.close": m.common.close } }}>
+      {dialog}
+    </InternationalizationProvider>
   );
 }
 
@@ -133,6 +145,8 @@ export function AccountMenu({ onOpenSettings, triggerRef }: { onOpenSettings: ()
   const language = useAppLanguageChoice();
   const doriLanguage = useDoriLanguageChoice();
   const serverDown = useServerDown();
+  // Dori's language waits for the App language to be read too: its first change sets the App language when unset.
+  const languagesDisabled = language.value === null || serverDown;
   const [usageOpen, setUsageOpen] = useState(false);
   const [confirmingSignOut, setConfirmingSignOut] = useState(false);
   const signOut = useMutation({ mutationFn: signOutThisDevice, onSuccess: forgetToken });
@@ -141,6 +155,9 @@ export function AccountMenu({ onOpenSettings, triggerRef }: { onOpenSettings: ()
       <DropdownMenu
         placement="above"
         menuWidth={232}
+        // Under a finger its rows are 44px tall, past Astryx's default 300px cap, which would scroll Log out
+        // out of view.
+        menuMaxHeight={480}
         header={
           <div className="flex flex-col gap-2 px-2 pt-2 pb-1 text-xs">
             <div className="flex flex-col">
@@ -156,31 +173,25 @@ export function AccountMenu({ onOpenSettings, triggerRef }: { onOpenSettings: ()
         }
         renderTrigger={(trigger) => <AccountButton trigger={trigger} triggerRef={triggerRef} account={account} />}
       >
-        {/* Both languages in one place: the screens' (App) and the one Dori writes to the owner in. A popup of their own
-            beside the menu on a phone too: drilled in, they would sit under the menu's header, the theme, as if they were its. */}
-        <DropdownMenuSubMenu
-          icon={<Languages />}
-          label={t.language}
-          presentation="flyout"
-          isDisabled={language.value === null || serverDown}
-        >
-          <DropdownMenuGroup title={m.settings.appLanguage}>
-            <DropdownMenuRadioGroup label={m.settings.appLanguage} value={language.value ?? undefined} onChange={language.choose}>
-              {language.options.map((option) => (
-                <DropdownMenuRadioItem key={option.value} value={option.value} label={option.label} />
+        {/* The screens' language (App) and the one Dori writes to the owner in, each a popup of its own beside the
+            menu, on a phone too: drilled in, its choices would sit under the menu's header, the theme, as if they
+            were its. One popup for both ran past the foot of a phone's screen, and moved up over the theme. */}
+        <DropdownMenuSubMenu icon={<Languages />} label={m.settings.appLanguage} presentation="flyout" isDisabled={languagesDisabled}>
+          <DropdownMenuRadioGroup label={m.settings.appLanguage} value={language.value ?? undefined} onChange={language.choose}>
+            {language.options.map((option) => (
+              <DropdownMenuRadioItem key={option.value} value={option.value} label={option.label} />
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuSubMenu>
+        {doriLanguage && (
+          <DropdownMenuSubMenu icon={<Languages />} label={m.settings.doriLanguage} presentation="flyout" isDisabled={languagesDisabled}>
+            <DropdownMenuRadioGroup label={m.settings.doriLanguage} value={doriLanguage.value} onChange={doriLanguage.choose}>
+              {doriLanguage.options.map((option) => (
+                <DropdownMenuRadioItem key={option.value} value={option.value} label={option.label} isDisabled={!doriLanguage.editable} />
               ))}
             </DropdownMenuRadioGroup>
-          </DropdownMenuGroup>
-          {doriLanguage && (
-            <DropdownMenuGroup title={m.settings.doriLanguage}>
-              <DropdownMenuRadioGroup label={m.settings.doriLanguage} value={doriLanguage.value} onChange={doriLanguage.choose}>
-                {doriLanguage.options.map((option) => (
-                  <DropdownMenuRadioItem key={option.value} value={option.value} label={option.label} isDisabled={!doriLanguage.editable} />
-                ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuGroup>
-          )}
-        </DropdownMenuSubMenu>
+          </DropdownMenuSubMenu>
+        )}
         <DropdownMenuItem icon={<Settings />} label={m.settings.title} onClick={onOpenSettings} />
         <DropdownMenuItem icon={<Gauge />} label={t.usage} onClick={() => setUsageOpen(true)} />
         <DropdownMenuDivider />

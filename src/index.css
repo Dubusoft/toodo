@@ -302,14 +302,14 @@
 /*
  * On a phone, small print (meta lines, chips, notes) is read at 14px: in the main pane, in the
  * navigation drawer (the only `<aside>` a phone shows outside main; the others sit inside it or show
- * only from `lg` up) and in the update banner, the one status region fixed over the page
- * (`update-banner.tsx`, rendered outside main). The drawer's 11px print, a working lane's progress
+ * only from `lg` up) and in the update offer, which shows outside main where the app is not
+ * mounted (`update-banner.tsx`). The drawer's 11px print, a working lane's progress
  * line and the working-lane count in `machine-tree.tsx`, is read at 12px: a step below the 14px lane
  * names, and a size the count's pill still holds within its fixed 18px height. Timeline bars and axis
  * labels keep their size, since their layout is measured in pixels.
  */
 @media screen and (width < 48rem) {
-  :is(main, aside, [role="status"].fixed) .text-xs:not(.react-flow__renderer *) {
+  :is(main, aside, [data-update-offer]) .text-xs:not(.react-flow__renderer *) {
     font-size: var(--text-sm);
     line-height: var(--text-sm--line-height);
   }
@@ -350,6 +350,11 @@ dialog[role="alertdialog"] {
 /* The exit confirm mounts already open and Astryx calls showModal() in a passive effect after the first paint, so hide it until it is modal. */
 dialog.exit-confirm:not(:modal) {
   visibility: hidden;
+}
+
+/* The exit confirm is answered by finger (the Android app's back key asks it), so its buttons are 44px tall. */
+dialog.exit-confirm button {
+  min-height: 2.75rem;
 }
 
 /*

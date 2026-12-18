@@ -159,7 +159,8 @@ function MachineFacts({ machine }: { machine: SupervisorMachine | null }) {
     ...(!sample
       ? [t.noSample]
       : [
-          sample.os,
+          // Its operating system by name, or as the runner reported it when this app does not know it.
+          textOf(t.os, sample.os) ?? sample.os,
           sample.load1 === undefined ? undefined : t.load(sample.load1.toFixed(1)),
           sample.memFreePct === undefined ? undefined : t.memoryFree(sample.memFreePct),
           sample.diskFreeGb === undefined ? undefined : t.diskFree(sample.diskFreeGb.toFixed(0)),
@@ -266,7 +267,11 @@ function LaneItem({ lane, taskTitle, viewed, needsAnswer, onShowLane }: {
         aria-current={viewed ? "true" : undefined}
         className={cn(
           "flex w-full min-w-0 flex-col justify-center rounded-md px-2 py-1 text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11",
-          viewed ? "bg-sidebar-primary/10 hover:bg-sidebar-primary/15" : "hover:bg-sidebar-accent",
+          // The lane being viewed is ringed in the accent inside its edge as well as tinted, so it reads apart by more
+          // than a faint colour; the focus ring stays outside it.
+          viewed
+            ? "bg-sidebar-primary/10 inset-ring-1 inset-ring-sidebar-primary hover:bg-sidebar-primary/15"
+            : "hover:bg-sidebar-accent",
         )}
         onClick={() => onShowLane(lane)}
       >
@@ -627,8 +632,8 @@ function RenameMachineDialog({ label, name, custom, onClose }: { label: string; 
  * page was opened on its host and Server otherwise. It follows the Dori status without counting
  * as a status panel, so it makes Dori read no lane screens or quota; on a server Dori never
  * reported to, it is the server. A lane opens its lane view, with its task's details beside it
- * when it has a task. The lane being viewed is tinted like the selected workspace, and stays
- * listed under a folded machine even when it is closed.
+ * when it has a task. The lane being viewed is tinted like the selected workspace and ringed in
+ * the accent, and stays listed under a folded machine even when it is closed.
  */
 export function MachineTree({
   workspaces,

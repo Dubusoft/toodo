@@ -3,6 +3,7 @@ import { DropdownMenu, DropdownMenuItem } from "@astryxdesign/core/DropdownMenu"
 import { Ellipsis } from "lucide-react";
 import { IconButton, type IconButtonProps } from "@/components/button";
 import { useMessages } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
 import { reachability, subscribeReachability } from "@/web/connection";
 
 /** An action offered as a button, or as an item of a "More" menu. */
@@ -26,6 +27,7 @@ export type Action = {
 /**
  * A "More" (`...`) button opening a menu of secondary actions, in the order given; `variant` and `className` style the button.
  * `open` and `onOpenChange` control the menu, for a caller that also opens it from elsewhere, such as a long-press.
+ * On a phone the button is big enough to tap (44px square).
  */
 export function MoreMenu({
   label,
@@ -51,7 +53,7 @@ export function MoreMenu({
       isMenuOpen={open}
       onOpenChange={onOpenChange}
       renderTrigger={(trigger) => (
-        <IconButton {...trigger} label={label} tooltip={m.app.moreActions} size="sm" variant={variant} className={className} icon={<Ellipsis />} />
+        <IconButton {...trigger} label={label} tooltip={m.app.moreActions} size="sm" variant={variant} className={cn("max-md:min-h-11 max-md:min-w-11", className)} icon={<Ellipsis />} />
       )}
     >
       {actions.map((action) => (

@@ -69,7 +69,7 @@ function WebAppVersion() {
       {running !== null && served !== null && served !== running ? (
         <>
           <NewerNotice>{t.newBuild}</NewerNotice>
-          <Button size="sm" variant="secondary" className="self-start" label={reloading ? m.app.update.reloading : t.update} isDisabled={reloading} onClick={reload} />
+          <Button size="sm" variant="secondary" className="self-start max-md:min-h-11" label={reloading ? m.app.update.reloading : t.update} isDisabled={reloading} onClick={reload} />
         </>
       ) : (
         running !== null && <p className="text-muted-foreground">{served === running ? t.latestBuild : t.notChecked}</p>
@@ -149,7 +149,7 @@ function NativeAppVersion({ appUpdate }: { appUpdate: AppUpdate }) {
           <Button
             size="sm"
             variant="secondary"
-            className="self-start"
+            className="self-start max-md:min-h-11"
             label={
               ready === null
                 ? latest !== null

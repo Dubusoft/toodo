@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore, type ReactNode } from "react";
+import { useLayoutEffect, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { readyAppUpdateKey, useReadyAppUpdate } from "@/components/app-version";
@@ -9,24 +9,76 @@ import { cn } from "@/lib/utils";
 import { platform, type AppUpdate } from "@/platform";
 import { dismissNewBuild, newBuild, reloadIntoNewBuild, subscribeNewBuild } from "@/web/build";
 
+/** How many offers the app's page holds in flow (see `UpdateBanner`), and who to tell when that changes. */
+let offersInPage = 0;
+const offersInPageListeners = new Set<() => void>();
+
+function subscribeOffersInPage(listener: () => void) {
+  offersInPageListeners.add(listener);
+  return () => {
+    offersInPageListeners.delete(listener);
+  };
+}
+
+function countOfferInPage(change: number) {
+  offersInPage += change;
+  offersInPageListeners.forEach((listener) => listener());
+}
+
+/**
+ * The offer of the next update, in flow at the top of the page so it never covers it. The app's page holds it at the
+ * top of its main column (`inline`); the copy `main.tsx` renders outside every boundary shows only while no page holds
+ * one: where the app is not mounted, as on its sign-in or when an earlier build failed against a newer server.
+ */
+export function UpdateBanner({ inline = false }: { inline?: boolean }) {
+  useLayoutEffect(() => {
+    if (!inline) return;
+    countOfferInPage(1);
+    return () => countOfferInPage(-1);
+  }, [inline]);
+  const givesWay = useSyncExternalStore(subscribeOffersInPage, () => !inline && offersInPage > 0);
+  return givesWay ? null : <OfferedUpdate inline={inline} />;
+}
+
+/** The desktop app update Later deferred, kept for the page's life however often its offer mounts again. */
+let deferredAppUpdate: string | null = null;
+
 /**
  * Offers one update at a time: the desktop app's own once its shell has it downloaded and ready, else a newer build of
  * the web app. The app's update wins, since restarting into it brings the build its release bundles.
  */
-export function UpdateBanner() {
+function OfferedUpdate({ inline }: { inline: boolean }) {
   const appUpdate = platform.appUpdate;
   const ready = useReadyAppUpdate(appUpdate);
   // Later hides the version on offer for the rest of this page's life; one readied after it is offered again.
-  const [dismissed, setDismissed] = useState<string | null>(null);
+  const [dismissed, setDismissed] = useState(deferredAppUpdate);
   return appUpdate !== undefined && ready !== null && ready !== dismissed ? (
-    <AppUpdateBanner appUpdate={appUpdate} version={ready} onLater={() => setDismissed(ready)} />
+    <AppUpdateBanner
+      appUpdate={appUpdate}
+      version={ready}
+      inline={inline}
+      onLater={() => {
+        deferredAppUpdate = ready;
+        setDismissed(ready);
+      }}
+    />
   ) : (
-    <NewBuildBanner />
+    <NewBuildBanner inline={inline} />
   );
 }
 
+/** Later takes its offer away with the focused button, so the focus moves on to the page the offer sat in. */
+function focusPage(event: MouseEvent<HTMLElement>) {
+  event.currentTarget.closest("main")?.focus();
+}
+
 /** Offers to restart the desktop app into the update its shell downloaded, which installs anyway when Toodo quits. */
-function AppUpdateBanner({ appUpdate, version, onLater }: { appUpdate: AppUpdate; version: string; onLater: () => void }) {
+function AppUpdateBanner({ appUpdate, version, inline, onLater }: {
+  appUpdate: AppUpdate;
+  version: string;
+  inline: boolean;
+  onLater: () => void;
+}) {
   const m = useMessages();
   const t = m.app.appUpdate;
   const queryClient = useQueryClient();
@@ -37,22 +89,34 @@ function AppUpdateBanner({ appUpdate, version, onLater }: { appUpdate: AppUpdate
     onError: (error) => console.error("Toodo: could not restart into the app update", error),
     onSettled: () => queryClient.invalidateQueries({ queryKey: readyAppUpdateKey }),
   });
+  // The spinner of a pending restart shows at full strength, where a disabled button's label would fade.
   return (
-    <UpdateOffer region={t.region} title={t.title(version)} description={t.description}>
+    <UpdateOffer region={t.region} title={t.title(version)} description={t.description} inline={inline}>
       <Button
         size="sm"
         variant="primary"
+        className="max-md:min-h-11"
         label={restart.isPending ? t.restarting : t.restart}
-        isDisabled={restart.isPending}
+        isLoading={restart.isPending}
         onClick={() => restart.mutate()}
       />
-      <Button size="sm" variant="secondary" label={m.app.update.later} isDisabled={restart.isPending} onClick={onLater} />
+      <Button
+        size="sm"
+        variant="secondary"
+        className="max-md:min-h-11"
+        label={m.app.update.later}
+        isDisabled={restart.isPending}
+        onClick={(event) => {
+          focusPage(event);
+          onLater();
+        }}
+      />
     </UpdateOffer>
   );
 }
 
 /** Offers to reload once the server serves a newer build of the web app (see `src/web/build.ts`). */
-function NewBuildBanner() {
+function NewBuildBanner({ inline }: { inline: boolean }) {
   const m = useMessages();
   const build = useSyncExternalStore(subscribeNewBuild, newBuild);
   const [reloading, setReloading] = useState(false);
@@ -66,38 +130,60 @@ function NewBuildBanner() {
   };
 
   return (
-    <UpdateOffer region={m.app.update.region} title={m.app.update.title} description={m.app.update.description}>
+    <UpdateOffer
+      region={m.app.update.region}
+      title={m.app.update.title}
+      description={m.app.update.description}
+      inline={inline}
+    >
       <Button
         size="sm"
         variant="primary"
+        className="max-md:min-h-11"
         label={reloading ? m.app.update.reloading : m.app.reload}
-        isDisabled={reloading}
+        isLoading={reloading}
         onClick={reload}
       />
-      <Button size="sm" variant="secondary" label={m.app.update.later} isDisabled={reloading} onClick={dismissNewBuild} />
+      <Button
+        size="sm"
+        variant="secondary"
+        className="max-md:min-h-11"
+        label={m.app.update.later}
+        isDisabled={reloading}
+        onClick={(event) => {
+          focusPage(event);
+          dismissNewBuild();
+        }}
+      />
     </UpdateOffer>
   );
 }
 
-/** An update on offer, fixed over the top of the page: what it is, beside the buttons that take or defer it. */
+/**
+ * An update on offer: what it is, beside the buttons that take or defer it. In the page it sits above the view;
+ * outside it, at the top of the screen in the column of the app's failure notice, clear of the status bar.
+ */
 function UpdateOffer({
   region,
   title,
   description,
+  inline,
   children,
 }: {
   region: string;
   title: string;
   description: string;
+  inline: boolean;
   children: ReactNode;
 }) {
   return (
     <div
       role="status"
       aria-label={region}
+      data-update-offer
       className={cn(
-        // On a phone it sits below the header (menu button) and under the drawer's z-30 backdrop, so an open drawer covers it.
-        "fixed inset-x-2 top-2 z-50 max-md:top-16 max-md:z-20 mx-auto flex max-w-xl flex-wrap items-center gap-x-3 gap-y-2 rounded-lg p-3 text-sm shadow-md print:hidden",
+        "flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg p-3 text-sm print:hidden",
+        inline ? "mb-4" : "mx-4 mt-[calc(1rem+env(safe-area-inset-top))] md:mx-auto md:max-w-xl",
         tonePanel.info,
       )}
     >

@@ -41,7 +41,22 @@ const menuRow = {
 const menuRowTouch = { base: { minHeight: "2.75rem" } };
 
 /**
- * Every radio circle (the menu radio rows, such as the account menu's Language, and RadioList):
+ * The command palette's highlighted result, the one Enter runs, ringed the way a focused control is. Focus
+ * stays in the search field while the arrow keys move the highlight, so the highlight is the only mark of
+ * where they are, and the Astryx wash alone is about 1.1:1 against the list, under the 3:1 a state needs.
+ * The ring takes the focus outline tokens, drawn inside the row so the scrolling list does not clip it.
+ */
+const paletteItemHighlight = {
+  highlighted: {
+    outlineWidth: "var(--focus-outline-width)",
+    outlineStyle: "var(--focus-outline-style)",
+    outlineColor: "var(--focus-outline-color)",
+    outlineOffset: "calc(-1 * var(--focus-outline-width))",
+  },
+};
+
+/**
+ * Every radio circle (the menu radio rows, such as the account menu's languages, and RadioList):
  * 16px, in proportion to the 13-14px text beside it. The Astryx default (20px small, 24px medium)
  * drew the circle nearly twice the height of its label. The dot keeps its share of the circle.
  * An unchecked circle takes the secondary text colour for its edge: the default border is under
@@ -92,7 +107,7 @@ const switchTrack = { base: { "--color-background-gray": "var(--color-border-gra
 /**
  * A menu radio row's circle before its label under a finger too, where it is under a mouse and
  * where radios conventionally go. Astryx moves it to the row's end on a coarse pointer, so the
- * account menu's Language choices put it on opposite sides on a phone and on a laptop.
+ * account menu's language choices put it on opposite sides on a phone and on a laptop.
  */
 const menuRadioAtStart = { base: { order: "0", marginInlineStart: "0" } };
 
@@ -136,6 +151,7 @@ export const toodoTheme = defineTheme({
     switch: switchTrack,
     "dropdown-menu-item": menuRow,
     "selector-option-row": menuRow,
+    "command-palette-item": paletteItemHighlight,
     "radio-indicator": radioIndicator,
     "dropdown-menu-radio": menuRadioAtStart,
     "layout-header": dialogHeader,
