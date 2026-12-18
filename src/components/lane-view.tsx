@@ -366,19 +366,20 @@ function storeNarrowPanel(panel: LanePanel): void {
 
 /**
  * How wide a lane's view must be, in rem, to set its terminal's panel and its workflow side by side rather than one
- * above the other: 36rem (576px). The Agents page's lane column, the window less the 256px sidebar, the 400px task
- * details beside it and 32px of padding, reaches it from a 1280px window (592px), so desktop windows set the two side
- * by side there, while a details sheet between `md` and `lg`, at most 480px less its padding (448px), keeps them
- * stacked. At it the workflow takes a third of the row (192px) and the conversation the rest, 368px after the gap.
+ * above the other: 36rem (576px), at which the workflow takes a third of the row (192px) and the conversation the
+ * rest, 368px after the gap. The view a task's details open from `lg` up (`TaskWithLane`), the window less the 256px
+ * sidebar, the 480px details docked beside it and 32px of padding, reaches it from a 1344px window, while a details
+ * sheet between `md` and `lg`, at most 480px less its padding (448px), keeps them stacked. The Agents page's lane
+ * view draws no workflow (`workflowElsewhere`), as the page shows it in a tab beside the task's details.
  */
 const SIDE_BY_SIDE_REM = 36;
 
 /**
  * Whether `view`, a lane's view, is at least `SIDE_BY_SIDE_REM` wide. Its own width decides, not the window's: the
- * same window leaves a lane's view more room on the Agents page than beside a task's details, and less in a sheet. It
- * is measured before the view's first paint and again whenever its width changes. Until that first measurement it
- * returns null, so a workflow already loaded does not fit itself to a stacked panel before taking its place beside
- * the conversation.
+ * room a window leaves a lane's view depends on what surrounds it, the sidebar and the task's details beside it or a
+ * details sheet around it. It is measured before the view's first paint and again whenever its width changes. Until
+ * that first measurement it returns null, so a workflow already loaded does not fit itself to a stacked panel before
+ * taking its place beside the conversation.
  */
 function useWideView(view: HTMLElement | null): boolean | null {
   const [wide, setWide] = useState<boolean | null>(null);
@@ -680,6 +681,28 @@ function hasWorkflow(dag: SupervisorLaneDag): boolean {
 }
 
 /**
+ * The workflow `lane` has to draw: its workflow runs and the subagents its omo spawned outside them, once it reported
+ * any of either, whatever its status; `null` before that, and for a read that failed, which shows nothing.
+ */
+export function laneWorkflow(lane: SupervisorLane): SupervisorLaneDag | null {
+  const { dag } = lane;
+  return dag !== undefined && dag !== null && !("error" in dag) && hasWorkflow(dag) ? dag : null;
+}
+
+/**
+ * A lane's workflow, `dag`, drawn as one graph (`LaneDag`), which loads React Flow with the first one shown; filling
+ * (`fill`), it takes the height it is given. Its heading offers to maximize it only inside a lane's view that offers
+ * that (`usePanelControl`): drawn anywhere else, as in the Agents page's Workflow tab, it offers nothing to maximize.
+ */
+export function LaneWorkflow({ dag, fill = false }: { dag: SupervisorLaneDag; fill?: boolean }) {
+  return (
+    <Suspense fallback={null}>
+      <LaneDag dag={dag} fill={fill} />
+    </Suspense>
+  );
+}
+
+/**
  * The terminal panel of an open lane's view: the lane's conversation, where the owner messages the lane, with the
  * task's decisions and requests among its entries (`LaneConversation`, `thread`), or `children`, the lane's terminal,
  * kept for debugging, whichever its view shows (`terminal`).
@@ -764,7 +787,10 @@ function TerminalOrConversation({
  * view's main area, and the workflow on the right in a third of the width, filling it (`LaneDag`'s `fill`). A narrower
  * view stacks them: the workflow keeps its height below the terminal's panel, though the graph's panel of a tall
  * workflow takes at most a share of the view and scrolls the graph itself, and the terminal's panel takes the rest.
- * Without a workflow, the terminal's panel takes all of it.
+ * Without a workflow, the terminal's panel takes all of it. A caller that draws the lane's workflow itself
+ * (`workflowElsewhere`), as the Agents page does in a tab beside the task's details, has the view lay out as a
+ * lane's without one: the terminal's panel takes all of it, with nothing to maximize, and its switch between the
+ * conversation and the terminal sits where a lane without a workflow has it.
  * With a workflow to show beside the terminal, either panel can take the room of both. On a wide window
  * each panel's heading offers to maximize it and to restore both (`PanelControl`: a button at the heading's end, or a
  * double-click on it), and the panel maximized is kept in this browser (`toodo-lane-maximized`). On a narrow window
@@ -782,12 +808,15 @@ export function LaneView({
   snapshot,
   error,
   takeControl = false,
+  workflowElsewhere = false,
   thread,
 }: {
   laneKey: string;
   snapshot: SupervisorStatusSnapshot | null;
   error: string | null;
   takeControl?: boolean;
+  /** Whether the caller draws the lane's workflow itself, so that the view lays out as a lane's without one. */
+  workflowElsewhere?: boolean;
   thread?: ChatThread;
 }) {
   const m = useMessages();
@@ -859,10 +888,8 @@ export function LaneView({
     </p>
   );
   const recentScreen = working && lane.screen !== null && !("error" in lane.screen);
-  // A lane's workflow, its workflow runs and the subagents its omo spawned outside them, once it reported any of either,
-  // whatever its status; a read that failed shows nothing.
-  const dag =
-    lane.dag !== undefined && lane.dag !== null && !("error" in lane.dag) && hasWorkflow(lane.dag) ? lane.dag : null;
+  // The lane's workflow (`laneWorkflow`), unless the caller draws it itself.
+  const dag = workflowElsewhere ? null : laneWorkflow(lane);
   // Beside a workflow the terminal can give up its room or take the workflow's: on a narrow window one panel shows at a
   // time, the one chosen above them, and on a wide one either may be maximized. A wide view on a wide window sets the
   // two side by side.
@@ -1033,9 +1060,7 @@ export function LaneView({
                 alone === "workflow" ? "flex-1" : sideBySide ? "w-1/3 shrink-0" : "max-h-[35%]",
               )}
             >
-              <Suspense fallback={null}>
-                <LaneDag dag={dag} fill={sideBySide || alone === "workflow"} />
-              </Suspense>
+              <LaneWorkflow dag={dag} fill={sideBySide || alone === "workflow"} />
             </div>
           </PanelControlContext.Provider>
         )}
@@ -1342,9 +1367,7 @@ function ClosedLane({
               alone === "workflow" ? "flex-1" : sideBySide ? "w-1/3 shrink-0" : "max-h-[35%]",
             )}
           >
-            <Suspense fallback={null}>
-              <LaneDag dag={dag} fill={sideBySide || alone === "workflow"} />
-            </Suspense>
+            <LaneWorkflow dag={dag} fill={sideBySide || alone === "workflow"} />
           </div>
         )}
       </div>

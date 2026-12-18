@@ -285,7 +285,8 @@ export const app: Partial<Messages["app"]> = {
   },
   work: {
     hideDetails: "태스크 상세 숨기기",
-    showDetails: "태스크 상세 보기",
+    showList: "에이전트 목록 보기",
+    hideList: "에이전트 목록 숨기기",
     noTask: "이 레인은 태스크 없이 작업 중입니다.",
   },
   machines: {

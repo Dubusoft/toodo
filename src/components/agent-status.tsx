@@ -1,12 +1,21 @@
 import { useEffect, useId, useState } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
-import { ArrowLeft, ChartGantt, MessageCircle, PanelRightClose, PanelRightOpen, SquareTerminal } from "lucide-react";
+import { ToggleButton, ToggleButtonGroup } from "@astryxdesign/core/ToggleButton";
+import {
+  ArrowLeft,
+  ChartGantt,
+  MessageCircle,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  SquareTerminal,
+} from "lucide-react";
 import { Button, IconButton } from "@/components/button";
 import { DecisionFlag, decisionFill } from "@/components/chat/place-list";
 import { useDoriConnected } from "@/components/dori-config-panel";
 import { ErrorBoundary } from "@/components/error-boundary";
-import { laneStatus, LaneStatusBadge, LaneView, LoneLane } from "@/components/lane-view";
+import { laneStatus, LaneStatusBadge, LaneView, laneWorkflow, LaneWorkflow, LoneLane } from "@/components/lane-view";
 import { MachineStateIcon, useMachineName } from "@/components/machine-state";
 import { activityLine, laneLine } from "@/components/machine-tree";
 import { STALE_AFTER_MS, useNow } from "@/components/supervisor-status-panel";
@@ -17,7 +26,12 @@ import type { ChatThread, Task, TaskId } from "@/lib/bindings";
 import { useI18n, useMessages } from "@/lib/i18n";
 import { belowXl, useNarrow } from "@/lib/narrow";
 import { useChatThreads, useTasks, useWorkspaces } from "@/lib/queries";
-import type { SupervisorLane, SupervisorMachine, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
+import type {
+  SupervisorLane,
+  SupervisorLaneDag,
+  SupervisorMachine,
+  SupervisorStatusSnapshot,
+} from "@/lib/supervisor-status";
 import { lanesAwaitingAnswer } from "@/lib/task-chats";
 import { formatFull, formatWhen } from "@/lib/timeline";
 import { cn } from "@/lib/utils";
@@ -207,11 +221,56 @@ function LaneCard({
   );
 }
 
+/** The tabs that take turns in an open lane's room below `xl`: its view, its workflow, and its task's details. */
+type LaneTab = "terminal" | "workflow" | "task";
+
+/** The tabs of the column beside an open lane on a wide window: its task's details and its workflow. */
+type SideTab = "task" | "workflow";
+
+/** An open lane's workflow (`laneWorkflow`) and the name of its tab: Subagents while the lane ran no workflow run. */
+type WorkflowTab = { dag: SupervisorLaneDag; title: string };
+
+/** The key that keeps in this browser the tab the column beside an open lane opens on; closed is not kept. */
+const sideKey = "toodo-agents-side";
+/** The key that keeps in this browser that a wide window shows the list beside a lane; hidden is not kept. */
+const listKey = "toodo-agents-list";
+
+/** The tab the column beside an open lane opens on, as kept in this browser: none, so closed, unless one is kept. */
+function storedSide(): SideTab | null {
+  const stored = localStorage.getItem(sideKey);
+  return stored === "task" || stored === "workflow" ? stored : null;
+}
+
+/** Keeps the tab the column beside an open lane opens on; closed, as it starts, is not kept. */
+function storeSide(side: SideTab | null): void {
+  if (side === null) localStorage.removeItem(sideKey);
+  else localStorage.setItem(sideKey, side);
+}
+
+/** Whether a wide window shows the list beside a lane, as kept in this browser: hidden unless shown is kept. */
+function storedListShown(): boolean {
+  return localStorage.getItem(listKey) === "shown";
+}
+
+/** Keeps whether a wide window shows the list beside a lane; hidden, as it starts, is not kept. */
+function storeListShown(shown: boolean): void {
+  if (shown) localStorage.setItem(listKey, "shown");
+  else localStorage.removeItem(listKey);
+}
+
 /**
- * An open lane beside the list: its live terminal (`LaneView`) growing into the room left, and its task's details
- * beside it unless they are hidden. Below `xl` (`narrow`) a Terminal tab and a Task tab take turns in the lane's room:
- * the task stays mounted behind the Terminal tab, so an edit in progress survives a look at the terminal, while the
- * terminal's watch closes behind the Task tab.
+ * An open lane: its view (`LaneView`), the lane's conversation or its terminal, growing into the room left, and on a
+ * wide window beside it a column on the tab `side` names, closed while it names none. The toggles of the page's top
+ * row open the column on a tab and close it (`AgentStatus`); in the column its tabs switch it and its hide button
+ * closes it, through `onSide` as well. The view draws no workflow (`workflowElsewhere`): while the lane has one to
+ * draw (`workflow`), the column's heading is a Task tab and a Workflow tab (Subagents while the lane ran no workflow
+ * run), which draws it at the column's full height (`LaneWorkflow`); without one, the heading names the task's
+ * details. Below `xl` (`narrow`) a Terminal tab, a Workflow tab while the lane has a workflow, and a Task tab take
+ * turns in the lane's room instead. They open on the Terminal tab, which also shows in the Workflow tab's place while
+ * the lane has no workflow, and the choice is not kept in this browser. The task stays mounted behind the other tabs
+ * and the closed column, so an edit in progress survives a look at the lane; the lane's view stays mounted, hidden,
+ * behind the Workflow tab, so that its terminal's watch and any control of it go on, while the watch closes behind
+ * the Task tab.
  */
 function OpenLane({
   lane,
@@ -221,8 +280,9 @@ function OpenLane({
   snapshot,
   error,
   narrow,
-  detailsHidden,
-  onHideDetails,
+  workflow,
+  side,
+  onSide,
   onOpenTask,
 }: {
   lane: SupervisorLane;
@@ -232,20 +292,34 @@ function OpenLane({
   snapshot: SupervisorStatusSnapshot | null;
   error: string | null;
   narrow: boolean;
-  /** Whether the details were hidden from beside the terminal, which matters only on a wide window. */
-  detailsHidden: boolean;
-  onHideDetails: () => void;
+  /** The lane's workflow and the name of its tab, or `null` while it has none to draw. */
+  workflow: WorkflowTab | null;
+  /** The tab of the column beside the lane, or `null` while it is closed, which matters only on a wide window. */
+  side: SideTab | null;
+  /** Opens the column beside the lane on a tab, or closes it with `null`. */
+  onSide: (side: SideTab | null) => void;
   /** Opens another task, as a related task in the details asks; without it the details open none. */
   onOpenTask?: (id: TaskId) => void;
 }) {
   const m = useMessages();
   const t = m.app.work;
   const id = useId();
-  const [taskTab, setTaskTab] = useState(false);
+  const [narrowTab, setNarrowTab] = useState<LaneTab>("terminal");
   const terminalPanel = `${id}-terminal`;
+  const workflowPanel = `${id}-workflow`;
   const taskPanel = `${id}-task`;
-  const terminalShown = !narrow || !taskTab;
-  const detailsShown = narrow ? taskTab : !detailsHidden;
+  // The tab shown: below `xl` one of the three, the Workflow tab only while there is a workflow to show in it; on a
+  // wide window the column's.
+  const tab: LaneTab = narrow
+    ? narrowTab === "workflow" && workflow === null
+      ? "terminal"
+      : narrowTab
+    : (side ?? "task");
+  const terminalShown = !narrow || tab === "terminal";
+  const columnShown = narrow ? tab !== "terminal" : side !== null;
+  const workflowShown = columnShown && tab === "workflow";
+  // The column's panels are tabs below `xl`, and on a wide window while the column holds a Workflow tab.
+  const tabbed = narrow || workflow !== null;
   return (
     <div className="flex min-h-0 flex-1 flex-col xl:flex-row">
       {narrow && (
@@ -254,62 +328,103 @@ function OpenLane({
           size="sm"
           className="shrink-0 px-4 max-md:[&_[role=tab]]:min-h-11"
           hasDivider
-          value={taskTab ? "task" : "terminal"}
-          onChange={(value) => setTaskTab(value === "task")}
+          value={tab}
+          onChange={(value) => setNarrowTab(value === "workflow" || value === "task" ? value : "terminal")}
         >
           <Tab value="terminal" label={m.details.lane.terminal} panelId={terminalPanel} />
+          {workflow !== null && <Tab value="workflow" label={workflow.title} panelId={workflowPanel} />}
           <Tab value="task" label={m.details.lane.taskTab} panelId={taskPanel} />
         </TabList>
       )}
       {/* A column that does not scroll: the lane fills it and its terminal takes the room left. With nothing beside
-          it, the floating chat buttons are, so it ends above them. */}
+          it, the floating chat buttons are, so it ends above them. Behind the Workflow tab the lane stays mounted,
+          hidden, so that its terminal's watch and any control of it go on; behind the Task tab it closes. */}
       <div
         id={terminalPanel}
         role={narrow ? "tabpanel" : undefined}
         aria-label={narrow ? m.details.lane.terminal : undefined}
         hidden={!terminalShown}
-        className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-4", !detailsShown && "pb-18")}
+        className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-4", !columnShown && "pb-18")}
       >
-        {terminalShown && <LaneView key={lane.key} laneKey={lane.key} snapshot={snapshot} error={error} />}
+        {(!narrow || tab !== "task") && (
+          <LaneView key={lane.key} laneKey={lane.key} snapshot={snapshot} error={error} workflowElsewhere />
+        )}
       </div>
+      {/* Beside the lane on a wide window; below `xl` the room of the Workflow and Task tabs. */}
       <div
-        id={taskPanel}
-        role={narrow ? "tabpanel" : "complementary"}
-        aria-label={narrow ? m.details.lane.taskTab : m.details.sheet.title}
-        hidden={!detailsShown}
+        role={narrow ? undefined : "complementary"}
+        aria-label={narrow ? undefined : m.details.sheet.title}
+        hidden={!columnShown}
         className="flex min-h-0 flex-1 flex-col bg-card xl:w-[min(25rem,40vw)] xl:flex-none xl:border-l"
       >
         {!narrow && (
-          <div className="flex shrink-0 items-center justify-between border-b px-4 py-2">
-            <h4 className="text-xs font-medium text-muted-foreground">{m.details.sheet.title}</h4>
+          // As tall with tabs as with the heading alone, so that the column's body does not move as a workflow comes.
+          <div className="box-content flex h-11 shrink-0 items-center justify-between gap-2 border-b px-4">
+            {workflow === null ? (
+              <h4 className="text-xs font-medium text-muted-foreground">{m.details.sheet.title}</h4>
+            ) : (
+              <TabList
+                role="tablist"
+                size="sm"
+                className="min-w-0 [&_[role=tab]]:min-h-11"
+                value={tab}
+                onChange={(value) => onSide(value === "workflow" ? "workflow" : "task")}
+              >
+                <Tab value="task" label={m.details.lane.taskTab} panelId={taskPanel} />
+                <Tab value="workflow" label={workflow.title} panelId={workflowPanel} />
+              </TabList>
+            )}
             <IconButton
               size="sm"
               variant="ghost"
               label={t.hideDetails}
               tooltip={t.hideDetails}
               icon={<PanelRightClose />}
-              onClick={onHideDetails}
+              onClick={() => onSide(null)}
             />
           </div>
         )}
-        {/* The bottom padding lets the end scroll clear of the chat button floating over this corner. */}
-        <ul className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-14">
-          <ErrorBoundary label="the task details" resetKey={lane.key} as="li" className="m-4">
-            {task !== undefined ? (
-              <TaskRow
-                key={task.id}
-                task={task}
-                tasks={tasks}
-                context={context}
-                showWorkspace
-                detailed
-                navigation={onOpenTask && { open: onOpenTask, canOpen: (other) => context.byId.has(other) }}
-              />
-            ) : (
-              <li className="p-4 text-sm text-muted-foreground">{lane.task === null ? t.noTask : m.tasks.loadingDetails}</li>
-            )}
-          </ErrorBoundary>
-        </ul>
+        {/* Mounted whichever tab shows, and whether or not the lane has a workflow, so that an edit in progress
+            survives a look at the lane or its workflow. */}
+        <div
+          id={taskPanel}
+          role={tabbed ? "tabpanel" : undefined}
+          aria-label={tabbed ? m.details.lane.taskTab : undefined}
+          hidden={tab !== "task"}
+          className="flex min-h-0 flex-1 flex-col"
+        >
+          {/* The bottom padding lets the end scroll clear of the chat button floating over this corner. */}
+          <ul className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-14">
+            <ErrorBoundary label="the task details" resetKey={lane.key} as="li" className="m-4">
+              {task !== undefined ? (
+                <TaskRow
+                  key={task.id}
+                  task={task}
+                  tasks={tasks}
+                  context={context}
+                  showWorkspace
+                  detailed
+                  navigation={onOpenTask && { open: onOpenTask, canOpen: (other) => context.byId.has(other) }}
+                />
+              ) : (
+                <li className="p-4 text-sm text-muted-foreground">{lane.task === null ? t.noTask : m.tasks.loadingDetails}</li>
+              )}
+            </ErrorBoundary>
+          </ul>
+        </div>
+        {workflow !== null && (
+          // The graph fills the tab's room, which ends above the chat buttons floating over this corner. It is drawn
+          // only while it shows, as a graph laid out with no room would have to fit itself to its room again.
+          <div
+            id={workflowPanel}
+            role="tabpanel"
+            aria-label={workflow.title}
+            hidden={!workflowShown}
+            className="flex min-h-0 flex-1 flex-col p-4 pb-18"
+          >
+            {workflowShown && <LaneWorkflow dag={workflow.dag} fill />}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -319,11 +434,19 @@ function OpenLane({
  * The Agents page, shown while Dori is connected, which switches between its lanes as tabs switch panels. On the left
  * who is working on what: under one heading a card per open lane, the most urgent first, and under another the lanes
  * that finished lately, each section there with its empty state while it has none. On the right the lane picked from
- * them (`laneKey`, `onSelectLane`): an open one live beside its task (`OpenLane`), a finished one read only. While
- * `laneKey` names no lane listed, a wide window shows the first open lane, kept while it stays open so that the list
- * re-sorting as lanes report never swaps it, else the first finished one. On a phone the list and the lane take turns:
- * the lane while `laneKey` names one, with a way back to the list. The page follows the Dori status with `watch` while
- * a lane can show, as its screen needs, and without it for a phone's bare list.
+ * them (`laneKey`, `onSelectLane`): an open one live beside its task's details and its workflow (`OpenLane`), a
+ * finished one read only. While `laneKey` names no lane listed, a wide window shows the first open lane, kept while it
+ * stays open so that the list re-sorting as lanes report never swaps it, else the first finished one. On a phone the
+ * list and the lane take turns: the lane while `laneKey` names one, with a way back to the list. The page follows the
+ * Dori status with `watch` while a lane can show, as its screen needs, and without it for a phone's bare list.
+ *
+ * From `xl` up the lane shown spans the room beside the app's navigation. While any lane is open, which that
+ * navigation lists too, the list is hidden until the button at the start of the lane's top row shows it; while none
+ * is, the list shows beside the lane as ever, with the empty board's state. The column beside an open lane stays
+ * closed until a toggle at the end of that row opens it on its Task tab or its Workflow tab, the latter only while
+ * the lane has a workflow; pressing the toggle of the tab shown closes it again, as the column's own hide button
+ * does. This browser keeps both choices, across lanes and visits. Below `xl` there are no such toggles: between `md`
+ * and `xl` the list stays beside the lane, whose room takes turns between its tabs instead (`OpenLane`).
  */
 export function AgentStatus({
   laneKey,
@@ -351,8 +474,10 @@ export function AgentStatus({
   const narrow = useNarrow();
   const laneNarrow = useNarrow(belowXl);
   const laneTitleId = useId();
-  // Hidden from beside an open lane's terminal, the task details stay hidden as another lane shows.
-  const [detailsHidden, setDetailsHidden] = useState(false);
+  // The tab the column beside an open lane shows on a wide window, `null` while it is closed, kept as another lane
+  // shows; and whether that window shows the list beside the lane while lanes are open.
+  const [side, setSide] = useState(storedSide);
+  const [listShown, setListShown] = useState(storedListShown);
   // The open lane a wide window shows while the address names no lane listed.
   const [picked, setPicked] = useState<string | null>(null);
   const doriConnected = useDoriConnected();
@@ -374,6 +499,16 @@ export function AgentStatus({
     if (pick !== undefined) setPicked(pick);
   }, [pick]);
   const laneShows = shown !== undefined && (!narrow || laneKey !== null);
+  // The open lane's workflow, and the name of its tab: Subagents while the lane ran no workflow run.
+  const dag = laneShows && !finished(shown) ? laneWorkflow(shown) : null;
+  const workflow: WorkflowTab | null =
+    dag === null ? null : { dag, title: dag.runs.length > 0 ? m.details.lane.dag.title : m.details.lane.subagents.title };
+  // The column shows its Task tab in the Workflow tab's place while the lane has no workflow.
+  const sideTab = side === "workflow" && workflow === null ? "task" : side;
+  const showSide = (next: SideTab | null) => {
+    storeSide(next);
+    setSide(next);
+  };
   const taskOf = (lane: SupervisorLane) => (lane.task === null ? undefined : context.byId.get(lane.task as TaskId));
   const card = (lane: SupervisorLane, standing: LaneStanding | null) => {
     const task = taskOf(lane);
@@ -394,12 +529,20 @@ export function AgentStatus({
   };
   const viewTimeline = <Button variant="ghost" className="max-md:min-h-11" label={t.viewTimeline} icon={<ChartGantt />} onClick={onShowTimeline} />;
   const empty = lanes !== null && lanes.open.length === 0;
+  // From `xl` up the list gives the lane shown its room while any lane is open, as the app's navigation lists those
+  // lanes too, unless it was shown; while none is, it stays, holding the empty board's state.
+  const listFolds = laneShows && !laneNarrow && !empty;
+  const toggleList = () => {
+    storeListShown(!listShown);
+    setListShown(!listShown);
+  };
 
   return (
     <section aria-labelledby="agent-status-title" className="flex min-h-0 flex-1">
-      {/* The list scrolls by itself, beside the lane; on a phone it gives way to the lane shown. */}
+      {/* The list scrolls by itself, beside the lane; on a phone it gives way to the lane shown, and from `xl` up too
+          while it folds (`listFolds`) and was not shown. */}
       <div
-        hidden={narrow && laneShows}
+        hidden={(narrow && laneShows) || (listFolds && !listShown)}
         className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pt-4 pb-20 md:w-80 md:flex-none md:border-r md:px-8 md:pt-6"
       >
         <h2 id="agent-status-title" className="text-xl font-semibold tracking-tight">
@@ -463,7 +606,9 @@ export function AgentStatus({
       </div>
       {laneShows ? (
         <section aria-labelledby={laneTitleId} className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <div className="flex shrink-0 items-center gap-2 border-b px-4 py-2">
+          {/* One line, as tall on a wide window with its small buttons as with the title alone, so that the lane below
+              keeps its place. */}
+          <div className="flex shrink-0 items-center gap-2 border-b px-4 py-2 xl:py-1.5">
             {narrow && (
               <Button
                 size="sm"
@@ -474,18 +619,31 @@ export function AgentStatus({
                 onClick={() => onSelectLane(null)}
               />
             )}
-            <h3 id={laneTitleId} className="min-w-0 flex-1 truncate text-sm font-semibold">
-              {laneTitle(shown, taskOf(shown))}
-            </h3>
-            {!laneNarrow && detailsHidden && !finished(shown) && (
+            {listFolds && (
               <IconButton
                 size="sm"
                 variant="ghost"
-                label={m.app.work.showDetails}
-                tooltip={m.app.work.showDetails}
-                icon={<PanelRightOpen />}
-                onClick={() => setDetailsHidden(false)}
+                label={listShown ? m.app.work.hideList : m.app.work.showList}
+                tooltip={listShown ? m.app.work.hideList : m.app.work.showList}
+                icon={listShown ? <PanelLeftClose /> : <PanelLeftOpen />}
+                onClick={toggleList}
               />
+            )}
+            <h3 id={laneTitleId} className="min-w-0 flex-1 truncate text-sm font-semibold">
+              {laneTitle(shown, taskOf(shown))}
+            </h3>
+            {!laneNarrow && !finished(shown) && (
+              <ToggleButtonGroup
+                label={m.details.sheet.title}
+                type="single"
+                size="sm"
+                value={sideTab}
+                // Pressing the toggle of the tab shown closes the column.
+                onChange={(next) => showSide(next === "task" || next === "workflow" ? next : null)}
+              >
+                <ToggleButton value="task" label={m.details.lane.taskTab} />
+                {workflow !== null && <ToggleButton value="workflow" label={workflow.title} />}
+              </ToggleButtonGroup>
             )}
           </div>
           {finished(shown) ? (
@@ -503,8 +661,9 @@ export function AgentStatus({
               snapshot={snapshot}
               error={error}
               narrow={laneNarrow}
-              detailsHidden={detailsHidden}
-              onHideDetails={() => setDetailsHidden(true)}
+              workflow={workflow}
+              side={sideTab}
+              onSide={showSide}
               onOpenTask={onOpenTask}
             />
           )}
