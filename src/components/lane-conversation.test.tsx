@@ -1203,9 +1203,10 @@ describe("LaneConversation with the task's thread", () => {
       expect(conversation).not.toHaveTextContent(text);
     }
     expect(await within(conversation).findByText("The tab is in.")).toBeVisible();
-    // The grep call has no time of its own: it takes the plan's, so the question asked after the plan follows it.
+    // The grep call has no time of its own: it takes the plan's, so the question asked after the plan follows it. The
+    // owner's choice, made after the lane's next entry, stays right under its card all the same, as the question's pair.
     expect(conversation).toHaveTextContent(
-      /Add the Conversation tab\..*Reading lane-view\.tsx first\..*grep.*Which path should the view take\?.*The tab is in\..*Use tabs/,
+      /Add the Conversation tab\..*Reading lane-view\.tsx first\..*grep.*Which path should the view take\?.*Use tabs.*The tab is in\./,
     );
   });
 
@@ -1396,7 +1397,8 @@ describe("LaneConversation with the task's thread", () => {
     serve(windowOf({ ...brief, at: msAt(10) }, { ...plan, at: msAt(50) }));
     serveThread([
       decisionCard,
-      report(3, " D17:  Keep the cache in SQLite \n", 45, { author: "user" }),
+      // Posted after the lane's next entry, it still pairs with its card.
+      report(3, " D17:  Keep the cache in SQLite \n", 60, { author: "user" }),
       report(4, "Free post", 46, { author: "user" }),
       report(5, "d18: An answer to a decision this thread does not hold", 47, { author: "user" }),
     ]);
@@ -1406,6 +1408,10 @@ describe("LaneConversation with the task's thread", () => {
     expect(conversation).toHaveTextContent(
       /Add the Conversation tab\..*Which store should the cache use\?.*Keep the cache in SQLite.*Reading lane-view\.tsx/,
     );
+    // The field for another answer follows the answer, never coming between the question and it.
+    const field = within(conversation).getByRole("textbox", { name: "Your own answer to d17" });
+    const answer = within(conversation).getByText("Keep the cache in SQLite");
+    expect(answer.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     for (const text of ["D17:", "Free post", "this thread does not hold"]) {
       expect(conversation).not.toHaveTextContent(text);
     }

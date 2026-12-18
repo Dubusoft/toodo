@@ -167,49 +167,59 @@ function ownWordsOf(message: ThreadMessage): { readonly decision: string; readon
   return text.length <= DECISION_TEXT_MAX ? { decision: decisionId(match[1]), text } : null;
 }
 
+/** A decision or request card of the task's thread and the owner's answers to it, oldest first. */
+type Interaction = { readonly card: ThreadMessage; readonly answers: readonly ThreadMessage[] };
+
 /**
- * Keep decision and request cards and only the owner's answers to those cards, across all loaded pages: a choice, a
- * form's answers, or an answer in their own words to a decision card (`ownWordsOf`), as a copy that holds those words
- * alone, without the decision's id before them, so that it pairs with the card as a choice does.
+ * The decision and request cards across all loaded pages, oldest first, each with only the owner's answers to it: a
+ * choice, a form's answers, or an answer in their own words to a decision card (`ownWordsOf`), as a copy that holds
+ * those words alone, without the decision's id before them. An answer in their own words goes to the newest card of
+ * its decision. An answer to a card not loaded is left out.
  */
-function interactions(messages: readonly ThreadMessage[]): ThreadMessage[] {
+function interactions(messages: readonly ThreadMessage[]): Interaction[] {
   const cards = messages.filter((m) => m.author === "agent" && (m.actions.length > 0 || m.form !== null));
-  const kept = new Set(cards.map((m) => m.id));
-  const decisions = new Set(cards.flatMap((card) => decisionOf(card) ?? []));
-  return messages.flatMap((message) => {
-    if (message.author !== "user") return kept.has(message.id) ? [message] : [];
-    if (message.choiceOf !== null) return kept.has(message.choiceOf.messageId) ? [message] : [];
-    if (message.formOf !== null) return kept.has(message.formOf.messageId) ? [message] : [];
-    const own = ownWordsOf(message);
-    return own !== null && decisions.has(own.decision) ? [{ ...message, body: own.text }] : [];
-  });
+  const answers = new Map<number, ThreadMessage[]>(cards.map((card) => [card.id, []]));
+  const byDecision = new Map(cards.flatMap((card) => {
+    const decision = decisionOf(card);
+    return decision === null ? [] : [[decision, card.id] as const];
+  }));
+  for (const message of messages) {
+    if (message.author !== "user") continue;
+    const own = message.choiceOf === null && message.formOf === null ? ownWordsOf(message) : null;
+    const card = message.choiceOf?.messageId ?? message.formOf?.messageId ?? (own === null ? undefined : byDecision.get(own.decision));
+    if (card !== undefined) answers.get(card)?.push(own === null ? message : { ...message, body: own.text });
+  }
+  return cards.map((card) => ({ card, answers: answers.get(card.id) ?? [] }));
 }
 
-/** What the conversation lists: a session entry at `index`, a card or its answer. */
+/**
+ * What the conversation lists: a session entry at `index`, or a card with the owner's answers to it, which stay
+ * together right under the card whenever they came, so that a question and its answer read as a pair.
+ */
 type Item =
   | { readonly kind: "entry"; readonly entry: LaneConversationEntry; readonly index: number }
-  | { readonly kind: "message"; readonly message: ThreadMessage };
+  | { readonly kind: "message"; readonly interaction: Interaction };
 
 /**
  * The lane's `entries` and the task's interactions, each oldest first, in one list in time order. An entry's
- * time is its `at`, else the nearest earlier entry's, and a message goes before the first entry whose time is later
- * than the message's (`at`, in seconds where an entry's is in milliseconds); the messages come in time order, so those
- * before an entry are the ones not listed yet that are older than it. A message no entry's time is later than comes
- * after the entries, as every message does while no entry has a time, from a runner that sends none.
+ * time is its `at`, else the nearest earlier entry's, and an interaction goes before the first entry whose time is later
+ * than its card's (`at`, in seconds where an entry's is in milliseconds); the cards come in time order, so those
+ * before an entry are the ones not listed yet that are older than it. A card no entry's time is later than comes
+ * after the entries, as every card does while no entry has a time, from a runner that sends none.
  */
-function interleave(entries: readonly LaneConversationEntry[], messages: readonly ThreadMessage[]): Item[] {
+function interleave(entries: readonly LaneConversationEntry[], interactions: readonly Interaction[]): Item[] {
   const items: Item[] = [];
   let next = 0;
   let time: number | undefined;
   for (const [index, entry] of entries.entries()) {
     time = entry.at ?? time;
-    while (time !== undefined && next < messages.length && messages[next].at * 1000 < time) {
-      items.push({ kind: "message", message: messages[next] });
+    while (time !== undefined && next < interactions.length && interactions[next].card.at * 1000 < time) {
+      items.push({ kind: "message", interaction: interactions[next] });
       next += 1;
     }
     items.push({ kind: "entry", entry, index });
   }
-  for (const message of messages.slice(next)) items.push({ kind: "message", message });
+  for (const interaction of interactions.slice(next)) items.push({ kind: "message", interaction });
   return items;
 }
 
@@ -1673,7 +1683,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
     return () => observer.disconnect();
   }, [listed]);
   const loadEarlier = useLoadEarlier(scroller, chat);
-  const oldest = messages[0]?.id;
+  const oldest = messages[0]?.card.id;
   const watching = chat.hasNextPage && !chat.isFetchingNextPage && !chat.isFetchNextPageError;
   // The thread's earlier messages load once its oldest card comes within `earlierPrefetchMargin` of the top of the
   // view, before the reader reaches it: older than it, they show above it, wherever it sits among the entries. It is
@@ -1708,18 +1718,22 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
 
   // A closed lane's conversation only looks back: that it could not be read is no alarm.
   const alarming = !closed && problem !== null && !unsupported;
-  // One row of the list: a thread's message as the chat shows it, an entry of the lane's session, or a run of calls of
-  // one tool, keyed by its first call so that it stays folded or unfolded as further calls join it.
+  // One row of the list: a thread's card with the owner's answers to it as the chat shows them, an entry of the lane's
+  // session, or a run of calls of one tool, keyed by its first call so that it stays folded or unfolded as further calls
+  // join it.
   const renderRow = (row: Row) => {
     if (row.kind === "group") {
       return <ToolGroup key={row.members[0].entry.id} members={row.members} awaited={awaited} />;
     }
     if (row.kind === "message") {
-      const { message } = row;
-      const decision = lane !== null && message.actionsClosed === null ? decisionOf(message) : null;
+      const { card, answers } = row.interaction;
+      const decision = lane !== null && card.actionsClosed === null ? decisionOf(card) : null;
+      // The field follows the card's answers, so that it never comes between a question and its answer.
       return (
-        <Fragment key={`message:${message.id}`}>
-          <ConversationMessage message={message} agent={null} highlighted={false} />
+        <Fragment key={`message:${card.id}`}>
+          {[card, ...answers].map((message) => (
+            <ConversationMessage key={message.id} message={message} agent={null} highlighted={false} />
+          ))}
           {decision !== null && place !== null && <DecisionAnswer decision={decision} place={place} />}
         </Fragment>
       );
