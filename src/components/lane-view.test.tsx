@@ -1700,6 +1700,41 @@ describe("TaskWithLane of a closed lane", () => {
     expect(lane.queryByRole("combobox")).toBeNull();
     expect(reads).toEqual(["/api/supervisor/lanes/ap-9-1/conversation"]);
   });
+
+  it("shows the closed lane a request names, read only, though the task has a working lane", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    const reads: string[] = [];
+    const watches: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string) => {
+        if (path.startsWith("/api/supervisor/lanes/ap-7-0/conversation")) {
+          reads.push(path);
+          const read = { ok: true, conversation: { entries: leftConversation, more: false, state: "idle" } } satisfies LaneConversationReply;
+          return Response.json(read);
+        }
+        if (path.startsWith("/api/lanes/")) {
+          watches.push(path);
+          return new Response("Toodo API: not found.\n", { status: 404 });
+        }
+        return taskFilesReply(path) ?? taskChatReply(path) ?? streamOf(snapshot());
+      }),
+    );
+    listedTasks = [chatTask(7)];
+    render(<Details task={7} />);
+    await screen.findByRole("button", { name: "Open work" });
+
+    // Task 7's lane ap-7-1 works; the request names its earlier lane, which closed.
+    act(() => showTaskThread(7 as TaskId, null, "ap-7-0", true));
+    const panel = await screen.findByRole("complementary", { name: "Lane ap-7-0" });
+    const lane = within(within(panel).getByRole("region", { name: "Lane ap-7-0" }));
+    expect(lane.getByText(en.details.lane.closedConversationNote)).toBeInTheDocument();
+    expect(await lane.findByText("The tab is in.")).toBeVisible();
+    expect(lane.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Lane ap-7-1" })).toBeNull();
+    expect(reads).toEqual(["/api/supervisor/lanes/ap-7-0/conversation"]);
+    expect(watches).toEqual([]);
+  });
 });
 
 describe("TaskWithLane of a task's thread", () => {
@@ -2272,5 +2307,20 @@ describe("LoneLane", () => {
     const lane = screen.getByRole("region", { name: "Lane solo" });
     expect(paths).toEqual(["/api/supervisor/status"]);
     expect(within(lane).getByText("Dori reads the screens of working lanes only.")).toBeInTheDocument();
+  });
+
+  it("shows a closed lane's conversation read only, without following the status", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    const { paths, watches } = followStatusRecordingPaths();
+    render(
+      <ul>
+        <LoneLane laneKey="solo-0" closed />
+      </ul>,
+    );
+    const lane = within(screen.getByRole("region", { name: "Lane solo-0" }));
+    expect(lane.getByText(en.details.lane.closedConversationNote)).toBeInTheDocument();
+    expect(lane.queryByRole("combobox")).toBeNull();
+    expect(paths).toEqual([]);
+    expect(watches).toEqual([]);
   });
 });

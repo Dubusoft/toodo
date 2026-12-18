@@ -152,6 +152,21 @@ describe("supervisor status", () => {
     expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, reported("waiting"))).status).toBe(400);
   });
 
+  test("a snapshot may carry at most 30 recently closed lanes, each closed with a valid close time", async () => {
+    const server = await start();
+    const archived = (overrides: Record<string, unknown> = {}) => ({ ...snapshot(1).lanes[0]!, status: "closed", closedAt: 5, screen: null, ...overrides });
+    const pushed = (recentClosed: unknown) => server.send("PUT", "/mcp/supervisor-status", AGENT, { ...snapshot(1), recentClosed });
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, snapshot(1))).status).toBe(200);
+    expect((await pushed([archived()])).status).toBe(200);
+    expect((await pushed(Array.from({ length: 30 }, (_, i) => archived({ key: `ap-${i}-1` })))).status).toBe(200);
+    expect((await pushed(Array.from({ length: 31 }, (_, i) => archived({ key: `ap-${i}-1` })))).status).toBe(400);
+    expect((await pushed([archived({ status: "verified-done" })])).status).toBe(400);
+    expect((await pushed([archived({ closedAt: undefined })])).status).toBe(400);
+    expect((await pushed([archived({ closedAt: "5" })])).status).toBe(400);
+    expect((await pushed([archived({ closedAt: 9e15 })])).status).toBe(400);
+    expect((await pushed("none")).status).toBe(400);
+  });
+
   test("a lane may carry its workflow DAG, and malformed DAG data is refused", async () => {
     const server = await start();
     const withDag = (dag: unknown) => ({

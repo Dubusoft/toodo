@@ -32,7 +32,7 @@ import { useDoriConnected } from "@/components/dori-config-panel";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { ExitOnBack } from "@/components/exit-on-back";
 import { InstallBanner } from "@/components/install-banner";
-import { LoneLane, showTaskThread } from "@/components/lane-view";
+import { laneStatus, LoneLane, showTaskThread } from "@/components/lane-view";
 import { NeedsAttention } from "@/components/needs-attention";
 import { usePushPromptAfterSignIn } from "@/components/notifications-panel";
 import { TaskList, loadTaskGraph, type TaskDraft, type ShownTask } from "@/components/task-list";
@@ -181,18 +181,22 @@ export default function App() {
   // A lane from the navigation opens its task's details with the task's work area open on the lane, or the lane
   // alone without a task. A task clicked in the main view opens its details alone.
   const [loneLane, setLoneLane] = useState<string | null>(null);
+  // Whether the lone lane was opened as closed, so it shows its closed conversation rather than a live lane.
+  const [loneLaneClosed, setLoneLaneClosed] = useState(false);
   useCloseOnBack(loneLane !== null, () => setLoneLane(null));
-  const showLoneLane = (key: string) => {
+  const showLoneLane = (key: string, closed = false) => {
     if ("task" in route && route.task !== null) navigate({ ...route, task: null });
     setLoneLane(key);
+    setLoneLaneClosed(closed);
     setMenuOpen(false);
   };
   const showLane = (lane: SupervisorLane) => {
+    const closed = laneStatus(lane) === "closed";
     if (lane.task === null) {
-      showLoneLane(lane.key);
+      showLoneLane(lane.key, closed);
     } else {
       setLoneLane(null);
-      showTaskThread(lane.task as TaskId, null, lane.key);
+      showTaskThread(lane.task as TaskId, null, lane.key, closed);
       showTask(lane.task as TaskId);
     }
   };
@@ -592,7 +596,7 @@ export default function App() {
                 <AgentStatus
                   selectedTask={route.task}
                   onSelectTask={(task) => navigate({ page: "agents", task })}
-                  onOpenLane={showLoneLane}
+                  onOpenLane={showLane}
                   onOpenChat={() => setChatOpen(true)}
                   onShowTimeline={showTimeline}
                   onShowLiveScreens={() => openPage({ page: "work", lane: null })}
@@ -667,7 +671,7 @@ export default function App() {
             {loneLane !== null && (
               <Suspense fallback={null}>
                 <TaskDetailsSheet title={m.details.sheet.laneTitle} full onClose={() => setLoneLane(null)}>
-                  <LoneLane key={loneLane} laneKey={loneLane} />
+                  <LoneLane key={loneLane} laneKey={loneLane} closed={loneLaneClosed} />
                 </TaskDetailsSheet>
               </Suspense>
             )}

@@ -34,7 +34,7 @@ import { taskBlocker, taskFinisher } from "./task-finish.ts";
 import { ToodoClient, ToodoMcp, ToodoWriter } from "./toodo-client.ts";
 import { writeGatewayStatus } from "./gateway-status.ts";
 import { collectStatus, type StatusDeps } from "./status.ts";
-import { STATUS_PANEL_PASS_MS, STATUS_PANEL_SCREEN_LINES, statusPanelPass } from "./status-panel.ts";
+import { recentClosedReader, STATUS_PANEL_PASS_MS, STATUS_PANEL_SCREEN_LINES, statusPanelPass } from "./status-panel.ts";
 import { RetryingDelivery, SuperviseError, Supervisor } from "./supervise.ts";
 import { Waits } from "./waits.ts";
 import { GitHubEvents, type OpenPull } from "./github-events.ts";
@@ -789,6 +789,8 @@ export const supervise = async (
     let deliveryError: unknown;
     // The lead pane is read per request: a pane recreated after startup is in the supervisor, not in deps.
     const liveStatusDeps = (): StatusDeps => ({ ...deps, config: { ...deps.config, leadPane: supervisor.leadPane } });
+    // One index of the archive for the status panel's recently closed lanes, kept across its passes.
+    const recentClosed = recentClosedReader(deps.registry, deps.clock.now);
     const reportStore = reports = probe.step("lane-reports", () => openLaneReports(deps.config));
     // A lane question with choices opens an owner decision on the Toodo chat (owner-approved exception to the supervisor
     // never talking to the owner), and the decision tick runs with the report checks.
@@ -867,7 +869,7 @@ export const supervise = async (
       task(RUNNERS_TASK, RUNNERS_PASS_MS, () => hub.pass()),
       task(STATUS_PANEL_TASK, STATUS_PANEL_PASS_MS, statusPanelPass({
         endpoint: deps.tunables.toodoWriter, now: deps.clock.now, timeZone: deps.config.displayTimeZone, language: () => deps.config.ownerLanguage,
-        status: () => collectStatus(liveStatusDeps()),
+        status: () => collectStatus({ ...liveStatusDeps(), recentClosed }),
         quota: sharedQuotaLookup(deps.config),
         cachedQuota: sharedQuotaPeek(deps.config),
         screen: async (key) => {

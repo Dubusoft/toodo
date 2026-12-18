@@ -129,6 +129,7 @@ export const app = {
     giveWork: "Give Dori work in chat",
     viewTimeline: "View timeline",
     recentlyFinished: "Recently finished",
+    noRecent: "No recently finished lanes.",
     /** The phone header's button that opens what waits on an answer: tasks' reports and decisions, and threads. */
     needsAnswerButton: (count: number) => `Needs answer: ${count}`,
   },
