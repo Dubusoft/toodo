@@ -37,3 +37,24 @@ Worker's `ADMIN_TOKEN` (abuse response).
 Before the first deployment, replace `REPLACE_WITH_D1_ID`, apply the remote D1
 migrations, and set the Worker secrets. For all deployment and abuse-response steps, see
 [Remote access service](../docs/remote-access-service.md).
+
+## GitHub App
+
+toodo.dev receives the webhooks of a public GitHub App and queues them for the account's server, which
+pulls them (`GET /api/v1/github/events`, see [Remote access service](../docs/remote-access-service.md)).
+Only summaries are stored (event, action, repository name, PR or issue number, SHA, branch, state, and
+sender login, never titles, bodies, comments, or commit messages), and rows expire after 3 days. The
+operator sets it up once:
+
+1. Register a public GitHub App with Webhook URL `https://toodo.dev/api/v1/github/webhook`, Callback URL
+   `https://toodo.dev/api/v1/github/setup`, and "Request user authorization (OAuth) during installation"
+   on. Give it read-only permissions for Metadata, Pull requests, Checks, Commit statuses, Actions, and
+   Issues, and subscribe it to `pull_request`, `pull_request_review`, `pull_request_review_comment`,
+   `issue_comment`, `check_run`, `check_suite`, `status`, `workflow_run`, `issues`, and `push`.
+2. Set the Worker secrets with `npx --yes wrangler@4 secret put <name>`: `GITHUB_WEBHOOK_SECRET` (the
+   webhook secret), `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` (the App's PEM key, PKCS#1 or PKCS#8),
+   `GITHUB_CLIENT_ID`, and `GITHUB_CLIENT_SECRET` (the App's OAuth client).
+3. Apply migration `0012_github_events.sql` to the remote database:
+   `npx --yes wrangler@4 d1 migrations apply toodo-remote --remote`.
+
+A Cron trigger (`*/15 * * * *`) deletes expired events and asks GitHub to redeliver webhooks that failed.
