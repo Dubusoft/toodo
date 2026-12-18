@@ -167,6 +167,41 @@ test("activity follows overlapping tools ahead of thinking and writing, with onl
   expect(await next({ type: "agent_start" })).toEqual({ doing: "working", step: null });
 });
 
+test("the lead's activity carries the current turn's newest item in its own words, under that item's kind", async () => {
+  let clock = 1_000;
+  const t = await terminal({ now: () => clock });
+  const initial = await t.watch.wait(id);
+  if (!initial) throw new Error("subscription failed");
+  const peer = await t.subscribed;
+  let version = initial.version;
+  const next = async (...rows: object[]) => {
+    clock += 1;
+    const held = t.watch.wait(id, version);
+    send(peer, ...rows);
+    const snapshot = await held;
+    if (!snapshot) throw new Error("subscription lost");
+    version = snapshot.version;
+    return snapshot.activity;
+  };
+  const start = (toolCallId: string, summary: string) => ({
+    type: "tool_execution_start", toolCallId, toolName: "eval", args: { summary, code: "private" },
+  });
+  const reply = (text: string) => ({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text }] } });
+  expect(await next({ type: "agent_start" })).toEqual({ doing: "working", step: null });
+  const review = { doing: "running" as const, step: null, text: "Review the results" };
+  expect(await next(start("a", "Review the results"))).toEqual(review);
+  // A finished tool's title keeps its own kind rather than the plain working the busy indicator falls back to.
+  expect(await next({ type: "tool_execution_end", toolCallId: "a", toolName: "eval" })).toEqual(review);
+  expect(await next(reply("First\nChecks passed."))).toEqual({ doing: "writing", step: null, text: "Checks passed." });
+  // A title naming a path or command has no words to show: today's line stays.
+  expect(await next(start("b", "Read /tmp/results"))).toEqual({ doing: "running", step: null });
+  expect(await next(reply("All done."))).toEqual({ doing: "writing", step: null, text: "All done." });
+  expect(await next({ type: "agent_end" })).toBeUndefined();
+  // The previous turn's reply is not the new turn's newest item.
+  expect(await next({ type: "agent_start" })).toEqual({ doing: "working", step: null });
+  expect(t.watch.activity(id)?.text).toBe("All done.");
+});
+
 test("a refused binary handshake leaves the reader without a version", async () => {
   const t = await terminal({ refuse: true });
   const result = t.watch.wait(id);
@@ -190,16 +225,18 @@ test("a mirrored burst wakes both readers together with only text and message_en
     activity: { doing: "thinking" as const, step: null },
   };
   expect(await Promise.all([first, second])).toEqual([thinking, thinking]);
-  // Text seen mid-turn says the agent works, though no agent_start was observed, and ends the thinking run.
+  // Text seen mid-turn says the agent works, though no agent_start was observed, and ends the thinking run; its line
+  // is the turn's newest item, as no agent_start says it began earlier.
   const next = {
     version: initial.version + 3, live: "hello", liveThought: 0, failed: new Set<string>(), progress: new Map(),
-    activity: { doing: "writing" as const, step: null },
+    activity: { doing: "writing" as const, step: null, text: "hello" },
   };
   expect(await t.watch.wait(id, thinking.version)).toEqual(next);
   const end = t.watch.wait(id, next.version);
   send(peer, { type: "message_end" });
   expect(await end).toEqual({
-    version: next.version + 1, failed: new Set(), progress: new Map(), activity: { doing: "working", step: null },
+    version: next.version + 1, failed: new Set(), progress: new Map(),
+    activity: { doing: "writing", step: null, text: "hello" },
   });
 });
 

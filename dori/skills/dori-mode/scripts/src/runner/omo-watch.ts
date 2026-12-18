@@ -208,8 +208,16 @@ class Session {
   private handoffTimer?: unknown;
   private busy = false;
   private step: string | null = null;
-  /** Unlike the lead's busy indicator, the newest conversation item survives the end of a turn. */
-  private latest?: SupervisorLaneActivity;
+  /**
+   * Unlike the lead's busy indicator, the newest conversation item survives the end of a turn. Its kind is always one
+   * the chat's activity names, so the lead's activity can show it under its own label.
+   */
+  private latest?: SupervisorLaneActivity & { readonly doing: ChatActivityDoing };
+  /**
+   * When the newest agent boundary was seen (an agent's start or end, or the connection's loss): only an item seen since
+   * belongs to the current turn. An observer that joined mid-turn saw none, so any item it saw counts.
+   */
+  private turnStart = -Infinity;
   private laneStep?: string;
   private line = "";
   private pendingLine?: string;
@@ -281,6 +289,7 @@ class Session {
   /** No work survives the agent or the connection that observed it. */
   private resetAgent(busy: boolean): void {
     this.finishLine();
+    this.turnStart = this.now();
     this.busy = busy;
     this.step = null;
     this.laneStep = undefined;
@@ -519,9 +528,16 @@ class Session {
           : this.thought !== undefined ? { liveThought: this.thought } : {};
         const doing = [...this.running.values()].at(-1) ??
           (this.thinkingSince !== undefined ? "thinking" : this.text ? "writing" : "working");
+        // The current turn's newest item, in its own words, says what the lead does; its kind then labels it, so a
+        // finished tool's title never shows under another kind. A reply line being written is sanitized once here.
+        this.finishLine();
+        const latest = this.latest;
+        const said = latest?.text !== undefined && latest.at >= this.turnStart
+          ? { doing: latest.doing, text: latest.text } : { doing };
         resolve(this.socket ? {
           version: this.version, ...(live ? { live } : {}), failed: new Set(this.failed), progress: new Map(this.progress),
-          ...thinking, ...(this.busy ? { activity: { doing, step: this.step } } : {}), ...(this.status ? { status: this.status } : {}),
+          ...thinking, ...(this.busy ? { activity: { ...said, step: this.step } } : {}),
+          ...(this.status ? { status: this.status } : {}),
         } : undefined);
       };
       const deadline = this.timers.set(finish, ms);

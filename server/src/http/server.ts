@@ -11,6 +11,7 @@ import { CommandError } from "../commands/errors.ts";
 import { McpEndpoint } from "../mcp/mcp.ts";
 import type { ClientMetadataFetcher } from "../oauth/clients.ts";
 import { OAuthServer } from "../oauth/routes.ts";
+import { LANE_ACTIVITY_TEXT_MAX } from "../../../src/lib/supervisor-status.ts";
 import { clearWorkspaceMachine } from "../storage/workspaces.ts";
 import * as attachments from "./attachments.ts";
 import { type Caller, failed } from "./auth.ts";
@@ -151,8 +152,8 @@ const ACTIVITY_DOINGS: Record<B.ChatActivityDoing, true> = {
   replying: true, lanes: true, tasks: true, delegating: true, working: true,
 };
 
-/** `body` as a lead activity change: unset, or a known kind with no step or a step of one short line; `undefined`
- * for anything else. Only the fields of the contract are kept. */
+/** `body` as a lead activity change: unset, or a known kind with valid optional text and step; `undefined` for
+ * anything else. Only the fields of the contract are kept. */
 function activityChange(body: string): B.ChatActivityChanged | undefined {
   let value: unknown;
   try {
@@ -168,7 +169,12 @@ function activityChange(body: string): B.ChatActivityChanged | undefined {
   if (typeof doing !== "string" || !Object.hasOwn(ACTIVITY_DOINGS, doing)) return undefined;
   const stepOk = step === null ||
     (typeof step === "string" && step.length > 0 && [...step].length <= ACTIVITY_STEP_LIMIT && !/[\r\n]/.test(step));
-  return stepOk ? { activity: { doing: doing as B.ChatActivityDoing, step } } : undefined;
+  const text = "text" in activity ? activity.text : undefined;
+  const textOk = text === undefined ||
+    (typeof text === "string" && text.length > 0 && [...text].length <= LANE_ACTIVITY_TEXT_MAX && !/[\r\n]/.test(text));
+  return stepOk && textOk
+    ? { activity: { doing: doing as B.ChatActivityDoing, step, ...(text === undefined ? {} : { text }) } }
+    : undefined;
 }
 
 function methodNotAllowed(allowed: readonly string[]): Response {

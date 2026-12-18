@@ -114,6 +114,18 @@ test("only changed activity crosses loopback, with a refresh during silence and 
   expect(bodies()).toEqual([reading, reading, step, null].map((activity) => ({ activity })));
 });
 
+test("a changed text alone is pushed, and the same text is not pushed again", async () => {
+  const { change, bodies } = fixture();
+  const review: ChatActivity = { doing: "running", step: null, text: "Review the results" };
+  await change(review);
+  await change({ ...review });
+  const layout = { ...review, text: "Check the layout" };
+  await change(layout);
+  const plain = { doing: "running" as const, step: null };
+  await change(plain);
+  expect(bodies()).toEqual([review, layout, plain].map((activity) => ({ activity })));
+});
+
 test("loss of the observer or lead clears activity, and shutdown stops pushes", async () => {
   const { change, pass, state, bodies, controller } = fixture();
   const busy: ChatActivity = { doing: "working", step: null };

@@ -65,7 +65,10 @@ type LeadActivityDeps = {
 const SESSION_MS = 5_000;
 const REFRESH_MS = 50_000;
 
-/** Hold one read until a change or the next pane check. Only the activity, never lane text or output, goes to chat. */
+/**
+ * Hold one read until a change or the next pane check. Only the activity goes to chat: its kind, step, and the current
+ * turn's newest item in its own sanitized words (`text`), never the live reply text or a tool's output.
+ */
 export const leadActivityPass = (deps: LeadActivityDeps): (() => Promise<void>) => {
   const url = `${deps.endpoint.url.replace(/\/+$/, "")}/mcp/lead-activity`;
   const send = deps.fetch ?? globalThis.fetch;
@@ -96,7 +99,7 @@ export const leadActivityPass = (deps: LeadActivityDeps): (() => Promise<void>) 
     const activity = snapshot?.activity ?? null;
     const now = deps.now();
     if (!failing && pushed !== undefined && pushed?.doing === activity?.doing && pushed?.step === activity?.step
-      && (!activity || now < refreshAt)) return;
+      && pushed?.text === activity?.text && (!activity || now < refreshAt)) return;
     try {
       const token = readToken(deps.endpoint.tokenFile, (message) => new Error(message));
       const response = await send(url, {
