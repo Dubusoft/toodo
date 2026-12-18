@@ -198,7 +198,9 @@ export const details = {
     screenAge: (age: string) => `Screen as of ${age} ago`,
     statusAge: (age: string) => `Status as of ${age} ago`,
     gone: "This lane is no longer open.",
-    closedNote: "This lane is closed. This is the workflow it last reported.",
+    // Above a closed lane's view: one with the workflow it saved as it closed, and one with its conversation alone.
+    closedNote: "This lane is closed. You can still see the workflow it last reported and read its conversation.",
+    closedConversationNote: "This lane is closed. You can still read its conversation.",
     preparing: "Starting a lane for this task...",
     preparingHint: "Its terminal opens here once the lane is working.",
     startFailed: (reason: string) => `The lane did not start: ${reason}`,
@@ -230,6 +232,8 @@ export const details = {
       label: (key: string) => `Conversation of ${key}`,
       loading: "Loading the conversation...",
       empty: "No messages yet.",
+      // A closed lane's, which gets no more.
+      emptyClosed: "No messages.",
       unsupported: "This lane's runner cannot show conversations yet.",
       failed: (reason: string) => `Could not read the conversation: ${reason}`,
       truncated: "Truncated",

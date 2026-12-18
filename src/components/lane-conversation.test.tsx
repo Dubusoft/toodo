@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LaneConversation } from "@/components/lane-conversation";
 import {
+  LANE_CONVERSATION_IDLE_POLL_MS,
   LANE_CONVERSATION_WORKING_POLL_MS,
   LANE_SEND_TEXT_MAX,
   type LaneConversationEntry,
@@ -138,6 +139,16 @@ function renderConversation({
     </QueryClientProvider>,
   );
   return { queryClient, unmount: rendered.unmount };
+}
+
+/** Shows lane ap-7-1's conversation as a closed lane's view does, read only. */
+function renderClosedConversation() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <LaneConversation laneKey="ap-7-1" closed />
+    </QueryClientProvider>,
+  );
 }
 
 /** The composer's input under lane ap-7-1's conversation. */
@@ -503,5 +514,38 @@ describe("LaneConversation", () => {
     setVisibility("visible");
     expect(await screen.findByText(brief.text)).toBeVisible();
     expect(reads).toEqual([`${PATH}?after=0`]);
+  });
+
+  it("reads a closed lane's conversation once, with no version to follow, showing nothing in it working and no composer", async () => {
+    // Only the poll's interval is fake, so that a poll would read the conversation again.
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    // omo last recorded the session running: the lane closed while its bash call ran.
+    const reads = serve(windowOf(brief, plan, search, build));
+    renderClosedConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(await within(conversation).findByText(brief.text)).toBeVisible();
+    expect(within(conversation).getByText("bash").closest("p")).toHaveTextContent(`${t.tool} bash ${t.toolNoResult}`);
+    expect(within(conversation).queryByText(t.working)).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: t.send })).toBeNull();
+    expect(reads).toEqual([PATH]);
+
+    await act(() => vi.advanceTimersByTimeAsync(LANE_CONVERSATION_IDLE_POLL_MS));
+    expect(reads).toEqual([PATH]);
+  });
+
+  it("says muted why a closed lane's conversation could not be read, and reads it again only on Retry", async () => {
+    const reads = serve({ ok: false, code: "unavailable", error: "omo could not read the session" }, windowOf(brief));
+    renderClosedConversation();
+    const problem = await screen.findByText(t.failed("omo could not read the session"));
+    expect(problem).toHaveAttribute("role", "status");
+    expect(problem).toHaveClass("text-muted-foreground");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(reads).toEqual([PATH]);
+
+    fireEvent.click(screen.getByRole("button", { name: en.common.retry }));
+    expect(await screen.findByText(brief.text)).toBeVisible();
+    expect(reads).toEqual([PATH, PATH]);
+    expect(screen.queryByRole("button", { name: en.common.retry })).toBeNull();
   });
 });

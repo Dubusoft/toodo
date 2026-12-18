@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 
 import type { Runner } from "../src/run.ts";
-import { resolveSession, sessionDirFor, sessionDirOf } from "../src/session-id.ts";
+import { findSessionFile, resolveSession, sessionDirFor, sessionDirOf } from "../src/session-id.ts";
 
 const SESSION = "22222222-2222-4222-8222-222222222222";
 const STARTED = "Fri Jan 15 08:00:00 2027";
@@ -42,6 +42,30 @@ test("a child task session's shell is skipped and a later child's own session id
     { pid: 101, ppid: 10, cmd: "omo" }, { pid: 102, ppid: 101, cmd: "-zsh" }, { pid: 103, ppid: 101, cmd: "-zsh" },
   ], { run: psRun, sessionsDir: "/s", listDir: () => [] });
   expect(hit).toEqual({ id: SESSION, via: "child-env", pid: 101 });
+});
+
+test("a closed lane's session file is the newest non-empty one, in its cwd's directory or in any named after its key", () => {
+  const OTHER = "44444444-4444-4444-8444-444444444444";
+  const STRAY = "55555555-5555-4555-8555-555555555555";
+  const lane = "--Users-me-.toodo-worktree-toodo-ap-1-1--";
+  const dirs: Record<string, string[]> = {
+    "/s": [lane, "--Users-me-.toodo-worktree-toodo-ap-11-1--", "--elsewhere--"],
+    [`/s/${lane}`]: [FILE, `2027-01-15T09-00-00-000Z_${OTHER}.jsonl`, `2027-01-16T00-00-00-000Z_${STRAY}.jsonl`, "notes.txt"],
+    "/s/--Users-me-.toodo-worktree-toodo-ap-11-1--": [`2027-01-17T00-00-00-000Z_${STRAY}.jsonl`],
+  };
+  const sizes: Record<string, { size: number; mtimeMs: number }> = {
+    [`/s/${lane}/${FILE}`]: { size: 10, mtimeMs: 2 },
+    [`/s/${lane}/2027-01-15T09-00-00-000Z_${OTHER}.jsonl`]: { size: 10, mtimeMs: 1 },
+    [`/s/${lane}/2027-01-16T00-00-00-000Z_${STRAY}.jsonl`]: { size: 0, mtimeMs: 3 },
+    [`/s/--Users-me-.toodo-worktree-toodo-ap-11-1--/2027-01-17T00-00-00-000Z_${STRAY}.jsonl`]: { size: 10, mtimeMs: 9 },
+  };
+  const fs = { listDir: (dir: string) => dirs[dir] ?? [], stat: (path: string) => sizes[path] };
+  expect(findSessionFile("/s", { key: "ap-1-1" }, fs)).toEqual({ id: SESSION, file: `/s/${lane}/${FILE}` });
+  expect(findSessionFile("/s", { key: "ap-1-1", cwd: "/Users/me/.toodo/worktree/toodo-ap-1-1" }, fs)?.id).toBe(SESSION);
+  sizes[`/s/${lane}/2027-01-15T09-00-00-000Z_${OTHER}.jsonl`] = { size: 10, mtimeMs: 2 };
+  expect(findSessionFile("/s", { key: "ap-1-1" }, fs)?.id).toBe(OTHER);
+  expect(findSessionFile("/s", { key: "ap-9-1" }, fs)).toBeUndefined();
+  expect(findSessionFile("/s", { key: "ap-1-1", cwd: "/gone" }, fs)).toBeUndefined();
 });
 
 test("without --session-dir the session directory still comes from the cwd", async () => {
