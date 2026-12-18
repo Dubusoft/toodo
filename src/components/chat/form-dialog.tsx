@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Circle, CircleAlert, CircleCheck, ClipboardList, Lock } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
@@ -84,17 +84,24 @@ function OptionLabel({ item, choice }: { item: ChatFormItem; choice: number }) {
 /**
  * One item of the form: its question, the details that explain it, and its options with the suggested one marked,
  * then, when the item takes one, a text in the person's own words. Choosing an option clears the text and writing a
- * text clears the option, so an item has one answer. Read-only, it shows the text field only for a text answer.
+ * text clears the option, so an item has one answer. Read-only, it shows the text field only for a text answer. A
+ * lane's conversation asks a decision card's one question with it too, the card's text in the question's place.
  */
-function ItemPanel({
+export function ItemPanel({
   item,
   answer,
   readOnly,
+  question,
+  textLimit,
   onAnswer,
 }: {
   item: ChatFormItem;
   answer: ChatFormAnswer | undefined;
   readOnly: boolean;
+  /** What shows in place of the item's question, which then only names its options for a screen reader. */
+  question?: ReactNode;
+  /** The most characters the text takes as typed; unset, it takes any, and the caller says when one is too long. */
+  textLimit?: number;
   /** Sets the item's answer; null leaves it unanswered. */
   onAnswer: (answer: ChatFormAnswer | null) => void;
 }) {
@@ -103,7 +110,7 @@ function ItemPanel({
   const text = answer !== undefined && choice === null ? (answer.text ?? "") : "";
   return (
     <div className="flex flex-col gap-4">
-      <h3 className="text-base font-medium whitespace-pre-wrap break-words-keep">{item.question}</h3>
+      {question ?? <h3 className="text-base font-medium whitespace-pre-wrap break-words-keep">{item.question}</h3>}
       {item.details.length > 0 && (
         <dl className="flex flex-col gap-3 text-sm">
           {item.details.map((detail, index) => (
@@ -136,7 +143,7 @@ function ItemPanel({
           description={readOnly ? undefined : t.ownAnswerHint}
           value={text}
           rows={3}
-          htmlMaxLength={TEXT_LIMIT}
+          htmlMaxLength={textLimit}
           isReadOnly={readOnly}
           onChange={(value) => onAnswer(value === "" ? null : { item: item.id, choice: null, text: value })}
         />
@@ -211,10 +218,10 @@ function ReviewPanel({
         </div>
       )}
       <ol aria-label={t.review} className="flex flex-col gap-1">
-        {form.items.map((item) => (
+        {form.items.map((item, index) => (
           <li key={item.id}>
             <button type="button" className={reviewRow} onClick={() => onShow(item.id)}>
-              <span className="min-w-8 shrink-0 font-medium">{item.id}</span>
+              <span className="min-w-8 shrink-0 font-medium">{t.itemLabel(index + 1)}</span>
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="line-clamp-2 text-xs text-muted-foreground break-words-keep">{item.question}</span>
                 <ReviewAnswer item={item} answer={sentAnswer(item, answers[item.id])} />
@@ -228,34 +235,39 @@ function ReviewPanel({
 }
 
 /**
- * The form's dialog, a full-screen sheet on a phone: a tab for each item, marked once it is answered, then a review
- * of every answer that submits them all at once. Answers are saved as the form's draft once they rest for
- * DRAFT_DELAY_MS, and on closing, so the form reopens with them on any device. It opens at the first item not yet
- * answered, or at the review once every item is or the form was submitted. A submitted form takes a new submission,
- * which corrects it, until the agent closes it; closed, it shows the answers submitted and takes no change.
+ * The form's content, which its dialog shows under the dialog's header (`onClose`) and a lane's conversation shows
+ * inline, under a plain line with the form's title: a tab for each item, named by its place in the form (`Q1`) and
+ * marked once it is answered, then a review of every answer that submits them all at once. Answers are saved as the
+ * form's draft once they rest for DRAFT_DELAY_MS, and when the content goes, as when the dialog closes, so the form
+ * opens again with them on any device. It opens at the first item not yet answered, or at the review once every item
+ * is or the form was submitted. A submitted form takes a new submission, which corrects it, until the agent closes
+ * it; closed, it shows the answers submitted and takes no change. Once the answers are submitted, the dialog closes;
+ * inline, the content stays at the review, which then says when they were.
  */
-function FormDialog({
+export function FormContent({
   message,
   state,
   save,
+  submit,
   onClose,
 }: {
   message: ChatMessage;
   state: ChatFormState;
-  /** The card's saving of the draft, which outlives the dialog to report a save that closing it failed. */
+  /** The saving of the draft; the card's outlives the dialog, to report a save that closing it failed. */
   save: ReturnType<typeof useSaveChatFormDraft>;
-  onClose: () => void;
+  /** The submission, which the dialog waits for before it closes. */
+  submit: ReturnType<typeof useSubmitChatForm>;
+  /** Closes the form's dialog, which the content is then in; unset, the content shows inline. */
+  onClose?: () => void;
 }) {
-  const { locale, m } = useI18n();
+  const m = useMessages();
   const t = m.chat.form;
-  const narrow = useNarrow();
   const panelId = useId();
-  const submit = useSubmitChatForm();
   const { form, submitted } = state;
   const closed = message.actionsClosed !== null;
-  const [answers, setAnswers] = useState<Answers>(() =>
-    byItem(closed ? (submitted?.answers ?? state.draft) : state.draft),
-  );
+  const [given, setGiven] = useState<Answers>(() => byItem(state.draft));
+  // Closed, the form shows the answers submitted, even when it closed while the content showed others.
+  const answers = closed ? byItem(submitted?.answers ?? state.draft) : given;
   const [tab, setTab] = useState(() =>
     closed || submitted !== null
       ? REVIEW
@@ -263,7 +275,7 @@ function FormDialog({
   );
   const sent = sentAnswers(form, answers);
   const key = JSON.stringify(sent);
-  // The draft the server holds, as far as the dialog knows: the one it opened with, then each one it saved.
+  // The draft the server holds, as far as the content knows: the one it opened with, then each one it saved.
   const savedKey = useRef(key);
   const latest = useRef({ key, sent, closed });
   latest.current = { key, sent, closed };
@@ -278,7 +290,7 @@ function FormDialog({
     const timer = setTimeout(saveDraft, DRAFT_DELAY_MS);
     return () => clearTimeout(timer);
   }, [key, closed]);
-  // Closing saves the answers the delay still holds.
+  // Going, as when the dialog closes, the content saves the answers the delay still holds.
   useEffect(() => saveDraft, []);
 
   // Sending the same answers again keeps the submission's id, so a retry after a lost answer is stored once.
@@ -293,25 +305,21 @@ function FormDialog({
         onSuccess: () => {
           // The server makes the submitted answers the draft.
           savedKey.current = key;
-          onClose();
+          onClose?.();
         },
       },
     );
   };
-  const close = () => {
-    if (!submit.isPending) onClose();
-  };
-  useCloseOnBack(true, close);
 
   const answer = (id: string, value: ChatFormAnswer | null) =>
-    setAnswers((current) => {
+    setGiven((current) => {
       const next = { ...current };
       if (value === null) delete next[id];
       else next[id] = value;
       return next;
     });
   const answerRest = () =>
-    setAnswers((current) => {
+    setGiven((current) => {
       const next = { ...current };
       for (const item of form.items) {
         if (item.recommend !== null && sentAnswer(item, current[item.id]) === null) {
@@ -323,26 +331,23 @@ function FormDialog({
   const tabs = [...form.items.map((item) => item.id), REVIEW];
   const index = tabs.indexOf(tab);
   const item = form.items.find((candidate) => candidate.id === tab);
+  const progress = (
+    <span className="flex flex-wrap gap-x-2">
+      <span>{t.answered(sent.length, form.items.length)}</span>
+      {!closed && (save.isPending ? <span>{t.saving}</span> : save.isSuccess && <span>{t.saved}</span>)}
+    </span>
+  );
 
-  const dialog = (
-    <Dialog
-      isOpen
-      onOpenChange={(open) => !open && close()}
-      purpose="form"
-      variant={narrow ? "fullscreen" : "standard"}
-      width={640}
-      maxHeight="calc(100dvh - 4rem)"
-    >
-      <DialogHeader
-        title={form.title}
-        subtitle={
-          <span className="flex flex-wrap gap-x-2">
-            <span>{t.answered(sent.length, form.items.length)}</span>
-            {!closed && (save.isPending ? <span>{t.saving}</span> : save.isSuccess && <span>{t.saved}</span>)}
-          </span>
-        }
-        onOpenChange={(open) => !open && close()}
-      />
+  return (
+    <>
+      {onClose === undefined ? (
+        <div className="flex flex-col gap-0.5 pb-1">
+          <p className="font-medium break-words-keep">{form.title}</p>
+          <div className="text-xs text-muted-foreground">{progress}</div>
+        </div>
+      ) : (
+        <DialogHeader title={form.title} subtitle={progress} onOpenChange={(open) => !open && onClose()} />
+      )}
       <TabList
         role="tablist"
         aria-label={t.questions}
@@ -352,25 +357,29 @@ function FormDialog({
         onChange={setTab}
         className="shrink-0 max-md:[&_[role=tab]]:min-h-11"
       >
-        {form.items.map((formItem) => (
+        {form.items.map((formItem, position) => (
           <Tab
             key={formItem.id}
             value={formItem.id}
-            label={formItem.id}
+            label={t.itemLabel(position + 1)}
             panelId={panelId}
             endContent={<AnswerMark answered={sentAnswer(formItem, answers[formItem.id]) !== null} />}
           />
         ))}
         <Tab value={REVIEW} label={t.review} panelId={panelId} />
       </TabList>
-      {/* Keyed by the tab, so each tab opens scrolled to its top. Outside a phone's full-screen sheet the panel keeps
-          one height, so the dialog stays put as the tabs change; a shorter window shrinks it. */}
+      {/* Keyed by the tab, so each tab opens scrolled to its top. In the dialog, outside a phone's full-screen sheet,
+          the panel keeps one height, so the dialog stays put as the tabs change; a shorter window shrinks it. Inline,
+          it takes the height of what it shows. */}
       <div
         key={tab}
         id={panelId}
         role="tabpanel"
-        aria-label={item?.id ?? t.review}
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-4 md:h-120 md:flex-auto"
+        aria-label={item === undefined ? t.review : t.itemLabel(index + 1)}
+        className={cn(
+          "py-4",
+          onClose !== undefined && "min-h-0 flex-1 overflow-y-auto overscroll-contain md:h-120 md:flex-auto",
+        )}
       >
         {item === undefined ? (
           <ReviewPanel
@@ -385,6 +394,7 @@ function FormDialog({
             item={item}
             answer={answers[item.id]}
             readOnly={closed}
+            textLimit={TEXT_LIMIT}
             onAnswer={(value) => answer(item.id, value)}
           />
         )}
@@ -399,7 +409,8 @@ function FormDialog({
           {t.submitFailed(errorMessage(submit.error, m))}
         </p>
       )}
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t pt-3">
+      {/* In the dialog, a line sets the buttons apart as its footer. */}
+      <div className={cn("flex shrink-0 flex-wrap items-center gap-2", onClose !== undefined && "border-t pt-3")}>
         <Button variant="ghost" label={t.previous} isDisabled={index === 0} onClick={() => setTab(tabs[index - 1])} />
         {item !== undefined ? (
           <Button variant="secondary" className="ml-auto" label={t.next} onClick={() => setTab(tabs[index + 1])} />
@@ -416,11 +427,45 @@ function FormDialog({
           )
         )}
       </div>
-    </Dialog>
+    </>
   );
+}
+
+/**
+ * The form's dialog, a full-screen sheet on a phone, with the form's content (`FormContent`) under its header. It
+ * waits for a submission under way before it closes.
+ */
+function FormDialog({
+  message,
+  state,
+  save,
+  onClose,
+}: {
+  message: ChatMessage;
+  state: ChatFormState;
+  /** The card's saving of the draft, which outlives the dialog to report a save that closing it failed. */
+  save: ReturnType<typeof useSaveChatFormDraft>;
+  onClose: () => void;
+}) {
+  const { locale, m } = useI18n();
+  const narrow = useNarrow();
+  const submit = useSubmitChatForm();
+  const close = () => {
+    if (!submit.isPending) onClose();
+  };
+  useCloseOnBack(true, close);
   return (
     <InternationalizationProvider locale={locale} overrides={{ [locale]: { "@astryx.dialog.close": m.common.close } }}>
-      {dialog}
+      <Dialog
+        isOpen
+        onOpenChange={(open) => !open && close()}
+        purpose="form"
+        variant={narrow ? "fullscreen" : "standard"}
+        width={640}
+        maxHeight="calc(100dvh - 4rem)"
+      >
+        <FormContent message={message} state={state} save={save} submit={submit} onClose={close} />
+      </Dialog>
     </InternationalizationProvider>
   );
 }

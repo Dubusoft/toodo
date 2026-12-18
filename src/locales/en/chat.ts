@@ -56,6 +56,8 @@ export const chat = {
     closed: "Closed",
     open: "Open",
     questions: "Questions",
+    /** An item's name in the form's tabs and review, by its place in the form rather than the id the agent gave it. */
+    itemLabel: (position: number) => `Q${position}`,
     review: "Review",
     answeredMark: "Answered",
     notAnswered: "Not answered",

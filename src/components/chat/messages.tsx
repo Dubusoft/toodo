@@ -14,7 +14,7 @@ import {
 import { Button, IconButton } from "@/components/button";
 import { isMarkdown, MarkdownAttachmentViewer } from "@/components/markdown-viewer";
 import { downloadLogged, formatSize } from "@/components/chat/attachments";
-import { FormCard } from "@/components/chat/form-dialog";
+import { FormCard, FormContent } from "@/components/chat/form-dialog";
 import { MessageMenu, useMessageMenu } from "@/components/chat/message-menu";
 import { Markdown } from "@/components/task-common";
 import { PlainTaskText } from "@/components/task-links";
@@ -25,6 +25,7 @@ import {
   type ChatActivity,
   type ChatAgent,
   type ChatAttachment,
+  type ChatFormState,
   type ChatMessage,
   type ChatMessageId,
   type ChatPlace,
@@ -33,7 +34,7 @@ import {
 } from "@/lib/bindings";
 import { discardChatMessage, retryChatMessage, samePlace, type OutboxMessage } from "@/lib/chat-outbox";
 import { randomId } from "@/lib/random-id";
-import { useChatAttachmentUrls, useChooseChatAction } from "@/lib/queries";
+import { useChatAttachmentUrls, useChooseChatAction, useSaveChatFormDraft, useSubmitChatForm } from "@/lib/queries";
 import { fill, useI18n, useMessages } from "@/lib/i18n";
 import { formatFull, formatMessageTime } from "@/lib/timeline";
 import { toneText } from "@/lib/status-styles";
@@ -533,11 +534,22 @@ function UserMessage({
 }
 
 /**
+ * A form in a lane's conversation: the form's content inline (`FormContent`), which saves its draft and submits its
+ * answers itself.
+ */
+function LaneForm({ message, state }: { message: ChatMessage; state: ChatFormState }) {
+  const save = useSaveChatFormDraft();
+  const submit = useSubmitChatForm();
+  return <FormContent message={message} state={state} save={save} submit={submit} />;
+}
+
+/**
  * A message of the agent, with a menu to copy it or a link to it, opened as the person's own messages' is. A message
  * with a form shows the form's card in place of its text and choices. In a lane's conversation (`inLane`), where it is
  * a card of the task's thread among the lane's quiet rows, its bubbles are ghosts the column wide, as the lane draws
  * its agent's text, under a line in the attention tone that names it a decision, or with a form a request, as the
- * prompt a lane waits on is headed.
+ * prompt a lane waits on is headed. There a form shows its content inline (`LaneForm`) rather than its card, and a
+ * card the lane shows its own way (`cardContent`), as Dori's decision, shows that in place of its text and choices.
  */
 function AgentMessage({
   message,
@@ -545,6 +557,7 @@ function AgentMessage({
   highlighted,
   growReply,
   inLane,
+  cardContent,
   onShowTask,
 }: {
   message: ChatMessage;
@@ -552,14 +565,13 @@ function AgentMessage({
   highlighted: boolean;
   growReply?: Ref<HTMLDivElement>;
   inLane?: boolean;
+  cardContent?: (message: ChatMessage) => ReactNode;
   onShowTask?: (id: TaskId) => void;
 }) {
   const m = useMessages();
   const menu = useMessageMenu();
-  const content =
-    message.form !== null ? (
-      <FormCard message={message} state={message.form} />
-    ) : (message.body === "" || photosAlone(message)) && message.actions.length === 0 ? null : (
+  const text =
+    (message.body === "" || photosAlone(message)) && message.actions.length === 0 ? null : (
       <>
         {!photosAlone(message) && (
           <Suspense fallback={<span className="whitespace-pre-wrap break-words-keep">{message.body}</span>}>
@@ -568,6 +580,14 @@ function AgentMessage({
         )}
         <Actions message={message} inLane={inLane} />
       </>
+    );
+  const content =
+    message.form === null ? (
+      (cardContent?.(message) ?? text)
+    ) : inLane ? (
+      <LaneForm message={message} state={message.form} />
+    ) : (
+      <FormCard message={message} state={message.form} />
     );
   return (
     <Message
@@ -612,8 +632,9 @@ function AgentMessage({
  * such as a keystroke in the draft or a new message after it, does not render it, nor parse its Markdown, again.
  * `growReply` is given to the reply alone, so the other messages' props stay the same. A lane's conversation shows the
  * cards of the task's thread and the owner's answers to them in its own tone instead (`inLane`): a card's text across
- * the column under a line that names it a decision or a request, its choices quiet until one is chosen, a choice as
- * one muted line, and another answer in the muted bubble of the owner's messages to the lane.
+ * the column under a line that names it a decision or a request, its choices quiet until one is chosen, a form's
+ * content inline, a choice as one muted line, and another answer in the muted bubble of the owner's messages to the
+ * lane.
  */
 export const ConversationMessage = memo(function ConversationMessage({
   message,
@@ -621,6 +642,7 @@ export const ConversationMessage = memo(function ConversationMessage({
   highlighted,
   growReply,
   inLane,
+  cardContent,
   onShowTask,
   onDelete,
 }: {
@@ -635,6 +657,12 @@ export const ConversationMessage = memo(function ConversationMessage({
    * rather than the chat's; unset, as the chat and the task's thread show it.
    */
   inLane?: boolean;
+  /**
+   * In a lane's conversation, what an agent's card without a form shows in place of its text and choices when the lane
+   * shows that card its own way, as Dori's decision as the decision dialog's question; `null` keeps them. The same
+   * function from one render to the next, so that it renders the message again only when the message changes.
+   */
+  cardContent?: (message: ChatMessage) => ReactNode;
   onShowTask?: (id: TaskId) => void;
   /** Asks before deleting the person's own message. */
   onDelete?: (message: ChatMessage) => void;
@@ -657,6 +685,7 @@ export const ConversationMessage = memo(function ConversationMessage({
           highlighted={highlighted}
           growReply={growReply}
           inLane={inLane}
+          cardContent={cardContent}
           onShowTask={onShowTask}
         />
       );

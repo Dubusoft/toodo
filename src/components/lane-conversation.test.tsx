@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { message as chatMessage, thread as chatThread } from "@/components/chat/test-fixtures";
 import { DECISION_TEXT_MAX, LaneConversation, suggestedEntries, thinkingDuration } from "@/components/lane-conversation";
-import type { ChatMessage, ChatThread, ChatView, TaskId } from "@/lib/bindings";
+import type { ChatFormAnswer, ChatMessage, ChatThread, ChatView, TaskId } from "@/lib/bindings";
 import {
   LANE_CONVERSATION_IDLE_POLL_MS,
   LANE_CONVERSATION_WORKING_POLL_MS,
@@ -299,9 +299,40 @@ const decisionCard = report(2, "Which store should the cache use?", 40, {
   ],
 });
 
+/** Dori's interview in task 7's thread: a form of two items, D1 and D2, neither answered yet. */
+const interview = report(2, "[Interview] Toodo #7", 40, {
+  form: {
+    form: {
+      title: "Toodo #7",
+      items: [
+        {
+          id: "D1",
+          question: "Which store should the cache use?",
+          details: [],
+          options: ["SQLite", "Redis"],
+          recommend: 1,
+          allowText: true,
+        },
+        {
+          id: "D2",
+          question: "When should it ship?",
+          details: [],
+          options: ["This week", "Next month"],
+          recommend: null,
+          allowText: false,
+        },
+      ],
+    },
+    draft: [],
+    draftAt: null,
+    submitted: null,
+  },
+});
+
 /**
- * Serves task 7's thread, holding `messages`, as the server does: it stores a message posted there, and a choice on one
- * as the owner's message that holds the option's label and answers the card. The page's report of the chat it shows is
+ * Serves task 7's thread, holding `messages`, as the server does: it stores a message posted there, a choice on one
+ * as the owner's message that holds the option's label and answers the card, and a form's answers as the owner's
+ * message that submits them, which the form then holds as its submission. The page's report of the chat it shows is
  * taken, and every other request is left to the fetch stubbed before.
  * Returns the commands the conversation sent, by name with their arguments.
  */
@@ -344,6 +375,23 @@ function serveThread(messages: ChatMessage[]): { name: string; args: Record<stri
         const choice = { key, at: answer.at, choiceId: answer.id };
         stored = [
           ...stored.map((message) => (message === offered ? { ...message, chosen: choice, choices: [choice] } : message)),
+          answer,
+        ];
+        return Response.json(answer);
+      }
+      if (name === "submit_chat_form") {
+        const answers = args.answers as ChatFormAnswer[];
+        const asked = stored.find((message) => message.id === args.messageId)!;
+        const answer = chatMessage(100 + stored.length, "user", "Answers submitted", {
+          threadId: THREAD,
+          at: BASE + 45,
+          formOf: { messageId: asked.id, answers },
+        });
+        const submitted = { at: answer.at, answerId: answer.id, answers };
+        stored = [
+          ...stored.map((message) =>
+            message === asked ? { ...message, form: { ...message.form!, draft: answers, submitted } } : message,
+          ),
           answer,
         ];
         return Response.json(answer);
@@ -1484,12 +1532,93 @@ describe("LaneConversation with the task's thread", () => {
     expect(sent.map((call) => call.name)).not.toContain("mark_chat_read");
   });
 
-  it("posts the owner's own words under a waiting decision card to the thread and lists them as the card's pair", async () => {
+  it("shows a form as its dialog's content in place, items named Q1 and Q2, and submits it there to stay at its review", async () => {
+    serve(windowOf(brief));
+    const sent = serveThread([interview]);
+    renderConversation({ thread: taskThread() });
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(await within(conversation).findByText("Toodo #7")).toBeVisible();
+    // No card opens a dialog: the form's tabs are in the conversation, named by the items' places in it.
+    expect(within(conversation).queryByRole("button", { name: en.chat.form.open })).toBeNull();
+    // An item's tab is named by its place, then by the mark that says whether it is answered.
+    const tabs = within(conversation).getAllByRole("tab");
+    expect(tabs).toHaveLength(3);
+    expect(tabs[0]).toHaveAccessibleName(/^Q1\D/);
+    expect(tabs[1]).toHaveAccessibleName(/^Q2\D/);
+    expect(tabs[2]).toHaveAccessibleName(en.chat.form.review);
+    expect(within(conversation).getByRole("tabpanel", { name: "Q1" })).toHaveTextContent(
+      "Which store should the cache use?",
+    );
+
+    fireEvent.click(within(conversation).getByRole("radio", { name: /Redis/ }));
+    fireEvent.click(within(conversation).getByRole("button", { name: en.chat.form.next }));
+    fireEvent.click(within(conversation).getByRole("radio", { name: /Next month/ }));
+    fireEvent.click(within(conversation).getByRole("button", { name: en.chat.form.next }));
+    fireEvent.click(within(conversation).getByRole("button", { name: en.chat.form.submit }));
+    await waitFor(() =>
+      expect(sent).toContainEqual({
+        name: "submit_chat_form",
+        args: {
+          messageId: 2,
+          answers: [
+            { item: "D1", choice: 2, text: null },
+            { item: "D2", choice: 2, text: null },
+          ],
+          clientId: expect.any(String),
+        },
+      }),
+    );
+    // It stays at its review, which takes a correction now, and the answers follow the form as its pair.
+    expect(await within(conversation).findByRole("button", { name: en.chat.form.submitChanges })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    expect(within(conversation).getByText(/Change an answer and submit again to correct it\./)).toBeVisible();
+    expect(within(conversation).getByRole("tab", { name: en.chat.form.review })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(conversation).toHaveTextContent(/Toodo #7.*Answers submitted/);
+  });
+
+  it("shows a decision card as its dialog's question and answers with the option chosen under its button's key", async () => {
+    serve(windowOf(brief));
+    // Dori posts its cards changeable, so that the owner may choose again until it closes them.
+    const sent = serveThread([{ ...decisionCard, changeable: true }]);
+    renderConversation({ thread: taskThread() });
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(await within(conversation).findByText(decisionCard.body)).toBeVisible();
+    expect(within(conversation).getByText(en.chat.laneDecision)).toBeVisible();
+    // The buttons' labels are its options, numbered once, the one Dori marks primary recommended; none answers alone.
+    expect(within(conversation).getByRole("radio", { name: /^1\. A new file\s*Recommended$/ })).not.toBeChecked();
+    const redis = within(conversation).getByRole("radio", { name: /^2\. Redis$/ });
+    expect(within(conversation).queryByRole("button", { name: "2. Redis" })).toBeNull();
+    const answer = within(conversation).getByRole("button", { name: t.answer });
+    expect(answer).toHaveAttribute("aria-disabled", "true");
+
+    fireEvent.click(redis);
+    fireEvent.click(answer);
+    await waitFor(() =>
+      expect(sent).toContainEqual({
+        name: "choose_chat_action",
+        args: { messageId: 2, key: "d17:2", clientId: expect.any(String) },
+      }),
+    );
+    // The owner's choice follows the card as a line that names it, and the card shows it chosen.
+    const chose = en.chat.chose.replace("{choice}", "2. Redis");
+    expect(await within(conversation).findByText((_, element) => element?.textContent === chose)).toBeVisible();
+    expect(within(conversation).getByRole("radio", { name: /^2\. Redis$/ })).toBeChecked();
+    expect(answer).toHaveAttribute("aria-disabled", "true");
+    expect(sent.map((call) => call.name)).not.toContain("send_chat_message");
+  });
+
+  it("posts the owner's own words on a decision card to the thread as `d17: <text>` and lists them as the card's pair", async () => {
     serve(windowOf({ ...brief, at: msAt(10) }));
     const sent = serveThread([decisionCard]);
     renderConversation({ thread: taskThread() });
     const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
-    const field = await within(conversation).findByRole("textbox", { name: t.decisionAnswer("d17") });
+    const field = await within(conversation).findByRole("textbox", { name: en.chat.form.ownAnswer });
     const answer = within(field.closest("form")!).getByRole("button", { name: t.answer });
     expect(answer).toHaveAttribute("aria-disabled", "true");
 
@@ -1535,7 +1664,7 @@ describe("LaneConversation with the task's thread", () => {
       }),
     );
     renderConversation({ thread: taskThread() });
-    const field = await screen.findByRole("textbox", { name: t.decisionAnswer("d17") });
+    const field = await screen.findByRole("textbox", { name: en.chat.form.ownAnswer });
     const answer = within(field.closest("form")!).getByRole("button", { name: t.answer });
     fireEvent.change(field, { target: { value: "Use the existing SQLite store" } });
     fireEvent.click(answer);
@@ -1549,19 +1678,27 @@ describe("LaneConversation with the task's thread", () => {
     expect(screen.queryByText(t.answerFailed("The thread is busy."))).toBeNull();
   });
 
-  it("offers no field for the owner's own words once a decision's actions are closed, nor in a closed lane", async () => {
+  it("shows a closed decision's options read only with the owner's choice, as a closed lane does, and takes no words", async () => {
     serve(windowOf(brief));
-    serveThread([{ ...decisionCard, actionsClosed: { at: BASE + 50 } }]);
+    const choice = { key: "d17:2", at: BASE + 45, choiceId: 3 };
+    serveThread([{ ...decisionCard, chosen: choice, choices: [choice], actionsClosed: { at: BASE + 50 } }]);
     const { unmount } = renderConversation({ thread: taskThread() });
     expect(await screen.findByText(decisionCard.body)).toBeVisible();
-    expect(screen.queryByRole("textbox", { name: t.decisionAnswer("d17") })).toBeNull();
+    expect(screen.getByRole("radio", { name: /^2\. Redis$/ })).toBeChecked();
+    for (const radio of screen.getAllByRole("radio")) expect(radio).toBeDisabled();
+    expect(screen.getByText(en.chat.choiceApplied)).toBeVisible();
+    expect(screen.queryByRole("textbox", { name: en.chat.form.ownAnswer })).toBeNull();
+    expect(screen.queryByRole("button", { name: t.answer })).toBeNull();
     expect(composerInput()).toBeVisible();
     unmount();
 
-    serveThread([decisionCard]);
+    serveThread([{ ...decisionCard, chosen: choice, choices: [choice] }]);
     renderClosedConversation(taskThread());
     expect(await screen.findByText(decisionCard.body)).toBeVisible();
+    expect(screen.getByRole("radio", { name: /^2\. Redis$/ })).toBeChecked();
+    for (const radio of screen.getAllByRole("radio")) expect(radio).toBeDisabled();
     expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: t.answer })).toBeNull();
   });
 
   it("lists the owner's own words to a decision after its card, showing their words alone, and no other text of theirs", async () => {
@@ -1579,10 +1716,10 @@ describe("LaneConversation with the task's thread", () => {
     expect(conversation).toHaveTextContent(
       /Add the Conversation tab\..*Which store should the cache use\?.*Keep the cache in SQLite.*Reading lane-view\.tsx/,
     );
-    // The field for another answer follows the answer, never coming between the question and it.
-    const field = within(conversation).getByRole("textbox", { name: "Your own answer to d17" });
+    // The field for another answer is the card's own, so the answer follows it as the card's pair.
+    const field = within(conversation).getByRole("textbox", { name: en.chat.form.ownAnswer });
     const answer = within(conversation).getByText("Keep the cache in SQLite");
-    expect(answer.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(field.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     for (const text of ["D17:", "Free post", "this thread does not hold"]) {
       expect(conversation).not.toHaveTextContent(text);
     }
