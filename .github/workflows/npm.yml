@@ -9,7 +9,8 @@ name: npm
 # Two channels:
 # - dev: every push to dev publishes a prerelease "<next patch>-dev.<run number>": the
 #   GitHub prerelease v<version> (a draft until every asset is uploaded) and then the npm
-#   dist-tag "dev" (npm install -g @dubusoft/toodo@dev).
+#   dist-tag "dev" (npm install -g @dubusoft/toodo@dev). The dev channel publishes only these
+#   two: it builds and releases no desktop app.
 #   The dev prereleases before the newest 10 are deleted; the v1.x ones stay, since 1.x
 #   installs migrate their database through the last of them.
 # - latest: a run of this workflow on main with dist-tag latest (the Release workflow starts
@@ -28,19 +29,19 @@ name: npm
 # a secure timestamp, and the hardened runtime (scripts/macos-entitlements.plist) before it
 # packages them, since notarizing the desktop app checks the binaries in the archives it bundles.
 #
-# Once the server assets are on the release, the desktop job builds the Tauri app (desktop/)
-# for darwin-aarch64 and darwin-x86_64, which bundles those assets. When the secrets
+# On the latest channel only, once the server assets are on the release, the desktop job builds
+# the Tauri app (desktop/) for darwin-aarch64 and darwin-x86_64, which bundles those assets. When the secrets
 # APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY, APPLE_API_ISSUER,
 # APPLE_API_KEY, APPLE_API_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY, and
 # TAURI_SIGNING_PRIVATE_KEY_PASSWORD and the variable TAURI_UPDATER_PUBKEY are all set, it has
 # Tauri sign, notarize, and staple the .app, then signs, notarizes, and staples the DMG for the
 # release. Otherwise it builds the app and DMG unsigned, with no updater artifact, and uploads
 # the DMG with its .sha256 only as the CI artifact macos-unsigned-<platform>, which never
-# reaches the release or latest.json, with a notice naming the missing values. On every run,
-# desktop-linux builds the app for linux-x86_64 and linux-aarch64 as an AppImage, deb, and rpm;
+# reaches the release or latest.json, with a notice naming the missing values. On every latest
+# run, desktop-linux builds the app for linux-x86_64 and linux-aarch64 as an AppImage, deb, and rpm;
 # the AppImage is signed for the updater only when TAURI_SIGNING_PRIVATE_KEY,
 # TAURI_SIGNING_PRIVATE_KEY_PASSWORD, and TAURI_UPDATER_PUBKEY are set, and is built unsigned
-# otherwise. Also on every run, once the server assets are on the release, desktop-windows
+# otherwise. Also on every latest run, once the server assets are on the release, desktop-windows
 # builds the NSIS installer for windows-x86_64 (which bundles the Windows server archive),
 # signed for the updater under the same condition as the AppImage, and smoke-tests a silent
 # per-user install and uninstall. desktop-release uploads
@@ -51,12 +52,11 @@ name: npm
 # latest.json for the updater (scripts/desktop-latest-json.mjs) with the signed macOS, Linux,
 # and Windows entries. npm publishing never waits on them.
 #
-# Each channel's desktop builds read their own updater feed (plan's updater-endpoint output,
-# set as plugins.updater.endpoints): latest reads releases/latest/download/latest.json, the
-# newest stable release. GitHub's latest skips prereleases, so dev reads the latest.json on
-# the prerelease updater-dev instead: desktop-release creates it when missing and copies each
-# dev run's latest.json there, unless the feed already holds a newer version. Its URLs still
-# point at the files on v<version>.
+# The desktop jobs (desktop, desktop-linux, desktop-windows, and desktop-release) run only on
+# the latest channel, from main: a dev push publishes the server prerelease and the npm dev tag
+# and builds no desktop app. The desktop builds read the updater feed that plan's
+# updater-endpoint output sets as plugins.updater.endpoints: releases/latest/download/latest.json,
+# the newest stable release.
 on:
   push:
     branches:
@@ -118,14 +118,14 @@ jobs:
             exit 1
           fi
           base=$(jq -r .version package.json)
+          # Only the desktop jobs read the endpoint, and they run on the latest channel alone.
+          endpoint=
           if [ "$tag" = latest ]; then
             version="$base"
             endpoint=https://github.com/Dubusoft/toodo/releases/latest/download/latest.json
           else
             IFS=. read -r major minor patch <<<"${base%%[-+]*}"
             version="$major.$minor.$((patch + 1))-dev.${GITHUB_RUN_NUMBER}"
-            # GitHub's latest release skips prereleases, so dev apps read the updater-dev feed.
-            endpoint=https://github.com/Dubusoft/toodo/releases/download/updater-dev/latest.json
           fi
           mode=skip
           if [ -n "$NPM_TOKEN" ]; then
@@ -417,6 +417,7 @@ jobs:
     # app unsigned and uploads the DMG as a macos-unsigned-* artifact, which desktop-release
     # never downloads.
     needs: [plan, release]
+    if: needs.plan.outputs.dist-tag == 'latest'
     # Notarization waits on Apple's queue, which has kept a successful run going for nearly two
     # hours; this job starts after publish, so it only delays the next run.
     timeout-minutes: 120
@@ -637,6 +638,7 @@ jobs:
     # Unlike the macOS build, the Linux packages bundle no server archives, so this starts
     # with the server builds. ubuntu-22.04, not ubuntu-latest, keeps the glibc floor low.
     needs: [plan]
+    if: needs.plan.outputs.dist-tag == 'latest'
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -743,6 +745,7 @@ jobs:
     # natively on Windows (tauri.windows.conf.json: NSIS only, per-user install).
     # The installer and the app exe are not Authenticode-signed yet.
     needs: [plan, release]
+    if: needs.plan.outputs.dist-tag == 'latest'
     runs-on: windows-latest
     timeout-minutes: 30
     permissions:
@@ -888,7 +891,8 @@ jobs:
     # an unsigned one uploads macos-unsigned-* artifacts, which the desktop-* pattern leaves out.
     needs: [plan, release, desktop, desktop-linux, desktop-windows]
     if: >-
-      always() && needs.plan.result == 'success' && needs.release.result == 'success' &&
+      always() && needs.plan.outputs.dist-tag == 'latest' && needs.plan.result == 'success' &&
+      needs.release.result == 'success' &&
       needs.desktop-linux.result == 'success' && needs.desktop-windows.result == 'success' &&
       (needs.desktop.result == 'success' || needs.desktop.result == 'skipped')
     runs-on: ubuntu-latest
@@ -978,28 +982,3 @@ jobs:
             gh release upload "$tag" dist-desktop/latest.json --clobber
           fi
 
-      # GitHub's latest release skips prereleases, so dev builds read their updater feed from
-      # the prerelease updater-dev (plan's updater-endpoint), which only holds latest.json.
-      - name: Publish latest.json to the dev updater feed
-        if: needs.plan.outputs.dist-tag == 'dev' && hashFiles('dist-desktop/latest.json') != ''
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.plan.outputs.version }}
-          FEED: updater-dev
-        run: |
-          if ! gh release view "$FEED" >/dev/null 2>&1; then
-            gh release create "$FEED" --prerelease --latest=false --target "$GITHUB_SHA" \
-              --title "Dev desktop updater feed" \
-              --notes "Holds only latest.json, the updater feed of the dev desktop builds. It points at the newest dev prerelease v<version>, which has the files."
-          fi
-          # A re-run of an older run must not move installed apps back to its version.
-          current=$(gh release download "$FEED" --pattern latest.json --output - 2>/dev/null |
-            jq -r '.version // empty' || true)
-          if [ -n "$current" ] && [ "$current" != "$VERSION" ] &&
-            [ "$(printf '%s\n' "$current" "$VERSION" | sort -V | tail -n1)" = "$current" ]; then
-            echo "::notice::The dev updater feed already holds $current, newer than $VERSION; it is left as is."
-            exit 0
-          fi
-          gh release upload "$FEED" dist-desktop/latest.json --clobber
-          echo "The dev updater feed now holds $VERSION (was ${current:-empty})."
