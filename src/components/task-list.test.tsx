@@ -542,13 +542,15 @@ describe("TaskList of a workspace", () => {
 
   it("shows the older tasks loading indicator only while another page is loading", async () => {
     const done = Array.from({ length: 100 }, (_, index) => task(index + 1, app, `Finished ${index + 1}`, { status: "done" }));
-    const older = Array.from({ length: 100 }, (_, index) => task(index - 99, app, `Finished ${index - 99}`, { status: "done" }));
+    // One more than a page, so another page follows the one that comes in.
+    const older = Array.from({ length: 101 }, (_, index) => task(index - 100, app, `Finished ${index - 100}`, { status: "done" }));
+    const all = [...older, ...done];
     let resolveOlder!: (result: ReturnType<typeof ok<Task[]>>) => void;
     let rect = { top: 5000, bottom: 5032 };
     const measured = vi
       .spyOn(HTMLElement.prototype, "getBoundingClientRect")
       .mockImplementation(() => rect as DOMRect);
-    renderTasks(app, done);
+    renderTasks(app, all);
 
     fireEvent.click(await screen.findByRole("button", { name: "Done 100" }));
     mocked.listTasks.mockImplementation(async (filter) => {
@@ -557,7 +559,7 @@ describe("TaskList of a workspace", () => {
           resolveOlder = resolve;
         });
       }
-      return ok(listed(done, filter));
+      return ok(listed(all, filter));
     });
     const list = screen.getByRole("list", { name: "Task list" });
     const loader = list.parentElement!.querySelector(":scope > div > span[role=status]")!;
@@ -585,6 +587,17 @@ describe("TaskList of a workspace", () => {
   it("does not mount the older tasks loader when there is no next page", async () => {
     renderTasks(app, [task(1, app, "Finished 1", { status: "done" })]);
     fireEvent.click(await screen.findByRole("button", { name: "Done 1" }));
+    expect(
+      screen.getByRole("list", { name: "Task list" }).parentElement!.querySelector(":scope > div > span[role=status]"),
+    ).toBeNull();
+  });
+
+  it("does not mount the older tasks loader when the finished tasks fill the first page exactly", async () => {
+    renderTasks(
+      app,
+      Array.from({ length: 100 }, (_, index) => task(index + 1, app, `Finished ${index + 1}`, { status: "done" })),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Done 100" }));
     expect(
       screen.getByRole("list", { name: "Task list" }).parentElement!.querySelector(":scope > div > span[role=status]"),
     ).toBeNull();
@@ -769,7 +782,7 @@ describe("TaskList of every workspace on the timeline", () => {
           resolveOlder = resolve;
         });
       }
-      return ok(listed(tasks, filter));
+      return ok(listed([...older, ...tasks], filter));
     });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
@@ -802,5 +815,44 @@ describe("TaskList of every workspace on the timeline", () => {
     await waitFor(() => expect(status).not.toBeInTheDocument());
     expect(spinner).not.toBeInTheDocument();
     expect(pastStatus(timeline)).toBeUndefined();
+  });
+
+  it("asks for older tasks only while the view moves toward the past, not down or nowhere at the bottom row", async () => {
+    const done = Array.from({ length: 150 }, (_, index) => task(index + 1, app, `Finished ${index + 1}`, { status: "done" }));
+    mocked.listWorkspaces.mockResolvedValue(ok([app]));
+    mocked.listTasks.mockImplementation(async (filter) =>
+      filter?.before != null ? new Promise(() => {}) : ok(listed([task(300, app, "Plan launch"), ...done], filter)),
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TaskList
+          workspace={null}
+          view="timeline"
+          selectedTask={null}
+          onSelectTask={() => {}}
+          timelineScale="week"
+          onTimelineScaleChange={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+    const timeline = await screen.findByRole("region", { name: "Task timeline" });
+    fireEvent.click(screen.getByRole("button", { name: "Show finished" }));
+    await waitFor(() => expect(pastStatus(timeline)).toBeEmptyDOMElement());
+    const olderPages = () => mocked.listTasks.mock.calls.filter(([filter]) => filter?.before != null).length;
+
+    // Down to the bottom row, then a wheel turning there, where the view no longer moves.
+    act(() => flow.onMoveStart?.(null, { x: 0, y: -100, zoom: 1 }));
+    act(() => flow.onMove?.(null, { x: 0, y: -400, zoom: 1 }));
+    act(() => flow.onMoveStart?.(null, { x: 0, y: -400, zoom: 1 }));
+    act(() => flow.onMove?.(null, { x: 0, y: -400, zoom: 1 }));
+    act(() => flow.onMove?.(null, { x: 0, y: -400, zoom: 1 }));
+    expect(olderPages()).toBe(0);
+    expect(pastStatus(timeline)).toBeEmptyDOMElement();
+
+    // Left, toward the earliest bar.
+    act(() => flow.onMove?.(null, { x: 1, y: -400, zoom: 1 }));
+    await waitFor(() => expect(pastStatus(timeline)).toHaveTextContent("Loading older finished tasks..."));
+    expect(olderPages()).toBe(1);
   });
 });

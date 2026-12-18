@@ -534,7 +534,10 @@ export function TaskGraph({
                   hoverCard.show(Number(node.id), event.currentTarget.getBoundingClientRect())
                 }
                 onNodeMouseLeave={hoverCard.hideSoon}
-                onMoveStart={hoverCard.hide}
+                onMoveStart={(_, position) => {
+                  hoverCard.hide();
+                  viewport.startMove(position);
+                }}
                 onMove={(_, position) => viewport.nearPast(position)}
                 autoPanOnNodeFocus={false}
                 onEdgesChange={changeEdges}

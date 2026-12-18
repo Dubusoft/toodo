@@ -44,17 +44,23 @@ export function listTasks(filter: TaskListFilter): Promise<Task[]> {
 /**
  * A page of the task list. The first holds every open task, the newest finished ones, and the
  * finished tasks the open ones depend on; each later page the next older finished tasks. So the
- * first screen loads a bounded number of tasks however long the history grows.
+ * first screen loads a bounded number of tasks however long the history grows. Each asks for one
+ * finished task more than a page and keeps it for the next, so a page that ends the history says so
+ * even when it is full, rather than leaving an empty page to load.
  */
 async function loadTasksPage(before: TaskId | null): Promise<TasksPage> {
-  const finished = listTasks({ statuses: ["done"], before, limit: finishedTasksPage });
+  const finished = listTasks({ statuses: ["done"], before, limit: finishedTasksPage + 1 }).then((tasks) =>
+    [...tasks].sort((a, b) => b.id - a.id),
+  );
+  const page = (tasks: Task[]) => tasks.slice(0, finishedTasksPage);
   const olderBefore = (tasks: Task[]) =>
-    tasks.length < finishedTasksPage ? null : Math.min(...tasks.map((task) => task.id));
+    tasks.length <= finishedTasksPage ? null : Math.min(...page(tasks).map((task) => task.id));
   if (before !== null) {
     const older = await finished;
-    return { tasks: older, olderBefore: olderBefore(older) };
+    return { tasks: page(older), olderBefore: olderBefore(older) };
   }
-  const [open, newest] = await Promise.all([listTasks({ statuses: openStatuses }), finished]);
+  const [open, finishedTasks] = await Promise.all([listTasks({ statuses: openStatuses }), finished]);
+  const newest = page(finishedTasks);
   const loaded = new Set([...open, ...newest].map((task) => task.id));
   const missing = [...new Set(open.flatMap((task) => task.dependsOn))].filter((id) => !loaded.has(id));
   const chunks: TaskId[][] = [];
@@ -62,7 +68,7 @@ async function loadTasksPage(before: TaskId | null): Promise<TasksPage> {
     chunks.push(missing.slice(start, start + finishedTasksPage));
   }
   const prerequisites = await Promise.all(chunks.map((ids) => listTasks({ ids })));
-  return { tasks: [...open, ...newest, ...prerequisites.flat()], olderBefore: olderBefore(newest) };
+  return { tasks: [...open, ...newest, ...prerequisites.flat()], olderBefore: olderBefore(finishedTasks) };
 }
 
 /** Every task the pages loaded, once each, ordered by ID: a page may repeat a task another holds. */
