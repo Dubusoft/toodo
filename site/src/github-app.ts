@@ -1,6 +1,9 @@
+import type { GitHubInstallation } from "../../src/lib/remote-access.ts";
 import { ApiError, isObject } from "./http.ts";
 
 export type GitHubAppConfig = {
+  /** The App's URL name, which its install page `https://github.com/apps/<slug>/installations/new` carries. */
+  readonly GITHUB_APP_SLUG?: string;
   readonly GITHUB_APP_ID?: string;
   readonly GITHUB_APP_PRIVATE_KEY?: string;
   readonly GITHUB_CLIENT_ID?: string;
@@ -161,6 +164,56 @@ export async function installationAccount(
     }
   }
   return null;
+}
+
+/** What GitHub reports about an installation; the account adds when it bound it. */
+export type InstallationDetails = Omit<GitHubInstallation, "installationId" | "connectedAt">;
+
+/** Where the installation's settings are on GitHub: an organization's own settings, or the user's. */
+export function manageUrl(installationId: number, organization: string | null): string {
+  return organization === null
+    ? `https://github.com/settings/installations/${installationId}`
+    : `https://github.com/organizations/${encodeURIComponent(organization)}/settings/installations/${installationId}`;
+}
+
+/**
+ * Asks GitHub, as the App, about one installation: the account it is installed on, whether it reaches all or selected
+ * repositories, and the first page of those repositories (read with an installation token) with their total. Null when
+ * GitHub no longer knows the installation, because it was uninstalled. `now` is in Unix seconds.
+ */
+export async function installationDetails(config: GitHubAppConfig, send: Send, installationId: number, now: number):
+  Promise<InstallationDetails | null> {
+  const headers = { ...apiHeaders, Authorization: `Bearer ${await appJwt(config, now)}` };
+  const found = await send(`${apiOrigin}/app/installations/${installationId}`, { method: "GET", headers });
+  if (found.status === 404) return null;
+  if (!found.ok) throw new ApiError("upstream", `GitHub answered ${found.status}.`);
+  const installation = await objectOf(found);
+  const account = installation["account"];
+  const login = isObject(account) ? account["login"] : undefined;
+  if (typeof login !== "string" || !login) throw new ApiError("upstream", "GitHub did not name the installation's account.");
+  const selection = installation["repository_selection"];
+
+  const issued = await send(`${apiOrigin}/app/installations/${installationId}/access_tokens`, { method: "POST", headers });
+  if (!issued.ok) throw new ApiError("upstream", `GitHub answered ${issued.status}.`);
+  const token = (await objectOf(issued))["token"];
+  if (typeof token !== "string" || !token) throw new ApiError("upstream", "GitHub did not return an installation token.");
+  const [listed] = await pages(send, `${apiOrigin}/installation/repositories?per_page=100`, {
+    method: "GET",
+    headers: { ...apiHeaders, Authorization: `Bearer ${token}` },
+  }, () => true);
+  const repositories = isObject(listed) && Array.isArray(listed["repositories"]) ? listed["repositories"] : [];
+  const total = isObject(listed) ? listed["total_count"] : undefined;
+  const names = repositories.flatMap((repository) => {
+    const name = isObject(repository) ? repository["full_name"] : undefined;
+    return typeof name === "string" ? [name] : [];
+  });
+  return {
+    account: login,
+    repositorySelection: selection === "all" || selection === "selected" ? selection : null,
+    repositories: names,
+    repositoryCount: typeof total === "number" ? total : names.length,
+    manageUrl: manageUrl(installationId, isObject(account) && account["type"] === "Organization" ? login : null),
+  };
 }
 
 type Delivery = { readonly id: number; readonly guid: string; readonly at: number; readonly status: number };

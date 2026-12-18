@@ -1,4 +1,6 @@
-import type { GitHubEvent, GitHubEventsReply } from "../../src/lib/remote-access.ts";
+import type { AccountGitHubReply, GitHubEvent, GitHubEventsReply, GitHubInstallation } from "../../src/lib/remote-access.ts";
+import { installationDetails, manageUrl } from "./github-app.ts";
+import type { GitHubAppConfig, InstallationDetails, Send } from "./github-app.ts";
 import { checkMachine, machineHandle } from "./handles.ts";
 import { ApiError, bearer, body, isObject, json, ok } from "./http.ts";
 import type { Input, Store } from "./store.ts";
@@ -258,6 +260,58 @@ export async function bindInstallation(store: Store, userId: number, installatio
   await store.sql(`INSERT INTO github_installations (installation_id, user_id, account_login, created_at) VALUES (?, ?, ?, ?)
     ON CONFLICT (installation_id) DO UPDATE SET user_id = excluded.user_id, account_login = excluded.account_login,
     created_at = excluded.created_at`, installationId, userId, accountLogin, store.now()).run();
+}
+
+type InstallationRow = { readonly installation_id: number; readonly account_login: string; readonly created_at: number };
+
+/**
+ * `GET /api/v1/account/github`: where the browser installs the App, and the installations the account bound, oldest
+ * first, as GitHub reports them now. An installation GitHub no longer knows was uninstalled there, so its binding is
+ * dropped. When GitHub cannot be asked, or the App's credentials are unset, an installation is still listed with what
+ * toodo.dev keeps of it. `now` is in Unix seconds.
+ */
+export async function accountGitHub(store: Store, userId: number, config: GitHubAppConfig, send: Send, now: number):
+  Promise<AccountGitHubReply> {
+  const slug = config.GITHUB_APP_SLUG;
+  const installUrl = slug && config.GITHUB_CLIENT_ID && config.GITHUB_CLIENT_SECRET
+    ? `https://github.com/apps/${encodeURIComponent(slug)}/installations/new` : null;
+  const rows = await store.sql(`SELECT installation_id, account_login, created_at FROM github_installations
+    WHERE user_id = ? ORDER BY created_at, installation_id`, userId).all<InstallationRow>();
+  const installations: GitHubInstallation[] = [];
+  for (const row of rows.results) {
+    let details: InstallationDetails | null | undefined;
+    try {
+      details = await installationDetails(config, send, row.installation_id, now);
+    } catch (error) { // no-excuse-ok: catch (GitHub failing still lists the binding toodo.dev keeps)
+      if (!(error instanceof ApiError && error.code === "upstream")) throw error;
+    }
+    if (details === null) {
+      await store.sql("DELETE FROM github_installations WHERE installation_id = ? AND user_id = ?", row.installation_id,
+        userId).run();
+      continue;
+    }
+    installations.push({
+      installationId: row.installation_id,
+      ...details ?? { account: row.account_login, repositorySelection: null, repositories: null, repositoryCount: null,
+        manageUrl: manageUrl(row.installation_id, null) },
+      connectedAt: row.created_at,
+    });
+  }
+  return { installUrl, installations };
+}
+
+/**
+ * `DELETE /api/v1/account/github/installations/<id>`: unbinds an installation from the account and drops its queued
+ * events. The App stays installed on GitHub; its webhooks are dropped until an account binds it again.
+ */
+export async function unbindInstallation(store: Store, userId: number, installationId: number): Promise<void> {
+  const bound = await store.sql("SELECT 1 AS found FROM github_installations WHERE installation_id = ? AND user_id = ?",
+    installationId, userId).first();
+  if (!bound) throw new ApiError("not_found", "GitHub installation not found.");
+  await store.db.batch([
+    store.sql("DELETE FROM github_installations WHERE installation_id = ? AND user_id = ?", installationId, userId),
+    store.sql("DELETE FROM github_events WHERE installation_id = ? AND user_id = ?", installationId, userId),
+  ]);
 }
 
 /** Drops queued events older than GitHub's redelivery window, which the server can no longer miss and recover. */

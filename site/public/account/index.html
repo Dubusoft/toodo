@@ -97,6 +97,17 @@
           <button class="btn btn--ghost" id="logout" type="button">Sign out</button>
         </div>
       </div>
+      <section class="card access-card" id="github" aria-labelledby="github-title" hidden>
+        <h2 id="github-title">GitHub</h2>
+        <p>The Toodo GitHub App sends your Toodo server pull request, review, check, and issue events for the repositories you choose, and reads no code.</p>
+        <div class="sign-in-methods" id="github-list" hidden>
+          <ul id="github-installations" aria-label="Connected GitHub accounts"></ul>
+        </div>
+        <p id="github-status">Checking GitHub…</p>
+        <div class="access-actions">
+          <a class="btn btn--primary" id="github-connect" hidden>Connect GitHub</a>
+        </div>
+      </section>
       <section class="card access-card" hidden id="delete" aria-labelledby="delete-title">
         <h2 id="delete-title">Delete account</h2>
         <p>Deleting your account removes everything toodo.dev keeps for it: your sign-in methods, your sessions, and your handle. Every machine linked to the account is signed out and can no longer be reached through remote access.</p>
