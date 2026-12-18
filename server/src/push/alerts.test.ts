@@ -46,7 +46,14 @@ describe("push alerts", () => {
   });
 
   test("agent messages are urgent, shortened, and open their thread", () => {
-    const notice = { channelId: chatChannelId(2), channel: "work", threadId: chatThreadId(5), thread: "Deploy", awaiting: false };
+    const notice = {
+      channelId: chatChannelId(2),
+      channel: "work",
+      threadId: chatThreadId(5),
+      thread: "Deploy",
+      taskId: null,
+      awaiting: false,
+    };
     const alert = agentMessageAlert("Helper", notice, 7, "가".repeat(1000), false);
     expect(alert.kind).toBe("agent_message");
     expect(alert.urgent).toBe(true);
@@ -62,12 +69,21 @@ describe("push alerts", () => {
     });
     const inChannel = agentMessageAlert("Helper", { ...notice, threadId: null, thread: null }, 8, "hi", false);
     expect(inChannel.title).toBe("Helper in #work");
-    expect(alertPayload(inChannel)).toMatchObject({ chat: true, channelId: 2, threadId: null });
+    expect(alertPayload(inChannel)).toMatchObject({ chat: true, channelId: 2, threadId: null, taskId: null });
+    const inTask = agentMessageAlert("Helper", { ...notice, taskId: taskId(12) }, 10, "hi", false);
+    expect(alertPayload(inTask)).toMatchObject({ chat: true, channelId: 2, threadId: 5, taskId: 12 });
     expect(agentMessageAlert("Helper", notice, 9, "Pick one", true).kind).toBe("important_message");
   });
 
   test("a thread waiting on an answer replaces the notification of its latest message", () => {
-    const notice = { channelId: chatChannelId(2), channel: "work", threadId: chatThreadId(5), thread: "Deploy", awaiting: true };
+    const notice = {
+      channelId: chatChannelId(2),
+      channel: "work",
+      threadId: chatThreadId(5),
+      thread: "Deploy",
+      taskId: taskId(12),
+      awaiting: true,
+    };
     const alert = awaitingAlert("Helper", notice, { id: 7, body: "Which region?" });
     expect([alert.kind, alert.title, alert.body, alert.tag]).toEqual([
       "awaiting_answer",
@@ -75,7 +91,7 @@ describe("push alerts", () => {
       "Which region?",
       "chat-7",
     ]);
-    expect(alertPayload(alert)).toMatchObject({ chat: true, channelId: 2, threadId: 5 });
+    expect(alertPayload(alert)).toMatchObject({ chat: true, channelId: 2, threadId: 5, taskId: 12 });
     expect([awaitingAlert("Helper", notice, null).body, awaitingAlert("Helper", notice, null).tag]).toEqual([
       "Deploy",
       "thread-5-awaiting",

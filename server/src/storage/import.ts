@@ -59,6 +59,8 @@ export const SKIPPED_TABLES: readonly string[] = [
   "chat_threads",
   "chat_actions",
   "chat_choices",
+  "chat_forms",
+  "chat_form_answers",
   "chat_attachments",
   "chat_deleted_messages",
   "chat_search",

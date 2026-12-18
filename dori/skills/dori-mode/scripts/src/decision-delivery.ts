@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
 
 import {
-  type AnswerDelivery, type AnswerRevision, clickMessageId, type DecisionTarget, type DecisionsFile, decisionTargetOf, type DeliveryState, type OwnerDecision,
+  type AnswerDelivery, type AnswerRevision, clickMessageId, DECISION_TEXT_MAX, type DecisionAnswerValue, type DecisionTarget,
+  type DecisionsFile, decisionTargetOf, type DeliveryState, hasAnswer, type OwnerDecision,
   OwnerDecisionError, readDecisions, sameTarget, type TargetLane, updateDecisions, updateDecisionsIn,
 } from "./decision-store.ts";
 import { type LaneMessage, type LaneMessageStore, queueLaneMessage, updateLaneMessage } from "./lane-messages.ts";
 import { RUNNER_LANE_CLI } from "./launch-footer.ts";
-import { choiceLabel, closeOwnerDecision, short, type TickDeps } from "./owner-decisions.ts";
+import { choiceLabel, closeOwnerDecision, interviewRecordingText, ownWordsLabel, short, type TickDeps } from "./owner-decisions.ts";
 import { LOCAL_RUNNER } from "./runner/serve.ts";
 import { errLine } from "./line-text.ts";
 
@@ -25,15 +26,13 @@ export const decisionMessageId = (id: string, rev: number): string => `decision-
 /** The hash an answer revision keeps of the owner's text (whitespace-trimmed), so the same text seen twice is one revision. */
 export const answerContentHash = (content: string): string => createHash("sha256").update(content.trim()).digest("hex").slice(0, 16);
 
-export type AnswerInput = {
+export type AnswerInput = DecisionAnswerValue & {
   readonly channel: string;
   readonly message: string;
   /** The owner message's edit revision: 0 as first posted, then one more per edit (a delete is its last revision). */
   readonly edit: number;
   /** The message text as seen (empty for a delete). */
   readonly content: string;
-  /** The chosen option; absent withdraws the answer this message gave. */
-  readonly choice?: number;
   /** The target the caller checked the lane against when the message came in. */
   readonly target: DecisionTarget;
 };
@@ -47,7 +46,8 @@ export type RevisionResult =
  * Records one direct answer revision and its delivery intent (`intended`, lane message `decision-d<ID>-r<n>`) under
  * one decisions transaction. The same owner message at an edit already recorded, or unchanged text, is a duplicate (gateway and
  * REST catch-up both see it). Refused, recording nothing: an unknown, closed or lead decision, a request, a decision
- * opened before targets were recorded, a choice out of range, a target that is no longer the decision's, a withdrawal
+ * opened before targets were recorded, a choice out of range, an own-words text that is blank or longer than
+ * DECISION_TEXT_MAX, a target that is no longer the decision's, a withdrawal
  * with no live answer from that message. A new revision supersedes the intents of older ones not yet acked; the queue
  * side follows in queueDecisionAnswer.
  */
@@ -61,16 +61,18 @@ export const recordAnswerRevision = (stateDir: string, id: string, input: Answer
     if (!d.target) return refuse("decision has no recorded target");
     if (!sameTarget(d.target, input.target)) return refuse("target changed since the question was asked");
     if (input.choice !== undefined && (!Number.isInteger(input.choice) || input.choice < 1 || input.choice > d.options.length)) return refuse(`choice must be 1-${d.options.length}`);
+    if (input.text !== undefined && (!input.text.trim() || input.text.length > DECISION_TEXT_MAX)) return refuse(`text must be 1-${DECISION_TEXT_MAX} characters`);
     const revisions = d.revisions ?? [];
     const hash = answerContentHash(input.content);
     const ofMessage = revisions.filter((r) => r.channel === input.channel && r.message === input.message);
     const seen = ofMessage.find((r) => r.edit === input.edit) ?? (ofMessage.at(-1)?.hash === hash ? ofMessage.at(-1) : undefined);
     if (seen) return { result: { kind: "duplicate" as const, decision: d, revision: seen } };
     const last = revisions.at(-1);
-    if (input.choice === undefined && (last?.choice === undefined || last.channel !== input.channel || last.message !== input.message)) return refuse("no live answer from this message to withdraw");
+    if (!hasAnswer(input) && (!last || !hasAnswer(last) || last.channel !== input.channel || last.message !== input.message)) return refuse("no live answer from this message to withdraw");
     const rev = (last?.rev ?? 0) + 1;
     const revision: AnswerRevision = {
       rev, channel: input.channel, message: input.message, edit: input.edit, hash, ...(input.choice !== undefined ? { choice: input.choice } : {}),
+      ...(input.form !== undefined ? { form: input.form } : {}), ...(input.text !== undefined ? { text: input.text } : {}),
       target: d.target, at: now, delivery: { id: decisionMessageId(d.id, rev), state: "intended", updatedAt: now },
     };
     const older = revisions.map((r): AnswerRevision => (r.delivery.state === "intended" || r.delivery.state === "queued"
@@ -84,12 +86,22 @@ export const reachedLane = (m: LaneMessage | undefined): boolean => m?.state ===
 
 /**
  * The lane message of revision `r`: the answer; a correction naming the revision it replaces when `replaces` (a revision
- * that may have reached the lane) is given; a withdrawal when `r` has no choice. The ack command is the `dori` the lane
+ * that may have reached the lane) is given; a withdrawal when `r` has no answer. An answer in the owner's own words is
+ * quoted in full (it is at most DECISION_TEXT_MAX characters). The ack command is the `dori` the lane
  * runs: a lane on a worker has only the runner's own CLI, never a `dori` on PATH (launch-footer.ts laneCli).
  */
 export const decisionAnswerText = (d: OwnerDecision, r: AnswerRevision, replaces?: number): string => {
   const q = short(d.question, 120);
   const ack = `Confirm with: ${r.target.runner === LOCAL_RUNNER ? "dori" : RUNNER_LANE_CLI} report ack ${r.delivery.id}`;
+  if (r.form) {
+    const status = replaces === undefined ? `Revision r${r.rev}.` : `Revision r${r.rev} replaces r${replaces}; follow r${r.rev}.`;
+    return `[dori] Owner answered interview ${d.id} (${q}). ${status}\n${interviewRecordingText(d, r.form, "lane")}\n${ack}`;
+  }
+  if (r.text) {
+    return replaces === undefined
+      ? `[dori] Owner answered ${d.id} (${q}) in their own words: "${r.text}". Revision r${r.rev}. ${ack}`
+      : `[dori] Owner changed the answer to ${d.id} (${q}) to their own words: "${r.text}". Revision r${r.rev} replaces r${replaces}; follow r${r.rev}. ${ack}`;
+  }
   if (r.choice === undefined) return `[dori] Owner withdrew the answer to ${d.id} (${q}). Revision r${r.rev} replaces r${replaces ?? r.rev - 1}: do not act on that answer; the question is open again. ${ack}`;
   const picked = `${r.choice}. ${short(d.options[r.choice - 1] ?? "", 120)}`;
   if (replaces !== undefined) return `[dori] Owner changed the answer to ${d.id} (${q}): ${picked}. Revision r${r.rev} replaces r${replaces}; follow r${r.rev}. ${ack}`;
@@ -130,7 +142,7 @@ export const queueDecisionAnswer = (stateDir: string, store: LaneMessageStore, i
       if (m?.state === "queued") updateLaneMessage(store, m, { state: "superseded", blocked: `replaced by r${r.rev}` }, now);
       else if (reachedLane(m)) replaces = older.rev;
     }
-    if (r.choice === undefined && replaces === undefined) {
+    if (!hasAnswer(r) && replaces === undefined) {
       const reason = "withdrawn before anything reached the lane";
       return { file: save(withDelivery(d, r.rev, { state: "cancelled", updatedAt: now, reason })), result: { kind: "cancelled", reason } };
     }
@@ -255,6 +267,8 @@ export const decisionDeliveryRefusal = (stateDir: string, message: Pick<LaneMess
 
 /** Owner-facing status when a direct answer is first recorded by inbound routing. */
 export const decisionNoticeText = (d: OwnerDecision, r: AnswerRevision): string | undefined => {
+  if (r.form) return `${d.id}: 인터뷰 ${r.rev > 1 ? "정정을" : "답변을"} 기록했습니다. 레인 ${r.target.lane}에 전달하는 중입니다.`;
+  if (r.text) return `${d.id}: 직접 쓴 답을 ${r.rev > 1 ? "바꿔 " : ""}기록했습니다. 레인 ${r.target.lane}에 전달하는 중입니다.`;
   if (r.choice === undefined) return undefined;
   return `${d.id}: ${r.choice}번으로 ${r.rev > 1 ? "바꿔 " : ""}기록했습니다. 레인 ${r.target.lane}에 전달하는 중입니다.`;
 };
@@ -264,7 +278,7 @@ export const viaButton = (r: Pick<AnswerRevision, "message">): string => (r.mess
 
 /** The lead's digest line once the lane acked a direct answer and its decision closes. */
 export const ackedLine = (d: OwnerDecision, r: AnswerRevision): string =>
-  `DECISION_ANSWER_ACKED ${r.target.lane} ${d.id} r${r.rev} ${r.choice === undefined ? "choice=-" : choiceLabel(d, r.choice)} ${r.delivery.id}${viaButton(r)}: the lane confirmed it received the answer; the decision closes, nothing to do`;
+  `DECISION_ANSWER_ACKED ${r.target.lane} ${d.id} r${r.rev} ${r.form ? "form" : r.text ? ownWordsLabel(r.text) : r.choice === undefined ? "choice=-" : choiceLabel(d, r.choice)} ${r.delivery.id}${viaButton(r)}: the lane confirmed it received the answer; the decision closes, nothing to do`;
 
 /** A decision with a direct answer that may settle. */
 const live = (d: OwnerDecision): boolean => d.state !== "closed" && d.state !== "posting" && !!d.revisions?.length;
@@ -285,11 +299,11 @@ export const decisionDeliveryTick = async (deps: TickDeps, store: LaneMessageSto
   for (const d of readDecisions(stateDir).decisions.filter(live)) {
     const r = d.revisions?.at(-1);
     if (!r) continue;
-    if (r.delivery.state !== "acked" || r.choice === undefined) continue;
+    if (r.delivery.state !== "acked" || !hasAnswer(r)) continue;
     await deps.enqueue(`decision-acked:${d.id}:r${r.rev}`, ackedLine(d, r));
     try {
-      const received = `레인 ${r.target.lane}이 ${r.choice}번을 받았습니다`;
-      await closeOwnerDecision(deps, d.id, { text: received, ownerText: received, choice: r.choice });
+      const received = `레인 ${r.target.lane}이 ${r.form ? "인터뷰 답변을" : r.text ? "직접 쓴 답을" : `${r.choice}번을`} 받았습니다`;
+      await closeOwnerDecision(deps, d.id, { text: received, ownerText: received, ...(r.choice === undefined ? {} : { choice: r.choice }) });
       log(`DECISION_CLOSED_ON_ACK ${d.id} r${r.rev} ${r.delivery.id}`);
     } catch (e) {
       if (!(e instanceof OwnerDecisionError && e.code === "DECISION_ALREADY_CLOSED")) log(`DECISION_CLOSE_ON_ACK_FAILED ${d.id} r${r.rev}: ${errLine(e)}; retried next round`);

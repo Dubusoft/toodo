@@ -47,17 +47,26 @@ export const parseEnvFile = (text: string): (readonly [name: string, value: stri
  * the file does not exist. Callers must never print the values.
  */
 export const loadEnvFile = (env: Record<string, string | undefined>, path: string): string[] => {
-  let text: string;
-  try {
-    text = readFileSync(path, "utf8");
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw e;
-  }
   const names: string[] = [];
-  for (const [name, value] of parseEnvFile(text)) {
+  for (const [name, value] of readEnvFile(path)) {
     env[name] = value;
     names.push(name);
   }
   return names;
+};
+
+/**
+ * The names of the entries of the env file at `path`, in file order, never their values; none when the file does not
+ * exist. The supervisor withholds them from the local runner it starts, so a lane never inherits the lead's secrets.
+ */
+export const envFileNames = (path: string): string[] => readEnvFile(path).map(([name]) => name);
+
+/** The entries of the env file at `path`; none when it does not exist. */
+const readEnvFile = (path: string): (readonly [name: string, value: string])[] => {
+  try {
+    return parseEnvFile(readFileSync(path, "utf8"));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw e;
+  }
 };

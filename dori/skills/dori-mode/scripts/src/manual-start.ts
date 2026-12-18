@@ -9,7 +9,7 @@ import { workspaceRepo } from "./autopilot-plan.ts";
 import { WorktreeInstallError } from "./worktree-install.ts";
 import { closeLane, type FlowDeps } from "./done-flow.ts";
 import { webTerminalGone } from "./lane-ops.ts";
-import type { LaunchInput } from "./launch.ts";
+import type { ManualLaunch } from "./launch.ts";
 import { admitLaunch, createLaunchWorktree, defaultWorktreeBase, type LaunchOutcome, type PlacedLaunch, placeLaunch, removeLaunchWorktree } from "./launch-service.ts";
 import { verdictLine } from "./placement.ts";
 import { LANE_KEY, type Lane, statusOf } from "./registry.ts";
@@ -108,7 +108,7 @@ export const startManualLane = async (deps: ManualStartDeps, stage: ManualLaneSt
     const brief = join(deps.config.stateDir, "manual", key, "brief.md");
     mkdirSync(dirname(brief), { recursive: true });
     writeFileSync(brief, manualBrief(task, wanted.title), { mode: 0o600 });
-    const input: LaunchInput = { key, title: wanted.title, brief, done: "", thread: "none", task, webManual: true, manualRequest: requestId };
+    const input: ManualLaunch = { kind: "manual", key, title: wanted.title, brief, done: "", thread: "none", task, manualRequest: requestId };
     const repo = workspaceRepo(wanted.repository);
     let outcome: LaunchOutcome;
     let made: { readonly path: string; readonly checkout: string; readonly line: string } | undefined;

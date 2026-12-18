@@ -12,7 +12,12 @@ import { BadMacTally, fingerprint, type PendingHello, type Session, type Supervi
 import { checkEffectEpoch } from "./fencing.ts";
 import { checkCommand, rejectionText, type RunnerPolicy } from "./policy.ts";
 import {
-  decodeFrame, encodeFrame, LABEL_PATTERN, MAX_FRAME_BYTES, ProtocolError, supervisorCommand, supervisorControl,
+  decodeFrame, encodeFrame, LABEL_PATTERN, LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_STREAM_FEATURE,
+  LANE_CONVERSATION_TOOL_STATUS_FEATURE, LANE_CONVERSATION_TOOL_TITLE_FEATURE, LANE_CONVERSATION_TOOL_PROGRESS_FEATURE,
+  LANE_CONVERSATION_ENTRY_TIME_FEATURE, LANE_CONVERSATION_THINKING_TIME_FEATURE, LANE_CONVERSATION_STATUS_FEATURE,
+  LANE_CONVERSATION_LIVE_THOUGHT_FEATURE, LANE_CONVERSATION_OLDER_FEATURE,
+  LANE_ACTIVITY_FEATURE, LANE_DIR_FEATURE, LANE_PROMPT_ANSWER_FEATURE,
+  MAX_FRAME_BYTES, ProtocolError, supervisorCommand, supervisorControl,
   type AnyRunnerEvent, type AnySupervisorCommand, type ClosedLaneBody, type CommandResults, type Frame, type FrameHead, type InventoryLane, type JsonValue, type LaneStatus,
   type QueryBodies, type QueryType, type RejectCode, type RunnerControl, type RunnerEventBodies, type SupervisorCommandBodies,
   type SupervisorCommandType, type SupervisorControlBodies,
@@ -160,6 +165,7 @@ export type HubHooks = {
   /** An event the hub committed just now. */
   readonly onEvent?: (label: string, frame: AnyRunnerEvent) => void;
   readonly onHeartbeat?: (label: string) => void;
+  readonly onActivity?: (label: string, body: RunnerControl<"lane.activity">["body"]) => void;
   /** Every admitted, MAC-checked `q.result` (the answer to a query sent with `RunnerAccept.control`). Never journaled. */
   readonly onControl?: (label: string, frame: RunnerControl<"q.result">) => void;
   /** Every admitted, MAC-checked `cmd.status.result` (the answer to `RunnerAccept.status`). Never journaled. */
@@ -199,12 +205,43 @@ export type RunnerAccept = (() => void) & {
   status(label: string, cmdId: string): boolean;
   /** Whether the label has an admitted connection now. */
   connected(label: string): boolean;
+  /**
+   * Whether the label's admitted connection now announced `lane-answer-v1` in its hello: read from the live connection
+   * (never the persisted hello row), so it is false while the runner is disconnected.
+   */
+  laneAnswerSupported(label: string): boolean;
+  /** Whether the label's admitted connection now announced `lane-conversation-v1`, read like `laneAnswerSupported`. */
+  laneConversationSupported(label: string): boolean;
+  /** Whether this connection can hold a conversation query until its version changes. */
+  laneConversationStreamSupported(label: string): boolean;
+  /** Whether this connection marks failed tool calls when asked (`toolStatus`). */
+  laneConversationToolStatusSupported(label: string): boolean;
+  /** Whether this connection gives tool calls their one-line titles when asked (`toolTitle`). */
+  laneConversationToolTitleSupported(label: string): boolean;
+  /** Whether this connection gives running tool calls their output so far when asked (`toolProgress`). */
+  laneConversationToolProgressSupported(label: string): boolean;
+  /** Whether this connection gives entries the time their session recorded them when asked (`entryTime`). */
+  laneConversationEntryTimeSupported(label: string): boolean;
+  /** Whether this connection gives how long the assistant thought when asked (`thinkingTime`). */
+  laneConversationThinkingTimeSupported(label: string): boolean;
+  /** Whether this connection gives the omo session's status line when asked (`sessionStatus`). */
+  laneConversationStatusSupported(label: string): boolean;
+  /** Whether this connection gives how long the message being written thought when asked (`liveThought`). */
+  laneConversationLiveThoughtSupported(label: string): boolean;
+  /** Whether this connection says where older entries start (`olderPages`) and answers pages of them (`before`). */
+  laneConversationOlderSupported(label: string): boolean;
+  /** Whether this connection answers a lane's on-screen prompt (`lane.answer`). */
+  lanePromptAnswerSupported(label: string): boolean;
+  /** Whether this connection lists the folders of a lane's working folder (`q.lane.dir`). */
+  laneDirSupported(label: string): boolean;
 };
 
 type Connection = {
   readonly proto: number;
   readonly transport: Transport;
   readonly gen: number;
+  /** The features the connection's hello announced. */
+  readonly features: readonly string[];
   readonly send: (frame: Frame) => void;
   /** The cmdId of the `runner.rotate` sent on this connection and not yet answered. */
   rotating?: string;
@@ -316,7 +353,7 @@ export const acceptRunners = (hub: RunnerHub, listeners: Listener | readonly Lis
       proto = hello.body.proto;
       phase = "ready";
       const previous = current.get(label);
-      current.set(label, { transport, gen: hello.body.gen, proto: hello.body.proto, send: reply });
+      current.set(label, { transport, gen: hello.body.gen, proto: hello.body.proto, features: hello.body.features ?? [], send: reply });
       if (previous) {
         previous.transport.close("replaced by a newer connection");
         hooks.log(`RUNNER_REPLACED runner=${label} gen=${previous.gen}->${hello.body.gen}`);
@@ -419,6 +456,13 @@ export const acceptRunners = (hub: RunnerHub, listeners: Listener | readonly Lis
         if (frame.type === "enroll" || frame.type === "hello" || frame.type === "auth.proof") {
           throw new ProtocolError("sequence", `${frame.type} on an admitted connection`);
         }
+        if (frame.type === "lane.activity") {
+          const connection = current.get(label);
+          if (connection?.transport === transport && connection.features.includes(LANE_ACTIVITY_FEATURE)) {
+            hooks.onActivity?.(label, frame.body);
+          }
+          return;
+        }
         if (frame.type === "q.result") {
           hooks.onControl?.(label, frame as RunnerControl<"q.result">);
           return;
@@ -457,9 +501,27 @@ export const acceptRunners = (hub: RunnerHub, listeners: Listener | readonly Lis
     });
   };
   const stops = (Array.isArray(listeners) ? listeners : [listeners as Listener]).map((listener) => listener.onConnection(serve));
+  /** Whether `name`'s live connection (never the persisted hello row) announced `feature` in its hello. */
+  const announced = (name: string, feature: string): boolean => {
+    const connection = current.get(name);
+    return connection?.transport.open === true && connection.features.includes(feature);
+  };
   return Object.assign(() => { for (const stop of stops) stop(); for (const unwatch of watchdogs) unwatch(); watchdogs.clear(); }, {
     checkFileCapability,
     connected: (name: string): boolean => current.get(name)?.transport.open === true,
+    laneAnswerSupported: (name: string): boolean => announced(name, LANE_ANSWER_FEATURE),
+    laneConversationSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_FEATURE),
+    laneConversationStreamSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_STREAM_FEATURE),
+    laneConversationToolStatusSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_TOOL_STATUS_FEATURE),
+    laneConversationToolTitleSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_TOOL_TITLE_FEATURE),
+    laneConversationToolProgressSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_TOOL_PROGRESS_FEATURE),
+    laneConversationEntryTimeSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_ENTRY_TIME_FEATURE),
+    laneConversationThinkingTimeSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_THINKING_TIME_FEATURE),
+    laneConversationStatusSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_STATUS_FEATURE),
+    laneConversationLiveThoughtSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_LIVE_THOUGHT_FEATURE),
+    laneConversationOlderSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_OLDER_FEATURE),
+    lanePromptAnswerSupported: (name: string): boolean => announced(name, LANE_PROMPT_ANSWER_FEATURE),
+    laneDirSupported: (name: string): boolean => announced(name, LANE_DIR_FEATURE),
     command<T extends SupervisorCommandType>(name: string, type: T, body: SupervisorCommandBodies[T]): number | undefined {
       if (type === "lane.start" || type === "lane.recover") {
         checkFileCapability(name, type);
@@ -475,7 +537,45 @@ export const acceptRunners = (hub: RunnerHub, listeners: Listener | readonly Lis
       if (isFileOperation(type)) checkFileCapability(name, type);
       const connection = current.get(name);
       if (!connection?.transport.open) return false;
-      connection.send(supervisorControl(head(name, connection.gen), type, body as never) as Frame);
+      // A reconnect can replace a streaming runner with one whose schema refuses the extra field.
+      const query = { ...body };
+      if (type === "q.lane.conversation" && "after" in query && !connection.features.includes(LANE_CONVERSATION_STREAM_FEATURE)) {
+        delete query.after;
+      }
+      if (type === "q.lane.conversation" && "toolStatus" in query && !connection.features.includes(LANE_CONVERSATION_TOOL_STATUS_FEATURE)) {
+        delete query.toolStatus;
+      }
+      if (type === "q.lane.conversation" && "toolTitle" in query && !connection.features.includes(LANE_CONVERSATION_TOOL_TITLE_FEATURE)) {
+        delete query.toolTitle;
+      }
+      if (type === "q.lane.conversation" && "toolProgress" in query
+        && !connection.features.includes(LANE_CONVERSATION_TOOL_PROGRESS_FEATURE)) {
+        delete query.toolProgress;
+      }
+      if (type === "q.lane.conversation" && "entryTime" in query
+        && !connection.features.includes(LANE_CONVERSATION_ENTRY_TIME_FEATURE)) {
+        delete query.entryTime;
+      }
+      if (type === "q.lane.conversation" && "thinkingTime" in query
+        && !connection.features.includes(LANE_CONVERSATION_THINKING_TIME_FEATURE)) {
+        delete query.thinkingTime;
+      }
+      if (type === "q.lane.conversation" && "sessionStatus" in query
+        && !connection.features.includes(LANE_CONVERSATION_STATUS_FEATURE)) {
+        delete query.sessionStatus;
+      }
+      if (type === "q.lane.conversation" && "liveThought" in query
+        && !connection.features.includes(LANE_CONVERSATION_LIVE_THOUGHT_FEATURE)) {
+        delete query.liveThought;
+      }
+      if (type === "q.lane.conversation" && !connection.features.includes(LANE_CONVERSATION_OLDER_FEATURE)) {
+        // Without `before` such a runner would answer the newest window as if it were the page.
+        if ("before" in query) {
+          throw new RunnerUnavailable(name, "outdated", "a q.lane.conversation page needs a runner that announces lane-conversation-older-v1");
+        }
+        if ("olderPages" in query) delete query.olderPages;
+      }
+      connection.send(supervisorControl(head(name, connection.gen), type, query as never) as Frame);
       return true;
     },
     status(name: string, cmdId: string): boolean {

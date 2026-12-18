@@ -24,6 +24,8 @@
     }
   ],
   "workers_dev": false,
+  // Expires old GitHub events and asks GitHub to redeliver failed webhooks.
+  "triggers": { "crons": ["*/15 * * * *"] },
   "d1_databases": [{
     "binding": "DB",
     "database_name": "toodo-remote",
@@ -36,6 +38,7 @@
     "GOOGLE_CLIENT_ID": "260440239684-a41n14omh3jjqe75qgv43hn67qttqp01.apps.googleusercontent.com",
     "APPLE_CLIENT_ID": "com.dubusoft.toodo.web",
     "APPLE_TEAM_ID": "4MWZABLD8B",
-    "APPLE_KEY_ID": "TXFS68K62Z"
+    "APPLE_KEY_ID": "TXFS68K62Z",
+    "GITHUB_APP_SLUG": "toodo-by-dubusoft"
   }
 }

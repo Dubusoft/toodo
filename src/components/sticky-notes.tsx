@@ -1,5 +1,5 @@
 import { Suspense, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
-import { Pencil, StickyNote as StickyNoteIcon, Trash2, X } from "lucide-react";
+import { MessageCircleQuestionMark, Pencil, Reply, StickyNote as StickyNoteIcon, Trash2, X } from "lucide-react";
 import { Badge, type BadgeVariant } from "@astryxdesign/core/Badge";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { Selector } from "@astryxdesign/core/Selector";
@@ -9,13 +9,14 @@ import { Button, IconButton } from "@/components/button";
 import { DiscardConfirm, useDiscardGuard } from "@/components/discard-guard";
 import { Markdown, toneBadges } from "@/components/task-common";
 import { escapeCloses } from "@/components/workspace-list";
-import type { ChatThread, StickyNote, TaskId, Workspace, WorkspaceId } from "@/lib/bindings";
+import type { ChatThread, StickyNote, StickyNoteId, TaskId, Workspace, WorkspaceId } from "@/lib/bindings";
 import { useCloseOnBack } from "@/lib/close-on-back";
 import { errorMessage } from "@/lib/error-messages";
 import { useI18n, useMessages } from "@/lib/i18n";
 import { useNarrow } from "@/lib/narrow";
 import {
   isPostingStickyNote,
+  useAnswerStickyNote,
   useChatThreads,
   useClosedStickyNotes,
   useCreateStickyNote,
@@ -26,6 +27,7 @@ import {
   useWorkspaces,
 } from "@/lib/queries";
 import { randomId } from "@/lib/random-id";
+import { toneText } from "@/lib/status-styles";
 import { formatWhen } from "@/lib/timeline";
 import { cn } from "@/lib/utils";
 
@@ -44,9 +46,9 @@ const editHoldRefreshMs = 60_000;
 
 /**
  * The floating sticky notes button, left of the chat's, with the count of open notes, and the
- * board it opens: post a note for the lead, see where each open one stands, and change or
- * remove one until the lead closes it. The badge turns red while a note waits undelivered for
- * over 10 minutes.
+ * board it opens: post a note for the lead, see where each open one stands, answer what the lead
+ * asks about one, and change or remove one until the lead closes it. The badge turns red while a
+ * note waits undelivered for over 10 minutes.
  * The app keeps `open`, so the board and the chat never show at once. On a phone the board fills
  * the screen and the button hides while it or the chat (`chatOpen`) is open.
  */
@@ -83,7 +85,7 @@ export function StickyNotes({
   return (
     <>
       {open && <Board onClose={close} onShowThread={onShowThread} onShowTask={onShowTask} />}
-      <div className={cn("fixed bottom-4 right-20 z-40 print:hidden", (open || chatOpen) && "max-md:hidden")}>
+      <div className={cn("fixed bottom-4 right-20 z-40 print:hidden max-md:lane-panel-shown:hidden", (open || chatOpen) && "max-md:hidden")}>
         <button
           ref={button}
           type="button"
@@ -235,18 +237,146 @@ function NoteBody({
           {formatWhen(note.createdAt, Date.now() / 1000, locale, m)}
         </time>
       </div>
-      <Suspense fallback={<p className="whitespace-pre-wrap break-words-keep text-sm">{note.body}</p>}>
-        <Markdown source={note.body} className="text-foreground" onShowTask={onShowTask} />
-      </Suspense>
+      <NoteMarkdown source={note.body} onShowTask={onShowTask} />
     </>
+  );
+}
+
+/** Markdown on a note, whose task numbers link to their tasks; it shows as written while the renderer loads. */
+function NoteMarkdown({ source, onShowTask }: { source: string; onShowTask: (id: TaskId) => void }) {
+  return (
+    <Suspense fallback={<p className="whitespace-pre-wrap break-words-keep text-sm">{source}</p>}>
+      <Markdown source={source} className="text-foreground" onShowTask={onShowTask} />
+    </Suspense>
+  );
+}
+
+/**
+ * What the lead asked about `note` and, once given, the owner's answer, set apart on the note as
+ * an exchange. While the lead asks, a form for the answer follows the question instead.
+ */
+function NoteQuestion({
+  note,
+  question,
+  name,
+  onShowTask,
+}: {
+  note: StickyNote;
+  question: string;
+  name: string;
+  onShowTask: (id: TaskId) => void;
+}) {
+  const m = useMessages();
+  const { locale } = useI18n();
+  const t = m.sticky;
+  const asking = note.status === "asking";
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border bg-background p-2">
+      <dl className="flex flex-col gap-1">
+        <dt className={cn("flex items-center gap-1 text-xs font-medium", asking ? toneText.attention : "text-muted-foreground")}>
+          <MessageCircleQuestionMark aria-hidden className="size-3.5 shrink-0" />
+          {t.question}
+        </dt>
+        <dd>
+          <NoteMarkdown source={question} onShowTask={onShowTask} />
+        </dd>
+        {note.answer !== null && (
+          <>
+            <dt className="mt-1 flex items-center gap-1 border-t pt-2 text-xs font-medium text-muted-foreground">
+              <Reply aria-hidden className="size-3.5 shrink-0" />
+              {t.answer}
+              {note.answeredAt !== null && (
+                <time className="ml-auto font-normal" dateTime={new Date(note.answeredAt * 1000).toISOString()}>
+                  {formatWhen(note.answeredAt, Date.now() / 1000, locale, m)}
+                </time>
+              )}
+            </dt>
+            <dd>
+              <NoteMarkdown source={note.answer} onShowTask={onShowTask} />
+            </dd>
+          </>
+        )}
+      </dl>
+      {asking && <AnswerForm id={note.id} name={name} />}
+    </div>
+  );
+}
+
+/**
+ * The owner's answer to what the lead asks about note `id`, sent with the button or with Ctrl+Enter
+ * or Cmd+Enter. Answering hands the note back to the lead at once, and the note then shows the
+ * answer below the question.
+ */
+function AnswerForm({ id, name }: { id: StickyNoteId; name: string }) {
+  const m = useMessages();
+  const t = m.sticky;
+  const answerNote = useAnswerStickyNote();
+  const [answer, setAnswer] = useState("");
+  const hint = useId();
+  const pending = answerNote.isPending;
+  const empty = answer.trim() === "";
+
+  function send() {
+    if (pending || empty) return;
+    answerNote.mutate({ id, answer: answer.trim() });
+  }
+
+  return (
+    <form
+      aria-label={t.answerForm(name)}
+      className="flex flex-col gap-1.5 max-md:gap-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        send();
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return;
+        event.preventDefault();
+        send();
+      }}
+    >
+      <TextArea
+        size="sm"
+        label={t.answer}
+        isLabelHidden
+        placeholder={t.answerPlaceholder}
+        aria-describedby={hint}
+        rows={2}
+        value={answer}
+        htmlMaxLength={bodyLimit}
+        onChange={setAnswer}
+      />
+      <div className="flex items-center gap-2">
+        <span id={hint} className="min-w-0 flex-1 text-xs text-muted-foreground max-md:hidden">
+          {t.answerHint}
+        </span>
+        <Button
+          type="submit"
+          size="sm"
+          variant="primary"
+          className="ml-auto shrink-0 max-md:min-h-11"
+          label={t.sendAnswer}
+          isDisabled={pending || empty}
+        >
+          {pending ? t.answering : t.sendAnswer}
+        </Button>
+      </div>
+      {answerNote.isError && (
+        <p role="alert" className="text-xs text-destructive">
+          {errorMessage(answerNote.error, m)}
+        </p>
+      )}
+    </form>
   );
 }
 
 /**
  * An open note, with buttons that edit it and remove it once confirmed. A posted note is edited
  * in place; one the lead has already is replaced by a new note with the edit, and the form and
- * the confirmation say so. While the lead asks about it, a button opens the question's thread
- * in the chat. A note still being posted shows as such, with neither button.
+ * the confirmation say so. Below it shows what the lead asks about it, with a form for the answer
+ * while the lead asks; a note asked about in a chat thread before questions moved to the board has
+ * a button that opens the thread instead. A note still being posted shows as such, with neither
+ * button.
  */
 function OpenNote({
   note,
@@ -321,7 +451,8 @@ function OpenNote({
           </div>
         )}
       </div>
-      {note.status === "asking" && thread !== undefined && (
+      {note.question !== null && <NoteQuestion note={note} question={note.question} name={name} onShowTask={onShowTask} />}
+      {note.status === "asking" && note.question === null && thread !== undefined && (
         <Button size="sm" variant="secondary" className="self-start" label={t.viewQuestion} onClick={() => onShowThread(thread)} />
       )}
       {confirming && (
@@ -595,6 +726,9 @@ function PastNotes({
           {notes.map((note) => (
             <li key={note.id} aria-label={t.item(note.id)} className="flex flex-col gap-1.5 px-2.5 py-2">
               <NoteBody note={note} workspaces={workspaces} onShowTask={onShowTask} />
+              {note.question !== null && (
+                <NoteQuestion note={note} question={note.question} name={t.item(note.id)} onShowTask={onShowTask} />
+              )}
               {note.closeNote && <p className="text-xs text-muted-foreground">{closeNoteText(note.closeNote, t)}</p>}
               {note.taskIds.length > 0 && (
                 <div className="flex flex-wrap gap-1">

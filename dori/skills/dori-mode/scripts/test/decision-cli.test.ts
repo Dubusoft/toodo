@@ -2,7 +2,8 @@ import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
-import { type OwnerDecision, updateDecisions } from "../src/decision-store.ts";
+import { type OwnerDecision, readDecisions, updateDecisions } from "../src/decision-store.ts";
+import { isoInstant } from "../src/display-time.ts";
 
 // Each case spawns `bun src/cli.ts`; process startup under a loaded full run outgrows bun's default 5 s.
 setDefaultTimeout(30_000);
@@ -11,10 +12,10 @@ let dir = "";
 beforeEach(() => { dir = mkdtempSync(join(process.env.TMPDIR ?? "/tmp", "decision-cli-")); });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-const cli = async (args: string[], env: Record<string, string> = {}) => {
+const cli = async (args: string[], env: Record<string, string> = {}, stdin = "") => {
   const p = Bun.spawn(["bun", join(import.meta.dir, "..", "src", "cli.ts"), ...args], {
     env: { PATH: process.env.PATH ?? "", HOME: dir, TMPDIR: process.env.TMPDIR ?? dir, DORI_CONFIG: join(dir, "no-config.json"), DORI_STATE_DIR: dir, ...env },
-    stdout: "pipe", stderr: "pipe",
+    stdin: new Blob([stdin]), stdout: "pipe", stderr: "pipe",
   });
   const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
   return { out, err, code };
@@ -64,7 +65,7 @@ test("decision list shows a direct answer's newest revision and where its delive
 });
 
 test("decision open refuses bad input with DECISION_REFUSED and a usage line (exit 2)", async () => {
-  const base = ["decision", "open", "--question", "q", "--recommend", "1", "--reason", "r", "--waiting", "w"];
+  const base = ["decision", "open", "--question", "q", "--recommend", "1", "--reason", "r", "--waiting", "w", "--kind", "cost"];
   for (const [extra, reason] of [
     [["--option", "a"], "DECISION_REFUSED needs 2-9 --option values, got 1"],
     [["--option", "a", "--option", "b", "--task", "x"], "DECISION_REFUSED --task must be a positive integer"],
@@ -87,8 +88,31 @@ test("decision open refuses bad input with DECISION_REFUSED and a usage line (ex
   }
 });
 
+test("decision open takes only an owner-only --kind and refuses a question asking the owner to log in, retry or run QA (exit 2)", async () => {
+  const base = ["decision", "open", "--option", "a", "--option", "b", "--recommend", "1", "--reason", "r", "--waiting", "w", "--no-origin"];
+  for (const [extra, reason] of [
+    [["--question", "Which plan should we buy?"], "DECISION_REFUSED needs --kind 2fa|cost|product|secret|irreversible"],
+    [["--question", "Which plan should we buy?", "--kind", "tech"], "DECISION_REFUSED unknown kind \"tech\": needs --kind"],
+    [["--question", "Should I retry the deploy?", "--kind", "irreversible"], "DECISION_REFUSED the question asks the owner to retry"],
+    [["--question", "Will you log in to the console?", "--kind", "cost"], "DECISION_REFUSED the question asks the owner to log in"],
+  ] as const) {
+    const r = await cli([...base, ...extra]);
+    expect(r.code).toBe(2);
+    expect(r.err).toStartWith(reason);
+  }
+  // Every allowed kind gets past every check and stops only at the missing Toodo token, as before.
+  for (const kind of ["2fa", "cost", "product", "secret", "irreversible"]) {
+    const noToken = await cli([...base, "--question", "Which plan should we buy?", "--kind", kind]);
+    expect(noToken.code).toBe(1);
+    expect(noToken.err).toContain("cannot read the token file");
+  }
+  const twoFactor = await cli(["decision", "open", "--request", "--question", "the code for the console login", "--reason", "r", "--waiting", "w", "--kind", "2fa", "--no-origin"]);
+  expect(twoFactor.code).toBe(1);
+  expect(twoFactor.err).toContain("cannot read the token file");
+});
+
 test("decision open rejects conflicting or invalid Toodo origins", async () => {
-  const base = ["decision", "open", "--question", "q", "--option", "a", "--option", "b", "--recommend", "1", "--reason", "r", "--waiting", "w"];
+  const base = ["decision", "open", "--question", "q", "--option", "a", "--option", "b", "--recommend", "1", "--reason", "r", "--waiting", "w", "--kind", "cost"];
   expect((await cli([...base, "--no-origin", "--thread", "toodo:thread/2"])).err).toStartWith("DECISION_REFUSED --no-origin cannot go with --thread");
   expect((await cli([...base, "--thread", "toodo:channel/1"])).err).toStartWith("DECISION_REFUSED --thread toodo:channel/1 is not a thread ref");
 });
@@ -116,7 +140,7 @@ test("decision open --request refuses options, a bad --secret name, --secret wit
   expect(docRequest.code).toBe(2);
   expect(docRequest.err).toStartWith("DECISION_REFUSED --doc goes only with a decision (--option), not with --request");
   // An accepted request gets past every check and stops only at the missing Toodo token.
-  const noToken = await cli([...base, "--question", "the npm API token", "--secret", "NPM_TOKEN", "--thread", "toodo:thread/2"]);
+  const noToken = await cli([...base, "--question", "the npm API token", "--secret", "NPM_TOKEN", "--thread", "toodo:thread/2", "--kind", "secret"]);
   expect(noToken.code).toBe(1);
   expect(noToken.err).toContain("cannot read the token file");
 });
@@ -131,8 +155,62 @@ test("decision close: unknown, already closed and out-of-range choice exit 2 bef
   expect((await cli(["decision", "close", "d1"])).code).toBe(2);
 });
 
+test("decision close --text - reads the close text from stdin verbatim: backticks, quotes, $ and line breaks", async () => {
+  seed(2, [decision("d1", "open", Date.now())]);
+  const text = "use `ls` and 'single' \"double\" $HOME $(id)\nsecond line";
+  expect(await cli(["decision", "close", "d1", "--text", "-"], {}, `${text}\n`)).toMatchObject({ code: 0, out: "DECISION_CLOSED d1\n" });
+  expect(readDecisions(dir).decisions[0]?.closeText).toBe(text);
+});
+
+test("decision close refuses --text - with --owner-text - (one stdin) and an empty stdin text, exit 2", async () => {
+  seed(2, [decision("d1", "open", Date.now())]);
+  const both = await cli(["decision", "close", "d1", "--text", "-", "--owner-text", "-"], {}, "x");
+  expect(both.code).toBe(2);
+  expect(both.err).toStartWith("--text - and --owner-text - cannot both read stdin; pass one of them inline");
+  const empty = await cli(["decision", "close", "d1", "--text", "-"], {}, "  \n");
+  expect(empty.code).toBe(2);
+  expect(empty.err).toContain("usage: dori decision close");
+  expect(readDecisions(dir).decisions[0]?.state).toBe("open");
+});
+
 test("a lane (DORI_LANE_KEY) is refused decision with DORI_CLI_LANE_ONLY (exit 2)", async () => {
   const r = await cli(["decision", "list"], { DORI_LANE_KEY: "ap-7-1" });
   expect(r.code).toBe(2);
   expect(r.err).toStartWith("DORI_CLI_LANE_ONLY decision:");
+});
+
+test("--remind-at reads an ISO-8601 day or time in displayTimeZone, or one with its own offset", () => {
+  expect(isoInstant("2026-12-20", "Asia/Seoul")).toBe(Date.UTC(2026, 11, 19, 15));
+  expect(isoInstant("2026-12-20T10:00", "Asia/Seoul")).toBe(Date.UTC(2026, 11, 20, 1));
+  expect(isoInstant("2026-12-20T10:00:30", undefined)).toBe(Date.UTC(2026, 11, 20, 10, 0, 30));
+  expect(isoInstant("2026-12-20T10:00+09:00", "UTC")).toBe(Date.UTC(2026, 11, 20, 1));
+  expect(isoInstant("2026-12-20T10:00Z", "Asia/Seoul")).toBe(Date.UTC(2026, 11, 20, 10));
+  for (const bad of ["tomorrow", "2026-02-30", "2026-12-20 10:00", "2026-12-20+09:00", "20261220"]) expect(isoInstant(bad, "UTC")).toBeUndefined();
+});
+
+test("decision open refuses a --remind-at that is not an ISO-8601 date and passes one that is", async () => {
+  const base = ["decision", "open", "--question", "q", "--option", "a", "--option", "b", "--recommend", "1", "--reason", "r", "--waiting", "w", "--nonblocking", "--kind", "product"];
+  const bad = await cli([...base, "--remind-at", "next week"]);
+  expect(bad.code).toBe(2);
+  expect(bad.err).toStartWith('DECISION_REFUSED --remind-at "next week" is not an ISO-8601 date or date and time: pass a day such as 2026-12-20');
+  const good = await cli([...base, "--remind-at", "2026-12-20T10:00"]);
+  expect(good.code).toBe(1);
+  expect(good.err).toContain("cannot read the token file");
+});
+
+test("decision open refuses --follow-up with --request or without --nonblocking", async () => {
+  const base = ["decision", "open", "--question", "q", "--reason", "r", "--waiting", "w", "--kind", "product", "--follow-up"];
+  const request = await cli([...base, "--request", "--nonblocking"]);
+  expect(request.code).toBe(2);
+  expect(request.err).toStartWith("DECISION_REFUSED --follow-up goes only with a decision (--option), not with --request");
+  const blocking = await cli([...base, "--option", "a", "--option", "b", "--recommend", "1"]);
+  expect(blocking.code).toBe(2);
+  expect(blocking.err).toStartWith("DECISION_REFUSED a --follow-up card is nonblocking: add --nonblocking");
+});
+
+test("decision list shows a card's remind-at and its last owner reminder", async () => {
+  const now = Date.now();
+  seed(2, [decision("d1", "open", now - 3 * 3_600_000, { remindAt: Date.UTC(2026, 11, 20, 1), remindedAt: now - 2 * 3_600_000, reminders: 2 })]);
+  const r = await cli(["decision", "list"]);
+  expect(r.out).toContain("age=3h remind-at=2026-12-20T01:00:00.000Z reminded=2x last=2h thread=");
 });

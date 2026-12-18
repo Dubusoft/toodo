@@ -3,7 +3,8 @@ import { mkdtempSync, readdirSync, rmSync, readFileSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { recordOwnerAnswer } from "../src/decision-inbound.ts";
+import { decisionMain } from "../src/decision-cli.ts";
+import { recordOwnerAnswer, routeDecisionClick, routeFormSubmission } from "../src/decision-inbound.ts";
 import { type OwnerDecision, readDecisions, updateDecisions } from "../src/decision-store.ts";
 import {
   answeredLine,
@@ -21,15 +22,18 @@ import {
 import {
   decisionChoicesProblem,
   inputRequestProblem,
+  interviewChoices,
   parseDecisionText,
   parseRequestText,
   serializeDecisionText,
   serializeRequestText,
   type DecisionChoices,
 } from "../src/runner/decision-text.ts";
+import { encodeFormValue } from "../src/runner/interview-form.ts";
 import { eventClass } from "../src/event-policy.ts";
 import type { ToodoWrite } from "../src/toodo-client.ts";
 import type { ToodoChat, ToodoPlace } from "../src/messenger/toodo-chat.ts";
+import { depsFor, fakeClock, newWorld } from "./fakes.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -69,6 +73,86 @@ const context = (dir: string, chat = fakeChat().chat): DecisionContext => ({
 
 const open = (ctx: DecisionContext, extra: Partial<Parameters<typeof openOwnerDecision>[1]> = {}) =>
   openOwnerDecision(ctx, { ...choices, source: "lead", ...extra });
+
+test("a lead interview holds a corrected form submission and closes without a numbered choice", async () => {
+  const state = stateDir();
+  const fake = fakeChat();
+  const notes = fakeNotes();
+  const taken: string[] = [];
+  const ctx = { ...context(state, fake.chat), taskNotes: notes.writer, receipts: {
+    ack: async (_place: string, id: string) => { taken.push(`ack ${id}`); },
+    handled: async (_place: string, id: string) => { taken.push(`handled ${id}`); },
+  } };
+  const form = interviewChoices({ path: "plans/migration.md",
+    items: ["D1", "D2", "D3"].map((id) => ({ id, question: `Question ${id}?`, details: [],
+      options: ["Keep", "Replace"], recommend: 1, allowText: true })),
+  }, choices);
+  const { decision } = await open(ctx, { ...form, task: 77 });
+  const events = new Map<string, string>();
+  const routing = { stateDir: state, store: () => { throw new Error("not a lane"); }, lanes: async () => [],
+    now: ctx.now, emit: async (id: string, text: string) => { events.set(id, text); }, log: () => {} };
+  for (const [id, text] of [["100", "Original"], ["101", "Corrected"]] as const) {
+    const result = await routeFormSubmission(routing, "toodo:thread/42", { id, content: text, attachments: [] }, {
+      messageId: decision.toodo?.message ?? 0,
+      answers: [{ item: "D1", choice: 1 }, { item: "D2", choice: 2 }, { item: "D3", text }],
+    });
+    expect(result.side).toBe("lead");
+  }
+  expect([...events.values()].at(-1)).toContain('직접 입력 "Corrected"');
+  const result = await closeOwnerDecision(ctx, decision.id, { text: "Recorded." });
+  expect(result.decision.state).toBe("closed");
+  expect(result.decision.choice).toBeUndefined();
+  expect(taken).toEqual(["ack 101", "ack 100", "handled 101"]);
+  expect(notes.notes[0]?.note).toContain('직접 입력 "Corrected"');
+});
+
+test("the lead interview CLI opens a form for two items, records it, and posts the summary in the task thread", async () => {
+  const dir = stateDir();
+  const tokenFile = join(dir, "mcp-token");
+  const path = join(dir, "plan.md");
+  writeFileSync(tokenFile, "test-mcp");
+  writeFileSync(path, ["## Decisions", ...["D1", "D2"].flatMap((id) => [
+    `### ${id}. Question ${id}?`, "1. Keep", "2. Replace", "Recommend: 1", "Reason: Less work",
+  ])].join("\n"));
+  const notes: { kind: string; body: string }[] = [];
+  const task = { id: 77, title: "Cache", workspaceId: 7, status: "in_progress", refs: [], criteria: [], notes };
+  const posts: { body: string; thread: unknown }[] = [];
+  using server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
+    if (new URL(req.url).pathname === "/api/rpc/get_task") return Response.json(task);
+    const { id, params } = await req.json() as { id: number; params: { name: string; arguments: Record<string, unknown> } };
+    const args = params.arguments;
+    let payload: unknown;
+    switch (params.name) {
+      case "list_threads": payload = [{ id: 42, status: "open", taskId: 77, awaitingAt: null }]; break;
+      case "update_thread": payload = {}; break;
+      case "get_task": payload = task; break;
+      case "add_progress_note": notes.push({ kind: String(args.kind), body: String(args.note) }); payload = task; break;
+      case "reply_in_chat": {
+        const body = String(args.body);
+        posts.push({ body, thread: args.thread_id });
+        payload = { id: posts.length, channelId: 1, threadId: args.thread_id, body, author: "agent" };
+        break;
+      }
+      default: return new Response(`Unexpected MCP tool ${params.name}`, { status: 400 });
+    }
+    return Response.json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(payload) }] } });
+  } });
+  const toodoWriter = { url: server.url.origin, tokenFile };
+  const flow = depsFor(newWorld(), fakeClock(0), dir, { toodoWriter });
+  const interview = (extra: string[] = []) => decisionMain(["interview", "--doc", path, "--task", "77", ...extra],
+    { flow: { ...flow, tunables: { ...flow.tunables, toodoEvents: { ...flow.tunables.toodoEvents, ...toodoWriter } } },
+      die: (message) => { throw new Error(message); } });
+  expect(await interview()).toBe(0);
+  expect(readDecisions(dir).decisions[0]?.form?.items.map((item) => item.id)).toEqual(["D1", "D2"]);
+  const token = encodeFormValue([{ item: "D1", choice: 1 }, { item: "D2", text: "Three days" }]);
+  expect(await interview(["--answer", `d1=@${token}`])).toBe(0);
+  expect(readFileSync(path, "utf8").match(/^결정: .+$/gm)).toEqual([
+    expect.stringMatching(/^결정: 1번 \(d1,/),
+    expect.stringMatching(/^결정: 직접 입력 \(d1, \d{4}-\d{2}-\d{2}\): Three days$/),
+  ]);
+  expect(readDecisions(dir).decisions).toMatchObject([{ id: "d1", state: "closed" }]);
+  expect(posts.at(-1)).toMatchObject({ thread: 42, body: expect.stringContaining('- D2 Question D2?: 직접 입력 "Three days" (d1)') });
+});
 
 test("decision text serializes and parses, rejecting free text and one option", () => {
   expect(parseDecisionText(serializeDecisionText(choices))).toEqual(choices);
@@ -205,7 +289,7 @@ test("a close in a shared task thread covers the first answer and only acknowled
   const fake = fakeChat();
   const calls: { method: string; args: unknown[] }[] = [];
   const ctx: DecisionContext = { ...context(dir, fake.chat), receipts: fakeReceipts(calls) };
-  await openLaneDecision(ctx, { key: "ap-925-1", thread: "toodo:thread/777" }, { id: "row-1", text: serializeDecisionText(choices) });
+  await openLaneDecision(ctx, { key: "ap-925-1", task: 925, thread: "toodo:thread/777" }, { id: "row-1", text: serializeDecisionText(choices) });
   recordOwnerAnswer(dir, "toodo:thread/1", "51", 1_800_000_000_100);
   recordOwnerAnswer(dir, "toodo:thread/1", "52", 1_800_000_000_200);
   const closed = await closeOwnerDecision(ctx, "d1", { text: "Option one.", choice: 1 });
@@ -239,6 +323,51 @@ test("a thread request card sends long-lived secrets to Toodo Settings, and a fi
   const [thread, file] = fake.posts.map((p) => p.body.split("\n\n")[3]);
    expect(thread).toContain("Toodo 설정 > Dori > 자세히 > 작업용 비밀 키에 넣어 주세요");
   expect(file).toBe("보내는 곳: 파일 '~/.config/dori/release.jks'에 넣어 주세요. 넣은 뒤 이 대화에 \"완료\"라고만 답해 주세요.");
+});
+
+test("a task decision card tells the owner to answer in the task's Reports & decisions area, a task-less one in this chat", async () => {
+  const dir = stateDir();
+  const fake = fakeChat();
+  const ctx = context(dir, fake.chat);
+  await open(ctx, { task: 77 });
+  await open(ctx);
+  const [bound, loose] = fake.posts.map((p) => p.body);
+  expect(bound).toContain("#77 보고·결정에 번호나 문장으로 답해 주세요");
+  expect(bound).not.toContain("이 대화");
+  expect(loose).toContain("이 대화에 번호나 문장으로 답해 주세요");
+});
+
+test("a task request card names the Reports & decisions area for a plain, file, and secret request", async () => {
+  const dir = stateDir();
+  const fake = fakeChat();
+  const ctx = context(dir, fake.chat);
+  const base = { reason: "Needed", waiting: "Sign-in", blocking: true };
+  for (const [i, extra] of [{}, { file: "~/.config/dori/release.jks" }, { secret: "NPM_TOKEN" }].entries()) {
+    await openLaneDecision(ctx, { key: `lane-${i}`, task: 77, thread: "none" },
+      { id: `row-${i}`, text: serializeRequestText({ need: "The value", ...base, ...extra }) });
+  }
+  expect(fake.posts).toHaveLength(3);
+  for (const post of fake.posts) {
+    expect(post.body).toContain("#77 보고·결정에");
+    expect(post.body).not.toContain("이 대화");
+  }
+});
+
+test("a click on a decision the lane already acked says where else to answer: the task's area or this chat", async () => {
+  const dir = stateDir();
+  const fake = fakeChat();
+  const ctx = context(dir, fake.chat);
+  await openLaneDecision(ctx, { key: "lane-a", task: 77, thread: "none" }, { id: "row-1", text: serializeDecisionText(choices) });
+  await openLaneDecision(ctx, { key: "lane-b", thread: "none" }, { id: "row-2", text: serializeDecisionText(choices) });
+  updateDecisions(dir, (f) => ({ file: { ...f, decisions: f.decisions.map((d) => ({ ...d,
+    revisions: [{ choice: 1, delivery: { state: "acked" } }] as unknown as OwnerDecision["revisions"] })) }, result: undefined }));
+  const routing = { stateDir: dir, store: () => { throw new Error("not a lane"); }, lanes: async () => [],
+    now: ctx.now, emit: async () => {}, log: () => {} };
+  const [bound, loose] = readDecisions(dir).decisions;
+  const click = (d: OwnerDecision | undefined) =>
+    routeDecisionClick(routing, { decision: d?.id ?? "", choice: 2, channel: d?.toodo?.place ?? "", interaction: "toodo-1" });
+  expect(await click(bound)).toBe("레인이 이미 d1의 1번을 받았습니다. 다른 답은 #77 보고·결정에 적어 주세요.");
+  expect(await click(loose)).toBe("레인이 이미 d2의 1번을 받았습니다. 다른 답은 이 대화에 적어 주세요.");
 });
 
 test("a lead decision opened with relayTo keeps it: its answer tells the lead the close types --text into the lane, and the owner sees no lane text", async () => {
@@ -306,7 +435,7 @@ test("a lane question's note names its lane and who answered it: the lead, the o
   const dir = stateDir();
   const notes = fakeNotes();
   const ctx = { ...context(dir), taskNotes: notes.writer };
-  const ask = (row: string) => openLaneDecision(ctx, { key: "ap-77-1", thread: "none" }, { id: row, text: serializeDecisionText(choices) });
+  const ask = (row: string) => openLaneDecision(ctx, { key: "ap-77-1", task: 77, thread: "none" }, { id: row, text: serializeDecisionText(choices) });
   await ask("row-1");
   await closeOwnerDecision(ctx, "d1", { text: "The existing code already uses it.", choice: 1 });
   await ask("row-2");
@@ -330,7 +459,8 @@ test("a lane question opens as urgent lane-question with the lead's close comman
   if (!lane) throw new Error("expected a lane decision");
   const line = openedLine(lane);
   expect(line).toStartWith("OWNER_DECISION_OPENED d1 lane-question ap-77-1 blocking ");
-  expect(line).toContain('dori decision close d1 --choice N --text "..." (it closes the card and types --text into lane ap-77-1)');
+  expect(line).toContain("dori decision close d1 --choice N --text - <<'EOF'");
+  expect(line).toContain("it closes the card and types the text into lane ap-77-1");
   expect(eventClass(line)).toBe("lead-urgent");
   const lead = (await open(ctx, { lane: "ap-77-1" })).decision;
   expect(openedLine(lead)).toStartWith("OWNER_DECISION_OPENED d2 lane ap-77-1 ");
@@ -396,4 +526,24 @@ test("a laneless decision closes once its task is done, stays open while it is i
   expect(readDecisions(dir).decisions[0]?.relay).toBeUndefined();
   expect(fake.posts.at(-1)).toMatchObject({ place: { kind: "thread", id: 42 }, body: "d1 추천안으로 진행됨: 1번(Use the existing API). Toodo #77가 완료되어 닫습니다." });
   expect(logs.at(-1)).toBe("DECISION_AUTO_CLOSED d1 task #77 done proceeded");
+});
+
+test("a follow-up decision is never closed as stale, by a done task or a closed lane, but the lead can still close it", async () => {
+  const dir = stateDir();
+  const ctx = context(dir);
+  await open(ctx, { task: 77, blocking: false, followUp: true });
+  await open(ctx, { task: 77, blocking: false, question: "Which name?" });
+  await open(ctx, { lane: "ap-5-1", task: 77, blocking: false, followUp: true, question: "Which port?" });
+  await closeStaleDecisions({
+    ...ctx, log: () => {}, lanes: async () => [{ key: "ap-5-1", closedAt: "2026-12-01T00:00:00.000Z" }],
+    tasks: async () => [{ id: 77, status: "done" }],
+  });
+  const [followUp, ordinary, laned] = readDecisions(dir).decisions;
+  expect(followUp).toMatchObject({ state: "open", followUp: true });
+  expect(followUp?.choice).toBeUndefined();
+  expect(ordinary?.state).toBe("closed");
+  expect(laned).toMatchObject({ state: "open", followUp: true });
+  expect(laned?.choice).toBeUndefined();
+  await closeOwnerDecision(ctx, "d1", { text: "Not now.", choice: 2 });
+  expect(readDecisions(dir).decisions[0]).toMatchObject({ state: "closed", choice: 2 });
 });

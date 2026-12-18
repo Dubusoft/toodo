@@ -23,7 +23,7 @@ const COMMENTED = `// omo settings, edited by hand
       ],
       "note": "keep"
     },
-    "deep-high": { "models": [{ "model": "e/f" }] }, // inline
+    "deep": { "models": [{ "model": "e/f" }] }, // inline
   },
   "agents": { "plan-reviewer": { "models": [{ "model": "x/y" }] } },
   "_migrations": ["2026-08-reasoning-unification"],
@@ -49,13 +49,13 @@ test("setting a model replaces that category's models span alone, comments and o
           "reasoning": "high"
         }
       ]`);
-  const oneLine = setCategoryModel(COMMENTED, "deep-high", "p/q", null);
+  const oneLine = setCategoryModel(COMMENTED, "deep", "p/q", null);
   onlySpanChanged(COMMENTED, oneLine, `[{ "model": "e/f" }]`, `[{"model":"p/q"}]`);
 });
 
 test("adds the category, or categories itself, indented like the file", () => {
   const added = setCategoryModel(COMMENTED, "writing", "p/q", "max");
-  expect(added).toContain(`    "deep-high": { "models": [{ "model": "e/f" }] }, // inline
+  expect(added).toContain(`    "deep": { "models": [{ "model": "e/f" }] }, // inline
     "writing": {
       "models": [
         {
@@ -81,12 +81,12 @@ test("adds the category, or categories itself, indented like the file", () => {
 
 test("unsetting removes the models member, and the category once it is empty", () => {
   const kept = setCategoryModel(COMMENTED, "quick", null, null);
-  expect(Bun.JSONC.parse(kept)).toMatchObject({ categories: { quick: { note: "keep" }, "deep-high": { models: [{ model: "e/f" }] } } });
+  expect(Bun.JSONC.parse(kept)).toMatchObject({ categories: { quick: { note: "keep" }, "deep": { models: [{ model: "e/f" }] } } });
   expect(kept).toContain('// the cheap one\n      "note": "keep"');
 
-  const emptied = setCategoryModel(COMMENTED, "deep-high", null, null);
+  const emptied = setCategoryModel(COMMENTED, "deep", null, null);
   onlySpanChanged(COMMENTED, emptied, `,
-    "deep-high": { "models": [{ "model": "e/f" }] }`, "");
+    "deep": { "models": [{ "model": "e/f" }] }`, "");
   expect(Object.keys((Bun.JSONC.parse(emptied) as { categories: object }).categories)).toEqual(["quick"]);
 
   const only = '{\n  "categories": {\n    "quick": { "models": [] }\n  }\n}\n';

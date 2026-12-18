@@ -1,13 +1,13 @@
 import { Suspense, useId, useState, type FormEvent } from "react";
 import { ChevronDown, Pencil, Plus, Trash2 } from "lucide-react";
-import { Badge } from "@astryxdesign/core/Badge";
+import { Badge, type BadgeVariant } from "@astryxdesign/core/Badge";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { Button, IconButton } from "@/components/button";
 import { escapeCloses } from "@/components/workspace-list";
 import { DiscardConfirm, useDiscardGuard } from "@/components/discard-guard";
-import { Markdown } from "@/components/task-common";
-import type { Guideline, GuidelineKind, Workspace, WorkspaceId } from "@/lib/bindings";
+import { Markdown, toneBadges } from "@/components/task-common";
+import type { Guideline, GuidelineEffect, GuidelineKind, Workspace, WorkspaceId } from "@/lib/bindings";
 import { errorMessage } from "@/lib/error-messages";
 import { useMessages } from "@/lib/i18n";
 import { useAddGuideline, useDeleteGuideline, useGuidelines, useUpdateGuideline } from "@/lib/queries";
@@ -17,6 +17,13 @@ import { cn } from "@/lib/utils";
 const bodyLimit = 4000;
 
 const kinds = ["rule", "memory"] as const;
+
+/** The badge colour of each effect agents rate a memory with. */
+const effectVariants: Record<Exclude<GuidelineEffect, "unrated">, BadgeVariant> = {
+  helped: toneBadges.success,
+  no_effect: toneBadges.neutral,
+  harmful: toneBadges.danger,
+};
 
 /** Whose guidelines an editor changes: the global ones, which every workspace follows, or a workspace's own. */
 export type GuidelineScope = "global" | Workspace;
@@ -185,22 +192,42 @@ function GuidelineBody({ body }: { body: string }) {
   );
 }
 
+/**
+ * How agents rated a memory, once they have: a badge naming the effect, and for one that did not
+ * help, that agents no longer get it with their tasks. Nothing while it is unrated, as a rule
+ * always is, nor from a server older than effects, which sends none.
+ */
+function GuidelineEffectNote({ effect }: { effect?: GuidelineEffect }) {
+  const copy = useMessages().app.guidelines;
+  if (effect === undefined || effect === "unrated") return null;
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <Badge className="shrink-0" variant={effectVariants[effect]} label={copy.effects[effect]} />
+      {effect !== "helped" && <span className="text-xs text-muted-foreground">{copy.pruned}</span>}
+    </div>
+  );
+}
+
 /** A global guideline among a workspace's, marked as such and read-only: only Settings changes it. */
 function InheritedGuideline({ guideline, position }: { guideline: Guideline; position: number }) {
   const copy = useMessages().app.guidelines;
   return (
     <li
       aria-label={copy.globalItem(copy.inlineKinds[guideline.kind], position)}
-      className="flex items-start gap-2 px-2.5 py-1.5"
+      className="flex flex-col gap-1.5 px-2.5 py-1.5"
     >
-      <Badge className="shrink-0" label={copy.global} />
-      <GuidelineBody body={guideline.body} />
+      <div className="flex items-start gap-2">
+        <Badge className="shrink-0" label={copy.global} />
+        <GuidelineBody body={guideline.body} />
+      </div>
+      <GuidelineEffectNote effect={guideline.effect} />
     </li>
   );
 }
 
 /**
- * A guideline as Markdown, with buttons that edit it in place and delete it once confirmed.
+ * A guideline as Markdown, with how agents rated it once they have, and buttons that edit it in
+ * place and delete it once confirmed.
  * The button that opened a form or question takes the focus back when it closes.
  */
 function GuidelineItem({ guideline, position }: { guideline: Guideline; position: number }) {
@@ -276,6 +303,7 @@ function GuidelineItem({ guideline, position }: { guideline: Guideline; position
           </div>
         )}
       </div>
+      <GuidelineEffectNote effect={guideline.effect} />
       {confirming && (
         <div
           role="group"

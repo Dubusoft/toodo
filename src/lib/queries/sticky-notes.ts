@@ -76,6 +76,9 @@ export function useCreateStickyNote() {
           body,
           status: "posted",
           threadId: null,
+          question: null,
+          answer: null,
+          answeredAt: null,
           taskIds: [],
           createdAt: Math.floor(Date.now() / 1000),
           takenAt: null,
@@ -122,4 +125,22 @@ export function useHoldStickyNote() {
 /** Takes a note still on the board off it, as dismissed; the server refuses one the lead has taken. */
 export function useRemoveStickyNote() {
   return useStickyNoteMutation((id: StickyNoteId) => unwrap(commands.removeStickyNote(id)));
+}
+
+/**
+ * Answers the question the lead asks about a note, which goes back to the lead at once with the answer. The note
+ * shows answered as soon as the server has the answer, ahead of the lists' refetch, so its answer form never shows
+ * again in between; the server refuses a note the lead no longer asks about.
+ */
+export function useAnswerStickyNote() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, answer }: { id: StickyNoteId; answer: string }) => unwrap(commands.answerStickyNote(id, answer)),
+    onSuccess: (answered) => {
+      queryClient.setQueryData<StickyNote[]>(queryKeys.openStickyNotes, (notes) =>
+        notes?.map((note) => (note.id === answered.id ? answered : note)),
+      );
+    },
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: queryKeys.stickyNotes }),
+  });
 }

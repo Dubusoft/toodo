@@ -1,13 +1,17 @@
-import { mkdirSync, readFileSync } from "node:fs";
-import { basename, dirname, join, sep } from "node:path";
+import { mkdirSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 
-import { autopilotLaneKey, depSatisfied, laneKeyOf, LAUNCH_ACTION, ledgerRows, ledgerState, OWNER_REF, rearmedThrough } from "./autopilot.ts";
+import {
+  autopilotLaneKey, depSatisfied, laneKeyOf, LAUNCH_ACTION, ledgerRows, ledgerState, OWNER_REF, OWNER_REF_UNVERIFIED_FIX, ownerRefFailureText,
+  ownerWordUnverified, rearmedThrough,
+} from "./autopilot.ts";
 import { isRecord } from "./guards.ts";
+import { blogCheck } from "./autopilot-blog.ts";
 import { oracleCheck } from "./autopilot-oracle.ts";
 import { type AutopilotDeps, EXECUTE_ACTION as EXECUTE, liveJudgeDeps, readPause, reserveAutopilot } from "./autopilot-cli.ts";
-import { type AutopilotContract, planTask, REPO_MISMATCH_FIX, taskRepo } from "./autopilot-plan.ts";
+import { type AutopilotContract, type LanePolicy, planTask, REPO_MISMATCH_FIX, taskRepo } from "./autopilot-plan.ts";
 import type { FlowDeps } from "./done-flow.ts";
-import { type LaunchInput, SandboxRefusal, validateLaunch } from "./launch.ts";
+import { type LaunchInput, SandboxRefusal, type TaskLaunch, validateLaunch } from "./launch.ts";
 import { laneReportFile, missingLaneFiles } from "./lane-files.ts";
 import { admitLaunch, createLaunchWorktree, type LaunchOutcome, placeLaunch, type PlacedLaunch } from "./launch-service.ts";
 import { type Observed, type Operation, type OperationSpec, type OperationStore, perform, plan, reconcile, settleOperation } from "./operations.ts";
@@ -18,7 +22,6 @@ import { ensureRunnerSubdir } from "./runner/fs-safety.ts";
 import { runnerWorktreeRoot } from "./runner/hub.ts";
 import { laneEventsAfter } from "./runner/lanes-hub.ts";
 import { machineRunner } from "./lane-ops.ts";
-import { writeFileAtomic } from "./durable-write.ts";
 import { acquireStateLock } from "./state-lock.ts";
 import { ToodoClient, ToodoWriter } from "./toodo-client.ts";
 
@@ -36,13 +39,18 @@ import { ToodoClient, ToodoWriter } from "./toodo-client.ts";
  * lanes of one repo share a memory only when they start inside a worktree that names it. When no worktree can be made
  * (no checkout on that machine, a failed fetch) nothing is admitted or launched: an AUTOPILOT_WORKTREE_FAILED line is
  * logged and the task goes to review with `worktree-failed: <why>`, never to the shared checkout or a cwd-less start.
+ * A placed runner that is disconnected (no admitted connection, so no request was sent and nothing started) is not a
+ * failure: when the worktree, validation or the start meets it, an AUTOPILOT_RUNNER_WAIT line is logged and the
+ * execution stays open and held, keeping its reservation and attempt, until that runner reconnects; the next pass then
+ * runs the same execution again from the guard.
  * Remote placement deliberately drops the runner's declared checkout; the lane starts in the worktree made on that machine.
  * A local repo-less lane cannot start under stateDir (the lane sandbox hides it) and gets a work folder the owner can
  * find, so it starts in an empty <local worktree root>/<key>. The runner refuses a
  * missing explicit cwd, so
  * the directory is created first (parents recursively, then the leaf by ensureRunnerSubdir: idempotent, refuses a
  * symlink). No known root is review, never a launch.
- * The brief stays under stateDir: only the lead reads it; the runner writes the lane's own copy from briefText.
+ * The executor writes no brief file: the lane launches from the brief journaled at plan time (briefText), and launchLane
+ * writes the lane's snapshot once the key is reserved.
  */
 
 type Terminal = "launched" | "review" | "failed" | "ambiguous";
@@ -65,6 +73,14 @@ export const SANDBOX_RETRY_DELAY_MS = 2 * 60_000;
 const sandboxTimedOut = (e: SandboxRefusal): boolean => e.code === "SANDBOX_UNAVAILABLE" && /timed out/.test(e.message);
 
 /**
+ * The runner label of an error saying that runner is disconnected, as RunnerUnavailable, LaneOpsError and launch.ts's
+ * LaunchError wrapper word it; else undefined. Only `disconnected` counts: no request was sent, so nothing started.
+ * A `timeout` or `lost` runner may have acted and stays a failure.
+ */
+const disconnectedRunner = (e: unknown): string | undefined =>
+  /\bRUNNER_UNAVAILABLE runner=(\S+) disconnected\b/.exec(e instanceof Error ? e.message : String(e))?.[1];
+
+/**
  * An execution's current result. Held and paused executions retain their original reservation. A throw is kept to its
  * task: `error` before any execution existed (nothing started), `interrupted` inside an open one (the next pass resumes it).
  */
@@ -79,7 +95,7 @@ export type ExecutorResult = {
 export type ExecutorDeps = Omit<AutopilotDeps, "toodo"> & {
   readonly stateDir: string;
   readonly ciMergeBase: string;
-  readonly toodo: () => Pick<ToodoClient, "task" | "tasksByIds" | "flaggedTasks" | "guidelines" | "workspaceRepository">;
+  readonly toodo: () => Pick<ToodoClient, "task" | "tasksByIds" | "flaggedTasks" | "guidelines" | "workspaceRepository" | "ownerRefFailures">;
   readonly writer: Pick<ToodoWriter, "startTask" | "read" | "reportBlocker" | "pause">;
   readonly readLane: (key: string) => Promise<Lane | null | undefined>;
   /** done requires STARTUP_OK evidence; not-done requires positive evidence nothing started, not registry absence. */
@@ -89,15 +105,15 @@ export type ExecutorDeps = Omit<AutopilotDeps, "toodo"> & {
   readonly admit: (input: LaunchInput, placed: PlacedLaunch) => Promise<LaunchOutcome>;
   readonly queue: () => readonly QueuedLaunch[];
   readonly dropQueued: (key: string) => void;
-  readonly writeBrief: (path: string, brief: string) => Promise<void>;
   /** Runner `label`'s reported worktree root (runner/hub.ts runnerWorktreeRoot); undefined for the local runner refuses local placement. */
   readonly worktreeRoot: (label: string) => string | undefined;
   /** Creates the empty local lane directory and its parents; an existing directory is fine. */
   readonly makeLaneDir: (path: string) => Promise<void>;
   /** Makes (or, already there, reuses) the lane's worktree of `repo` at `base` (`origin/<branch>`) on its placed machine; returns its path. */
   readonly makeWorktree: (input: LaunchInput, placed: PlacedLaunch, repo: string, base: string) => Promise<string>;
-  readonly readBrief: (path: string) => Promise<string | undefined>;
   readonly notify: (id: string, line: string) => void;
+  /** Whether runner `runner` (a label such as `local`) has an admitted connection now. */
+  readonly connected: (runner: string) => boolean;
   /** The repo's real base branch and CI (readRepoFacts); absent or undefined keeps the configured merge base. */
   readonly repoFacts?: (repo: string) => Promise<RepoFacts | undefined>;
 };
@@ -108,6 +124,8 @@ type Execution = {
   readonly title: string;
   readonly contract: AutopilotContract;
   readonly brief: string;
+  /** The lane policy from the task's refs (planTask). Absent in executions planned before it. */
+  readonly policy?: LanePolicy;
   readonly input?: LaunchInput;
   readonly placed?: PlacedLaunch;
   readonly startup?: string;
@@ -116,6 +134,8 @@ type Execution = {
   readonly heldAdmission?: true;
   /** A start refused by a timed-out sandbox check is admitted again no earlier than this. */
   readonly sandboxRetryAt?: number;
+  /** The runner a step found disconnected before anything started; the execution waits for it to reconnect. */
+  readonly runnerWait?: string;
   readonly notified?: boolean;
   readonly outcome?: Terminal;
   readonly reasons?: readonly string[];
@@ -148,8 +168,8 @@ const prepare = async (deps: ExecutorDeps, taskId: number, attempt: number) => {
   const reader = deps.toodo();
   const task = await reader.task(taskId);
   if (!task) return { kind: "review" as const, reasons: ["task-missing"] };
-  const [tasks, guidelines, workspaceRepository] = await Promise.all([
-    reader.tasksByIds(task.dependsOn), reader.guidelines(task.workspaceId), reader.workspaceRepository(task.workspaceId),
+  const [tasks, guidelines, workspaceRepository, ownerRefFailures] = await Promise.all([
+    reader.tasksByIds(task.dependsOn), reader.guidelines(task.workspaceId), reader.workspaceRepository(task.workspaceId), reader.ownerRefFailures(task.refs),
   ]);
   const reportFile = laneReportFile(deps.stateDir, autopilotLaneKey(taskId, attempt));
   const repo = taskRepo(workspaceRepository);
@@ -168,19 +188,20 @@ const prepare = async (deps: ExecutorDeps, taskId: number, attempt: number) => {
   if (base === ownBase && base !== deps.ciMergeBase && !(repoFacts && !repoFacts.hasMergeBase && base === repoFacts.defaultBranch)) reasons.push("merge-base-mismatch");
   if (!task.autopilot) reasons.push("not-flagged");
   if (!task.refs.some((ref) => OWNER_REF.test(ref))) reasons.push("owner-ref-missing");
+  else if (ownerWordUnverified(task.refs, ownerRefFailures)) {
+    reasons.push(`owner-ref-unverified: ${ownerRefFailureText(task.refs, ownerRefFailures).join("; ")}; ${OWNER_REF_UNVERIFIED_FIX}`);
+  }
   if (!task.criteria.length) reasons.push("criteria-missing");
   if (oracleCheck(task).missing.length > 0) reasons.push("oracle-missing");
+  const blog = blogCheck(task);
+  if (blog.applies && !blog.recorded) reasons.push("experience-missing");
   if (task.wait) reasons.push("waiting");
   for (const id of task.dependsOn) {
     const dep = tasks.find((t) => t.id === id);
     if (!dep || dep.workspaceId !== task.workspaceId || !depSatisfied(dep)) reasons.push(`prerequisite-open:${id}`);
   }
   // Nobody reads an autopilot brief before its launch: a lead file it names but cannot ship stops it here instead.
-  // The lane's own collection directory (a repo-less lane's Done report) is written by the lane, never shipped to it.
-  const output = dirname(reportFile);
-  for (const path of missingLaneFiles(deps.stateDir, planned.brief)) {
-    if (path !== output && !path.startsWith(output + sep)) reasons.push(`lane-file-missing:${path}`);
-  }
+  for (const path of missingLaneFiles(deps.stateDir, planned.brief, reportFile)) reasons.push(`lane-file-missing:${path}`);
   return reasons.length ? { kind: "review" as const, reasons } : { ...planned, task };
 };
 
@@ -266,15 +287,26 @@ const launchReadback = async (deps: ExecutorDeps, row: Operation): Promise<Obser
   return deps.observeLaunch(data.input!);
 };
 
+/** Keeps the execution open and held until runner `label` reconnects; nothing started, so no attempt is used up. */
+const waitForRunner = (deps: ExecutorDeps, row: Operation, label: string, why: string): ExecutorResult => {
+  const data = save(deps, row, { runnerWait: label });
+  deps.out(`AUTOPILOT_RUNNER_WAIT ${data.laneKey} runner=${label}: ${why}`);
+  return { ...resultOf(data, "held"), reasons: [why] };
+};
+
 /**
  * Runs or resumes one execution. The contract is read again (guard) before each effect others can see: the reservation,
  * start-task, the thread and the launch. `prepared` means the caller read it under this same lock with only local writes
- * since, so the first check is that read. The brief is lead-local, so the check before the launch covers it too.
+ * since, so the first check is that read.
  */
 const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Promise<ExecutorResult> => {
   let data = dataOf(deps.store.get(row.id)!);
   if (data.outcome) return finish(deps, row);
   if (data.sandboxRetryAt !== undefined && deps.now() < data.sandboxRetryAt) return resultOf(data, "held");
+  if (data.runnerWait !== undefined) {
+    if (!deps.connected(data.runnerWait)) return { ...resultOf(data, "held"), reasons: [`runner ${data.runnerWait} is not connected`] };
+    data = save(deps, row, { runnerWait: undefined });
+  }
   // Read back an attempted launch before pause or scope checks: its effect may already exist.
   const priorLaunch = deps.store.get(stepId(row, "admit"));
   if (priorLaunch && priorLaunch.state !== "planned") {
@@ -325,16 +357,16 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
     if (started.op.state === "ambiguous") return stop(deps, row, "ambiguous", [`at start-task, before any lane launched: ${started.op.detail}`]);
     return resultOf(data, "held");
   }
-  const input: LaunchInput = data.input ?? {
-    key: data.laneKey, title: data.title, brief: join(deps.stateDir, "autopilot", data.laneKey, "brief.md"),
+  // The lane launches from the rendered brief in memory with the policy from the task's refs; launchLane writes its
+  // snapshot once the key is reserved. A resumed execution keeps the machine it was placed on.
+  const machine = data.input?.machine ?? data.contract.machine;
+  const input: TaskLaunch = {
+    kind: "task", key: data.laneKey, title: data.title, briefText: data.brief,
+    // An execution planned before the policy was recorded: a repo-less task always required its report.
+    policy: data.policy ?? { requiredReport: data.contract.repo === null },
     done: data.contract.done, mode: data.contract.mode, ...(data.contract.model ? { model: data.contract.model } : {}),
-    ...(data.contract.machine ? { machine: data.contract.machine } : {}), task: data.taskId, thread: "none",
+    ...(machine ? { machine } : {}), task: data.taskId, thread: "none",
   };
-  const written = await perform(deps.store, deps.now, step(row, "brief", { path: input.brief, base: data.contract.base, version: data.contract.version }),
-    async () => { await deps.writeBrief(input.brief, data.brief); return { ok: true, detail: "brief written" }; },
-    async () => (await deps.readBrief(input.brief))?.startsWith(data.brief.trimEnd()) ? "done" : "not-done");
-  if (written.op.state !== "verified") return resultOf(data, "held");
-
   const beforeLaunch = await guard(deps, row);
   if (beforeLaunch) return beforeLaunch;
   if (readPause(deps.pauseFile)) return resultOf(data, "paused");
@@ -351,6 +383,8 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
   if (repo !== null) {
     try { worktree = await deps.makeWorktree(input, placement, repo, `origin/${data.contract.base}`); } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
+      const waitFor = disconnectedRunner(e);
+      if (waitFor) return waitForRunner(deps, row, waitFor, why);
       deps.out(`AUTOPILOT_WORKTREE_FAILED ${data.laneKey}: ${why}`);
       return stop(deps, row, "review", [`worktree-failed: ${why}`]);
     }
@@ -365,6 +399,8 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
     }
   }
   try { await deps.validate(launch); } catch (e) {
+    const waitFor = disconnectedRunner(e);
+    if (waitFor) return waitForRunner(deps, row, waitFor, e instanceof Error ? e.message : String(e));
     return stop(deps, row, "failed", [e instanceof Error ? e.message : String(e)]);
   }
   // Placement and validation wait on the runner: a pause that landed meanwhile still stops the launch.
@@ -376,6 +412,7 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
     return held.op.state === "ambiguous" ? stop(deps, row, "ambiguous", [held.op.detail]) : resultOf(data, "held");
   }
   let sandboxBusy = false;
+  let waitFor: string | undefined;
   const admitted = await perform(deps.store, deps.now, step(row, "admit", { input: launch, placed, base: data.contract.base }),
     async () => {
       try {
@@ -388,6 +425,8 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
           sandboxBusy = sandboxTimedOut(e);
           save(deps, row, { notStarted: true });
         }
+        waitFor = disconnectedRunner(e);
+        if (waitFor) save(deps, row, { notStarted: true });
         throw e;
       }
     }, () => launchReadback(deps, row));
@@ -396,6 +435,12 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
     deps.store.put({ ...admitted.op, state: "planned", updatedAt: deps.now() });
     save(deps, row, { notStarted: undefined, sandboxRetryAt: deps.now() + SANDBOX_RETRY_DELAY_MS });
     return { ...resultOf(data, "held"), reasons: [admitted.op.detail] };
+  }
+  if (waitFor && admitted.op.state === "failed") {
+    // Nothing started: the start is planned again and the execution waits for the runner, with no attempt cap.
+    deps.store.put({ ...admitted.op, state: "planned", updatedAt: deps.now() });
+    save(deps, row, { notStarted: undefined });
+    return waitForRunner(deps, row, waitFor, admitted.op.detail);
   }
   return stop(deps, row, admitted.op.state === "verified" ? "launched" : admitted.op.state === "failed" ? "failed" : "ambiguous",
     admitted.op.state === "verified" ? undefined : [admitted.op.detail]);
@@ -439,7 +484,7 @@ export const runExecutor = async (deps: ExecutorDeps, taskIds: readonly number[]
       }
       const laneKey = autopilotLaneKey(taskId, attempt);
       const data: Execution = {
-        taskId, laneKey, title: ready.task.title, contract: ready.contract, brief: ready.brief,
+        taskId, laneKey, title: ready.task.title, contract: ready.contract, brief: ready.brief, policy: ready.policy,
       };
       row = plan(deps.store, deps.now(), { lane: `toodo:${taskId}`, action: EXECUTE, target: String(attempt), data: JSON.stringify(data) });
       results.push(await resume(deps, row, true));
@@ -525,8 +570,8 @@ export const liveExecutorDeps = (
     },
     place: (input) => placeLaunch(flow, input), validate: (input) => validateLaunch(flow, input),
     admit: (input, placed) => admitLaunch(flow, input, placed, log),
+    connected: (runner) => flow.ops.connected(runner),
     queue: () => launchQueue(flow.config.stateDir), dropQueued: (key) => { dequeueLaunch(flow.config.stateDir, key); },
-    writeBrief: async (path, brief) => { mkdirSync(dirname(path), { recursive: true }); writeFileAtomic(path, brief, 0o600); },
     // The local runner's own report first; config.worktreeRoot is the lead's fallback for that host (ci-follow.ts does the same).
     worktreeRoot: (label) => (flow.runnerWorktreeRoot ?? ((l) => runnerWorktreeRoot(flow.config.stateDir, l)))(label) || flow.config.worktreeRoot || undefined,
     makeLaneDir: async (path) => { mkdirSync(dirname(path), { recursive: true }); ensureRunnerSubdir(dirname(path), basename(path)); },
@@ -535,12 +580,6 @@ export const liveExecutorDeps = (
       log(made.line);
       if (made.installNote) log(made.installNote);
       return made.path;
-    },
-    readBrief: async (path) => {
-      try { return readFileSync(path, "utf8"); } catch (e) {
-        if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-        throw e;
-      }
     },
   };
 };

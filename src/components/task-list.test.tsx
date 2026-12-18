@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactFlowProps } from "@xyflow/react";
 import { useState } from "react";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { TaskList, type ShownTask, type TaskDraft } from "@/components/task-list";
 import { commands, type Task, type TaskId, type TaskListFilter, type Workspace } from "@/lib/bindings";
 import { apiRequest } from "@/web/session";
@@ -13,6 +13,7 @@ vi.mock("@/lib/bindings", () => ({
   commands: {
     listWorkspaces: vi.fn(),
     listTasks: vi.fn(),
+    searchTasks: vi.fn(),
     listTaskRelations: vi.fn(),
     createTask: vi.fn(),
     startTask: vi.fn(),
@@ -110,15 +111,18 @@ const newDraft: TaskDraft = {
 };
 
 /**
- * What `listTasks` returns of `tasks` for `filter`, narrowed by workspace and status as on the
+ * What `listTasks` returns of `tasks` for `filter`, narrowed by ID, workspace and status as on the
  * server, and paged like it: below `before`, at most `limit` of them, the newest first.
  */
 function listed(tasks: Task[], filter: TaskListFilter | null): Task[] {
   const found = tasks.filter(
     (task) =>
+      (filter?.ids == null || filter.ids.includes(task.id)) &&
       (filter?.workspaceId == null || task.workspaceId === filter.workspaceId) &&
       (!filter?.statuses?.length || filter.statuses.includes(task.status)) &&
-      (filter?.before == null || task.id < filter.before),
+      (filter?.before == null || task.id < filter.before) &&
+      (filter?.completedSince == null ||
+        (task.status === "done" && (task.milestones.completedAt ?? -Infinity) >= filter.completedSince)),
   );
   return filter?.limit == null ? found : found.sort((a, b) => b.id - a.id).slice(0, filter.limit);
 }
@@ -261,6 +265,29 @@ describe("TaskList of a workspace", () => {
     ).toHaveTextContent("Unblocks 1 → #10 (due 2026-12-24)");
     expect(within(rows[1]).getByRole("note", { name: "#4 unblocks 2 waiting tasks" })).toHaveTextContent("Unblocks 2");
     expect(within(rows[3]).queryByRole("note")).toBeNull();
+  });
+
+  it("orders the tasks filtered to Done by when each was completed, also one completed lately beyond the loaded pages", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const done = (id: number, completedAt: number) =>
+      task(id, app, `Finished ${id}`, {
+        status: "done",
+        resolution: "completed",
+        milestones: { ...task(id, app, "").milestones, completedAt },
+      });
+    // A page holds the 100 newest finished tasks by ID, so #1, completed last, is on a page not loaded yet.
+    const old = Array.from({ length: 100 }, (_, index) => done(index + 2, now - 30 * 86400 + index));
+    renderTasks(app, [done(1, now - 60), ...old, task(200, app, "Write outline")]);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Done" }));
+
+    await waitFor(() =>
+      expect(within(screen.getByRole("list", { name: "Task list" })).getAllByRole("listitem")[0].dataset.taskRow).toBe("1"),
+    );
+    const rows = within(screen.getByRole("list", { name: "Task list" })).getAllByRole("listitem");
+    expect(rows.slice(0, 4).map((row) => row.dataset.taskRow)).toEqual(["1", "101", "100", "99"]);
+    expect(rows).toHaveLength(101);
+    expect(screen.getByText("Most recently completed first")).toBeInTheDocument();
   });
 
   it("shows only the Ready, In progress and Done status chips until More is pressed", async () => {
@@ -430,6 +457,32 @@ describe("TaskList of a workspace", () => {
     expect(screen.getByRole("complementary", { name: "Task details" })).toBeInTheDocument();
   });
 
+  it("downloads a task's PDF under its name where the browser shows no PDFs, without a blank tab", async () => {
+    // As a phone's Chrome, which would download a PDF opened in a tab under a random name.
+    Object.defineProperty(navigator, "pdfViewerEnabled", { configurable: true, value: false });
+    onTestFinished(() => void Reflect.deleteProperty(navigator, "pdfViewerEnabled"));
+    // jsdom has no object URLs.
+    URL.createObjectURL = () => `blob:${crypto.randomUUID()}`;
+    onTestFinished(() => void Reflect.deleteProperty(URL, "createObjectURL"));
+    const saved: string[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      saved.push(this.download);
+    });
+    onTestFinished(() => click.mockRestore());
+    const opened = vi.spyOn(window, "open").mockReturnValue(null);
+    onTestFinished(() => opened.mockRestore());
+    mocked.listTaskAttachments.mockResolvedValue(ok([{ id: 9, name: "report.pdf", contentType: "application/pdf", size: 397 }]));
+    vi.mocked(apiRequest).mockImplementation(async () => new Response("%PDF-1.4"));
+    renderTasks(app, [task(4, app, "Draft chapter", { status: "in_progress" })]);
+
+    const details = await openDetails("Draft chapter");
+    const files = await within(details).findByRole("list", { name: "Files of #4" });
+    fireEvent.click(within(files).getByRole("button", { name: "report.pdf" }));
+
+    await waitFor(() => expect(saved).toEqual(["report.pdf"]));
+    expect(opened).not.toHaveBeenCalled();
+  });
+
   it("deletes the done tasks of the workspace only once confirmed", async () => {
     mocked.deleteDoneTasks.mockResolvedValue(ok(2));
     renderTasks(app, [
@@ -515,13 +568,15 @@ describe("TaskList of a workspace", () => {
 
   it("shows the older tasks loading indicator only while another page is loading", async () => {
     const done = Array.from({ length: 100 }, (_, index) => task(index + 1, app, `Finished ${index + 1}`, { status: "done" }));
-    const older = Array.from({ length: 100 }, (_, index) => task(index - 99, app, `Finished ${index - 99}`, { status: "done" }));
+    // One more than a page, so another page follows the one that comes in.
+    const older = Array.from({ length: 101 }, (_, index) => task(index - 100, app, `Finished ${index - 100}`, { status: "done" }));
+    const all = [...older, ...done];
     let resolveOlder!: (result: ReturnType<typeof ok<Task[]>>) => void;
     let rect = { top: 5000, bottom: 5032 };
     const measured = vi
       .spyOn(HTMLElement.prototype, "getBoundingClientRect")
       .mockImplementation(() => rect as DOMRect);
-    renderTasks(app, done);
+    renderTasks(app, all);
 
     fireEvent.click(await screen.findByRole("button", { name: "Done 100" }));
     mocked.listTasks.mockImplementation(async (filter) => {
@@ -530,7 +585,7 @@ describe("TaskList of a workspace", () => {
           resolveOlder = resolve;
         });
       }
-      return ok(listed(done, filter));
+      return ok(listed(all, filter));
     });
     const list = screen.getByRole("list", { name: "Task list" });
     const loader = list.parentElement!.querySelector(":scope > div > span[role=status]")!;
@@ -561,6 +616,50 @@ describe("TaskList of a workspace", () => {
     expect(
       screen.getByRole("list", { name: "Task list" }).parentElement!.querySelector(":scope > div > span[role=status]"),
     ).toBeNull();
+  });
+
+  it("does not mount the older tasks loader when the finished tasks fill the first page exactly", async () => {
+    renderTasks(
+      app,
+      Array.from({ length: 100 }, (_, index) => task(index + 1, app, `Finished ${index + 1}`, { status: "done" })),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Done 100" }));
+    expect(
+      screen.getByRole("list", { name: "Task list" }).parentElement!.querySelector(":scope > div > span[role=status]"),
+    ).toBeNull();
+  });
+
+  it("asks the server's search once the text rests and shows an older task it finds beyond the loaded pages", async () => {
+    // A full page of newer finished tasks keeps the older one off the loaded pages.
+    const newer = Array.from({ length: 100 }, (_, index) => task(index + 101, app, `Finished ${index + 101}`, { status: "done" }));
+    renderTasks(app, [task(1, app, "Migrate the database", { status: "done" }), ...newer, task(300, app, "Plan launch")]);
+    let resolveSearch!: (result: ReturnType<typeof ok<TaskId[]>>) => void;
+    mocked.searchTasks.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveSearch = resolve;
+        }),
+    );
+    const search = await screen.findByRole("searchbox", { name: "Search tasks" });
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    fireEvent.change(search, { target: { value: " migrate " } });
+    act(() => void vi.advanceTimersByTime(249));
+    expect(mocked.searchTasks).not.toHaveBeenCalled();
+    expect(screen.getByText("Searching older tasks...")).toBeInTheDocument();
+    act(() => void vi.advanceTimersByTime(1));
+    vi.useRealTimers();
+    expect(mocked.searchTasks).toHaveBeenCalledWith("migrate", null);
+    // No loaded task matches, so the empty result says the search goes on rather than that nothing matches.
+    expect(screen.getByText("Searching older tasks...")).toBeInTheDocument();
+    expect(screen.queryByText("No tasks match the search and filters.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Migrate the database" })).toBeNull();
+
+    resolveSearch(ok([1]));
+    expect(await screen.findByRole("button", { name: "Migrate the database" })).toBeInTheDocument();
+    expect(mocked.listTasks).toHaveBeenCalledWith({ ids: [1] });
+    expect(screen.queryByText("Searching older tasks...")).toBeNull();
   });
 
   it("marks agent auto-start on the row, filters by it and offers it for a new task while Dori is connected", async () => {
@@ -709,7 +808,7 @@ describe("TaskList of every workspace on the timeline", () => {
           resolveOlder = resolve;
         });
       }
-      return ok(listed(tasks, filter));
+      return ok(listed([...older, ...tasks], filter));
     });
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
@@ -742,5 +841,44 @@ describe("TaskList of every workspace on the timeline", () => {
     await waitFor(() => expect(status).not.toBeInTheDocument());
     expect(spinner).not.toBeInTheDocument();
     expect(pastStatus(timeline)).toBeUndefined();
+  });
+
+  it("asks for older tasks only while the view moves toward the past, not down or nowhere at the bottom row", async () => {
+    const done = Array.from({ length: 150 }, (_, index) => task(index + 1, app, `Finished ${index + 1}`, { status: "done" }));
+    mocked.listWorkspaces.mockResolvedValue(ok([app]));
+    mocked.listTasks.mockImplementation(async (filter) =>
+      filter?.before != null ? new Promise(() => {}) : ok(listed([task(300, app, "Plan launch"), ...done], filter)),
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TaskList
+          workspace={null}
+          view="timeline"
+          selectedTask={null}
+          onSelectTask={() => {}}
+          timelineScale="week"
+          onTimelineScaleChange={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+    const timeline = await screen.findByRole("region", { name: "Task timeline" });
+    fireEvent.click(screen.getByRole("button", { name: "Show finished" }));
+    await waitFor(() => expect(pastStatus(timeline)).toBeEmptyDOMElement());
+    const olderPages = () => mocked.listTasks.mock.calls.filter(([filter]) => filter?.before != null).length;
+
+    // Down to the bottom row, then a wheel turning there, where the view no longer moves.
+    act(() => flow.onMoveStart?.(null, { x: 0, y: -100, zoom: 1 }));
+    act(() => flow.onMove?.(null, { x: 0, y: -400, zoom: 1 }));
+    act(() => flow.onMoveStart?.(null, { x: 0, y: -400, zoom: 1 }));
+    act(() => flow.onMove?.(null, { x: 0, y: -400, zoom: 1 }));
+    act(() => flow.onMove?.(null, { x: 0, y: -400, zoom: 1 }));
+    expect(olderPages()).toBe(0);
+    expect(pastStatus(timeline)).toBeEmptyDOMElement();
+
+    // Left, toward the earliest bar.
+    act(() => flow.onMove?.(null, { x: 1, y: -400, zoom: 1 }));
+    await waitFor(() => expect(pastStatus(timeline)).toHaveTextContent("Loading older finished tasks..."));
+    expect(olderPages()).toBe(1);
   });
 });

@@ -120,6 +120,28 @@ export const redactSecrets = (text: string): string => {
   return out;
 };
 
+export type SecretKind = "stored" | "credential";
+
+/** The kind of secret `text` holds: a stored value, else a credential shape (or, with `marked`, the mask itself); undefined when none. */
+const secretIn = (text: string, marked: boolean): SecretKind | undefined => {
+  if (maskKnownSecrets(text) !== text) return "stored";
+  if (RULES.some(([re, to]) => text.replace(re, to as never) !== text)) return "credential";
+  return marked && text.includes(MASK) ? "credential" : undefined;
+};
+
+/** The kind of secret outbound `text` holds, or undefined. A text already masked upstream counts as a credential. */
+export const secretKind = (text: string): SecretKind | undefined => secretIn(text, true);
+
+/** The kind of secret a file holds: a text-like file by its text, a binary one only by stored values in its bytes. */
+export const fileSecretKind = (file: { readonly data: Uint8Array; readonly contentType: string }): SecretKind | undefined => {
+  const type = file.contentType.toLowerCase();
+  const textual = /^text\/|json|xml|yaml|javascript|x-sh|toml/.test(type)
+    || (!/^(?:image|video|audio)\//.test(type) && !file.data.subarray(0, 8192).includes(0));
+  if (textual) return secretIn(Buffer.from(file.data).toString("utf8"), false);
+  const bytes = Buffer.from(file.data).toString("latin1");
+  return maskKnownSecrets(bytes) !== bytes ? "stored" : undefined;
+};
+
 /** `redactSecrets` over every string value of an event's structured context. */
 export const redactMeta = <T extends Readonly<Record<string, string | undefined>>>(meta: T): T =>
   Object.fromEntries(Object.entries(meta).map(([key, value]) => [key, typeof value === "string" ? redactSecrets(value) : value])) as T;

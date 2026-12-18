@@ -137,11 +137,6 @@ export const details = {
     removeFile: (name: string) => `Remove ${name}`,
     remove: "Remove",
   },
-  threads: {
-    ofTask: (id: number) => `Threads of #${id}`,
-    count: (n: number) => `Threads (${n})`,
-    unread: (n: number) => `${n} unread`,
-  },
   sheet: {
     title: "Task details",
     resize: "Resize the task details",
@@ -152,9 +147,13 @@ export const details = {
   lane: {
     label: (key: string) => `Lane ${key}`,
     close: "Close lane",
-    show: "Show lane details",
+    /** Opens the task's work: its lane, else its chat thread. */
+    openWork: "Open work",
     taskTab: "Task",
-    laneTab: "Lane",
+    workTab: "Work",
+    /** The task's chat thread in its lane area: Dori's reports and the decisions and requests it waits on. */
+    reportsTab: "Reports & decisions",
+    reportsOf: (id: number) => `Reports & decisions of #${id}`,
     panelShown: "Panel to show",
     maximizeWorkflow: "Maximize workflow",
     maximizeSubagents: "Maximize subagents",
@@ -198,7 +197,9 @@ export const details = {
     screenAge: (age: string) => `Screen as of ${age} ago`,
     statusAge: (age: string) => `Status as of ${age} ago`,
     gone: "This lane is no longer open.",
-    closedNote: "This lane is closed. This is the workflow it last reported.",
+    // Above a closed lane's view: one with the workflow it saved as it closed, and one with its conversation alone.
+    closedNote: "This lane is closed. You can still see the workflow it last reported and read its conversation.",
+    closedConversationNote: "This lane is closed. You can still read its conversation.",
     preparing: "Starting a lane for this task...",
     preparingHint: "Its terminal opens here once the lane is working.",
     startFailed: (reason: string) => `The lane did not start: ${reason}`,
@@ -220,7 +221,113 @@ export const details = {
     endFailed: (reason: string) => `Could not end the lane: ${reason}`,
     endUnconfirmed: (detail: string) => `Could not confirm that the lane ended: ${detail}`,
     terminal: "Terminal",
+    // The terminal's tab beside the conversation, which an open lane's panel shows first.
+    terminalDebug: "Terminal (debug)",
     terminalOf: (key: string) => `Terminal of ${key}`,
+    conversationOrTerminal: "Conversation or terminal",
+    // The Conversation tab an open lane's panel opens on: the lane's omo session, and a composer to message the lane.
+    conversation: {
+      title: "Conversation",
+      label: (key: string) => `Conversation of ${key}`,
+      loading: "Loading the conversation...",
+      empty: "No messages yet.",
+      // An open lane's while its status is not known yet, as before the first status arrives.
+      emptyOpening: "Opening the lane...",
+      // A working lane's, whose messages come as it works.
+      emptyWorking: "The lane is working. Its messages show here as they come.",
+      // A closed lane's, which gets no more.
+      emptyClosed: "No messages.",
+      unsupported: "This lane's runner cannot show conversations yet.",
+      failed: (reason: string) => `Could not read the conversation: ${reason}`,
+      // Over the oldest entries shown, while the page of entries before them loads, or why it could not be loaded.
+      loadingEarlier: "Loading earlier messages...",
+      loadEarlierFailed: (reason: string) => `Earlier messages could not be loaded: ${reason}`,
+      // Over the oldest entries shown when the session holds earlier ones that the lane's runner cannot read page by
+      // page: why, and where they still are. An open lane's adds `earlierInTerminal`, beside a button to its terminal.
+      earlierUnavailable:
+        "Earlier messages cannot be loaded here: this lane's runner cannot read its session's history page by page. The full history stays in the lane's session on its machine.",
+      earlierInTerminal: "Open the lane's terminal to read it there.",
+      truncated: "Truncated",
+      tool: "Tool",
+      toolRunning: "Running",
+      toolDone: "Done",
+      toolFailed: "Failed",
+      toolNoResult: "No result",
+      // The row that folds two or more consecutive calls of one tool: how many it made, and how many of them failed.
+      toolCalls: (count: number) => `${count} calls`,
+      toolCallsFailed: (count: number) => `${count} failed`,
+      emptyOutput: "No output",
+      outputTruncated: "Output truncated",
+      // After the entries while the lane's session works with no call running and no message being written.
+      working: "Working…",
+      // How long the lane's agent thought before a message, the duration as omo's terminal writes it, such as `1.2s`.
+      thought: (duration: string) => `Thought: ${duration}`,
+      // In the working line's place while the lane's agent thinks, counting on how long it has thought so far.
+      thinking: (duration: string) => `Thinking… ${duration}`,
+      message: (key: string) => `Message to ${key}`,
+      placeholder: "Message the lane",
+      send: "Send",
+      systemMessage: "System message",
+      sending: "Sending",
+      notConfirmed: "Not confirmed yet",
+      tooLong: (length: number, max: number) => `Too long to send: ${length} characters, at most ${max}.`,
+      sendFailed: (reason: string) => `Could not send the message: ${reason}`,
+      takeoverNote: "You control this lane's terminal, so it takes no messages from here until you release control.",
+      sendTakeover: "Not sent: you control this lane's terminal. Release control, then send the message again.",
+      askingHint: "The lane is waiting on a question or approval prompt. Answer it in the Terminal tab.",
+      openTerminal: "Open terminal",
+      // The composer's `@` menu of the files and folders in the lane's working folder, one folder at a time.
+      filesMenu: "Files",
+      filesLoading: "Loading files...",
+      noMatchingFiles: "No matching files",
+      filesFailed: (reason: string) => `Could not list the files: ${reason}`,
+      filesServerOutdated: "Update Toodo on the server to list files here.",
+      filesRunnerOutdated:
+        "This lane's runner cannot list files yet. Update Dori on its machine and check that the runner is connected.",
+      // The question or approval prompt the lane waits on, as a card in the composer's place that the owner answers.
+      questionLabel: "The lane's question",
+      // The card's title when the prompt has no header of its own.
+      questionTitle: "Waiting for your answer",
+      // A prompt that asks several questions in turn; the card shows the one on screen.
+      questionCount: (count: number) => `One of ${count} questions`,
+      ownAnswer: "Your own answer",
+      ownAnswerPlaceholder: "Type your own answer",
+      answer: "Answer",
+      answered: "Answered. Waiting for the lane to continue…",
+      answerStale: "The question on the lane's screen changed, so nothing was answered. Waiting for the next one…",
+      answerTakeover: "Not answered: you control this lane's terminal. Answer there, or release control and try again.",
+      answerUnsupported: "This lane's runner cannot answer questions from here yet. Answer in the terminal.",
+      answerFailed: (reason: string) => `Could not answer the question: ${reason}`,
+      // Under a lane's request card the thread waits on: the field for an answer in the owner's own words, which goes
+      // to the task's thread. `decision` is the request's id as its card shows it, such as `d17`.
+      decisionAnswer: (decision: string) => `Your own answer to ${decision}`,
+      // The lane's to-do list, as its agent's omo `todo` tool last showed it, pinned under the conversation.
+      todos: "To-dos",
+      todosLabel: "The lane's to-do list",
+      todosCount: (done: number, total: number) => `${done}/${total} done`,
+      todoShow: "Show to-dos",
+      todoHide: "Hide to-dos",
+      todoCompleted: "Done",
+      todoInProgress: "In progress",
+      todoPending: "To do",
+      todoDropped: "Dropped",
+      // The status line of the lane's omo session over the conversation, as omo reports it: its working folder, model
+      // and thinking level, how much of the context it fills, what it has cost so far, its monitors and other
+      // background work (each a button that lists their names), and whether a goal holds it.
+      status: "The lane's session",
+      statusCwd: (path: string) => `Working folder: ${path}`,
+      statusModel: (model: string) => `Model: ${model}`,
+      statusThinking: (level: string) => `Thinking: ${level}`,
+      statusContext: (percent: string, tokens: string, window: string) =>
+        `Context used: ${percent} (${tokens} of ${window} tokens)`,
+      statusCost: (cost: string) => `Cost so far: ${cost}`,
+      statusMonitors: (count: number) => (count === 1 ? "1 monitor" : `${count} monitors`),
+      statusBackground: (count: number) => (count === 1 ? "1 background job" : `${count} background jobs`),
+      statusNoJobs: "None running.",
+      // Under the names, the jobs omo counted without naming them.
+      statusUnnamed: (count: number) => `${count} more without a name`,
+      statusGoal: { active: "Goal", blocked: "Goal blocked", paused: "Goal paused", done: "Goal done" },
+    },
     connecting: "Connecting...",
     inControl: "Typing here",
     controlRefused: (reason: string) => `Could not take control: ${reason}`,
@@ -253,8 +360,6 @@ export const details = {
       cost: (usd: number) => (usd > 0 && usd < 0.01 ? "<$0.01" : `$${usd.toFixed(2)}`),
       after: (steps: string) => `after ${steps}`,
       wave: (n: number) => `Wave ${n}`,
-      // The title of the arrow between two waves' labels: the wave after it runs after wave n.
-      waveAfter: (n: number) => `After wave ${n}`,
       waveProgress: (waves: readonly number[], total: number) =>
         waves.length === 1 ? `Wave ${waves[0]} of ${total}` : `Waves ${waves.join(", ")} of ${total}`,
       runStatus: {

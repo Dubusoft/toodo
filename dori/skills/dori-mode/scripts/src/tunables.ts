@@ -21,6 +21,11 @@ export type Tunables = {
   readonly cacheTtlMin: number;
   readonly leadContextCapTokens: number;
   readonly githubPollSeconds: number;
+  /**
+   * Seconds between full polls of a repo the GitHub event queue covers (github-signals.ts): its events re-read the PRs
+   * they name at once, so the full poll only reconciles what an event missed.
+   */
+  readonly githubReconcileSeconds: number;
   readonly githubTimeoutMs: number;
   /** The toodo-server event stream the supervisor follows for task status changes and readiness (toodo-events.ts). */
   readonly toodoEvents: ToodoEventsConfig;
@@ -65,6 +70,11 @@ export type Tunables = {
   readonly resolveKinds: readonly string[];
   /** Minutes after a decision event for the lead to run dori resolved <eventId> before UNRESOLVED. */
   readonly resolveTimeoutMin: number;
+  /**
+   * Minutes an owner decision card waits unanswered before the owner is reminded of it in its chat place; each later
+   * reminder waits twice as long, up to 7 days (decision-toodo-cards.ts remindOwnerDecisions). 0 sends no reminders.
+   */
+  readonly ownerRemindAfterMin: number;
   readonly deadPanePatterns: readonly string[];
   /** A wait without --timeout whose check errors or times out this many times in a row ends as WAIT_FAILED. */
   readonly waitMaxFailures: number;
@@ -105,6 +115,7 @@ export const builtInTunables = (home = homedir(), data = resolveToodoHome(home).
   cacheTtlMin: 5,
   leadContextCapTokens: 250_000,
   githubPollSeconds: 90,
+  githubReconcileSeconds: 1_200,
   githubTimeoutMs: 30_000,
   toodoEvents: { enabled: true, url: server?.url ?? DEFAULT_SERVER_URL, tokenFile: serverTokenFile(home, data, server, "web-token") },
   toodoWriter: { url: server?.url ?? DEFAULT_SERVER_URL, tokenFile: serverTokenFile(home, data, server, "mcp-token") },
@@ -122,6 +133,7 @@ export const builtInTunables = (home = homedir(), data = resolveToodoHome(home).
   reportTimeoutMin: 5,
   resolveKinds: DEFAULT_RESOLVE_KINDS,
   resolveTimeoutMin: 15,
+  ownerRemindAfterMin: 1440,
   deadPanePatterns: ["has stopped", "no suitable jobs"],
   waitMaxFailures: 30,
   sweepMachineDeadlineMs: 20_000,

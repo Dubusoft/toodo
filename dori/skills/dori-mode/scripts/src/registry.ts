@@ -15,6 +15,8 @@ export type LaneMode = (typeof LANE_MODES)[number];
 export type LaneStatus = "working" | "paused" | "done-claimed" | "verified-done" | "not-done" | "closed";
 export type Claim = {
   readonly at: string;
+  /** Unique per claim, so two claims made in the same millisecond stay two (claimVersion). Absent on an older claim. */
+  readonly id?: string;
   readonly evidence: string;
   readonly emitted?: boolean;
   /** The journal id its LANE_DONE_CLAIMED was enqueued under, so its delivery can be read back. */
@@ -26,14 +28,26 @@ export type Claim = {
    * a PR only at exactly this head; a claim without it (an older dori, GitHub unreadable) never auto-merges.
    */
   readonly pulls?: readonly ClaimedPull[];
-  /** The lane's own done text (`dori report <key> done --text`): the body of the supervisor's auto report (done-flow.ts). */
+  /**
+   * The lane's own done text (`dori report <key> done --text`), for the lead: never posted to the owner, as it is the
+   * lane's unverified claim. The owner's summary lines come from the lane's summary.md (lane-toodo.ts laneSummary).
+   */
   readonly text?: string;
   /**
    * The message id of the supervisor's auto report of this claim: the claim was reported to the owner without the lead.
-   * `quiet` (auto-report.ts QUIET_REPORT): recorded reported with no post, the lane posts its own results.
    */
   readonly autoReported?: string;
+  /**
+   * Config autoReport `final` (done-flow.ts): `owed` while the supervisor owes this claim's one result post (the merged
+   * follow-up at the close, task-finish.ts), so no report obligation comes due and `dori reported` is refused for it;
+   * `released` once it no longer does (the lane closed, or the claim-time post was made as the fallback or failed), so
+   * the claim's report obligation runs as for any other claim.
+   */
+  readonly finalReport?: "owed" | "released";
 };
+/** Which claim a lane holds: its id, else its time (an older claim), null with none. A report receipt answers one version. */
+export const claimVersion = (claim: Pick<Claim, "at" | "id"> | undefined): string | null => claim?.id ?? claim?.at ?? null;
+
 export type ClaimedPull = { readonly repo: string; readonly number: number; readonly sha: string };
 export type Objection = { readonly at: string; readonly reasons: readonly string[] };
 export type HistoryEntry = { readonly at: string; readonly status: LaneStatus; readonly note: string };
@@ -67,18 +81,15 @@ export type Lane = {
   readonly model?: string;
   /** How the lane was opened (`dori launch --mode`); absent means `ulw`. Recovery relaunches with the same mode. */
   readonly mode?: LaneMode;
-  /** The GitHub issue the lane works on (`owner/repo#N`, the brief's `issue:` line); closed once its PR merges into ciMergeBase. */
+  /** The GitHub issue the lane works on (`owner/repo#N`, its task's `issue:` ref); closed once its PR merges into ciMergeBase. */
   readonly ghIssue?: string;
   /**
    * The Toodo task the lane works on (`dori launch --task <id>`, a positive integer; Toodo is not asked). An autopilot lane
    * gets its reservation's task id here. Absent: no task was named (or the lane predates the field).
    */
   readonly task?: number;
-  /**
-   * The task was opened for this lane at its launch (launched without one, the Toodo chat on: lane-toodo.ts linkLaneTask),
-   * so it stands for the lane alone and the lane's close completes it even with no PR (done-flow.ts finishClosedTask).
-   */
-  readonly taskCreated?: true;
+  /** An internal lane's link to the task of the lane it works for (a positive integer); it reads Toodo through that task. */
+  readonly parentTask?: number;
   /**
    * A web-manual lane (manual-start.ts startManualLane): the owner started its task from the web app and drives the lane
    * from its web terminal. It runs no goal or prompt, takes no automatic steering, nudge, notice or goal resume, and the
@@ -146,6 +157,21 @@ export type Lane = {
    * another machine) and never types into a pane. Absent: a lane registered by an older dori; its next relaunch moves it onto that footer.
    */
   readonly reportVia?: "cli";
+  /**
+   * `c`: decided once at launch (lane-conversation.ts `laneConversationMode`), the lane answers the owner's messages in
+   * its task thread itself; every conversation rule reads this, never the live config. Absent: legacy for its whole life.
+   */
+  readonly conversation?: "c";
+  /**
+   * What the owner sees as the lane's state, in one place: its task thread's status line and the status panel both read
+   * it (lane-toodo.ts). `kind` is the report kind that set it, or `result` for a published result post; `version` only
+   * grows (the status line's version); `claimAt` is the claim a result post answered (null: none).
+   */
+  readonly publicStatus?: {
+    readonly text: string; readonly kind: string; readonly at: number; readonly version: number; readonly claimAt?: string | null;
+    /** For a `result` status: the stage and checks of the post that set it, so a reader can word it in its language. */
+    readonly state?: { readonly stage: string; readonly checks?: string };
+  };
   /** Launched behind `laneSandbox.command` (every local `dori launch` that the sandbox fits, or `--sandbox`); recovery relaunches it the same way. */
   readonly sandbox?: true;
   /** The runner-config `grants` names the lane was launched with (`--grant`); recovery relaunches it with the same ones. */
@@ -160,8 +186,8 @@ export type Lane = {
   readonly lastSeenReport?: string;
   /** The last held-back freshness outcome, so a quiet lane logs each state change once, not every tick. */
   readonly lastFreshnessNote?: string;
-  /** The on-screen question (ask-user prompt) last raised as LANE_ASKING, so one prompt wakes the lead once. */
-  readonly lastAskPrompt?: string;
+  /** The owning runner raised a question and can tell us when it disappears. */
+  readonly asking?: true;
   readonly recoveryAttempts?: number;
   readonly lastRecoveryAt?: number;
   /** A paused lane whose pane read working on the previous freshness tick (two in a row is reported, never a resume). */
@@ -205,6 +231,7 @@ export const withStatus = (lane: Lane, status: LaneStatus, note: string, at: str
   ...lane,
   ...patch,
   status,
+  ...(status === "closed" ? { asking: undefined } : {}),
   history: [...(lane.history ?? []), { at, status, note }],
 });
 

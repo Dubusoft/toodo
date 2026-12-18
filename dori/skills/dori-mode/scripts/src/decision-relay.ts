@@ -1,6 +1,6 @@
 import { deliverLaneMessage, queueSteering } from "./ci-follow.ts";
 import { reachedLane } from "./decision-delivery.ts";
-import { DECISION_RELAY_ATTEMPTS, DECISION_RELAY_RETRY_MS, type DecisionRelay, type OwnerDecision, patchOne, readDecisions } from "./decision-store.ts";
+import { DECISION_RELAY_ATTEMPTS, DECISION_RELAY_RETRY_MS, type DecisionRelay, hasAnswer, type OwnerDecision, patchOne, readDecisions } from "./decision-store.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { type LaneMessageStore, openLaneMessages, updateLaneMessage } from "./lane-messages.ts";
 import { openOperations } from "./operations.ts";
@@ -21,12 +21,15 @@ import { errLine } from "./line-text.ts";
 
 export const relayMessageId = (id: string): string => `decision-close-${id}`;
 
-/** The lane's text: the decision, the owner's choice when the close records one, and the lead's close text. */
+/**
+ * The lane's text: the decision, the owner's choice when the close records one, and the lead's close text as written
+ * (line breaks kept, only the ends trimmed).
+ */
 export const relayText = (d: OwnerDecision, text: string): string => {
   const what = d.kind === "request" ? "request" : "question";
   const picked = d.choice !== undefined ? ` Choice ${d.choice}. ${short(d.options[d.choice - 1] ?? "", 120)}.` : "";
   const head = d.cancelled ? `[LEAD] Your ${what} ${d.id} (${short(d.question, 120)}) was cancelled.` : `[LEAD] Answer to your ${what} ${d.id} (${short(d.question, 120)}).${picked}`;
-  return `${head} ${text.replace(/\s+/g, " ").trim()}`;
+  return `${head} ${text.replace(/\r\n?/g, "\n").trim()}`;
 };
 
 /** The close's line about the relay; undefined when the decision is no lane's. */
@@ -44,7 +47,8 @@ export const relayLine = (d: OwnerDecision): string | undefined => {
 /** The direct answer revision that already reached the lane, unless the close settled on another choice (a button press the lead took over). */
 const answeredDirectly = (d: OwnerDecision, store: LaneMessageStore): number | undefined => {
   const r = d.revisions?.at(-1);
-  return r && r.choice !== undefined && (d.choice === undefined || d.choice === r.choice) && reachedLane(store.get(r.delivery.id)) ? r.rev : undefined;
+  return r && hasAnswer(r) && (d.choice === undefined || d.choice === r.choice)
+    && reachedLane(store.get(r.delivery.id)) ? r.rev : undefined;
 };
 
 /**

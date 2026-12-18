@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { EventMeta } from "../supervise-journal.ts";
 import { decideHello, recordHello, resetGen, type StoredRunner } from "./fencing.ts";
 import {
-  PROTO, checkProto, journalId, supervisorControl,
+  LANE_ACTIVITY_FEATURE, LANE_ASKING_FEATURE, PROTO, checkProto, journalId, supervisorControl,
   type AnyRunnerEvent, type RunnerControl, type RunnerEventBodies, type RunnerFrame, type SupervisorControl, type SupervisorFrame,
   type WorkspaceEntry,
 } from "./protocol.ts";
@@ -203,7 +203,7 @@ const toRow = (r: DbRow): RunnerRow => ({
   ...(() => { const workspaces = parseWorkspaces(r.workspaces); return workspaces ? { workspaces } : {}; })(),
 });
 
-type Live = { lastSeen: number; heartbeatAt?: number; outbox?: { unacked: number; oldestAgeMs: number } };
+type Live = { lastSeen: number; trackAsking?: boolean; heartbeatAt?: number; outbox?: { unacked: number; oldestAgeMs: number } };
 
 export class RunnerHub {
   private readonly db: Database;
@@ -336,13 +336,17 @@ export class RunnerHub {
       }), label);
     }
     this.lockDown();
-    this.live.set(label, { ...(this.live.get(label) ?? {}), lastSeen: this.deps.monotonic() });
+    const trackAsking = body.features?.includes(LANE_ASKING_FEATURE) === true;
+    this.live.set(label, { ...this.live.get(label), trackAsking, lastSeen: this.deps.monotonic() });
     const row = this.get(label) as RunnerRow;
     return {
       ok: true,
       row,
       replace: decision.action === "replace",
-      reply: supervisorControl(this.head(label, body.gen), "hello.ok", { proto: supervisorProto, epoch: this.deps.epoch, eventAck: row.eventAck }),
+      reply: supervisorControl(this.head(label, body.gen), "hello.ok", {
+        proto: supervisorProto, epoch: this.deps.epoch, eventAck: row.eventAck, ...(trackAsking ? { trackAsking } : {}),
+        ...(body.features?.includes(LANE_ACTIVITY_FEATURE) ? { trackActivity: true } : {}),
+      }),
     };
   }
 
@@ -363,7 +367,8 @@ export class RunnerHub {
     // replays its unacked rows in seq order from the hello's eventAck, so this first frame is its lowest unacked row;
     // anything below it was acked before and never comes again.
     if (row.eventAck > 0 && frame.seq > row.eventAck + 1) return make("gap", row.eventAck);
-    this.deps.commit(journalId(label, frame.seq), eventLine(frame));
+    // The journal can be drained after a disconnect or a different runner build's hello.
+    this.deps.commit(journalId(label, frame.seq), eventLine(frame, live?.trackAsking));
     this.db.query("UPDATE runners SET eventAck = ? WHERE label = ?").run(frame.seq, label);
     return make("committed", frame.seq);
   }
@@ -373,6 +378,7 @@ export class RunnerHub {
     const at = this.deps.monotonic();
     const previous = this.live.get(frame.runner);
     this.live.set(frame.runner, {
+      trackAsking: previous?.trackAsking,
       lastSeen: at,
       heartbeatAt: at,
       ...(frame.body.outbox ? { outbox: { ...frame.body.outbox } } : previous?.outbox ? { outbox: previous.outbox } : {}),
@@ -453,9 +459,12 @@ export class RunnerHub {
   }
 }
 
-/** Private runner journal line with the original body JSON; report routing applies the same redaction as local reports. */
-export const eventLine = (frame: AnyRunnerEvent): string =>
-  `RUNNER_EVENT runner=${frame.runner} seq=${frame.seq} type=${frame.type} ${JSON.stringify(frame.body)}`;
+/** Only the private journal adds `tracked` to negotiated question events; the wire schema refuses that field. */
+export const eventLine = (frame: AnyRunnerEvent, trackAsking = false): string => {
+  const tracked = trackAsking && (frame.type === "lane.asking" || (frame.type === "lane.progress" && frame.body.askingCleared));
+  const body = tracked ? { ...frame.body, tracked: true } : frame.body;
+  return `RUNNER_EVENT runner=${frame.runner} seq=${frame.seq} type=${frame.type} ${JSON.stringify(body)}`;
+};
 
 /**
  * One `dori status` line:

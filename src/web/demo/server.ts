@@ -270,19 +270,22 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
     add_guideline: (args) => {
       const { guideline: fields } = args as { guideline: NewGuideline };
       liveWorkspace(fields.workspaceId);
-      const added: Guideline = { id: next.guideline++, workspaceId: fields.workspaceId, kind: fields.kind, body: fields.body.trim(), createdAt: now(), updatedAt: now() };
+      const added: Guideline = { id: next.guideline++, workspaceId: fields.workspaceId, kind: fields.kind, effect: "unrated", body: fields.body.trim(), createdAt: now(), updatedAt: now() };
       data.guidelines.push(added);
       return added;
     },
     add_global_guideline: (args) => {
       const { guideline: fields } = args as { guideline: NewGlobalGuideline };
-      const added: Guideline = { id: next.guideline++, workspaceId: null, kind: fields.kind, body: fields.body.trim(), createdAt: now(), updatedAt: now() };
+      const added: Guideline = { id: next.guideline++, workspaceId: null, kind: fields.kind, effect: "unrated", body: fields.body.trim(), createdAt: now(), updatedAt: now() };
       data.guidelines.push(added);
       return added;
     },
     update_guideline: (args) => {
       const { guideline: fields } = args as { guideline: GuidelineUpdate };
-      return Object.assign(guideline(fields.id), { kind: fields.kind, body: fields.body.trim(), updatedAt: now() });
+      const stored = guideline(fields.id);
+      // A rule is never rated; a memory keeps its effect unless a new one is given.
+      const effect = fields.kind === "rule" ? "unrated" : (fields.effect ?? stored.effect);
+      return Object.assign(stored, { kind: fields.kind, effect, body: fields.body.trim(), updatedAt: now() });
     },
     delete_guideline: (args) => {
       const deleted = guideline((args as { id: GuidelineId }).id);
@@ -291,6 +294,16 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
     },
 
     list_tasks: (args) => listTasks((args as { filter: TaskListFilter | null }).filter),
+    search_tasks: (args) => {
+      const { query, limit } = args as { query: string; limit: number | null };
+      const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+      if (words.length === 0) return [];
+      const found = data.tasks.filter(isLive).filter((candidate) => {
+        const text = `${candidate.title} ${candidate.description}`.toLowerCase();
+        return words.every((word) => text.includes(word));
+      });
+      return found.map((candidate) => candidate.id).sort((a, b) => b - a).slice(0, limit ?? 20);
+    },
     get_task: (args) => task((args as { id: TaskId }).id),
     create_task: (args) => {
       const { task: fields } = args as { task: NewTask };
@@ -533,6 +546,7 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
         messages: data.messages.filter(chatAt(place)),
         hasEarlier: false,
         typingUntil: null,
+        activity: null,
       };
     },
     mark_chat_read: () => null,
@@ -567,6 +581,8 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
         choices: [],
         changeable: false,
         actionsClosed: null,
+        form: null,
+        formOf: null,
         choiceOf: null,
         attachments: [],
       };
@@ -589,6 +605,9 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
         body: fields.body.trim(),
         status: "posted",
         threadId: null,
+        question: null,
+        answer: null,
+        answeredAt: null,
         taskIds: [],
         createdAt: now(),
         takenAt: null,

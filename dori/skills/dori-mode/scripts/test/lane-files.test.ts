@@ -2,9 +2,10 @@ import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { briefDeliverable, prepareLeadLaneBrief } from "../src/launch.ts";
+import { prepareLeadLaneBrief } from "../src/launch.ts";
 import { checkLaneReportText, installLaneReports, LEAD_ATTACHMENT_ROOTS, missingLaneFiles, prepareLaneAttachment, prepareLaneBrief, protectLaneCollectionDirectory, scanBriefPaths, validateLaneOutput, verifyLaneFileReceipt, writeLaneAttachmentPin } from "../src/lane-files.ts";
 import { checkLaneFilesBody, FILE_LIMITS, LaneFileError, treeDigest, validateLaneTree } from "../src/lane-file-contract.ts";
+import { rewriteBrief, validateBriefFiles } from "../src/runner/lane-files.ts";
 import { StateLockError, tryStateLock } from "../src/state-lock.ts";
 import type { Lane } from "../src/registry.ts";
 import type { LaneFile, LaneOutputFiles } from "../src/runner/protocol.ts";
@@ -59,10 +60,9 @@ test("word apostrophes and non-path quote/code spans do not hide in-root paths",
   expect(scanBriefPaths(`"a" "/p q" 'x ${p}'`, "linux").map((x) => x.path)).toEqual(["/p q", p]);
 });
 
-test("only a deliverable: report line declares a report; any other deliverable line is ordinary brief text", () => {
-  expect(briefDeliverable("none")).toBe(false);
-  expect(briefDeliverable("- `deliverable: RePoRt`\ndeliverable: other")).toBe(true);
-  for (const line of ["deliverable:", "- Deliverable:", "Deliverable: PR", "deliverable: reports"]) expect(briefDeliverable(line)).toBe(false);
+test("an unquoted bracket class stays in the path without consuming its closing Markdown delimiter", () => {
+  const path = "/x/ap-[12]/r.md", brief = `Read [${path}]`;
+  expect(scanBriefPaths(brief, "linux")).toEqual([{ path, start: 6, end: 6 + path.length }]);
 });
 
 test("a ~/ reference under an attachment root ships like an absolute one; any other ~/ path stays ordinary text", () => {
@@ -78,6 +78,58 @@ test("a ~/ reference under an attachment root ships like an absolute one; any ot
 });
 
 const notAttached = (path: string): string => `LANE_FILE_NOT_SHIPPED lane-a: ${JSON.stringify(path)} was not attached at launch and stays literal`;
+
+test("only missing literal paths hold a launch, even when a glob has no matches", () => {
+  const f = fixture(), missing = join(f.research, "missing.md");
+  writeFileSync(join(f.research, "ap-937-1"), "evidence");
+  const briefText = `Read ${join(f.research, "ap-937-*")} and ${join(f.research, "ap-99?-x")} and ${missing}`;
+  expect(missingLaneFiles(f.stateDir, briefText)).toEqual([missing]);
+});
+
+test("glob attachments preserve the pattern and stage matching files and directories in one runner group", () => {
+  const f = fixture(), home = dirname(f.stateDir);
+  const dir = join(f.research, "ap-937-1"), single = join(f.research, "ap-937-2.md"), literal = join(f.research, "literal.md");
+  mkdirSync(dir); writeFileSync(join(dir, "report.md"), "report"); writeFileSync(single, "single"); writeFileSync(literal, "literal");
+  const briefText = `Read \`~/research/ap-937-*\`, then ${literal}, then ~/research/ap-937-[12]/report.md.`;
+  const prepared = prepareLaneBrief({ key: f.lane.key, stateDir: f.stateDir, briefText, requiredReport: false, home });
+  expect(prepared.files.tree).toEqual({
+    directories: ["r0000", "r0001", "r0001/ap-937-1", "r0002", "r0002/ap-937-1"],
+    files: [file("r0000/literal.md", "literal"), file("r0001/ap-937-1/report.md"),
+      file("r0001/ap-937-2.md", "single"), file("r0002/ap-937-1/report.md")],
+  });
+  expect(prepared.notes).toEqual([]);
+  expect(prepared.sources).toEqual([literal, dir, single, join(dir, "report.md")].map((p) => realpathSync(p)));
+  expect(() => validateBriefFiles(f.lane.key, briefText, prepared.files)).not.toThrow();
+  const input = join(f.dir, "input");
+  expect(rewriteBrief(briefText, prepared.files, input)).toBe(
+    `Read \`${join(input, "r0001", "ap-937-*")}\`, then ${join(input, "r0000", "literal.md")}, ` +
+    `then ${join(input, "r0002", "ap-937-[12]", "report.md")}.`,
+  );
+});
+
+test("a glob without matches warns with its original spelling and leaves no reference", () => {
+  const f = fixture(), path = "~/research/ap-999-*", briefText = `Read \`${path}\`.`;
+  const prepared = prepareLaneBrief({ key: f.lane.key, stateDir: f.stateDir, briefText, requiredReport: false, home: f.dir });
+  expect(prepared.notes).toEqual([`LANE_FILE_NOT_SHIPPED lane-a: "${path}" matches no file and stays literal`]);
+  expect(prepared.files.tree).toEqual({ directories: [], files: [] });
+  expect(prepared.files.references).toEqual([]);
+});
+
+test("a glob rolls back its whole group on a soft cap and recovery ships only pinned matches", () => {
+  const f = fixture(), path = join(f.research, "part-*");
+  const small = join(f.research, "part-1"), big = join(f.research, "part-2");
+  writeFileSync(small, "small"); writeFileSync(big, Buffer.alloc(FILE_LIMITS.fileBytes + 1));
+  const options = { key: f.lane.key, stateDir: f.stateDir, briefText: path, requiredReport: false };
+  const fresh = prepareLaneBrief(options);
+  expect(fresh.files.tree).toEqual({ directories: [], files: [] });
+  expect(fresh.files.references).toEqual([]);
+  expect(fresh.sources).toEqual([]);
+  expect(fresh.skipped).toEqual([path]);
+  expect(fresh.notes[0]).toContain("was not attached");
+  const recovered = prepareLaneBrief({ ...options, allowed: [realpathSync(small)] });
+  expect(recovered.files.tree.files).toEqual([file("r0000/part-1", "small")]);
+  expect(recovered.notes).toEqual([]);
+});
 
 test("recovery ships only what the launch pinned, whatever the lane later writes into its own brief", async () => {
   const f = fixture(), deps = depsFor(newWorld(), fakeClock(0), f.stateDir);
@@ -96,7 +148,7 @@ test("recovery ships only what the launch pinned, whatever the lane later writes
 });
 
 test("the lead brief's footer names the worktree root its machine's runner reported, and none when it reported none", async () => {
-  const f = fixture(), deps = depsFor(newWorld(), fakeClock(0), f.stateDir);
+  const f = fixture(), deps = depsFor(newWorld(), fakeClock(0), f.stateDir, { worktreeRoot: "" });
   writeFileSync(f.lane.brief, "do it");
   const labels: string[] = [];
   const reported = await prepareLeadLaneBrief({ ...deps, runnerWorktreeRoot: (label) => { labels.push(label); return "/srv/wt"; } }, f.lane, run.id);
@@ -320,10 +372,11 @@ test("a held per-key lock is transient contention and unexpected failures are no
 
 test("lead footer regeneration keeps both shared sentences once and scans only the user body", async () => {
   const f = fixture(), w = newWorld(), deps = depsFor(w, fakeClock(0), f.stateDir);
-  writeFileSync(f.lane.brief, "deliverable: report\nbody");
-  const first = await prepareLeadLaneBrief(deps, f.lane, run.id);
+  const reporting = { ...f.lane, fileRun: { ...run, requiredReport: true } };
+  writeFileSync(f.lane.brief, "body");
+  const first = await prepareLeadLaneBrief(deps, reporting, run.id, true);
   writeFileSync(f.lane.brief, first.briefText);
-  const second = await prepareLeadLaneBrief(deps, f.lane, run.id);
+  const second = await prepareLeadLaneBrief(deps, reporting, run.id, true);
   expect(second.briefText).toBe(first.briefText);
   expect(second.files.references).toEqual([]);
   expect(second.briefText.match(/Rewritten paths under briefs\/<key>.files/g)).toHaveLength(1);

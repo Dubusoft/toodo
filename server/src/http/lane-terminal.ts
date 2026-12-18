@@ -48,6 +48,10 @@ import {
   type ManualLaneStartNoLane,
   type ManualLaneStartReply,
 } from "../../../src/lib/api.ts";
+import type {
+  LaneAnswerReply, LaneAnswerRequest, LaneConversationReply, LaneConversationRequest, LaneDirReply, LaneDirRequest,
+  LaneSendReply, LaneSendRequest,
+} from "../../../src/lib/lane-conversation.ts";
 import { commandError } from "../commands/errors.ts";
 import { mergeRefs, task as taskView } from "../commands/types.ts";
 import { isExpiredAt } from "../domain/device.ts";
@@ -65,6 +69,14 @@ export type LaneBridge = {
   readonly end: (request: ManualLaneEnd) => Promise<ManualLaneEndReply>;
   readonly onEnded: (listener: (end: ManualLaneEnd, cause: "owner" | "exited") => void) => () => void;
   readonly terminal: (request: LaneTerminalRequest) => Promise<LaneTerminalReply>;
+  /** The newest window of an open lane's omo conversation, read on its runner (`lane-conversation.ts`). */
+  readonly conversation: (request: LaneConversationRequest) => Promise<LaneConversationReply>;
+  /** One folder of an open lane's working folder, read on its runner (`lane-conversation.ts`). */
+  readonly dir: (request: LaneDirRequest) => Promise<LaneDirReply>;
+  /** Sends the owner's text to an open lane, as `dori lane send` does (`lane-conversation.ts`). */
+  readonly send: (request: LaneSendRequest) => Promise<LaneSendReply>;
+  /** Answers an open lane's on-screen prompt with the owner's option or text (`lane-conversation.ts`). */
+  readonly answer: (request: LaneAnswerRequest) => Promise<LaneAnswerReply>;
   /** Every lease's output; the returned function stops listening. */
   readonly onOutput: (listener: (output: LaneTerminalOutput) => void) => () => void;
 };
@@ -311,6 +323,16 @@ export class LaneRoutes {
     }
     if (isExpiredAt(device, reader.now())) return { status: 401, reason: "expired", message: "this device's token has expired; sign in again" };
     return null;
+  }
+
+  /** The refusal response for a caller that may not read lane screens (a revoked or expired device), or `null`. */
+  refuseWatch(caller: Caller, reach: Reach): Response | null {
+    return this.#refuse(caller, reach, "watch");
+  }
+
+  /** The refusal response for a caller that may not control a lane's terminal (a read-only device, ...), or `null`. */
+  refuseControl(caller: Caller, reach: Reach): Response | null {
+    return this.#refuse(caller, reach);
   }
 
   /** The refusal response for `mode`, or `null` when `caller` may go on. */

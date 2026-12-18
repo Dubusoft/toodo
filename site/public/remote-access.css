@@ -40,6 +40,7 @@
 }
 .access-actions, .access-card form.access-actions { display: flex; flex-wrap: wrap; gap: var(--space-3); }
 #account > .access-actions { margin-top: var(--space-6); }
+#github-list { margin-bottom: var(--space-6); }
 .access-shell .btn { white-space: normal; }
 .access-shell .btn--ghost { border-color: var(--field-line); }
 .access-shell .danger:disabled { color: var(--ink-soft); }

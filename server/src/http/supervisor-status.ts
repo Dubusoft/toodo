@@ -5,6 +5,8 @@
 // out of `/api/events`, whose replay they would crowd out.
 
 import {
+  LANE_ACTIVITY_TEXT_MAX,
+  SUPERVISOR_RECENT_CLOSED_MAX,
   SUPERVISOR_STATUS_EVENT,
   type SupervisorLaneStatus,
   type SupervisorMachine,
@@ -141,14 +143,26 @@ const isDag = (value: unknown): boolean =>
     value.runs.every(isDagRun) &&
     (value.tasks === undefined || (Array.isArray(value.tasks) && value.tasks.length <= 12 && value.tasks.every(isLaneTask))));
 
+const isActivityLine = (value: unknown): boolean =>
+  isText(value) && value.trim() !== "" && !/[\r\n\u2028\u2029]/.test(value) && Array.from(value).length <= LANE_ACTIVITY_TEXT_MAX;
+
+const isActivity = (value: unknown): boolean =>
+  isObject(value) &&
+  isActivityLine(value.doing) &&
+  typeof value.at === "number" && Number.isSafeInteger(value.at) && value.at >= 0 &&
+  (value.text === undefined || isActivityLine(value.text)) &&
+  (value.step === undefined || isActivityLine(value.step));
+
 const isLane = (value: unknown): boolean =>
   isObject(value) &&
   isText(value.key) &&
   (value.status === undefined || LANE_STATUSES.has(value.status)) &&
+  (value.activity === undefined || (value.status === "working" && isActivity(value.activity))) &&
   (value.task === null || Number.isSafeInteger(value.task)) &&
   isText(value.machine) &&
   isNullableText(value.model) &&
   Number.isFinite(value.ageMin) &&
+  (value.closedAt === undefined || Number.isFinite(value.closedAt)) &&
   isNullableText(value.progress) &&
   isReport(value.report) &&
   isOptionalLink(value.prUrl) &&
@@ -156,6 +170,14 @@ const isLane = (value: unknown): boolean =>
   (value.takeover === undefined || value.takeover === true) &&
   isDag(value.dag) &&
   isScreen(value.screen);
+
+/** A lane of `recentClosed`: a lane that is closed, at a time a date can hold. */
+const isClosedLane = (value: unknown): boolean =>
+  isLane(value) &&
+  isObject(value) &&
+  value.status === "closed" &&
+  typeof value.closedAt === "number" &&
+  !Number.isNaN(new Date(value.closedAt).getTime());
 
 /** Whether a pushed body is a snapshot the panel can show. */
 export function isSnapshot(value: unknown): value is SupervisorStatusSnapshot {
@@ -167,6 +189,10 @@ export function isSnapshot(value: unknown): value is SupervisorStatusSnapshot {
     isQuota(value.quota) &&
     Array.isArray(value.lanes) &&
     value.lanes.every(isLane) &&
+    (value.recentClosed === undefined ||
+      (Array.isArray(value.recentClosed) &&
+        value.recentClosed.length <= SUPERVISOR_RECENT_CLOSED_MAX &&
+        value.recentClosed.every(isClosedLane))) &&
     (value.machines === undefined || (Array.isArray(value.machines) && value.machines.every(isMachine)))
   );
 }

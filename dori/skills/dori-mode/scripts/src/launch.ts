@@ -2,10 +2,16 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 
-import { laneModel } from "./config.ts";
+import { laneKeyMatches, laneModel, laneModelRefusal } from "./config.ts";
+import { laneConversationMode } from "./lane-conversation.ts";
+import { ToodoMcp } from "./toodo-client.ts";
+import { isToodoRef, parseToodoRef, toodoChat, type ToodoChat } from "./messenger/toodo-chat.ts";
+import { threadRefusal } from "./thread-guard.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { LaneOpsError, machineRunner, type StartInput } from "./lane-ops.ts";
-import { linkLaneTask } from "./lane-toodo.ts";
+import { startLaneTask } from "./lane-toodo.ts";
+import type { LanePolicy } from "./autopilot-plan.ts";
+import { writeFileAtomic } from "./durable-write.ts";
 import { LANE_KEY, type Lane, type LaneMode } from "./registry.ts";
 import { iso } from "./run.ts";
 import { browserMachines, runnerBrowser, runnerWorktreeRoot } from "./runner/hub.ts";
@@ -34,12 +40,10 @@ export function launchNextLine(key: string, startup: string): string | undefined
     : `LAUNCH_NEXT the lane is registered; cancel it with dori close ${key} --cancelled --reason TEXT before relaunching`;
 }
 
-export type LaunchInput = {
-  /** Internal review launch; selects the review profile (it takes an ordinary lane slot). */
-  readonly review?: true;
+/** What every launch carries, whatever made it. */
+type LaunchCommon = {
   readonly key: string;
   readonly title: string;
-  readonly brief: string;
   readonly done: string;
   readonly thread?: string;
   readonly model?: string;
@@ -55,20 +59,78 @@ export type LaunchInput = {
   readonly sandbox?: true;
   /** Resume this agent session (recovery): the runner inserts `--session <id>` when its profile allows. */
   readonly session?: string;
-  /** The Toodo task id (`--task`), recorded on the lane as `task`. */
-  readonly task?: number;
-  /** The Toodo workspace (`--workspace`) a lane without a task gets its task in (lane-toodo.ts laneWorkspace); not recorded on the lane. */
-  readonly workspace?: number;
   /** `--grant NAME` (repeatable): names in the lane's runner's runner-config `grants`, recorded on the lane as `grants`. */
   readonly grants?: readonly string[];
-  /**
-   * A web-manual lane (manual-start.ts): sandboxed, with no opening keywords, prompt or session, its Done line empty (the
-   * owner completes its task), never linked to its task by the launch. Recorded on the lane with `manualRequest`.
-   */
+};
+
+/**
+ * A new lane on a Toodo task (`dori launch --task`, `dori adopt --task`, the autopilot executor): its brief is rendered
+ * from the task in memory (task-launch.ts taskLaunch; no footer) and written as the lane's snapshot
+ * (`<stateDir>/briefs/<key>.md`) only once the key is reserved. Its policy comes from the task's refs, never its text.
+ */
+export type TaskLaunch = LaunchCommon & {
+  readonly kind: "task";
+  readonly task: number;
+  readonly briefText: string;
+  readonly policy: LanePolicy;
+};
+
+/**
+ * A lane dori starts for its own work: a review lane (the review profile, an ordinary slot) or a CI merge lane. Its brief
+ * is the file its generator wrote; it records the task it serves as `parentTask` and never starts or completes a task.
+ */
+export type InternalLaunch = LaunchCommon & {
+  readonly kind: "internal";
+  readonly internal: "review" | "merge";
+  readonly brief: string;
+  readonly parentTask?: number;
+};
+
+/**
+ * A web-manual lane (manual-start.ts): sandboxed, with no opening keywords, prompt or session, its Done line empty (the
+ * owner completes its task), never linked to its task by the launch. Recorded on the lane with `manualRequest`.
+ */
+export type ManualLaunch = LaunchCommon & {
+  readonly kind: "manual";
+  readonly task: number;
+  readonly brief: string;
+  /** The ManualLaneStage request id. */
+  readonly manualRequest: string;
+};
+
+/** A registered lane started again from its own record (recovery): its stored brief snapshot, task and profile as recorded. */
+export type Relaunch = LaunchCommon & {
+  readonly kind: "relaunch";
+  readonly brief: string;
+  readonly task?: number;
+  readonly parentTask?: number;
+  readonly review?: true;
   readonly webManual?: true;
-  /** The ManualLaneStage request id of a web-manual launch. */
   readonly manualRequest?: string;
 };
+
+export type LaunchInput = TaskLaunch | InternalLaunch | ManualLaunch | Relaunch;
+
+/** Where a task lane's brief snapshot lives; review and merge lanes write theirs beside it. */
+export const laneBriefPath = (stateDir: string, key: string): string => join(stateDir, "briefs", `${key}.md`);
+
+/** The brief file a launch records on its lane. */
+export const launchBrief = (stateDir: string, input: LaunchInput): string =>
+  input.kind === "task" ? laneBriefPath(stateDir, input.key) : input.brief;
+
+/** The Toodo task the lane works on (recorded as `task`); internal lanes have none. */
+export const launchTask = (input: LaunchInput): number | undefined => input.kind === "internal" ? undefined : input.task;
+
+/** The task an internal lane serves (recorded as `parentTask`). */
+const launchParentTask = (input: LaunchInput): number | undefined =>
+  input.kind === "internal" || input.kind === "relaunch" ? input.parentTask : undefined;
+
+/** Whether the launch runs the review profile: the one place `internal: "review"` becomes the lane's `review: true`. */
+export const launchReview = (input: LaunchInput): boolean =>
+  input.kind === "internal" ? input.internal === "review" : input.kind === "relaunch" && input.review === true;
+
+/** Whether the launch is a web-manual lane, fresh or relaunched. */
+const launchWebManual = (input: LaunchInput): boolean => input.kind === "manual" || (input.kind === "relaunch" && input.webManual === true);
 
 /** A `--task` value: a positive integer in decimal, else undefined. Toodo itself is not asked whether the task exists. */
 export const parseLaneTask = (value: string): number | undefined => {
@@ -91,21 +153,30 @@ export class SandboxRefusal extends LaunchError {
 
 export const validateLaunch = async (deps: FlowDeps, input: LaunchInput): Promise<void> => {
   if (!LANE_KEY.test(input.key)) throw new LaunchError(`key must match ${LANE_KEY}`);
-  if (input.task !== undefined && !(Number.isSafeInteger(input.task) && input.task > 0)) throw new LaunchError(`--task must be a positive integer (a Toodo task id), got ${input.task}`);
-  if (input.workspace !== undefined && !(Number.isSafeInteger(input.workspace) && input.workspace > 0)) throw new LaunchError(`--workspace must be a positive integer (a Toodo workspace id), got ${input.workspace}`);
-  if (input.workspace !== undefined && input.task !== undefined) throw new LaunchError("--workspace places the task a lane without one gets; a lane with --task (or an autopilot task) takes no --workspace");
+  if (input.kind === "relaunch") throw new LaunchError(`lane ${input.key} is not registered: a relaunch restarts a registered lane; start a new one with dori launch ${input.key} --task <id>`);
+  if ((input.kind === "task" || input.kind === "manual") && !(Number.isSafeInteger(input.task) && input.task > 0)) throw new LaunchError(`--task must be a positive integer (a Toodo task id), got ${input.task}`);
+  if (input.kind === "internal" && !input.brief) throw new LaunchError(`internal lane ${input.key} needs the brief file its generator wrote`);
   if (await deps.registry.read(input.key)) throw new LaunchError(`lane ${input.key} is already registered`);
-  if (input.webManual) {
-    if (input.task === undefined || !input.manualRequest) throw new LaunchError(`web-manual lane ${input.key} needs its task and its manual request id`);
-    if (input.session !== undefined || input.review || input.done.trim()) throw new LaunchError(`web-manual lane ${input.key} takes no session, review profile or Done line`);
+  const model = input.model?.trim();
+  const modelRefused = model ? laneModelRefusal(model) : undefined;
+  if (modelRefused) {
+    const [code, reason] = modelRefused;
+    const next = code === "LAUNCH_MODEL_PROVIDER"
+      ? "use opengateway only for opengateway/deepseek/... models; launch GPT with chatgpt-subscription/<model> and Claude with anthropic-subscription/<model>"
+      : "launch again with --model <provider>/<model>, such as anthropic-subscription/claude-opus-5-5";
+    throw new LaunchError(`${code} ${input.key}: model ${model} ${reason}; ${next}`);
+  }
+  if (input.kind === "manual") {
+    if (!input.manualRequest) throw new LaunchError(`web-manual lane ${input.key} needs its task and its manual request id`);
+    if (input.session !== undefined || input.done.trim()) throw new LaunchError(`web-manual lane ${input.key} takes no session, review profile or Done line`);
   }
   // A web-manual lane has no Done line: its owner completes the task (done-flow.ts closeSequence).
-  const errors = input.webManual ? [] : doneSyntaxErrors(input.done);
+  const errors = input.kind === "manual" ? [] : doneSyntaxErrors(input.done);
   if (errors.length) throw new LaunchError(`Done line is not checkable: ${errors.join("; ")}`);
   if (input.mode === "mass-ulw") {
     // omo binds mass-ulw only when the message starts with /mass-ulw and has no "?" after it.
     const keywords: unknown = deps.tunables.massLaunchKeywords;
-    if (typeof keywords !== "string" || !keywords.startsWith("/mass-ulw") || keywords.includes("?") || input.brief.includes("?")) throw new LaunchError("massLaunchKeywords must start with /mass-ulw and the prompt (keywords and brief path) must contain no '?'");
+    if (typeof keywords !== "string" || !keywords.startsWith("/mass-ulw") || keywords.includes("?") || launchBrief(deps.config.stateDir, input).includes("?")) throw new LaunchError("massLaunchKeywords must start with /mass-ulw and the prompt (keywords and brief path) must contain no '?'");
   }
   const refused = localCwdRefusal(deps, input);
   if (refused) throw new LaunchError(refused);
@@ -131,6 +202,19 @@ const localCwdRefusal = (deps: FlowDeps, input: LaunchInput): string | undefined
 /** Open lanes on the input's thread. */
 const threadSharers = async (deps: FlowDeps, input: LaunchInput): Promise<string[]> =>
   !input.thread || input.thread === "none" ? [] : (await deps.registry.open()).filter((l) => l.key !== input.key && l.thread === input.thread).map((l) => l.key);
+
+/**
+ * The lead's `--thread` for a launch or adoption: refused when it names a Toodo thread the owner closed, or the thread
+ * of a done task, other than the lane's own task thread (thread-guard.ts threadRefusal).
+ */
+export const validateThreadBinding = async (
+  deps: Pick<FlowDeps, "tunables">, input: { readonly key: string; readonly thread?: string; readonly task?: number },
+  chat: Pick<ToodoChat, "threads" | "taskLinks"> = toodoChat(deps.tunables.toodoWriter),
+): Promise<void> => {
+  if (!input.thread || !isToodoRef(input.thread)) return;
+  const refused = await threadRefusal(chat, parseToodoRef(input.thread), { answering: false, ...(input.task !== undefined ? { ownTask: input.task } : {}) });
+  if (refused) throw new LaunchError(`LAUNCH_THREAD_CLOSED ${input.key}: ${refused}; or drop --thread, which keeps the lane on its own task's thread`);
+};
 
 /** owner/repo from a git remote URL (https, ssh or scp form), lowercased. */
 export const remoteRepo = (url: string): string | undefined =>
@@ -164,37 +248,32 @@ export const validatePlacement = async (deps: FlowDeps, input: LaunchInput, cwd:
 };
 
 /**
- * A brief's `autoClose:` declaration (a line of its own, optionally a list item): `machine` means the Done signals settle
- * the lane alone, so its claim and close never wake the lead; `lead` (or none) is the default.
+ * A lane's brief with the footer, its lane files and its policy. `rendered` is a task lane's brief (taskLaunch, in memory)
+ * with the policy from its task's refs: its text is never parsed for policy. Otherwise the brief is read from
+ * `lane.brief`: a relaunch (`existing`) keeps the policy its launch recorded, and an internal lane has no policy.
  */
-export const briefAutoClose = (brief: string): Lane["autoClose"] => {
-  const m = /^[ \t]*(?:[-*][ \t]+)?`?autoClose:[ \t]*(\S*?)`?[ \t]*$/im.exec(brief);
-  if (!m) return undefined;
-  const value = (m[1] ?? "").toLowerCase();
-  if (value === "machine") return "machine";
-  if (value === "lead") return undefined;
-  throw new LaunchError(`the brief declares autoClose: ${m[1]}; use autoClose: machine (or lead, the default)`);
-};
-
-/** Only a `deliverable: report` line declares a required report; any other `deliverable:` line is ordinary brief text. */
-export const briefDeliverable = (body: string): boolean =>
-  /^[ \t]*(?:[-*][ \t]+)?`?deliverable:[ \t]*report`?[ \t]*$/im.test(body);
-
-export const prepareLeadLaneBrief = async (deps: FlowDeps, lane: Lane, runId?: string, existing = false): Promise<{
+export const prepareLeadLaneBrief = async (deps: FlowDeps, lane: Lane, runId?: string, existing = false, rendered?: { readonly text: string; readonly policy: LanePolicy }): Promise<{
   readonly briefText: string; readonly files: LaneBriefFiles; readonly notes: readonly string[];
   readonly autoClose?: Lane["autoClose"]; readonly ghIssue?: string; readonly sources: readonly string[];
+  /** A conversation lane whose runner announces the feature now: its footer points at the skill that runner writes. */
+  readonly skillOnRunner: boolean;
 }> => {
-  const file = Bun.file(lane.brief);
-  if (!(await file.exists())) throw new LaunchError(`brief not found: ${lane.brief}`);
-  // Read only enough to recognize a footer after the largest permitted user body.
-  const raw = await file.slice(0, 65536 + Buffer.byteLength(FILE_FOOTER_HEADING) + 2).text();
-  const scannedBody = briefBody(raw);
-  // The separator written before our footer is generated, rather than part of the raw user brief.
-  const body = raw === scannedBody ? scannedBody : scannedBody.replace(/\n$/, "");
+  let body: string;
+  if (rendered) body = rendered.text;
+  else {
+    const file = Bun.file(lane.brief);
+    if (!(await file.exists())) throw new LaunchError(`brief not found: ${lane.brief}`);
+    // Read only enough to recognize a footer after the largest permitted user body.
+    const raw = await file.slice(0, 65536 + Buffer.byteLength(FILE_FOOTER_HEADING) + 2).text();
+    const scannedBody = briefBody(raw);
+    // The separator written before our footer is generated, rather than part of the raw user brief.
+    body = raw === scannedBody ? scannedBody : scannedBody.replace(/\n$/, "");
+  }
   if (Buffer.byteLength(body) > 65536) throw new LaunchError(`LANE_FILES_LIMIT ${lane.key}: briefBytes is ${Buffer.byteLength(body)}, above 65536; reduce the attachment tree or brief and launch again`);
   // An existing lane keeps the policy its launch recorded: the brief lives where the lane itself can rewrite it.
-  const requiredReport = existing ? lane.fileRun?.requiredReport ?? false : briefDeliverable(body);
-  const autoClose = existing ? lane.autoClose : briefAutoClose(body), ghIssue = existing ? lane.ghIssue : briefIssue(body);
+  const requiredReport = rendered ? rendered.policy.requiredReport : existing ? lane.fileRun?.requiredReport ?? false : false;
+  const autoClose = rendered ? rendered.policy.autoClose : existing ? lane.autoClose : undefined;
+  const ghIssue = rendered ? rendered.policy.ghIssue : existing ? lane.ghIssue : undefined;
   const forFooter = { ...lane, autoClose, fileRun: { id: runId ?? deps.newFileRunId?.() ?? randomUUID(), requiredReport } };
   const worktreeRoot = (deps.runnerWorktreeRoot ?? ((label) => runnerWorktreeRoot(deps.config.stateDir, label)))(machineRunner(lane.machine))
     || (lane.machine ? undefined : deps.config.worktreeRoot || undefined);
@@ -202,9 +281,11 @@ export const prepareLeadLaneBrief = async (deps: FlowDeps, lane: Lane, runId?: s
     here: (deps.runnerBrowser ?? ((label) => runnerBrowser(deps.config.stateDir, label)))(machineRunner(lane.machine)),
     machines: (deps.browserMachines ?? (() => browserMachines(deps.config.stateDir)))(),
   };
+  // A conversation lane on a runner without the feature (a relaunch onto an older runner) keeps its mode and gets the skill inline.
+  const skillOnRunner = lane.conversation === "c" && await deps.ops.laneAnswerSupported(lane.machine);
   // A failed read leaves a repo out: the owner's rules then stand as configured.
   const repoFacts = (await Promise.all(doneRepos(lane.done).map((repo) => readRepoFacts(deps.run, repo, deps.config.ciMergeBase).catch(() => undefined)))).filter((f): f is RepoFacts => f !== undefined);
-  const briefText = `${body.replace(/\s*$/, "")}\n${footer(forFooter, deps.config.ownerLanguage, deps.config.laneRules, worktreeRoot, repoFacts, browser)}`;
+  const briefText = `${body.replace(/\s*$/, "")}\n${footer(forFooter, deps.config.ownerLanguage, deps.config.laneRules, worktreeRoot, repoFacts, browser, skillOnRunner)}`;
   const prepare = (allowed?: readonly string[]) => {
     const { files, notes, sources, skipped } = prepareLaneBrief({
       key: lane.key, stateDir: deps.config.stateDir, briefText, rawBriefText: body, requiredReport, runId: forFooter.fileRun.id, ...(allowed ? { allowed } : {}),
@@ -216,15 +297,15 @@ export const prepareLeadLaneBrief = async (deps: FlowDeps, lane: Lane, runId?: s
     return { briefText: told, files, notes, sources };
   };
   try {
-    if (!existing) return { ...prepare(), autoClose, ghIssue };
+    if (!existing) return { ...prepare(), autoClose, ghIssue, skillOnRunner };
     const pinned = readLaneAttachmentPin(deps.config.stateDir, lane.key);
     try {
-      return { ...prepare(pinned), autoClose, ghIssue };
+      return { ...prepare(pinned), autoClose, ghIssue, skillOnRunner };
     } catch (e) {
       // Attachments that no longer pass the safety checks must not keep a running lane from coming back.
       if (!(e instanceof LaneFileError) || pinned.length === 0) throw e;
       const bare = prepare([]);
-      return { ...bare, notes: [`LANE_FILES_SKIPPED ${lane.key}: relaunched without attachments (${e.message})`, ...bare.notes], autoClose, ghIssue };
+      return { ...bare, notes: [`LANE_FILES_SKIPPED ${lane.key}: relaunched without attachments (${e.message})`, ...bare.notes], autoClose, ghIssue, skillOnRunner };
     }
   } catch (e) {
     if (e instanceof LaneFileError) throw new LaunchError(e.message);
@@ -257,28 +338,6 @@ export const restoreFileProposal = async (deps: FlowDeps, key: string, runId: st
 };
 
 /**
- * A brief's `issue:` declaration (a line of its own, optionally a list item): the GitHub issue `owner/repo#N` the lane
- * was started from. CI follow-up closes it with a comment once the lane's PR is merged into ciMergeBase.
- */
-export const briefIssue = (brief: string): string | undefined => {
-  const m = /^[ \t]*(?:[-*][ \t]+)?`?issue:[ \t]*(\S*?)`?[ \t]*$/m.exec(brief);
-  if (!m) return undefined;
-  const ref = m[1] ?? "";
-  if (!/^[\w.-]+\/[\w.-]+#[1-9]\d*$/.test(ref)) throw new LaunchError(`the brief declares issue: ${ref}; use issue: owner/repo#N`);
-  return ref;
-};
-
-/** The brief's autoClose and issue for a lane record. An unreadable brief declares neither. */
-const autoCloseOf = async (path: string): Promise<Pick<Lane, "autoClose" | "ghIssue">> => {
-  const file = Bun.file(path);
-  if (!(await file.exists())) return {};
-  const text = await file.text();
-  const auto = briefAutoClose(text);
-  const issue = briefIssue(text);
-  return { ...(auto ? { autoClose: auto } : {}), ...(issue ? { ghIssue: issue } : {}) };
-};
-
-/**
  * A `--grant` launch its runner refused for the grant: a name its table lacks or a path it may not name (`grant-unknown`,
  * `grant-path`, `grant-unsandboxed`), or a runner too old to know grants at all (`unknown-field ...grants`).
  */
@@ -305,7 +364,7 @@ const laneDirs = (machine: string | undefined, dir: string | undefined): Pick<La
 const baseDraft = (deps: FlowDeps, input: LaunchInput, dir: string | undefined, existing?: Lane): Lane => ({
   ...(existing ?? {}), key: input.key, title: input.title, thread: input.thread ?? "none", ...(input.machine ? { machine: input.machine } : {}),
   runner: machineRunner(input.machine), runnerAdoptedAt: existing?.runnerAdoptedAt ?? deps.clock.now(),
-  brief: input.brief, done: input.done, ...laneDirs(input.machine, dir), openedAt: existing?.openedAt ?? iso(deps.clock),
+  brief: launchBrief(deps.config.stateDir, input), done: input.done, ...laneDirs(input.machine, dir), openedAt: existing?.openedAt ?? iso(deps.clock),
 });
 
 /** The hint for a pane id this host's runner does not hold: lanes without --machine are local lanes. */
@@ -318,9 +377,14 @@ const nothingStarted = (e: unknown): boolean =>
 /**
  * Registers an existing pane as a lane: the lane's runner takes the pane over (`lane.adopt`, which checks the pane is on
  * its host and issues the lane token). Without --machine the lane is local, so the local runner must see the pane.
+ * The lane records its task and the task's policy; its brief snapshot is written once the lane is registered, and the
+ * caller starts the task (startLaneTask).
  */
-export const adoptLane = async (deps: FlowDeps, input: LaunchInput & { readonly pane: string }): Promise<Lane> => {
-  const draft: Lane = { ...baseDraft(deps, input, input.cwd), pane: input.pane, ...(await autoCloseOf(input.brief)) };
+export const adoptLane = async (deps: FlowDeps, input: TaskLaunch & { readonly pane: string }): Promise<Lane> => {
+  const draft: Lane = {
+    ...baseDraft(deps, input, input.cwd), pane: input.pane, task: input.task,
+    ...(input.policy.autoClose ? { autoClose: input.policy.autoClose } : {}), ...(input.policy.ghIssue ? { ghIssue: input.policy.ghIssue } : {}),
+  };
   const token = randomUUID();
   const reserved = await reserveLane(deps, input, draft, token);
   let adopted;
@@ -342,6 +406,7 @@ export const adoptLane = async (deps: FlowDeps, input: LaunchInput & { readonly 
     if (current?.launchReservation !== token) throw new LaunchError(`lane ${input.key} lost its launch reservation`);
     return { ...current, ...lane, status: current.status === "paused" ? lane.status : current.status, launchReservation: undefined };
   });
+  writeFileAtomic(lane.brief, input.briefText, 0o600);
   return lane;
 };
 
@@ -428,6 +493,17 @@ const commitLaunched = async (deps: FlowDeps, lane: Lane, existing: Lane | undef
 };
 
 /**
+ * The conversation mode of a fresh lane (lane-conversation.ts): asked of the Toodo server and the lane's runner only for a
+ * key config `laneConversation` names. A failed probe leaves the lane legacy.
+ */
+const firstConversation = async (deps: FlowDeps, input: LaunchInput): Promise<Lane["conversation"]> => {
+  if (!laneKeyMatches(deps.config.laneConversation, input.key)) return undefined;
+  const probe = deps.toodoCapabilities ?? (() => new ToodoMcp(deps.tunables.toodoWriter).capabilities());
+  const capabilities = await probe().catch(() => undefined);
+  return laneConversationMode(deps.config, input.key, capabilities, await deps.ops.laneAnswerSupported(input.machine));
+};
+
+/**
  * Starts a lane through its runner (`lane.start`): the lane is reserved (paused, with a token), its brief gets the
  * footer, and the runner opens the pane (a new tab, or the checked target pane), runs the agent from its own profile
  * (`sandboxed` for a sandboxed lane), and confirms the startup. The returned pane is recorded on the lane.
@@ -442,51 +518,67 @@ export const launchLane = async (deps: FlowDeps, input: LaunchInput, existing?: 
   const choice = sandboxChoice(deps.config, input, deps.which ?? Bun.which, existing, os);
   const sandbox = choice.on;
   // A web-manual lane runs only inside the lane sandbox: an unsandboxed profile is refused, never run.
-  if (input.webManual && !sandbox) throw new LaunchError(`LAUNCH_MANUAL_UNSANDBOXED ${input.key}: a web-manual lane runs only sandboxed (${choice.skipped ?? "no sandbox"})`);
-  if (input.webManual && input.session !== undefined) throw new LaunchError(`LAUNCH_MANUAL_SESSION ${input.key}: a web-manual lane never resumes a saved session`);
+  const webManual = launchWebManual(input);
+  if (webManual && !sandbox) throw new LaunchError(`LAUNCH_MANUAL_UNSANDBOXED ${input.key}: a web-manual lane runs only sandboxed (${choice.skipped ?? "no sandbox"})`);
+  if (webManual && input.session !== undefined) throw new LaunchError(`LAUNCH_MANUAL_SESSION ${input.key}: a web-manual lane never resumes a saved session`);
   if (input.grants?.length && !sandbox) throw new LaunchError(`LAUNCH_GRANT_REFUSED ${input.key}: --grant needs a sandboxed lane (${choice.skipped ?? "no sandbox"})`);
+  // Decided once, at the lane's first launch; a relaunch keeps what its lane records, whatever its runner can do now.
+  const conversation = existing ? existing.conversation : webManual ? undefined : await firstConversation(deps, input);
   // All attachment reads and declaration validation precede reservations and brief writes.
-  const prepared = await prepareLeadLaneBrief(deps, {
+  const briefLane: Lane = {
     ...(existing ?? {}), key: input.key, title: input.title, thread: input.thread ?? "none",
-    brief: input.brief, done: input.done, openedAt: existing?.openedAt ?? iso(deps.clock), ...(input.machine ? { machine: input.machine } : {}),
+    brief: launchBrief(deps.config.stateDir, input), done: input.done, openedAt: existing?.openedAt ?? iso(deps.clock), ...(input.machine ? { machine: input.machine } : {}),
     ...(sandbox ? { sandbox: true as const } : {}), ...(input.grants?.length ? { grants: input.grants } : {}),
-  }, undefined, Boolean(existing));
+    ...(conversation ? { conversation } : {}),
+  };
+  const rendered = input.kind === "task" ? { text: input.briefText, policy: input.policy } : undefined;
+  let prepared = await prepareLeadLaneBrief(deps, briefLane, undefined, Boolean(existing), rendered);
   if (sandbox && !input.machine) await checkLocalSandbox(deps, input.key);
   const notes = [...prepared.notes, ...(choice.skipped ? [`SANDBOX_SKIPPED ${input.key}: ${choice.skipped}`] : [])];
   // Without --cwd the start names none, local or remote: the lane's runner starts it in its own directory
   // (<runner dir>/lanes/<key>) and reports that directory back in the result. The lead's own directory is never a lane's.
   const dir = input.cwd;
-  const briefFile = Bun.file(input.brief);
-  if (!(await briefFile.exists())) throw new LaunchError(`brief not found: ${input.brief}`);
+  const task = launchTask(input), parentTask = launchParentTask(input);
   let draft: SharedThreadLane = {
     ...baseDraft(deps, input, dir, existing), autoClose: prepared.autoClose, ghIssue: prepared.ghIssue,
-    ...(input.task !== undefined ? { task: input.task } : {}),
-    ...(input.review ? { review: true as const } : {}),
-    ...(input.webManual ? { webManual: true as const, manualRequest: input.manualRequest } : {}),
+    ...(task !== undefined ? { task } : {}), ...(parentTask !== undefined ? { parentTask } : {}),
+    ...(launchReview(input) ? { review: true as const } : {}),
+    ...(input.kind === "manual" ? { webManual: true as const, manualRequest: input.manualRequest } : {}),
     ...(!existing ? { fileRun: prepared.files.run } : {}),
     reportVia: "cli" as const, // every lane reports through its runner; an old-footer lane moves onto dori report when recovery relaunches it
     ...(sandbox ? { sandbox: true as const } : {}), ...(input.grants?.length ? { grants: input.grants } : {}), model, mode,
+    ...(conversation ? { conversation } : {}),
   };
   const token = existing ? undefined : randomUUID();
   if (token) draft = await reserveLane(deps, input, draft, token);
   const progress: LaunchProgress = { started: false, proposalPersisted: false };
   const cmdId = `lane-start:${input.key}:${deps.clock.now()}`;
   try {
+    // Checked again at dispatch: a runner that lost the feature since gets no field it does not know. A first launch is
+    // then legacy for good; a relaunch stays a conversation lane with the skill inline. The file run stays the same.
+    if (prepared.skillOnRunner && !(await deps.ops.laneAnswerSupported(input.machine))) {
+      // Set, not omitted: the reservation already recorded the mode, and the commit spreads the draft over it.
+      if (!existing) draft = { ...draft, conversation: undefined };
+      prepared = await prepareLeadLaneBrief(deps, { ...briefLane, conversation: draft.conversation }, prepared.files.run.id, Boolean(existing), rendered);
+    }
     const brief = prepared.briefText;
     if (existing) await persistRecoveryProposal(deps, input, existing, draft, prepared, cmdId, progress);
     // Only a fresh launch decides what recovery may ship again; it lives where no lane can write.
     if (!existing) writeLaneAttachmentPin(deps.config.stateDir, input.key, prepared.sources);
-    // The lead-side brief keeps the footer for reference; the runner writes its own copy on the lane's host.
-    await Bun.write(input.brief, brief);
+    // Written only now that the key is reserved (or the relaunch proposal recorded), so a refused launch never touches
+    // an open lane's snapshot. The lead-side brief keeps the footer for reference; the runner writes its own copy on the
+    // lane's host.
+    writeFileAtomic(draft.brief, brief, 0o600);
     const start: StartInput = {
       key: input.key, cmdId, briefText: brief, files: prepared.files, done: input.done, thread: draft.thread, ...(dir !== undefined ? { cwd: dir } : {}), sandbox, mode, model,
-      ...((input.review ?? existing?.review) ? { review: true as const } : {}),
+      ...((launchReview(input) || existing?.review) ? { review: true as const } : {}),
       // A web-manual lane opens on no keywords: nothing is typed, the agent waits for its owner.
-      keywords: input.webManual ? "" : mode === "mass-ulw" ? deps.tunables.massLaunchKeywords : deps.tunables.launchKeywords,
-      ...(input.webManual ? { webManual: true as const } : {}),
+      keywords: webManual ? "" : mode === "mass-ulw" ? deps.tunables.massLaunchKeywords : deps.tunables.launchKeywords,
+      ...(webManual ? { webManual: true as const } : {}),
       ...(input.machine ? { machine: input.machine } : { heavySlots: deps.config.heavySlots, heavyMaxLoad: deps.config.heavyMaxLoad }),
       ...(input.session !== undefined ? { session: input.session } : {}),
       ...(input.grants?.length ? { grants: input.grants } : {}),
+      ...(prepared.skillOnRunner ? { conversation: "c" as const } : {}),
     };
     let result;
     try {
@@ -498,9 +590,9 @@ export const launchLane = async (deps: FlowDeps, input: LaunchInput, existing?: 
     // A runner profile that pins its own model runs that one instead of `model`: recovery judges the lane against it.
     const lane: Lane = { ...draft, ...(result.model ? { model: result.model } : {}), ...(!dir && result.cwd ? (input.machine ? { remoteCwd: result.cwd } : { cwd: result.cwd, cwdOrigin: "runner" as const }) : {}), fileRun: prepared.files.run, pendingFileRun: undefined, pane: result.pane, ...(result.tab ? { tab: result.tab } : {}) };
     const committed = await commitLaunched(deps, lane, existing, token, prepared);
-    // A fresh lane on the Toodo chat is linked to its task (made when it has none); a relaunch keeps its link. A
+    // A fresh task lane starts its task; a relaunch keeps its link, an internal lane serves another lane's task, and a
     // web-manual lane is linked by the core once its idle start is confirmed (manual-start.ts), never here.
-    const linked = existing || input.webManual ? undefined : await linkLaneTask(deps, committed, input.workspace);
+    const linked = existing || input.kind !== "task" ? undefined : await startLaneTask(deps, committed, input.task);
     return {
       lane: linked ? (await deps.registry.read(committed.key)) ?? committed : committed,
       notes: linked ? [...notes, linked] : notes, startup: startupLine(input.key, result.pane, result.startup),

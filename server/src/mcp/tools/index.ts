@@ -11,6 +11,7 @@ import { workspaceId } from "../../domain/model.ts";
 import type { Storage } from "../../storage/storage.ts";
 import type { Decoder } from "../args.ts";
 import { SKILL } from "../instructions.ts";
+import { autopilotWarnings } from "./autopilot-contract.ts";
 import * as chat from "./chat.ts";
 import * as create from "./create.ts";
 import * as edits from "./edits.ts";
@@ -53,13 +54,13 @@ function changed<T>(context: ToolContext, task: { workspaceId: number }, value: 
 }
 
 /** Announces that `task` changed and replies with it whole when `verbose` is true, else with
- * its receipt and what `extra` adds to it. `notice` adds its keys to either reply. */
+ * its receipt and what `extra` adds to it. `notice` adds its advisory keys to either reply. */
 function changedTask<T extends B.Task>(
   context: ToolContext,
   verbose: boolean | null,
   task: T,
   extra: (task: T) => Record<string, unknown> = () => ({}),
-  notice: { notice?: string } = {},
+  notice: { notice?: string; autopilotWarnings?: string[] } = {},
 ): unknown {
   changed(context, task, null);
   return verbose === true ? { ...task, ...notice } : { ...queries.receipt(context.storage, task.id), ...extra(task), ...notice };
@@ -133,13 +134,19 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
   current_task: tool(R.currentTask, ({ reader }, args) => queries.currentTask(reader, args)),
   create_task: tool(R.createTask, (context, args) => {
     const created = create.createTask(context.storage, args);
-    return changed(context, created, created);
+    const [similar] = create.similarTaskWarnings(context.storage, [created]);
+    return changed(context, created, { ...created, ...autopilotWarnings(context.storage, created), ...similar });
   }),
   create_plan: tool(R.createPlan, (context, args) => {
     const plan = create.createPlan(context.storage, args);
     const touched = [...new Set(plan.tasks.map((planned) => planned.workspaceId))].sort((a, b) => a - b);
     for (const workspace of touched) context.notifier.tasksChanged(workspaceId(workspace));
-    return plan;
+    const similar = create.similarTaskWarnings(context.storage, plan.tasks);
+    return {
+      tasks: plan.tasks.map((planned, index) => ({
+        ...planned, ...autopilotWarnings(context.storage, planned), ...similar[index],
+      })),
+    };
   }),
   check_criterion: tool(R.checkCriterion, (context, args) =>
     changedTask(context, args.verbose, edits.checkCriterion(context.storage, args), (task) =>
@@ -158,7 +165,10 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
   update_task: tool(R.updateTask, (context, args) => {
     const before = task(workspaces.storedTask(context.storage, args.id));
     const updated = edits.updateTask(context.storage, args);
-    return changedTask(context, args.verbose, updated, undefined, edits.criteriaNotice(before, updated));
+    return changedTask(context, args.verbose, updated, undefined, {
+      ...edits.criteriaNotice(before, updated),
+      ...autopilotWarnings(context.storage, updated),
+    });
   }),
   move_task: tool(R.moveTask, (context, args) => {
     const moved = edits.moveTask(context.storage, args);
@@ -217,14 +227,16 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
   }),
   review_report: tool(R.reviewReport, ({ reader }, args) => queries.reviewReport(reader, args)),
   peek_pending: plain(({ storage }) => chat.pendingChat(storage, false)),
-  take_pending: plain((context) => {
-    const taken = chat.pendingChat(context.storage, true);
+  take_pending: tool(R.takeChat, (context, args) => {
+    const taken = chat.pendingChat(context.storage, true, args.ids);
     return taken.length > 0 ? chatChanged(context, taken) : taken;
   }),
   peek_deleted_chat: plain(({ storage }) => chat.deletedChat(storage, false)),
-  take_deleted_chat: plain(({ storage }) => chat.deletedChat(storage, true)),
+  take_deleted_chat: tool(R.takeChat, ({ storage }, args) => chat.deletedChat(storage, true, args.ids)),
   reply_in_chat: tool(R.replyInChat, (context, args) => {
-    const { message, notice } = chat.replyInChat(context.storage, args);
+    const { message, notice, replayed } = chat.replyInChat(context.storage, args);
+    // A replay was announced when it was first posted: no second push or typing change.
+    if (replayed) return { ...message, replayed: true };
     context.notifier.agentPosted(message, notice);
     return message;
   }),
@@ -243,15 +255,12 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
   create_channel: tool(R.createChannel, (context, args) =>
     chatChanged(context, chat.createChannel(context.storage, args))),
   list_threads: tool(R.listThreads, ({ reader }, args) => chat.listThreads(reader, args)),
-  create_thread: tool(R.createThread, (context, args) => {
-    if (args.task_id !== null) return chatChanged(context, chat.createThread(context.storage, args.task_id, args.title));
-    const asked = sticky.askAboutStickyNote(context.storage, args.sticky_note_id, args.title);
-    return stickyNotesChanged(context, chatChanged(context, asked));
-  }),
+  create_thread: tool(R.createThread, (context, args) =>
+    chatChanged(context, chat.createThread(context.storage, args.task_id, args.title))),
   update_thread: tool(R.updateThread, (context, args) => {
-    const { thread, awaiting } = chat.updateThread(context.storage, args);
+    const { thread, awaiting, changed } = chat.updateThread(context.storage, args);
     if (awaiting !== null) context.notifier.agentAwaiting(awaiting.notice, awaiting.latest);
-    return chatChanged(context, thread);
+    return changed ? chatChanged(context, thread) : thread;
   }),
   peek_sticky_notes: plain(({ storage }) => sticky.pendingStickyNotes(storage, false)),
   take_sticky_notes: plain((context) => {
@@ -260,6 +269,11 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
   }),
   list_sticky_notes: tool(R.listStickyNotes, ({ reader }, args) => sticky.listStickyNotes(reader, args)),
   get_sticky_note: tool(R.getStickyNote, ({ reader }, args) => sticky.getStickyNote(reader, args)),
+  ask_sticky_note: tool(R.askStickyNote, (context, args) => {
+    const asked = sticky.askStickyNote(context.storage, args);
+    context.notifier.stickyNoteAsked(asked);
+    return asked;
+  }),
   close_sticky_note: tool(R.closeStickyNote, (context, args) => {
     const closed = sticky.closeStickyNote(context.storage, args);
     if (closed.thread !== null) context.notifier.chatChanged();

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, MessageCircle, Search, X } from "lucide-react";
 import { AgentAccountGate } from "@/components/agent-account-gate";
 import { IconButton } from "@/components/button";
@@ -12,11 +12,12 @@ import {
   type Selection,
 } from "@/components/chat/storage";
 import { totalUnread } from "@/components/chat/unread";
-import { decisionFill, DecisionFlag, pastThreads, PlaceList } from "@/components/chat/place-list";
+import { decisionFill, DecisionFlag, PlaceList } from "@/components/chat/place-list";
 import { PlaceHeader } from "@/components/chat/place-header";
 import { ChatSearch } from "@/components/chat/chat-search";
 import { taskName } from "@/components/chat/composer";
-import { Conversation, LoadFailed, type MessageJump } from "@/components/chat/conversation";
+import { Conversation, LoadFailed, ShowThread, type MessageJump } from "@/components/chat/conversation";
+import { inModal } from "@/components/chat/message-menu";
 import { settingsShown } from "@/components/settings-shown";
 import { ResizeHandle } from "@/components/resize-handle";
 import { loadMarkdown } from "@/components/task-common";
@@ -30,13 +31,8 @@ import {
   type Task,
   type TaskId,
 } from "@/lib/bindings";
-import {
-  useChatChannels,
-  useChatThreads,
-  useCreateChatThread,
-  useTasks,
-} from "@/lib/queries";
-import { awaitsAnswer, taskChats, waitingThreads, type TaskChat } from "@/lib/task-chats";
+import { useChatChannels, useChatThreads, useTasks } from "@/lib/queries";
+import { waitingThreads } from "@/lib/task-chats";
 import { useMessages } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { useCloseOnBack } from "@/lib/close-on-back";
@@ -69,11 +65,11 @@ export function threadName(thread: Pick<ChatThread, "title" | "taskId">, tasks: 
 }
 
 /**
- * Whether a key press comes from a modal open over the chat, such as the photo viewer. Its Escape
- * closes that modal alone, which Astryx handles on the document after the chat's handlers.
+ * The threads the chat lists and shows: those that follow no task. A task's thread is shown in its task's details,
+ * on its reports and decisions, and never in the chat.
  */
-function inModal(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest("dialog[open]") !== null;
+function chatThreads(threads: readonly ChatThread[]): ChatThread[] {
+  return threads.filter((thread) => thread.taskId === null);
 }
 
 /**
@@ -120,14 +116,11 @@ function ChatPanel({
   // Each mention draws the default room's conversation anew, so it takes the draft even when already shown.
   const [mentions, setMentions] = useState(0);
   const allThreads = useChatThreads({});
-  // The tasks of every thread are loaded, finished ones too, so past chats are named by their task.
+  // The tasks of every thread are loaded, finished ones too, so search hits in a task's thread are named by their task.
   const tasks = useTasks((allThreads.data ?? []).map((candidate) => candidate.taskId));
-  const createThread = useCreateChatThread();
-  const listed = taskChats(tasks.data ?? [], allThreads.data ?? [], Date.now() / 1000);
-  const past = pastThreads(allThreads.data ?? [], listed);
-  const waiting = waitingThreads(allThreads.data ?? []);
-  const listedWaiting = new Set(listed.needsAnswer.map((chat) => chat.thread?.id));
-  const waitingAlone = waiting.filter((candidate) => !listedWaiting.has(candidate.id));
+  const showThread = useContext(ShowThread);
+  const listedThreads = chatThreads(allThreads.data ?? []);
+  const waiting = waitingThreads(listedThreads);
   // A narrow panel shows either the channels or one conversation.
   const [listShown, setListShown] = useState(target !== null && "list" in target);
   // On a phone back steps out as in a messenger: from a conversation to the list, then out of the chat.
@@ -150,8 +143,9 @@ function ChatPanel({
   }, [listShown]);
   const channelList = channels.data ?? [];
   const channel = channelList.find((candidate) => candidate.id === selection.channel);
+  // A task's thread selected before (a stored selection) counts as gone: the chat no longer shows it.
   const thread =
-    selection.thread === null ? undefined : allThreads.data?.find((candidate) => candidate.id === selection.thread);
+    selection.thread === null ? undefined : listedThreads.find((candidate) => candidate.id === selection.thread);
 
   // The conversation on screen is told to the server, which sends this device no notification of
   // its messages while the owner reads them here; a closed panel, the search, or the list alone shows none.
@@ -197,6 +191,23 @@ function ChatPanel({
     setMentions((count) => count + 1);
   };
 
+  // A place that turns out to be a task's thread opens in the task's details instead, where the app shows it.
+  const taskThreadAt = (found: Selection): ChatThread | undefined => {
+    const hit = found.thread === null ? undefined : allThreads.data?.find((candidate) => candidate.id === found.thread);
+    return hit !== undefined && hit.taskId !== null && showThread !== null ? hit : undefined;
+  };
+
+  // Shows `found` with `message` in view, or opens it in its task's details when it is a task's thread.
+  const showFound = (found: Selection, message: ChatMessageId | null) => {
+    const taskThread = taskThreadAt(found);
+    if (taskThread !== undefined) {
+      showThread?.(taskThread, message);
+      return;
+    }
+    select(found);
+    if (message !== null) setJump({ message, missing: false });
+  };
+
   // A clicked notification shows its channel or thread, and a link to a message that message, once.
   useEffect(() => {
     if (target === null) return;
@@ -205,10 +216,7 @@ function ChatPanel({
     else if ("missingMessage" in target) {
       select(selection);
       setJump({ message: target.missingMessage, missing: true });
-    } else {
-      select({ channel: target.channel, thread: target.thread });
-      if (target.message != null) setJump({ message: target.message, missing: false });
-    }
+    } else showFound({ channel: target.channel, thread: target.thread }, target.message ?? null);
     onTargetShown();
   }, [target]);
 
@@ -257,25 +265,9 @@ function ChatPanel({
     };
   }, [narrow]);
 
-  // A listed task without a thread gets one in the default room.
-  const openTask = ({ task, thread: taskThread }: TaskChat) => {
-    if (taskThread !== null) {
-      select({ channel: taskThread.channelId, thread: taskThread.id });
-      return;
-    }
-    createThread.mutate(
-      { title: taskName(task).slice(0, 200), taskId: task.id },
-      { onSuccess: (opened) => select({ channel: opened.channelId, thread: opened.id }) },
-    );
-  };
-
   const place = placeOf(selection);
   const taskList = tasks.data ?? [];
-  const threadLabel = thread === undefined ? "" : threadName(thread, taskList);
-  // A finished task's thread takes no more messages: what follows it up is asked in a channel.
-  // Unless the thread still waits on an answer: the owner must be able to give it.
-  const finishedTask =
-    thread?.taskId == null || awaitsAnswer(thread) ? undefined : taskList.find((task) => task.id === thread.taskId && task.status === "done");
+  const threadLabel = thread?.title ?? "";
   const defaultRoom = channelList.find((candidate) => candidate.id === firstChannel)?.name ?? "general";
   const label = thread !== undefined ? threadLabel : `#${channel?.name ?? defaultRoom}`;
   const searchLabel = (id: ChatThreadId, title: string) => {
@@ -342,27 +334,7 @@ function ChatPanel({
             {channels.isError ? (
               <LoadFailed className="p-3" message={m.chat.channelsFailed(channels.error.message)} onRetry={() => void channels.refetch()} />
             ) : (
-              <PlaceList
-                channels={channelList}
-                tasks={listed}
-                waitingAlone={waitingAlone}
-                past={past}
-                threadsNote={
-                  allThreads.data !== undefined ? null : allThreads.isError ? (
-                    <LoadFailed
-                      className="p-3"
-                      message={m.chat.loadFailed(allThreads.error.message)}
-                      onRetry={() => void allThreads.refetch()}
-                    />
-                  ) : (
-                    <p className="p-3 text-sm text-muted-foreground">{m.chat.loading}</p>
-                  )
-                }
-                nameOf={(candidate) => threadName(candidate, taskList)}
-                selection={selection}
-                onSelect={select}
-                onOpenTask={openTask}
-              />
+              <PlaceList channels={channelList} selection={selection} onSelect={select} />
             )}
           </nav>
         </div>
@@ -386,10 +358,7 @@ function ChatPanel({
                 {close}
               </div>
               <ChatSearch
-                onOpen={(found, message) => {
-                  select(found);
-                  setJump({ message, missing: false });
-                }}
+                onOpen={showFound}
                 threadLabel={searchLabel}
               />
             </>
@@ -405,7 +374,6 @@ function ChatPanel({
                 onSearch={() => showSearch(true)}
                 onClose={onClose}
                 onOpenWaiting={(waited) => select({ channel: waited.channelId, thread: waited.id })}
-                onShowTask={onShowTask}
               />
               <AgentAccountGate active={open} />
               {(!listShown || columnShown) && (
@@ -413,8 +381,7 @@ function ChatPanel({
                   key={`${JSON.stringify(place)} ${mentions}`}
                   place={place}
                   label={label}
-                  open={thread === undefined || (thread.status === "open" && finishedTask === undefined)}
-                  onMention={finishedTask === undefined ? undefined : (channel) => mention(finishedTask.id, channel)}
+                  open={thread === undefined || thread.status === "open"}
                   focused={composerFocused}
                   jump={jump}
                   onShowTask={onShowTask}
@@ -429,11 +396,11 @@ function ChatPanel({
 }
 
 /**
- * The floating chat button, with the count of unread messages in every channel, and the chat
- * it opens. A small chat mark on the button turns into a close mark while the chat is open; on a
+ * The floating chat button, with the count of unread messages in every channel and in the threads that follow no
+ * task, and the chat it opens. A small chat mark on the button turns into a close mark while the chat is open; on a
  * phone, where the chat fills the screen, the button is hidden then and the chat's own close button
  * closes it.
- * While threads wait on the owner's decision it rings in amber and carries a flag with their
+ * While threads that follow no task wait on the owner's decision it rings in amber and carries a flag with their
  * count, which stays until they are answered; the chat never opens by itself. From `lg` up it
  * closes when a task's lane view and its details are brought in front of it, which hide it entirely.
  * The chat opens and closes with an animation. `open` is kept by the app so a clicked notification can open it too, at the channel
@@ -454,10 +421,9 @@ export function Chat({
 }) {
   const m = useMessages();
   const channels = useChatChannels();
-  const threads = useChatThreads({});
-  const tasks = useTasks();
-  const unread = open ? 0 : totalUnread(channels.data ?? [], taskChats(tasks.data ?? [], threads.data ?? [], Date.now() / 1000));
-  const decisions = open ? 0 : waitingThreads(threads.data ?? []).length;
+  const threads = chatThreads(useChatThreads({}).data ?? []);
+  const unread = open ? 0 : totalUnread(channels.data ?? []);
+  const decisions = open ? 0 : waitingThreads(threads).length;
   const button = useRef<HTMLButtonElement>(null);
   // On a phone the button is hidden while the chat is open, so closing the chat focuses it once it shows again.
   const refocus = useRef(false);
@@ -506,7 +472,7 @@ export function Chat({
           onTargetShown={onTargetShown}
         />
       )}
-      <div className={cn("fixed bottom-4 right-4 z-40 print:hidden", open && "max-md:hidden")}>
+      <div className={cn("fixed bottom-4 right-4 z-40 print:hidden max-md:lane-panel-shown:hidden", open && "max-md:hidden")}>
         <button
           ref={button}
           type="button"

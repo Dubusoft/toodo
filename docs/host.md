@@ -49,6 +49,13 @@ in a new data directory.
   start that toodo.dev or the network fails (an outage, a `5xx`) logs `REMOTE_ACCESS_RETRY`
   and is tried again, from 5 s up to every 5 minutes, until toodo.dev answers; once it is
   back on, the relay uplink dials again at once.
+- While the machine is signed in to toodo.dev (remote access on or off) and the supervisor
+  is not off, the host reads the account's GitHub event queue there every 30 seconds
+  (`host/src/github-feed.ts`) and hands each page to the supervisor Worker as signals of
+  which pull request, commit, or branch to read again; it acks a page once the Worker took
+  it. The supervisor still reads GitHub itself before acting, so a lost event only delays a
+  reaction. A machine that is not the account's server gets `403` and reads again after 30
+  minutes; the journal shows one `HOST_GITHUB_EVENTS` line per change of state.
 
 The journal (`journalctl --user -u toodo.service`) shows `HOST_LISTENING`, the core's
 `toodo-server ... listening on` line, `SUPERVISOR_ENV <n> entries from ~/.toodo/env`,
@@ -94,8 +101,12 @@ To start a temporary server (QA, experiments), give it its own data directory; t
 check stays off on its own:
 
 ```sh
-TOODO_DATA_DIR=/tmp/toodo-qa TOODO_LISTEN=127.0.0.1:0 TOODO_SUPERVISOR=off TOODO_RELAY=off bun host/src/main.ts
+TOODO_DATA_DIR=/tmp/toodo-qa TOODO_LISTEN=127.0.0.1:0 TOODO_SUPERVISOR=off TOODO_RELAY=off TOODO_DIRECT=off bun host/src/main.ts
 ```
+
+Such a server runs no supervisor, so its Dori screens show Dori off and supervisor-backed
+requests answer "the Dori supervisor does not run in this server"; label any screenshot
+from it as a scratch-server screen.
 
 When `toodo.service` stops, nothing pings, and healthchecks.io alerts the owner after the
 checks' grace time, without the Toodo chat.

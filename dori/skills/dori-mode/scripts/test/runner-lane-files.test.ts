@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { addInput, captureOutput, checkManagedReport, laneFilePaths, prepareInput, removeLaneTree, rewriteBrief, validateBriefFiles } from "../src/runner/lane-files.ts";
 import { checkLaneFilesBody, FILE_LIMITS, treeDigest, validateFileKey, validateLaneTree } from "../src/lane-file-contract.ts";
 import type { LaneBriefFiles, LaneFileTree } from "../src/runner/protocol.ts";
+import { LANE_SKILL_FILE, LANE_SKILL_PATH, laneSkillText } from "../src/lane-skill.ts";
+import { checkRunnerDir } from "../src/runner/fs-safety.ts";
 
 const roots: string[] = [];
 afterEach(() => { for (const p of roots.splice(0)) rmSync(p, { recursive: true, force: true }); });
@@ -169,6 +171,31 @@ test("Windows ACL reader refuses reparse points and foreign owners during captur
   expect(() => captureOutput(t.dir, "lane-a", run, false, { acl, userSid: () => sid }, "win32")).toThrow("(reparse-point)");
   expect(() => captureOutput(t.dir, "lane-a", run, false, { acl: () => ({ owner: "S-1-5-21-2", sddl: "O:S-1-5-21-2D:P(A;;FA;;;S-1-5-21-2)" }), userSid: () => sid }, "win32")).toThrow("(owner-or-acl)");
 });
+test("a conversation lane's input writes the lane skill (0600) and names its path in the footer; a legacy lane's writes neither", () => {
+  const dir = mkdtempSync(join(tmpdir(), "runner-files-"));
+  roots.push(dir);
+  chmodSync(dir, 0o700);
+  const skill = join(dir, LANE_SKILL_FILE);
+  const source = "/lead/x/notes.md";
+  // The body names the marker too: only the footer's is the runner's to replace.
+  const brief = `see ${source} and ${LANE_SKILL_PATH}\n## Lane footer (written by dori launch)\nRead ${LANE_SKILL_PATH} to the end before anything else.\n`;
+  const files: LaneBriefFiles = { run, tree: { directories: ["r0000"], files: [file("r0000/notes.md")] }, references: [{ start: 4, end: 4 + source.length, target: "r0000/notes.md" }] };
+  prepareInput(dir, "legacy", brief, files, false);
+  expect(existsSync(skill)).toBe(false);
+  expect(readFileSync(join(dir, "briefs", "legacy.md"), "utf8")).toBe(rewriteBrief(brief, files, laneFilePaths(dir, "legacy").input));
+  prepareInput(dir, "talk", brief, files, false, "c");
+  expect(readFileSync(skill, "utf8")).toBe(laneSkillText());
+  expect(lstatSync(skill).mode & 0o777).toBe(0o600);
+  const input = laneFilePaths(dir, "talk").input;
+  expect(readFileSync(join(dir, "briefs", "talk.md"), "utf8")).toBe(
+    `see ${join(input, "r0000/notes.md")} and ${LANE_SKILL_PATH}\n## Lane footer (written by dori launch)\nRead ${skill} to the end before anything else.\n`);
+  // The runner directory audit accepts the skill file, and a stale one is replaced at the next conversation start.
+  checkRunnerDir(dir);
+  writeFileSync(skill, "stale", { mode: 0o600 });
+  prepareInput(dir, "talk", brief, files, true, "c");
+  expect(readFileSync(skill, "utf8")).toBe(laneSkillText());
+});
+
 test("failed manifest admission leaves previous inputs and brief untouched", () => {
   const t = setup();
   expect(() => prepareInput(t.dir, "lane-a", "bad", { ...empty(), tree: { directories: [], files: [file("../escape")] } }, false)).toThrow("LANE_FILES_INVALID");

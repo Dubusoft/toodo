@@ -12,6 +12,10 @@ import { LOCAL_RUNNER } from "./runner/serve.ts";
 import { isLaneOutputFiles } from "./lane-files.ts";
 import { LANE_DAG_VERSION, parseLaneDag } from "./lane-dag.ts";
 import type { SupervisorLaneDag } from "../../../../../src/lib/supervisor-status.ts";
+import {
+  LANE_CONVERSATION_MAX_ENTRIES, LANE_CONVERSATION_OUTPUT_MAX, LANE_DIR_MAX_ENTRIES, LANE_CONVERSATION_TEXT_MAX, LANE_CONVERSATION_TITLE_MAX,
+  LANE_STATUS_NAMES_MAX, LANE_STATUS_TEXT_MAX, type LaneConversation, type LaneDir,
+} from "../../../../../src/lib/lane-conversation.ts";
 import { checkLaneFilesBody } from "./lane-file-contract.ts";
 import type { LaneBriefFiles, LaneFileTree, LaneOutputFiles } from "./runner/protocol.ts";
 import { errText } from "./line-text.ts";
@@ -28,6 +32,11 @@ export type LaneRef = Pick<Lane, "key" | "machine" | "runner" | "pane" | "tab" |
 export type Delivery = "delivered" | "unconfirmed" | "failed" | "sent";
 export type SendOptions = {
   readonly mode?: "verified" | "guarded"; readonly inputCheck?: boolean; readonly refuseWhileAsking?: boolean; readonly cmdId?: string;
+  /**
+   * Over omo's thread RPC or not at all, never typed into the pane (a working lane's nudge). A runner older than
+   * NUDGE_RPC_PROTO is never sent it: the send is "failed" with `RUNNER_OUTDATED ...` (runner/call.ts).
+   */
+  readonly rpcOnly?: boolean;
   /** Hears why a "failed" send failed: the runner's refusal (input line busy, no prompt, ...) or why the runner could not be reached. */
   readonly onFailed?: (detail: string) => void;
 };
@@ -49,6 +58,8 @@ export type StartInput = {
    * opens idle; a runner older than WEB_MANUAL_PROTO is refused RUNNER_OUTDATED rather than sent an automated start.
    */
   readonly webManual?: true;
+  /** A conversation lane whose runner writes the lane skill: sent only then (a runner without the feature never sees it). */
+  readonly conversation?: "c";
 };
 export type AdoptInput = { readonly key: string; readonly machine?: string; readonly pane: string; readonly cwd?: string; readonly mode: string; readonly model: string };
 export type GitOp =
@@ -65,7 +76,12 @@ export type GitOp =
   | { readonly op: "leftover-remove"; readonly root: string; readonly path: string };
 export type LaneNotice = { readonly status: string; readonly objection?: Objection; readonly claim?: { readonly at: string; readonly evidence: string } };
 
-export type LaneOpsErrorCode = "RUNNER_UNAVAILABLE" | "RUNNER_OUTDATED" | "LANE_OP_FAILED" | "LANE_OP_AMBIGUOUS";
+/**
+ * `RUNNER_CONVERSATION_UNSUPPORTED`: the lane's runner is not connected or lacks LANE_CONVERSATION_FEATURE;
+ * `RUNNER_DIR_UNSUPPORTED` likewise for LANE_DIR_FEATURE.
+ */
+export type LaneOpsErrorCode =
+  | "RUNNER_UNAVAILABLE" | "RUNNER_OUTDATED" | "RUNNER_CONVERSATION_UNSUPPORTED" | "RUNNER_DIR_UNSUPPORTED" | "LANE_OP_FAILED" | "LANE_OP_AMBIGUOUS";
 
 export class LaneOpsError extends Error {
   readonly detail: string;
@@ -95,6 +111,35 @@ export type LaneOps = {
    * runner is older than LANE_DAG_PROTO.
    */
   readonly dag: (lane: LaneRef) => Promise<SupervisorLaneDag | undefined>;
+  /**
+   * The newest window of the lane's omo session as its runner reads and sanitizes it (`q.lane.conversation`); throws
+   * RUNNER_CONVERSATION_UNSUPPORTED when the runner is not connected or its connection did not announce
+   * LANE_CONVERSATION_FEATURE, and LANE_OP_FAILED with the runner's detail when the read failed. `after`, the version
+   * the reader holds, lets the runner hold the answer until the session changes; it is sent only to a runner whose
+   * connection announced LANE_CONVERSATION_STREAM_FEATURE, and dropped for any other. Such a read also asks for tool
+   * statuses (`toolStatus`, kept only for a connection that announced LANE_CONVERSATION_TOOL_STATUS_FEATURE), so a
+   * tool entry may carry `failed`, and for running calls' output so far (`toolProgress`, kept only for a connection
+   * that announced LANE_CONVERSATION_TOOL_PROGRESS_FEATURE), so a tool entry without output may carry `progress`; only
+   * a live watch knows either. Every read asks for tool titles (`toolTitle`, kept only for a connection that announced
+   * LANE_CONVERSATION_TOOL_TITLE_FEATURE), so a tool entry may carry `title`, and for entry times (`entryTime`, kept
+   * only for a connection that announced LANE_CONVERSATION_ENTRY_TIME_FEATURE), so an entry may carry `at`, and for
+   * thinking times (`thinkingTime`, kept only for a connection that announced LANE_CONVERSATION_THINKING_TIME_FEATURE),
+   * so the window may hold `thinking` entries and a streaming read's answer may carry `thinking`. A streaming read also
+   * asks for the omo session's status line (`sessionStatus`, kept only for a connection that announced
+   * LANE_CONVERSATION_STATUS_FEATURE), so its answer may carry `status`, which only a live watch reads, and for
+   * how long the message being written thought (`liveThought`, kept only for a connection that announced
+   * LANE_CONVERSATION_LIVE_THOUGHT_FEATURE), so its answer may carry `liveThought`. Every read of a connection that
+   * announced LANE_CONVERSATION_OLDER_FEATURE asks where older entries start (`olderPages`), so the answer may carry
+   * `older`; `before`, such an offset, reads the page of entries before it instead, sent only to such a runner (any
+   * other throws RUNNER_CONVERSATION_UNSUPPORTED) and never with `after`.
+   */
+  readonly conversation: (lane: LaneRef, after?: number, before?: number) => Promise<LaneConversation>;
+  /**
+   * Folder `path` ("" for the folder itself) of the lane's working folder as its runner lists it (`q.lane.dir`); throws
+   * RUNNER_DIR_UNSUPPORTED when the runner is not connected or its connection did not announce LANE_DIR_FEATURE, and
+   * LANE_OP_FAILED with the runner's detail when the listing failed or the path names no folder there.
+   */
+  readonly dir: (lane: LaneRef, path: string) => Promise<LaneDir>;
   // reads (q.*; throw LaneOpsError RUNNER_UNAVAILABLE / RUNNER_OUTDATED / LANE_OP_FAILED)
   readonly panes: (machine?: string) => Promise<Pane[]>;
   /** `lines` undefined: the visible screen; n: the last n lines of scrollback and screen ("recent"). */
@@ -137,12 +182,19 @@ export type LaneOps = {
   readonly omoConfigSet: (machine: string, body: Omit<SupervisorCommandBodies["omo.config.set"], "cmdId">) => Promise<CommandResults["omo.config.set"]>;
   /** Never throws: an unreachable runner and a failed result are "failed" (logged once per lane per minute); a timed-out or ambiguous result is "unconfirmed". */
   readonly send: (lane: LaneRef, text: string, opts?: SendOptions) => Promise<Delivery>;
+  /**
+   * Answers the prompt the lane's screen shows (`lane.answer`) with `answer`'s option (0-based) or own text, only
+   * while the screen shows the prompt `answer.question` names (any prompt when absent). Throws RUNNER_OUTDATED when
+   * the runner is connected but did not announce LANE_PROMPT_ANSWER_FEATURE, RUNNER_UNAVAILABLE when it is not
+   * connected, and like `start` otherwise; a refusal is the result's outcome.
+   */
+  readonly answer: (lane: LaneRef, answer: LaneAnswerInput) => Promise<CommandResults["lane.answer"]>;
   readonly pause: (lane: LaneRef, step?: "goal" | "stop" | "both") => Promise<CommandResults["lane.pause"]>;
   readonly resume: (lane: LaneRef) => Promise<CommandResults["lane.resume"]>;
   /** Throws LaneOpsError LANE_OP_FAILED with the runner's detail (RUNNER_CMD_REJECTED cwd-outside-roots, RUNNER_LANE_TARGET_BUSY, ...). */
   readonly start: (input: StartInput) => Promise<CommandResults["lane.start"]>;
   readonly adopt: (input: AdoptInput) => Promise<CommandResults["lane.adopt"]>;
-  readonly recover: (lane: LaneRef, opts?: { readonly session?: string; readonly briefText?: string; readonly files?: LaneBriefFiles; readonly cmdId?: string }) => Promise<CommandResults["lane.recover"]>;
+  readonly recover: (lane: LaneRef, opts?: { readonly session?: string; readonly briefText?: string; readonly files?: LaneBriefFiles; readonly cmdId?: string; readonly conversation?: "c" }) => Promise<CommandResults["lane.recover"]>;
   /** An ambiguous close throws LANE_OP_AMBIGUOUS (closeSequence maps it to its ambiguous step). */
   readonly close: (lane: LaneRef, opts?: { readonly cmdId?: string }) => Promise<CommandResults["lane.close"]>;
   /** failed → {code: 1, err: detail}; ambiguous → {code: 2, err: "ambiguous: ..."} (the operation's read-back decides). */
@@ -156,7 +208,12 @@ export type LaneOps = {
   /** An idle lane's last stopped turn as its runner recorded it (`lane.observe`); undefined when it has none to give. */
   readonly turn: (lane: LaneRef) => Promise<TurnEvidence | undefined>;
   readonly connected: (machine?: string) => boolean;
+  /** Whether that machine's runner is connected now with LANE_ANSWER_FEATURE in its hello; false when that cannot be known. */
+  readonly laneAnswerSupported: (machine?: string) => Promise<boolean>;
 };
+
+/** What `LaneOps.answer` sends: the prompt's key (optional) and exactly one of an option and a text. */
+export type LaneAnswerInput = { readonly question?: string } & ({ readonly option: number } | { readonly text: string });
 
 /** The runner profiles `lane.start` names (the runner holds the argv): `sandboxed` wraps `default` in the lane sandbox. */
 const AGENT_PROFILE = "default";
@@ -206,7 +263,55 @@ const isTurn = (v: unknown): boolean => isObj(v) && isNum(v.gen) && isNum(v.stop
 const isLaneDag = (v: unknown): boolean =>
   isObj(v) && parseLaneDag(JSON.stringify({ v: LANE_DAG_VERSION, session: "", at: v.at, runs: v.runs, tasks: v.tasks })) !== undefined;
 
+/** Whether every key of `v` is one of `keys`. */
+const onlyKeys = (v: Obj, keys: readonly string[]): boolean => Object.keys(v).every((k) => keys.includes(k));
+/**
+ * One LaneConversationEntry: a user or assistant text, or a tool call's name, title of at most
+ * LANE_CONVERSATION_TITLE_MAX characters, and output (and whether it failed), or its progress of at most
+ * LANE_CONVERSATION_OUTPUT_MAX characters while it has no output, or how long an assistant message thought (`ms`, a
+ * finite non-negative number), with no other field. Any of them may carry the time its session recorded it (`at`,
+ * milliseconds since the epoch).
+ */
+const isConversationEntry = (v: unknown): boolean => isObj(v) && isStr(v.id) && (v.truncated === undefined || v.truncated === true)
+  && (v.at === undefined || (Number.isSafeInteger(v.at) && (v.at as number) >= 0)) && (
+  (oneOf(["user", "assistant"])(v.kind) && isStr(v.text) && onlyKeys(v, ["kind", "id", "text", "truncated", "at"]))
+  || (v.kind === "tool" && isStr(v.name) && (v.output === null || isStr(v.output)) && (v.failed === undefined || v.failed === true)
+    && (v.title === undefined || (isStr(v.title) && v.title.length <= LANE_CONVERSATION_TITLE_MAX))
+    && (v.progress === undefined || (v.output === null && isStr(v.progress) && v.progress.length <= LANE_CONVERSATION_OUTPUT_MAX))
+    && onlyKeys(v, ["kind", "id", "at", "name", "title", "output", "progress", "truncated", "failed"]))
+  || (v.kind === "thinking" && isNonNegative(v.ms) && onlyKeys(v, ["kind", "id", "at", "ms"])));
+/** One LaneDirEntry: a name, and `dir` for a folder, with no other field. */
+const isDirEntry = (v: unknown): boolean => isObj(v) && isStr(v.name) && (v.dir === undefined || v.dir === true) && onlyKeys(v, ["name", "dir"]);
+/** A finite number of at least 0. */
+const isNonNegative = (v: unknown): boolean => typeof v === "number" && Number.isFinite(v) && v >= 0;
+/** An integer of at least 0. */
+const isCount = (v: unknown): boolean => Number.isSafeInteger(v) && (v as number) >= 0;
+/** A status line's text: at most LANE_STATUS_TEXT_MAX characters. */
+const isStatusText = (v: unknown): boolean => isStr(v) && v.length <= LANE_STATUS_TEXT_MAX;
+/** A LaneSessionJobs: a count and at most LANE_STATUS_NAMES_MAX names, with no other field. */
+const isSessionJobs = (v: unknown): boolean => isObj(v) && onlyKeys(v, ["count", "names"]) && isCount(v.count)
+  && listOf(v.names, isStatusText) && v.names.length <= LANE_STATUS_NAMES_MAX;
+/** A LaneSessionStatus, with no other field. */
+const isSessionStatus = (v: unknown): boolean => isObj(v)
+  && onlyKeys(v, ["cwd", "model", "thinking", "context", "cost", "monitors", "background", "goal"])
+  && [v.cwd, v.model, v.thinking].every((text) => text === undefined || isStatusText(text))
+  && (v.context === undefined || (isObj(v.context) && onlyKeys(v.context, ["percent", "tokens", "window"])
+    && isNonNegative(v.context.percent) && isCount(v.context.tokens) && isCount(v.context.window)))
+  && (v.cost === undefined || isNonNegative(v.cost)) && isSessionJobs(v.monitors) && isSessionJobs(v.background)
+  && (v.goal === undefined || oneOf(["active", "blocked", "paused", "done"])(v.goal));
+
 const QUERY_GUARDS: { readonly [T in QueryType]: (v: unknown) => boolean } = {
+  "q.lane.conversation": (v) => isObj(v)
+    && onlyKeys(v, ["version", "live", "thinking", "liveThought", "status", "entries", "more", "older", "state"])
+    && (v.older === undefined || isCount(v.older))
+    && (v.thinking === undefined || isNonNegative(v.thinking)) && (v.liveThought === undefined || isNonNegative(v.liveThought))
+    && (v.status === undefined || isSessionStatus(v.status))
+    && listOf(v.entries, isConversationEntry) && v.entries.length <= LANE_CONVERSATION_MAX_ENTRIES && isBool(v.more)
+    && (v.state === null || isStr(v.state))
+    && (v.version === undefined || (Number.isSafeInteger(v.version) && (v.version as number) >= 0))
+    && (v.live === undefined || (isStr(v.live) && v.live.length <= LANE_CONVERSATION_TEXT_MAX)),
+  "q.lane.dir": (v) => isObj(v) && onlyKeys(v, ["entries", "more"]) && isBool(v.more) && listOf(v.entries, isDirEntry)
+    && v.entries.length <= LANE_DIR_MAX_ENTRIES,
   "q.lane.dag": (v) => isObj(v) && Object.keys(v).every((k) => k === "dag") && (v.dag === undefined || isLaneDag(v.dag)),
   "q.lane.files": (v) => isObj(v) && Object.keys(v).every((k) => k === "files") && (v.files === undefined || isLaneOutputFiles(v.files)),
   "q.panes": (v) => isObj(v) && listOf(v.panes, isPane),
@@ -223,6 +328,7 @@ const QUERY_GUARDS: { readonly [T in QueryType]: (v: unknown) => boolean } = {
     && (v.profiles === undefined || listOf(v.profiles, isStr))
     && (v.tools === undefined || (isObj(v.tools) && [v.tools.hc, v.tools.omo].every((t) => t === null || isStr(t))))
     && (v.toolJobs === undefined || v.toolJobs === true)
+    && (v.windowsToolJobs === undefined || v.windowsToolJobs === true)
     && (v.accounts === undefined || v.accounts === null || listOf(v.accounts, isProviderAccount))
     && (v.omoConfig === undefined || v.omoConfig === true),
   "q.tool.job": (v) => isObj(v) && oneOf(["running", "succeeded", "failed", "cancelled"])(v.state) && isStr(v.log)
@@ -242,6 +348,7 @@ export const RESULT_GUARDS: { readonly [T in DurableCommandType]: (v: unknown) =
   "lane.resume": (v) => isObj(v) && GOALS(v.goal),
   "lane.recover": (v) => isObj(v) && isStr(v.pane) && isStr(v.tab) && isBool(v.relaunched) && isBool(v.resumed) && (v.startup === undefined || isStartup(v.startup)) && optStr(v.model),
   "lane.send": (v) => isObj(v) && DELIVERIES(v.delivery) && optStr(v.refusal),
+  "lane.answer": (v) => isObj(v) && isStr(v.outcome) && ["answered", "stale", "invalid", "failed"].includes(v.outcome) && optStr(v.detail),
   "lane.notify": (v) => v === undefined || isObj(v),
   "lane.attach": (v) => isObj(v) && isStr(v.dir),
   "lane.git": (v) => isObj(v) && isNum(v.code) && isStr(v.out) && isStr(v.err),
@@ -338,6 +445,52 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
         throw e;
       }
     },
+    conversation: async (lane, after, before) => {
+      const label = runnerOf(lane);
+      let supported: boolean;
+      try { supported = (await call.laneConversationSupported?.(label)) ?? false; } catch { supported = false; }
+      if (!supported) {
+        const why = call.connected(label) ? "the runner does not announce lane-conversation-v1" : "the runner is not connected";
+        throw new LaneOpsError("RUNNER_CONVERSATION_UNSUPPORTED", label, why);
+      }
+      let older: boolean;
+      try { older = (await call.laneConversationOlderSupported?.(label)) ?? false; } catch { older = false; }
+      if (before !== undefined && !older) {
+        throw new LaneOpsError("RUNNER_CONVERSATION_UNSUPPORTED", label, "the runner does not announce lane-conversation-older-v1");
+      }
+      let stream = false;
+      if (after !== undefined && before === undefined) {
+        try { stream = (await call.laneConversationStreamSupported?.(label)) ?? false; } catch { stream = false; }
+      }
+      const pages = older ? { olderPages: true } : {};
+      try {
+        return await query(label, "q.lane.conversation", before !== undefined
+          ? { key: lane.key, before, toolTitle: true, entryTime: true, thinkingTime: true, olderPages: true }
+          : stream
+            ? { key: lane.key, after, toolStatus: true, toolTitle: true, toolProgress: true, entryTime: true, thinkingTime: true, sessionStatus: true,
+              liveThought: true, ...pages }
+            : { key: lane.key, toolTitle: true, entryTime: true, thinkingTime: true, ...pages });
+      } catch (e) {
+        // The connection changed between the check and the send (call.ts refuses the query as outdated then).
+        if (e instanceof LaneOpsError && e.code === "RUNNER_OUTDATED") throw new LaneOpsError("RUNNER_CONVERSATION_UNSUPPORTED", label, e.detail);
+        throw e;
+      }
+    },
+    dir: async (lane, path) => {
+      const label = runnerOf(lane);
+      let supported: boolean;
+      try { supported = (await call.laneDirSupported?.(label)) ?? false; } catch { supported = false; }
+      if (!supported) {
+        throw new LaneOpsError("RUNNER_DIR_UNSUPPORTED", label, call.connected(label) ? "the runner does not announce lane-dir-v1" : "the runner is not connected");
+      }
+      try {
+        return await query(label, "q.lane.dir", { key: lane.key, path });
+      } catch (e) {
+        // The connection changed between the check and the send (call.ts refuses the query as outdated then).
+        if (e instanceof LaneOpsError && e.code === "RUNNER_OUTDATED") throw new LaneOpsError("RUNNER_DIR_UNSUPPORTED", label, e.detail);
+        throw e;
+      }
+    },
     panes,
     screen: async (ref, lines) => {
       const label = machineRunner(ref.machine);
@@ -411,6 +564,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
           key: lane.key, text, verify: opts.inputCheck ?? true,
           ...(opts.mode ? { mode: opts.mode } : {}),
           ...(opts.refuseWhileAsking !== undefined ? { refuseWhileAsking: opts.refuseWhileAsking } : {}),
+          ...(opts.rpcOnly ? { rpcOnly: true } : {}),
         }, opts.cmdId ? { cmdId: opts.cmdId } : undefined);
         if (r.state === "failed") return sendFailed(lane.key, label, r.detail, opts.onFailed);
         // The runner cannot tell whether the text was typed: like a send whose read-back did not confirm it.
@@ -426,6 +580,19 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
         return sendFailed(lane.key, label, toOpsError(e, label).message, opts.onFailed);
       }
     },
+    answer: async (lane, answer) => {
+      const label = runnerOf(lane);
+      let supported: boolean;
+      try { supported = (await call.lanePromptAnswerSupported?.(label)) ?? false; } catch { supported = false; }
+      if (!supported) {
+        if (!call.connected(label)) throw new LaneOpsError("RUNNER_UNAVAILABLE", label, "the runner is not connected");
+        throw new LaneOpsError("RUNNER_OUTDATED", label, "the runner does not announce lane-prompt-answer-v1");
+      }
+      return effect(label, "lane.answer", {
+        key: lane.key, ...(answer.question !== undefined ? { question: answer.question } : {}),
+        ...("option" in answer ? { option: answer.option } : { text: answer.text }),
+      });
+    },
     pause: (lane, step) => effect(runnerOf(lane), "lane.pause", { key: lane.key, ...(step ? { step } : {}) }),
     resume: (lane) => effect(runnerOf(lane), "lane.resume", { key: lane.key }),
     start: (input) => effect(machineRunner(input.machine), "lane.start", {
@@ -438,6 +605,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
       ...(input.heavySlots !== undefined ? { heavySlots: input.heavySlots } : {}),
       ...(input.heavyMaxLoad !== undefined ? { heavyMaxLoad: input.heavyMaxLoad } : {}),
       ...(input.grants?.length ? { grants: input.grants } : {}),
+      ...(input.conversation ? { conversation: input.conversation } : {}),
     }, input.cmdId),
     adopt: (input) => effect(machineRunner(input.machine), "lane.adopt", {
       key: input.key, pane: input.pane, mode: input.mode, model: input.model, ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
@@ -445,6 +613,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
     recover: (lane, opts = {}) => effect(runnerOf(lane), "lane.recover", {
       key: lane.key, ...(opts.session !== undefined ? { session: opts.session } : {}),
       ...(opts.briefText !== undefined ? { briefText: opts.briefText } : {}), ...(opts.files !== undefined ? { files: opts.files } : {}),
+      ...(opts.conversation ? { conversation: opts.conversation } : {}),
     }, opts.cmdId),
     // Worktree checks are the supervisor's (q.lane.inspect before the close, D10), never the runner's.
     close: (lane, opts = {}) => effect(runnerOf(lane), "lane.close", { key: lane.key, worktreeChecks: false }, opts.cmdId),
@@ -481,5 +650,8 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
     observe: async (lane) => (await effect(runnerOf(lane), "lane.observe", { key: lane.key })).status,
     turn: async (lane) => (await effect(runnerOf(lane), "lane.observe", { key: lane.key })).turn,
     connected: (machine) => call.connected(machineRunner(machine)),
+    laneAnswerSupported: async (machine) => {
+      try { return (await call.laneAnswerSupported?.(machineRunner(machine))) ?? false; } catch { return false; }
+    },
   };
 };

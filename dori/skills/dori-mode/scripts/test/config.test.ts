@@ -2,8 +2,9 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { CONFIG_FILE_KEYS, defaultConfig, fill, laneModel, leadCommand, leadModels, loadConfig, providerOf } from "../src/config.ts";
+import { CONFIG_FILE_KEYS, defaultConfig, fill, laneKeyMatches, laneModel, laneModelRefusal, leadCommand, leadModels, loadConfig, providerOf } from "../src/config.ts";
 import { CONFIG_SCHEMA_VERSION, migrateConfigSchema } from "../src/config-schema.ts";
+import { DEFAULT_OWNER_BANNED_TERMS } from "../src/owner-post.ts";
 import { reviewEnabledFor } from "../src/review-gate.ts";
 import { withState } from "./fakes.ts";
 import { BUILT_IN, builtInTunables } from "../src/tunables.ts";
@@ -91,17 +92,66 @@ test("laneRules defaults to none, collapses whitespace, drops blanks, and refuse
   await expect(loadConfig(path, "/home/ana")).rejects.toThrow("laneRules must be an array of strings");
 });
 
-test("autoReport defaults to all, takes off|autopilot|all trimmed, and refuses anything else", async () => {
+test("laneConversation takes lane key patterns like reportQuietLanes; the question timers default and must be finite and positive", async () => {
+  const path = join(state.dir, "conversation.json");
+  await Bun.write(path, JSON.stringify({}));
+  expect(await loadConfig(path, "/home/ana")).toMatchObject({ laneConversation: [], laneQuestionAckMs: 120_000, laneQuestionAnswerMs: 300_000 });
+  await Bun.write(path, JSON.stringify({ laneConversation: [" blog-*", "", "app.v2-*"], laneQuestionAckMs: 1_000, laneQuestionAnswerMs: 2_500 }));
+  const c = await loadConfig(path, "/home/ana");
+  expect(c).toMatchObject({ laneConversation: ["blog-*", "app.v2-*"], laneQuestionAckMs: 1_000, laneQuestionAnswerMs: 2_500 });
+  expect(["blog-1", "app.v2-x", "appxv2-x", "other"].map((key) => laneKeyMatches(c.laneConversation, key))).toEqual([true, true, false, false]);
+  for (const bad of ["blog-*", ["a b"], [1]]) {
+    await Bun.write(path, JSON.stringify({ laneConversation: bad }));
+    await expect(loadConfig(path, "/home/ana")).rejects.toThrow("laneConversation must be an array of lane key patterns");
+  }
+  for (const key of ["laneQuestionAckMs", "laneQuestionAnswerMs"]) {
+    // 1e400 parses as Infinity.
+    for (const bad of ["0", "-5", '"120000"', "1e400"]) {
+      await Bun.write(path, `{"${key}": ${bad}}`);
+      await expect(loadConfig(path, "/home/ana")).rejects.toThrow(`${key} must be a finite positive number of milliseconds`);
+    }
+  }
+});
+
+test("autoReport defaults to final, takes off|autopilot|all|final trimmed, and refuses anything else", async () => {
   const path = join(state.dir, "auto-report.json");
   await Bun.write(path, JSON.stringify({}));
-  expect((await loadConfig(path, "/home/ana")).autoReport).toBe("all");
-  for (const scope of ["off", " autopilot "]) {
+  expect((await loadConfig(path, "/home/ana")).autoReport).toBe("final");
+  for (const scope of ["off", " autopilot ", "all", " final"]) {
     await Bun.write(path, JSON.stringify({ autoReport: scope }));
-    expect((await loadConfig(path, "/home/ana")).autoReport).toBe(scope.trim() as "off" | "autopilot");
+    expect((await loadConfig(path, "/home/ana")).autoReport).toBe(scope.trim() as "off" | "autopilot" | "all" | "final");
   }
   for (const bad of ["none", true, ["all"]]) {
     await Bun.write(path, JSON.stringify({ autoReport: bad }));
-    await expect(loadConfig(path, "/home/ana")).rejects.toThrow("autoReport must be one of off|autopilot|all");
+    await expect(loadConfig(path, "/home/ana")).rejects.toThrow("autoReport must be one of off|autopilot|all|final");
+  }
+});
+
+test("ownerBannedTerms defaults to the built-in list, a list replaces it, and a bad entry is refused", async () => {
+  const path = join(state.dir, "owner-banned-terms.json");
+  await Bun.write(path, JSON.stringify({}));
+  expect((await loadConfig(path, "/home/ana")).ownerBannedTerms).toEqual(DEFAULT_OWNER_BANNED_TERMS);
+  await Bun.write(path, JSON.stringify({ ownerBannedTerms: [" 대표님 ", "/boss(?:es)?/i"] }));
+  expect((await loadConfig(path, "/home/ana")).ownerBannedTerms).toEqual(["대표님", "/boss(?:es)?/i"]);
+  await Bun.write(path, JSON.stringify({ ownerBannedTerms: [] }));
+  expect((await loadConfig(path, "/home/ana")).ownerBannedTerms).toEqual([]);
+  await Bun.write(path, JSON.stringify({ ownerBannedTerms: ["/(unclosed/"] }));
+  await expect(loadConfig(path, "/home/ana")).rejects.toThrow('ownerBannedTerms entry "/(unclosed/" is not a valid regular expression');
+  for (const bad of [[" "], [3], "사장님"]) {
+    await Bun.write(path, JSON.stringify({ ownerBannedTerms: bad }));
+    await expect(loadConfig(path, "/home/ana")).rejects.toThrow("ownerBannedTerms");
+  }
+});
+
+test("nudgeWorking defaults to rpc, takes rpc|off trimmed, and refuses anything else", async () => {
+  const path = join(state.dir, "nudge-working.json");
+  await Bun.write(path, JSON.stringify({}));
+  expect((await loadConfig(path, "/home/ana")).nudgeWorking).toBe("rpc");
+  await Bun.write(path, JSON.stringify({ nudgeWorking: " off " }));
+  expect((await loadConfig(path, "/home/ana")).nudgeWorking).toBe("off");
+  for (const bad of ["typed", false, ["rpc"]]) {
+    await Bun.write(path, JSON.stringify({ nudgeWorking: bad }));
+    await expect(loadConfig(path, "/home/ana")).rejects.toThrow("nudgeWorking must be one of rpc|off");
   }
 });
 
@@ -221,10 +271,12 @@ test("an old config's task-tracker keys (memoryCheck.toodoMcp/toodoTokenFile, ci
 
 test("memoryLimits sets the memory limits key by key; a malformed value is refused", async () => {
   const path = join(state.dir, "memory-limits.json");
-  expect((await loadConfig(path, "/home/ana")).memoryLimits).toEqual({ humanMaxKb: 15, systemMaxTokens: 30_000, triggerPct: 80 });
+  expect((await loadConfig(path, "/home/ana")).memoryLimits).toEqual({ humanMaxKb: 15, systemMaxTokens: 30_000, triggerPct: 80, condenseTargetPct: 60 });
   await Bun.write(path, JSON.stringify({ memoryLimits: { systemMaxTokens: 50_000, triggerPct: 90 } }));
-  expect((await loadConfig(path, "/home/ana")).memoryLimits).toEqual({ humanMaxKb: 15, systemMaxTokens: 50_000, triggerPct: 90 });
-  for (const bad of [{ triggerPct: 101 }, { humanMaxKb: 0 }, { systemMaxTokens: "30000" }, { maxKb: 9 }, 7]) {
+  expect((await loadConfig(path, "/home/ana")).memoryLimits).toEqual({ humanMaxKb: 15, systemMaxTokens: 50_000, triggerPct: 90, condenseTargetPct: 60 });
+  await Bun.write(path, JSON.stringify({ memoryLimits: { condenseTargetPct: 50 } }));
+  expect((await loadConfig(path, "/home/ana")).memoryLimits).toEqual({ humanMaxKb: 15, systemMaxTokens: 30_000, triggerPct: 80, condenseTargetPct: 50 });
+  for (const bad of [{ condenseTargetPct: 80 }, { condenseTargetPct: 90 }, { triggerPct: 50 }, { condenseTargetPct: 0 }, { triggerPct: 101 }, { humanMaxKb: 0 }, { systemMaxTokens: "30000" }, { maxKb: 9 }, 7]) {
     await Bun.write(path, JSON.stringify({ memoryLimits: bad }));
     await expect(loadConfig(path, "/home/ana")).rejects.toThrow("memoryLimits must be");
   }
@@ -358,4 +410,10 @@ test("runners.<label>.allowUnsandboxed loads per machine, legacy runner keys are
     await Bun.write(path, JSON.stringify({ runners }));
     await expect(loadConfig(path, "/home/ana")).rejects.toBeInstanceOf(TypeError);
   }
+});
+
+test("laneModelRefusal accepts provider/model ids and refuses unqualified ids and non-DeepSeek opengateway models", () => {
+  for (const ok of ["anthropic-subscription/claude-opus-5-5", "chatgpt-subscription/gpt-6.1-sol", "opengateway/deepseek/deepseek-v4.1-flash-ultrafast"]) expect(laneModelRefusal(ok)).toBeUndefined();
+  for (const bad of ["claude-opus-5-5", "anthropic-subscription/", "anthropic subscription/x"]) expect(laneModelRefusal(bad)?.[0]).toBe("LAUNCH_MODEL_UNQUALIFIED");
+  for (const bad of ["opengateway/openai/gpt-6.1", "opengateway/anthropic/claude-opus-5-5"]) expect(laneModelRefusal(bad)?.[0]).toBe("LAUNCH_MODEL_PROVIDER");
 });

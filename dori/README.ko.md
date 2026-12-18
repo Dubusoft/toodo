@@ -77,7 +77,7 @@ Dori는 사용자의 말투를 따라갑니다. 짧고 편하게, 소문자로 �
 |---|---|
 | `leadCwd` | 레인이 시작하는 디렉터리이자, 레인이 worktree를 만드는 저장소 |
 | `agentCommand` | 에이전트 실행 명령. `{model}`, `{prompt}`가 들어간 argv 목록 |
-| `hooks.threadReply` | 메신저 CLI를 `{thread}`, `{text}`가 들어간 argv 목록으로. 레인 진행 상황을 올릴 때 씁니다. |
+| `hooks.threadReply` | 선택 사항인 메신저 CLI로, `{thread}`, `{text}`가 들어간 argv 목록입니다. Toodo 작업이 없는 레인의 샌드박스 안내에만 쓰며, 설정하지 않으면 Toodo 채팅의 기본 방에 안내를 보냅니다. |
 
 나머지(시간, 임계값, heavy 슬롯 수)는 기본값으로 충분합니다. 전체 표는 [`references/scripts.md`](skills/dori-mode/references/scripts.md)에 있습니다. `DORI_CONFIG`, `DORI_STATE_DIR`, `DORI_LEAD_PANE` 환경변수를 주면 파일 값 대신 그 값을 씁니다.
 
@@ -157,7 +157,7 @@ CLI에는 Dori에게 필요한 메신저 기능도 들어 있습니다. `scripts
 
 | 명령 | 하는 일 |
 |---|---|
-| `dori send --to REF\|alerts --text X [--file PATH ...]` | Toodo 채팅에 글을 올립니다(`--to alerts`는 기본 방). `$(`가 들어간 글은 거부합니다 |
+| `dori send --to REF\|alerts --text X [--file PATH ...]` | Toodo 채팅에 글을 올립니다(`--to alerts`는 기본 방). 글은 쓴 그대로 올리고 비밀값만 가립니다 |
 | `dori typing REF [--off]` | Toodo 채팅 채널이나 스레드에 입력 중 표시를 켜거나 끕니다 |
 | `dori transcribe <file>` | `hooks.transcribe` 명령으로 음성 메시지를 글로 변환 |
 | `dori can-launch` | 레인을 하나 더 열 여유가 있는지 확인 |
@@ -173,7 +173,7 @@ CI는 타입 검사만 돌립니다. 테스트는 로컬에서 돌립니다.
 cd skills/dori-mode/scripts
 bun install
 bun test           # 가짜 hc, git, gh로 동작을 확인하는 테스트
-bunx tsc --noEmit  # 타입 검사
+bunx tsgo --noEmit # 타입 검사
 ```
 
 실제 pane이나 저장소, GitHub는 건드리지 않아요.

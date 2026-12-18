@@ -601,6 +601,54 @@ describe("schema creation and migrations", () => {
     }
   });
 
+  test("version 79 keeps a version 78 database's messages and threads unkeyed, without a status line, and one message per effect key", () => {
+    const old = new Database(path, { create: true, strict: true });
+    initializeSchema(old, 0, MIGRATIONS.slice(0, 22));
+    expect(schemaVersion(old)).toBe(78);
+    old.run("INSERT INTO chat_threads (id, channel_id, title, created_at) VALUES (1, 1, 'Ship', 0)");
+    old.run("INSERT INTO chat_messages (id, author, body, at, channel_id, thread_id) VALUES (1, 'user', 'Hi', 0, 1, 1)");
+    old.close();
+
+    const db = openWriter(path);
+    try {
+      expect(schemaVersion(db)).toBe(SCHEMA_VERSION);
+      expect(db.query("SELECT effect_key, effect_digest FROM chat_messages").all()).toEqual([{ effect_key: null, effect_digest: null }]);
+      expect(db.query("SELECT status_line, status_line_at, status_line_source, status_line_version FROM chat_threads").all())
+        .toEqual([{ status_line: null, status_line_at: null, status_line_source: null, status_line_version: null }]);
+      const keyed = (id: number, key: string | null) =>
+        db.run(
+          "INSERT INTO chat_messages (id, author, body, at, channel_id, thread_id, effect_key, effect_digest) VALUES (?1, 'lead', 'A', 0, 1, 1, ?2, 'd')",
+          [id, key],
+        );
+      keyed(2, "k1");
+      keyed(3, null);
+      keyed(4, null);
+      expect(() => keyed(5, "k1")).toThrow("UNIQUE constraint failed: chat_messages.effect_key");
+      expect(integrityCheck(db)).toEqual(["ok"]);
+    } finally {
+      db.close();
+    }
+  });
+
+  test("version 80 rates every guideline of a version 79 database unrated and allows only the known effects", () => {
+    const old = new Database(path, { create: true, strict: true });
+    initializeSchema(old, 0, MIGRATIONS.slice(0, 23));
+    expect(schemaVersion(old)).toBe(79);
+    old.run("INSERT INTO workspace_guidelines (id, workspace_id, kind, body, created_at, updated_at) VALUES (1, NULL, 'memory', 'CI is slow', 0, 0)");
+    old.close();
+
+    const db = openWriter(path);
+    try {
+      expect(schemaVersion(db)).toBe(SCHEMA_VERSION);
+      expect(db.query("SELECT id, effect FROM workspace_guidelines").all()).toEqual([{ id: 1, effect: "unrated" }]);
+      db.run("UPDATE workspace_guidelines SET effect = 'no_effect' WHERE id = 1");
+      expect(() => db.run("UPDATE workspace_guidelines SET effect = 'pending' WHERE id = 1")).toThrow("CHECK constraint failed");
+      expect(integrityCheck(db)).toEqual(["ok"]);
+    } finally {
+      db.close();
+    }
+  });
+
   test("a migration that leaves a dangling reference is rolled back", () => {
     const db = baseline();
     expect(() =>

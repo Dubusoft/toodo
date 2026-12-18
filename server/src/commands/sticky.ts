@@ -1,5 +1,6 @@
 // Commands for the sticky notes the owner posts on the board for the lead to turn into
-// tasks: list them, post one, and edit or remove one the lead has not closed yet.
+// tasks: list them, post one, edit or remove one the lead has not closed yet, and answer the
+// lead's question about one.
 
 import type * as B from "../../../src/lib/api.ts";
 import { workspaceId } from "../domain/model.ts";
@@ -14,11 +15,17 @@ export const STICKY_NOTE_BODY_LIMIT = 4000;
 
 /** A note's body, trimmed: non-empty and at most `STICKY_NOTE_BODY_LIMIT` characters. */
 export function stickyNoteBody(body: string): string {
-  const trimmed = trim(body);
-  if (trimmed === "") throw invalidInput("sticky note body must not be empty");
+  return stickyNoteText(body, "sticky note body");
+}
+
+/** `text`, named `what`, trimmed: non-empty and at most `STICKY_NOTE_BODY_LIMIT` characters, as
+ * a note's body, the lead's question about it, and the owner's answer are. */
+export function stickyNoteText(text: string, what: string): string {
+  const trimmed = trim(text);
+  if (trimmed === "") throw invalidInput(`${what} must not be empty`);
   const length = charCount(trimmed);
   if (length > STICKY_NOTE_BODY_LIMIT) {
-    throw invalidInput(`sticky note has ${length} characters, more than the limit of ${STICKY_NOTE_BODY_LIMIT}`);
+    throw invalidInput(`${what} has ${length} characters, more than the limit of ${STICKY_NOTE_BODY_LIMIT}`);
   }
   return trimmed;
 }
@@ -31,6 +38,9 @@ export function stickyNote(note: StickyNote, now: number): B.StickyNote {
     body: note.body,
     status: note.status,
     threadId: note.threadId,
+    question: note.question,
+    answer: note.answer,
+    answeredAt: note.answeredAt,
     taskIds: [...note.taskIds],
     createdAt: note.createdAt,
     takenAt: note.takenAt,
@@ -70,3 +80,6 @@ export const holdStickyNote: Command<"holdStickyNote"> = command((storage, id, h
 
 export const removeStickyNote: Command<"removeStickyNote"> = command((storage, id) =>
   stickyNote(storage.removeStickyNote(stickyNoteId(id)), storage.now()));
+
+export const answerStickyNote: Command<"answerStickyNote"> = command((storage, id, answer) =>
+  stickyNote(storage.answerStickyNote(stickyNoteId(id), stickyNoteText(answer, "answer")), storage.now()));

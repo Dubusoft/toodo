@@ -96,6 +96,12 @@ export function makeCommands(invoke: Invoke) {
 		 */
 		limit?: number | null,
 	} | null) => typedError<Task[], CommandError>(invoke("list_tasks", { filter })),
+		/**
+		 *  IDs of live tasks of every workspace whose title, description, notes, branch or PR contain
+		 *  every word of the query, best match first, then tasks with at least half the words; at most
+		 *  `limit` (default 20, at most 100). A blank query finds none.
+		 */
+		searchTasks: (query: string, limit: number | null) => typedError<TaskId[], CommandError>(invoke("search_tasks", { query, limit })),
 		/**  Every related link between tasks, which neither block nor wait on each other. */
 		listTaskRelations: () => typedError<TaskRelation[], CommandError>(invoke("list_task_relations")),
 		/**  Links two tasks, from any workspaces, as related; linking twice keeps one link. */
@@ -271,6 +277,19 @@ export function makeCommands(invoke: Invoke) {
 		 */
 		chooseChatAction: (messageId: ChatMessageId, key: string, clientId: string) => typedError<ChatMessage, CommandError>(invoke("choose_chat_action", { messageId, key, clientId })),
 		/**
+		 *  Saves `answers` as the draft of the form on the agent's message `message_id`, replacing
+		 *  the earlier draft, so every device reopens the form with them. Fails once the agent
+		 *  closed the message's actions. Returns the agent's message.
+		 */
+		saveChatFormDraft: (messageId: ChatMessageId, answers: ChatFormAnswer[]) => typedError<ChatMessage, CommandError>(invoke("save_chat_form_draft", { messageId, answers })),
+		/**
+		 *  Submits `answers`, one for every item, to the form on the agent's message `message_id`:
+		 *  the agent gets them as a person's message with `formOf`. A form takes a new submission,
+		 *  which replaces the earlier one, until the agent closes the message's actions. `client_id`
+		 *  names the submission, so sending it again stores it once. Returns the person's message.
+		 */
+		submitChatForm: (messageId: ChatMessageId, answers: ChatFormAnswer[], clientId: string) => typedError<ChatMessage, CommandError>(invoke("submit_chat_form", { messageId, answers, clientId })),
+		/**
 		 *  The messages matching `query` (every word, as a case-insensitive substring), best match
 		 *  first; `place` keeps to a channel with its threads, or one thread.
 		 */
@@ -327,8 +346,13 @@ export function makeCommands(invoke: Invoke) {
 		 *  stays open. A note the lead has already is returned unchanged.
 		 */
 		holdStickyNote: (id: StickyNoteId, held: boolean) => typedError<StickyNote, CommandError>(invoke("hold_sticky_note", { id, held })),
-		/**  Takes an open note off the board, closing it (and its question thread) as dismissed. */
+		/**  Takes an open note off the board, closing it (and its old question thread, if any) as dismissed. */
 		removeStickyNote: (id: StickyNoteId) => typedError<StickyNote, CommandError>(invoke("remove_sticky_note", { id })),
+		/**
+		 *  Answers the lead's question about an asking note, trimmed and non-empty, which posts
+		 *  the note again: the lead takes it at once with the answer.
+		 */
+		answerStickyNote: (id: StickyNoteId, answer: string) => typedError<StickyNote, CommandError>(invoke("answer_sticky_note", { id, answer })),
 	};
 }
 
@@ -349,6 +373,7 @@ export function makeEvents(listen: Listen) {
 		taskReady: makeEvent<TaskReady>("task-ready"),
 		chatChanged: makeEvent<ChatChanged>("chat-changed"),
 		chatTyping: makeEvent<ChatTyping>("chat-typing"),
+		chatActivity: makeEvent<ChatActivityChanged>("chat-activity"),
 		chatActionChosen: makeEvent<ChatActionChosen>("chat-action-chosen"),
 		appLanguageChanged: makeEvent<AppLanguageChanged>("app-language-changed"),
 		stickyNotesChanged: makeEvent<StickyNotesChanged>("sticky-notes-changed"),
@@ -442,6 +467,29 @@ export type ChatActionChosen = {
  */
 export type ChatActionStyle = "default" | "primary" | "danger";
 
+/**
+ *  What the agent is doing while it works, as Dori's supervisor reads it from the agent's session: `doing`, the kind
+ *  of work, which the app names in its own language, and `step`, the to-do the agent marked under way, in the words
+ *  the agent wrote it in (Dori's language), when it has one that reads as plain words. Neither holds a command, a
+ *  path, or an event name.
+ */
+export type ChatActivity = {
+	doing: ChatActivityDoing,
+	step: string | null,
+};
+
+/**  The agent's activity changed: unset once it stopped working or the supervisor stopped saying. */
+export type ChatActivityChanged = {
+	activity: ChatActivity | null,
+};
+
+/**
+ *  The kind of work the agent is doing: thinking, writing its answer, reading files or the web, editing files,
+ *  running a command, reading or answering the owner's messages, working with lanes or Toodo tasks, handing work to
+ *  subagents, or something else (`working`).
+ */
+export type ChatActivityDoing = "thinking" | "writing" | "reading" | "searching" | "editing" | "running" | "messages" | "replying" | "lanes" | "tasks" | "delegating" | "working";
+
 /**  How the app shows the agent: the name and avatar the server is configured with. */
 export type ChatAgent = {
 	name: string,
@@ -502,6 +550,68 @@ export type ChatChoice = {
 	choiceId: ChatMessageId,
 };
 
+/**
+ *  Questions the agent asks together on its message, answered in one dialog: each item is a
+ *  question with numbered options, the suggested one, and optionally a free-text answer.
+ */
+export type ChatForm = {
+	/**  What the form is about, shown on its card and at the head of its dialog. */
+	title: string,
+	/**  1 to 30 items, in the order they are asked. */
+	items: ChatFormItem[],
+};
+
+/**  One answer on a form: the 1-based `choice` of an option, or the free `text`; never both. */
+export type ChatFormAnswer = {
+	/**  The item's `id`. */
+	item: string,
+	choice: number | null,
+	text: string | null,
+};
+
+/**  A labelled paragraph that explains a form item, such as its background or impact. */
+export type ChatFormDetail = {
+	label: string,
+	text: string,
+};
+
+/**  One question of a form. */
+export type ChatFormItem = {
+	/**  Unique in the form, such as `D1`: 1 to 16 letters, digits, `_`, or `-`. */
+	id: string,
+	question: string,
+	details: ChatFormDetail[],
+	/**  1 to 9 options. */
+	options: string[],
+	/**  The suggested option, 1-based. */
+	recommend: number | null,
+	/**  Whether a free-text answer is taken in place of an option. */
+	allowText: boolean,
+};
+
+/**  The form on the agent's message, with what people saved and submitted on it. */
+export type ChatFormState = {
+	form: ChatForm,
+	/**  The answers saved and not necessarily submitted, shared by every device. */
+	draft: ChatFormAnswer[],
+	draftAt: Timestamp | null,
+	/**  The newest submission and the person's message recording it. */
+	submitted: ChatFormSubmission | null,
+};
+
+/**  A person's message that submitted a form: the agent's message and the answers. */
+export type ChatFormOf = {
+	messageId: ChatMessageId,
+	answers: ChatFormAnswer[],
+};
+
+/**  A submission of a form. */
+export type ChatFormSubmission = {
+	at: Timestamp,
+	answerId: ChatMessageId,
+	answers: ChatFormAnswer[],
+};
+
 /**  The agent's message and the key of the action a person's message chose. */
 export type ChatChoiceOf = {
 	messageId: ChatMessageId,
@@ -542,6 +652,10 @@ export type ChatMessage = {
 	changeable: boolean,
 	/**  When the agent closed the actions: the message takes no choice since. */
 	actionsClosed: { at: Timestamp } | null,
+	/**  The form the agent asks on its message; it takes answers until the actions are closed. */
+	form: ChatFormState | null,
+	/**  On a person's message that submits a form: the agent's message and the answers. */
+	formOf: ChatFormOf | null,
 	/**  On a person's message that records a choice: the agent's message and the action. */
 	choiceOf: ChatChoiceOf | null,
 	attachments: ChatAttachment[],
@@ -587,6 +701,13 @@ export type ChatThread = {
 	 *  asked; set only while it waits and said what on. Later messages leave it.
 	 */
 	awaitingQuestion: string | null,
+	/**
+	 *  What the agent working in it is doing, on one line, as it last said; posts leave it. A server older than
+	 *  the status line leaves it out.
+	 */
+	statusLine?: string | null,
+	/**  When the status line was set; unset with it. */
+	statusLineAt?: Timestamp | null,
 	/**  The sticky note the lead asks the people about in it. */
 	stickyNoteId: StickyNoteId | null,
 };
@@ -634,6 +755,8 @@ export type ChatView = {
 	 *  or never said.
 	 */
 	typingUntil: Timestamp | null,
+	/**  What the agent is doing now, the same in every place; unset when it is not working or nobody said. */
+	activity: ChatActivity | null,
 };
 
 /**  How a completion criterion is checked: by hand (`manual`) or by Toodo. */
@@ -824,11 +947,23 @@ export type Guideline = {
 	/**  The workspace it belongs to; `null` for a global guideline. */
 	workspaceId: WorkspaceId | null,
 	kind: GuidelineKind,
+	/**
+	 *  How the memory bore on the work, as an agent rated it; always `unrated` for a rule. A server
+	 *  older than effects leaves it out.
+	 */
+	effect?: GuidelineEffect,
 	/**  Markdown. */
 	body: string,
 	createdAt: Timestamp,
 	updatedAt: Timestamp,
 };
+
+/**
+ *  How a memory bore on the work it was handed with, as an agent rated it: `unrated` until
+ *  then, and always for a rule. A memory rated `no_effect` or `harmful` is no longer handed
+ *  to agents with their tasks.
+ */
+export type GuidelineEffect = "unrated" | "helped" | "no_effect" | "harmful";
 
 export type GuidelineId = number;
 
@@ -838,12 +973,17 @@ export type GuidelineId = number;
  */
 export type GuidelineKind = "rule" | "memory";
 
-/**  The new kind and body of a stored guideline. */
+/**  The new kind and body of a stored guideline, and its effect. */
 export type GuidelineUpdate = {
 	id: GuidelineId,
 	kind: GuidelineKind,
 	/**  Markdown, at most 4000 characters after trimming. */
 	body: string,
+	/**
+	 *  The memory's new effect; left out, the stored one stays. A rule is always `unrated`:
+	 *  any other effect on one is refused.
+	 */
+	effect?: GuidelineEffect,
 };
 
 /**
@@ -1259,8 +1399,14 @@ export type StickyNote = {
 	/**  Markdown. */
 	body: string,
 	status: StickyNoteStatus,
-	/**  The chat thread the lead asks about it in. */
+	/**  The chat thread the lead asked about it in, for a note asked about before questions moved to the board. */
 	threadId: ChatThreadId | null,
+	/**  What the lead asked the owner about it, in Markdown. */
+	question: string | null,
+	/**  The owner's answer to `question`. */
+	answer: string | null,
+	/**  When the owner answered. */
+	answeredAt: Timestamp | null,
 	/**  The tasks it was registered as. */
 	taskIds: TaskId[],
 	createdAt: Timestamp,
@@ -1296,13 +1442,19 @@ export type StickyNoteId = number;
 
 /**
  *  Where a sticky note stands: `posted` on the board; `taken` by the lead; `asking`, while
- *  the lead asks about it in a chat thread; closed as `registered` with its tasks or
+ *  the lead asks about it on the board, until the owner answers; closed as `registered` with its tasks or
  *  `dismissed` without. The owner may change or remove it until it is closed.
  */
 export type StickyNoteStatus = "posted" | "taken" | "asking" | "registered" | "dismissed";
 
-/**  A sticky note was posted, changed, or closed. */
-export type StickyNotesChanged = null;
+/**
+ *  A sticky note was posted, changed, or closed: `change` is `ask` when the lead asked the
+ *  owner about one and `answer` when the owner answered; `null` for every other change.
+ */
+export type StickyNotesChanged = { change: StickyNoteEventChange } | null;
+
+/**  The sticky note changes `sticky-notes-changed` names. */
+export type StickyNoteEventChange = "ask" | "answer";
 
 export type Task = {
 	id: TaskId,
@@ -1382,6 +1534,12 @@ export type TaskEdit = {
 	 *  keeps them. The criteria of a done task cannot change.
 	 */
 	criteria: CriterionInput[] | null,
+	/**
+	 *  Why `criteria` changes the text, kind, or target of existing criteria or leaves
+	 *  some out. The task records each such change, with the previous wording and this
+	 *  reason, as a decision note; blank or omitted records that no reason was given.
+	 */
+	criteriaReason?: string | null,
 };
 
 export type TaskEvent = {
@@ -1412,6 +1570,8 @@ export type TaskListFilter = {
 	ids?: TaskId[] | null,
 	/**  Only tasks with a lower ID: the lowest ID of the previous page, to read the next. */
 	before?: TaskId | null,
+	/**  Only done tasks whose latest completion is at or after this time. */
+	completedSince?: Timestamp | null,
 	/**
 	 *  At most this many tasks (1 to 500), those with the highest IDs; a full page means
 	 *  older ones may follow.

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { onServerHost } from "@/components/machine-state";
-import { collapsedView, isViewed, laneLine, machineTree } from "@/components/machine-tree";
+import { activityLine, collapsedView, isViewed, laneLine, machineTree } from "@/components/machine-tree";
 import { parseCollapsedMachines } from "@/lib/collapsed-machines";
+import { messagesFor } from "@/lib/i18n";
 import type { Task, TaskId, Workspace } from "@/lib/bindings";
 import type { SupervisorLane, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 
@@ -100,11 +101,66 @@ describe("machineTree", () => {
 });
 
 describe("laneLine", () => {
-  it("shows the latest report's text, else the progress line, else nothing", () => {
+  const en = messagesFor("en").app.machines.laneReport;
+  const ko = messagesFor("ko").app.machines.laneReport;
+
+  it("shows the latest report, else the progress line, else nothing", () => {
     const report = { kind: "milestone", text: "tests green", at: 1 };
-    expect(laneLine({ progress: "porting", report })).toBe("tests green");
-    expect(laneLine({ progress: "porting" })).toBe("porting");
-    expect(laneLine({ progress: null })).toBeNull();
+    expect(laneLine({ progress: "porting", report }, en)).toBe("Progress updated");
+    expect(laneLine({ progress: "porting" }, en)).toBe("porting");
+    expect(laneLine({ progress: null }, en)).toBeNull();
+  });
+
+  it("shows a report kind's status line in the app's language, whatever language Dori wrote it in", () => {
+    expect(laneLine({ progress: null, report: { kind: "progress", text: "작업 중", at: 1 } }, en)).toBe("Working");
+    expect(laneLine({ progress: null, report: { kind: "progress", text: "Working", at: 1 } }, ko)).toBe("작업 중");
+  });
+
+  it("shows a result by its post's stage, and an open pull request by its checks", () => {
+    const result = (state: { stage: string; checks?: string }) => ({ progress: null, report: { kind: "result", text: "x", at: 1, state } });
+    expect(laneLine(result({ stage: "pr-open", checks: "passed" }), en)).toBe("The fix passed its checks.");
+    expect(laneLine(result({ stage: "pr-open", checks: "passed" }), ko)).toBe("수정안이 자동 검사를 통과했습니다.");
+    expect(laneLine(result({ stage: "merged" }), ko)).toBe("병합했습니다.");
+  });
+
+  it("falls back to the report's own text for a kind, stage, or checks it does not know", () => {
+    expect(laneLine({ progress: "porting", report: { kind: "question", text: "asked the lead", at: 1 } }, en)).toBe("asked the lead");
+    expect(laneLine({ progress: null, report: { kind: "result", text: "Merged.", at: 1 } }, ko)).toBe("Merged.");
+    const later = { kind: "result", text: "Checks were skipped.", at: 1, state: { stage: "pr-open", checks: "skipped" } };
+    expect(laneLine({ progress: null, report: later }, ko)).toBe("Checks were skipped.");
+    expect(laneLine({ progress: null, report: { ...later, state: { stage: "toString" } } }, ko)).toBe("Checks were skipped.");
+  });
+});
+
+describe("activityLine", () => {
+  const en = messagesFor("en");
+  const ko = messagesFor("ko");
+
+  it("shows a reply's newest line as it is, never translated, in place of the step under way", () => {
+    const reply = { doing: "writing", text: "레인 줄을 고쳤습니다.", step: "Move the chip", at: 1 };
+    expect(activityLine(reply, en)).toBe("레인 줄을 고쳤습니다.");
+    expect(activityLine(reply, ko)).toBe("레인 줄을 고쳤습니다.");
+  });
+
+  it("shows a tool call's title after its kind's label in the app's language, in place of the step under way", () => {
+    const tool = { doing: "reading", text: "Lane view layout", step: "Move the chip", at: 1 };
+    expect(activityLine(tool, en)).toBe("Reading files · Lane view layout");
+    expect(activityLine(tool, ko)).toBe("파일을 읽는 중 · Lane view layout");
+  });
+
+  it("shows the step under way after the kind's label when the item has no words, else the label alone", () => {
+    expect(activityLine({ doing: "editing", step: "Move the chip", at: 1 }, en)).toBe("Editing files · Move the chip");
+    expect(activityLine({ doing: "running", at: 1 }, ko)).toBe("명령을 실행하는 중");
+  });
+
+  it("labels thinking as the chat does, before its words when it has them", () => {
+    expect(activityLine({ doing: "thinking", at: 1 }, en)).toBe("Thinking");
+    expect(activityLine({ doing: "thinking", text: "Weighing two layouts", at: 1 }, en)).toBe("Thinking · Weighing two layouts");
+  });
+
+  it("reads a kind this app does not know as working", () => {
+    expect(activityLine({ doing: "compiling", at: 1 }, en)).toBe("Working");
+    expect(activityLine({ doing: "toString", text: "Build", at: 1 }, ko)).toBe("일하는 중 · Build");
   });
 });
 

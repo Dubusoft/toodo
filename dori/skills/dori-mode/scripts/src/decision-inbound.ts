@@ -1,7 +1,9 @@
-import type { LaneMessageStore } from "./lane-messages.ts";
+import type { LaneMessage, LaneMessageStore } from "./lane-messages.ts";
 import { queueDecisionAnswer, type QueueOutcome, recordAnswerRevision, viaButton } from "./decision-delivery.ts";
-import { answersIn, type AnswerRevision, clickMessageId, type DecisionsFile, decisionTargetOf, directAnswer, type OwnerDecision, readDecisions, sameTarget, type TargetLane, updateDecisions } from "./decision-store.ts";
-import { answeredLine, choiceLabel } from "./owner-decisions.ts";
+import { answersIn, type AnswerRevision, clickMessageId, DECISION_TEXT_MAX, type DecisionAnswerValue, type DecisionsFile, decisionTargetOf, directAnswer, hasAnswer, type OwnerDecision, readDecisions, sameTarget, type TargetLane, updateDecisions } from "./decision-store.ts";
+import { answeredLine, choiceLabel, CLOSE_TEXT_STDIN, interviewRecordingText, ownWordsLabel } from "./owner-decisions.ts";
+import { decisionAnswerPlace } from "./decision-toodo.ts";
+import { formAnswerFits, type FormAnswer } from "./runner/interview-form.ts";
 
 /*
  * Routing an owner message to exactly one side (references/messaging.md, "Decision answers straight to the lane"):
@@ -29,10 +31,19 @@ export type DirectRouting = {
   /** Journals one event for the lead under a stable id. */
   readonly emit: (id: string, line: string) => Promise<void>;
   readonly log: (line: string) => void;
+  /**
+   * The first delivery attempt of a lane message just queued, so an answer does not wait for the next lane-message pass.
+   * Started after the answer is recorded and never awaited by routing; a refusal leaves the message queued for the pass.
+   */
+  readonly attempt?: (message: LaneMessage) => Promise<void>;
 };
 
-/** The qualifying answer forms: the whole trimmed text is `N`, or `d<ID>=<N>` (`d` either case). Attachments disqualify. */
-export type AnswerForm = { readonly choice: number; readonly id?: string };
+/**
+ * The qualifying answer forms: the whole trimmed text is `N`, `d<ID>=<N>`, or `d<ID>: <text>`, the owner's own words
+ * (`d` either case; the trimmed text 1 to DECISION_TEXT_MAX characters). Attachments disqualify. An own-words answer
+ * always names its decision: there is no bare text form, since any other text in a thread is a message for the lead.
+ */
+export type AnswerForm = { readonly choice: number; readonly id?: string } | { readonly text: string; readonly id: string };
 
 export const parseAnswerForm = (m: Pick<RoutedMessage, "content" | "attachments">): AnswerForm | undefined => {
   if (m.attachments.length) return undefined;
@@ -40,7 +51,10 @@ export const parseAnswerForm = (m: Pick<RoutedMessage, "content" | "attachments"
   const bare = /^(\d{1,3})$/.exec(text);
   if (bare) return { choice: Number(bare[1]) };
   const named = /^d(\d{1,9})=(\d{1,3})$/i.exec(text);
-  return named ? { id: `d${Number(named[1])}`, choice: Number(named[2]) } : undefined;
+  if (named) return { id: `d${Number(named[1])}`, choice: Number(named[2]) };
+  const own = /^d(\d{1,9}):\s*(\S[\s\S]*)$/i.exec(text);
+  const words = own?.[2]?.trim() ?? "";
+  return own && words && words.length <= DECISION_TEXT_MAX ? { id: `d${Number(own[1])}`, text: words } : undefined;
 };
 
 const waiting = (d: OwnerDecision): boolean => d.state === "open" || d.state === "answered";
@@ -67,9 +81,9 @@ export const restAnswerForm = (decisions: readonly OwnerDecision[], channel: str
 export const answeredDecision = (decisions: readonly OwnerDecision[], channel: string, form: AnswerForm): OwnerDecision | undefined => {
   if (form.id !== undefined) {
     const named = decisions.find((d) => d.id === form.id);
-    return named && waiting(named) ? named : undefined;
+    return named && !named.form && waiting(named) ? named : undefined;
   }
-  const here = decisions.filter((d) => answersIn(d, channel) && waiting(d));
+  const here = decisions.filter((d) => !d.form && answersIn(d, channel) && waiting(d));
   if (here.length === 1) return here[0];
   const unanswered = here.filter((d) => d.state === "open" && directAnswer(d) === undefined);
   return unanswered.length === 1 ? unanswered[0] : undefined;
@@ -96,7 +110,8 @@ const directOf = (stateDir: string, channel: string, message: string): { readonl
   return found;
 };
 
-const choiceText = (d: OwnerDecision, r: AnswerRevision): string => (r.choice === undefined ? "withdrawn" : choiceLabel(d, r.choice));
+const choiceText = (d: OwnerDecision, r: AnswerRevision): string =>
+  r.form ? "form" : r.text ? ownWordsLabel(r.text) : r.choice === undefined ? "withdrawn" : choiceLabel(d, r.choice);
 
 /** Queues the newest revision's lane message and tells the lead: digest, or urgent when the lane may have had an older one. */
 const deliver = async (routing: DirectRouting, d: OwnerDecision, r: AnswerRevision): Promise<void> => {
@@ -110,20 +125,26 @@ const deliver = async (routing: DirectRouting, d: OwnerDecision, r: AnswerRevisi
   const from = `from ${r.channel}/${r.message}${viaButton(r)}`;
   const head = `${r.target.lane} ${d.id} r${r.rev} ${choiceText(d, r)} ${r.delivery.id}`;
   const line = outcome.kind === "queued" && outcome.replaces !== undefined
-    ? `DECISION_ANSWER_CORRECTED ${head} replaces r${outcome.replaces} ${from}: the lane may have acted on r${outcome.replaces}; it gets the ${r.choice === undefined ? "withdrawal" : "correction"} to ack`
+    ? `DECISION_ANSWER_CORRECTED ${head} replaces r${outcome.replaces} ${from}: the lane may have acted on r${outcome.replaces}; it gets the ${hasAnswer(r) ? "correction" : "withdrawal"} to ack`
     : outcome.kind === "queued" ? `DECISION_ANSWER_DIRECT ${head} ${from}: queued for the lane, nothing to do`
     : outcome.kind === "none" ? undefined
     : `DECISION_ANSWER_DIRECT ${head} ${from}: ${outcome.reason}, nothing sent`;
   if (!line) return;
   try { await routing.emit(`decision-direct:${d.id}:r${r.rev}`, line); }
   catch { routing.log(`DECISION_ROUTE_ERROR cannot queue the lead's line for ${d.id} r${r.rev}`); }
+  if (outcome.kind === "queued") {
+    const { message } = outcome;
+    void Promise.resolve().then(() => routing.attempt?.(message)).catch((e: unknown) => {
+      routing.log(`DECISION_ROUTE_ERROR immediate delivery of ${r.delivery.id} failed (${e instanceof Error ? e.message : String(e)}); the next pass retries`);
+    });
+  }
 };
 
-/** Records `choice` (or a withdrawal) from the message as a revision of `d`; "refused" leaves everything as it was. */
-const revise = async (routing: DirectRouting, d: OwnerDecision, channel: string, m: RoutedMessage, choice: number): Promise<"recorded" | "duplicate" | "refused"> => {
+/** Records a choice or form submission as a revision; "refused" leaves everything as it was. */
+const revise = async (routing: DirectRouting, d: OwnerDecision, channel: string, m: RoutedMessage, value: DecisionAnswerValue): Promise<"recorded" | "duplicate" | "refused"> => {
   if (!d.target) return "refused";
   const result = recordAnswerRevision(routing.stateDir, d.id, {
-    channel, message: m.id, edit: 0, content: m.content, target: d.target, choice,
+    channel, message: m.id, edit: 0, content: m.content, target: d.target, ...value,
   }, routing.now());
   if (result.kind === "recorded") await deliver(routing, result.decision, result.revision);
   return result.kind;
@@ -136,7 +157,8 @@ const answer = async (routing: DirectRouting, channel: string, m: RoutedMessage)
   if (!form) return "lead";
   const d = answeredDecision(decisions, channel, form);
   if (!d || !delegated(d, await routing.lanes())) return "lead";
-  return (await revise(routing, d, channel, m, form.choice)) === "refused" ? "lead" : "direct";
+  const value = "text" in form ? { text: form.text } : { choice: form.choice };
+  return (await revise(routing, d, channel, m, value)) === "refused" ? "lead" : "direct";
 };
 
 /**
@@ -158,10 +180,10 @@ type DecisionClick = { readonly decision: string; readonly choice: number; reado
 /** Routes a Toodo card choice to the lane or the lead and returns any immediate owner reply. */
 export const routeDecisionClick = async (routing: DirectRouting, click: DecisionClick): Promise<string | undefined> => {
   const d = readDecisions(routing.stateDir).decisions.find((x) => x.id === click.decision);
-  if (!d || !answersIn(d, click.channel)) return "이 스레드의 질문 버튼이 아닙니다.";
+  if (!d || !answersIn(d, click.channel)) return "여기에서 답할 수 있는 질문 버튼이 아닙니다.";
   if (!waiting(d)) return `${d.id}은 이미 닫힌 질문입니다.`;
   const newest = d.revisions?.at(-1);
-  if (newest?.choice !== undefined && newest.delivery.state === "acked") return `레인이 이미 ${d.id}의 ${newest.choice}번을 받았습니다. 다른 답은 스레드에 적어 주세요.`;
+  if ((newest?.choice !== undefined || newest?.text) && newest.delivery.state === "acked") return `레인이 이미 ${d.id}의 ${newest.text ? "직접 쓴 답을" : `${newest.choice}번을`} 받았습니다. 다른 답은 ${decisionAnswerPlace(d)}에 적어 주세요.`;
   if (d.kind === "request" || click.choice < 1 || click.choice > d.options.length) return `${d.id}에 없는 선택지입니다.`;
   const lastPick = d.answers?.findLast((a) => a.choice !== undefined);
   const shown = lastPick && (!newest || lastPick.at >= newest.at) ? lastPick.choice : newest?.choice;
@@ -171,7 +193,7 @@ export const routeDecisionClick = async (routing: DirectRouting, click: Decision
     const at = recorded.first ? answeredEventId(d.id) : `decision-button:${d.id}:${click.interaction}`;
     const line = recorded.first ? answeredLine(recorded.decision)
       : `DECISION_ANSWER_CORRECTED ${d.lane ?? "-"} ${d.id} ${choiceLabel(d, click.choice)}${shown !== undefined ? ` replaces choice=${shown}` : ""} via button: `
-        + `the owner changed the answer the lead holds; settle it with dori decision close ${d.id} --choice ${click.choice} --text "..."`;
+        + `the owner changed the answer the lead holds; settle it with dori decision close ${d.id} --choice ${click.choice} ${CLOSE_TEXT_STDIN}`;
     await routing.emit(at, line);
     return recorded.first || shown === undefined
       ? `${d.id}에 ${click.choice}번으로 답했습니다. 레인에 바로 전달할 수 없어 리드에게 넘겼습니다.`
@@ -180,10 +202,43 @@ export const routeDecisionClick = async (routing: DirectRouting, click: Decision
   if (shown === click.choice) return `${d.id}에 이미 ${click.choice}번으로 답했습니다.`;
   if (!delegated(d, await routing.lanes())) return toLead();
   const m: RoutedMessage = { id: clickMessageId(click.interaction), content: `${d.id}=${click.choice}`, attachments: [] };
-  if ((await revise(routing, d, click.channel, m, click.choice)) === "refused") return toLead();
+  if ((await revise(routing, d, click.channel, m, { choice: click.choice })) === "refused") return toLead();
   return newest?.choice !== undefined ? `${d.id}의 답을 ${click.choice}번으로 바꾸었습니다. 레인에 정정을 전달합니다.` : undefined;
 };
 
+/** Routes only submissions that name the form's actual card and answer all of its items. */
+export const routeFormSubmission = async (
+  routing: DirectRouting, channel: string, message: RoutedMessage,
+  submission: { readonly messageId: number; readonly answers: readonly FormAnswer[] },
+): Promise<{ readonly side: InboundSide; readonly notice?: string }> => {
+  const d = readDecisions(routing.stateDir).decisions.find((x) => x.form && x.toodo?.place === channel && x.toodo.message === submission.messageId);
+  if (!d?.form) return { side: "lead" };
+  if (d.revisions?.some((r) => r.message === message.id)) return { side: "direct" };
+  if (d.answers?.some((a) => a.message === message.id)) return { side: "lead" };
+  const newest = d.revisions?.at(-1);
+  if (newest && (newest.delivery.state === "acked" || routing.store().get(newest.delivery.id)?.state === "acked")) {
+    return { side: "direct", notice: `레인이 이미 ${d.id}의 인터뷰 답변을 받았습니다. 다른 답은 ${decisionAnswerPlace(d)}에 적어 주세요.` };
+  }
+  if (!waiting(d)) return { side: "direct", notice: `${d.id}은 이미 닫힌 질문입니다.` };
+  const { answers } = submission;
+  const byId = new Map(answers.map((a) => [a.item, a]));
+  const items = d.form.items;
+  if (answers.length !== items.length || items.some((i) => {
+    const a = byId.get(i.id);
+    return !a || !formAnswerFits(a, i);
+  })) return { side: "lead" };
+  const value = { form: answers };
+  if (d.source === "lane" && delegated(d, await routing.lanes())
+    && (await revise(routing, d, channel, message, value)) !== "refused") return { side: "direct" };
+  const held = recordAnswer(routing.stateDir, (file) => file.decisions.find((x) => x.id === d.id), channel, message.id, routing.now(), value);
+  if (held?.added) {
+    const event = held.first ? answeredEventId(d.id) : `decision-form:${d.id}:${message.id}`;
+    const line = held.first ? answeredLine(held.decision)
+      : `DECISION_ANSWER_CORRECTED ${d.lane ?? "-"} ${d.id} form: the owner changed the answer the lead holds.\n${interviewRecordingText(d, answers, "lead")}`;
+    await routing.emit(event, line);
+  }
+  return { side: "lead" };
+};
 
 /** What an owner message in a decision thread says about its target. */
 export type AnswerHint = { readonly content?: string };
@@ -194,7 +249,7 @@ export type AnswerHint = { readonly content?: string };
  * the newest by guess, so a message that names none answers none and the lead reads it and picks.
  */
 const answerTarget = (decisions: readonly OwnerDecision[], channel: string, hint: AnswerHint): OwnerDecision | undefined => {
-  const waiting = decisions.filter((d) => answersIn(d, channel) && (d.state === "open" || d.state === "answered"));
+  const waiting = decisions.filter((d) => !d.form && answersIn(d, channel) && (d.state === "open" || d.state === "answered"));
   if (waiting.length <= 1) return waiting[0];
   const ids = new Set(Array.from(hint.content?.matchAll(/(?<![A-Za-z0-9])d(\d{1,9})(?![0-9])/gi) ?? [], (m) => `d${Number(m[1])}`));
   const named = waiting.filter((d) => ids.has(d.id));
@@ -224,14 +279,14 @@ export const recordOwnerAnswer = (stateDir: string, channel: string, message: st
 const recordButtonAnswer = (
   stateDir: string, id: string, channel: string, message: string, choice: number, at: number,
 ): { readonly decision: OwnerDecision; readonly first: boolean; readonly added: boolean } | undefined =>
-  recordAnswer(stateDir, (file) => file.decisions.find((d) => d.id === id), channel, message, at, choice);
+  recordAnswer(stateDir, (file) => file.decisions.find((d) => d.id === id), channel, message, at, { choice });
 
 /** The decision already holding owner message `channel`/`message` as an answer, or covering it with its close. */
 const heldBy = (decisions: readonly OwnerDecision[], channel: string, message: string): OwnerDecision | undefined =>
   decisions.find((d) => d.answers?.some((a) => a.channel === channel && a.message === message) || d.coveredAnswers?.includes(`${channel}/${message}`));
 
 const recordAnswer = (
-  stateDir: string, pick: (file: DecisionsFile) => OwnerDecision | undefined, channel: string, message: string, at: number, choice?: number,
+  stateDir: string, pick: (file: DecisionsFile) => OwnerDecision | undefined, channel: string, message: string, at: number, value?: DecisionAnswerValue,
 ): { readonly decision: OwnerDecision; readonly first: boolean; readonly added: boolean } | undefined =>
   updateDecisions(stateDir, (file): { file?: DecisionsFile; result: { decision: OwnerDecision; first: boolean; added: boolean } | undefined } => {
     const held = heldBy(file.decisions, channel, message);
@@ -241,7 +296,7 @@ const recordAnswer = (
     if (!waiting(d)) return { result: { decision: d, first: false, added: false } };
     const first = d.answeredAt === undefined;
     const next: OwnerDecision = {
-      ...d, answers: [...(d.answers ?? []), { channel, message, at, ...(choice !== undefined ? { choice } : {}) }],
+      ...d, answers: [...(d.answers ?? []), { channel, message, at, ...value }],
       ...(first ? { state: "answered" as const, answeredAt: at, answerEvent: answeredEventId(d.id) } : {}),
     };
     return { file: { ...file, decisions: file.decisions.map((x) => (x.id === d.id ? next : x)) }, result: { decision: next, first, added: true } };

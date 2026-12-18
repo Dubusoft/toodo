@@ -114,26 +114,25 @@ for (const { name, width, height } of [
   });
 }
 
-/** Whether the caret is collapsed at the end of the composer's text. */
-async function caretAtEnd(input: Locator) {
-  return await input.evaluate((element) => {
-    const page = element.ownerDocument;
-    const selection = page.getSelection();
-    if (selection === null || selection.rangeCount === 0 || !selection.isCollapsed) return false;
-    const caret = selection.getRangeAt(0);
-    if (!element.contains(caret.endContainer)) return false;
-    const before = page.createRange();
-    before.selectNodeContents(element);
-    before.setEnd(caret.endContainer, caret.endOffset);
-    return before.toString().length === (element.textContent ?? "").length;
-  });
+/**
+ * Opens a task's reports and decisions, its chat thread, in its details: from `lg` up the show button opens them beside
+ * the details, below it the second tab holds them.
+ */
+async function openReports(app: Page, taskId: number, narrow: boolean) {
+  const details = app.getByRole("complementary", { name: "Task details" });
+  if (narrow) {
+    await details.getByRole("tab", { name: "Reports & decisions" }).click();
+    return details.getByRole("tabpanel", { name: "Reports & decisions" });
+  }
+  await details.getByRole("button", { name: "Show reports & decisions" }).click();
+  return app.getByRole("complementary", { name: `Reports & decisions of #${taskId}` });
 }
 
-for (const { name, width, height } of [
-  { name: "desktop", width: 1440, height: 900 },
-  { name: "mobile", width: 390, height: 844 },
+for (const { name, width, height, narrow } of [
+  { name: "desktop", width: 1440, height: 900, narrow: false },
+  { name: "mobile", width: 390, height: 844, narrow: true },
 ]) {
-  test(`follows a finished task's thread up in the channel on ${name}`, async ({ app, server }, testInfo) => {
+  test(`shows a finished task's thread read only in its details, never in the chat, on ${name}`, async ({ app, server }, testInfo) => {
     await app.setViewportSize({ width, height });
     const task = await createTask(server, { workspaceId: 1, title: "Ship the mention button" });
     await server.mcp("start_task", { id: task.id, reason: "Working on it" });
@@ -141,164 +140,23 @@ for (const { name, width, height } of [
       thread: { title: "Mention button", taskId: task.id },
     });
     await server.mcp("complete_task", { id: task.id, note: "Shipped" });
-    // The chat opens on the finished task's thread, as a notification of it opens it.
+    // A chat left on the task's thread opens on the default room instead: the chat lists no task's thread.
     await app.evaluate(
       (place) => localStorage.setItem("toodo-chat-place", JSON.stringify(place)),
       { channel: thread.channelId, thread: thread.id },
     );
     await app.reload();
     const chat = await openChat(app);
-    await expect(chat.getByRole("heading", { name: new RegExp(`^#${task.id} `) })).toBeVisible();
-
-    // The thread takes no more messages: a button to mention the task in the channel replaces the composer.
-    const mention = chat.getByRole("button", { name: "Mention in channel" });
-    await expect(mention).toBeVisible();
-    await expect(chat.getByRole("combobox", { name: "Message input" })).toHaveCount(0);
-    expect((await box(mention)).right).toBeLessThanOrEqual(width);
-    await testInfo.attach(`finished thread on ${name}`, { body: await app.screenshot(), contentType: "image/png" });
-
-    // It opens the default room with the task's number typed, the caret after it, ready to go on.
-    await mention.click();
     await expect(chat.getByRole("heading", { name: "#general" })).toBeVisible();
-    const input = chat.getByRole("combobox", { name: "Message input" });
-    await expect.poll(() => draft(input)).toBe(`#${task.id} `);
-    await expect(input).toBeFocused();
-    await expect.poll(() => caretAtEnd(input)).toBe(true);
-    await testInfo.attach(`mention in the channel on ${name}`, { body: await app.screenshot(), contentType: "image/png" });
+    await expect(chat.getByRole("heading", { name: new RegExp(`^#${task.id} `) })).toHaveCount(0);
+    await chat.getByRole("button", { name: "Close chat" }).first().click();
 
-    // Back in the thread, the button again leaves the one mention the unsent draft already has.
-    await app.evaluate(
-      (place) => localStorage.setItem("toodo-chat-place", JSON.stringify(place)),
-      { channel: thread.channelId, thread: thread.id },
-    );
-    await app.reload();
-    const again = await openChat(app);
-    await again.getByRole("button", { name: "Mention in channel" }).click();
-    await expect(again.getByRole("heading", { name: "#general" })).toBeVisible();
-    await expect.poll(() => draft(input)).toBe(`#${task.id} `);
-    await expect(input).toBeFocused();
-    await expect.poll(() => caretAtEnd(input)).toBe(true);
-    await testInfo.attach(`mentioned once on ${name}`, { body: await app.screenshot(), contentType: "image/png" });
-    await app.keyboard.type("needs a follow-up");
-    await expect.poll(() => draft(input)).toBe(`#${task.id} needs a follow-up`);
-  });
-}
-
-/** A finished task with a thread in the default room, and a second channel named `work`. */
-async function finishedTaskBesideTwoChannels(server: Parameters<typeof createTask>[0], title: string) {
-  const task = await createTask(server, { workspaceId: 1, title });
-  await server.mcp("start_task", { id: task.id, reason: "Working on it" });
-  const thread = await server.rpc<{ id: number; channelId: number }>("create_chat_thread", {
-    thread: { title: "Pick a channel", taskId: task.id },
-  });
-  await server.mcp("complete_task", { id: task.id, note: "Shipped" });
-  await server.rpc("create_chat_channel", { name: "work" });
-  return { task, thread };
-}
-
-for (const { name, width, height, touch } of [
-  { name: "desktop", width: 1440, height: 900, touch: false },
-  { name: "phone", width: 390, height: 844, touch: true },
-]) {
-  test.describe(`with several channels on ${name}`, () => {
-    test.use({ hasTouch: touch });
-
-    test(`picks the channel a finished task is mentioned in on ${name}`, async ({ app, server }, testInfo) => {
-      await app.setViewportSize({ width, height });
-      const { task, thread } = await finishedTaskBesideTwoChannels(server, "Mention in a chosen channel");
-      await app.evaluate(
-        (place) => localStorage.setItem("toodo-chat-place", JSON.stringify(place)),
-        { channel: thread.channelId, thread: thread.id },
-      );
-      await app.reload();
-      const chat = await openChat(app);
-
-      // The button offers every channel instead of going to the default room.
-      await chat.getByRole("button", { name: "Mention in channel" }).click();
-      // An anchored menu under a mouse, a bottom sheet of the channels under a finger.
-      const channel = (named: string) =>
-        touch
-          ? app.getByRole("dialog", { name: "Mention in channel" }).getByRole("button", { name: named })
-          : app.getByRole("menuitem", { name: named });
-      const work = channel("#work");
-      await expect(work).toBeVisible();
-      await expect(channel("#general")).toBeVisible();
-      // The menu or the sheet comes in with an animation; take it at rest.
-      await expect.poll(() => app.locator("body").evaluate((body) => body.ownerDocument.getAnimations().length)).toBe(0);
-      expect((await box(work)).right).toBeLessThanOrEqual(width);
-      await testInfo.attach(`channel menu on ${name}`, { body: await app.screenshot(), contentType: "image/png" });
-
-      // The chosen channel opens with the task's number typed, the caret after it.
-      await work.click();
-      await expect(chat.getByRole("heading", { name: "#work" })).toBeVisible();
-      const input = chat.getByRole("combobox", { name: "Message input" });
-      await expect.poll(() => draft(input)).toBe(`#${task.id} `);
-      await expect(input).toBeFocused();
-      await expect.poll(() => caretAtEnd(input)).toBe(true);
-      await testInfo.attach(`mention in #work on ${name}`, { body: await app.screenshot(), contentType: "image/png" });
-    });
-  });
-}
-
-test("picks the channel a finished task in its details is mentioned in", async ({ app, server }, testInfo) => {
-  await app.setViewportSize({ width: 1440, height: 900 });
-  const { task } = await finishedTaskBesideTwoChannels(server, "Mention from the details in a channel");
-  await app.goto(`${server.url}/?task=${task.id}`);
-  const details = app.getByRole("complementary", { name: "Task details" });
-  await details
-    .getByRole("list", { name: `Threads of #${task.id}` })
-    .getByRole("button", { name: `#${task.id} Mention from the details in a channel` })
-    .click();
-
-  await details.getByRole("button", { name: "Mention in channel" }).click();
-  await app.getByRole("menuitem", { name: "#work" }).click();
-  const chat = app.getByRole("dialog", { name: "Chat" });
-  await expect(chat.getByRole("heading", { name: "#work" })).toBeVisible();
-  const input = chat.getByRole("combobox", { name: "Message input" });
-  await expect.poll(() => draft(input)).toBe(`#${task.id} `);
-  await testInfo.attach("mention from details in #work", { body: await app.screenshot(), contentType: "image/png" });
-
-  // Chat floats over the details; pressing an exposed part of the details brings them forward.
-  await details.getByRole("heading", { name: "Task details", exact: true }).click();
-  // Mentioned again from the details, the draft keeps its one mention.
-  await details.getByRole("button", { name: "Mention in channel" }).click();
-  await app.getByRole("menuitem", { name: "#work" }).click();
-  await expect.poll(() => draft(input)).toBe(`#${task.id} `);
-});
-
-for (const { name, width, height } of [
-  { name: "desktop", width: 1440, height: 900 },
-  { name: "mobile", width: 390, height: 844 },
-]) {
-  test(`follows a finished task's thread in its details up in the channel on ${name}`, async ({ app, server }, testInfo) => {
-    await app.setViewportSize({ width, height });
-    const task = await createTask(server, { workspaceId: 1, title: "Mention from the details" });
-    await server.mcp("start_task", { id: task.id, reason: "Working on it" });
-    await server.rpc("create_chat_thread", { thread: { title: "Details thread", taskId: task.id } });
-    await server.mcp("complete_task", { id: task.id, note: "Shipped" });
+    // Its details show the thread, which takes no more messages.
     await app.goto(`${server.url}/?task=${task.id}`);
-    const details = app.getByRole("complementary", { name: "Task details" });
-    await details
-      .getByRole("list", { name: `Threads of #${task.id}` })
-      .getByRole("button", { name: `#${task.id} Mention from the details` })
-      .click();
-
-    // The thread takes no more messages: a button to mention the task in the channel replaces the composer.
-    const mention = details.getByRole("button", { name: "Mention in channel" });
-    await expect(mention).toBeVisible();
-    await expect(details.getByRole("combobox", { name: "Message input" })).toHaveCount(0);
-    expect((await box(mention)).right).toBeLessThanOrEqual(width);
+    const reports = await openReports(app, task.id, narrow);
+    await expect(reports).toBeVisible();
+    await expect(reports.getByRole("combobox", { name: "Message input" })).toHaveCount(0);
     await testInfo.attach(`finished thread in details on ${name}`, { body: await app.screenshot(), contentType: "image/png" });
-
-    // It opens the chat on the default room with the task's number typed, the caret after it.
-    await mention.click();
-    const chat = app.getByRole("dialog", { name: "Chat" });
-    await expect(chat.getByRole("heading", { name: "#general" })).toBeVisible();
-    const input = chat.getByRole("combobox", { name: "Message input" });
-    await expect.poll(() => draft(input)).toBe(`#${task.id} `);
-    await expect(input).toBeFocused();
-    await expect.poll(() => caretAtEnd(input)).toBe(true);
-    await testInfo.attach(`mention from details on ${name}`, { body: await app.screenshot(), contentType: "image/png" });
   });
 }
 
@@ -306,16 +164,12 @@ test("completes a task number in a task's thread", async ({ app, server }, testI
   await app.setViewportSize({ width: 1440, height: 900 });
   const task = await createTask(server, { workspaceId: 1, title: "Discuss the mention menu" });
   const other = await createTask(server, { workspaceId: 1, title: "Referenced from the thread" });
-  // A lane at work on the task lists it, with its thread, under Opened.
-  await server.mcp("start_task", { id: task.id, reason: "Working on it", refs: ["lane:mention-menu"] });
+  await server.mcp("start_task", { id: task.id, reason: "Working on it" });
   await server.rpc("create_chat_thread", { thread: { title: "Mention menu", taskId: task.id } });
-  // Wide enough that the list shows beside the conversation.
-  await app.evaluate(() => localStorage.setItem("toodo-panel-sizes", JSON.stringify({ "chat-width": 800 })));
-  await app.reload();
-  const chat = await openChat(app);
-  await chat.getByRole("list", { name: "Opened" }).getByRole("button", { name: new RegExp(`^#${task.id} `) }).click();
-  await expect(chat.getByRole("heading", { name: new RegExp(`^#${task.id} `) })).toBeVisible();
-  const input = chat.getByRole("combobox", { name: "Message input" });
+  // The thread shows in the task's details, on its reports and decisions, not in the chat.
+  await app.goto(`${server.url}/?task=${task.id}`);
+  const reports = await openReports(app, task.id, false);
+  const input = reports.getByRole("combobox", { name: "Message input" });
   const menu = app.getByRole("listbox", { name: "Tasks" });
 
   await input.click();
@@ -328,5 +182,5 @@ test("completes a task number in a task's thread", async ({ app, server }, testI
   await app.keyboard.press("Enter");
   await expect.poll(() => draft(input)).toBe(`See #${other.id} `);
   await app.keyboard.press("Enter");
-  await expect(chat.getByText(`See #${other.id}`, { exact: true })).toBeVisible();
+  await expect(reports.getByText(`See #${other.id}`, { exact: true })).toBeVisible();
 });

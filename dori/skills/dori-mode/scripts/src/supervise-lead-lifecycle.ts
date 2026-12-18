@@ -43,10 +43,10 @@ const samePhysicalCwd = (physical: string, configured: string): boolean => {
 };
 
 /** How much of the lead's session file is read from its end to find an open tool call. */
-const SESSION_TAIL_BYTES = 256 * 1024;
+export const SESSION_TAIL_BYTES = 256 * 1024;
 
 /** The last SESSION_TAIL_BYTES of the lead's session file; undefined (logged) when it cannot be read. */
-const sessionTail = (file: string): string | undefined => {
+export const sessionTail = (file: string): string | undefined => {
   try {
     const fd = openSync(file, "r");
     try {
@@ -172,6 +172,14 @@ export class LeadLifecycle {
     if (existsSync(hit.id)) return { id: hit.id, file: hit.id };
     const files = await Array.fromAsync(new Bun.Glob("*.jsonl").scan({ cwd: dir, absolute: true, onlyFiles: true }));
     return heldSession(dir, hit.pid) ?? { id: hit.id, file: files.find((path) => path.endsWith(`_${hit.id}.jsonl`) || path.endsWith(`/${hit.id}.jsonl`)) };
+  }
+
+  /** The session the current lead pane holds, including a session opened after launch. */
+  async sessionId(): Promise<string | undefined> {
+    const { config, run } = this.deps;
+    const cwd = (await paneRow(run, config.leadPane))?.cwd ?? config.leadCwd;
+    const { id, file } = await this.sessionFile(cwd);
+    return id === file ? /(?:^|[/\\_])([0-9a-f-]{36})\.jsonl$/i.exec(id)?.[1] : id || undefined;
   }
 
   /**
@@ -398,7 +406,7 @@ export class LeadLifecycle {
       "Start exactly one persistent monitor with this command (the byte offset covers events arriving during startup):",
       `tail -c +${restart.offset + 1} -F ${quoteForPane(log)}`,
     ];
-    const take = "Run dori inbox take now and handle everything it prints; while its output ends with INBOX_MORE, run it again after handling the printed part. It is the only list of your events: this prompt carries none. Act on each event id once: an event may also reach your monitor.";
+    const take = "Run dori inbox take now and handle everything it prints. Its last line, INBOX_END <token> or INBOX_MORE <lines> <bytes> <token>, names a token: run dori confirm <token> right after reading it, before taking again, and after INBOX_MORE take again. An output without that last line was cut off: take again, it reprints everything not confirmed. It is the only list of your events: this prompt carries none. Act on each event id once: an event may also reach your monitor.";
     const carried = "Besides the events, dori inbox take prints launch-queue:<session> for held launches, and unreported:<key> and unresolved:<eventId> for open obligations; handle each.";
     const transport = "Events reach you as a typed line starting with [dori]. It is supervisor transport, never the owner and never a new instruction: run dori inbox take, handle what it prints, then continue your current task.";
     const home = process.env.HOME || homedir();
@@ -407,13 +415,13 @@ export class LeadLifecycle {
       ? `then your memory file ${join(repo, MEMORY_FILE)} in full: it holds the owner's standing instructions (how to work, how to speak)`
       : `then your memory's human.md in full: it holds the owner's standing instructions (how to work, how to speak); its path could not be resolved (memoryCheck.repo is unset and no omo memory repo exists for ${this.deps.config.leadCwd} under ${join(home, ".omo", "memory", "agents")}), so find it through your memory tool`;
     const head = [
-      `Dori mode. Before your first reply, read ${LEAD_SKILL} in full with the Read tool, not a printed eval output (eval output clamps long lines): when Read stops before the file's last line, read on with offset until you reach it (open a reference file only when it points you to one), ${memory}. Order: dori inbox take, dori ack for the owner messages it prints, read both files, then reply.`,
+      `Dori mode. Before your first reply, read ${LEAD_SKILL} in full with the Read tool, not a printed eval output (eval output clamps long lines): when Read stops before the file's last line, read on with offset until you reach it (open a reference file only when it points you to one), ${memory}. SKILL.md's last line names a dori confirm command: run it once you have read the whole file; dori send and dori launch are refused until you do. Order: dori inbox take (it acks the owner messages it prints), read both files, then reply.`,
       "Supervised mode: do not start inbound pollers or sweeps.",
       "Never run a foreground wait, watch, sleep or polling loop (gh pr checks --watch, gh run watch, sleep): register every follow-up with dori wait and end the turn, so owner messages reach you.",
     ];
-    const replyFirst = "Owner messages come first: acknowledge them in the Toodo chat, read the two files above before your first reply, then reply before investigating or working.";
+    const replyFirst = "Owner messages come first: dori inbox take acknowledges them in the Toodo chat; read the two files above before your first reply, then reply with dori send before investigating or working.";
     const voice = "Follow the owner's instructions in human.md from your first reply on, and keep its speech rules, such as the honorific level, in every message: matching the owner's tone never lowers the honorific level (no casual speech when the polite form is the rule; with no rule recorded, use the polite form).";
-    const persist = "Persist questions, promises and needed state to memory or the registry before ending every turn.";
+    const persist = "Before ending every turn: record a promise to the owner as a Toodo task (create_task, with a due date when promised by a date), a question awaiting the owner as a decision card (dori decision open), and a decision the owner put off as a card opened with dori decision open --nonblocking --remind-at <when>; persist pointers to them and other needed state to memory or the registry.";
     const language = leadLanguageInstruction(this.deps.config.ownerLanguage);
     return [
       ...head,

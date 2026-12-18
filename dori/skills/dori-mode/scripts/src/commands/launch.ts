@@ -1,5 +1,7 @@
-import { type LaunchInput, launchNextLine, parseLaneTask, validateLaunch } from "../launch.ts";
+import { launchNextLine, parseLaneTask, type TaskLaunch, validateLaunch, validateThreadBinding } from "../launch.ts";
 import { admitLaunch, createLaunchWorktree, defaultWorktreeBase, placeLaunch, removeLaunchWorktree } from "../launch-service.ts";
+import { unansweredOwnerMessages } from "../inbox.ts";
+import { settleLaunchPromises } from "../launch-promise.ts";
 import { LANE_MODES, type LaneMode } from "../registry.ts";
 import { verdictLine } from "../placement.ts";
 import { openOperations } from "../operations.ts";
@@ -7,10 +9,11 @@ import { doneRepos } from "../signals.ts";
 import { WorktreeInstallError } from "../worktree-install.ts";
 import { type CliCommand, die } from "./context.ts";
 
-/** `dori launch <key> ...`: start a lane. */
+/** `dori launch <key> --task <id> ...`: start a lane on a Toodo task, its brief rendered from the task. */
 export const launchCommand: CliCommand = {
   options: {
     title: { type: "string" },
+    // Parsed only to refuse it by name (LAUNCH_BRIEF_REMOVED) rather than as an unknown flag.
     brief: { type: "string" },
     done: { type: "string" },
     thread: { type: "string" },
@@ -26,9 +29,18 @@ export const launchCommand: CliCommand = {
     "share-thread": { type: "boolean" },
     "allow-repo-mismatch": { type: "boolean" },
     sandbox: { type: "boolean" },
+    force: { type: "boolean" },
   },
   ownFlags: true,
-  run: async ({ config, deps, flags, key, opt, need }) => {
+  run: async ({ config, deps, flags, key, opt }) => {
+    // A lead session that has not confirmed reading the current skill launches nothing (SKILL_UNREAD, exit 3).
+    const { requireSkillRead } = await import("../read-receipts.ts");
+    requireSkillRead(config.stateDir, die);
+    if (opt("brief") !== undefined) die("LAUNCH_BRIEF_REMOVED --brief was removed: write the work into a Toodo task and launch with --task <id>");
+    if (opt("workspace") !== undefined) die("LAUNCH_WORKSPACE_REMOVED --workspace was removed: create the task in its Toodo workspace and launch with --task <id>");
+    // Work starts only after the reply to the owner messages the lead acked (SKILL.md, Ack, one merged reply, then work).
+    const unanswered = unansweredOwnerMessages(config.stateDir);
+    if (unanswered) die(`LAUNCH_OWNER_UNANSWERED ${key}: ${unanswered}, then launch again`);
     const mode = opt("mode");
     if (mode !== undefined && !(LANE_MODES as readonly string[]).includes(mode)) die(`--mode must be one of ${LANE_MODES.join(", ")}`);
     if (flags.values["no-sandbox"]) console.error("LAUNCH_NO_SANDBOX_REMOVED --no-sandbox was removed and is ignored: every lane runs in the sandbox unless its machine is opted in with runners.<label>.allowUnsandboxed");
@@ -43,24 +55,18 @@ export const launchCommand: CliCommand = {
       try { return reservedTaskOf(ledgerRows(store), key ?? ""); } finally { store.close(); }
     })();
     if (flagTask !== undefined && reservedTask !== undefined && flagTask !== reservedTask) die(`LAUNCH_TASK_MISMATCH lane ${key} is reserved by autopilot for task #${reservedTask}, not --task ${flagTask}`);
-    const task = flagTask ?? reservedTask;
-    const workspaceArg = opt("workspace");
-    const flagWorkspace = workspaceArg === undefined ? undefined : (parseLaneTask(workspaceArg) ?? die(`--workspace must be a positive integer (a Toodo workspace id), got ${JSON.stringify(workspaceArg)}`));
-    if (flagWorkspace !== undefined && task !== undefined) die("--workspace places the task a lane without one gets; a lane with --task (or an autopilot task) takes no --workspace");
-    // A lane without a task gets one: refuse before anything starts when it has nowhere to go.
-    const workspace = task === undefined ? await (async () => {
-      const { laneWorkspace, LaneWorkspaceRefused } = await import("../lane-toodo.ts");
-      try { return await laneWorkspace(deps, need("done"), flagWorkspace); } catch (e) {
-        if (e instanceof LaneWorkspaceRefused) return die(`LAUNCH_WORKSPACE_REQUIRED ${key}: ${e.message}`);
-        // Toodo unreachable never fails a launch: the link after the start reports it (LANE_TASK_LINK_FAILED).
-        return flagWorkspace;
-      }
-    })() : flagWorkspace;
+    const task = flagTask ?? reservedTask ?? die(`LAUNCH_TASK_REQUIRED ${key}: every lane works on a Toodo task; create the task in Toodo and launch with --task <id>`);
     const grantArgs = (flags.values.grant as string[] | undefined ?? []).map((g) => g.trim());
     const { GRANT_NAME } = await import("../runner/policy.ts");
     for (const g of grantArgs) if (!GRANT_NAME.test(g)) die(`--grant ${JSON.stringify(g)} is not a grant name (${GRANT_NAME.source})`);
     const grants = [...new Set(grantArgs)];
-    const input: LaunchInput = { key: key ?? "", title: need("title"), brief: need("brief"), done: need("done"), thread: opt("thread"), model: opt("model"), ...(mode ? { mode: mode as LaneMode } : {}), ...(task !== undefined ? { task } : {}), ...(workspace !== undefined ? { workspace } : {}), cwd: opt("cwd"), machine: opt("machine"), shareThread: Boolean(flags.values["share-thread"]), allowRepoMismatch: Boolean(flags.values["allow-repo-mismatch"]), ...(sandbox === undefined ? {} : { sandbox }), ...(grants.length ? { grants } : {}) };
+    // The brief is rendered from the task in memory; the flags below override what the task's refs say.
+    const { taskLaunch } = await import("../task-launch.ts");
+    const prepared = await taskLaunch(deps, {
+      key: key ?? "", task, title: opt("title"), done: opt("done"), ...(mode ? { mode: mode as LaneMode } : {}), model: opt("model"), machine: opt("machine"),
+      force: Boolean(flags.values.force),
+    });
+    const input: TaskLaunch = { ...prepared.launch, thread: opt("thread"), cwd: opt("cwd"), shareThread: Boolean(flags.values["share-thread"]), allowRepoMismatch: Boolean(flags.values["allow-repo-mismatch"]), ...(sandbox === undefined ? {} : { sandbox }), ...(grants.length ? { grants } : {}) };
     const flagWorktree = opt("worktree");
     if (flagWorktree !== undefined && input.cwd) die("--worktree creates the lane's directory; drop --cwd");
     // A Done line that names a repo, with no --cwd and no --worktree, still gets the lane its own worktree of that repo.
@@ -68,12 +74,14 @@ export const launchCommand: CliCommand = {
     const worktree = flagWorktree ?? doneRepo;
     if (worktree === undefined && opt("base") !== undefined) die("--base needs a worktree to make: add --worktree <owner/repo>, or drop --base");
     await validateLaunch(deps, input);
+    await validateThreadBinding(deps, input);
     // A launch with a task works only in its task workspace's repository (LAUNCH_TASK_REPO_MISMATCH).
     const placement = await placeLaunch(deps, input, flagWorktree);
     for (const line of placement.lines) console.log(line);
     // --worktree: the lane's own worktree on the machine it was placed on, which becomes its cwd (and a held launch's).
     const made = worktree === undefined ? undefined : await (async () => {
-      try { return await createLaunchWorktree(deps, input, placement, { repo: worktree, base: opt("base") ?? await defaultWorktreeBase(deps, worktree, input.done) }); } catch (e) {
+      const base = opt("base") ?? (prepared.base ? `origin/${prepared.base}` : await defaultWorktreeBase(deps, worktree, input.done));
+      try { return await createLaunchWorktree(deps, input, placement, { repo: worktree, base }); } catch (e) {
         if (doneRepo === undefined || e instanceof WorktreeInstallError) throw e;
         return die(`LAUNCH_REPO_WORKTREE_FAILED ${input.key}: Done names ${doneRepo} but its worktree could not be made (${e instanceof Error ? e.message : String(e)}); fix the cause, or launch with --cwd <directory> to choose the lane's directory yourself`);
       }
@@ -85,6 +93,8 @@ export const launchCommand: CliCommand = {
       if (made && !(await deps.registry.read(input.key))) console.error(await removeLaunchWorktree(deps, input, placed, made.path, made.checkout));
       throw e;
     });
+    // An admitted or queued launch keeps every launch the lead promised the owner so far (launch-promise.ts).
+    settleLaunchPromises(config.stateDir, deps.clock.now());
     if (r.kind === "held") {
       console.log(verdictLine(r.target, r.verdict));
       console.log(`QUEUED ${input.key} (${r.queued} waiting; dori hold list)`);

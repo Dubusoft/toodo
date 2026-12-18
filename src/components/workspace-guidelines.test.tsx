@@ -29,9 +29,9 @@ function ok<T>(data: T) {
   return { status: "ok" as const, data };
 }
 
-/** A guideline of `app`, or a global one with a null `workspaceId`. */
+/** A guideline of `app`, or a global one with a null `workspaceId`, not yet rated. */
 function guideline(id: number, kind: GuidelineKind, body: string, workspaceId: WorkspaceId | null = app.id): Guideline {
-  return { id, workspaceId, kind, body, createdAt: 1700000000, updatedAt: 1700000000 };
+  return { id, workspaceId, kind, effect: "unrated", body, createdAt: 1700000000, updatedAt: 1700000000 };
 }
 
 /** Renders the guidelines of `scope`, `app` unless given, which the server lists as `entries`. */
@@ -114,6 +114,23 @@ describe("Guidelines", () => {
     expect(within(items[1]).getByRole("button", { name: "Edit rule 1" })).toBeInTheDocument();
     expect(within(items[3]).getByRole("button", { name: "Delete memory 1" })).toBeInTheDocument();
     expect(within(section).getByText(/change them in Settings > AI guidelines/)).toBeInTheDocument();
+  });
+
+  it("shows the effect agents rated a memory with, and that one rated harmful no longer reaches them", async () => {
+    const section = renderGuidelines([
+      { ...guideline(1, "memory", "Rebase onto main before every push."), effect: "harmful" },
+      guideline(2, "memory", "The CI only typechecks."),
+    ]);
+    await unfold(section);
+
+    const [harmful, unrated] = within(section).getAllByRole("listitem");
+    expect(harmful).toHaveAttribute("aria-label", "Memory 1");
+    expect(within(harmful).getByText("Harmful")).toBeInTheDocument();
+    expect(within(harmful).getByText("Agents no longer get it with their tasks.")).toBeInTheDocument();
+    expect(unrated).toHaveAttribute("aria-label", "Memory 2");
+    expect(unrated).toHaveTextContent("The CI only typechecks.");
+    expect(within(unrated).queryByText(/^(Helped|No effect|Harmful)$/)).not.toBeInTheDocument();
+    expect(within(unrated).queryByText(/no longer get it/)).not.toBeInTheDocument();
   });
 
   it("says what guidelines are for while there are none and adds one of the chosen kind", async () => {

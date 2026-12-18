@@ -1,5 +1,6 @@
 import {
   infiniteQueryOptions,
+  skipToken,
   useInfiniteQuery,
   useMutation,
   useQuery,
@@ -13,6 +14,7 @@ import {
   type ChatChannel,
   type ChatChannelEdit,
   type ChatChannelId,
+  type ChatFormAnswer,
   type ChatMessage,
   type ChatMessageId,
   type ChatPlace,
@@ -21,17 +23,19 @@ import {
   type ChatThreadFilter,
   type ChatThreadId,
   type ChatView,
-  type NewChatThread,
 } from "@/lib/bindings";
 import { platform } from "@/platform";
 import { unwrap } from "./command";
 import { queryKeys } from "./keys";
 
-function chatOptions(place: ChatPlace) {
+function chatOptions(place: ChatPlace | null) {
   const initialPageParam: ChatMessageId | null = null;
   return infiniteQueryOptions({
     queryKey: queryKeys.chatMessages(place),
-    queryFn: ({ pageParam }: { pageParam: ChatMessageId | null }) => unwrap(commands.listChat(place, pageParam)),
+    queryFn:
+      place === null
+        ? skipToken
+        : ({ pageParam }: { pageParam: ChatMessageId | null }) => unwrap(commands.listChat(place, pageParam)),
     initialPageParam,
     getNextPageParam: (page) => (page.hasEarlier ? (page.messages[0]?.id ?? null) : null),
     // Reuse the prefetched page on entry. Chat changes and reconnects still invalidate it.
@@ -41,9 +45,10 @@ function chatOptions(place: ChatPlace) {
 
 /**
  * The messages of a channel or thread of the chat with the agent connected over MCP: pages, the
- * latest first, refetched on chat-changed events (see `useServerEvents`).
+ * latest first, refetched on chat-changed events (see `useServerEvents`). Nothing is read without
+ * a place (`null`), as for a lane whose task has no thread.
  */
-export function useChat(place: ChatPlace) {
+export function useChat(place: ChatPlace | null) {
   return useInfiniteQuery(chatOptions(place));
 }
 
@@ -263,14 +268,6 @@ export function useDeleteChatMessage() {
   });
 }
 
-export function useCreateChatThread() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (thread: NewChatThread) => unwrap(commands.createChatThread(thread)),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.chat }),
-  });
-}
-
 /** Retitles a thread, links or unlinks its task, or opens or closes it. */
 export function useUpdateChatThread() {
   const queryClient = useQueryClient();
@@ -294,6 +291,32 @@ export function useChooseChatAction() {
   return useMutation({
     mutationFn: ({ messageId, key, clientId }: { messageId: ChatMessageId; key: string; clientId: string }) =>
       unwrap(commands.chooseChatAction(messageId, key, clientId)),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.chat }),
+  });
+}
+
+/**
+ * Saves the answers given so far on the form of the agent's message as its draft, replacing the earlier one, so
+ * every device opens the form with them.
+ */
+export function useSaveChatFormDraft() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ messageId, answers }: { messageId: ChatMessageId; answers: ChatFormAnswer[] }) =>
+      unwrap(commands.saveChatFormDraft(messageId, answers)),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.chat }),
+  });
+}
+
+/**
+ * Submits an answer to every item of the form on the agent's message, which the agent receives as the person's
+ * message; `clientId` names the submission, so a retry stores it once.
+ */
+export function useSubmitChatForm() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ messageId, answers, clientId }: { messageId: ChatMessageId; answers: ChatFormAnswer[]; clientId: string }) =>
+      unwrap(commands.submitChatForm(messageId, answers, clientId)),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.chat }),
   });
 }

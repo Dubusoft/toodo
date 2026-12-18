@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 
 import { isRecord } from "./guards.ts";
-import type { ToodoTask } from "./autopilot.ts";
+import { OWNER_REF_INVALID, ownerMessageWhy, type OwnerRefMessage, ownerRefTarget, type ToodoTask } from "./autopilot.ts";
 
 /**
  * The toodo-server clients. ToodoClient reads for autopilot: `list_tasks`, `get_task` and `list_guidelines` over `POST <url>/api/rpc/<command>` with
@@ -23,12 +23,15 @@ export const TOODO_READ_ATTEMPTS = 2;
 export const TOODO_RETRY_DELAY_MS = 500;
 /** list_tasks takes at most this many ids per call. */
 export const TOODO_MAX_IDS = 500;
+/** list_tasks returns at most this many tasks per page (its `limit`, highest ids first). */
+export const TOODO_PAGE_SIZE = 500;
 
 export type ToodoClientConfig = { readonly url: string; readonly tokenFile: string };
 export type ToodoFetch = (url: string, init: RequestInit) => Promise<Response>;
 
 /** The read commands of toodo-server's `/api/rpc` that ToodoClient sends (all in toodo's read-only device scope). */
-export type ToodoReadCommand = "list_tasks" | "get_task" | "list_guidelines" | "get_workspace" | "list_task_relations";
+export type ToodoReadCommand =
+  | "list_tasks" | "get_task" | "list_guidelines" | "get_workspace" | "list_task_relations" | "get_chat_message" | "list_chat";
 
 export class ToodoUnreadable extends Error {
   constructor(message: string, readonly status?: number) {
@@ -79,6 +82,8 @@ const toTask = (raw: unknown): ToodoTask => {
   if (milestones !== null && !isRecord(milestones)) return bad(`unreadable milestones (#${id})`);
   const pausedAt = milestones?.pausedAt ?? null;
   if (pausedAt !== null && typeof pausedAt !== "number") return bad(`unreadable milestones.pausedAt (#${id})`);
+  const completedAt = milestones?.completedAt ?? null;
+  if (completedAt !== null && typeof completedAt !== "number") return bad(`unreadable milestones.completedAt (#${id})`);
   const notes = raw.notes ?? [];
   if (!Array.isArray(notes) || !notes.every((n) => isRecord(n) && typeof n.kind === "string" && typeof n.body === "string" && typeof n.at === "number")) return bad(`unreadable notes (#${id})`);
   const waitSet = (notes as { kind: string; body: string; at: number }[]).filter((n) => n.kind === "progress" && WAIT_SET_NOTE.test(n.body)).map((n) => n.at);
@@ -90,6 +95,8 @@ const toTask = (raw: unknown): ToodoTask => {
     })),
     wait: wait === null ? null : { until: (wait as { until: number }).until, status: (wait as { status: string }).status },
     autopilot, dueDate, pausedAt, waitSetAt: waitSet.length ? Math.max(...waitSet) : null,
+    ...(completedAt !== null ? { completedAt } : {}),
+    ...(notes.length > 0 ? { notes: (notes as Record<string, unknown>[]).map((n) => ({ kind: n.kind as string, body: n.body as string })) } : {}),
   };
 };
 
@@ -132,10 +139,14 @@ const toTasks = (reply: readonly unknown[], log: (line: string) => void): ToodoT
 };
 
 /** A workspace guideline as `list_guidelines` returns it: a `rule` agents follow or a `memory` recorded for the workspace. */
+export type GuidelineEffect = "unrated" | "helped" | "no_effect" | "harmful";
+
 export type ToodoGuideline = {
   readonly id: number;
   readonly workspaceId: number;
   readonly kind: "rule" | "memory";
+  /** How the memory worked out; a server that predates effects reads as `unrated`. */
+  readonly effect: GuidelineEffect;
   /** Markdown. */
   readonly body: string;
   /** Seconds since the epoch. */
@@ -147,9 +158,19 @@ const toGuideline = (raw: unknown): ToodoGuideline => {
   if (!isRecord(raw) || !isId(raw.id)) return bad("no id");
   if (!isId(raw.workspaceId)) return bad(`no workspaceId (${raw.id})`);
   if (raw.kind !== "rule" && raw.kind !== "memory") return bad(`kind ${JSON.stringify(raw.kind)} (${raw.id})`);
+  const effect = raw.effect ?? "unrated";
+  if (effect !== "unrated" && effect !== "helped" && effect !== "no_effect" && effect !== "harmful") return bad(`effect ${JSON.stringify(effect)} (${raw.id})`);
   if (typeof raw.body !== "string") return bad(`no body (${raw.id})`);
   if (typeof raw.updatedAt !== "number") return bad(`no updatedAt (${raw.id})`);
-  return { id: raw.id, workspaceId: raw.workspaceId, kind: raw.kind, body: raw.body, updatedAt: raw.updatedAt };
+  return { id: raw.id, workspaceId: raw.workspaceId, kind: raw.kind, effect, body: raw.body, updatedAt: raw.updatedAt };
+};
+
+/** A chat message of `get_chat_message` or `list_chat`, as an owner ref check reads it. */
+const toChatMessage = (raw: unknown, command: ToodoReadCommand): OwnerRefMessage => {
+  if (!isRecord(raw) || !isId(raw.id) || !isId(raw.channelId) || !(raw.threadId === null || raw.threadId === undefined || isId(raw.threadId)) || typeof raw.author !== "string") {
+    throw new ToodoUnreadable(`toodo-server ${command} returned an unreadable chat message`);
+  }
+  return { id: raw.id, channelId: raw.channelId, threadId: (raw.threadId as number | null | undefined) ?? null, author: raw.author };
 };
 
 export class ToodoClient {
@@ -197,7 +218,11 @@ export class ToodoClient {
         if (!last) { await this.sleep(TOODO_RETRY_DELAY_MS); continue; }
         throw new ToodoUnreadable(`toodo-server ${command} at ${url} failed${tried}: ${e instanceof Error ? e.message : String(e)}`);
       }
-      if (allow404 && response.status === 404) return undefined;
+      // An older toodo-server answers an unknown command 404 as well; that is no missing record.
+      if (allow404 && response.status === 404 && !text.includes(`"unknownCommand"`)) return undefined;
+      if (response.status === 404 && text.includes(`"unknownCommand"`)) {
+        throw new ToodoUnreadable(`toodo-server does not know ${command}; update it with \`toodo update\``, 404);
+      }
       if (!last && (response.status === 429 || response.status >= 500)) { await this.sleep(TOODO_RETRY_DELAY_MS); continue; }
       if (response.status !== 200) throw new ToodoUnreadable(`toodo-server ${command} answered HTTP ${response.status}${response.status === 401 ? " (the token was refused)" : ""}${tried}`, response.status);
       try { return JSON.parse(text) as unknown; } catch { throw new ToodoUnreadable(`toodo-server ${command} answered non-JSON`); }
@@ -234,6 +259,23 @@ export class ToodoClient {
     return toTasks(reply, this.log).filter((t) => t.autopilot);
   }
 
+  /**
+   * Every task with one of `statuses`, of one workspace or of all, read in pages of TOODO_PAGE_SIZE: toodo-server answers
+   * the highest ids first, and each next page asks for the ids below the lowest one read, until a page comes back short.
+   */
+  async tasksWhere(filter: { readonly workspaceId?: number; readonly statuses: readonly ToodoTask["status"][] }): Promise<ToodoTask[]> {
+    const out: ToodoTask[] = [];
+    let before: number | undefined;
+    for (;;) {
+      const reply = await this.call("list_tasks", { filter: { ...filter, limit: TOODO_PAGE_SIZE, ...(before !== undefined ? { before } : {}) } });
+      if (!Array.isArray(reply)) throw new ToodoUnreadable("toodo-server list_tasks did not answer a task list");
+      out.push(...toTasks(reply, this.log));
+      const ids = reply.map((raw) => (isRecord(raw) ? raw.id : undefined)).filter(isId);
+      if (reply.length < TOODO_PAGE_SIZE || ids.length === 0) return out;
+      before = Math.min(...ids);
+    }
+  }
+
   /** One task, or undefined when toodo-server has no such task (missing or archived). */
   async task(id: number): Promise<ToodoTask | undefined> {
     const reply = await this.call("get_task", { id }, true);
@@ -244,6 +286,47 @@ export class ToodoClient {
   async taskMoves(id: number): Promise<ToodoTaskMoves | undefined> {
     const reply = await this.call("get_task", { id }, true);
     return reply === undefined ? undefined : toTaskMoves(reply);
+  }
+
+  /**
+   * Why each checkable owner ref among `refs` (autopilot.ts ownerRefTarget) names no owner's chat message, by ref; refs
+   * that check out or cannot be checked are left out, and nothing is read when none is checkable. One `get_chat_message`
+   * per distinct message (404: it does not exist) and one walk of `list_chat` pages per distinct thread, until an owner
+   * (author `user`) message or the thread's first page (404: the thread does not exist).
+   */
+  async ownerRefFailures(refs: readonly string[]): Promise<Map<string, string>> {
+    const messages = new Map<number, Promise<OwnerRefMessage | null>>();
+    const threads = new Map<number, Promise<boolean | null>>();
+    const message = (id: number) => messages.get(id) ?? messages.set(id, this.call("get_chat_message", { id }, true)
+      .then((reply) => (reply === undefined ? null : toChatMessage(reply, "get_chat_message")))).get(id)!;
+    const thread = (id: number) => threads.get(id) ?? threads.set(id, this.threadHasOwnerMessage(id)).get(id)!;
+    const failures = new Map<string, string>();
+    await Promise.all([...new Set(refs)].map(async (ref) => {
+      const target = ownerRefTarget(ref);
+      if (target === undefined) return;
+      let why: string | undefined;
+      if (target.kind === "invalid") why = OWNER_REF_INVALID;
+      else if (target.kind === "message") why = ownerMessageWhy(target, await message(target.message));
+      else {
+        const found = await thread(target.thread);
+        why = found === null ? `thread ${target.thread} does not exist` : found ? undefined : `thread ${target.thread} has no owner message`;
+      }
+      if (why !== undefined) failures.set(ref, why);
+    }));
+    return failures;
+  }
+
+  /** Whether thread `id` holds a message of the owner (author `user`); null when toodo-server has no such thread. */
+  private async threadHasOwnerMessage(id: number): Promise<boolean | null> {
+    for (let before: number | undefined; ;) {
+      const reply = await this.call("list_chat", { place: { thread: id }, ...(before !== undefined ? { before } : {}) }, true);
+      if (reply === undefined) return null;
+      if (!isRecord(reply) || !Array.isArray(reply.messages)) throw new ToodoUnreadable("toodo-server list_chat did not answer a chat page");
+      const page = reply.messages.map((raw) => toChatMessage(raw, "list_chat"));
+      if (page.some((m) => m.author === "user")) return true;
+      if (reply.hasEarlier !== true || page.length === 0) return false;
+      before = Math.min(...page.map((m) => m.id));
+    }
   }
 
   /** The guidelines (rules and memories) of one workspace, for the autopilot contract's snapshot. */
@@ -262,10 +345,10 @@ export class ToodoClient {
   }
 
   /**
-   * A workspace's `repository` and `machine` (the Dori runner it lives on, `local` for toodo-server's host), each null
-   * when unset; undefined when toodo-server has no such workspace.
+   * A workspace's `name`, `repository` and `machine` (the Dori runner it lives on, `local` for toodo-server's host), each
+   * null when unset; undefined when toodo-server has no such workspace.
    */
-  async workspace(workspaceId: number): Promise<{ readonly repository: string | null; readonly machine: string | null } | undefined> {
+  async workspace(workspaceId: number): Promise<{ readonly name: string | null; readonly repository: string | null; readonly machine: string | null } | undefined> {
     const reply = await this.call("get_workspace", { id: workspaceId }, true);
     if (reply === undefined) return undefined;
     const text = (key: string): string | null => {
@@ -273,7 +356,7 @@ export class ToodoClient {
       if (value !== null && typeof value !== "string") throw new ToodoUnreadable(`toodo-server get_workspace returned workspace ${workspaceId} with an unreadable ${key}`);
       return value;
     };
-    return { repository: text("repository"), machine: text("machine") };
+    return { name: text("name"), repository: text("repository"), machine: text("machine") };
   }
 }
 
@@ -343,6 +426,30 @@ export const toAttachment = (raw: unknown): ToodoAttachment | undefined =>
     : undefined;
 
 /**
+ * Which newer tool arguments toodo-server's MCP advertises (`tools/list`): `reply_in_chat` `effect_key`, `update_thread`
+ * `status_line`, and `ids` on both `take_pending` and `take_deleted_chat`. A conversation lane needs all three.
+ */
+export type ToodoCapabilities = { readonly effectKey: boolean; readonly statusLine: boolean; readonly takeIds: boolean };
+
+const NO_CAPABILITIES: ToodoCapabilities = { effectKey: false, statusLine: false, takeIds: false };
+
+/**
+ * The last probe's answer per server URL, shared by every ToodoMcp of this process (callers build one per pass). A
+ * probe of another URL drops the others (the writer URL changed); a refused `unknown field` call drops its URL; a
+ * failed probe is not kept, so the next asks again.
+ */
+const capabilityCache = new Map<string, ToodoCapabilities>();
+
+/** Forgets every cached probe (tests). */
+export const resetToodoCapabilities = (): void => { capabilityCache.clear(); };
+
+const argumentsOf = (tools: unknown, name: string): readonly string[] => {
+  const tool = Array.isArray(tools) ? tools.find((t) => isRecord(t) && t.name === name) : undefined;
+  const schema = isRecord(tool) && isRecord(tool.inputSchema) ? tool.inputSchema : undefined;
+  return schema && isRecord(schema.properties) ? Object.keys(schema.properties) : [];
+};
+
+/**
  * One stateless JSON-RPC `tools/call` to toodo-server's MCP endpoint (`POST <url>/mcp`) with the bearer token read from
  * `tokenFile` on every call. That is the server's `mcp-token`: `/mcp` refuses the web token, and `/api` refuses the MCP
  * token. The tool's JSON text is returned parsed; anything else (no answer, a non-200, a JSON-RPC error, a tool error
@@ -407,7 +514,8 @@ export class ToodoMcp {
     return new Uint8Array(await response.arrayBuffer());
   }
 
-  async call(name: string, args: Record<string, unknown>): Promise<unknown> {
+  /** One JSON-RPC request to `/mcp` (`what` names it in errors); the reply object, or ToodoWriteFailed. */
+  private async rpc(what: string, method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
     const url = this.url("/mcp");
     const token = this.token();
     let response: Response;
@@ -416,26 +524,64 @@ export class ToodoMcp {
       response = await this.fetch(url, {
         method: "POST",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: ++this.requestId, method: "tools/call", params: { name, arguments: args } }),
+        body: JSON.stringify({ jsonrpc: "2.0", id: ++this.requestId, method, params }),
         signal: AbortSignal.timeout(this.timeoutMs),
       });
       text = await response.text();
     } catch (e) {
-      throw new ToodoWriteFailed(`toodo-server ${name} at ${url} failed: ${e instanceof Error ? e.message : String(e)}`);
+      throw new ToodoWriteFailed(`toodo-server ${what} at ${url} failed: ${e instanceof Error ? e.message : String(e)}`);
     }
-    if (response.status !== 200) throw new ToodoWriteFailed(`toodo-server ${name} answered HTTP ${response.status}${response.status === 401 ? " (the token was refused)" : ""}`);
+    if (response.status !== 200) throw new ToodoWriteFailed(`toodo-server ${what} answered HTTP ${response.status}${response.status === 401 ? " (the token was refused)" : ""}`);
     let reply: unknown;
-    try { reply = JSON.parse(text); } catch { throw new ToodoWriteFailed(`toodo-server ${name} answered non-JSON`); }
-    if (!isRecord(reply)) throw new ToodoWriteFailed(`toodo-server ${name} answered no JSON-RPC reply`);
+    try { reply = JSON.parse(text); } catch { throw new ToodoWriteFailed(`toodo-server ${what} answered non-JSON`); }
+    if (!isRecord(reply)) throw new ToodoWriteFailed(`toodo-server ${what} answered no JSON-RPC reply`);
     if (isRecord(reply.error)) {
       const unknownTool = reply.error.code === -32602 && reply.error.message === "tool not found";
-      throw new ToodoWriteFailed(`toodo-server ${name} failed: ${String(reply.error.message)}`, unknownTool ? TOODO_TOOL_NOT_FOUND : undefined);
+      throw new ToodoWriteFailed(`toodo-server ${what} failed: ${String(reply.error.message)}`, unknownTool ? TOODO_TOOL_NOT_FOUND : undefined);
+    }
+    return reply;
+  }
+
+  /**
+   * What the server's tools take (MCP `tools/list`, read-only), cached per server URL (`capabilityCache`). A failed probe
+   * answers every capability false and is asked again next time.
+   */
+  async capabilities(): Promise<ToodoCapabilities> {
+    const url = this.url("/mcp");
+    const cached = capabilityCache.get(url);
+    if (cached) return cached;
+    for (const other of [...capabilityCache.keys()]) if (other !== url) capabilityCache.delete(other);
+    let tools: unknown;
+    try {
+      const result = (await this.rpc("tools/list", "tools/list", {})).result;
+      tools = isRecord(result) ? result.tools : undefined;
+    } catch (e) {
+      if (!(e instanceof ToodoWriteFailed)) throw e;
+      return NO_CAPABILITIES;
+    }
+    if (!Array.isArray(tools)) return NO_CAPABILITIES;
+    const found: ToodoCapabilities = {
+      effectKey: argumentsOf(tools, "reply_in_chat").includes("effect_key"),
+      statusLine: argumentsOf(tools, "update_thread").includes("status_line"),
+      takeIds: argumentsOf(tools, "take_pending").includes("ids") && argumentsOf(tools, "take_deleted_chat").includes("ids"),
+    };
+    capabilityCache.set(url, found);
+    return found;
+  }
+
+  async call(name: string, args: Record<string, unknown>): Promise<unknown> {
+    let reply: Record<string, unknown>;
+    try { reply = await this.rpc(name, "tools/call", { name, arguments: args }); } catch (e) {
+      // The server no longer takes an argument the probe said it did (a downgrade): probe again before the next use.
+      if (e instanceof ToodoWriteFailed && /unknown field/.test(e.message)) capabilityCache.delete(this.url("/mcp"));
+      throw e;
     }
     const result = reply.result;
     const content = isRecord(result) && Array.isArray(result.content) ? result.content[0] : undefined;
     const body = isRecord(content) && typeof content.text === "string" ? content.text : undefined;
     if (!isRecord(result) || body === undefined) throw new ToodoWriteFailed(`toodo-server ${name} answered no tool result`);
     if (result.isError === true) {
+      if (/unknown field/.test(body)) capabilityCache.delete(this.url("/mcp"));
       const error = isRecord(result.structuredContent) && isRecord(result.structuredContent.error) ? result.structuredContent.error : undefined;
       throw new ToodoWriteFailed(`toodo-server refused ${name}: ${body}`, typeof error?.code === "string" ? error.code : undefined);
     }

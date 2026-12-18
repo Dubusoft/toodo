@@ -1,49 +1,37 @@
-import { useMessages } from "@/lib/i18n";
-import { useContext } from "react";
+import { useContext, useEffect } from "react";
 import { taskName } from "@/components/chat/composer";
-import { ShowThreadInChat } from "@/components/chat/conversation";
-import { ThreadStatusBadge } from "@/components/chat/place-list";
-import { useDoriConnected } from "@/components/dori-config-panel";
-import { DetailField } from "@/components/task-common";
-import type { Task } from "@/lib/bindings";
-import { useChatChannels, useChatThreads } from "@/lib/queries";
+import { Conversation, MentionInChat, type MessageJump } from "@/components/chat/conversation";
+import type { ChatThread, TaskId } from "@/lib/bindings";
+import { useTasks } from "@/lib/queries";
+import { finishedThread } from "@/lib/task-chats";
+import { showChat } from "@/web/activity";
 
 /**
- * The chat thread that follows the task, listed with its channel, status and unread count; its name opens
- * the chat with that thread selected. A task has one thread, which the agent opens (or the chat, when the
- * task is opened there); left out while the task has none. Shown only while Dori is connected, like the chat itself.
+ * A task's reports and decisions in its lane area: the task's chat thread, where Dori posts the lane's reports and the
+ * decisions and requests it waits on, with their answer buttons, and where the owner asks and answers, as the chat
+ * shows a thread (`Conversation`) and marking what it shows read. A finished task's thread is read only, unless it
+ * still waits on an answer, which the owner must be able to give, and offers to follow the task up in a channel
+ * instead (`MentionInChat`); a closed thread is read only too. While it
+ * shows it tells the server so (`showChat`), which then sends this device no notification of a message there.
  */
-export function TaskThreads({ task }: { task: Task }) {
-  const m = useMessages();
-  const doriConnected = useDoriConnected();
-  const threads = useChatThreads({ taskId: task.id });
-  const channels = useChatChannels();
-  const showThread = useContext(ShowThreadInChat);
-  const list = threads.data ?? [];
-  const channelName = (id: number) => channels.data?.find((channel) => channel.id === id)?.name ?? String(id);
-  if (doriConnected !== true || list.length === 0) return null;
-  const name = taskName(task);
-
+export function TaskThread({ task: id, thread, jump }: { task: TaskId; thread: ChatThread; jump: MessageJump | null }) {
+  const task = useTasks([id]).data?.find((candidate) => candidate.id === id);
+  const mentionInChat = useContext(MentionInChat);
+  useEffect(() => {
+    showChat({ channel: thread.channelId, thread: thread.id });
+    return () => showChat(null);
+  }, [thread.channelId, thread.id]);
+  const finished = finishedThread(task, thread);
   return (
-    <DetailField label={m.details.threads.count(list.length)}>
-      <ul aria-label={m.details.threads.ofTask(task.id)} className="flex flex-col gap-1">
-        {list.map((thread) => (
-          <li key={thread.id} className="flex min-w-0 items-center gap-1.5">
-            <button
-              type="button"
-              className="min-w-0 truncate text-left text-sm hover:underline"
-              onClick={() => showThread?.(thread)}
-            >
-              {name}
-            </button>
-            <span className="shrink-0 text-muted-foreground">{`#${channelName(thread.channelId)}`}</span>
-            <ThreadStatusBadge status={thread.status} />
-            {thread.unread > 0 && (
-              <span className="shrink-0 font-medium text-primary">{m.details.threads.unread(thread.unread)}</span>
-            )}
-          </li>
-        ))}
-      </ul>
-    </DetailField>
+    <div className="flex min-h-0 flex-1 flex-col">
+      <Conversation
+        key={thread.id}
+        place={{ thread: thread.id }}
+        label={task === undefined ? thread.title : taskName(task)}
+        open={thread.status === "open" && !finished}
+        jump={jump}
+        onMention={finished && mentionInChat !== null ? (channel) => mentionInChat(id, channel) : undefined}
+      />
+    </div>
   );
 }

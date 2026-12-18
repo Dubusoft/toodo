@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { loadEnvFile, parseEnvFile } from "../src/credentials.ts";
+import { envFileNames, loadEnvFile, parseEnvFile } from "../src/credentials.ts";
 import { withState } from "./fakes.ts";
 
 const SECRET = "file-secret-value";
@@ -25,5 +25,16 @@ test("loadEnvFile sets every entry over the inherited value and sets nothing wit
     const untouched: Record<string, string | undefined> = { PATH: "/bin" };
     expect(loadEnvFile(untouched, join(state.dir, "missing"))).toEqual([]);
     expect(untouched).toEqual({ PATH: "/bin" });
+  } finally { state.done(); }
+});
+
+test("envFileNames lists the entry names in file order without their values, and none without a file", () => {
+  const state = withState();
+  try {
+    homeWithEnv(state.dir, `DORI_EXAMPLE_TOKEN=${SECRET}\nexport GH_TOKEN="gh value"\n`);
+    const names = envFileNames(join(state.dir, ".dori", "env"));
+    expect(names).toEqual(["DORI_EXAMPLE_TOKEN", "GH_TOKEN"]);
+    expect(names.join(" ")).not.toContain(SECRET);
+    expect(envFileNames(join(state.dir, "missing"))).toEqual([]);
   } finally { state.done(); }
 });

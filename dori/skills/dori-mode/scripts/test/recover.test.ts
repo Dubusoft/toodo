@@ -12,9 +12,11 @@ import { type Lane, Registry } from "../src/registry.ts";
 import { type LaneOps, LaneOpsError } from "../src/lane-ops.ts";
 import type { StartupVerdict, TurnEvidence } from "../src/runner/protocol.ts";
 import { depsFor, fakeClock, newWorld, sent, withState, withSqliteStore, type World } from "./fakes.ts";
+import { serveToodo, toodoTunables } from "./support/toodo-server.ts";
 import { tryStateLock } from "../src/state-lock.ts";
 import { openOperations, plan, settleOperation } from "../src/operations.ts";
 import { eventClass } from "../src/event-policy.ts";
+import { sandboxNoticeText } from "../src/owner-post.ts";
 
 type Deps = ReturnType<typeof depsFor>;
 
@@ -77,6 +79,22 @@ const fixture = async () => {
 const opsOf = (world: World, ...names: string[]) => world.ops.filter((e) => names.includes(e.op));
 const SKIP = "SANDBOX_SKIPPED recover-lane: relaunch of a lane recorded without a sandbox";
 
+test.each([
+  ["has the feature", [true, true], true],
+  ["loses the feature before dispatch", [true, false], false],
+  ["lacks the feature", [false], false],
+] as const)("a conversation lane recovered in place on a runner that %s keeps its mode", async (_name, answers, onRunner) => {
+  const { deps, lane, world } = await fixture();
+  await deps.registry.patch(lane.key, { conversation: "c" });
+  const live = [...answers];
+  expect((await recoverLanes({ ...deps, ops: { ...deps.ops, laneAnswerSupported: async () => live.shift() ?? false } }, lane.key))[0]).toStartWith("LANE_RECOVERED");
+  const sent = opsOf(world, "recover")[0]?.args as { opts: { briefText: string; conversation?: string } };
+  expect(sent.opts.conversation).toBe(onRunner ? "c" : undefined);
+  expect(sent.opts.briefText.includes("Read <runnerDir>/lane-skill.md to the end")).toBe(onRunner);
+  expect(sent.opts.briefText.includes("Read the lane skill below to the end")).toBe(!onRunner);
+  expect((await deps.registry.read(lane.key))?.conversation).toBe("c");
+});
+
 test.each(["recover", "start"])("a timed-out %s proposal is retired by its failed result so the next sweep retries", async (kind) => {
   const { deps, lane, clock, world } = await fixture();
   const active = { id: "00000000-0000-4000-8000-000000000001", requiredReport: false };
@@ -129,7 +147,7 @@ test.each(["autoClose: lead\nissue: changed/repo#2", "autoClose: invalid\nissue:
   const existing = { ...lane, runner: "local", autoClose: "machine" as const, ghIssue: "a/b#1", fileRun: { id: "00000000-0000-4000-8000-0000000000aa", requiredReport: true } };
   await deps.registry.write(existing);
   await Bun.write(lane.brief, `${body}\ndeliverable: none`);
-  const result = await launchLane(deps, { key: lane.key, title: lane.title, brief: lane.brief, done: lane.done, cwd: lane.cwd }, existing);
+  const result = await launchLane(deps, { kind: "relaunch", key: lane.key, title: lane.title, brief: lane.brief, done: lane.done, cwd: lane.cwd }, existing);
   expect(result.lane).toMatchObject({ autoClose: "machine", ghIssue: "a/b#1", fileRun: { requiredReport: true } });
   expect(await Bun.file(lane.brief).text()).toContain("- autoClose: machine.");
 });
@@ -141,7 +159,8 @@ test("recovers a missing pane through its runner with persisted attempt and orig
   expect(control.attempted).toBe(1);
   expect(opsOf(world, "recover", "start", "close").map((e) => e.op)).toEqual(["recover"]);
   expect(await deps.registry.read(lane.key)).toMatchObject({ pane: "new:p1", tab: "new:t1", model: lane.model, brief: lane.brief, cwd: lane.cwd, openedAt: lane.openedAt, recoveryAttempts: 1, lastRecoveryAt: 0 });
-  expect(world.calls.filter((call) => call[0] === "notify")).toHaveLength(1);
+  // A recovery is a lead event only: nothing is posted to the owner's thread for it.
+  expect(world.calls.filter((call) => call[0] === "notify")).toEqual([]);
 });
 
 test("a lane its runner does not know is started again from its brief", async () => {
@@ -254,9 +273,9 @@ test.each([
   expect(opsOf(world, "recover", "start", "close").map((e) => e.op)).toEqual(["close", "start"]);
   expect(opsOf(world, "start")[0]?.args).toMatchObject({ model: "provider/expected" });
   expect(world.panes.some((p) => p.pane_id === "old:p1")).toBe(false);
-  // The unsandboxed relaunch's sandbox notice, then LANE_RECOVERED.
+  // The unsandboxed relaunch's fixed sandbox notice is the only post; LANE_RECOVERED stays a lead event.
   expect(events.at(-1)).toBe(SKIP);
-  expect(world.calls.filter((call) => call[0] === "notify").map((call) => call[2])).toEqual([`[sandbox] ${SKIP}`, "LANE_RECOVERED recover-lane new:p1 " + reason]);
+  expect(world.calls.filter((call) => call[0] === "notify").map((call) => call[2])).toEqual([sandboxNoticeText("unsandboxed", deps.config.ownerLanguage)]);
 });
 
 /** The lane's pane with only its shell left: hc names no agent, process-info shows no omo. */
@@ -534,7 +553,7 @@ test.each([false, true])("a relaunch from the brief records the model its runner
   const { deps, lane } = await fixture();
   const existing = { ...lane, runner: "local", fileRun: { id: "00000000-0000-4000-8000-0000000000ab", requiredReport: false } };
   await deps.registry.write(existing);
-  const result = await launchLane({ ...deps, ops: pinnedOps(deps, early) }, { key: lane.key, title: lane.title, brief: lane.brief, done: lane.done, cwd: lane.cwd, model: "provider/expected" }, existing);
+  const result = await launchLane({ ...deps, ops: pinnedOps(deps, early) }, { kind: "relaunch", key: lane.key, title: lane.title, brief: lane.brief, done: lane.done, cwd: lane.cwd, model: "provider/expected" }, existing);
   expect(result.lane.model).toBe("provider/pinned");
   expect((await deps.registry.read(lane.key))?.model).toBe("provider/pinned");
 });
@@ -556,7 +575,7 @@ test.each([
   const notices = world.calls.filter((call) => call[0] === "notify");
   expect(notices).toHaveLength(1);
   expect(notices[0]?.[1]).toBe("chat:1");
-  expect(notices[0]?.[2]).toStartWith(`[sandbox] ${event.split(": ")[1]}`);
+  expect(notices[0]?.[2]).toBe(sandboxNoticeText("refused", deps.config.ownerLanguage));
 });
 
 test("item 7: a resume that does not start falls back to the brief on the next attempt", async () => {
@@ -752,4 +771,24 @@ test("a lane the runner cannot observe has no turn to read and gets no recovery 
   expect(await recoverLanes({ ...deps, ops })).toEqual([]);
   expect(await recoverLanes({ ...deps, ops })).toEqual([]);
   expect(opsOf(world, "turn")).toHaveLength(1);
+});
+
+test.each([
+  ["a task lane", { task: 42 }],
+  ["a review lane serving a task", { review: true as const, parentTask: 51 }],
+])("%s its runner does not know starts again from its record, with Toodo never asked", async (_name, fields) => {
+  const { deps, lane, world } = await fixture();
+  const toodo = serveToodo([], {});
+  try {
+    await deps.registry.patch(lane.key, { runner: "local", ...fields });
+    const ops: LaneOps = { ...deps.ops, recover: async () => { throw new LaneOpsError("LANE_OP_FAILED", "local", "lane.recover RUNNER_LANE_UNKNOWN recover-lane"); } };
+    const tunables = toodoTunables(deps.tunables, toodo.port, join(state.dir, "toodo-token"));
+    expect((await recoverLanes({ ...deps, ops, tunables }, lane.key))[0]).toStartWith("LANE_RECOVERED");
+    const sent = opsOf(world, "start")[0]?.args as Record<string, unknown> | undefined;
+    expect(sent?.key).toBe(lane.key);
+    expect(sent?.review).toBe("review" in fields ? true : undefined);
+    expect(await deps.registry.read(lane.key)).toMatchObject(fields);
+    // Nothing reads the task to render a brief, and nothing starts or creates one: the record is the brief's source.
+    expect(toodo.commands.filter((c) => !c.startsWith("mcp:") || /^mcp:(start|create)_task$/.test(c))).toEqual([]);
+  } finally { toodo.stop(); }
 });

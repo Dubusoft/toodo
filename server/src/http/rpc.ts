@@ -23,6 +23,7 @@ import { ArgumentError, bool, i64, optional, required, string, struct, u32, vec,
 import {
   criterionInput,
   estimate,
+  guidelineEffect,
   guidelineKind,
   reportFormat,
   reviewPeriodKind,
@@ -43,8 +44,8 @@ type Name = keyof Commands;
 
 /** What a parameter takes, as the Rust command's `Deserialize` reads it: `int` (an i64
  * newtype or number), `bool`, `string`, `ints` and `strings` (sequences), `object:<Type>` (a
- * struct read by its decoder in `STRUCTS`), or `enum:<a>|<b>`; `?` after it makes it an
- * `Option`. */
+ * struct read by its decoder in `STRUCTS`), `objects:<Type>` (a sequence of them), or
+ * `enum:<a>|<b>`; `?` after it makes it an `Option`. */
 type Param = { readonly key: string; readonly kind: string; readonly detail: string; readonly optional: boolean };
 
 type Entry = {
@@ -92,6 +93,7 @@ export const READ_COMMANDS: ReadonlySet<string> = new Set([
   "list_workspaces",
   "get_workspace",
   "list_tasks",
+  "search_tasks",
   "list_task_relations",
   "get_task",
   "list_task_attachments",
@@ -134,9 +136,10 @@ function chatChanged<T>(s: Services, result: T): T {
   return result;
 }
 
-/** Announces a change of the sticky notes to connected clients and the lead's supervisor. */
-function stickyNotesChanged<T>(s: Services, result: T): T {
-  s.stickyNotesChanged();
+/** Announces a change of the sticky notes to connected clients and the lead's supervisor;
+ * `change` names an answer. */
+function stickyNotesChanged<T>(s: Services, result: T, change?: B.StickyNoteEventChange): T {
+  s.stickyNotesChanged(change);
   return result;
 }
 
@@ -189,6 +192,7 @@ const ENTRIES: readonly Entry[] = [
     guidelineChanged(s, guidelines.updateGuideline(s.storage, g))),
   def("deleteGuideline", ["id:int"], (s, id) => guidelineChanged(s, guidelines.deleteGuideline(s.storage, id))),
   def("listTasks", ["filter:object:TaskListFilter?"], (s, filter) => tasks.listTasks(s.reader, filter)),
+  def("searchTasks", ["query:string", "limit:int?"], (s, query, limit) => tasks.searchTasks(s.reader, query, limit)),
   def("listTaskRelations", [], (s) => tasks.listTaskRelations(s.reader)),
   def("addTaskRelation", ["taskId:int", "relatedId:int"], (s, task, related) =>
     tasks.addTaskRelation(s.storage, task, related)),
@@ -252,6 +256,10 @@ const ENTRIES: readonly Entry[] = [
     if (chosen !== null) s.actionChosen(chosen);
     return choice;
   }),
+  def("saveChatFormDraft", ["messageId:int", "answers:objects:ChatFormAnswer"], (s, message, answers) =>
+    chatChanged(s, chat.saveChatFormDraft(s.storage, message, answers))),
+  def("submitChatForm", ["messageId:int", "answers:objects:ChatFormAnswer", "clientId:string"], (s, message, answers, client) =>
+    chatChanged(s, chat.submitChatForm(s.storage, message, answers, client))),
   def("deleteChatMessage", ["id:int"], (s, id) => {
     removeAttachmentFiles(s, chat.deleteChatMessage(s.storage, id));
     return chatChanged(s, null);
@@ -282,6 +290,8 @@ const ENTRIES: readonly Entry[] = [
   def("holdStickyNote", ["id:int", "held:bool"], (s, id, held) =>
     stickyNotesChanged(s, sticky.holdStickyNote(s.storage, id, held))),
   def("removeStickyNote", ["id:int"], (s, id) => stickyNotesChanged(s, sticky.removeStickyNote(s.storage, id))),
+  def("answerStickyNote", ["id:int", "answer:string"], (s, id, answer) =>
+    stickyNotesChanged(s, sticky.answerStickyNote(s.storage, id, answer), "answer")),
 
   def("getBackupSettings", [], (s) => backup.getBackupSettings(s.backups)),
   def("getBackupStatus", [], (s) => backup.getBackupStatus(s.backups)),
@@ -339,12 +349,14 @@ const STRUCTS: Readonly<Record<string, Decoder<unknown>>> = {
     id: required(i64),
     kind: required(guidelineKind),
     body: required(string),
+    effect: optional(guidelineEffect),
   }, false),
   TaskListFilter: struct("TaskListFilter", {
     workspaceId: optional(i64),
     statuses: optional(vec(taskStatus)),
     ids: optional(vec(i64)),
     before: optional(i64),
+    completedSince: optional(i64),
     limit: optional(i64),
   }, false),
   NewTask: struct("NewTask", {
@@ -389,6 +401,11 @@ const STRUCTS: Readonly<Record<string, Decoder<unknown>>> = {
     title: optional(string),
   }, false),
   ChatPlace: chatPlace,
+  ChatFormAnswer: struct("ChatFormAnswer", {
+    item: required(string),
+    choice: optional(i64),
+    text: optional(string),
+  }, false),
   ChatChannelEdit: struct("ChatChannelEdit", { name: optional(string), push: optional(bool) }, false),
   ChatThreadFilter: struct("ChatThreadFilter", {
     channelId: optional(i64),
@@ -445,6 +462,21 @@ function checkString(value: unknown): void {
   if (typeof value !== "string") throw invalidType(value, "a string");
 }
 
+/** `value` as the struct of parameter `p` at `at` (its key, or an index of it), read by its decoder. */
+function readStruct(p: Param, at: string, value: unknown): unknown {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw invalidType(value, p.detail === "ChatPlace" ? "enum ChatPlace" : `struct ${p.detail}`);
+  }
+  const decode = STRUCTS[p.detail];
+  if (decode === undefined) throw new Error(`no decoder for struct ${p.detail}`);
+  try {
+    return decode(value);
+  } catch (error) {
+    if (error instanceof ArgumentError) throw new BadArguments(error.at(at).message);
+    throw error;
+  }
+}
+
 /** `value` as the parameter `p` takes it: as it is, or a struct as its decoder read it. */
 function readValue(p: Param, value: unknown): unknown {
   switch (p.kind) {
@@ -462,19 +494,11 @@ function readValue(p: Param, value: unknown): unknown {
       if (!Array.isArray(value)) throw invalidType(value, "a sequence");
       for (const item of value) (p.kind === "ints" ? checkInt : checkString)(item);
       return value;
-    case "object": {
-      if (value === null || typeof value !== "object" || Array.isArray(value)) {
-        throw invalidType(value, p.detail === "ChatPlace" ? "enum ChatPlace" : `struct ${p.detail}`);
-      }
-      const decode = STRUCTS[p.detail];
-      if (decode === undefined) throw new Error(`no decoder for struct ${p.detail}`);
-      try {
-        return decode(value);
-      } catch (error) {
-        if (error instanceof ArgumentError) throw new BadArguments(error.at(p.key).message);
-        throw error;
-      }
-    }
+    case "object":
+      return readStruct(p, p.key, value);
+    case "objects":
+      if (!Array.isArray(value)) throw invalidType(value, "a sequence");
+      return value.map((item, index) => readStruct(p, `${p.key}[${index}]`, item));
     case "enum": {
       const variants = p.detail.split("|");
       if (typeof value !== "string") throw invalidType(value, `enum ${p.key}`);

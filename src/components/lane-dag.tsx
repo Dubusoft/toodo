@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import {
-  ArrowRight,
   Ban,
   Bot,
   Circle,
@@ -20,7 +19,10 @@ import {
 } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { ButtonGroup } from "@astryxdesign/core/ButtonGroup";
-import { Handle, MarkerType, Position, ReactFlow, useReactFlow, useStore, type Edge, type Node, type NodeProps } from "@xyflow/react";
+import {
+  BaseEdge, getNodesBounds, getViewportForBounds, Handle, Position, ReactFlow, useReactFlow, useStore, useStoreApi,
+  type Edge, type EdgeProps, type Node, type NodeProps, type XYPosition,
+} from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { IconButton } from "@/components/button";
 import { headingToggle, MaximizeButton, usePanelControl, type PanelControl } from "@/components/lane-view";
@@ -41,8 +43,7 @@ type SubagentMessages = Messages["details"]["lane"]["subagents"];
  * the subagents (`RUN_GAP`), and between the boxes of a column, one above another (`ROW_GAP`), which the subagents'
  * columns, joined by no edges, keep between them too, in pixels at zoom 1. `WAVE_GAP` is wider than `RUN_GAP` and
  * `ROW_GAP` so that the edges from the steps of one wave into the steps of a later one have room to read between the
- * waves' frames, `WAVE_GAP - 2 * WAVE_INSET` apart; the arrow in the row of their labels that says the later wave runs
- * after the earlier sits in the middle of that room (`WaveView`). A box, a step's or a subagent's, is `STEP_WIDTH`
+ * waves' frames, `WAVE_GAP - 2 * WAVE_INSET` apart. A box, a step's or a subagent's, is `STEP_WIDTH`
  * wide, and so is each column of a run: a wave's steps stand one above another in a single column, so that the edges
  * between the steps of two waves cross no other box of either. A box's height is one for the whole lane
  * (`layoutGraph`): the most room the text of any box needs as it wraps in the box
@@ -118,6 +119,13 @@ const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 1;
 const FIT_PADDING = 0.1;
 /**
+ * How far short of the margin a fit leaves the panel's scroll range stops on each side of the graph, in pixels
+ * (`scrollAxis`): React Flow rounds a fit's margin down to whole pixels, and moves the graph a pixel over where its
+ * arithmetic leaves the margin on one side a hair short, so that the margin of a fitted graph may reach up to two
+ * pixels past the view. Stopping short of it, a fit shows no scrollbars.
+ */
+const FIT_SLACK = 2;
+/**
  * The zoom the user may take the graph to with its zoom buttons or a pinch (`ZoomControls`): further out than a fit
  * goes, to take in a wide graph whole, and further in, to read a box's small text.
  */
@@ -127,18 +135,16 @@ const MAX_USER_ZOOM = 2;
 const ZOOM_BUTTON = "max-md:min-h-11 max-md:min-w-11";
 /**
  * The least and the most height of the graph's panel, in pixels: room for one row of steps, and a limit past which a
- * tall graph is drawn smaller rather than push the lane's terminal below it out of view. A panel that fills the room it
- * is given (`LaneGraph`'s `fill`) keeps its least height within them, and grows past the most with its room.
+ * tall graph is drawn smaller rather than push the lane's terminal below it out of view. The panel never takes more
+ * than the room it is given, and one that fills that room (`LaneGraph`'s `fill`) takes all of it, however tall.
  */
 const MIN_GRAPH_HEIGHT = 96;
 const MAX_GRAPH_HEIGHT = 480;
 
 /**
- * Where edges meet a step `height` pixels tall: the middle of its left side, where they come in, and of its right side,
- * where they leave. Given with each step's size, they let React Flow draw the edges without measuring the steps, and
- * keep the edges in place while each new snapshot draws the graph again. Each step also draws them as handles of no
- * size (`pointHandle`): React Flow measures a step's handles again whenever it observes the step, and finds them at
- * the same points.
+ * The handles React Flow uses to link edges to a step `height` pixels tall without measuring its box. Each step
+ * draws the same zero-size handles (`pointHandle`) for when React Flow measures them again. They sit at the middle
+ * of each side, but the drawn edges start and end at the ports `routeEdges` spreads along those sides.
  */
 const stepHandles = (height: number) => [
   { type: "target" as const, position: Position.Left, x: 0, y: height / 2, width: 0, height: 0 },
@@ -146,10 +152,23 @@ const stepHandles = (height: number) => [
 ];
 const pointHandle = { width: 0, height: 0, minWidth: 0, minHeight: 0, border: 0 };
 
-const arrow = { type: MarkerType.ArrowClosed };
-/** The edges into a running step stand out, as the timeline's chain of a selected task does. */
-const activeArrow = { type: MarkerType.ArrowClosed, color: "var(--foreground)" };
-const activeEdgeStyle = { stroke: "var(--foreground)", strokeWidth: 1.5 };
+const edgeStyle = { strokeWidth: 2 };
+/**
+ * The edges out of a running or completed step stand out, as the timeline's chain of a selected task does: the
+ * ones out of a running step are dashed, and move unless the user asks for less motion, and the ones out of a
+ * completed step are solid. The dash is spelled out, as React Flow's own is drawn only while an edge moves.
+ */
+const runningEdgeStyle = { stroke: "var(--foreground)", strokeWidth: 2.5, strokeDasharray: 5 };
+const doneEdgeStyle = { stroke: "var(--foreground)", strokeWidth: 2 };
+/**
+ * A dependency as `routeEdges` lays it out at zoom 1: from the port `start` on its source's right side to the port
+ * `end` on its target's left side, along the cubic curves of its `legs` and straight lines between them. A leg's
+ * curve runs from `from` to `to`, on the card edges that bound its gap, with both control points at its channel `x`.
+ */
+type RoutedEdge = Edge<
+  { start: XYPosition; end: XYPosition; legs: readonly { x: number; from: XYPosition; to: XYPosition }[] },
+  "dependency"
+>;
 
 /** The step states omo names; a step in any other state is drawn as unknown. */
 type StepState = "pending" | "blocked" | "scheduled" | "running" | "completed" | "failed" | "cancelled" | "skipped";
@@ -219,7 +238,7 @@ function shownRun(run: SupervisorDagRun): SupervisorDagRun {
   return { ...run, status: running + scheduled > 0 ? "running" : "completed" };
 }
 
-/** Whether the user asks for less motion: the edges into a running step then stay still. */
+/** Whether the user asks for less motion: the dashed edges out of a running step then stay still. */
 const lessMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
 /**
@@ -246,8 +265,7 @@ type StepNode = Node<StepData, "step">;
 /**
  * A wave's column: its index among its run's columns, its label and the label's color, whether the run is working on
  * it, whether it is done, each of its steps settled, `top`, how far below the top of its run's box the run's waves
- * start (`runTopOf`), and `after`, the title of the arrow before its label that says it runs after the wave before it,
- * null for the run's first wave, which has none.
+ * start (`runTopOf`).
  */
 type WaveData = {
   readonly index: number;
@@ -256,7 +274,6 @@ type WaveData = {
   readonly current: boolean;
   readonly done: boolean;
   readonly top: number;
-  readonly after: string | null;
 };
 type WaveNode = Node<WaveData, "wave">;
 
@@ -310,7 +327,7 @@ type RunLayout = {
 type GraphLayout = {
   readonly key: string;
   readonly nodes: (RunNode | WaveNode | StepNode | SubagentsNode | SubagentNode)[];
-  readonly edges: Edge[];
+  readonly edges: RoutedEdge[];
   readonly runs: readonly RunLayout[];
   readonly subagents: readonly SubagentData[];
   readonly focus: number | null;
@@ -771,6 +788,25 @@ function columnsOf(run: SupervisorDagRun): RunColumns {
   const waves = columns.length;
   const unplaced = run.nodes.filter((step) => !placed.has(step.id));
   if (unplaced.length > 0) columns.push(unplaced);
+  const rows = new Map<string, number>();
+  for (const [x, column] of columns.entries()) {
+    if (x > 0) {
+      const ranked = column.map((step) => {
+        const predecessors = step.dependsOn.flatMap((id) => {
+          const row = rows.get(id);
+          return row === undefined ? [] : [row];
+        });
+        return {
+          step,
+          mean: predecessors.length
+            ? predecessors.reduce((sum, row) => sum + row, 0) / predecessors.length
+            : Infinity,
+        };
+      });
+      columns[x] = ranked.sort((a, b) => a.mean - b.mean).map(({ step }) => step);
+    }
+    columns[x].forEach((step, row) => rows.set(step.id, row));
+  }
   const indexes = Array.from({ length: waves }, (_, x) => x);
   const running = indexes.filter((x) => columns[x].some((step) => step.state === "running"));
   const at = indexes.find((x) => columns[x].some((step) => !settledStates.has(step.state)));
@@ -805,21 +841,183 @@ function runTopOf(
   return RUN_INSET + RUN_LABEL_HEIGHT + (Math.max(1, ...lines) - 1) * STEP_LINE_HEIGHT;
 }
 
+type StepPlacement = { node: StepNode; column: number };
+type ChannelLeg = { from: number; to: number; x: number };
+
+/**
+ * Lays each dependency's ports and curves out at zoom 1. An edge changes height only in the gaps between columns,
+ * along one cubic curve per gap: the curve starts and ends level on the card edges that bound the gap, and both its
+ * control points lie on the edge's own channel inside the gap, so that it never enters a card. Edges cross
+ * intermediate columns along a straight horizontal line, at a clear port height or in the space between or below
+ * rows. An edge between adjacent columns is a single curve from port to port.
+ */
+function routeEdges(
+  steps: ReadonlyMap<string, StepPlacement>,
+  run: SupervisorDagRun,
+  layout: { index: number; columnSizes: readonly number[]; top: number; height: number; stepHeight: number; still: boolean },
+): RoutedEdge[] {
+  const { index, columnSizes, top, height, stepHeight, still } = layout;
+  const routes = run.nodes.flatMap((step) => {
+    const target = steps.get(step.id);
+    if (target === undefined) return [];
+    return step.dependsOn.flatMap((id) => {
+      const source = steps.get(id);
+      if (source === undefined) return [];
+      const start = { x: source.node.position.x + STEP_WIDTH, y: source.node.position.y };
+      const end = { ...target.node.position };
+      return { id: `${index}:${id}->${step.id}`, source, target, start, end, travel: start.y };
+    });
+  });
+  for (const face of ["source", "target"] as const) {
+    const other = face === "source" ? "target" : "source";
+    const groups = new Map<StepPlacement, typeof routes>();
+    for (const route of routes) {
+      const card = route[face];
+      if (!groups.has(card)) groups.set(card, []);
+      groups.get(card)?.push(route);
+    }
+    for (const group of groups.values()) {
+      group.sort((a, b) => a[other].node.position.y - b[other].node.position.y);
+      group.forEach((route, i) => {
+        const port = face === "source" ? route.start : route.end;
+        port.y += stepHeight * (i + 1) / (group.length + 1);
+      });
+    }
+  }
+
+  const pitch = stepHeight + ROW_GAP;
+  const rowBottom = (row: number) => top + row * pitch + stepHeight;
+  const bandHeight = (row: number) => Math.min(ROW_GAP, height - rowBottom(row));
+  const bands = new Map<number, typeof routes>();
+  for (const route of routes) {
+    const { source, target, start, end } = route;
+    const distance = target.column - source.column;
+    route.travel = end.y;
+    if (distance === 1) continue;
+    // If a snapshot lists a dependency out of wave order, cross below or between the endpoint columns too.
+    const crossed = distance > 1
+      ? columnSizes.slice(source.column + 1, target.column)
+      : columnSizes.slice(target.column, source.column + 1);
+    const count = Math.max(...crossed);
+    const clear = (y: number) => y >= rowBottom(count - 1) + 2;
+    if (distance > 1 && (clear(start.y) || clear(end.y))) {
+      route.travel = clear(start.y) ? start.y : end.y;
+      continue;
+    }
+    const middle = (start.y + end.y) / 2;
+    const row = Math.max(0, Math.min(count - 1, Math.round((middle - rowBottom(0) - ROW_GAP / 2) / pitch)));
+    if (!bands.has(row)) bands.set(row, []);
+    bands.get(row)?.push(route);
+  }
+  for (const [row, group] of bands) {
+    // Keep the tracks in the middle half of the band so even the widest stroke clears the boxes.
+    const room = bandHeight(row);
+    group.forEach((route, i) => {
+      route.travel = rowBottom(row) + room * (1 / 4 + (i + 1) / (2 * (group.length + 1)));
+    });
+  }
+
+  const channels = Array.from({ length: columnSizes.length + 1 }, (): ChannelLeg[] => []);
+  const reserve = (gap: number, from: number, to: number) => {
+    if (from === to) return undefined;
+    const leg = { from, to, x: 0 };
+    channels[gap].push(leg);
+    return leg;
+  };
+  const reserved = routes.map(({ source, target, start, end, travel }) => ({
+    departure: reserve(source.column + 1, start.y, travel),
+    arrival: reserve(target.column, travel, end.y),
+  }));
+  const first = steps.values().next().value?.node.position.x ?? 0;
+  // The card edges that bound each gap. Before the first column and after the last, the gap is `RUN_INSET` wide.
+  const sides = (gap: number) => {
+    const right = first + gap * (STEP_WIDTH + WAVE_GAP);
+    if (gap === 0) return { left: right - RUN_INSET, right };
+    const left = right - WAVE_GAP;
+    return { left, right: gap === columnSizes.length ? left + RUN_INSET : right };
+  };
+  for (const [gap, channel] of channels.entries()) {
+    const direction = (leg: ChannelLeg) => Math.sign(leg.to - leg.from);
+    channel.sort((a, b) => direction(b) - direction(a) || direction(a) * (b.from - a.from || b.to - a.to));
+    const { left, right } = sides(gap);
+    const inset = gap === 0 || gap === columnSizes.length ? 0 : 16;
+    const leftBound = left + inset;
+    const rightBound = right - inset;
+    channel.forEach((leg, i) => {
+      leg.x = leftBound + (rightBound - leftBound) * (i + 1) / (channel.length + 1);
+    });
+  }
+  return routes.map(({ id, source, target, start, end, travel }, i) => {
+    const { departure, arrival } = reserved[i];
+    // A curve starts where the path is and ends where the path goes on from: a departure crosses its gap toward a
+    // later column, or turns back to the side it left when a dependency listed out of wave order leads to an earlier
+    // one, and an arrival comes in from either side to the target's port. An edge between adjacent columns is one
+    // curve from port to port, its control points halfway when the ports are level, which draws it straight.
+    const forward = target.column > source.column;
+    const exit = { x: sides(source.column + 1)[forward ? "right" : "left"], y: travel };
+    const entry = { x: sides(target.column)[forward ? "left" : "right"], y: travel };
+    const legs = target.column === source.column + 1
+      ? [{ x: departure?.x ?? (start.x + end.x) / 2, from: start, to: end }]
+      : [
+        ...(departure ? [{ x: departure.x, from: start, to: exit }] : []),
+        ...(arrival ? [{ x: arrival.x, from: entry, to: end }] : []),
+      ];
+    const state = source.node.data.step.state;
+    const running = state === "running";
+    const done = state === "completed";
+    return {
+      id,
+      type: "dependency",
+      source: source.node.id,
+      target: target.node.id,
+      animated: running && !still,
+      style: running ? runningEdgeStyle : done ? doneEdgeStyle : edgeStyle,
+      data: { start, end, legs },
+    };
+  });
+}
+
+/**
+ * Draws a routed edge: a move to its start, then for each leg a straight line to where the leg starts and one cubic
+ * curve with both control points at the leg's channel, then a straight line to its end. A line is left out where the
+ * path is already at its point, so an edge between adjacent columns is a single curve. Each curve leaves and meets
+ * the card edges level, so the edge enters its target horizontally.
+ */
+function DependencyEdge({ id, data, style }: EdgeProps<RoutedEdge>) {
+  if (data === undefined) return null;
+  const { start, end, legs } = data;
+  const path = [`M ${start.x},${start.y}`];
+  let here = start;
+  const lineTo = ({ x, y }: XYPosition) => {
+    if (x !== here.x || y !== here.y) path.push(`L ${x},${y}`);
+  };
+  for (const { x, from, to } of legs) {
+    lineTo(from);
+    path.push(`C ${x},${from.y} ${x},${to.y} ${to.x},${to.y}`);
+    here = to;
+  }
+  lineTo(end);
+  return <BaseEdge id={id} path={path.join(" ")} style={style} />;
+}
+
 /**
  * Lays the lane's `runs` out left to right, oldest first, each in a box with a row at its top that says its name,
  * status, and progress, and after them its subagents, `tasks`, in a box with a row at its top that says how many of
  * them run, out of how many: each row is wrapped to its box's width, and as tall in every box as the label with the
  * most lines needs (`runTopOf`). Inside its box a run is laid out left to right too: a column for each wave, in order,
- * then a column of the steps no wave names. A column is one box wide and stacks its steps one above another in the
- * column's order, its boxes `ROW_GAP` apart, so that an edge into a step crosses no other box of its wave. Each column
+ * then a column of the steps no wave names. A column is one box wide and stacks its steps `ROW_GAP` apart. After the
+ * first column, steps follow the mean row of their predecessors in earlier columns, with ties and steps without
+ * such predecessors keeping their wave order and the latter coming last (`columnsOf`). Each column
  * starts `WAVE_GAP` after the one before it ends, and its first step right below the row of the waves' labels, so
  * that every column starts where the others do, however many steps it has. The row above the columns labels
  * each wave with how many of its steps are completed, out of how many, marks the label of each wave a running or paused
  * run is working on (`RunColumns`), and says the order of the waves: one thin arrow at each boundary between two waves
  * of a run, and none before the first (`WaveView`). An edge leads into each step from each step it depends on, from
- * the middle of the one's right side to the middle of the other's left, across the room between their waves; the edges
- * into a running step stand out and, unless the user asks for less motion, move. What a step runs after is said in its
- * box's title and the screen reader's list too. Nothing joins the steps of a wave, which run side by side, nor two
+ * evenly spaced ports along the one's right side to ports along the other's left. Edges curve in the gaps between
+ * columns and cross any intervening column horizontally where there is room between or below its boxes. The edges
+ * out of a completed step are solid and stand out, and those out of a running step are dashed and, unless the user
+ * asks for less motion, move. What a step runs after is said in its box's title and the screen reader's list too.
+ * Nothing joins the steps of a wave, which run side by side, nor two
  * runs' boxes: omo reports no run as depending on another (`SupervisorDagRun`), and runs may go on side by side. A
  * wave whose steps have all settled is done: its label starts with a check, and while its run goes on its steps are
  * dimmed, so that the steps still running stand out. The column of the steps no wave names is no wave: it gets no
@@ -841,6 +1039,7 @@ function layoutGraph(
   t: DagMessages,
   s: SubagentMessages,
   measure: TextMeasure,
+  still: boolean,
 ): GraphLayout {
   const sorted = runs.map(columnsOf);
   // The graph's rows: the most steps any column has, a run with no steps yet keeping the room of one, so that its box
@@ -882,9 +1081,8 @@ function layoutGraph(
   const framed = sorted.some(({ waves }) => waves > 0);
   const top = runTop + (framed ? WAVE_INSET + WAVE_LABEL_HEIGHT : 0);
   const height = top + rows * (stepHeight + ROW_GAP) - ROW_GAP + (framed ? WAVE_INSET : 0) + RUN_INSET;
-  const still = lessMotion();
   const nodes: GraphLayout["nodes"] = [];
-  const edges: Edge[] = [];
+  const edges: RoutedEdge[] = [];
   const laid: RunLayout[] = [];
   let origin = 0;
   for (const [r, { byId, columns, waves, active }] of sorted.entries()) {
@@ -930,7 +1128,6 @@ function layoutGraph(
           current,
           done: done[x],
           top: runTop,
-          after: x > 0 ? t.waveAfter(x) : null,
         },
         width: frame,
         height,
@@ -943,9 +1140,10 @@ function layoutGraph(
     });
     // Each column's steps stand one above another from its top, right below the waves' labels, whatever the other
     // columns hold.
+    const steps = new Map<string, StepPlacement>();
     const stepNodes = columns.flatMap((column, x) =>
-      column.map(
-        (step, i): StepNode => ({
+      column.map((step, i) => {
+        const node: StepNode = {
           id: stepNodeId(r, step.id),
           type: "step",
           position: { x: inset + left(x), y: top + i * (stepHeight + ROW_GAP) },
@@ -954,27 +1152,15 @@ function layoutGraph(
           height: stepHeight,
           measured: { width: STEP_WIDTH, height: stepHeight },
           handles,
-        }),
-      ),
-    );
-    nodes.push(runBox, ...waveNodes, ...stepNodes);
-    edges.push(
-      ...run.nodes.flatMap((step) => {
-        const running = step.state === "running";
-        return step.dependsOn
-          .filter((id) => byId.has(id))
-          .map(
-            (id): Edge => ({
-              id: `${r}:${id}->${step.id}`,
-              source: stepNodeId(r, id),
-              target: stepNodeId(r, step.id),
-              animated: running && !still,
-              markerEnd: running ? activeArrow : arrow,
-              style: running ? activeEdgeStyle : undefined,
-            }),
-          );
+        };
+        steps.set(step.id, { node, column: x });
+        return node;
       }),
     );
+    nodes.push(runBox, ...waveNodes, ...stepNodes);
+    edges.push(...routeEdges(steps, run, {
+      index: r, columnSizes: columns.map((column) => column.length), top, height, stepHeight, still,
+    }));
     laid.push({ run, name, steps: stepNodes.map((node) => node.data), waves, active });
     origin += width + RUN_GAP;
   }
@@ -1031,6 +1217,7 @@ function layoutGraph(
 }
 
 const nodeTypes = { run: RunView, step: StepView, wave: WaveView, subagents: SubagentsView, subagent: SubagentView };
+const edgeTypes = { dependency: DependencyEdge };
 
 /**
  * The box of a step, or of a subagent, in parts that read apart: its name, the first line of which a subagent's box
@@ -1043,8 +1230,9 @@ const nodeTypes = { run: RunView, step: StepView, wave: WaveView, subagents: Sub
  * line and how far the step has got are short and keep to a line each, cut short to the box only were they wider than
  * it, the state line before its time. The output is cut at `outputLines` lines, ending with an ellipsis. The box's
  * title says it all, the full output too, the runner in one line (`Runner.text`), what the step runs after (`after`),
- * and `error`, why it failed. A dimmed box is faded, so that the steps still running stand out. The box fills the node
- * React Flow places it in, a step's with the points the graph's edges meet it at (`handles`).
+ * and `error`, why it failed. Every box paints the card color beneath its tint. A dimmed step fades its tint and
+ * contents, but not the card beneath them, so that the steps still running stand out without edges showing through.
+ * The box fills the node React Flow places it in, and a step includes the handles React Flow uses to link edges.
  */
 function StepBox({
   state,
@@ -1081,15 +1269,10 @@ function StepBox({
   const title = [name, stateLine(detail, duration), runner?.text ?? null, meta, after, output ?? null, error ?? null]
     .filter((line) => line !== null)
     .join("\n");
-  return (
+  const appearance = (
     <div
-      data-state={state}
-      title={title}
       className={cn(
-        // React Flow takes pointer events from a node that can be neither selected nor dragged, as none of the graph's
-        // can: the box takes them back, so that its title shows when the pointer rests on it. A drag on it still pans.
-        "pointer-events-auto",
-        "flex size-full flex-col justify-center rounded-md border bg-card px-2 py-1 text-xs text-foreground",
+        "flex size-full flex-col justify-center rounded-md border px-2 py-1 text-xs text-foreground",
         look.box,
         dimmed && "opacity-60",
       )}
@@ -1142,6 +1325,18 @@ function StepBox({
         </span>
       )}
       {handles && <Handle type="source" position={Position.Right} isConnectable={false} style={pointHandle} />}
+    </div>
+  );
+  return (
+    <div
+      data-state={state}
+      data-dimmed={dimmed || undefined}
+      title={title}
+      // React Flow takes pointer events from these nodes. The box takes them back so its title shows on hover
+      // and a drag on it still pans.
+      className="pointer-events-auto size-full rounded-md bg-card"
+    >
+      {appearance}
     </div>
   );
 }
@@ -1203,26 +1398,11 @@ function SubagentView({
 /**
  * A wave's column, as tall as the graph and as wide as a step's box and the room around it (`STEP_WIDTH`): its
  * label, in the row above its steps, marked when the run is working on that wave, and after a check when the wave is
- * done. The label sits below the row of the run's label, at `top`, where the other waves' labels do. Every wave but its
- * run's first has a thin arrow in that row too, one at each boundary between two waves, in the middle of the gap
- * between the frame of the wave before it and its own, that says it runs after that wave, as its title does (`after`).
+ * done. The label sits below the row of the run's label, at `top`, where the other waves' labels do.
  */
-function WaveView({ data: { index, label, text, current, done, top, after } }: NodeProps<WaveNode>) {
+function WaveView({ data: { index, label, text, current, done, top } }: NodeProps<WaveNode>) {
   return (
     <div className="relative size-full">
-      {after !== null && (
-        <span
-          data-wave-order={index}
-          title={after}
-          // Two waves' frames are the room between their steps (`WAVE_GAP`) less the frames' insets apart. The arrow
-          // takes back the pointer events React Flow takes from its node, as a step's box does (`StepBox`), so that
-          // its title shows.
-          style={{ left: -(WAVE_GAP - 2 * WAVE_INSET) / 2, top: top + WAVE_INSET }}
-          className="pointer-events-auto absolute flex -translate-x-1/2 text-muted-foreground"
-        >
-          <ArrowRight aria-hidden strokeWidth={1.5} className="size-3" />
-        </span>
-      )}
       <span
         data-wave={index}
         data-current={current ? "true" : undefined}
@@ -1345,9 +1525,9 @@ function fitOptions(nodes: { id: string }[] | undefined) {
  * Fits the graph to its panel again when a run or a subagent comes or goes or a step moves, the panel changes size, or
  * the nodes in focus change, the view moving there as the timeline pans. The waves a run is working on change, and
  * another run comes into focus, without any step moving, so `focus` names the nodes in focus (or is empty for the whole
- * graph) to refit then. The first fit is React Flow's own, drawn before the first paint. Once the user has zoomed
- * (`held`), it fits nothing, so that the lane's live updates do not snap their zoom back, until they fit the view again
- * (`ZoomControls`).
+ * graph) to refit then. Only a change from the previous fit warrants a pan, not a replay of the mount effect in
+ * Strict Mode. Once the user has zoomed (`held`), it fits nothing, so that the lane's live updates do not snap their
+ * zoom back, until they fit the view again (`ZoomControls`).
  */
 function FitOnChange({
   layout,
@@ -1363,14 +1543,81 @@ function FitOnChange({
   const { fitView } = useReactFlow();
   const width = useStore((state) => state.width);
   const height = useStore((state) => state.height);
-  const first = useRef(true);
+  const previous = useRef({ layout, width, height, focus });
   useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
-    }
+    const last = previous.current;
+    if (layout === last.layout && width === last.width && height === last.height && focus === last.focus) return;
+    previous.current = { layout, width, height, focus };
     if (!held.current) void fitView({ ...fitOptions(nodes), duration: panDuration() });
   }, [layout, width, height, focus]);
+  return null;
+}
+
+/**
+ * Where the panel's view is in its scroll range along one axis, `offset`, and how far from the range's start the graph
+ * reaches, `reach`, in pixels, where React Flow draws the graph from `start` for `length` pixels in a view `view`
+ * pixels long. The range spans the view and the graph with the margin a fit leaves around it, the view less the share a
+ * fitted graph takes of it split between its two sides (`FIT_PADDING`), short of it by `FIT_SLACK`. A graph that keeps
+ * to the view, fitted, zoomed out, or fitted but stopped at its least zoom short of that margin, has nothing to scroll:
+ * the range is the view, which is at its start, and the graph reaches no further.
+ */
+function scrollAxis(start: number, length: number, view: number): { offset: number; reach: number } {
+  if (start >= 0 && start + length <= view) return { offset: 0, reach: 0 };
+  const margin = (view - view / (1 + FIT_PADDING)) / 2 - FIT_SLACK;
+  const offset = Math.max(0, margin - start);
+  return { offset, reach: offset + start + length + margin };
+}
+
+/**
+ * Keeps the panel's scroller (`scroller`) and React Flow's view of the graph (`layout`) in step, both ways. As the view
+ * zooms or pans, the scroller's spacer (`spacer`) spans the view and the graph at its zoom with the margin around it
+ * (`scrollAxis`), and the scroller is scrolled to where the view is in that span: zoomed in, its scrollbars reach each
+ * end of the graph, and fitted or zoomed out, with nothing past the view, they are gone. The span takes the view's
+ * size from CSS (`100%`) rather than from React Flow's, so that a scrollbar that narrows the view as it comes adds
+ * nothing to scroll of its own. As the scroller scrolls, the view pans as far, with no event, so that, as a drag's pan
+ * does, it holds no zoom (`held`). A difference of less than a pixel either way is left alone, so that neither undoes
+ * the other's rounding.
+ */
+function ScrollSync({
+  layout: { width: graphWidth, height: graphHeight },
+  scroller,
+  spacer,
+}: {
+  layout: GraphLayout;
+  scroller: RefObject<HTMLDivElement | null>;
+  spacer: RefObject<HTMLDivElement | null>;
+}) {
+  const store = useStoreApi();
+  const { setViewport } = useReactFlow();
+  const transform = useStore((state) => state.transform);
+  const width = useStore((state) => state.width);
+  const height = useStore((state) => state.height);
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    const space = spacer.current;
+    if (element === null || space === null) return;
+    const [x, y, zoom] = transform;
+    const across = scrollAxis(x, graphWidth * zoom, width);
+    const down = scrollAxis(y, graphHeight * zoom, height);
+    space.style.width = `${across.reach}px`;
+    space.style.minWidth = `calc(100% + ${across.offset}px)`;
+    space.style.height = `${down.reach}px`;
+    space.style.minHeight = `calc(100% + ${down.offset}px)`;
+    if (Math.abs(element.scrollLeft - across.offset) >= 1) element.scrollLeft = across.offset;
+    if (Math.abs(element.scrollTop - down.offset) >= 1) element.scrollTop = down.offset;
+  }, [transform, width, height, graphWidth, graphHeight]);
+  useEffect(() => {
+    const element = scroller.current;
+    if (element === null) return;
+    const pan = () => {
+      const { transform: [x, y, zoom], width, height } = store.getState();
+      const dx = element.scrollLeft - scrollAxis(x, graphWidth * zoom, width).offset;
+      const dy = element.scrollTop - scrollAxis(y, graphHeight * zoom, height).offset;
+      if (Math.abs(dx) >= 1 || Math.abs(dy) >= 1) void setViewport({ x: x - dx, y: y - dy, zoom });
+    };
+    element.addEventListener("scroll", pan, { passive: true });
+    return () => element.removeEventListener("scroll", pan);
+  }, [graphWidth, graphHeight]);
   return null;
 }
 
@@ -1403,25 +1650,12 @@ function ZoomControls({ host, nodes, held }: { host: HTMLElement; nodes: { id: s
 }
 
 /**
- * How wide `nodes` of `layout` are together, from the left of the first to the right of the last, or the whole graph
- * when undefined.
+ * The height of the panel `layout` is drawn in when the panel is `width` pixels wide, unless its room is less tall:
+ * the graph's height at the zoom that fits its width, with the margin around it, kept within the panel's least and
+ * most height.
  */
-function spanOf(layout: GraphLayout, nodes: { id: string }[] | undefined): number {
-  if (nodes === undefined) return layout.width;
-  const ids = new Set(nodes.map(({ id }) => id));
-  const placed = layout.nodes.filter(({ id }) => ids.has(id));
-  const right = Math.max(...placed.map(({ position, width = 0 }) => position.x + width));
-  return right - Math.min(...placed.map(({ position }) => position.x));
-}
-
-/**
- * The height of the panel `layout` is drawn in when the panel is `width` pixels wide: the graph's height at the zoom
- * that fits its width, with the margin around it, kept within the panel's least and most height. Given the nodes in
- * focus (`focusOf`), the zoom fits them to the width instead: the least height of a panel that fills its room, so that
- * they are drawn as large as its width lets them be, never smaller than in a panel its width sizes.
- */
-function panelHeight(layout: GraphLayout, width: number, focus?: { id: string }[]): number {
-  const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, width / ((1 + FIT_PADDING) * spanOf(layout, focus))));
+function panelHeight(layout: GraphLayout, width: number): number {
+  const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, width / ((1 + FIT_PADDING) * layout.width)));
   return Math.min(MAX_GRAPH_HEIGHT, Math.max(MIN_GRAPH_HEIGHT, Math.ceil(layout.height * zoom * (1 + FIT_PADDING))));
 }
 
@@ -1429,104 +1663,136 @@ function panelHeight(layout: GraphLayout, width: number, focus?: { id: string }[
  * The graph of a lane's runs and subagents, laid out as `layout`, in a panel as tall as the graph is at the zoom that
  * fits it to the panel's width (`panelHeight`), or, filling (`fill`), as tall as the room it is given; fitted to it (to
  * the waves the run in focus is working on, or that run's box, or the subagents' box of a lane with no runs, when the
- * whole graph is too wide for the panel, `focusOf`). A panel that fills its room is never less tall than those nodes
- * need to fit its width (`panelHeight` of them), whatever else shares the room, so their boxes are drawn as large as
- * the panel's width lets them be, rather than small between empty margins; what does not fit then scrolls with the
- * room. React Flow draws the graph read-only: nothing is dragged, connected, selected, or deleted, and dragging pans
- * the view. Buttons at the panel's top right zoom the view in and out, as a pinch does, from `MIN_USER_ZOOM` to
- * `MAX_USER_ZOOM`, past the zoom a fit keeps to, and fit it again (`ZoomControls`); a zoom the user chose holds until
- * they fit the view again (`FitOnChange`), while the wheel alone scrolls past the graph. The graph is drawn for the
- * eye: a screen reader cannot read inside React Flow's application role, so a list for each run that it reads says the
- * same of the run's steps, a list of the subagents says the same of them, and the line above the graph says which
- * waves the run in focus is working on.
+ * whole graph is too wide for the panel, `focusOf`). The panel is never taller than the room it is given, shrinking to
+ * a room less tall than its height, so that the panel alone scrolls the graph, never the window around it. React Flow
+ * draws the graph read-only: nothing is dragged, connected, selected, or deleted, and dragging pans the view. Buttons
+ * at the panel's top right zoom the view in and out, as a pinch does, from `MIN_USER_ZOOM` to `MAX_USER_ZOOM`, past the
+ * zoom a fit keeps to, and fit it again (`ZoomControls`); a zoom the user chose holds until they fit the view again
+ * (`FitOnChange`). The panel scrolls as far as the graph reaches past its view at its zoom, a scroll panning the view
+ * as a drag does (`ScrollSync`): zoomed in, or fitted where the graph is larger than the view even at the least zoom
+ * a fit keeps to (`MIN_ZOOM`), its scrollbars and the wheel reach each end of the graph, and otherwise, fitted or
+ * zoomed out, the graph keeps to the view, the panel has nothing to scroll, and the wheel scrolls past the graph. The
+ * graph is drawn for the eye: a screen reader cannot read inside React Flow's application role, so a list for each
+ * run that it reads says the same of the run's steps, a list of the subagents says the same of them, and the line
+ * above the graph says which waves the run in focus is working on.
  */
 function LaneGraph({ layout, fill }: { layout: GraphLayout; fill: boolean }) {
   const { dag: t, subagents: s } = useMessages().details.lane;
   const box = useRef<HTMLDivElement>(null);
-  // The panel's top right corner, where the zoom buttons are drawn (`ZoomControls`): the top of a panel taller than the
-  // window's body is in view until the body is scrolled, its bottom only after. It lays the app's background under the
-  // buttons, whose own fill would let the graph show through.
+  // The panel's scroller, which scrolls as far as the graph reaches past its view, and the scroller's spacer, which
+  // spans as far (`ScrollSync`).
+  const scroller = useRef<HTMLDivElement>(null);
+  const spacer = useRef<HTMLDivElement>(null);
+  // The panel's top right corner, where the zoom buttons are drawn (`ZoomControls`), clear of the scroller's vertical
+  // scrollbar, and in view however far the graph is scrolled, as the panel is never taller than its room. It lays the
+  // app's background under the buttons, whose own fill would let the graph show through.
   const [zoomHost, setZoomHost] = useState<HTMLDivElement | null>(null);
   // Whether the user has zoomed the view, which holds their zoom until they fit the view again, and the zoom the view
   // had when their latest gesture started: a gesture that leaves it at another zoom was a pinch, and holds it, while a
-  // drag only pans, and leaves the view to be fitted as before.
+  // drag only pans, as a scroll does (`ScrollSync`), and leaves the view to be fitted as before.
   const held = useRef(false);
   const gestureZoom = useRef(0);
-  // The panel's width, read before the first paint so that React Flow draws the graph fitted from the start, and again
-  // whenever the panel changes size; its height follows from it, unless the panel fills its room: CSS sets the height
-  // of such a panel, read with its width (`roomHeight`).
+  // The size of the scroller's view, where React Flow draws: the panel's, less the scroller's scrollbars, read before
+  // the first paint so that React Flow draws the graph fitted from the start, and again whenever it changes, as when a
+  // scrollbar comes or goes or the panel's room changes; and the width of the vertical scrollbar, which the zoom
+  // buttons keep clear of. The panel's height follows from the view's width, unless the panel fills its room: CSS sets
+  // the height of such a panel, and keeps any panel within its room.
   const [width, setWidth] = useState<number | null>(null);
-  const [roomHeight, setRoomHeight] = useState(0);
-  useLayoutEffect(() => {
-    const element = box.current;
+  const [viewHeight, setViewHeight] = useState(0);
+  const [scrollbar, setScrollbar] = useState(0);
+  const measure = () => {
+    const element = scroller.current;
     if (element === null) return;
+    setWidth(element.clientWidth);
+    setViewHeight(element.clientHeight);
+    setScrollbar(element.offsetWidth - element.clientWidth);
+  };
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (box.current === null || element === null) return;
     // Sized at once, not at the next render, so that the panel is at its height from its first paint.
-    if (!fill) element.style.height = `${panelHeight(layout, element.clientWidth)}px`;
-    const measure = () => {
-      setWidth(element.clientWidth);
-      if (fill) setRoomHeight(element.clientHeight);
-    };
+    if (!fill) box.current.style.height = `${panelHeight(layout, element.clientWidth)}px`;
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
   }, [fill]);
-  const height = fill ? roomHeight : panelHeight(layout, width ?? 0);
   const focus = focusOf(layout, width ?? 0);
+  // React Flow starts its pan and zoom at the default viewport before it applies the queued fit. Give it the same
+  // bounds and zoom limits up front, so even that first frame shows the waves in focus rather than the graph's origin.
+  const bounds = focus === undefined
+    ? { x: 0, y: 0, width: layout.width, height: layout.height }
+    : getNodesBounds(layout.nodes.filter((node) => focus.some(({ id }) => id === node.id)));
+  // The height inside the panel's border, where the scroller is, unless the panel fills its room or that room is less
+  // tall. The view is measured again as soon as a new layout changes it, so that React Flow takes the view's height
+  // before the panel is drawn, rather than once the resize is observed.
+  const height = panelHeight(layout, width ?? 0);
+  useLayoutEffect(measure, [height]);
   return (
     <div
       ref={box}
-      // The height inside the border, where React Flow draws: the panel's own, or the least of one that fills its room.
-      style={fill ? { minHeight: panelHeight(layout, width ?? 0, focus) } : { height }}
-      // Kept at its height in the window's body, which scrolls it, or filling the room the body has.
-      className={cn("relative box-content overflow-hidden border-t", fill ? "flex-1" : "shrink-0")}
+      style={fill ? undefined : { height }}
+      // At its height, or filling the room the window's body has, and never taller than that room (`min-h-0`), so that
+      // its scroller, not the body, scrolls what does not fit.
+      className={cn("relative box-content min-h-0 overflow-hidden border-t", fill && "flex-1")}
     >
-      <div aria-hidden className="size-full">
-        {width !== null && (
-          <ReactFlow
-            nodes={layout.nodes}
-            edges={layout.edges}
-            nodeTypes={nodeTypes}
-            // Arrowheads take the line color (`--xy-edge-stroke`) instead of a fixed light gray.
-            defaultMarkerColor={null}
-            width={width}
-            height={height}
-            fitView
-            fitViewOptions={fitOptions(focus)}
-            minZoom={MIN_USER_ZOOM}
-            maxZoom={MAX_USER_ZOOM}
-            nodesDraggable={false}
-            nodesConnectable={false}
-            nodesFocusable={false}
-            edgesFocusable={false}
-            elementsSelectable={false}
-            disableKeyboardA11y
-            deleteKeyCode={null}
-            selectionKeyCode={null}
-            multiSelectionKeyCode={null}
-            // The wheel scrolls the lane's view past the graph, as it would past a picture. A pinch zooms it
-            // (`zoomOnPinch`), and so does the wheel with Ctrl held, as a trackpad's pinch arrives.
-            zoomOnScroll={false}
-            zoomOnDoubleClick={false}
-            preventScrolling={false}
-            proOptions={{ hideAttribution: true }}
-            // A gesture of the user's comes with its event; a fit, or a zoom button's zoom, with none.
-            onMoveStart={(event, { zoom }) => {
-              if (event !== null) gestureZoom.current = zoom;
-            }}
-            onMove={(event, { zoom }) => {
-              if (event !== null && zoom !== gestureZoom.current) held.current = true;
-            }}
-          >
-            <FitOnChange
-              layout={layout.key}
-              focus={focus?.map((node) => node.id).join(",") ?? ""}
-              nodes={focus}
-              held={held}
-            />
-            {zoomHost !== null && <ZoomControls host={zoomHost} nodes={focus} held={held} />}
-          </ReactFlow>
-        )}
+      {/* The scroller fills the panel, and its spacer spans as far as the graph reaches past the view (`ScrollSync`).
+          React Flow, as large as the view, sticks to the view's top left corner however far the scroller scrolls, and
+          the spacer clips it, so that only that reach scrolls, even while React Flow is still as large as a view that
+          a scrollbar has just narrowed. Screen readers skip the graph, and the keyboard skips the scroller. */}
+      <div ref={scroller} aria-hidden tabIndex={-1} className="absolute inset-0 overflow-auto">
+        <div ref={spacer} className="overflow-clip">
+          {width !== null && (
+            <div style={{ width, height: viewHeight }} className="sticky top-0 left-0">
+              <ReactFlow
+                nodes={layout.nodes}
+                edges={layout.edges}
+                nodeTypes={nodeTypes}
+                edgeTypes={edgeTypes}
+                width={width}
+                height={viewHeight}
+                defaultViewport={getViewportForBounds(bounds, width, viewHeight, MIN_ZOOM, MAX_ZOOM, FIT_PADDING)}
+                fitView
+                fitViewOptions={fitOptions(focus)}
+                minZoom={MIN_USER_ZOOM}
+                maxZoom={MAX_USER_ZOOM}
+                nodesDraggable={false}
+                nodesConnectable={false}
+                nodesFocusable={false}
+                edgesFocusable={false}
+                elementsSelectable={false}
+                disableKeyboardA11y
+                deleteKeyCode={null}
+                selectionKeyCode={null}
+                multiSelectionKeyCode={null}
+                // The wheel scrolls the panel while the graph reaches past its view (`ScrollSync`), and otherwise
+                // the lane's view past the graph, as it would past a picture. A pinch zooms it (`zoomOnPinch`), and
+                // so does the wheel with Ctrl held, as a trackpad's pinch arrives.
+                zoomOnScroll={false}
+                zoomOnDoubleClick={false}
+                preventScrolling={false}
+                proOptions={{ hideAttribution: true }}
+                // A gesture of the user's comes with its event; a fit, a zoom button's zoom, or the pan of a scroll
+                // with none.
+                onMoveStart={(event, { zoom }) => {
+                  if (event !== null) gestureZoom.current = zoom;
+                }}
+                onMove={(event, { zoom }) => {
+                  if (event !== null && zoom !== gestureZoom.current) held.current = true;
+                }}
+              >
+                <FitOnChange
+                  layout={layout.key}
+                  focus={focus?.map((node) => node.id).join(",") ?? ""}
+                  nodes={focus}
+                  held={held}
+                />
+                <ScrollSync layout={layout} scroller={scroller} spacer={spacer} />
+                {zoomHost !== null && <ZoomControls host={zoomHost} nodes={focus} held={held} />}
+              </ReactFlow>
+            </div>
+          )}
+        </div>
       </div>
       {layout.runs.map(({ run, name, steps }) => (
         <ol key={run.runId} aria-label={t.steps(name)} className="sr-only">
@@ -1542,7 +1808,11 @@ function LaneGraph({ layout, fill }: { layout: GraphLayout; fill: boolean }) {
           ))}
         </ol>
       )}
-      <div ref={setZoomHost} className="absolute end-2 top-2 flex rounded-lg bg-background" />
+      <div
+        ref={setZoomHost}
+        style={{ marginInlineEnd: scrollbar }}
+        className="absolute end-2 top-2 flex rounded-lg bg-background"
+      />
     </div>
   );
 }
@@ -1554,7 +1824,7 @@ function LaneGraph({ layout, fill }: { layout: GraphLayout; fill: boolean }) {
 function HeadingEnd({ control, label, children }: { control: PanelControl | null; label: string; children: ReactNode }) {
   if (control === null) return children;
   return (
-    <div className="flex items-center gap-x-2">
+    <div className="flex shrink-0 items-center gap-x-2">
       {children}
       <MaximizeButton control={control} label={label} />
     </div>
@@ -1570,12 +1840,16 @@ function HeadingEnd({ control, label, children }: { control: PanelControl | null
  * working on when it has more than one, and how long ago the lane reported its workflow; when the graph is wider than
  * its panel, those waves, or that run's box, are kept in view. With no runs, the line says how many of the subagents
  * run, out of how many, instead, and their box is kept in view. The user may zoom the graph with the buttons at its
- * top right or a pinch, a zoom that holds through the lane's live updates until they fit the view again.
+ * top right or a pinch, a zoom that holds through the lane's live updates until they fit the view again, and scroll it
+ * to each of its ends where it reaches past its panel at that zoom.
  * Like the lane's terminal beside it (`ScreenSection` in `lane-view.tsx`), the workflow is one window: a bordered box
- * whose title bar holds that heading's line over the graph. It keeps the app's theme rather than the terminal's dark
- * one, so the graph's boxes and badges read as they do elsewhere in the app. Given less height than the graph needs,
- * the window keeps its title bar and its bottom edge in view and its body scrolls the graph, as the terminal's window
- * scrolls its screen.
+ * whose title bar holds that heading's line over the graph. The line is always one line of the height the panels'
+ * header rows share: the run's name is shortened with an ellipsis first, and then, as the window narrows, the wave
+ * progress, the run's progress, and the report's age give way (kept for screen readers) so that nothing wraps. It
+ * keeps the app's theme rather than the terminal's dark one, so the graph's boxes and badges read as they do elsewhere
+ * in the app. Given less height than the graph needs,
+ * the window keeps its title bar and its bottom edge in view, and the graph's panel takes at most the room the title
+ * bar leaves and scrolls the graph itself, as the terminal's window scrolls its screen.
  * Filling (`fill`), as the lane's view has it while its workflow takes the view's room (`LaneView`), it takes the
  * height it is given, and the graph's panel takes all of it the heading leaves. Where the lane's view lets its workflow
  * be maximized (`usePanelControl`), the heading's line ends with the button that does it, and a double-click on the
@@ -1588,36 +1862,48 @@ export function LaneDag({ dag, fill = false }: { dag: SupervisorLaneDag; fill?: 
   const now = useNow();
   const control = usePanelControl();
   const measure = useTextMeasure();
-  const layout = layoutGraph(dag.runs.map(shownRun), dag.tasks ?? [], now, t, s, measure);
+  const layout = layoutGraph(dag.runs.map(shownRun), dag.tasks ?? [], now, t, s, measure, lessMotion());
   const focused = layout.focus === null ? null : layout.runs[layout.focus];
   return (
     <div
       className={cn(
-        // Clipped to its rounded border, and no taller than the room it is given (`min-h-0`): the body, last,
-        // holds the graph's panel, which scrolls what does not fit under the title bar.
-        "flex min-h-0 min-w-0 flex-col overflow-clip rounded-md border",
+        // Clipped to its rounded border, and no taller than the room it is given (`min-h-0`): the body, last, passes
+        // the room the title bar leaves on to the graph's panel, which scrolls the graph itself. It is the container
+        // the title bar's queries (`@max-*`) measure.
+        "@container flex min-h-0 min-w-0 flex-col overflow-clip rounded-md border",
         "[&>:last-child]:flex [&>:last-child]:min-h-0 [&>:last-child]:flex-col",
         // Filling, the body takes the room the heading leaves, so that the graph's panel can.
         fill && "flex-1 [&>:last-child]:flex-1",
       )}
     >
       <div
-        className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 bg-muted px-2 py-1"
+        // One line of h-9, the height the conversation's status line and the terminal's title bar share, so that the
+        // panels' header rows match. Nothing wraps: the run's name truncates first, and the texts after it turn
+        // screen-reader-only (`@max-*`, by the bar's width) before the label, the badge and the button would shrink.
+        className="flex h-9 shrink-0 flex-nowrap items-center justify-between gap-x-2 bg-muted px-2"
         {...headingToggle(control)}
       >
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <h5 className="text-xs font-medium text-muted-foreground">{focused === null ? s.title : t.title}</h5>
+        <div className="flex min-w-0 flex-nowrap items-center gap-x-2">
+          <h5 className="shrink-0 whitespace-nowrap text-xs font-medium text-muted-foreground">
+            {focused === null ? s.title : t.title}
+          </h5>
           {focused === null ? (
-            <span className="text-xs tabular-nums text-muted-foreground">{subagentSummary(layout.subagents, s)}</span>
+            <span className="min-w-0 truncate text-xs tabular-nums text-muted-foreground">
+              {subagentSummary(layout.subagents, s)}
+            </span>
           ) : (
             <>
               <span className="min-w-0 truncate text-xs font-medium" title={focused.name}>
                 {focused.name}
               </span>
-              <Badge variant={toneBadges[runTone(focused.run.status)]} label={runStatus(focused.run.status, t)} />
-              <span className="text-xs tabular-nums text-muted-foreground">{runProgress(focused.run, t)}</span>
+              <span className="flex shrink-0">
+                <Badge variant={toneBadges[runTone(focused.run.status)]} label={runStatus(focused.run.status, t)} />
+              </span>
+              <span className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground @max-md:sr-only">
+                {runProgress(focused.run, t)}
+              </span>
               {focused.active.length > 0 && focused.waves > 1 && (
-                <span className="text-xs tabular-nums text-muted-foreground">
+                <span className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground @max-lg:sr-only">
                   {t.waveProgress(focused.active.map((x) => x + 1), focused.waves)}
                 </span>
               )}
@@ -1628,10 +1914,12 @@ export function LaneDag({ dag, fill = false }: { dag: SupervisorLaneDag; fill?: 
           control={control}
           label={focused === null ? m.details.lane.maximizeSubagents : m.details.lane.maximizeWorkflow}
         >
-          <span className="text-xs text-muted-foreground">{t.reported(age(now - dag.at, m.settings.supervisorPanel))}</span>
+          <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground @max-xs:sr-only">
+            {t.reported(age(now - dag.at, m.settings.supervisorPanel))}
+          </span>
         </HeadingEnd>
       </div>
-      <div className={cn("flex min-h-0 flex-col overflow-y-auto [scrollbar-gutter:stable]", fill && "flex-1")}>
+      <div className={cn("flex min-h-0 flex-col", fill && "flex-1")}>
         <LaneGraph layout={layout} fill={fill} />
       </div>
     </div>

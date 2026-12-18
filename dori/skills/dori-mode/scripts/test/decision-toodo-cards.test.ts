@@ -1,12 +1,17 @@
 import { afterEach, expect, test } from "bun:test";
 
 import { closeOwnerDecision, closeStaleDecisions, type DecisionContext, openLaneDecision, openOwnerDecision } from "../src/owner-decisions.ts";
-import { type DirectRouting } from "../src/decision-inbound.ts";
+import type { LaneThreadRouting } from "../src/lane-thread-inbound.ts";
+import { decisionDeliveryTick } from "../src/decision-delivery.ts";
+import { parseAnswerForm } from "../src/decision-inbound.ts";
 import { patchOne, readDecisions, type TargetLane } from "../src/decision-store.ts";
-import { SqliteLaneMessages } from "../src/lane-messages.ts";
+import { SqliteLaneMessages, updateLaneMessage } from "../src/lane-messages.ts";
 import { ToodoChat, type ToodoChatMessage } from "../src/messenger/toodo-chat.ts";
-import { serializeDecisionText, serializeRequestText } from "../src/runner/decision-text.ts";
-import { routeToodoOwnerMessage, toodoAnswerReceipts, toodoDecisionTick } from "../src/decision-toodo-cards.ts";
+import { interviewChoices, serializeDecisionText, serializeInterviewText, serializeRequestText } from "../src/runner/decision-text.ts";
+import { decodeFormValue } from "../src/runner/interview-form.ts";
+import {
+  OWNER_REMIND_MAX_WAIT_MS, ownerRemindDueAt, remindOwnerDecisions, routeToodoOwnerMessage, toodoAnswerReceipts, toodoDecisionTick,
+} from "../src/decision-toodo-cards.ts";
 import { storePath, withState } from "./fakes.ts";
 
 const cleanups: (() => void)[] = [];
@@ -14,7 +19,7 @@ afterEach(() => { for (const done of cleanups.splice(0)) done(); });
 
 const choices = { question: "Which path?", options: ["Keep", "Replace", "Drop"], recommend: 2, reason: "smaller", waiting: "the choice", blocking: true };
 
-type Posted = { id: number; threadId: number | null; body: string; actions: { key: string; label: string; style?: string }[]; handles: number[]; changeable: boolean };
+type Posted = { id: number; threadId: number | null; body: string; actions: { key: string; label: string; style?: string }[]; handles: number[]; changeable: boolean; form?: unknown };
 
 /**
  * toodo-server's chat tools as Dori calls them, in memory: task threads, posts, the waiting marks with their questions,
@@ -23,15 +28,18 @@ type Posted = { id: number; threadId: number | null; body: string; actions: { ke
 const fakeToodo = ({ keepsQuestion = true } = {}) => {
   const threads: { id: number; taskId: number; status: string; awaitingAt: number | null; title?: string; awaitingQuestion?: string | null }[] = [];
   const events: string[] = [];
-  const fail = { mark: false, close: false };
+  const fail = { mark: false, close: false, reply: false };
+  const effectKeys: string[] = [];
   const closed: number[] = [];
   const posts: Posted[] = [];
   const awaiting = new Map<number, boolean>();
   const receipts: string[] = [];
+  const pending: unknown[] = [];
   let ids = 100;
   const chat = new ToodoChat({
     call: async (name: string, args: Record<string, unknown> = {}) => {
       switch (name) {
+        case "peek_pending": return pending;
         case "list_threads": return args.task_id === undefined ? threads : threads.filter((t) => t.taskId === args.task_id);
         case "create_thread": {
           const t = {
@@ -42,7 +50,10 @@ const fakeToodo = ({ keepsQuestion = true } = {}) => {
           return t;
         }
         case "reply_in_chat": {
+          if (args.effect_key !== undefined) effectKeys.push(args.effect_key as string);
+          if (fail.reply) throw new Error("post failed");
           const post: Posted = { id: ++ids, threadId: (args.thread_id as number | undefined) ?? null, body: args.body as string, actions: (args.actions as Posted["actions"] | undefined) ?? [], handles: args.handles as number[], changeable: args.changeable === true };
+          if (args.form !== undefined) post.form = args.form;
           posts.push(post);
           events.push("reply");
           return { id: post.id, channelId: 1, threadId: post.threadId, author: "agent", body: post.body, attachments: [] };
@@ -70,7 +81,7 @@ const fakeToodo = ({ keepsQuestion = true } = {}) => {
     uploadAttachment: async () => { throw new Error("unexpected upload"); },
     attachment: async () => { throw new Error("unexpected download"); },
   });
-  return { chat, threads, posts, awaiting, receipts, events, fail, closed };
+  return { chat, threads, posts, awaiting, receipts, events, fail, closed, pending, effectKeys };
 };
 
 /** Lane decisions opened as the supervisor opens them. */
@@ -82,7 +93,7 @@ const world = (server: { keepsQuestion?: boolean } = {}) => {
   const ctx: DecisionContext = {
     config: { stateDir: state.dir, displayTimeZone: "UTC" }, toodo: () => toodo.chat, now: () => 1_000, home: "/home/test",
   };
-  const lanes: TargetLane[] = [];
+  const lanes: (TargetLane & { readonly thread: string })[] = [];
   const ask = async (key: string, task: number, text = serializeDecisionText(choices)) => {
     const lane = { key, task, thread: "toodo:thread/99", runner: "mini", lastRecoveryAt: 5, openedAt: "2026-11-13T00:00:00.000Z" };
     if (!lanes.some((l) => l.key === key)) lanes.push(lane);
@@ -94,14 +105,91 @@ const world = (server: { keepsQuestion?: boolean } = {}) => {
   const tick = () => toodoDecisionTick({ stateDir: state.dir, chat: () => toodo.chat, home: "/home/test", log: (line) => { logs.push(line); } });
   const store = new SqliteLaneMessages(storePath(state.dir));
   const emitted: string[] = [];
-  const routing: DirectRouting = { stateDir: state.dir, store: () => store, lanes: async () => lanes, now: () => 2_000, emit: async (_id, line) => { emitted.push(line); }, log: () => {} };
+  const routing: LaneThreadRouting = { stateDir: state.dir, store: () => store, lanes: async () => lanes, now: () => 2_000, emit: async (_id, line) => { emitted.push(line); }, log: () => {} };
   let owner = 500;
   const say = (thread: number, body: string, choiceOf?: ToodoChatMessage["choiceOf"]): ToodoChatMessage =>
     ({ id: ++owner, place: { kind: "thread", id: thread }, author: "user", body, attachments: [], ...(choiceOf ? { choiceOf } : {}) });
   const route = (m: ToodoChatMessage) => routeToodoOwnerMessage(routing, () => toodo.chat, m);
   const decision = (id: string) => readDecisions(state.dir).decisions.find((d) => d.id === id);
-  return { ctx, toodo, ask, tick, logs, store, emitted, say, route, decision, dir: state.dir };
+  const deliveryTick = () => decisionDeliveryTick({ ...ctx, enqueue: () => {}, log: () => {} }, store, async () => lanes);
+  return { ctx, toodo, ask, tick, deliveryTick, logs, store, emitted, say, route, decision, lanes, dir: state.dir };
 };
+
+const interviewFixture = () => interviewChoices({
+  path: "notes/cache plan.md",
+  items: ["D1", "D2", "D3"].map((id) => ({ id, question: `Question ${id}?`, options: ["Keep", "Replace"], recommend: 1,
+    details: [{ label: "근거", text: "Less work" }], allowText: true })),
+}, { question: "How should we configure the cache?", waiting: "Implementation" });
+
+test("a lane interview posts one titled MCP form without actions and names the form in the thread's waiting mark", async () => {
+  const w = world();
+  const fixture = interviewFixture();
+  await openLaneDecision({ ...w.ctx, taskTitle: async () => "Cache setup" },
+    { key: "ap-1731-1", task: 1731, thread: "toodo:thread/99" }, { id: "form", text: serializeInterviewText(fixture) });
+  expect(w.toodo.posts).toHaveLength(1);
+  expect(w.toodo.posts[0]).toMatchObject({ actions: [], changeable: false, form: { title: "[인터뷰] Cache setup", items: [
+    { id: "D1", question: "Question D1?", allow_text: true, options: ["Keep", "Replace"], recommend: 1,
+      details: [{ label: "근거", text: "Less work" }] },
+    { id: "D2", allow_text: true }, { id: "D3", allow_text: true },
+  ] } });
+  expect(w.toodo.posts[0]?.form).not.toHaveProperty("items.0.allowText");
+  expect(w.toodo.posts[0]?.body).toStartWith("[인터뷰] Cache setup · cache plan.md · 결정 3개\n");
+  expect(w.toodo.threads[0]?.awaitingQuestion).toBe("[인터뷰 d1] How should we configure the cache?");
+});
+
+const mcpFormSubmission = (id: number, messageId: number, text: string) => ({
+  id, messageId, channelId: 1, threadId: 1, author: "user", body: "Form submitted", attachments: [],
+  formOf: { messageId, answers: [
+    { item: "D1", choice: 2, text: null }, { item: "D2", choice: 1, text: null }, { item: "D3", choice: null, text },
+  ] },
+});
+
+test("formOf reaches the delegated lane, supersedes the delivered answer before ack, and locks on ack", async () => {
+  const w = world();
+  const d = await w.ask("ap-1731-1", 1731, serializeInterviewText(interviewFixture()));
+  const submit = async (id: number, text: string) => {
+    w.toodo.pending.splice(0, 1, mcpFormSubmission(id, d.toodo?.message ?? 0, text));
+    const [message] = await w.toodo.chat.pending(false);
+    if (!message) throw new Error("missing submission");
+    return w.route(message);
+  };
+  expect(await submit(501, "three days")).toBe("direct");
+  const first = w.store.get("decision-d1-r1");
+  expect(first?.text).toContain('- D3 Question D3?: 직접 입력 "three days"');
+  if (!first) throw new Error("missing lane revision");
+  updateLaneMessage(w.store, first, { state: "delivered" }, 2_001);
+  expect(await submit(502, "one day")).toBe("direct");
+  const corrected = w.store.get("decision-d1-r2");
+  expect(corrected?.text).toContain("Revision r2 replaces r1");
+  const command = corrected?.text.match(/dori report ap-1731-1 interview --doc 'notes\/cache plan.md' --answer d1=@([\w-]+)/);
+  expect(decodeFormValue(command?.[1] ?? "")).toEqual([
+    { item: "D1", choice: 2 }, { item: "D2", choice: 1 }, { item: "D3", text: "one day" },
+  ]);
+  if (!corrected) throw new Error("missing correction");
+  updateLaneMessage(w.store, corrected, { state: "acked" }, 2_002);
+  expect(await submit(503, "two days")).toBe("direct");
+  expect(w.store.get("decision-d1-r3")).toBeUndefined();
+  expect(w.toodo.posts.at(-1)?.handles).toEqual([503]);
+  await w.deliveryTick();
+  await w.tick();
+  expect(w.decision(d.id)?.state).toBe("closed");
+  expect(w.toodo.closed).toEqual([d.toodo?.message ?? 0]);
+});
+
+test("a formOf message goes to the lead when the lane's session cannot take it", async () => {
+  const w = world();
+  const d = await w.ask("ap-1731-1", 1731, serializeInterviewText(interviewFixture()));
+  w.lanes.length = 0;
+  w.toodo.pending.push(mcpFormSubmission(501, d.toodo?.message ?? 0, "one day"));
+  const [message] = await w.toodo.chat.pending(false);
+  if (!message) throw new Error("missing submission");
+  expect(await w.route(message)).toBe("lead");
+  expect(w.store.get("decision-d1-r1")).toBeUndefined();
+  expect(w.decision(d.id)).toMatchObject({ state: "answered", answers: [{ message: "501", form: [{ item: "D1", choice: 2 },
+    { item: "D2", choice: 1 }, { item: "D3", text: "one day" }] }] });
+  expect(w.emitted[0]).toStartWith("OWNER_DECISION_ANSWERED ");
+  expect(w.emitted[0]).toContain("dori decision interview --doc 'notes/cache plan.md' --task 1731 --answer d1=@");
+});
 
 test("each open decision gets one card in its task's thread: a question's numbered buttons, a request's none; the thread is marked waiting", async () => {
   const w = world();
@@ -240,6 +328,56 @@ test("a reply on the card: a bare number answers the lane directly, any other te
   expect(await v.route(v.say(1, "3"))).toBe("direct");
   expect(v.store.get("decision-d1-r1")?.text).toStartWith("[dori] Owner answered d1 (Which path?): 3. Drop. Revision r1.");
   expect(v.toodo.posts.at(-1)?.body).toBe("d1: 3번으로 기록했습니다. 레인 ap-1731-1에 전달하는 중입니다.");
+});
+
+test("`d<ID>: <text>` is a direct answer in the owner's own words; it must name its decision and carry no attachment", async () => {
+  const w = world();
+  await w.ask("ap-1731-1", 1731);
+  await w.tick();
+  const reply = w.say(1, "  D1:  Use the existing SQLite store ");
+  expect(await w.route(reply)).toBe("direct");
+  expect(w.store.get("decision-d1-r1")?.text).toBe('[dori] Owner answered d1 (Which path?) in their own words: "Use the existing SQLite store". Revision r1. Confirm with: ~/.toodo/runner/bin/dori report ack decision-d1-r1');
+  expect(w.emitted).toEqual([`DECISION_ANSWER_DIRECT ap-1731-1 d1 r1 text "Use the existing SQLite store" decision-d1-r1 from toodo:thread/1/${reply.id}: queued for the lane, nothing to do`]);
+  expect(w.toodo.posts.at(-1)).toMatchObject({ body: "d1: 직접 쓴 답을 기록했습니다. 레인 ap-1731-1에 전달하는 중입니다.", handles: [reply.id] });
+  expect(w.decision("d1")?.answers).toBeUndefined();
+  expect(parseAnswerForm({ content: "d1: Keep it", attachments: [{}] })).toBeUndefined();
+  expect(parseAnswerForm({ content: "Use the existing SQLite store", attachments: [] })).toBeUndefined();
+  expect(parseAnswerForm({ content: "d1:   ", attachments: [] })).toBeUndefined();
+  expect(parseAnswerForm({ content: `d1: ${"x".repeat(2001)}`, attachments: [] })).toBeUndefined();
+  expect(parseAnswerForm({ content: `d01:\n${"x".repeat(2000)}`, attachments: [] })).toEqual({ id: "d1", text: "x".repeat(2000) });
+});
+
+test("`d<ID>: <text>` on an interview form, a request, or an unknown decision goes to the lead", async () => {
+  const form = world();
+  await form.ask("ap-1731-1", 1731, serializeInterviewText(interviewFixture()));
+  expect(await form.route(form.say(1, "d1: one day"))).toBe("lead");
+  expect(form.store.list()).toEqual([]);
+
+  const request = world();
+  await request.ask("ap-1731-1", 1731, serializeRequestText({ need: "the 2FA code", reason: "login", waiting: "deploy", blocking: true }));
+  expect(await request.route(request.say(1, "d1: 482913"))).toBe("lead");
+  expect(request.store.list()).toEqual([]);
+  expect(request.emitted[0]).toStartWith("OWNER_DECISION_ANSWERED ap-1731-1 d1 blocking toodo:thread/1: [request] the 2FA code");
+
+  const unknown = world();
+  await unknown.ask("ap-1731-1", 1731);
+  expect(await unknown.route(unknown.say(1, "d9: Use the existing SQLite store"))).toBe("lead");
+  expect(unknown.store.list()).toEqual([]);
+  expect(unknown.decision("d1")?.revisions).toBeUndefined();
+});
+
+test("an answer in the owner's own words corrects an earlier button answer the lane may have", async () => {
+  const w = world();
+  const d = await w.ask("ap-1731-1", 1731);
+  const card = w.toodo.posts[0]!;
+  await w.route(w.say(1, "2. Replace", { message: card.id, key: `${d.id}:2` }));
+  updateLaneMessage(w.store, w.store.get("decision-d1-r1")!, { state: "delivered" }, 2_001);
+  const reply = w.say(1, "d1: Keep both for now");
+  expect(await w.route(reply)).toBe("direct");
+  expect(w.store.get("decision-d1-r2")?.text).toBe('[dori] Owner changed the answer to d1 (Which path?) to their own words: "Keep both for now". Revision r2 replaces r1; follow r2. Confirm with: ~/.toodo/runner/bin/dori report ack decision-d1-r2');
+  expect(w.emitted.at(-1)).toStartWith(`DECISION_ANSWER_CORRECTED ap-1731-1 d1 r2 text "Keep both for now" decision-d1-r2 replaces r1 from toodo:thread/1/${reply.id}:`);
+  expect(w.toodo.posts.at(-1)?.body).toBe("d1: 직접 쓴 답을 바꿔 기록했습니다. 레인 ap-1731-1에 전달하는 중입니다.");
+  expect(w.decision(d.id)?.revisions?.map((r) => `r${r.rev}:${r.choice ?? r.text}`)).toEqual(["r1:2", "r2:Keep both for now"]);
 });
 
 test("a request answered by a reply reaches the lead with its value; the close settles the reply in Toodo and posts one close line under the card", async () => {
@@ -466,4 +604,103 @@ test("a waiting card of a lane that closed is closed by the supervisor: its butt
   expect(w.decision(d.id)?.state).toBe("closed");
   expect(w.toodo.closed).toEqual([w.toodo.posts[0]?.id ?? 0]);
   expect(w.toodo.awaiting.get(1)).toBe(false);
+});
+
+const HOUR = 60 * 60_000;
+const DAY = 24 * HOUR;
+/** 12:00 in Asia/Seoul (03:00 UTC). */
+const T0 = Date.UTC(2026, 11, 15, 3);
+
+/** Two cards in task 7's thread and one in task 8's, all opened at T0, and the reminder step at a given time. */
+const remindWorld = async () => {
+  const w = world();
+  const d1 = await w.ask("ap-7-1", 7);
+  const d2 = await w.ask("ap-7-1", 7, serializeDecisionText({ ...choices, question: "Which cache?" }));
+  const d3 = await w.ask("ap-8-1", 8);
+  for (const d of [d1, d2, d3]) patchOne(w.dir, d.id, (x) => ({ ...x, openedAt: T0 }));
+  const cards = w.toodo.posts.length;
+  const remind = (now: number, extra: Partial<Parameters<typeof remindOwnerDecisions>[0]> = {}) => remindOwnerDecisions({
+    stateDir: w.dir, chat: () => w.toodo.chat, log: (line) => { w.logs.push(line); }, now, afterMin: 1440, timeZone: "Asia/Seoul", ...extra,
+  });
+  const reminders = () => w.toodo.posts.slice(cards);
+  return { ...w, d1, d2, d3, remind, reminders, place: (id: string) => w.decision(id)?.toodo?.place ?? "" };
+};
+
+test("an owner reminder waits ownerRemindAfterMin, then doubles its wait up to 7 days; remindAt holds the first one", () => {
+  expect(ownerRemindDueAt({ openedAt: 0 }, DAY)).toBe(DAY);
+  expect(ownerRemindDueAt({ openedAt: 0, remindAt: 5 * DAY }, DAY)).toBe(5 * DAY);
+  expect(ownerRemindDueAt({ openedAt: 0, remindAt: HOUR }, DAY)).toBe(DAY);
+  expect(ownerRemindDueAt({ openedAt: 0, remindedAt: DAY, reminders: 1 }, DAY)).toBe(3 * DAY);
+  expect(ownerRemindDueAt({ openedAt: 0, remindedAt: 3 * DAY, reminders: 2 }, DAY)).toBe(7 * DAY);
+  expect(ownerRemindDueAt({ openedAt: 0, remindedAt: 7 * DAY, reminders: 3 }, DAY)).toBe(14 * DAY);
+  expect(ownerRemindDueAt({ openedAt: 0, remindedAt: 14 * DAY, reminders: 9 }, DAY)).toBe(14 * DAY + OWNER_REMIND_MAX_WAIT_MS);
+});
+
+test("due cards are reminded in one post per chat place, recorded on each, and not again before the doubled wait", async () => {
+  const w = await remindWorld();
+  await w.remind(T0 + DAY - 1);
+  expect(w.reminders()).toEqual([]);
+  await w.remind(T0 + DAY);
+  expect(w.reminders().map((p) => p.body)).toEqual([
+    "Still waiting for your answer:\n- Which path? (1 day)\n- Which cache? (1 day)",
+    "Still waiting for your answer:\n- Which path? (1 day)",
+  ]);
+  expect(w.reminders().map((p) => [p.actions, p.handles])).toEqual([[[], []], [[], []]]);
+  expect(w.logs).toContain(`TOODO_DECISION_REMINDED ${w.place(w.d1.id)} ${w.d1.id},${w.d2.id}`);
+  expect(w.decision(w.d1.id)).toMatchObject({ remindedAt: T0 + DAY, reminders: 1 });
+  await w.remind(T0 + 3 * DAY - 1);
+  expect(w.reminders()).toHaveLength(2);
+  await w.remind(T0 + 3 * DAY);
+  expect(w.reminders()).toHaveLength(4);
+  expect(w.reminders()[2]?.body).toBe("Still waiting for your answer:\n- Which path? (3 days)\n- Which cache? (3 days)");
+  expect(w.decision(w.d3.id)).toMatchObject({ remindedAt: T0 + 3 * DAY, reminders: 2 });
+});
+
+test("a card's remindAt holds its first reminder, and a card no longer waiting on the owner gets none", async () => {
+  const w = await remindWorld();
+  patchOne(w.dir, w.d1.id, (x) => ({ ...x, remindAt: T0 + 2 * DAY }));
+  patchOne(w.dir, w.d3.id, (x) => ({ ...x, state: "answered" }));
+  await w.remind(T0 + DAY);
+  expect(w.reminders().map((p) => p.body)).toEqual(["Still waiting for your answer:\n- Which cache? (1 day)"]);
+  await w.remind(T0 + 2 * DAY);
+  expect(w.reminders().map((p) => p.body).at(-1)).toBe("Still waiting for your answer:\n- Which path? (2 days)");
+  expect(w.decision(w.d1.id)).toMatchObject({ remindedAt: T0 + 2 * DAY, reminders: 1 });
+  expect(w.decision(w.d3.id)?.remindedAt).toBeUndefined();
+});
+
+test("reminders go out only from 09:00 to before 21:00 in displayTimeZone, and ownerRemindAfterMin 0 sends none", async () => {
+  const w = await remindWorld();
+  // Every card is due an hour after T0; 03:00 UTC, 21:00 KST and 08:59 KST are outside the window.
+  await w.remind(T0 + DAY, { afterMin: 60, timeZone: "UTC" });
+  await w.remind(Date.UTC(2026, 11, 15, 12), { afterMin: 60 });
+  await w.remind(Date.UTC(2026, 11, 15, 23, 59), { afterMin: 60 });
+  await w.remind(T0 + DAY, { afterMin: 0 });
+  expect(w.reminders()).toEqual([]);
+  await w.remind(Date.UTC(2026, 11, 15, 11, 59), { afterMin: 60 });
+  expect(w.reminders()).toHaveLength(2);
+});
+
+test("a failed reminder post records nothing and is retried next round under the same effect key", async () => {
+  const w = await remindWorld();
+  w.toodo.fail.reply = true;
+  await w.remind(T0 + DAY);
+  expect(w.reminders()).toEqual([]);
+  expect(w.decision(w.d1.id)?.remindedAt).toBeUndefined();
+  expect(w.logs).toContain(`TOODO_DECISION_REMIND_FAILED ${w.place(w.d1.id)}: post failed; retried next round`);
+  const tried = [...w.toodo.effectKeys];
+  w.toodo.fail.reply = false;
+  w.toodo.effectKeys.length = 0;
+  await w.remind(T0 + DAY + HOUR);
+  expect(w.toodo.effectKeys).toEqual(tried);
+  expect(tried[0]).toBe(`decision-remind:${w.d1.id},${w.d2.id}:0,0`);
+  w.toodo.effectKeys.length = 0;
+  await w.remind(T0 + 3 * DAY + HOUR);
+  expect(w.toodo.effectKeys[0]).toBe(`decision-remind:${w.d1.id},${w.d2.id}:1,1`);
+});
+
+test("the reminder is written in Korean for a Korean owner, and a request reads as one", async () => {
+  const w = await remindWorld();
+  patchOne(w.dir, w.d2.id, (x) => ({ ...x, kind: "request", question: "The signed APK" }));
+  await w.remind(T0 + DAY + 5 * HOUR, { language: "Korean" });
+  expect(w.reminders()[0]?.body).toBe("아직 답을 기다리는 질문이 있어요.\n- Which path? (1일째)\n- 요청: The signed APK (1일째)");
 });

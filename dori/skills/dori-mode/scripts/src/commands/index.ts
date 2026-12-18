@@ -35,8 +35,10 @@ import { eventCommand } from "./event.ts";
 import { inboxCommand } from "./inbox.ts";
 import { reportCommand } from "./report.ts";
 import { resolvedCommand } from "./resolved.ts";
+import { confirmCommand } from "./confirm.ts";
 import { decisionCommand } from "./decision.ts";
 import { messageCommand } from "./message.ts";
+import { summaryCommand } from "./summary.ts";
 import { transcribeCommand } from "./transcribe.ts";
 import type { ParseArgsOptionsConfig } from "node:util";
 
@@ -82,14 +84,21 @@ export const COMMANDS: Readonly<Record<string, CliCommand>> = {
   inbox: inboxCommand,
   report: reportCommand,
   resolved: resolvedCommand,
+  confirm: confirmCommand,
   decision: decisionCommand,
   ack: messageCommand,
   reported: messageCommand,
   handled: messageCommand,
   send: messageCommand,
   typing: messageCommand,
+  summary: summaryCommand,
   transcribe: transcribeCommand,
 };
 
 /** Every flag some command declares: the arguments are parsed with these whichever command runs. */
 export const KNOWN_OPTIONS: ParseArgsOptionsConfig = Object.assign({}, ...Object.values(COMMANDS).map((c) => c.options));
+
+/** The options to parse a command's arguments with: every known flag, where the command's own declarations win over another command's flag of the same name. */
+export function commandOptions(command: CliCommand): ParseArgsOptionsConfig {
+  return { ...KNOWN_OPTIONS, ...command.options };
+}

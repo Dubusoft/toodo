@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { addKnownSecrets, redactSecrets, replaceKnownSecrets } from "../src/redact.ts";
+import { addKnownSecrets, fileSecretKind, redactSecrets, replaceKnownSecrets, secretKind } from "../src/redact.ts";
 
 afterEach(() => replaceKnownSecrets([]));
 
@@ -25,5 +25,47 @@ describe("known secret-store values", () => {
     expect(redactSecrets("x throwawayvalue y")).toBe("x [REDACTED] y");
     replaceKnownSecrets([]);
     expect(redactSecrets("x throwawayvalue y")).toBe("x throwawayvalue y");
+  });
+});
+
+describe("secretKind and fileSecretKind", () => {
+  const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
+
+  test("a registered store value is stored", () => {
+    addKnownSecrets(["dori-test-throwaway-123"]);
+    expect(secretKind("here is dori-test-throwaway-123")).toBe("stored");
+  });
+
+  test("a credential shape is a credential", () => {
+    expect(secretKind("token ghp_" + "a".repeat(30))).toBe("credential");
+    expect(secretKind("password=hunter2abc")).toBe("credential");
+  });
+
+  test("plain prose holds no secret", () => {
+    expect(secretKind("The search order is fixed for every list.")).toBeUndefined();
+  });
+
+  test("text already masked upstream is a credential", () => {
+    expect(secretKind("the key is [REDACTED] now")).toBe("credential");
+  });
+
+  test("a text file with a stored value is stored", () => {
+    addKnownSecrets(["dori-test-throwaway-123"]);
+    expect(fileSecretKind({ data: bytes("a dori-test-throwaway-123 b"), contentType: "text/plain" })).toBe("stored");
+  });
+
+  test("a binary file holding the stored value bytes is stored", () => {
+    addKnownSecrets(["dori-test-throwaway-123"]);
+    const data = Buffer.concat([Buffer.from([0, 1, 2, 0]), Buffer.from("dori-test-throwaway-123"), Buffer.from([0, 255])]);
+    expect(fileSecretKind({ data, contentType: "image/png" })).toBe("stored");
+  });
+
+  test("a binary file that only looks like a base64url run is clean", () => {
+    const data = Buffer.concat([Buffer.from([0, 1, 2]), Buffer.from("A".repeat(43)), Buffer.from([0])]);
+    expect(fileSecretKind({ data, contentType: "image/png" })).toBeUndefined();
+  });
+
+  test("a text file with the mask marker is clean", () => {
+    expect(fileSecretKind({ data: bytes("the key is [REDACTED]"), contentType: "text/plain" })).toBeUndefined();
   });
 });

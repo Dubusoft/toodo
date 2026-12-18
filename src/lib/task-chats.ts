@@ -1,24 +1,31 @@
-import type { ChatThread, Task, TaskId, Timestamp } from "@/lib/bindings";
-
-/** A task the chat lists, with its thread once it has one. */
-export type TaskChat = { task: Task; thread: ChatThread | null };
-
-/** The tasks the chat lists under its default room. */
-export type TaskChats = {
-  /** Tasks waiting for a person: in review (unless Dori's supervisor is still due to close it by itself), or with their thread waiting on an answer (a decision or request). */
-  needsAnswer: TaskChat[];
-  /** The Opened tasks, those really in progress: in progress with a lane, or in review with a lane that the supervisor is still due to close (merge, complete, or conclude) by itself. */
-  inProgress: TaskChat[];
-};
+import type { ChatThread, Task } from "@/lib/bindings";
+import type { SupervisorLane } from "@/lib/supervisor-status";
 
 /** Whether `thread` waits on a person's answer to a decision or request the agent posted in it. */
 export function awaitsAnswer(thread: ChatThread): boolean {
   return thread.awaitingAt !== null;
 }
 
+/**
+ * Whether `thread`, task `task`'s, is finished: the task is done and the thread waits on no answer, which the owner
+ * must still be able to give, so it takes no more messages.
+ */
+export function finishedThread(task: Pick<Task, "status"> | undefined, thread: ChatThread): boolean {
+  return task?.status === "done" && !awaitsAnswer(thread);
+}
+
 /** The threads that wait on a person's answer, the longest waiting first. */
 export function waitingThreads(threads: readonly ChatThread[]): ChatThread[] {
   return threads.filter(awaitsAnswer).sort((a, b) => (a.awaitingAt ?? 0) - (b.awaitingAt ?? 0) || a.id - b.id);
+}
+
+/**
+ * Which lanes wait on the owner's answer, given the chat's `threads`: a lane whose screen shows a question or approval
+ * prompt (`asking`), and one whose task's thread waits on the answer to a decision or request posted in it.
+ */
+export function lanesAwaitingAnswer(threads: readonly ChatThread[]): (lane: Pick<SupervisorLane, "asking" | "task">) => boolean {
+  const waiting = new Set(waitingThreads(threads).flatMap((thread) => (thread.taskId === null ? [] : [thread.taskId])));
+  return (lane) => lane.asking === true || (lane.task !== null && waiting.has(lane.task));
 }
 
 /** The lane a task is worked on in, from its `lane:<key>` ref. */
@@ -36,79 +43,3 @@ export function hasAutopilotLane(task: Task): boolean {
   return lane !== null && !MANUAL_LANE_KEY.test(lane);
 }
 
-/**
- * Seconds after a lane's task moved to review that the supervisor may take to merge its PR before
- * it counts as stalled: Dori waits up to 60 minutes for the merge (mergeWaitMaxMin), plus 15
- * minutes of slack (mergeStallMin).
- */
-export const mergeStalledAfterSeconds = 75 * 60;
-
-/**
- * Seconds after a lane's task without a PR moved to review that the supervisor may take to complete
- * or conclude it from the lane's report before it counts as stalled: Dori closes it about 5
- * minutes after the claim (closeAfterMin), plus 10 minutes of slack.
- */
-export const closeStalledAfterSeconds = 15 * 60;
-
-/** Whether `task` has a pull request, from its `pr:<url>` ref. */
-export function hasPullRequest(task: Task): boolean {
-  return task.refs.some((ref) => ref.startsWith("pr:") && ref.length > "pr:".length);
-}
-
-/**
- * Whether `task` only waits for Dori's supervisor to close it by itself: it is in review and a
- * lane worked on it, so the supervisor merges the lane's PR once CI passes, or completes or
- * concludes a lane without a PR from its report, and nothing is left for a person to do. Once that
- * has taken longer than `mergeStalledAfterSeconds` (with a PR) or `closeStalledAfterSeconds`
- * (without one) since the task moved to review, it counts as stalled and the task needs a person
- * again.
- */
-export function awaitsSupervisor(task: Task, now: Timestamp): boolean {
-  if (task.status !== "in_review" || laneOf(task) === null) return false;
-  const reviewedAt = task.milestones.lastReviewAt ?? task.milestones.reviewAt;
-  if (reviewedAt === null || reviewedAt === undefined) return false;
-  return now - reviewedAt <= (hasPullRequest(task) ? mergeStalledAfterSeconds : closeStalledAfterSeconds);
-}
-
-/** When `task` last changed: its latest status change or note. */
-function lastUpdateOf(task: Task): number {
-  return Math.max(0, ...task.timeline.map((event) => event.at), ...task.notes.map((note) => note.at));
-}
-
-/** When a chat was last active: its thread's latest message, else its task's latest update. */
-function activityOf(chat: TaskChat): number {
-  return chat.thread?.lastMessageAt ?? lastUpdateOf(chat.task);
-}
-
-/** The latest activity first, then the newest task. */
-function byActivity(a: TaskChat, b: TaskChat): number {
-  return activityOf(b) - activityOf(a) || b.task.id - a.task.id;
-}
-
-/**
- * The tasks the chat lists with their threads: those that need an answer, and the Opened ones, the
- * in-progress ones a lane works on plus in-review lane ones the supervisor is still due to close.
- * Any other unfinished task (planned, paused, waiting, or in progress without a lane) is not listed:
- * its open thread is archived instead. Finished tasks are never listed.
- */
-export function taskChats(tasks: readonly Task[], threads: readonly ChatThread[], now: Timestamp): TaskChats {
-  const threadOf = new Map<TaskId, ChatThread>();
-  for (const thread of threads) {
-    if (thread.taskId !== null) threadOf.set(thread.taskId, thread);
-  }
-  const chats: TaskChats = { needsAnswer: [], inProgress: [] };
-  for (const task of tasks) {
-    if (task.status === "done") continue;
-    const chat = { task, thread: threadOf.get(task.id) ?? null };
-    if (chat.thread !== null && awaitsAnswer(chat.thread)) {
-      chats.needsAnswer.push(chat);
-    } else if (task.status === "in_review") {
-      (awaitsSupervisor(task, now) ? chats.inProgress : chats.needsAnswer).push(chat);
-    } else if (task.status === "in_progress" && laneOf(task) !== null) {
-      chats.inProgress.push(chat);
-    }
-  }
-  chats.needsAnswer.sort(byActivity);
-  chats.inProgress.sort(byActivity);
-  return chats;
-}

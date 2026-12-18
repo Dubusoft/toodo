@@ -1,12 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { LoneLane } from "@/components/lane-view";
+import { LaneView } from "@/components/lane-view";
 import { Quota, SupervisorStatusPanel } from "@/components/supervisor-status-panel";
 import { LANE_TERMINAL_TICKET_HEADER, type LaneTerminalAction, type LaneTerminalEvent } from "@/lib/api";
 import type { SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 import { setDisplayTimeZone } from "@/lib/timeline";
 import { FakeTerminal } from "@/test/fake-xterm";
+import { useSupervisorStatus } from "@/web/supervisor-status";
 
 vi.mock("@xterm/xterm", async () => ({ Terminal: (await import("@/test/fake-xterm")).FakeTerminal }));
 vi.mock("@xterm/addon-fit", async () => ({ FitAddon: (await import("@/test/fake-xterm")).FakeFitAddon }));
@@ -39,12 +41,13 @@ const snapshot = (at: number): SupervisorStatusSnapshot => ({
 const host = (state: string) => Response.json({ supervisor: { state, starts: 1, lastHeartbeatAt: null, nextStartAt: null } });
 
 function renderPanel(active: boolean) {
+  renderLane(<SupervisorStatusPanel active={active} />);
+}
+
+/** Renders lane views with the query client their language settings read from. */
+function renderLane(ui: ReactElement) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={queryClient}>
-      <SupervisorStatusPanel active={active} />
-    </QueryClientProvider>,
-  );
+  return render(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>);
 }
 
 afterEach(() => {
@@ -166,7 +169,13 @@ function serveTerminal({ watches = [], controls = [] }: { watches?: Response[]; 
     "fetch",
     vi.fn(async (path: string, init: RequestInit = {}) => {
       if (path.startsWith("/api/supervisor/status")) return streamOf(laneSnapshot());
+      if (path === "/api/dori/config") {
+        return Response.json({ path: "/home/a/.dori/config.json", present: true, error: null, entries: [] });
+      }
       const method = init.method ?? "GET";
+      if (/^\/api\/supervisor\/lanes\/[^/]+\/conversation(\?|$)/.test(path)) {
+        return Response.json({ ok: true, conversation: { entries: [], more: false, state: null } });
+      }
       const ticket = new Headers(init.headers).get(LANE_TERMINAL_TICKET_HEADER);
       requests.push({ path, method, ticket, body: init.body === undefined ? undefined : JSON.parse(String(init.body)) });
       if (path.endsWith("/actions")) return new Response(null, { status: 204 });
@@ -194,15 +203,25 @@ function serveTerminal({ watches = [], controls = [] }: { watches?: Response[]; 
   };
 }
 
+/** A lane followed live (`useSupervisorStatus`), shown alone as the Agents page's open lane is. */
+function LiveLane({ laneKey }: { laneKey: string }) {
+  const { snapshot, error } = useSupervisorStatus(true);
+  return (
+    <li data-lane-panel="lone" className="flex min-h-0 flex-1 flex-col p-4">
+      <LaneView laneKey={laneKey} snapshot={snapshot} error={error} />
+    </li>
+  );
+}
+
 describe("LaneView control of a web-manual lane", () => {
   // xterm.js loads with the first lane terminal shown; load it once here, outside any test's wait.
   beforeAll(() => Promise.all([import("@/components/lane-watch"), import("@/components/manual-terminal")]));
 
   it("offers no control of a lane without the web-manual mark", async () => {
     serveTerminal();
-    render(
+    renderLane(
       <ul>
-        <LoneLane laneKey="ap-8-1" />
+        <LiveLane laneKey="ap-8-1" />
       </ul>,
     );
     expect(await screen.findByLabelText("Recent screen of ap-8-1")).toHaveTextContent("$ npm test");
@@ -212,11 +231,12 @@ describe("LaneView control of a web-manual lane", () => {
 
   it("takes control in place of the live view only on a click, streams the terminal, sends input in order, and releases it when the view closes", async () => {
     const lane = serveTerminal({ watches: [Response.json(WATCH)], controls: [Response.json(LEASE)] });
-    const { unmount } = render(
+    const { unmount } = renderLane(
       <ul>
-        <LoneLane laneKey={MANUAL} />
+        <LiveLane laneKey={MANUAL} />
       </ul>,
     );
+    fireEvent.click(await screen.findByRole("radio", { name: "Terminal (debug)" }));
     const take = await screen.findByRole("button", { name: "Type here" });
     expect(screen.getByLabelText(`Recent screen of ${MANUAL}`)).toHaveTextContent("omo idle");
     await vi.waitFor(() => expect(lane.streaming()).toBe(true));
@@ -250,8 +270,9 @@ describe("LaneView control of a web-manual lane", () => {
     terminal.resize(100, 30);
     await vi.waitFor(() =>
       expect(lane.actions(LEASE.id).slice(1)).toEqual([
-        { type: "input", seq: 1, bytesB64: btoa("hi\r") },
-        { type: "resize", seq: 2, cols: 100, rows: 30 },
+        { type: "input", seq: 1, bytesB64: btoa("hi") },
+        { type: "input", seq: 2, bytesB64: btoa("\r") },
+        { type: "resize", seq: 3, cols: 100, rows: 30 },
       ]),
     );
 
@@ -264,11 +285,12 @@ describe("LaneView control of a web-manual lane", () => {
     const lane = serveTerminal({
       controls: [Response.json(LEASE), new Response("Toodo API: someone controls this lane's terminal already.\n", { status: 409 })],
     });
-    render(
+    renderLane(
       <ul>
-        <LoneLane laneKey={MANUAL} />
+        <LiveLane laneKey={MANUAL} />
       </ul>,
     );
+    fireEvent.click(await screen.findByRole("radio", { name: "Terminal (debug)" }));
     const take = await screen.findByRole("button", { name: "Type here" });
     await vi.waitFor(() => expect(lane.watch()).toHaveLength(1));
     fireEvent.click(take);
@@ -299,11 +321,12 @@ describe("LaneView live view of a working lane", () => {
 
   it("watches the lane's terminal at the lane's size, typing nothing, and closes the watch when the view closes", async () => {
     const lane = serveTerminal({ watches: [Response.json(WATCH)] });
-    const { unmount } = render(
+    const { unmount } = renderLane(
       <ul>
-        <LoneLane laneKey="ap-8-1" />
+        <LiveLane laneKey="ap-8-1" />
       </ul>,
     );
+    fireEvent.click(await screen.findByRole("radio", { name: "Terminal (debug)" }));
     // The recent screen shows while the watch connects.
     expect(await screen.findByLabelText("Recent screen of ap-8-1")).toHaveTextContent("$ npm test");
     await vi.waitFor(() => expect(lane.streaming()).toBe(true));
@@ -335,11 +358,12 @@ describe("LaneView live view of a working lane", () => {
 
   it("shows the recent screen again once the watch ends, and asks again only when the view opens anew", async () => {
     const lane = serveTerminal({ watches: [Response.json(WATCH)] });
-    const first = render(
+    const first = renderLane(
       <ul>
-        <LoneLane laneKey="ap-8-1" />
+        <LiveLane laneKey="ap-8-1" />
       </ul>,
     );
+    fireEvent.click(await screen.findByRole("radio", { name: "Terminal (debug)" }));
     await vi.waitFor(() => expect(lane.streaming()).toBe(true));
     const terminal = FakeTerminal.last!;
     lane.send({ type: "ready" });
@@ -354,11 +378,12 @@ describe("LaneView live view of a working lane", () => {
     expect(lane.requests.map((request) => request.method)).toEqual(["POST", "GET"]);
 
     first.unmount();
-    render(
+    renderLane(
       <ul>
-        <LoneLane laneKey="ap-8-1" />
+        <LiveLane laneKey="ap-8-1" />
       </ul>,
     );
+    fireEvent.click(await screen.findByRole("radio", { name: "Terminal (debug)" }));
     // Opened anew, the view asks again; refused this time, it keeps showing the recent screen.
     await vi.waitFor(() => expect(lane.requests.map((request) => request.method)).toEqual(["POST", "GET", "POST"]));
     await vi.waitFor(() => expect(screen.queryByRole("group", { name: "Live screen of ap-8-1" })).toBeNull());

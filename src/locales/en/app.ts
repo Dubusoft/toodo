@@ -32,19 +32,18 @@ export const app = {
     signOut: "Log out",
     signOutTitle: "Log out of this browser?",
   },
-  // The desktop shell shows these in its tray menu, update notification, update-check result notifications, install confirmation, and first-close notice; it replaces "{version}".
+  // The desktop shell shows these in its tray menu, update notifications, update-check result notifications, and
+  // first-close notice; it replaces "{version}".
   desktopShell: {
     open: "Open Toodo",
     checkForUpdates: "Check for updates",
     quit: "Quit",
-    installUpdate: "Install update {version}",
+    restartToUpdate: "Restart to update ({version})",
     downloadUpdate: "Download update {version}",
     updateAvailable: "Toodo {version} is available",
     upToDate: "You're on the latest version ({version}).",
     updateCheckFailed: "Couldn't check for updates. Try again later.",
-    installUpdatePrompt: "Install Toodo {version} and restart?",
-    installAndRestart: "Install and restart",
-    later: "Later",
+    updateReady: "Toodo {version} is ready. Restart to update.",
     updateFailed: "Couldn't install the update. Try again later.",
     stillRunning: "Toodo is still running in the menu bar or system tray. To quit, right-click its icon and choose Quit.",
   },
@@ -114,38 +113,43 @@ export const app = {
     empty: "Nothing to preview",
     hint: "Markdown supported",
   },
-  /** The Agents page, shown while Dori is connected: who is working on what, with the live screens a step away. */
+  /** The Agents page, shown while Dori is connected: who is working on what, beside the lane picked from them. */
   agents: {
     title: "Agents",
     checking: "Checking agents...",
     streamFailed: (error: string) => `Could not read what the agents are doing: ${error}`,
     list: "Agents at work",
-    open: (title: string) => `Open ${title}`,
     needsAnswer: "Needs answer",
     blocked: "Blocked",
     noReport: "No report yet",
+    /** What a finished lane's card says when it has no final result report, by how the lane finished. */
+    finishedLine: { closed: "Closed without a result report.", "verified-done": "Verified as done." },
     emptyTitle: "No agent is working right now.",
     emptyHint: "Give Dori work in the chat; its agents show here while they work on it.",
     giveWork: "Give Dori work in chat",
     viewTimeline: "View timeline",
     recentlyFinished: "Recently finished",
-    /** The phone header's button that opens the chat threads waiting on an answer. */
-    needsAnswerButton: (count: number) => `Needs answer: ${count} ${count === 1 ? "thread" : "threads"}`,
+    noRecent: "No recently finished lanes.",
+    /** What the room beside the list says while no lane is listed to show there. */
+    noLane: "No lane to show.",
+    noLaneHint: "The lane you pick in the list shows here, live while it works.",
+    /** The phone header's button that opens what waits on an answer: tasks' reports and decisions, and threads. */
+    needsAnswerButton: (count: number) => `Needs answer: ${count}`,
   },
-  /** The Agents page's live screens: the live terminal of each working lane in a tab of its own, beside the lane's task. */
+  /** An open lane beside the Agents page's list: its live terminal beside the lane's task. */
   work: {
-    title: "Live screens",
-    lanes: "Working lanes",
     hideDetails: "Hide task details",
     showDetails: "Show task details",
     noTask: "This lane works on no task.",
-    emptyTitle: "No lane is working right now.",
-    emptyHint: "Give Dori work in the chat; each lane working on it opens here with its live terminal.",
   },
   attention: {
     title: "Needs attention",
     waiting: "Waiting on your decision",
     openChat: "Open its chat",
+    /** A decision of a task opens in the task's details, on its reports and decisions. */
+    openReports: "Open its reports & decisions",
+    stickyNotes: "Sticky notes Dori asks about",
+    answerOnBoard: "Answer on the sticky notes board",
     tasks: "Tasks needing attention",
     showTimeline: "Show on the timeline",
     reasons: { blocker_note: "Blocker", stalled: "Stalled" },
@@ -156,6 +160,14 @@ export const app = {
     description: "This tab still runs the earlier version. Reload to switch to the new one.",
     reloading: "Reloading...",
     later: "Later",
+  },
+  /** The desktop app's offer to restart into the update its shell downloaded; quitting Toodo installs it too. */
+  appUpdate: {
+    region: "Toodo update",
+    title: (version: string) => `Toodo ${version} is ready`,
+    description: "Restart now to update, or it installs the next time you quit Toodo.",
+    restart: "Restart to update",
+    restarting: "Restarting...",
   },
   offline: {
     deviceOffline: "This device is offline.",
@@ -276,6 +288,10 @@ export const app = {
     globalItem: (kind: string, position: number) => `Global ${kind} ${position}`,
     global: "Global",
     globalNote: "These apply to every workspace; change them in Settings > AI guidelines.",
+    /** How agents rated a memory, on the badge beside it; an unrated one has none. */
+    effects: { helped: "Helped", no_effect: "No effect", harmful: "Harmful" },
+    /** Beside a memory rated no effect or harmful, which agents are no longer handed. */
+    pruned: "Agents no longer get it with their tasks.",
     edit: (name: string) => `Edit ${name}`,
     delete: (name: string) => `Delete ${name}`,
     deleteLabel: (name: string) => `Delete ${name}?`,
@@ -348,6 +364,29 @@ export const app = {
       closed: "The lane is closed.",
     },
     showLane: (key: string) => `Show lane ${key}`,
+    /**
+     * A lane's status line, in the words Dori writes it in (owner-post.ts SENTENCES): by the kind of its latest
+     * report, by the stage of its result post, and for an open pull request by its checks.
+     */
+    laneReport: {
+      kinds: { progress: "Working", milestone: "Progress updated", blocked: "Lead is checking", done: "Waiting for completion check" },
+      stages: {
+        working: "Work is in progress.",
+        paused: "It is paused.",
+        claimed: "Completion is being checked.",
+        merged: "Merged.",
+        report: "The investigation is finished.",
+        "review-failed": "The review did not pass.",
+        "not-adopted": "It was not adopted.",
+        cancelled: "The work was cancelled.",
+        unknown: "Its state could not be read.",
+      },
+      checks: {
+        pending: "The fix is up and its checks are running.",
+        passed: "The fix passed its checks.",
+        failed: "The fix failed its checks.",
+      },
+    },
     stale: "Dori has not reported for a while; these states may be old.",
   },
 };

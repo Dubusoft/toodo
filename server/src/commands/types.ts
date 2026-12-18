@@ -68,6 +68,7 @@ export function guideline(g: Guideline): B.Guideline {
     id: g.id,
     workspaceId: g.workspaceId,
     kind: g.kind,
+    effect: g.effect,
     body: g.body,
     createdAt: g.createdAt,
     updatedAt: g.updatedAt,
@@ -192,6 +193,10 @@ export function dueDate(raw: string | null): DueDate | null {
 /** The most tasks one page of a task list holds, and the most task IDs a list may ask for. */
 export const MAX_TASK_PAGE = 500;
 
+/** How many tasks a task search finds when no limit is given, and the most it finds. */
+export const DEFAULT_SEARCH_LIMIT = 20;
+export const MAX_SEARCH_LIMIT = 100;
+
 /** Checks that `limit` is a page size a task list accepts. */
 export function taskPageLimit(limit: number): void {
   if (limit < 1 || limit > MAX_TASK_PAGE) {
@@ -202,7 +207,7 @@ export function taskPageLimit(limit: number): void {
 }
 
 export function taskQuery(filter: B.TaskListFilter | null): TaskQuery {
-  const { workspaceId: workspace, statuses, ids, before, limit } = filter ?? {};
+  const { workspaceId: workspace, statuses, ids, before, completedSince, limit } = filter ?? {};
   if (limit !== undefined && limit !== null) taskPageLimit(limit);
   if (ids !== undefined && ids !== null && ids.length > MAX_TASK_PAGE) {
     throw invalidInput(
@@ -214,6 +219,7 @@ export function taskQuery(filter: B.TaskListFilter | null): TaskQuery {
     statuses: statuses ?? [],
     ids: ids === undefined || ids === null ? null : ids.map(taskId),
     before: before === undefined || before === null ? null : taskId(before),
+    completedSince: completedSince ?? null,
     limit: limit ?? null,
     autopilot: null,
   };

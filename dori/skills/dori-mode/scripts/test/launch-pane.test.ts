@@ -1,15 +1,16 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 import { footer, footerDoneRules, laneCli } from "../src/launch-footer.ts";
-import { LaunchError, launchLane, parseLaneTask, SandboxRefusal, STARTUP_POLL_MS, STARTUP_POLLS, startupLine, validateLaunch } from "../src/launch.ts";
+import { LANE_SKILL_PATH } from "../src/lane-skill.ts";
+import { laneBriefPath, LaunchError, launchLane, parseLaneTask, type TaskLaunch, SandboxRefusal, STARTUP_POLL_MS, STARTUP_POLLS, startupLine, validateLaunch } from "../src/launch.ts";
 import { defaultWorktreeBase } from "../src/launch-service.ts";
 import { LaneOpsError, laneOps, type StartInput } from "../src/lane-ops.ts";
 import type { Lane } from "../src/registry.ts";
 import type { RunnerCall } from "../src/runner/call.ts";
 import type { LaneInspection } from "../src/runner/protocol.ts";
-import { depsFor, fakeClock, newWorld, withState, type World } from "./fakes.ts";
+import { depsFor, fakeClock, newWorld, taskInput, withState, type World } from "./fakes.ts";
 
 const T0 = Date.parse("2026-01-01T12:00:00.000Z");
 let state: ReturnType<typeof withState>;
@@ -32,23 +33,23 @@ const deps = () => {
   return base;
 };
 
-const input = (extra: Record<string, string> = {}) => ({ key: "pane-lane", title: "t", brief: join(state.dir, "brief.md"), done: "closed acme/app#3", ...extra });
+const input = (extra: Partial<TaskLaunch> = {}) => taskInput({ key: "pane-lane", title: "t", done: "closed acme/app#3", ...extra });
+/** A relaunch of the registered pane-lane from its recorded brief file. */
+const relaunch = (extra: { readonly sandbox?: true } = {}) => ({ kind: "relaunch" as const, key: "pane-lane", title: "t", brief: join(state.dir, "brief.md"), done: "closed acme/app#3", cwd: wt, ...extra });
 const writeBrief = () => Bun.write(join(state.dir, "brief.md"), "goal: do it\n");
 const starts = (): StartInput[] => world.ops.filter((e) => e.op === "start").map((e) => e.args as StartInput);
 
-const expectRefused = async (d: ReturnType<typeof deps>, extra: Record<string, string>, message: RegExp) => {
-  await writeBrief();
-  const brief = await Bun.file(join(state.dir, "brief.md")).text();
+const expectRefused = async (d: ReturnType<typeof deps>, extra: Partial<TaskLaunch>, message: RegExp) => {
   const attempt = launchLane(d, input(extra));
   await expect(attempt).rejects.toBeInstanceOf(LaunchError);
   await expect(attempt).rejects.toThrow(message);
   expect(await d.registry.read("pane-lane")).toBeNull();
   expect(starts()).toEqual([]);
-  expect(await Bun.file(join(state.dir, "brief.md")).text()).toBe(brief);
+  // A refused launch writes no brief snapshot.
+  expect(existsSync(laneBriefPath(state.dir, "pane-lane"))).toBe(false);
 };
 
 test("a launch starts the lane through its runner and registers the pane and tab it returns", async () => {
-  await writeBrief();
   const d = deps();
   const r = await launchLane(d, input({ cwd: wt }));
   expect(starts()).toHaveLength(1);
@@ -60,12 +61,11 @@ test("a launch starts the lane through its runner and registers the pane and tab
   expect(r.lane).toMatchObject({ pane: "w:p3", tab: "w:t7", runner: "local", reportVia: "cli" });
   expect(await d.registry.read("pane-lane")).toMatchObject({ pane: "w:p3", tab: "w:t7", runner: "local" });
   expect((await d.registry.read("pane-lane"))?.launchReservation).toBeUndefined();
-  expect(await Bun.file(join(state.dir, "brief.md")).text()).toContain("## Lane footer (written by dori launch)");
+  expect(await Bun.file(laneBriefPath(state.dir, "pane-lane")).text()).toContain("## Lane footer (written by dori launch)");
   expect(r.startup).toBe("STARTUP_OK pane-lane w:p3");
 });
 
 test("a sandboxed local lane reaches the runner as lane.start with agentProfile sandboxed, and the returned pane is recorded", async () => {
-  await writeBrief();
   const base = deps();
   const calls: { label: string; type: string; body: Record<string, unknown> }[] = [];
   const call: RunnerCall = {
@@ -92,8 +92,72 @@ test("a sandboxed local lane reaches the runner as lane.start with agentProfile 
   expect(calls[0]?.body.files).toEqual({ run: stored!.fileRun, tree: { directories: [], files: [] }, references: [] });
 });
 
-test("--mode mass-ulw opens with massLaunchKeywords and records the mode; the default is ulw", async () => {
+/** deps for a key `laneConversation` names, on a Toodo server that has every capability; `probes` counts its probes. */
+const talkDeps = () => {
+  const base = deps();
+  const probes: string[] = [];
+  return { probes, d: { ...base, config: { ...base.config, laneConversation: ["pane-*"] },
+    toodoCapabilities: async () => { probes.push("probe"); return { effectKey: true, statusLine: true, takeIds: true }; } } };
+};
+
+test("a first launch is a conversation lane only when its key, the server and its runner's live feature agree, and records it", async () => {
+  const { d, probes } = talkDeps();
+  world.laneAnswer = true;
+  const r = await launchLane(d, input({ cwd: wt }));
+  expect(starts()[0]?.conversation).toBe("c");
+  expect(starts()[0]?.briefText).toContain(`\nRead ${LANE_SKILL_PATH} to the end before anything else`);
+  expect(r.lane.conversation).toBe("c");
+  expect((await d.registry.read("pane-lane"))?.conversation).toBe("c");
+  expect(probes).toHaveLength(1);
+  // A key the config does not name is never probed; a runner without the feature, or a server without a capability, makes a legacy lane.
+  const legacy = async (key: string, patch: Partial<typeof d>) => {
+    const l = await launchLane({ ...d, ...patch }, input({ key, cwd: wt }));
+    const start = starts().at(-1)!;
+    expect(start, key).not.toHaveProperty("conversation");
+    expect(start.briefText, key).not.toContain(LANE_SKILL_PATH);
+    expect(start.briefText, key).toContain("- Owner decisions go only through the dori report question command below");
+    expect(l.lane.conversation, key).toBeUndefined();
+  };
+  await legacy("other-lane", {});
+  expect(probes).toHaveLength(1);
+  await legacy("pane-no-take", { toodoCapabilities: async () => ({ effectKey: true, statusLine: true, takeIds: false }) });
+  await legacy("pane-probe-fails", { toodoCapabilities: async () => { throw new Error("down"); } });
+  world.laneAnswer = false;
+  await legacy("pane-old-runner", {});
+});
+
+test("a runner that loses the feature before dispatch launches a first lane legacy, with no unknown field", async () => {
+  const { d } = talkDeps();
+  const answers = [true, true];
+  const r = await launchLane({ ...d, ops: { ...d.ops, laneAnswerSupported: async () => answers.shift() ?? false } }, input({ cwd: wt }));
+  expect(starts()[0]).not.toHaveProperty("conversation");
+  expect(starts()[0]?.briefText).not.toContain(LANE_SKILL_PATH);
+  expect(starts()[0]?.briefText).toContain("- Owner decisions go only through the dori report question command below");
+  expect(r.lane.conversation).toBeUndefined();
+  expect((await d.registry.read("pane-lane"))?.conversation).toBeUndefined();
+});
+
+test("a conversation lane relaunched onto a runner without the feature keeps its mode and gets the lane skill inline", async () => {
+  const { d, probes } = talkDeps();
   await writeBrief();
+  const talk: Lane = { key: "pane-lane", title: "t", thread: "none", brief: join(state.dir, "brief.md"), done: "closed acme/app#3", openedAt: "x", cwd: wt, reportVia: "cli", runner: "local", conversation: "c" };
+  await d.registry.write(talk);
+  world.laneAnswer = false;
+  const r = await launchLane({ ...d, config: { ...d.config, laneConversation: [] } }, relaunch(), talk);
+  expect(starts()[0]).not.toHaveProperty("conversation");
+  expect(starts()[0]?.briefText).toContain("Read the lane skill below to the end before anything else");
+  expect(starts()[0]?.briefText).toContain("dori report <key> reply --to <id> --token <token> --text");
+  expect(r.lane.conversation).toBe("c");
+  expect((await d.registry.read("pane-lane"))?.conversation).toBe("c");
+  // Back on a runner with the feature, it points at the skill that runner writes again.
+  world.laneAnswer = true;
+  await launchLane(d, relaunch(), (await d.registry.read("pane-lane"))!);
+  expect(starts()[1]?.conversation).toBe("c");
+  expect(starts()[1]?.briefText).toContain(LANE_SKILL_PATH);
+  expect(probes).toEqual([]);
+});
+
+test("--mode mass-ulw opens with massLaunchKeywords and records the mode; the default is ulw", async () => {
   const d = deps();
   const mass = await launchLane(d, { ...input({ cwd: wt }), mode: "mass-ulw" });
   expect(starts()[0]).toMatchObject({ keywords: "/mass-ulw set goal and work", mode: "mass-ulw" });
@@ -105,21 +169,19 @@ test("--mode mass-ulw opens with massLaunchKeywords and records the mode; the de
   expect(plain.lane.mode).toBe("ulw");
 });
 
-test("--task records the Toodo task id on the lane; a launch without it records none", async () => {
-  await writeBrief();
+test("--task records the Toodo task id on the lane", async () => {
   const d = deps();
   const linked = await launchLane(d, { ...input({ cwd: wt }), task: 949 });
   expect(linked.lane.task).toBe(949);
   expect((await d.registry.read("pane-lane"))?.task).toBe(949);
   await d.registry.write({ ...linked.lane, closedAt: new Date(T0).toISOString() });
-  await launchLane(deps(), input({ key: "pane-lane-2", cwd: wt }));
-  expect(await d.registry.read("pane-lane-2")).not.toHaveProperty("task");
+  await launchLane(deps(), input({ key: "pane-lane-2", cwd: wt, task: 950 }));
+  expect((await d.registry.read("pane-lane-2"))?.task).toBe(950);
 });
 
 test("--task takes only a positive decimal integer, and launch refuses any other task id before registering", async () => {
   expect(parseLaneTask("949")).toBe(949);
   for (const bad of ["0", "-1", "abc", "1.5", "0x10", "1e3", "", "9007199254740993"]) expect(parseLaneTask(bad)).toBeUndefined();
-  await writeBrief();
   for (const task of [0, -3, 1.5]) {
     await expect(launchLane(deps(), { ...input({ cwd: wt }), task })).rejects.toThrow(/--task must be a positive integer/);
   }
@@ -127,7 +189,6 @@ test("--task takes only a positive decimal integer, and launch refuses any other
 });
 
 test("the lane's model reaches the runner: defaultModel unless the launch names one; leadModel never does", async () => {
-  await writeBrief();
   const base = deps();
   await launchLane({ ...base, config: { ...base.config, defaultModel: "test/lane-default", leadModel: "test/lead" } }, input({ cwd: wt }));
   expect(starts()[0]?.model).toBe("test/lane-default");
@@ -139,8 +200,7 @@ test("every local lane runs in laneSandbox once its --check passes, and records 
   const base = deps();
   let n = 0;
   const launch = async (target: Record<string, string>, sandbox?: true) => {
-    await writeBrief();
-    const key = `sandbox-lane-${++n}`;
+      const key = `sandbox-lane-${++n}`;
     const r = await launchLane(base, { ...input({ key, ...target }), ...(sandbox ? { sandbox } : {}) });
     await base.registry.update(key, (lane) => ({ ...lane!, status: "closed", pane: undefined }));
     return { start: starts().at(-1)!, lane: r.lane, notes: r.notes };
@@ -165,7 +225,6 @@ test("a local lane whose wrapper is missing (SANDBOX_MISSING) or whose --check f
 });
 
 test("a remote lane is sandboxed by default; a machine opted in with runners.<label>.allowUnsandboxed runs without one and says so", async () => {
-  await writeBrief();
   const base = deps();
   const remote = await launchLane(base, { ...input({ machine: "m1", cwd: "/home/u/app" }), sandbox: true });
   expect(starts()[0]).toMatchObject({ machine: "m1", sandbox: true });
@@ -185,7 +244,6 @@ test("a remote lane is sandboxed by default; a machine opted in with runners.<la
 });
 
 test("a lane on a Windows runner runs without a sandbox and says so; a runner reporting another OS stays sandboxed", async () => {
-  await writeBrief();
   const base = { ...deps(), runnerOs: (label: string) => (label === "win" ? "win32" : label === "box" ? "linux" : undefined) };
   const win = await launchLane(base, input({ machine: "win", cwd: "C:\\work\\app" }));
   expect(starts()[0]).toMatchObject({ machine: "win", sandbox: false });
@@ -197,7 +255,6 @@ test("a lane on a Windows runner runs without a sandbox and says so; a runner re
 });
 
 test("a runner that refuses the sandboxed start is SANDBOX_UNAVAILABLE with the fix, and the reservation is released", async () => {
-  await writeBrief();
   const base = deps();
   // The policy refusals, and the async sandbox check's failure as the runner's lanes.ts reports it.
   for (const detail of ["lane.start RUNNER_CMD_REJECTED agent-profile sandboxed", "lane.start RUNNER_CMD_REJECTED sandbox-required sandbox:false", "lane.start RUNNER_CMD_FAILED RUNNER_CMD_REJECTED sandbox-unavailable lane-sandbox: bwrap is not installed"]) {
@@ -215,20 +272,19 @@ test("a relaunch keeps the recorded choice: a sandboxed record is checked again,
   const record = (patch: Partial<Lane>): Lane => ({ key: "pane-lane", title: "t", thread: "none", brief: join(state.dir, "brief.md"), done: "closed acme/app#3", openedAt: "x", cwd: wt, reportVia: "cli", runner: "local", ...patch });
   const plain = record({});
   await base.registry.write(plain);
-  const r = await launchLane(base, input({ cwd: wt }), plain);
+  const r = await launchLane(base, relaunch(), plain);
   expect(starts()[0]?.sandbox).toBe(false);
   expect(r.notes).toContain("SANDBOX_SKIPPED pane-lane: relaunch of a lane recorded without a sandbox");
   expect(world.calls.filter((c) => c[0] === "lane-sandbox")).toEqual([]);
   const boxed = { ...r.lane, sandbox: true as const };
   await base.registry.write(boxed);
-  await expect(launchLane({ ...base, which: () => null }, { ...input({ cwd: wt }), sandbox: true }, boxed)).rejects.toMatchObject({ code: "SANDBOX_MISSING" });
-  const again = await launchLane(base, { ...input({ cwd: wt }), sandbox: true }, boxed);
+  await expect(launchLane({ ...base, which: () => null }, relaunch({ sandbox: true }), boxed)).rejects.toMatchObject({ code: "SANDBOX_MISSING" });
+  const again = await launchLane(base, relaunch({ sandbox: true }), boxed);
   expect(starts().at(-1)?.sandbox).toBe(true);
   expect(again.notes.filter((note) => note.startsWith("SANDBOX_SKIPPED"))).toEqual([]);
 });
 
 test("a remote lane without --cwd sends no cwd (its runner uses its defaultCwd) and records the directory the runner reports", async () => {
-  await writeBrief();
   const d = deps();
   world.startResult = { pane: "w:p3", tab: "w:t7", startup: { verdict: "ok", detail: "ready" }, cwd: "/Users/u/work" };
   const r = await launchLane(d, input({ machine: "m1" }));
@@ -239,7 +295,6 @@ test("a remote lane without --cwd sends no cwd (its runner uses its defaultCwd) 
 });
 
 test("a remote lane goes to its machine's runner with its remote directory and no heavy-slot settings", async () => {
-  await writeBrief();
   const d = deps();
   const r = await launchLane(d, input({ machine: "m1", cwd: "/home/u/app" }));
   const start = starts()[0]!;
@@ -251,7 +306,6 @@ test("a remote lane goes to its machine's runner with its remote directory and n
 });
 
 test("the runner opens a new terminal and the lane records the pane it returns, with no process read beforehand", async () => {
-  await writeBrief();
   const d = deps();
   world.startResult = undefined;
   const r = await launchLane(d, input({ cwd: wt }));
@@ -266,14 +320,12 @@ test("the runner's startup verdict becomes the STARTUP line; the poll constants 
   expect(startupLine("k", "w:p9", { verdict: "ok", detail: "ready" })).toBe("STARTUP_OK k w:p9");
   expect(startupLine("k", "w:p9", { verdict: "error", detail: "No API key" })).toBe("STARTUP_ERROR k w:p9: No API key");
   expect(startupLine("k", "w:p9", { verdict: "unconfirmed", detail: "no ready agent status (idle); last lines: ❯" })).toBe("STARTUP_UNCONFIRMED k w:p9: no ready agent status (idle); last lines: ❯");
-  await writeBrief();
   const d = deps();
   world.startResult = { pane: "w:p3", tab: "w:t7", startup: { verdict: "error", detail: "No API key" } };
   expect((await launchLane(d, input({ cwd: wt }))).startup).toBe("STARTUP_ERROR pane-lane w:p3: No API key");
 });
 
 test("a start the runner refuses releases the reservation; one that may have happened keeps it reserved and paused", async () => {
-  await writeBrief();
   const base = deps();
   const refusing = { ...base.ops, start: async () => { throw new LaneOpsError("LANE_OP_FAILED", "local", "lane.start RUNNER_CMD_REJECTED cwd-outside-roots"); } };
   await expect(launchLane({ ...base, ops: refusing }, input({ cwd: wt }))).rejects.toThrow("cwd-outside-roots");
@@ -402,6 +454,24 @@ test("footer corrects the owner's rules with each deviating repo's facts, and a 
   expect(footerDoneRules(footerLane({ done: "merged acme/app#1" }), undefined, rules)).not.toContain(none);
 });
 
+test("a lane whose Done names a pr signal opens the PR only for a change to ship, and closes on not-adopted.md or report.md otherwise", () => {
+  const rules = ["Open a PR into the repo's dev branch, then claim done right away and stop."];
+  const noChange = "open no PR, push no branch, write $DORI_LANE_OUT/not-adopted.md (or $DORI_LANE_OUT/report.md for a no-change report) and claim done: the watcher closes the lane on that file instead of the PR.";
+  const owner = "- The PR rules above apply only when the work changes the repo: a lane with nothing to change opens no PR and closes on not-adopted.md or report.md, as the Done rules say.";
+  const pr = footerLane({ done: "pr acme/app feature/branch" });
+  const out = footerDoneRules(pr, undefined, rules);
+  expect(out).toContain("Open the PR only when there is a change to ship.");
+  expect(out).toContain(noChange);
+  expect(out).toContain(owner);
+  expect(out.indexOf(owner)).toBeGreaterThan(out.indexOf(rules[0]!));
+  expect(footerDoneRules(pr)).not.toContain(owner);
+  for (const done of ["merged acme/app#1", "command test"]) {
+    const other = footerDoneRules(footerLane({ done }), undefined, rules);
+    expect(other).not.toContain(noChange);
+    expect(other).not.toContain(owner);
+  }
+});
+
 /** A gh that answers the three repo-facts reads: `main` as default, a `dev` branch when `dev`, and an active workflow when `ci`; undefined = gh fails. */
 const ghFor = (opts: { dev: boolean; ci: boolean } | undefined) => async (argv: readonly string[]) => {
   if (!opts) return { code: 1, out: "", err: "gh: not found" };
@@ -422,18 +492,27 @@ test("--worktree's default base is origin/<the repo's base>: dev when it has one
 });
 
 test("a mass-ulw launch refuses keywords or a brief path that omo would not bind", async () => {
-  await writeBrief();
   const base = deps();
-  const mass = (massLaunchKeywords: string, extra: Record<string, string> = {}) =>
-    validateLaunch({ ...base, tunables: { ...base.tunables, massLaunchKeywords } }, { ...input({ cwd: wt, ...extra }), mode: "mass-ulw" });
+  // A task lane's brief path is its snapshot under stateDir, so a '?' there is refused too.
+  const mass = (massLaunchKeywords: string, stateDir = base.config.stateDir) =>
+    validateLaunch({ ...base, config: { ...base.config, stateDir }, tunables: { ...base.tunables, massLaunchKeywords } }, { ...input({ cwd: wt }), mode: "mass-ulw" });
   await expect(mass("mass-ulw set goal and work")).rejects.toThrow(LaunchError);
   await expect(mass("/mass-ulw set goal and work?")).rejects.toThrow(LaunchError);
-  await expect(mass("/mass-ulw set goal and work", { brief: join(state.dir, "what?.md") })).rejects.toThrow(LaunchError);
+  await expect(mass("/mass-ulw set goal and work", join(state.dir, "what?"))).rejects.toThrow(LaunchError);
   await mass("/mass-ulw set goal and work");
 });
 
+test("a launch refuses an explicit lane model that is not provider/model or an opengateway model that is not DeepSeek", async () => {
+  const base = deps();
+  const launch = (model: string) => validateLaunch(base, { ...input({ cwd: wt }), model });
+  await expect(launch("opengateway/openai/gpt-6.1")).rejects.toThrow("LAUNCH_MODEL_PROVIDER pane-lane: model opengateway/openai/gpt-6.1");
+  await expect(launch("gpt-6.1")).rejects.toThrow("LAUNCH_MODEL_UNQUALIFIED pane-lane: model gpt-6.1");
+  await expect(launch("gpt-6.1")).rejects.toBeInstanceOf(LaunchError);
+  await launch("chatgpt-subscription/gpt-6.1-sol");
+  await launch("opengateway/deepseek/deepseek-v4.1-flash-ultrafast");
+});
+
 test("--grant names travel on the start, the lane record and the footer; an old runner or an unknown name starts nothing and says why", async () => {
-  await writeBrief();
   const base = deps();
   const r = await launchLane(base, { ...input({ machine: "m1", cwd: "/home/u/app" }), grants: ["blog-topic"] });
   expect(starts()[0]).toMatchObject({ machine: "m1", sandbox: true, grants: ["blog-topic"] });

@@ -9,7 +9,9 @@ import type { RecoveryLane } from "../recover.ts";
 import { type Observation, settleAttempted, type SupervisorReadback } from "./durability.ts";
 import { type AttemptRow, HUB_FILE } from "./hub.ts";
 import { LOCAL_RUNNER } from "./serve.ts";
-import type { Lane, Registry } from "../registry.ts";
+import { LANE_KEY, statusOf, type Lane, type Registry } from "../registry.ts";
+import { laneLineText } from "../lead-activity.ts";
+import type { SupervisorLaneActivity } from "../../../../../../src/lib/supervisor-status.ts";
 import { journalId, type AnyRunnerEvent, type CommandStatusState, type InventoryLane } from "./protocol.ts";
 import type { LaneBriefFiles, LaneFileReceipt } from "./protocol.ts";
 import { installLaneReports, validateLaneOutput, checkLaneReportText } from "../lane-files.ts";
@@ -88,6 +90,36 @@ export type LaneHubDeps = {
   /** Pushes the lane's current notice (status, objection, claim) to its runner; called for every lane the runner owns at its hello. */
   readonly notify?: (label: string, lane: Lane) => Promise<void> | void;
 };
+
+/** Live lines are not journal events. Check the authenticated owner before taking one, and retire it on the
+ * next panel pass if the lane stopped working, changed hands or was relaunched. */
+export class LaneActivities {
+  private readonly items = new Map<string, { owner: string; generation: number; item: SupervisorLaneActivity }>();
+
+  async accept(registry: Pick<Registry, "read">, label: string, body: SupervisorLaneActivity & { key: string }) {
+    const { key, doing, at } = body;
+    if (!LANE_KEY.test(key) || !/^[a-z][a-z0-9-]{0,63}$/.test(doing)) return;
+    const lane = await registry.read(key);
+    if (!lane || lane.runner !== label || statusOf(lane) !== "working") return;
+    const text = doing !== "thinking" && body.text && laneLineText(body.text);
+    const step = body.step && laneLineText(body.step);
+    this.items.set(key, {
+      owner: label, generation: laneGeneration(lane),
+      item: { doing, at, ...(text ? { text } : {}), ...(step ? { step } : {}) },
+    });
+  }
+
+  snapshot(open: readonly Lane[]): ReadonlyMap<string, SupervisorLaneActivity> {
+    const working = new Map(open.filter((lane) => statusOf(lane) === "working").map((lane) => [lane.key, lane]));
+    const lines = new Map<string, SupervisorLaneActivity>();
+    for (const [key, { owner, generation, item }] of this.items) {
+      const lane = working.get(key);
+      if (lane?.runner === owner && laneGeneration(lane) === generation) lines.set(key, item);
+      else this.items.delete(key);
+    }
+    return lines;
+  }
+}
 
 const patch = async (deps: LaneHubDeps, key: string, fields: Partial<RecoveryLane>): Promise<void> => {
   await deps.registry.update(key, (current) => (current ? { ...current, ...fields } : undefined));
@@ -216,6 +248,7 @@ const onStarted = async (deps: LaneHubDeps, label: string, frame: LaneEventFrame
     if (!current || current.closedAt || current.runner !== label
       || (b.fileRun && ![current.fileRun?.id, current.pendingFileRun?.id].includes(b.fileRun.id))) return undefined;
     return { ...current,
+    asking: undefined,
     pane: b.pane, tab: b.tab, ...(b.session ? { session: b.session } : {}),
     ...(b.fileRun ? { fileRun: b.fileRun, pendingFileRun: undefined } : {}),
     fileProposal: undefined, recoveryPending: undefined, recoveryAfter: undefined, recoveryPreviousPane: undefined, recoveryExhausted: undefined, deadAlertPane: undefined,
@@ -247,11 +280,20 @@ const onState = async (deps: LaneHubDeps, label: string, frame: LaneEventFrame<"
   return;
 };
 
+const setAsking = async (deps: LaneHubDeps, label: string, key: string, asking: true | undefined): Promise<void> => {
+  await deps.registry.update(key, (lane) =>
+    lane && !lane.closedAt && lane.runner === label && lane.asking !== asking ? { ...lane, asking } : undefined);
+};
+
+/** How the lead answers a LANE_ASKING prompt without typing into the lane's pane. */
+const answerHint = (key: string): string => `answer: dori lane answer ${key} --option N (from 1) or --text TEXT`;
+
 const onAsking = async (deps: LaneHubDeps, label: string, frame: LaneEventFrame<"lane.asking">, key: string): Promise<void> => {
-  // The runner sends its own askingLine (lanes.ts); the line is rebuilt here around the owner-checked key.
+  // The runner sends its own askingLine (lanes.ts); the line is rebuilt here around the owner-checked key. Its options
+  // stay in the text the runner wrote, in order, so the lead picks one by its number with `dori lane answer`.
   const question = frame.body.text.replace(/^LANE_ASKING \S+ waits on an on-screen question, not dori report: /, "");
-  deps.emit(`runner-lane-asking:${label}:${frame.seq}`, askingLine(key, { question, options: [], pending: 1 }));
-  return;
+  deps.emit(`runner-lane-asking:${label}:${frame.seq}`, `${askingLine(key, { question, options: [], pending: 1 })} | ${answerHint(key)}`);
+  if ("tracked" in frame.body && frame.body.tracked === true) await setAsking(deps, label, key, true);
 };
 
 const onAck = async (deps: LaneHubDeps, label: string, frame: LaneEventFrame<"lane.ack">, key: string): Promise<void> => {
@@ -269,6 +311,11 @@ const onReport = async (deps: LaneHubDeps, label: string, frame: LaneEventFrame<
   const store = deps.reports();
   if (!store) throw new Error(`RUNNER_REPORT_UNSTORED no lane report store for ${key}`);
   const b = frame.body;
+  const answering = b.replyTo !== undefined || b.token !== undefined;
+  if ((b.kind === "reply" || answering) && (!b.replyTo || !b.token || (b.kind !== "reply" && b.kind !== "blocked"))) {
+    deps.emit(`lane-report-refused:${label}:${frame.seq}`, `LANE_REPORT_REFUSED ${key} ${b.kind}: replyTo and token go together, on reply (required) or blocked only`);
+    return;
+  }
   let fileReceipt: LaneFileReceipt | undefined;
   try {
     if (b.files && b.kind !== "done") throw invalidFiles(key, "report-kind");
@@ -295,6 +342,7 @@ const onReport = async (deps: LaneHubDeps, label: string, frame: LaneEventFrame<
   }
   store.append({
     lane: key, generation: laneGeneration(lane), kind: b.kind, text: b.text, ...(b.evidence ? { evidence: b.evidence } : {}),
+    ...(answering ? { replyTo: b.replyTo, token: b.token } : {}),
     at: deps.now(), source: journalId(label, frame.seq), ...(fileReceipt ? { fileReceipt } : {}),
   });
   await patch(deps, key, { lastRunnerReportAt: deps.now() });
@@ -315,13 +363,20 @@ export const acceptLaneEvent = async (deps: LaneHubDeps, label: string, frame: A
     case "lane.started": return onStarted(deps, label, frame, lane, key, position);
     case "lane.state": return onState(deps, label, frame, lane, key);
     case "lane.asking": return onAsking(deps, label, frame, key);
+    case "lane.progress":
+      if (frame.body.askingCleared && "tracked" in frame.body && frame.body.tracked === true) {
+        await setAsking(deps, label, key, undefined);
+      }
+      return;
     case "lane.ack": return onAck(deps, label, frame, key);
     case "lane.report": return onReport(deps, label, frame, lane, key);
     default: return;
   }
 };
 
-export const reconcileInventory = async (deps: LaneHubDeps, label: string, inventory: readonly InventoryLane[]): Promise<void> => {
+export const reconcileInventory = async (
+  deps: LaneHubDeps, label: string, inventory: readonly InventoryLane[], trackAsking = false,
+): Promise<void> => {
   const open = (await deps.registry.open()).filter((l) => !l.closedAt);
   const openKeys = new Set(open.map((l) => l.key));
   const owned = open.filter((l) => l.runner === label);
@@ -330,6 +385,7 @@ export const reconcileInventory = async (deps: LaneHubDeps, label: string, inven
     const runId = deps.newFileRunId?.() ?? randomUUID();
     const refusal = (e: unknown): void => deps.emit(`lane-recover-refused:${label}:${lane.key}:${runId}`, e instanceof Error ? e.message : String(e));
     try {
+    if (lane.asking && !trackAsking) await setAsking(deps, label, lane.key, undefined);
     await deps.notify?.(label, lane);
     const there = seen.get(lane.key);
     if (!there) {

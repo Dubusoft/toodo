@@ -24,10 +24,43 @@ vi.mock("@/web/supervisor-status", async (original) => ({
   ...(await original<typeof import("@/web/supervisor-status")>()),
   useSupervisorStatus: vi.fn(),
 }));
+// A lane's live terminal mounts xterm, which jsdom cannot run.
+vi.mock("@xterm/xterm", async () => ({ Terminal: (await import("@/test/fake-xterm")).FakeTerminal }));
+vi.mock("@xterm/addon-fit", async () => ({ FitAddon: (await import("@/test/fake-xterm")).FakeFitAddon }));
+vi.mock("@xterm/addon-webgl", async () => ({ WebglAddon: (await import("@/test/fake-xterm")).FakeWebglAddon }));
 
 /** Sets Dori up on the server, which shows the Agents page. */
 function connectDori() {
   vi.mocked(fetchDoriConfig).mockResolvedValue({ path: "/home/a/.dori/config.json", present: true, error: null, entries: [] });
+}
+
+/** Reports lane `ap-<task>-1` working on each of `tasks`, as Dori's status does. */
+function lanesWorkingOn(...tasks: number[]) {
+  vi.mocked(useSupervisorStatus).mockReturnValue({
+    snapshot: {
+      at: Date.now(),
+      status: [],
+      quota: null,
+      lanes: tasks.map((task) => ({
+        key: `ap-${task}-1`,
+        status: "working",
+        task,
+        machine: "local",
+        model: null,
+        ageMin: 1,
+        progress: null,
+        screen: null,
+      })),
+      machines: [{ label: "local", state: "connected", version: null, sample: null }],
+    },
+    error: null,
+  });
+}
+
+/** The card of lane `key` on the Agents page. */
+function laneCard(key: string): HTMLElement {
+  const list = screen.getByRole("list", { name: "Agents at work" });
+  return within(list.querySelector<HTMLElement>(`[data-lane="${key}"]`)!).getByRole("button");
 }
 
 describe("App: search, command palette, and navigation", () => {
@@ -315,10 +348,11 @@ describe("App: search, command palette, and navigation", () => {
     expect(within(palette).queryByText("Show agents")).not.toBeInTheDocument();
   });
 
-  it("shows one Agents tab while Dori is connected, which opens the list, its live screens, and back", async () => {
+  it("shows one Agents tab while Dori is connected, which opens the list beside a lane, picked from it, and back", async () => {
     connectDori();
+    lanesWorkingOn(1, 2);
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
-    mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(1, 1, "Add storage")] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(1, 1, "Add storage"), task(2, 1, "Fix redirect")] });
     renderApp();
 
     const agents = await screen.findByRole("button", { name: "Agents" });
@@ -330,15 +364,40 @@ describe("App: search, command palette, and navigation", () => {
     expect(await screen.findByRole("heading", { level: 2, name: "Agents" })).toBeInTheDocument();
     expect(agents).toHaveAttribute("aria-pressed", "true");
 
-    const main = screen.getByRole("main");
-    fireEvent.click(within(main).getByRole("button", { name: "Live screens" }));
-    expect(window.location.search).toBe("?view=work");
-    expect(await screen.findByRole("heading", { level: 2, name: "Live screens" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Live screens" })).not.toBeInTheDocument();
+    // The first lane shows beside the list until another is picked.
+    expect(await screen.findByRole("region", { name: "Lane ap-1-1" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 2, name: "Agents" })).toBeInTheDocument();
+
+    // A card shows its lane in place of the other, as a tab does, in a new history entry and no dialog.
+    const entries = window.history.length;
+    fireEvent.click(await waitFor(() => laneCard("ap-2-1")));
+    expect(window.location.search).toBe("?view=agents&lane=ap-2-1");
+    expect(window.history.length).toBe(entries + 1);
+    expect(await screen.findByRole("region", { name: "Lane ap-2-1" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Lane ap-1-1" })).not.toBeInTheDocument();
+    expect(laneCard("ap-2-1")).toHaveAttribute("aria-current", "true");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "Agents" })).toBeInTheDocument();
     expect(agents).toHaveAttribute("aria-pressed", "true");
 
-    fireEvent.click(within(main).getByRole("button", { name: "Agents" }));
+    await goBack();
     expect(window.location.search).toBe("?view=agents");
+    expect(await screen.findByRole("region", { name: "Lane ap-1-1" })).toBeInTheDocument();
+  });
+
+  it("opens an old live screens address on the Agents page, on the lane it names", async () => {
+    connectDori();
+    lanesWorkingOn(1, 2);
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(1, 1, "Add storage"), task(2, 1, "Fix redirect")] });
+    window.history.replaceState(null, "", "/?view=work&lane=ap-2-1");
+    renderApp();
+
     expect(await screen.findByRole("heading", { level: 2, name: "Agents" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Lane ap-2-1" })).toBeInTheDocument();
+    expect(laneCard("ap-2-1")).toHaveAttribute("aria-current", "true");
+    expect(screen.getByRole("button", { name: "Show lane ap-2-1" })).toHaveAttribute("aria-current", "true");
   });
 
   it("opens the Agents page from the command palette while Dori is connected", async () => {
@@ -357,10 +416,10 @@ describe("App: search, command palette, and navigation", () => {
     expect(await screen.findByRole("heading", { level: 2, name: "Agents" })).toBeInTheDocument();
   });
 
-  it("moves an agents or live screens address to the timeline in that entry's place while Dori is not connected", async () => {
+  it("moves an agents address, or an old live screens one, to the timeline in that entry's place while Dori is not connected", async () => {
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(1, 1, "Add storage")] });
-    for (const address of ["/?view=agents&task=1", "/?view=work&lane=ap-1-1"]) {
+    for (const address of ["/?view=agents&task=1", "/?view=agents&lane=ap-1-1", "/?view=work&lane=ap-1-1"]) {
       window.history.replaceState(null, "", address);
       const entries = window.history.length;
       const { unmount } = renderApp();
@@ -458,7 +517,7 @@ describe("App: search, command palette, and navigation", () => {
     mocked.listChatThreads.mockResolvedValue({ status: "ok", data: [thread(1, 10), thread(2, 20), thread(3, null)] as never });
     renderApp();
 
-    expect(await screen.findByRole("button", { name: "Needs answer: 2 threads" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Needs answer: 2" })).toBeInTheDocument();
   });
 
   it("opens the phone menu as a modal drawer and returns focus when it closes", async () => {
@@ -580,38 +639,125 @@ describe("App: search, command palette, and navigation", () => {
     expect(await screen.findByRole("heading", { name: "All workspaces" })).toBeInTheDocument();
   });
 
-  it("opens the chat with a task's thread selected instead of expanding the conversation in its details", async () => {
+  const taskThread = {
+    id: 5,
+    channelId: 1,
+    title: "#1 Add storage",
+    taskId: 1,
+    status: "open" as const,
+    createdAt: 1,
+    closedAt: null,
+    unread: 0,
+    lastMessageAt: null,
+    lastMessage: null,
+    awaitingAt: null,
+    awaitingQuestion: null,
+    stickyNoteId: null,
+  };
+
+  it("shows a task's thread in its details, on its reports and decisions, not in the chat", async () => {
     connectDori();
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(1, 1, "Add storage")] });
-    mocked.listChatThreads.mockResolvedValue({
-      status: "ok",
-      data: [
-        {
-          id: 5,
-          channelId: 1,
-          title: "#1 Add storage",
-          taskId: 1,
-          status: "open",
-          createdAt: 1,
-          closedAt: null,
-          unread: 0,
-          lastMessageAt: null,
-          lastMessage: null,
-          awaitingAt: null,
-          awaitingQuestion: null,
-          stickyNoteId: null,
-        },
-      ],
-    });
+    mocked.listChatThreads.mockResolvedValue({ status: "ok", data: [taskThread] });
     window.history.replaceState(null, "", "/?view=list");
     renderApp();
-    const details = await openDetails("Add storage");
+    await openDetails("Add storage");
 
-    fireEvent.click(await within(details).findByRole("button", { name: "#1 Add storage" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open work" }));
 
-    expect(await screen.findByRole("dialog", { name: "Chat" })).toHaveAttribute("data-state", "open");
+    expect(await screen.findByRole("complementary", { name: "Reports & decisions of #1" })).toBeInTheDocument();
     await waitFor(() => expect(mocked.listChat).toHaveBeenCalledWith({ thread: 5 }, null));
-    expect(within(details).queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Chat" })).not.toBeInTheDocument();
+  });
+
+  it("opens an address naming a task's thread, as a notification does, in the task's details on its reports", async () => {
+    connectDori();
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(1, 1, "Add storage")] });
+    mocked.listChatThreads.mockResolvedValue({ status: "ok", data: [taskThread] });
+    window.history.replaceState(null, "", "/?chat=1&thread=5");
+    renderApp();
+
+    const details = await screen.findByRole("complementary", { name: "Task details" });
+    expect(within(details).getByRole("heading", { name: "Add storage" })).toBeInTheDocument();
+    expect(await screen.findByRole("complementary", { name: "Reports & decisions of #1" })).toBeInTheDocument();
+    await waitFor(() => expect(mocked.listChat).toHaveBeenCalledWith({ thread: 5 }, null));
+    expect(screen.queryByRole("dialog", { name: "Chat" })).not.toBeInTheDocument();
+  });
+
+  it("opens a lane from the navigation on the Agents page, and a task from the main view on its details alone", async () => {
+    connectDori();
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(1, 1, "Add storage")] });
+    lanesWorkingOn(1);
+    window.history.replaceState(null, "", "/?view=list");
+    renderApp();
+
+    // From the main view the details open with the work area closed.
+    await openDetails("Add storage");
+    expect(await screen.findByRole("button", { name: "Open work" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Lane ap-1-1" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close details" }));
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Task details" })).not.toBeInTheDocument());
+
+    // From the navigation the same task's lane shows on the Agents page, beside the list, in no sheet.
+    fireEvent.click(await screen.findByRole("button", { name: "Show lane ap-1-1" }));
+    expect(window.location.search).toBe("?view=agents&lane=ap-1-1");
+    expect(await screen.findByRole("region", { name: "Lane ap-1-1" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "Agents" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open work" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("shows a lane from the navigation or an Agents card on the Agents page, never on the All workspaces timeline", async () => {
+    connectDori();
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(1, 1, "Add storage"), task(2, 1, "Fix redirect")] });
+    lanesWorkingOn(1, 2);
+
+    // From a workspace page the lane shows on the Agents page, highlighted in the navigation.
+    window.history.replaceState(null, "", "/?workspace=1");
+    const workspacePage = renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Show lane ap-2-1" }));
+    expect(window.location.search).toBe("?view=agents&lane=ap-2-1");
+    expect(await screen.findByRole("region", { name: "Lane ap-2-1" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Task timeline" })).not.toBeInTheDocument();
+    expect(laneCard("ap-2-1")).toHaveAttribute("aria-current", "true");
+    expect(screen.getByRole("button", { name: "Show lane ap-2-1" })).toHaveAttribute("aria-current", "true");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    // Another lane from the navigation only swaps the lane shown.
+    fireEvent.click(screen.getByRole("button", { name: "Show lane ap-1-1" }));
+    expect(window.location.search).toBe("?view=agents&lane=ap-1-1");
+    expect(await screen.findByRole("region", { name: "Lane ap-1-1" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Lane ap-2-1" })).not.toBeInTheDocument();
+    workspacePage.unmount();
+
+    // From the Agents page a card shows its lane there, and no task's details.
+    window.history.replaceState(null, "", "/?view=agents");
+    renderApp();
+    fireEvent.click(await waitFor(() => laneCard("ap-2-1")));
+    expect(window.location.search).toBe("?view=agents&lane=ap-2-1");
+    expect(await screen.findByRole("region", { name: "Lane ap-2-1" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("opens an address naming a thread and its task in the task's details without waiting for the threads", async () => {
+    connectDori();
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(1, 1, "Add storage")] });
+    let listed: (reply: { status: "ok"; data: (typeof taskThread)[] }) => void = () => {};
+    mocked.listChatThreads.mockReturnValue(new Promise((resolve) => (listed = resolve)));
+    window.history.replaceState(null, "", "/?chat=1&thread=5&task=1");
+    renderApp();
+
+    // The details open while the threads are still loading, so the task did not come from looking the thread up.
+    const details = await screen.findByRole("complementary", { name: "Task details" });
+    expect(within(details).getByRole("heading", { name: "Add storage" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Chat" })).not.toBeInTheDocument();
+    listed({ status: "ok", data: [taskThread] });
+    expect(await screen.findByRole("complementary", { name: "Reports & decisions of #1" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Chat" })).not.toBeInTheDocument();
   });
 });

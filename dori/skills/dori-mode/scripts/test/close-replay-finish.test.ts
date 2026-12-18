@@ -83,9 +83,10 @@ const checkClose = async (kind: Kind, interruption: Interruption) => {
     const ap: AutopilotDeps = {
       config: { ...DEFAULT_AUTOPILOT, executor: false },
       store, pauseFile: join(state.dir, "autopilot-pause.json"),
-      toodo: () => ({ tasksByIds: async () => [record], flaggedTasks: async () => [record] }),
+      toodo: () => ({ tasksByIds: async () => [record], flaggedTasks: async () => [record], ownerRefFailures: async () => new Map() }),
       openLanes: async () => new Set((await initial.registry.open()).map((lane) => lane.key)),
       laneTasks: async () => new Map(),
+      blockingDecisionTasks: () => new Set<number>(),
       quota: async () => ({ readable: true, accounts: [{ name: "test", maxUsedPct: 0 }] }),
       hosts: async () => ({ defaultMachine: "local", machines: new Map([["local", { ok: true }]]), targets: new Map() }),
       lock: async () => () => {},
@@ -115,7 +116,7 @@ const checkClose = async (kind: Kind, interruption: Interruption) => {
     pause();
     now = T0 - 1000;
     await cli("rearm", String(TASK));
-    expect(out.at(-1)).toBe("AUTOPILOT_REARMED #2098 through=1 next=ap-2098-2");
+    expect(out.slice(-2)).toEqual(["AUTOPILOT_REARMED #2098 through=1 next=ap-2098-2", "AUTOPILOT_REARM_CANDIDATE #2098 LAUNCH: attempt 2 launches on the next autopilot pass"]);
     const second = await launch(NEXT, kind === "merged" ? "merged acme/app#1" : "pr acme/app autopilot/2098");
     expect(record.refs).toEqual(["owner:toodo:7", `lane:${FIRST}`, `lane:${NEXT}`]);
     expect(record.notes.map((n) => n.kind)).toEqual(["blocker"]);

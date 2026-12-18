@@ -89,7 +89,7 @@
   },
   {
     "name": "add_dependency",
-    "description": "Make task_id depend on depends_on. Cycles are rejected. An unfinished prerequisite pauses an in_progress task; resume_task when ready.",
+    "description": "Make task_id depend on depends_on. Cycles are rejected. An unfinished prerequisite pauses an in_progress task; resume_task when ready. When it paused an in_progress task, the reply carries a warning saying nothing resumes it and how to undo the dependency.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -302,6 +302,33 @@
     }
   },
   {
+    "name": "ask_sticky_note",
+    "description": "Ask the owner about a sticky note you took (take_sticky_notes) that is unclear, on the sticky note board itself: no chat thread is opened. The note becomes asking and shows question until the owner answers on the board; the answer posts it again, so the next take_sticky_notes hands it back to you with question, answer, and answeredAt. Create no task for it until then. Asking again replaces the question and clears an earlier answer. Returns the note.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "The taken sticky note to ask about.",
+          "pattern": "^[0-9]+$",
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "question": {
+          "description": "What you ask the owner, in Markdown; at most 4000 characters after trimming, and not empty.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "question"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "name": "check_criterion",
     "description": "Check (met true, the default) or uncheck a manual completion criterion of a task that is not done, with evidence of what shows it holds, e.g. {\"criterion_id\": 2, \"evidence\": \"...\"}. criterion_id (or id) alone finds its task; task_id is optional and must be that task when given. Toodo checks the other kinds itself. Once every criterion of an in_progress task is met, it awaits completion (in_review) until the user, or complete_task, confirms it. Returns a receipt {id, status, ready, criterionId, state} of the criterion; pass verbose true for the whole task with its criteria instead.",
     "inputSchema": {
@@ -361,7 +388,7 @@
   },
   {
     "name": "close_chat_actions",
-    "description": "Close the actions of your chat message by ID once you acted on the choice, so people can no longer choose or change it; the app shows the choice as applied. Closing again keeps the first time. Returns the message with actionsClosed {at}.",
+    "description": "Close the actions of your chat message by ID once you acted on the choice, so people can no longer choose or change it, nor answer its form; the app shows the choice as applied. Closing again keeps the first time. Returns the message with actionsClosed {at}.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -383,7 +410,7 @@
   },
   {
     "name": "close_sticky_note",
-    "description": "Close a sticky note you took: with task_ids, the tasks you created for it (put sticky:<id> in their refs), it is registered; without them it is dismissed, and note must say why, such as a duplicate. Its question thread, if any, is closed with it. Returns the note with its tasks.",
+    "description": "Close a sticky note you took: with task_ids, the tasks you created for it (put sticky:<id> in their refs), it is registered; without them it is dismissed, and note must say why, such as a duplicate. A chat thread it was asked about in before questions moved to the board, if any, is closed with it. Returns the note with its tasks.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -542,7 +569,7 @@
   },
   {
     "name": "create_plan",
-    "description": "Create a whole plan of tasks in one call, all or nothing: each task takes the fields of create_task plus a key unique in the plan, e.g. \"schema\", and links to other tasks of the plan by key in depends_on_keys and related_keys, to existing tasks by id in depends_on and related. Keys, links, criteria, and labels are checked first; a failure in any task, an unknown key or task, or depends_on_keys that form a cycle creates no task at all. Returns {tasks}: the created tasks in the order given, each with its key.",
+    "description": "Create a whole plan of tasks in one call, all or nothing: each task takes the fields of create_task plus a key unique in the plan, e.g. \"schema\", and links to other tasks of the plan by key in depends_on_keys and related_keys, to existing tasks by id in depends_on and related. Keys, links, criteria, and labels are checked first; a failure in any task, an unknown key or task, or depends_on_keys that form a cycle creates no task at all. Returns {tasks}: the created tasks in the order given, each with its key, and autopilotWarnings on a task marked autopilot whose contract the executor would refuse, and similarTaskWarnings on a task when open tasks of its workspace have a similar title.",
     "inputSchema": {
       "$defs": {
         "CheckKind": {
@@ -789,7 +816,7 @@
   },
   {
     "name": "create_task",
-    "description": "Create a planned task in a workspace with its completion criteria, optionally depending on existing tasks (depends_on) and related to others (related). Criteria are manual, checked by a person or the executor with evidence, or url, an HTTP GET of the target that passes on a 2xx response; the task gets no other criterion.",
+    "description": "Create a planned task in a workspace with its completion criteria, optionally depending on existing tasks (depends_on) and related to others (related). Criteria are manual, checked by a person or the executor with evidence, or url, an HTTP GET of the target that passes on a 2xx response; the task gets no other criterion. When the task is marked autopilot and its contract is one the executor would refuse (no owner: ref, no criteria, an invalid or conflicting contract ref, a placeholder left in the description, or owner: refs of which none names the owner's message in the Toodo chat), the reply carries autopilotWarnings, each naming its fix. When open tasks of the workspace have a similar title, the reply carries similarTaskWarnings naming them: delete the new task if one already covers the work, otherwise link them with add_related.",
     "inputSchema": {
       "$defs": {
         "CheckKind": {
@@ -998,29 +1025,17 @@
   },
   {
     "name": "create_thread",
-    "description": "Open a thread in the first channel, titled title, for exactly one of task_id or sticky_note_id. With task_id it is the task's thread, which the task's detail in the app shows; a task has one thread, so look for it with list_threads task_id first. With sticky_note_id it asks the owner about a sticky note you took (take_sticky_notes) that is unclear: the note becomes asking and names the thread. Post in it with reply_in_chat thread_id. Returns the thread.",
+    "description": "Open the thread of task_id in the first channel, titled title; the task's detail in the app shows it. A task has one thread, so look for it with list_threads task_id first. Post in it with reply_in_chat thread_id. To ask the owner about a sticky note, use ask_sticky_note instead. Returns the thread.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
-        "sticky_note_id": {
-          "default": null,
-          "description": "The taken sticky note to ask the owner about; the note then waits on the answer as asking. Send this or task_id, not both.",
-          "pattern": "^[0-9]+$",
-          "type": [
-            "integer",
-            "string",
-            "null"
-          ]
-        },
         "task_id": {
-          "default": null,
-          "description": "The task it follows; the task's detail in the app shows the thread. Send this or sticky_note_id, not both.",
+          "description": "The task it follows; the task's detail in the app shows the thread.",
           "pattern": "^[0-9]+$",
           "type": [
             "integer",
-            "string",
-            "null"
+            "string"
           ]
         },
         "title": {
@@ -1029,6 +1044,7 @@
         }
       },
       "required": [
+        "task_id",
         "title"
       ],
       "type": "object"
@@ -1182,7 +1198,7 @@
   },
   {
     "name": "get_guidelines",
-    "description": "Read guidelines. With {\"scope\": \"global\"}: the global guidelines, which the owner sets for every workspace; read them when you start. With {\"workspace_id\": 1}: every guideline a task of that workspace follows, global rules, the workspace's rules, global memories, then the workspace's memories, each by ascending id; global ones have workspaceId null. Rules are the owner's, which you must follow; memories are durable lessons and facts. start_task and get_task already include the guidelines a task follows. Send exactly one of scope and workspace_id. Returns {workspace: {id, name}, guidelines}, with workspace null for the global scope.",
+    "description": "Read guidelines. With {\"scope\": \"global\"}: the global guidelines, which the owner sets for every workspace; read them when you start. With {\"workspace_id\": 1}: every guideline a task of that workspace follows, global rules, the workspace's rules, global memories, then the workspace's memories, each by ascending id; global ones have workspaceId null. Rules are the owner's, which you must follow; memories are durable lessons and facts, each with the effect agents rated it (unrated, helped, no_effect, or harmful). start_task and get_task already include the guidelines a task follows, without the memories rated no_effect or harmful, which this lists so you can rewrite, re-rate, or remove them. Send exactly one of scope and workspace_id. Returns {workspace: {id, name}, guidelines}, with workspace null for the global scope.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1215,7 +1231,7 @@
   },
   {
     "name": "get_sticky_note",
-    "description": "Read a sticky note with the tasks it was registered as and the thread that asks about it, by exactly one of id or thread_id; thread_id finds the note an owner's answer in that thread is about.",
+    "description": "Read a sticky note with its question and answer, the tasks it was registered as, and the chat thread it was asked about in before questions moved to the board, by exactly one of id or thread_id; thread_id finds the note an owner's answer in such a thread is about.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1232,7 +1248,7 @@
         },
         "thread_id": {
           "default": null,
-          "description": "The chat thread opened about the note with create_thread sticky_note_id.",
+          "description": "A chat thread a note was asked about in before questions moved to the board.",
           "pattern": "^[0-9]+$",
           "type": [
             "integer",
@@ -1246,7 +1262,7 @@
   },
   {
     "name": "get_task",
-    "description": "Read one task with its whole history: description, refs, status timeline with the reasons given for starts, pauses, and completions, progress, decision, and blocker notes, completion note (the conclusion of a task done as not_adopted), pull request, and the tasks it depends on, that depend on it, and that are related to it (id, title, status). ready says whether it can start (or resume) now, and blockedBy which of the tasks it depends on keep it from that: not done yet, or done as not_adopted, which never unblocks it. Use it to learn what an earlier task decided, and follow its links with further get_task calls. guidelines lists the guidelines the task follows, the global ones and those of its workspace (only the global ones once it is archived): follow their rules and read their memories before working on the task. attachments lists the files attached to the task, such as the outputs of earlier work; read each with GET /mcp/attachments/<id> (same bearer token).",
+    "description": "Read one task with its whole history: description, refs, status timeline with the reasons given for starts, pauses, and completions, progress, decision, and blocker notes, completion note (the conclusion of a task done as not_adopted), pull request, and the tasks it depends on, that depend on it, and that are related to it (id, title, status). ready says whether it can start (or resume) now, and blockedBy which of the tasks it depends on keep it from that: not done yet, or done as not_adopted, which never unblocks it. Use it to learn what an earlier task decided, and follow its links with further get_task calls. guidelines lists the guidelines the task follows, the global ones and those of its workspace (only the global ones once it is archived), without memories rated no_effect or harmful: follow their rules and read their memories before working on the task. attachments lists the files attached to the task, such as the outputs of earlier work; read each with GET /mcp/attachments/<id> (same bearer token).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1487,7 +1503,7 @@
   },
   {
     "name": "list_threads",
-    "description": "List chat threads, the latest active first, with status (open or closed), closedAt, taskId, stickyNoteId (the sticky note asked about in it), and unread; channel_id or task_id narrows them.",
+    "description": "List chat threads, the latest active first, with status (open or closed), closedAt, taskId, stickyNoteId (the sticky note asked about in it before questions moved to the board), and unread; channel_id or task_id narrows them.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1665,7 +1681,7 @@
   },
   {
     "name": "remove_criterion",
-    "description": "Remove a criterion from an unfinished task with criterion_id. Read get_task first to inspect its criteria. Returns a receipt {id, status, ready, criterionId} of the removed criterion. Pass verbose true for the whole task instead. When the criteria change and the description does not, the reply carries a notice to revise the description.",
+    "description": "Remove a criterion from an unfinished task with criterion_id and a reason; the task keeps the removed wording and the reason in a decision note. Read get_task first to inspect its criteria. Returns a receipt {id, status, ready, criterionId} of the removed criterion. Pass verbose true for the whole task instead. When the criteria change and the description does not, the reply carries a notice to revise the description.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1676,6 +1692,13 @@
           "type": [
             "integer",
             "string"
+          ]
+        },
+        "reason": {
+          "description": "Required: why the criterion is removed. The task keeps it with the criterion's\nwording in a decision note.",
+          "type": [
+            "string",
+            "null"
           ]
         },
         "task_id": {
@@ -1837,7 +1860,7 @@
   },
   {
     "name": "reply_in_chat",
-    "description": "Post a message to the people in the Toodo app chat; they get it at once and as a push notification unless its channel's notifications are off. handles lists the IDs of their messages it answers, which are marked handled by it. channel_id or thread_id (an open thread) says where to post; without them it goes where the first answered message is, else to the first channel. actions adds up to 10 buttons ({key, label, style default|primary|danger}); a person may choose one, which take_pending then returns as their message with choiceOf. With changeable true a person may change the choice until you call close_chat_actions; each change reaches you as a new choice message. attachments lists files you uploaded with POST /mcp/attachments?name=<file name> (the raw bytes as the body, Content-Type set, same bearer token; it returns the attachment with its id). Returns the posted message. Write msg:<id> in text to link an earlier message (its message ID) in the app; #N stays a task number.",
+    "description": "Post a message to the people in the Toodo app chat; they get it at once and as a push notification unless its channel's notifications are off. handles lists the IDs of their messages it answers, which are marked handled by it. channel_id or thread_id (an open thread) says where to post; without them it goes where the first answered message is, else to the first channel. actions adds up to 10 buttons ({key, label, style default|primary|danger}); a person may choose one, which take_pending then returns as their message with choiceOf. With changeable true a person may change the choice until you call close_chat_actions; each change reaches you as a new choice message. form asks several questions in one dialog; the person's answers come back from take_pending as their message with formOf. attachments lists files you uploaded with POST /mcp/attachments?name=<file name> (the raw bytes as the body, Content-Type set, same bearer token; it returns the attachment with its id). Returns the posted message. Write msg:<id> in text to link an earlier message (its message ID) in the app; #N stays a task number. With effect_key a retry returns the stored message (replayed true) instead of posting again.",
     "inputSchema": {
       "$defs": {
         "ChatAction": {
@@ -1871,6 +1894,96 @@
             "danger"
           ],
           "type": "string"
+        },
+        "ChatForm": {
+          "additionalProperties": false,
+          "description": "Questions asked together on the agent's message, answered in one dialog with a tab per item.",
+          "properties": {
+            "items": {
+              "description": "1 to 30 items, in the order they are asked.",
+              "items": {
+                "$ref": "#/$defs/ChatFormItem"
+              },
+              "type": "array"
+            },
+            "title": {
+              "description": "What the form is about, one line of up to 200 characters; shown on its card and dialog.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "title",
+            "items"
+          ],
+          "type": "object"
+        },
+        "ChatFormDetail": {
+          "additionalProperties": false,
+          "description": "A labelled paragraph that explains an item, such as its background or impact.",
+          "properties": {
+            "label": {
+              "description": "One line of up to 40 characters.",
+              "type": "string"
+            },
+            "text": {
+              "description": "Up to 1000 characters.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "label",
+            "text"
+          ],
+          "type": "object"
+        },
+        "ChatFormItem": {
+          "additionalProperties": false,
+          "description": "One question of a form.",
+          "properties": {
+            "allow_text": {
+              "default": false,
+              "description": "true takes a free-text answer in place of an option.",
+              "type": "boolean"
+            },
+            "details": {
+              "default": [],
+              "description": "Up to 6 labelled paragraphs shown under the question.",
+              "items": {
+                "$ref": "#/$defs/ChatFormDetail"
+              },
+              "type": "array"
+            },
+            "id": {
+              "description": "Unique in the form, e.g. `D1`: 1 to 16 letters, digits, `_`, or `-`. Answers name the item by it.",
+              "type": "string"
+            },
+            "options": {
+              "description": "1 to 9 options, each one line of up to 200 characters; answers choose them by number from 1.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "question": {
+              "description": "Up to 300 characters.",
+              "type": "string"
+            },
+            "recommend": {
+              "default": null,
+              "description": "The suggested option, numbered from 1.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "question",
+            "options"
+          ],
+          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1912,6 +2025,26 @@
             "string",
             "null"
           ]
+        },
+        "effect_key": {
+          "default": null,
+          "description": "Names this post so a retry cannot post it twice: 1 to 200 characters, each a letter, digit, or one of : . _ / # -. Needs thread_id or channel_id. Sending the same key with the same content again returns the stored message with replayed true and notifies nobody again, even after the thread closed; the same key with other content is refused with the id of the earlier message. Each message in handles must then be a person's message in that thread or channel that is not handled yet.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "form": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatForm"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Questions to ask together: the app shows one card that opens a dialog with a tab per item, saves people's drafts, and submits every answer at once. You receive a submission from take_pending as their message with formOf {messageId, answers: [{item, choice, text}]} (choice numbered from 1, or text); a later submission corrects it. Close the form with close_chat_actions once you acted on the answers."
         },
         "handles": {
           "default": [],
@@ -2180,7 +2313,7 @@
   },
   {
     "name": "search_tasks",
-    "description": "Search tasks of all workspaces (or one) by words in their title, description, notes, completion note, branch, refs, and pull request, best match first. Every word must appear, as a substring in any language; words are literal, not operators. A task number alone (431 or #431) returns that task first, in any workspace. Use it before planning or create_task to find earlier tasks on the same subject, then get_task to read what was decided. Each result lists its depends_on, dependents, and related task IDs.",
+    "description": "Search tasks of all workspaces (or one) by words in their title, description, notes, completion note, branch, refs, and pull request, best match first. Tasks containing every word come first; when fewer than the limit do, tasks containing at least half of the words follow, those containing more words first. Words match as substrings in any language and are literal, not operators. A task number alone (431 or #431) returns that task first, in any workspace. Use it before planning or create_task to find earlier tasks on the same subject, then get_task to read what was decided. Each result lists its depends_on, dependents, and related task IDs.",
     "inputSchema": {
       "$defs": {
         "TaskStatus": {
@@ -2206,7 +2339,7 @@
           ]
         },
         "query": {
-          "description": "Words to look for in any language, e.g. `deploy server`; short words such as\ntwo-character Korean ones work too. Every word must appear in the\ntask's title, description, notes, completion note, branch, refs, or pull request, as a\ncase-insensitive substring; words are taken literally, not as operators. Use a few\ndistinctive words and search again with others to widen the search. A task number\nalone, e.g. `431` or `#431`, also finds that task first, in any workspace.",
+          "description": "Words to look for in any language, e.g. `deploy server`; short words such as\ntwo-character Korean ones work too. Tasks containing every word in\ntheir title, description, notes, completion note, branch, refs, or pull request come first;\nwhen fewer than the limit do, tasks containing at least half of the words follow, those\ncontaining more words first. Words match as case-insensitive substrings and are taken\nliterally, not as operators. Use a few\ndistinctive words and search again with others to widen the search. A task number\nalone, e.g. `431` or `#431`, also finds that task first, in any workspace.",
           "type": "string"
         },
         "status": {
@@ -2276,7 +2409,7 @@
   },
   {
     "name": "start_task",
-    "description": "Record the start of a ready planned task: move it to in_progress, record reason in its status history, and append refs. Unfinished prerequisites must be completed with complete_task first. The reply is a receipt {id, status, ready, guidelines}, where guidelines are the global guidelines and those of the task's workspace (only the global ones once it is archived): follow their rules and read their memories before you work. Pass verbose true for the whole task with its guidelines instead.",
+    "description": "Record the start of a ready planned task: move it to in_progress, record reason in its status history, and append refs. Unfinished prerequisites must be completed with complete_task first. The reply is a receipt {id, status, ready, guidelines}, where guidelines are the global guidelines and those of the task's workspace (only the global ones once it is archived), without memories rated no_effect or harmful: follow their rules and read their memories before you work. Pass verbose true for the whole task with its guidelines instead.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2321,23 +2454,47 @@
   },
   {
     "name": "take_deleted_chat",
-    "description": "Take the chat messages people deleted in the Toodo app since you last took the deletions, oldest first, and mark them taken, so the next call returns only newer ones. Each is {id, channelId, threadId, deletedAt}: forget the message with that id, which no longer exists, and drop any work it asked for that has not started.",
+    "description": "Take the chat messages people deleted in the Toodo app since you last took the deletions, oldest first, and mark them taken, so the next call returns only newer ones. Each is {id, channelId, threadId, deletedAt}: forget the message with that id, which no longer exists, and drop any work it asked for that has not started. ids takes only those deletions.",
     "inputSchema": {
-      "properties": {},
+      "properties": {
+        "ids": {
+          "description": "Take only the deletions of these message ids, such as the ones peek_deleted_chat returned; without ids every pending deletion is taken.",
+          "items": {
+            "pattern": "^[0-9]+$",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "type": "array"
+        }
+      },
       "type": "object"
     }
   },
   {
     "name": "take_pending",
-    "description": "Take the chat messages people sent in the Toodo app that you have not received yet, oldest first, and mark them received, so the next call returns only newer ones. Then ack_chat them, answer with reply_in_chat (handles marks them handled), or mark_chat_handled them with the task you made. A message not handled within 10 minutes shows overdue. A message with choiceOf records a person's click on an action of your message (choiceOf.messageId, choiceOf.key; the body is the action's label). Files on a message are listed in attachments; read each with GET /mcp/attachments/<id> on this server and the same bearer token.",
+    "description": "Take the chat messages people sent in the Toodo app that you have not received yet, oldest first, and mark them received, so the next call returns only newer ones. Then ack_chat them, answer with reply_in_chat (handles marks them handled), or mark_chat_handled them with the task you made. A message not handled within 10 minutes shows overdue. A message with choiceOf records a person's click on an action of your message (choiceOf.messageId, choiceOf.key; the body is the action's label). A message with formOf records a person's answers to the form on your message (formOf.messageId, formOf.answers [{item, choice, text}], choice numbered from 1 or text; the body sums them up); a later one corrects it. Files on a message are listed in attachments; read each with GET /mcp/attachments/<id> on this server and the same bearer token. ids takes only those messages, e.g. the ones peek_pending returned.",
     "inputSchema": {
-      "properties": {},
+      "properties": {
+        "ids": {
+          "description": "Take only these of the pending messages, such as the ones peek_pending returned, so a message that arrived after the peek stays pending; without ids every pending message is taken.",
+          "items": {
+            "pattern": "^[0-9]+$",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "type": "array"
+        }
+      },
       "type": "object"
     }
   },
   {
     "name": "take_sticky_notes",
-    "description": "Take the sticky notes the owner posted that you have not taken yet, oldest first, marking them taken: the board shows them as delivered and the owner can no longer edit them. Register each as tasks, created with the note's autopilot value, or ask about it, then close it with close_sticky_note.",
+    "description": "Take the sticky notes the owner posted that you have not taken yet, oldest first, marking them taken: the board shows them as delivered and the owner can no longer edit them. A note the owner answered comes back with question, answer, and answeredAt. Register each as tasks, created with the note's autopilot value, or ask about it with ask_sticky_note, then close it with close_sticky_note.",
     "inputSchema": {
       "properties": {},
       "type": "object"
@@ -2345,9 +2502,19 @@
   },
   {
     "name": "update_guideline",
-    "description": "Change the supplied kind and body of a guideline, keeping omitted values. Update a memory that became wrong or incomplete; do not rewrite a rule unless the user asks. A global guideline (workspaceId null) is refused: only the owner changes it, in Settings > Global guidelines of the Toodo app. Returns the guideline.",
+    "description": "Change the supplied kind, body, and effect of a guideline, keeping omitted values. Update a memory that became wrong or incomplete; do not rewrite a rule unless the user asks. When you finish a task, rate each memory that bore on the work with effect helped, no_effect, or harmful, e.g. {\"id\": 7, \"effect\": \"helped\"}; a memory rated no_effect or harmful is no longer handed to agents with tasks, so rewrite it (and rate it again) or remove it with remove_guideline. Rules are never rated: an effect other than unrated on a rule is refused. A global guideline (workspaceId null) is refused: only the owner changes it, in Settings > Global guidelines of the Toodo app. Returns the guideline.",
     "inputSchema": {
       "$defs": {
+        "GuidelineEffect": {
+          "description": "How a memory bore on the work it was handed with, as an agent rated it: `unrated` until\nthen, and always for a rule. A memory rated `no_effect` or `harmful` is no longer handed\nto agents with their tasks.",
+          "enum": [
+            "unrated",
+            "helped",
+            "no_effect",
+            "harmful"
+          ],
+          "type": "string"
+        },
         "GuidelineKind": {
           "description": "What a workspace guideline records: a `rule` the owner sets for agents to follow, or\na `memory`, a durable lesson or fact recorded for the workspace.",
           "enum": [
@@ -2367,6 +2534,18 @@
             "string",
             "null"
           ]
+        },
+        "effect": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GuidelineEffect"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The memory's new effect; unchanged when omitted, and unrated for a rule."
         },
         "id": {
           "description": "The guideline, as in get_guidelines.",
@@ -2397,7 +2576,7 @@
   },
   {
     "name": "update_task",
-    "description": "Change supplied task fields and append or remove refs. Set status in_review when work awaits review. Use lifecycle tools for other status changes. Returns a receipt {id, status, ready}. Pass verbose true for the whole task instead. When the criteria change and the description does not, the reply carries a notice to revise the description.",
+    "description": "Change supplied task fields and append or remove refs. Set status in_review when work awaits review. Use lifecycle tools for other status changes. Returns a receipt {id, status, ready}. Pass verbose true for the whole task instead. When the criteria change and the description does not, the reply carries a notice to revise the description. When the task is marked autopilot and its contract is one the executor would refuse, including an owner: ref that names no owner's message in the Toodo chat, the reply carries autopilotWarnings, each naming its fix.",
     "inputSchema": {
       "$defs": {
         "CheckKind": {
@@ -2531,6 +2710,13 @@
             "null"
           ]
         },
+        "criteria_reason": {
+          "description": "Why the criteria change; required when `criteria` changes the text, kind, or\ntarget of an existing criterion or leaves one out. The task keeps a decision note\nwith each previous wording and this reason. Not needed to add, keep, or reorder\ncriteria.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "description": {
           "description": "Details in GitHub-flavored Markdown; unchanged when omitted.",
           "type": [
@@ -2637,7 +2823,7 @@
   },
   {
     "name": "update_thread",
-    "description": "Change a chat thread's title, linked task (task_id, or unlink_task true), status, or whether the agent is awaiting an answer. Close a thread when its conversation is over, or reopen it to take messages again. Closed threads refuse new messages. A thread waiting for an answer stays open: closing it leaves it open unless the same call sets awaiting false, and setting awaiting true reopens a closed thread. Returns the thread.",
+    "description": "Change a chat thread's title, linked task (task_id, or unlink_task true), status, or whether the agent is awaiting an answer. Close a thread when its conversation is over, or reopen it to take messages again. Closed threads refuse new messages. A thread waiting for an answer stays open: closing it leaves it open unless the same call sets awaiting false, and setting awaiting true reopens a closed thread. status_line with status_source and status_version sets the line the app shows under the title, newest version first. Returns the thread.",
     "inputSchema": {
       "$defs": {
         "ChatThreadStatus": {
@@ -2682,6 +2868,31 @@
           ],
           "default": null,
           "description": "open takes messages again; closed ends the conversation."
+        },
+        "status_line": {
+          "default": null,
+          "description": "What the work in this thread is doing now, on one line of at most 200 characters; the app shows it under the thread's title. Goes with status_source and status_version. A blank line clears it. It changes nothing else of the thread and notifies nobody.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status_source": {
+          "default": null,
+          "description": "Who writes status_line, such as a lane key. A status line from another source always replaces the stored one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status_version": {
+          "default": null,
+          "description": "The order of status_line writes from one source: the line is written only when this is higher than the version stored from the same source, so a late or repeated write is dropped. Clearing the line keeps the version.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "task_id": {
           "default": null,

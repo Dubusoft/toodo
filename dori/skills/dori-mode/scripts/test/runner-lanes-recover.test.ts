@@ -9,12 +9,18 @@ import { laneCliMain } from "../src/runner/lane-cli.ts";
 import { laneDagFile } from "../src/lane-dag.ts";
 import { agentArgv, outsideDenyRules } from "../src/runner/lane-launch.ts";
 import { RunnerLanes, type RunnerLanesDeps, serveLaneSocket } from "../src/runner/lanes.ts";
+import { questionKey, screenQuestion } from "../src/ask-user.ts";
 import type { RunnerPolicy } from "../src/runner/policy.ts";
 import { acceptLaneEvent, type LaneHubDeps, reconcileInventory } from "../src/runner/lanes-hub.ts";
-import { type RunnerEventType, runnerEvent, type TurnEvidence } from "../src/runner/protocol.ts";
+import { RunnerClient } from "../src/runner/client.ts";
+import { Outbox } from "../src/runner/outbox.ts";
+import { RunnerState } from "../src/runner/state.ts";
+import {
+  decodeFrame, encodeFrame, LANE_ASKING_FEATURE, PROTO, type RunnerEventType, runnerEvent, supervisorControl, type TurnEvidence,
+} from "../src/runner/protocol.ts";
 import { STARTUP_GRACE_MS } from "../src/runner/serve.ts";
 import type { Connector, Transport } from "../src/runner/transport.ts";
-import { memoryNetwork } from "./support/memory-transport.ts";
+import { memoryNetwork, memoryPair } from "./support/memory-transport.ts";
 import { fakeClock } from "./fakes.ts";
 import { closes, hcAnswer, type HcPane, launchLines, newHcWorld, opens, sentTo } from "./runner-hc-world.ts";
 
@@ -234,11 +240,50 @@ test("lane.asking: an owned lane's on-screen question is published once, and aga
   // An empty read changes nothing; the prompt going away and coming back raises it again.
   t.world.screen = "";
   expect(await t.lanes.askTick()).toEqual([]);
+  expect(t.published).toHaveLength(1);
   t.world.screen = "plain output, no prompt\n";
   expect(await t.lanes.askTick()).toEqual([]);
+  expect(t.published[1]).toEqual(["lane.progress", { key: "lane-a", askingCleared: true }]);
   t.world.screen = QUESTION;
   expect(await t.lanes.askTick()).toEqual(["lane-a"]);
-  expect(t.published).toHaveLength(2);
+  expect(t.published).toHaveLength(3);
+  expect(t.published[2]).toEqual(t.published[0]);
+});
+
+test.each([false, true])("live and replayed clears require supervisor opt-in: %s", async (supported) => {
+  const { runnerDir } = setup();
+  const clock = fakeClock(T0);
+  const state = new RunnerState(runnerDir, clock);
+  state.boot();
+  const outbox = new Outbox(runnerDir, clock);
+  const pair = memoryPair();
+  const client = new RunnerClient({ label: "box", hostId: "host" }, { state, outbox, clock, connect: async () => pair.runner });
+  const received: unknown[] = [];
+  pair.supervisor.onLine((line) => {
+    const frame = decodeFrame(line, "runner");
+    if (frame.type === "hello") {
+      expect(frame.body.features).toContain(LANE_ASKING_FEATURE);
+      pair.supervisor.send(encodeFrame(supervisorControl({ runner: "box", gen: 1, epoch: 1 }, "hello.ok", {
+        proto: PROTO, epoch: 1, eventAck: 0, ...(supported ? { trackAsking: true } : {}),
+      })));
+    } else if ("seq" in frame) received.push([frame.seq, frame.type, frame.body]);
+  });
+  try {
+    const clear = { key: "lane-a", askingCleared: true };
+    client.publish("lane.progress", clear);
+    const connected = client.connectOnce();
+    await Promise.resolve();
+    pair.pump();
+    expect((await connected).ok).toBe(true);
+    client.publish("lane.progress", clear);
+    pair.pump();
+    const expected = supported ? clear : { key: "lane-a" };
+    expect(received).toEqual([[1, "lane.progress", expected], [2, "lane.progress", expected]]);
+  } finally {
+    pair.sever();
+    outbox.close();
+    state.close();
+  }
 });
 
 test("lane.asking: a sandboxed lane's external_directory prompt is answered with Allow once, and raised only if it stays", async () => {
@@ -267,11 +312,81 @@ test("lane.asking: a sandboxed lane's external_directory prompt is answered with
   expect(await t.lanes.askTick()).toEqual(["lane-b"]);
   expect(keys()).toEqual([["t1", "enter"], ["t1", "enter"]]);
   // Deny selected is never pressed: Enter there would abort the agent's turn.
+  t.published.length = 0;
   t.world.screen = "plain output, no prompt\n";
   await t.lanes.askTick();
+  expect(t.published).toEqual([["lane.progress", { key: "lane-b", askingCleared: true }]]);
   t.world.screen = outside.replace(" → Allow once\n   Allow always\n   Deny", "   Allow once\n   Allow always\n → Deny");
   expect((await t.lanes.askTick()).sort()).toEqual(["lane-a", "lane-b"]);
   expect(keys()).toHaveLength(2);
+});
+
+/** A lane showing QUESTION, its key, and the hc keys and forced sends pressed into its pane since. */
+const asking = async () => {
+  const t = setup();
+  await t.lanes.start(START);
+  t.world.screen = QUESTION;
+  t.world.panes = [{ pane_id: "hc:t1" }];
+  const before = t.calls.length;
+  const pressed = () => t.calls.slice(before).filter((a) => a[0] === "hc" && (a[2] === "keys" || (a[2] === "send" && a[3] === "--force"))).map((a) => a.slice(2));
+  const q = screenQuestion(QUESTION);
+  if (!q) throw new Error("QUESTION parses as no prompt");
+  return { ...t, pressed, key: questionKey(q) };
+};
+
+test("lane.answer refuses as stale when no prompt, or another one, shows, and presses nothing", async () => {
+  const t = await asking();
+  expect((await t.lanes.answer("lane-a", { question: "0000000000000000", option: 0 })).result).toEqual({ outcome: "stale", detail: "the lane's screen shows another prompt" });
+  t.world.screen = "plain output, no prompt\n";
+  expect((await t.lanes.answer("lane-a", { question: t.key, option: 0 })).result).toEqual({ outcome: "stale", detail: "the lane's screen shows no prompt" });
+  expect(t.pressed()).toEqual([]);
+});
+
+test("lane.answer refuses an answer the prompt cannot take as invalid, and presses nothing", async () => {
+  const t = await asking();
+  expect((await t.lanes.answer("lane-a", { question: t.key, option: 2 })).result).toEqual({ outcome: "invalid", detail: "option 3 is not one of the prompt's 2 options" });
+  expect((await t.lanes.answer("lane-a", { option: 0, text: "both" })).result.outcome).toBe("invalid");
+  expect((await t.lanes.answer("lane-a", { text: " \n " })).result).toEqual({ outcome: "invalid", detail: "the text is empty" });
+  expect(t.pressed()).toEqual([]);
+});
+
+test("lane.answer presses the widget's keys, and once the prompt is gone the lane forgets it so the next one is raised", async () => {
+  const t = await asking();
+  expect(await t.lanes.askTick()).toEqual(["lane-a"]);
+  expect(t.lanes.records()["lane-a"]?.lastAsk).toBe(t.key);
+  t.published.length = 0;
+  t.control.beforeRead = async () => { if (t.pressed().length === 2) t.world.screen = "plain output, no prompt\n"; };
+  expect(await t.lanes.answer("lane-a", { question: t.key, option: 1 })).toEqual({ detail: "answered option 2", result: { outcome: "answered" } });
+  expect(t.pressed()).toEqual([["keys", "t1", "enter"], ["keys", "t1", "2"]]);
+  expect(t.lanes.records()["lane-a"]?.lastAsk).toBeUndefined();
+  // The published prompt is cleared for the supervisor as askTick clears one that left the screen.
+  expect(t.published).toEqual([["lane.progress", { key: "lane-a", askingCleared: true }]]);
+  t.control.beforeRead = async () => {};
+  t.world.screen = QUESTION;
+  expect(await t.lanes.askTick()).toEqual(["lane-a"]);
+});
+
+test("lane.answer types an own answer into the blocked prompt and submits its review page", async () => {
+  const t = await asking();
+  const review = " Ask user · 30m\n deploy: busan\n Review your answers\n enter submit  esc cancel";
+  t.control.beforeRead = async () => {
+    const n = t.pressed().length;
+    if (n === 3) t.world.screen = review;
+    if (n === 4) t.world.screen = "plain output, no prompt\n";
+  };
+  expect((await t.lanes.answer("lane-a", { question: t.key, text: "busan\nplease" })).result).toEqual({ outcome: "answered" });
+  expect(t.pressed()).toEqual([
+    ["keys", "t1", "enter"], ["keys", "t1", "down", "down", "enter"], ["send", "--force", "t1", "--", "busan please"], ["keys", "t1", "enter"],
+  ]);
+});
+
+test("lane.answer fails when the prompt still shows after its keys, and keeps it remembered", async () => {
+  const t = await asking();
+  await t.lanes.askTick();
+  expect((await t.lanes.answer("lane-a", { question: t.key, option: 0 })).result).toEqual({ outcome: "failed", detail: "the prompt still shows after the keys" });
+  expect(t.lanes.records()["lane-a"]?.lastAsk).toBe(t.key);
+  t.world.sendCode = 9;
+  expect((await t.lanes.answer("lane-a", { question: t.key, text: "busan" })).result).toEqual({ outcome: "failed", detail: "the pane refused the text" });
 });
 
 test("an ask pass keeps a lane started and drops a lane closed while it reads the screens", async () => {
@@ -543,8 +658,8 @@ test("B7: adopt checks the pane's own cwd against allowedRoots (real paths, syml
   expect((await adopt("lane-4", "hc:t4")).result.pane).toBe("hc:t4");
 });
 
-test("send refuses while a question shows when asked to, guarded mode answers sent, and close reads the pane back", async () => {
-  const t = setup();
+test("with RPC off, send respects question guards, guarded mode answers sent, and close reads the pane back", async () => {
+  const t = setup({ sendRpc: false });
   await t.lanes.start(START);
   t.world.panes = [{ pane_id: "hc:t1", agent: "omo", agent_status: "idle" }];
   t.world.screen = QUESTION;

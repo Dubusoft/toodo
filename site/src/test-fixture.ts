@@ -1,12 +1,13 @@
 import { Database } from "bun:sqlite";
 import type { SQLQueryBindings } from "bun:sqlite";
+import { Store } from "./store.ts";
 import type { D1 } from "./store.ts";
 import { worker } from "./worker.ts";
 
 export const migrations = await Promise.all(["0001_remote_access.sql", "0002_social_sign_in.sql", "0003_machine_links.sql",
   "0004_relay_only.sql", "0005_unsuffixed_handles.sql", "0006_account_links.sql",
   "0007_machine_app.sql", "0008_drop_machines.sql", "0009_apple_refresh_token.sql",
-  "0010_oauth_next.sql", "0011_one_server.sql"]
+  "0010_oauth_next.sql", "0011_one_server.sql", "0012_github_events.sql"]
   .map(name => Bun.file(new URL(`../migrations/${name}`, import.meta.url)).text()));
 
 function binding(value: unknown): SQLQueryBindings {
@@ -139,12 +140,20 @@ export function fixture() {
   };
   let time = 1_800_000_000;
   const providers = fakeProviders(() => time);
+  /** Fake GitHub answers a test registers by URL, checked before the request is rejected. */
+  const github = new Map<string, (init: RequestInit) => Response | Promise<Response>>();
   const service = worker({
-    send: async (url, init) => providers.send(url, init) ?? Promise.reject(new TypeError(`Unexpected request: ${url}`)), now: () => time,
+    send: async (url, init) => providers.send(url, init) ?? github.get(url)?.(init)
+      ?? Promise.reject(new TypeError(`Unexpected request: ${url}`)),
+    now: () => time,
   });
-  const env = { DB: binding, SERVICE_ORIGIN: origin, REMOTE_SUFFIX: "toodo.dev", ADMIN_TOKEN: admin,
+  // The App's credentials stay unset unless a test acts as the App, so the Cron trigger asks GitHub for nothing.
+  const app: { GITHUB_APP_ID?: string; GITHUB_APP_PRIVATE_KEY?: string } = {};
+  const env = Object.assign(app, { DB: binding, SERVICE_ORIGIN: origin, REMOTE_SUFFIX: "toodo.dev", ADMIN_TOKEN: admin,
     GOOGLE_CLIENT_ID: googleClient.id, GOOGLE_CLIENT_SECRET: googleClient.secret,
-    APPLE_CLIENT_ID: appleClient.id, APPLE_TEAM_ID: appleClient.team, APPLE_KEY_ID: appleClient.key, APPLE_PRIVATE_KEY: applePem };
+    APPLE_CLIENT_ID: appleClient.id, APPLE_TEAM_ID: appleClient.team, APPLE_KEY_ID: appleClient.key, APPLE_PRIVATE_KEY: applePem,
+    GITHUB_WEBHOOK_SECRET: "test-webhook-secret", GITHUB_CLIENT_ID: "github-client", GITHUB_CLIENT_SECRET: "github-secret",
+    GITHUB_APP_SLUG: "toodo-by-dubusoft" });
 
   function request(path: string, options: {
     readonly method?: string; readonly input?: unknown; readonly headers?: Record<string, string>;
@@ -225,7 +234,9 @@ export function fixture() {
     return cookie;
   }
 
-  return { db, providers, now: () => time, advance: (seconds: number) => { time += seconds; }, request, post, page,
+  return { db, store: new Store(binding, () => time), providers, github, env, now: () => time,
+    scheduled: () => service.scheduled({} as ScheduledController, env),
+    fetch: (request: Request) => service.fetch(request, env), advance: (seconds: number) => { time += seconds; }, request, post, page,
     form, begin, callback, grant, signIn, signUp, [Symbol.dispose]: () => db.close(),
   };
 }

@@ -198,3 +198,35 @@ export type RemoteAccessView = RemoteAccessState & {
  * signs the machine out of the service. */
 export const REMOTE_OPS = ["connect", "disconnect", "forget"] as const;
 export type RemoteOp = (typeof REMOTE_OPS)[number];
+
+/** A GitHub App webhook as toodo.dev queues it for the account's server: a summary, never repository content. */
+export type GitHubEvent = {
+  readonly id: number; readonly deliveryId: string; readonly event: string; readonly action: string | null;
+  readonly repo: string | null; readonly number: number | null; readonly headSha: string | null;
+  readonly ref: string | null; readonly state: string | null; readonly merged: boolean | null;
+  readonly actor: string | null; readonly installationId: number; readonly receivedAt: number;
+};
+export type GitHubEventsReply = { readonly events: readonly GitHubEvent[]; readonly cursor: number };
+export type GitHubAckRequest = { readonly cursor: number };
+
+/** One GitHub App installation the account bound, as GET /api/v1/account/github lists it. */
+export type GitHubInstallation = {
+  readonly installationId: number;
+  /** The GitHub user or organization login the App is installed on. */
+  readonly account: string;
+  /** "all" or "selected" repositories; null when GitHub could not be asked. */
+  readonly repositorySelection: "all" | "selected" | null;
+  /** Full names (owner/name) of the repositories the installation reaches, first 100 only; null when unknown. */
+  readonly repositories: readonly string[] | null;
+  /** How many repositories the installation reaches in total; null when unknown. */
+  readonly repositoryCount: number | null;
+  /** The installation's settings on GitHub, where its repositories are changed or the App is uninstalled. */
+  readonly manageUrl: string;
+  /** Unix seconds the account bound it. */
+  readonly connectedAt: number;
+};
+/** GET /api/v1/account/github: where a browser installs the App (null while it is not configured) and what is bound. */
+export type AccountGitHubReply = {
+  readonly installUrl: string | null;
+  readonly installations: readonly GitHubInstallation[];
+};

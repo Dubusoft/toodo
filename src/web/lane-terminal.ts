@@ -27,8 +27,6 @@ import {
 import { readServerSentEvents } from "@/web/event";
 import { ApiFailure, apiRequest } from "@/web/session";
 
-/** How long typed input gathers before it is sent: one request per key would queue up behind each other. */
-const INPUT_BATCH_MS = 20;
 /** How long credit for a little rendered output waits for more; a quarter of the window is credited at once. */
 const CREDIT_BATCH_MS = 100;
 const CREDIT_STEP = LANE_TERMINAL_WINDOW_BYTES / 4;
@@ -116,18 +114,17 @@ type Queued = { type: "input"; bytes: Uint8Array } | { type: "resize"; cols: num
 
 /**
  * The actions of one attached lease, sent in the order the terminal needs them. Input and resizes share one sequence
- * from 1 and one request in flight at a time, so nothing overtakes what came before it: what is typed within
- * `INPUT_BATCH_MS` (or while a request is out) goes in one `input` of at most `LANE_TERMINAL_INPUT_MAX_BYTES`, and a
- * resize replaces one not sent yet. Credit for rendered output goes on its own, one request at a time with the newest
- * offset. A send that fails is not retried, since the server may have applied it: the session stops and `onFailure`
- * is told, once, and control has to be taken afresh. A watch lease uses only `resize`, `rendered`, `scroll` and
- * `close`.
+ * from 1 and one request in flight at a time, so nothing overtakes what came before it: input and resizes go out at
+ * once when no request is out, what is typed while one is out goes in one `input` of at most
+ * `LANE_TERMINAL_INPUT_MAX_BYTES` once it returns, and a resize replaces one not sent yet. Credit for rendered output
+ * goes on its own, one request at a time with the newest offset. A send that fails is not retried, since the server
+ * may have applied it: the session stops and `onFailure` is told, once, and control has to be taken afresh. A watch
+ * lease uses only `resize`, `rendered`, `scroll` and `close`.
  */
 export class LaneTerminalSession {
   readonly #queue: Queued[] = [];
   #seq = 0;
   #sending = false;
-  #inputTimer: ReturnType<typeof setTimeout> | undefined;
   /** The offset just past the output rendered, and past the output credited. */
   #rendered = 0;
   #credited = 0;
@@ -159,14 +156,14 @@ export class LaneTerminalSession {
         at += more.length;
       }
     }
-    this.#scheduleQueued();
+    if (!this.#sending) void this.#sendQueued();
   }
 
   resize(cols: number, rows: number): void {
     if (this.#stopped) return;
     if (this.#queue.at(-1)?.type === "resize") this.#queue.pop();
     this.#queue.push({ type: "resize", cols, rows });
-    this.#scheduleQueued();
+    if (!this.#sending) void this.#sendQueued();
   }
 
   /** Notes that the output before offset `through` is rendered, and credits it. */
@@ -217,16 +214,7 @@ export class LaneTerminalSession {
     this.#stopped = true;
     this.#queue.length = 0;
     this.#scrollQueued = 0;
-    clearTimeout(this.#inputTimer);
     clearTimeout(this.#creditTimer);
-  }
-
-  #scheduleQueued(): void {
-    if (this.#sending || this.#inputTimer !== undefined) return;
-    this.#inputTimer = setTimeout(() => {
-      this.#inputTimer = undefined;
-      void this.#sendQueued();
-    }, INPUT_BATCH_MS);
   }
 
   async #sendQueued(): Promise<void> {

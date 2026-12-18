@@ -1,5 +1,6 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import {
+  keepPreviousData,
   useInfiniteQuery,
   useMutation,
   useQuery,
@@ -43,17 +44,23 @@ export function listTasks(filter: TaskListFilter): Promise<Task[]> {
 /**
  * A page of the task list. The first holds every open task, the newest finished ones, and the
  * finished tasks the open ones depend on; each later page the next older finished tasks. So the
- * first screen loads a bounded number of tasks however long the history grows.
+ * first screen loads a bounded number of tasks however long the history grows. Each asks for one
+ * finished task more than a page and keeps it for the next, so a page that ends the history says so
+ * even when it is full, rather than leaving an empty page to load.
  */
 async function loadTasksPage(before: TaskId | null): Promise<TasksPage> {
-  const finished = listTasks({ statuses: ["done"], before, limit: finishedTasksPage });
+  const finished = listTasks({ statuses: ["done"], before, limit: finishedTasksPage + 1 }).then((tasks) =>
+    [...tasks].sort((a, b) => b.id - a.id),
+  );
+  const page = (tasks: Task[]) => tasks.slice(0, finishedTasksPage);
   const olderBefore = (tasks: Task[]) =>
-    tasks.length < finishedTasksPage ? null : Math.min(...tasks.map((task) => task.id));
+    tasks.length <= finishedTasksPage ? null : Math.min(...page(tasks).map((task) => task.id));
   if (before !== null) {
     const older = await finished;
-    return { tasks: older, olderBefore: olderBefore(older) };
+    return { tasks: page(older), olderBefore: olderBefore(older) };
   }
-  const [open, newest] = await Promise.all([listTasks({ statuses: openStatuses }), finished]);
+  const [open, finishedTasks] = await Promise.all([listTasks({ statuses: openStatuses }), finished]);
+  const newest = page(finishedTasks);
   const loaded = new Set([...open, ...newest].map((task) => task.id));
   const missing = [...new Set(open.flatMap((task) => task.dependsOn))].filter((id) => !loaded.has(id));
   const chunks: TaskId[][] = [];
@@ -61,7 +68,7 @@ async function loadTasksPage(before: TaskId | null): Promise<TasksPage> {
     chunks.push(missing.slice(start, start + finishedTasksPage));
   }
   const prerequisites = await Promise.all(chunks.map((ids) => listTasks({ ids })));
-  return { tasks: [...open, ...newest, ...prerequisites.flat()], olderBefore: olderBefore(newest) };
+  return { tasks: [...open, ...newest, ...prerequisites.flat()], olderBefore: olderBefore(finishedTasks) };
 }
 
 /** Every task the pages loaded, once each, ordered by ID: a page may repeat a task another holds. */
@@ -141,16 +148,68 @@ export function useTasks(wanted: readonly (TaskId | null | undefined)[] = []) {
   const missing = [
     ...new Set(wanted.filter((id): id is TaskId => id !== null && id !== undefined && !pagedIds.has(id))),
   ].sort((a, b) => a - b);
-  // Under the pages' key, so whatever refreshes the pages refreshes these too.
+  // Under the pages' key, so whatever refreshes the pages refreshes these too. The tasks loaded for the IDs missing
+  // before stand while the next ones load, so a task missing both times, such as a search's hit, stays shown.
   const extra = useQuery({
     queryKey: [...queryKeys.tasks, "by-id", missing],
     queryFn: () => listTasks({ ids: missing }),
     enabled: paged !== undefined && missing.length > 0,
     staleTime: tasksStaleTime,
+    placeholderData: keepPreviousData,
   });
-  const extraTasks = missing.length === 0 ? [] : (extra.data ?? []);
+  const missingIds = new Set(missing);
+  const extraTasks = (extra.data ?? []).filter((task) => missingIds.has(task.id));
   if (paged === undefined || extraTasks.length === 0) return pages;
   return { ...pages, data: [...paged, ...extraTasks].sort((a, b) => a.id - b.id) };
+}
+
+/** How far back `useRecentlyCompleted` reaches: a week, in seconds. */
+export const recentlyCompletedWindow = 7 * 24 * 60 * 60;
+
+/**
+ * The tasks of every workspace completed within `recentlyCompletedWindow` of when the caller
+ * mounted, loaded while `enabled`. The task list's pages go back by ID, so a task created long
+ * ago and completed lately may sit on a page not loaded yet; this brings it in with the rest.
+ */
+export function useRecentlyCompleted(enabled: boolean) {
+  const [since] = useState(() => Math.floor(Date.now() / 1000) - recentlyCompletedWindow);
+  return useQuery({
+    // Under the pages' key, so whatever refreshes the pages refreshes these too.
+    queryKey: [...queryKeys.tasks, "completed-since", since],
+    queryFn: () => listTasks({ statuses: ["done"], completedSince: since }),
+    enabled,
+    staleTime: tasksStaleTime,
+  });
+}
+
+/** How long the search text rests before the server searches it, so typing asks once rather than per key. */
+const searchDelay = 250;
+
+/**
+ * IDs of the tasks of every workspace the server's search finds for the search text `query`, best
+ * match first, which may be older finished tasks the loaded pages do not hold. The server is asked
+ * once the text has rested for `searchDelay`, and the hits of the text before stand while it
+ * searches. A blank query finds none, at once. `searching` is set from a change of the text until
+ * the server first answers for it, not while it refreshes the hits as tasks change.
+ */
+export function useTaskSearch(query: string) {
+  const trimmed = query.trim();
+  const [rested, setRested] = useState(trimmed);
+  useEffect(() => {
+    const timer = setTimeout(() => setRested(trimmed), searchDelay);
+    return () => clearTimeout(timer);
+  }, [trimmed]);
+  const searched = trimmed === "" ? "" : rested;
+  const search = useQuery({
+    // Under the pages' key, so whatever refreshes the pages searches again.
+    queryKey: [...queryKeys.tasks, "search", searched],
+    queryFn: () => unwrap(commands.searchTasks(searched, null)),
+    enabled: searched !== "",
+    staleTime: tasksStaleTime,
+    // A disabled query would keep the earlier hits too, and a cleared search wants none.
+    placeholderData: searched === "" ? undefined : keepPreviousData,
+  });
+  return { ...search, searching: trimmed !== "" && (searched !== trimmed || (search.isFetching && !search.isFetched)) };
 }
 
 /**

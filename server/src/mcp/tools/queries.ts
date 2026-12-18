@@ -6,7 +6,7 @@ import { attachment } from "../../commands/chat-types.ts";
 import { invalidInput, rejected } from "../../commands/errors.ts";
 import { attachToTask as attachFiles } from "../../commands/task-attachments.ts";
 import { reviewReport as renderReport } from "../../commands/review.ts";
-import { task as taskShape, taskPageLimit } from "../../commands/types.ts";
+import { DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT, task as taskShape, taskPageLimit } from "../../commands/types.ts";
 import type { Task, TaskId } from "../../domain/model.ts";
 import type { TaskStatus } from "../../domain/status.ts";
 import { taskId, workspaceId } from "../../domain/model.ts";
@@ -230,6 +230,15 @@ export function describeLinks(links: readonly TaskLink[]): string {
     .join(", ");
 }
 
+/** The warning for an `in_progress` task that adding the prerequisites `added` paused: nothing
+ * resumes it, and prerequisites with no real ordering reason should be undone. */
+export function pauseWarning(details: TaskDetails, added: readonly number[]): string {
+  const id = details.task.id;
+  const blockers = details.blockedBy;
+  const blocking = added.filter((prerequisite) => blockers.some((link) => link.id === prerequisite));
+  return `task ${id} was in_progress and is now paused (planned) until ${describeLinks(blockers)} ${blockers.length === 1 ? "is" : "are"} done; nothing resumes it on its own: call resume_task {"id": ${id}} once they are done. If task ${id} does not need their result (e.g. sibling tasks of one request ordered only to run them one by one), undo this with remove_dependency {"task_id": ${id}, "depends_on": [${blocking.join(", ")}]}, link them with add_related instead, and call resume_task {"id": ${id}}.`;
+}
+
 /** What a dependency change means for `details`' task and what to do next. */
 export function dependencyMessage(details: TaskDetails, paused: boolean): string {
   const { task } = details;
@@ -281,8 +290,6 @@ export function currentTask(storage: Storage, request: ReturnType<typeof R.curre
 
 /** How many tasks list_tasks returns when no limit is given. */
 const DEFAULT_LIST_LIMIT = 50;
-const DEFAULT_SEARCH_LIMIT = 20;
-const MAX_SEARCH_LIMIT = 100;
 
 /** A task that search_tasks found, with its links to other tasks. */
 export type SearchHit = {

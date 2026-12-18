@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 
 import type { CandidatesReport, Verdict } from "../src/autopilot.ts";
-import { AUTOPILOT_KICK_MAX_MS, AUTOPILOT_KICK_QUIET_MS, AUTOPILOT_RENOTIFY_MS, AutopilotTick } from "../src/autopilot-tick.ts";
+import type { UnfinishedAttempt } from "../src/autopilot.ts";
+import { AUTOPILOT_KICK_MAX_MS, AUTOPILOT_KICK_QUIET_MS, AUTOPILOT_RENOTIFY_MS, AutopilotTick, contractLine } from "../src/autopilot-tick.ts";
 
 const T0 = Date.parse("2026-01-01T12:00:00.000Z");
 const AUTOPILOT_TICK_MS = 300_000;
@@ -77,6 +78,66 @@ test("a marked task refused for an empty oracle slot is told as a missing contra
   await h.at(0);
   expect(h.lines).toHaveLength(1);
   expect(h.lines[0]).toStartWith("AUTOPILOT_CONTRACT_MISSING #12 oracle-missing: ");
+});
+
+test("a blog task missing its experience record is told the 겪은 일 fix, not the 기준 구현 one", () => {
+  const line = contractLine(12, ["experience-missing"]);
+  expect(line).toStartWith("AUTOPILOT_CONTRACT_MISSING #12 experience-missing: ");
+  expect(line).toContain('a "## 겪은 일" section');
+  expect(line).not.toContain("기준 구현");
+});
+
+test("a held marked task whose launch would refuse a contract ref or a missing lead file is told on the first pass, once per finding set", async () => {
+  const contracts = [{ taskId: 12, findings: ["ref-invalid"] }, { taskId: 13, findings: ["files-missing: /home/u/research/gone.md"] }];
+  const h = harness({ ...report([hold(12), hold(13)]), contracts });
+  await h.at(0);
+  expect(h.lines).toHaveLength(2);
+  expect(h.lines[0]).toStartWith("AUTOPILOT_CONTRACT_MISSING #12 ref-invalid: ");
+  expect(h.lines[0]).toContain("with update_task");
+  expect(h.lines[1]).toStartWith("AUTOPILOT_CONTRACT_MISSING #13 files-missing: /home/u/research/gone.md: ");
+  expect(h.lines[1]).toContain("with update_task");
+  await h.at(AUTOPILOT_TICK_MS);
+  expect(h.lines).toHaveLength(2);
+  h.set({ ...report([{ taskId: 12, verdict: "REFUSE", reasons: ["owner-ref-missing"] }, hold(13)]), contracts: [{ taskId: 12, findings: ["ref-conflict"] }, contracts[1]!] });
+  await h.at(2 * AUTOPILOT_TICK_MS);
+  expect(h.lines).toHaveLength(3);
+  expect(h.lines[2]).toStartWith("AUTOPILOT_CONTRACT_MISSING #12 owner-ref-missing, ref-conflict: ");
+  h.set({ ...report([hold(12)], 1, true), contracts: [{ taskId: 12, findings: ["repo-mismatch"] }] });
+  await h.at(3 * AUTOPILOT_TICK_MS);
+  expect(h.lines).toHaveLength(3);
+});
+
+test("a marked task refused owner-ref-unverified is told with each ref's why and how to point the ref at the owner's message", async () => {
+  const why = "owner-ref-unverified: owner:toodo/99 (message 99 does not exist)";
+  const h = harness({ ...report([{ taskId: 12, verdict: "REFUSE", reasons: ["owner-ref-unverified"] }]), contracts: [{ taskId: 12, findings: [why] }] });
+  await h.at(0);
+  expect(h.lines).toEqual([
+    `AUTOPILOT_CONTRACT_MISSING #12 ${why}: marked for autopilot but refused; point the owner: ref at the owner's message with update_task, e.g. owner:toodo:channel/1/42 for the line \`INBOUND toodo:channel/1 42 owner ...\`, or clear the mark`,
+  ]);
+  h.set(report([{ taskId: 13, verdict: "REFUSE", reasons: ["owner-ref-unverified"] }]));
+  await h.at(AUTOPILOT_TICK_MS);
+  expect(h.lines[1]).toStartWith("AUTOPILOT_CONTRACT_MISSING #13 owner-ref-unverified: marked for autopilot but refused; point the owner: ref");
+});
+
+test("tasks held on quota are told once per hold episode, naming the spent accounts, and never while paused", async () => {
+  const held = (taskId: number, reason: Verdict["reasons"][number]): Verdict => ({ taskId, verdict: "HOLD", reasons: [reason] });
+  const over = (paused = false): CandidatesReport => ({ ...report([held(15, "quota-over-threshold"), held(12, "quota-over-threshold")], 1, paused), quotaOver: ["default", "account-2"], quotaRoom: [] });
+  const h = harness(over(true));
+  await h.at(0);
+  expect(h.lines).toEqual([]);
+  h.set(over());
+  await h.at(AUTOPILOT_TICK_MS);
+  await h.at(2 * AUTOPILOT_TICK_MS);
+  expect(h.lines).toEqual(["AUTOPILOT_QUOTA_HOLD #12,#15 quota-over-threshold: every account is spent (default, account-2); launches resume on their own once an account has room - tell the owner"]);
+  h.set(report([hold(12)]));
+  await h.at(3 * AUTOPILOT_TICK_MS);
+  h.set(over());
+  await h.at(4 * AUTOPILOT_TICK_MS);
+  expect(h.lines).toHaveLength(2);
+  h.set({ ...report([held(12, "quota-unreadable")]), quotaSkipped: ["default: stale-read"] });
+  await h.at(5 * AUTOPILOT_TICK_MS);
+  expect(h.lines).toHaveLength(3);
+  expect(h.lines[2]).toStartWith("AUTOPILOT_QUOTA_HOLD #12 quota-unreadable: no account has a usable quota read (default: stale-read);");
 });
 
 test("no LAUNCH journals nothing, and a set that comes back after an empty tick is news again", async () => {
@@ -263,6 +324,33 @@ test("resumeLanes runs on every due pass, even paused or with the executor off, 
   await tick.tick();
   expect(resumed).toBe(3);
   expect(logs).toEqual(["AUTOPILOT_RESUME_LANES_ERROR toodo down"]);
+});
+
+test("an unfinished task is journaled AUTOPILOT_TASK_UNFINISHED once per lane, even paused, and a throwing unfinished dep is logged once and judging goes on", async () => {
+  const failed: UnfinishedAttempt = { taskId: 12, laneKey: "ap-12-1", attempt: 1, outcome: "failed", mark: "blocked", status: "planned" };
+  const done: UnfinishedAttempt = { taskId: 13, laneKey: "ap-13-2", attempt: 2, outcome: "done", mark: undefined, status: "in_review" };
+  let next: readonly UnfinishedAttempt[] | Error = [failed, done];
+  const journal = new Map<string, string>();
+  const logs: string[] = [];
+  let judged = 0;
+  let now = T0;
+  const tick = new AutopilotTick({
+    tickMs: () => AUTOPILOT_TICK_MS, judge: async () => { judged++; return report([], 1, true); }, now: () => now,
+    enqueue: (id, line) => { if (!journal.has(id)) journal.set(id, line); }, log: (line) => { logs.push(line); },
+    unfinished: async () => { if (next instanceof Error) throw next; return next; },
+  });
+  await tick.tick();
+  expect([...journal]).toEqual([
+    ["autopilot-unfinished:ap-12-1", "AUTOPILOT_TASK_UNFINISHED #12 lane=ap-12-1 attempt=1 outcome=failed toodo=blocked status=planned: tell the owner what failed and leave the task to them; re-arm only on the owner's word (dori autopilot rearm 12), or conclude it (conclude_task) if the owner drops it"],
+    ["autopilot-unfinished:ap-13-2", "AUTOPILOT_TASK_UNFINISHED #13 lane=ap-13-2 attempt=2 outcome=done toodo=none status=in_review: complete toodo task #13 with the PR and merge SHA (complete_task), or tell the owner why it stays open"],
+  ]);
+  next = new Error("toodo down");
+  now = T0 + AUTOPILOT_TICK_MS;
+  await tick.tick();
+  now = T0 + 2 * AUTOPILOT_TICK_MS;
+  await tick.tick();
+  expect(judged).toBe(3);
+  expect(logs).toEqual(["AUTOPILOT_UNFINISHED_ERROR toodo down"]);
 });
 
 test("the tick period is the configured tickMs", async () => {

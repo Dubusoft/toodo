@@ -1,5 +1,5 @@
-// Reading chat messages: their rows with the actions, choices, and attachments that go with
-// them, and pages of the chat.
+// Reading chat messages: their rows with the actions, choices, forms, and attachments that go
+// with them, and pages of the chat.
 
 import type { Database } from "bun:sqlite";
 
@@ -7,9 +7,14 @@ import {
   type ChatAction,
   type ChatAttachment,
   type ChatChoice,
+  type ChatForm,
+  type ChatFormAnswer,
+  type ChatFormOf,
+  type ChatFormState,
   type ChatMessage,
   type ChatMessageId,
   type ChatPlace,
+  type ChatThreadId,
   type ChoiceOf,
   chatChannelId,
   chatMessageId,
@@ -70,6 +75,8 @@ function message(row: MessageRow): ChatMessage {
     choices: [],
     changeable: row.changeable === 1,
     actionsClosed: row.actions_closed_at === null ? null : { at: row.actions_closed_at },
+    form: null,
+    formOf: null,
     choiceOf: null,
     attachments: [],
   };
@@ -80,11 +87,22 @@ interface Decoration {
   actions: ChatAction[];
   chosen: ChatChoice | null;
   choices: ChatChoice[];
+  form: ChatFormState | null;
+  formOf: ChatFormOf | null;
   choiceOf: ChoiceOf | null;
   attachments: ChatAttachment[];
 }
 
-/** `messages` with their actions, choices, and attachments filled in. */
+/** A form or its answers as stored, JSON written by `postAgentMessage` and the form's writes. */
+function stored<T>(json: string, what: string): T {
+  try {
+    return JSON.parse(json) as T;
+  } catch {
+    throw new StorageError({ kind: "invalid_data", reason: `the stored ${what} is not JSON` });
+  }
+}
+
+/** `messages` with their actions, choices, forms, and attachments filled in. */
 function decorate(db: Database, messages: ChatMessage[]): ChatMessage[] {
   if (messages.length === 0) {
     return messages;
@@ -92,7 +110,15 @@ function decorate(db: Database, messages: ChatMessage[]): ChatMessage[] {
   const ids = JSON.stringify(messages.map((m) => m.id));
   const decorations = new Map<number, Decoration>();
   for (const m of messages) {
-    decorations.set(m.id, { actions: [], chosen: null, choices: [], choiceOf: null, attachments: [] });
+    decorations.set(m.id, {
+      actions: [],
+      chosen: null,
+      choices: [],
+      form: null,
+      formOf: null,
+      choiceOf: null,
+      attachments: [],
+    });
   }
   const actions = db
     .query<{ message_id: number; key: string; label: string; style: string }, [string]>(
@@ -125,6 +151,42 @@ function decorate(db: Database, messages: ChatMessage[]): ChatMessage[] {
     const choice = decorations.get(row.choice_id);
     if (choice !== undefined) {
       choice.choiceOf = { messageId: chatMessageId(row.message_id), key: row.key };
+    }
+  }
+  const forms = db
+    .query<{ message_id: number; form: string; draft: string | null; draft_at: number | null }, [string]>(
+      `SELECT message_id, form, draft, draft_at FROM chat_forms
+       WHERE message_id IN (SELECT value FROM json_each(?1))`,
+    )
+    .all(ids);
+  for (const row of forms) {
+    const decoration = decorations.get(row.message_id);
+    if (decoration !== undefined) {
+      decoration.form = {
+        form: stored<ChatForm>(row.form, "form"),
+        draft: row.draft === null ? [] : stored<ChatFormAnswer[]>(row.draft, "form draft"),
+        draftAt: row.draft_at,
+        submitted: null,
+      };
+    }
+  }
+  const submissions = db
+    .query<{ message_id: number; answer_id: number; answers: string; at: number }, [string]>(
+      `SELECT message_id, answer_id, answers, at FROM chat_form_answers
+       WHERE message_id IN (SELECT value FROM json_each(?1))
+          OR answer_id IN (SELECT value FROM json_each(?1))
+       ORDER BY answer_id`,
+    )
+    .all(ids);
+  for (const row of submissions) {
+    const answers = stored<ChatFormAnswer[]>(row.answers, "form answers");
+    const offered = decorations.get(row.message_id);
+    if (offered?.form != null) {
+      offered.form = { ...offered.form, submitted: { at: row.at, answerId: chatMessageId(row.answer_id), answers } };
+    }
+    const answer = decorations.get(row.answer_id);
+    if (answer !== undefined) {
+      answer.formOf = { messageId: chatMessageId(row.message_id), answers };
     }
   }
   const attachments = db
@@ -191,6 +253,13 @@ export function personMessage(db: Database, id: ChatMessageId): ChatMessage {
     case "system":
       throw new StorageError({ kind: "not_a_persons_message", message: id });
   }
+}
+
+/** Whether thread `id` holds a person's message. */
+export function threadHasPersonMessage(db: Database, id: ChatThreadId): boolean {
+  return db.query<{ found: number }, [number]>(
+    "SELECT 1 AS found FROM chat_messages WHERE thread_id = ?1 AND author = 'user' LIMIT 1",
+  ).get(id) !== null;
 }
 
 /** The agent's message, the only kind a reply or a choice of a person can point at. */

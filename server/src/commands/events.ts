@@ -10,6 +10,7 @@ import type { ChatNotice } from "../storage/chat-channels.ts";
 export type {
   AppLanguageChanged,
   ChatActionChosen,
+  ChatActivityChanged,
   ChatChanged,
   ChatTyping,
   GuidelinesChanged,
@@ -29,6 +30,7 @@ export const EVENT_NAMES = {
   taskReady: "task-ready",
   chatChanged: "chat-changed",
   chatTyping: "chat-typing",
+  chatActivity: "chat-activity",
   chatActionChosen: "chat-action-chosen",
   appLanguageChanged: "app-language-changed",
   stickyNotesChanged: "sticky-notes-changed",
@@ -51,6 +53,9 @@ export interface Notifier {
   agentTyping(at: B.ChatPlace, typing: boolean): void;
   /** A person chose an action on the agent's message; the chat changed with it. */
   actionChosen(chosen: B.ChatActionChosen): void;
-  /** A sticky note was posted, changed, taken, asked about, or closed. */
-  stickyNotesChanged(): void;
+  /** A sticky note was posted, changed, taken, answered, or closed; `change` names an answer. */
+  stickyNotesChanged(change?: B.StickyNoteEventChange): void;
+  /** The lead asked the owner about `note` on the board: announced with the change `ask`, and
+   * the owner's devices are told, as of a thread that started waiting on an answer. */
+  stickyNoteAsked(note: B.StickyNote): void;
 }

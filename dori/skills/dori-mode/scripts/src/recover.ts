@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { Database, SQLiteError } from "bun:sqlite";
 
-import { fillHook, laneModel } from "./config.ts";
+import { laneModel } from "./config.ts";
 import { laneOutcomeEventId } from "./autopilot.ts";
 import { closeLane, closeRunning, finishSupervisorClose, type FlowDeps, finishedReason } from "./done-flow.ts";
 import { LaunchError, launchLane, prepareLeadLaneBrief, recoveryFields, restoreFileProposal, SandboxRefusal, startupLine } from "./launch.ts";
@@ -178,13 +178,8 @@ const finishRecovery = async (deps: FlowDeps, lane: Lane, reason: string): Promi
     return { ...fresh, recoveryPending: undefined, recoveryPreviousPane: undefined, recoveryExhausted: undefined };
   });
   if (!confirmed) return [];
-  const event = `LANE_RECOVERED ${lane.key} ${lane.pane} ${reason}`;
-  const hook = deps.config.hooks.threadReply;
-  if (hook && lane.thread !== "none") {
-    const notice = await deps.run(fillHook(hook, { thread: lane.thread, key: lane.key, title: lane.title, text: event }));
-    if (notice.code !== 0) return [event, ...left, `LANE_RECOVERY_NOTICE_ERROR ${lane.key}`];
-  }
-  return [event, ...left];
+  // A recovery is the lead's event: the owner's thread shows the lane's state, never this line.
+  return [`LANE_RECOVERED ${lane.key} ${lane.pane} ${reason}`, ...left];
 };
 
 type Relaunched = { readonly lane: Lane; readonly startup?: string; readonly ok: boolean; readonly resumed: boolean; readonly notes?: readonly string[] };
@@ -199,14 +194,17 @@ const startAgain = async (deps: FlowDeps, lane: Lane, stored: RecoveryLane, sess
   // lanes/<key>; so does a record from before cwdOrigin that holds the lead's cwd, which launch then filled in for none.
   const runnerChosen = lane.cwdOrigin === "runner" || (lane.cwdOrigin === undefined && lane.cwd === deps.config.leadCwd);
   const cwd = lane.machine ? lane.remoteCwd : runnerChosen ? undefined : lane.cwd;
+  // The stored record as it is: its brief snapshot, task, parent task and review profile; Toodo is not read.
   const launched = await launchLane(deps, {
-    key: lane.key, title: lane.title, brief: lane.brief, done: lane.done, thread: lane.thread,
+    kind: "relaunch", key: lane.key, title: lane.title, brief: lane.brief, done: lane.done, thread: lane.thread,
     model: laneModel(deps.config, lane.model),
+    ...(lane.task !== undefined ? { task: lane.task } : {}), ...(lane.parentTask !== undefined ? { parentTask: lane.parentTask } : {}),
+    ...(lane.review ? { review: true as const } : {}),
     ...(lane.mode ? { mode: lane.mode } : {}),
     ...(cwd ? { cwd } : {}), ...(lane.machine ? { machine: lane.machine } : {}),
     ...(lane.sandbox ? { sandbox: true as const } : {}),
     ...(lane.grants?.length ? { grants: lane.grants } : {}),
-    ...(lane.webManual ? { webManual: true as const, manualRequest: lane.manualRequest, task: lane.task } : {}),
+    ...(lane.webManual ? { webManual: true as const, ...(lane.manualRequest ? { manualRequest: lane.manualRequest } : {}) } : {}),
     ...(session !== undefined ? { session } : {}),
   }, stored);
   return { lane: launched.lane, startup: launched.startup, ok: launched.startup.startsWith("STARTUP_OK "), resumed: session !== undefined,
@@ -219,10 +217,15 @@ const startAgain = async (deps: FlowDeps, lane: Lane, stored: RecoveryLane, sess
  */
 const runnerRecover = async (deps: FlowDeps, lane: Lane, stored: RecoveryLane, session: string | undefined,
   prepared: Awaited<ReturnType<typeof prepareLeadLaneBrief>>, cmdId: string, prior: Lane): Promise<Relaunched> => {
+  // Checked again at dispatch: a conversation lane whose runner lost the feature since gets the skill inline instead
+  // (same file run), and the runner no field it does not know.
+  const sent = prepared.skillOnRunner && !(await deps.ops.laneAnswerSupported(stored.machine))
+    ? await prepareLeadLaneBrief(deps, stored, prepared.files.run.id, true)
+    : prepared;
   let r;
   try {
-    r = await deps.ops.recover(stored, { briefText: prepared.briefText, files: prepared.files, cmdId,
-      ...(session !== undefined ? { session } : {}) });
+    r = await deps.ops.recover(stored, { briefText: sent.briefText, files: sent.files, cmdId,
+      ...(session !== undefined ? { session } : {}), ...(sent.skillOnRunner ? { conversation: "c" as const } : {}) });
   } catch (error) {
     if (unknownToRunner(error)) {
       await restoreFileProposal(deps, lane.key, prepared.files.run.id, prior);

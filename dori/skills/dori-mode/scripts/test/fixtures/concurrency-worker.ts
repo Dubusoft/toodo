@@ -84,7 +84,7 @@ if (mode === "registry-holder" || mode === "registry-publication-holder" || mode
   });
 } else if (mode === "launch-first" || mode === "launch-second") {
   const { launchLane, LaunchError } = await import("../../src/launch.ts");
-  const { depsFor, fakeClock, newWorld } = await import("../fakes.ts");
+  const { depsFor, fakeClock, newWorld, taskInput } = await import("../fakes.ts");
   const base = depsFor(newWorld(), fakeClock(1), stateDir);
   const pane = mode === "launch-first" ? "w:p1" : "w:p2";
   // The runner's lane.start is the first external write: the tab and the agent.
@@ -94,9 +94,7 @@ if (mode === "registry-holder" || mode === "registry-publication-holder" || mode
     return { pane, tab: "w:t1", startup: { verdict: "ok", detail: "" } };
   };
   try {
-    await launchLane({ ...base, ops: { ...base.ops, start } }, {
-      key: "double-lane", title: "race", brief: join(stateDir, `${mode}.md`), done: "merged acme/app#1",
-    });
+    await launchLane({ ...base, ops: { ...base.ops, start } }, taskInput({ key: "double-lane", title: "race", briefText: `${mode}\n`, done: "merged acme/app#1" }));
   } catch (error) {
     if (!(error instanceof LaunchError) || !error.message.includes("already registered")) throw error;
     signal("refused");

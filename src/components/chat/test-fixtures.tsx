@@ -27,6 +27,8 @@ export function message(id: number, author: ChatMessage["author"], body: string,
     choices: [],
     changeable: false,
     actionsClosed: null,
+    form: null,
+    formOf: null,
     choiceOf: null,
     attachments: [],
     ...overrides,
@@ -48,6 +50,8 @@ export function thread(id: number, title: string, overrides: Partial<ChatThread>
     closedAt: null,
     awaitingAt: null,
     awaitingQuestion: null,
+    statusLine: null,
+    statusLineAt: null,
     unread: 0,
     lastMessageAt: null,
     lastMessage: null,
@@ -71,7 +75,7 @@ export function serveTasks(tasks: Task[]) {
 export function serve(messages: ChatMessage[], channels = [channel(1, "general")], threads: ChatThread[] = []) {
   mocked.listChat.mockResolvedValue({
     status: "ok",
-    data: { agent: { name: "Helper", avatarUrl: null }, messages, hasEarlier: false, typingUntil: null },
+    data: { agent: { name: "Helper", avatarUrl: null }, messages, hasEarlier: false, typingUntil: null, activity: null },
   });
   mocked.listChatChannels.mockResolvedValue({ status: "ok", data: channels });
   mocked.listChatThreads.mockResolvedValue({ status: "ok", data: threads });
@@ -111,6 +115,7 @@ export function setupChatTests() {
   beforeEach(() => {
     localStorage.clear();
     mockedEvents.chatTyping.listen.mockResolvedValue(() => {});
+    mockedEvents.chatActivity.listen.mockResolvedValue(() => {});
     mocked.markChatRead.mockResolvedValue({ status: "ok", data: null });
     serveTasks([]);
   });

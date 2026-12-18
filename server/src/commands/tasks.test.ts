@@ -3,7 +3,7 @@ import type { Task as ModelTask, Workspace } from "../domain/model.ts";
 import type { Storage } from "../storage/storage.ts";
 import { finish, memoryStorage, newTask, stored, workspace } from "../storage/storage-fixtures.ts";
 import { commandFailure } from "./command-fixtures.ts";
-import { reopenTask, setCompletionNote, setTaskOutcome, pauseTask, updateTask } from "./tasks.ts";
+import { reopenTask, searchTasks, setCompletionNote, setTaskOutcome, pauseTask, updateTask } from "./tasks.ts";
 import { task } from "./types.ts";
 
 function storageWithTask(): [Storage, ModelTask, Workspace] {
@@ -35,6 +35,55 @@ test("Editing a task keeps its workflow fields", () => {
   expect(edited.taskType).toBe("fix");
   expect(edited.refs).toEqual(["branch:feat/add-commands-1"]);
   expect(task(stored(storage, original.id))).toEqual(edited);
+});
+
+test("Rewording a criterion without a reason records that none was given", () => {
+  const [storage, original] = storageWithTask();
+  const criteria = (inputs: Parameters<typeof updateTask>[1]["criteria"]) =>
+    updateTask(storage, { ...edit(original.id, "Add commands"), criteria: inputs });
+  const added = criteria([{ text: "Docs updated", kind: "manual" }]);
+  expect(added.notes).toEqual([]);
+  const id = added.criteria[0]?.id ?? 0;
+  const reworded = criteria([{ id, text: "Guide updated" }]);
+  expect(reworded.notes.map((note) => [note.kind, note.body])).toEqual([["decision",
+    `Reworded completion criteria:\n- criterion ${id}: "Docs updated" -> "Guide updated"\nReason: none given`]]);
+  expect(criteria([{ id }]).notes).toHaveLength(1);
+});
+
+test("Removing criteria records them with the reason, together with rewordings in one note", () => {
+  const [storage, original] = storageWithTask();
+  const criteria = (inputs: Parameters<typeof updateTask>[1]["criteria"], criteriaReason?: string) =>
+    updateTask(storage, { ...edit(original.id, "Add commands"), criteria: inputs, criteriaReason });
+  const added = criteria([
+    { text: "Docs updated", kind: "manual" },
+    { text: "Deployed", kind: "url", target: "https://example.com" },
+    { text: "Tested", kind: "manual" },
+  ]);
+  const [docs, deployed, tested] = added.criteria.map((criterion) => criterion.id);
+  const removed = criteria([{ id: docs }, { id: tested }]);
+  expect(removed.notes.map((note) => [note.kind, note.body])).toEqual([["decision",
+    `Removed completion criteria:\n- criterion ${deployed}: "Deployed" [url https://example.com]\nReason: none given`]]);
+  const both = criteria([{ id: docs, text: "Guide updated" }], "Scope changed");
+  expect(both.notes.map((note) => note.body).at(-1)).toBe([
+    "Reworded completion criteria:",
+    `- criterion ${docs}: "Docs updated" -> "Guide updated"`,
+    "Removed completion criteria:",
+    `- criterion ${tested}: "Tested"`,
+    "Reason: Scope changed",
+  ].join("\n"));
+});
+
+test("Searching finds a finished task by a word of its title", () => {
+  const [storage, , ws] = storageWithTask();
+  const old = storage.createTask(newTask(ws, "Migrate the legacy exporter"));
+  finish(storage, old.id);
+  expect(searchTasks(storage, "legacy", null)).toEqual([old.id]);
+  expect(searchTasks(storage, "legacy exporter", 1)).toEqual([old.id]);
+});
+
+test("Searching with a blank query finds nothing", () => {
+  const [storage] = storageWithTask();
+  expect(searchTasks(storage, "   ", null)).toEqual([]);
 });
 
 test("Pausing moves a started task back to planned and keeps its branch", () => {

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { SecretStore } from "../src/secret-store.ts";
 import { secretGranter } from "../src/runner/secret-grant.ts";
@@ -12,6 +12,7 @@ import { listenUnix } from "../src/runner/unix-transport.ts";
 import type { RunnerEventType } from "../src/runner/protocol.ts";
 import type { Connector, Transport } from "../src/runner/transport.ts";
 import { memoryNetwork } from "./support/memory-transport.ts";
+import { secretAuditFile } from "../src/runner/secret-audit.ts";
 
 const VALUE = "dori-test-throwaway-123";
 const env = { DORI_LANE_KEY: "lane-a", DORI_LANE_TOKEN: "tok-a", PATH: "/bin" };
@@ -24,11 +25,11 @@ const io = () => {
   return { out, err, deps: { out: (l: string) => { out.push(l); }, err: (l: string) => { err.push(l); } } };
 };
 
-const socket = (secrets?: LaneSocketLanes["secrets"], secretRun?: LaneSocketLanes["secretRun"]) => {
+const socket = (secrets?: LaneSocketLanes["secrets"], secretRun?: LaneSocketLanes["secretRun"], extra: Partial<LaneSocketLanes> = {}) => {
   const net = memoryNetwork();
   const published: [RunnerEventType, unknown][] = [];
   const logs: string[] = [];
-  const lanes: LaneSocketLanes = { tokenFor: (key, token) => (key === "lane-a" && token === "tok-a") || (key === "lane-b" && token === "tok-b"), ...(secrets ? { secrets } : {}), ...(secretRun ? { secretRun } : {}) };
+  const lanes: LaneSocketLanes = { tokenFor: (key, token) => (key === "lane-a" && token === "tok-a") || (key === "lane-b" && token === "tok-b"), ...(secrets ? { secrets } : {}), ...(secretRun ? { secretRun } : {}), ...extra };
   serveLaneSocket(net.listener, lanes, (type, body) => { published.push([type, body]); }, (l) => { logs.push(l); });
   // The in-memory link delivers on pump(); the reply is async here, so the connector pumps again after the microtasks settle.
   const connect: Connector = async () => {
@@ -220,6 +221,48 @@ test("dori secret run: a refusal prints code and detail and exits 1; bad usage e
     expect(u.err).toEqual(["usage: dori secret run <op>"]);
   }
   expect(connects).toBe(0);
+});
+
+test("every secret and secret-run request leaves one audit line with its outcome and no value", async () => {
+  const state = withState();
+  try {
+    const path = join(state.dir, "secret-audit.jsonl");
+    const logs: string[] = [];
+    let execAllowed = true;
+    const values = { OTHER_KEY: `${VALUE}-2`, API_TOKEN: VALUE };
+    const sock = socket(async () => ({ ok: true, values }), async (_key, op) => (op === "deploy" ? ran : { ok: false, code: "RUNNER_SECRET_DENIED", detail: "no" }), {
+      secretLane: () => ({ tokenHash: "generation-a", execAllowed }),
+      audit: secretAuditFile(path, { now: () => Date.UTC(2026, 11, 16), log: (l) => { logs.push(l); } }),
+    });
+    const lane = { key: "lane-a", token: "tok-a" };
+    expect(await ask(sock, { kind: "secret", ...lane, exec: true, command: "gradle" })).toEqual({ ok: true, values, revoked: [] });
+    // A command with a control character is not recorded as the target.
+    expect(await ask(sock, { kind: "secret", ...lane, exec: true, command: "bad\nname" })).toMatchObject({ ok: true });
+    execAllowed = false;
+    expect(await ask(sock, { kind: "secret", ...lane, exec: true, command: "gradle" })).toEqual({ ok: false, code: "RUNNER_SECRET_EXEC_REFUSED" });
+    expect(await ask(sock, { kind: "secret", ...lane })).toMatchObject({ ok: true, values });
+    expect(await ask(sock, { kind: "secret", key: "lane-a", token: "tok-b" })).toMatchObject({ ok: false, code: "RUNNER_LANE_AUTH_FAILED" });
+    expect(await ask(sock, { kind: "secret-run", ...lane, op: "deploy" })).toEqual(ran);
+    expect(await ask(sock, { kind: "secret-run", ...lane, op: "other" })).toMatchObject({ ok: false, code: "RUNNER_SECRET_DENIED" });
+    expect(await ask(sock, { kind: "secret-run", key: "lane-a", token: "tok-b", op: "deploy" })).toMatchObject({ ok: false, code: "RUNNER_LANE_AUTH_FAILED" });
+    expect(await ask(sock, { kind: "secret-run", ...lane, op: "Bad Op" })).toMatchObject({ ok: false, code: "RUNNER_LANE_BAD_REQUEST" });
+    const text = readFileSync(path, "utf8");
+    const at = "2026-12-16T00:00:00.000Z";
+    expect(text.trimEnd().split("\n").map((l) => JSON.parse(l))).toEqual([
+      { at, lane: "lane-a", verb: "exec", target: "gradle", allowed: true, names: ["API_TOKEN", "OTHER_KEY"] },
+      { at, lane: "lane-a", verb: "exec", allowed: true, names: ["API_TOKEN", "OTHER_KEY"] },
+      { at, lane: "lane-a", verb: "exec", target: "gradle", allowed: false, code: "RUNNER_SECRET_EXEC_REFUSED" },
+      { at, lane: "lane-a", verb: "grant", allowed: true, names: ["API_TOKEN", "OTHER_KEY"] },
+      { at, lane: "lane-a", verb: "grant", allowed: false, code: "RUNNER_LANE_AUTH_FAILED" },
+      { at, lane: "lane-a", verb: "run", target: "deploy", allowed: true, exitCode: 3 },
+      { at, lane: "lane-a", verb: "run", target: "other", allowed: false, code: "RUNNER_SECRET_DENIED" },
+      { at, lane: "lane-a", verb: "run", target: "deploy", allowed: false, code: "RUNNER_LANE_AUTH_FAILED" },
+      { at, lane: "lane-a", verb: "run", allowed: false, code: "RUNNER_LANE_BAD_REQUEST" },
+    ]);
+    expect(text).not.toContain(VALUE);
+    expect(text).not.toContain("REDACTED");
+    expect(logs).toEqual([]);
+  } finally { state.done(); }
 });
 
 test("env pulls a local store through the granter without publishing values", async () => {

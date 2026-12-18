@@ -86,15 +86,34 @@ test("a CLI read the cache made recently is reused without another CLI run, and 
   expect(reused.reads).toEqual([]);
   expect(reused.looked.results).toEqual([{ ...cachedRead.result, reportedAt: cachedRead.at }]);
 
-  const failed = await run([old, omoRead("b", NOW - 3_600_000)], { read: async () => undefined });
+  const failed = await run([old, omoRead("b", NOW - 3_600_000)], { read: async () => ({ failed: "exit 1" }) });
   expect(failed.reads).toEqual(["a", "b"]);
-  expect(failed.looked.results).toEqual([old, omoRead("b", NOW - 3_600_000)]);
+  expect(failed.looked.results).toEqual([{ ...old, reason: "cli read: exit 1" }, { ...omoRead("b", NOW - 3_600_000), reason: "cli read: exit 1" }]);
+});
+
+test("a failed CLI read says why in the reason of an account omo could not read", async () => {
+  const unreadable: QuotaResult[] = [
+    { kind: "unavailable", provider: "claude-sdk-oauth", account: "a", reason: "stale-read" },
+    { kind: "unavailable", provider: "claude-sdk-oauth", account: "b", reason: { type: "http", status: 401 } },
+  ];
+  const { looked } = await run(unreadable, { read: async (account) => ({ failed: account.name === "a" ? "exit 1" : "timed out" }) });
+  expect(looked.results).toEqual([
+    { kind: "unavailable", provider: "claude-sdk-oauth", account: "a", reason: "stale-read; cli read: exit 1" },
+    { kind: "unavailable", provider: "claude-sdk-oauth", account: "b", reason: "http 401; cli read: timed out" },
+  ]);
+});
+
+test("a stale success result keeps its windows and says why after a failed CLI read", async () => {
+  const stale = omoRead("a", NOW - 20 * 60_000);
+  const { looked, reads } = await run([stale], { read: async () => ({ failed: "unreadable output" }) });
+  expect(reads).toEqual(["a"]);
+  expect(looked.results).toEqual([{ ...stale, reason: "cli read: unreadable output" }]);
 });
 
 test("the single unnamed Claude result is the single CLI account; an account omo has no dir for is not read", async () => {
   const one = await withClaudeCliReads(async () => ({ results: [omoRead(undefined, 0)], text: "" }), {
     accounts: () => ACCOUNTS.slice(0, 1), cached: () => undefined, now: () => NOW,
-    read: async (account) => (account.name === "a" ? CLI_WINDOWS : undefined),
+    read: async (account) => (account.name === "a" ? CLI_WINDOWS : { failed: "exit 1" }),
   })(SIGNAL);
   expect(one.results).toEqual([{ kind: "success", provider: "claude-sdk-oauth", windows: CLI_WINDOWS, reportedAt: NOW }]);
   const unknown = await run([omoRead("z", 0)]);
@@ -117,16 +136,17 @@ test("the CLI runs in the account's config dir without a foreign token; a missin
   const saved = process.env.CLAUDE_CODE_OAUTH_TOKEN;
   process.env.CLAUDE_CODE_OAUTH_TOKEN = "other-login";
   try {
-    expect((await claudeCliUsageRead(() => answer)(ACCOUNTS[0] as ClaudeCliAccount, SIGNAL))?.map((w) => [w.label, w.remainingPercent])).toEqual([["Five-hour", 51], ["Weekly", 87]]);
-    expect(await claudeCliUsageRead(() => answer)(ACCOUNTS[1] as ClaudeCliAccount, SIGNAL)).toBeUndefined();
+    const read = await claudeCliUsageRead(() => answer)(ACCOUNTS[0] as ClaudeCliAccount, SIGNAL);
+    expect(Array.isArray(read) && read.map((w) => [w.label, w.remainingPercent])).toEqual([["Five-hour", 51], ["Weekly", 87]]);
+    expect(await claudeCliUsageRead(() => answer)(ACCOUNTS[1] as ClaudeCliAccount, SIGNAL)).toEqual({ failed: "exit 1" });
   } finally {
     if (saved === undefined) delete process.env.CLAUDE_CODE_OAUTH_TOKEN; else process.env.CLAUDE_CODE_OAUTH_TOKEN = saved;
   }
-  expect(await claudeCliUsageRead(() => join(agentDir, "no-such-claude"))(ACCOUNTS[0] as ClaudeCliAccount, SIGNAL)).toBeUndefined();
-  expect(await claudeCliUsageRead(() => undefined)(ACCOUNTS[0] as ClaudeCliAccount, SIGNAL)).toBeUndefined();
+  expect(await claudeCliUsageRead(() => join(agentDir, "no-such-claude"))(ACCOUNTS[0] as ClaudeCliAccount, SIGNAL)).toEqual({ failed: "could not run" });
+  expect(await claudeCliUsageRead(() => undefined)(ACCOUNTS[0] as ClaudeCliAccount, SIGNAL)).toEqual({ failed: "no SDK executable" });
   const hang = fakeClaude("hanging-claude", "exec sleep 30");
   const started = Date.now();
-  expect(await claudeCliUsageRead(() => hang, 200)(ACCOUNTS[0] as ClaudeCliAccount, SIGNAL)).toBeUndefined();
+  expect(await claudeCliUsageRead(() => hang, 200)(ACCOUNTS[0] as ClaudeCliAccount, SIGNAL)).toEqual({ failed: "timed out" });
   expect(Date.now() - started).toBeLessThan(5_000);
 });
 

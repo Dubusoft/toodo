@@ -169,10 +169,15 @@ export class EventStream {
     this.#wake?.();
   }
 
-  /** The stream as a `text/event-stream` body, with a keep-alive comment while idle. */
+  /** The stream as a `text/event-stream` body, opened with a comment so its head goes out
+   * before the first event (a resumed stream may have none for 15 seconds), with a keep-alive
+   * comment while idle. */
   body(): ReadableStream<Uint8Array> {
     const encoder = new TextEncoder();
     return new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        controller.enqueue(encoder.encode(":\n\n"));
+      },
       pull: async (controller) => {
         const event = await this.next(KEEP_ALIVE_MS);
         controller.enqueue(encoder.encode(event === null ? ":\n\n" : encode(event)));

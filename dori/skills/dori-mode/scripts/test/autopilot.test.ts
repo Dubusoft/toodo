@@ -5,9 +5,10 @@ import { join } from "node:path";
 
 import {
   AUTO_RETRY_LIMIT, autopilotLocalStateKey, candidatesJson, DEFAULT_AUTOPILOT, formatCandidates, type JudgeContext, judge, judgeAll, ledgerRows, ledgerState,
-  parseAutopilotConfig, reservedTaskOf, singleHost, taskFingerprint, type ToodoTask,
+  markFollowedUp, markLaneToodo, ownerMessageWhy, ownerRefTarget, parseAutopilotConfig, reservedTaskOf, singleHost, taskFingerprint, settleLaneOutcome, type ToodoTask, unfinishedAttempts, waitedTaskIds,
 } from "../src/autopilot.ts";
 import { SqliteOperations, type Operation, type OperationState } from "../src/operations.ts";
+import type { Wait } from "../src/waits.ts";
 import { storePath } from "./fakes.ts";
 
 const T0 = Date.parse("2026-01-01T12:00:00.000Z");
@@ -31,7 +32,7 @@ const merged = (id: number, over: Partial<ToodoTask> = {}): ToodoTask => task(id
 
 const ctx = (tasks: readonly ToodoTask[], over: Partial<JudgeContext> = {}): JudgeContext => ({
   tasks: new Map(tasks.map((t) => [t.id, t])), ledger: [], openLanes: new Set(), laneTasks: new Map(), quota: { readable: true, accounts: [{ name: "default", maxUsedPct: 10 }] },
-  hosts: singleHost({ ok: true }), config: DEFAULT_AUTOPILOT, ...over,
+  hosts: singleHost({ ok: true }), config: DEFAULT_AUTOPILOT, blockingDecisionTasks: new Set(), ownerRefFailures: new Map(), ...over,
 });
 
 const attempt = (taskId: number, n: number, state: OperationState, laneKey = `lane-${taskId}-${n}`): Operation => ({
@@ -50,6 +51,48 @@ test("a marked planned task with an owner ref, a criterion and a merged or compl
   const t = task(13, { dependsOn: [5] });
   expect(outcome(ctx([merged(5), t]), 13)).toEqual(["LAUNCH", []]);
   expect(outcome(ctx([merged(5, { resolution: "completed" }), t]), 13)).toEqual(["LAUNCH", []]);
+});
+
+test("ownerRefTarget reads the Toodo chat forms; other toodo values are invalid and other owners cannot be checked", () => {
+  expect(ownerRefTarget("owner:toodo:channel/1/42")).toEqual({ kind: "message", message: 42, channel: 1 });
+  expect(ownerRefTarget("owner:toodo:thread/5/7")).toEqual({ kind: "message", message: 7, thread: 5 });
+  expect(ownerRefTarget("owner:toodo/42")).toEqual({ kind: "message", message: 42 });
+  expect(ownerRefTarget("owner:toodo:42")).toEqual({ kind: "message", message: 42 });
+  expect(ownerRefTarget("owner:toodo:thread/5")).toEqual({ kind: "thread", thread: 5 });
+  for (const ref of ["owner:toodo", "owner:toodo:channel/1", "owner:toodo:thread/0", "owner:toodo/abc", "owner:toodo:channel/1/2/3", "owner:toodo:99999999999999999999"]) {
+    expect(ownerRefTarget(ref)).toEqual({ kind: "invalid" });
+  }
+  for (const ref of ["owner:discord:1/2", "owner:toodoist/1", "lane:toodo/1", "owner:"]) expect(ownerRefTarget(ref)).toBeUndefined();
+});
+
+test("ownerMessageWhy accepts only the owner's message in the named channel or thread", () => {
+  const msg = { id: 7, channelId: 1, threadId: 5, author: "user" };
+  expect(ownerMessageWhy({ kind: "message", message: 7, thread: 5 }, msg)).toBeUndefined();
+  expect(ownerMessageWhy({ kind: "message", message: 7, channel: 1 }, msg)).toBeUndefined();
+  expect(ownerMessageWhy({ kind: "message", message: 99 }, null)).toBe("message 99 does not exist");
+  expect(ownerMessageWhy({ kind: "message", message: 7 }, { ...msg, author: "agent" })).toBe("message 7 is from the agent, not the owner");
+  expect(ownerMessageWhy({ kind: "message", message: 7, channel: 2 }, msg)).toBe("message 7 is not in channel 2");
+  expect(ownerMessageWhy({ kind: "message", message: 7, thread: 6 }, msg)).toBe("message 7 is not in thread 6");
+});
+
+test("a task whose owner refs all fail their check refuses owner-ref-unverified; one good or uncheckable ref is enough", () => {
+  const bad = "owner:toodo:channel/1/99";
+  const failures = new Map([[bad, "message 99 does not exist"], ["owner:toodo:thread/5", "thread 5 has no owner message"]]);
+  expect(outcome(ctx([task(12, { refs: [bad] })], { ownerRefFailures: failures }), 12)).toEqual(["REFUSE", ["owner-ref-unverified"]]);
+  expect(outcome(ctx([task(12, { refs: [bad, "owner:toodo:thread/5"] })], { ownerRefFailures: failures }), 12)).toEqual(["REFUSE", ["owner-ref-unverified"]]);
+  expect(outcome(ctx([task(12, { refs: [bad, "owner:toodo:channel/1/42"] })], { ownerRefFailures: failures }), 12)).toEqual(["LAUNCH", []]);
+  expect(outcome(ctx([task(12, { refs: [bad, "owner:discord:1/2"] })], { ownerRefFailures: failures }), 12)).toEqual(["LAUNCH", []]);
+  expect(outcome(ctx([task(12, { refs: ["owner:discord:1/2"] })], { ownerRefFailures: failures }), 12)).toEqual(["LAUNCH", []]);
+  expect(outcome(ctx([task(12, { refs: [] })], { ownerRefFailures: failures }), 12)).toEqual(["REFUSE", ["owner-ref-missing"]]);
+});
+
+test("formatCandidates and candidatesJson carry a task's contract findings, the owner ref's why among them", () => {
+  const report = {
+    paused: false, slots: 1, verdicts: [{ taskId: 12, verdict: "REFUSE" as const, reasons: ["owner-ref-unverified" as const] }],
+    contracts: [{ taskId: 12, findings: ["owner-ref-unverified: owner:toodo/99 (message 99 does not exist)"] }],
+  };
+  expect(formatCandidates(report)[1]).toBe("AUTOPILOT_CANDIDATE #12 REFUSE owner-ref-unverified - owner-ref-unverified: owner:toodo/99 (message 99 does not exist)");
+  expect(candidatesJson(report).candidates).toEqual([{ taskId: 12, verdict: "REFUSE", reasons: ["owner-ref-unverified"], findings: report.contracts[0]!.findings }]);
 });
 
 test("a task not marked for autopilot refuses not-flagged", () => {
@@ -73,12 +116,30 @@ test("a marked task asking to regenerate an output refuses oracle-missing until 
   expect(outcome(ctx([task(12, { description: filled })]), 12)).toEqual(["LAUNCH", []]);
 });
 
+test("a marked blog-post task refuses experience-missing until a linked experience section is added", () => {
+  expect(outcome(ctx([task(12, { title: "블로그 글: 배포 회고" })]), 12)).toEqual(["REFUSE", ["experience-missing"]]);
+  const description = "## 겪은 일\n- 배포가 멈춘 날의 기록: notes/history/2026-11-24.md:24";
+  expect(outcome(ctx([task(12, { title: "블로그 글: 배포 회고", description })]), 12)).toEqual(["LAUNCH", []]);
+});
+
 // Dependencies
 
 test("an unfinished prerequisite refuses prerequisite-open, whatever its status", () => {
   for (const status of ["planned", "in_progress", "in_review"] as const) {
     expect(outcome(ctx([task(5, { status }), task(13, { dependsOn: [5] })]), 13)).toEqual(["REFUSE", ["prerequisite-open"]]);
   }
+});
+
+test("an open prerequisite sharing the task's owner: ref is flagged as a sibling chain without changing the verdict", () => {
+  const sibling = task(5);
+  const chained = task(13, { dependsOn: [5] });
+  const v = judge({ ...ctx([sibling, chained]), taskId: 13 });
+  expect([v.verdict, v.reasons, v.siblingChain]).toEqual(["REFUSE", ["prerequisite-open"], [5]]);
+  const other = judge({ ...ctx([task(5, { refs: ["owner:discord:c/other"] }), chained]), taskId: 13 });
+  expect([other.verdict, other.reasons, other.siblingChain]).toEqual(["REFUSE", ["prerequisite-open"], undefined]);
+  expect(judge({ ...ctx([merged(5), chained]), taskId: 13 }).siblingChain).toBeUndefined();
+  expect(formatCandidates({ paused: false, slots: 1, verdicts: [v] })[1]).toContain("sibling-chain: #5");
+  expect(candidatesJson({ paused: false, slots: 1, verdicts: [v] }).candidates[0]?.siblingChain).toEqual([5]);
 });
 
 test("a missing prerequisite refuses prerequisite-missing; a not_adopted one prerequisite-not-adopted", () => {
@@ -419,4 +480,111 @@ test("parseAutopilotConfig throws TypeError naming the key on an invalid value o
     expect(() => parseAutopilotConfig(raw)).toThrow(TypeError);
     expect(() => parseAutopilotConfig(raw)).toThrow(message);
   }
+});
+
+// Pending blocking owner decisions
+
+test("a task with a pending blocking owner decision holds decision-open, and launches once none is left", () => {
+  const t = task(13);
+  expect(outcome(ctx([t], { blockingDecisionTasks: new Set([13]) }), 13)).toEqual(["HOLD", ["decision-open"]]);
+  expect(outcome(ctx([t], { blockingDecisionTasks: new Set([14]) }), 13)).toEqual(["LAUNCH", []]);
+  expect(outcome(ctx([t]), 13)).toEqual(["LAUNCH", []]);
+});
+
+// Follow-up of closed lanes whose task is still unfinished
+
+const FOLLOWUP = 30 * 60_000;
+const NONE: ReadonlySet<number> = new Set();
+/** A launch attempt whose lane closed at T0 with `outcome` and a due follow-up, and the Toodo mark the supervisor recorded, if any. */
+const closed = (taskId: number, n: number, result: "done" | "failed", mark?: string, followUp: string | null = "due"): Operation => ({
+  ...attempt(taskId, n, result === "done" ? "verified" : "failed"),
+  data: JSON.stringify({ laneKey: `lane-${taskId}-${n}`, outcome: result, ...(followUp ? { followUp } : {}), ...(mark ? { toodo: mark } : {}) }),
+});
+const tasksOf = (...tasks: ToodoTask[]): Map<number, ToodoTask> => new Map(tasks.map((t) => [t.id, t]));
+const dataOf = (laneKey: string): unknown => JSON.parse(ledgerRows(store).find((op) => op.data?.includes(`"${laneKey}"`))!.data!);
+
+test("unfinishedAttempts reports a failed lane's planned task and a done lane's task left in progress once 30 minutes passed", () => {
+  const rows = [closed(12, 1, "failed", "blocked"), closed(13, 1, "done")];
+  expect(unfinishedAttempts(rows, tasksOf(task(12), task(13, { status: "in_progress" })), new Set(), T0 + FOLLOWUP, FOLLOWUP, NONE)).toEqual([
+    { taskId: 12, laneKey: "lane-12-1", attempt: 1, outcome: "failed", mark: "blocked", status: "planned" },
+    { taskId: 13, laneKey: "lane-13-1", attempt: 1, outcome: "done", mark: undefined, status: "in_progress" },
+  ]);
+});
+
+test("unfinishedAttempts skips a done task, a task on a wait, a missing task, and a lane closed less than 30 minutes ago", () => {
+  const rows = [closed(12, 1, "done", "done")];
+  expect(unfinishedAttempts(rows, tasksOf(merged(12)), new Set(), T0 + FOLLOWUP, FOLLOWUP, NONE)).toEqual([]);
+  expect(unfinishedAttempts(rows, tasksOf(task(12, { wait: { until: 1, status: "in_progress" } })), new Set(), T0 + FOLLOWUP, FOLLOWUP, NONE)).toEqual([]);
+  expect(unfinishedAttempts(rows, new Map(), new Set(), T0 + FOLLOWUP, FOLLOWUP, NONE)).toEqual([]);
+  expect(unfinishedAttempts(rows, tasksOf(task(12)), new Set(), T0 + FOLLOWUP - 1, FOLLOWUP, NONE)).toEqual([]);
+});
+
+test("unfinishedAttempts skips an open lane, an attempt without an outcome, a re-armed attempt and one a newer attempt replaced", () => {
+  const at = T0 + FOLLOWUP;
+  const tasks = tasksOf(task(12));
+  expect(unfinishedAttempts([closed(12, 1, "failed")], tasks, new Set(["lane-12-1"]), at, FOLLOWUP, NONE)).toEqual([]);
+  expect(unfinishedAttempts([attempt(12, 1, "verified")], tasks, new Set(), at, FOLLOWUP, NONE)).toEqual([]);
+  expect(unfinishedAttempts([closed(12, 1, "failed"), rearmed(12, 1)], tasks, new Set(), at, FOLLOWUP, NONE)).toEqual([]);
+  expect(unfinishedAttempts([closed(12, 1, "failed"), attempt(12, 2, "verified")], tasks, new Set(), at, FOLLOWUP, NONE)).toEqual([]);
+});
+
+test("unfinishedAttempts skips a task the owner paused after the lane closed, and one the owner paused and set a wait for", () => {
+  const at = T0 + FOLLOWUP;
+  const after = T0 / 1000 + 60;
+  const rows = [closed(12, 1, "failed", "blocked")];
+  expect(unfinishedAttempts(rows, tasksOf(task(12, { pausedAt: after })), new Set(), at, FOLLOWUP, NONE)).toEqual([]);
+  expect(unfinishedAttempts(rows, tasksOf(task(12, { pausedAt: after, waitSetAt: after + 1, wait: { until: 1, status: "planned" } })), new Set(), at, FOLLOWUP, NONE)).toEqual([]);
+  // The wait the owner set after that pause has already ended: still the owner's hold, not a forgotten task.
+  expect(unfinishedAttempts(rows, tasksOf(task(12, { pausedAt: after, waitSetAt: after + 1 })), new Set(), at, FOLLOWUP, NONE)).toEqual([]);
+});
+
+test("unfinishedAttempts still reports a failed attempt whose task the supervisor paused at the close", () => {
+  const rows = [closed(12, 1, "failed", "blocked")];
+  expect(unfinishedAttempts(rows, tasksOf(task(12, { pausedAt: T0 / 1000 })), new Set(), T0 + FOLLOWUP, FOLLOWUP, NONE)).toEqual([
+    { taskId: 12, laneKey: "lane-12-1", attempt: 1, outcome: "failed", mark: "blocked", status: "planned" },
+  ]);
+});
+
+test("unfinishedAttempts skips a task an open dori wait names", () => {
+  const rows = [closed(12, 1, "failed"), closed(13, 1, "done")];
+  expect(unfinishedAttempts(rows, tasksOf(task(12), task(13)), new Set(), T0 + FOLLOWUP, FOLLOWUP, new Set([12])).map((u) => u.taskId)).toEqual([13]);
+});
+
+test("unfinishedAttempts skips a closed attempt whose follow-up is not due: settled before the reminder existed, or already sent", () => {
+  const at = T0 + FOLLOWUP;
+  const tasks = tasksOf(task(12));
+  expect(unfinishedAttempts([closed(12, 1, "failed", undefined, null)], tasks, new Set(), at, FOLLOWUP, NONE)).toEqual([]);
+  expect(unfinishedAttempts([closed(12, 1, "failed", undefined, "sent")], tasks, new Set(), at, FOLLOWUP, NONE)).toEqual([]);
+});
+
+test("markFollowedUp marks a due attempt sent once, keeping its data, so unfinishedAttempts no longer names it", () => {
+  store.put(closed(12, 1, "failed", "blocked"));
+  const at = T0 + FOLLOWUP;
+  expect(unfinishedAttempts(ledgerRows(store), tasksOf(task(12)), new Set(), at, FOLLOWUP, NONE)).toHaveLength(1);
+  expect(markFollowedUp(store, at, "lane-12-1")).toBe(true);
+  expect(dataOf("lane-12-1")).toEqual({ laneKey: "lane-12-1", outcome: "failed", followUp: "sent", toodo: "blocked" });
+  expect(unfinishedAttempts(ledgerRows(store), tasksOf(task(12)), new Set(), at + FOLLOWUP, FOLLOWUP, NONE)).toEqual([]);
+  expect(markFollowedUp(store, at, "lane-12-1")).toBe(false);
+  expect(markFollowedUp(store, at, "lane-99-1")).toBe(false);
+});
+
+test("settleLaneOutcome makes the follow-up due for a done and a failed close, and markLaneToodo keeps it", () => {
+  store.put(attempt(12, 1, "verified"));
+  store.put(attempt(13, 1, "verified"));
+  settleLaneOutcome(store, T0, "lane-12-1");
+  settleLaneOutcome(store, T0, "lane-13-1", "cancelled");
+  expect(dataOf("lane-12-1")).toEqual({ laneKey: "lane-12-1", outcome: "done", followUp: "due" });
+  expect(dataOf("lane-13-1")).toEqual({ laneKey: "lane-13-1", outcome: "failed", followUp: "due" });
+  expect(markLaneToodo(store, T0, "lane-13-1", "blocked")).toBe(true);
+  expect(dataOf("lane-13-1")).toEqual({ laneKey: "lane-13-1", outcome: "failed", followUp: "due", toodo: "blocked" });
+});
+
+test("waitedTaskIds collects the tasks open waits name as #n, toodo:n or an autopilot lane key, at token boundaries", () => {
+  const wait = (key: string, note = "", outcome?: Wait["outcome"]) => ({ key, note, ...(outcome ? { outcome } : {}) });
+  expect(waitedTaskIds([wait("pr-merge", "hold #12 until the release")])).toEqual(new Set([12]));
+  expect(waitedTaskIds([wait("pr-merge", "see #123")])).toEqual(new Set([123]));
+  expect(waitedTaskIds([wait("ap-12-1")])).toEqual(new Set([12]));
+  expect(waitedTaskIds([wait("x", "toodo:12 and toodo:45")])).toEqual(new Set([12, 45]));
+  expect(waitedTaskIds([wait("map-12-1", "a#12 xtoodo:13 issue12")])).toEqual(new Set());
+  expect(waitedTaskIds([wait("ap-12-1", "#14", "WAIT_DONE")])).toEqual(new Set());
 });

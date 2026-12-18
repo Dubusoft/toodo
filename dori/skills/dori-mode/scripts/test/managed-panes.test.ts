@@ -6,7 +6,7 @@ import { loadConfig } from "../src/config.ts";
 import { launchLane } from "../src/launch.ts";
 import { managedPanesPath, readManagedPanes, saveLeadPane } from "../src/managed-panes.ts";
 import type { Ran } from "../src/run.ts";
-import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
+import { depsFor, fakeClock, newWorld, taskInput, withState } from "./fakes.ts";
 
 const T0 = 1_800_000_000_000;
 const cleanups: (() => void)[] = [];
@@ -74,9 +74,7 @@ test("a local launch delegates terminal creation to the runner without a workspa
       return argv[0] === "lane-sandbox" ? { code: 0, out: "", err: "" } : { code: 1, out: "", err: "unexpected command" };
     },
   };
-  const brief = join(s.dir, "brief.md");
-  writeFileSync(brief, "# brief\n");
-  await launchLane(deps, { key: "lane-h", title: "h", brief, done: "command [\"true\"]", thread: "none", cwd: "/repo" });
+  await launchLane(deps, taskInput({ key: "lane-h", title: "h", briefText: "# brief\n", done: "command [\"true\"]", thread: "none", cwd: "/repo" }));
   expect(w.ops.find((e) => e.op === "start" && e.key === "lane-h")?.args).not.toHaveProperty("tabWorkspace");
   expect(calls.every((c) => c.startsWith("lane-sandbox "))).toBe(true);
 });

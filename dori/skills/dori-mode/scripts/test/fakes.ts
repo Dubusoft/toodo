@@ -5,8 +5,10 @@ import { join } from "node:path";
 import { type DoriConfig, defaultConfig } from "../src/config.ts";
 import type { FlowDeps } from "../src/done-flow.ts";
 import type { LaneTaskWriter } from "../src/lane-toodo.ts";
+import type { TaskLaunch } from "../src/launch.ts";
 import type { ToodoWrite } from "../src/toodo-client.ts";
 import { Registry } from "../src/registry.ts";
+import { confirmTake, take, takeOutput } from "../src/inbox.ts";
 import type { Clock, Ran, Runner } from "../src/run.ts";
 import { Database } from "bun:sqlite";
 
@@ -22,6 +24,10 @@ import { SQLITE_FILE, SqliteStore } from "../src/store.ts";
 import type { Journal } from "../src/supervise.ts";
 import type { Wake } from "../src/lead-wakes.ts";
 import { BUILT_IN, builtInTunables, type Tunables } from "../src/tunables.ts";
+
+/** A task lane launch as taskLaunch hands it to launchLane: the brief rendered in memory, the policy from the task's refs. */
+export const taskInput = (fields: Pick<TaskLaunch, "key" | "done"> & Partial<Omit<TaskLaunch, "kind">>): TaskLaunch =>
+  ({ kind: "task", title: fields.key, task: 1, briefText: "goal: do it\n", policy: { requiredReport: false }, ...fields });
 
 /** `text` as the owner sees it: without the invisible appendMarker tags (thread-followup.ts). */
 export const visible = (text: string): string => text.replace(/\u2060[\u200b\u200c]{32}\u2060/g, "");
@@ -84,6 +90,8 @@ export type World = {
   ops: OpsEntry[];
   /** What a send answers (default "delivered"). */
   sendDelivery?: Delivery;
+  /** Handed to a failed send's `onFailed`, as the facade hands it the runner's refusal. */
+  sendRefusal?: string;
   pauseResult?: CommandResults["lane.pause"];
   /** What a resume answers (default: goal confirmed, turn running). */
   resumeResult?: CommandResults["lane.resume"];
@@ -96,6 +104,10 @@ export type World = {
   sandboxCheck?: Ran;
   /** Every runner is down: reads and effects throw RUNNER_UNAVAILABLE, send answers "failed", status an error. */
   runnerDown?: boolean;
+  /** What every `answer` of a lane's prompt returns (absent: answered), or the LaneOpsError it throws. */
+  answer?: CommandResults["lane.answer"] | LaneOpsError;
+  /** The runners' live hellos announce lane-answer-v1 (a launch may make a conversation lane); absent: none does. */
+  laneAnswer?: boolean;
 };
 
 export type OpsEntry = { readonly op: keyof LaneOps; readonly key?: string; readonly args: unknown };
@@ -202,6 +214,18 @@ export const storePath = (stateDir: string): string => {
   return join(stateDir, SQLITE_FILE);
 };
 
+/**
+ * A lead's `dori inbox take` followed by the `dori confirm take-<hex>` its last line names, so the receipt is published:
+ * the printed lines without the token (no INBOX_END line, INBOX_MORE without its token field).
+ */
+export const leadTake = (stateDir: string, options: Parameters<typeof take>[1]): string[] => {
+  const result = take(stateDir, options);
+  const { token } = result;
+  if (!token) return takeOutput(result);
+  confirmTake(stateDir, token);
+  return takeOutput(result).flatMap((line) => (line === `INBOX_END ${token}` ? [] : [line.replace(new RegExp(`^(INBOX_MORE \\d+ \\d+) ${token}$`), "$1")]));
+};
+
 export const withState = (root = tmpdir()): { dir: string; done: () => void } => {
   const dir = mkdtempSync(join(root, "dori-test-"));
   return { dir, done: () => rmSync(dir, { recursive: true, force: true }) };
@@ -226,6 +250,13 @@ export const fakeLaneOps = (w: World): LaneOps => {
     files: async (lane) => { record("files", lane.key, {}); down(runnerOf(lane)); return w.files; },
     worktreeJob: (lane) => async (_argv, opts) => { record("worktreeJob", lane.key, { cwd: opts?.cwd }); down(runnerOf(lane)); return { code: 0, out: "", err: "" }; },
     dag: async (lane) => { record("dag", lane.key, {}); down(runnerOf(lane)); return undefined; },
+    conversation: async (lane) => { record("conversation", lane.key, {}); down(runnerOf(lane)); return { entries: [], more: false, state: null }; },
+    dir: async (lane, path) => { record("dir", lane.key, { path }); down(runnerOf(lane)); return { entries: [], more: false }; },
+    answer: async (lane, answer) => {
+      record("answer", lane.key, answer); down(runnerOf(lane));
+      if (w.answer instanceof LaneOpsError) throw w.answer;
+      return w.answer ?? { outcome: "answered" };
+    },
     webTerminal: async (lane) => { record("webTerminal", lane.key, {}); down(runnerOf(lane)); throw new LaneOpsError("LANE_OP_FAILED", runnerOf(lane), "no web terminal in the fake World"); },
     panes: async (machine) => { record("panes", undefined, { machine }); down(machineRunner(machine)); return w.panes.map((p) => ({ ...p })); },
     screen: async (ref, lines) => {
@@ -288,6 +319,7 @@ export const fakeLaneOps = (w: World): LaneOps => {
       record("send", lane.key, { text, ...(opts ? { opts } : {}) });
       if (w.runnerDown) return "failed";
       setStatus(lane.pane, w.onEnterStatus);
+      if (w.sendDelivery === "failed" && w.sendRefusal !== undefined) opts?.onFailed?.(w.sendRefusal);
       return w.sendDelivery ?? "delivered";
     },
     pause: async (lane, step) => {
@@ -328,6 +360,7 @@ export const fakeLaneOps = (w: World): LaneOps => {
     observe: async (lane) => { record("observe", lane.key, {}); down(runnerOf(lane)); return statusOf(lane); },
     turn: async (lane) => { record("turn", lane.key, {}); down(runnerOf(lane)); return w.turn; },
     connected: () => !w.runnerDown,
+    laneAnswerSupported: async () => !w.runnerDown && w.laneAnswer === true,
   };
 };
 

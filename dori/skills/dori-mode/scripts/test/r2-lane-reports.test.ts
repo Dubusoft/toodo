@@ -49,11 +49,12 @@ test.each(STORES)("%s store: a consumed row records the event it became, the don
   store.append({ lane: "local-lane", generation: 0, kind: "done", text: "merged", evidence: "merged acme/app#3", at: T0 + 1 });
   await routeReports(deps, store, () => {});
   const claim = (await deps.registry.read("local-lane"))?.claim;
-  expect(claim).toBeDefined();
+  expect(claim?.id).toBeDefined();
+  // The claim's event is keyed by its id (registry.ts claimVersion), not its time.
   expect(store.list().map((r) => [r.id, r.route, r.eventId])).toEqual([
     ["gone-lane:0:1", "late", "lane-report-late:gone-lane:0:1"],
     ["local-lane:0:1", "journal", "lane-report:local-lane:0:1"],
-    ["local-lane:0:2", "claim", `done-claim:local-lane:${claim?.at}`],
+    ["local-lane:0:2", "claim", `done-claim:local-lane:${claim?.id}`],
   ]);
 });
 
@@ -177,7 +178,7 @@ test("a lane registered on the old [REPORT] footer moves onto dori report when i
   // The brief as an older dori wrote it: its footer told the lane to type [REPORT] lines into the lead's pane.
   await Bun.write(brief, "do the thing\n\n## Lane footer (written by dori launch)\n- Report: print one line [REPORT] old-lane | <milestone|blocker|question|done> | <what, with links>, sent to pane w:lead as an argv array\n");
   await deps.registry.write(old);
-  const { lane: relaunched } = await launchLane(deps, { key: "old-lane", title: "t", brief, done: old.done, thread: old.thread, cwd: join(dir, "nogit") }, old);
+  const { lane: relaunched } = await launchLane(deps, { kind: "relaunch", key: "old-lane", title: "t", brief, done: old.done, thread: old.thread, cwd: join(dir, "nogit") }, old);
   expect(relaunched.reportVia).toBe("cli");
   const text = await Bun.file(brief).text();
   expect(text).toContain("dori report old-lane <milestone|progress|question|request|blocked>");

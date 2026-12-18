@@ -1,0 +1,191 @@
+// A lane's conversation on the core: `GET /api/supervisor/lanes/<key>/conversation` answers the newest window of the
+// lane's omo session (`src/lib/lane-conversation.ts`). The core reads nothing itself: the host hands the request to the
+// supervisor Worker (`LaneBridge.conversation`), which asks the lane's runner. Whoever may watch a lane's screen may
+// read it (`LaneRoutes.refuseWatch`), so the route checks no caller of its own. A server without the supervisor
+// (`toodo-server`, or the host in safe mode) answers 503. Nothing here logs the conversation.
+// `?after=<version>` passes on the version the app holds, so the runner may hold the answer until the session changes
+// (`LANE_CONVERSATION_WAIT_MS`); such a request is kept open past the server's idle timeout. `?before=<offset>` asks
+// instead for the page of entries before that byte offset of the session's file (`LaneConversation.older`), which is
+// answered at once; a request never takes both.
+//
+// `GET /api/supervisor/lanes/<key>/dir?path=<folder>` lists one folder of the lane's working folder for the composer's
+// "@" picker (`LaneBridge.dir`, read on the lane's runner). The same watcher rule applies; a path that is no folder
+// path (`isLaneDirPath`) is refused here, before it reaches a runner, and nothing here logs the path.
+//
+// `POST /api/supervisor/lanes/<key>/messages` sends the owner's text to the lane (`LaneBridge.send`, delivered as
+// `dori lane send` does). Only a caller that may control a lane's terminal may send (`LaneRoutes.refuseControl`): a
+// read-only device is refused. Nothing here logs the text.
+//
+// `POST /api/supervisor/lanes/<key>/answer` answers the prompt a lane shows on screen with one of its options or with
+// the owner's own text (`LaneBridge.answer`): the body names the question it answers, so the runner refuses a prompt
+// that has changed meanwhile (409). The same caller rule as the message route applies, and nothing here logs the text.
+
+import {
+  type LaneAnswerReply, type LaneAnswerRequest, isLaneDirPath, LANE_SEND_TEXT_MAX, type LaneConversationReply,
+  type LaneDirReply, type LaneSendReply,
+} from "../../../src/lib/lane-conversation.ts";
+import { json } from "../surface/auth.ts";
+import type { LaneBridge } from "./lane-terminal.ts";
+
+/** What a lane key may hold: the letters, digits, dots, underscores and hyphens the supervisor names its lanes with. */
+const LANE_KEY = /^[A-Za-z0-9._-]{1,100}$/;
+
+const NO_STORE = { "cache-control": "no-store" } as const;
+
+const failure = (status: 400 | 404 | 503, code: Extract<LaneConversationReply, { ok: false }>["code"], error: string): Response =>
+  json(status, { ok: false, code, error } satisfies LaneConversationReply, NO_STORE);
+
+const STATUS = { "not-found": 404, unsupported: 503, unavailable: 503 } as const;
+
+/**
+ * Query parameter `name` (`after` or `before`): absent, or a non-negative safe integer written in decimal digits;
+ * `null` when neither.
+ */
+function numberOf(url: URL, name: "after" | "before"): number | undefined | null {
+  const raw = url.searchParams.get(name);
+  if (raw === null) return undefined;
+  const value = /^\d{1,16}$/.test(raw) ? Number(raw) : NaN;
+  return Number.isSafeInteger(value) ? value : null;
+}
+
+/** `GET /api/supervisor/lanes/<key>/conversation`, for a caller already admitted as a lane watcher. */
+export async function conversation(
+  bridge: LaneBridge | null,
+  key: string,
+  request: Request,
+  keepOpen: () => void,
+): Promise<Response> {
+  if (!LANE_KEY.test(key)) return failure(400, "not-found", "the lane key is not a lane key");
+  const url = new URL(request.url);
+  const after = numberOf(url, "after");
+  if (after === null) return failure(400, "unavailable", "after is not a conversation version");
+  const before = numberOf(url, "before");
+  if (before === null) return failure(400, "unavailable", "before is not a conversation offset");
+  if (after !== undefined && before !== undefined) return failure(400, "unavailable", "a read takes after or before, not both");
+  if (bridge === null) return failure(503, "unavailable", "the Dori supervisor does not run in this server");
+  // Only a read after a version may be held; a page before an offset is answered at once.
+  if (after !== undefined) keepOpen();
+  let reply: LaneConversationReply;
+  try {
+    reply = await bridge.conversation(
+      after !== undefined ? { laneKey: key, after } : before !== undefined ? { laneKey: key, before } : { laneKey: key },
+    );
+  } catch (error) {
+    return failure(503, "unavailable", error instanceof Error ? error.message : String(error));
+  }
+  return reply.ok ? json(200, reply, NO_STORE) : json(STATUS[reply.code], reply, NO_STORE);
+}
+
+const DIR_STATUS = { "not-found": 404, unsupported: 503, unavailable: 503, invalid: 400 } as const;
+
+const dirFailure = (code: Extract<LaneDirReply, { ok: false }>["code"], error: string, status: number = DIR_STATUS[code]): Response =>
+  json(status, { ok: false, code, error } satisfies LaneDirReply, NO_STORE);
+
+/** `GET /api/supervisor/lanes/<key>/dir`, for a caller already admitted as a lane watcher. */
+export async function dir(bridge: LaneBridge | null, key: string, request: Request): Promise<Response> {
+  if (!LANE_KEY.test(key)) return dirFailure("not-found", "the lane key is not a lane key", 400);
+  const path = new URL(request.url).searchParams.get("path") ?? "";
+  if (!isLaneDirPath(path)) return dirFailure("invalid", "the path is not a folder path");
+  if (bridge === null) return dirFailure("unavailable", "the Dori supervisor does not run in this server");
+  let reply: LaneDirReply;
+  try {
+    reply = await bridge.dir({ laneKey: key, path });
+  } catch (error) {
+    return dirFailure("unavailable", error instanceof Error ? error.message : String(error));
+  }
+  return reply.ok ? json(200, reply, NO_STORE) : json(DIR_STATUS[reply.code], reply, NO_STORE);
+}
+
+/** The largest body of a message to a lane: `LANE_SEND_TEXT_MAX` characters, each escaped in JSON at worst. */
+export const LANE_SEND_BODY_LIMIT = 64 * 1024;
+
+const SEND_STATUS = { asking: 409, takeover: 409, "not-found": 404, invalid: 400, unavailable: 503 } as const;
+
+const sendFailure = (code: Extract<LaneSendReply, { ok: false }>["code"], error: string, status: number = SEND_STATUS[code]): Response =>
+  json(status, { ok: false, code, error } satisfies LaneSendReply, NO_STORE);
+
+/** The text of a message body `{ text }`, or `null` when the body is no such object. */
+function textOf(body: string): string | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(body);
+  } catch {
+    return null;
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const text = (value as { text?: unknown }).text;
+  return typeof text === "string" ? text : null;
+}
+
+/**
+ * `POST /api/supervisor/lanes/<key>/messages`, for a caller already admitted as a lane's controller. `body` is `null`
+ * once it ran past `LANE_SEND_BODY_LIMIT`, which is refused with 413.
+ */
+export async function send(bridge: LaneBridge | null, key: string, body: string | null): Promise<Response> {
+  if (!LANE_KEY.test(key)) return sendFailure("not-found", "the lane key is not a lane key", 400);
+  if (body === null) return sendFailure("invalid", "the message body is too large", 413);
+  const text = textOf(body);
+  if (text === null) return sendFailure("invalid", "the body is not a JSON object with a text");
+  const length = text.trim().length;
+  if (length === 0) return sendFailure("invalid", "the text is empty");
+  if (length > LANE_SEND_TEXT_MAX) return sendFailure("invalid", `the text is longer than ${LANE_SEND_TEXT_MAX} characters`);
+  if (bridge === null) return sendFailure("unavailable", "the Dori supervisor does not run in this server");
+  let reply: LaneSendReply;
+  try {
+    reply = await bridge.send({ laneKey: key, text });
+  } catch (error) {
+    return sendFailure("unavailable", error instanceof Error ? error.message : String(error));
+  }
+  return reply.ok ? json(200, reply, NO_STORE) : json(SEND_STATUS[reply.code], reply, NO_STORE);
+}
+
+const ANSWER_STATUS = { stale: 409, takeover: 409, "not-found": 404, unsupported: 503, unavailable: 503, invalid: 400 } as const;
+
+/** The longest question key a prompt answer may name. */
+const QUESTION_KEY_MAX = 64;
+
+const answerFailure = (code: Extract<LaneAnswerReply, { ok: false }>["code"], error: string, status: number = ANSWER_STATUS[code]): Response =>
+  json(status, { ok: false, code, error } satisfies LaneAnswerReply, NO_STORE);
+
+/** The answer a body `{ question, option }` or `{ question, text }` carries, or why it is none. */
+function answerOf(body: string, laneKey: string): LaneAnswerRequest | string {
+  let value: unknown;
+  try {
+    value = JSON.parse(body);
+  } catch {
+    return "the body is not a JSON object";
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "the body is not a JSON object";
+  const { question, option, text } = value as { question?: unknown; option?: unknown; text?: unknown };
+  if (typeof question !== "string" || question.length === 0 || question.length > QUESTION_KEY_MAX) {
+    return "the question is not a question key";
+  }
+  if ((option === undefined) === (text === undefined)) return "the body needs exactly one of option and text";
+  if (option !== undefined) {
+    return typeof option === "number" && Number.isSafeInteger(option) && option >= 0
+      ? { laneKey, question, option }
+      : "the option is not a non-negative integer";
+  }
+  if (typeof text !== "string" || text.trim().length === 0) return "the text is empty";
+  if (text.trim().length > LANE_SEND_TEXT_MAX) return `the text is longer than ${LANE_SEND_TEXT_MAX} characters`;
+  return { laneKey, question, text };
+}
+
+/**
+ * `POST /api/supervisor/lanes/<key>/answer`, for a caller already admitted as a lane's controller. `body` is `null`
+ * once it ran past `LANE_SEND_BODY_LIMIT`, which is refused with 413.
+ */
+export async function answer(bridge: LaneBridge | null, key: string, body: string | null): Promise<Response> {
+  if (!LANE_KEY.test(key)) return answerFailure("not-found", "the lane key is not a lane key", 400);
+  if (body === null) return answerFailure("invalid", "the answer body is too large", 413);
+  const request = answerOf(body, key);
+  if (typeof request === "string") return answerFailure("invalid", request);
+  if (bridge === null) return answerFailure("unavailable", "the Dori supervisor does not run in this server");
+  let reply: LaneAnswerReply;
+  try {
+    reply = await bridge.answer(request);
+  } catch (error) {
+    return answerFailure("unavailable", error instanceof Error ? error.message : String(error));
+  }
+  return reply.ok ? json(200, reply, NO_STORE) : json(ANSWER_STATUS[reply.code], reply, NO_STORE);
+}

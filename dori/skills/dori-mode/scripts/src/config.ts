@@ -8,6 +8,7 @@ import { DEFAULT_DISPLAY_TIME_ZONE, validTimeZone } from "./display-time.ts";
 import { legacyPaneKeys, managedPanesPath, resolveManagedPanes } from "./managed-panes.ts";
 import { CONFIG_SCHEMA_KEY } from "./config-schema.ts";
 import { isRecord } from "./guards.ts";
+import { bannedTermRule, DEFAULT_OWNER_BANNED_TERMS } from "./owner-post.ts";
 import { redactSecrets } from "./redact.ts";
 import { SECRET_NAME } from "./secret-name.ts";
 
@@ -44,28 +45,36 @@ export type MemoryLimits = {
   readonly systemMaxTokens: number;
   /** Percent of `humanMaxKb` or `systemMaxTokens` past which the supervisor wakes the lead at once (urgent MEMORY_SIZE). */
   readonly triggerPct: number;
+  /** Percent of `humanMaxKb` the lead condenses human.md down to once the size trigger fires; below `triggerPct`, so one condense buys headroom. */
+  readonly condenseTargetPct: number;
 };
 
-export const DEFAULT_MEMORY_LIMITS: MemoryLimits = { humanMaxKb: 15, systemMaxTokens: 30_000, triggerPct: 80 };
+export const DEFAULT_MEMORY_LIMITS: MemoryLimits = { humanMaxKb: 15, systemMaxTokens: 30_000, triggerPct: 80, condenseTargetPct: 60 };
 
 const MEMORY_LIMIT_KEYS = Object.keys(DEFAULT_MEMORY_LIMITS) as readonly (keyof MemoryLimits)[];
 
 /**
- * The config's `memoryLimits`: absent keeps the defaults; otherwise `{ "humanMaxKb"?, "systemMaxTokens"?, "triggerPct"? }`,
- * positive numbers with triggerPct at most 100 (an absent key keeps its default), else TypeError.
+ * The config's `memoryLimits`: absent keeps the defaults; otherwise `{ "humanMaxKb"?, "systemMaxTokens"?, "triggerPct"?, "condenseTargetPct"? }`,
+ * positive numbers with triggerPct and condenseTargetPct at most 100 and condenseTargetPct below triggerPct (an absent key
+ * keeps its default), else TypeError.
  */
 const memoryLimits = (raw: unknown): MemoryLimits => {
   const base = DEFAULT_MEMORY_LIMITS;
   if (raw == null) return base;
-  const bad = new TypeError(`memoryLimits must be { "humanMaxKb"?: KB, "systemMaxTokens"?: tokens, "triggerPct"?: 1-100 } with positive numbers, not ${JSON.stringify(raw)}`);
+  const bad = new TypeError(`memoryLimits must be { "humanMaxKb"?: KB, "systemMaxTokens"?: tokens, "triggerPct"?: 1-100, "condenseTargetPct"?: 1-100 and below triggerPct } with positive numbers, not ${JSON.stringify(raw)}`);
   if (!isRecord(raw) || Object.keys(raw).some((key) => !(MEMORY_LIMIT_KEYS as readonly string[]).includes(key))) throw bad;
   const num = (key: keyof MemoryLimits, fallback: number): number => {
     const v = raw[key];
     if (v === undefined) return fallback;
-    if (typeof v !== "number" || !Number.isFinite(v) || v <= 0 || (key === "triggerPct" && v > 100)) throw bad;
+    if (typeof v !== "number" || !Number.isFinite(v) || v <= 0 || ((key === "triggerPct" || key === "condenseTargetPct") && v > 100)) throw bad;
     return v;
   };
-  return { humanMaxKb: num("humanMaxKb", base.humanMaxKb), systemMaxTokens: num("systemMaxTokens", base.systemMaxTokens), triggerPct: num("triggerPct", base.triggerPct) };
+  const limits = {
+    humanMaxKb: num("humanMaxKb", base.humanMaxKb), systemMaxTokens: num("systemMaxTokens", base.systemMaxTokens),
+    triggerPct: num("triggerPct", base.triggerPct), condenseTargetPct: num("condenseTargetPct", base.condenseTargetPct),
+  };
+  if (limits.condenseTargetPct >= limits.triggerPct) throw bad;
+  return limits;
 };
 
 /**
@@ -233,24 +242,44 @@ export type DoriConfig = {
    */
   readonly review?: ReviewConfig;
   /**
-   * Whose clean done claims the supervisor reports to the owner itself (done-flow.ts, auto-report.ts): `all` (the default)
-   * every lane but review lanes, `autopilot` only the lanes an autopilot launch attempt names, `off` none, so every claim
-   * wakes the lead as LANE_DONE_CLAIMED and the lead reports it.
+   * Whose clean done claims the supervisor reports to the owner itself (done-flow.ts, auto-report.ts): `final` (the
+   * default) every lane but review lanes, with one post once the PR merges (the merged follow-up) and the claim-time post
+   * only as a fallback when the merge stalls, a review holds it, or no merged post could be made; `all` every lane but
+   * review lanes, posted at the claim and again at the merge; `autopilot` as `all` for the lanes an autopilot launch
+   * attempt names only; `off` none, so every claim wakes the lead as LANE_DONE_CLAIMED and the lead reports it.
    */
   readonly autoReport: AutoReportScope;
   /**
-   * Lane key patterns (`*` matches any run of characters) whose lanes post their own results to the owner, e.g. lanes a
-   * script launches that send their own previews and notices: a done claim of such a lane is recorded reported by the
-   * supervisor without any post (done-flow.ts), so the lead owes no report and the thread gets no second copy. Absent
-   * or empty: none.
+   * Lane key patterns (`*` matches any run of characters) whose lanes, launched while the Toodo server and the lane's runner support
+   * it, answer the owner's messages in their task threads themselves (`lane.conversation`, lane-conversation.ts). Read
+   * only at launch: editing it never changes a running lane. Absent or empty: none.
    */
-  readonly reportQuietLanes: readonly string[];
+  readonly laneConversation: readonly string[];
+  /**
+   * How a working lane silent past its nudge schedule is nudged (freshness.ts): `rpc` (the default) over omo's thread RPC
+   * only, never typed into its pane, and only through a runner of NUDGE_RPC_PROTO or later; `off` none. Its NO-PROGRESS
+   * to the lead does not depend on it. Applies live.
+   */
+  readonly nudgeWorking: NudgeWorking;
+  /**
+   * The terms text to the owner must not hold (owner-post.ts toneProblems): each a literal term matched
+   * case-insensitively, or `/pattern/flags` for a regular expression. Absent: DEFAULT_OWNER_BANNED_TERMS; a list
+   * replaces it, and an empty one turns the check off.
+   */
+  readonly ownerBannedTerms: readonly string[];
+  /** How long a conversation lane has to acknowledge an owner question before the lead takes it (ms, finite, positive). */
+  readonly laneQuestionAckMs: number;
+  /** How long a conversation lane has, after acknowledging, to answer an owner question before the lead takes it (ms). */
+  readonly laneQuestionAnswerMs: number;
 };
 
 export type ReviewConfig = { readonly repos?: readonly string[] };
 
-export const AUTO_REPORT_SCOPES = ["off", "autopilot", "all"] as const;
+export const AUTO_REPORT_SCOPES = ["off", "autopilot", "all", "final"] as const;
 export type AutoReportScope = (typeof AUTO_REPORT_SCOPES)[number];
+
+export const NUDGE_WORKING_MODES = ["rpc", "off"] as const;
+export type NudgeWorking = (typeof NUDGE_WORKING_MODES)[number];
 
 /** Tools the lead never uses; with `leadDiet` they are excluded from its omo session (`--exclude-tools`). */
 export const LEAD_DIET_EXCLUDED_TOOLS: readonly string[] = [
@@ -305,14 +334,21 @@ export const defaultConfig = (home = homedir(), root: Pick<ToodoRoot, "state" | 
   placement: { defaultMachine: "local", fallback: [] },
   drift: DEFAULT_DRIFT,
   autopilot: DEFAULT_AUTOPILOT,
-  autoReport: "all",
-  reportQuietLanes: [],
+  autoReport: "final",
+  laneConversation: [],
+  nudgeWorking: "rpc",
+  ownerBannedTerms: DEFAULT_OWNER_BANNED_TERMS,
+  laneQuestionAckMs: 120_000,
+  laneQuestionAnswerMs: 300_000,
 });
 
-/** The one-line instruction that lanes write their reports and todo items in the owner's language; "" when none is configured. */
+/**
+ * The one-line instruction that lanes write their reports, todo items, conversation replies, and workflow and
+ * subagent labels in the owner's language; "" when none is configured.
+ */
 export const languageInstruction = (ownerLanguage: string | undefined): string => {
   const language = typeof ownerLanguage === "string" ? ownerLanguage.trim() : "";
-  return language ? `Write every dori report text and every todo item in ${language}; code, commands, commit messages and PR text follow the repo convention.` : "";
+  return language ? `Write every dori report text, every todo item, every reply in the lane's Conversation tab, and the names, labels and task summaries of the workflow runs and subagents you start (the lane panel shows them) in ${language}, whatever language a repo's instructions set for chat; prompts to subagents, code, commands, commit messages and PR text follow the repo convention.` : "";
 };
 
 /** The lead's language rule for `ownerLanguage`: every owner-facing message in it; "" when the language is unset. */
@@ -337,27 +373,56 @@ const reviewConfig = (raw: unknown): ReviewConfig => {
   return { repos: (raw.repos as string[]).map((repo) => repo.trim()) };
 };
 
-/** The config's `autoReport`, trimmed; absent is `all`. Throws TypeError unless it is one of AUTO_REPORT_SCOPES. */
+/** The config's `autoReport`, trimmed; absent is `final`. Throws TypeError unless it is one of AUTO_REPORT_SCOPES. */
 const autoReport = (raw: unknown): AutoReportScope => {
-  if (raw == null) return "all";
+  if (raw == null) return "final";
   const value = typeof raw === "string" ? raw.trim() : raw;
   if (!AUTO_REPORT_SCOPES.some((scope) => scope === value)) throw new TypeError(`autoReport must be one of ${AUTO_REPORT_SCOPES.join("|")}, not ${JSON.stringify(raw)}`);
   return value as AutoReportScope;
 };
 
+/** The config's `nudgeWorking`, trimmed; absent is `rpc`. Throws TypeError unless it is one of NUDGE_WORKING_MODES. */
+const nudgeWorking = (raw: unknown): NudgeWorking => {
+  if (raw == null) return "rpc";
+  const value = typeof raw === "string" ? raw.trim() : raw;
+  if (!NUDGE_WORKING_MODES.some((mode) => mode === value)) throw new TypeError(`nudgeWorking must be one of ${NUDGE_WORKING_MODES.join("|")}, not ${JSON.stringify(raw)}`);
+  return value as NudgeWorking;
+};
+
+/** The config's `ownerBannedTerms`, trimmed; absent is DEFAULT_OWNER_BANNED_TERMS. Throws TypeError on a non-string, blank or uncompilable entry. */
+const ownerBannedTerms = (raw: unknown): readonly string[] => {
+  if (raw == null) return DEFAULT_OWNER_BANNED_TERMS;
+  if (!Array.isArray(raw)) throw new TypeError(`ownerBannedTerms must be an array of terms or /pattern/flags strings, not ${JSON.stringify(raw)}`);
+  return raw.map((entry: unknown) => {
+    if (typeof entry !== "string" || !entry.trim()) throw new TypeError(`ownerBannedTerms entry ${JSON.stringify(entry)} must be a non-blank term or /pattern/flags string; fix or remove it`);
+    try { bannedTermRule(entry); } catch (e) {
+      throw new TypeError(`ownerBannedTerms entry ${JSON.stringify(entry)} is not a valid regular expression (${e instanceof Error ? e.message : String(e)}); fix or remove it`);
+    }
+    return entry.trim();
+  });
+};
+
 const QUIET_PATTERN = /^[\w.*-]+$/;
 
-/** The config's `reportQuietLanes`, trimmed, blanks dropped; throws TypeError unless absent or an array of lane key patterns. */
-const reportQuietLanes = (raw: unknown): readonly string[] => {
+/** A lane key pattern list (`laneConversation`), trimmed, blanks dropped; throws TypeError unless absent or an array of lane key patterns. */
+const laneKeyPatterns = (name: string, raw: unknown): readonly string[] => {
   if (raw == null) return [];
   const patterns = Array.isArray(raw) && raw.every((p) => typeof p === "string") ? (raw as string[]).map((p) => p.trim()).filter(Boolean) : undefined;
-  if (!patterns || patterns.some((p) => !QUIET_PATTERN.test(p))) throw new TypeError(`reportQuietLanes must be an array of lane key patterns such as "blog-draft-*", not ${JSON.stringify(raw)}`);
+  if (!patterns || patterns.some((p) => !QUIET_PATTERN.test(p))) throw new TypeError(`${name} must be an array of lane key patterns such as "blog-draft-*", not ${JSON.stringify(raw)}`);
   return patterns;
 };
 
-/** Whether config `reportQuietLanes` names lane `key`: the lane posts its own results, so its claim is reported quietly. */
-export const reportQuietLane = (config: Pick<DoriConfig, "reportQuietLanes">, key: string): boolean =>
-  config.reportQuietLanes.some((pattern) => new RegExp(`^${pattern.replace(/\./g, "\\.").replace(/\*/g, ".*")}$`).test(key));
+/** Whether one of `patterns` (`*` matches any run of characters) names lane `key`. */
+export const laneKeyMatches = (patterns: readonly string[], key: string): boolean =>
+  patterns.some((pattern) => new RegExp(`^${pattern.replace(/\./g, "\\.").replace(/\*/g, ".*")}$`).test(key));
+
+
+/** A duration in ms; absent is `fallback`. Throws TypeError unless a finite positive number. */
+const positiveMs = (name: string, raw: unknown, fallback: number): number => {
+  if (raw == null) return fallback;
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) throw new TypeError(`${name} must be a finite positive number of milliseconds, not ${JSON.stringify(raw)}`);
+  return raw;
+};
 
 /** The config's `laneRules`, whitespace collapsed, blanks dropped; throws TypeError unless absent or an array of strings. */
 const laneRules = (raw: unknown): readonly string[] => {
@@ -510,7 +575,8 @@ export const CONFIG_FILE_KEYS = [
   "stateDir", "leadCwd", "worktreeRoot", "agentCommand", "defaultModel", "leadModel", "leadThinking",
   "leadArgs", "githubIssueAuthors", "ownerLanguage", "displayTimeZone", "laneRules", "laneSandbox", "guardMachines",
   "runners", "secretCommands", "placement", "hooks", "ciMergeBase", "ignorePanes", "autopilot", "review",
-  "memoryLimits", "autoReport", "reportQuietLanes",
+  "memoryLimits", "autoReport", "laneConversation", "laneQuestionAckMs", "laneQuestionAnswerMs", "nudgeWorking",
+  "ownerBannedTerms",
 ] as const;
 
 /** The config's `displayTimeZone`, trimmed; absent or blank is UTC. Throws TypeError unless it is a zone name `Intl` knows. */
@@ -580,7 +646,11 @@ export const loadConfig = async (path = configPath(), home = homedir()): Promise
     laneRules: laneRules(raw.laneRules),
     review: reviewConfig(raw.review),
     autoReport: autoReport(raw.autoReport),
-    reportQuietLanes: reportQuietLanes(raw.reportQuietLanes),
+    laneConversation: laneKeyPatterns("laneConversation", raw.laneConversation),
+    nudgeWorking: nudgeWorking(raw.nudgeWorking),
+    ownerBannedTerms: ownerBannedTerms(raw.ownerBannedTerms),
+    laneQuestionAckMs: positiveMs("laneQuestionAckMs", raw.laneQuestionAckMs, base.laneQuestionAckMs),
+    laneQuestionAnswerMs: positiveMs("laneQuestionAnswerMs", raw.laneQuestionAnswerMs, base.laneQuestionAnswerMs),
     memoryLimits: memoryLimits(raw.memoryLimits),
     secretCommands: secretCommands(raw.secretCommands),
     displayTimeZone: displayTimeZone(raw.displayTimeZone),
@@ -630,6 +700,14 @@ const modelEntries = (raw: readonly unknown[], shared: string | undefined): Lead
 export const providerOf = (model: string): string | undefined => {
   const at = model.indexOf("/");
   return at > 0 ? model.slice(0, at) : undefined;
+};
+
+/** Why a lane's explicit model id is refused (not "provider/model", or opengateway without deepseek/), as `[code, reason]`; undefined when it is fine. */
+export const laneModelRefusal = (model: string): ["LAUNCH_MODEL_UNQUALIFIED" | "LAUNCH_MODEL_PROVIDER", string] | undefined => {
+  const provider = providerOf(model);
+  if (/\s/.test(model) || !provider || !model.slice(provider.length + 1)) return ["LAUNCH_MODEL_UNQUALIFIED", "is not a provider/model id"];
+  if (provider === "opengateway" && model.slice(provider.length + 1).split("/")[0]!.toLowerCase() !== "deepseek") return ["LAUNCH_MODEL_PROVIDER", "is not a DeepSeek model, the only kind opengateway serves"];
+  return undefined;
 };
 
 /**

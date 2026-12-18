@@ -4,17 +4,26 @@ import { rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { Proc } from "../lane-memory.ts";
-import { ASK_SCREEN_LINES, askingLine, sandboxOutsidePrompt, screenQuestion, type ScreenQuestion } from "../ask-user.ts";
+import {
+  answerSteps, ASK_SCREEN_LINES, askingLine, questionKey, reviewShown, sandboxOutsidePrompt, screenQuestion, type ScreenAnswer,
+} from "../ask-user.ts";
 import { listPanes, paneAlive, readScreen, sendGuarded, sendVerified, type Pane } from "../panes.ts";
 import type { Clock, Runner } from "../run.ts";
-import { agentArgv, argvModel, manualAgentArgv, omoBridgeArgv, outsideDenyRules, powershellLaunchLine, quote, removeLegacyLaneMcp } from "./lane-launch.ts";
+import { agentArgv, argvModel, laneLaunchPrompt, manualAgentArgv, omoBridgeArgv, omoCommandIndex, outsideDenyRules, powershellLaunchLine, quote, removeLegacyLaneMcp } from "./lane-launch.ts";
 import { LANE_DAG_ENV, laneDagFile } from "../lane-dag.ts";
 import { installOmoDagBridge } from "../omo-dag-bridge.ts";
 import { ensureRunnerSubdir, RUNNER_PATHS, writeRunnerFile } from "./fs-safety.ts";
 import { pause, resume, resumeArgv, startupPoll } from "./lane-control.ts";
-import { SECRET_ENV_LOAD } from "./lane-cli.ts";
+import { LAUNCH_ENV_SECRETS, SECRET_ENV_LOAD } from "./lane-cli.ts";
+import { LANE_WITHHELD_ENV } from "./local-child.ts";
 import { checkCwd, effectiveWorktreeRoot, laneCwd, laneRoot, rejectionText, resolveGrants, runnerPaths, runtimeDirOption, type RunnerPolicy } from "./policy.ts";
 import { infoOf, sessionRuntime } from "../runtime/index.ts";
+import { omoSessionsDir } from "../config.ts";
+import { procTable, resolveSession } from "../session-id.ts";
+import type { OmoWatch } from "./omo-watch.ts";
+import type { RunnerClient } from "./client.ts";
+import { SESSION_RESOLUTION_TIMEOUT_MS } from "./queries.ts";
+import { omoSendKey, omoThreadSend } from "./omo-send.ts";
 import { hcPaneAbsent } from "../runtime/hc.ts";
 import { addInput, captureOutput, laneFilePaths, prepareInput, removeLaneTree, validateBriefFiles, type FileReaders } from "./lane-files.ts";
 import { checkLaneFilesBody, LaneFileError, treeDigest } from "../lane-file-contract.ts";
@@ -137,14 +146,24 @@ export type RunnerLanesDeps = {
   readonly browserCheck?: (key: string) => Promise<void>;
   /** This host's OS (default `process.platform`): on win32 a lane's terminal runs Windows PowerShell, which gets `powershellLaunchLine`. */
   readonly platform?: NodeJS.Platform;
+  /** Whether omo lane messages require `omo thread send` (default on; see `laneSendRpc`). */
+  readonly sendRpc?: boolean;
+  /** omo's sessions directory, where `send` finds a lane's session by its start time (default `omoSessionsDir()`). */
+  readonly sessionsDir?: string;
 };
+
+/** Whether omo lane sends use thread RPC: on unless `DORI_LANE_SEND_RPC` is `off`. */
+export const laneSendRpc = (env: Readonly<Record<string, string | undefined>>): boolean => env.DORI_LANE_SEND_RPC !== "off";
 
 export type Effect<T extends keyof CommandResults> = { readonly detail: string; readonly result: CommandResults[T] };
 
 const hash = (token: string): string => createHash("sha256").update(token).digest("hex");
-/** One question across ticks, like ask-user's own key: header, text and options, not the pending count. */
-const questionKey = (q: ScreenQuestion): string =>
-  createHash("sha256").update(JSON.stringify(q.tabs && q.tabs.length > 1 ? [q.tabs] : [q.header ?? "", q.question, q.options])).digest("hex").slice(0, 16);
+/**
+ * The waits of `answer`: before each step after the first (omo drew what a key opened within 200 ms in every measured
+ * case), and before each read-back of the screen until the prompt is gone; about four seconds in all.
+ */
+const ANSWER_STEP_MS = 250;
+const ANSWER_CHECK_MS = [250, 250, 500, 1000, 2000] as const;
 /** The agent profile of a review lane: always sandboxed, launched with `LANE_SANDBOX_PROFILE=review` (lane-sandbox.sh). */
 export const REVIEW_PROFILE = "review";
 
@@ -192,6 +211,66 @@ const webManualRefusal = (key: string, what: string): string => `RUNNER_WEB_MANU
 /** `model`: the model the agent argv names (a profile may pin its own over the requested one). */
 type Launched = { readonly pane: string; readonly resumed: boolean; readonly startup: StartupVerdict; readonly cwd: string; readonly model?: string };
 
+/** Sample once per tick, not once per token. Recheck pane identity less often, sharing one process table
+ * across lanes. A disconnected runner keeps watching so it can send the last line to a replacement hub. */
+export const laneActivityPass = (deps: {
+  readonly watch: Pick<OmoWatch, "activity" | "release">;
+  readonly client: Pick<RunnerClient, "activity" | "connected">;
+  readonly lanes: Pick<RunnerLanes, "records" | "activitySessions">;
+  readonly now: () => number;
+  readonly signal: AbortSignal;
+}) => {
+  const sessions = new Map<string, string>();
+  const sent = new Map<string, string>();
+  let sender: RunnerClient["activity"];
+  let checkAt = -Infinity;
+  let resolving = false;
+  const drop = (key: string, id: string) => {
+    sessions.delete(key);
+    sent.delete(key);
+    deps.watch.release(id);
+  };
+  return async () => {
+    const send = deps.client.activity;
+    if (send !== sender) sent.clear();
+    sender = send;
+    const records = deps.lanes.records();
+    const working = (record: LaneRecord) => (record.notice?.status ?? "working") === "working";
+    for (const [key, id] of sessions) {
+      const record = records[key];
+      if (!record || !working(record) || (!send && deps.client.connected)) {
+        drop(key, id);
+        continue;
+      }
+      const item = deps.watch.activity(id);
+      if (!send || !item) continue;
+      const line = JSON.stringify([item.doing, item.text, item.step]);
+      if (sent.get(key) !== line && send({ key, ...item })) sent.set(key, line);
+    }
+    if (!send || resolving) return;
+    const active = Object.values(records).filter(working);
+    if (!active.length || (deps.now() < checkAt && active.every(({ key }) => sessions.has(key)))) return;
+    resolving = true;
+    try {
+      const found = await deps.lanes.activitySessions(active);
+      if (deps.signal.aborted || deps.client.activity !== send) return;
+      checkAt = deps.now() + 10_000;
+      for (const { key } of active) {
+        const id = found.get(key);
+        const previous = sessions.get(key);
+        if (previous === id) continue;
+        if (previous) drop(key, previous);
+        if (id) {
+          sessions.set(key, id);
+          deps.watch.activity(id);
+        }
+      }
+    } finally {
+      resolving = false;
+    }
+  };
+};
+
 export class RunnerLanes {
   constructor(private readonly deps: RunnerLanesDeps) {}
 
@@ -231,6 +310,21 @@ export class RunnerLanes {
 
   records(): Record<string, LaneRecord> {
     return existsSync(this.file) ? (JSON.parse(readFileSync(this.file, "utf8")) as Record<string, LaneRecord>) : {};
+  }
+
+  /** Resolve only owned terminals. A reused pane address must never expose another lane's conversation. */
+  async activitySessions(records: readonly LaneRecord[]): Promise<Map<string, string>> {
+    const run: Runner = (argv, opts) => this.deps.run(argv, { ...opts, timeoutMs: SESSION_RESOLUTION_TIMEOUT_MS });
+    const runtime = sessionRuntime(run);
+    const [panes, instance, table] = await Promise.all([runtime.listPanes(), runtime.instance(), procTable(run)]);
+    const sessionsDir = this.deps.sessionsDir ?? omoSessionsDir();
+    const found = new Map<string, string>();
+    await Promise.all(records.map(async (record) => {
+      if (!instance || !await this.currentPane(record, panes, instance)) return;
+      const hit = await resolveSession(record.pane, record.cwd, table, { run, sessionsDir });
+      if (hit.id) found.set(record.key, hit.id);
+    }));
+    return found;
   }
 
   private save(records: Record<string, LaneRecord>): void {
@@ -351,7 +445,7 @@ export class RunnerLanes {
     void this.deps.browserCheck?.(body.key);
     let mayStart = false;
     try {
-      prepareInput(this.deps.runnerDir, body.key, body.briefText, body.files, false);
+      prepareInput(this.deps.runnerDir, body.key, body.briefText, body.files, false, body.conversation);
       const launched = await this.launch({
         sandbox: body.sandbox,
         fileRun: body.files.run, mayStart: (value) => { mayStart = value; },
@@ -375,7 +469,7 @@ export class RunnerLanes {
     if (!hcInstance) throw new Error("RUNNER_HC_INSTANCE_UNKNOWN cannot identify the hc server");
     const brief = this.briefPath(key);
     const keywords = input.keywords ?? (input.mode === "mass-ulw" ? "mass-ulw" : "ulw");
-    const prompt = `${keywords}. Read and execute the lane brief at ${brief} in full. You are the ${key} lane; report as the brief's footer says.`;
+    const prompt = laneLaunchPrompt(keywords, brief, key);
     const agentValues = { prompt, model: input.model, brief };
     // Grants resolve before a terminal opens: a name the table no longer has, or a path it may not name, starts nothing.
     const granted = input.grants?.length
@@ -486,7 +580,12 @@ export class RunnerLanes {
    * Windows host (no lane sandbox) the PowerShell line, which refuses a review lane (it runs only sandboxed); else the
    * POSIX line. A web-manual lane runs only sandboxed on POSIX: its line checks the secret env loader's exit status
    * before evaluating its assignments (a failed loader ends the terminal) and `exec`s the agent argv, so the agent's exit
-   * closes the terminal rather than leaving the owner a shell outside the lane's agent.
+   * closes the terminal rather than leaving the owner a shell outside the lane's agent. When the runner's environment
+   * names withheld variables (LANE_WITHHELD_ENV, set by the supervisor for its local runner), the POSIX line unsets
+   * them first: hc may give the terminal the environment of its core, which the lead started with the env file's
+   * secrets.
+   * The agent, its sandbox wrapper and anything typed into the shell later all run without them. The PowerShell line is
+   * left as it was and unsets nothing.
    */
   private buildLaunchCommand(
     input: LaunchInput, argv: readonly string[], tokenFile: string, granted: ReturnType<typeof resolveGrants> | undefined,
@@ -541,9 +640,12 @@ export class RunnerLanes {
     // Only the value of each assignment is quoted, so /bin/sh still reads KEY=value as an assignment.
     // The load marker prefixes only the one secret env call, so the agent's environment never carries it.
     const loader = `${SECRET_ENV_LOAD}=1 ${quote(this.deps.remote ? join(this.deps.runnerDir, "bin", "dori") : "dori")} secret env`;
-    const command = input.webManual
+    const withheld = (process.env[LANE_WITHHELD_ENV] ?? "").split(",")
+      .filter((name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && !(LAUNCH_ENV_SECRETS as readonly string[]).includes(name));
+    const unset = withheld.length > 0 ? `unset ${withheld.join(" ")}; ` : "";
+    const command = unset + (input.webManual
       ? `export ${env.join(" ")}; ${SECRET_ENV_VAR}="$(${loader})" || exit 1; eval "$${SECRET_ENV_VAR}"; unset ${SECRET_ENV_VAR}; exec ${argv.map(quote).join(" ")}`
-      : `export ${env.join(" ")}; eval "$(${loader})"; ${argv.map(quote).join(" ")}`;
+      : `export ${env.join(" ")}; eval "$(${loader})"; ${argv.map(quote).join(" ")}`);
     return { command, sandboxPrefix };
   }
 
@@ -646,19 +748,42 @@ export class RunnerLanes {
     }
   }
 
+  private requiresRpc(record: LaneRecord): boolean {
+    const argv = this.deps.policy.agents[record.profile];
+    // An adopted lane or a removed profile cannot prove that typing is safe.
+    return this.deps.sendRpc !== false && (!argv?.length || omoCommandIndex(argv) >= 0);
+  }
+
+  private async sendRpc(record: LaneRecord, text: string, messageId?: string) {
+    const { run } = this.deps;
+    const hit = await resolveSession(record.pane, record.cwd, await procTable(run), { run, sessionsDir: this.deps.sessionsDir ?? omoSessionsDir() });
+    return hit.id
+      ? omoThreadSend(run, { session: hit.id, cwd: record.cwd, text, key: omoSendKey(record.key, text, messageId) })
+      : { kind: "unavailable" as const, reason: "no omo session" };
+  }
+
   /**
-   * Types `text` into the lane. `verified` (the default) confirms delivery from the pane (`sendVerified`); `guarded`
-   * types through the same guard without waiting (`sendGuarded`, delivery `sent`). With `refuseWhileAsking` a lane
-   * showing a question prompt (`lastAsk`) gets nothing: `{delivery: "failed", refusal}`. A send the pane did not take
-   * throws `RUNNER_LANE_SEND_FAILED` with the reason the pane gave (other text in its input line, no prompt, ...).
+   * Omo lanes use thread RPC only: a missing session or failed RPC returns RUNNER_LANE_RPC_ONLY so queued
+   * messages can retry with the same key. Only other agents or `sendRpc` off allow guarded or verified typing.
+   * `rpcOnly` forbids even those exceptions. `refuseWhileAsking` blocks both paths during a question.
    */
-  async send(key: string, text: string, verify: boolean, opts: { readonly mode?: "verified" | "guarded"; readonly refuseWhileAsking?: boolean } = {}): Promise<Effect<"lane.send">> {
+  async send(
+    key: string, text: string, verify: boolean,
+    opts: { readonly mode?: "verified" | "guarded"; readonly refuseWhileAsking?: boolean; readonly rpcOnly?: boolean; readonly messageId?: string } = {},
+  ): Promise<Effect<"lane.send">> {
     const record = this.record(key);
     if (record.webManual) return { detail: "refused web-manual", result: { delivery: "failed", refusal: webManualRefusal(key, "typing") } };
     if (opts.refuseWhileAsking && record.lastAsk) {
       return { detail: `refused asking`, result: { delivery: "failed", refusal: `RUNNER_LANE_ASKING ${key} shows a question prompt; not typed` } };
     }
     await this.requirePane(record);
+    if (opts.rpcOnly || this.requiresRpc(record)) {
+      const sent = this.deps.sendRpc === false ? undefined : await this.sendRpc(record, text, opts.messageId);
+      if (sent?.kind === "delivered") return { detail: `sent rpc ${sent.delivery}${sent.deduplicated ? " deduplicated" : ""}`, result: { delivery: "delivered" } };
+      const why = sent ? `rpc unavailable: ${sent.reason}` : "rpc off on this runner";
+      const next = sent ? "check the lane's omo session and retry over RPC" : "enable DORI_LANE_SEND_RPC on the runner and retry";
+      return { detail: `refused rpc-only; ${why}`, result: { delivery: "failed", refusal: `RUNNER_LANE_RPC_ONLY ${key} not typed: ${why}; ${next}` } };
+    }
     let refusal: string | undefined;
     const delivery = opts.mode === "guarded"
       ? await sendGuarded(this.deps.run, record.pane, text)
@@ -676,11 +801,73 @@ export class RunnerLanes {
   }
 
   /** `lane.resume` on the lane's pane (lane-control.ts `resume`). */
-  async resume(key: string): Promise<Effect<"lane.resume">> {
-    if (this.record(key).webManual) throw new Error(webManualRefusal(key, "resume"));
-    await this.requirePane(this.record(key));
-    const result = await resume({ run: this.deps.run, clock: this.deps.clock }, this.record(key).pane);
+  async resume(key: string, cmdId?: string): Promise<Effect<"lane.resume">> {
+    const record = this.record(key);
+    if (record.webManual) throw new Error(webManualRefusal(key, "resume"));
+    await this.requirePane(record);
+    const release = this.requiresRpc(record)
+      ? async (text: string) => (await this.sendRpc(record, text, cmdId)).kind === "delivered"
+      : undefined;
+    const result = await resume({ run: this.deps.run, clock: this.deps.clock }, record.pane, release);
     return { detail: `resumed goal=${result.goal}`, result };
+  }
+
+  /**
+   * `lane.answer`: answers the prompt the lane's screen shows now with the prompt's keys (ask-user.ts `answerSteps`).
+   * omo offers no structured answer for these prompts, so the runner reads the screen again first and presses nothing
+   * unless a prompt shows and, when `question` names one, it is that prompt. A web-manual lane is its owner's to answer
+   * at the terminal. Once the prompt is gone the lane forgets it (`lastAsk`), so `send` takes text again and the
+   * lane's next prompt (a batch's next question) is published again.
+   */
+  async answer(key: string, body: { readonly question?: string; readonly option?: number; readonly text?: string }): Promise<Effect<"lane.answer">> {
+    const record = this.record(key);
+    const refuse = (outcome: "stale" | "invalid" | "failed", detail: string): Effect<"lane.answer"> =>
+      ({ detail: `answer ${outcome}: ${detail}`, result: { outcome, detail } });
+    if (record.webManual) return refuse("invalid", webManualRefusal(key, "answering"));
+    if ((body.option === undefined) === (body.text === undefined)) return refuse("invalid", "give exactly one of an option and a text");
+    // A text is typed into the prompt's one-line field, where a line break would submit it early.
+    const text = body.text?.replace(/\s+/g, " ").trim();
+    if (text === "") return refuse("invalid", "the text is empty");
+    const answer: ScreenAnswer = text === undefined ? { option: body.option ?? 0 } : { text };
+    await this.requirePane(record);
+    const { run, clock } = this.deps;
+    const read = () => readScreen(run, record.pane, ASK_SCREEN_LINES).catch(() => "");
+    const q = screenQuestion(await read());
+    if (!q) return refuse("stale", "the lane's screen shows no prompt");
+    const asked = questionKey(q);
+    if (body.question !== undefined && body.question !== asked) return refuse("stale", "the lane's screen shows another prompt");
+    const steps = answerSteps(q, answer);
+    if (typeof steps === "string") return refuse("invalid", steps);
+    const runtime = sessionRuntime(run);
+    for (const [i, step] of steps.entries()) {
+      if (i > 0) await clock.sleep(ANSWER_STEP_MS);
+      if ("keys" in step) {
+        const [first, ...more] = step.keys;
+        if (first !== undefined && !(await runtime.key(record.pane, first, ...more))) return refuse("failed", `the pane refused the keys ${step.keys.join(" ")}`);
+      } else if (!(await runtime.sendText(record.pane, step.text, { force: true }))) {
+        // hc refuses a plain send while the terminal is blocked on the prompt; `force` types into its own-answer field.
+        return refuse("failed", "the pane refused the text");
+      }
+    }
+    let submitted = false;
+    for (const wait of ANSWER_CHECK_MS) {
+      await clock.sleep(wait);
+      const screen = await read();
+      if (!screen.trim()) continue;
+      // A batch's last answer and an own answer stop on the review page, which Enter submits; pressed once only.
+      if (reviewShown(screen)) {
+        if (!submitted && await runtime.key(record.pane, "enter")) submitted = true;
+        continue;
+      }
+      const now = screenQuestion(screen);
+      if (now && questionKey(now) === asked) continue;
+      // As askTick forgets a prompt that left the screen: a published one is cleared for the supervisor too.
+      const lastAsk = this.record(key).lastAsk;
+      if (lastAsk && !lastAsk.startsWith("auto:")) this.deps.publish("lane.progress", { key, askingCleared: true });
+      this.update(key, ({ lastAsk: _was, ...rest }) => rest);
+      return { detail: `answered ${"option" in answer ? `option ${answer.option + 1}` : "with text"}`, result: { outcome: "answered" } };
+    }
+    return refuse("failed", "the prompt still shows after the keys");
   }
 
   /** A fresh pane's agent reads unknown until it first reports its state: a lane this young is still starting. */
@@ -737,7 +924,7 @@ export class RunnerLanes {
    * resumes that agent session when the profile allows (`resumed` says whether it did); a web-manual lane keeps its mark
    * and relaunches idle, with no prompt and no session.
    */
-  async recover(key: string, session?: string, briefText?: string, files?: LaneBriefFiles): Promise<Effect<"lane.recover">> {
+  async recover(key: string, session?: string, briefText?: string, files?: LaneBriefFiles, conversation?: "c"): Promise<Effect<"lane.recover">> {
     const record = this.record(key);
     if ((briefText === undefined) !== (files === undefined)) throw new LaneFileError("LANE_FILES_INVALID", key, "invalid file payload (recover-pair); regenerate the brief or report and retry");
     const pane = await this.currentPane(record);
@@ -752,7 +939,7 @@ export class RunnerLanes {
     if (briefText === undefined || files === undefined) throw new LaneFileError("LANE_FILES_RECOVER_INPUT_REQUIRED", key, "recovery needs a fresh lead brief and attachment scan; recover the lane again from the lead");
     validateBriefFiles(key, briefText, files);
     if (sandboxedLane(record.profile, record.sandbox)) await this.checkSandbox(key);
-    prepareInput(this.deps.runnerDir, key, briefText, files, true);
+    prepareInput(this.deps.runnerDir, key, briefText, files, true, conversation);
     // The dead terminal (its shell left behind) is removed before the relaunch opens a new one.
     if (pane) await sessionRuntime(this.deps.run).close(record.pane);
     const launched = await this.launch({
@@ -771,7 +958,7 @@ export class RunnerLanes {
 
   /**
    * One pass over the owned lanes: a question prompt on a lane's screen not published yet goes out as `lane.asking`
-   * and is remembered in the record (`lastAsk`); a lane whose prompt is gone forgets it, so its next question goes out
+   * and is remembered in the record (`lastAsk`); a lane whose prompt is gone clears it, so its next question goes out
    * again. An empty or failed screen read changes nothing. Returns the keys published. Each change is written to the
    * lane's current record: the pass awaits screen reads, and a lane started or closed meanwhile must stay so.
    *
@@ -792,12 +979,15 @@ export class RunnerLanes {
       const q = screenQuestion(screen);
       const seen = q ? questionKey(q) : undefined;
       if (seen === record.lastAsk) continue;
+      const published = record.lastAsk && !record.lastAsk.startsWith("auto:");
       if (q && seen && !record.webManual && record.lastAsk !== `auto:${seen}` && sandboxedLane(record.profile, record.sandbox) && sandboxOutsidePrompt(q)
         && await sessionRuntime(this.deps.run).key(record.pane, "enter").catch(() => false)) {
+        if (published) this.deps.publish("lane.progress", { key: record.key, askingCleared: true });
         this.update(record.key, (r) => ({ ...r, lastAsk: `auto:${seen}` }));
         continue;
       }
       if (q) { this.deps.publish("lane.asking", { key: record.key, text: askingLine(record.key, q) }); asked.push(record.key); }
+      else if (published) this.deps.publish("lane.progress", { key: record.key, askingCleared: true });
       this.update(record.key, ({ lastAsk: _was, ...rest }) => (seen ? { ...rest, lastAsk: seen } : rest));
     }
     return asked;

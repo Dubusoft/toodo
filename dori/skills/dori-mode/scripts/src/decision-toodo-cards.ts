@@ -1,11 +1,15 @@
 import { decisionNoticeText } from "./decision-delivery.ts";
-import { answeredEventId, type DirectRouting, recordOwnerAnswer, routeDecisionClick, routeOwnerMessage } from "./decision-inbound.ts";
-import { directAnswer, type OwnerDecision, patchOne, readDecisions } from "./decision-store.ts";
-import { TOODO_CHOICE_KEY, toodoCardActions, toodoWaitLine } from "./decision-toodo.ts";
+import { answeredEventId, recordOwnerAnswer, routeDecisionClick, routeFormSubmission, routeOwnerMessage } from "./decision-inbound.ts";
+import { answersIn, directAnswer, type OwnerDecision, patchOne, readDecisions } from "./decision-store.ts";
+import { cut, TOODO_CHOICE_KEY, toodoCardActions, toodoWaitLine } from "./decision-toodo.ts";
+import { wallHour } from "./display-time.ts";
+import { type LaneThreadRouting, routeLaneThreadMessage } from "./lane-thread-inbound.ts";
 import {
   parseToodoRef, type ToodoChat, type ToodoChatMessage, type ToodoThreadState, toodoErrorText, toodoRef,
 } from "./messenger/toodo-chat.ts";
 import { answeredLine } from "./owner-decisions.ts";
+import { factLanguage } from "./owner-post.ts";
+import { OwnerQuestions } from "./owner-questions.ts";
 
 /** Whether `d` waits on the owner: open (the lead holds no answer) with no direct answer on its way to the lane. */
 const waitsOnOwner = (d: OwnerDecision): boolean => d.state === "open" && directAnswer(d) === undefined;
@@ -26,7 +30,7 @@ const settled = (d: OwnerDecision): boolean => d.state === "closed" || d.revisio
  */
 const lockSettledCards = async (deps: ToodoDecisionDeps, chat: ToodoChat): Promise<void> => {
   for (const d of readDecisions(deps.stateDir).decisions) {
-    if (!d.toodo || d.toodo.actionsClosed || !settled(d) || !toodoCardActions(d).length) continue;
+    if (!d.toodo || d.toodo.actionsClosed || !settled(d) || (!d.form && !toodoCardActions(d).length)) continue;
     try {
       await chat.closeActions(d.toodo.message);
       patchOne(deps.stateDir, d.id, (x) => (x.toodo ? { ...x, toodo: { ...x.toodo, actionsClosed: true } } : x));
@@ -69,6 +73,77 @@ export const toodoDecisionTick = async (deps: ToodoDecisionDeps): Promise<void> 
   }
 };
 
+/** Owner reminders are sent only while the wall-clock hour in displayTimeZone is in [FROM, TO). */
+export const OWNER_REMIND_FROM_HOUR = 9;
+export const OWNER_REMIND_TO_HOUR = 21;
+/** The longest wait between two reminders of one card. */
+export const OWNER_REMIND_MAX_WAIT_MS = 7 * 24 * 60 * 60_000;
+const REMIND_QUESTION_CHARS = 120;
+const HOUR_MS = 60 * 60_000;
+const DAY_MS = 24 * HOUR_MS;
+
+/**
+ * When `d`'s owner is next reminded of it, `afterMs` the ownerRemindAfterMin wait: the first reminder `afterMs` after it
+ * opened and not before its remindAt; each later one twice the previous wait after the last, up to OWNER_REMIND_MAX_WAIT_MS.
+ */
+export const ownerRemindDueAt = (d: Pick<OwnerDecision, "openedAt" | "remindAt" | "remindedAt" | "reminders">, afterMs: number): number =>
+  d.remindedAt === undefined
+    ? Math.max(d.openedAt + afterMs, d.remindAt ?? 0)
+    : d.remindedAt + Math.min(afterMs * 2 ** (d.reminders ?? 1), OWNER_REMIND_MAX_WAIT_MS);
+
+/** The owner's reminder of the cards `due` in one chat place, in the owner's language (Korean, else English). */
+export const ownerReminderText = (due: readonly OwnerDecision[], now: number, language: string | undefined): string => {
+  const ko = factLanguage(language) === "ko";
+  const waited = (d: OwnerDecision): string => {
+    const ms = now - d.openedAt;
+    const days = Math.floor(ms / DAY_MS);
+    const hours = Math.max(1, Math.floor(ms / HOUR_MS));
+    if (ko) return days >= 1 ? `${days}일째` : `${hours}시간째`;
+    return days >= 1 ? `${days} day${days === 1 ? "" : "s"}` : `${hours} hour${hours === 1 ? "" : "s"}`;
+  };
+  const item = (d: OwnerDecision): string =>
+    `- ${d.kind === "request" ? (ko ? "요청: " : "request: ") : ""}${cut(d.question, REMIND_QUESTION_CHARS)} (${waited(d)})`;
+  return [ko ? "아직 답을 기다리는 질문이 있어요." : "Still waiting for your answer:", ...due.map(item)].join("\n");
+};
+
+export type OwnerRemindDeps = Pick<ToodoDecisionDeps, "stateDir" | "chat" | "log"> & {
+  readonly now: number;
+  /** Tunables ownerRemindAfterMin; 0 sends none. */
+  readonly afterMin: number;
+  /** Config displayTimeZone: the zone of the daytime window. */
+  readonly timeZone?: string;
+  /** Config ownerLanguage. */
+  readonly language?: string;
+};
+
+/**
+ * Reminds the owner of the cards still waiting on them (waitsOnOwner) once each is due (ownerRemindDueAt), only in the
+ * daytime of displayTimeZone: one post per chat place lists every card due there, under an effect key a retry of the same
+ * reminder reuses, and records the reminder on each. A failed post records nothing and is retried next round.
+ */
+export const remindOwnerDecisions = async (deps: OwnerRemindDeps): Promise<void> => {
+  if (deps.afterMin <= 0) return;
+  const hour = wallHour(deps.now, deps.timeZone);
+  if (hour < OWNER_REMIND_FROM_HOUR || hour >= OWNER_REMIND_TO_HOUR) return;
+  const places = new Map<string, OwnerDecision[]>();
+  for (const d of readDecisions(deps.stateDir).decisions) {
+    if (!d.toodo || !waitsOnOwner(d) || deps.now < ownerRemindDueAt(d, deps.afterMin * 60_000)) continue;
+    places.set(d.toodo.place, [...(places.get(d.toodo.place) ?? []), d]);
+  }
+  for (const [place, due] of places) {
+    const ids = due.map((d) => d.id);
+    const effectKey = `decision-remind:${ids.join(",")}:${due.map((d) => d.reminders ?? 0).join(",")}`;
+    try {
+      await deps.chat().reply(parseToodoRef(place), ownerReminderText(due, deps.now, deps.language), [], [], [], false, undefined, effectKey);
+    } catch (e) {
+      deps.log(`TOODO_DECISION_REMIND_FAILED ${place}: ${toodoErrorText(e)}; retried next round`);
+      continue;
+    }
+    for (const d of due) patchOne(deps.stateDir, d.id, (x) => ({ ...x, remindedAt: deps.now, reminders: (x.reminders ?? 0) + 1 }));
+    deps.log(`TOODO_DECISION_REMINDED ${place} ${ids.join(",")}`);
+  }
+};
+
 /** The owner "message" a card button press is recorded under: one per choice message, using its chat message id. */
 const clickOf = (m: Pick<ToodoChatMessage, "id">): string => `toodo-${m.id}`;
 
@@ -86,9 +161,17 @@ const directNotice = (stateDir: string, place: string, message: string): string 
   return undefined;
 };
 
-/** Routes Toodo card choices and replies before unmatched messages are journaled for the lead. */
-export const routeToodoOwnerMessage = async (routing: DirectRouting, chat: () => ToodoChat, m: ToodoChatMessage): Promise<"direct" | "lead"> => {
+/** Routes decisions first, then unclaimed task-thread messages, before unmatched messages are journaled for the lead. */
+export const routeToodoOwnerMessage = async (routing: LaneThreadRouting, chat: () => ToodoChat, m: ToodoChatMessage): Promise<"direct" | "lead"> => {
   const place = toodoRef(m.place);
+  const id = String(m.id);
+  if (m.formOf) {
+    const seen = recorded(routing.stateDir, place, id);
+    const result = await routeFormSubmission(routing, place, { id, content: m.body, attachments: m.attachments }, m.formOf);
+    const notice = result.notice ?? (!seen && result.side === "direct" ? directNotice(routing.stateDir, place, id) : undefined);
+    if (notice) await chat().reply(m.place, notice, [m.id]);
+    return result.side;
+  }
   if (m.choiceOf) {
     const pick = TOODO_CHOICE_KEY.exec(m.choiceOf.key);
     if (!pick) return "lead";
@@ -99,7 +182,9 @@ export const routeToodoOwnerMessage = async (routing: DirectRouting, chat: () =>
     if (line) await chat().reply(m.place, line, [m.id]);
     return "direct";
   }
-  const id = String(m.id);
+  // A durable assignment wins over a decision opened after the original inbox pass.
+  if (routing.questions && m.place.kind === "thread" && new OwnerQuestions(routing.store()).get(routing.questions.server, m.id))
+    return routeLaneThreadMessage(routing, chat, m);
   const seen = recorded(routing.stateDir, place, id);
   if (await routeOwnerMessage(routing, place, { id, content: m.body, attachments: m.attachments }) === "direct") {
     const line = seen ? undefined : directNotice(routing.stateDir, place, id);
@@ -109,6 +194,10 @@ export const routeToodoOwnerMessage = async (routing: DirectRouting, chat: () =>
   if (!seen) {
     try {
       const answer = recordOwnerAnswer(routing.stateDir, place, id, routing.now(), { content: m.body });
+      // A thread with a waiting decision keeps its free text with the lead, also a message that names none of several.
+      if (!answer && !readDecisions(routing.stateDir).decisions.some((d) => answersIn(d, place) && (d.state === "open" || d.state === "answered"))) {
+        return routeLaneThreadMessage(routing, chat, m);
+      }
       if (answer?.first) await routing.emit(answeredEventId(answer.decision.id), answeredLine(answer.decision));
     } catch (e) {
       routing.log(`DECISION_ERROR cannot record the owner's answer in ${place} (${toodoErrorText(e)})`);

@@ -363,6 +363,40 @@ export const MIGRATIONS: readonly string[] = [
   // 77: what the agent waits on in a waiting thread, such as the question of the decision it
   // asked there, on one line; unset while it says nothing or waits on nobody.
   "ALTER TABLE chat_threads ADD COLUMN awaiting_question TEXT",
+  // 78: the form the agent asks on its message (JSON), with the draft people saved (JSON answers), and each
+  // submission of it: the person's message that records it, with its answers.
+  `CREATE TABLE chat_forms (
+      message_id INTEGER PRIMARY KEY REFERENCES chat_messages (id) ON DELETE CASCADE,
+      form TEXT NOT NULL,
+      draft TEXT,
+      draft_at INTEGER
+  );
+  CREATE TABLE chat_form_answers (
+      answer_id INTEGER PRIMARY KEY REFERENCES chat_messages (id) ON DELETE CASCADE,
+      message_id INTEGER NOT NULL REFERENCES chat_messages (id) ON DELETE CASCADE,
+      answers TEXT NOT NULL,
+      at INTEGER NOT NULL
+  );
+  CREATE INDEX chat_form_answers_message ON chat_form_answers (message_id, answer_id);`,
+  // 79: the agent may name a post with an effect key, so posting it again returns the stored message
+  // (effect_digest tells the same content from other content); and a thread keeps one status line, written
+  // only by a newer version from its source (status_line_source, status_line_version), which an empty line
+  // clears while the source and version stay.
+  `ALTER TABLE chat_messages ADD COLUMN effect_key TEXT;
+  ALTER TABLE chat_messages ADD COLUMN effect_digest TEXT;
+  CREATE UNIQUE INDEX chat_messages_effect_key ON chat_messages (effect_key) WHERE effect_key IS NOT NULL;
+  ALTER TABLE chat_threads ADD COLUMN status_line TEXT;
+  ALTER TABLE chat_threads ADD COLUMN status_line_at INTEGER;
+  ALTER TABLE chat_threads ADD COLUMN status_line_source TEXT;
+  ALTER TABLE chat_threads ADD COLUMN status_line_version INTEGER;`,
+  // 80: how a guideline memory bore on the work, as an agent rated it; unrated until then, and always for a
+  // rule. Memories rated no_effect or harmful are no longer handed to agents with their tasks.
+  "ALTER TABLE workspace_guidelines ADD COLUMN effect TEXT NOT NULL DEFAULT 'unrated' CHECK (effect IN ('unrated', 'helped', 'no_effect', 'harmful'))",
+  // 81: the lead asks the owner about an unclear sticky note on the board itself: the question it asked, the owner's
+  // answer, and when it was answered. Notes asked about in a chat thread before keep their thread_id.
+  `ALTER TABLE sticky_notes ADD COLUMN question TEXT;
+  ALTER TABLE sticky_notes ADD COLUMN answer TEXT;
+  ALTER TABLE sticky_notes ADD COLUMN answered_at INTEGER;`,
 ];
 
 /** The schema version this server reads and writes. */

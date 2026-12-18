@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -9,7 +9,7 @@ import {
 } from "../src/autopilot-executor.ts";
 import { REPO_MISMATCH_FIX } from "../src/autopilot-plan.ts";
 import { AutopilotTick } from "../src/autopilot-tick.ts";
-import { type LaunchInput, SandboxRefusal } from "../src/launch.ts";
+import { type LaunchInput, launchBrief, SandboxRefusal } from "../src/launch.ts";
 import type { PlacedLaunch } from "../src/launch-service.ts";
 import { SqliteOperations, type Observed, type Operation, type OperationStore, plan, settleOperation } from "../src/operations.ts";
 import type { Lane } from "../src/registry.ts";
@@ -45,14 +45,14 @@ const harness = (initial = task(), attempt = 1) => {
   let mutateOnStart = false;
   let worktreeRoot: string | undefined = "/wt/";
   let worktreeError: Error | undefined;
+  let connected = true;
   const dirs: string[] = [];
   const worktrees: { repo: string; base: string; machine?: string }[] = [];
-  const calls = { start: 0, brief: 0, admit: 0, launch: 0, blocker: 0, pause: 0, notify: 0, reserve: 0 };
+  const calls = { start: 0, admit: 0, launch: 0, blocker: 0, pause: 0, notify: 0, reserve: 0 };
   const notes: { kind: string; body: string }[] = [];
   const startReasons: (string | undefined)[] = [];
   const pauseReasons: string[] = [];
   const lanes = new Map<string, Lane>();
-  const files = new Map<string, string>();
   const notices = new Map<string, string>();
   const logs: string[] = [];
   const inputs: LaunchInput[] = [];
@@ -60,6 +60,7 @@ const harness = (initial = task(), attempt = 1) => {
   let guidelines: ToodoGuideline[] = [];
   let dependencies: ToodoTask[] = [];
   let workspaceRepository: string | null = "owner/repo";
+  let ownerRefFailures = new Map<string, string>();
   let facts: RepoFacts | undefined;
   const factsAsked: string[] = [];
   const checkpoint = () => {
@@ -78,9 +79,11 @@ const harness = (initial = task(), attempt = 1) => {
       flaggedTasks: async () => { checkpoint(); calls.reserve++; return current.status === "planned" ? [current] : []; },
       guidelines: async () => { checkpoint(); return guidelines; },
       workspaceRepository: async () => { checkpoint(); return workspaceRepository; },
+      ownerRefFailures: async (refs) => { checkpoint(); return new Map([...ownerRefFailures].filter(([ref]) => refs.includes(ref))); },
     }),
     openLanes: async () => new Set(lanes.keys()),
     laneTasks: async () => new Map([...lanes].flatMap(([key, lane]) => lane.task === undefined ? [] : [[key, lane.task] as const])),
+    blockingDecisionTasks: () => new Set<number>(),
     quota: async () => ({ readable: true, accounts: [{ name: "default", maxUsedPct: 10 }] }),
     hosts: async () => ({ defaultMachine: "local", machines: new Map([["local", { ok: true, slots: 10 }]]), targets: new Map() }),
     writer: {
@@ -120,14 +123,13 @@ const harness = (initial = task(), attempt = 1) => {
       }
       if (admissionError) throw admissionError;
       calls.launch++;
-      const lane: Lane = { ...input, thread: input.thread!, openedAt: new Date(T0).toISOString(), pane: "pane-12" };
+      const lane: Lane = { ...input, brief: launchBrief(dir, input), thread: input.thread!, openedAt: new Date(T0).toISOString(), pane: "pane-12" };
       lanes.set(input.key, lane);
       observed = startup === "STARTUP_OK" ? "done" : "unknown";
       dequeueLaunch(dir, input.key);
       return { kind: "launched", lane, startup: `${startup} ${input.key}`, notes: [], notices: [] };
     },
     queue: () => launchQueue(dir), dropQueued: (key) => { dequeueLaunch(dir, key); },
-    writeBrief: async (path, brief) => { checkpoint(); calls.brief++; files.set(path, brief); },
     worktreeRoot: (label) => { expect(label).toBe("local"); return worktreeRoot; },
     makeLaneDir: async (path) => { checkpoint(); dirs.push(path); },
     // No crash point: the executor turns a failed worktree into its fallback, which would swallow it.
@@ -136,15 +138,15 @@ const harness = (initial = task(), attempt = 1) => {
       if (worktreeError) throw worktreeError;
       return `${placed.machine ? "/remote/wt" : "/wt"}/${repo.split("/").pop()}-${input.key}`;
     },
-    // No crash point: the read-back would swallow it.
-    readBrief: async (path) => files.get(path),
     notify: (id, line) => { checkpoint(); calls.notify++; notices.set(id, line); },
+    connected: (runner) => { expect(runner).toBe("local"); return connected; },
     repoFacts: async (repo) => { factsAsked.push(repo); return facts; },
   });
   return {
-    fresh, calls, lanes, files, notices, notes, startReasons, pauseReasons, logs, inputs, placements, dirs, worktrees,
+    fresh, calls, lanes, notices, notes, startReasons, pauseReasons, logs, inputs, placements, dirs, worktrees,
     worktreeRoot: (value: string | undefined) => { worktreeRoot = value; },
-    failWorktree: (error: Error) => { worktreeError = error; },
+    failWorktree: (error: Error | undefined) => { worktreeError = error; },
+    connected: (value: boolean) => { connected = value; },
     task: (patch: Partial<ToodoTask>) => { current = { ...current, ...patch }; },
     held: (value: boolean) => { held = value; }, remote: () => { remote = true; },
     observe: (value: Observed) => { observed = value; }, startup: (value: string) => { startup = value; },
@@ -153,27 +155,34 @@ const harness = (initial = task(), attempt = 1) => {
     changeOnStart: () => { mutateOnStart = true; }, guidelines: (value: ToodoGuideline[]) => { guidelines = value; },
     dependencies: (value: ToodoTask[]) => { dependencies = value; },
     workspaceRepository: (value: string | null) => { workspaceRepository = value; },
+    ownerRefFailures: (value: Map<string, string>) => { ownerRefFailures = value; },
     repoFacts: (value: RepoFacts | undefined) => { facts = value; }, factsAsked,
   };
 };
 
+const plannedBrief = (h: { inputs: LaunchInput[] }): string => {
+  const input = h.inputs[0]!;
+  if (input.kind !== "task") throw new Error("expected a task launch");
+  return input.briefText;
+};
 const row = (action: string): Operation => store.get(`toodo:12/autopilot-${action}/1`)!;
 const freshStore = () => new SqliteOperations(storePath(dir));
 
 test("ready contract reserves, starts, writes, launches and settles exactly once, with no thread", async () => {
   const h = harness(task({ refs: [...task().refs, "mode:mass-ulw", "model:test-model"] }));
   expect(await runExecutor(h.fresh(), [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
-  expect(h.calls).toEqual({ start: 1, brief: 1, admit: 1, launch: 1, blocker: 0, pause: 0, notify: 1, reserve: 1 });
+  expect(h.calls).toEqual({ start: 1, admit: 1, launch: 1, blocker: 0, pause: 0, notify: 1, reserve: 1 });
   expect(h.inputs[0]).toMatchObject({ key: KEY, done: "pr owner/repo autopilot/12", mode: "mass-ulw", model: "test-model", task: 12, thread: "none" });
   expect(h.startReasons).toEqual([`Autopilot ${KEY}: mode mass-ulw, mode:mass-ulw ref`]);
   expect(h.inputs[0]!.cwd).toBe(`/wt/repo-${KEY}`);
   expect(h.inputs[0]!.cwd!.startsWith(dir)).toBe(false);
   expect(h.worktrees).toEqual([{ repo: "owner/repo", base: "origin/dev" }]);
   expect(h.dirs).toEqual([]);
-  expect([...h.files.keys()][0]).toBe(join(dir, "autopilot", KEY, "brief.md"));
-  expect([...h.files.values()][0]).toContain("origin/dev");
+  expect(existsSync(join(dir, "autopilot", KEY, "brief.md"))).toBe(false);
+  expect(h.inputs[0]).toMatchObject({ kind: "task", task: 12, briefText: JSON.parse(row("execute").data!).brief });
+  expect(plannedBrief(h)).toContain("origin/dev");
   expect(ledgerRows(store)[0]?.state).toBe("verified");
-  for (const action of ["prepare", "reserve", "start-task", "brief", "admit", "settle", "notice", "execute"]) expect(row(action).state).toBe("verified");
+  for (const action of ["prepare", "reserve", "start-task", "admit", "settle", "notice", "execute"]) expect(row(action).state).toBe("verified");
   expect(row("thread")).toBeUndefined();
   await runExecutor(h.fresh(freshStore()), [12]);
   await reconcileExecutions(h.fresh(freshStore()));
@@ -230,7 +239,7 @@ test("a task with no repo anywhere launches repo-less in <root>/<key> with its r
   expect(h.inputs[0]).toMatchObject({ done: `file ${JSON.stringify(report)}`, cwd: `/wt/${KEY}` });
   expect(h.dirs).toEqual([`/wt/${KEY}`]);
   expect(h.worktrees).toEqual([]);
-  expect([...h.files.values()][0]).toContain("- deliverable: report");
+  expect(plannedBrief(h)).toContain("- deliverable: report");
   expect(ledgerRows(store)[0]?.state).toBe("verified");
 });
 
@@ -240,6 +249,20 @@ test("a repo-less task with a machine: ref is placed on that machine, not the de
   const deps = h.fresh();
   expect(await runExecutor({ ...deps, place: async (input) => { asked.push(input); return deps.place(input); } }, [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
   expect(asked.map((input) => input.machine)).toEqual(["home-server"]);
+});
+
+test("a task whose owner refs all name no owner message goes to review owner-ref-unverified with the why; one good ref launches", async () => {
+  const h = harness(task({ refs: ["owner:toodo:channel/1/99", "repo:owner/repo"] }));
+  h.ownerRefFailures(new Map([["owner:toodo:channel/1/99", "message 99 does not exist"]]));
+  const [result] = await runExecutor(h.fresh(), [12]);
+  expect(result).toMatchObject({ taskId: 12, kind: "review" });
+  expect(result!.reasons).toEqual([
+    "owner-ref-unverified: owner:toodo:channel/1/99 (message 99 does not exist); point the owner: ref at the owner's message with update_task, e.g. owner:toodo:channel/1/42 for the line `INBOUND toodo:channel/1 42 owner ...`",
+  ]);
+  expect(store.list()).toEqual([]);
+  expect(h.calls.start).toBe(0);
+  h.task({ refs: ["owner:toodo:channel/1/99", "owner:toodo:channel/1/42", "repo:owner/repo"] });
+  expect(await runExecutor(h.fresh(), [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
 });
 
 test("a task whose oracle slot is empty goes to review oracle-missing before reserving or starting", async () => {
@@ -265,7 +288,7 @@ test("a repo without the merge base launches from its default branch, and its br
   expect(await runExecutor(h.fresh(), [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
   expect(h.factsAsked[0]).toBe("owner/repo");
   expect(h.worktrees).toEqual([{ repo: "owner/repo", base: "origin/main" }]);
-  const brief = [...h.files.values()][0]!;
+  const brief = plannedBrief(h)!;
   expect(brief).toContain("origin/main에서 브랜치 autopilot/12를 만들어 main 브랜치로 PR을 연다");
   expect(brief).toContain("이 저장소에는 CI 워크플로가 없어");
   expect(JSON.parse(row("execute").data!).contract).toMatchObject({ base: "main", ci: false });
@@ -284,7 +307,7 @@ test("a task that names a feature base plans and launches from it, not merge-bas
   expect(await runExecutor({ ...h.fresh(), ciMergeBase: "main" }, [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
   expect(h.worktrees).toEqual([{ repo: "owner/repo", base: "origin/feature/x" }]);
   expect(JSON.parse(row("execute").data!).contract).toMatchObject({ base: "feature/x" });
-  expect([...h.files.values()][0]).toContain("origin/feature/x에서 브랜치 autopilot/12를 만들어 feature/x 브랜치로 PR을 연다");
+  expect(plannedBrief(h)).toContain("origin/feature/x에서 브랜치 autopilot/12를 만들어 feature/x 브랜치로 PR을 연다");
 });
 
 test("a repo without the merge base launches a task that names develop from origin/develop", async () => {
@@ -297,7 +320,7 @@ test("a repo without the merge base launches a task that names develop from orig
 test("unreadable repo facts keep the configured base", async () => {
   const h = harness();
   expect(await runExecutor(h.fresh(), [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
-  expect([...h.files.values()][0]).toContain("origin/dev에서");
+  expect(plannedBrief(h)).toContain("origin/dev에서");
   expect(JSON.parse(row("execute").data!).contract.ci).toBeUndefined();
 });
 
@@ -355,7 +378,7 @@ test("HOLD keeps its queue and reservation, then resumes under the same lane key
   expect((await reconcileExecutions(h.fresh(freshStore())))[0]?.kind).toBe("launched");
   expect(h.inputs.map((input) => input.key)).toEqual([KEY, KEY]);
   expect(h.calls.launch).toBe(1);
-  expect([h.calls.start, h.calls.brief, h.calls.reserve]).toEqual([1, 1, 1]);
+  expect([h.calls.start, h.calls.reserve]).toEqual([1, 1]);
   expect(launchQueue(dir)).toEqual([]);
   expect(ledgerRows(store)).toHaveLength(1);
 });
@@ -439,7 +462,7 @@ test("scope or guideline changes while held require review and remove the queued
 test("guideline changes and a changed merge gate are checked again before HOLD drains", async () => {
   const h = harness(); h.held(true);
   await runExecutor(h.fresh(), [12]);
-  h.guidelines([{ id: 1, workspaceId: 7, kind: "rule", body: "New rule", updatedAt: 1 }]);
+  h.guidelines([{ id: 1, workspaceId: 7, kind: "rule", effect: "unrated", body: "New rule", updatedAt: 1 }]);
   h.held(false);
   expect((await reconcileExecutions(h.fresh(freshStore())))[0]).toMatchObject({ kind: "review", reasons: ["contract-changed"] });
   expect(h.calls.launch).toBe(0);
@@ -515,24 +538,31 @@ test("a lead file the description names but cannot ship stops the task before it
   expect([h.calls.start, h.calls.admit]).toEqual([0, 0]);
 });
 
-for (const boundary of ["prepare", "reserve", "start-task", "brief", "admit", "settle"]) {
+test("an unmatched research glob in the description does not hold the task", async () => {
+  const path = join(dirname(dir), "research", "ap-999-*");
+  const h = harness(task({ description: `Use any reports at \`${path}\`.` }));
+  expect(await runExecutor(h.fresh(), [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
+  expect([h.calls.start, h.calls.admit]).toEqual([1, 1]);
+});
+
+for (const boundary of ["prepare", "reserve", "start-task", "admit", "settle"]) {
   test(`crash after ${boundary}: fresh executor resumes each effect once`, async () => {
     const h = harness(); h.crashAfter(boundary);
     await runExecutor(h.fresh(), [12]);
     expect(h.crashed()).toBe(true);
     expect((await reconcileExecutions(h.fresh(freshStore())))[0]?.kind).toBe("launched");
-    expect([h.calls.start, h.calls.brief, h.calls.admit, h.calls.launch, h.calls.notify]).toEqual([1, 1, 1, 1, 1]);
+    expect([h.calls.start, h.calls.admit, h.calls.launch, h.calls.notify]).toEqual([1, 1, 1, 1]);
     expect(ledgerRows(store)).toHaveLength(1);
     expect(row("execute").state).toBe("verified");
   });
 }
 
 test("a throw inside an open execution is that task's interrupted result, and the next pass resumes it", async () => {
-  const h = harness(); h.crashAfter("brief");
-  expect(await runExecutor(h.fresh(), [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "interrupted", reasons: ["crash after brief"] }]);
+  const h = harness(); h.crashAfter("start-task");
+  expect(await runExecutor(h.fresh(), [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "interrupted", reasons: ["crash after start-task"] }]);
   expect(row("execute").state).toBe("planned");
   expect(await runExecutor(h.fresh(freshStore()), [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
-  expect(h.calls.brief).toBe(1);
+  expect(h.calls.start).toBe(1);
 });
 
 test("an execution row without its required fields is that task's interrupted result naming them, and nothing launches", async () => {
@@ -700,6 +730,47 @@ test("a sandbox check that keeps timing out fails the attempt with a blocker aft
   for (let i = 1; i < SANDBOX_START_ATTEMPTS; i++) results.push((await reconcileExecutions({ ...h.fresh(), now: () => T0 + i * SANDBOX_RETRY_DELAY_MS }))[0]?.kind);
   expect(results).toEqual([...Array<string>(SANDBOX_START_ATTEMPTS - 1).fill("held"), "failed"]);
   expect([h.calls.admit, h.calls.blocker, h.calls.pause]).toEqual([SANDBOX_START_ATTEMPTS, 1, 1]);
+  expect((await h.fresh().writer.read(12)).status).toBe("planned");
+  expect(ledgerRows(store)[0]?.state).toBe("failed");
+});
+
+const disconnected = (op: string) => `RUNNER_UNAVAILABLE runner=local disconnected: no admitted connection for ${op}`;
+
+test("a worktree whose runner is disconnected holds the execution until the runner reconnects, then launches it", async () => {
+  const h = harness(); h.failWorktree(new Error(disconnected("q.stat"))); h.connected(false);
+  expect(await runExecutor(h.fresh(), [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "held", reasons: [disconnected("q.stat")] }]);
+  expect(h.logs).toContain(`AUTOPILOT_RUNNER_WAIT ${KEY} runner=local: ${disconnected("q.stat")}`);
+  expect([h.calls.admit, h.calls.blocker, h.calls.pause]).toEqual([0, 0, 0]);
+  expect(ledgerRows(store)[0]?.state).not.toBe("failed");
+  expect((await h.fresh().writer.read(12)).status).toBe("in_progress");
+  expect(await reconcileExecutions(h.fresh())).toEqual([{ taskId: 12, laneKey: KEY, kind: "held", reasons: ["runner local is not connected"] }]);
+  expect(h.worktrees.length).toBe(1);
+  h.failWorktree(undefined); h.connected(true);
+  expect((await reconcileExecutions(h.fresh()))[0]?.kind).toBe("launched");
+  expect([h.calls.start, h.calls.admit, h.calls.launch, h.calls.blocker, h.calls.pause]).toEqual([1, 1, 1, 0, 0]);
+  expect(ledgerRows(store)[0]?.state).toBe("verified");
+});
+
+test("a start refused because its runner is disconnected holds the execution and starts it again once the runner reconnects", async () => {
+  const why = `${KEY}: ${disconnected("lane.start")}`;
+  const h = harness(); h.failAdmission(new Error(why)); h.connected(false);
+  const first = (await runExecutor(h.fresh(), [12]))[0];
+  expect(first?.kind).toBe("held");
+  expect(h.logs.some((line) => line.startsWith(`AUTOPILOT_RUNNER_WAIT ${KEY} runner=local:`))).toBe(true);
+  expect([h.calls.admit, h.calls.blocker, h.calls.pause]).toEqual([1, 0, 0]);
+  expect(ledgerRows(store)[0]?.state).not.toBe("failed");
+  expect((await reconcileExecutions(h.fresh()))[0]?.kind).toBe("held");
+  expect(h.calls.admit).toBe(1);
+  h.failAdmission(undefined); h.connected(true);
+  expect((await reconcileExecutions(h.fresh()))[0]?.kind).toBe("launched");
+  expect([h.calls.start, h.calls.admit, h.calls.launch, h.calls.blocker, h.calls.pause]).toEqual([1, 2, 1, 0, 0]);
+  expect(ledgerRows(store)[0]?.state).toBe("verified");
+});
+
+test("a start the runner refuses outright still fails the attempt with a blocker and pauses the task", async () => {
+  const h = harness(); h.failAdmission(new Error("LANE_OP_FAILED runner=local lane.start refused")); h.observe("not-done");
+  expect((await runExecutor(h.fresh(), [12]))[0]?.kind).toBe("failed");
+  expect([h.calls.blocker, h.calls.pause]).toEqual([1, 1]);
   expect((await h.fresh().writer.read(12)).status).toBe("planned");
   expect(ledgerRows(store)[0]?.state).toBe("failed");
 });

@@ -69,6 +69,8 @@ export type Status = {
   readonly lanes: readonly StatusLane[];
   /** The open lanes that are not working (paused, claimed done, closed and not yet archived, ...): the Toodo panel lists them, the pages do not. */
   readonly otherLanes?: readonly (StatusLane & { readonly status: LaneStatus })[];
+  /** The archived lanes that closed last, the latest first, when StatusDeps.recentClosed asked for them: the panel's. */
+  readonly recentClosed?: readonly (StatusLane & { readonly closedAt: string })[];
   readonly waits: readonly { readonly key: string; readonly until: string; readonly deadline?: string; readonly note?: string; readonly machine?: string }[];
   readonly github: {
     readonly repos: readonly string[];
@@ -97,6 +99,8 @@ export type Status = {
 };
 
 export type StatusLane = {
+  /** The runner's last observation of a pending on-screen question. */
+  readonly asking?: true;
   readonly key: string; readonly model?: string; readonly ageMin: number; readonly progress?: string; readonly repo?: string; readonly pr?: number;
   /** The Toodo task the lane works on (Lane.task); absent when none was named. */
   readonly task?: number;
@@ -106,6 +110,8 @@ export type StatusLane = {
   readonly recovery?: "pending" | "exhausted";
   /** The lane's latest `dori report` row (highest seq), routed or not. */
   readonly report?: LaneReport;
+  /** What the owner sees as the lane's state (registry `publicStatus`): the status panel shows it, never the lane's words. */
+  readonly publicStatus?: Lane["publicStatus"];
   /** The owner started the lane from the web app (Lane.webManual); absent on every other lane. */
   readonly webManual?: true;
   /** The owner took the lane over in its web terminal (Lane.ownerTakeover): no automatic input reaches it. Absent otherwise. */
@@ -309,6 +315,11 @@ export type StatusDeps = {
   readonly registry: Registry;
   /** The runner directory whose health file tells the local runner child's state; without it no child state is shown. */
   readonly runnerDir?: string;
+  /**
+   * The archived lanes that closed last, none of the given open keys (status-panel.ts recentClosedReader): only the
+   * Toodo panel passes it; without it the status has no `recentClosed`.
+   */
+  readonly recentClosed?: (open: ReadonlySet<string>) => Promise<readonly Lane[]>;
 };
 
 const lastTokens = (file: string): number => {
@@ -412,13 +423,18 @@ export const collectStatus = async (d: StatusDeps): Promise<Status> => {
     ...(l.lastProgressPost ? { progress: l.lastProgressPost } : {}),
     ...(l.recoveryPending ? { recovery: (l as RecoveryLane).recoveryExhausted ? "exhausted" as const : "pending" as const } : {}),
     ...(reports.has(l.key) ? { report: reports.get(l.key) } : {}),
+    ...(l.publicStatus ? { publicStatus: l.publicStatus } : {}),
     ...(l.webManual ? { webManual: true as const } : {}),
     ...(l.ownerTakeover ? { takeover: true as const } : {}),
+    ...(l.asking ? { asking: true as const } : {}),
     // The same owner rule as runnerLaneCount: the owning runner, else the unowned lane's machine, else local.
     machine: l.runner ?? (l.machine || LOCAL_RUNNER),
   });
   const lanes = open.filter((l) => statusOf(l) === "working").map(statusLane);
   const otherLanes = open.filter((l) => statusOf(l) !== "working").map((l) => ({ ...statusLane(l), status: statusOf(l) }));
+  const recentClosed = d.recentClosed
+    ? (await d.recentClosed(new Set(open.map((l) => l.key)))).flatMap((l) => (l.closedAt ? [{ ...statusLane(l), closedAt: l.closedAt }] : []))
+    : undefined;
   const ops = openOperations(d.config);
   let runners: RunnerView[];
   try {
@@ -440,6 +456,7 @@ export const collectStatus = async (d: StatusDeps): Promise<Status> => {
     autopilot: pause ? { paused: true, ...pause } : { paused: false },
     lanes,
     otherLanes,
+    ...(recentClosed ? { recentClosed } : {}),
     waits: readWaits(d.config.stateDir),
     github: {
       repos,
@@ -617,7 +634,7 @@ const problems = (s: Status, now: number): Problem[] => {
   if (owed.length) {
     out.push({
       label: `미보고 레인 ${owed.length}`,
-      line: `끝났지만 오너에게 아직 보고 안 한 레인 (dori reported <key> --text TEXT): ${list(owed.map((o) => `${o.lane} ${ago(o.since, now)}`), 6, 300)}`,
+      line: `끝났지만 오너에게 아직 보고 안 한 레인 (dori reported <key> --text SUBJECT --owner ... --next ...): ${list(owed.map((o) => `${o.lane} ${ago(o.since, now)}`), 6, 300)}`,
     });
   }
   const decisions = s.decisions ?? [];

@@ -2,14 +2,20 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 
 import { depSatisfied } from "./autopilot.ts";
+import { fileSecretKind } from "./redact.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { isRecord } from "./guards.ts";
-import { laneOutputDir } from "./lane-files.ts";
+import { LANE_SUMMARY_NAME, laneOutputDir } from "./lane-files.ts";
 import { interviewRestNotes } from "./runner/decision-doc.ts";
 import { TOODO_FILES_MAX, toodoChat, toodoErrorText, toodoRef } from "./messenger/toodo-chat.ts";
-import { type ClaimedPull, type Lane, type LaneStatus, statusOf } from "./registry.ts";
-import { doneRepos } from "./signals.ts";
+import { type ClaimedPull, claimVersion, type Lane, type LaneStatus, statusOf } from "./registry.ts";
 import { type ToodoClient, type ToodoFile, ToodoMcp, ToodoWriter, toAttachment } from "./toodo-client.ts";
+import { recordReported } from "./lane-outcomes.ts";
+import {
+  banmalEndings, type CheckContext, checkOwnerPost, type FollowUp, isResultStage, type OwnerPost, parseLaneFollowUps, parseLaneSummary, type PostState, type PostSummary, postStatusText, type Problem,
+  problemText, renderOwnerPost, type StatusKind,
+} from "./owner-post.ts";
+import { digestOf, type OwnerPostRecord, readOwnerPost, unreceipted, writeOwnerPost } from "./owner-post-store.ts";
 import type { AppendOutcome } from "./task-finish.ts";
 
 /*
@@ -17,56 +23,22 @@ import type { AppendOutcome } from "./task-finish.ts";
  * fail a launch: they come back as one line.
  */
 
-type LaneToodoDeps = Pick<FlowDeps, "config" | "tunables" | "registry">;
+type LaneToodoDeps = Pick<FlowDeps, "tunables">;
 
 
 export const pullRequestRef = (repo: string, number: number): string =>
   `pr:https://github.com/${repo.toLowerCase()}/pull/${number}`;
 
-/** No workspace to open a lane's task in: `--workspace` names no unarchived one, or none's repository names a Done repo. */
-export class LaneWorkspaceRefused extends Error {}
-
 /**
- * The workspace a lane without a task gets its task in: `workspace` (`dori launch --workspace`) when it is an unarchived
- * one, else the unarchived one whose repository names a repo of the lane's Done line. Never a fallback: with neither,
- * LaneWorkspaceRefused, so no task is created in a workspace it does not belong to.
+ * Starts the task of a freshly launched or adopted task lane with the `lane:<key>` ref (nothing is written when it
+ * already is) and finds or opens its thread. Only a task lane calls it: an internal lane serves another lane's task and
+ * never starts one, and no lane gets a task made for it. Returns the note line for the launch output.
  */
-export const laneWorkspace = async (deps: Pick<FlowDeps, "tunables">, done: string, workspace?: number): Promise<number> => {
-  const raw = await new ToodoMcp(deps.tunables.toodoWriter).call("list_workspaces", {});
-  const open = (Array.isArray(raw) ? raw : []).filter((w): w is Record<string, unknown> & { id: number } =>
-    isRecord(w) && Number.isSafeInteger(w.id) && (w.archivedAt ?? null) === null).sort((a, b) => a.id - b.id);
-  if (workspace !== undefined) {
-    if (open.some((w) => w.id === workspace)) return workspace;
-    throw new LaneWorkspaceRefused(`--workspace ${workspace} is not an unarchived Toodo workspace (open: ${open.map((w) => w.id).join(", ") || "none"})`);
-  }
-  const repos = doneRepos(done).map((r) => r.toLowerCase());
-  const named = open.find((w) => typeof w.repository === "string" && repos.some((r) => (w.repository as string).toLowerCase().includes(r)));
-  if (named) return named.id;
-  throw new LaneWorkspaceRefused(`no unarchived Toodo workspace's repository names a repo of the Done line (${repos.join(", ") || "none"}), so no task was created; launch with --task ID or --workspace ID`);
-};
-
-/**
- * Links a freshly launched lane to its task: a lane launched without one gets a new task titled like the lane (recorded
- * on the lane with `taskCreated`, so its close completes it), the task is started with the `lane:<key>` ref (nothing is written when it already is), and its thread is
- * found or opened. The task is created in laneWorkspace (`workspace` is `--workspace`); when it refuses, no task is made.
- * Returns the note line for the launch output.
- */
-export const linkLaneTask = async (deps: LaneToodoDeps, lane: Lane, workspace?: number): Promise<string | undefined> => {
+export const startLaneTask = async (deps: LaneToodoDeps, lane: Lane, task: number): Promise<string> => {
   try {
-    let task = lane.task;
-    if (task === undefined) {
-      const workspaceId = await laneWorkspace(deps, lane.done, workspace);
-      const created = await new ToodoMcp(deps.tunables.toodoWriter).call("create_task", {
-        workspace_id: workspaceId, task_type: "rnd", title: lane.title,
-        description: `Opened for lane \`${lane.key}\`, launched without a task.`, refs: [`lane:${lane.key}`],
-      });
-      if (!isRecord(created) || !Number.isSafeInteger(created.id)) throw new Error("toodo-server create_task returned no task id");
-      task = created.id as number;
-      await deps.registry.patch(lane.key, { task, taskCreated: true });
-    }
     await new ToodoWriter(deps.tunables.toodoWriter).startTask(task, { reason: `Lane ${lane.key}`, refs: [`lane:${lane.key}`] });
     const place = await toodoChat(deps.tunables.toodoWriter).taskThread(task, lane.title);
-    return `LANE_TASK_LINKED ${lane.key} #${task}${lane.task === undefined ? " (created)" : ""} ${toodoRef(place)}`;
+    return `LANE_TASK_LINKED ${lane.key} #${task} ${toodoRef(place)}`;
   } catch (e) {
     return `LANE_TASK_LINK_FAILED ${lane.key}: ${toodoErrorText(e)}`;
   }
@@ -175,36 +147,199 @@ export const recordLaneMilestone = async (deps: Pick<FlowDeps, "tunables" | "lan
   }
 };
 
+/** The report kinds of a lane whose status line is a fixed text (owner-post.ts kindStatusText). */
+export type LaneStatusKind = StatusKind;
+
 /** Where a lane post landed on the Toodo chat: the message as `toodo:<id>` and its place's ref. */
 export type ToodoPosted = { readonly message: string; readonly target: string };
 
+/** Lane states in which a result post's status stands against later report rows of the same claim. */
+const SETTLING: ReadonlySet<string> = new Set(["done-claimed", "verified-done", "closed"]);
+
 /**
- * Posts `text` from lane `lane` into its task's thread, headed by `label` (the report kind), with `files` attached (at
- * most TOODO_FILES_MAX; the rest, and any whose upload fails, are named under the text instead), and returns where it
- * landed. Undefined for a lane without a task, and on a failure, which is logged as
- * TOODO_CHAT_POST_FAILED and never thrown.
+ * Sets lane `lane`'s public status (registry `publicStatus`) to `text` and writes it as its task thread's status line,
+ * with the lane key as source and a version that only grows (max of the last + 1 and now). A report row's status
+ * (`kind` its report kind) never replaces a result post's status while the lane is settling the same claim. A result
+ * status keeps `state`, the stage and checks of its post, for readers that word it in their own language. Returns
+ * false when nothing was set. The status line is written only on a server that advertises it; its failure throws.
  */
-export const postLaneToodo = async (
-  deps: Pick<FlowDeps, "config" | "tunables">, lane: Lane, label: string, text: string, files: readonly ToodoFile[] = [],
-): Promise<ToodoPosted | undefined> => {
-  if (lane.task === undefined) return undefined;
-  try {
-    const chat = toodoChat(deps.tunables.toodoWriter);
-    const ids: number[] = [], unsent: string[] = files.slice(TOODO_FILES_MAX).map((f) => f.name);
-    for (const file of files.slice(0, TOODO_FILES_MAX)) {
-      try { ids.push((await chat.upload(file)).id); } catch (e) {
-        unsent.push(file.name);
-        console.error(`TOODO_CHAT_UPLOAD_FAILED ${lane.key} ${label} ${file.name}: ${toodoErrorText(e)}`);
-      }
+export const setPublicStatus = async (
+  deps: Pick<FlowDeps, "tunables" | "registry" | "clock">, lane: Lane, text: string, kind: string, claimAt?: string | null,
+  state?: NonNullable<Lane["publicStatus"]>["state"],
+): Promise<boolean> => {
+  let version = 0;
+  const stored = await deps.registry.update(lane.key, (current) => {
+    if (!current) return undefined;
+    const held = current.publicStatus;
+    if (kind !== "result" && held?.kind === "result" && SETTLING.has(statusOf(current)) && (held.claimAt ?? null) === claimVersion(current.claim)) return undefined;
+    const now = deps.clock.now();
+    version = Math.max((held?.version ?? 0) + 1, now);
+    const result = kind === "result" ? { claimAt: claimAt ?? null, ...(state ? { state } : {}) } : {};
+    return { ...current, publicStatus: { text, kind, at: now, version, ...result } };
+  });
+  if (!stored || stored.publicStatus?.version !== version || lane.task === undefined) return Boolean(stored && stored.publicStatus?.version === version);
+  const chat = toodoChat(deps.tunables.toodoWriter);
+  if (!(await chat.capabilities()).statusLine) return true;
+  const thread = await chat.taskThread(lane.task, lane.title);
+  await chat.statusLine(thread.id, text, lane.key, version);
+  return true;
+};
+
+/** A post the contract refused: nothing was posted. `problems` say what to fix. */
+export class OwnerPostRefused extends Error {
+  constructor(readonly problems: readonly Problem[], message: string) { super(message); }
+}
+
+/** What became of a post's report receipt: written now, written by an earlier run, none for its stage, or none because the claim changed. */
+export type ReceiptStatus = "written" | "already-written" | "not-applicable" | "superseded";
+
+/** How a publication ended: posted (or the server replayed the same post) with its stage and receipt, a duplicate of a fact already posted, or not posted because the server cannot dedupe a supervisor post. */
+export type Published =
+  | { readonly kind: "posted"; readonly message: string; readonly target: string; readonly replayed: boolean; readonly stage: PostState["stage"]; readonly receipt: ReceiptStatus }
+  | { readonly kind: "duplicate"; readonly existing?: number }
+  | { readonly kind: "unkeyed" };
+
+export type PublishOptions = {
+  /** What makes this fact one fact (claim time, merge commits, ...): part of its effect key. */
+  readonly anchor: string;
+  /** Review files attached to the post (uploaded once, kept for retries). */
+  readonly files?: readonly ToodoFile[];
+  /** `required`: a server without effect keys gets nothing (the supervisor's own posts); `preferred`: post unkeyed (a person's one command). */
+  readonly keyed: "required" | "preferred";
+  /** The commits the post's lane names, refused in its text. */
+  readonly shas?: readonly string[];
+  /** The receipt's note. */
+  readonly note?: string;
+};
+
+const KEY_MAX = 200;
+
+/** The effect key of one public fact: its thread, lane, state and anchor (a long one ends in a hash). */
+export const ownerPostKey = (thread: number, lane: string, state: PostState, anchor: string): string => {
+  const key = `owner-post:${thread}:${lane}:${state.stage}:${state.checks ?? "-"}:${state.task}:${anchor}`;
+  return key.length <= KEY_MAX ? key : `${key.slice(0, KEY_MAX - 33)}:${digestOf(key).slice(0, 32)}`;
+};
+
+/** The server's answer to a keyed post with other content (server/src/storage/errors.ts chat_effect_conflict). */
+const CONFLICT = /already posted chat message (\d+) with other content/;
+
+const upload = async (chat: ReturnType<typeof toodoChat>, lane: Lane, files: readonly ToodoFile[]): Promise<number[]> => {
+  const ids: number[] = [];
+  for (const file of files.slice(0, TOODO_FILES_MAX)) {
+    const secret = fileSecretKind(file);
+    if (secret) {
+      console.error(`TOODO_FILE_SECRET_SKIPPED ${lane.key} ${file.name}: it holds ${secret === "stored" ? "a value from the secret store" : "a credential"}; not attached`);
+      continue;
     }
-    // The thread is the task's own, so the post names no lane: people never see lane keys in the chat.
-    const body = `[${label}]\n${text}${unsent.length ? `\nNot attached: ${unsent.join(", ")}` : ""}`;
-    const sent = await chat.reply(await chat.taskThread(lane.task, lane.title), body, [], ids);
-    return { message: `toodo:${sent.id}`, target: toodoRef(sent.place) };
-  } catch (e) {
-    console.error(`TOODO_CHAT_POST_FAILED ${lane.key} ${label}: ${toodoErrorText(e)}`);
-    return undefined;
+    try { ids.push((await chat.upload(file)).id); } catch (e) { console.error(`TOODO_CHAT_UPLOAD_FAILED ${lane.key} ${file.name}: ${toodoErrorText(e)}`); }
   }
+  return ids;
+};
+
+/**
+ * Writes the report receipt of a posted result once, only for the claim it answered: a lane whose claim changed since
+ * gets none (`superseded`, logged), so the later claim stays owed. The record is saved either way.
+ */
+const settleReceipt = async (deps: Pick<FlowDeps, "config" | "registry" | "clock">, record: OwnerPostRecord, note?: string): Promise<ReceiptStatus> => {
+  const posted = record.posted;
+  if (!posted?.result) return "not-applicable";
+  if (posted.receipt !== false) return posted.receipt === true ? "already-written" : "superseded";
+  const lane = await deps.registry.read(record.lane);
+  const current = claimVersion(lane?.claim);
+  let receipt: true | "superseded" = true;
+  if (current === posted.claimAt) {
+    recordReported(deps.config.stateDir, record.lane, deps.clock.now(), note, { message: `toodo:${posted.id}`, target: posted.target }, posted.claimAt ?? undefined);
+  } else {
+    receipt = "superseded";
+    console.error(`OWNER_POST_RECEIPT_SUPERSEDED ${record.lane} toodo:${posted.id}: posted for an earlier claim; the current claim is still unreported`);
+  }
+  writeOwnerPost(deps.config.stateDir, { ...record, posted: { ...posted, receipt } });
+  return receipt === true ? "written" : receipt;
+};
+
+/** Writes the receipts of every result post whose receipt a crash left unwritten (the supervisor's pass). */
+export const settleOwnerPostReceipts = async (deps: Pick<FlowDeps, "config" | "registry" | "clock">): Promise<void> => {
+  for (const record of unreceipted(deps.config.stateDir)) {
+    try { await settleReceipt(deps, record, "receipt recovered by the supervisor"); } catch (e) {
+      console.error(`OWNER_POST_RECEIPT_FAILED ${record.lane}: ${toodoErrorText(e)}`);
+    }
+  }
+};
+
+/**
+ * The one way a result or state post about lane `lane` reaches the owner: `post` is checked (owner-post.ts
+ * checkOwnerPost; refused with OwnerPostRefused, nothing posted), rendered in the owner's language, and posted into the
+ * lane's task thread under the effect key of its fact, so a retry never posts it twice and another text for the same
+ * fact is a duplicate, never a second post. A result post writes its report receipt (lane-outcomes.ts) for the claim it
+ * answered. Every post sets the lane's public status to its state.
+ */
+export const publishOwnerPost = async (
+  deps: Pick<FlowDeps, "config" | "tunables" | "registry" | "clock">, lane: Lane, post: OwnerPost, opts: PublishOptions,
+): Promise<Published> => {
+  if (lane.task === undefined) throw new OwnerPostRefused([], `lane ${lane.key} has no Toodo task: its posts go to its task thread`);
+  const problems = checkOwnerPost(post, { laneKeys: [lane.key], shas: opts.shas ?? [], bannedTerms: deps.config.ownerBannedTerms });
+  if (problems.length) throw new OwnerPostRefused(problems, problemText(problems));
+  const body = renderOwnerPost(post, deps.config.ownerLanguage);
+  const informal = banmalEndings(body);
+  if (informal.length) console.error(`OWNER_POST_TONE_WARNING ${lane.key} ${informal.join(", ")}: end these sentences in polite speech (…요 or …니다); posted anyway`);
+  const chat = toodoChat(deps.tunables.toodoWriter);
+  const thread = await chat.taskThread(lane.task, lane.title);
+  const target = toodoRef(thread);
+  const fresh = (await deps.registry.read(lane.key)) ?? lane;
+  // A claimed-stage post and its effect key describe the claim read when deriving the stage.
+  const claimAt = claimVersion(post.state.stage === "claimed" ? lane.claim : fresh.claim);
+  const result = isResultStage(post.state.stage);
+  const posted = (message: string, destination: string, replayed: boolean, receipt: ReceiptStatus): Published =>
+    ({ kind: "posted", message, target: destination, replayed, stage: post.state.stage, receipt });
+  const status = async (): Promise<void> => {
+    const state = { stage: post.state.stage, ...(post.state.checks ? { checks: post.state.checks } : {}) };
+    try { await setPublicStatus(deps, fresh, postStatusText(post.state, deps.config.ownerLanguage), "result", claimAt, state); } catch (e) {
+      console.error(`TOODO_STATUS_LINE_FAILED ${lane.key}: ${toodoErrorText(e)}`);
+    }
+  };
+  if (!(await chat.capabilities()).effectKey) {
+    if (opts.keyed === "required") return { kind: "unkeyed" };
+    const sent = await chat.reply(thread, body, [], await upload(chat, lane, opts.files ?? []));
+    if (result) recordReported(deps.config.stateDir, lane.key, deps.clock.now(), opts.note, { message: `toodo:${sent.id}`, target }, claimAt ?? undefined);
+    await status();
+    return posted(`toodo:${sent.id}`, target, false, result ? "written" : "not-applicable");
+  }
+  const key = ownerPostKey(thread.id, lane.key, post.state, opts.anchor);
+  const stateDir = deps.config.stateDir;
+  const digest = digestOf(body);
+  let record = readOwnerPost(stateDir, key, lane.key);
+  const send = async (pending: NonNullable<OwnerPostRecord["pending"]>): Promise<Published> => {
+    try {
+      const sent = await chat.reply(thread, pending.body, [], pending.attachments, [], false, undefined, key);
+      record = { ...record, pending: undefined, posted: { id: sent.id, digest: pending.digest, target, result, claimAt, receipt: false } };
+      writeOwnerPost(stateDir, record);
+      const receipt = await settleReceipt(deps, record, opts.note);
+      return posted(`toodo:${sent.id}`, target, sent.replayed === true, receipt);
+    } catch (e) {
+      const conflict = CONFLICT.exec(toodoErrorText(e));
+      if (!conflict) throw e;
+      record = { ...record, pending: undefined, rejected: [...record.rejected, pending.digest], existing: Number(conflict[1]) };
+      writeOwnerPost(stateDir, record);
+      return { kind: "duplicate", existing: record.existing };
+    }
+  };
+  if (record.posted) {
+    if (record.posted.digest !== digest) return { kind: "duplicate", existing: record.posted.id };
+    const receipt = await settleReceipt(deps, record, opts.note);
+    return posted(`toodo:${record.posted.id}`, record.posted.target, true, receipt);
+  }
+  if (record.rejected.includes(digest)) return { kind: "duplicate", ...(record.existing !== undefined ? { existing: record.existing } : {}) };
+  if (record.pending && record.pending.digest !== digest) {
+    // The earlier writer's text goes first: this fact's post is the one its key reserved.
+    const first = await send(record.pending);
+    if (first.kind === "posted") return { kind: "duplicate", existing: Number(first.message.slice("toodo:".length)) };
+  }
+  const pending = record.pending?.digest === digest ? record.pending : { digest, body, attachments: await upload(chat, lane, opts.files ?? []) };
+  record = { ...record, pending };
+  writeOwnerPost(stateDir, record);
+  const published = await send(pending);
+  if (published.kind === "posted") await status();
+  return published;
 };
 
 /** A review file the owner looks at in the task thread: an image (GIFs included) or a video, by its extension's MIME type. */
@@ -236,6 +371,46 @@ export const laneOutputFiles = (stateDir: string, key: string): ToodoFile[] =>
   outputFiles(stateDir, key, (_, contentType) => isReviewMedia(contentType));
 
 /**
+ * The summary lane `key` wrote in DORI_LANE_OUT (summary.md, owner-post.ts parseLaneSummary), checked with the lane's
+ * key and `ctx` (the commits its PRs name) and in `language`. A file that is missing gives none silently; one that
+ * cannot be read or does not pass gives none and logs LANE_SUMMARY_SKIPPED. Never throws.
+ */
+export const laneSummary = (stateDir: string, key: string, language: string | undefined, ctx: CheckContext = {}): PostSummary | undefined => {
+  const text = readLaneSummaryText(stateDir, key, "LANE_SUMMARY_SKIPPED");
+  if (text === undefined) return undefined;
+  const parsed = parseLaneSummary(text, language, { ...ctx, laneKeys: [key, ...(ctx.laneKeys ?? [])] });
+  if ("why" in parsed) {
+    console.error(`LANE_SUMMARY_SKIPPED ${key}: ${parsed.why}`);
+    return undefined;
+  }
+  return parsed.summary;
+};
+
+/** The text of lane `key`'s summary.md, or undefined when it is missing (silently) or cannot be read (logged as `skipped`). */
+const readLaneSummaryText = (stateDir: string, key: string, skipped: string): string | undefined => {
+  const file = join(laneOutputDir(stateDir, key), LANE_SUMMARY_NAME);
+  try {
+    if (!existsSync(file)) return undefined;
+    return readFileSync(file, "utf8");
+  } catch (e) {
+    console.error(`${skipped} ${key}: ${LANE_SUMMARY_NAME} could not be read: ${e instanceof Error ? e.message : String(e)}`);
+    return undefined;
+  }
+};
+
+/**
+ * The follow-up work lane `key` suggested in its summary.md (owner-post.ts parseLaneFollowUps), checked like laneSummary.
+ * A missing file gives none silently; an unreadable file, and each line dropped, logs LANE_FOLLOW_UPS_SKIPPED. Never throws.
+ */
+export const laneFollowUps = (stateDir: string, key: string, language: string | undefined, ctx: CheckContext = {}): FollowUp[] => {
+  const text = readLaneSummaryText(stateDir, key, "LANE_FOLLOW_UPS_SKIPPED");
+  if (text === undefined) return [];
+  const { followUps, dropped } = parseLaneFollowUps(text, language, { ...ctx, laneKeys: [key, ...(ctx.laneKeys ?? [])] });
+  for (const why of dropped) console.error(`LANE_FOLLOW_UPS_SKIPPED ${key}: ${why}`);
+  return followUps;
+};
+
+/**
  * The outputs of lane `key` its task keeps as attachments, which open from the task in the app: the review files and
  * the report itself (report.md, not-adopted.md). Every other file stays in the lane's research directory, as for the
  * thread.
@@ -254,6 +429,11 @@ const attachTaskFiles = async (deps: Pick<FlowDeps, "tunables">, task: number, k
   const kept = new Set(listed.flatMap((raw) => { const a = toAttachment(raw); return a ? [`${a.size} ${a.name}`] : []; }));
   const ids: number[] = [];
   for (const file of files.filter((f) => !kept.has(`${f.data.byteLength} ${f.name}`))) {
+    const secret = fileSecretKind(file);
+    if (secret) {
+      console.error(`TOODO_FILE_SECRET_SKIPPED ${key} ${file.name}: it holds ${secret === "stored" ? "a value from the secret store" : "a credential"}; not attached`);
+      continue;
+    }
     try { ids.push((await mcp.uploadAttachment(file)).id); } catch (e) {
       console.error(`TOODO_TASK_UPLOAD_FAILED ${key} ${file.name}: ${toodoErrorText(e)}`);
     }
@@ -264,18 +444,22 @@ const attachTaskFiles = async (deps: Pick<FlowDeps, "tunables">, task: number, k
 };
 
 /**
- * Attaches lane `lane`'s outputs (laneTaskFiles) to its task. A file the task has already, by name and size, is not
- * attached again, so a report posted again adds nothing twice. A file whose upload fails is logged as
- * TOODO_TASK_UPLOAD_FAILED and left out; any other failure is logged as TOODO_TASK_ATTACH_FAILED. Never throws.
+ * Attaches lane `lane`'s outputs (laneTaskFiles) to its task, and says whether the task has its report (report.md)
+ * afterwards, read back. A file the task has already, by name and size, is not attached again, so a report posted again
+ * adds nothing twice. A file whose upload fails is logged as TOODO_TASK_UPLOAD_FAILED and left out; any other failure
+ * is logged as TOODO_TASK_ATTACH_FAILED. Never throws.
  */
-export const attachLaneOutput = async (deps: Pick<FlowDeps, "config" | "tunables">, lane: Lane): Promise<void> => {
-  if (lane.task === undefined) return;
+export const attachLaneOutput = async (deps: Pick<FlowDeps, "config" | "tunables">, lane: Lane): Promise<boolean> => {
+  if (lane.task === undefined) return false;
   const files = laneTaskFiles(deps.config.stateDir, lane.key);
-  if (files.length === 0) return;
   try {
-    await attachTaskFiles(deps, lane.task, lane.key, files);
+    if (files.length) await attachTaskFiles(deps, lane.task, lane.key, files);
+    const read = await new ToodoMcp(deps.tunables.toodoWriter).call("get_task", { id: lane.task });
+    const listed = isRecord(read) && Array.isArray(read.attachments) ? read.attachments : [];
+    return listed.some((raw) => toAttachment(raw)?.name === "report.md");
   } catch (e) {
     console.error(`TOODO_TASK_ATTACH_FAILED ${lane.key}: ${toodoErrorText(e)}`);
+    return false;
   }
 };
 
@@ -303,29 +487,17 @@ export const attachLaneDag = async (deps: Pick<FlowDeps, "tunables" | "ops">, la
 };
 
 /**
- * A follow-up to a lane's report (a merge or finished-task fact line, `dori reported --append`): the text goes into the
- * lane's task thread as its own post, whatever thread the lane was bound to at launch (a lane bound to a Discord thread
- * before Dori's Discord code was removed included). Skipped (`appended: false`) for a lane without a task; throws when
- * the post fails (postLaneToodo logs TOODO_CHAT_POST_FAILED).
+ * The supervisor's follow-up of lane `lane`'s outcome (task-finish.ts TaskFinisherDeps.append): `post` published as the
+ * fact `anchor` names, only on a server that dedupes it. A duplicate of a fact already posted is not posted again.
  */
-export const appendLaneToodo = async (
-  deps: Pick<FlowDeps, "config" | "tunables">, lane: Lane, text: string,
-): Promise<AppendOutcome & { readonly target?: string }> => {
+export const appendOwnerPost = async (
+  deps: Pick<FlowDeps, "config" | "tunables" | "registry" | "clock">, lane: Lane, post: OwnerPost, anchor: string,
+): Promise<AppendOutcome> => {
   if (lane.task === undefined) return { appended: false, why: "the lane has no Toodo task" };
-  const posted = await postLaneToodo(deps, lane, "follow-up", text);
-  if (!posted) throw new Error(`the follow-up did not reach Toodo task #${lane.task}'s thread`);
-  return { appended: true, message: posted.message, target: posted.target };
-};
-
-/**
- * A lane's outcome report (report-post.ts) into its task thread, with the review files of its output attached, and its
- * outputs attached to the task itself (attachLaneOutput).
- */
-export const postLaneReportToodo = async (
-  deps: Pick<FlowDeps, "config" | "tunables">, lane: Lane, text: string,
-): Promise<ToodoPosted | undefined> => {
-  if (lane.task === undefined) return undefined;
-  const posted = await postLaneToodo(deps, lane, "report", text, laneOutputFiles(deps.config.stateDir, lane.key));
-  await attachLaneOutput(deps, lane);
-  return posted;
+  const published = await publishOwnerPost(deps, lane, post, { anchor, keyed: "required", note: "follow-up posted by the supervisor" });
+  switch (published.kind) {
+    case "posted": return { appended: true, message: published.message };
+    case "duplicate": return { appended: false, why: `this fact is already posted${published.existing !== undefined ? ` (toodo:${published.existing})` : ""}` };
+    case "unkeyed": return { appended: false, why: "the Toodo server cannot dedupe posts (no effect_key)" };
+  }
 };

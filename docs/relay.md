@@ -6,8 +6,10 @@ through the relay. Every session is encrypted end to end between the client and 
 [Noise Protocol Framework](https://noiseprotocol.org/noise.html): the relay passes ciphertext on and never sees a
 request, a response, or a token.
 
-The relay is for remote paths only. A Toodo server used on its own machine or its LAN never talks to it and needs no
-toodo.dev account. A server takes remote paths through the relay once it is linked to a toodo.dev account with
+The relay is for remote paths. A Toodo server used on its own machine or its LAN through its own address never talks
+to it and needs no toodo.dev account; the app of `app.toodo.dev` or a native shell can also reach a host on the same
+machine or LAN straight through the host's direct listener, which speaks the same protocol (see "Direct connections
+on the LAN" below). A server takes remote paths through the relay once it is linked to a toodo.dev account with
 remote access (Settings > Account & devices, or `toodo remote connect`); turning
 remote access off takes the uplink down.
 
@@ -21,6 +23,7 @@ The code:
 | The relay: a Cloudflare Worker with one Durable Object per host | `relay/` |
 | The host's uplink and the forwarding to the core | `host/src/relay/uplink.ts` |
 | The link check on toodo.dev | `POST /api/v1/relay/host` in `site/src/worker.ts` |
+| The host's direct listener: client sessions from loopback and the LAN | `host/src/relay/direct.ts` |
 | A measuring client | `host/src/relay/probe.ts` |
 | The web app over the relay (`activeServer` of a `VITE_TOODO_RELAY` build) | `src/web/server.ts` |
 | `app.toodo.dev`, which serves that build | `app/` |
@@ -220,13 +223,42 @@ Nothing but the relay carries a request to a host: there is no tunnel, and the W
 response, or a token of a host. Chat apps that call `/mcp` over plain HTTPS need the server's own public address
 (`TOODO_PUBLIC_URL`, see [`server.md`](server.md)); `app.toodo.dev` does not serve `/mcp`.
 
+## Direct connections on the LAN
+
+While remote access is on, the host also serves a direct listener (`host/src/relay/direct.ts`) on `TOODO_DIRECT`
+(`0.0.0.0:47618` when unset, `host:port` or `[v6]:port` to move it, `off` to never serve one). It speaks the client
+side of the relay protocol itself: a client opens `GET /v1/client/<hostId>` on it, and binary messages, `a:<total>`
+acks, and `ping`/`pong` work as in "Client sessions" and "Window and backpressure". So `connectSession` reaches it
+unchanged with `ws://<address>:47618` in place of the relay. The session, its Noise NX handshake, and the host-id
+check are the same as through the relay, and the listener answers with the uplink's own static key, so the client
+pins the same host id either way. Each request still goes to the core's remote port as a remote request, with the
+same sign-in rules. Only peers on loopback or a private network are accepted; anyone else gets a `403` and goes
+through the relay. A port the host can't bind is reported, not fatal: the host keeps running with the relay alone.
+
+`GET /api/host`, behind the sign-in, reports the listener as `direct`: `{ "state": "on", "listen": "<host:port>",
+"endpoints": [...] }`, `{ "state": "off" }`, or `{ "state": "failed", "error": "<message>" }`. Each endpoint is a
+base URL with no path, such as `ws://127.0.0.1:47618` or `ws://192.168.1.5:47618`, read anew each time so an address
+the machine gained or lost shows at once. The app asks for it in the background once a session is open and it's
+signed in, and keeps the endpoints in local storage per host (forgetting them when the listener is off). The next
+session tries every kept endpoint at once and the relay after a one second head start, or at once when every direct
+attempt failed; the first session to open wins and the others are closed. A host out of reach costs a second at
+most.
+
+The app uses only loopback and private-network endpoints (IPv4 literals) and ignores any other. An https page can
+only use a loopback endpoint: browsers refuse a `ws:` socket to any other address from an https page, so
+`app.toodo.dev` in a browser reaches a host on its own machine directly and falls back to the relay everywhere else.
+The desktop shell and the Android app reach LAN addresses too: the Android app allows mixed content and cleartext
+traffic for this, except to `toodo.dev` and its subdomains.
+
 ## Running it
 
 - The host: `TOODO_RELAY` names the relay (`wss://relay.toodo.dev` when unset, `off` to never dial one). The uplink
   runs while remote access is on. `GET /api/host` reports it as `relay`: `off`, `connecting`, `online` (with the
   handle and the open sessions), or `offline` (with the last close and when it dials again). The host logs
   `HOST_RELAY_ONLINE` and `HOST_RELAY_OFFLINE` lines, and dials again after a drop with a backoff from 1 s to a
-  minute (5 minutes after `4401` or `4403`, or at once when remote access comes back on).
+  minute (5 minutes after `4401` or `4403`, or at once when remote access comes back on). `TOODO_DIRECT` sets the
+  direct listener (see "Direct connections on the LAN"), which logs `HOST_DIRECT_ON` with its endpoints or
+  `HOST_DIRECT_FAILED`.
 - The relay: see [`relay/README.md`](../relay/README.md) for configuration, local runs, and deployment.
 - Dori's runner link: a worker runner that the supervisor cannot reach on a private address links itself to the
   owner's account and uplinks under its own host id, and the supervisor dials it through a session; see "Relay link"
@@ -244,4 +276,9 @@ bun host/src/relay/probe.ts <hostId> --relay wss://relay.toodo.dev --path /api/d
 
 prints one JSON line per connection: `sessionMs` (WebSocket and handshake), `requestMs` (the first request through
 the session), and the status; the second connection of each round is the reconnect after the first is dropped.
-`--token-file` sends a token from a file as `Authorization` for paths that need one.
+`--token-file` sends a token from a file as `Authorization` for paths that need one. To measure a direct endpoint, name
+it as the relay:
+
+```sh
+bun host/src/relay/probe.ts <hostId> --relay ws://<lan address>:47618 --path /api/devices --token-file <device-token-file> --rounds 3
+```

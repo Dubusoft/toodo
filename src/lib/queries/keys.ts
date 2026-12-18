@@ -59,7 +59,7 @@ export const queryKeys = {
   /** Everything of the chat with the agent: its channels, threads, and messages. */
   chat: ["chat"] as const,
   /** The messages of a channel or thread, loaded in pages back from the latest message. */
-  chatMessages: (place: ChatPlace) => ["chat", "messages", place] as const,
+  chatMessages: (place: ChatPlace | null) => ["chat", "messages", place] as const,
   chatChannels: ["chat", "channels"] as const,
   chatThreads: (filter: ChatThreadFilter) => ["chat", "threads", filter] as const,
   /** Every cached thread list, whatever its filter. */

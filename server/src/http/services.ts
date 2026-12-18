@@ -8,7 +8,7 @@ import type { ChatState } from "../commands/chat.ts";
 import { EVENT_NAMES, type Notifier } from "../commands/events.ts";
 import type { LatestMessage } from "../domain/chat.ts";
 import type { WorkspaceId } from "../domain/model.ts";
-import { agentMessageAlert, awaitingAlert } from "../push/alerts.ts";
+import { agentMessageAlert, awaitingAlert, stickyNoteAskingAlert } from "../push/alerts.ts";
 import type { Push } from "../push/push.ts";
 import type { PushWorker } from "../push/worker.ts";
 import type { ChatNotice } from "../storage/chat-channels.ts";
@@ -149,10 +149,15 @@ export class Services implements Notifier {
   }
 
   /** A sticky note was posted, changed, or closed; the board and the lead's supervisor read
-   * them again. */
-  stickyNotesChanged(): void {
-    this.emit(EVENT_NAMES.stickyNotesChanged, null satisfies B.StickyNotesChanged);
+   * them again. `change` names a question or an answer. */
+  stickyNotesChanged(change?: B.StickyNoteEventChange): void {
+    this.emit(EVENT_NAMES.stickyNotesChanged, (change === undefined ? null : { change }) satisfies B.StickyNotesChanged);
     this.scheduleStickyRelease();
+  }
+
+  stickyNoteAsked(note: B.StickyNote): void {
+    this.stickyNotesChanged("ask");
+    this.pushWorker?.alert(stickyNoteAskingAlert(this.chat.agent.name, note.id, note.question ?? note.body));
   }
 
   /** Announces the sticky notes again once the earliest hold on a posted note ends, so the
@@ -187,6 +192,13 @@ export class Services implements Notifier {
   agentTyping(at: B.ChatPlace, typing: boolean): void {
     const until = this.chat.setTyping(at, typing, this.storage.now());
     this.emit(EVENT_NAMES.chatTyping, { place: at, until } satisfies B.ChatTyping);
+  }
+
+  /** Dori's supervisor said what the lead agent is doing now, or `null` once it stopped: kept for the chat pages
+   * and sent to every open app. */
+  leadActivity(activity: B.ChatActivity | null): void {
+    this.chat.setActivity(activity, this.storage.now());
+    this.emit(EVENT_NAMES.chatActivity, { activity } satisfies B.ChatActivityChanged);
   }
 
   actionChosen(chosen: B.ChatActionChosen): void {

@@ -4,7 +4,7 @@
 // the actions on the agent's messages. Every function that writes takes the time it acts at
 // (`at`, Unix seconds) from the caller.
 
-import type { Database } from "bun:sqlite";
+import { type Database, SQLiteError } from "bun:sqlite";
 
 import {
   ANSWER_WITHIN,
@@ -12,6 +12,8 @@ import {
   type ChatAttachmentId,
   type ChatAuthor,
   type ChatChannelId,
+  type ChatForm,
+  type ChatFormAnswer,
   type ChatMessage,
   type ChatMessageId,
   type ChatPlace,
@@ -21,6 +23,8 @@ import {
   chatChannelId,
   chatMessageId,
   chatThreadId,
+  checkFormAnswers,
+  formSummary,
 } from "../domain/chat.ts";
 import type { TaskId } from "../domain/model.ts";
 import { attach } from "./chat-attachments.ts";
@@ -29,14 +33,27 @@ import { type Located, messagePlace, openPlace, taskExists } from "./chat-places
 import { debugString } from "../domain/rust.ts";
 import { StorageError } from "./errors.ts";
 
-function insert(db: Database, place: Located, author: ChatAuthor, body: string, at: number): ChatMessageId {
+/** The key the agent names a post with, and the digest of the content it posted with it. */
+export interface PostEffect {
+  key: string;
+  digest: string;
+}
+
+function insert(
+  db: Database,
+  place: Located,
+  author: ChatAuthor,
+  body: string,
+  at: number,
+  effect: PostEffect | null = null,
+): ChatMessageId {
   const due = author === "user" ? at + ANSWER_WITHIN : null;
   return chatMessageId(
     Number(
       db.run(
-        `INSERT INTO chat_messages (author, body, at, due_at, channel_id, thread_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
-        [chatAuthorAsStr(author), body, at, due, place.channel, place.thread],
+        `INSERT INTO chat_messages (author, body, at, due_at, channel_id, thread_id, effect_key, effect_digest)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
+        [chatAuthorAsStr(author), body, at, due, place.channel, place.thread, effect?.key ?? null, effect?.digest ?? null],
       ).lastInsertRowid,
     ),
   );
@@ -130,6 +147,8 @@ export interface AgentPost {
   actions: readonly ChatAction[];
   /** Whether a person may change the choice until the agent closes the actions. */
   changeable: boolean;
+  /** The questions it asks together, answered in one dialog. */
+  form: ChatForm | null;
   /** The agent's free uploads. */
   attachments: readonly ChatAttachmentId[];
 }
@@ -138,7 +157,7 @@ export interface AgentPost {
  * Stores the agent's message, with the actions it offers and its free uploads, and marks
  * the person's messages it answers handled by it, all or nothing. Without a place it goes
  * where the first message it answers is, or to the first channel. Action keys are unique
- * within the message.
+ * within the message; a form is stored as checked by the caller.
  */
 export function postAgentMessage(db: Database, post: AgentPost, at: number): ChatMessage {
   return db.transaction(() => {
@@ -151,23 +170,107 @@ export function postAgentMessage(db: Database, post: AgentPost, at: number): Cha
     } else {
       place = { kind: "channel", id: FIRST_CHANNEL };
     }
-    const id = insert(db, openPlace(db, place), "agent", post.body, at);
-    if (post.changeable) {
-      db.run("UPDATE chat_messages SET changeable = 1 WHERE id = ?1", [id]);
-    }
-    post.actions.forEach((action, position) => {
-      db.run(
-        `INSERT INTO chat_actions (message_id, position, key, label, style)
-         VALUES (?1, ?2, ?3, ?4, ?5)`,
-        [id, position, action.key, action.label, action.style],
-      );
-    });
-    attach(db, id, "agent", post.attachments);
-    for (const answered of post.handles) {
-      handle(db, { message: answered, reply: id, task: null }, at);
-    }
-    return storedMessage(db, id);
+    return storedMessage(db, insertAgentMessage(db, post, place, at, null));
   })();
+}
+
+/** The agent's message as `postKeyedAgentMessage` returns it: `replayed` when its key named a message posted
+ * before, which it is. */
+export interface KeyedPost {
+  message: ChatMessage;
+  replayed: boolean;
+}
+
+/**
+ * Stores the agent's message in `post.place` under `effect.key`, like `postAgentMessage`, unless the key
+ * names a message already: then that message is returned as `replayed` when it was posted with the same
+ * content (`effect.digest`), and nothing else runs, so a thread closed since or a handled message deleted
+ * since does not refuse it; with other content it is refused. Each message it answers must be a person's
+ * message in `post.place` not handled yet. Two posts racing with one key store one message: the loser
+ * reads the winner's.
+ */
+export function postKeyedAgentMessage(
+  db: Database,
+  post: AgentPost & { place: ChatPlace },
+  effect: PostEffect,
+  at: number,
+): KeyedPost {
+  return db.transaction((): KeyedPost => {
+    const earlier = effectReceipt(db, effect);
+    if (earlier !== null) return earlier;
+    for (const answered of post.handles) {
+      unansweredIn(db, answered, post.place);
+    }
+    try {
+      return { message: storedMessage(db, insertAgentMessage(db, post, post.place, at, effect)), replayed: false };
+    } catch (error) {
+      // Another connection committed a message with the key since the lookup; the failed insert wrote nothing.
+      const raced = isEffectKeyTaken(error) ? effectReceipt(db, effect) : null;
+      if (raced === null) throw error;
+      return raced;
+    }
+  }).immediate();
+}
+
+/** The message `effect.key` names, as a replay, or `null` when it names none; refused when it was posted
+ * with other content. */
+function effectReceipt(db: Database, effect: PostEffect): KeyedPost | null {
+  const row = db
+    .query<{ id: number; effect_digest: string | null }, [string]>(
+      "SELECT id, effect_digest FROM chat_messages WHERE effect_key = ?1",
+    )
+    .get(effect.key);
+  if (row === null) return null;
+  if (row.effect_digest !== effect.digest) {
+    throw new StorageError({ kind: "chat_effect_conflict", key: effect.key, message: row.id });
+  }
+  return { message: storedMessage(db, chatMessageId(row.id)), replayed: true };
+}
+
+function isEffectKeyTaken(error: unknown): boolean {
+  return error instanceof SQLiteError && error.message.includes("chat_messages.effect_key");
+}
+
+/** Refuses `id` as a message a keyed post answers unless it is a person's message in `place` not handled yet. */
+function unansweredIn(db: Database, id: ChatMessageId, place: ChatPlace): void {
+  const answered = personMessage(db, id);
+  const at = messagePlace(answered);
+  if (at.kind !== place.kind || at.id !== place.id) {
+    throw new StorageError({ kind: "chat_handle_refused", message: id, why: { elsewhere: `${at.kind} ${at.id}` } });
+  }
+  if (answered.handledAt !== null) {
+    throw new StorageError({ kind: "chat_handle_refused", message: id, why: { answeredBy: answered.handledReplyId } });
+  }
+}
+
+/** Stores the agent's message `post` in `place` with its actions, form, and uploads, and marks the messages
+ * it answers handled. */
+function insertAgentMessage(
+  db: Database,
+  post: AgentPost,
+  place: ChatPlace,
+  at: number,
+  effect: PostEffect | null,
+): ChatMessageId {
+  const id = insert(db, openPlace(db, place), "agent", post.body, at, effect);
+  if (post.changeable) {
+    db.run("UPDATE chat_messages SET changeable = 1 WHERE id = ?1", [id]);
+  }
+  post.actions.forEach((action, position) => {
+    db.run(
+      `INSERT INTO chat_actions (message_id, position, key, label, style)
+       VALUES (?1, ?2, ?3, ?4, ?5)`,
+      [id, position, action.key, action.label, action.style],
+    );
+  });
+  if (post.form !== null) {
+    db.run("INSERT INTO chat_forms (message_id, form) VALUES (?1, ?2)", [id, JSON.stringify(post.form)]);
+  }
+  attach(db, id, "agent", post.attachments);
+  for (const answered of post.handles) {
+    handle(db, { message: answered, reply: id, task: null }, at);
+  }
+  return id;
 }
 
 /** A person's click on an action of the agent's message. */
@@ -232,9 +335,109 @@ export function chooseChatAction(db: Database, click: ChatClick, at: number): Ch
   })();
 }
 
+/** The agent's message `id` with the form it asks, while it takes answers: not once its actions are closed. */
+function openForm(db: Database, id: ChatMessageId): ChatMessage & { form: NonNullable<ChatMessage["form"]> } {
+  const offered = agentMessage(db, id);
+  if (offered.form === null) {
+    throw new StorageError({ kind: "chat_form_not_found", message: id });
+  }
+  if (offered.actionsClosed !== null) {
+    throw new StorageError({ kind: "chat_actions_closed", message: id, at: offered.actionsClosed.at });
+  }
+  return { ...offered, form: offered.form };
+}
+
+/** `answers` in the form's order, refused unless they fit the form on message `id`. */
+function fitAnswers(
+  id: ChatMessageId,
+  form: ChatForm,
+  answers: readonly ChatFormAnswer[],
+  complete: boolean,
+): ChatFormAnswer[] {
+  const checked = checkFormAnswers(form, answers, complete);
+  if ("problem" in checked) {
+    throw new StorageError({ kind: "chat_form_answers_invalid", message: id, problem: checked.problem });
+  }
+  return checked.answers;
+}
+
 /**
- * Closes the actions of the agent's message `id`, so it takes no further choice; closing
- * them again keeps the first time.
+ * Saves `answers` (any of the form's items, one answer each) as the draft of the form on the agent's message
+ * `id`, replacing the earlier draft, while the form takes answers. Returns the agent's message.
+ */
+export function saveChatFormDraft(
+  db: Database,
+  id: ChatMessageId,
+  answers: readonly ChatFormAnswer[],
+  at: number,
+): ChatMessage {
+  return db.transaction(() => {
+    const offered = openForm(db, id);
+    const draft = fitAnswers(id, offered.form.form, answers, false);
+    db.run("UPDATE chat_forms SET draft = ?2, draft_at = ?3 WHERE message_id = ?1", [id, JSON.stringify(draft), at]);
+    return storedMessage(db, id);
+  })();
+}
+
+/** A person's submission of a form on the agent's message. */
+export interface FormSubmission {
+  /** The agent's message. */
+  message: ChatMessageId;
+  /** One answer for every item. */
+  answers: readonly ChatFormAnswer[];
+  /** Names the submission, so sending it again returns the stored one. */
+  clientId: string;
+}
+
+/** The person's message that records a form's submission, and the agent's message with the form. */
+export interface SubmittedForm {
+  answer: ChatMessage;
+  offered: ChatMessage;
+}
+
+/**
+ * Records a person's answers to every item of the form on the agent's message, as a person's message in the
+ * same place whose body sums them up (`formSummary`), so the agent receives it like any other message; the
+ * answers become the form's draft too. The form takes a new submission, which replaces the earlier one,
+ * until the agent closes the message's actions; submitting the current answers again returns their message.
+ * `submission.clientId` names the submission, so sending it again returns the stored one.
+ */
+export function submitChatForm(db: Database, submission: FormSubmission, at: number): SubmittedForm {
+  return db.transaction(() => {
+    let answerId = messageWithClientId(db, submission.clientId);
+    if (answerId === null) {
+      const offered = openForm(db, submission.message);
+      const answers = fitAnswers(submission.message, offered.form.form, submission.answers, true);
+      const stored = JSON.stringify(answers);
+      const { submitted } = offered.form;
+      if (submitted !== null && JSON.stringify(submitted.answers) === stored) {
+        return { answer: storedMessage(db, submitted.answerId), offered };
+      }
+      const body = formSummary(offered.form.form, answers);
+      answerId = insert(db, openPlace(db, messagePlace(offered)), "user", body, at);
+      setClientId(db, answerId, submission.clientId);
+      db.run("INSERT INTO chat_form_answers (answer_id, message_id, answers, at) VALUES (?1, ?2, ?3, ?4)", [
+        answerId,
+        submission.message,
+        stored,
+        at,
+      ]);
+      db.run("UPDATE chat_forms SET draft = ?2, draft_at = ?3 WHERE message_id = ?1", [submission.message, stored, at]);
+    }
+    const answer = storedMessage(db, answerId);
+    if (answer.formOf === null) {
+      throw new StorageError({
+        kind: "invalid_data",
+        reason: `client id ${debugString(submission.clientId)} names a message, not a form's answers`,
+      });
+    }
+    return { answer, offered: storedMessage(db, answer.formOf.messageId) };
+  })();
+}
+
+/**
+ * Closes the actions of the agent's message `id`, so it takes no further choice and its form no further
+ * answers; closing them again keeps the first time.
  */
 export function closeChatActions(db: Database, id: ChatMessageId, at: number): ChatMessage {
   return db.transaction(() => {
@@ -246,16 +449,24 @@ export function closeChatActions(db: Database, id: ChatMessageId, at: number): C
 
 /**
  * The person's messages the agent has not received yet, in every channel and thread,
- * oldest first. `take` marks them received, so the next call returns only newer ones.
+ * oldest first. `take` marks them received, so the next call returns only newer ones. `only` keeps to
+ * those of the messages it names, so a message that arrived after the caller read the others stays pending.
  */
-export function pendingChatMessages(db: Database, take: boolean, at: number): ChatMessage[] {
+export function pendingChatMessages(
+  db: Database,
+  take: boolean,
+  at: number,
+  only: readonly ChatMessageId[] | null = null,
+): ChatMessage[] {
   return db.transaction(() => {
+    const named = only === null ? null : new Set<number>(only);
     const ids = db
       .query<{ id: number }, []>(
         `SELECT id FROM chat_messages WHERE author = 'user' AND taken_at IS NULL
          ORDER BY id`,
       )
       .all()
+      .filter((row) => named === null || named.has(row.id))
       .map((row) => chatMessageId(row.id));
     if (take) {
       for (const id of ids) {
@@ -288,6 +499,9 @@ export function deleteUserMessage(db: Database, id: ChatMessageId, at: number): 
     if (found.choiceOf !== null) {
       throw new StorageError({ kind: "chat_message_not_deletable", message: id, why: "choice" });
     }
+    if (found.formOf !== null) {
+      throw new StorageError({ kind: "chat_message_not_deletable", message: id, why: "form" });
+    }
     const files = db
       .query<{ file_key: string }, [number]>("SELECT file_key FROM chat_attachments WHERE message_id = ?1")
       .all(id)
@@ -313,18 +527,28 @@ export interface ChatDeletion {
 
 /**
  * The person's messages deleted since the agent last took the deletions, oldest first.
- * `take` marks them taken, so the next call returns only newer ones.
+ * `take` marks them taken, so the next call returns only newer ones. `only` keeps to the deletions of the
+ * messages it names.
  */
-export function pendingChatDeletions(db: Database, take: boolean, at: number): ChatDeletion[] {
+export function pendingChatDeletions(
+  db: Database,
+  take: boolean,
+  at: number,
+  only: readonly ChatMessageId[] | null = null,
+): ChatDeletion[] {
   return db.transaction(() => {
+    const named = only === null ? null : new Set<number>(only);
     const rows = db
       .query<{ message_id: number; channel_id: number; thread_id: number | null; deleted_at: number }, []>(
         `SELECT message_id, channel_id, thread_id, deleted_at FROM chat_deleted_messages
          WHERE taken_at IS NULL ORDER BY deleted_at, message_id`,
       )
-      .all();
+      .all()
+      .filter((row) => named === null || named.has(row.message_id));
     if (take) {
-      db.run("UPDATE chat_deleted_messages SET taken_at = ?1 WHERE taken_at IS NULL", [at]);
+      for (const row of rows) {
+        db.run("UPDATE chat_deleted_messages SET taken_at = ?2 WHERE message_id = ?1", [row.message_id, at]);
+      }
     }
     return rows.map((row) => ({
       id: chatMessageId(row.message_id),

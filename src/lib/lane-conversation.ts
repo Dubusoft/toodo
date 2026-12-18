@@ -1,0 +1,257 @@
+// A lane's conversation, read only: the lane's omo session as the web app's lane panel shows it in its Conversation
+// tab. The web app calls the core (`GET /api/supervisor/lanes/<key>/conversation`) only while that tab shows, the core
+// hands the request to the host, the host to the supervisor Worker, and the Worker asks the lane's runner
+// (`q.lane.conversation`), which reads the newest window of the session with `omo thread read` on its own host and
+// answers with these entries. Nothing is read while no tab shows, and nothing is kept. A runner that watches the
+// session (`version`, `live`) drops its subscription after a minute without readers.
+//
+// The runner sanitizes on its own host, so nothing else ever crosses the wire: the entries hold the user and
+// assistant text and, for each tool call, the tool's name, a one-line title the runner picks from the call's
+// descriptive arguments (the line a terminal shows for it, such as a step's summary, a file's path, or a command), and
+// its output, and how long the assistant thought; never the rest of a tool call's arguments, such as code or file
+// contents, nor what the assistant thought.
+// `omo thread read` numbers items within the window it returns, so an entry's `id` is a hash of its content instead,
+// and the app merges overlapping windows by it.
+// Types and constants only: the server, the host, the web app, and the supervisor in `dori/` all import this file.
+
+// A session too long for omo's live read window is read from its JSONL file on the runner's host instead, and the
+// entries older than a window are read page by page from that file: a window says where in the file its oldest
+// message starts (`older`), and a read with that offset as `before` answers the entries before it, with the `older`
+// of the next page.
+
+/**
+ * The route of lane `key`'s conversation: the newest window, or with `after` the one after that version, or with
+ * `before` the page of entries before that byte offset of the session's file (LaneConversation `older`).
+ */
+export const laneConversationPath = (key: string, after?: number, before?: number): string =>
+  `/api/supervisor/lanes/${encodeURIComponent(key)}/conversation${
+    before !== undefined ? `?before=${before}` : after === undefined ? "" : `?after=${after}`}`;
+
+/** How long the runner waits for a change when the reader already has the current version. */
+export const LANE_CONVERSATION_WAIT_MS = 20_000;
+
+/** How often the app reads the conversation while the tab shows a working lane (the runner screen's poll). */
+export const LANE_CONVERSATION_WORKING_POLL_MS = 1_000;
+/** How often the app reads it while the tab shows a lane that does not work. */
+export const LANE_CONVERSATION_IDLE_POLL_MS = 7_000;
+
+/** The longest text one entry carries, in characters; a longer one is cut and marked `truncated`. */
+export const LANE_CONVERSATION_TEXT_MAX = 8_000;
+/** The longest title one tool entry carries, in characters; a longer one is cut. */
+export const LANE_CONVERSATION_TITLE_MAX = 200;
+/** The longest tool output one entry carries, in characters; a longer one is cut and marked `truncated`. */
+export const LANE_CONVERSATION_OUTPUT_MAX = 4_000;
+/** The most entries one answer carries: the newest. */
+export const LANE_CONVERSATION_MAX_ENTRIES = 200;
+
+/**
+ * One entry of the conversation, oldest first. `id` is stable for the same content at the same place in the session
+ * (a hash of the role, the content, and how many identical items came before it in the window).
+ * - `user`: a message the lane received (the lead's and the owner's messages; its launch prompt is not an entry).
+ * - `assistant`: the text blocks of one assistant message, joined; a message with only thinking or tool calls has none.
+ * - `tool`: one tool call, by its name, with the output of the tool result that answered it (`null` until it came).
+ *   `title` is the call's one line, up to LANE_CONVERSATION_TITLE_MAX characters, which only a runner that announced
+ *   titles sends, and only to a supervisor that asked (`toolTitle`); a call without one shows by its name alone.
+ *   `failed` marks a result the tool reported as an error. Only a runner that watched the session live when the call
+ *   ended knows it, and it sends it only to a supervisor that asked (`toolStatus`), so a call without it may still have
+ *   failed.
+ *   `progress` is the output a call without a result has written so far, its newest LANE_CONVERSATION_OUTPUT_MAX
+ *   characters, as the tool streams it (a command's output as it runs). Only a runner that watches the session live
+ *   while the call runs sees it, and it sends it only to a supervisor that asked (`toolProgress`); it is gone once the
+ *   call's `output` came.
+ * - `thinking`: how long one assistant message thought (`ms`, the summed `endedAt - startedAt` of its thinking
+ *   blocks), shown before that message's text and tool calls; never what it thought. Only a runner that announced
+ *   thinking times sends it, and only to a supervisor that asked (`thinkingTime`).
+ * `at` is when the session recorded the entry's message, in milliseconds since the epoch, read from the session's file
+ * (a tool or thinking entry takes its assistant message's). Only a runner that announced entry times sends it, and only to a
+ * supervisor that asked (`entryTime`); an entry the runner could not place in the file has none. The app orders the
+ * task's decision and request cards and their answers among the entries by it.
+ */
+export type LaneConversationEntry =
+  | { readonly kind: "user"; readonly id: string; readonly text: string; readonly truncated?: true; readonly at?: number }
+  | { readonly kind: "assistant"; readonly id: string; readonly text: string; readonly truncated?: true; readonly at?: number }
+  | {
+      readonly kind: "tool";
+      readonly id: string;
+      readonly at?: number;
+      readonly name: string;
+      readonly title?: string;
+      readonly output: string | null;
+      readonly progress?: string;
+      readonly truncated?: true;
+      readonly failed?: true;
+    }
+  | { readonly kind: "thinking"; readonly id: string; readonly at?: number; readonly ms: number };
+
+/** The newest window of a lane's conversation, as its runner read it. */
+export type LaneConversation = {
+  /** The session's change counter, only while the runner has a live subscription. */
+  readonly version?: number;
+  /** The current assistant message's text deltas only, up to LANE_CONVERSATION_TEXT_MAX. */
+  readonly live?: string;
+  /**
+   * How long the assistant has been thinking when the runner answered, in milliseconds, while it thinks now; only from
+   * a runner that watches the session live and was asked for `thinkingTime`. The app counts on from it locally.
+   */
+  readonly thinking?: number;
+  /**
+   * How long the assistant thought before the message it writes now, in milliseconds, once it no longer thinks: from
+   * the end of its thinking until its entries come with the window, so that its thought shows in place before `live`
+   * all along. Only from a runner that watches the session live and was asked for `liveThought`.
+   */
+  readonly liveThought?: number;
+  /**
+   * The omo session's status line as its control endpoint last answered `get_state`; only from a runner that watches
+   * the session live and was asked for `sessionStatus`.
+   */
+  readonly status?: LaneSessionStatus;
+  readonly entries: readonly LaneConversationEntry[];
+  /** Whether older entries exist than the window holds. */
+  readonly more: boolean;
+  /**
+   * The byte offset in the session's JSONL file where the window's oldest message starts, while older entries exist
+   * there: a read with it as `before` answers the page of entries before it. Only a runner that announced older pages
+   * sends it, and only to a supervisor that asked (`olderPages`); a window with `more` and no `older` cannot be paged.
+   */
+  readonly older?: number;
+  /** The omo session's state when it was read (`running`, `idle`, ...); `null` when omo did not say. */
+  readonly state: string | null;
+};
+
+/** The most names a LaneSessionJobs carries; `count` still counts every job. */
+export const LANE_STATUS_NAMES_MAX = 32;
+/** The longest text one LaneSessionStatus field or job name carries, in characters; a longer one is cut. */
+export const LANE_STATUS_TEXT_MAX = 300;
+
+/** Jobs of one kind an omo session keeps running: how many, and the names omo gave of them (at most LANE_STATUS_NAMES_MAX). */
+export type LaneSessionJobs = { readonly count: number; readonly names: readonly string[] };
+
+/**
+ * A lane's omo session at a glance, as the runner read it with a read-only `get_state` from the session's control
+ * endpoint on its own host, never from its screen. `cwd` is the session's working folder, with the runner user's home
+ * as `~`; `model` the model's name and `thinking` its thinking level; `context` how much of the model's context window
+ * the session fills (`percent` of `window` tokens, `tokens` used); `cost` what the session has cost so far, in US
+ * dollars as omo counts it. `monitors` are its terminal monitors; `background` its other background work (background
+ * terminals, subagents and the rest). `goal` is set while omo says a goal holds the session: `active` while the goal
+ * waits to continue, `blocked` or `paused` when omo stopped it for the owner, `done` once the goal completed the run;
+ * a session that runs a turn for its goal says nothing about it, so a running turn shows no goal.
+ */
+export type LaneSessionStatus = {
+  readonly cwd?: string;
+  readonly model?: string;
+  readonly thinking?: string;
+  readonly context?: { readonly percent: number; readonly tokens: number; readonly window: number };
+  readonly cost?: number;
+  readonly monitors: LaneSessionJobs;
+  readonly background: LaneSessionJobs;
+  readonly goal?: "active" | "blocked" | "paused" | "done";
+};
+
+/** A read of lane `laneKey`'s conversation; `after` and `before` (see laneConversationPath) are never both set. */
+export type LaneConversationRequest = { readonly laneKey: string; readonly after?: number; readonly before?: number };
+
+/** How many failed tool call ids a runner keeps per watched session, the newest. */
+export const LANE_CONVERSATION_FAILED_CALLS_MAX = 500;
+
+/**
+ * The Worker's answer. `not-found`: no open lane has the key. `unsupported`: the lane's runner is not connected or
+ * cannot read conversations (an older runner). `unavailable`: the read failed (no omo session in the lane's pane, an
+ * omo error, a timeout); `error` says why.
+ */
+export type LaneConversationReply =
+  | { readonly ok: true; readonly conversation: LaneConversation }
+  | { readonly ok: false; readonly code: "not-found" | "unsupported" | "unavailable"; readonly error: string };
+
+// The owner's message to a lane: `POST /api/supervisor/lanes/<key>/messages` with the JSON body `{ text }`. The core
+// hands it to the host, the host to the supervisor Worker, which delivers it as `dori lane send` does (`sendToLane`):
+// typed once through the lane's runner, marked as the owner's, refused while the owner holds the lane's web terminal
+// or the lane shows a question prompt. A text the lane does not take now is dropped, never typed later.
+
+/** The route of the owner's messages to lane `key`. */
+export const laneMessagesPath = (key: string): string => `/api/supervisor/lanes/${encodeURIComponent(key)}/messages`;
+
+/** The longest text the owner may send a lane, in characters (UTF-16 code units), after trimming its ends. */
+export const LANE_SEND_TEXT_MAX = 8_000;
+
+export type LaneSendRequest = { readonly laneKey: string; readonly text: string };
+
+/**
+ * The Worker's answer. `delivered`: the lane took the text; `unconfirmed`: it was typed, but the pane did not confirm.
+ * `asking`: the lane shows a question or approval prompt, so nothing was typed. `takeover`: the owner holds the lane's
+ * web terminal. `not-found`: no open lane has the key. `unavailable`: the delivery failed (the runner is away, the pane did
+ * not take the text) or the supervisor cannot answer. `invalid`: the request was not a text to send.
+ */
+export type LaneSendReply =
+  | { readonly ok: true; readonly delivery: "delivered" | "unconfirmed" }
+  | { readonly ok: false; readonly code: "asking" | "takeover" | "not-found" | "unavailable" | "invalid"; readonly error: string };
+
+// One folder of a lane's working folder (its worktree), for the composer's `@` mention of a file or folder:
+// `GET /api/supervisor/lanes/<key>/dir?path=<path>`. The core hands it to the host, the host to the supervisor Worker,
+// and the Worker asks the lane's runner (`q.lane.dir`, sent only to a runner that announced `lane-dir-v1`), which lists
+// that one folder on its own host. The runner lists neither hidden entries (a name that starts with `.`) nor what git
+// ignores there, and refuses a path that leaves the working folder, symbolic links included. Nothing is kept.
+
+/** The route of folder `path` (relative to lane `key`'s working folder; "" is the folder itself). */
+export const laneDirPath = (key: string, path: string): string =>
+  `/api/supervisor/lanes/${encodeURIComponent(key)}/dir?path=${encodeURIComponent(path)}`;
+
+/** The longest folder path a listing may name, in characters. */
+export const LANE_DIR_PATH_MAX = 1_000;
+/** The most entries one listing carries; a folder with more sets `more`. */
+export const LANE_DIR_MAX_ENTRIES = 500;
+
+/**
+ * Whether `path` is a folder path a listing may name: "" or `/`-separated names relative to the working folder, with no
+ * empty, `.`, `..` or hidden segment, no backslash or NUL, and at most LANE_DIR_PATH_MAX characters. The core and the
+ * runner both check it.
+ */
+export const isLaneDirPath = (path: string): boolean =>
+  path === ""
+  || (path.length <= LANE_DIR_PATH_MAX && !/[\\\0]/.test(path) && path.split("/").every((name) => name !== "" && !name.startsWith(".")));
+
+/** One entry of a folder: its name, and `dir` for a folder (a symbolic link to a folder inside the working folder too). */
+export type LaneDirEntry = { readonly name: string; readonly dir?: true };
+
+/** A folder's entries, folders first, then by name; `more` when the folder held more than LANE_DIR_MAX_ENTRIES. */
+export type LaneDir = { readonly entries: readonly LaneDirEntry[]; readonly more: boolean };
+
+export type LaneDirRequest = { readonly laneKey: string; readonly path: string };
+
+/**
+ * The Worker's answer. `not-found`: no lane has the key, or the path is no folder of its working folder. `unsupported`:
+ * the lane's runner is not connected or cannot list folders (an older runner). `unavailable`: the listing failed (no
+ * working folder, a timeout); `error` says why. `invalid`: the path is no folder path (`isLaneDirPath`).
+ */
+export type LaneDirReply =
+  | { readonly ok: true; readonly dir: LaneDir }
+  | { readonly ok: false; readonly code: "not-found" | "unsupported" | "unavailable" | "invalid"; readonly error: string };
+
+// The owner's answer to the question or approval prompt a lane's screen shows (`SupervisorLane.question`):
+// `POST /api/supervisor/lanes/<key>/answer` with the JSON body `{ question, option }` or `{ question, text }`. The core
+// hands it to the host, the host to the supervisor Worker, which answers it as `dori lane answer` does: the lane's runner
+// reads the lane's screen again, and only while it still shows the prompt `question` names does it pick the option (or
+// type the text as the prompt's own answer) with the prompt's keys. omo offers no structured answer for these prompts: its
+// terminal control endpoint lists no select or confirm dialog and refuses answers to a blocking question.
+
+/** The route of the owner's answers to lane `key`'s on-screen prompt. */
+export const laneAnswerPath = (key: string): string => `/api/supervisor/lanes/${encodeURIComponent(key)}/answer`;
+
+/**
+ * `question` is the prompt's `SupervisorLaneQuestion.key`. Exactly one of `option` (a 0-based index into its `options`)
+ * and `text` (an answer of the owner's own words, only where the prompt takes one: `ownAnswer`), at most
+ * LANE_SEND_TEXT_MAX characters after trimming its ends.
+ */
+export type LaneAnswerRequest =
+  | { readonly laneKey: string; readonly question: string; readonly option: number }
+  | { readonly laneKey: string; readonly question: string; readonly text: string };
+
+/**
+ * The Worker's answer. `answered`: the keys were pressed and the prompt left the screen. `stale`: the lane no longer
+ * shows that prompt (it was answered, or another one shows), so nothing was pressed. `takeover`: the owner holds the
+ * lane's web terminal. `not-found`: no open lane has the key. `unsupported`: the lane's runner cannot answer prompts (an
+ * older runner). `unavailable`: the keys could not be pressed, or the prompt still shows after them. `invalid`: the request
+ * was no answer to send (an option the prompt does not list, a text it does not take).
+ */
+export type LaneAnswerReply =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly code: "stale" | "takeover" | "not-found" | "unsupported" | "unavailable" | "invalid"; readonly error: string };

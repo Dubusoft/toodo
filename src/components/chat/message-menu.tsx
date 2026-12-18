@@ -12,6 +12,15 @@ const LONG_PRESS_SLOP_PX = 10;
 
 type Press = { pointerId: number; x: number; y: number; timer: ReturnType<typeof setTimeout> };
 
+/**
+ * Whether an event comes from a modal open over the chat, such as the photo viewer or a form's dialog. A key press
+ * there is the modal's: its Escape closes that modal alone, which Astryx handles on the document after the chat's
+ * handlers. A press there is not one on the message, even when the message holds the modal.
+ */
+export function inModal(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest("dialog[open]") !== null;
+}
+
 /** Whether a press is on a link in the message, which keeps the browser's own menu to open or copy it. */
 function onLink(target: EventTarget): boolean {
   return target instanceof Element && target.closest("a[href]") !== null;
@@ -21,7 +30,8 @@ function onLink(target: EventTarget): boolean {
  * The open state of a message's menu, and the handlers that open it from the message itself: a right-click, or
  * on a touch screen a finger held still on it. The press ends when the finger lifts, moves away, or the browser
  * takes it for a scroll. The context menu the browser would open instead, such as Android's for the same
- * long-press, is prevented, but on a link of the message.
+ * long-press, is prevented, but on a link of the message. A press in a modal the message holds, such as a form's
+ * dialog, is the modal's own.
  */
 export function useMessageMenu() {
   const [open, setOpen] = useState(false);
@@ -36,7 +46,7 @@ export function useMessageMenu() {
   useEffect(() => cancel, []);
   const handlers = {
     onPointerDown(event: PointerEvent) {
-      if (event.pointerType !== "touch" || !event.isPrimary || onLink(event.target)) return;
+      if (event.pointerType !== "touch" || !event.isPrimary || onLink(event.target) || inModal(event.target)) return;
       cancel();
       press.current = {
         pointerId: event.pointerId,
@@ -62,7 +72,7 @@ export function useMessageMenu() {
       event.preventDefault();
     },
     onContextMenu(event: MouseEvent) {
-      if (onLink(event.target)) return;
+      if (onLink(event.target) || inModal(event.target)) return;
       event.preventDefault();
       cancel();
       setOpen(true);

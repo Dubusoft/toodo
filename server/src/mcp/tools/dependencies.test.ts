@@ -105,6 +105,24 @@ test("A blocking prerequisite pauses the task and history allows resuming", () =
   expect(removed.message).toMatch(/resume_task resumes it\.$/);
 });
 
+test("Only a dependency that pauses an in-progress task carries a warning", () => {
+  const { storage, ws } = storageWithWorkspace();
+  const create = createTaskIn(storage, ws.id);
+  const running = create("Verify");
+  const idle = create("Docs");
+  const fix = create("Fix login");
+  storage.setTaskStatus(taskId(running.id), "in_progress");
+
+  const paused = addDependencies(storage, R.addDependencies({ task_id: running.id, depends_on: [fix.id] }));
+  expect(paused.paused).toBe(true);
+  expect(paused.warning).toContain("resume_task");
+  expect(paused.warning).toContain(`remove_dependency {"task_id": ${running.id}, "depends_on": [${fix.id}]}`);
+
+  const planned = addDependencies(storage, R.addDependencies({ task_id: idle.id, depends_on: [fix.id] }));
+  expect(planned.paused).toBe(false);
+  expect("warning" in planned).toBe(false);
+});
+
 test("The depends_on argument takes one task ID or an array", () => {
   const { storage, ws } = storageWithWorkspace();
   const create = createTaskIn(storage, ws.id);

@@ -8,9 +8,15 @@ import {
 import { type AutoUpdate, readServerUpdateStatus } from "./auto-update.ts";
 import { leadContext } from "./commands/context.ts";
 import { envFilePath, loadEnvFile } from "./credentials.ts";
+import { GitHubSignals } from "./github-signals.ts";
 import { runSupervisor } from "./commands/supervise.ts";
 import { loadConfig } from "./config.ts";
 import { MachineAdmin } from "./machine-admin.ts";
+import { LaneOpsError } from "./lane-ops.ts";
+import { answerLane } from "./lane-answer.ts";
+import { sendToLane } from "./lane-send.ts";
+import { isLaneDirPath } from "../../../../../src/lib/lane-conversation.ts";
+import { errText } from "./line-text.ts";
 import { discardManualLane, endManualLane, startManualLane } from "./manual-start.ts";
 import { Registry } from "./registry.ts";
 import { handleScheduleRequest } from "./schedule-admin.ts";
@@ -28,6 +34,8 @@ const post = (message: WorkerToHost): void => { self.postMessage(message); };
 
 const controller = new AbortController();
 const configured = loadConfig();
+// The GitHub event queue's pages the host reads, kept until the polling task re-reads what they name.
+const githubSignals = new GitHubSignals();
 // Settings > Dori, relayed by the host: every install, sign-in and ssh read runs here, never on the core's
 // thread. Built once the supervisor's lane operations exist, which reach the workers' runners for their tools.
 const machinesReady = Promise.withResolvers<MachineAdmin>();
@@ -57,6 +65,72 @@ const handleLaneRequest = async (message: LaneHostToWorker): Promise<void> => {
     case "lane-terminal":
       try { post({ type, id, reply: await terminals.handle(message.request) }); }
       catch { post({ type, id, reply: { ok: false, code: "unavailable", detail: "The terminal is unavailable" } }); }
+      return;
+    case "lane-conversation": {
+      // Read through the lane's runner on each request, never kept. Closed lanes are read from their omo session on
+      // their runner. With `after` the runner may hold the answer; the deadlines on the way allow for that. With
+      // `before` it answers the page of older entries before that offset of the session's file at once.
+      const { laneKey, after, before } = message.request;
+      try {
+        const lane = (await deps.registry.open()).find((l) => l.key === laneKey) ?? await deps.registry.read(laneKey);
+        if (!lane) { post({ type, id, reply: { ok: false, code: "not-found", error: `No lane ${laneKey}` } }); return; }
+        post({ type, id, reply: { ok: true, conversation: await deps.ops.conversation(lane, after, before) } });
+      } catch (e) {
+        const code = e instanceof LaneOpsError && e.code === "RUNNER_CONVERSATION_UNSUPPORTED" ? "unsupported" : "unavailable";
+        post({ type, id, reply: { ok: false, code, error: errText(e) } });
+      }
+      return;
+    }
+    case "lane-dir": {
+      // One folder of the lane's working folder for the composer's `@` mention, listed by the lane's runner on each
+      // request, never kept. Only an open lane has a composer. The runner's refusals say which reply code they are.
+      const { laneKey, path } = message.request;
+      if (!isLaneDirPath(path)) { post({ type, id, reply: { ok: false, code: "invalid", error: `No folder path ${JSON.stringify(path)}` } }); return; }
+      try {
+        const lane = (await deps.registry.open()).find((l) => l.key === laneKey);
+        if (!lane) { post({ type, id, reply: { ok: false, code: "not-found", error: `No open lane ${laneKey}` } }); return; }
+        post({ type, id, reply: { ok: true, dir: await deps.ops.dir(lane, path) } });
+      } catch (e) {
+        const error = errText(e);
+        const code = e instanceof LaneOpsError && e.code === "RUNNER_DIR_UNSUPPORTED" ? "unsupported"
+          : error.includes("RUNNER_LANE_DIR_NOT_FOUND") ? "not-found" : error.includes("RUNNER_LANE_DIR_INVALID") ? "invalid" : "unavailable";
+        post({ type, id, reply: { ok: false, code, error } });
+      }
+      return;
+    }
+    case "lane-send": {
+      // The owner's message from the lane panel, delivered as `dori lane send` delivers the lead's, but typed as the
+      // owner wrote it, with no marker and no ack line. Only an open lane gets it; a refusal says why, any other
+      // failure is unavailable with its line.
+      const { laneKey, text } = message.request;
+      try {
+        const lane = (await deps.registry.open()).find((l) => l.key === laneKey);
+        if (!lane) { post({ type, id, reply: { ok: false, code: "not-found", error: `No open lane ${laneKey}` } }); return; }
+        const sent = await sendToLane(deps, lane, text, "owner");
+        post({
+          type, id,
+          reply: sent.ok ? { ok: true, delivery: sent.delivery ?? "delivered" } : { ok: false, code: sent.refusal ?? "unavailable", error: sent.line },
+        });
+      } catch (e) {
+        post({ type, id, reply: { ok: false, code: "unavailable", error: errText(e) } });
+      }
+      return;
+    }
+    case "lane-answer": {
+      // The owner's answer to the prompt the lane panel shows, answered as `dori lane answer` answers the lead's, for
+      // the prompt the request names only. Only an open lane gets it; a refusal says why (a runner too old to answer
+      // prompts is unsupported), any other failure is unavailable with its line.
+      const { request } = message;
+      try {
+        const lane = (await deps.registry.open()).find((l) => l.key === request.laneKey);
+        if (!lane) { post({ type, id, reply: { ok: false, code: "not-found", error: `No open lane ${request.laneKey}` } }); return; }
+        const answer = "option" in request ? { question: request.question, option: request.option } : { question: request.question, text: request.text };
+        const answered = await answerLane(deps, lane, answer, "owner");
+        post({ type, id, reply: answered.ok ? { ok: true } : { ok: false, code: answered.refusal ?? "unavailable", error: answered.line } });
+      } catch (e) {
+        post({ type, id, reply: { ok: false, code: "unavailable", error: errText(e) } });
+      }
+    }
   }
 };
 // The app's server update: its status is read from the state dir, a start goes to the sweeps' AutoUpdate once it exists.
@@ -78,8 +152,12 @@ self.addEventListener("message", (event: MessageEvent<HostToWorker | LaneHostToW
   }
   // The Toodo web app's scheduled-jobs panel, relayed by the host: applied to sources.json, which the next pass reads.
   else if (message.type === "schedules") void configured.then((config) => { post({ type: "schedules", id: message.id, reply: handleScheduleRequest(config.stateDir, config.displayTimeZone, message.request, Date.now()) }); });
-  else if (message.type === "manual-start" || message.type === "manual-discard" || message.type === "manual-end" || message.type === "lane-terminal") void handleLaneRequest(message);
+  else if (message.type === "manual-start" || message.type === "manual-discard" || message.type === "manual-end" || message.type === "lane-terminal" || message.type === "lane-conversation"
+    || message.type === "lane-dir" || message.type === "lane-send" || message.type === "lane-answer") {
+    void handleLaneRequest(message);
+  }
   else if (message.type === "server-update") void handleServerUpdate(message.id, message.request);
+  else if (message.type === "github-events") githubSignals.push(message.events, Date.now());
   else void machinesReady.promise.then((admin) => admin.handle(message.request)).then((reply) => { post({ type: "machines", id: message.id, reply }); });
 });
 
@@ -122,7 +200,7 @@ machinesReady.resolve(new MachineAdmin({
   publish: (job) => { post({ type: "machine-job", job }); },
 }));
 post({ type: "ready" });
-try { await runSupervisor(deps, controller.signal, { onAutoUpdate: autoUpdateReady.resolve }); }
+try { await runSupervisor(deps, controller.signal, { onAutoUpdate: autoUpdateReady.resolve, githubSignals }); }
 finally { terminals.closeAll(); }
 clearInterval(heartbeat);
 console.log("SUPERVISOR_STOPPED");

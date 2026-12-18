@@ -8,14 +8,18 @@ export const USAGE = `dori <command> [options]
                                        keys as given without asking; keys config.json no longer reads are warned about once, then removed (backup config.json.<time>.bak, newest 3 kept);
                                        --migrate only removes those and asks keys never shown before (dori setup --help)
   quota [--json]                                                 Claude 5h/7d usage of every account with reset times
-  launch <key> --title T --brief FILE --done "merged o/r#N; closed o/r#M" [--thread REF] [--model M] [--cwd DIR]
-                [--mode ulw|mass-ulw]   ulw (default): clear, contained work; mass-ulw: wide changes or vague instructions that need investigation
-                [--task ID]   the Toodo task the lane works on (a positive integer, not looked up), recorded on the lane and shown by status;
-                                       an autopilot lane gets its reservation's task without it; a Done repo or --worktree other than
-                                       the task workspace's repository is LAUNCH_TASK_REPO_MISMATCH (not bypassed by --allow-repo-mismatch)
-                [--workspace ID]   without --task, on the Toodo chat: the workspace the lane's new task goes to; without it the workspace whose
-                                       repository names a Done repo, else LAUNCH_WORKSPACE_REQUIRED (exit 1, never the first workspace)
+  launch <key> --task ID [--title T] [--done "merged o/r#N; closed o/r#M"] [--thread REF] [--model M] [--cwd DIR]
+                --task ID   required: the Toodo task the lane works on; its brief is rendered from the task (title, description, criteria,
+                                       dependencies, workspace guidelines, contract refs) and written to briefs/<key>.md once the key is reserved;
+                                       without it LAUNCH_TASK_REQUIRED (an autopilot lane gets its reservation's task); a done task is
+                                       LAUNCH_TASK_CLOSED, a missing one LAUNCH_TASK_NOT_FOUND, an unreachable Toodo LAUNCH_TASK_UNREADABLE, bad refs
+                                       LAUNCH_TASK_REF_INVALID, a lead file the task names that does not exist LAUNCH_FILE_MISSING; a Done repo or --worktree
+                                       other than the task workspace's repository is LAUNCH_TASK_REPO_MISMATCH (not bypassed by --allow-repo-mismatch)
+                [--title T] [--done D]   override the task's title and the Done derived from its refs (done:, else pr <repo> <branch>[; closed <issue:>], else its report file)
+                [--mode ulw|mass-ulw]   override the mode (mode: ref, else judged from the task): ulw for clear, contained work; mass-ulw for wide or vague work
+                --brief, --workspace   removed: LAUNCH_BRIEF_REMOVED / LAUNCH_WORKSPACE_REMOVED (exit 1); write the work into a Toodo task instead
                 [--share-thread] [--allow-repo-mismatch]   refused when another open lane has the thread or the git checkout, or cwd's repo is not in Done
+                [--force]   start a task that waits until a future time (LAUNCH_TASK_WAITING) or is marked autopilot while autopilot.executor is on (LAUNCH_TASK_AUTOPILOT)
                 [--grant NAME]   repeatable: a named path grant from the lane's runner's runner-config.json grants table (write/read paths the sandbox opens
                                        for this lane only; the hide list still wins); an unknown name, an unsandboxed lane or an older runner refuses the launch
                 [--sandbox]   every lane runs in the sandbox (--sandbox is accepted and changes nothing): a local one in laneSandbox.command after a --check preflight, a --machine one under its runner's sandboxed profile; a missing or broken sandbox refuses the launch (SANDBOX_MISSING / SANDBOX_BROKEN / SANDBOX_UNAVAILABLE) and posts a sandbox notice (the lane's Toodo task thread, else its thread through hooks.threadReply, else the Toodo chat's default room); only Windows runners (no lane sandbox exists there) and machines opted in with runners.<label>.allowUnsandboxed run unsandboxed, with SANDBOX_SKIPPED and a sandbox notice each time
@@ -24,7 +28,8 @@ export const USAGE = `dori <command> [options]
                 [--worktree REPO [--base REMOTE/BRANCH]]   instead of --cwd: create <worktree root>/<repo name>-<key> on the placed machine, detached at the
                                        fetched base (default origin/dev, or the repo's default branch when it has no dev), from the checkout of REPO (owner/repo or name) its runner declares or detects;
                                        an existing path refuses the launch (LAUNCH_WORKTREE_EXISTS); removed again when the launch registers no lane
-  adopt  <key> --pane ID --title T --brief FILE --done "..." [--thread REF] [--cwd DIR] [--machine LABEL] [--share-thread] [--allow-repo-mismatch]   with --machine, --cwd is the remote directory
+  adopt  <key> --pane ID --task ID [--title T] [--done "..."] [--thread REF] [--cwd DIR] [--machine LABEL] [--share-thread] [--allow-repo-mismatch]   with --machine, --cwd is the remote directory;
+                                       records the task and starts it; --task is required (LAUNCH_TASK_REQUIRED), --brief removed (LAUNCH_BRIEF_REMOVED)
   hold list | hold drop <key>          the launches waiting after a HOLD (JSON), or drop one
   autopilot candidates [--tasks 12,13] [--json]
                                        lead-only, read-only: judge every planned toodo task marked for autopilot, plus --tasks
@@ -39,7 +44,8 @@ export const USAGE = `dori <command> [options]
                                        lead-only, on the owner's word: the task's attempts so far stop refusing it already-attempted,
                                        so it launches as attempt n+1 once it judges LAUNCH again (a pause and then a wait that
                                        ended do this without it); refused while an attempt runs;
-                                       warns on stderr (AUTOPILOT_REARM_NOT_PLANNED) when Toodo does not show the task planned
+                                       then judges the task: AUTOPILOT_REARM_CANDIDATE (LAUNCH) or AUTOPILOT_REARM_HELD (HOLD) on stdout,
+                                       AUTOPILOT_REARM_NOT_CANDIDATE (REFUSE, with the fix) on stderr
   autopilot pause [--reason TEXT] | autopilot resume
                                        lead-only: stop new autopilot reservations and AUTOPILOT_READY wakes until resume (running
                                        lanes go on to claim); kept in <stateDir>/autopilot-pause.json
@@ -55,17 +61,19 @@ export const USAGE = `dori <command> [options]
   claim-done <key> --evidence TEXT    inside a lane: its own key only, as a done report through its runner; the lead names any lane
   object-done <key> --reason TEXT [--reason TEXT ...]
   lane status [<key>]                  a lane's status, its last objection's reasons and its done claim (JSON); inside a lane its own (from its runner), the lead names the lane
-  lane send <key> --text TEXT          types TEXT into the lane once through its runner (local or remote) as a lead message it acks; refused while the lane shows a question prompt; prints LANE_SEND_DELIVERED, LANE_SEND_UNCONFIRMED, or LANE_SEND_REFUSED/LANE_SEND_FAILED (exit 1, nothing typed, not retried)
+  lane send <key> --text TEXT          (--text - <<'EOF' reads TEXT from stdin, backticks, quotes, $ and line breaks as written) types TEXT into the lane once through its runner (local or remote) as a lead message it acks; refused while the lane shows a question prompt; prints LANE_SEND_DELIVERED, LANE_SEND_UNCONFIRMED, or LANE_SEND_REFUSED/LANE_SEND_FAILED (exit 1, nothing typed, not retried)
   ops [list] [--lane KEY] [--all] [--json]   operation rows: open, failed and ambiguous ones; --all adds verified
   ops resolve <id> --as verified|retry  the lead's answer for an ambiguous or failed operation after checking the world by hand
-  close  <key> [--note TEXT] [--force] close now (Done signals must read back live; unpushed, uncommitted or untracked work refuses unless --force)
+  close  <key> [--note TEXT] [--force] close now (Done signals must read back live; unpushed, uncommitted or untracked work refuses unless --force;
+                                       an autopilot lane whose Toodo task is not concluded refuses CLOSE_TASK_OPEN: conclude the task first)
   close  <key> --cancelled --reason TEXT [--force]   lead-only: close a lane whose work was cancelled or whose Done can never hold;
-                                       Done signals are not checked, the lane is recorded closed as cancelled with the reason
+                                       Done signals and the task's state are not checked, the lane is recorded closed as cancelled with the reason
                                        inside a lane (DORI_LANE_KEY, or a pane its runner knows) dori takes only report, claim-done, report ack,
                                        lane status, heavy, secret names, secret env (names only), secret exec and secret run (alias host <op>) (anything else: DORI_CLI_LANE_ONLY, exit 2); lane commands of the lead need the
                                        supervisor (RUNNER_UNAVAILABLE, exit 2, while it is down)
   pause  <key> [--note TEXT]           the owner said wait: goal paused (read back), running turn stopped, no nudges; exit 3 if unconfirmed
   resume <key> [--note TEXT]           undo pause: goal resumed (read back), lane back to its earlier status; an agent that exited is relaunched
+  resume --blocker TEXT [--note TEXT]  resume every open lane whose newest report is a blocked report containing TEXT (case-insensitive): paused lanes resume, idle ones are sent the lead's message
   watch                                long-running: emits LANE_* lines every 30 s
   supervise                            own inbound/sweeps and restart a cold idle lead
   runner serve [--label LABEL] [--enroll] [--listen HOST:PORT] [--relay WSS_ORIGIN]
@@ -119,7 +127,7 @@ export const USAGE = `dori <command> [options]
   secret env                          inside a lane: lists the stored names; only the launch line (DORI_SECRET_ENV_LOAD=1) gets values, and only GH_TOKEN/GITHUB_TOKEN, as POSIX export lines
   secret exec -- <command>            inside a lane: dori secret exec -- <command> runs it with fresh secrets in the child environment and redacts its output
   secret run <op> | host <op>          inside a lane: the supervisor host runs config secretCommands.<op> (a worker runs its runner-config hostCommands.<op> itself) and prints its redacted output
-  freshness [--loop MIN]               nudge silent lanes, post their last report via hooks.threadReply
+  freshness [--loop MIN]               nudge silent lanes
   dead-panes [--loop MIN]              print DEAD_PANE <id> for stopped agent panes
   guard [--loop MIN]                   host load, memory, disk and pane-count alerts
   heavy <label> -- <command ...>       run a heavy command when a slot is free and load is low
@@ -138,30 +146,51 @@ export const USAGE = `dori <command> [options]
                                        a question or request opens a [결정]/[요청] card on the Toodo chat in the lane's task thread
   report ack <id>                      inside a lane: confirm a supervisor message to this lane by its ID (CI follow-up, done-claim notice, objection)
   inbox take [--max-bytes N] [--peek]  the lead's read path: delivered events past the take cursor as id<TAB>line, whole lines
-                                       up to N bytes (INBOX_MORE <lines> <bytes> when more wait, INBOX_EMPTY when none); writes a take receipt
-  reported <key> --text TEXT [--note TEXT]
-                                       post a finished lane's outcome (after LANE_CLOSED or CI_MERGED) to the owner in the lane's Toodo task
-                                       thread, with the lane's DORI_LANE_OUT files attached, and record the receipt (REPORTED_RECORDED);
-                                       without it the supervisor sends urgent UNREPORTED <key> after reportTimeoutMin
-  reported <key> --append TEXT [--note TEXT]
-                                       a follow-up after the report (merge result, Toodo done) as a new post in the lane's Toodo task thread
-                                       (REPORT_APPENDED; REPORT_NOT_APPENDED when the lane has no task)
+                                       up to N bytes; the last line is INBOX_MORE <lines> <bytes> take-<hex> when more wait, INBOX_END take-<hex>
+                                       when none do, INBOX_EMPTY when nothing is new (--peek: no token). Run dori confirm take-<hex> after handling
+                                       the printed events: only that writes the take receipt; an unconfirmed take is printed again by the next take.
+                                       A take (not --peek) acks the owner chat messages it prints, as dori ack does (ACKED <ref> <id> lines first)
+  confirm <token>                      skill-<hex>: this lead session read the whole dori-mode SKILL.md (the token on its last line); until then,
+                                       and again after the skill changes, send and launch are refused with SKILL_UNREAD (exit 3).
+                                       take-<hex>: the events of that inbox take were handled; publishes its take receipt
+  reported <key> --text SUBJECT --owner TEXT|none --next TEXT|none [--next-by lead|lane|auto] [--reason TEXT] [--follow-up "WHAT | WHY"]...|none [--link URL]... [--title] [--note TEXT]
+                                       post a lane's outcome to the owner in its Toodo task thread as one checked post: SUBJECT first with the
+                                       state read from the lane's records (PR, merge, task), then the conclusion, what and how as one paragraph
+                                       of sentences (from the lane's summary.md when it passes),
+                                       then the owner's and next step as plain sentences only when present; follow-ups have an intro sentence
+                                       and numbered list, and links appear on the last line
+                                       (none: nothing); a text with commands, paths, commits, event names or a deployment claim is refused
+                                       (REPORT_REFUSED, nothing posted); a duplicate fact is REPORT_DUPLICATE_FACT; a result or done claim
+                                       writes a receipt (REPORTED_RECORDED). An already written receipt is REPORTED_ALREADY_RECORDED;
+                                       a post with no receipt is REPORTED_POSTED_NO_RECEIPT. An open obligation sends urgent UNREPORTED
+                                       <key> after reportTimeoutMin; --follow-up lists up to 3 suggested follow-up tasks (none: no
+                                       suggestions; default: the lane's summary.md follow-up: lines) and prints FOLLOW_UPS_OFFERED <key> <n>
+  summary [--workspace ID] [--days N] [--json]
+                                       lead-only, read-only: one block per project of tasks in progress, in review, done in the last N days
+                                       (default 7), blocked, and the owner's open decisions; send each block as its own message
   resolved <eventId> [...] [--note TEXT] the lead's receipt that it decided a decision event (a lane question or blocked report, LANE_NOT_DONE,
                                        WAIT_*, DEAD_PANE; config resolveKinds); without it urgent UNRESOLVED <eventId> after resolveTimeoutMin;
                                        inbox take marks such lines [resolve]; a known event that opens none prints
                                        RESOLVED_NOT_NEEDED and records nothing
   decision open --question TEXT --option TEXT --option TEXT [...] --recommend N --reason TEXT --waiting TEXT
-                [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin] [--nonblocking] [--from-event EVENT_ID]
+                --kind 2fa|cost|product|secret|irreversible [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin]
+                [--nonblocking [--follow-up]] [--from-event EVENT_ID]
                                        lead-only: ask the owner one question with 2-9 numbered options, a recommendation and its
                                        reason as a Toodo card in the task's thread (else the asking Toodo thread, --thread or
                                        --lane's, else the Toodo chat's default room); with no task and neither --thread nor --lane
                                        it is refused (DECISION_REFUSED no origin) unless --no-origin says the question came from
                                        no thread;
-                                       --task defaults to the ap-<task>-<n> lane's task; --nonblocking: work goes ahead on the
-                                       recommendation; --from-event resolves that decision event (DECISION_SOURCE_RESOLVED);
+                                       --task defaults to the lane's recorded task (the ap-<task>-<n> key number for older
+                                       lanes); --nonblocking: work goes ahead on the
+                                       recommendation; --follow-up (with --nonblocking): a follow-up suggestion card the
+                                       supervisor never closes as stale (its task or lane ending); --from-event resolves that
+                                       decision event (DECISION_SOURCE_RESOLVED);
                                        --relay-to KEY: --lane KEY, and the close types --text into that lane;
+                                       --kind is required; another kind, or a question asking the owner to log in (except 2fa),
+                                       retry or run QA exits 2 DECISION_REFUSED;
                                        a bad or missing field exits 2 DECISION_REFUSED
-  decision open --request --question "<what is needed>" --reason TEXT --waiting TEXT [--secret NAME | --file PATH] [...]
+  decision open --request --question "<what is needed>" --reason TEXT --waiting TEXT
+                --kind 2fa|cost|product|secret|irreversible [--secret NAME | --file PATH] [...]
                                        lead-only: ask the owner for input only they can give (a one-time code, a file or value) as a
                                        [요청] card, answered and closed like a decision; a long-lived secret (password, API key,
                                        token) needs --secret NAME, which the owner enters in Toodo Settings > Dori > Details >
@@ -175,7 +204,9 @@ export const USAGE = `dori <command> [options]
                                        a closed one exits 2 DECISION_ALREADY_CLOSED; a lane's own question or request, or a
                                        --relay-to decision, gets --text typed into the lane (DECISION_RELAYED,
                                        DECISION_RELAY_SKIPPED, or DECISION_RELAY_RETRYING: the supervisor retries; hand it over
-                                       yourself only on DECISION_RELAY_FAILED)
+                                       yourself only on DECISION_RELAY_FAILED); pass an owner's text on stdin, never in
+                                       shell quotes: --text - <<'EOF' then the text, then EOF alone on a line (backticks,
+                                       quotes, $ and line breaks arrive as written; --owner-text - likewise, not both)
   decision list [--all] [--json]       lead-only: decisions not closed, oldest first (DECISION_NONE when none); --all adds those
                                        closed in the last 7 days
   ack REF ID [REF ID ...]              the lead's read receipt on owner messages of the Toodo chat (one REF ID pair per message);

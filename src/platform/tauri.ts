@@ -1,7 +1,7 @@
 /** The Tauri 2 desktop shell, reached through the `__TAURI_INTERNALS__` it injects. */
 import type { RemoteAccessView } from "@/lib/remote-access";
 import { deferUnsubscribe, PlatformError, type AppUpdateStatus, type DesktopServerStatus, type Platform, type Unsubscribe } from "@/platform/types";
-import { onNetworkEvents } from "@/platform/web";
+import { downloadFile, onNetworkEvents } from "@/platform/web";
 import { closeReadChatNotifications } from "@/web/chat-notifications";
 
 type TauriInternals = NonNullable<Window["__TAURI_INTERNALS__"]>;
@@ -26,12 +26,27 @@ export const TAURI_SHELL_COMMANDS = [
   "server_uninstall",
   /** `()` -> `()`: keeps the systemd user service running after logout. */
   "server_enable_linger",
-  /** `{ texts }` -> `()`: the tray menu, update notification, update-check result notifications, install confirmation, and first-close notice texts in the UI language (`open`, `checkForUpdates`, `quit`, `installUpdate`, `downloadUpdate`, `updateAvailable`, `upToDate`, `updateCheckFailed`, `installUpdatePrompt`, `installAndRestart`, `later`, `updateFailed`, `stillRunning`; `{version}` is replaced by the shell). */
+  /**
+   * `{ texts }` -> `()`: the tray menu, update notifications, update-check result notifications, and first-close notice
+   * texts in the UI language (`open`, `checkForUpdates`, `quit`, `restartToUpdate`, `downloadUpdate`,
+   * `updateAvailable`, `upToDate`, `updateCheckFailed`, `updateReady`, `updateFailed`, `stillRunning`; `{version}` is
+   * replaced by the shell).
+   */
   "shell_set_texts",
   /** `()` -> `{ version, latest: Option<String>, error: Option<String> }`: the running app version and the newest release, checked without installing. */
   "desktop_app_status",
-  /** `()` -> `()`: the tray's update check from the window; asks before installing and restarting. */
+  /**
+   * `()` -> `()`: the tray's update check from the window, without asking: downloads a newer release and returns once
+   * it is ready (`app-update-ready`) or its download failed; a deb or rpm install opens the release page instead.
+   */
   "desktop_app_update",
+  /** `()` -> `Option<String>`: the version downloaded, verified, and ready to install; null when none is ready. */
+  "desktop_app_update_ready",
+  /**
+   * `()` -> `()`: installs the ready update with no installer UI and relaunches the app; does nothing when none is
+   * ready, and a failed install drops the ready update.
+   */
+  "desktop_app_restart_to_update",
 ] as const;
 
 /** The plugin command `openUrl` uses: the shell must enable `tauri-plugin-opener`. */
@@ -39,6 +54,9 @@ export const TAURI_OPEN_URL_COMMAND = "plugin:opener|open_url";
 
 /** The event the shell sends each `toodo:` link the app is opened with in, as a list of URL strings (`desktop/src/lib.rs`). */
 export const TAURI_DEEP_LINK_EVENT = "deep-link";
+
+/** The event the shell sends with the version each time an update finished downloading and is ready to install. */
+export const TAURI_APP_UPDATE_READY_EVENT = "app-update-ready";
 
 /** The plugin command that returns the links the app was launched with (`string[] | null`), from `tauri-plugin-deep-link`. */
 export const TAURI_LAUNCH_LINKS_COMMAND = "plugin:deep-link|get_current";
@@ -100,6 +118,8 @@ export function createTauriPlatform(internals: TauriInternals): Platform {
     clearChatNotifications: closeReadChatNotifications,
     // A desktop window has no back button; it closes from its title bar or tray.
     onBackButton: () => () => {},
+    // The desktop shell has no live-updated bundle.
+    appReady: async () => {},
     exitApp: async () => {
       throw new PlatformError("unsupported", "The desktop app closes from its window or tray.");
     },
@@ -115,6 +135,7 @@ export function createTauriPlatform(internals: TauriInternals): Platform {
       throw new PlatformError("unsupported", "The desktop app has no native push notifications.");
     },
     openUrl: (url) => invoke(TAURI_OPEN_URL_COMMAND, { url }),
+    saveFile: downloadFile,
     scanQr: async () => null,
     setShellTexts: (texts) => invoke("shell_set_texts", { texts }),
     server: {
@@ -128,6 +149,9 @@ export function createTauriPlatform(internals: TauriInternals): Platform {
     appUpdate: {
       status: () => invoke<AppUpdateStatus>("desktop_app_status"),
       update: () => invoke("desktop_app_update"),
+      ready: () => invoke<string | null>("desktop_app_update_ready"),
+      onReady: (cb) => listen<string>(TAURI_APP_UPDATE_READY_EVENT, cb),
+      restart: () => invoke("desktop_app_restart_to_update"),
     },
   };
 }

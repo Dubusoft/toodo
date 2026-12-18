@@ -26,6 +26,7 @@ import {
 export const taskStatus = variants("planned", "in_progress", "in_review", "done");
 export const taskType = variants("feat", "fix", "modify", "refactor", "docs", "test", "chore", "rnd");
 export const guidelineKind = variants("rule", "memory");
+export const guidelineEffect = variants("unrated", "helped", "no_effect", "harmful");
 const checkKind = variants("manual", "url");
 const concludeOutcome = variants("not_adopted", "shipped_with");
 export const reviewPeriodKind = variants("week", "month", "quarter", "year", "custom");
@@ -68,6 +69,25 @@ const taskIds: Decoder<number[]> = untagged<number[]>(
 
 const list = <T>(item: Decoder<T>) => defaulted(vec(item), () => [] as T[]);
 const flag = defaulted(bool, () => false);
+
+const chatFormDetail = struct("ChatFormDetail", { label: required(string), text: required(string) });
+
+const chatFormItemFields = struct("ChatFormItem", {
+  id: required(string),
+  question: required(string),
+  details: list(chatFormDetail),
+  options: required(vec(string)),
+  recommend: optional(i64),
+  allow_text: flag,
+});
+
+/** A form item as `reply_in_chat` takes it, with `allow_text` in snake case. */
+const chatFormItem: Decoder<B.ChatFormItem> = (value) => {
+  const { allow_text, ...item } = chatFormItemFields(value);
+  return { ...item, allowText: allow_text };
+};
+
+const chatForm = struct("ChatForm", { title: required(string), items: required(vec(chatFormItem)) });
 
 export const listTasks = struct("ListTasks", {
   workspace_id: optional(i64),
@@ -154,6 +174,7 @@ export const updateTask = struct("UpdateTask", {
   remove_refs: optional(vec(string)),
   autopilot: optional(bool),
   criteria: optional(vec(criterionInput)),
+  criteria_reason: optional(string),
   verbose: optional(bool),
 });
 
@@ -178,6 +199,7 @@ export const addCriterion = struct("AddCriterion", {
 export const removeCriterion = struct("RemoveCriterion", {
   task_id: optional(i64),
   criterion_id: aliased(required(i64), "id"),
+  reason: optional(string),
   verbose: optional(bool),
 });
 
@@ -281,6 +303,7 @@ export const updateGuideline = struct("UpdateGuideline", {
   id: required(i64),
   kind: optional(guidelineKind),
   body: optional(string),
+  effect: optional(guidelineEffect),
 });
 
 export const removeGuideline = struct("RemoveGuideline", { id: required(i64) });
@@ -301,8 +324,13 @@ export const replyInChat = struct("ReplyInChat", {
   thread_id: optional(i64),
   actions: list(chatAction),
   changeable: defaulted(bool, () => false),
+  form: optional(chatForm),
   attachments: list(i64),
+  effect_key: optional(string),
 });
+
+/** `take_pending` and `take_deleted_chat`: the messages to take, or every pending one without `ids`. */
+export const takeChat = struct("TakeChat", { ids: optional(vec(i64)) });
 
 export const closeChatActions = struct("CloseChatActions", { id: required(i64) });
 
@@ -346,25 +374,11 @@ export const listThreads = struct("ListThreads", {
   task_id: optional(i64),
 });
 
-const threadFields = struct("CreateThread", {
+/** A title and the task whose thread it is. */
+export const createThread = struct("CreateThread", {
   title: required(string),
-  task_id: optional(i64),
-  sticky_note_id: optional(i64),
+  task_id: required(i64),
 });
-
-/** A title and exactly one of `task_id`, for the thread a task follows, and
- * `sticky_note_id`, for a thread that asks the owner about a taken sticky note. */
-export const createThread: Decoder<
-  | { title: string; task_id: number; sticky_note_id: null }
-  | { title: string; task_id: null; sticky_note_id: number }
-> = (value) => {
-  const read = threadFields(value);
-  if (read.task_id !== null && read.sticky_note_id === null) return { title: read.title, task_id: read.task_id, sticky_note_id: null };
-  if (read.task_id === null && read.sticky_note_id !== null) return { title: read.title, task_id: null, sticky_note_id: read.sticky_note_id };
-  throw new ArgumentError(
-    `send exactly one of task_id and sticky_note_id: create_thread {"task_id": 3, "title": "..."} opens the thread of task 3, and create_thread {"sticky_note_id": 5, "title": "..."} opens one to ask about sticky note 5`,
-  );
-};
 
 export const listStickyNotes = struct("ListStickyNotes", {
   open: defaulted(bool, () => true),
@@ -374,7 +388,8 @@ export const listStickyNotes = struct("ListStickyNotes", {
 
 const stickyNoteRef = struct("GetStickyNote", { id: optional(i64), thread_id: optional(i64) });
 
-/** Exactly one of `id`, the note's, and `thread_id`, the thread that asks about it. */
+/** Exactly one of `id`, the note's, and `thread_id`, a thread it was asked about in before
+ * questions moved to the board. */
 export const getStickyNote: Decoder<{ id: number; thread_id: null } | { id: null; thread_id: number }> = (value) => {
   const read = stickyNoteRef(value);
   if (read.id !== null && read.thread_id === null) return { id: read.id, thread_id: null };
@@ -383,6 +398,11 @@ export const getStickyNote: Decoder<{ id: number; thread_id: null } | { id: null
     `send exactly one of id and thread_id: get_sticky_note {"id": 5} reads sticky note 5, and get_sticky_note {"thread_id": 9} the note asked about in thread 9`,
   );
 };
+
+export const askStickyNote = struct("AskStickyNote", {
+  id: required(i64),
+  question: required(string),
+});
 
 export const closeStickyNote = struct("CloseStickyNote", {
   id: required(i64),
@@ -398,4 +418,7 @@ export const updateThread = struct("UpdateThread", {
   unlink_task: flag,
   awaiting: defaulted<boolean | undefined>(bool, () => undefined),
   question: optional(string),
+  status_line: optional(string),
+  status_source: optional(string),
+  status_version: optional(i64),
 });

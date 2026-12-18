@@ -258,7 +258,8 @@ Layout:
   the relay alone: no tunnel or connector runs on the machine. `host/src/relay/` is the uplink to `relay.toodo.dev` (`docs/relay.md`):
   while remote access is on it keeps the host's relay key in `relay-identity.json`, proves it
   and the toodo.dev link to the relay, and answers each end-to-end session by forwarding its
-  requests to the core's remote port on loopback (`uplink.ts`); `probe.ts` measures a session
+  requests to the core's remote port on loopback (`uplink.ts`), serves the same sessions straight to loopback and LAN
+  peers on `TOODO_DIRECT` (`direct.ts`); `probe.ts` measures a session
   through the relay.
   `src/lib/relay/` is the protocol it, the relay, and clients share: the wire format
   (`wire.ts`), the Noise NX handshake on @noble (`noise.ts`), and sessions (`session.ts`).
@@ -277,6 +278,10 @@ Layout:
   Cloudflare Worker that serves the web app built with
   `VITE_TOODO_RELAY`, which reaches the host named by its `#host=` link through the relay
   (`src/web/server.ts`, `docs/relay.md`); see `app/README.md`.
+- `app/updates/`: `toodo-app-updates`, a Cloudflare Worker routed at `app.toodo.dev/mobile-updates/*` that
+  answers the mobile app's live-update check (`@capgo/capacitor-updater`, no Capgo cloud) and serves the
+  signed bundles of `app/updates/dist/`, which the `Release` workflow's `mobile-bundle` job writes with
+  `scripts/mobile-bundle.mjs` on every push to `main`.
 - `relay/`: the relay at `relay.toodo.dev`, a Cloudflare Worker with one Durable Object
   per host that carries end-to-end encrypted sessions between clients and a host's uplink
   under Toodo's relay protocol (`docs/relay.md`); see `relay/README.md`.
@@ -319,13 +324,13 @@ Run from the repository root unless noted. Package manager is npm.
   build:web+sync` (`build:shell`, then `cap sync`); open with `npx cap open ios` or
   `npx cap open android` in `mobile/`. The UI is always the bundled `dist-web` (no
   `server.url`). Android handles App Links of `app.toodo.dev` and `dev.toodo.dev`
-  (`app/.well-known/assetlinks.json`) and provides `ToodoSecureStorage`, `ToodoPushKey`, and `BarcodeScanner`
+  (`app/.well-known/assetlinks.json`) and provides `ToodoSecureStorage`, `ToodoPushKey`, `ToodoFiles`, and `BarcodeScanner`
   as local plugins; a release build is signed from the `TOODO_ANDROID_KEYSTORE_FILE`,
   `TOODO_ANDROID_KEYSTORE_PASSWORD`, `TOODO_ANDROID_KEY_ALIAS`, and `TOODO_ANDROID_KEY_PASSWORD`
   environment. The `Android` workflow (`.github/workflows/android.yml`) builds the signed AAB from the
-  `ANDROID_UPLOAD_*` secrets and, on a push to `dev` once the `PLAY_UPLOAD` variable is `true`, uploads it to
-  Play's internal testing track (`PLAY_RELEASE_STATUS`, default `completed`); the first AAB is uploaded by hand
-  in Play Console. iOS push needs APNs signing for the app and its `NotificationService`
+  `ANDROID_UPLOAD_*` secrets and, on a push to `main` (not `dev`) once the `PLAY_UPLOAD` variable is `true`,
+  uploads it to Play's internal testing track (`PLAY_RELEASE_STATUS`, default `completed`); the first AAB is
+  uploaded by hand in Play Console. iOS push needs APNs signing for the app and its `NotificationService`
   extension, which share a keychain group (`docs/push-gateway.md`, The iOS App); Android push
   opens envelopes in `ToodoMessagingService` with the key `ToodoPushKey` creates (`docs/push-gateway.md`,
   The Android App) and needs `google-services.json`, supplied later. See `docs/architecture.md`, Native shells.

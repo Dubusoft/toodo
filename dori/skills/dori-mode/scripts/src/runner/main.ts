@@ -3,15 +3,18 @@ import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { laneCliMain } from "./lane-cli.ts";
 import { type LaneSighting, pruneCommandRecords, resolveInterrupted } from "./durability.ts";
-import { REVIEW_PROFILE, RunnerLanes, type LaneRecord } from "./lanes.ts";
+import { laneActivityPass, laneSendRpc, REVIEW_PROFILE, RunnerLanes, type LaneRecord } from "./lanes.ts";
+import { sendMessageId } from "./omo-send.ts";
 import { browserWindowCheck } from "./browser-window.ts";
 import { connectLaneSocket, LANE_SOCKET_DIR, laneSocketPath, type LaneSocketLanes, serveLaneSocket } from "./lane-socket.ts";
 import { laneRepoOf, maskStoreSecrets, ruleMatches, secretGranter } from "./secret-grant.ts";
 import { hostCommandRouter, remoteSecretGranter, remoteSecretRunner, remoteToodoReader } from "./remote-secrets.ts";
 import { ToodoClient } from "../toodo-client.ts";
-import { laneToodoReader } from "../toodo-lane-read.ts";
+import { laneToodoReader, registryTaskOf } from "../toodo-lane-read.ts";
+import { Registry } from "../registry.ts";
 import { builtInTunables } from "../tunables.ts";
 import { secretCommandRunner } from "./secret-run.ts";
+import { SECRET_AUDIT_FILE, secretAuditFile } from "./secret-audit.ts";
 import { SecretStore } from "../secret-store.ts";
 import { addKnownSecrets, replaceKnownSecrets } from "../redact.ts";
 import { laneGitEffect } from "./lane-git.ts";
@@ -21,6 +24,7 @@ import { policyReloader } from "./policy-reload.ts";
 import { watchConfigFiles } from "../config-watch.ts";
 import { workspaceReport, type WorkspaceReport } from "./workspaces.ts";
 import { queryDispatcher } from "./queries.ts";
+import { OmoWatch } from "./omo-watch.ts";
 import { checkLaneFilesBody } from "../lane-file-contract.ts";
 import { ensureRunnerSubdir, RUNNER_PATHS } from "./fs-safety.ts";
 import { connectUnix as connectLane, listenUnix } from "./unix-transport.ts";
@@ -118,15 +122,21 @@ export const runnerEffects = (deps: {
   "lane.close": async (command) => deps.lanes.close(command.body.key),
   "lane.send": async (command) => deps.lanes.send(command.body.key, command.body.text, command.body.verify, {
     ...(command.body.mode ? { mode: command.body.mode } : {}), ...(command.body.refuseWhileAsking !== undefined ? { refuseWhileAsking: command.body.refuseWhileAsking } : {}),
+    ...(command.body.rpcOnly ? { rpcOnly: true } : {}),
+    messageId: sendMessageId(command.body.cmdId),
+  }),
+  "lane.answer": async (command) => deps.lanes.answer(command.body.key, {
+    ...(command.body.question !== undefined ? { question: command.body.question } : {}),
+    ...(command.body.option !== undefined ? { option: command.body.option } : {}), ...(command.body.text !== undefined ? { text: command.body.text } : {}),
   }),
   "lane.pause": async (command) => deps.lanes.pause(command.body.key, command.body.step),
-  "lane.resume": async (command) => deps.lanes.resume(command.body.key),
+  "lane.resume": async (command) => deps.lanes.resume(command.body.key, command.body.cmdId),
   "lane.notify": async (command) => deps.lanes.notify(command.body),
   "lane.attach": async (command) => deps.lanes.attach(command.body),
   "lane.git": async (command) => laneGitEffect(deps.run, command.body, deps.worktreeRoot?.()),
   "lane.recover": async (command) => {
     if (command.body.files) checkLaneFilesBody(command.body.key, command.body);
-    return deps.lanes.recover(command.body.key, command.body.session, command.body.briefText, command.body.files);
+    return deps.lanes.recover(command.body.key, command.body.session, command.body.briefText, command.body.files, command.body.conversation);
   },
   "lane.observe": async (command) => deps.lanes.observe(command.body.key),
   "wait.check": waitCheckEffect({ run: deps.run, publish: effectPublish }),
@@ -280,7 +290,7 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
     // runner-config sets `browser` to false runs no BrowserSkill window check.
     const browserCheck = effectiveBrowser(policy) ? browserWindowCheck(platform.os, { run, clock: realClock, log }) : undefined;
     const runnerLanes = new RunnerLanes({
-      runnerDir, run, clock: realClock, policy, publish, remote,
+      runnerDir, run, clock: realClock, policy, publish, remote, sendRpc: laneSendRpc(process.env),
       laneSandboxRoot: cleanupPaths(process.platform, process.env, homedir()).laneSandbox,
       ...(winSample ? { procs: hostProcs } : {}), ...(browserCheck ? { browserCheck } : {}),
     });
@@ -316,7 +326,9 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
       }),
     });
     // Read-only q.* control frames: answered on this host, never queued or recorded.
+    const omoWatch = new OmoWatch();
     const onQuery = queryDispatcher({
+      omoWatch,
       files: (key) => runnerLanes.reportFiles(key),
       run, clock: realClock, policy, log, dataPath, os: process.platform, toolJobs, omoConfig,
       lane: (key) => {
@@ -425,6 +437,8 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
     ensureRunnerSubdir(runnerDir, RUNNER_PATHS.lanes);
     ensureRunnerSubdir(join(runnerDir, RUNNER_PATHS.sock), LANE_SOCKET_DIR);
     const laneListeners = [listenUnix(laneSocketPath(runnerDir))];
+    // Every lane secret use, allowed or refused, on both runner modes: `logs/secret-audit.jsonl`, never a value.
+    const audit = secretAuditFile(join(ensureRunnerSubdir(runnerDir, RUNNER_PATHS.logs), SECRET_AUDIT_FILE), { now: realClock.now, log });
     // The local runner hands out store secrets itself; a remote one asks the supervisor over the authenticated link.
     let laneSocketLanes: LaneSocketLanes = runnerLanes;
     if (remote) {
@@ -459,6 +473,7 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
         }),
         // A lane's Toodo read goes to the supervisor (toodo.read over the link), which holds the token and decides the scope.
         toodoRead: remoteToodoReader({ client: linked }),
+        audit,
       };
     } else {
       const secretStore = new SecretStore({ log });
@@ -476,7 +491,13 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
         secretRun: (key, op) => runOp(key, op),
         secrets: secretGranter({ store: secretStore, onGranted: addKnownSecrets }),
         // The local runner is on the supervisor host: it reads Toodo itself with the supervisor's token.
-        toodoRead: laneToodoReader({ client: () => new ToodoClient(builtInTunables().toodoEvents), log }),
+        // A lane's task comes from the supervisor's lane registry on this same host.
+        toodoRead: laneToodoReader({
+          client: () => new ToodoClient(builtInTunables().toodoEvents),
+          taskOf: async (key) => registryTaskOf(new Registry((await loadConfig()).stateDir))(key),
+          log,
+        }),
+        audit,
       };
       // Store values are masked in this runner's output from the start, not only once a lane asked for them.
       void maskStoreSecrets(secretStore, replaceKnownSecrets, log);
@@ -501,6 +522,12 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
       log,
     });
     const stopConfigWatch = watchConfigFiles(remote ? [join(runnerDir, POLICY_FILE)] : [join(runnerDir, POLICY_FILE), configPath()], reloadPolicy, { log });
+    const activity = laneActivityPass({
+      watch: omoWatch, client, lanes: runnerLanes, now: realClock.now, signal: controller.signal,
+    });
+    const stopActivity = realEvery(2_000, () => {
+      void activity().catch((e: unknown) => { log(`RUNNER_ACTIVITY_FAILED ${e instanceof Error ? e.message : String(e)}`); });
+    });
     try {
       await serveRunner({
         client, latest: tracked.latest, clock: realClock, every: realEvery, heartbeatMs: HEARTBEAT_MS,
@@ -509,6 +536,9 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
         watch: (onChange) => watchHcEvents({ spawn: spawnHcEvents, now: realClock.now, sleep: realClock.sleep, every: realEvery, log }, onChange),
       }, controller.signal);
     } finally {
+      stopActivity();
+      controller.abort();
+      omoWatch.close();
       stopConfigWatch();
       stopRescan();
       clearTimeout(reposDebounce);

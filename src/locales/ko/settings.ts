@@ -45,6 +45,7 @@ export const settings: Partial<Messages["settings"]> = {
     latestBuild: "앱이 최신 버전입니다.",
     notChecked: "아직 확인하지 않았습니다.",
     newVersion: (version: string) => `앱 ${version} 업데이트가 나왔습니다`,
+    ready: (version: string) => `앱 ${version} 업데이트를 설치할 준비가 되었습니다`,
     update: "앱 업데이트",
     checkInStore: "앱 업데이트는 스토어에서 확인하세요.",
     storeHow: {
@@ -154,6 +155,10 @@ export const settings: Partial<Messages["settings"]> = {
         description: "리드 메모리가 커질 수 있는 한도입니다. humanMaxKb(15), systemMaxTokens(30000), triggerPct(80, 넘으면 리드를 바로 깨움).",
       },
       autoReport: { label: "완료 보고", description: "레인이 끝났을 때 누가 알려 주는지 정합니다." },
+      nudgeWorking: {
+        label: "작업 중인 레인 재촉",
+        description: "보고 없이 계속 작업만 하는 레인에 재촉을 보낼지 정합니다. rpc는 레인 터미널에 입력하지 않고 보내고, off는 보내지 않습니다.",
+      },
       reportQuietLanes: {
         label: "스스로 보고하는 레인",
         description: "결과를 직접 올리는 레인의 이름 패턴입니다(*는 아무 글자와 일치). 이 레인의 완료는 따로 올리거나 리드가 보고하지 않고 보고된 것으로 기록합니다.",
@@ -649,9 +654,19 @@ export const settings: Partial<Messages["settings"]> = {
     back: "돌아가기",
     accounts: "AI 로그인",
     accountsOf: (machine: string) => `${machine}의 AI 프로바이더 로그인`,
-    noneSignedIn: "이 컴퓨터에는 로그인한 AI 계정이 아직 없습니다. 하나 이상 로그인해야 에이전트가 일할 수 있습니다.",
-    allProviders: (count: number) => `전체 AI 프로바이더 (${count})`,
-    otherProvidersOf: (machine: string) => `${machine}의 다른 프로바이더`,
+    noneSignedIn:
+      "이 컴퓨터에는 로그인한 AI 계정이 아직 없어 에이전트가 여기서 일할 수 없습니다. Claude Pro/Max나 ChatGPT Plus/Pro처럼 이미 쓰는 구독으로 로그인하세요.",
+    signInMenu: {
+      button: "로그인",
+      label: (machine: string) => `${machine}에서 AI 프로바이더 로그인`,
+      signIns: "계정으로 로그인",
+      apiKeys: "API 키 입력",
+      keyReplacesOAuth: "이 프로바이더의 로그인을 대신합니다(먼저 백업합니다).",
+      blocked: {
+        "device-code-hidden": "그 컴퓨터에서 로그인하세요. 입력할 코드가 여기로 오지 않습니다.",
+        "browser-only": "그 컴퓨터에서 로그인하세요. 그 컴퓨터의 브라우저로만 돌아옵니다.",
+      },
+    },
     authTypes: { oauth: "로그인", api_key: "API 키" },
     signedIn: (accounts: number | null) => (accounts !== null && accounts > 1 ? `로그인됨 (계정 ${accounts}개)` : "로그인됨"),
     fromEnvironment: (name: string | null) => (name ? `${name}로 설정됨` : "환경 변수로 설정됨"),
@@ -663,6 +678,8 @@ export const settings: Partial<Messages["settings"]> = {
     signInAgain: (provider: string) => `${provider} 다시 로그인`,
     enterKey: (provider: string) => `${provider} API 키 입력`,
     replaceKey: (provider: string) => `${provider} API 키 바꾸기`,
+    continueSignIn: (provider: string) => `${provider} 로그인 이어서 하기`,
+    actions: { signIn: "로그인", signInAgain: "다시 로그인", enterKey: "키 입력", replaceKey: "키 바꾸기", continueSignIn: "로그인 이어서 하기" },
     keyReplacesOAuth: "프로바이더마다 한 가지 로그인만 둡니다. 키를 넣으면 이 프로바이더의 로그인을 대신합니다(먼저 백업합니다).",
     blocked: {
       "device-code-hidden":
@@ -680,6 +697,7 @@ export const settings: Partial<Messages["settings"]> = {
     jobOn: (machine: string) => `${machine}에서`,
     jobStates: { running: "실행 중", succeeded: "완료", failed: "실패", cancelled: "중지됨" },
     jobLog: (title: string) => `${title} 로그`,
+    showLog: "로그",
     stop: "중지",
     exitCode: (code: number) => `종료 코드 ${code}`,
     nowVersion: (tool: string, version: string) => `${tool}이(가) 이제 ${version}입니다.`,

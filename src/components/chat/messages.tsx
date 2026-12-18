@@ -1,5 +1,5 @@
 import { memo, Suspense, useEffect, useId, useState, type ReactNode, type Ref } from "react";
-import { Download, Lock, Paperclip } from "lucide-react";
+import { CircleCheck, Download, Lock, MessageCircleQuestion, Paperclip } from "lucide-react";
 import { Avatar } from "@astryxdesign/core/Avatar";
 import { Carousel } from "@astryxdesign/core/Carousel";
 import { useLightbox } from "@astryxdesign/core/Lightbox";
@@ -14,6 +14,7 @@ import {
 import { Button, IconButton } from "@/components/button";
 import { isMarkdown, MarkdownAttachmentViewer } from "@/components/markdown-viewer";
 import { downloadLogged, formatSize } from "@/components/chat/attachments";
+import { FormCard, FormContent } from "@/components/chat/form-dialog";
 import { MessageMenu, useMessageMenu } from "@/components/chat/message-menu";
 import { Markdown } from "@/components/task-common";
 import { PlainTaskText } from "@/components/task-links";
@@ -21,8 +22,10 @@ import { TypingDots } from "@/components/typing-dots";
 import doriAvatar from "@/web/dori-avatar.png";
 import {
   events,
+  type ChatActivity,
   type ChatAgent,
   type ChatAttachment,
+  type ChatFormState,
   type ChatMessage,
   type ChatMessageId,
   type ChatPlace,
@@ -31,9 +34,10 @@ import {
 } from "@/lib/bindings";
 import { discardChatMessage, retryChatMessage, samePlace, type OutboxMessage } from "@/lib/chat-outbox";
 import { randomId } from "@/lib/random-id";
-import { useChatAttachmentUrls, useChooseChatAction } from "@/lib/queries";
+import { useChatAttachmentUrls, useChooseChatAction, useSaveChatFormDraft, useSubmitChatForm } from "@/lib/queries";
 import { fill, useI18n, useMessages } from "@/lib/i18n";
 import { formatFull, formatMessageTime } from "@/lib/timeline";
+import { toneText } from "@/lib/status-styles";
 import { en, type Messages } from "@/locales/en";
 import { cn } from "@/lib/utils";
 
@@ -79,6 +83,32 @@ export function OutboxNote({ message, refresh }: { message: OutboxMessage; refre
   );
 }
 
+/**
+ * A message the person sent that the outbox holds until the server stores it: sending, then, once sending it failed,
+ * waiting for the server or refused, with what its note offers (`OutboxNote`). `refresh` reloads the chat.
+ */
+export function OutgoingMessage({ message, refresh }: { message: OutboxMessage; refresh: () => Promise<unknown> }) {
+  return (
+    <Message sender="user">
+      <ChatMessageBubble
+        metadata={
+          <ChatMessageMetadata
+            status={message.refused !== null ? "error" : "sending"}
+            footer={
+              message.refused !== null || message.waiting ? <OutboxNote message={message} refresh={refresh} /> : undefined
+            }
+          />
+        }
+      >
+        <span className="whitespace-pre-wrap break-words-keep">{message.body}</span>
+        {message.attachments.length > 0 && (
+          <p className="text-xs opacity-80">{message.attachments.map((attachment) => attachment.name).join(", ")}</p>
+        )}
+      </ChatMessageBubble>
+    </Message>
+  );
+}
+
 /** The images the server sends inline, which the chat shows in place. */
 export const inlineImages = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
@@ -108,13 +138,36 @@ const menuRow = "group/message [-webkit-touch-callout:none] [@media(hover:none)]
 const highlightable =
   "rounded-lg data-highlighted:bg-(--color-accent-muted) data-highlighted:ring-6 data-highlighted:ring-(color:--color-accent-muted) motion-safe:transition-[background-color,box-shadow] motion-safe:duration-(--duration-medium) motion-safe:ease-(--ease-standard)";
 
+/** Whether `touch` left the screen over `element`, rather than off it after a drag. */
+function liftedOn(element: Element, touch: { clientX: number; clientY: number } | undefined): boolean {
+  const box = element.getBoundingClientRect();
+  return (
+    touch !== undefined &&
+    touch.clientX >= box.left &&
+    touch.clientX <= box.right &&
+    touch.clientY >= box.top &&
+    touch.clientY <= box.bottom
+  );
+}
+
 /** What the viewer shows under a photo: its name and a download of the file. */
 function PhotoCaption({ photo }: { photo: ChatAttachment }) {
   const m = useMessages();
   return (
     <span className="flex flex-wrap items-baseline gap-x-3">
       <span className="min-w-0 break-all">{photo.name}</span>
-      <button type="button" className="underline underline-offset-2" onClick={() => downloadLogged(photo)}>
+      <button
+        type="button"
+        className="underline underline-offset-2"
+        onClick={() => downloadLogged(photo)}
+        // The viewer takes a finger's tap anywhere on it for its own and swallows the click the lift would bring, so a
+        // lift on the button that lost its click downloads here.
+        onTouchEnd={(event) => {
+          if (event.nativeEvent.defaultPrevented && liftedOn(event.currentTarget, event.changedTouches[0])) {
+            downloadLogged(photo);
+          }
+        }}
+      >
         {m.chat.downloadPhoto(formatSize(photo.size))}
       </button>
     </span>
@@ -202,22 +255,30 @@ function Files({ files }: { files: readonly ChatAttachment[] }) {
 
 /**
  * A message's bubbles: its content and other files in one, then its images in a bubble of their
- * own, with the message's metadata under the last.
+ * own, with the message's metadata under the last. Each is the sender's filled bubble or, with `ghost`, a ghost one the
+ * message column wide, as a lane's conversation draws its agent's text, and takes `className`.
  */
 function Bubbles({
   content,
   attachments,
   metadata,
   firstRef,
+  ghost,
+  className,
 }: {
   content: ReactNode;
   attachments: readonly ChatAttachment[];
   metadata: ReactNode;
   /** The first bubble's element. */
   firstRef?: Ref<HTMLDivElement>;
+  /** Draws each bubble as a ghost the message column wide instead of the sender's filled bubble. */
+  ghost?: boolean;
+  /** Classes each bubble takes. */
+  className?: string;
 }) {
   const photos = attachments.filter(isImage);
   const files = attachments.filter((attachment) => !isImage(attachment));
+  const look = { variant: ghost ? "ghost" : undefined, width: ghost ? "100%" : undefined, className } as const;
   const text = (
     <>
       {content}
@@ -226,7 +287,7 @@ function Bubbles({
   );
   if (photos.length === 0)
     return (
-      <ChatMessageBubble ref={firstRef} metadata={metadata}>
+      <ChatMessageBubble ref={firstRef} metadata={metadata} {...look}>
         {text}
       </ChatMessageBubble>
     );
@@ -234,11 +295,16 @@ function Bubbles({
   return (
     <>
       {hasText && (
-        <ChatMessageBubble ref={firstRef} group="first">
+        <ChatMessageBubble ref={firstRef} group="first" {...look}>
           {text}
         </ChatMessageBubble>
       )}
-      <ChatMessageBubble ref={hasText ? undefined : firstRef} group={hasText ? "last" : undefined} metadata={metadata}>
+      <ChatMessageBubble
+        ref={hasText ? undefined : firstRef}
+        group={hasText ? "last" : undefined}
+        metadata={metadata}
+        {...look}
+      >
         <Photos photos={photos} />
       </ChatMessageBubble>
     </>
@@ -248,9 +314,11 @@ function Bubbles({
 /**
  * The choices the agent offers under its message. Choosing one closes the others, unless the agent made the
  * message changeable: then another may be chosen in its place until the agent closes the actions, once it has
- * applied the choice, and each change is listed under the buttons.
+ * applied the choice, and each change is listed under the buttons. In a lane's conversation (`inLane`), a choice the
+ * agent marks primary shows as the others do until it is chosen, as the options of the prompt a lane waits on do, so
+ * that among the lane's quiet rows only the owner's choice stands out.
  */
-function Actions({ message }: { message: ChatMessage }) {
+function Actions({ message, inLane }: { message: ChatMessage; inLane?: boolean }) {
   const m = useMessages();
   const choose = useChooseChatAction();
   const historyId = useId();
@@ -279,7 +347,7 @@ function Actions({ message }: { message: ChatMessage }) {
                   ? "ghost"
                   : chosen !== null
                     ? "secondary"
-                    : action.style === "primary"
+                    : action.style === "primary" && !inLane
                       ? "primary"
                       : action.style === "danger"
                         ? "destructive"
@@ -336,13 +404,43 @@ function AgentAvatar({ agent }: { agent: ChatAgent }) {
 }
 
 /**
- * The agent writing a reply: bouncing dots in a bubble beside its avatar.
+ * The agent writing a reply: bouncing dots in a bubble beside its avatar, over one line that says what the agent is
+ * doing (`activity`), with the step it is on when it named one, or that it is typing when nobody said. A line longer
+ * than the bubble's room ends in an ellipsis rather than wrapping.
  */
-export function TypingMessage({ agent, bubbleRef }: { agent: ChatAgent; bubbleRef: Ref<HTMLDivElement> }) {
+export function TypingMessage({
+  agent,
+  activity,
+  bubbleRef,
+}: {
+  agent: ChatAgent;
+  activity: ChatActivity | null;
+  bubbleRef: Ref<HTMLDivElement>;
+}) {
   const m = useMessages();
+  const line =
+    activity === null
+      ? m.chat.typing
+      : activity.step === null
+        ? m.chat.activity[activity.doing]
+        : m.chat.activityStep(m.chat.activity[activity.doing], activity.step);
   return (
     <Message sender="assistant" avatar={<AgentAvatar agent={agent} />}>
-      <ChatMessageBubble ref={bubbleRef} metadata={<ChatMessageMetadata footer={m.chat.typing} />}>
+      <ChatMessageBubble
+        ref={bubbleRef}
+        metadata={
+          <ChatMessageMetadata
+            footer={
+              // Astryx sizes the metadata to its content, which would take a line of text in one piece past the
+              // bubble's column; the grid's minmax(0, 1fr) track asks no width of its own, so the line gets at most
+              // the column's and ends in an ellipsis there.
+              <span className="grid grid-cols-1">
+                <span className="truncate">{line}</span>
+              </span>
+            }
+          />
+        }
+      >
         <span role="status" aria-label={m.chat.agentWriting(agent.name)} className="flex h-5 items-center gap-1">
           <TypingDots className="size-1.5" />
         </span>
@@ -352,23 +450,45 @@ export function TypingMessage({ agent, bubbleRef }: { agent: ChatAgent; bubbleRe
 }
 
 /**
- * A message the person sent, with a menu to copy it or a link to it, and to delete it unless it records a choice,
- * which stays as the agent's message shows it chosen. The menu opens from its "More" button, a right-click, or a
- * long-press.
+ * A message the person sent, with a menu to copy it or a link to it, and to delete it unless it records a choice or a
+ * form's answers, which stay as the agent's message shows them. The menu opens from its "More" button, a right-click,
+ * or a long-press. In a lane's conversation (`inLane`), a choice is no bubble but one muted line on the agent's side,
+ * as the lane draws its agent's tool calls, and the person's other answers take the muted bubble of their messages to
+ * the lane.
  */
 function UserMessage({
   message,
   highlighted,
+  inLane,
   onShowTask,
   onDelete,
 }: {
   message: ChatMessage;
   highlighted: boolean;
+  inLane?: boolean;
   onShowTask?: (id: TaskId) => void;
-  onDelete: (message: ChatMessage) => void;
+  onDelete?: (message: ChatMessage) => void;
 }) {
   const m = useMessages();
   const menu = useMessageMenu();
+  if (inLane && message.choiceOf !== null) {
+    return (
+      <Message sender="assistant" data-message-id={message.id}>
+        <ChatMessageBubble variant="ghost" width="100%">
+          {/* The classes of a tool call's row in the lane (`toolHeader` in lane-conversation.tsx). */}
+          <p className="-mx-2 flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground">
+            <CircleCheck aria-hidden className="size-3.5 shrink-0" />
+            <span className="min-w-0 break-words-keep">
+              {fill(m.chat.chose, { choice: <strong>{message.body}</strong> })}
+            </span>
+            <span className="shrink-0 whitespace-nowrap tabular-nums">
+              <Time at={message.at} />
+            </span>
+          </p>
+        </ChatMessageBubble>
+      </Message>
+    );
+  }
   const { status, note } = receipt(message, m);
   const metadata = (
     <ChatMessageMetadata
@@ -378,7 +498,7 @@ function UserMessage({
     />
   );
   const text = copyText(message);
-  const deletable = message.choiceOf === null;
+  const deletable = message.choiceOf === null && message.formOf === null;
   return (
     <Message
       sender="user"
@@ -389,7 +509,7 @@ function UserMessage({
     >
       <Bubbles
         content={
-          !deletable ? (
+          message.choiceOf !== null ? (
             <span className="whitespace-pre-wrap break-words-keep">
               {fill(m.chat.chose, { choice: <strong>{message.body}</strong> })}
             </span>
@@ -400,6 +520,8 @@ function UserMessage({
           )
         }
         attachments={message.attachments}
+        // In a lane's conversation, the muted bubble of the owner's messages to the lane rather than the chat's tint.
+        className={inLane ? "bg-muted" : undefined}
         metadata={
           <span className="flex items-center justify-end gap-1">
             <MessageMenu message={message} text={text} menu={menu} onDelete={deletable ? onDelete : undefined} />
@@ -411,25 +533,66 @@ function UserMessage({
   );
 }
 
-/** A message of the agent, with a menu to copy it or a link to it, opened as the person's own messages' is. */
+/**
+ * A form in a lane's conversation: the form's content inline (`FormContent`), which saves its draft and submits its
+ * answers itself.
+ */
+function LaneForm({ message, state }: { message: ChatMessage; state: ChatFormState }) {
+  const save = useSaveChatFormDraft();
+  const submit = useSubmitChatForm();
+  return <FormContent message={message} state={state} save={save} submit={submit} />;
+}
+
+/**
+ * A message of the agent, with a menu to copy it or a link to it, opened as the person's own messages' is. A message
+ * with a form shows the form's card in place of its text and choices. In a lane's conversation (`inLane`), where it is
+ * a card of the task's thread among the lane's quiet rows, its bubbles are ghosts the column wide, as the lane draws
+ * its agent's text, under a line in the attention tone that names it a decision, or with a form a request, as the
+ * prompt a lane waits on is headed. There a form shows its content inline (`LaneForm`) rather than its card, and a
+ * card the lane shows its own way (`cardContent`), as Dori's decision, shows that in place of its text and choices.
+ */
 function AgentMessage({
   message,
   agent,
   highlighted,
   growReply,
+  inLane,
+  cardContent,
   onShowTask,
 }: {
   message: ChatMessage;
-  agent: ChatAgent;
+  agent: ChatAgent | null;
   highlighted: boolean;
   growReply?: Ref<HTMLDivElement>;
+  inLane?: boolean;
+  cardContent?: (message: ChatMessage) => ReactNode;
   onShowTask?: (id: TaskId) => void;
 }) {
+  const m = useMessages();
   const menu = useMessageMenu();
+  const text =
+    (message.body === "" || photosAlone(message)) && message.actions.length === 0 ? null : (
+      <>
+        {!photosAlone(message) && (
+          <Suspense fallback={<span className="whitespace-pre-wrap break-words-keep">{message.body}</span>}>
+            <Markdown source={message.body} className="text-inherit" onShowTask={onShowTask} />
+          </Suspense>
+        )}
+        <Actions message={message} inLane={inLane} />
+      </>
+    );
+  const content =
+    message.form === null ? (
+      (cardContent?.(message) ?? text)
+    ) : inLane ? (
+      <LaneForm message={message} state={message.form} />
+    ) : (
+      <FormCard message={message} state={message.form} />
+    );
   return (
     <Message
       sender="assistant"
-      avatar={<AgentAvatar agent={agent} />}
+      avatar={agent === null ? undefined : <AgentAvatar agent={agent} />}
       data-message-id={message.id}
       data-highlighted={highlighted || undefined}
       className={cn(menuRow, highlightable)}
@@ -437,15 +600,17 @@ function AgentMessage({
     >
       <Bubbles
         content={
-          (message.body === "" || photosAlone(message)) && message.actions.length === 0 ? null : (
+          inLane ? (
             <>
-              {!photosAlone(message) && (
-                <Suspense fallback={<span className="whitespace-pre-wrap break-words-keep">{message.body}</span>}>
-                  <Markdown source={message.body} className="text-inherit" onShowTask={onShowTask} />
-                </Suspense>
-              )}
-              <Actions message={message} />
+              <p className={cn("flex items-center gap-1.5 text-xs font-medium", toneText.attention)}>
+                <MessageCircleQuestion aria-hidden className="size-3.5 shrink-0" />
+                {/* A card with neither buttons nor a form is Dori's request, which takes only words. */}
+                {message.form !== null || message.actions.length === 0 ? m.chat.laneRequest : m.chat.laneDecision}
+              </p>
+              {content}
             </>
+          ) : (
+            content
           )
         }
         attachments={message.attachments}
@@ -456,6 +621,7 @@ function AgentMessage({
           </span>
         }
         firstRef={growReply}
+        ghost={inLane}
       />
     </Message>
   );
@@ -464,24 +630,42 @@ function AgentMessage({
 /**
  * One message. It is memoized, so a render of the conversation that changes nothing of this message,
  * such as a keystroke in the draft or a new message after it, does not render it, nor parse its Markdown, again.
- * `growReply` is given to the reply alone, so the other messages' props stay the same.
+ * `growReply` is given to the reply alone, so the other messages' props stay the same. A lane's conversation shows the
+ * cards of the task's thread and the owner's answers to them in its own tone instead (`inLane`): a card's text across
+ * the column under a line that names it a decision or a request, its choices quiet until one is chosen, a form's
+ * content inline, a choice as one muted line, and another answer in the muted bubble of the owner's messages to the
+ * lane.
  */
-const ConversationMessage = memo(function ConversationMessage({
+export const ConversationMessage = memo(function ConversationMessage({
   message,
   agent,
   highlighted,
   growReply,
+  inLane,
+  cardContent,
   onShowTask,
   onDelete,
 }: {
   message: ChatMessage;
-  agent: ChatAgent;
+  /** Lane decisions show without the chat agent's avatar. */
+  agent: ChatAgent | null;
   /** Whether a link jumped to it a moment ago. */
   highlighted: boolean;
   growReply?: Ref<HTMLDivElement>;
+  /**
+   * Draws the message as a lane's conversation (`LaneConversation`) shows the task's thread, in the lane's quiet tone
+   * rather than the chat's; unset, as the chat and the task's thread show it.
+   */
+  inLane?: boolean;
+  /**
+   * In a lane's conversation, what an agent's card without a form shows in place of its text and choices when the lane
+   * shows that card its own way, as Dori's decision as the decision dialog's question; `null` keeps them. The same
+   * function from one render to the next, so that it renders the message again only when the message changes.
+   */
+  cardContent?: (message: ChatMessage) => ReactNode;
   onShowTask?: (id: TaskId) => void;
   /** Asks before deleting the person's own message. */
-  onDelete: (message: ChatMessage) => void;
+  onDelete?: (message: ChatMessage) => void;
 }) {
   switch (message.author) {
     case "system":
@@ -495,10 +679,26 @@ const ConversationMessage = memo(function ConversationMessage({
       );
     case "agent":
       return (
-        <AgentMessage message={message} agent={agent} highlighted={highlighted} growReply={growReply} onShowTask={onShowTask} />
+        <AgentMessage
+          message={message}
+          agent={agent}
+          highlighted={highlighted}
+          growReply={growReply}
+          inLane={inLane}
+          cardContent={cardContent}
+          onShowTask={onShowTask}
+        />
       );
     case "user":
-      return <UserMessage message={message} highlighted={highlighted} onShowTask={onShowTask} onDelete={onDelete} />;
+      return (
+        <UserMessage
+          message={message}
+          highlighted={highlighted}
+          inLane={inLane}
+          onShowTask={onShowTask}
+          onDelete={onDelete}
+        />
+      );
   }
 });
 
@@ -557,6 +757,17 @@ export function useTyping(place: ChatPlace, initial: Timestamp | null | undefine
     return () => clearTimeout(timer);
   }, [until]);
   return until !== null && until > Math.max(now, Date.now() / 1000);
+}
+
+/** What the agent is doing, the same in every place: the chat's answer, then its chat-activity events. */
+export function useActivity(initial: ChatActivity | null | undefined): ChatActivity | null {
+  const [activity, setActivity] = useState<ChatActivity | null>(null);
+  useEffect(() => setActivity(initial ?? null), [initial]);
+  useEffect(() => {
+    const listening = events.chatActivity.listen((event) => setActivity(event.payload.activity));
+    return () => void listening.then((unlisten) => unlisten());
+  }, []);
+  return activity;
 }
 
 export type Size = { width: number; height: number };

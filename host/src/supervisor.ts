@@ -2,10 +2,13 @@ import type {
   LaneTerminalOutput, LaneTerminalReply, LaneTerminalRequest, ManualLaneDiscard, ManualLaneDiscardReply, ManualLaneEnd, ManualLaneEndReply, ManualLaneStage, ManualLaneStageReply,
   ServerUpdateStatus,
 } from "../../src/lib/api.ts";
+import {
+  LANE_CONVERSATION_WAIT_MS, type LaneAnswerReply, type LaneAnswerRequest, type LaneConversationReply, type LaneConversationRequest, type LaneDirReply, type LaneDirRequest, type LaneSendReply, type LaneSendRequest,
+} from "../../src/lib/lane-conversation.ts";
 import type { MachineJob, MachineReply, MachineRequest } from "../../src/lib/machines.ts";
 import type { ScheduleReply, ScheduleRequest } from "../../src/lib/supervisor-schedules.ts";
 import {
-  HEARTBEAT_INTERVAL_MS, type HostToWorker, type ManualLaneEnded, type ServerUpdateReply, type ServerUpdateRequest, type WorkerToHost,
+  type GitHubSignal, HEARTBEAT_INTERVAL_MS, type HostToWorker, type ManualLaneEnded, type ServerUpdateReply, type ServerUpdateRequest, type WorkerToHost,
 } from "./protocol.ts";
 
 export type WorkerHandle = {
@@ -202,6 +205,39 @@ export class SupervisorHost {
     );
   }
 
+  /**
+   * Hands a lane conversation read to the running Worker, which asks the lane's runner; same deadline as the terminal,
+   * plus LANE_CONVERSATION_WAIT_MS for a read with `after`, which the runner may hold until the session changes.
+   */
+  conversation(request: LaneConversationRequest): Promise<LaneConversationReply> {
+    const timeoutMs = this.#tune.terminalTimeoutMs + (request.after === undefined ? 0 : LANE_CONVERSATION_WAIT_MS);
+    return this.#request<LaneConversationReply>((id) => ({ type: "lane-conversation", id, request }), timeoutMs);
+  }
+
+  /**
+   * Hands a read of one folder of a lane's working folder to the running Worker, which asks the lane's runner; same
+   * deadline as the terminal.
+   */
+  dir(request: LaneDirRequest): Promise<LaneDirReply> {
+    return this.#request<LaneDirReply>((id) => ({ type: "lane-dir", id, request }), this.#tune.terminalTimeoutMs);
+  }
+
+  /**
+   * Hands the owner's message to a lane to the running Worker, which delivers it through the lane's runner; same
+   * deadline as the terminal.
+   */
+  send(request: LaneSendRequest): Promise<LaneSendReply> {
+    return this.#request<LaneSendReply>((id) => ({ type: "lane-send", id, request }), this.#tune.terminalTimeoutMs);
+  }
+
+  /**
+   * Hands the owner's answer to a lane's on-screen prompt to the running Worker, which presses it through the lane's
+   * runner; same deadline as the terminal.
+   */
+  answer(request: LaneAnswerRequest): Promise<LaneAnswerReply> {
+    return this.#request<LaneAnswerReply>((id) => ({ type: "lane-answer", id, request }), this.#tune.terminalTimeoutMs);
+  }
+
   /** The server's own update as the running Worker reads it from the supervisor's state; rejects when it cannot. */
   serverUpdateStatus(): Promise<ServerUpdateStatus> {
     return this.#serverUpdate({ op: "status" }, this.#tune.requestTimeoutMs).then((reply) => reply.update);
@@ -216,6 +252,16 @@ export class SupervisorHost {
     const reply = await this.#request<ServerUpdateReply>((id) => ({ type: "server-update", id, request }), timeoutMs);
     if (!reply.ok) throw new Error(reply.error);
     return reply;
+  }
+
+  /**
+   * Hands one page of the GitHub event queue to the running Worker, unanswered. False when no Worker runs: the host
+   * then leaves the page unacked, so it comes again once one does.
+   */
+  githubEvents(events: readonly GitHubSignal[]): boolean {
+    if (this.#worker === undefined || this.#state !== "running") return false;
+    this.#worker.post({ type: "github-events", events });
+    return true;
   }
 
   /** Follows the output and end of every attached web terminal lease, as the Worker sends them. */
@@ -293,7 +339,8 @@ export class SupervisorHost {
     } else if (message.type === "stopped" && this.#stopping) {
       this.#stopping.finish(false);
     } else if (message.type === "schedules" || message.type === "machines" || message.type === "manual-start"
-      || message.type === "manual-discard" || message.type === "manual-end" || message.type === "lane-terminal" || message.type === "server-update") {
+      || message.type === "manual-discard" || message.type === "manual-end" || message.type === "lane-terminal" || message.type === "lane-conversation"
+      || message.type === "lane-dir" || message.type === "lane-send" || message.type === "lane-answer" || message.type === "server-update") {
       const request = this.#requests.get(message.id);
       if (request === undefined) return;
       this.#requests.delete(message.id);

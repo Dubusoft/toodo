@@ -3,7 +3,9 @@
  * for the relay (`VITE_TOODO_RELAY` names the relay; the origins in `RELAY_APPS` serve it) reaches a host through an
  * end-to-end session of `toodo-relay/1` (docs/relay.md) instead: the host is the one a link names with `#host=<hostId>`
  * (the pairing QR code, the app link `toodo remote status` prints, or the one a sign-in on toodo.dev opens),
- * kept in local storage, and the app's local storage keys are that host's own. In a native shell the OS hands the app
+ * kept in local storage, and the app's local storage keys are that host's own. When the host advertises direct
+ * endpoints (its listener of the same protocol on loopback or the LAN, learned from `GET /api/host`), the session is
+ * opened there first and through the relay only if none connects soon. In a native shell the OS hands the app
  * such a link (`followOpenedLinks`). In demo mode (`enterDemo`) the app talks to the demo server instead, which holds
  * sample data in memory and needs no network (`src/web/demo/`).
  */
@@ -25,8 +27,101 @@ const HOST_KEY = "toodo-relay-host";
 /** How long opening a session may take before the host counts as unreachable. */
 const CONNECT_TIMEOUT_MS = 15_000;
 
-/** How long a session must take to answer a ping when the app returns before it is replaced. */
-const RESUME_CHECK_MS = 5_000;
+/** How long the direct endpoints of a host have to open a session before the relay is tried as well. */
+export const DIRECT_HEAD_START_MS = 1000;
+
+/** The local storage key name (under `Server.key`) of the direct endpoints of a host. */
+const DIRECT_KEY = "toodo-direct";
+
+/**
+ * Whether `hostname` is an IPv4 literal on loopback or a private network: the ranges the host's direct listener accepts
+ * peers from (`isPrivateNetwork` in `server/src/http/auth.ts`), so the app dials only addresses it can serve.
+ */
+function isLocalIPv4(hostname: string): boolean {
+  const octets = hostname.split(".");
+  if (octets.length !== 4 || !octets.every((octet) => /^\d{1,3}$/.test(octet))) return false;
+  const [a = 0, b = 0] = octets.map(Number);
+  return (
+    a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) ||
+    (a === 100 && b >= 64 && b <= 127)
+  );
+}
+
+/**
+ * The direct endpoints in `value`: the base URLs of a host's direct listener, `ws:` or `wss:` with no path beyond "/",
+ * as `ws://<host:port>`, whose host is an IPv4 address on loopback or a private network (the host advertises no other).
+ * Anything else is ignored, so a malformed list or entry, or a public address or name, never reaches `connect`.
+ */
+function directEndpoints(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry) => {
+    if (typeof entry !== "string" || !URL.canParse(entry)) return [];
+    const url = new URL(entry);
+    const bare = url.pathname === "/" && url.search === "" && url.hash === "" && url.username === "" && url.password === "";
+    const direct = (url.protocol === "ws:" || url.protocol === "wss:") && bare && isLocalIPv4(url.hostname);
+    return direct ? [`${url.protocol}//${url.host}`] : [];
+  });
+}
+
+/** The direct endpoints kept under `storageKey`, or none when nothing valid is kept there. */
+function storedEndpoints(storageKey: string): string[] {
+  const stored = localStorage.getItem(storageKey);
+  if (stored === null) return [];
+  try {
+    return directEndpoints(JSON.parse(stored));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The first session to open to `hostId`: every direct endpoint is tried at once, and the relay after
+ * `DIRECT_HEAD_START_MS`, or as soon as every direct attempt has failed. Each session that opens after the first is
+ * closed when it arrives. When every attempt fails, this rejects with the relay attempt's error, the one that says
+ * whether the host is online at all. Without direct endpoints, only the relay is tried.
+ */
+function firstSession(
+  connect: (options: ConnectOptions) => Promise<ClientSession>,
+  relay: string,
+  hostId: string,
+  endpoints: string[],
+): Promise<ClientSession> {
+  if (endpoints.length === 0) return connect({ relay, hostId });
+  return new Promise<ClientSession>((resolve, reject) => {
+    let won = false;
+    let relayStarted = false;
+    let directLeft = endpoints.length;
+    let pending = endpoints.length + 1;
+    let relayError: unknown;
+    const arrived = (opened: ClientSession) => {
+      if (won) return opened.close();
+      won = true;
+      clearTimeout(headStart);
+      resolve(opened);
+    };
+    const failed = () => {
+      pending -= 1;
+      if (pending === 0) reject(relayError);
+    };
+    const startRelay = () => {
+      clearTimeout(headStart);
+      if (relayStarted || won) return;
+      relayStarted = true;
+      connect({ relay, hostId }).then(arrived, (error: unknown) => {
+        relayError = error;
+        failed();
+      });
+    };
+    const headStart = setTimeout(startRelay, DIRECT_HEAD_START_MS);
+    for (const endpoint of endpoints) {
+      connect({ relay: endpoint, hostId }).then(arrived, () => {
+        directLeft -= 1;
+        if (directLeft === 0) startRelay();
+        failed();
+      });
+    }
+  });
+}
 
 /** The host id a link's `hash` names (`#host=<id>`, also after a pairing code: `#pair=<code>&host=<id>`), if any. */
 export function hostIn(hash: string): string | null {
@@ -87,9 +182,18 @@ function failure(error: unknown): TypeError {
  * In the mobile shell the session closes when the app goes to the background, so the first request after it returns
  * opens a new one with a new handshake instead of waiting on a socket the OS may have cut (docs/relay.md: a reconnect
  * is a new session). The OS can also cut a socket without a close reaching the app, such as the one a request opened
- * while the app was in the background, so when the app returns its session must answer a ping within
- * {@link RESUME_CHECK_MS}; one that does not is closed, failing what waits on it, and the next request opens a new one.
+ * while the app was in the background, so the session is dropped again when the app returns: the session any request
+ * after that uses is opened in the foreground. Dropping a session forgets it at once, closes it once it opened, and
+ * fails at once what waits for one still opening, which is closed when it arrives; the next request opens a new one.
  * A browser tab keeps its session while hidden: the browser does not cut it.
+ * A session is opened directly when the host's direct endpoints are known (kept under `key("toodo-direct")`): each is
+ * tried at once, and the relay too once they had `DIRECT_HEAD_START_MS` or all failed, so a host on the same machine
+ * or LAN is reached without the relay's round trip while one out of reach costs a second at most. Only loopback and
+ * private-network addresses are used. A browser on an https page refuses a `ws:` socket to a LAN address at once, which
+ * just falls back to the relay; the desktop shell and the Android shell allow these sockets. The client pins
+ * the host id in the handshake either way, so a direct endpoint is trusted no more than the relay. Once a session
+ * opens, the app learns the endpoints in the background from `GET /api/host` when it is signed in, keeping them for
+ * the next session and forgetting them when the host has its direct listener off.
  * A request that cannot reach the host rejects with a TypeError; an aborted one with its signal's reason.
  */
 export function relayedServer(
@@ -99,19 +203,54 @@ export function relayedServer(
   onPause: Platform["onPause"] = (cb) => (platform.kind === "capacitor" ? platform.onPause(cb) : () => undefined),
   onResume: Platform["onResume"] = (cb) => (platform.kind === "capacitor" ? platform.onResume(cb) : () => undefined),
 ): Server {
+  const key = (name: string) => `relay:${hostId}:${name}`;
+  /**
+   * Asks the host through `opened` for its direct endpoints and keeps them, without delaying any request. Only a
+   * signed-in app can ask; an answer that is not a 200 with JSON leaves what is kept as it was.
+   */
+  const discover = (opened: ClientSession) => {
+    const token = localStorage.getItem(key("toodo-server-token"));
+    if (token === null) return;
+    opened
+      .fetch({ path: "/api/host", headers: { Authorization: `Bearer ${token}` } })
+      .then(async (response) => {
+        if (response.status !== 200) {
+          void response.body?.cancel();
+          throw new Error(`GET /api/host answered ${response.status}`);
+        }
+        const answer: unknown = await response.json();
+        const direct = typeof answer === "object" && answer !== null ? (answer as { direct?: unknown }).direct : undefined;
+        if (typeof direct === "object" && direct !== null && (direct as { state?: unknown }).state === "on") {
+          localStorage.setItem(key(DIRECT_KEY), JSON.stringify(directEndpoints((direct as { endpoints?: unknown }).endpoints)));
+        } else {
+          localStorage.removeItem(key(DIRECT_KEY));
+        }
+      })
+      .catch((error: unknown) => console.debug("could not learn the host's direct endpoints", error));
+  };
   let session: Promise<ClientSession> | null = null;
-  onPause(() => void session?.then((opened) => opened.close(), () => undefined));
-  onResume(() => void session?.then((opened) => opened.verify(RESUME_CHECK_MS), () => undefined));
+  /** Fails what waits for the latest opening; nothing once it settled. */
+  let abandon: (error: Error) => void = () => undefined;
+  const drop = () => {
+    const dropped = session;
+    session = null;
+    abandon(new Error("the session was dropped as the app left or returned to the foreground"));
+    void dropped?.then((opened) => opened.close(), () => undefined);
+  };
+  onPause(drop);
+  onResume(drop);
   const open = (): Promise<ClientSession> => {
     if (session !== null) return session;
     const opening = new Promise<ClientSession>((resolve, reject) => {
+      abandon = reject;
       const timer = setTimeout(() => reject(new Error(`no session within ${CONNECT_TIMEOUT_MS / 1000} s`)), CONNECT_TIMEOUT_MS);
-      connect({ relay, hostId }).then(
+      firstSession(connect, relay, hostId, storedEndpoints(key(DIRECT_KEY))).then(
         (opened) => {
           clearTimeout(timer);
           // A session that came after the wait was given up is not used.
-          if (session === opening) resolve(opened);
-          else opened.close();
+          if (session !== opening) return opened.close();
+          resolve(opened);
+          discover(opened);
         },
         (error: unknown) => {
           clearTimeout(timer);
@@ -136,12 +275,13 @@ export function relayedServer(
             signal.addEventListener("abort", () => reject(signal.reason), { once: true });
           }),
         ]));
-    if (opened.closed === undefined) return opened;
+    // A session dropped while this request waited for it is not used either.
+    if (opened.closed === undefined && session === opening) return opened;
     if (session === opening) session = null;
     return open();
   };
   return {
-    key: (name) => `relay:${hostId}:${name}`,
+    key,
     async fetch(path, init = {}) {
       const signal = init.signal ?? undefined;
       try {

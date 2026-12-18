@@ -42,8 +42,8 @@ MCP tools: `list_workspaces`, `create_workspace`, `update_workspace`,
 `archive_workspace`.
 
 A workspace also holds **guidelines**, which agents read before working on one of its
-tasks. Each entry has an `id`, its `workspaceId`, a `kind`, a Markdown `body` (trimmed,
-not empty, at most 4000 characters), `createdAt`, and `updatedAt`. The kinds:
+tasks. Each entry has an `id`, its `workspaceId`, a `kind`, an `effect`, a Markdown `body`
+(trimmed, not empty, at most 4000 characters), `createdAt`, and `updatedAt`. The kinds:
 
 - `rule`: set by the owner; agents must follow it and change it only when the user asks.
 - `memory`: a durable lesson or fact about the workspace, often recorded by an agent.
@@ -56,6 +56,14 @@ A workspace's own list alone is rules first, then memories. `get_task` and the
 `start_task` reply include the effective guidelines of the task's workspace, or only the
 global ones when that workspace is archived. Removing a workspace removes its own
 guidelines and leaves the global ones.
+
+A memory's `effect` records how it bore on the work, as an agent rated it with
+`update_guideline` after a task: `unrated` (the default), `helped`, `no_effect`, or
+`harmful`. A rule is always `unrated`, and rating one is refused. A memory rated
+`no_effect` or `harmful` is **pruned**: `get_task`, the `start_task` reply, and Dori's lane
+brief leave it out, while `get_guidelines` and the web app still list it with its effect,
+so it can be rewritten, rated again, or removed. Changing a memory without an effect keeps
+the stored one.
 
 MCP tools: `get_guidelines`, `add_guideline`, `update_guideline`, `remove_guideline`.
 
@@ -513,7 +521,9 @@ or guessed by an agent.
   - `delete_task`, `delete_done_tasks`, `reopen_task`, and `archive_workspace` change
     nothing unless called with `confirm: true`; without it the reply says what the change would do.
   - `search_tasks` finds tasks of all workspaces (or one, or one status) by words in their
-    title, description, completion note, notes, and refs; every word must appear, and
+    title, description, completion note, notes, and refs; tasks containing every word come first, then
+    (when fewer than the limit do) tasks containing at least half of the words, those with
+    more words first, and
     results come best match first with their `depends_on`, `dependents`, and `related`
     IDs. A task number alone (`431` or `#431`) puts that task first. `get_task` returns
     one task with its whole history and its linked tasks. Search runs on `task_search`,
@@ -575,7 +585,12 @@ desktop shell lives in `desktop/`; see [desktop.md](desktop.md).
 `mobile/` is the Capacitor 8.6 project (`appId` `com.dubusoft.toodo`) with its `ios/` (Swift
 Package Manager) and `android/` platforms and the official App, Network, Browser, and Push
 Notifications plugins. Its `webDir` is `../dist-web` and it has no `server.url`: the UI is
-always the bundled build. In `mobile/`, `npm run build:web+sync` runs `build:shell` and
+always the bundled build, which the live-update plugin `@capgo/capacitor-updater` replaces in
+the background from Toodo's own endpoint (`https://app.toodo.dev/mobile-updates/check`, never
+Capgo's cloud; see `app/README.md`). The web app calls `platform.appReady()`
+(`CapacitorUpdater.notifyAppReady()`) once its UI has rendered; a new bundle that does not
+within `appReadyTimeout` is rolled back to the previous one and marked failed. In `mobile/`,
+`npm run build:web+sync` runs `build:shell` and
 `cap sync`; `npx cap open ios` and `npx cap open android` open Xcode and Android Studio.
 The Android app is the App Link handler of `https://app.toodo.dev` and `https://dev.toodo.dev`
 (`RELAY_APPS`), verified by `app/.well-known/assetlinks.json`, and of the `toodo:` scheme; such a
@@ -583,7 +598,12 @@ link reaches `platform.onOpenUrl` and `followOpenedLinks` (`src/web/server.ts`).
 plugins are `ToodoSecureStorage` (`SecureStoragePlugin.java`: values encrypted with an AES-GCM
 key in the Android Keystore, kept out of backups) and `BarcodeScanner`
 (`BarcodeScannerPlugin.java`: Google Play services' code scanner, which needs no camera
-permission; unsupported on a device without Play services). A release build is signed when
+permission; unsupported on a device without Play services). Both apps also provide `ToodoFiles`
+(`FilesPlugin.java`, `FilesPlugin.swift`), which `platform.saveFile` uses for attachments, review
+reports, and backups: the web view downloads nothing, so the file is kept in the app's cache and
+opened in the system's viewer for
+its type (Android, through the app's `FileProvider`, or the share sheet when no app views the type)
+or in Quick Look (iOS), whose share button saves it. A release build is signed when
 `TOODO_ANDROID_KEYSTORE_FILE`, `TOODO_ANDROID_KEYSTORE_PASSWORD`, `TOODO_ANDROID_KEY_ALIAS`, and
 `TOODO_ANDROID_KEY_PASSWORD` name the upload key, whose certificate fingerprint
 `assetlinks.json` lists. Push needs APNs signing (the iOS target's `App.entitlements` sets
@@ -593,8 +613,9 @@ file the Android build skips the google-services plugin.
 ##### Android release (Play internal testing)
 
 The `Android` workflow (`.github/workflows/android.yml`) builds `bundleRelease` and signs the AAB with the
-upload key. It runs on a push to `dev` or a manual dispatch, and builds without uploading on a pull request to
-`dev`. Secrets: `ANDROID_UPLOAD_KEYSTORE_B64` (the base64 PKCS12 keystore), `ANDROID_UPLOAD_KEYSTORE_PASSWORD`,
+upload key. It runs on a push to `main` or a manual dispatch, and builds without uploading on a pull request to
+`dev`; a push to `dev` neither builds nor uploads, because each dev merge hit Play's daily save quota.
+Secrets: `ANDROID_UPLOAD_KEYSTORE_B64` (the base64 PKCS12 keystore), `ANDROID_UPLOAD_KEYSTORE_PASSWORD`,
 `ANDROID_UPLOAD_KEY_ALIAS`, `ANDROID_UPLOAD_KEY_PASSWORD`, `PLAY_SERVICE_ACCOUNT_JSON`, and
 `GOOGLE_SERVICES_JSON` (the Firebase `google-services.json` contents). The `versionCode`
 (`TOODO_ANDROID_VERSION_CODE`) is the workflow's run number plus 100, so it only increases; the `versionName` is
@@ -610,8 +631,8 @@ release status. CI never publishes to production. Play re-signs what it delivers
 
 The iOS workflow (`.github/workflows/ios.yml`) uploads the app to TestFlight, where a CI build can
 be tested and attached to an App Store version for review. The workflow itself never submits a
-build for review or releases it. On each push to `dev` that touches the app, and when dispatched by
-hand, it builds the web bundle, runs `cap sync ios`, and runs
+build for review or releases it. On each push to `main` that touches the app (not on a push to `dev`), and
+when dispatched by hand, it builds the web bundle, runs `cap sync ios`, and runs
 `mobile/ios/scripts/testflight.sh`. That script imports the Apple Distribution certificate into a
 temporary keychain and runs `mobile/ios/scripts/asc-profiles.mjs`, which uses the App Store
 Connect API key to enable Push Notifications and Associated Domains on `com.dubusoft.toodo`,

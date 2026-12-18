@@ -1,0 +1,726 @@
+import { readdir, readFile } from "node:fs/promises";
+import { createConnection, type Socket } from "node:net";
+import { homedir } from "node:os";
+import { isAbsolute, join, sep } from "node:path";
+
+import type { ChatActivity, ChatActivityDoing } from "../../../../../../src/lib/api.ts";
+import type { SupervisorLaneActivity } from "../../../../../../src/lib/supervisor-status.ts";
+import {
+  LANE_CONVERSATION_FAILED_CALLS_MAX, LANE_CONVERSATION_OUTPUT_MAX, LANE_CONVERSATION_TEXT_MAX, LANE_CONVERSATION_WAIT_MS,
+  LANE_STATUS_NAMES_MAX, LANE_STATUS_TEXT_MAX, type LaneSessionJobs, type LaneSessionStatus,
+} from "../../../../../../src/lib/lane-conversation.ts";
+import { isRecord } from "../guards.ts";
+import { activityStep, laneLineText, toolDoing } from "../lead-activity.ts";
+import { textOf, titleOf } from "./omo-read.ts";
+import { realTimers, type Timers } from "./call.ts";
+import { LineSplitter } from "./protocol.ts";
+
+/**
+ * Watching a lane's omo session live for the web app's Conversation tab (`q.lane.conversation` with `after`): the
+ * lane's omo TUI serves a control endpoint on this host, authenticated by the secret file beside its socket, and an
+ * observer subscribed to its one session gets the session's records as they happen, without attaching to it or
+ * changing it.
+ * Only a change counter, the text deltas of the message being written, the ids of the tool calls whose result was an
+ * error, the output each running call has written so far (its newest LANE_CONVERSATION_OUTPUT_MAX characters), when
+ * the assistant started thinking while it thinks now and how long the message it works on thought so far, and the
+ * text deltas of the newest message that ended until a read holds it (`Handoff`) are kept; the records, what it
+ * thinks, tool call arguments and the secret never leave this module, and the ids leave the runner
+ * only as the `failed` marks and `progress` of the entries they answer (omo-read.ts).
+ * While it is subscribed it also reads the session's status line (`sessionStatusOf`) with a read-only `get_state` on a
+ * connection of its own: every STATUS_POLL_MS, and at once after a record that may change it, as the mirrored stream
+ * can stop delivering records while the endpoint still answers reads.
+ */
+
+/** The records that change what the tab shows at once; text deltas and tool progress are batched (`TEXT_BATCH_MS`). */
+const changes = ["agent_start", "message_end", "tool_execution_start", "tool_execution_end", "turn_end", "agent_end"];
+/**
+ * How long text deltas and tool progress gather before held readers wake: each wake costs the runner an `omo thread
+ * read`, so a message being written or a command's output is re-read about twice a second rather than per update.
+ */
+const TEXT_BATCH_MS = 500;
+const mirror = ["message_update", "tool_execution_update", ...changes];
+/**
+ * How often a message that ended before its entries came with a read (`Handoff`) wakes readers to read again, and how
+ * many times at most before it is let go: the session's file may take a moment to hold it, and nothing else may change.
+ */
+const HANDOFF_PULSE_MS = 1_000;
+const HANDOFF_PULSES = 10;
+/** The most running calls whose progress is kept; past it the oldest updated is dropped. */
+const PROGRESS_CALLS_MAX = 32;
+/** How often a subscribed session's status line is read again when no record asked for it sooner. */
+export const STATUS_POLL_MS = 3_000;
+/** The records after which the status line is read at once: a reply's usage, or a change of the session's jobs. */
+const statusChanges = ["message_end", "turn_end", "agent_end", "session_lifecycle", "session_status"];
+/** The background sources omo names terminal monitors and an active goal by (`waitingOn.background[].source`). */
+const MONITORS_SOURCE = "terminal-monitors";
+const GOAL_SOURCE = "goal-monitor";
+
+/** What the watch reaches outside itself, injected by tests: the agent dir, its files, sockets, timers and clock. */
+export type OmoWatchDeps = {
+  readonly timers?: Timers;
+  /** The time in milliseconds a thinking run is measured by; `Date.now` by default. */
+  readonly now?: () => number;
+  readonly agentDir?: string;
+  /** The home directory a status line's cwd is shown under as `~`; the runner user's by default. */
+  readonly home?: string;
+  readonly list?: (dir: string) => Promise<string[]>;
+  readonly read?: (file: string) => Promise<Buffer>;
+  readonly connect?: (path: string) => Socket;
+};
+
+/**
+ * `failed`: the ids of the calls seen ending in an error, the newest LANE_CONVERSATION_FAILED_CALLS_MAX. `progress`:
+ * the output each running call has written so far by its id, the newest LANE_CONVERSATION_OUTPUT_MAX characters of it.
+ * `thinking`: how long the assistant has thought before the message it works on when the reader woke, in milliseconds,
+ * only while it thinks; `liveThought` the same once it no longer thinks, until that message ends.
+ */
+type Snapshot = {
+  readonly version: number; readonly live?: string; readonly failed: ReadonlySet<string>;
+  readonly progress: ReadonlyMap<string, string>; readonly thinking?: number; readonly liveThought?: number;
+  readonly activity?: ChatActivity; readonly status?: LaneSessionStatus;
+};
+
+/**
+ * The newest assistant message that ended with text, as it was written live (`text`) and how long it thought before
+ * (`thought`), kept from its end until a read holds its entries (`OmoWatch.settle`), the next message starts, the
+ * connection ends, or HANDOFF_PULSES reads later: a read that does not hold it yet shows it as it was written, so that
+ * it neither goes nor moves before its entries replace it. `seq` tells one message's handoff from the next.
+ */
+export type Handoff = { readonly seq: number; readonly text: string; readonly thought?: number };
+
+/** `text` cut to LANE_STATUS_TEXT_MAX characters without splitting a surrogate pair; undefined for no text. */
+const statusText = (text: unknown): string | undefined => {
+  if (typeof text !== "string" || text.trim() === "") return undefined;
+  return text.length <= LANE_STATUS_TEXT_MAX ? text : text.slice(0, LANE_STATUS_TEXT_MAX).replace(/[\uD800-\uDBFF]$/, "");
+};
+const isCount = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+const isAmount = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+
+/**
+ * The jobs of `sources` (`waitingOn.background` entries) and `children` subagents: their counts summed from omo's
+ * `activeCount`s, which omo says to trust over its lists, and the names omo listed (`items[].label`, `childReports[].label`).
+ */
+const jobsOf = (sources: readonly Record<string, unknown>[], children = 0, reports: readonly unknown[] = []): LaneSessionJobs => {
+  const items = [...sources.flatMap((source) => (Array.isArray(source.items) ? source.items : [])), ...reports];
+  return {
+    count: sources.reduce((sum, source) => sum + (isCount(source.activeCount) ? source.activeCount : 0), children),
+    names: items.flatMap((item) => {
+      const name = isRecord(item) ? statusText(item.label) : undefined;
+      return name === undefined ? [] : [name];
+    }).slice(0, LANE_STATUS_NAMES_MAX),
+  };
+};
+
+/**
+ * The status line of a session from its `get_state` answer (`data`): its cwd with `home` as `~`, its model's name and
+ * thinking level, its context usage and cost so far, its monitors, its other background work, and whether a goal holds
+ * it (lane-conversation.ts LaneSessionStatus). Fields of another shape are left out; nothing else of `data` is kept.
+ * omo names no goal while a turn runs (`lifecycle.state` is `running`), so a running read that finds none keeps the
+ * `previous` status's goal when it was `active`: a goal's continuation turn must not blink the indicator out. Any
+ * other read decides afresh, and a running read never invents a goal.
+ */
+export const sessionStatusOf = (
+  data: Record<string, unknown>, home: string, previous?: LaneSessionStatus["goal"],
+): LaneSessionStatus => {
+  const root = home.endsWith(sep) ? home.slice(0, -1) : home;
+  const cwd = typeof data.cwd === "string" && root !== "" && (data.cwd === root || data.cwd.startsWith(root + sep))
+    ? `~${data.cwd.slice(root.length)}`
+    : data.cwd;
+  const model = isRecord(data.model) ? statusText(data.model.name) ?? statusText(data.model.id) : undefined;
+  const usage = data.contextUsage;
+  const context = isRecord(usage) && isAmount(usage.percent) && isCount(usage.tokens) && isCount(usage.contextWindow)
+    ? { percent: usage.percent, tokens: usage.tokens, window: usage.contextWindow }
+    : undefined;
+  const cost = isRecord(data.usageTotals) && isAmount(data.usageTotals.cost) ? data.usageTotals.cost : undefined;
+  const lifecycle = isRecord(data.lifecycle) ? data.lifecycle : {};
+  const waiting = isRecord(lifecycle.waitingOn) ? lifecycle.waitingOn : {};
+  const sources = (Array.isArray(waiting.background) ? waiting.background : []).filter(isRecord);
+  const human = (Array.isArray(waiting.human) ? waiting.human : []).filter(isRecord);
+  const goalActive = sources.some((source) => source.source === GOAL_SOURCE && isCount(source.activeCount) && source.activeCount > 0);
+  const goal = human.some((entry) => entry.kind === "goal_blocked") ? "blocked" as const
+    : human.some((entry) => entry.kind === "goal_paused") ? "paused" as const
+    : goalActive ? "active" as const
+    : lifecycle.state === "done" && isRecord(lifecycle.completion) && lifecycle.completion.kind === "goal" ? "done" as const
+    : lifecycle.state === "running" && previous === "active" ? "active" as const
+    : undefined;
+  const text = statusText(cwd);
+  const thinking = statusText(data.thinkingLevel);
+  return {
+    ...(text !== undefined ? { cwd: text } : {}), ...(model !== undefined ? { model } : {}),
+    ...(thinking !== undefined ? { thinking } : {}), ...(context ? { context } : {}), ...(cost !== undefined ? { cost } : {}),
+    monitors: jobsOf(sources.filter((source) => source.source === MONITORS_SOURCE)),
+    background: jobsOf(
+      sources.filter((source) => source.source !== MONITORS_SOURCE && source.source !== GOAL_SOURCE),
+      isCount(waiting.children) ? waiting.children : 0,
+      Array.isArray(waiting.childReports) ? waiting.childReports : [],
+    ),
+    ...(goal ? { goal } : {}),
+  };
+};
+
+/** The text blocks of a running or finished call, in order. */
+const resultText = (result: unknown): string =>
+  isRecord(result) && Array.isArray(result.content) ? result.content.flatMap((block) =>
+    isRecord(block) && block.type === "text" && typeof block.text === "string" && block.text !== "" ? [block.text] : [])
+    .join("\n\n") : "";
+
+/**
+ * The call id and output so far of a `tool_execution_update` row: the joined text blocks of its `partialResult`, which
+ * holds all the output yet (each row replaces the last), cut to its newest LANE_CONVERSATION_OUTPUT_MAX characters
+ * without splitting a surrogate pair. Undefined for a row without an id or text.
+ */
+const progressOf = (row: Record<string, unknown>): { readonly callId: string; readonly text: string } | undefined => {
+  if (typeof row.toolCallId !== "string" || !row.toolCallId) return undefined;
+  const text = resultText(row.partialResult);
+  if (text === "") return undefined;
+  const tail = text.slice(-LANE_CONVERSATION_OUTPUT_MAX);
+  return { callId: row.toolCallId, text: /^[\uDC00-\uDFFF]/.test(tail) ? tail.slice(1) : tail };
+};
+
+/**
+ * The id of the tool call a row reports as ended in an error: a `tool_execution_end` with `isError`, or the
+ * `message_end` of a tool result message with `isError`. The rows are the terminal's, so every field is checked.
+ */
+const failedCallOf = (row: Record<string, unknown>): string | undefined => {
+  if (row.type === "tool_execution_end") {
+    return row.isError === true && typeof row.toolCallId === "string" && row.toolCallId ? row.toolCallId : undefined;
+  }
+  const message = row.type === "message_end" ? row.message : undefined;
+  if (!isRecord(message) || message.role !== "toolResult" || message.isError !== true) return undefined;
+  return typeof message.toolCallId === "string" && message.toolCallId ? message.toolCallId : undefined;
+};
+
+/** One observer per session. A reconnect has no replay, so invalidate the old version and discard partial text. */
+class Session {
+  private socket?: Socket;
+  private version = Date.now();
+  private text = "";
+  /** Kept across reconnects for the session's life, oldest first, so a call that failed before one still shows. */
+  private readonly failed = new Set<string>();
+  /** The running calls' output so far by call id, least recently updated first; gone when the call or agent ends. */
+  private readonly progress = new Map<string, string>();
+  /** When the current thinking run started (`thinking_start`), until it, its message, or the connection ends. */
+  private thinkingSince?: number;
+  /** How long the message being worked on thought in its runs that ended, until it, the agent, or the link ends. */
+  private thought?: number;
+  private handoff?: Handoff;
+  private handoffs = 0;
+  private handoffTimer?: unknown;
+  private busy = false;
+  private step: string | null = null;
+  /** Unlike the lead's busy indicator, the newest conversation item survives the end of a turn. */
+  private latest?: SupervisorLaneActivity;
+  private laneStep?: string;
+  private line = "";
+  private pendingLine?: string;
+  private pinned = false;
+  private readonly running = new Map<string, ChatActivityDoing>();
+  /** The endpoint the subscription lives on, which the status line is read from. */
+  private path?: string;
+  /** The status line as last read, and its JSON, which tells a changed one apart. */
+  private status?: LaneSessionStatus;
+  private statusJson = "";
+  private statusTimer?: unknown;
+  private statusReading = false;
+  private statusAgain = false;
+  private batch?: unknown;
+  private idle?: unknown;
+  private retry?: unknown;
+  private generation = 0;
+  private stopped = false;
+  private readonly timers: Timers;
+  private readonly now: () => number;
+  private readonly readers = new Set<() => void>();
+
+  constructor(readonly id: string, private readonly deps: OmoWatchDeps, private readonly expire: () => void) {
+    this.timers = deps.timers ?? realTimers;
+    this.now = deps.now ?? Date.now;
+    void this.discover();
+  }
+
+  private async discover(): Promise<void> {
+    const generation = ++this.generation;
+    this.retry = undefined;
+    const paths = await endpoints(this.deps).catch(() => []);
+    if (this.stopped) return;
+    // A stale registry row or a refused handshake must not hide a working endpoint.
+    const observer: Observer = {
+      id: this.id,
+      accept: (socket, path) => generation === this.generation && this.accept(socket, path),
+      record: (row) => this.record(row),
+    };
+    await Promise.allSettled(Array.from(paths, (path) => probe(this.deps, path, observer)));
+    if (this.stopped || this.socket || generation !== this.generation) return;
+    // Retry lost subscriptions and working lanes still waiting for their terminal, never plain reads alone.
+    if (generation === 1 && !this.pinned) return this.expire();
+    this.notify();
+    this.retry = this.timers.set(() => { void this.discover(); }, 2_000);
+  }
+
+  private accept(socket: Socket, path: string): boolean {
+    if (this.stopped || this.socket) return false;
+    this.socket = socket;
+    this.path = path;
+    socket.once("close", () => {
+      if (this.stopped) return;
+      this.socket = undefined;
+      this.resetAgent(false);
+      this.letGo();
+      this.path = undefined;
+      this.timers.clear(this.statusTimer);
+      this.statusTimer = undefined;
+      this.version++;
+      this.clearBatch();
+      void this.discover();
+    });
+    this.notify();
+    this.readStatus();
+    return true;
+  }
+
+  /** No work survives the agent or the connection that observed it. */
+  private resetAgent(busy: boolean): void {
+    this.finishLine();
+    this.busy = busy;
+    this.step = null;
+    this.laneStep = undefined;
+    this.line = "";
+    this.running.clear();
+    this.text = "";
+    this.progress.clear();
+    this.thinkingSince = undefined;
+    this.thought = undefined;
+  }
+
+  /**
+   * Keeps the message that ends now for the reads that do not hold it yet (`Handoff`), and wakes readers every
+   * HANDOFF_PULSE_MS meanwhile, as the session's file may take a moment to hold it; past HANDOFF_PULSES it is let go.
+   */
+  private handOff(text: string, thought: number | undefined): void {
+    this.letGo();
+    this.handoff = { seq: ++this.handoffs, text, ...(thought !== undefined ? { thought } : {}) };
+    let left = HANDOFF_PULSES;
+    const pulse = () => {
+      this.handoffTimer = undefined;
+      if (--left === 0) this.handoff = undefined;
+      else this.handoffTimer = this.timers.set(pulse, HANDOFF_PULSE_MS);
+      this.version++;
+      this.notify();
+    };
+    this.handoffTimer = this.timers.set(pulse, HANDOFF_PULSE_MS);
+  }
+
+  private letGo(): void {
+    this.timers.clear(this.handoffTimer);
+    this.handoffTimer = undefined;
+    this.handoff = undefined;
+  }
+
+  /** The message that ended with text and that no read held yet, if any; no later message started since. */
+  ended(): Handoff | undefined {
+    return this.handoff;
+  }
+
+  /** A read held the entries of handoff `seq`: no read needs it any more. */
+  settle(seq: number): void {
+    if (this.handoff?.seq === seq) this.letGo();
+  }
+
+  /** The conversation's live text stops at its cap. Track the newest line separately, refusing an overlong
+   * line rather than checking a fragment that might leave out a path or secret. */
+  private reply(delta: string): void {
+    const lines = delta.split(/\r\n?|\n/);
+    for (const [index, piece] of lines.entries()) {
+      if (index) this.line = "";
+      if (this.line.length <= LANE_CONVERSATION_TEXT_MAX) {
+        this.line += piece.slice(0, LANE_CONVERSATION_TEXT_MAX + 1 - this.line.length);
+      }
+      if (!piece.trim()) continue;
+      this.pendingLine = this.line;
+      this.latest = { doing: "writing", at: this.now() };
+    }
+  }
+
+  /** Check credentials once per sample or completed message, not for every streamed token. */
+  private finishLine(): void {
+    const line = this.pendingLine;
+    this.pendingLine = undefined;
+    if (!line || line.length > LANE_CONVERSATION_TEXT_MAX || this.latest?.doing !== "writing") return;
+    const text = laneLineText(line);
+    if (text) this.latest = { ...this.latest, text };
+  }
+
+  /** Keep the shared observer alive between activity samples, without holding a conversation poll. */
+  activity(): SupervisorLaneActivity | undefined {
+    this.pinned = true;
+    this.timers.clear(this.idle);
+    this.finishLine();
+    return this.latest && this.laneStep ? { ...this.latest, step: this.laneStep } : this.latest;
+  }
+
+  release(): void {
+    this.pinned = false;
+    if (!this.readers.size) this.expire();
+  }
+
+  /**
+   * Reads the status line from the subscribed endpoint, and wakes readers with a new version when it changed. One read
+   * at a time: a read asked for meanwhile follows it at once. A failed read keeps the last line; the next comes
+   * STATUS_POLL_MS later, while the subscription lasts. A running turn keeps the goal the last line showed active.
+   */
+  private readStatus(): void {
+    if (this.statusReading) {
+      this.statusAgain = true;
+      return;
+    }
+    const path = this.path;
+    if (this.stopped || path === undefined) return;
+    this.statusReading = true;
+    this.timers.clear(this.statusTimer);
+    this.statusTimer = undefined;
+    void readState(this.deps, path, this.id).then((data) => {
+      this.statusReading = false;
+      if (this.stopped || this.path !== path) return;
+      if (data !== undefined) {
+        const status = sessionStatusOf(data, this.deps.home ?? homedir(), this.status?.goal);
+        const json = JSON.stringify(status);
+        if (json !== this.statusJson) {
+          this.status = status;
+          this.statusJson = json;
+          this.version++;
+          this.notify();
+        }
+      }
+      if (this.statusAgain) {
+        this.statusAgain = false;
+        this.readStatus();
+      } else {
+        this.statusTimer = this.timers.set(() => this.readStatus(), STATUS_POLL_MS);
+      }
+    });
+  }
+
+  private record(row: Record<string, unknown>): void {
+    if (typeof row.type === "string" && statusChanges.includes(row.type)) this.readStatus();
+    if (row.type === "message_update") {
+      const event = row.assistantMessageEvent;
+      // A thinking run's start and end wake readers at once; its deltas, what it thinks, are never read. A run whose
+      // start this observer missed is timed from its first delta, which makes its time a lower bound.
+      if (isRecord(event) && (event.type === "thinking_start" || event.type === "thinking_end"
+        || event.type === "thinking_delta")) {
+        if (event.type === "thinking_delta" && this.thinkingSince !== undefined) return;
+        const now = this.now();
+        if (event.type === "thinking_end") {
+          if (this.thinkingSince === undefined) return;
+          // Its time stays with its message, so that it shows before the text that follows.
+          this.thought = (this.thought ?? 0) + Math.max(0, now - this.thinkingSince);
+          this.thinkingSince = undefined;
+        } else {
+          // An observer that joined mid-turn saw no agent_start: any sign of work says the agent works.
+          this.busy = true;
+          this.thinkingSince = now;
+          this.latest = { doing: "thinking", at: now };
+          this.letGo();
+        }
+        this.version++;
+        this.notify();
+        return;
+      }
+      if (!isRecord(event) || event.type !== "text_delta" || typeof event.delta !== "string" || !event.delta) return;
+      if (this.handoff !== undefined) this.letGo();
+      // Text follows its thinking, so a run whose end this observer missed ends with the first text.
+      if (this.thinkingSince !== undefined) {
+        this.thought = (this.thought ?? 0) + Math.max(0, this.now() - this.thinkingSince);
+        this.thinkingSince = undefined;
+      }
+      this.text += event.delta.slice(0, LANE_CONVERSATION_TEXT_MAX - this.text.length);
+      this.reply(event.delta);
+      this.busy = true;
+      this.version++;
+      // Count every delta but wake readers together, without postponing the first wake on a continuous stream.
+      this.batch ??= this.timers.set(() => this.notify(), TEXT_BATCH_MS);
+    } else if (row.type === "tool_execution_update") {
+      const update = progressOf(row);
+      if (update === undefined) return;
+      this.progress.delete(update.callId);
+      this.progress.set(update.callId, update.text);
+      if (this.progress.size > PROGRESS_CALLS_MAX) this.progress.delete(this.progress.keys().next().value!);
+      this.version++;
+      this.batch ??= this.timers.set(() => this.notify(), TEXT_BATCH_MS);
+    } else if (typeof row.type === "string" && changes.includes(row.type)) {
+      if (row.type === "agent_start" || row.type === "agent_end") {
+        this.resetAgent(row.type === "agent_start");
+      } else if (row.type === "message_end" || row.type === "turn_end") {
+        if (this.text !== "") this.handOff(this.text.replace(/[\uD800-\uDBFF]$/, ""), this.thought);
+        if (row.type === "message_end" && isRecord(row.message) && row.message.role === "assistant") {
+          this.line = "";
+          this.reply(textOf(row.message.content));
+        }
+        this.finishLine();
+        this.line = "";
+        this.text = "";
+        this.thinkingSince = undefined;
+        this.thought = undefined;
+      } else if (row.type === "tool_execution_start" && typeof row.toolCallId === "string"
+        && typeof row.toolName === "string") {
+        this.busy = true;
+        const doing = toolDoing(row.toolName, row.args);
+        if (doing) {
+          this.running.set(row.toolCallId, doing);
+          const title = isRecord(row.args) ? titleOf(row.args) : undefined;
+          const text = title && laneLineText(title);
+          this.latest = { doing, at: this.now(), ...(text ? { text } : {}) };
+        }
+      } else if (row.type === "tool_execution_end" && typeof row.toolCallId === "string") {
+        this.progress.delete(row.toolCallId);
+        this.running.delete(row.toolCallId);
+        if (row.toolName === "todo" && row.isError === false) {
+          // Only the marked line of the final list matters here, not the full phase tree the lane tab renders.
+          const output = resultText(row.result);
+          const list = output.slice(Math.max(0, output.lastIndexOf("\nActive phase ")));
+          const marked = list.matchAll(/^    - \[ \] (.+) \(in progress\)$/gm);
+          const step = Array.from(marked).at(-1)?.[1] ?? "";
+          this.step = activityStep(step);
+          this.laneStep = laneLineText(step);
+          if (this.laneStep && !this.latest) this.latest = { doing: "working", at: this.now() };
+        }
+      }
+      const failed = failedCallOf(row);
+      if (failed !== undefined) {
+        // A repeated id keeps its place; past the cap the oldest is dropped.
+        this.failed.add(failed);
+        if (this.failed.size > LANE_CONVERSATION_FAILED_CALLS_MAX) this.failed.delete(this.failed.values().next().value!);
+      }
+      this.version++;
+      this.notify();
+    }
+  }
+
+  private clearBatch(): void {
+    this.timers.clear(this.batch);
+    this.batch = undefined;
+  }
+
+  private notify(): void {
+    this.clearBatch();
+    for (const wake of this.readers) wake();
+  }
+
+  wait(after: number | undefined, ms: number): Promise<Snapshot | undefined> {
+    this.timers.clear(this.idle);
+    return new Promise((resolve) => {
+      const finish = () => {
+        this.timers.clear(deadline);
+        this.readers.delete(finish);
+        if (!this.readers.size && !this.stopped && !this.pinned) this.idle = this.timers.set(this.expire, 60_000);
+        const live = this.text.replace(/[\uD800-\uDBFF]$/, "");
+        const thinking = this.thinkingSince !== undefined
+          ? { thinking: (this.thought ?? 0) + Math.max(0, this.now() - this.thinkingSince) }
+          : this.thought !== undefined ? { liveThought: this.thought } : {};
+        const doing = [...this.running.values()].at(-1) ??
+          (this.thinkingSince !== undefined ? "thinking" : this.text ? "writing" : "working");
+        resolve(this.socket ? {
+          version: this.version, ...(live ? { live } : {}), failed: new Set(this.failed), progress: new Map(this.progress),
+          ...thinking, ...(this.busy ? { activity: { doing, step: this.step } } : {}), ...(this.status ? { status: this.status } : {}),
+        } : undefined);
+      };
+      const deadline = this.timers.set(finish, ms);
+      this.readers.add(finish);
+      if (this.socket ? after !== this.version : this.retry !== undefined) finish();
+    });
+  }
+
+  close(): void {
+    this.stopped = true;
+    this.timers.clear(this.idle);
+    this.timers.clear(this.retry);
+    this.timers.clear(this.statusTimer);
+    this.letGo();
+    this.socket?.destroy();
+    this.socket = undefined;
+    this.notify();
+  }
+}
+
+/** Shares a session across tabs and successive polls. Unavailable observers leave the plain thread read intact. */
+export class OmoWatch {
+  private readonly sessions = new Map<string, Session>();
+
+  constructor(private readonly deps: OmoWatchDeps = {}) {}
+
+  private session(id: string): Session {
+    let session = this.sessions.get(id);
+    if (!session) {
+      session = new Session(id, this.deps, () => {
+        this.sessions.get(id)?.close();
+        this.sessions.delete(id);
+      });
+      this.sessions.set(id, session);
+    }
+    return session;
+  }
+
+  wait(id: string, after?: number, ms = LANE_CONVERSATION_WAIT_MS): Promise<Snapshot | undefined> {
+    return this.session(id).wait(after, ms);
+  }
+
+  activity(id: string): SupervisorLaneActivity | undefined {
+    return this.session(id).activity();
+  }
+
+  release(id: string): void {
+    this.sessions.get(id)?.release();
+  }
+
+  /** The handoff of session `id`'s newest message that ended with text (`Handoff`), while one is kept. */
+  ended(id: string): Handoff | undefined {
+    return this.sessions.get(id)?.ended();
+  }
+
+  /** A read of session `id` held the entries of its handoff `seq`. */
+  settle(id: string, seq: number): void {
+    this.sessions.get(id)?.settle(seq);
+  }
+
+  close(): void {
+    for (const session of this.sessions.values()) session.close();
+    this.sessions.clear();
+  }
+}
+
+/** Long socket paths move to a private temporary directory, so consult the registry as well as rpc/tui. */
+const endpoints = async (deps: OmoWatchDeps): Promise<Set<string>> => {
+  const root = deps.agentDir ?? (process.env.OMO_CODING_AGENT_DIR || join(homedir(), ".omo", "agent"));
+  const tui = join(root, "rpc", "tui");
+  const registry = join(root, "rpc-host-daemon");
+  const list = deps.list ?? readdir;
+  const [files, dirs] = await Promise.all([list(tui).catch(() => []), list(registry).catch(() => [])]);
+  const paths = new Set(files.filter((name) => name.endsWith(".sock")).map((name) => join(tui, name)));
+  await Promise.all(dirs.filter((dir) => /^[a-f0-9]{16}$/i.test(dir)).map(async (dir) => {
+    const bytes = await (deps.read ?? readFile)(join(registry, dir, "endpoint.json")).catch(() => undefined);
+    if (!bytes) return;
+    const row = parse(bytes.toString());
+    if (row?.endpoint_kind === "tui" && typeof row.socket === "string" && isAbsolute(row.socket)
+      && row.socket.endsWith(".sock")) paths.add(row.socket);
+  }));
+  return paths;
+};
+
+const parse = (line: string): Record<string, unknown> | undefined => {
+  try {
+    const value: unknown = JSON.parse(line);
+    return isRecord(value) ? value : undefined;
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
+  }
+};
+
+/**
+ * The `get_state` answer of session `id` from the endpoint at `path`, read with `observe` so that it neither attaches to
+ * the session nor counts as activity, on a connection of its own that closes once it answered; undefined when the
+ * endpoint refused, answered for another session, or did not answer within the probe's deadline.
+ */
+const readState = async (deps: OmoWatchDeps, path: string, id: string): Promise<Record<string, unknown> | undefined> => {
+  const secret = await (deps.read ?? readFile)(`${path}.secret`).catch(() => undefined);
+  if (secret?.length !== 32) return undefined;
+  const socket = (deps.connect ?? createConnection)(path);
+  const lines = new LineSplitter();
+  return new Promise((resolve) => {
+    let state: Record<string, unknown> | undefined;
+    const deadline = setTimeout(() => socket.destroy(), 1_500);
+    socket.on("error", () => socket.destroy());
+    socket.once("close", () => { clearTimeout(deadline); resolve(state); });
+    socket.once("connect", () => {
+      socket.write(secret);
+      socket.write(`${JSON.stringify({ id: "st", type: "get_state", observe: true })}\n`);
+    });
+    socket.setEncoding("utf8");
+    socket.on("data", (chunk: string) => {
+      try {
+        for (const line of lines.push(chunk)) {
+          const row = parse(line);
+          if (row?.type !== "response" || row.id !== "st") continue;
+          if (row.success === true && isRecord(row.data) && row.data.sessionId === id) state = row.data;
+          return socket.destroy();
+        }
+      } catch (error) {
+        if (!(error instanceof Error)) throw error;
+        socket.destroy();
+      }
+    });
+  });
+};
+
+type Observer = {
+  readonly id: string;
+  readonly accept: (socket: Socket, path: string) => boolean;
+  readonly record: (row: Record<string, unknown>) => void;
+};
+
+/** Authenticate before sending any lines. Only a confirmed observer ever receives mirrored records. */
+const probe = async (deps: OmoWatchDeps, path: string, observer: Observer): Promise<void> => {
+  const secret = await (deps.read ?? readFile)(`${path}.secret`);
+  if (secret.length !== 32) return;
+  const socket = (deps.connect ?? createConnection)(path);
+  const lines = new LineSplitter();
+  const send = (id: string, type: string, options = {}) => socket.write(`${JSON.stringify({ id, type, ...options })}\n`);
+  const subscribe = (all: boolean) => send(all ? "all" : "s", "subscribe_sessions", {
+    observe: true, sessions: { ids: [observer.id] }, mirror: all ? "all" : mirror,
+  });
+  let phase = "p";
+  const matches = (row: unknown) => isRecord(row) && row.sessionId === observer.id;
+  return new Promise<void>((resolve) => {
+    const deadline = setTimeout(() => socket.destroy(), 1_500);
+    socket.on("error", () => socket.destroy());
+    socket.once("close", () => { clearTimeout(deadline); resolve(); });
+    socket.once("connect", () => {
+      socket.write(secret);
+      send("p", "get_protocol_info");
+    });
+    socket.setEncoding("utf8");
+    socket.on("data", (chunk: string) => {
+      try {
+        for (const line of lines.push(chunk)) {
+          const row = parse(line);
+          if (!row || socket.destroyed) return socket.destroy();
+          if (phase === "live") {
+            if (matches(row)) observer.record(row);
+            continue;
+          }
+          if (row.type !== "response" || row.id !== phase) continue;
+          if (phase === "s" && row.success === false) {
+            phase = "all";
+            subscribe(true);
+            continue;
+          }
+          const data = row.data;
+          if (row.success !== true || !isRecord(data)) return socket.destroy();
+          if (phase === "p") {
+            if (data.mode !== "tui" || !Array.isArray(data.capabilities) || !data.capabilities.includes("tui_observer")) {
+              return socket.destroy();
+            }
+            phase = "l";
+            send("l", "list_sessions", { observe: true });
+          } else if (phase === "l") {
+            if (!Array.isArray(data.sessions) || data.sessions.length !== 1 || !matches(data.sessions[0])) {
+              return socket.destroy();
+            }
+            phase = "s";
+            subscribe(false);
+          } else {
+            if (!Array.isArray(data.snapshot) || !data.snapshot.some(matches) || !observer.accept(socket, path)) {
+              return socket.destroy();
+            }
+            phase = "live";
+            clearTimeout(deadline);
+            resolve();
+          }
+        }
+      } catch (error) {
+        if (!(error instanceof Error)) throw error;
+        socket.destroy();
+      }
+    });
+  });
+};

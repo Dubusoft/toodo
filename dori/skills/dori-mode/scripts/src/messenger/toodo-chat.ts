@@ -2,9 +2,11 @@ import { existsSync, mkdirSync, renameSync, statSync, writeFileSync } from "node
 import { join } from "node:path";
 
 import {
-  type ToodoAttachment, type ToodoClientConfig, type ToodoFetch, type ToodoFile, ToodoMcp, TOODO_TOOL_NOT_FOUND, ToodoWriteFailed, toAttachment,
+  type ToodoAttachment, type ToodoCapabilities, type ToodoClientConfig, type ToodoFetch, type ToodoFile, ToodoMcp, TOODO_TOOL_NOT_FOUND, ToodoWriteFailed, toAttachment,
 } from "../toodo-client.ts";
 import { isRecord } from "../guards.ts";
+import type { ChatForm, ChatFormState } from "../../../../../../src/lib/api.ts";
+import { parseFormAnswers, parseFormItems, type FormAnswer } from "../runner/interview-form.ts";
 import { guardText } from "./http.ts";
 
 /*
@@ -55,6 +57,8 @@ export type ToodoChatMessage = {
   readonly body: string;
   readonly attachments: readonly ToodoAttachment[];
   readonly choiceOf?: { readonly message: number; readonly key: string };
+  readonly form?: ChatFormState;
+  readonly formOf?: { readonly messageId: number; readonly answers: readonly FormAnswer[] };
 };
 
 /** The most files one message takes (`attachments` of `reply_in_chat`). */
@@ -64,6 +68,23 @@ export const TOODO_FILES_MAX = 10;
 export type ToodoAction = { readonly key: string; readonly label: string; readonly style?: "default" | "primary" | "danger" };
 
 const isId = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0;
+
+const wireAnswers = (answers: FormAnswer[]): ChatFormState["draft"] =>
+  answers.map(({ item, choice, text }) => ({ item, choice: choice ?? null, text: text ?? null }));
+
+const parseFormState = (raw: unknown): ChatFormState | undefined => {
+  if (!isRecord(raw) || !isRecord(raw.form) || typeof raw.form.title !== "string"
+    || (raw.draftAt !== null && typeof raw.draftAt !== "number")) return undefined;
+  const items = parseFormItems(raw.form.items);
+  const draft = parseFormAnswers(raw.draft);
+  if (!items || !draft) return undefined;
+  const form = { title: raw.form.title, items };
+  if (raw.submitted === null) return { form, draft: wireAnswers(draft), draftAt: raw.draftAt, submitted: null };
+  if (!isRecord(raw.submitted) || typeof raw.submitted.at !== "number" || !isId(raw.submitted.answerId)) return undefined;
+  const answers = parseFormAnswers(raw.submitted.answers);
+  return answers ? { form, draft: wireAnswers(draft), draftAt: raw.draftAt,
+    submitted: { at: raw.submitted.at, answerId: raw.submitted.answerId, answers: wireAnswers(answers) } } : undefined;
+};
 
 const toMessage = (raw: unknown, tool: string): ToodoChatMessage => {
   const bad = (what: string): never => { throw new ToodoChatError(`toodo-server ${tool} returned a message with ${what}`); };
@@ -75,11 +96,17 @@ const toMessage = (raw: unknown, tool: string): ToodoChatMessage => {
   const files = Array.isArray(raw.attachments) ? raw.attachments : [];
   const choice = raw.choiceOf;
   if (choice !== null && choice !== undefined && !(isRecord(choice) && isId(choice.messageId) && typeof choice.key === "string")) return bad(`an unreadable choiceOf (${raw.id})`);
+  const form = raw.form == null ? undefined : parseFormState(raw.form) ?? bad(`an unreadable form (${raw.id})`);
+  const formOf = raw.formOf;
+  const submission = formOf == null ? undefined : isRecord(formOf) && isId(formOf.messageId)
+    ? { messageId: formOf.messageId, answers: parseFormAnswers(formOf.answers) ?? bad(`unreadable form answers (${raw.id})`) }
+    : bad(`an unreadable formOf (${raw.id})`);
   return {
     id: raw.id, author: raw.author, body: raw.body,
     place: isId(raw.threadId) ? { kind: "thread", id: raw.threadId } : { kind: "channel", id: raw.channelId },
     attachments: files.map((f) => toAttachment(f) ?? bad(`an unreadable attachment (${raw.id})`)),
     ...(isRecord(choice) ? { choiceOf: { message: choice.messageId as number, key: choice.key as string } } : {}),
+    ...(form ? { form } : {}), ...(submission ? { formOf: submission } : {}),
   };
 };
 
@@ -105,44 +132,79 @@ const toDeletions = (raw: unknown, tool: string): ToodoChatDeletion[] => {
 const TITLE_MAX = 100;
 
 /**
- * A chat thread as the server holds it: `awaiting` is its waiting mark (`awaitingAt` set), and `question` what it waits
- * on (`awaitingQuestion`), absent from a server that keeps none.
+ * A chat thread as the server holds it: `taskId` when it follows a task, `awaiting` for its waiting mark (`awaitingAt`
+ * set), and `question` for what it waits on (`awaitingQuestion`), absent from a server that keeps none.
  */
-export type ToodoThreadState = { readonly id: number; readonly status: string; readonly awaiting: boolean; readonly question?: string | null };
+export type ToodoThreadState = { readonly id: number; readonly status: string; readonly taskId?: number; readonly awaiting: boolean; readonly question?: string | null };
+
+/** A task as `get_task` names it, or one of the tasks linked to it. */
+export type ToodoTaskLink = { readonly id: number; readonly status: string; readonly resolution: string | null };
+
+/** A task with the tasks that carry its work on: those that depend on it and those related to it, without duplicates. */
+export type ToodoTaskLinks = ToodoTaskLink & { readonly followUps: readonly ToodoTaskLink[] };
+
+const toTaskLink = (raw: unknown): ToodoTaskLink | undefined =>
+  isRecord(raw) && isId(raw.id) && typeof raw.status === "string"
+    ? { id: raw.id, status: raw.status, resolution: typeof raw.resolution === "string" ? raw.resolution : null }
+    : undefined;
+
+/** Dori's posted message; `replayed` when the server answered a keyed post with the message that key posted before. */
+export type ToodoChatReply = ToodoChatMessage & { readonly replayed?: true };
 
 /** The chat tools Dori calls, over one MCP connection; tests give the connection a fake fetch. */
 export class ToodoChat {
-  constructor(private readonly mcp: Pick<ToodoMcp, "call" | "uploadAttachment" | "attachment">) {}
+  constructor(private readonly mcp: Pick<ToodoMcp, "call" | "uploadAttachment" | "attachment"> & Partial<Pick<ToodoMcp, "capabilities">>) {}
 
-  /** People's messages not taken yet, oldest first; `take` also marks them taken and delivered (the app's "read"). */
-  async pending(take: boolean): Promise<ToodoChatMessage[]> {
-    const tool = take ? "take_pending" : "peek_pending";
-    return toMessages(await this.mcp.call(tool, {}), tool);
+  /** What the server's chat tools take (ToodoMcp.capabilities); a connection without the probe has none of them. */
+  async capabilities(): Promise<ToodoCapabilities> {
+    return this.mcp.capabilities ? this.mcp.capabilities() : { effectKey: false, statusLine: false, takeIds: false };
   }
 
-  /** The owner's chat messages deleted and not taken yet, oldest first; `take` also marks them taken. */
-  async deletions(take: boolean): Promise<ToodoChatDeletion[]> {
+  /**
+   * People's messages not taken yet, oldest first; `take` also marks them taken and delivered (the app's "read"): only
+   * `ids` when given (a server whose capabilities have `takeIds`), else all of them.
+   */
+  async pending(take: boolean, ids?: readonly number[]): Promise<ToodoChatMessage[]> {
+    const tool = take ? "take_pending" : "peek_pending";
+    return toMessages(await this.mcp.call(tool, take && ids ? { ids: [...ids] } : {}), tool);
+  }
+
+  /** The owner's chat messages deleted and not taken yet, oldest first; `take` also marks them taken (only `ids` when given). */
+  async deletions(take: boolean, ids?: readonly number[]): Promise<ToodoChatDeletion[]> {
     const tool = take ? "take_deleted_chat" : "peek_deleted_chat";
-    return toDeletions(await this.mcp.call(tool, {}), tool);
+    return toDeletions(await this.mcp.call(tool, take && ids ? { ids: [...ids] } : {}), tool);
   }
 
   /**
    * Posts Dori's message at `place`; `handles` are the people's messages it answers, which it marks handled, and
    * `attachments` the ids of files uploaded for it (`upload`). A message with files may have no text. `actions` are
    * buttons under it, of which a person may choose one; with `changeable` a person may choose another until the
-   * actions are closed (closeActions).
+   * actions are closed (closeActions). `effectKey` (a server whose capabilities have `effectKey`) makes the post
+   * idempotent: the same key and content answer the message posted first, `replayed`.
    */
   async reply(
     place: ToodoPlace, body: string, handles: readonly number[] = [], attachments: readonly number[] = [], actions: readonly ToodoAction[] = [],
-    changeable = false,
-  ): Promise<ToodoChatMessage> {
+    changeable = false, form?: ChatForm, effectKey?: string,
+  ): Promise<ToodoChatReply> {
     const text = guardText(body).trim();
     if (!text && !attachments.length) throw new ToodoChatError("a Toodo chat message needs text or a file");
     if (attachments.length > TOODO_FILES_MAX) throw new ToodoChatError(`a Toodo chat message takes at most ${TOODO_FILES_MAX} files`);
-    return toMessage(await this.mcp.call("reply_in_chat", {
+    const posted = await this.mcp.call("reply_in_chat", {
       body: text, ...placeArgs(place), handles: [...handles], ...(attachments.length ? { attachments: [...attachments] } : {}),
       ...(actions.length ? { actions: actions.map((a) => ({ ...a })) } : {}), ...(changeable ? { changeable: true } : {}),
-    }), "reply_in_chat");
+      ...(form ? { form: { title: form.title, items: form.items.map(({ allowText, ...item }) => ({ ...item, allow_text: allowText })) } } : {}),
+      ...(effectKey !== undefined ? { effect_key: effectKey } : {}),
+    });
+    const message = toMessage(posted, "reply_in_chat");
+    return isRecord(posted) && posted.replayed === true ? { ...message, replayed: true } : message;
+  }
+
+  /**
+   * Sets thread `thread`'s status line (one muted line under its title; empty clears it). The server keeps only a write
+   * from another `source` or with a higher `version` than the stored one, and touches nothing else of the thread.
+   */
+  async statusLine(thread: number, text: string, source: string, version: number): Promise<void> {
+    await this.mcp.call("update_thread", { id: thread, status_line: guardText(text).trim(), status_source: source, status_version: version });
   }
 
   /** Locks the buttons of Dori's message `id`: no choice is taken after this, and the app shows the choice as applied. */
@@ -189,6 +251,7 @@ export class ToodoChat {
     return threads.filter((t): t is Record<string, unknown> => isRecord(t) && isId(t.id))
       .map((t) => ({
         id: t.id as number, status: String(t.status), awaiting: t.awaitingAt !== null && t.awaitingAt !== undefined,
+        ...(isId(t.taskId) ? { taskId: t.taskId } : {}),
         ...(t.awaitingQuestion === undefined ? {} : { question: typeof t.awaitingQuestion === "string" ? t.awaitingQuestion : null }),
       }));
   }
@@ -219,6 +282,16 @@ export class ToodoChat {
     const created = await this.mcp.call("create_thread", { task_id: taskId, title: (title.trim() || `#${taskId}`).slice(0, TITLE_MAX) });
     if (!isRecord(created) || !isId(created.id)) throw new ToodoChatError("toodo-server create_thread returned no thread id");
     return { kind: "thread", id: created.id };
+  }
+
+  /** Task `taskId`'s status and its follow-up tasks (dependents, then related), as one `get_task` answers them. */
+  async taskLinks(taskId: number): Promise<ToodoTaskLinks> {
+    const read = await this.mcp.call("get_task", { id: taskId });
+    const task = isRecord(read) ? toTaskLink(read.task) : undefined;
+    if (!isRecord(read) || !task) throw new ToodoChatError(`toodo-server get_task ${taskId} answered no task`);
+    const linked = [read.dependents, read.related].flatMap((list) => (Array.isArray(list) ? list : []).map(toTaskLink));
+    const followUps = [...new Map(linked.flatMap((l) => (l && l.id !== taskId ? [[l.id, l] as const] : []))).values()];
+    return { ...task, followUps };
   }
 }
 
@@ -309,8 +382,8 @@ export type ToodoChatInboundDeps = {
   readonly pollMs: number;
   readonly log: (line: string) => void;
   /**
-   * Settles an owner message before it is journaled (decision-toodo-cards.ts routeToodoOwnerMessage): `direct` when it answered
-   * a decision card and reaches the lead no other way, `lead` to journal it. Called once per message in this process.
+   * Settles an owner message before it is journaled (decision-toodo-cards.ts routeToodoOwnerMessage): `direct` when
+   * delivery is the lane's, `lead` to journal it as INBOUND. Called once per message in this process.
    */
   readonly route?: (m: ToodoChatMessage) => Promise<"direct" | "lead">;
 };
@@ -367,15 +440,20 @@ export const supervisorToodoChat = (deps: ToodoChatInboundDeps) => {
         again = false;
         lastPass = deps.now();
         const chat = deps.chat();
+        // A server that takes ids marks exactly what was peeked and journaled taken: a message arriving after the peek
+        // stays pending for the next pass. Without them, take-all journals whatever the take returns as well.
+        const takeIds = (await chat.capabilities()).takeIds;
         const peeked = await chat.pending(false);
         if (peeked.length) {
           await journal(chat, peeked);
-          await journal(chat, await chat.pending(true));
+          if (takeIds) await chat.pending(true, peeked.map((m) => m.id));
+          else await journal(chat, await chat.pending(true));
         }
         const deleted = await deletions(chat, false);
         if (deleted.length) {
           journalDeletions(deleted);
-          journalDeletions(await deletions(chat, true));
+          if (takeIds) await chat.deletions(true, deleted.map((d) => d.id));
+          else journalDeletions(await deletions(chat, true));
         }
       }
     })().finally(() => { running = undefined; });

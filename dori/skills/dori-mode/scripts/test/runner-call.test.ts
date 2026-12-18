@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { RunnerCalls, RunnerUnavailable, QueryFailed } from "../src/runner/call.ts";
+import { LANE_CONVERSATION_HELD_TIMEOUT_MS, QUERY_TIMEOUT_MS, RunnerCalls, RunnerUnavailable, QueryFailed } from "../src/runner/call.ts";
 import type { RunnerCallsDeps, Timers } from "../src/runner/call.ts";
-import { LANE_DAG_PROTO, MIN_PROTO, STYLED_SCREEN_PROTO, type AnyRunnerEvent, type RunnerControl } from "../src/runner/protocol.ts";
+import { LANE_DAG_PROTO, MIN_PROTO, NUDGE_RPC_PROTO, STYLED_SCREEN_PROTO, type AnyRunnerEvent, type RunnerControl } from "../src/runner/protocol.ts";
 
 type Timer = { fn: () => void; ms: number; live: boolean };
 const fakeTimers = () => {
@@ -13,7 +13,11 @@ const fakeTimers = () => {
   return { api, timers, fire: (i = 0) => { const t = timers.filter((x) => x.live)[i]!; t.live = false; t.fn(); } };
 };
 
-const setup = (over: { connected?: boolean; proto?: number; lowRefusal?: Error; attemptFailure?: Error } = {}) => {
+const setup = (over: {
+  connected?: boolean; proto?: number; lowRefusal?: Error; attemptFailure?: Error; conversation?: boolean; stream?: boolean; toolStatus?: boolean; toolTitle?: boolean;
+  toolProgress?: boolean; entryTime?: boolean; thinkingTime?: boolean; sessionStatus?: boolean; liveThought?: boolean;
+  older?: boolean; promptAnswer?: boolean;
+} = {}) => {
   const sent: { label: string; type: string; body: Record<string, unknown> }[] = [];
   const controls: { label: string; type: string; body: Record<string, unknown> }[] = [];
   const logs: string[] = [];
@@ -25,6 +29,17 @@ const setup = (over: { connected?: boolean; proto?: number; lowRefusal?: Error; 
       command: ((label: string, type: string, body: Record<string, unknown>) => { if (over.lowRefusal) throw over.lowRefusal; if (!connected) return undefined; sent.push({ label, type, body }); return sent.length; }) as never,
       control: ((label: string, type: string, body: Record<string, unknown>) => { if (!connected) return false; controls.push({ label, type, body }); return true; }) as never,
       connected: () => connected,
+      laneConversationSupported: () => over.conversation ?? false,
+      laneConversationStreamSupported: () => over.stream ?? false,
+      laneConversationToolStatusSupported: () => over.toolStatus ?? false,
+      laneConversationToolTitleSupported: () => over.toolTitle ?? false,
+      laneConversationToolProgressSupported: () => over.toolProgress ?? false,
+      laneConversationEntryTimeSupported: () => over.entryTime ?? false,
+      laneConversationThinkingTimeSupported: () => over.thinkingTime ?? false,
+      laneConversationStatusSupported: () => over.sessionStatus ?? false,
+      laneConversationLiveThoughtSupported: () => over.liveThought ?? false,
+      laneConversationOlderSupported: () => over.older ?? false,
+      lanePromptAnswerSupported: () => over.promptAnswer ?? false,
     },
     proto: () => "proto" in over ? over.proto : MIN_PROTO,
     now: () => 1000,
@@ -179,6 +194,145 @@ test("a q.lane.dag is refused as outdated before a send or timer for a runner ol
   const current = setup({ proto: LANE_DAG_PROTO });
   void current.calls.query("box", "q.lane.dag", { key: "a" });
   expect(current.controls.map((c) => c.type)).toEqual(["q.lane.dag"]);
+});
+
+test("a q.lane.conversation is refused as outdated before a send or timer unless the live connection announced the feature", async () => {
+  const old = setup({ conversation: false });
+  await expect(old.calls.query("box", "q.lane.conversation", { key: "a" })).rejects.toMatchObject({ why: "outdated" });
+  expect([old.controls.length, old.t.timers.length, old.calls.pending()]).toEqual([0, 0, 0]);
+  const current = setup({ conversation: true });
+  void current.calls.query("box", "q.lane.conversation", { key: "a" });
+  expect(current.controls.map((c) => c.type)).toEqual(["q.lane.conversation"]);
+});
+
+test("a lane.answer is refused as outdated before a send or timer unless the live connection announced the feature", async () => {
+  const old = setup({ promptAnswer: false });
+  await expect(old.calls.call("box", "lane.answer", { key: "a", option: 0 })).rejects.toMatchObject({ why: "outdated" });
+  expect([old.sent.length, old.t.timers.length, old.calls.pending()]).toEqual([0, 0, 0]);
+  expect(old.calls.lanePromptAnswerSupported("box")).toBe(false);
+  const current = setup({ promptAnswer: true });
+  void current.calls.call("box", "lane.answer", { key: "a", question: "k", option: 0 });
+  expect(current.sent.map((s) => s.type)).toEqual(["lane.answer"]);
+});
+
+test("a q.lane.conversation carries after, with the held deadline, only to a connection that announced the stream", () => {
+  const plain = setup({ conversation: true });
+  void plain.calls.query("box", "q.lane.conversation", { key: "a", after: 5 }).catch(() => undefined);
+  expect(plain.controls.map((c) => c.body)).toEqual([{ key: "a", qid: "q:1000:1" }]);
+  expect(plain.t.timers.map((t) => t.ms)).toEqual([QUERY_TIMEOUT_MS]);
+
+  const stream = setup({ conversation: true, stream: true });
+  void stream.calls.query("box", "q.lane.conversation", { key: "a", after: 5 }).catch(() => undefined);
+  void stream.calls.query("box", "q.lane.conversation", { key: "a" }).catch(() => undefined);
+  expect(stream.controls.map((c) => c.body)).toEqual([{ key: "a", after: 5, qid: "q:1000:1" }, { key: "a", qid: "q:1000:2" }]);
+  expect(stream.t.timers.map((t) => t.ms)).toEqual([LANE_CONVERSATION_HELD_TIMEOUT_MS, QUERY_TIMEOUT_MS]);
+});
+
+test("a q.lane.conversation asks for tool statuses only of a connection that announced them", () => {
+  const ask = { key: "a", after: 5, toolStatus: true };
+  const stream = setup({ conversation: true, stream: true });
+  void stream.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  const status = setup({ conversation: true, stream: true, toolStatus: true });
+  void status.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  expect([...stream.controls, ...status.controls].map((c) => c.body)).toEqual([
+    { key: "a", after: 5, qid: "q:1000:1" }, { ...ask, qid: "q:1000:1" },
+  ]);
+});
+
+test("a q.lane.conversation asks for tool titles only of a connection that announced them", () => {
+  const ask = { key: "a", toolTitle: true };
+  const older = setup({ conversation: true });
+  void older.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  const titled = setup({ conversation: true, toolTitle: true });
+  void titled.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  expect([...older.controls, ...titled.controls].map((c) => c.body)).toEqual([
+    { key: "a", qid: "q:1000:1" }, { ...ask, qid: "q:1000:1" },
+  ]);
+});
+
+test("a q.lane.conversation asks for tool progress only of a connection that announced it", () => {
+  const ask = { key: "a", toolProgress: true };
+  const older = setup({ conversation: true, toolTitle: true });
+  void older.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  const progressing = setup({ conversation: true, toolProgress: true });
+  void progressing.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  expect([...older.controls, ...progressing.controls].map((c) => c.body)).toEqual([
+    { key: "a", qid: "q:1000:1" }, { ...ask, qid: "q:1000:1" },
+  ]);
+});
+
+test("a q.lane.conversation asks for entry times only of a connection that announced them", () => {
+  const ask = { key: "a", entryTime: true };
+  const older = setup({ conversation: true, toolTitle: true, toolProgress: true });
+  void older.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  const timed = setup({ conversation: true, entryTime: true });
+  void timed.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  expect([...older.controls, ...timed.controls].map((c) => c.body)).toEqual([
+    { key: "a", qid: "q:1000:1" }, { ...ask, qid: "q:1000:1" },
+  ]);
+});
+
+test("a q.lane.conversation asks for thinking times only of a connection that announced them", () => {
+  const ask = { key: "a", entryTime: true, thinkingTime: true };
+  const older = setup({ conversation: true, entryTime: true });
+  void older.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  const thinking = setup({ conversation: true, entryTime: true, thinkingTime: true });
+  void thinking.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  expect([...older.controls, ...thinking.controls].map((c) => c.body)).toEqual([
+    { key: "a", entryTime: true, qid: "q:1000:1" }, { ...ask, qid: "q:1000:1" },
+  ]);
+});
+
+test("a q.lane.conversation asks for the session's status line only of a connection that announced it", () => {
+  const ask = { key: "a", thinkingTime: true, sessionStatus: true };
+  const older = setup({ conversation: true, thinkingTime: true });
+  void older.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  const status = setup({ conversation: true, thinkingTime: true, sessionStatus: true });
+  void status.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  expect([...older.controls, ...status.controls].map((c) => c.body)).toEqual([
+    { key: "a", thinkingTime: true, qid: "q:1000:1" }, { ...ask, qid: "q:1000:1" },
+  ]);
+});
+
+test("a q.lane.conversation asks for the time the message being written thought only of a connection that announced it", () => {
+  const ask = { key: "a", after: 3, thinkingTime: true, liveThought: true };
+  const older = setup({ conversation: true, stream: true, thinkingTime: true });
+  void older.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  const frozen = setup({ conversation: true, stream: true, thinkingTime: true, liveThought: true });
+  void frozen.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  expect([...older.controls, ...frozen.controls].map((c) => c.body)).toEqual([
+    { key: "a", after: 3, thinkingTime: true, qid: "q:1000:1" }, { ...ask, qid: "q:1000:1" },
+  ]);
+});
+
+test("a q.lane.conversation asks for older pages only of a connection that announced them, and refuses a page to any other", async () => {
+  const ask = { key: "a", olderPages: true };
+  const older = setup({ conversation: true });
+  void older.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  const paging = setup({ conversation: true, older: true });
+  void paging.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  void paging.calls.query("box", "q.lane.conversation", { ...ask, before: 4096 }).catch(() => undefined);
+  expect([...older.controls, ...paging.controls].map((c) => c.body)).toEqual([
+    { key: "a", qid: "q:1000:1" }, { ...ask, qid: "q:1000:1" }, { ...ask, before: 4096, qid: "q:1000:2" },
+  ]);
+  const refused = setup({ conversation: true });
+  const page = refused.calls.query("box", "q.lane.conversation", { ...ask, before: 4096 });
+  await expect(page).rejects.toBeInstanceOf(RunnerUnavailable);
+  await expect(page).rejects.toMatchObject({ why: "outdated" });
+  expect(refused.controls).toEqual([]);
+});
+
+test("an rpc-only lane.send is refused as outdated before a send or timer for a runner older than it, and sent to one that has it", async () => {
+  for (const proto of [NUDGE_RPC_PROTO - 1, undefined]) {
+    const old = setup({ proto });
+    await expect(old.calls.call("box", "lane.send", { key: "a", text: "n", verify: true, rpcOnly: true })).rejects.toMatchObject({ why: "outdated" });
+    expect([old.sent.length, old.t.timers.length, old.calls.pending()]).toEqual([0, 0, 0]);
+    void old.calls.call("box", "lane.send", { key: "a", text: "n", verify: true });
+    expect(old.sent.map((c) => c.type)).toEqual(["lane.send"]);
+  }
+  const current = setup({ proto: NUDGE_RPC_PROTO });
+  void current.calls.call("box", "lane.send", { key: "a", text: "n", verify: true, rpcOnly: true });
+  expect(current.sent.map((c) => c.body.rpcOnly)).toEqual([true]);
 });
 
 test("an unknown proto still sends commands and ordinary queries", async () => {

@@ -68,9 +68,13 @@ const lastRowAt = (reports: LaneReportStore): Map<string, number> => {
  * With `reports`, a lane's report rows are its progress: the router already posts them, so a working
  * lane with a row newer than nudgeAfterMin costs no pane read at all. Its pane status is read (for the nudge) only once
  * no row arrived within nudgeAfterMin, counted from its newest row or reply. A pane's text is never read for a report.
- * A working lane silent for nudgeAfterMin is one NO-PROGRESS per silence. An idle one is nudged on the nextNudgeMin
- * schedule (10, 20, 40, 60, ... minutes of silence by default) until it reports or replies, which restarts the schedule;
- * the lead hears IDLE-ESCALATE idleEscalateMin after the silence's first idle nudge, then after twice the previous wait.
+ * Working and not-done (objected to, working again) lanes are swept alike. A silent lane is nudged on the nextNudgeMin
+ * schedule (10, 20, 40, 60, ... minutes of silence by default) until it reports or replies, which restarts the schedule.
+ * A working one (omo reports working while its subagents, DAG runs or background cells live) is nudged only over omo's
+ * thread RPC (`rpcOnly`, config `nudgeWorking`), never typed into its pane: a nudge its runner refuses (older than
+ * NUDGE_RPC_PROTO, no omo session) is recorded as not sent, with the reason. The lead hears NO-PROGRESS once at the
+ * silence's start, whatever the lane's thread, and once more idleEscalateMin later if it is still working and silent.
+ * For an idle one the lead hears IDLE-ESCALATE idleEscalateMin after the silence's first nudge, then after twice the previous wait.
  * Every read and the nudge go through the lane's runner: `view` (the supervisor round's cached reads), else `deps.ops`.
  * A lane whose machine is not `admitted` (its runner has no admitted connection) is skipped, and so is a lane waiting on
  * its own blocking question or request (decision-store.ts laneOwnerWait): it parked its goal and ended its turn, and the
@@ -99,7 +103,8 @@ export const freshnessTick = async (deps: FlowDeps, view?: SweepView, reports?: 
         }
         continue;
       }
-      if (statusOf(lane) !== "working" || !lane.pane || lane.recoveryPending) continue;
+      const status = statusOf(lane);
+      if ((status !== "working" && status !== "not-done") || !lane.pane || lane.recoveryPending) continue;
       owner ??= laneOwnerWait(readDecisions(deps.config.stateDir).decisions, open);
       if (owner.waiting.has(lane.key)) continue;
       if (reports) rows ??= lastRowAt(reports);
@@ -115,18 +120,37 @@ export const freshnessTick = async (deps: FlowDeps, view?: SweepView, reports?: 
         await deps.registry.patch(lane.key, fields);
       };
       if (silentMs >= deps.tunables.nudgeAfterMin * 60_000) {
-        // The pane's agent status (read by the lane's runner) decides. A working lane is never interrupted and nothing is posted for it: the lead hears
-        // once per silence and decides. No nudge was sent, so this silence never escalates.
+        // The lane is nudged on the nextNudgeMin schedule for this silence; lastNudgeAt at or after `heard` is this
+        // silence's last nudge (a NO-PROGRESS counts as one), and a report or reply restarts the schedule.
+        const nudgedAt = current.lastNudgeAt !== undefined && current.lastNudgeAt >= heard ? current.lastNudgeAt : undefined;
+        const dueMs = nextNudgeMin(nudgedAt === undefined ? undefined : (nudgedAt - heard) / 60_000, deps.tunables) * 60_000;
+        // The pane's agent status (read by the lane's runner) decides.
         if ((await reads.status(lane)).status === "working") {
-          if (lane.thread !== "none" && (current.lastNudgeAt ?? 0) < heard) {
-            await save({ lastNudgeAt: now, idleEscalations: undefined, lastIdleEscalateAt: undefined });
+          // A working lane's turn is never interrupted and nothing is posted for it. The lead hears once at the silence's
+          // start, which also anchors its one later reminder; an autopilot lane (thread none) included.
+          if (nudgedAt === undefined) {
+            await save({ lastNudgeAt: now, idleEscalations: 0, lastIdleEscalateAt: now });
             acts.push({ kind: "no-progress", lane: lane.key, detail: `${silentMin} min without a thread update while working` });
           }
+          if (deps.config.nudgeWorking === "rpc" && silentMs >= dueMs) {
+            // Over omo's thread RPC only: a runner that cannot (or is too old to promise it) sends nothing, and the
+            // schedule moves on either way, so a refused nudge is tried again at the next due minute, not every tick.
+            let refusal = "not delivered";
+            const delivery = await deps.ops.send(lane, nudgeText(lane, silentMin, deps.config.ownerLanguage), {
+              rpcOnly: true, refuseWhileAsking: true, onFailed: (why) => { refusal = why; },
+            });
+            await save({ lastNudgeAt: now });
+            acts.push({ kind: "nudged", lane: lane.key, detail: delivery === "failed"
+              ? `${silentMin} min silent while working, not sent: ${refusal.replace(/\s+/g, " ").slice(0, 200)}`
+              : `${silentMin} min silent while working, delivery ${delivery} over rpc` });
+          }
+          const since = current.lastIdleEscalateAt;
+          if (current.idleEscalations === 0 && since !== undefined && now - since >= deps.tunables.idleEscalateMin * 60_000) {
+            await save({ idleEscalations: 1, lastIdleEscalateAt: now });
+            const after = deps.config.nudgeWorking === "rpc" ? "its first NO-PROGRESS and nudge" : "its first NO-PROGRESS (nudgeWorking off)";
+            acts.push({ kind: "no-progress", lane: lane.key, detail: `${silentMin} min without a thread update while working, still silent ${deps.tunables.idleEscalateMin} min after ${after}; read its pane, steer it, or dori close ${lane.key}` });
+          }
         } else {
-          // An idle lane is nudged on the nextNudgeMin schedule for this silence; lastNudgeAt at or after `heard` is
-          // this silence's last nudge (a NO-PROGRESS counts as one), and a report or reply restarts the schedule.
-          const nudgedAt = current.lastNudgeAt !== undefined && current.lastNudgeAt >= heard ? current.lastNudgeAt : undefined;
-          const dueMs = nextNudgeMin(nudgedAt === undefined ? undefined : (nudgedAt - heard) / 60_000, deps.tunables) * 60_000;
           let delivered = false;
           if (silentMs >= dueMs) {
             // A question prompt on the lane's screen is the owner's to answer: the runner refuses to type over it.

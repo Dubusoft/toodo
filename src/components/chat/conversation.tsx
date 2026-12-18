@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type RefObject,
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus, SendHorizontal, Settings2 } from "lucide-react";
@@ -18,10 +19,7 @@ import { Token } from "@astryxdesign/core/Token";
 import {
   ChatComposerInput,
   ChatDictationButton,
-  ChatMessage as Message,
-  ChatMessageBubble,
   ChatMessageList,
-  ChatMessageMetadata,
   type ChatComposerInputHandle,
 } from "@astryxdesign/core/Chat";
 import { Button, IconButton } from "@/components/button";
@@ -30,9 +28,10 @@ import {
   grow,
   inlineImages,
   Messages,
-  OutboxNote,
+  OutgoingMessage,
   size,
   TypingMessage,
+  useActivity,
   useTyping,
   useTypingReply,
   type Size,
@@ -74,8 +73,17 @@ import { cn } from "@/lib/utils";
 import type { MessageRef } from "@/lib/task-links";
 import { setVoiceAutoSend, useVoiceAutoSend, useVoiceInput } from "@/lib/voice";
 
-/** Opens the chat with `thread` selected. Null where the app provides no chat. */
-export const ShowThreadInChat = createContext<((thread: ChatThread) => void) | null>(null);
+/**
+ * Opens `thread` where it is shown: a task's thread (`taskId` set) in the task's details, on its reports and decisions,
+ * any other thread in the chat. Null where the app provides neither.
+ */
+export const ShowThread = createContext<((thread: ChatThread, message?: ChatMessageId | null) => void) | null>(null);
+
+/**
+ * Opens the chat in channel `channel` with task `task` mentioned in its draft, to follow a finished task up there. Null
+ * where the app provides no chat.
+ */
+export const MentionInChat = createContext<((task: TaskId, channel: ChatChannelId) => void) | null>(null);
 
 /**
  * Opens the chat at the message a reference in text names. Null where the app provides no chat: references stay
@@ -84,7 +92,7 @@ export const ShowThreadInChat = createContext<((thread: ChatThread) => void) | n
 export const ShowMessageInChat = createContext<((reference: MessageRef) => void) | null>(null);
 
 /** How far above the top of a conversation's view its earlier messages start loading. */
-const earlierPrefetchMargin = "400px 0px 0px 0px";
+export const earlierPrefetchMargin = "400px 0px 0px 0px";
 
 /**
  * A message a conversation is asked to show, by a link to it or a search result (both count as a link below): a new
@@ -94,6 +102,122 @@ export type MessageJump = { message: ChatMessageId; missing: boolean };
 
 /** How long a message a link jumped to stays highlighted. */
 const HIGHLIGHT_MS = 2000;
+
+/** A conversation's read of its messages (`useChat`). */
+type ChatQuery = ReturnType<typeof useChat>;
+
+/**
+ * Loads the page of `chat`'s messages before those loaded, keeping the messages in `scroller`'s view where they are:
+ * they load above the ones in view, which WebKit does not hold in place by itself, so once they show, the view is put
+ * back as far from the end as it was as they were asked for. A conversation scrolled to its end so stays there.
+ */
+export function useLoadEarlier(scroller: RefObject<HTMLDivElement | null>, chat: ChatQuery): () => void {
+  // How far the end of the messages was below the top of the view as earlier ones were asked for.
+  const fromEnd = useRef<number | null>(null);
+  const pages = chat.data?.pages.length ?? 0;
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (element === null || fromEnd.current === null) return;
+    element.scrollTop = element.scrollHeight - fromEnd.current;
+    fromEnd.current = null;
+  }, [pages]);
+  return () => {
+    const element = scroller.current;
+    if (element !== null) fromEnd.current = element.scrollHeight - element.scrollTop;
+    void chat.fetchNextPage();
+  };
+}
+
+/**
+ * Shows the message a link asked for, `jump`, among `chat`'s messages in the conversation `scroller` scrolls, where
+ * each message drawn carries its id (`data-message-id`). The message loads with the earlier pages, one after another
+ * (`loadEarlier`), while it is not drawn and the oldest loaded, `oldest`, is newer than it (ids grow with time). Once
+ * drawn, the conversation stops following its end (`unfollow`) and scrolls the message to the middle of the view, or
+ * to its start when it is taller, and it is `highlighted` for HIGHLIGHT_MS. One no earlier page can hold any more, or
+ * `missing` already, is `missing`, for a note instead.
+ */
+export function useMessageJump(
+  jump: MessageJump | null,
+  {
+    scroller,
+    chat,
+    oldest,
+    loadEarlier,
+    unfollow,
+  }: {
+    scroller: RefObject<HTMLDivElement | null>;
+    chat: ChatQuery;
+    oldest: ChatMessageId | undefined;
+    loadEarlier: () => void;
+    unfollow: () => void;
+  },
+): { highlighted: ChatMessageId | null; missing: ChatMessageId | null } {
+  const [seeking, setSeeking] = useState<ChatMessageId | null>(null);
+  const [highlight, setHighlight] = useState<{ message: ChatMessageId } | null>(null);
+  const [missing, setMissing] = useState<ChatMessageId | null>(null);
+  useEffect(() => {
+    if (jump === null) return;
+    setSeeking(jump.missing ? null : jump.message);
+    setMissing(jump.missing ? jump.message : null);
+  }, [jump]);
+  useLayoutEffect(() => {
+    if (seeking === null) return;
+    const element = scroller.current;
+    const row = element?.querySelector<HTMLElement>(`[data-message-id="${seeking}"]`);
+    if (element && row) {
+      const view = element.getBoundingClientRect();
+      // Bounding boxes take in the zoom the chat opens with, which scroll positions do not.
+      const zoom = view.height / element.offsetHeight || 1;
+      const top = (row.getBoundingClientRect().top - view.top) / zoom;
+      const middle = element.scrollTop + top - Math.max(0, (element.clientHeight - row.offsetHeight) / 2);
+      // Too near the start of what is loaded to reach the middle while an earlier page remains, the message
+      // would sit at the top, where that page then loads above it and leaves it there; it loads first instead.
+      if (middle < 0 && chat.hasNextPage && !chat.isError) {
+        if (!chat.isFetching) loadEarlier();
+        return;
+      }
+      unfollow();
+      element.scrollTop = middle;
+      setSeeking(null);
+      setHighlight({ message: seeking });
+      return;
+    }
+    // It waits for the first page, a page on its way, or the retry of one that failed.
+    if (chat.data === undefined || chat.isFetching || chat.isError) return;
+    if (chat.hasNextPage && oldest !== undefined && oldest > seeking) {
+      loadEarlier();
+    } else {
+      setSeeking(null);
+      setMissing(seeking);
+    }
+  }, [seeking, oldest, chat.data, chat.isFetching, chat.isError, chat.hasNextPage]);
+  useEffect(() => {
+    if (highlight === null) return;
+    const timer = setTimeout(() => setHighlight(null), HIGHLIGHT_MS);
+    return () => clearTimeout(timer);
+  }, [highlight]);
+  return { highlighted: highlight?.message ?? null, missing };
+}
+
+/**
+ * Records that the person read what a conversation of `place` shows, nothing while it is `null`: opening it clears its
+ * unread count at once, before its messages load to mark them read, and the newest message shown, `newest`, is marked
+ * read as it changes, though a stale page shown during a refresh of `chat` waits for the refresh.
+ */
+export function useShownRead(place: ChatPlace | null, chat: ChatQuery, newest: ChatMessageId | undefined): void {
+  const queryClient = useQueryClient();
+  const markRead = useMarkChatRead();
+  const marked = useRef<number | null>(null);
+  useEffect(() => {
+    if (place !== null) void showChatRead(queryClient, [place]);
+  }, [place?.channel, place?.thread]);
+  const refreshingStale = chat.isStale && chat.isRefetching;
+  useEffect(() => {
+    if (place === null || refreshingStale || newest === undefined || newest === marked.current) return;
+    marked.current = newest;
+    markRead.mutate({ place, upTo: newest });
+  }, [newest, refreshingStale]);
+}
 
 /**
  * The messages of one channel or thread with a composer, which a closed thread replaces
@@ -125,7 +249,6 @@ export function Conversation({
   const chat = useChat(place);
   const queryClient = useQueryClient();
   const refreshChat = () => queryClient.invalidateQueries({ queryKey: queryKeys.chat });
-  const markRead = useMarkChatRead();
   const outbox = useSyncExternalStore(subscribeChatOutbox, chatOutbox);
   // The person's own message whose deletion waits on their confirmation.
   const [deleting, setDeleting] = useState<ChatMessage | null>(null);
@@ -141,6 +264,9 @@ export function Conversation({
   const loadedTasks = useRef<readonly Task[]>([]);
   loadedTasks.current = tasks.data ?? [];
   const triggers = useMemo(() => [taskTrigger(() => loadedTasks.current, m.chat)], [m]);
+  // A new object each render would renew the i18n context, and every Astryx avatar in the list would update on each
+  // keystroke of the draft.
+  const i18nOverrides = useMemo(() => ({ [locale]: m.chat.astryx }), [locale, m]);
   const [uploads, setUploads] = useState<readonly Upload[]>([]);
   // The digests of the files held for the next message, kept outside state so a paste that lands while an
   // earlier one is still being read sees it.
@@ -158,10 +284,10 @@ export function Conversation({
   const latest = chat.data?.pages[0];
   const agent = latest?.agent ?? defaultAgent;
   const typing = useTyping(place, latest?.typingUntil);
+  const activity = useActivity(latest?.activity);
   const { dots, reply } = useTypingReply(typing, messages.filter((message) => message.author === "agent").at(-1)?.id);
   const scroller = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
-  const marked = useRef<number | null>(null);
   const newest = messages.at(-1)?.id;
   const followBottom = () => {
     const element = scroller.current;
@@ -170,15 +296,6 @@ export function Conversation({
   const pages = chat.data?.pages.length ?? 0;
   const start = useRef<HTMLDivElement>(null);
   const watching = chat.hasNextPage && !chat.isFetchingNextPage && !chat.isFetchNextPageError;
-  // How far the end of the messages was below the top of the view as earlier ones were asked for. They load
-  // above the ones in view, which WebKit does not hold in place by itself, so the view is put back that far
-  // from the end once they show.
-  const fromEnd = useRef<number | null>(null);
-  const loadEarlier = () => {
-    const element = scroller.current;
-    if (element !== null) fromEnd.current = element.scrollHeight - element.scrollTop;
-    void chat.fetchNextPage();
-  };
   // The dots' bubble as last shown, which the reply grows out of.
   const dotsBubble = useRef<Size | null>(null);
   const measureDots = (bubble: HTMLDivElement | null) => {
@@ -194,64 +311,18 @@ export function Conversation({
   // It follows new messages while it is scrolled to the bottom, as it opens.
   useLayoutEffect(followBottom, [newest, outgoing.length, dots]);
 
-  // The messages in view stay where they were as earlier ones load above them, and a conversation scrolled
-  // to its end stays there, following new messages.
-  useLayoutEffect(() => {
-    const element = scroller.current;
-    if (element === null || fromEnd.current === null) return;
-    element.scrollTop = element.scrollHeight - fromEnd.current;
-    fromEnd.current = null;
-  }, [pages]);
+  const loadEarlier = useLoadEarlier(scroller, chat);
 
-  // The message a link asked for loads with the earlier pages, one after another, while it is not drawn and the
-  // oldest loaded is newer than it (ids grow with time). Once drawn, the conversation stops following its end and
-  // scrolls the message to the middle of the view, or to its start when it is taller, and highlights it for
-  // HIGHLIGHT_MS. One no earlier page can hold any more, or `missing` already, gets a note instead.
-  const [seeking, setSeeking] = useState<ChatMessageId | null>(null);
-  const [highlight, setHighlight] = useState<{ message: ChatMessageId } | null>(null);
-  const [missing, setMissing] = useState<ChatMessageId | null>(null);
-  useEffect(() => {
-    if (jump === null) return;
-    setSeeking(jump.missing ? null : jump.message);
-    setMissing(jump.missing ? jump.message : null);
-  }, [jump]);
-  const oldest = messages[0]?.id;
-  useLayoutEffect(() => {
-    if (seeking === null) return;
-    const element = scroller.current;
-    const row = element?.querySelector<HTMLElement>(`[data-message-id="${seeking}"]`);
-    if (element && row) {
-      const view = element.getBoundingClientRect();
-      // Bounding boxes take in the zoom the chat opens with, which scroll positions do not.
-      const zoom = view.height / element.offsetHeight || 1;
-      const top = (row.getBoundingClientRect().top - view.top) / zoom;
-      const middle = element.scrollTop + top - Math.max(0, (element.clientHeight - row.offsetHeight) / 2);
-      // Too near the start of what is loaded to reach the middle while an earlier page remains, the message
-      // would sit at the top, where that page then loads above it and leaves it there; it loads first instead.
-      if (middle < 0 && chat.hasNextPage && !chat.isError) {
-        if (!chat.isFetching) loadEarlier();
-        return;
-      }
+  // The message a link asked for shows, which stops the conversation following its end (`useMessageJump`).
+  const { highlighted, missing } = useMessageJump(jump, {
+    scroller,
+    chat,
+    oldest: messages[0]?.id,
+    loadEarlier,
+    unfollow: () => {
       atBottom.current = false;
-      element.scrollTop = middle;
-      setSeeking(null);
-      setHighlight({ message: seeking });
-      return;
-    }
-    // It waits for the first page, a page on its way, or the retry of one that failed.
-    if (chat.data === undefined || chat.isFetching || chat.isError) return;
-    if (chat.hasNextPage && oldest !== undefined && oldest > seeking) {
-      loadEarlier();
-    } else {
-      setSeeking(null);
-      setMissing(seeking);
-    }
-  }, [seeking, oldest, chat.data, chat.isFetching, chat.isError, chat.hasNextPage]);
-  useEffect(() => {
-    if (highlight === null) return;
-    const timer = setTimeout(() => setHighlight(null), HIGHLIGHT_MS);
-    return () => clearTimeout(timer);
-  }, [highlight]);
+    },
+  });
 
   // Watched again after each page, so a start still within reach loads the page before it too. A page that
   // failed to load is asked for again only from its retry button.
@@ -268,16 +339,7 @@ export function Conversation({
     return () => observer.disconnect();
   }, [watching, pages]);
 
-  // Opening it clears its unread count at once, before its messages load to mark them read.
-  useEffect(() => void showChatRead(queryClient, [place]), []);
-
-  // A stale page can show during a refresh, but wait for the refresh before recording the read.
-  const refreshingStale = chat.isStale && chat.isRefetching;
-  useEffect(() => {
-    if (refreshingStale || newest === undefined || newest === marked.current) return;
-    marked.current = newest;
-    markRead.mutate({ place, upTo: newest });
-  }, [newest, refreshingStale]);
+  useShownRead(place, chat, newest);
 
   // A file whose bytes are already held for the next message, such as the same screenshot pasted twice,
   // attaches once; a failed upload lets it go, so pasting it again tries again.
@@ -382,34 +444,14 @@ export function Conversation({
                 messages={messages}
                 reply={reply}
                 growReply={growReply}
-                highlighted={highlight?.message ?? null}
+                highlighted={highlighted}
                 onShowTask={onShowTask}
                 onDelete={setDeleting}
               />
               {outgoing.map((item) => (
-                <Message key={item.clientId} sender="user">
-                  <ChatMessageBubble
-                    metadata={
-                      <ChatMessageMetadata
-                        status={item.refused !== null ? "error" : "sending"}
-                        footer={
-                          item.refused !== null || item.waiting ? (
-                            <OutboxNote message={item} refresh={refreshChat} />
-                          ) : undefined
-                        }
-                      />
-                    }
-                  >
-                    <span className="whitespace-pre-wrap break-words-keep">{item.body}</span>
-                    {item.attachments.length > 0 && (
-                      <p className="text-xs opacity-80">
-                        {item.attachments.map((attachment) => attachment.name).join(", ")}
-                      </p>
-                    )}
-                  </ChatMessageBubble>
-                </Message>
+                <OutgoingMessage key={item.clientId} message={item} refresh={refreshChat} />
               ))}
-              {dots && <TypingMessage agent={agent} bubbleRef={measureDots} />}
+              {dots && <TypingMessage agent={agent} activity={activity} bubbleRef={measureDots} />}
             </ChatMessageList>
           </div>
         )}
@@ -507,7 +549,15 @@ export function Conversation({
                 }}
                 enterKeyHint={hasTouchKeyboard() ? "enter" : "send"}
                 onKeyDown={(event) => {
-                  if (event.key !== "Enter" || event.nativeEvent.isComposing || !hasTouchKeyboard()) return;
+                  if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+                  if (!hasTouchKeyboard()) {
+                    // The input's own Enter ignores an empty input, so a message of files alone is sent here, and
+                    // while a file uploads Enter keeps the draft, which the input would otherwise clear unsent.
+                    if (event.shiftKey || (!uploading && draft.trim() !== "")) return;
+                    event.preventDefault();
+                    sendDraft(draft);
+                    return;
+                  }
                   event.preventDefault();
                   // The input's own Enter sends, so the line break is inserted here instead.
                   document.execCommand("insertLineBreak");
@@ -575,7 +625,7 @@ export function Conversation({
     </div>
   );
   return (
-    <InternationalizationProvider locale={locale} overrides={{ [locale]: m.chat.astryx }}>
+    <InternationalizationProvider locale={locale} overrides={i18nOverrides}>
       {content}
     </InternationalizationProvider>
   );

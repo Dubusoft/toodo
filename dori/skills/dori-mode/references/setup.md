@@ -58,7 +58,7 @@ The config is written atomically (mode 600). `references/scripts.md` explains ev
 | Key | Label |
 |---|---|
 | `stateDir`, `leadCwd`, `worktreeRoot` | [optional], never asked (fixed: `--set` only) |
-| `defaultModel`, `agentCommand`, `leadModel`, `leadThinking`, `leadArgs`, `githubIssueAuthors`, `ownerLanguage`, `displayTimeZone`, `laneRules`, `laneSandbox`, `guardMachines`, `runners`, `placement`, `hooks`, `ciMergeBase`, `ignorePanes`, `autoReport`, `reportQuietLanes` | [optional] |
+| `defaultModel`, `agentCommand`, `leadModel`, `leadThinking`, `leadArgs`, `githubIssueAuthors`, `ownerLanguage`, `displayTimeZone`, `laneRules`, `laneSandbox`, `guardMachines`, `runners`, `placement`, `hooks`, `ciMergeBase`, `ignorePanes`, `autoReport`, `nudgeWorking`, `ownerBannedTerms`, `reportQuietLanes` | [optional] |
 
 `runner-config.json` keys:
 
@@ -113,10 +113,10 @@ If you run `dori supervise`, skip the table above. The supervisor owns Toodo cha
 
 On a supervised start the lead:
 
-1. runs `dori inbox take` and handles everything it prints, straight away (the prompt itself lists no events);
+1. runs `dori inbox take`, confirms the token on its last line with `dori confirm <token>`, and handles everything it prints, straight away (the prompt itself lists no events);
 2. registers the one monitor from the prompt;
 3. starts no sweeps and no inbound pollers;
-4. before each turn ends, writes open questions, promises and any other state it needs into memory or the registry, since the next turn may be a fresh session.
+4. before each turn ends, records a promise to the owner becomes a Toodo task (`create_task`, with a due date when it promised it by a date), a question awaiting the owner a decision card (`dori decision open`), and a decision the owner put off a card opened with `dori decision open --nonblocking --remind-at <when>`, and writes pointers to them and any other state it needs into memory or the registry, since the next turn may be a fresh session.
 
 Set `cacheTtlMin` in the config. The lead runs on `leadModel` if set, else `defaultModel`; `leadThinking` sets its `--thinking` level without touching lanes. `references/scripts.md` has the fields.
 

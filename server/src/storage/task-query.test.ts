@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { DependencyError, isReady } from "../domain/dag.ts";
-import type { Workspace } from "../domain/model.ts";
+import type { TaskId, Workspace } from "../domain/model.ts";
 import { memoryStorage, newTask, stored, workspace, expectFailure } from "./storage-fixtures.ts";
 import type { TaskQuery } from "./task-query.ts";
 import type { NewPlanTask, PlanLink } from "./tasks.ts";
@@ -22,6 +22,31 @@ test("Query tasks filters and pages back from the newest", () => {
   expect(ids({ ids: [d, a] })).toEqual([a, d]);
   expect(ids({ ids: [] })).toEqual([]);
   expect(storage.queryTasks({ before: e, limit: 2 })).toEqual([stored(storage, c), stored(storage, d)]);
+});
+
+test("Query tasks completed since a time by their latest completion", () => {
+  const storage = memoryStorage();
+  const ws = workspace(storage);
+  const [old, recent, reopened, open] = ["Old", "Recent", "Reopened", "Open"].map((title) =>
+    storage.createTask(newTask(ws, title)).id);
+  const events: [TaskId, string, number][] = [
+    [old, "done", 50],
+    [recent, "done", 40], [recent, "in_progress", 60], [recent, "done", 300],
+    [reopened, "done", 300], [reopened, "in_progress", 400],
+  ];
+  for (const [id, status, at] of events) {
+    storage.db.run("INSERT INTO task_events (task_id, status, at) VALUES (?1, ?2, ?3)", [id, status, at]);
+  }
+  for (const id of [old, recent]) {
+    storage.db.run("UPDATE tasks SET status = 'done', resolution = 'completed' WHERE id = ?1", [id]);
+  }
+  storage.db.run("UPDATE tasks SET status = 'in_progress' WHERE id = ?1", [reopened]);
+  const ids = (query: TaskQuery) => storage.queryTasks(query).map(({ id }) => id);
+  expect(ids({ completedSince: 200 })).toEqual([recent]);
+  expect(ids({ completedSince: 50 })).toEqual([old, recent]);
+  expect(ids({ completedSince: 50, limit: 1 })).toEqual([recent]);
+  expect(ids({ completedSince: 301 })).toEqual([]);
+  expect(ids({ ids: [open] })).toEqual([open]);
 });
 
 test("Links of some tasks are the live links of every task that touch them", () => {

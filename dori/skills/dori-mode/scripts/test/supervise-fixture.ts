@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { Runner } from "../src/run.ts";
 import { sessionDirFor } from "../src/session-id.ts";
-import { depsFor, fakeClock, newWorld, withState, readJournal } from "./fakes.ts";
-import { take, takeCarriedReminders, takeOutput } from "../src/inbox.ts";
+import { depsFor, fakeClock, leadTake, newWorld, withState, readJournal } from "./fakes.ts";
+import { takeCarriedReminders } from "../src/inbox.ts";
 
 export const cleanups: (() => void)[] = [];
 
@@ -193,7 +193,7 @@ export const restartStarts = (f: ReturnType<typeof fixture>): string[][] =>
 export const TAKE_FIRST = "Run dori inbox take now";
 
 /** What `dori inbox take` prints the lead now, as `id\tline`. */
-export const taken = (f: ReturnType<typeof fixture>): string[] => takeOutput(take(f.state.dir, { maxBytes: 16_384, now: f.clock.now() }));
+export const taken = (f: ReturnType<typeof fixture>): string[] => leadTake(f.state.dir, { maxBytes: 16_384, now: f.clock.now() });
 
 /**
  * What a new lead is handed, as `dori inbox take` prints it: the events past the cursor, then the cold start's carried

@@ -1,15 +1,15 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname } from "node:path";
 
 import { LANE_DAG_MAX_BYTES, laneDagFile } from "../src/lane-dag.ts";
 
-import type { Ran, Runner } from "../src/run.ts";
+import { run as realRun, type Ran, type Runner } from "../src/run.ts";
 import type { RunnerControlBodies } from "../src/runner/protocol.ts";
 import { LaneFileError, treeDigest } from "../src/lane-file-contract.ts";
 import {
-  laneInspect, observeMachine, queryDispatcher, type QueryDeps, queryLaneDag, queryProcess, queryScreen, queryStat, SCREEN_MAX_LINES,
+  laneInspect, observeMachine, queryDispatcher, type QueryDeps, queryLaneDag, queryLaneDir, queryProcess, queryScreen, queryStat, SCREEN_MAX_LINES,
   answerQuery,
 } from "../src/runner/queries.ts";
 import { fakeClock, fakeRunner, newWorld, WT } from "./fakes.ts";
@@ -67,6 +67,40 @@ test("q.lane.dag reads the lane's DAG file; a missing, malformed or oversized fi
   await expect(queryLaneDag({ home }, { key: "../lane-a" })).rejects.toThrow("RUNNER_LANE_KEY_INVALID");
   expect(await answerQuery(depsOf(fakeRunner(newWorld()), { home }), frame("q.lane.dag", { qid: "q1", key: "lane-a" }) as Parameters<typeof answerQuery>[1]))
     .toEqual({ dag: { at: T0, runs: [run] } });
+});
+
+test("q.lane.dir lists one folder of the lane's working folder without hidden, git-ignored or outside entries", async () => {
+  mkdirSync("/tmp/ap-2790-1", { recursive: true });
+  const cwd = mkdtempSync("/tmp/ap-2790-1/lane-dir-");
+  expect((await realRun(["git", "init", "-q", cwd])).code).toBe(0);
+  for (const [path, text] of [[".gitignore", "dist/\n*.log\n"], ["src/a.ts", ""], ["README.md", ""], [".hidden", ""], ["dist/x.js", ""], ["b.log", ""]]) {
+    mkdirSync(dirname(`${cwd}/${path}`), { recursive: true });
+    writeFileSync(`${cwd}/${path}`, text!);
+  }
+  symlinkSync("/tmp", `${cwd}/outside`);
+  symlinkSync(`${cwd}/src`, `${cwd}/lib`);
+  const deps = { run: realRun, lane: (key: string) => (key === "lane-a" ? { cwd } : key === "lane-b" ? {} : undefined) };
+  expect(await queryLaneDir(deps, { key: "lane-a", path: "" }))
+    .toEqual({ entries: [{ name: "lib", dir: true }, { name: "src", dir: true }, { name: "README.md" }], more: false });
+  expect(await queryLaneDir(deps, { key: "lane-a", path: "src" })).toEqual({ entries: [{ name: "a.ts" }], more: false });
+  expect(await queryLaneDir(deps, { key: "lane-a", path: "lib" })).toEqual({ entries: [{ name: "a.ts" }], more: false });
+  await expect(queryLaneDir(deps, { key: "lane-a", path: "../x" })).rejects.toThrow(/^RUNNER_LANE_DIR_INVALID /);
+  for (const path of ["missing", "README.md", "outside"]) {
+    await expect(queryLaneDir(deps, { key: "lane-a", path })).rejects.toThrow(/^RUNNER_LANE_DIR_NOT_FOUND /);
+  }
+  await expect(queryLaneDir(deps, { key: "lane-b", path: "" })).rejects.toThrow("RUNNER_LANE_DIR lane-b has no working folder");
+  await expect(queryLaneDir(deps, { key: "lane-c", path: "" })).rejects.toThrow("RUNNER_LANE_DIR lane-c is not a lane this runner holds");
+  await expect(queryLaneDir(deps, { key: "../lane-a", path: "" })).rejects.toThrow("RUNNER_LANE_KEY_INVALID");
+});
+
+test("q.lane.dir keeps every visible entry where git cannot say what it ignores", async () => {
+  mkdirSync("/tmp/ap-2790-1", { recursive: true });
+  const cwd = mkdtempSync("/tmp/ap-2790-1/lane-dir-plain-");
+  writeFileSync(`${cwd}/.gitignore`, "*.log\n");
+  writeFileSync(`${cwd}/b.log`, "");
+  mkdirSync(`${cwd}/dist`);
+  const deps = { run: (async () => ({ code: 128, out: "", err: "fatal: not a git repository" })) as Runner, lane: () => ({ cwd }) };
+  expect(await queryLaneDir(deps, { key: "lane-a", path: "" })).toEqual({ entries: [{ name: "dist", dir: true }, { name: "b.log" }], more: false });
 });
 
 const inspectWorld = () => {
@@ -185,6 +219,11 @@ test("observeMachine reports hc's and omo's versions only when the query asks fo
   expect("tools" in (await observeMachine(depsOf(installed, { os: "linux", readMemInfo: mem })))).toBe(false);
   const missing = versions({ code: 127, out: "", err: "omo: not found" });
   expect((await observeMachine(depsOf(missing, { os: "linux", readMemInfo: mem }), { tools: true })).tools).toEqual({ hc: "0.1.22", omo: null });
+  const jobs = { read: () => { throw new Error("no job"); } };
+  const withJobs = await observeMachine(depsOf(installed, { os: "win32", readMemInfo: mem, toolJobs: jobs }), { tools: true });
+  expect(withJobs).toMatchObject({ toolJobs: true, windowsToolJobs: true });
+  const asked = await observeMachine(depsOf(installed, { os: "win32", readMemInfo: mem, toolJobs: jobs }));
+  expect("toolJobs" in asked || "windowsToolJobs" in asked).toBe(false);
 });
 
 test("q.machine.observe reports the guard thresholds runner-config.json sets (policy.guard), none when it sets none, and the agent profiles", async () => {

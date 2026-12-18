@@ -77,7 +77,7 @@ Dori 会跟着你的说话方式走。你写得简短、随意、用小写，它
 |---|---|
 | `leadCwd` | lane 的起始目录，也是 lane 创建 worktree 的仓库 |
 | `agentCommand` | 启动智能体的命令，写成含 `{model}` 和 `{prompt}` 的 argv 列表 |
-| `hooks.threadReply` | 你的消息 CLI,写成含 `{thread}` 和 `{text}` 的 argv 列表，用来发布 lane 进度 |
+| `hooks.threadReply` | 可选的消息 CLI，写成含 `{thread}` 和 `{text}` 的 argv 列表；仅用于没有 Toodo 任务的 lane 的沙箱通知。未配置时，通知会发到 Toodo 聊天的默认房间 |
 
 其余项(时间、阈值、heavy 槽位数)用默认值就够了。完整表格见 [`references/scripts.md`](skills/dori-mode/references/scripts.md)。环境变量 `DORI_CONFIG`、`DORI_STATE_DIR`、`DORI_LEAD_PANE` 优先于配置文件。
 
@@ -157,7 +157,7 @@ CLI 还带有 Dori 需要的消息相关功能，也可以作为 `scripts/src/me
 
 | 命令 | 作用 |
 |---|---|
-| `dori send --to REF\|alerts --text X [--file PATH ...]` | 在 Toodo 聊天里发消息(`--to alerts` 是默认房间)。含有 `$(` 的文字会被拒绝 |
+| `dori send --to REF\|alerts --text X [--file PATH ...]` | 在 Toodo 聊天里发消息(`--to alerts` 是默认房间)。文字按原样发出,只遮盖密钥 |
 | `dori typing REF [--off]` | 在 Toodo 聊天的频道或帖子里显示或关闭"正在输入" |
 | `dori transcribe <file>` | 用 `hooks.transcribe` 的命令把语音消息转成文字 |
 | `dori can-launch` | 看看还有没有余量再开一条 lane |
@@ -173,7 +173,7 @@ CI 只做类型检查,测试在本地运行:
 cd skills/dori-mode/scripts
 bun install
 bun test           # 用假的 hc、git、gh 验证行为
-bunx tsc --noEmit  # 类型检查
+bunx tsgo --noEmit # 类型检查
 ```
 
 测试不会碰真实的 pane、仓库或 GitHub。

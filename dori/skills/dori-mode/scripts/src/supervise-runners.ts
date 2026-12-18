@@ -1,21 +1,22 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { envFileNames, envFilePath } from "./credentials.ts";
 import { addKnownSecrets } from "./redact.ts";
 import { SecretStore } from "./secret-store.ts";
 import { ToodoClient } from "./toodo-client.ts";
-import { laneToodoReader } from "./toodo-lane-read.ts";
+import { laneToodoReader, registryTaskOf } from "./toodo-lane-read.ts";
 import { loadConfig, TOODO_DEFAULT_ROOM_REF } from "./config.ts";
 import { defaultRunnerDir } from "./runner/fs-safety.ts";
 import { readRunnerRows } from "./runner/hub.ts";
 import { fileOutageStore, LivenessMonitor, livenessIo } from "./runner/liveness.ts";
-import { type LaneHubDeps, reconcileInventory, runnerJournalHead } from "./runner/lanes-hub.ts";
+import { LaneActivities, type LaneHubDeps, reconcileInventory, runnerJournalHead } from "./runner/lanes-hub.ts";
 import type { RunnerGuardBoard } from "./runner/guard.ts";
 import { type RunnerCall, RunnerUnavailable } from "./runner/call.ts";
 import { runnerOf } from "./lane-ops.ts";
 import { supervisorCommandRunner, supervisorGranter, supervisorSecretHandler } from "./runner/secret-serve.ts";
 import { cliSocketPath, serveCliRelay } from "./runner/cli-relay.ts";
 import { type LocalChild, type LocalChildDeps, localRunnerArgv, spawnProcess, startLocalRunner } from "./runner/local-child.ts";
-import type { InventoryLane } from "./runner/protocol.ts";
+import { LANE_ASKING_FEATURE, type InventoryLane } from "./runner/protocol.ts";
 import type { LaneMessageStore } from "./lane-messages.ts";
 import { drainRunnerAdmin, LOCAL_RUNNER } from "./runner/serve.ts";
 import { closedLanesOf } from "./runner/cleanup.ts";
@@ -46,6 +47,12 @@ export const runnerCallsOf = (hub: () => RunnerHubHandle | undefined): RunnerCal
     return handle.calls.query(label, type, body, opts);
   },
   connected: (label) => hub()?.calls.connected(label) ?? false,
+  laneAnswerSupported: (label) => hub()?.calls.laneAnswerSupported(label) ?? false,
+  laneConversationSupported: (label) => hub()?.calls.laneConversationSupported(label) ?? false,
+  laneConversationStreamSupported: (label) => hub()?.calls.laneConversationStreamSupported(label) ?? false,
+  laneConversationOlderSupported: (label) => hub()?.calls.laneConversationOlderSupported(label) ?? false,
+  lanePromptAnswerSupported: (label) => hub()?.calls.lanePromptAnswerSupported(label) ?? false,
+  laneDirSupported: (label) => hub()?.calls.laneDirSupported(label) ?? false,
 });
 
 /** What the supervisor's runner side reads and reports through. */
@@ -74,6 +81,7 @@ export type RunnersContext = {
  * until it opens.
  */
 export class SupervisorRunners {
+  readonly activities = new LaneActivities();
   private hub?: RunnerHubHandle;
   private liveness?: LivenessMonitor;
   private localRunner?: LocalChild;
@@ -191,6 +199,9 @@ export class SupervisorRunners {
       };
       const hub = this.hub = step("runners", () => openRunnerHub(deps.config.stateDir, runnerDir, deps.clock.now, () => performance.now(), (line) => { console.log(line); }, {
         onHeartbeat: (label) => { void monitor?.heartbeat(label).catch(livenessFailed(`heartbeat runner=${label}`)); },
+        onActivity: (label, body) => {
+          inOrder(`activity ${label}`, () => this.activities.accept(deps.registry, label, body));
+        },
         // A runner's cleanup sweep asks for its closed lanes (lanes.closed): local lanes carry no machine, a remote runner's carry its label.
         onClosedLanes: async (label) => closedLanesOf(await deps.registry.archived(), label === LOCAL_RUNNER ? undefined : label),
         // A remote runner's secret.get: decided here with the registry, config and this host's store (secret-serve.ts).
@@ -205,7 +216,7 @@ export class SupervisorRunners {
             log: (line) => { console.log(line); },
           }),
           // A remote lane's toodo.read: read here with this host's Toodo token, within the lane's scope (toodo-lane-read.ts).
-          toodoReader: laneToodoReader({ client: () => new ToodoClient(deps.tunables.toodoEvents), log: (line) => { console.log(line); } }),
+          toodoReader: laneToodoReader({ client: () => new ToodoClient(deps.tunables.toodoEvents), taskOf: registryTaskOf(deps.registry), log: (line) => { console.log(line); } }),
           log: (line) => { console.log(line); },
         }),
         // A runner-owned wait that the runner saw met ends here (deduped with the check's own result by its event id);
@@ -224,7 +235,7 @@ export class SupervisorRunners {
         onHello: (label, body) => {
           void monitor?.hello(label, body.gen).catch(livenessFailed(`hello runner=${label}`));
           inOrder(`hello ${label}`, async () => {
-            await reconcileInventory(laneDeps, label, body.inventory ?? []);
+            await reconcileInventory(laneDeps, label, body.inventory ?? [], body.features?.includes(LANE_ASKING_FEATURE));
             // Off the lane-event queue: the read-back awaits the runner's answers, which arrive as lane events too.
             void readBackStarts(label, body.inventory ?? []).catch((e: unknown) => {
               console.error(`RUNNER_READBACK_ERROR runner=${label} ${e instanceof Error ? e.message : String(e)}`);
@@ -238,10 +249,13 @@ export class SupervisorRunners {
       // The lead's `dori` CLI reaches the runners through this process: <runnerDir>/sock/cli next to the control socket.
       this.relayListener = listenUnix(cliSocketPath(runnerDir));
       this.stopRelay = serveCliRelay(this.relayListener, hub.calls, (line) => { console.error(line); });
-      // The local runner: `dori runner serve` as this process's child, restarted with backoff, stopped with it.
+      // The local runner: `dori runner serve` as this process's child, restarted with backoff, stopped with it. It
+      // gets none of the env file's entries this process loaded for the lead (but GH_TOKEN and GITHUB_TOKEN), so its
+      // lanes never inherit them.
       const child = this.localRunner = startLocalRunner({
         spawn: spawnRunner ?? spawnProcess, argv: localRunnerArgv(join(import.meta.dir, "cli.ts")),
         env: Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined)),
+        withheld: envFileNames(envFilePath(process.env.HOME || homedir())),
         clock: deps.clock, log: (line) => { console.log(line); },
       }, signal);
       // Resume after successfully processed events; an upgrade with no cursor reads the retained journal once.

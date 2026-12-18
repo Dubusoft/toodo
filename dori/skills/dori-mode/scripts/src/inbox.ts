@@ -1,14 +1,19 @@
-import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 
+import { firstMentionAt, toodoReadSince } from "./lead-wakes.ts";
 import { outcomeLane } from "./lane-outcomes.ts";
 import { toodoChatEventId } from "./messenger/toodo-chat.ts";
 import { dropFile, publishReceipt, receiptPaths, writeDurable } from "./receipts.ts";
+import { type Lane, statusOf } from "./registry.ts";
 
 /**
  * The lead's read path for delivered events (`dori inbox take`). It prints lead-events.log from the take cursor to the
- * last complete line, at most `maxBytes` of whole lines, and writes an immutable take receipt for exactly what it
- * printed. The supervisor consumes the receipts (supervise-journal.ts consumeTakes), moves its cursor and publishes it
+ * last complete line, at most `maxBytes` of whole lines, and records a pending take for exactly what it printed under a
+ * fresh `take-<hex>` token named on the output's last line. `dori confirm <token>` publishes it as the immutable take
+ * receipt; until then the next take prints the same events again, so an output cut off loses nothing. The supervisor
+ * consumes the receipts (supervise-journal.ts consumeTakes), moves its cursor and publishes it
  * as state/inbox-cursor.json, so this CLI never opens the supervisor's store or lock.
  */
 
@@ -117,13 +122,56 @@ export type Take = {
   readonly offset: number;
   /** Complete lines (and their bytes) left past `offset` because of the byte bound. */
   readonly more?: { readonly lines: number; readonly bytes: number };
-  readonly receipt?: string;
+  /** The `take-<hex>` token whose `dori confirm` publishes the receipt for the printed range. */
+  readonly token?: string;
+};
+
+/** Takes printed but not confirmed yet: `<stateDir>/take-pending/<token>.json`, the receipt payload as written. */
+export const TAKE_PENDING_DIR = "take-pending";
+export const TAKE_TOKEN = /^take-[0-9a-f]{8}$/;
+const PENDING_MAX_AGE_MS = 24 * 60 * 60_000;
+const pendingDir = (stateDir: string): string => join(stateDir, TAKE_PENDING_DIR);
+const pendingPath = (stateDir: string, token: string): string => join(pendingDir(stateDir), `${token}.json`);
+
+/** Drops pending takes older than a day: their events were printed again by every later take. */
+const prunePending = (stateDir: string, now: number): void => {
+  let names: string[];
+  try { names = readdirSync(pendingDir(stateDir)); } catch { return; }
+  for (const name of names) {
+    const path = join(pendingDir(stateDir), name);
+    try { if (now - statSync(path).mtimeMs > PENDING_MAX_AGE_MS) dropFile(path); } catch { /* gone meanwhile */ }
+  }
+};
+
+const pendTake = (stateDir: string, payload: { readonly offset: number; readonly ids: readonly string[]; readonly at: number; readonly session: string }): string => {
+  prunePending(stateDir, payload.at);
+  mkdirSync(pendingDir(stateDir), { recursive: true });
+  const token = `take-${randomBytes(4).toString("hex")}`;
+  writeDurable(pendingPath(stateDir, token), JSON.stringify(payload));
+  return token;
+};
+
+export const TAKE_UNKNOWN_NEXT = "run dori inbox take again; it reprints every event not confirmed, then run the dori confirm command on its last line";
+
+/**
+ * `dori confirm take-<hex>`: publishes the pending take as its take receipt (the payload unchanged, so the supervisor
+ * consumes it as before) and removes the pending file. Returns the receipt path; an unknown or used token throws.
+ */
+export const confirmTake = (stateDir: string, token: string): string => {
+  const path = pendingPath(stateDir, token);
+  let payload: { at?: unknown };
+  try { payload = JSON.parse(readFileSync(path, "utf8")) as { at?: unknown }; } catch {
+    throw new InboxError(`CONFIRM_TAKE_UNKNOWN ${token}: no pending take has this token (already confirmed, expired, or never printed); ${TAKE_UNKNOWN_NEXT}`);
+  }
+  const receipt = publishReceipt(stateDir, TAKES_DIR, typeof payload.at === "number" ? payload.at : Date.now(), payload);
+  dropFile(path);
+  return receipt;
 };
 
 /**
  * Takes the delivered events past the cursor: whole lines only, at most `maxBytes` of them, but always at least one so
- * a single long line cannot block progress. Unless `peek`, writes a receipt for exactly the printed range. Nothing new
- * writes no receipt.
+ * a single long line cannot block progress. Unless `peek`, records a pending take for exactly the printed range and
+ * returns its token; `confirmTake` turns it into the receipt. Nothing new records nothing.
  */
 export const take = (stateDir: string, options: { readonly maxBytes: number; readonly peek?: boolean; readonly now: number; readonly session?: string }): Take => {
   const from = takeCursor(stateDir);
@@ -140,8 +188,8 @@ export const take = (stateDir: string, options: { readonly maxBytes: number; rea
   const rest = lines.slice(printed.length);
   const more = rest.length ? { lines: rest.length, bytes: (rest.at(-1)?.end ?? start) - start } : undefined;
   if (!printed.length || options.peek) return { events, offset: start, ...(more ? { more } : {}) };
-  const path = publishReceipt(stateDir, TAKES_DIR, options.now, { offset: start, ids: events.map((event) => event.id), at: options.now, session: options.session ?? "" });
-  return { events, offset: start, ...(more ? { more } : {}), receipt: path };
+  const token = pendTake(stateDir, { offset: start, ids: events.map((event) => event.id), at: options.now, session: options.session ?? "" });
+  return { events, offset: start, ...(more ? { more } : {}), token };
 };
 
 /** Event ids the lead has seen without taking them (acked, or printed by SEND_STALE); the newest SEEN_MAX are kept. */
@@ -159,10 +207,106 @@ export const recordSeen = (stateDir: string, ids: readonly string[]): void => {
   writeDurable(join(stateDir, SEEN_FILE), JSON.stringify(merged.slice(-SEEN_MAX)));
 };
 
+/** When `dori ack` acked each owner message (event id -> ms), the time it reached the lead; the newest SEEN_MAX are kept. */
+export const ACKED_FILE = "acked-owner.json";
+const readAcked = (stateDir: string): Map<string, number> => {
+  try {
+    const acked: unknown = JSON.parse(readFileSync(join(stateDir, ACKED_FILE), "utf8"));
+    if (typeof acked !== "object" || acked === null || Array.isArray(acked)) return new Map();
+    return new Map(Object.entries(acked).filter((entry): entry is [string, number] => typeof entry[1] === "number" && Number.isFinite(entry[1])));
+  } catch { return new Map(); }
+};
+/** Records `at` as the ack time of `ids`; a message acked again keeps its first ack time. */
+export const recordAcked = (stateDir: string, ids: readonly string[], at: number): void => {
+  if (!ids.length) return;
+  const acked = readAcked(stateDir);
+  for (const id of ids) if (!acked.has(id)) acked.set(id, at);
+  writeDurable(join(stateDir, ACKED_FILE), JSON.stringify(Object.fromEntries([...acked].slice(-SEEN_MAX))));
+};
+
+/**
+ * Owner messages `dori ack` acked that no reply has answered yet (event id -> {ref, at}), the newest SEEN_MAX kept.
+ * `dori launch` and `dori decision open` refuse while any is here; `dori send` and `dori handled` clear them.
+ */
+export const AWAITING_REPLY_FILE = "awaiting-reply.json";
+export type AwaitingReply = { readonly id: string; readonly ref: string; readonly at: number };
+export const readAwaitingReply = (stateDir: string): AwaitingReply[] => {
+  try {
+    const entries: unknown = JSON.parse(readFileSync(join(stateDir, AWAITING_REPLY_FILE), "utf8"));
+    if (typeof entries !== "object" || entries === null || Array.isArray(entries)) return [];
+    return Object.entries(entries).flatMap(([id, value]) => {
+      const { ref, at } = (value ?? {}) as { ref?: unknown; at?: unknown };
+      return typeof ref === "string" && typeof at === "number" && Number.isFinite(at) ? [{ id, ref, at }] : [];
+    });
+  } catch { return []; }
+};
+const writeAwaitingReply = (stateDir: string, entries: readonly AwaitingReply[]): void => {
+  writeDurable(join(stateDir, AWAITING_REPLY_FILE), JSON.stringify(Object.fromEntries(entries.slice(-SEEN_MAX).map((e) => [e.id, { ref: e.ref, at: e.at }]))));
+};
+/** Records acked owner messages (canonical chat ref, message id) as awaiting a reply; one acked again keeps its first time. */
+export const recordAwaitingReply = (stateDir: string, pairs: readonly { readonly ref: string; readonly id: number }[], at: number): void => {
+  if (!pairs.length) return;
+  const entries = readAwaitingReply(stateDir);
+  const known = new Set(entries.map((e) => e.id));
+  for (const { ref, id } of pairs) {
+    const eventId = toodoChatEventId(id);
+    if (known.has(eventId)) continue;
+    known.add(eventId);
+    entries.push({ id: eventId, ref, at });
+  }
+  writeAwaitingReply(stateDir, entries);
+};
+/** A reply posted at `ref` answers every acked message there; `ids` (message ids) are cleared wherever they were. */
+export const clearAwaitingReply = (stateDir: string, ref: string | undefined, ids: readonly number[] = []): void => {
+  const entries = readAwaitingReply(stateDir);
+  const handled = new Set(ids.map(toodoChatEventId));
+  const rest = entries.filter((e) => e.ref !== ref && !handled.has(e.id));
+  if (rest.length !== entries.length) writeAwaitingReply(stateDir, rest);
+};
+/** The `<ref> <messageId>` list and the next step for a refusal while acked messages await a reply; undefined when none do. */
+export const unansweredOwnerMessages = (stateDir: string): string | undefined => {
+  const entries = readAwaitingReply(stateDir);
+  const message = (e: AwaitingReply): string => e.id.slice(e.id.indexOf(":") + 1);
+  const [first] = entries;
+  if (!first) return undefined;
+  return `owner message(s) ${entries.map((e) => `${e.ref} ${message(e)}`).join(", ")} acked but not answered; reply first with dori send --to ${first.ref} --text TEXT --handles ${message(first)}, or mark it handled with dori handled ${first.ref} ${message(first)} --reply ID|--task N`;
+};
+
+/**
+ * `dori send --handles`'s Toodo read check: the SEND_TOODO_UNREAD warning when the lead session (`sessionFile`, its omo
+ * session .jsonl) called no Toodo read tool since the handled owner messages at `ref` arrived, else undefined. They
+ * arrived at the earliest ack time among them; when none was acked, at the first session record naming `<ref> <id>`
+ * (the INBOUND line), else at the session's start. No session file, or one that cannot be read: no warning.
+ */
+export const sendToodoUnread = (stateDir: string, ref: string, handled: readonly number[], sessionFile: string | undefined): string | undefined => {
+  if (!handled.length || !sessionFile) return undefined;
+  const acked = readAcked(stateDir);
+  const ackTimes = handled.flatMap((id) => acked.get(toodoChatEventId(id)) ?? []);
+  try {
+    const since = ackTimes.length ? Math.min(...ackTimes) : firstMentionAt(sessionFile, handled.map((id) => `${ref} ${id}`)) ?? 0;
+    if (toodoReadSince(sessionFile, since)) return undefined;
+  } catch (e) {
+    if (e instanceof Error) return undefined;
+    throw e;
+  }
+  const list = handled.join(",");
+  return `SEND_TOODO_UNREAD ${ref} ${list}: this reply was written without reading Toodo since owner message(s) ${list} arrived; read the current state first with get_task {"id": N}, search_tasks {"query": "..."} or list_tasks before stating task status (the reply was posted)`;
+};
+
 /** How many unseen owner messages SEND_STALE prints, and how much of each it shows. */
 export const STALE_PREVIEW_MAX = 5;
 const STALE_PREVIEW_CHARS = 160;
 const OWNER_INBOUND = /^INBOUND (toodo:(?:channel|thread)\/\d+) (\d+) owner(?: (.*))?$/s;
+
+/** The owner chat messages among `events` (INBOUND owner lines) not acked yet, in order: what `dori inbox take` acks. */
+export const unackedOwnerMessages = (stateDir: string, events: readonly TakenEvent[]): { readonly ref: string; readonly id: number }[] => {
+  const acked = readAcked(stateDir);
+  return events.flatMap((event) => {
+    const m = OWNER_INBOUND.exec(event.line);
+    if (!m || event.id !== toodoChatEventId(Number(m[2])) || acked.has(event.id)) return [];
+    return [{ ref: m[1] ?? "", id: Number(m[2]) }];
+  });
+};
 
 /**
  * `dori send`'s stale guard: owner messages at `ref` (a canonical Toodo chat ref) that reached the journal and the lead
@@ -225,7 +369,9 @@ const metaHeader = (meta: TakenEvent["meta"]): string =>
   `## ${[meta?.lane ? `lane ${meta.lane}` : "", meta?.thread ? `thread ${meta.thread}` : "", meta?.cwd ? `cwd ${meta.cwd}` : ""].filter(Boolean).join("  ")}`;
 
 /**
- * The CLI's output for a take: one `id<TAB>line` per event, then INBOX_MORE, or INBOX_EMPTY when there was nothing.
+ * The CLI's output for a take: one `id<TAB>line` per event, then `INBOX_MORE <lines> <bytes> <token>` when more wait or
+ * `INBOX_END <token>` when none do (a peek has no token: INBOX_MORE without it, no INBOX_END), or INBOX_EMPTY when there
+ * was nothing.
  * When any event carries meta, the events are grouped under `## lane <lane>  thread <thread>  cwd <cwd>` headers in
  * first-seen order (absent parts omitted), and the events without meta follow under `## other`. Owner chat leads under
  * `## owner` and the owner's sticky notes follow under `## memo`, ahead of the lane groups. An event `resolves`
@@ -257,8 +403,29 @@ export const takeOutput = (result: Take, resolves: (line: string) => boolean = (
   } else body = events.map(text);
   return [
     ...body,
-    ...(result.more ? [`INBOX_MORE ${result.more.lines} ${result.more.bytes}`] : []),
+    ...(result.more ? [`INBOX_MORE ${result.more.lines} ${result.more.bytes}${result.token ? ` ${result.token}` : ""}`] : result.token ? [`INBOX_END ${result.token}`] : []),
   ];
+};
+
+/**
+ * One `PAUSED_LANE <ref> <key>: ...` line per (owner chat ref in the batch, paused open lane whose thread is that ref), in event order,
+ * so the lead resumes the lane when the owner says to go on instead of reading its stall as an answer. Lane threads are stored
+ * in the same canonical `toodo:thread/<id>` form INBOUND lines use.
+ */
+export const pausedLaneNotices = (events: readonly { readonly line: string }[], lanes: readonly Pick<Lane, "key" | "thread" | "closedAt" | "status">[]): string[] => {
+  const notices: string[] = [];
+  const seen = new Set<string>();
+  for (const event of events) {
+    const ref = OWNER_INBOUND.exec(event.line)?.[1];
+    if (ref === undefined) continue;
+    for (const lane of lanes) {
+      const id = `${ref} ${lane.key}`;
+      if (lane.thread !== ref || statusOf(lane) !== "paused" || seen.has(id)) continue;
+      seen.add(id);
+      notices.push(`PAUSED_LANE ${id}: lane ${lane.key} in this thread is paused; when the owner says to go on, run dori resume ${lane.key} (dori resume --blocker TEXT resumes every lane that reported the same blocker)`);
+    }
+  }
+  return notices;
 };
 
 /**
@@ -283,5 +450,5 @@ export const checklistLine = (lines: readonly string[]): string | undefined => {
   }
   const owner = owners.size;
   if (!owner || !lanes.length || firstId === undefined) return undefined;
-  return `checklist:${firstId}\tCHECKLIST this batch owes: reply to ${owner} owner message(s); report lane ${lanes.join(", ")} (dori reported <key> --text ...)`;
+  return `checklist:${firstId}\tCHECKLIST this batch owes: reply to ${owner} owner message(s); report lane ${lanes.join(", ")} (dori reported <key> --text SUBJECT --owner ... --next ...)`;
 };

@@ -1,4 +1,7 @@
+import { createHash } from "node:crypto";
+
 import { redactSecrets } from "./redact.ts";
+import type { PromptKey } from "./runtime/types.ts";
 
 /**
  * A lane should ask with `dori report <key> question`, which wakes the lead. A lane that asks only through its agent's
@@ -12,9 +15,14 @@ import { redactSecrets } from "./redact.ts";
 
 /**
  * A question prompt on screen: the current question's header, text and options, and how many questions it holds; a
- * selection list also names the option its Enter would pick (`selected`, an index into `options`).
+ * selection list also names the option its Enter would pick (`selected`, an index into `options`). `ownAnswer` marks a
+ * question that also takes an answer in the user's own words (the dialog's "Type your own answer" row, the widget's
+ * "own answer" chip), and `widget` the collapsed widget, which Enter opens into the dialog before it takes an answer.
  */
-export type ScreenQuestion = { readonly header?: string; readonly question: string; readonly options: readonly string[]; readonly pending: number; readonly tabs?: readonly string[]; readonly selected?: number };
+export type ScreenQuestion = {
+  readonly header?: string; readonly question: string; readonly options: readonly string[]; readonly pending: number; readonly tabs?: readonly string[];
+  readonly selected?: number; readonly ownAnswer?: true; readonly widget?: true;
+};
 
 /** How many bottom lines of a pane are read: the prompt is part of the live UI at the bottom, never scrollback. */
 export const ASK_SCREEN_LINES = 60;
@@ -44,18 +52,27 @@ const RULE = /^\s*─{8,}\s*$/;
 const clean = (s: string): string => s.replace(/\s+/g, " ").trim();
 const nonEmptyAfter = (lines: readonly string[], i: number): number => lines.slice(i + 1).filter((l) => l.trim()).length;
 
-/** Options listed from `from` on, up to the own-answer row (or the first line that is no option once some were seen). */
+const indent = (line: string): number => line.length - line.trimStart().length;
+
+/**
+ * Options listed from `from` on, up to the own-answer row (or the first line that is no option once some were seen).
+ * A line indented deeper than the option above it is that option's description, which the dialog draws under its label.
+ */
 const optionsFrom = (lines: readonly string[], from: number, to: number): string[] => {
   const options: string[] = [];
+  let optionIndent = 0;
   for (let i = from; i < to; i++) {
     const line = lines[i] ?? "";
     if (OWN_ANSWER.test(line)) break;
     const hit = OPTION.exec(line);
-    if (hit?.[1]) options.push(clean(hit[1]));
-    else if (options.length && line.trim()) break;
+    if (hit?.[1]) { options.push(clean(hit[1])); optionIndent = indent(line); }
+    else if (options.length && line.trim() && indent(line) <= optionIndent) break;
   }
   return options;
 };
+
+/** Whether an own-answer row follows the options listed from `from` on, before `to`. */
+const ownAnswerFrom = (lines: readonly string[], from: number, to: number): boolean => lines.slice(from, to).some((l) => OWN_ANSWER.test(l));
 
 /** The blocking question dialog (waitForAnswer true): "Ask user", a tab row "→ <header>  ...  Submit", the question, its options. */
 const dialog = (lines: readonly string[]): ScreenQuestion | null => {
@@ -70,7 +87,10 @@ const dialog = (lines: readonly string[]): ScreenQuestion | null => {
   const header = tabNames.find((t) => t.startsWith("→"))?.replace(/^→\s*/, "");
   const question = clean(lines.slice(tabs + 1, firstOption).join(" "));
   if (!question) return null;
-  return { ...(header ? { header } : {}), question, options: optionsFrom(lines, firstOption, hint), pending: Math.max(tabNames.length, 1), ...(tabNames.length > 1 ? { tabs: tabNames.map((t) => t.replace(/^→\s*/, "")) } : {}) };
+  return {
+    ...(header ? { header } : {}), question, options: optionsFrom(lines, firstOption, hint), pending: Math.max(tabNames.length, 1),
+    ...(tabNames.length > 1 ? { tabs: tabNames.map((t) => t.replace(/^→\s*/, "")) } : {}), ...(ownAnswerFrom(lines, firstOption, hint) ? { ownAnswer: true as const } : {}),
+  };
 };
 
 /** The collapsed widget: "? Question pending (N unanswered) · 30m", "  <header> - <question>", then its option chips. */
@@ -91,11 +111,14 @@ const widget = (lines: readonly string[]): ScreenQuestion | null => {
   const first = questionLines[0] ?? "";
   if (!first) return null;
   const chipLine = chipAt < 0 ? -1 : lines.slice(chipAt, chipAt + 3).findIndex((line) => CHIP_LINE.test(line));
-  const chips = chipLine < 0 ? [] : [...(lines[chipAt + chipLine] ?? "").matchAll(CHIP)].map((m) => clean(m[1] ?? "")).filter((c) => !/^own answer/.test(c));
-  const options = chips.length ? chips : optionsFrom(lines, chipAt >= 0 ? chipAt : at + questionLines.length, lines.length);
+  const chipTexts = chipLine < 0 ? [] : [...(lines[chipAt + chipLine] ?? "").matchAll(CHIP)].map((m) => clean(m[1] ?? ""));
+  const chips = chipTexts.filter((c) => !/^own answer/.test(c));
+  const listedFrom = chipAt >= 0 ? chipAt : at + questionLines.length;
+  const options = chips.length ? chips : optionsFrom(lines, listedFrom, lines.length);
+  const ownAnswer = chips.length ? chipTexts.length > chips.length : ownAnswerFrom(lines, listedFrom, lines.length);
   const split = /^(.+?) - (.+)$/.exec(first);
   const question = [split?.[2] ?? first, ...questionLines.slice(1)].join(" ");
-  return { ...(split?.[1] ? { header: split[1] } : {}), question: clean(question), options, pending };
+  return { ...(split?.[1] ? { header: split[1] } : {}), question: clean(question), options, pending, ...(ownAnswer ? { ownAnswer: true as const } : {}), widget: true };
 };
 
 /**
@@ -132,6 +155,68 @@ export const sandboxOutsidePrompt = (q: ScreenQuestion): boolean =>
 export const screenQuestion = (screen: string): ScreenQuestion | null => {
   const lines = screen.split("\n").slice(-ASK_SCREEN_LINES).map((l) => l.trimEnd());
   return dialog(lines) ?? widget(lines) ?? selection(lines);
+};
+
+/**
+ * One question across screen reads: its header, text and options (a batch by its tabs), not the pending count. The
+ * runner remembers the question it published by it, and an answer names the question it is for by it, so the key the
+ * status panel shows (status-panel.ts) is the key the runner checks before it presses anything.
+ */
+export const questionKey = (q: ScreenQuestion): string =>
+  createHash("sha256").update(JSON.stringify(q.tabs && q.tabs.length > 1 ? [q.tabs] : [q.header ?? "", q.question, q.options])).digest("hex").slice(0, 16);
+
+/** The question's review page ("Review your answers", "enter submit"), where a batch or an own answer ends. */
+const REVIEW_HINT = /\benter submit\b/;
+const REVIEW_HEAD = /^\s*Review your answers\b/;
+
+/**
+ * Whether the bottom of `screen` shows the question dialog's review page, which `screenQuestion` does not read as a
+ * prompt: the last question of a batch, or an answer in the user's own words, lands there, and Enter submits it.
+ */
+export const reviewShown = (screen: string): boolean => {
+  const lines = screen.split("\n").slice(-ASK_SCREEN_LINES).map((l) => l.trimEnd());
+  const hint = lines.findLastIndex((l) => REVIEW_HINT.test(l));
+  return hint >= 0 && nonEmptyAfter(lines, hint) <= BELOW_MAX && lines.slice(0, hint).some((l) => DIALOG_HEAD.test(l) || REVIEW_HEAD.test(l));
+};
+
+/** An answer to an on-screen prompt: a 0-based index into its `options`, or a text in the user's own words. */
+export type ScreenAnswer = { readonly option: number } | { readonly text: string };
+/** One step of an answer: keys pressed together (`hc keys`), or a text typed into the blocked prompt and submitted. */
+export type AnswerStep = { readonly keys: readonly PromptKey[] } | { readonly text: string };
+
+const DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"] as const;
+
+/**
+ * The steps that answer `q` with `answer`, as measured against omo's prompts, or why the prompt cannot take it. The
+ * runner pauses between steps, so a step that opens something (the widget's dialog, the own-answer field) has drawn it
+ * before the next one lands.
+ * - A selection list (select, confirm, permission): arrows from the selected row to the option, then Enter. It takes no
+ *   text of the user's own.
+ * - The question dialog: the option's digit, which picks it and moves on (a single question submits at once, a batch
+ *   goes to its next question). Only options 1 to 9 have a digit. An own answer goes down past the last option to
+ *   "Type your own answer", Enter opens its field, and the text is typed and submitted into it.
+ * - The collapsed widget: Enter opens it into the dialog first, then as the dialog.
+ * A batch's last answer and an own answer land on the review page; the runner submits that with Enter (`reviewShown`).
+ */
+export const answerSteps = (q: ScreenQuestion, answer: ScreenAnswer): readonly AnswerStep[] | string => {
+  if ("option" in answer) {
+    const { option } = answer;
+    if (!Number.isInteger(option) || option < 0 || option >= q.options.length) return `option ${option + 1} is not one of the prompt's ${q.options.length} options`;
+    if (q.selected !== undefined) {
+      const delta = option - q.selected;
+      return [{ keys: [...Array<PromptKey>(Math.abs(delta)).fill(delta < 0 ? "up" : "down"), "enter"] }];
+    }
+    const digit = DIGITS[option];
+    if (!digit) return `option ${option + 1} has no digit key; the prompt selects only options 1 to 9 by key`;
+    return [...(q.widget ? [{ keys: ["enter"] } as const] : []), { keys: [digit] }];
+  }
+  if (q.selected !== undefined) return "a selection list takes no answer of the user's own words; pick one of its options";
+  if (!q.ownAnswer) return "this question takes no answer of the user's own words; pick one of its options";
+  return [
+    ...(q.widget ? [{ keys: ["enter"] } as const] : []),
+    { keys: [...Array<PromptKey>(q.options.length).fill("down"), "enter"] },
+    { text: answer.text },
+  ];
 };
 
 /** The urgent event line for `key`'s on-screen question, one line, secrets redacted. */

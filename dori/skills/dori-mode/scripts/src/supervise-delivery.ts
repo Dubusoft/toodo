@@ -6,6 +6,7 @@ import type { FlowDeps } from "./done-flow.ts";
 import { DEFAULT_EVENT_POLICY, eventClass, type EventPolicy, forLead } from "./event-policy.ts";
 import { scrubForThread } from "./freshness.ts";
 import type { OutcomeTracking } from "./lane-outcomes.ts";
+import type { LaunchPromiseTracking } from "./launch-promise.ts";
 import { paneRow, type Pane } from "./panes.ts";
 import { pendingLeadRestart } from "./lead-restart.ts";
 import { type Event, type Journal, type JournalCore, TransientSuperviseError } from "./supervise-journal.ts";
@@ -27,7 +28,8 @@ export class Delivery {
   private flushing?: Promise<void>;
   private readonly push: PushDelivery;
 
-  constructor(private readonly core: JournalCore, private readonly outbox: AnnouncementOutbox, private readonly lead: LeadLifecycle, private readonly outcomes: OutcomeTracking) {
+  constructor(private readonly core: JournalCore, private readonly outbox: AnnouncementOutbox, private readonly lead: LeadLifecycle, private readonly outcomes: OutcomeTracking,
+    private readonly promises: LaunchPromiseTracking) {
     this.push = new PushDelivery(core, lead, outcomes);
   }
 
@@ -49,10 +51,13 @@ export class Delivery {
     // One pass starts at most one lead turn: a later batch or pointer in it joins the turn the first one started.
     let woke = false;
     this.outcomes.markDelivered();
-    await this.outcomes.tick(this.deps.registry, async () => {
+    const leadStatus = async () => {
       const pane = await readPane();
       return pane?.agent ? pane.agent_status : undefined;
-    });
+    };
+    await this.outcomes.tick(this.deps.registry, leadStatus);
+    // A launch promised in an owner message, with the turn over and no launch or wait since, wakes the lead in this pass.
+    await this.promises.tick(leadStatus);
     for (;;) {
       if (this.journal.restart) {
         await this.lead.restart(this.journal.restart);

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { askingLine, sandboxOutsidePrompt, screenQuestion } from "../src/ask-user.ts";
+import { answerSteps, askingLine, questionKey, reviewShown, sandboxOutsidePrompt, screenQuestion, type ScreenQuestion } from "../src/ask-user.ts";
 import { DEFAULT_RESOLVE_KINDS, isDecision } from "../src/decision-obligations.ts";
 import { eventClass } from "../src/event-policy.ts";
 
@@ -19,16 +19,70 @@ const RULE = "─".repeat(40);
 const IDLE = " Done, PR open.\n─────\n❯\n─────\n~/repo • $0.000\n(😺 OmO Native by Q Kim)";
 
 test("the blocking question dialog is read with its header, question and options", () => {
-  expect(screenQuestion(DIALOG)).toEqual({ header: "Deploy", question: "QA442 which target should I deploy to?", options: ["staging", "production"], pending: 1 });
+  expect(screenQuestion(DIALOG)).toEqual({ header: "Deploy", question: "QA442 which target should I deploy to?", options: ["staging", "production"], pending: 1, ownAnswer: true });
 });
 
 test("the async question widget is read with its option chips and pending count", () => {
-  expect(screenQuestion(WIDGET)).toEqual({ header: "Region", question: "QA442B which region?", options: ["seoul", "tokyo"], pending: 2 });
+  expect(screenQuestion(WIDGET)).toEqual({ header: "Region", question: "QA442B which region?", options: ["seoul", "tokyo"], pending: 2, ownAnswer: true, widget: true });
 });
 
 test("a wrapped widget question retains its chips", () => {
   expect(screenQuestion("? Question pending (1 unanswered) · 30m\n Deploy - which target should I use for\n this environment?\n [ staging ]  [ production ]"))
-    .toEqual({ header: "Deploy", question: "which target should I use for this environment?", options: ["staging", "production"], pending: 1 });
+    .toEqual({ header: "Deploy", question: "which target should I use for this environment?", options: ["staging", "production"], pending: 1, widget: true });
+});
+
+// The dialog as omo 5.1.129 draws options with descriptions: each description line sits under its option's label.
+const DESCRIBED = [
+  " Ask user · 30m", " → Region    Submit", " Which region?", " → 1. seoul", "      d0", "   2. tokyo", "      d1", "   3. osaka", "      d2",
+  "   Type your own answer...", " ↑↓ move  1-9 select  space select  enter next  tab next question  c comment  esc cancel",
+].join("\n");
+const REGION_WIDGET = "? Question pending (1 unanswered) · 30m\n  Region - Which region?\n[ seoul ]  [ tokyo ]  [ osaka ]  [ own answer… ]";
+
+test("a dialog's option descriptions are skipped, not taken for the end of its options", () => {
+  expect(screenQuestion(DESCRIBED)).toEqual({ header: "Region", question: "Which region?", options: ["seoul", "tokyo", "osaka"], pending: 1, ownAnswer: true });
+});
+
+test("questionKey names one question whichever shape shows it, and tells another question apart", () => {
+  const dialog = screenQuestion(DESCRIBED);
+  const widget = screenQuestion(REGION_WIDGET);
+  expect(dialog && widget && questionKey(dialog)).toBe(widget && questionKey(widget));
+  expect(questionKey({ question: "Which region?", options: ["seoul"], pending: 1 })).not.toBe(questionKey({ question: "Which region?", options: ["tokyo"], pending: 1 }));
+  expect(questionKey({ question: "q", options: [], pending: 1 })).toBe(questionKey({ question: "q", options: [], pending: 3 }));
+  expect(questionKey({ question: "q", options: [], pending: 1 })).toMatch(/^[0-9a-f]{16}$/);
+});
+
+test("answerSteps presses each prompt shape's measured keys", () => {
+  const permission = screenQuestion(PERMISSION) as ScreenQuestion;
+  expect(answerSteps(permission, { option: 2 })).toEqual([{ keys: ["down", "down", "enter"] }]);
+  expect(answerSteps({ ...permission, selected: 2 }, { option: 0 })).toEqual([{ keys: ["up", "up", "enter"] }]);
+  expect(answerSteps(permission, { option: 0 })).toEqual([{ keys: ["enter"] }]);
+  const dialog = screenQuestion(DESCRIBED) as ScreenQuestion;
+  expect(answerSteps(dialog, { option: 1 })).toEqual([{ keys: ["2"] }]);
+  expect(answerSteps(dialog, { text: "busan" })).toEqual([{ keys: ["down", "down", "down", "enter"] }, { text: "busan" }]);
+  const widget = screenQuestion(REGION_WIDGET) as ScreenQuestion;
+  expect(answerSteps(widget, { option: 2 })).toEqual([{ keys: ["enter"] }, { keys: ["3"] }]);
+  expect(answerSteps(widget, { text: "busan" })).toEqual([{ keys: ["enter"] }, { keys: ["down", "down", "down", "enter"] }, { text: "busan" }]);
+});
+
+test("answerSteps refuses an answer the prompt cannot take, with why", () => {
+  const permission = screenQuestion(PERMISSION) as ScreenQuestion;
+  expect(answerSteps(permission, { option: 4 })).toBe("option 5 is not one of the prompt's 4 options");
+  expect(answerSteps(permission, { option: -1 })).toBeString();
+  expect(answerSteps(permission, { text: "maybe" })).toBe("a selection list takes no answer of the user's own words; pick one of its options");
+  const plain = screenQuestion("? Question pending (1 unanswered) · 30m\n Deploy - which?\n [ staging ]  [ production ]") as ScreenQuestion;
+  expect(answerSteps(plain, { text: "qa" })).toBe("this question takes no answer of the user's own words; pick one of its options");
+  const ten = { question: "q", options: Array.from({ length: 10 }, (_, i) => `o${i}`), pending: 1 };
+  expect(answerSteps(ten, { option: 8 })).toEqual([{ keys: ["9"] }]);
+  expect(answerSteps(ten, { option: 9 })).toBe("option 10 has no digit key; the prompt selects only options 1 to 9 by key");
+});
+
+test("the dialog's review page is recognised, though it is no prompt", () => {
+  const review = " Ask user · 30m\n Region: hello\n Review your answers\n enter submit  esc cancel";
+  expect(screenQuestion(review)).toBeNull();
+  expect(reviewShown(review)).toBe(true);
+  expect(reviewShown(DIALOG)).toBe(false);
+  expect(reviewShown(IDLE)).toBe(false);
+  expect(reviewShown(` enter submit\n${IDLE}`)).toBe(false);
 });
 
 test("a permission prompt is read with its whole title as the question and its choices as options", () => {

@@ -67,7 +67,7 @@ describe("chat", () => {
     const { storage } = server.services;
     const asked = postAgentMessage(
       storage.db,
-      { place: null, body: "Deploy?", handles: [], actions: [{ key: "go", label: "Go", style: "primary" }], changeable: false, attachments: [] },
+      { place: null, body: "Deploy?", handles: [], actions: [{ key: "go", label: "Go", style: "primary" }], changeable: false, form: null, attachments: [] },
       storage.now(),
     );
     const stream = server.services.events.stream(null);
@@ -92,7 +92,7 @@ describe("chat", () => {
     ];
     const asked = postAgentMessage(
       storage.db,
-      { place: null, body: "Which?", handles: [], actions, changeable: true, attachments: [] },
+      { place: null, body: "Which?", handles: [], actions, changeable: true, form: null, attachments: [] },
       storage.now(),
     );
     const stream = server.services.events.stream(null);
@@ -111,6 +111,48 @@ describe("chat", () => {
     expect(offered?.choices.map((c) => c.key)).toEqual(["a", "b"]);
     closeChatActions(storage.db, asked.id, storage.now());
     const refused = await choose("a", "k3");
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({ kind: "rejected", code: "rejected" });
+  });
+
+  test("a form saves drafts and takes submissions over RPC until the agent closes it", async () => {
+    const server = await start();
+    const { storage } = server.services;
+    const form = {
+      title: "Plan",
+      items: [
+        { id: "D1", question: "Which?", details: [], options: ["A", "B"], recommend: 2, allowText: false },
+        { id: "D2", question: "How?", details: [], options: ["Fast"], recommend: 1, allowText: true },
+      ],
+    };
+    const asked = postAgentMessage(
+      storage.db,
+      { place: null, body: "Questions", handles: [], actions: [], changeable: false, form, attachments: [] },
+      storage.now(),
+    );
+    const stream = server.services.events.stream(null);
+    const rpc = (command: string, args: unknown) => server.send("POST", `/api/rpc/${command}`, WEB, args);
+    const draft = await rpc("save_chat_form_draft", { messageId: asked.id, answers: [{ item: "D2", choice: null, text: " Mine " }] });
+    expect(draft.status).toBe(200);
+    expect(draft.body.form.draft).toEqual([{ item: "D2", choice: null, text: "Mine" }]);
+    const answers = [{ item: "D1", choice: 1, text: null }, { item: "D2", choice: null, text: "Mine" }];
+    const submitted = await rpc("submit_chat_form", { messageId: asked.id, answers, clientId: "f1" });
+    expect(submitted.status).toBe(200);
+    expect([submitted.body.author, submitted.body.body]).toEqual(["user", 'Q1 → 1. A\nQ2 → "Mine"']);
+    expect(submitted.body.formOf).toEqual({ messageId: asked.id, answers });
+    expect(stream.ready().map((event) => event.name)).toEqual([READY, "chat-changed", "chat-changed"]);
+    const offered = await rpc("get_chat_message", { id: asked.id });
+    expect(offered.body.form.submitted).toMatchObject({ answerId: submitted.body.id, answers });
+
+    const both = await rpc("save_chat_form_draft", { messageId: asked.id, answers: [{ item: "D2", choice: 1, text: "x" }] });
+    expect([both.status, both.body.code]).toEqual([422, "invalidInput"]);
+    const typed = await rpc("submit_chat_form", { messageId: asked.id, answers: [{ item: "D1", choice: "1" }], clientId: "f2" });
+    expect([typed.status, typed.body.code]).toEqual([400, "invalidArguments"]);
+    expect(typed.body.message).toContain("answers[0].choice: invalid type");
+    const incomplete = await rpc("submit_chat_form", { messageId: asked.id, answers: answers.slice(1), clientId: "f3" });
+    expect([incomplete.status, incomplete.body.code]).toEqual([422, "invalidInput"]);
+    closeChatActions(storage.db, asked.id, storage.now());
+    const refused = await rpc("submit_chat_form", { messageId: asked.id, answers, clientId: "f4" });
     expect(refused.status).toBe(409);
     expect(refused.body).toMatchObject({ kind: "rejected", code: "rejected" });
   });

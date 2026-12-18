@@ -109,12 +109,38 @@ test("the report names stale Open items by closed lane and merged PR, reads only
   expect(needsAction(report)).toBe(true);
   const text = renderMemoryReport(report);
   expect(text).toContain("SIZE ");
+  expect(text).toContain(", condense target ");
   expect(text).toContain(": ok");
   expect(text).toContain(`SYSTEM ~${Math.floor(Buffer.byteLength(HUMAN) / 4)} tokens`);
   expect(text).toContain("STALE #1");
   expect(text.split("\n").at(-1)).toStartWith("MEMORY_CHECK action needed");
   expect(calls.every((c) => c[0] === "gh" && c[1] === "pr" && c[2] === "view")).toBe(true);
   expect({ text: readFileSync(file, "utf8"), mtime: statSync(file).mtimeMs, files: readdirSync(memory, { recursive: true }) }).toEqual(before);
+});
+
+const AGREEMENTS = `---
+description: Agreements
+---
+- \`dori reported\` no longer has --final/--thread
+- Post the last report with dori reported <key> --final --thread <id>(the close button).
+- Report with dori reported <key> --append TEXT --owner none --next none
+`;
+
+test("system/*.md lines naming flags dori no longer takes are STALE_FLAG, said once, not again when the line moves", async () => {
+  const { deps, memory } = await setup("## Open\n");
+  await commit(memory, { "system/agreements.md": AGREEMENTS });
+  const report = await checkMemory(deps, "/home/test");
+  expect(report.staleFlags).toEqual([{ file: "system/agreements.md", line: 5, command: "reported", flags: ["final", "thread"] }]);
+  expect(needsAction(report)).toBe(true);
+  expect(renderMemoryReport(report)).toContain("STALE_FLAG system/agreements.md:5 dori reported --final --thread: not a flag of dori reported (see dori reported --help); fix or delete the line");
+  const daily = (n: number): Promise<string[]> => memorySweep({ ...deps, clock: fakeClock(T0 + n * MEMORY_CHECK_EVERY_MS) }, "/home/test");
+  const first = await daily(0);
+  expect(first).toHaveLength(1);
+  expect(first[0]).toContain("1 memory line(s) name flags dori no longer takes: system/agreements.md:5 dori reported --final --thread");
+  writeFileSync(join(memory, "system", "agreements.md"), AGREEMENTS.replace("- Post", "- a new line above\n- Post"));
+  expect(await daily(1)).toEqual([]);
+  writeFileSync(join(memory, "system", "agreements.md"), `${AGREEMENTS}- dori close <key> --forse\n`);
+  expect((await daily(2))[0]).toContain("system/agreements.md:7 dori close --forse");
 });
 
 test("an oversized file alone needs action; a clean small file does not; failures are UNCHECKED, never stale", async () => {
@@ -279,6 +305,7 @@ test("the size trigger wakes the lead at once past triggerPct, and names the sam
   expect(human).toHaveLength(1);
   expect(human[0]).toContain("human.md 12.0KB, over 12.0KB (80% of the 15.0KB limit)");
   expect(human[0]).toContain("system memory ~802 tokens");
+  expect(human[0]).toContain("(run dori memory check, then condense human.md to under 9.0KB now)");
   expect(await round()).toEqual([]);
   expect(JSON.parse(readFileSync(join(deps.config.stateDir, "memory-size.json"), "utf8"))).toEqual({ human: 12 * 1024 + head + 1, system: 3_208 });
 });

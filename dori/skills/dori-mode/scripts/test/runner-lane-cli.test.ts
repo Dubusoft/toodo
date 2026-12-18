@@ -1,4 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
+import { encodeFormValue } from "../src/runner/interview-form.ts";
+import { parseInterviewText } from "../src/runner/decision-text.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -67,6 +69,37 @@ test("typed capture refusal makes the unchanged CLI exit nonzero with the comple
   expect(sock.published).toEqual([]);
 });
 
+test("a reply needs --to and --token and carries them; blocked takes them to hand a question back; other kinds refuse them", async () => {
+  const sock = laneSocket();
+  for (const args of [
+    ["report", "lane-a", "reply", "--text", "Yes"],
+    ["report", "lane-a", "reply", "--text", "Yes", "--to", "42"],
+    ["report", "lane-a", "reply", "--text", "Yes", "--token", "abcd"],
+    ["report", "lane-a", "blocked", "--text", "lead please", "--to", "42"],
+    ["report", "lane-a", "progress", "--text", "x", "--to", "42", "--token", "abcd"],
+    ["report", "lane-a", "request", "--text", "x", "--reason", "y", "--to", "42", "--token", "abcd"],
+    ["report", "lane-a", "reply", "--text", "x", "--to", "42", "--token", "abcd", "--option", "a"],
+  ]) {
+    const refused = io();
+    expect(await laneCliMain(args, { env, connect: sock.connect, ...refused.deps })).toBe(2);
+    expect(refused.err[0]).toStartWith("usage:");
+  }
+  expect(sock.requests).toEqual([]);
+
+  const ok = io();
+  expect(await laneCliMain(["report", "lane-a", "reply", "--to", "42", "--token", "abcd", "--text", "Yes, it keeps\nthe old format."], { env, connect: sock.connect, ...ok.deps })).toBe(0);
+  expect(await laneCliMain(["report", "lane-a", "blocked", "--to", "43", "--token", "ef01", "--text", "lead please"], { env, connect: sock.connect, ...ok.deps })).toBe(0);
+  expect(await laneCliMain(["report", "lane-a", "blocked", "--text", "stuck"], { env, connect: sock.connect, ...ok.deps })).toBe(0);
+  expect(ok.out).toEqual(["LANE_REPORTED lane-a reply (through the runner)", "LANE_REPORTED lane-a blocked (through the runner)", "LANE_REPORTED lane-a blocked (through the runner)"]);
+  // The lane token stays `token`; the question's token travels as `replyToken` and leaves the runner as `token`.
+  expect(sock.requests[0]).toEqual({ kind: "reply", key: "lane-a", token: "tok-a", text: "Yes, it keeps\nthe old format.", replyTo: "42", replyToken: "abcd" });
+  expect(sock.published).toEqual([
+    ["lane.report", { key: "lane-a", kind: "reply", text: "Yes, it keeps\nthe old format.", replyTo: "42", token: "abcd" }],
+    ["lane.report", { key: "lane-a", kind: "blocked", text: "lead please", replyTo: "43", token: "ef01" }],
+    ["lane.report", { key: "lane-a", kind: "blocked", text: "stuck" }],
+  ]);
+});
+
 test("a lane reports only for its own key, with its own token", async () => {
   const sock = laneSocket();
   const ok = io();
@@ -85,6 +118,23 @@ test("a lane reports only for its own key, with its own token", async () => {
   const claim = io();
   expect(await laneCliMain(["claim-done", "lane-a", "--evidence", "abc123"], { env, connect: sock.connect, ...claim.deps })).toBe(0);
   expect(sock.published[1]).toEqual(["lane.report", { key: "lane-a", kind: "done", text: "abc123", evidence: "abc123" }]);
+});
+
+test("literal \\uXXXX escapes of non-ASCII letters in report text are sent as the letters", async () => {
+  const sock = laneSocket();
+  // What json.dumps("완료 🚀") puts into a double-quoted shell word.
+  const escaped = "\\uc644\\ub8cc \\ud83d\\ude80";
+  const kept = "\\u0041 \\\\uc644 \\ud83d \\uzzzz";
+  expect(await laneCliMain(["report", "lane-a", "milestone", "--text", `${escaped} ${kept}`], { env, connect: sock.connect, ...io().deps })).toBe(0);
+  expect(sock.published[0]).toEqual(["lane.report", { key: "lane-a", kind: "milestone", text: `완료 🚀 ${kept}` }]);
+
+  expect(await laneCliMain(["claim-done", "lane-a", "--evidence", `PR ${escaped}`], { env, connect: sock.connect, ...io().deps })).toBe(0);
+  expect(sock.published[1]).toEqual(["lane.report", { key: "lane-a", kind: "done", text: "PR 완료 🚀", evidence: "PR 완료 🚀" }]);
+
+  const question = ["report", "lane-a", "question", "--text", "\\uc5b4\\ub290 \\ucabd?", "--option", "\\uac00", "--option", "\\ub098", "--recommend", "1", "--reason", "\\uc774\\uc720"];
+  expect(await laneCliMain(question, { env, connect: sock.connect, ...io().deps })).toBe(0);
+  const asked = parseDecisionText(String(sock.requests.at(-1)?.text));
+  expect(asked).toMatchObject({ question: "어느 쪽?", options: ["가", "나"], reason: "이유" });
 });
 
 test("over a real unix socket the lane socket answers a report and refuses a forged token", async () => {
@@ -178,6 +228,10 @@ test("secret exec requires -- and a command, and never spawns on a refused or le
   expect(await laneCliMain(["secret", "exec", "--", "/usr/bin/true"], {
     env, connect: scripted({ ok: true, values: {}, revoked: [] }, requests), stdoutIsTTY: true, ...output.deps,
   })).toBe(0);
+  // The runner's audit learns the program's basename, never its path or arguments.
+  expect(requests[0]).toMatchObject({ kind: "secret", key: "lane-a", exec: true, command: "sh" });
+  expect(JSON.stringify(requests)).not.toContain(marker);
+  expect(requests.at(-1)).toMatchObject({ kind: "secret", exec: true, command: "true" });
 });
 
 /** A connector over a scripted reply: records each request body the lane CLI sends. */
@@ -283,6 +337,34 @@ test("a question without choices is refused with exit 2 and sends nothing", asyn
   expect(sock.requests).toEqual([]);
 });
 
+test("a progress report holding a built-in owner banned term is refused with exit 2 and sends nothing", async () => {
+  const sock = laneSocket();
+  const refused = io();
+  expect(await laneCliMain(["report", "lane-a", "progress", "--text", "브리프대로 테스트를 추가했습니다"], { env, connect: sock.connect, ...refused.deps })).toBe(2);
+  expect(refused.err[0]).toMatch(/^REPORT_REFUSED progress --text holds "브리프".*task #N \(태스크 #N\).*run the same dori report command again$/);
+  expect(refused.out).toEqual([]);
+  expect(sock.requests).toEqual([]);
+});
+
+test("a question whose option holds a banned term is refused", async () => {
+  const sock = laneSocket();
+  const refused = io();
+  expect(await laneCliMain(["report", "lane-a", "question", "--text", "A or B?", "--option", "A", "--option", "브리프 수정", "--recommend", "1", "--reason", "r"], { env, connect: sock.connect, ...refused.deps })).toBe(2);
+  expect(refused.err[0]).toMatch(/^REPORT_REFUSED question --option holds "브리프"/);
+  expect(sock.requests).toEqual([]);
+});
+
+test("a blocked report holding a banned term is still sent to the lead, and a clean progress is sent", async () => {
+  const sock = laneSocket();
+  const blocked = io();
+  expect(await laneCliMain(["report", "lane-a", "blocked", "--text", "브리프의 경로가 없습니다"], { env, connect: sock.connect, ...blocked.deps })).toBe(0);
+  expect(blocked.out).toEqual(["LANE_REPORTED lane-a blocked (through the runner)"]);
+  const clean = io();
+  expect(await laneCliMain(["report", "lane-a", "progress", "--text", "태스크 #12 테스트를 추가했습니다"], { env, connect: sock.connect, ...clean.deps })).toBe(0);
+  expect(clean.out).toEqual(["LANE_REPORTED lane-a progress (through the runner)"]);
+  expect(sock.requests.map((r) => [r.kind, r.text])).toEqual([["blocked", "브리프의 경로가 없습니다"], ["progress", "태스크 #12 테스트를 추가했습니다"]]);
+});
+
 test("choice options are refused for any kind but question", async () => {
   const sock = laneSocket();
   const refused = io();
@@ -326,44 +408,80 @@ const PLAN = [
   "## Next", "",
 ].join("\n");
 
-test("an interview asks a document's decisions one card at a time, writes each answer under its item, and ends with the summary", async () => {
+test("an interview keeps the card flow when correcting a legacy rest answer leaves exactly one item undecided", async () => {
   const dir = mkdtempSync(join(tmpdir(), "lane-interview-"));
   dirs.push(dir);
   const doc = join(dir, "plan.md");
-  writeFileSync(doc, PLAN);
+  writeFileSync(doc, PLAN
+    .replace("근거: no new service.", "근거: no new service.\n결정: 2번 (d7, 2026-12-15)")
+    .replace("의존: D1", "의존: D1\n결정: 1번 (d8, 2026-12-15)")
+    .replace("근거: fewer misses.", "근거: fewer misses.\n결정: 2번 (d8, 2026-12-15, 나머지는 추천대로)"));
   const sock = laneSocket();
   const run = async (...extra: string[]) => {
     const o = io();
     const code = await laneCliMain(["report", "lane-a", "interview", "--doc", doc, ...extra], { env, connect: sock.connect, clock: { now: () => Date.UTC(2026, 11, 15, 3), sleep: async () => {} }, ...o.deps });
     return { code, ...o, sent: sock.requests.at(-1) };
   };
-  const first = await run();
+  const first = await run("--answer", "d8=2");
   expect(first.code).toBe(0);
-  expect(first.out[1]).toStartWith("INTERVIEW_ASKED lane-a D1 1/3: ");
+  expect(first.out[0]).toBe(`INTERVIEW_RECORDED lane-a d8 D2 in ${doc}`);
+  expect(first.out[2]).toStartWith("INTERVIEW_ASKED lane-a D3 3/3: ");
   expect(first.sent?.kind).toBe("question");
-  expect(parseDecisionText(String(first.sent?.text))).toMatchObject({
-    question: "Which store should the cache use?", doc: "plan.md D1", recommend: 1, blocking: true,
-    options: ["sqlite", "redis", "나머지는 추천대로 (이 항목 포함 남은 3개)"], interview: { step: 1, total: 3, rest: 3, context: "배경: reads are slow." },
+  const card = parseDecisionText(String(first.sent?.text));
+  expect(card).toMatchObject({
+    question: "How long should entries live?", doc: "plan.md D3", recommend: 2, blocking: true,
+    options: ["a day", "a week"],
   });
-  // The owner picks 2 (against the recommendation): D2 builds on it.
-  const second = await run("--answer", "d7=2");
-  expect(second.out[0]).toBe(`INTERVIEW_RECORDED lane-a d7 D1 in ${doc}`);
-  expect(readFileSync(doc, "utf8")).toContain("근거: no new service.\n결정: 2번 (d7, 2026-12-15)\n\n### D2.");
-  expect(parseDecisionText(String(second.sent?.text))?.interview).toEqual({ step: 2, total: 3, rest: 3, context: "D1에서 2번(redis)을 골랐으므로 그것을 전제로 묻습니다." });
-  // The rest option closes D2 and D3 on their recommendations, and the summary goes out as a milestone.
-  const last = await run("--answer", "d8=3");
+  expect(card?.interview).toEqual({ step: 3, total: 3 });
+  expect(readFileSync(doc, "utf8")).not.toContain("나머지는 추천대로");
+  const last = await run("--answer", "d9=2");
   expect(last.out).toEqual([
-    `INTERVIEW_RECORDED lane-a d8 D2,D3 in ${doc}`, "LANE_REPORTED lane-a milestone (through the runner)",
+    `INTERVIEW_RECORDED lane-a d9 D3 in ${doc}`, "LANE_REPORTED lane-a milestone (through the runner)",
     "INTERVIEW_DONE lane-a plan.md 3 items: the summary goes to the task thread; apply the decisions to the plan",
   ]);
-  expect(readFileSync(doc, "utf8")).toContain("의존: D1\n결정: 1번 (d8, 2026-12-15)\n");
-  expect(readFileSync(doc, "utf8")).toContain("결정: 2번 (d8, 2026-12-15, 나머지는 추천대로)\n\n## Next");
+  expect(readFileSync(doc, "utf8")).toContain("의존: D1\n결정: 2번 (d8, 2026-12-15)\n");
+  expect(readFileSync(doc, "utf8")).toContain("결정: 2번 (d9, 2026-12-15)\n\n## Next");
   expect(last.sent).toMatchObject({ kind: "milestone", text: [
-    "[인터뷰 결과] plan.md · 항목 3개, 추천과 다른 항목 1개",
+    "[인터뷰 결과] plan.md · 항목 3개, 추천과 다른 항목 2개",
     "- D1 Which store should the cache use?: 2번 redis (d7) · 추천 1번과 다름",
-    "- D2 Where should the cache live?: 1번 beside the db (d8)",
-    "- D3 How long should entries live?: 2번 a week (d8, 나머지는 추천대로)",
+    "- D2 Where should the cache live?: 2번 in tmp (d8) · 추천 1번과 다름",
+    "- D3 How long should entries live?: 2번 a week (d9)",
   ].join("\n") });
+  expect(sock.requests).toHaveLength(2);
+});
+
+test("the lane opens one form for two undecided items and posts the mixed submission and its correction as summaries", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "lane-interview-form-"));
+  dirs.push(dir);
+  const doc = join(dir, "cache plan.md");
+  writeFileSync(doc, PLAN.replace("의존: D1", "의존: D1\n결정: 1번 (d8, 2026-12-15)"));
+  const sock = laneSocket();
+  const run = (...extra: string[]) => laneCliMain(["report", "lane-a", "interview", "--doc", doc, ...extra], {
+    env, connect: sock.connect, clock: { now: () => Date.UTC(2026, 11, 15, 12), sleep: async () => {} }, ...io().deps,
+  });
+  expect(await run()).toBe(0);
+  expect(sock.requests.map((r) => r.kind)).toEqual(["question"]);
+  const form = parseInterviewText(String(sock.requests[0]?.text))?.form;
+  expect(form?.items.map((i) => i.id)).toEqual(["D1", "D3"]);
+  expect(form).toMatchObject({
+    path: doc, items: [
+      { id: "D1", allowText: true, details: [{ label: "배경", text: "reads are slow." }, { label: "근거", text: "no new service." }] },
+      { id: "D3", allowText: true, recommend: 2 },
+    ],
+  });
+  const choice = [{ item: "D1", choice: 2 }];
+  expect(await run("--answer", `d9=@${encodeFormValue([...choice, { item: "D3", text: "three days" }])}`)).toBe(0);
+  expect(readFileSync(doc, "utf8").match(/^결정: .+$/gm)).toEqual([
+    "결정: 2번 (d9, 2026-12-15)", "결정: 1번 (d8, 2026-12-15)", "결정: 직접 입력 (d9, 2026-12-15): three days",
+  ]);
+  expect(sock.requests[1]).toMatchObject({ kind: "milestone" });
+  expect(sock.requests[1]?.text).toContain('- D3 How long should entries live?: 직접 입력 "three days" (d9) · 추천 2번과 다름');
+  expect(await run("--answer", `d9=@${encodeFormValue([...choice, { item: "D3", choice: 2 }])}`)).toBe(0);
+  expect(readFileSync(doc, "utf8").match(/^결정: .+$/gm)).toEqual([
+    "결정: 2번 (d9, 2026-12-15)", "결정: 1번 (d8, 2026-12-15)", "결정: 2번 (d9, 2026-12-15)",
+  ]);
+  expect(sock.requests[2]).toMatchObject({ kind: "milestone" });
+  expect(sock.requests[2]?.text).toContain("- D3 How long should entries live?: 2번 a week (d9)");
   expect(sock.requests).toHaveLength(3);
 });
 

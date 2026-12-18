@@ -10,7 +10,7 @@ import { guardTick } from "../src/host-guard.ts";
 import { adoptLane, launchLane, LaunchError } from "../src/launch.ts";
 import type { Lane } from "../src/registry.ts";
 import { resolveSession } from "../src/session-id.ts";
-import { depsFor, fakeClock, newWorld, sent, withState, type World } from "./fakes.ts";
+import { depsFor, fakeClock, newWorld, sent, taskInput, withState, type World } from "./fakes.ts";
 
 const T0 = Date.parse("2026-01-01T12:00:00.000Z");
 const MIN = 60_000;
@@ -202,14 +202,12 @@ test("an alive status resets the unrecognised count, so two unknown ticks on eac
 
 test("launch reports the runner's startup verdict for the lane's pane: STARTUP_OK, STARTUP_ERROR or STARTUP_UNCONFIRMED with its detail", async () => {
   // The screen scan and status polls run in the runner (lane.start, runner/lane-control.ts); launch formats its verdict.
-  const brief = join(state.dir, "brief.md");
   const run = async (verdict: "ok" | "error" | "unconfirmed", detail: string, key: string) => {
-    writeFileSync(brief, "# brief\n");
     world = newWorld();
     world.startResult = { pane: "w:p9", tab: "w:t9", startup: { verdict, detail } };
     // Each launch in its own registry: the fake runner reports every cwd as one checkout, which a second open lane may not share.
     const own = withState();
-    try { return (await launchLane(depsFor(world, fakeClock(T0), own.dir), { key, title: "t", brief, done: "closed acme/app#3", cwd: state.dir })).startup; }
+    try { return (await launchLane(depsFor(world, fakeClock(T0), own.dir), taskInput({ key, title: "t", briefText: "# brief\n", done: "closed acme/app#3", cwd: state.dir }))).startup; }
     finally { own.done(); }
   };
   expect(await run("ok", "", "ok-lane")).toBe("STARTUP_OK ok-lane w:p9");
@@ -258,10 +256,10 @@ test("a slot whose owner is alive is not taken", async () => {
 
 test("adopting a lane refuses a Done line the watcher could never check", async () => {
   const deps = depsFor(world, fakeClock(T0), state.dir);
-  await expect(adoptLane(deps, { key: "x-lane", title: "x", brief: "/b.md", done: "two clean QA passes", pane: "w:p2" })).rejects.toBeInstanceOf(LaunchError);
-  const ok = await adoptLane(deps, { key: "x-lane", title: "x", brief: "/b.md", done: "closed acme/app#3", pane: "w:p2" });
+  await expect(adoptLane(deps, { key: "x-lane", title: "x", kind: "task", task: 1, briefText: "goal\n", policy: { requiredReport: false }, done: "two clean QA passes", pane: "w:p2" })).rejects.toBeInstanceOf(LaunchError);
+  const ok = await adoptLane(deps, { key: "x-lane", title: "x", kind: "task", task: 1, briefText: "goal\n", policy: { requiredReport: false }, done: "closed acme/app#3", pane: "w:p2" });
   expect(ok.thread).toBe("none");
-  await expect(adoptLane(deps, { key: "x-lane", title: "x", brief: "/b.md", done: "closed acme/app#3", pane: "w:p2" })).rejects.toThrow("already registered");
+  await expect(adoptLane(deps, { key: "x-lane", title: "x", kind: "task", task: 1, briefText: "goal\n", policy: { requiredReport: false }, done: "closed acme/app#3", pane: "w:p2" })).rejects.toThrow("already registered");
 });
 
 test("the session id is read from --session, then a child's environment, then the session file made at start", async () => {

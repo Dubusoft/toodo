@@ -1,7 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { ChatPlace } from "@/lib/api";
 import { readChatNotification } from "@/web/chat-notifications";
-import { chatAddress, chatTargetAt, decodeBase64Url, listenForOpenChat, listenForOpenTask, pushSupport } from "@/web/push";
+import {
+  chatAddress,
+  chatTargetAt,
+  decodeBase64Url,
+  listenForOpenChat,
+  listenForOpenStickyNotes,
+  listenForOpenTask,
+  pushSupport,
+  stickyNotesAt,
+} from "@/web/push";
 
 const TOKEN_KEY = "toodo-server-token";
 
@@ -723,8 +732,9 @@ describe("listenForNativeOpen", () => {
     const { listenForNativeOpen } = await freshPush();
     const openChat = vi.fn();
     const openTask = vi.fn();
-    const stop = listenForNativeOpen({ openChat, openTask });
-    return { openChat, openTask, stop, remove, tap: (data?: Record<string, unknown>) => tap({ notification: { data } }) };
+    const openStickyNotes = vi.fn();
+    const stop = listenForNativeOpen({ openChat, openStickyNotes, openTask });
+    return { openChat, openStickyNotes, openTask, stop, remove, tap: (data?: Record<string, unknown>) => tap({ notification: { data } }) };
   }
 
   it.each([
@@ -733,6 +743,11 @@ describe("listenForNativeOpen", () => {
     { name: "a channel without a thread", data: { chat: true, channelId: 4 }, target: { channel: 4, thread: null } },
     { name: "a channel id alone", data: { channelId: "7", threadId: "x" }, target: { channel: 7, thread: null } },
     { name: "a chat without a usable place", data: { chat: true, channelId: "0" }, target: null },
+    {
+      name: "a numeric-string task id",
+      data: { chat: "true", channelId: "2", threadId: "5", taskId: "9" },
+      target: { channel: 2, thread: 5, task: 9 },
+    },
   ])("opens the chat a tap names with $name", async ({ data, target }) => {
     const app = await installApp();
 
@@ -750,6 +765,28 @@ describe("listenForNativeOpen", () => {
 
     expect(app.openTask.mock.calls).toEqual([[7]]);
     expect(app.openChat).not.toHaveBeenCalled();
+    app.stop();
+  });
+
+  it.each(["7", 7])("opens the sticky notes board for a tap that names the sticky note %j", async (stickyNoteId) => {
+    const app = await installApp();
+
+    app.tap({ stickyNoteId });
+
+    expect(app.openStickyNotes).toHaveBeenCalledOnce();
+    expect(app.openChat).not.toHaveBeenCalled();
+    expect(app.openTask).not.toHaveBeenCalled();
+    app.stop();
+  });
+
+  it.each(["abc", 0, -3, 1.5, "9007199254740993"])("ignores a tap with the junk sticky note id %j", async (stickyNoteId) => {
+    const app = await installApp();
+
+    app.tap({ stickyNoteId });
+
+    expect(app.openStickyNotes).not.toHaveBeenCalled();
+    expect(app.openChat).not.toHaveBeenCalled();
+    expect(app.openTask).not.toHaveBeenCalled();
     app.stop();
   });
 
@@ -811,6 +848,55 @@ describe("listenForOpenTask", () => {
   });
 });
 
+describe("listenForOpenStickyNotes", () => {
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, "serviceWorker");
+  });
+
+  it("opens the board when the service worker asks for it and ignores other messages", () => {
+    const container = new EventTarget();
+    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: container });
+    const open = vi.fn();
+    const stop = listenForOpenStickyNotes(open);
+
+    container.dispatchEvent(new MessageEvent("message", { data: { type: "toodo-open-sticky-notes", stickyNoteId: 4 } }));
+    container.dispatchEvent(new MessageEvent("message", { data: { type: "toodo-open-sticky-notes", stickyNoteId: "x" } }));
+    container.dispatchEvent(new MessageEvent("message", { data: { type: "toodo-open-sticky-notes", stickyNoteId: 0 } }));
+    container.dispatchEvent(new MessageEvent("message", { data: { type: "toodo-open-sticky-notes" } }));
+    container.dispatchEvent(new MessageEvent("message", { data: { type: "other", stickyNoteId: 5 } }));
+
+    expect(open).toHaveBeenCalledOnce();
+    stop();
+  });
+
+  it("stops listening when asked", () => {
+    const container = new EventTarget();
+    Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: container });
+    const open = vi.fn();
+    const stop = listenForOpenStickyNotes(open);
+
+    stop();
+    container.dispatchEvent(new MessageEvent("message", { data: { type: "toodo-open-sticky-notes", stickyNoteId: 4 } }));
+
+    expect(open).not.toHaveBeenCalled();
+  });
+});
+
+describe("stickyNotesAt", () => {
+  it.each([
+    { search: "?sticky=4", asked: true },
+    { search: "?task=3&sticky=12", asked: true },
+    { search: "?sticky=0", asked: false },
+    { search: "?sticky=x", asked: false },
+    { search: "?sticky=-2", asked: false },
+    { search: "?sticky=1.5", asked: false },
+    { search: "?sticky", asked: false },
+    { search: "", asked: false },
+  ])("reads $search as $asked", ({ search, asked }) => {
+    expect(stickyNotesAt(search)).toBe(asked);
+  });
+});
+
 describe("listenForOpenChat", () => {
   afterEach(() => {
     Reflect.deleteProperty(navigator, "serviceWorker");
@@ -824,10 +910,18 @@ describe("listenForOpenChat", () => {
 
     container.dispatchEvent(new MessageEvent("message", { data: { type: "toodo-open-chat", channelId: 2, threadId: 5 } }));
     container.dispatchEvent(new MessageEvent("message", { data: { type: "toodo-open-chat", channelId: 3, threadId: null } }));
+    container.dispatchEvent(
+      new MessageEvent("message", { data: { type: "toodo-open-chat", channelId: 2, threadId: 6, taskId: 9 } }),
+    );
     container.dispatchEvent(new MessageEvent("message", { data: { type: "toodo-open-chat" } }));
     container.dispatchEvent(new MessageEvent("message", { data: { type: "other", channelId: 4 } }));
 
-    expect(open.mock.calls).toEqual([[{ channel: 2, thread: 5 }], [{ channel: 3, thread: null }], [null]]);
+    expect(open.mock.calls).toEqual([
+      [{ channel: 2, thread: 5 }],
+      [{ channel: 3, thread: null }],
+      [{ channel: 2, thread: 6, task: 9 }],
+      [null],
+    ]);
     stop();
   });
 });
@@ -835,6 +929,8 @@ describe("listenForOpenChat", () => {
 describe("chatTargetAt", () => {
   it.each([
     { search: "?chat=2&thread=5", target: { channel: 2, thread: 5, message: null } },
+    { search: "?chat=2&thread=5&task=9", target: { channel: 2, thread: 5, task: 9, message: null } },
+    { search: "?chat=3&task=9", target: { channel: 3, thread: null, message: null } },
     { search: "?chat=3", target: { channel: 3, thread: null, message: null } },
     { search: "?chat=2&thread=5&message=9", target: { channel: 2, thread: 5, message: 9 } },
     { search: "?chat=3&message=9", target: { channel: 3, thread: null, message: 9 } },
@@ -855,6 +951,10 @@ describe("chatTargetAt", () => {
     const address = chatAddress({ channel: 2, thread: 5, message: 9 });
     expect(address).toBe(`${location.origin}/app/?chat=2&thread=5&message=9#host=abc`);
     expect(chatTargetAt(new URL(address).search)).toEqual({ channel: 2, thread: 5, message: 9 });
+
+    const forTask = chatAddress({ channel: 2, thread: 5, task: 4 });
+    expect(forTask).toBe(`${location.origin}/app/?chat=2&thread=5&task=4#host=abc`);
+    expect(chatTargetAt(new URL(forTask).search)).toEqual({ channel: 2, thread: 5, task: 4, message: null });
     expect(chatAddress({ channel: 3, thread: null, message: 7 })).toBe(`${location.origin}/app/?chat=3&message=7#host=abc`);
   });
 });

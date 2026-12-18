@@ -16,7 +16,7 @@ import { launchReviewLane } from "../src/review-lane.ts";
 import { launchQueue } from "../src/routing.ts";
 import { openStateDb } from "../src/store.ts";
 import type { ToodoTaskRecord } from "../src/toodo-client.ts";
-import { depsFor, fakeClock, newWorld, storePath, withState } from "./fakes.ts";
+import { depsFor, fakeClock, newWorld, storePath, taskInput, withState } from "./fakes.ts";
 
 /**
  * T8 admission faults: reviews and authors share one free-slot count (no reserved review slot), manual `dori launch`
@@ -55,7 +55,7 @@ const world = (cap: number) => {
     return path;
   };
   /** A manual `dori launch` input: an author lane, never `review`. */
-  const manual = (key: string): LaunchInput => ({ key, brief: brief(key), title: key, done: "closed acme/app#1" });
+  const manual = (key: string): LaunchInput => taskInput({ key, title: key, done: "closed acme/app#1", briefText: "Do the task.\n" });
   const manualLaunch = async (input: LaunchInput): Promise<LaunchOutcome> => admitLaunch(deps, input, await placeLaunch(deps, input), () => {});
   const review = (key: string) => launchReviewLane(deps, { key, title: key, brief: brief(key), cwd: state.dir, thread: `discord:c/${key}` }, () => {});
   const started = (): string[] => w.ops.filter((o) => o.op === "start").map((o) => o.key!);
@@ -104,6 +104,7 @@ const autopilot = (h: World, count: number) => {
       flaggedTasks: async () => [...tasks.values()],
       guidelines: async () => [],
       workspaceRepository: async () => "acme/app",
+      ownerRefFailures: async () => new Map(),
     }),
     writer: {
       startTask: async (id, opts) => {

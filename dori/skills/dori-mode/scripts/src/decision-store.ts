@@ -4,6 +4,7 @@ import { Database } from "bun:sqlite";
 
 import { runnerOf } from "./lane-ops.ts";
 import { type DecisionChoices } from "./runner/decision-text.ts";
+import type { FormAnswer, InterviewForm } from "./runner/interview-form.ts";
 import { immediate, openStateDb, openStoreReader, SQLITE_FILE } from "./store.ts";
 
 /**
@@ -24,14 +25,23 @@ export type OwnerDecisionState = "posting" | "open" | "answered" | "closed";
 
 /**
  * An owner answer the lead holds: a message in the decision's thread or channel, or an answer-button click the lane could
- * not take directly (`message` `click:<interaction id>`, `choice` the button's option).
+ * not take directly (`message` `click:<interaction id>`, `choice` the button's option). `text` is an answer in the
+ * owner's own words (`d<ID>: <text>`, decision-inbound.ts parseAnswerForm), at most DECISION_TEXT_MAX characters.
  */
-export type OwnerAnswer = { readonly channel: string; readonly message: string; readonly at: number; readonly choice?: number };
+export type DecisionAnswerValue = { readonly choice?: number; readonly form?: readonly FormAnswer[]; readonly text?: string };
+export const hasAnswer = (answer: DecisionAnswerValue | undefined): boolean =>
+  answer?.choice !== undefined || answer?.form !== undefined || !!answer?.text;
+
+/** The longest answer in the owner's own words a lane takes directly; the web app's composer holds the same limit. */
+export const DECISION_TEXT_MAX = 2000;
+
+export type OwnerAnswer = DecisionAnswerValue & { readonly channel: string; readonly message: string; readonly at: number };
 
 /** The owner "message" of an answer-button click (decision-inbound.ts routeDecisionClick): one per choice message. */
 export const clickMessageId = (interaction: string): string => `click:${interaction}`;
 
 export type OwnerDecision = DecisionChoices & {
+  readonly form?: InterviewForm;
   /** `d<n>`. */
   readonly id: string;
   /** Absent: a decision. `request`: owner input; `options` is empty and `question` names what is needed. */
@@ -87,6 +97,13 @@ export type OwnerDecision = DecisionChoices & {
   readonly goalResume?: { readonly at: number; readonly outcome: string };
   /** The decision's card in the Toodo chat (decision-toodo-cards.ts), set once it is posted there. */
   readonly toodo?: ToodoCard;
+  /** A lead decision's `--remind-at`: the owner gets no reminder of the card before this time (decision-toodo-cards.ts remindOwnerDecisions). */
+  readonly remindAt?: number;
+  /** A follow-up suggestion card: closeStaleDecisions never closes it; it waits for the owner's answer or the lead's close. */
+  readonly followUp?: true;
+  /** When the owner was last reminded of the open card, and how many reminders it got so far. */
+  readonly remindedAt?: number;
+  readonly reminders?: number;
 };
 
 /**
@@ -136,7 +153,7 @@ export type DeliveryState = "intended" | "queued" | "acked" | "superseded" | "ca
 
 export type AnswerDelivery = { readonly id: string; readonly state: DeliveryState; readonly updatedAt: number; readonly reason?: string };
 
-export type AnswerRevision = {
+export type AnswerRevision = DecisionAnswerValue & {
   readonly rev: number;
   /** The owner message (`channel`/`message`) and its edit revision (0 for the message as first posted). */
   readonly channel: string;
@@ -144,8 +161,6 @@ export type AnswerRevision = {
   readonly edit: number;
   /** answerContentHash of the message text. */
   readonly hash: string;
-  /** The chosen option; absent when this revision withdraws the answer (an edit out of the answer form, or a delete). */
-  readonly choice?: number;
   readonly target: DecisionTarget;
   readonly at: number;
   readonly delivery: AnswerDelivery;
@@ -271,7 +286,7 @@ export const removeOne = (stateDir: string, id: string): void => {
 /** The lane fields a decision target is read from (a registry Lane fits). */
 export type TargetLane = {
   readonly key: string;
-  /** The Toodo task the lane was launched for (registry Lane.task); else read from an autopilot key (taskOfLane). */
+  /** The Toodo task the lane was launched for (registry Lane.task). */
   readonly task?: number;
   readonly runner?: string;
   readonly machine?: string;
@@ -299,8 +314,17 @@ export type LaneOwnerWait = { readonly waiting: ReadonlySet<string>; readonly re
 
 export const directAnswer = (d: OwnerDecision): AnswerDelivery | undefined => {
   const r = d.revisions?.at(-1);
-  return r && r.choice !== undefined && (r.delivery.state === "queued" || r.delivery.state === "acked") ? r.delivery : undefined;
+  return r && hasAnswer(r) && (r.delivery.state === "queued" || r.delivery.state === "acked") ? r.delivery : undefined;
 };
+
+/**
+ * The blocking decisions (questions or requests) among `decisions` that still wait on an answer: not closed, and no direct
+ * answer to them queued or acked. Work they block neither starts nor closes: a lane's done claim and its close are
+ * refused while its own wait (`d.lane`), and an autopilot or `dori launch --task` start while its task's (`d.task`).
+ */
+export const pendingBlockingDecisions = (decisions: readonly OwnerDecision[], match: { readonly lane?: string; readonly task?: number }): OwnerDecision[] =>
+  decisions.filter((d) => d.blocking && d.state !== "closed" && directAnswer(d) === undefined
+    && (match.lane === undefined || d.lane === match.lane) && (match.task === undefined || d.task === match.task));
 
 /** Whether lane decision `d` was asked by `lane`'s current session (a request has no target: asked after its last recovery). */
 export const askedThisSession = (d: OwnerDecision, lane: TargetLane): boolean =>

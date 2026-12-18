@@ -36,6 +36,8 @@ const URGENT_KINDS = [
   // The supervisor killed or paused something because memory ran critically low; the lead relays it to the owner.
   "HOST_GUARD CRITICAL",
   "WAIT_DONE", "WAIT_TIMEOUT", "SUPERVISOR_STUCK", "UNREPORTED", "UNRESOLVED",
+  // The lead promised the owner a launch in prose and its turn ended with no dori launch or dori wait (launch-promise.ts).
+  "LAUNCH_PROMISE_UNKEPT",
   "LANE_RECOVERY_EXHAUSTED",
   // Sandbox (launch.ts SandboxRefusal): a lane its sandbox refused to relaunch stays down until someone fixes the sandbox,
   // a lane allowed to run unsandboxed (runners.<label>.allowUnsandboxed, or a relaunch recorded without one) runs
@@ -52,6 +54,8 @@ const URGENT_KINDS = [
   "RUNNER_HUB_DISABLED",
   // The restart cap refused to restart a lead that does not take its events (supervise-lead-lifecycle.ts capRefuses).
   "LEAD_UNRESPONSIVE",
+  // The lead itself ran a forbidden host command instead of a lane, dori host or dori secret run (lead-commands.ts).
+  "LEAD_HOST_COMMAND",
   "WAIT_FAILED", "WAITS_CORRUPT",
   // The lead's memory is close to omo's advisory or human.md to its limit (memory-check.ts memorySizeTrigger): condense
   // now, before every prompt pays for it. The daily MEMORY_CHECK digest stays digest (the default).
@@ -59,6 +63,9 @@ const URGENT_KINDS = [
   "TASK_STALLED", "OPERATION_AMBIGUOUS", "OPERATION_FAILED",
   // CI follow-up: a lane that did not confirm its message in time, and a conflict no merge lane could take.
   "LANE_MESSAGE_UNCONFIRMED", "CI_CONFLICT",
+  // The lane closed before confirming an owner message; the lead takes it over.
+  "OWNER_MESSAGE_UNDELIVERED",
+  "OWNER_QUESTION_HANDOVER", "OWNER_QUESTION_STUCK", "OWNER_MESSAGE_HANDOVER",
   // A merged lane PR whose merge the supervisor could not read back, an open one it has been unable to merge, and an open
   // one whose follow-up keeps throwing (gh login, GitHub, the state store).
   "MERGE_UNVERIFIED", "MERGE_STALLED", "CI_FOLLOW_STUCK",
@@ -76,6 +83,8 @@ const URGENT_KINDS = [
   // An autopilot lane's close settled its launch attempt: a failed one goes to the owner (never relaunched; the supervisor
   // records the task's blocker), a done one whose task the supervisor could not complete is completed by the lead.
   "AUTOPILOT_LANE_FAILED", "AUTOPILOT_LANE_DONE",
+  // A closed autopilot lane whose task is still not done 30 min later (autopilot-tick.ts): the reminder of the line above.
+  "AUTOPILOT_TASK_UNFINISHED",
   // Owner decision answers, stuck posts, and missing threads require the lead to act or check state.
   "OWNER_DECISION_ANSWERED", "OWNER_DECISION_STUCK", "OWNER_DECISION_THREAD_GONE",
   // A lane's own question to the owner (owner-decisions.ts openedLine): the lead checks it before the owner answers and
@@ -99,6 +108,8 @@ const URGENT_KINDS = [
   "AUTOPILOT_READY",
   // A marked task the tick refuses for a contract only the lead can add (owner ref, criteria): it never starts until fixed.
   "AUTOPILOT_CONTRACT_MISSING",
+  // The tick holds tasks because every quota account is spent or unreadable: sent once per hold episode, no one else will notice.
+  "AUTOPILOT_QUOTA_HOLD",
   // Review gate (review-gate.ts): review runs that failed until the lead decides, a merge that landed on another base than
   // the one the review approved, and an owner decision for a reached review limit that could not be opened (review-status.ts).
   "REVIEW_ESCALATED", "REVIEW_BASE_RACE", "REVIEW_DECISION_FAILED",
@@ -126,6 +137,8 @@ const DIGEST_KINDS = [
   "LANE_REQUEST_NONBLOCKING",
   // An owner answer routed straight to the lane that asked (decision-inbound.ts): no INBOUND reaches the lead for it.
   "DECISION_ANSWER_DIRECT",
+  // A copy of an owner task-thread message already queued to its lane (lane-thread-inbound.ts).
+  "OWNER_MESSAGE_TO_LANE",
   // The lane confirmed a direct answer and the supervisor closes its decision (owner-decisions.ts decisionDeliveryTick).
   "DECISION_ANSWER_ACKED",
   // A pane no registered lane owns (dead-panes.ts) is told once and never wakes the lead; a lane's own pane stays urgent.
@@ -141,7 +154,8 @@ const DIGEST_KINDS = [
   // The same for an autopilot lane that found nothing to change: its task concluded not adopted and read back.
   "LANE_CLOSED * closed seen-claim toodo=not-adopted", "TOODO_TASK_NOT_ADOPTED",
   // A clean done claim the supervisor posted to the owner as the lane's report (config autoReport, auto-report.ts): the
-  // lead checks it at its next wake and corrects it with dori reported --append or dori object-done if it must.
+  // lead checks it at its next wake and corrects it with dori reported --append or dori object-done if it must. With
+  // `report=final` (autoReport final) nothing is posted yet: the supervisor posts the result once the PR merges.
   "LANE_DONE_AUTO_REPORTED",
   // An autopilot lane's done outcome whose task the supervisor completed and read back (task-finish.ts finishedOutcome).
   "AUTOPILOT_LANE_DONE * * * toodo=done:", "AUTOPILOT_LANE_DONE * * * toodo=not-adopted:",
@@ -159,6 +173,10 @@ const DIGEST_KINDS = [
  * lead makes most of them itself). LANE_FINISH_NOTICE is kept only for old journals of the removed lane-finish line.
  */
 const ENGINE_KINDS = [
+  "OWNER_QUESTION_ASSIGNED", "OWNER_QUESTION_LATE_ANSWER",
+  // A conversation lane's progress and milestone (lane-reports.ts CONVERSATION_TAG): its thread shows a status line, so
+  // they never make a digest overdue. Its blocked and question rows stay urgent.
+  "LANE_REPORT * progress (c)", "LANE_REPORT * milestone (c)",
   "GH_PR * opened", "GH_PR * updated", "GH_PR * checks_green", "GH_PR * merged", "MERGE_VERIFIED",
   "RUNNER_STALE", "RUNNER_UNREACHABLE", "RUNNER_UNAVAILABLE", "RUNNER_OFFLINE",
   "NUDGED", "GOAL_RESUMED",

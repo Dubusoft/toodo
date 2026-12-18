@@ -3,5 +3,5 @@ export { TaskDetailsSheet } from "@/components/task-details/sheet";
 export { AutopilotToggle, RelatedTasks, TaskPlan, TaskTechnicalInfo, TaskTimeline, TaskWorkspace } from "@/components/task-details/fields";
 export { TaskNotes } from "@/components/task-details/activity";
 export { TaskCriteria } from "@/components/task-details/criteria";
-export { TaskThreads } from "@/components/task-details/threads";
+export { TaskThread } from "@/components/task-details/threads";
 export { TaskAttachments } from "@/components/task-details/attachments";

@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { type QuotaResult, quotaText, type UsageLookup } from "./claude-quota.ts";
+import { type QuotaResult, quotaText, skipReason, type UsageLookup } from "./claude-quota.ts";
 
 /**
  * Claude usage read through omo's Claude Agent SDK executable for the accounts omo cannot read itself.
@@ -134,24 +134,33 @@ const FOREIGN_AUTH_ENV = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHR
 /** How long one `claude -p /usage` may run (it takes a few seconds) before the account is left unread. */
 export const CLI_READ_TIMEOUT_MS = 10_000;
 
+/** One account's usage windows from a CLI read, or why the read failed (a short reason for the account's hold). */
+export type CliUsage = NonNullable<QuotaResult["windows"]> | { readonly failed: string };
+
 /**
- * One account's usage windows from `claude -p /usage` run in its config dir; undefined when unread, including when
- * omo has no SDK executable, so the read is optional.
+ * One account's usage from `claude -p /usage` run in its config dir; it never throws, and a failed read says why
+ * (including when omo has no SDK executable), so the read is optional.
  */
-export type CliUsageRead = (account: ClaudeCliAccount, signal: AbortSignal) => Promise<NonNullable<QuotaResult["windows"]> | undefined>;
+export type CliUsageRead = (account: ClaudeCliAccount, signal: AbortSignal) => Promise<CliUsage>;
+
+const abortWhy = (caller: AbortSignal): string => (caller.aborted ? "aborted" : "timed out");
 
 export const claudeCliUsageRead = (executable: () => string | undefined = omoSdkClaude, timeoutMs = CLI_READ_TIMEOUT_MS): CliUsageRead => async (account, caller) => {
   const path = executable();
-  if (path === undefined) return undefined;
+  if (path === undefined) return { failed: "no SDK executable" };
   const signal = AbortSignal.any([caller, AbortSignal.timeout(timeoutMs)]);
   const env: Record<string, string | undefined> = { ...process.env, CLAUDE_CONFIG_DIR: account.configDir };
   for (const name of FOREIGN_AUTH_ENV) delete env[name];
   try {
     const proc = Bun.spawn([path, "-p", "/usage", "--output-format", "json", "--no-session-persistence"], { cwd: tmpdir(), env, stdin: "ignore", stdout: "pipe", stderr: "ignore", signal });
     const stdout = await new Response(proc.stdout).text();
-    return (await proc.exited) === 0 ? parseCliUsage(stdout, Date.now()) : undefined;
+    const code = await proc.exited;
+    // An aborted read kills the process, which then exits non-zero: name the abort, not the exit code.
+    if (signal.aborted) return { failed: abortWhy(caller) };
+    if (code !== 0) return { failed: `exit ${code}` };
+    return parseCliUsage(stdout, Date.now()) ?? { failed: "unreadable output" };
   } catch {
-    return undefined; // the executable went away, or aborted
+    return { failed: signal.aborted ? abortWhy(caller) : "could not run" }; // the executable went away, or aborted
   }
 };
 
@@ -170,7 +179,8 @@ const hasWindows = (r: QuotaResult): boolean => r.kind === "success" && (r.windo
 /**
  * `lookup` with every Claude account omo has not read within CLI_READ_AFTER_MS replaced by its newest read: the
  * shared cache's when that one is recent enough, else a fresh `claude -p /usage`. An account the CLI cannot read
- * either keeps omo's result, so the cache still counts it stale by its age.
+ * either keeps omo's windows when that one has some (the cache still counts it stale by its age) with `reason` saying
+ * why the CLI read failed, else becomes unavailable with omo's reason and why the CLI read failed.
  */
 export const withClaudeCliReads = (lookup: UsageLookup, { accounts, cached, read, now }: ClaudeCliReadsOptions): UsageLookup => async (signal) => {
   const looked = await lookup(signal);
@@ -185,8 +195,12 @@ export const withClaudeCliReads = (lookup: UsageLookup, { accounts, cached, read
     if (prior && hasWindows(prior.result) && prior.at > readAt(r) && at - prior.at <= CLI_READ_AFTER_MS) return [r, { ...prior.result, reportedAt: prior.at }];
     // omo names an account only when its provider has more than one (claude-quota.ts quotaResultsOf).
     const account = known.find((a) => a.name === r.account) ?? (r.account === undefined && claudeResults === 1 && known.length === 1 ? known[0] : undefined);
-    const windows = account && await read(account, signal);
-    return [r, windows ? { kind: "success", provider: r.provider, ...(r.account !== undefined ? { account: r.account } : {}), windows, reportedAt: now() } : r];
+    if (!account) return [r, r];
+    const got = await read(account, signal);
+    if (Array.isArray(got)) return [r, { kind: "success", provider: r.provider, ...(r.account !== undefined ? { account: r.account } : {}), windows: got, reportedAt: now() }];
+    const why = (got as { failed: string }).failed;
+    if (hasWindows(r)) return [r, { ...r, reason: `cli read: ${why}` }];
+    return [r, { kind: "unavailable", provider: r.provider, ...(r.account !== undefined ? { account: r.account } : {}), reason: `${skipReason(r)}; cli read: ${why}` }];
   })));
   const results = looked.results.map((r) => replaced.get(r) ?? r);
   return { ...looked, results, text: quotaText(results, at) };

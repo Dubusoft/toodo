@@ -1,4 +1,4 @@
-import { readdirSync } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import type { Runner } from "./run.ts";
@@ -10,6 +10,7 @@ export type SessionHit = { readonly id: string; readonly via: "argv" | "child-en
 
 const AGENT = /senpi\/dist\/bundle\/cli\.js|(^|\/)omo(\s|$)/;
 const ENV_ID = /(?:^|\s)PI_SESSION_ID=([0-9a-f-]{36})(?:\s|$)/;
+const ENV_FILE = /(?:^|\s)PI_SESSION_FILE=(\S+)/;
 const SESSION_FILE = /^(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\d)-(\d{3})Z_([0-9a-f-]{36})\.jsonl$/;
 const START_WINDOW_MS = 180_000;
 
@@ -69,6 +70,41 @@ export const sessionDirFor = (sessionsDir: string, cwd: string): string => join(
 /** The agent's session directory: its `--session-dir` when launched with one, else omo's directory for `cwd`. */
 export const sessionDirOf = (hit: Pick<SessionHit, "dir">, sessionsDir: string, cwd: string): string => hit.dir ?? sessionDirFor(sessionsDir, cwd);
 
+/** The filesystem reads `findSessionFile` makes (default: node's `readdirSync`, and `statSync` of regular files). */
+export type SessionFileFs = {
+  readonly listDir?: (dir: string) => readonly string[];
+  readonly stat?: (path: string) => { readonly size: number; readonly mtimeMs: number } | undefined;
+};
+
+/**
+ * A closed lane's omo session on disk, which outlives the lane's runner record and worktree: the newest non-empty
+ * session file (by mtime, then by name) in omo's directory for the lane's `cwd`, or, without a cwd, in every directory
+ * of `sessionsDir` whose name ends with lane `key` (a worktree named after it). Empty files are strays omo left
+ * without a thread. Undefined when none is found.
+ */
+export const findSessionFile = (
+  sessionsDir: string, lane: { readonly key: string; readonly cwd?: string }, fs: SessionFileFs = {},
+): { readonly id: string; readonly file: string } | undefined => {
+  const list = fs.listDir ?? ((d: string) => { try { return readdirSync(d); } catch { return []; } });
+  const stat = fs.stat ?? ((p: string) => {
+    try { const s = statSync(p); return s.isFile() ? s : undefined; } catch { return undefined; }
+  });
+  const dirs = lane.cwd
+    ? [sessionDirFor(sessionsDir, lane.cwd)]
+    : list(sessionsDir).filter((name) => name.endsWith(`-${lane.key}--`)).map((name) => join(sessionsDir, name));
+  let best: { readonly id: string; readonly file: string; readonly name: string; readonly mtimeMs: number } | undefined;
+  for (const dir of dirs) {
+    for (const name of list(dir)) {
+      const id = SESSION_FILE.exec(name)?.[5];
+      const file = join(dir, name);
+      const s = id ? stat(file) : undefined;
+      if (!id || !s || s.size === 0) continue;
+      if (!best || s.mtimeMs > best.mtimeMs || (s.mtimeMs === best.mtimeMs && name > best.name)) best = { id, file, name, mtimeMs: s.mtimeMs };
+    }
+  }
+  return best && { id: best.id, file: best.file };
+};
+
 export type SessionDeps = { readonly run: Runner; readonly sessionsDir: string; readonly listDir?: (dir: string) => readonly string[] };
 
 export const resolveSession = async (pane: string, cwd: string, table: readonly Proc[], deps: SessionDeps, lane: Pick<Lane, "machine"> = {}): Promise<SessionHit> => {
@@ -94,11 +130,13 @@ export const resolveSession = async (pane: string, cwd: string, table: readonly 
   if (children.length > 0) {
     // One ps for every child; exited pids make ps exit nonzero but the rest still print.
     const env = await deps.run(["ps", "eww", "-o", "pid=,command=", "-p", children.map((c) => c.pid).join(",")]);
+    // A tool shell of a subagent (task child, workflow node) is a direct child of the agent but carries the child's
+    // session id; child task sessions live under /senpi-task/children/ and are never the agent's own thread.
     const idByPid = new Map<number, string>();
     for (const line of env.out.split("\n")) {
       const m = /^\s*(\d+)\s+(.*)$/.exec(line);
       const id = m ? ENV_ID.exec(m[2] ?? "")?.[1] : undefined;
-      if (m && id) idByPid.set(Number(m[1]), id);
+      if (m && id && !ENV_FILE.exec(m[2] ?? "")?.[1]?.includes("/senpi-task/children/")) idByPid.set(Number(m[1]), id);
     }
     for (const child of children) {
       const id = idByPid.get(child.pid);

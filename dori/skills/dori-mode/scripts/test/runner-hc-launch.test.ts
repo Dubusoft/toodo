@@ -5,8 +5,9 @@ import { join } from "node:path";
 import type { Ran } from "../src/run.ts";
 import { laneDagFile } from "../src/lane-dag.ts";
 import { RunnerLanes } from "../src/runner/lanes.ts";
+import { LANE_WITHHELD_ENV } from "../src/runner/local-child.ts";
 import { fakeClock } from "./fakes.ts";
-import { closes, hcAnswer, launchLines, newHcWorld } from "./runner-hc-world.ts";
+import { closes, hcAnswer, launchLines, newHcWorld, sentTo } from "./runner-hc-world.ts";
 
 const FILES = { run: { id: "00000000-0000-4000-8000-000000000001", requiredReport: false }, tree: { directories: [], files: [] }, references: [] };
 
@@ -56,6 +57,24 @@ test("a POSIX terminal exports its environment and pulls secrets", async () => {
   await posix.lanes.start(START);
   expect(typed(posix.calls)).toStartWith(`export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a DORI_LANE_DAG=${laneDagFile("lane-a")} DORI_LANE_TOKEN_FILE=`);
   expect(typed(posix.calls)).toContain(` secret env)"; omo --extension ${posix.bridge} --model m1 `);
+});
+
+test("a POSIX terminal unsets the withheld names the runner was given before its exports, keeping the GitHub tokens", async () => {
+  expect(process.env[LANE_WITHHELD_ENV]).toBeUndefined();
+  const plain = setup();
+  await plain.lanes.start(START);
+  expect(typed(plain.calls)).toStartWith("export DO_NOT_TRACK=1 ");
+  expect(typed(plain.calls)).not.toContain("unset ");
+
+  process.env[LANE_WITHHELD_ENV] = "DORI_EXAMPLE_TOKEN,GH_TOKEN,GITHUB_TOKEN,bad name,DORI_OTHER_TOKEN";
+  try {
+    const withheld = setup();
+    await withheld.lanes.start(START);
+    // launchLines picks lines by their leading `export`, so the unset line is read from every send.
+    const line = sentTo(withheld.calls).find((text) => text.startsWith("unset ")) ?? "";
+    expect(line).toStartWith("unset DORI_EXAMPLE_TOKEN DORI_OTHER_TOKEN; export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a ");
+    expect(line).toContain(` secret env)"; omo --extension ${withheld.bridge} --model m1 `);
+  } finally { delete process.env[LANE_WITHHELD_ENV]; }
 });
 
 const decode = (line: string): string => {

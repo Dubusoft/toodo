@@ -5,11 +5,11 @@ import { Database } from "bun:sqlite";
 
 import { defaultConfig, deliveryConfigError, loadConfig } from "../src/config.ts";
 import {
-  checklistLine, EVENT_LOG, InboxError, readCursorFile, recordSeen, staleOwnerMessages, take, takeCursor, takeOutput, takesDir, writeCursorFile,
+  checklistLine, confirmTake, EVENT_LOG, InboxError, pausedLaneNotices, readCursorFile, recordSeen, staleOwnerMessages, take, takeCursor, takeOutput, takesDir, writeCursorFile,
 } from "../src/inbox.ts";
 import { SQLITE_FILE, SqliteStore } from "../src/store.ts";
 import { Supervisor } from "../src/supervise.ts";
-import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
+import { depsFor, fakeClock, leadTake, newWorld, withState } from "./fakes.ts";
 import { BUILT_IN } from "../src/tunables.ts";
 
 const cleanups: (() => void)[] = [];
@@ -29,7 +29,7 @@ const NOW = 1_800_000_000_000;
 test("send's stale guard shows the owner messages at the ref the lead has not seen, once, and a resend goes through", () => {
   const dir = state();
   log(dir, line("toodo-chat:7", "INBOUND toodo:channel/1 7 owner first"));
-  take(dir, { maxBytes: 16_384, now: NOW });
+  leadTake(dir, { maxBytes: 16_384, now: NOW });
   log(dir, line("toodo-chat:8", "INBOUND toodo:channel/1 8 owner go ahead")
     + line("toodo-chat:9", "INBOUND toodo:thread/4 9 owner elsewhere")
     + line("visitor:1", "VISITOR toodo:channel/1 10 someone hi")
@@ -52,18 +52,20 @@ test("send's stale guard counts acked and answered messages as seen, cuts the pr
   expect(staleOwnerMessages(fresh, "toodo:channel/1")).toEqual({ count: 0, lines: [] });
 });
 
-test("take prints from the cursor to the last complete line and its receipt covers exactly that; a second take is empty", () => {
+test("take prints from the cursor to the last complete line and its confirmed receipt covers exactly that; a second take is empty", () => {
   const dir = state();
   log(dir, line("a", "WAIT_DONE one") + line("b", "LANE_REPORT k question why?") + '{"id":"c","li');
   const first = take(dir, { maxBytes: 16_384, now: NOW });
-  expect(takeOutput(first)).toEqual(["a\tWAIT_DONE one", "b\tLANE_REPORT k question why?"]);
+  expect(takeOutput(first)).toEqual(["a\tWAIT_DONE one", "b\tLANE_REPORT k question why?", `INBOX_END ${first.token}`]);
   expect(first.offset).toBe(Buffer.byteLength(line("a", "WAIT_DONE one") + line("b", "LANE_REPORT k question why?")));
+  expect(receipts(dir)).toHaveLength(0);
+  confirmTake(dir, first.token ?? "");
   expect(receipts(dir)).toHaveLength(1);
   expect(takeOutput(take(dir, { maxBytes: 16_384, now: NOW }))).toEqual(["INBOX_EMPTY"]);
   expect(receipts(dir)).toHaveLength(1);
   // The partial line completes: the next take prints it alone.
   log(dir, 'ne":"WAIT_DONE three"}\n');
-  expect(takeOutput(take(dir, { maxBytes: 16_384, now: NOW }))).toEqual(["c\tWAIT_DONE three"]);
+  expect(leadTake(dir, { maxBytes: 16_384, now: NOW })).toEqual(["c\tWAIT_DONE three"]);
 });
 
 test("a backlog past --max-bytes prints whole lines then INBOX_MORE, the receipt covers only those, and one oversized line goes alone", () => {
@@ -72,10 +74,11 @@ test("a backlog past --max-bytes prints whole lines then INBOX_MORE, the receipt
   log(dir, lines.join(""));
   const size = Buffer.byteLength(lines[0] ?? "");
   const first = take(dir, { maxBytes: size + 10, now: NOW });
-  expect(takeOutput(first)).toEqual([`a\t${"x".repeat(40)}`, `INBOX_MORE 2 ${2 * size}`]);
+  expect(takeOutput(first)).toEqual([`a\t${"x".repeat(40)}`, `INBOX_MORE 2 ${2 * size} ${first.token}`]);
   expect(first.offset).toBe(size);
-  expect(takeOutput(take(dir, { maxBytes: 5, now: NOW }))).toEqual([`b\t${"y".repeat(40)}`, `INBOX_MORE 1 ${size}`]);
-  expect(takeOutput(take(dir, { maxBytes: 16_384, now: NOW }))).toEqual([`c\t${"z".repeat(40)}`]);
+  confirmTake(dir, first.token ?? "");
+  expect(leadTake(dir, { maxBytes: 5, now: NOW })).toEqual([`b\t${"y".repeat(40)}`, `INBOX_MORE 1 ${size}`]);
+  expect(leadTake(dir, { maxBytes: 16_384, now: NOW })).toEqual([`c\t${"z".repeat(40)}`]);
 });
 
 test("--peek prints without a receipt, and without a published cursor take refuses instead of printing the whole log", () => {
@@ -111,6 +114,7 @@ test("the supervisor consumes take receipts in every mode: cursor file first, th
   await supervisor.flush();
   expect(readCursorFile(s.dir)).toBe(0);
   const taken = take(s.dir, { maxBytes: 16_384, now: NOW });
+  confirmTake(s.dir, taken.token ?? "");
   await supervisor.reportTick();
   expect(readCursorFile(s.dir)).toBe(taken.offset);
   expect(receipts(s.dir)).toEqual([]);
@@ -173,9 +177,11 @@ test("take groups lines under lane headers in first-seen order, lines without me
     "## other",
     "n\tWAIT_DONE no meta",
     "m\tWAIT_DONE also none",
+    `INBOX_END ${result.token}`,
   ]);
   // Grouping is output only: the receipt covers every printed line in log order, and the cursor moves past all of them.
   expect(result.events.map((e) => e.id)).toEqual(["a", "n", "b", "c", "d", "m"]);
+  confirmTake(dir, result.token ?? "");
   expect(receipts(dir)).toHaveLength(1);
   expect(takeOutput(take(dir, { maxBytes: 16_384, now: NOW }))).toEqual(["INBOX_EMPTY"]);
 });
@@ -188,7 +194,26 @@ test("when no line has meta the take output is byte-identical to the ungrouped f
 
 test("checklistLine: owner chat plus an outcome event puts one checklist line first, deduping lane keys", () => {
   expect(checklistLine(["e1\tINBOUND toodo 1 hi", "e2\tLANE_DONE_CLAIMED alpha ok", "e3\tINBOUND toodo 1 again", "e4\tLANE_CLOSED alpha", "e5\tCI_MERGED pr=1 lane=beta"]))
-    .toBe("checklist:e1\tCHECKLIST this batch owes: reply to 2 owner message(s); report lane alpha, beta (dori reported <key> --text ...)");
+    .toBe("checklist:e1\tCHECKLIST this batch owes: reply to 2 owner message(s); report lane alpha, beta (dori reported <key> --text SUBJECT --owner ... --next ...)");
+});
+
+const owner = (ref: string, id: number): { line: string } => ({ line: `INBOUND ${ref} ${id} owner go on` });
+
+test("pausedLaneNotices: owner chat in a paused lane's thread gets one notice naming dori resume, once per lane", () => {
+  const lanes = [{ key: "alpha", thread: "toodo:thread/4", status: "paused" as const }];
+  expect(pausedLaneNotices([owner("toodo:thread/4", 1), owner("toodo:thread/4", 2)], lanes)).toEqual([
+    "PAUSED_LANE toodo:thread/4 alpha: lane alpha in this thread is paused; when the owner says to go on, run dori resume alpha (dori resume --blocker TEXT resumes every lane that reported the same blocker)",
+  ]);
+});
+
+test("pausedLaneNotices: working, closed and other-thread lanes and channel chat give none", () => {
+  const lanes = [
+    { key: "alpha", thread: "toodo:thread/4", status: "working" as const },
+    { key: "beta", thread: "toodo:thread/4", status: "paused" as const, closedAt: "2026-01-01T00:00:00Z" },
+    { key: "gamma", thread: "toodo:thread/5", status: "paused" as const },
+  ];
+  expect(pausedLaneNotices([owner("toodo:thread/4", 1)], lanes)).toEqual([]);
+  expect(pausedLaneNotices([owner("toodo:channel/1", 2), { line: "LANE_CLOSED alpha" }], lanes)).toEqual([]);
 });
 
 test("checklistLine: owner-only and outcome-only batches get none", () => {
@@ -198,8 +223,8 @@ test("checklistLine: owner-only and outcome-only batches get none", () => {
 });
 
 test("checklistLine: an UNREPORTED reminder plus owner chat gives the checklist", () => {
-  expect(checklistLine(["e9\tINBOUND toodo 2 yo", "unreported:gamma\tUNREPORTED gamma since 2026: run dori reported gamma --text TEXT"]))
-    .toBe("checklist:e9\tCHECKLIST this batch owes: reply to 1 owner message(s); report lane gamma (dori reported <key> --text ...)");
+  expect(checklistLine(["e9\tINBOUND toodo 2 yo", "unreported:gamma\tUNREPORTED gamma since 2026: run dori reported gamma --text SUBJECT --owner TEXT|none --next TEXT|none"]))
+    .toBe("checklist:e9\tCHECKLIST this batch owes: reply to 1 owner message(s); report lane gamma (dori reported <key> --text SUBJECT --owner ... --next ...)");
 });
 
 test("take prints owner messages first, before lane groups and ## other, without changing the receipt order", () => {
@@ -217,6 +242,7 @@ test("take prints owner messages first, before lane groups and ## other, without
     "a\tLANE_REPORT alpha question one?",
     "## other",
     "n\tWAIT_DONE no meta",
+    `INBOX_END ${result.token}`,
   ]);
   expect(result.events.map((e) => e.id)).toEqual(["a", "n", "toodo:chat:2", "toodo:chat:3"]);
 });
@@ -234,9 +260,10 @@ test("sticky notes follow the owner chat under ## memo, and the checklist counts
     "toodo-sticky:3\t[resolve] STICKY_NOTE #3 workspace=none owner fix the login page",
     "## lane alpha",
     "a\tLANE_DONE_CLAIMED alpha ok",
+    `INBOX_END ${result.token}`,
   ]);
   expect(checklistLine(result.events.map((e) => `${e.id}\t${e.line}`))).toBe(
-    "checklist:a\tCHECKLIST this batch owes: reply to 1 owner message(s); report lane alpha (dori reported <key> --text ...)",
+    "checklist:a\tCHECKLIST this batch owes: reply to 1 owner message(s); report lane alpha (dori reported <key> --text SUBJECT --owner ... --next ...)",
   );
 });
 

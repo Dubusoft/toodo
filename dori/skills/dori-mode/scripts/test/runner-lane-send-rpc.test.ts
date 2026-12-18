@@ -1,0 +1,225 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Ran, RunOptions } from "../src/run.ts";
+import { RESUME_TEXT } from "../src/runner/lane-control.ts";
+import { laneSendRpc, RunnerLanes, type RunnerLanesDeps } from "../src/runner/lanes.ts";
+import { runnerEffects } from "../src/runner/main.ts";
+import { omoSendKey, sendMessageId } from "../src/runner/omo-send.ts";
+import { fakeClock } from "./fakes.ts";
+import { hcAnswer, newHcWorld, sentTo } from "./runner-hc-world.ts";
+
+const T0 = 1_800_000_000_000;
+const SESSION = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
+const FILES = { run: { id: "00000000-0000-4000-8000-000000000001", requiredReport: false }, tree: { directories: [], files: [] }, references: [] };
+const START = { cmdId: "c1", key: "lane-a", briefText: "# brief\n", done: "x", thread: "none", cwd: "/repo", agentProfile: "omo", mode: "ulw", model: "m1", sandbox: true, expectedLaneGen: 0, files: FILES };
+/** Every character the pane path refuses or a shell would expand, and a newline. */
+const TRICKY = "fix `make` it's \"done\" $HOME $(rm -rf x)\nsecond line";
+const OK = JSON.stringify({ kind: "ok", delivery: { kind: "steered", turn_id: "5" }, effective_mode: "steer", delivery_id: "d1", thread: SESSION, deduplicated: false, message_seq: 1, endpoint_kind: "tui" });
+const NOT_FOUND = JSON.stringify({ kind: "error", error: { code: "not_found", message: "No visible thread matches" } });
+
+const dirs: string[] = [];
+afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+
+/**
+ * A started omo lane over a scripted hc, whose shell (pid 100) runs `omo --session <SESSION>`; `omo` answers each
+ * `omo thread send` (argv and options recorded in `omo`).
+ */
+const setup = async (omo: (argv: readonly string[]) => Ran | Promise<Ran>, over: Partial<RunnerLanesDeps> = {}, command = ["omo"]) => {
+  const runnerDir = join(mkdtempSync(join(tmpdir(), "runner-lane-send-rpc-")), "runner");
+  dirs.push(join(runnerDir, ".."));
+  mkdirSync(runnerDir, { mode: 0o700 });
+  const world = newHcWorld();
+  const calls: string[][] = [];
+  const omoCalls: { argv: string[]; opts?: RunOptions }[] = [];
+  let tokens = 0;
+  const lanes = new RunnerLanes({
+    runnerDir, clock: fakeClock(T0), token: () => `tok-${++tokens}`, realpath: (p: string) => p, sessionsDir: join(runnerDir, "sessions"),
+    policy: { agents: { omo: [...command, "--model", "{model}", "{prompt}"] }, allowedRoots: ["/repo"], sandbox: "optional", jobs: "allow", sandboxCheck: ["lane-sandbox", "--check"] },
+    publish: () => {},
+    ...over,
+    run: async (argv, opts) => {
+      calls.push([...argv]);
+      if (argv[0] === "hc" && argv[2] === "send" && argv[5] === "/goal resume") world.screen = "Goal active\n❯ \n";
+      if (argv[0] === "lane-sandbox") return { code: 0, out: "DORI_LANE_FILES=1\n", err: "" };
+      if (argv[0] === "ps" && argv[1] === "-A") return { code: 0, out: `  100     1 -zsh\n  200   100 omo --session ${SESSION} --model m1`, err: "" };
+      if (argv[0] === "omo") { omoCalls.push({ argv: [...argv], ...(opts ? { opts } : {}) }); return omo(argv); }
+      return hcAnswer(world, argv) ?? { code: 0, out: "", err: "" };
+    },
+  });
+  await lanes.start(START);
+  world.panes = [{ pane_id: "hc:t1", agent: "omo", agent_status: "idle" }];
+  world.screen = "❯ \n";
+  return { lanes, calls, omoCalls, world };
+};
+
+test("a lane with an omo session gets the text over omo thread send, byte for byte, and nothing is typed", async () => {
+  const t = await setup(() => ({ code: 0, out: OK, err: "" }));
+  const typedBefore = sentTo(t.calls, "hc:t1").length;
+  const sent = await t.lanes.send("lane-a", TRICKY, true, { messageId: "op:lane-a/lane-message/m1" });
+  expect(sent).toEqual({ detail: "sent rpc steered", result: { delivery: "delivered" } });
+  expect(t.omoCalls).toHaveLength(1);
+  expect(t.omoCalls[0]?.argv).toEqual([
+    "omo", "thread", "send", SESSION, TRICKY, "--mode", "auto", "--idempotency-key", omoSendKey("lane-a", TRICKY, "op:lane-a/lane-message/m1"), "--json",
+  ]);
+  expect(t.omoCalls[0]?.opts?.cwd).toBe("/repo");
+  expect(sentTo(t.calls, "hc:t1").length).toBe(typedBefore);
+});
+
+test("current omo delivery kinds are delivered without typing into the pane", async () => {
+  for (const kind of ["new_turn", "steer", "follow_up"] as const) {
+    const t = await setup(() => ({
+      code: 0,
+      out: JSON.stringify({ kind: "ok", delivery: { kind }, deduplicated: false }),
+      err: "",
+    }));
+    const typedBefore = sentTo(t.calls, "hc:t1").length;
+
+    const sent = await t.lanes.send("lane-a", "hello", true);
+
+    expect(sent).toEqual({ detail: `sent rpc ${kind}`, result: { delivery: "delivered" } });
+    expect(sentTo(t.calls, "hc:t1").length).toBe(typedBefore);
+  }
+});
+
+test("a deduplicated answer still reads delivered", async () => {
+  const t = await setup(() => ({ code: 0, out: JSON.stringify({ kind: "ok", deduplicated: true, outcome: { kind: "applied" } }), err: "" }));
+  expect((await t.lanes.send("lane-a", "hello", true)).result).toEqual({ delivery: "delivered" });
+});
+
+test("omo not finding the thread retries once across scopes, then refuses without typing", async () => {
+  const t = await setup(() => ({ code: 1, out: NOT_FOUND, err: "" }));
+  const sent = await t.lanes.send("lane-a", "hello", false, { mode: "guarded" });
+  expect(sent.result).toMatchObject({ delivery: "failed", refusal: expect.stringContaining("RUNNER_LANE_RPC_ONLY lane-a not typed: rpc unavailable: omo not_found") });
+  expect(sent.detail).toBe("refused rpc-only; rpc unavailable: omo not_found");
+  expect(t.omoCalls.map((c) => c.argv.includes("--all-scope"))).toEqual([false, true]);
+  expect(sentTo(t.calls, "hc:t1")).not.toContain("hello");
+});
+
+test("omo denying the thread's scope retries once across scopes and the text is delivered without typing", async () => {
+  const denied = JSON.stringify({ kind: "error", error: { code: "scope_denied", message: `Thread ${SESSION} exists outside this workspace.` } });
+  const taken = JSON.stringify({ kind: "ok", delivery: { kind: "new_turn" }, deduplicated: false });
+  const t = await setup((argv) => ({ code: argv.includes("--all-scope") ? 0 : 1, out: argv.includes("--all-scope") ? taken : denied, err: "" }));
+  const typedBefore = sentTo(t.calls, "hc:t1").length;
+  const sent = await t.lanes.send("lane-a", "hello", true);
+  expect(sent).toEqual({ detail: "sent rpc new_turn", result: { delivery: "delivered" } });
+  expect(t.omoCalls.map((c) => c.argv.includes("--all-scope"))).toEqual([false, true]);
+  expect(sentTo(t.calls, "hc:t1").length).toBe(typedBefore);
+});
+
+test("a failing or missing omo refuses guarded sends without typing", async () => {
+  for (const [omo, reason] of [
+    [() => ({ code: 1, out: JSON.stringify({ kind: "error", error: { code: "host_unavailable", message: "rpc.sock is missing" } }), err: "" }), "omo host_unavailable"],
+    [() => ({ code: 1, out: JSON.stringify({ kind: "error", error: { code: "not_resumable", message: "closed" } }), err: "" }), "omo not_resumable"],
+    [() => ({ code: 0, out: JSON.stringify({ kind: "ok", delivery: { kind: "conflict" }, deduplicated: false }), err: "" }), "omo delivery conflict"],
+    [() => ({ code: 124, out: "", err: "timed out", timedOut: true }), "omo thread send timed out after 10000 ms"],
+    [() => ({ code: 2, out: "", err: "host unavailable" }), "omo exit 2: host unavailable"],
+    [() => ({ code: 127, out: "", err: "Executable not found in $PATH: \"omo\"" }), "omo exit 127"],
+    [() => { throw new Error("spawn failed"); }, "omo not run: spawn failed"],
+    [() => ({ code: 0, out: "not json", err: "" }), "omo answered no ok JSON"],
+    [() => ({ code: 0, out: JSON.stringify({ kind: "ok", delivery: { kind: "hold" }, deduplicated: false }), err: "" }), "omo delivery hold"],
+  ] as const) {
+    const t = await setup(omo);
+    const sent = await t.lanes.send("lane-a", "hello", false, { mode: "guarded" });
+    expect(sent.result).toMatchObject({ delivery: "failed", refusal: expect.stringContaining(`RUNNER_LANE_RPC_ONLY lane-a not typed: rpc unavailable: ${reason}`) });
+    expect(sent.detail).toStartWith(`refused rpc-only; rpc unavailable: ${reason}`);
+    expect(sentTo(t.calls, "hc:t1")).not.toContain("hello");
+  }
+});
+
+test("host_unavailable refuses verified delivery after one omo call", async () => {
+  const t = await setup(() => ({ code: 1, out: JSON.stringify({ kind: "error", error: { code: "host_unavailable", message: "rpc.sock is missing" } }), err: "" }));
+  const sent = await t.lanes.send("lane-a", "hello", true);
+  expect(sent.result).toEqual({ delivery: "failed", refusal: "RUNNER_LANE_RPC_ONLY lane-a not typed: rpc unavailable: omo host_unavailable; check the lane's omo session and retry over RPC" });
+  expect(t.omoCalls).toHaveLength(1);
+  expect(t.omoCalls[0]?.opts?.timeoutMs).toBe(10_000);
+  expect(sentTo(t.calls, "hc:t1")).not.toContain("hello");
+});
+
+test("a wrapped omo without a resolvable session never types", async () => {
+  const t = await setup(() => ({ code: 0, out: OK, err: "" }), {}, ["/bin/lane-sandbox", "/bin/omo"]);
+  t.world.panes = [{ pane_id: "hc:t1", shellPid: 999, agent: "omo", agent_status: "idle" }];
+  const sent = await t.lanes.send("lane-a", "hello", true);
+  expect(sent.result).toMatchObject({ delivery: "failed", refusal: expect.stringContaining("RUNNER_LANE_RPC_ONLY lane-a not typed: rpc unavailable: no omo session") });
+  expect(t.omoCalls).toHaveLength(0);
+  expect(sentTo(t.calls, "hc:t1")).not.toContain("hello");
+});
+
+test("a non-omo command still types messages and resume releases even under a profile named omo", async () => {
+  const t = await setup(() => ({ code: 0, out: OK, err: "" }), {}, ["codex"]);
+  expect((await t.lanes.send("lane-a", "hello", false, { mode: "guarded" })).result).toEqual({ delivery: "sent" });
+  await t.lanes.resume("lane-a");
+  expect(sentTo(t.calls, "hc:t1").slice(1)).toEqual(["hello", "/goal resume", RESUME_TEXT]);
+  expect(t.omoCalls).toHaveLength(0);
+});
+
+test("resume types the goal command but releases an omo lane only over RPC, even on failure", async () => {
+  for (const success of [true, false]) {
+    const t = await setup((): Ran => {
+      if (success) t.world.panes = [{ pane_id: "hc:t1", agent: "omo", agent_status: "working" }];
+      return { code: success ? 0 : 1, out: success ? OK : "", err: "" };
+    });
+    const resumed = await t.lanes.resume("lane-a", "resume-1");
+    expect(resumed.result).toEqual({ goal: "confirmed", execution: success ? "running" : "held" });
+    expect(t.omoCalls.map(({ argv }) => argv)).toEqual([
+      ["omo", "thread", "send", SESSION, RESUME_TEXT, "--mode", "auto", "--idempotency-key", omoSendKey("lane-a", RESUME_TEXT, "resume-1"), "--json"],
+    ]);
+    expect(sentTo(t.calls, "hc:t1").slice(1)).toEqual(["/goal resume"]);
+  }
+});
+
+test("the kill switch skips omo and types as before", async () => {
+  expect(laneSendRpc({ DORI_LANE_SEND_RPC: "off" })).toBe(false);
+  expect(laneSendRpc({})).toBe(true);
+  const t = await setup(() => ({ code: 0, out: OK, err: "" }), { sendRpc: false });
+  const sent = await t.lanes.send("lane-a", "hello", false, { mode: "guarded" });
+  expect(sent).toEqual({ detail: "sent sent", result: { delivery: "sent" } });
+  expect(t.omoCalls).toHaveLength(0);
+  expect(t.calls.some((a) => a[0] === "ps" && a[1] === "-A")).toBe(false);
+});
+
+test("an rpc-only send goes over omo thread send, and one omo does not take is refused, never typed into the pane", async () => {
+  const ok = await setup(() => ({ code: 0, out: OK, err: "" }));
+  expect(await ok.lanes.send("lane-a", "nudge", true, { rpcOnly: true })).toEqual({ detail: "sent rpc steered", result: { delivery: "delivered" } });
+  for (const [omo, over, why] of [
+    [() => ({ code: 1, out: JSON.stringify({ kind: "error", error: { code: "host_unavailable", message: "rpc.sock is missing" } }), err: "" }), {}, "rpc unavailable: omo host_unavailable"],
+    [() => ({ code: 124, out: "", err: "timed out", timedOut: true }), {}, "rpc unavailable: omo thread send timed out after 10000 ms"],
+    [() => ({ code: 0, out: OK, err: "" }), { sendRpc: false }, "rpc off on this runner"],
+  ] as const) {
+    const t = await setup(omo, over);
+    const typedBefore = sentTo(t.calls, "hc:t1").length;
+    const sent = await t.lanes.send("lane-a", "nudge", true, { rpcOnly: true });
+    const next = "sendRpc" in over ? "enable DORI_LANE_SEND_RPC on the runner and retry" : "check the lane's omo session and retry over RPC";
+    expect(sent).toEqual({ detail: `refused rpc-only; ${why}`, result: { delivery: "failed", refusal: `RUNNER_LANE_RPC_ONLY lane-a not typed: ${why}; ${next}` } });
+    expect(sentTo(t.calls, "hc:t1").length).toBe(typedBefore);
+  }
+});
+
+test("the runner hands a lane.send's rpcOnly to its lanes", async () => {
+  const seen: (boolean | undefined)[] = [];
+  const lanes = { send: async (_k: string, _t: string, _v: boolean, opts: { rpcOnly?: boolean }) => { seen.push(opts.rpcOnly); return { detail: "", result: { delivery: "delivered" } }; } };
+  const effects = runnerEffects({ lanes: lanes as unknown as RunnerLanes, guard: { killLanes: async () => [] }, run: async () => ({ code: 0, out: "", err: "" }) });
+  for (const rpcOnly of [true, undefined]) {
+    await effects!["lane.send"]!({ type: "lane.send", body: { cmdId: "c", key: "lane-a", text: "hi", verify: true, ...(rpcOnly ? { rpcOnly } : {}) } } as never);
+  }
+  expect(seen).toEqual([true, undefined]);
+});
+
+test("every attempt of one lane message carries the same idempotency key", async () => {
+  expect(sendMessageId("op:lane-a/lane-message/m1:0")).toBe("op:lane-a/lane-message/m1");
+  expect(sendMessageId("op:lane-a/lane-message/m1:3")).toBe("op:lane-a/lane-message/m1");
+  expect(sendMessageId("lane-send-x")).toBe("lane-send-x");
+  expect(omoSendKey("lane-a", "one", "m1")).toBe(omoSendKey("lane-a", "two", "m1"));
+  expect(omoSendKey("lane-a", "one", "m1")).not.toBe(omoSendKey("lane-b", "one", "m1"));
+  expect(omoSendKey("lane-a", "one")).toBe(omoSendKey("lane-a", "one"));
+  expect(omoSendKey("lane-a", "one")).not.toBe(omoSendKey("lane-a", "two"));
+
+  const seen: (string | undefined)[] = [];
+  const lanes = { send: async (_k: string, _t: string, _v: boolean, opts: { messageId?: string }) => { seen.push(opts.messageId); return { detail: "", result: { delivery: "delivered" } }; } };
+  const effects = runnerEffects({ lanes: lanes as unknown as RunnerLanes, guard: { killLanes: async () => [] }, run: async () => ({ code: 0, out: "", err: "" }) });
+  for (const cmdId of ["op:lane-a/lane-message/m1:0", "op:lane-a/lane-message/m1:1"]) {
+    await effects!["lane.send"]!({ type: "lane.send", body: { cmdId, key: "lane-a", text: "hi", verify: true } } as never);
+  }
+  expect(seen).toEqual(["op:lane-a/lane-message/m1", "op:lane-a/lane-message/m1"]);
+});

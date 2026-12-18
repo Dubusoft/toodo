@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 
+import type { ChatActivity } from "../../../src/lib/api.ts";
 import type { SupervisorStatusSnapshot } from "../../../src/lib/supervisor-status.ts";
 import { isLoopback } from "../surface/auth.ts";
 import { AGENT, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
@@ -44,7 +45,46 @@ async function events(response: Response, count: number): Promise<{ event: strin
   return found;
 }
 
+/** The handler of `server` in public mode, called with any peer, so a request may come from another machine. */
+function publicHandler(server: TestServer): ReturnType<typeof createHandler> {
+  return createHandler({
+    services: server.services,
+    webToken: WEB,
+    mcpToken: AGENT,
+    webDir: null,
+    clientMetadata: async () => { throw new Error("none"); },
+    signIn: { webTokenFile: "/nonexistent/web-token", passwordFile: "/nonexistent/web-password", passwordOverPrivateHttp: true, origin: () => "http://127.0.0.1:0", setupCode: "unused" },
+  });
+}
+
+/** Sends a `PUT` of `body` with the MCP token from `peer` to a handler of `publicHandler`. */
+function putFrom(handle: ReturnType<typeof createHandler>, path: string, peer: string, body: unknown) {
+  return handle(
+    new Request(`http://toodo.example${path}`, {
+      method: "PUT",
+      headers: { authorization: `Bearer ${AGENT}`, host: "toodo.example" },
+      body: JSON.stringify(body),
+    }),
+    { peer, local: isLoopback(peer), secure: isLoopback(peer), privateNetwork: false, relayed: false, keepOpen: () => {} },
+  );
+}
+
 describe("supervisor status", () => {
+  test("quiet navigation receives a working lane's activity and malformed lines are refused", async () => {
+    const server = await start();
+    const push = (activity: unknown, status = "working") => server.send("PUT", "/mcp/supervisor-status", AGENT, {
+      ...snapshot(1), lanes: [{ ...snapshot(1).lanes[0], status, activity }],
+    });
+    const item = { doing: "writing", text: "Checks passed.", step: "Review changes", at: 5 };
+    expect((await push(item)).status).toBe(200);
+    const quiet = await server.fetch("GET", "/api/supervisor/status?watch=0", { token: WEB });
+    expect((await events(quiet, 1)).map(({ data }) => JSON.parse(data).lanes[0].activity)).toEqual([item]);
+    expect((await push(item, "paused")).status).toBe(400);
+    for (const bad of [{ doing: 1 }, { at: undefined }, { step: "two\nlines" }, { text: "x".repeat(161) }]) {
+      expect((await push({ ...item, ...bad })).status).toBe(400);
+    }
+  });
+
   test("only the MCP token may push, and only a snapshot", async () => {
     const server = await start();
     const push = (token: string | undefined, body: unknown) =>
@@ -65,23 +105,8 @@ describe("supervisor status", () => {
 
   test("a push from another machine is refused even with the MCP token in public mode", async () => {
     const server = await start({ publicUrl: "https://toodo.example" });
-    const handle = createHandler({
-      services: server.services,
-      webToken: WEB,
-      mcpToken: AGENT,
-      webDir: null,
-      clientMetadata: async () => { throw new Error("none"); },
-      signIn: { webTokenFile: "/nonexistent/web-token", passwordFile: "/nonexistent/web-password", passwordOverPrivateHttp: true, origin: () => "http://127.0.0.1:0", setupCode: "unused" },
-    });
-    const request = (peer: string) =>
-      handle(
-        new Request("http://toodo.example/mcp/supervisor-status", {
-          method: "PUT",
-          headers: { authorization: `Bearer ${AGENT}`, host: "toodo.example" },
-          body: JSON.stringify(snapshot(1)),
-        }),
-        { peer, local: isLoopback(peer), secure: isLoopback(peer), privateNetwork: false, relayed: false, keepOpen: () => {} },
-      );
+    const handle = publicHandler(server);
+    const request = (peer: string) => putFrom(handle, "/mcp/supervisor-status", peer, snapshot(1));
     const remote = await request("203.0.113.9");
     expect(remote.status).toBe(409);
     expect(await remote.text()).toContain("the supervisor status is local-only");
@@ -150,6 +175,21 @@ describe("supervisor status", () => {
     expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, reported({ kind: "blocked", text: "waiting", at: 5 }))).status).toBe(200);
     expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, reported({ kind: "blocked", text: "waiting" }))).status).toBe(400);
     expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, reported("waiting"))).status).toBe(400);
+  });
+
+  test("a snapshot may carry at most 30 recently closed lanes, each closed with a valid close time", async () => {
+    const server = await start();
+    const archived = (overrides: Record<string, unknown> = {}) => ({ ...snapshot(1).lanes[0]!, status: "closed", closedAt: 5, screen: null, ...overrides });
+    const pushed = (recentClosed: unknown) => server.send("PUT", "/mcp/supervisor-status", AGENT, { ...snapshot(1), recentClosed });
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, snapshot(1))).status).toBe(200);
+    expect((await pushed([archived()])).status).toBe(200);
+    expect((await pushed(Array.from({ length: 30 }, (_, i) => archived({ key: `ap-${i}-1` })))).status).toBe(200);
+    expect((await pushed(Array.from({ length: 31 }, (_, i) => archived({ key: `ap-${i}-1` })))).status).toBe(400);
+    expect((await pushed([archived({ status: "verified-done" })])).status).toBe(400);
+    expect((await pushed([archived({ closedAt: undefined })])).status).toBe(400);
+    expect((await pushed([archived({ closedAt: "5" })])).status).toBe(400);
+    expect((await pushed([archived({ closedAt: 9e15 })])).status).toBe(400);
+    expect((await pushed("none")).status).toBe(400);
   });
 
   test("a lane may carry its workflow DAG, and malformed DAG data is refused", async () => {
@@ -239,5 +279,64 @@ describe("supervisor status", () => {
     expect((await server.send("POST", "/api/machines", WEB, { op: "revoke", machine: "studio" })).status).toBe(200);
     const seen = await events(quiet, 2);
     expect(seen.map((event) => JSON.parse(event.data))).toEqual([full, { ...full, machines: [machine("local"), machine("mac-mini")] }]);
+  });
+});
+
+describe("lead activity", () => {
+  const reading: ChatActivity = { doing: "reading", step: "Read the server routes" };
+  const kept = (server: TestServer) => server.services.chat.activity(server.services.storage.now());
+
+  test("a push is kept for the chat pages and sent to every open app, and unset again", async () => {
+    const server = await start();
+    const app = await server.fetch("GET", "/api/events", { token: WEB });
+    expect((await server.send("PUT", "/mcp/lead-activity", AGENT, { activity: reading })).status).toBe(204);
+    expect(kept(server)).toEqual(reading);
+    const page = await server.send("POST", "/api/rpc/list_chat", WEB, { place: { channel: 1 }, before: null });
+    expect(page.body.activity).toEqual(reading);
+    expect((await server.send("PUT", "/mcp/lead-activity", AGENT, { activity: null })).status).toBe(204);
+    expect(kept(server)).toBeNull();
+    const seen = (await events(app, 3)).filter((event) => event.event === "chat-activity");
+    expect(seen.map((event) => JSON.parse(event.data))).toEqual([{ activity: reading }, { activity: null }]);
+  });
+
+  test("only a known kind with no step or a step of one short line is kept", async () => {
+    const server = await start();
+    const put = (body: unknown) => server.send("PUT", "/mcp/lead-activity", AGENT, body);
+    expect((await put({ activity: { doing: "thinking", step: null } })).status).toBe(204);
+    expect((await put({ activity: { doing: "working", step: "x".repeat(120) } })).status).toBe(204);
+    for (const bad of [
+      {},
+      { activity: "reading" },
+      { activity: { doing: "dancing", step: null } },
+      { activity: { doing: "reading" } },
+      { activity: { doing: "reading", step: "" } },
+      { activity: { doing: "reading", step: "x".repeat(121) } },
+      { activity: { doing: "reading", step: "one\ntwo" } },
+      { activity: { doing: "reading", step: 7 } },
+    ]) {
+      expect((await put(bad)).status).toBe(400);
+    }
+    expect((await server.fetch("PUT", "/mcp/lead-activity", { token: AGENT, body: "{" })).status).toBe(400);
+    expect((await server.fetch("GET", "/mcp/lead-activity", { token: AGENT })).status).toBe(405);
+    expect(kept(server)).toEqual({ doing: "working", step: "x".repeat(120) });
+  });
+
+  test("only the MCP token may push, and only from this machine", async () => {
+    const server = await start();
+    const push = (token: string | undefined) =>
+      server.fetch("PUT", "/mcp/lead-activity", { token, body: JSON.stringify({ activity: reading }) });
+    expect((await push(undefined)).status).toBe(401);
+    expect((await push(WEB)).status).toBe(401);
+    expect((await push("nope")).status).toBe(401);
+    expect(kept(server)).toBeNull();
+
+    const open = await start({ publicUrl: "https://toodo.example" });
+    const handle = publicHandler(open);
+    const remote = await putFrom(handle, "/mcp/lead-activity", "203.0.113.9", { activity: reading });
+    expect(remote.status).toBe(409);
+    expect(await remote.text()).toContain("the lead activity is local-only");
+    expect(kept(open)).toBeNull();
+    expect((await putFrom(handle, "/mcp/lead-activity", "127.0.0.1", { activity: reading })).status).toBe(204);
+    expect(kept(open)).toEqual(reading);
   });
 });

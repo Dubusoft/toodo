@@ -4,7 +4,7 @@ import { FIRST_CHANNEL, chatMessageId } from "../domain/chat.ts";
 import type { Task } from "../domain/model.ts";
 import { POSTED_HOLD } from "../domain/sticky.ts";
 import { createChatAttachment } from "../storage/chat-attachments.ts";
-import { chooseChatAction, deleteUserMessage, postUserMessage } from "../storage/chat.ts";
+import { chooseChatAction, deleteUserMessage, postUserMessage, submitChatForm } from "../storage/chat.ts";
 import type { Storage } from "../storage/storage.ts";
 import { memoryStorage, newTask, workspace } from "../storage/storage-fixtures.ts";
 import { rustJson } from "../commands/review.ts";
@@ -26,6 +26,7 @@ function endpoint(storage: Storage, publicUrl: string | null = null) {
   const changed: number[] = [];
   const guidelines: (number | null)[] = [];
   const chat: string[] = [];
+  const asked: [number, string | null][] = [];
   let workspaces = 0;
   let stickyNotes = 0;
   const listeners = new Set<() => void>();
@@ -47,6 +48,7 @@ function endpoint(storage: Storage, publicUrl: string | null = null) {
     agentTyping: (at, typing) => chat.push(`typing ${typing} in ${JSON.stringify(at)}`),
     actionChosen: (chosen) => chat.push(`chose ${chosen.key}`),
     stickyNotesChanged: () => stickyNotes++,
+    stickyNoteAsked: (note) => asked.push([note.id, note.question]),
     onChange: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -59,6 +61,7 @@ function endpoint(storage: Storage, publicUrl: string | null = null) {
     changed,
     guidelines,
     chat,
+    asked,
     workspaces: () => workspaces,
     stickyNotes: () => stickyNotes,
     announce: changes,
@@ -111,7 +114,7 @@ test("The tool list is the Rust server's, every tool of it served", async () => 
   const listed = (await rpc(served, "tools/list")).result.tools as Array<{ name: string; inputSchema: Json }>;
   expect(listed).toEqual(TOOL_LIST as never);
   expect(listed.map((tool) => tool.name).sort()).toEqual(Object.keys(TOOLS).sort());
-  expect(listed).toHaveLength(59);
+  expect(listed).toHaveLength(60);
   const start = listed.find((tool) => tool.name === "start_task");
   expect(start?.inputSchema.properties.agent_command).toBeUndefined();
 });
@@ -186,7 +189,7 @@ test("Task changes reply with a receipt, and with the whole task when verbose", 
   const checked = await value(served, "check_criterion", { criterion_id: criterionId, evidence: "Approved" });
   expect(checked).toEqual({ id, status: (await full()).status, ready: false, criterionId, state: "met" });
   const extra = await value(served, "add_criterion", { task_id: id, text: "Extra", kind: "manual" });
-  expect(await value(served, "remove_criterion", { criterion_id: extra.criterionId })).toEqual({
+  expect(await value(served, "remove_criterion", { criterion_id: extra.criterionId, reason: "Not needed" })).toEqual({
     id, status: (await full()).status, ready: false, criterionId: extra.criterionId,
   });
 
@@ -222,19 +225,19 @@ test("Criteria edits that leave a description behind reply with a notice", async
 
   const receipt = await value(served, "update_task", { id, criteria });
   expect(receipt.notice).toStartWith("The criteria changed but the description did not.");
-  const verbose = await value(served, "update_task", { id, criteria: [keep], verbose: true });
+  const verbose = await value(served, "update_task", { id, criteria: [keep], criteria_reason: "Dropped", verbose: true });
   expect(verbose.notice).toBe(receipt.notice);
   expect(verbose.criteria).toHaveLength(1);
 
-  expect(await value(served, "update_task", { id, criteria: [keep] })).not.toHaveProperty("notice");
+  expect(await value(served, "update_task", { id, criteria: [keep], criteria_reason: "Dropped" })).not.toHaveProperty("notice");
   const rewritten = await value(served, "update_task", { id, description: "Docs only", criteria });
   expect(rewritten).not.toHaveProperty("notice");
-  const sameText = await value(served, "update_task", { id, description: "Docs only", criteria: [keep, { text: "Again", kind: "manual" }] });
+  const sameText = await value(served, "update_task", { id, description: "Docs only", criteria: [keep, { text: "Again", kind: "manual" }], criteria_reason: "Reworded" });
   expect(sameText.notice).toBe(receipt.notice);
 
   const added = await value(served, "add_criterion", { task_id: id, text: "Extra", kind: "manual" });
   expect(added.notice).toBe(receipt.notice);
-  expect((await value(served, "remove_criterion", { criterion_id: added.criterionId })).notice).toBe(receipt.notice);
+  expect((await value(served, "remove_criterion", { criterion_id: added.criterionId, reason: "Not needed" })).notice).toBe(receipt.notice);
 });
 
 test("Criteria edits of a task without a description reply without a notice", async () => {
@@ -244,7 +247,7 @@ test("Criteria edits of a task without a description reply without a notice", as
   expect(bare.description).toBe("");
   const added = await value(served, "add_criterion", { task_id: bare.id, text: "Extra", kind: "manual" });
   expect(added).not.toHaveProperty("notice");
-  const updated = await value(served, "update_task", { id: bare.id, criteria: [], verbose: true });
+  const updated = await value(served, "update_task", { id: bare.id, criteria: [], criteria_reason: "Dropped", verbose: true });
   expect(updated).not.toHaveProperty("notice");
 });
 
@@ -405,6 +408,45 @@ test("The agent offers a changeable choice and closes its actions", async () => 
   expect(missing.isError).toBe(true);
 });
 
+test("The agent asks a form, receives its answers, and closes it", async () => {
+  const storage = memoryStorage();
+  const { served } = endpoint(storage);
+  const item = { id: "D1", question: "Which?", options: ["A", "B"], recommend: 2, allow_text: true };
+  const asked = await value(served, "reply_in_chat", {
+    body: "Questions",
+    form: { title: "Plan", items: [{ ...item, details: [{ label: "Why", text: "Because" }] }, { id: "D2", question: "How?", options: ["Fast"] }] },
+  });
+  expect(asked.actions).toEqual([]);
+  expect(asked.form).toEqual({
+    form: {
+      title: "Plan",
+      items: [
+        { id: "D1", question: "Which?", details: [{ label: "Why", text: "Because" }], options: ["A", "B"], recommend: 2, allowText: true },
+        { id: "D2", question: "How?", details: [], options: ["Fast"], recommend: null, allowText: false },
+      ],
+    },
+    draft: [],
+    draftAt: null,
+    submitted: null,
+  });
+  for (const form of [
+    { title: "Plan", items: [] },
+    { title: "Plan", items: [item, item] },
+    { title: "Plan", items: [{ ...item, recommend: 3 }] },
+    { title: "Plan", items: [{ ...item, id: "D 1" }] },
+    { title: "Plan", items: [{ ...item, options: [] }] },
+  ]) {
+    expect((await call(served, "reply_in_chat", { body: "Bad", form })).isError).toBe(true);
+  }
+  const answers = [{ item: "D1", choice: null, text: "Mine" }, { item: "D2", choice: 1, text: null }];
+  submitChatForm(storage.db, { message: chatMessageId(asked.id), answers, clientId: "f1" }, storage.now());
+  const taken = await value(served, "take_pending");
+  expect([taken[0].body, taken[0].formOf]).toEqual(['Q1 → "Mine"\nQ2 → 1. Fast', { messageId: asked.id, answers }]);
+  const closed = await value(served, "close_chat_actions", { id: asked.id });
+  expect(closed.actionsClosed).toEqual({ at: storage.now() });
+  expect(closed.form.submitted.answerId).toBe(taken[0].id);
+});
+
 test("The agent peeks and takes the messages people deleted", async () => {
   const storage = memoryStorage();
   const general = { kind: "channel", id: FIRST_CHANNEL } as const;
@@ -538,9 +580,9 @@ test("update_thread leaves a waiting thread open and reopens a closed one marked
   expect([reopened.status, reopened.closedAt]).toEqual(["open", null]);
 });
 
-test("Sticky note tools take each note once, ask about one in its thread, and close them", async () => {
+test("Sticky note tools take each note once, ask about one on the board, and close them", async () => {
   const [storage, task] = storageWithTask();
-  const { served, chat, stickyNotes } = endpoint(storage);
+  const { served, chat, stickyNotes, asked } = endpoint(storage);
   const post = (body: string, autopilot?: boolean) =>
     storage.createStickyNote({ workspaceId: task.workspaceId, body, clientId: null, autopilot });
   const [clear, unclear, duplicate] = [post("Add a logout button"), post("Fix the thing", false), post("Add logout")];
@@ -580,44 +622,48 @@ test("Sticky note tools take each note once, ask about one in its thread, and cl
   const again = await call(served, "close_sticky_note", { id: clear.id, task_ids: [task.id] });
   expect([again.isError, again.structuredContent.error.code]).toEqual([true, "rejected"]);
 
-  // create_thread takes exactly one of task_id and sticky_note_id.
-  for (const args of [{ title: "Which thing?" }, { title: "Which thing?", task_id: task.id, sticky_note_id: unclear.id }]) {
-    const refused = await call(served, "create_thread", args);
-    expect([refused.isError, refused.content[0].text]).toEqual([true, expect.stringContaining("exactly one of task_id and sticky_note_id")]);
+  // create_thread opens a task's thread only; a sticky note is asked about on the board.
+  for (const args of [{ title: "Which thing?" }, { title: "Which thing?", sticky_note_id: unclear.id }]) {
+    expect((await call(served, "create_thread", args)).isError).toBe(true);
   }
-  const asked = await value(served, "create_thread", { sticky_note_id: unclear.id, title: "Which thing?" });
-  expect(asked).toMatchObject({ channelId: 1, taskId: null, stickyNoteId: unclear.id, status: "open" });
-  expect(await value(served, "get_sticky_note", { id: unclear.id })).toMatchObject({ status: "asking", autopilot: false });
-  expect((await value(served, "list_threads")).find((t: { id: number }) => t.id === asked.id).stickyNoteId).toBe(unclear.id);
-  const twice = await call(served, "create_thread", { sticky_note_id: unclear.id, title: "Again" });
+  const refusedBlank = await call(served, "ask_sticky_note", { id: unclear.id, question: "  " });
+  expect([refusedBlank.isError, refusedBlank.structuredContent.error.code]).toEqual([true, "invalidInput"]);
+  const asking = await value(served, "ask_sticky_note", { id: unclear.id, question: " Which **thing**? " });
+  expect(asking).toMatchObject({
+    id: unclear.id, status: "asking", question: "Which **thing**?", answer: null, answeredAt: null, threadId: null, autopilot: false,
+  });
+  expect(asked).toEqual([[unclear.id, "Which **thing**?"]]);
+  expect(await value(served, "get_sticky_note", { id: unclear.id })).toMatchObject({ status: "asking", question: "Which **thing**?", thread: null });
+  const twice = await call(served, "ask_sticky_note", { id: unclear.id, question: "Again?" });
   expect([twice.isError, twice.structuredContent.error.code]).toEqual([true, "rejected"]);
 
-  // The owner's answer in the thread leads back to its note.
-  await value(served, "update_thread", { id: asked.id, awaiting: true });
-  const found = await value(served, "get_sticky_note", { thread_id: asked.id });
-  expect([found.id, found.thread.id, found.thread.awaitingAt]).toEqual([unclear.id, asked.id, storage.now()]);
-  for (const args of [{}, { id: unclear.id, thread_id: asked.id }]) {
+  // The owner's answer on the board hands the note back to the next take with the answer.
+  storage.answerStickyNote(unclear.id, "The login page");
+  const back = await value(served, "take_sticky_notes");
+  expect(back).toMatchObject([{ id: unclear.id, status: "taken", question: "Which **thing**?", answer: "The login page", answeredAt: storage.now() }]);
+
+  // get_sticky_note takes exactly one of id and thread_id; a task's thread names no note.
+  for (const args of [{}, { id: unclear.id, thread_id: 1 }]) {
     const refused = await call(served, "get_sticky_note", args);
     expect([refused.isError, refused.content[0].text]).toEqual([true, expect.stringContaining("exactly one of id and thread_id")]);
   }
   const taskThread = await value(served, "create_thread", { task_id: task.id, title: "Add login" });
+  expect(taskThread).toMatchObject({ channelId: 1, taskId: task.id, stickyNoteId: null });
   expect((await call(served, "get_sticky_note", { thread_id: taskThread.id })).structuredContent.error.code).toBe("stickyNoteNotFound");
   expect((await call(served, "get_sticky_note", { id: 999 })).structuredContent.error.code).toBe("stickyNoteNotFound");
 
-  // Closing an asked note closes its thread, which waits on nobody any more.
   const dismissed = await value(served, "close_sticky_note", { id: unclear.id, note: "Duplicate of the logout note" });
-  expect(dismissed).toMatchObject({ status: "dismissed", closeNote: "Duplicate of the logout note", taskIds: [] });
-  expect([dismissed.thread.status, dismissed.thread.awaitingAt]).toEqual(["closed", null]);
+  expect(dismissed).toMatchObject({ status: "dismissed", closeNote: "Duplicate of the logout note", taskIds: [], thread: null });
 
   // A posted note is taken before the lead closes or asks about it.
   const late = post("Late note");
-  for (const [name, args] of [["close_sticky_note", { id: late.id, note: "No" }], ["create_thread", { sticky_note_id: late.id, title: "Late?" }]] as const) {
+  for (const [name, args] of [["close_sticky_note", { id: late.id, note: "No" }], ["ask_sticky_note", { id: late.id, question: "Late?" }]] as const) {
     const refused = await call(served, name, args);
     expect([refused.isError, refused.content[0].text]).toEqual([true, expect.stringContaining("take_sticky_notes")]);
   }
   expect(ids(await value(served, "list_sticky_notes", { open: false }))).toEqual([unclear.id, clear.id]);
   expect(stickyNotes()).toBe(4);
-  expect(chat).toEqual(["changed", "awaiting in Which thing? after nothing", "changed", "changed", "changed"]);
+  expect(chat).toEqual(["changed"]);
 });
 
 test("A task id sent as a string reaches the tool", async () => {
@@ -884,7 +930,7 @@ test("In public mode chat apps reach the tools their OAuth grant allows from any
   );
   const localOnly = ["current_task", "start_task", "resume_task", "end_wait", "update_workspace", "archive_workspace", "complete_task", "conclude_task", "delete_task", "delete_done_tasks", "reopen_task"];
   // Sticky notes go from the owner's board to the local lead only.
-  const stickyTools = ["peek_sticky_notes", "take_sticky_notes", "list_sticky_notes", "get_sticky_note", "close_sticky_note", "create_thread"];
+  const stickyTools = ["peek_sticky_notes", "take_sticky_notes", "list_sticky_notes", "get_sticky_note", "close_sticky_note", "ask_sticky_note", "create_thread"];
   for (const name of [...localOnly, ...stickyTools]) {
     expect(write.has(name)).toBe(false);
     expect(all.has(name)).toBe(true);
@@ -951,4 +997,89 @@ test("The wire replies of text() and json() carry exactly these content types", 
   } finally {
     server.stop(true);
   }
+});
+
+test("reply_in_chat with effect_key posts once: a resend replays without a second notice, other content is refused", async () => {
+  const [storage, task] = storageWithTask();
+  const { served, chat } = endpoint(storage);
+  const created = await value(served, "create_thread", { title: "Deploy", task_id: task.id });
+  const asked = postUserMessage(storage.db, { place: { kind: "thread", id: created.id }, body: "Which path?", clientId: "c1", attachments: [] }, storage.now());
+  const args = { body: "Path A", thread_id: created.id, handles: [asked.id], effect_key: "c-answer:host:1:2:r1", actions: [{ key: "ok", label: "OK" }] };
+  const first = await value(served, "reply_in_chat", args);
+  expect(first.replayed).toBeUndefined();
+  expect(chat).toEqual(["changed", "posted Path A in general"]);
+
+  // The same content in another field order, with the handle as a string, is the same post.
+  const again = await value(served, "reply_in_chat", { actions: [{ label: "OK", key: "ok", style: "default" }], effect_key: args.effect_key, handles: [String(asked.id)], thread_id: created.id, body: "Path A" });
+  expect(again).toEqual({ ...first, replayed: true });
+  expect(chat).toEqual(["changed", "posted Path A in general"]);
+  expect((await value(served, "list_chat", { thread_id: created.id })).map((m: B.ChatMessage) => m.id)).toEqual([asked.id, first.id]);
+
+  const other = await call(served, "reply_in_chat", { ...args, body: "Path B" });
+  expect(other.isError).toBe(true);
+  expect(other.structuredContent.error.code).toBe("invalidInput");
+  expect(other.content[0].text).toContain(`already posted chat message ${first.id} with other content`);
+
+  // A replay still answers after the thread closed.
+  await value(served, "update_thread", { id: created.id, status: "closed" });
+  expect((await value(served, "reply_in_chat", args)).id).toBe(first.id);
+  expect(chat.filter((entry) => entry.startsWith("posted"))).toEqual(["posted Path A in general"]);
+});
+
+test("reply_in_chat refuses an effect_key without an explicit place, a malformed one, and an answered handle", async () => {
+  const [storage, task] = storageWithTask();
+  const { served } = endpoint(storage);
+  const created = await value(served, "create_thread", { title: "Deploy", task_id: task.id });
+  const asked = postUserMessage(storage.db, { place: { kind: "thread", id: created.id }, body: "Which path?", clientId: "c1", attachments: [] }, storage.now());
+  const placeless = await call(served, "reply_in_chat", { body: "Hi", handles: [asked.id], effect_key: "k" });
+  expect([placeless.isError, placeless.content[0].text]).toEqual([true, expect.stringContaining("add thread_id")]);
+  for (const key of ["", "has space", "x".repeat(201)]) {
+    const refused = await call(served, "reply_in_chat", { body: "Hi", thread_id: created.id, effect_key: key });
+    expect([refused.isError, refused.content[0].text]).toEqual([true, expect.stringContaining("effect_key must be")]);
+  }
+  const answer = await value(served, "reply_in_chat", { body: "Path A", thread_id: created.id, handles: [asked.id] });
+  const late = await call(served, "reply_in_chat", { body: "Path B", thread_id: created.id, handles: [asked.id], effect_key: "k2" });
+  expect([late.isError, late.structuredContent.error.code, late.content[0].text]).toEqual([
+    true,
+    "rejected",
+    expect.stringContaining(`the owner message ${asked.id} is already answered by ${answer.id}; read it with list_chat`),
+  ]);
+});
+
+test("take_pending and take_deleted_chat with ids take only those", async () => {
+  const storage = memoryStorage();
+  const { served } = endpoint(storage);
+  const say = (body: string, clientId: string) =>
+    postUserMessage(storage.db, { place: { kind: "channel", id: FIRST_CHANNEL }, body, clientId, attachments: [] }, storage.now());
+  const first = say("One", "c1");
+  const later = say("Two", "c2");
+  expect((await value(served, "take_pending", { ids: [first.id] })).map((m: B.ChatMessage) => m.id)).toEqual([first.id]);
+  expect((await value(served, "peek_pending")).map((m: B.ChatMessage) => m.id)).toEqual([later.id]);
+  expect((await value(served, "take_pending")).map((m: B.ChatMessage) => m.id)).toEqual([later.id]);
+  deleteUserMessage(storage.db, first.id, storage.now());
+  deleteUserMessage(storage.db, later.id, storage.now());
+  expect((await value(served, "take_deleted_chat", { ids: [String(later.id)] })).map((d: { id: number }) => d.id)).toEqual([later.id]);
+  expect((await value(served, "peek_deleted_chat")).map((d: { id: number }) => d.id)).toEqual([first.id]);
+});
+
+test("update_thread sets the status line by version alone, announcing only a change", async () => {
+  const [storage, task] = storageWithTask();
+  const { served, chat } = endpoint(storage);
+  const created = await value(served, "create_thread", { title: "Deploy", task_id: task.id });
+  const waiting = await value(served, "update_thread", { id: created.id, awaiting: true, question: "Which path?" });
+  chat.length = 0;
+  const set = (status_line: string, status_version: number) =>
+    value(served, "update_thread", { id: created.id, status_line, status_source: "lane-1", status_version });
+  const working = await set("  Working\n now ", 3);
+  expect([working.statusLine, working.statusLineAt]).toEqual(["Working now", storage.now()]);
+  expect(working).toEqual({ ...waiting, statusLine: "Working now", statusLineAt: storage.now() });
+  expect(chat).toEqual(["changed"]);
+  expect((await set("Stale", 3)).statusLine).toBe("Working now");
+  expect(chat).toEqual(["changed"]);
+  const cleared = await set("", 4);
+  expect([cleared.statusLine, cleared.statusLineAt, cleared.awaitingQuestion]).toEqual([null, null, "Which path?"]);
+  expect((await set("Late", 3)).statusLine).toBeNull();
+  expect(chat).toEqual(["changed", "changed"]);
+  const missing = await call(served, "update_thread", { id: created.id, status_line: "Working" });
+  expect([missing.isError, missing.content[0].text]).toEqual([true, expect.stringContaining("status_source and status_version")]);
 });

@@ -1,0 +1,576 @@
+import { afterEach, expect, test } from "bun:test";
+import { once } from "node:events";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { LANE_CONVERSATION_OUTPUT_MAX, LANE_CONVERSATION_TEXT_MAX } from "../../../../../src/lib/lane-conversation.ts";
+import type { Timers } from "../src/runner/call.ts";
+import { OmoWatch, sessionStatusOf } from "../src/runner/omo-watch.ts";
+
+const id = "lane-session";
+const cleanups: (() => Promise<void>)[] = [];
+afterEach(async () => { for (const done of cleanups.splice(0).reverse()) await done(); });
+
+/** A terminal with a binary handshake. It accepts only observation of its own session. */
+const terminal = async (options: {
+  refuse?: boolean; legacy?: boolean; timers?: Timers; now?: () => number; state?: () => object | undefined; home?: string;
+} = {}) => {
+  const root = await mkdtemp(join(tmpdir(), "tui-"));
+  const dir = join(root, "rpc", "tui");
+  await mkdir(dir, { recursive: true });
+  const watch = new OmoWatch({ agentDir: root, timers: options.timers, now: options.now, home: options.home });
+  const stateReads: unknown[] = [];
+  cleanups.push(async () => { watch.close(); await rm(root, { recursive: true, force: true }); });
+  const listen = async (registry: boolean) => {
+    const path = join(registry ? root : dir, "t.sock");
+    const secret = Buffer.alloc(32, 0xff);
+    await writeFile(`${path}.secret`, secret, { mode: 0o600 });
+    if (registry) {
+      const entry = join(root, "rpc-host-daemon", "0123456789abcdef");
+      await mkdir(entry, { recursive: true });
+      await writeFile(join(entry, "endpoint.json"), JSON.stringify({ endpoint_kind: "tui", socket: path }));
+    }
+    const subscribed = Promise.withResolvers<Socket>();
+    const refused = Promise.withResolvers<void>();
+    const peers = new Set<Socket>();
+    const server = createServer((peer) => {
+      peers.add(peer);
+      peer.once("close", () => peers.delete(peer));
+      let pending = Buffer.alloc(0);
+      let authenticated = false;
+      peer.on("data", (chunk: Buffer) => {
+        pending = Buffer.concat([pending, chunk]);
+        if (!authenticated) {
+          if (pending.length < 32) return;
+          if (!pending.subarray(0, 32).equals(secret)) return peer.destroy();
+          if (options.refuse) { refused.resolve(); return peer.destroy(); }
+          authenticated = true;
+          pending = pending.subarray(32);
+        }
+        while (pending.includes(10)) {
+          const end = pending.indexOf(10);
+          const request = JSON.parse(pending.subarray(0, end).toString());
+          pending = pending.subarray(end + 1);
+          const reply = (data: object, success = true) =>
+            peer.write(JSON.stringify({ type: "response", id: request.id, command: request.type, success, data }) + "\n");
+          const sessions = [{ sessionId: id }];
+          if (request.type === "get_protocol_info") reply({ mode: "tui", capabilities: ["tui_observer"] });
+          else if (request.type === "list_sessions" && request.observe) reply({ sessions });
+          else if (request.type === "subscribe_sessions" && request.observe && request.sessions.ids[0] === id) {
+            if (options.legacy && Array.isArray(request.mirror)) { reply({}, false); continue; }
+            if (options.legacy ? request.mirror !== "all" : !Array.isArray(request.mirror)) return peer.destroy();
+            if (!options.legacy && !request.mirror.includes("agent_start")) return peer.destroy();
+            reply({ snapshot: sessions });
+            subscribed.resolve(peer);
+          } else if (request.type === "get_state" && options.state) {
+            stateReads.push(request);
+            const state = options.state();
+            if (!state) return peer.destroy();
+            reply(state);
+          } else return peer.destroy();
+        }
+      });
+    });
+    const ready = once(server, "listening");
+    server.listen(path);
+    await ready;
+    cleanups.push(async () => {
+      for (const peer of peers) peer.destroy();
+      if (server.listening) server.close();
+    });
+    return { server, subscribed: subscribed.promise, refused: refused.promise };
+  };
+  return { watch, listen, stateReads, ...await listen(false) };
+};
+
+const delta = (delta: string, type = "text_delta") => ({ type: "message_update", assistantMessageEvent: { type, delta } });
+const send = (peer: Socket, ...rows: object[]) =>
+  peer.write(rows.map((row) => JSON.stringify({ sessionId: id, ...row }) + "\n").join(""));
+
+test("the lane line follows the newest item and retains the last reply without exposing technical text", async () => {
+  const t = await terminal({ now: () => 42 });
+  const initial = await t.watch.wait(id);
+  if (!initial) throw new Error("subscription failed");
+  const peer = await t.subscribed;
+  let version = initial.version;
+  const next = async (row: object) => {
+    const held = t.watch.wait(id, version);
+    send(peer, row);
+    const snapshot = await held;
+    if (!snapshot) throw new Error("subscription lost");
+    version = snapshot.version;
+    return t.watch.activity(id);
+  };
+  const reply = (text: string) => next({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text }] } });
+  const tool = (toolName: string, args: object) => next({ type: "tool_execution_start", toolName, toolCallId: toolName, args });
+  expect(await next(delta("private", "thinking_start"))).toEqual({ doing: "thinking", at: 42 });
+  expect(await tool("read", { path: "README" })).toEqual({ doing: "reading", at: 42 });
+  expect(await tool("bash", { command: "whoami" })).toEqual({ doing: "running", at: 42 });
+  expect(await tool("eval", { summary: "Review the results", code: "private" }))
+    .toEqual({ doing: "running", text: "Review the results", at: 42 });
+  expect(await next(delta("First line\nChecking now.\n "))).toEqual({ doing: "writing", text: "Checking now.", at: 42 });
+  for (const line of ["Check /tmp/results", "git status", "Use `code`", "a.test", "Bearer abcdefghijk", "x".repeat(161) + " /dir"]) {
+    expect(await reply(`Earlier\n${line}`)).toEqual({ doing: "writing", at: 42 });
+  }
+  expect((await reply("😀".repeat(161)))?.text).toBe("😀".repeat(159) + "…");
+  const final = { doing: "writing", text: "Checks passed.", at: 42 };
+  expect(await reply("First\nChecks passed.\n\n")).toEqual(final);
+  expect(await next({ type: "turn_end" })).toEqual(final);
+  expect(await next({ type: "agent_end" })).toEqual(final);
+  const closed = once(peer, "close");
+  t.watch.release(id);
+  await closed;
+});
+
+test("activity follows overlapping tools ahead of thinking and writing, with only the current plain step", async () => {
+  const t = await terminal();
+  const initial = await t.watch.wait(id);
+  if (!initial) throw new Error("subscription failed");
+  expect(initial.activity).toBeUndefined();
+  const peer = await t.subscribed;
+  let version = initial.version;
+  const next = async (...rows: object[]) => {
+    const held = t.watch.wait(id, version);
+    send(peer, ...rows);
+    const snapshot = await held;
+    if (!snapshot) throw new Error("subscription lost");
+    version = snapshot.version;
+    return snapshot.activity;
+  };
+  const start = (toolName: string) => ({
+    type: "tool_execution_start", toolCallId: toolName, toolName, args: { command: "dori send private" },
+  });
+  const end = (toolCallId: string) => ({ type: "tool_execution_end", toolCallId, toolName: toolCallId });
+  const todo = (step: string, isError = false) => ({
+    ...end("todo"), isError, result: { content: [{ type: "text",
+      text: `Active phase 1/1 "Check" (1/2).\n  Check:\n    - [X] Finished\n    - [ ] ${step} (in progress)` }] },
+  });
+  expect(await next({ type: "agent_start" })).toEqual({ doing: "working", step: null });
+  expect(await next(delta("private"), delta("", "thinking_start"))).toEqual({ doing: "thinking", step: null });
+  expect(await next(start("read"))).toEqual({ doing: "reading", step: null });
+  expect(await next(start("bash"))).toEqual({ doing: "replying", step: null });
+  expect(await next(start("todo"))).toEqual({ doing: "replying", step: null });
+  expect(await next(todo("Check   results"))).toEqual({ doing: "replying", step: "Check results" });
+  expect(t.watch.activity(id)?.step).toBe("Check results");
+  expect(await next(todo("Wrong", true))).toEqual({ doing: "replying", step: "Check results" });
+  expect(await next(end("bash"))).toEqual({ doing: "reading", step: "Check results" });
+  expect(await next(end("read"))).toEqual({ doing: "thinking", step: "Check results" });
+  expect(await next(delta("", "thinking_end"))).toEqual({ doing: "writing", step: "Check results" });
+  expect(await next(todo("Read /private"))).toEqual({ doing: "writing", step: null });
+  expect(t.watch.activity(id)?.step).toBeUndefined();
+  expect(await next({ type: "message_end" })).toEqual({ doing: "working", step: null });
+  await next(todo("Final check"));
+  await next(start("write"));
+  expect(await next({ type: "agent_end" })).toBeUndefined();
+  expect(await next({ type: "agent_start" })).toEqual({ doing: "working", step: null });
+});
+
+test("a refused binary handshake leaves the reader without a version", async () => {
+  const t = await terminal({ refuse: true });
+  const result = t.watch.wait(id);
+  await t.refused;
+  expect(await result).toBeUndefined();
+});
+
+test("a mirrored burst wakes both readers together with only text and message_end clears it", async () => {
+  const t = await terminal({ now: () => 50_000 });
+  expect(await t.watch.wait("other")).toBeUndefined();
+  const initial = await t.watch.wait(id);
+  if (!initial) throw new Error("subscription failed");
+  const peer = await t.subscribed;
+  const first = t.watch.wait(id, initial.version);
+  const second = t.watch.wait(id, initial.version);
+  send(peer, delta("private", "thinking_delta"), delta("arguments", "toolcall_delta"),
+    { ...delta("foreign"), sessionId: "other" }, delta("hel"), delta("lo"));
+  // A thinking run whose start was missed starts at its first delta and wakes readers at once, with none of it.
+  const thinking = {
+    version: initial.version + 1, thinking: 0, failed: new Set<string>(), progress: new Map(),
+    activity: { doing: "thinking" as const, step: null },
+  };
+  expect(await Promise.all([first, second])).toEqual([thinking, thinking]);
+  // Text seen mid-turn says the agent works, though no agent_start was observed, and ends the thinking run.
+  const next = {
+    version: initial.version + 3, live: "hello", liveThought: 0, failed: new Set<string>(), progress: new Map(),
+    activity: { doing: "writing" as const, step: null },
+  };
+  expect(await t.watch.wait(id, thinking.version)).toEqual(next);
+  const end = t.watch.wait(id, next.version);
+  send(peer, { type: "message_end" });
+  expect(await end).toEqual({
+    version: next.version + 1, failed: new Set(), progress: new Map(), activity: { doing: "working", step: null },
+  });
+});
+
+test("a terminal refusing selective mirrors still filters records and caps partial text", async () => {
+  const t = await terminal({ legacy: true });
+  const initial = await t.watch.wait(id);
+  if (!initial) throw new Error("subscription failed");
+  const result = t.watch.wait(id, initial.version);
+  send(await t.subscribed, { type: "turn_start" }, delta("x".repeat(LANE_CONVERSATION_TEXT_MAX + 1)));
+  expect(await result).toEqual({ version: initial.version + 1, live: "x".repeat(LANE_CONVERSATION_TEXT_MAX), failed: new Set(),
+    progress: new Map(), activity: { doing: "writing", step: null } });
+});
+
+test("a held poll expires unchanged and the last reader's idle deadline closes the observer", async () => {
+  const alarms = new Map<unknown, number>();
+  const timers: Timers = { set: (fn, ms) => { alarms.set(fn, ms); return fn; }, clear: (key) => alarms.delete(key) };
+  const fire = (delay: number) => {
+    const alarm = [...alarms].find(([, ms]) => ms === delay)?.[0];
+    if (typeof alarm !== "function") throw new Error(`missing deadline ${delay}`);
+    alarms.delete(alarm);
+    alarm();
+  };
+  const t = await terminal({ timers });
+  const initial = await t.watch.wait(id);
+  if (!initial) throw new Error("subscription failed");
+  const held = t.watch.wait(id, initial.version);
+  fire(20_000);
+  expect(await held).toEqual(initial);
+  const closed = once(await t.subscribed, "close");
+  fire(60_000);
+  await closed;
+  expect(alarms.size).toBe(0);
+});
+
+test("on close the watcher finds a replacement through the registry and resumes the same counter", async () => {
+  const t = await terminal();
+  const initial = await t.watch.wait(id);
+  if (!initial) throw new Error("subscription failed");
+  const replacement = await t.listen(true);
+  const held = t.watch.wait(id, initial.version);
+  t.server.close();
+  (await t.subscribed).destroy();
+  const peer = await replacement.subscribed;
+  expect(await held).toEqual({ version: initial.version + 1, failed: new Set(), progress: new Map() });
+  let version = initial.version + 1;
+  for (const type of ["tool_execution_start", "tool_execution_end", "turn_end", "agent_end"]) {
+    const changed = t.watch.wait(id, version);
+    send(peer, { type });
+    expect(await changed).toEqual({ version: ++version, failed: new Set(), progress: new Map() });
+  }
+});
+
+test("a running call's output so far is kept per call, replaced by each update, and cleared when the call or agent ends", async () => {
+  const t = await terminal();
+  const initial = await t.watch.wait(id);
+  if (!initial) throw new Error("subscription failed");
+  const peer = await t.subscribed;
+  const update = (toolCallId: unknown, ...texts: string[]) => ({
+    type: "tool_execution_update", toolCallId, toolName: "bash", args: { command: "secret" },
+    partialResult: { content: [...texts.map((text) => ({ type: "text", text })), { type: "image" }], details: {} },
+  });
+  const long = "\u{1F600}" + "x".repeat(LANE_CONVERSATION_OUTPUT_MAX - 1);
+  const burst = t.watch.wait(id, initial.version);
+  send(peer, update("call-a", "one"), update("call-b", long), update("call-a", "one", "two"), update(7, "bad"),
+    update("call-c"));
+  const kept = await burst;
+  expect(kept).toEqual({
+    version: initial.version + 3, failed: new Set(),
+    progress: new Map([["call-b", "x".repeat(LANE_CONVERSATION_OUTPUT_MAX - 1)], ["call-a", "one\n\ntwo"]]),
+  });
+  if (!kept) throw new Error("subscription lost");
+  const ended = t.watch.wait(id, kept.version);
+  send(peer, { type: "tool_execution_end", toolCallId: "call-a", isError: false });
+  expect((await ended)?.progress).toEqual(new Map([["call-b", "x".repeat(LANE_CONVERSATION_OUTPUT_MAX - 1)]]));
+  const done = t.watch.wait(id, kept.version + 1);
+  send(peer, { type: "agent_end" });
+  expect((await done)?.progress).toEqual(new Map());
+});
+
+test("a thinking run is timed from its start until it, its message or the agent ends, and its deltas wake no one", async () => {
+  let clock = 50_000;
+  const t = await terminal({ now: () => clock });
+  const initial = await t.watch.wait(id);
+  if (!initial) throw new Error("subscription failed");
+  const peer = await t.subscribed;
+  const thinkingEvent = (type: string) => ({ type: "message_update", assistantMessageEvent: { type } });
+  const started = t.watch.wait(id, initial.version);
+  send(peer, thinkingEvent("thinking_start"));
+  const thinking = await started;
+  expect(thinking).toEqual({
+    version: initial.version + 1, failed: new Set(), progress: new Map(), thinking: 0,
+    activity: { doing: "thinking", step: null },
+  });
+  if (!thinking) throw new Error("subscription lost");
+  clock += 1_500;
+  expect((await t.watch.wait(id))?.thinking).toBe(1_500);
+  const ended = t.watch.wait(id, thinking.version);
+  send(peer, delta("secret thoughts", "thinking_delta"), thinkingEvent("thinking_end"));
+  const working = { activity: { doing: "working" as const, step: null } };
+  // How long it thought stays with its message once it no longer thinks.
+  expect(await ended).toEqual({
+    version: thinking.version + 1, failed: new Set(), progress: new Map(), liveThought: 1_500, ...working,
+  });
+  let version = thinking.version + 1;
+  for (const type of ["message_end", "turn_end", "agent_end"]) {
+    const start = t.watch.wait(id, version);
+    send(peer, thinkingEvent("thinking_start"));
+    // A second run of the same message counts on from the first; the end of a message starts the next at none.
+    expect((await start)?.thinking).toBe(type === "message_end" ? 1_500 : 0);
+    const end = t.watch.wait(id, ++version);
+    send(peer, { type });
+    // The agent works until its end; only agent_end leaves no activity.
+    expect(await end).toEqual({
+      version: ++version, failed: new Set(), progress: new Map(), ...(type === "agent_end" ? {} : working),
+    });
+  }
+  // An end with no run going changes nothing, so the next change is the turn's end alone.
+  const stray = t.watch.wait(id, version);
+  send(peer, thinkingEvent("thinking_end"), { type: "turn_end" });
+  expect((await stray)?.version).toBe(version + 1);
+});
+
+test("a message's thought stays with it as it is written, and its text is handed off from its end until a read holds it", async () => {
+  const alarms = new Map<unknown, number>();
+  const timers: Timers = { set: (fn, ms) => { alarms.set(fn, ms); return fn; }, clear: (key) => alarms.delete(key) };
+  const fire = (delay: number) => {
+    const alarm = [...alarms].find(([, ms]) => ms === delay)?.[0];
+    if (typeof alarm !== "function") throw new Error(`missing deadline ${delay}`);
+    alarms.delete(alarm);
+    alarm();
+  };
+  /** Yields to the event loop until an alarm of `delay` is set, as one is once the terminal's rows arrived. */
+  const armed = async (delay: number) => {
+    for (let turn = 0; ![...alarms.values()].includes(delay); turn++) {
+      if (turn === 1_000) throw new Error(`no deadline ${delay}`);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+  };
+  let clock = 10_000;
+  const t = await terminal({ timers, now: () => clock });
+  const initial = await t.watch.wait(id);
+  if (!initial) throw new Error("subscription failed");
+  const peer = await t.subscribed;
+  let version = initial.version;
+  const next = async (...rows: object[]) => {
+    const held = t.watch.wait(id, version);
+    send(peer, ...rows);
+    const snapshot = await held;
+    if (!snapshot) throw new Error("subscription lost");
+    version = snapshot.version;
+    return snapshot;
+  };
+  const thinkingEvent = (type: string) => ({ type: "message_update", assistantMessageEvent: { type } });
+
+  // Two runs of one message add up, and once it no longer thinks their sum stays with it.
+  await next(thinkingEvent("thinking_start"));
+  clock += 300;
+  expect(await next(thinkingEvent("thinking_end"))).toMatchObject({ liveThought: 300 });
+  await next(thinkingEvent("thinking_start"));
+  clock += 200;
+  expect((await t.watch.wait(id))?.thinking).toBe(500);
+  const thought = await next(thinkingEvent("thinking_end"));
+  expect(thought.liveThought).toBe(500);
+  expect(thought).not.toHaveProperty("thinking");
+
+  // It stays as the message's text is written, with no thinking going.
+  const writing = t.watch.wait(id, version);
+  send(peer, delta("The answer"));
+  await armed(500);
+  fire(500);
+  const written = await writing;
+  expect(written).toMatchObject({ live: "The answer", liveThought: 500, activity: { doing: "writing" } });
+  expect(written).not.toHaveProperty("thinking");
+  version = written!.version;
+
+  // Its end clears both and hands the message off, waking readers each second until a read holds it.
+  const end = await next({ type: "message_end" });
+  expect(end).not.toHaveProperty("live");
+  expect(end).not.toHaveProperty("liveThought");
+  expect(t.watch.ended(id)).toEqual({ seq: 1, text: "The answer", thought: 500 });
+  const pulse = t.watch.wait(id, end.version);
+  fire(1_000);
+  version = (await pulse)!.version;
+  expect(version).toBe(end.version + 1);
+  t.watch.settle(id, 2);
+  expect(t.watch.ended(id)?.seq).toBe(1);
+  t.watch.settle(id, 1);
+  expect(t.watch.ended(id)).toBeUndefined();
+  expect([...alarms.values()]).not.toContain(1_000);
+
+  // One no read held is let go after ten wakes, and a message that ended with no text hands nothing off.
+  await next(delta("Again"), { type: "message_end" });
+  expect(t.watch.ended(id)).toEqual({ seq: 2, text: "Again" });
+  for (let i = 0; i < 9; i++) fire(1_000);
+  expect(t.watch.ended(id)?.seq).toBe(2);
+  fire(1_000);
+  expect(t.watch.ended(id)).toBeUndefined();
+  version = (await t.watch.wait(id))!.version;
+  await next(thinkingEvent("thinking_start"));
+  await next(thinkingEvent("thinking_end"));
+  await next({ type: "message_end" });
+  expect(t.watch.ended(id)).toBeUndefined();
+
+  // The next message's start lets it go.
+  await next(delta("Third"), { type: "message_end" });
+  expect(t.watch.ended(id)?.text).toBe("Third");
+  await next(thinkingEvent("thinking_start"));
+  expect(t.watch.ended(id)).toBeUndefined();
+});
+
+/** A `get_state` answer as omo 5.1.129's TUI endpoint gives it, trimmed to the fields the status line reads and a few it does not. */
+const stateOf = (over: Record<string, unknown> = {}) => ({
+  sessionId: id, cwd: "/home/me/worktree/toodo", model: { id: "claude-opus-5-5", name: "Claude Opus 5.5", provider: "anthropic" },
+  thinkingLevel: "medium", contextUsage: { tokens: 147_036, contextWindow: 1_000_000, percent: 14.7036 },
+  usageTotals: { input: 28, output: 10_280, cost: 1.1119858 }, sessionFile: "/private/session.jsonl", permissionPreset: "full-access",
+  lifecycle: { state: "running", waitingOn: { children: 0, background: [], human: [] } },
+  ...over,
+});
+
+test("the status line is read on subscribing and after a lifecycle record, waking readers only when it changed", async () => {
+  let state: object | undefined = stateOf();
+  const t = await terminal({ state: () => state, home: "/home/me" });
+  const initial = await t.watch.wait(id);
+  if (!initial) throw new Error("subscription failed");
+  const first = initial.status ? initial : await t.watch.wait(id, initial.version);
+  expect(first?.status).toEqual({
+    cwd: "~/worktree/toodo", model: "Claude Opus 5.5", thinking: "medium", context: { percent: 14.7036, tokens: 147_036, window: 1_000_000 },
+    cost: 1.1119858, monitors: { count: 0, names: [] }, background: { count: 0, names: [] },
+  });
+  expect(t.stateReads[0]).toEqual({ id: "st", type: "get_state", observe: true });
+  if (!first) throw new Error("subscription lost");
+  const peer = await t.subscribed;
+  // The same line again wakes no one; the held read expires with what it had.
+  const reads = t.stateReads.length;
+  const unchanged = t.watch.wait(id, first.version, 300);
+  send(peer, { type: "session_lifecycle" });
+  expect(await unchanged).toEqual(first);
+  expect(t.stateReads.length).toBe(reads + 1);
+  // A monitor starts: the next read carries it under a new version.
+  state = stateOf({ lifecycle: { state: "waiting_background", waitingOn: { children: 0, human: [], background: [
+    { source: "terminal-monitors", activeCount: 1, items: [{ id: "mon_1", label: "ci watch" }] },
+  ] } } });
+  const changed = t.watch.wait(id, first.version);
+  send(peer, { type: "session_lifecycle" });
+  const next = await changed;
+  expect(next?.version).toBe(first.version + 1);
+  expect(next?.status?.monitors).toEqual({ count: 1, names: ["ci watch"] });
+  // A failed read and an answer for another session keep the last line.
+  for (const answer of [undefined, stateOf({ sessionId: "other", cwd: "/elsewhere" })]) {
+    state = answer;
+    const kept = t.watch.wait(id, next?.version, 300);
+    send(peer, { type: "session_lifecycle" });
+    expect((await kept)?.status).toEqual(next?.status);
+  }
+});
+
+test("the status line is read again every few seconds while subscribed, and not after the observer closed", async () => {
+  const alarms = new Map<unknown, number>();
+  const timers: Timers = { set: (fn, ms) => { alarms.set(fn, ms); return fn; }, clear: (key) => alarms.delete(key) };
+  let cost = 1;
+  const t = await terminal({ timers, state: () => stateOf({ usageTotals: { cost } }) });
+  const initial = await t.watch.wait(id);
+  if (!initial) throw new Error("subscription failed");
+  const pollOf = () => [...alarms].find(([, ms]) => ms === 3_000)?.[0];
+  const first = initial.status ? initial : await t.watch.wait(id, initial.version);
+  while (pollOf() === undefined) await new Promise((resolve) => setImmediate(resolve));
+  expect(first?.status?.cost).toBe(1);
+  cost = 2;
+  const changed = t.watch.wait(id, first?.version);
+  const poll = pollOf();
+  if (typeof poll !== "function") throw new Error("no status poll");
+  alarms.delete(poll);
+  poll();
+  expect((await changed)?.status?.cost).toBe(2);
+  while (pollOf() === undefined) await new Promise((resolve) => setImmediate(resolve));
+  t.watch.close();
+  expect(pollOf()).toBeUndefined();
+});
+
+test("sessionStatusOf counts monitors, other background work and subagents by omo's counts, and says what holds a goal", () => {
+  const waiting = (waitingOn: object, lifecycle: object = {}) => stateOf({ lifecycle: { state: "waiting_background", waitingOn, ...lifecycle } });
+  const status = sessionStatusOf(waiting({
+    children: 1, human: [],
+    childReports: [{ taskId: "t1", label: "explore the repo" }],
+    background: [
+      { source: "terminal-monitors", activeCount: 3, items: [{ id: "mon_1", label: "ci watch" }, { id: "mon_2" }], omittedItems: 1 },
+      { source: "terminal-background-sessions", activeCount: 1, items: [{ id: "bash_2", label: "sleep 900" }] },
+      { source: "goal-monitor", activeCount: 1 },
+    ],
+  }), "/home/me");
+  expect(status).toMatchObject({
+    monitors: { count: 3, names: ["ci watch"] }, background: { count: 2, names: ["sleep 900", "explore the repo"] }, goal: "active",
+  });
+  expect(sessionStatusOf(waiting({ background: [{ source: "goal-monitor", activeCount: 1 }], human: [{ kind: "goal_blocked" }] }), "/").goal)
+    .toBe("blocked");
+  expect(sessionStatusOf(waiting({ human: [{ kind: "goal_paused" }] }), "/").goal).toBe("paused");
+  expect(sessionStatusOf(stateOf({ lifecycle: { state: "done", completion: { kind: "goal" } } }), "/").goal).toBe("done");
+  expect(sessionStatusOf(stateOf({ lifecycle: { state: "done", completion: { kind: "run" } } }), "/").goal).toBeUndefined();
+  // A cwd outside the home stays whole, one that only shares its prefix too; fields of another shape are left out.
+  expect(sessionStatusOf(stateOf({ cwd: "/home/meow/x" }), "/home/me").cwd).toBe("/home/meow/x");
+  expect(sessionStatusOf(stateOf({ cwd: "/home/me" }), "/home/me/").cwd).toBe("~");
+  expect(sessionStatusOf({ sessionId: id, model: null, contextUsage: { tokens: "1" }, usageTotals: { cost: -1 }, lifecycle: 7 }, "/home/me"))
+    .toEqual({ monitors: { count: 0, names: [] }, background: { count: 0, names: [] } });
+});
+
+test("sessionStatusOf keeps an active goal through a running read only, and never invents one", () => {
+  const running = stateOf();
+  const parked = stateOf({ lifecycle: { state: "waiting_background", waitingOn: { children: 0, background: [], human: [] } } });
+  expect(sessionStatusOf(running, "/", "active").goal).toBe("active");
+  expect(sessionStatusOf(running, "/", undefined).goal).toBeUndefined();
+  for (const goal of ["blocked", "paused", "done"] as const) expect(sessionStatusOf(running, "/", goal).goal).toBeUndefined();
+  expect(sessionStatusOf(parked, "/", "active").goal).toBeUndefined();
+  const blocked = stateOf({ lifecycle: { state: "running", waitingOn: { human: [{ kind: "goal_blocked" }] } } });
+  expect(sessionStatusOf(blocked, "/", "active").goal).toBe("blocked");
+  const done = stateOf({ lifecycle: { state: "done", completion: { kind: "goal" } } });
+  expect(sessionStatusOf(done, "/", "active").goal).toBe("done");
+});
+
+test("a watched session keeps its active goal while a turn runs, and drops it once a parked read shows none", async () => {
+  const goalMonitor = { source: "goal-monitor", activeCount: 1 };
+  const lifecycle = { state: "waiting_background", waitingOn: { children: 0, human: [], background: [goalMonitor] } };
+  let state: object = stateOf({ lifecycle, usageTotals: { cost: 1 } });
+  const t = await terminal({ state: () => state });
+  const initial = await t.watch.wait(id);
+  if (!initial) throw new Error("subscription failed");
+  const first = initial.status ? initial : await t.watch.wait(id, initial.version);
+  expect(first?.status?.goal).toBe("active");
+  if (!first) throw new Error("subscription lost");
+  const peer = await t.subscribed;
+  // The goal's continuation turn runs: omo names no goal, but the cost moved so the line changes.
+  state = stateOf({ usageTotals: { cost: 2 } });
+  const running = t.watch.wait(id, first.version);
+  send(peer, { type: "session_lifecycle" });
+  const turn = await running;
+  expect(turn?.status).toMatchObject({ cost: 2, goal: "active" });
+  if (!turn) throw new Error("subscription lost");
+  // The session parks without a goal monitor: the goal is gone.
+  state = stateOf({
+    lifecycle: { state: "waiting_background", waitingOn: { children: 0, background: [], human: [] } },
+    usageTotals: { cost: 3 },
+  });
+  const parked = t.watch.wait(id, turn.version);
+  send(peer, { type: "session_lifecycle" });
+  const after = await parked;
+  expect(after?.status?.cost).toBe(3);
+  expect(after?.status?.goal).toBeUndefined();
+});
+
+test("a call that ended in an error is kept as failed from either row, and a successful or malformed one is not", async () => {
+  const t = await terminal();
+  const initial = await t.watch.wait(id);
+  if (!initial) throw new Error("subscription failed");
+  const peer = await t.subscribed;
+  const result = (message: object) => ({ type: "message_end", message: { role: "toolResult", ...message } });
+  const rows = [
+    { type: "tool_execution_end", toolCallId: "call-ran", isError: false },
+    result({ toolCallId: "call-read", isError: false }),
+    { type: "tool_execution_end", toolCallId: "call-bash", isError: true },
+    result({ toolCallId: "call-edit", isError: true }),
+    { type: "message_end", message: { role: "assistant", toolCallId: "call-said", isError: true } },
+    { type: "tool_execution_end", toolCallId: 7, isError: true },
+    { type: "tool_execution_start", toolCallId: "call-started", isError: true },
+  ];
+  let snapshot = initial;
+  for (const row of rows) {
+    const changed = t.watch.wait(id, snapshot.version);
+    send(peer, row);
+    const next = await changed;
+    if (!next) throw new Error("subscription lost");
+    expect(next.version).toBe(snapshot.version + 1);
+    snapshot = next;
+  }
+  expect(snapshot.failed).toEqual(new Set(["call-bash", "call-edit"]));
+});

@@ -4,10 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { DEFAULT_AUTOPILOT, type ToodoTask } from "../src/autopilot.ts";
-import { contractVersion, type Plan, planTask, snapshotGuidelines, taskRepo, validBranch } from "../src/autopilot-plan.ts";
-import { briefDeliverable } from "../src/launch.ts";
+import { contractVersion, type Plan, planTask, snapshotGuidelines, taskContract, taskRepo, validBranch } from "../src/autopilot-plan.ts";
 import type { RepoFacts } from "../src/repo-facts.ts";
-import { parseSignal } from "../src/signals.ts";
+import { doneSyntaxErrors, parseSignal } from "../src/signals.ts";
 import { ToodoClient, type ToodoFetch, type ToodoGuideline, ToodoUnreadable } from "../src/toodo-client.ts";
 
 const WS = 7;
@@ -18,8 +17,8 @@ const task = (id: number, over: Partial<ToodoTask> = {}): ToodoTask => ({
   wait: null, autopilot: true, dueDate: null, pausedAt: null, waitSetAt: null, ...over,
 });
 
-const rule: ToodoGuideline = { id: 2, workspaceId: WS, kind: "rule", body: "Write reports in Korean.", updatedAt: 100 };
-const memory: ToodoGuideline = { id: 1, workspaceId: WS, kind: "memory", body: "CI runs the typecheck only.", updatedAt: 90 };
+const rule: ToodoGuideline = { id: 2, workspaceId: WS, kind: "rule", effect: "unrated", body: "Write reports in Korean.", updatedAt: 100 };
+const memory: ToodoGuideline = { id: 1, workspaceId: WS, kind: "memory", effect: "unrated", body: "CI runs the typecheck only.", updatedAt: 90 };
 
 type Over = { tasks?: ToodoTask[]; guidelines?: ToodoGuideline[]; mergeBase?: string; workspaceRepository?: string | null; reportFile?: string; repoFacts?: RepoFacts };
 const plan = (t: ToodoTask, over: Over = {}): Plan => planTask({
@@ -118,7 +117,6 @@ test("a task with no repo anywhere runs repo-less: no branch, its report file as
     const { contract, brief } = ready(plan(task(1, { refs: ["owner:discord:c/m"] }), { workspaceRepository: ws, reportFile: REPORT }));
     expect(contract).toMatchObject({ repo: null, branch: null, base: "dev", done: `file "${REPORT}"` });
     expect(parseSignal(contract.done)).toEqual({ kind: "file", path: REPORT });
-    expect(briefDeliverable(brief)).toBe(true);
     expect(brief).toContain("DORI_LANE_OUT/report.md");
     expect(brief).not.toContain("PR을 연다");
   }
@@ -173,7 +171,7 @@ const facts = (over: Partial<RepoFacts> = {}): RepoFacts =>
 test("a feature base is allowed: the lane starts from it, opens its PR into it, and the owner merges it", () => {
   const { contract, brief } = ready(plan(task(1, { refs: ["repo:dubusoft/dori-mode", "base:feature/x"] }), { repoFacts: facts() }));
   expect(contract).toMatchObject({ base: "feature/x", branch: "autopilot/1" });
-  expect(brief).toContain("- 저장소 dubusoft/dori-mode. origin/feature/x에서 브랜치 autopilot/1를 만들어 feature/x 브랜치로 PR을 연다. PR 전에 origin/feature/x 위로 리베이스한다.");
+  expect(brief).toContain("- 저장소 dubusoft/dori-mode. 수정할 것이 있으면 origin/feature/x에서 브랜치 autopilot/1를 만들어 feature/x 브랜치로 PR을 연다. PR 전에 origin/feature/x 위로 리베이스한다. 수정할 것이 없으면 아래 not-adopted 또는 보고서 경로로 끝낸다.");
   expect(brief).toContain("- 이 태스크의 대상 브랜치는 feature/x다(base:feature/x). 푸터 규칙이 dev 브랜치를 말하면 이 레인에서는 feature/x 브랜치를 뜻한다. 슈퍼바이저는 dev 브랜치로 가는 PR만 머지하므로 이 PR은 오너가 머지한다: PR을 열고 done을 보고한다.");
   expect(brief).not.toContain("브랜치가 없어");
 });
@@ -205,7 +203,7 @@ test("without repo facts a feature base is allowed and main is refused", () => {
 test("a repo without the merge base runs on its default branch and the brief says so; base: must then name that branch", () => {
   const { contract, brief } = ready(plan(task(1), { repoFacts: facts({ hasMergeBase: false }) }));
   expect(contract).toMatchObject({ base: "main", ci: true });
-  expect(brief).toContain("- 저장소 dubusoft/dori-mode. origin/main에서 브랜치 autopilot/1를 만들어 main 브랜치로 PR을 연다. PR 전에 origin/main 위로 리베이스한다.");
+  expect(brief).toContain("- 저장소 dubusoft/dori-mode. 수정할 것이 있으면 origin/main에서 브랜치 autopilot/1를 만들어 main 브랜치로 PR을 연다. PR 전에 origin/main 위로 리베이스한다. 수정할 것이 없으면 아래 not-adopted 또는 보고서 경로로 끝낸다.");
   expect(brief).toContain("- 이 저장소에는 dev 브랜치가 없어 기본 브랜치(main)를 쓴다.");
   expect(brief).not.toContain("CI 워크플로");
   expect(reasons(plan(task(1, { refs: ["repo:dubusoft/dori-mode", "base:dev"] }), { repoFacts: facts({ hasMergeBase: false }) }))).toEqual(["base-not-allowed"]);
@@ -249,12 +247,24 @@ test("validBranch follows git's branch name rules", () => {
   for (const bad of ["", "-x", "a..b", "a b", "a~1", "x.lock", "x/", "/x", "a//b", "a/.b", "a@{1", "a:b", "x."]) expect(validBranch(bad)).toBe(false);
 });
 
+test("the snapshot and the brief leave out memories rated no_effect or harmful and keep helped ones", () => {
+  const helped: ToodoGuideline = { ...memory, id: 4, effect: "helped", body: "Helped memory." };
+  const noEffect: ToodoGuideline = { ...memory, id: 5, effect: "no_effect", body: "No-effect memory." };
+  const harmful: ToodoGuideline = { ...memory, id: 6, effect: "harmful", body: "Harmful memory." };
+  const { contract, brief } = ready(plan(task(1), { guidelines: [rule, memory, helped, noEffect, harmful] }));
+  expect(contract.guidelines.guidelines.map((g) => g.id)).toEqual([1, 2, 4]);
+  expect(brief).toContain("- Helped memory.");
+  expect(brief).not.toContain("No-effect memory.");
+  expect(brief).not.toContain("Harmful memory.");
+  expect(snapshotGuidelines(WS, [memory]).hash).not.toBe(snapshotGuidelines(WS, [{ ...memory, effect: "helped" }]).hash);
+});
+
 // Template brief
 
 test("the brief carries the title, description, criteria, dependencies, refs, guidelines and contract, without the lane footer", () => {
   const dep = task(5, { title: "prerequisite", status: "done", resolution: "merged" });
   const t = task(958, {
-    title: "Execution contract", dependsOn: [5], refs: ["owner:discord:c/m", "repo:dubusoft/dori-mode", "branch:feat/x", "issue:#12"],
+    title: "Execution contract", dependsOn: [5], refs: ["owner:discord:c/m", "repo:dubusoft/dori-mode", "branch:feat/x", "see:#12"],
     criteria: [{ text: "tests pass", kind: "manual" }, { text: "health", kind: "url", target: "https://x.test/health" }],
   });
   const { brief, contract } = ready(plan(t, { tasks: [dep, t] }));
@@ -272,7 +282,7 @@ test("the brief carries the title, description, criteria, dependencies, refs, gu
     "",
     "## 참조",
     "- owner:discord:c/m",
-    "- issue:#12",
+    "- see:#12",
     "",
     "## 워크스페이스 가이드라인",
     "규칙은 모두 따른다.",
@@ -284,7 +294,7 @@ test("the brief carries the title, description, criteria, dependencies, refs, gu
     "- CI runs the typecheck only.",
     "",
     "## 실행 계약",
-    "- 저장소 dubusoft/dori-mode. origin/dev에서 브랜치 feat/x를 만들어 dev 브랜치로 PR을 연다. PR 전에 origin/dev 위로 리베이스한다.",
+    "- 저장소 dubusoft/dori-mode. 수정할 것이 있으면 origin/dev에서 브랜치 feat/x를 만들어 dev 브랜치로 PR을 연다. PR 전에 origin/dev 위로 리베이스한다. 수정할 것이 없으면 아래 not-adopted 또는 보고서 경로로 끝낸다.",
     "- PR 없이 끝나는 일(보고서·조사 등)을 다 했으면 PR을 열지 않고 브랜치도 푸시하지 않는다. DORI_LANE_OUT/report.md에 완료 기준마다 기준 문구를 그대로 목록 항목이나 제목으로 쓰고 바로 뒤에 결과와 근거(링크, 파일, 확인한 내용)를 붙인 뒤 done을 보고한다. 그 파일이 있고 feat/x에서 연 PR이 없으면 레인은 Done의 PR 대신 그 보고서로 닫히고, 태스크는 근거가 있는 기준만 체크되어 모든 기준에 근거가 있을 때 완료(completed)된다. 근거가 없는 기준은 체크되지 않고 리드에게 남는다. 이때 not-adopted.md는 쓰지 않는다.",
     "- 조사 결과 수정할 것이 없거나 채택하지 않기로 했으면(not adopted) PR을 열지 않고 브랜치도 푸시하지 않는다. DORI_LANE_OUT/not-adopted.md에 결론과 근거(확인한 내용, 파일, 링크)를 쓰고 done을 보고한다. 그 파일이 있고 feat/x에서 연 PR이 없으면 레인은 Done의 PR 대신 그 결론으로 닫히고 태스크는 not_adopted로 마무리된다(report.md가 함께 있어도 not_adopted).",
     "- Done = pr dubusoft/dori-mode feat/x",
@@ -304,6 +314,18 @@ test("a task that needs its oracle gets the oracle bullet in its contract; a pla
   const plain = ready(plan(task(1)));
   expect(plain.contract.oracle).toBeUndefined();
   expect(plain.brief).not.toContain("기준 구현이 명세다");
+});
+
+test("a blog-post task gets the narrative bullet in its contract; a plain task does not", () => {
+  const { brief, contract } = ready(plan(task(1, { refs: [...task(1).refs, "blog:post"] })));
+  expect(contract.blog).toBe("blog:post ref");
+  const line = brief.split("\n").find((l) => l.startsWith("- 블로그 글은 오너가 실제로 겪은 일에서 쓴다"));
+  expect(line).toContain("겪은 일 -> 문제 -> 해결 -> 배운 점");
+  expect(line).toEndWith("(blog:post ref)");
+  expect(brief.indexOf(line!)).toBeLessThan(brief.indexOf("- Done = "));
+  const plain = ready(plan(task(1)));
+  expect(plain.contract.blog).toBeUndefined();
+  expect(plain.brief).not.toContain("겪은 일 -> 문제");
 });
 
 test("a brief without dependencies, other refs or guidelines leaves those sections out", () => {
@@ -347,9 +369,76 @@ test("workspaceRepository posts get_workspace with the id and returns its reposi
   expect(await bad.workspaceRepository(WS).catch((e: unknown) => e)).toBeInstanceOf(ToodoUnreadable);
 });
 
-test("a guideline of an unknown kind or a reply that is not a list is ToodoUnreadable", async () => {
-  for (const reply of [[{ ...rule, kind: "note" }], { error: "x" }]) {
+test("a guideline without an effect reads as unrated", async () => {
+  const { effect: _effect, ...old } = rule;
+  const client = new ToodoClient({ url: "http://toodo.test", tokenFile }, { fetch: async () => json(200, [old]) });
+  expect(await client.guidelines(WS)).toEqual([rule]);
+});
+
+test("a guideline of an unknown kind or effect or a reply that is not a list is ToodoUnreadable", async () => {
+  for (const reply of [[{ ...rule, kind: "note" }], [{ ...rule, effect: "great" }], { error: "x" }]) {
     const client = new ToodoClient({ url: "http://toodo.test", tokenFile }, { fetch: async () => json(200, reply) });
     expect(await client.guidelines(WS).catch((e: unknown) => e)).toBeInstanceOf(ToodoUnreadable);
+  }
+});
+
+// Task lanes (dori launch --task): the contract without the autopilot-only checks, and the policy from refs only
+const lanePlan = (t: ToodoTask, over: Over = {}, options: Omit<Parameters<typeof taskContract>[1], "autopilot"> = {}): Plan => taskContract({
+  task: t, tasks: new Map([[t.id, t]]), guidelines: [], config: { mergeBase: DEFAULT_AUTOPILOT.mergeBase },
+  workspaceRepository: over.workspaceRepository === undefined ? "dubusoft/dori-mode" : over.workspaceRepository, reportFile: REPORT,
+}, { autopilot: false, ...options });
+
+test("an issue: ref gives the lane its ghIssue and a Done that also closes the issue, a compound line validateLaunch accepts", () => {
+  const p = ready(lanePlan(task(61, { refs: ["issue:Dubusoft/dori-mode#12"] })));
+  expect(p.policy).toEqual({ ghIssue: "Dubusoft/dori-mode#12", requiredReport: false });
+  expect(p.contract.done).toBe("pr dubusoft/dori-mode task/61; closed Dubusoft/dori-mode#12");
+  expect(doneSyntaxErrors(p.contract.done)).toEqual([]);
+  // The autopilot keeps its single-signal Done; the issue is still its ghIssue.
+  const auto = ready(plan(task(61, { refs: ["owner:discord:c/m", "issue:Dubusoft/dori-mode#12"] })));
+  expect(auto.contract.done).toBe("pr dubusoft/dori-mode autopilot/61");
+  expect(auto.policy.ghIssue).toBe("Dubusoft/dori-mode#12");
+  // A malformed issue ref is a contract to fix, never a guess.
+  expect(reasons(lanePlan(task(61, { refs: ["issue:#12"] })))).toEqual(["ref-invalid"]);
+});
+
+test("the lane policy comes from refs only: a description declaring autoClose or a report changes nothing", () => {
+  const described = task(62, { description: "Goal.\n\n- autoClose: machine\n- deliverable: report\nissue: acme/app#3\n", refs: [] });
+  expect(ready(lanePlan(described)).policy).toEqual({ requiredReport: false });
+  const declared = task(62, { refs: ["autoClose:machine", "deliverable:report"] });
+  expect(ready(lanePlan(declared)).policy).toEqual({ autoClose: "machine", requiredReport: true });
+  expect(ready(lanePlan(task(62, { refs: ["autoClose:lead"] }))).policy).toEqual({ requiredReport: false });
+  expect(reasons(lanePlan(task(62, { refs: ["autoClose:sometimes"] })))).toEqual(["ref-invalid"]);
+  // A repo-less task always owes its report, and its Done is that report file.
+  const repoless = ready(lanePlan(task(63, { refs: [] }), { workspaceRepository: null }));
+  expect(repoless.policy.requiredReport).toBe(true);
+  expect(repoless.contract.done).toBe(`file ${JSON.stringify(REPORT)}`);
+});
+
+test("a task lane's flags and done: ref win over the derived contract, and autopilot-only checks do not apply", () => {
+  const t = task(64, { refs: ["done:merged dubusoft/dori-mode#9", "base:main", "approved:000000000000"] });
+  const p = ready(lanePlan(t));
+  expect(p.contract.done).toBe("merged dubusoft/dori-mode#9");
+  expect(p.contract.base).toBe("main");
+  expect(ready(lanePlan(t, {}, { done: "closed dubusoft/dori-mode#10", mode: "mass-ulw", model: "m/x", machine: "box" })).contract)
+    .toMatchObject({ done: "closed dubusoft/dori-mode#10", mode: "mass-ulw", modeReason: "--mode flag", model: "m/x", machine: "box" });
+  // The same task under autopilot: a deployment base and a stale approval go to review.
+  expect(reasons(plan(t))).toEqual(["base-not-allowed", "approval-stale"]);
+  expect(reasons(lanePlan(task(64, { refs: ["done:just do it"] })))).toEqual(["ref-invalid"]);
+});
+
+test("the brief carries the task's decision notes, and a new note leaves the contract version alone", () => {
+  const base = task(66);
+  const noted = task(66, { notes: [{ kind: "progress", body: "progress body" }, { kind: "decision", body: "Owner decision d1: pick A" }] });
+  const brief = ready(plan(noted)).brief;
+  expect(brief).toContain("## 결정\n- Owner decision d1: pick A");
+  expect(brief).not.toContain("progress body");
+  expect(ready(plan(base)).brief).not.toContain("## 결정");
+  expect(contractVersion(noted)).toBe(contractVersion(base));
+});
+
+test("the new contract refs are part of the contract version", () => {
+  const base = task(65, { refs: ["owner:discord:c/m"] });
+  for (const ref of ["issue:acme/app#1", "done:closed acme/app#1", "autoClose:machine", "deliverable:report"]) {
+    expect(contractVersion(task(65, { refs: [...base.refs, ref] }))).not.toBe(contractVersion(base));
   }
 });

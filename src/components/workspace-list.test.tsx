@@ -1,15 +1,16 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render as renderInto, screen, within } from "@testing-library/react";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { WorkspaceList, WorkspaceLoadError } from "@/components/workspace-list";
-import type { Task, TaskId, Workspace } from "@/lib/bindings";
+import type { ChatThread, Task, TaskId, Workspace } from "@/lib/bindings";
 import type { SupervisorLane, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 
 const mutation = { mutate: vi.fn(), isPending: false, isError: false };
 const query = <T,>(data: T) => ({ data, isPending: false, isError: false });
 let workspaces: Workspace[] = [];
 let tasks: Task[] = [];
+let threads: ChatThread[] = [];
 // Set, the workspaces fail to load with it, and loading them again calls `refetch`.
 let loadError: Error | null = null;
 const refetch = vi.fn();
@@ -19,6 +20,7 @@ vi.mock("@/lib/queries", async (importOriginal) => ({
   useWorkspaces: () =>
     loadError === null ? query(workspaces) : { data: undefined, isPending: false, isError: true, error: loadError, refetch },
   useTasks: () => query(tasks),
+  useChatThreads: () => query(threads),
   useCreateWorkspace: () => mutation,
   useDeleteWorkspace: () => mutation,
 }));
@@ -40,6 +42,7 @@ beforeAll(() => {
 beforeEach(() => {
   workspaces = [];
   tasks = [];
+  threads = [];
   snapshot = null;
   loadError = null;
   mutation.mutate.mockClear();
@@ -223,6 +226,112 @@ describe("Workspace list", () => {
     const paused = screen.getByRole("button", { name: "Show lane b" });
     expect(within(paused).getByText("Paused")).toBeInTheDocument();
     expect(within(paused).queryByRole("img", { name: "Working" })).toBeNull();
+  });
+
+  it("names a lane by its task's number and title, and a lane with no task by its key", () => {
+    workspaces = [{ id: 1, name: "toodo", description: null, repository: null, machine: "local", archivedAt: null }];
+    tasks = [{ id: 10, workspaceId: 1, title: "Show task titles in the navigation" }] as Task[];
+    const lane = (key: string, task: number | null): SupervisorLane => ({
+      key, status: "working", task, machine: "local", model: null, ageMin: 1, progress: null, screen: null,
+    });
+    snapshot = {
+      at: Date.now(),
+      status: [],
+      quota: null,
+      lanes: [lane("ap-10-1", 10), lane("solo", null)],
+      machines: [{ label: "local", state: "connected", version: null, sample: null }],
+    };
+    render(<WorkspaceList selectedId={null} onSelect={() => {}} onShowLane={() => {}} />);
+
+    expect(screen.getByRole("button", { name: "Show lane ap-10-1" })).toHaveTextContent("#10 Show task titles in the navigation");
+    const solo = screen.getByRole("button", { name: "Show lane solo" });
+    expect(solo).toHaveTextContent("solo");
+    expect(solo.querySelector("[data-lane-title]")).toBeNull();
+  });
+
+  it("flags a lane whose screen asks with the chat's decision mark in place of its dots or chip, until it no longer asks", () => {
+    workspaces = [{ id: 1, name: "toodo", description: null, repository: null, machine: "local", archivedAt: null }];
+    tasks = [{ id: 10, workspaceId: 1 }, { id: 11, workspaceId: 1 }] as Task[];
+    const lane = (key: string, task: number, status: SupervisorLane["status"]): SupervisorLane => ({
+      key, status, task, machine: "local", model: null, ageMin: 1, progress: null, screen: null,
+    });
+    const setLanes = (lanes: SupervisorLane[]) => {
+      snapshot = { at: Date.now(), status: [], quota: null, lanes, machines: [{ label: "local", state: "connected", version: null, sample: null }] };
+    };
+    setLanes([{ ...lane("a", 10, "working"), asking: true }, { ...lane("b", 11, "paused"), asking: true }]);
+    const { rerender } = render(<WorkspaceList selectedId={null} onSelect={() => {}} onShowLane={() => {}} />);
+
+    const row = (key: string) => screen.getByRole("button", { name: `Show lane ${key}` });
+    expect(within(row("a")).getByRole("img", { name: "Needs answer" })).toHaveAttribute("data-lane-answer");
+    expect(within(row("a")).queryByRole("img", { name: "Working" })).toBeNull();
+    expect(within(row("b")).getByRole("img", { name: "Needs answer" })).toBeInTheDocument();
+    expect(within(row("b")).queryByText("Paused")).toBeNull();
+
+    setLanes([lane("a", 10, "working"), lane("b", 11, "paused")]);
+    rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <WorkspaceList selectedId={null} onSelect={() => {}} onShowLane={() => {}} />
+      </QueryClientProvider>,
+    );
+    expect(within(row("a")).queryByRole("img", { name: "Needs answer" })).toBeNull();
+    expect(within(row("a")).getByRole("img", { name: "Working" })).toBeInTheDocument();
+    expect(within(row("b")).queryByRole("img", { name: "Needs answer" })).toBeNull();
+    expect(within(row("b")).getByText("Paused")).toBeInTheDocument();
+  });
+
+  it("flags the lane of a task whose thread waits on an answer, not a closed earlier lane of it, until it is answered", () => {
+    workspaces = [{ id: 1, name: "toodo", description: null, repository: null, machine: "local", archivedAt: null }];
+    tasks = [{ id: 10, workspaceId: 1 }] as Task[];
+    const lane = (key: string, status: SupervisorLane["status"]): SupervisorLane => ({
+      key, status, task: 10, machine: "local", model: null, ageMin: 1, progress: null, screen: null,
+    });
+    snapshot = {
+      at: Date.now(),
+      status: [],
+      quota: null,
+      lanes: [lane("ap-10-1", "closed"), lane("ap-10-2", "working")],
+      machines: [{ label: "local", state: "connected", version: null, sample: null }],
+    };
+    const thread = { id: 100, channelId: 1, title: "", taskId: 10, awaitingAt: 1000, lastMessageAt: null } as ChatThread;
+    threads = [thread];
+    const { rerender } = render(<WorkspaceList selectedId={null} onSelect={() => {}} onShowLane={() => {}} />);
+
+    const row = (key: string) => screen.getByRole("button", { name: `Show lane ${key}` });
+    expect(within(row("ap-10-2")).getByRole("img", { name: "Needs answer" })).toBeInTheDocument();
+    expect(within(row("ap-10-2")).queryByRole("img", { name: "Working" })).toBeNull();
+    expect(within(row("ap-10-1")).getByText("Closed")).toBeInTheDocument();
+    expect(within(row("ap-10-1")).queryByRole("img", { name: "Needs answer" })).toBeNull();
+
+    threads = [{ ...thread, awaitingAt: null }];
+    rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <WorkspaceList selectedId={null} onSelect={() => {}} onShowLane={() => {}} />
+      </QueryClientProvider>,
+    );
+    expect(within(row("ap-10-2")).queryByRole("img", { name: "Needs answer" })).toBeNull();
+    expect(within(row("ap-10-2")).getByRole("img", { name: "Working" })).toBeInTheDocument();
+  });
+
+  it("keeps a lane that waits on an answer listed, with its flag, under a folded machine", () => {
+    workspaces = [{ id: 1, name: "toodo", description: null, repository: null, machine: "local", archivedAt: null }];
+    tasks = [{ id: 10, workspaceId: 1 }, { id: 11, workspaceId: 1 }] as Task[];
+    const lane = (key: string, task: number, status: SupervisorLane["status"]): SupervisorLane => ({
+      key, status, task, machine: "local", model: null, ageMin: 1, progress: null, screen: null,
+    });
+    snapshot = {
+      at: Date.now(),
+      status: [],
+      quota: null,
+      lanes: [{ ...lane("a", 10, "paused"), asking: true }, lane("b", 11, "closed")],
+      machines: [{ label: "local", state: "connected", version: null, sample: null }],
+    };
+    localStorage.setItem("toodo-collapsed-machines", JSON.stringify(["local"]));
+    onTestFinished(() => localStorage.removeItem("toodo-collapsed-machines"));
+    render(<WorkspaceList selectedId={null} onSelect={() => {}} onShowLane={() => {}} />);
+
+    expect(screen.getByRole("button", { name: "Expand Local" })).toHaveAttribute("aria-expanded", "false");
+    expect(within(screen.getByRole("button", { name: "Show lane a" })).getByRole("img", { name: "Needs answer" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Show lane b" })).toBeNull();
   });
 
   it("marks the lane being viewed, by its key or by its task, as current and no other", () => {

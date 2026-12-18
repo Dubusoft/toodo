@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { buildTrace, loadTrace, traceText } from "../src/event-trace.ts";
 import { EVENT_LOG, take, takeOutput, takesDir } from "../src/inbox.ts";
 import { Supervisor } from "../src/supervise.ts";
-import { depsFor, fakeClock, newWorld, readJournal, withSqliteStore, withState } from "./fakes.ts";
+import { depsFor, fakeClock, leadTake, newWorld, readJournal, withSqliteStore, withState } from "./fakes.ts";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const done of cleanups.splice(0)) done(); });
@@ -58,7 +58,7 @@ test("a consumed take receipt records when and in which session the lead took ea
   await supervisor.flush();
   expect(buildTrace("toodo:chat:1", loadTrace(f.dir, "toodo:chat:1") ?? { delivered: false })?.open).toEqual(["taken"]);
   f.clock.at = T0 + 5_000;
-  take(f.dir, { maxBytes: 16_384, now: f.clock.now(), session: "sess-1" });
+  leadTake(f.dir, { maxBytes: 16_384, now: f.clock.now(), session: "sess-1" });
   await supervisor.reportTick();
   const trace = buildTrace("toodo:chat:1", loadTrace(f.dir, "toodo:chat:1") ?? { delivered: false });
   expect(trace).toEqual({

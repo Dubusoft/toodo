@@ -36,10 +36,11 @@ Control frames, used in this release:
 
 - Runner to supervisor: `enroll`, `hello {proto, gen, label, hostId, cmdAck, version?, inventory?, workspaces?, detected?, worktreeRoot?, browser?, nonce, dh}`,
   `auth.proof {sig}`, `runner.rotated {cmdId, runnerPubKey, sig}`, `heartbeat {outbox?: {unacked, oldestAgeMs}, cmdAck?}`,
+  `lane.activity {key, doing, text?, step?, at}` (negotiated below),
   `cmd.status.result {cmdId, state, detail?}`, `q.result {qid, ok, detail, result?}` (protocol 3, see [Queries](#queries)),
   `secret.get {rid, key, names, repo?}` and `secret.run {rid, key, op, repo?}` (protocol 6, see [Secrets](#secrets-over-the-link)),
   `toodo.read {rid, key, op, id?, query?}` (protocol 10, see [Toodo reads](#toodo-reads-over-the-link)).
-- Supervisor to runner: `enroll.ok`, `hello.challenge {nonce, dh, sig, keyFp}`, `hello.ok {proto, epoch, eventAck}`,
+- Supervisor to runner: `enroll.ok`, `hello.challenge {nonce, dh, sig, keyFp}`, `hello.ok {proto, epoch, eventAck, trackAsking?, trackActivity?}`,
   `hello.reject {code, detail}`, `rotate.ok`, `ack {eventAck}`, `cmd.status {cmdId}`, and the queries `q.panes`,
   `q.screen`, `q.process`, `q.stat`, `q.lane.inspect`, `q.machine.observe` (protocol 3), and `secret.value` and
   `secret.run.result {rid, ok, code?, detail?, sealed?: {n, c}}` (protocol 6), and `toodo.read.result` shaped like them
@@ -49,6 +50,19 @@ Control frames, used in this release:
 `hello` must be the first frame on a connection (after an `enroll` connection has closed). After the handshake
 (below) the hub applies its hello rules: `RUNNER_PROTO_MISMATCH` when the protocol version isn't accepted, then the
 fencing rules in [Fencing](#fencing).
+
+A runner advertising `lane-asking-v1` gets `trackAsking: true` in `hello.ok` from a supporting supervisor.
+It sends `lane.asking` as usual and clears the prompt with `lane.progress` (`askingCleared: true`).
+Without that opt-in it omits the field, even on replay. Older runners need a watched screen for `asking`.
+
+A runner advertising `lane-activity-v1` in `hello.features` sends `lane.activity` only after receiving
+`trackActivity: true` in that connection's `hello.ok`. This is a live control frame, never queued or journaled.
+Every two seconds it samples each owned working lane's conversation watch and sends only changed lines
+(also the current line on reconnect). `doing` is the chat activity kind, `at` the observation time in epoch
+milliseconds. `text` is the newest non-empty assistant line or a descriptive tool title, never thinking content
+or command arguments. `step` is the active to-do. Both are checked for technical text and secrets before being
+shortened to 160 characters. The last item survives turn end. The supervisor keeps only the current owner's
+line in memory, dropping it when the lane leaves working status.
 
 Runner events are defined for `lane.started`, `lane.state`, `lane.report`, `lane.asking`, `lane.progress`,
 `lane.ack`, `wait.result`, `job.result`, `guard.sample`, `guard.alert`, `guard.critical`, `heavy.state` and `cmd.result`. Today
@@ -77,7 +91,8 @@ Protocol 3 adds, all optional on existing frames:
 | `lane.adopt {key, pane, cwd?, mode, model}` | new command: take an existing pane as lane `key` |
 | `lane.pause` | `step` (`goal`, `stop` or `both`, default `both`) |
 | `lane.recover` | `session` (resume that agent session when relaunching) |
-| `lane.send` | `mode` (`verified` or `guarded`), `refuseWhileAsking` |
+| `lane.send` | `mode` (`verified` or `guarded`), `refuseWhileAsking`; `rpcOnly` since protocol 16 |
+| `lane.answer {key, question?, option?, text?}` | new command, only to a runner that announces `lane-prompt-answer-v1`: answer the prompt lane `key`'s screen shows with exactly one of `option` (0-based) or `text` (its own answer), only while the prompt there has the key `question` (ask-user.ts `questionKey`; absent: whatever prompt shows) |
 | `lane.notify {key, status, objection?: {at, reasons}, claim?: {at, evidence}}` | new command: the lane's status as the supervisor holds it |
 | `lane.git {key, op, root, path?, branch?, remote?}` | new command: `worktree-remove`, `branch-delete` or `remote-branch-delete` in `root`; later `fetch-branch`, `worktree-add`, `leftover-remove`, and `worktree-prune` (`git worktree prune` in `root`, after the closed-lane cleanup removed a worktree; a runner that predates it refuses the op and the sweep only warns). After a successful `worktree-add` the runner names the repo's omo memory in the new worktree: unless the repository tracks `.omo/omo.jsonc` (or the file is already there), it lists `/.omo/omo.jsonc` and `/.omo/omo.jsonc.bak.*` in the repository's shared `info/exclude` and writes `.omo/omo.jsonc` with `memory.agent` = `<owner>-<repo>` of `origin`, lowercased, adding `OMO_MEMORY_NAME <name> <path>` to `out`. No origin URL writes nothing; a repository whose `.gitignore` re-includes the file (`!.omo/omo.jsonc`, which beats `info/exclude`) gets no file either, since it would leave the worktree dirty; that and any other failure add `OMO_MEMORY_NAME_FAILED <path>: <why>` to `err` and the op still succeeds. The file is ignored, so the worktree stays clean for the closed-lane cleanup |
 
@@ -90,7 +105,8 @@ with `LANE_ATTACH_UNMANAGED`.
 A verified `cmd.result` carries `result` per command type: `lane.start` and `lane.recover` `{pane, tab, startup?:
 {verdict, detail}}` (plus `relaunched`, `resumed` for recover), `lane.adopt` `{pane, tab, tokenFile}`, `lane.stop` and
 `lane.close` `{closed: pane|none, gone}`, `lane.pause` `{goal?, working?, stopped?}`, `lane.resume` `{goal, execution?}` (`/goal resume`, then `/resume` when the pane shows omo's Esc-paused footer, then the turn read back: `running` or `held`),
-`lane.send` `{delivery, refusal?}`, `lane.notify` `{}`, `lane.attach` `{dir}`, `lane.git` `{code, out, err}` (each capped at 4 KiB),
+`lane.send` `{delivery, refusal?}` (omo lanes use `omo thread send --mode auto` in the lane's cwd, unchanged byte for byte and keyed by `cmdId` less its `:<attempt>` for retries. Acceptance means `delivered`; a missing session, error or timeout returns `{delivery: failed, refusal: "RUNNER_LANE_RPC_ONLY <key> not typed: <reason>"}`. Only a known non-omo command or `DORI_LANE_SEND_RPC=off` permits pane delivery; `rpcOnly` forbids even those exceptions), `lane.notify` `{}`, `lane.attach` `{dir}`, `lane.git` `{code, out, err}` (each capped at 4 KiB),
+`lane.answer` `{outcome, detail?}` (`answered`: the prompt's keys were pressed and it left the screen; `stale`: no prompt, or another one, shows, so nothing was pressed; `invalid`: the prompt cannot take the answer, or the lane is web-manual; `failed`: the pane refused the keys, or the prompt still shows after them),
 `lane.observe` `{status}`, `guard.kill` `{killed [{pid, lane?, comm, rssKb}]}`. A runner effect that only returns a
 detail sends no `result`.
 
@@ -109,7 +125,7 @@ all, and an answer whose connection has closed is dropped: the caller times out 
 | `q.process` | `{qid, pane}` | `{info?, error?}`: hc's process info |
 | `q.stat` | `{qid, paths}` | `{exists}`, one boolean per path |
 | `q.lane.inspect` | `{qid, key, cwd?, git?, roots?, branches?, done?, doneCwd?, session?, sessionsDir?}` | `{status, pane?, process?, cwd, cwdExists, git?, done?, session?}` |
-| `q.machine.observe` | `{qid, tools?}` | `{os, sampledAt, sample, panes, guard?, profiles?}`; with `tools`, also `tools {hc, omo}` (`null`: not installed), and `toolJobs: true` and `accounts` (the providers omo lists, each `{id, name, authType, configured, source, envName, accounts, blocked}`; `null` when omo cannot be asked) from a runner that carries out `tool.job` |
+| `q.machine.observe` | `{qid, tools?}` | `{os, sampledAt, sample, panes, guard?, profiles?}`; with `tools`, also `tools {hc, omo}` (`null`: not installed), and `toolJobs: true`, `windowsToolJobs: true` (it runs them on Windows too; a Windows runner without it refuses them) and `accounts` (the providers omo lists, each `{id, name, authType, configured, source, envName, accounts, blocked}`; `null` when omo cannot be asked) from a runner that carries out `tool.job` |
 | `q.lane.dag` | `{qid, key}` | `{dag?}`: lane `key`'s workflow runs as its DAG bridge last wrote them (`~/.cache/dori/lane-dag/<key>.json`, `src/lane-dag.ts`), since protocol 14; absent when the lane has no readable file |
 | `q.tool.job` | `{qid, job}` | `{state: running\|succeeded\|failed\|cancelled, log, signIn, exitCode, version}` of tool job `job` |
 
@@ -410,8 +426,8 @@ answers `cmd.result failed RUNNER_CMD_UNSUPPORTED <type>`. Under `jobs: deny` bo
   sign-in waits on (`null` for an install), `version` the tool's version once it ended. `tool.answer {job, value}`
   passes the owner's answer (the code or address the sign-in page gave back, a choice, or an API key) to omo; its detail never carries
   the value, and the runner records no command body. A `tool.job` for a job the runner already holds answers it again. Jobs are kept in memory (the
-  last ten), so a restarted runner answers `no tool job` and the supervisor ends it failed. A runner on Windows refuses
-  it; one older than it refuses it `RUNNER_CMD_REJECTED unknown-type`, and reports no `toolJobs` (or, before the provider
+  last ten), so a restarted runner answers `no tool job` and the supervisor ends it failed. On Windows the installers
+  are install.ps1 under Windows PowerShell; a Windows runner that reports no `windowsToolJobs` refuses it. One older than it refuses it `RUNNER_CMD_REJECTED unknown-type`, and reports no `toolJobs` (or, before the provider
   list, no `accounts`; a runner that signed in only Claude and Codex reported `logins`) in `q.machine.observe`, so no
   protocol bump is needed: the supervisor starts a sign-in only on a runner that reports `accounts`. `tool.cancel` stops
   a running job.
@@ -884,9 +900,53 @@ in the schema and bump `PROTO`. The hub accepts runners at its own protocol vers
 so a supervisor can be upgraded before its runners. An older runner never sends the new field, and code reading it
 must handle its absence. On disk, new hub columns are added with `ALTER TABLE` and read back as optional.
 
-The current protocol is 14, so a supervisor accepts runners at 14 and 13 (`checkProto`). Any other runner is refused at
-hello with `RUNNER_PROTO_MISMATCH`: one at 12 or below as too old (`dori runner update` upgrades it), one at 15 or
-above as newer than the supervisor. Protocol 14 adds `q.lane.dag`; the supervisor shows a proto 13 runner's lanes
+The current protocol is 16, so a supervisor accepts runners at 16 and 15 (`checkProto`). Any other runner is refused at
+hello with `RUNNER_PROTO_MISMATCH`: one at 14 or below as too old (`dori runner update` upgrades it), one at 17 or
+above as newer than the supervisor. Protocol 16 adds `rpcOnly` to `lane.send`: the text goes over omo's thread RPC or
+not at all, never typed into the pane (a working lane's freshness nudge). A protocol 15 runner would drop the field and
+type the text, so the supervisor never sends it one (`RUNNER_OUTDATED` from the call, see `NUDGE_RPC_PROTO`) and its
+working lanes get no nudge until it is upgraded. Protocol 15 added the `reply` report kind and the optional `replyTo` and `token` of
+`lane.report` (a lane's linked answer to an owner question), the hello's optional `features`, and `conversation` on
+`lane.start` and `lane.recover`. A runner announces `lane-answer-v1` in `features`; the supervisor reads it from the live
+connection only, and gives a lane the conversation mode of `references/messaging.md` (Lane conversation) only while its
+runner announces it, so a runner without it never sees the new fields. The lane conversation reads
+(`q.lane.conversation`, `runner/omo-read.ts`) grow the same way, by feature rather than protocol: a runner announces
+`lane-conversation-v1` when it answers the query at all (a closed lane's too, from its omo session file on disk, at
+once and without streaming), `lane-conversation-stream-v1` when it accepts `after` and holds
+the answer until the session changes, `lane-conversation-tool-status-v1` when it accepts `toolStatus` and then marks a
+tool entry `failed`, `lane-conversation-tool-title-v1` when it accepts `toolTitle` and then gives a tool entry its
+call's one-line `title` (an eval step's summary, a command, a path relative to the lane's cwd; no other argument), and
+`lane-conversation-tool-progress-v1` when it accepts `toolProgress` and then gives a tool entry still waiting for its
+result the newest `LANE_CONVERSATION_OUTPUT_MAX` characters its call has written so far (`progress`, from the omo
+session's `tool_execution_update` rows), `lane-conversation-entry-time-v1` when it accepts `entryTime` and then gives
+each entry it placed in the session's file the time the file recorded its message (`at`),
+`lane-conversation-status-v1` when it accepts `sessionStatus` and then gives a streaming read the omo session's status
+line (`status`: its cwd with the home as `~`, model name and thinking level, context usage, cost so far, monitors and
+other background work with their counts and names, and whether a goal holds it: omo names none while a turn runs,
+so a running read keeps a goal the last read showed active), read with a read-only
+`get_state {observe: true}` on a connection of its own to the session's control endpoint every few seconds and right
+after a record that may change it, never from the screen, and
+`lane-conversation-thinking-time-v1` when it accepts `thinkingTime` and then gives each assistant message that thought
+a `thinking` entry before its text and tool calls with how long its thinking blocks took (`ms`, their summed
+`endedAt - startedAt`), and a streaming read, while the omo session thinks now (between the `thinking_start` and
+`thinking_end` of its `message_update` rows), how long it has been thinking (`thinking`); what it thought never leaves
+the runner. The supervisor asks `toolTitle`, `entryTime`, and `thinkingTime` on every read and `toolStatus`,
+`toolProgress`, and `sessionStatus` on a streaming one, and the hub strips each field for a live connection that did not announce its
+feature, as an older runner's schema refuses it. A runner announces `lane-conversation-older-v1` when it accepts
+`olderPages` and then gives a window the byte offset in the session's JSONL file where its oldest message starts while
+older entries exist there (`older`), and accepts `before` (never with `after`) and then answers at once, from that file
+alone, the page of entries before that offset with the next page's `older`; such a runner also answers a session too
+long for omo's live read (`message_too_large`) from the file. The supervisor asks `olderPages` of such a connection on
+every read and refuses to send `before` to any other, as an older runner would answer the newest window instead.
+The query `q.lane.dir {key, path}` grows the same way: a runner announces `lane-dir-v1` when it lists folder `path`
+("" for the folder itself) of lane `key`'s working folder for the web app's `@` mention, without hidden entries and what
+git ignores there, refusing a path that leaves the working folder (`RUNNER_LANE_DIR_NOT_FOUND`, through a link too) or
+is no folder path (`RUNNER_LANE_DIR_INVALID`). The supervisor refuses to send it to a live connection that did not
+announce it (`RUNNER_UNAVAILABLE outdated`), and the listing is then `unsupported`.
+The command `lane.answer` grows the same way: a runner announces `lane-prompt-answer-v1` when it takes it, and the
+supervisor refuses to send it to a live connection that did not (`RUNNER_UNAVAILABLE outdated` from the call), since an
+older runner would refuse it `RUNNER_CMD_REJECTED unknown-type`; the owner's answer from the web app is then
+`unsupported`. Protocol 14 added `q.lane.dag`; the supervisor shows a proto 13 runner's lanes
 without their workflow graphs (`RUNNER_UNAVAILABLE outdated` from the call, see `LANE_DAG_PROTO`). Protocol 13 added
 the web-manual lane (`lane.start` `webManual`, `q.lane.web-terminal`); a current runner attests `q.lane.web-terminal` for any lane it started (the owner's takeover of a lane), while an older one refuses every lane that is not web-manual, so its lanes cannot be taken over. Protocol 12 added the `styled` source of `q.screen`; the supervisor asks a proto 11
 runner for the plain `recent` screen instead (`RUNNER_UNAVAILABLE outdated` from the call, see `STYLED_SCREEN_PROTO`),
@@ -894,10 +954,10 @@ since that runner would drop the query unanswered. Protocol 11 added `cmdAck` to
 `lanes.closed` / `lanes.closed.result` (the cleanup sweep's closed lanes). Protocol 8 added `secret.put` (since
 removed; the protocol number stays).
 
-**Upgrade the supervisor before its runners**: a proto 13 runner still connects to a proto 14 supervisor, but a proto 14
-runner is refused by a proto 13 supervisor (`RUNNER_PROTO_MISMATCH`, newer than the supervisor). Bring every runner
-to the supervisor's version before the next bump: a supervisor at protocol 15 would accept 15 and 14 and refuse a
-runner still at 13.
+**Upgrade the supervisor before its runners**: a proto 15 runner still connects to a proto 16 supervisor, but a proto 16
+runner is refused by a proto 15 supervisor (`RUNNER_PROTO_MISMATCH`, newer than the supervisor). Bring every runner
+to the supervisor's version before the next bump: a supervisor at protocol 17 would accept 17 and 16 and refuse a
+runner still at 15.
 
 Historical note (runners below protocol 8 can no longer connect): protocol 3 added the queries, the `cmd.result`
 `result` and the other protocol 3 fields above, and the runner's `state.sqlite` gained the nullable
@@ -1070,6 +1130,14 @@ associated data, so a box moved to another frame, rid, runner or direction fails
 normal `mac`. Both sides send secret frames only on an authenticated link whose peer announced protocol >= 6; the
 supervisor must therefore be upgraded before runners, and an older runner is never sent a value.
 
+Every runner, local or remote, keeps a value-free audit trail of lane secret use in `<runnerDir>/logs/secret-audit.jsonl`
+(mode 0600): one JSON line per well-formed lane socket `secret` or `secret-run` request, allowed or refused, with `at`
+(ISO-8601 UTC), `lane`, `verb` (`exec` for `dori secret exec`, `grant` for `dori secret names|env`, `run` for
+`dori secret run <op>` and `dori host <op>`), `target` (the exec program's basename or the op), `allowed`, `code` (the
+refusal code replied), `names` (the secret names granted) and `exitCode` (an allowed run). It never holds a value or a
+command's output. Past 1 MiB the file moves to `secret-audit.jsonl.1`, replacing the older one; a failed write logs
+`RUNNER_SECRET_AUDIT_FAILED` and the request goes on.
+
 ### Toodo reads over the link
 
 Protocol 10. A lane reads Toodo read-only with `dori toodo get [<id>] | search <query> | guidelines` (lane socket
@@ -1078,8 +1146,8 @@ reads there itself and a remote runner sends `toodo.read {rid, key, op, id?, que
 and lane ownership (not `allowUnsandboxed`: no secret is handed out) and answers `toodo.read.result`, shaped like
 `secret.value`, whose sealed box opens to `{text, truncated}`. Both sides check `op` again: only `get`, `search` and
 `guidelines` exist, each mapped to toodo-server's read commands (`get_task`, `list_tasks`, `list_task_relations`,
-`list_guidelines`), so no lane request can reach a Toodo write. The scope is the lane's task (autopilot key
-`ap-<task>-<n>`): that task, the tasks it depends on or is related to, the tasks of its workspace and that workspace's
+`list_guidelines`), so no lane request can reach a Toodo write. The scope is the lane's recorded task (its registry
+`task`, else `parentTask`): that task, the tasks it depends on or is related to, the tasks of its workspace and that workspace's
 guidelines. Anything else is refused with `TOODO_LANE_OUT_OF_SCOPE`; a lane without a task gets `TOODO_LANE_NO_TASK`.
 The text goes through `redactSecrets` and is cut at 256 KiB. A runner whose supervisor is below protocol 10 answers
 `RUNNER_SECRET_OUTDATED`.
@@ -1114,3 +1182,14 @@ outage; the archive's worktree cleanup runs right after the local runner's hello
 3. It stops the runner's service: the systemd unit on Linux, or on macOS the launchd agent (disabled and booted out).
 
 The lanes keep running. A step that fails is reported, and the later steps still run.
+
+## Lanes on other machines
+
+- **Other machine**: `dori launch --machine <label-or-id>` (or `dori adopt --machine`) puts a lane on a machine with an enrolled runner; launch writes its brief to that machine's temp directory through the pane's shell (POSIX or PowerShell; `cmd.exe` is refused), keeps the remote directory as `remoteCwd`, and runs `command` Done signals locally in `leadCwd`. A remote lane reports through its machine's runner with `~/.toodo/runner/bin/dori report`, so its done claim (`LANE_DONE_CLAIMED`, the same 5-minute window and live re-check), blocker and question (`LANE_REPORT`) arrive as for a local lane. You can still check its signals and `dori close` it yourself.
+Remote worktree checks are explicitly skipped, not run locally.
+- **Windows runner**: `dori runner install` also works on Windows 10 1809+/Server 2019+ x64 over OpenSSH. It's a logon task, so the worker needs a logged-on user (auto-logon if it's always on). Windows has no lane sandbox: lanes there run unsandboxed by design, each launch says `SANDBOX_SKIPPED` (with a sandbox notice), and `dori doctor` and `dori status` show it. Lanes there report with `%USERPROFILE%\.toodo\runner\bin\dori.ps1` from PowerShell (`dori.cmd` in cmd.exe, `bin/dori` in Git Bash). `cmd.exe` panes can't host lanes, PowerShell 5.1 refuses argv with double quotes, stop is a hard kill, and ARM64, WSL and UNC paths aren't supported. A Windows machine without a runner isn't guarded.
+Lanes there run in hc terminals under Windows PowerShell; the runner installs hc (x64) and starts its core itself. See `references/runner-protocol.md`.
+- **hc runner**: `dori runner install <target> --hc` installs a Linux or macOS worker's runner through this host's hc instead of ssh: it adds the machine to hc under the runner's label (`hc machine add --install`, which copies hc there), writes the bundle and the lane-sandbox wrapper with `hc file write`, and runs the runner in the kept hc terminal `<label>/dori-runner` instead of a systemd unit or launchd agent (one an earlier ssh install left is removed).
+A runner installed over hc is upgraded (`dori runner upgrade`) and reinstalled the same way without `--hc` (each install records its transport in `runner-transports.json`; a runner installed before that counts as hc when hc already knows its label); every other worker keeps the ssh install and its service unit. An ssh install or upgrade (Linux, macOS or Windows) also adds the host to this host's hc under the runner's label so the web live view attaches over hc; if that fails, the live view reads the runner's screen. A kept terminal becomes a shell when its host reboots, so run `dori runner install --machine <label>` again after a reboot.
+- **Runner machine**: on a worker whose `runners.mode` is `authoritative`, `dori launch --machine <label> --cwd <dir>` (without `--cwd`: the lane's own `~/.toodo/runner/lanes/<key>` on that runner) starts the lane through that machine's runner instead (`LAUNCHED <key> runner=<label>`; the pane follows once the runner starts it). Such a lane reports with `~/.toodo/runner/bin/dori report <key> ...` like a local lane with `dori report`, so its done claim, blocker and question arrive as for a local lane.
+If its runner is unusable, `dori runner evacuate <label>` imports what the runner had not sent yet, tells its lanes their reports fail until the runner is back, and stops it; the lanes keep running.

@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 
+import { blogCheck } from "./autopilot-blog.ts";
 import { oracleCheck } from "./autopilot-oracle.ts";
 import { isRecord } from "./guards.ts";
 import { LAUNCH_ACTION, OPEN_STATES, type Operation, type OperationStore, REARM_ACTION, settleOperation } from "./operations.ts";
 import { redactSecrets } from "./redact.ts";
+import type { Wait } from "./waits.ts";
 import { QUOTA_PROVIDER_IDS } from "./quota-providers.ts";
 
 /**
@@ -17,7 +19,8 @@ import { QUOTA_PROVIDER_IDS } from "./quota-providers.ts";
  * - launch attempt (written by `dori autopilot launch`): lane `toodo:<taskId>`, action `autopilot-launch`, target
  *   `<attempt number>`, data `{ laneKey, machine?, fingerprint }` (fingerprint: taskFingerprint of the task as reserved;
  *   absent on rows written before it was recorded); planned while reserved, then verified, failed or ambiguous. When its lane
- *   closes, settleLaneOutcome adds `outcome` to the data: `done` (state verified) or `failed` (state failed). After the
+ *   closes, settleLaneOutcome adds `outcome` to the data: `done` (state verified) or `failed` (state failed), with
+ *   `followUp: "due"` (the unfinished-task reminder may still name it; markFollowedUp sets `sent` once it did). After the
  *   close the supervisor's Toodo follow-up adds `toodo` (markLaneToodo): what it recorded on the task, written once.
  * - re-arm (written by `dori autopilot rearm` on the owner's word): lane `toodo:<taskId>`, action `autopilot-rearm`,
  *   target `<the highest attempt number it covers>`, state verified, data `{ note? }`. Attempts it covers no longer refuse
@@ -32,6 +35,75 @@ import { QUOTA_PROVIDER_IDS } from "./quota-providers.ts";
 export { LAUNCH_ACTION, REARM_ACTION };
 /** A task ref naming the owner's word that marked it, e.g. `owner:discord:<channel>/<message>`. */
 export const OWNER_REF = /^owner:\S+$/;
+
+/**
+ * Where a checkable owner ref points: a Toodo chat message (that must be in `channel` or `thread` when the form names one),
+ * a thread that must hold at least one owner message, or `invalid` for a value starting with `toodo` in no known form.
+ * The same grammar warns when the task is written: server/src/mcp/tools/autopilot-contract.ts.
+ */
+export type OwnerRefTarget =
+  | { readonly kind: "message"; readonly message: number; readonly channel?: number; readonly thread?: number }
+  | { readonly kind: "thread"; readonly thread: number }
+  | { readonly kind: "invalid" };
+
+const ID = "([1-9]\\d*)";
+const OWNER_REF_FORMS: readonly { readonly pattern: RegExp; readonly target: (ids: number[]) => OwnerRefTarget }[] = [
+  { pattern: new RegExp(`^toodo:channel/${ID}/${ID}$`), target: ([channel, message]) => ({ kind: "message", message: message!, channel: channel! }) },
+  { pattern: new RegExp(`^toodo:thread/${ID}/${ID}$`), target: ([thread, message]) => ({ kind: "message", message: message!, thread: thread! }) },
+  { pattern: new RegExp(`^toodo[:/]${ID}$`), target: ([message]) => ({ kind: "message", message: message! }) },
+  { pattern: new RegExp(`^toodo:thread/${ID}$`), target: ([thread]) => ({ kind: "thread", thread: thread! }) },
+];
+
+/**
+ * The target of an owner ref whose value (after `owner:`) is `toodo` or starts with `toodo:` or `toodo/`; undefined for
+ * any other ref, which cannot be checked (e.g. `owner:discord:<channel>/<message>`) and counts as present as it is.
+ */
+export const ownerRefTarget = (ref: string): OwnerRefTarget | undefined => {
+  if (!OWNER_REF.test(ref)) return undefined;
+  const value = ref.slice("owner:".length);
+  if (value !== "toodo" && !value.startsWith("toodo:") && !value.startsWith("toodo/")) return undefined;
+  for (const form of OWNER_REF_FORMS) {
+    const ids = form.pattern.exec(value)?.slice(1).map(Number);
+    if (ids?.every(Number.isSafeInteger)) return form.target(ids);
+  }
+  return { kind: "invalid" };
+};
+
+/** The why of a checkable owner ref in no known form. */
+export const OWNER_REF_INVALID = "not a Toodo chat message ref";
+
+/** A Toodo chat message as an owner ref check reads it (toodo's `get_chat_message`). */
+export type OwnerRefMessage = { readonly id: number; readonly channelId: number; readonly threadId: number | null; readonly author: string };
+
+/**
+ * Why `message` (null: toodo has no such message) does not check out for a message target, else undefined: it must be
+ * written by the owner (author `user`) and lie in the channel or thread the ref names.
+ */
+export const ownerMessageWhy = (target: Extract<OwnerRefTarget, { kind: "message" }>, message: OwnerRefMessage | null): string | undefined => {
+  const id = target.message;
+  if (message === null) return `message ${id} does not exist`;
+  if (message.author !== "user") return `message ${id} is from the ${message.author}, not the owner`;
+  if (target.channel !== undefined && message.channelId !== target.channel) return `message ${id} is not in channel ${target.channel}`;
+  if (target.thread !== undefined && message.threadId !== target.thread) return `message ${id} is not in thread ${target.thread}`;
+  return undefined;
+};
+
+/**
+ * Whether a task's owner word is unverified: it has owner refs and every one of them is checkable and failed (in
+ * `failures`, ref -> why). One ref that checks out, or one that cannot be checked, is enough.
+ */
+export const ownerWordUnverified = (refs: readonly string[], failures: ReadonlyMap<string, string>): boolean => {
+  const owner = refs.filter((ref) => OWNER_REF.test(ref));
+  return owner.length > 0 && owner.every((ref) => failures.has(ref));
+};
+
+/** Each failed owner ref of `refs` as `<ref> (<why>)`. */
+export const ownerRefFailureText = (refs: readonly string[], failures: ReadonlyMap<string, string>): string[] =>
+  refs.filter((ref) => failures.has(ref)).map((ref) => `${ref} (${failures.get(ref)})`);
+
+/** What the lead does about `owner-ref-unverified`. */
+export const OWNER_REF_UNVERIFIED_FIX =
+  "point the owner: ref at the owner's message with update_task, e.g. owner:toodo:channel/1/42 for the line `INBOUND toodo:channel/1 42 owner ...`";
 
 /** The toodo-server task fields the predicate reads (camelCase, as `list_tasks` / `get_task` return them). */
 export type ToodoTask = {
@@ -54,6 +126,10 @@ export type ToodoTask = {
   readonly pausedAt: number | null;
   /** Seconds: when a wait was last set on the task (the progress note toodo records with `wait_task`); null when never. */
   readonly waitSetAt: number | null;
+  /** Seconds: the latest completion (`milestones.completedAt`), unless the task was reopened after it; absent when none. */
+  readonly completedAt?: number;
+  /** The task's notes, oldest first; absent when it has none. The lane brief carries the `decision` ones. */
+  readonly notes?: readonly { readonly kind: string; readonly body: string }[];
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -284,7 +360,9 @@ export const settledDoneOutcome = (store: OperationStore, laneKey: string): stri
 export const settleLaneOutcome = (store: OperationStore, now: number, laneKey: string, failed?: string): string | undefined => {
   const op = ledgerRows(store).find((row) => laneKeyOf(row) === laneKey);
   if (!op || outcomeOf(op) !== undefined || op.state === "failed" || op.state === "ambiguous") return undefined;
-  const data = JSON.stringify({ ...(JSON.parse(op.data ?? "{}") as Record<string, unknown>), outcome: failed === undefined ? "done" : "failed" });
+  const data = JSON.stringify({
+    ...(JSON.parse(op.data ?? "{}") as Record<string, unknown>), outcome: failed === undefined ? "done" : "failed", followUp: "due",
+  });
   if (failed === undefined) {
     store.put({ ...op, state: "verified", detail: `lane ${laneKey} closed done`, data, updatedAt: now });
     return doneOutcomeLine(op, laneKey);
@@ -322,6 +400,83 @@ export const markLaneToodo = (store: OperationStore, now: number, laneKey: strin
   return true;
 };
 
+/** A task whose autopilot lane closed at least the follow-up window ago while the task is still not done (autopilot-tick.ts unfinishedLine). */
+export type UnfinishedAttempt = {
+  readonly taskId: number; readonly laneKey: string; readonly attempt: number; readonly outcome: "done" | "failed";
+  readonly mark: string | undefined; readonly status: ToodoTask["status"];
+};
+
+const followUpOf = (op: Operation): unknown => {
+  try { const data = JSON.parse(op.data ?? "") as unknown; return isRecord(data) ? data.followUp : undefined; } catch { return undefined; }
+};
+
+/**
+ * Marks the launch attempt of `laneKey` as reminded (`data.followUp: "sent"`), keeping the rest of its data, so the
+ * unfinished-task reminder names a lane at most once. Returns false when the lane has no attempt or is not due.
+ */
+export const markFollowedUp = (store: OperationStore, now: number, laneKey: string): boolean => {
+  const op = laneAttempt(store, laneKey);
+  if (!op || followUpOf(op) !== "due") return false;
+  // Found by the laneKey in its data, so the data is a JSON object.
+  const data = JSON.parse(op.data ?? "{}") as Record<string, unknown>;
+  store.put({ ...op, data: JSON.stringify({ ...data, followUp: "sent" }), updatedAt: now });
+  return true;
+};
+
+/**
+ * Each task's latest launch attempt whose lane closed (it has an outcome) at least `afterMs` before `now` (its last
+ * update) and whose follow-up is still due (`data.followUp: "due"`: rows settled before the reminder existed lack it and
+ * are never named, rows already reminded say `sent`), with its lane key no open lane, no newer attempt and no re-arm
+ * covering it: the candidates of unfinishedAttempts.
+ */
+export const closedAttempts = (rows: readonly Operation[], openLanes: ReadonlySet<string>, now: number, afterMs: number): Operation[] => {
+  const latest = new Map<string, Operation>();
+  for (const op of rows) {
+    if (op.action !== LAUNCH_ACTION) continue;
+    const prev = latest.get(op.lane);
+    if (!prev || Number(op.target) > Number(prev.target)) latest.set(op.lane, op);
+  }
+  return [...latest.values()].filter((op) => {
+    const key = laneKeyOf(op);
+    const outcome = outcomeOf(op);
+    return (outcome === "done" || outcome === "failed") && followUpOf(op) === "due" && key !== undefined && !openLanes.has(key) && now - op.updatedAt >= afterMs &&
+      Number(op.target) > rearmedThrough(rows, Number(op.lane.slice("toodo:".length)));
+  });
+};
+
+/**
+ * The closedAttempts whose Toodo task (in `tasks`) is not done and not held: not on a Toodo wait, not paused by the owner
+ * after the lane closed (ownerSignal against the attempt's last update; the supervisor's own pause at the close comes
+ * before that update and does not hold it), and not in `heldTaskIds` (tasks an open dori wait names, waitedTaskIds).
+ * A task missing from `tasks` is skipped.
+ */
+export const unfinishedAttempts = (
+  rows: readonly Operation[], tasks: ReadonlyMap<number, ToodoTask>, openLanes: ReadonlySet<string>, now: number, afterMs: number,
+  heldTaskIds: ReadonlySet<number>,
+): UnfinishedAttempt[] =>
+  closedAttempts(rows, openLanes, now, afterMs).flatMap((op) => {
+    const taskId = Number(op.lane.slice("toodo:".length));
+    const task = tasks.get(taskId);
+    if (!task || task.status === "done" || task.wait !== null || heldTaskIds.has(taskId)) return [];
+    if (ownerSignal(task, op.updatedAt + 1) !== undefined) return [];
+    return [{ taskId, laneKey: laneKeyOf(op)!, attempt: Number(op.target), outcome: outcomeOf(op) as "done" | "failed", mark: toodoMarkOf(op), status: task.status }];
+  });
+
+const WAITED_TASK = /(?:(?<![\w#])#|(?<![\w-])toodo:)(\d+)(?!\d)|(?<![\w-])ap-(\d+)-\d+(?!\d)/g;
+
+/**
+ * The Toodo task ids the open dori waits (no outcome yet) name in their key or note, as `#<n>`, `toodo:<n>` or an
+ * autopilot lane key `ap-<n>-<attempt>`: tasks the owner or the lead is waiting on, which the unfinished reminder skips.
+ */
+export const waitedTaskIds = (waits: readonly Pick<Wait, "key" | "note" | "outcome">[]): Set<number> => {
+  const ids = new Set<number>();
+  for (const w of waits) {
+    if (w.outcome !== undefined) continue;
+    for (const m of `${w.key} ${w.note}`.matchAll(WAITED_TASK)) ids.add(Number(m[1] ?? m[2]));
+  }
+  return ids;
+};
+
 /**
  * The ledger of `taskId`. With its Toodo `task`, the latest attempt is covered when it failed and the task's contract
  * changed since its reservation (below AUTO_RETRY_LIMIT attempts since the re-arm; this wins over the supervisor's own
@@ -351,11 +506,11 @@ export const ledgerState = (rows: readonly Operation[], taskId: number, openLane
 export type VerdictKind = "LAUNCH" | "HOLD" | "REFUSE";
 
 export const REFUSE_REASONS = [
-  "not-flagged", "owner-ref-missing", "criteria-missing", "oracle-missing", "task-missing", "not-planned", "prerequisite-missing",
+  "not-flagged", "owner-ref-missing", "owner-ref-unverified", "criteria-missing", "oracle-missing", "experience-missing", "task-missing", "not-planned", "prerequisite-missing",
   "prerequisite-open", "prerequisite-not-adopted", "cross-workspace-prerequisite", "already-attempted", "ledger-ambiguous",
   "retry-limit",
 ] as const;
-export const HOLD_REASONS = ["waiting", "paused", "lane-live", "quota-unreadable", "quota-over-threshold", "host-hold", "no-slot"] as const;
+export const HOLD_REASONS = ["waiting", "paused", "lane-live", "quota-unreadable", "quota-over-threshold", "host-hold", "no-slot", "decision-open"] as const;
 export type Reason = (typeof REFUSE_REASONS)[number] | (typeof HOLD_REASONS)[number];
 
 export type Verdict = {
@@ -364,6 +519,12 @@ export type Verdict = {
   readonly reasons: readonly Reason[];
   /** LAUNCH from judgeAll: the machine whose slot the task took. */
   readonly machine?: string;
+  /**
+   * Open prerequisites (not done-and-satisfied, same workspace, present in tasks) whose refs include one of the task's
+   * own `owner:` refs: siblings of one owner request chained without a real prerequisite relation. Only a flag; the
+   * verdict does not change. Absent when none.
+   */
+  readonly siblingChain?: readonly number[];
 };
 
 /** One readable Claude account and the highest used percentage over its 5h and 7d windows. */
@@ -428,6 +589,13 @@ export type JudgeContext = {
   readonly quota: QuotaSummary;
   readonly hosts: Hosts;
   readonly config: AutopilotConfig;
+  /** Ids of tasks with a pending blocking owner decision (pendingBlockingDecisions); such a task holds `decision-open`. */
+  readonly blockingDecisionTasks: ReadonlySet<number>;
+  /**
+   * Each checkable owner ref (ownerRefTarget) of the judged tasks that does not name an owner's chat message, with why
+   * (e.g. `message 99 does not exist`); a task whose owner refs all fail refuses `owner-ref-unverified`.
+   */
+  readonly ownerRefFailures: ReadonlyMap<string, string>;
 };
 
 export type JudgeInput = JudgeContext & { readonly taskId: number };
@@ -449,10 +617,10 @@ const laneRefLive = (input: JudgeInput, key: string): boolean => {
 /** A dependency counts as satisfied only when done with resolution merged or completed. */
 export const depSatisfied = (dep: ToodoTask): boolean => dep.status === "done" && (dep.resolution === "merged" || dep.resolution === "completed");
 
-const verdictOf = (taskId: number, found: ReadonlySet<Reason>): Verdict => {
+const verdictOf = (taskId: number, found: ReadonlySet<Reason>, siblingChain: readonly number[] = []): Verdict => {
   const reasons = ORDER.filter((r) => found.has(r));
   const verdict: VerdictKind = reasons.some((r) => REFUSE_SET.has(r)) ? "REFUSE" : reasons.length > 0 ? "HOLD" : "LAUNCH";
-  return { taskId, verdict, reasons };
+  return { taskId, verdict, reasons, ...(siblingChain.length > 0 ? { siblingChain } : {}) };
 };
 
 /**
@@ -469,13 +637,17 @@ export const judge = (input: JudgeInput): Verdict => {
   const { taskId, tasks, config } = input;
   const found = new Set<Reason>();
   const task = tasks.get(taskId);
+  const siblingChain: number[] = [];
 
   if (!task) found.add("task-missing");
   else {
     if (!task.autopilot) found.add("not-flagged");
     if (!task.refs.some((ref) => OWNER_REF.test(ref))) found.add("owner-ref-missing");
+    else if (ownerWordUnverified(task.refs, input.ownerRefFailures)) found.add("owner-ref-unverified");
     if (task.criteria.length === 0) found.add("criteria-missing");
     if (oracleCheck(task).missing.length > 0) found.add("oracle-missing");
+    const blog = blogCheck(task);
+    if (blog.applies && !blog.recorded) found.add("experience-missing");
     if (task.wait !== null) found.add("waiting");
     else if (task.status !== "planned") found.add("not-planned");
     if (task.refs.some((ref) => ref.startsWith("lane:") && laneRefLive(input, ref.slice("lane:".length)))) found.add("lane-live");
@@ -484,7 +656,10 @@ export const judge = (input: JudgeInput): Verdict => {
       if (!dep) { found.add("prerequisite-missing"); continue; }
       if (dep.workspaceId !== task.workspaceId) found.add("cross-workspace-prerequisite");
       if (dep.status === "done" && dep.resolution === "not_adopted") found.add("prerequisite-not-adopted");
-      else if (!depSatisfied(dep)) found.add("prerequisite-open");
+      else if (!depSatisfied(dep)) {
+        found.add("prerequisite-open");
+        if (dep.workspaceId === task.workspaceId && dep.refs.some((ref) => OWNER_REF.test(ref) && task.refs.includes(ref))) siblingChain.push(depId);
+      }
     }
   }
 
@@ -495,12 +670,13 @@ export const judge = (input: JudgeInput): Verdict => {
   else if (ledger.attempts > 0 && ledger.signal !== "waiting") found.add("already-attempted");
   if (ledger.ambiguous) found.add("ledger-ambiguous");
   if (ledger.retryLimit) found.add("retry-limit");
+  if (input.blockingDecisionTasks.has(taskId)) found.add("decision-open");
 
   if (!input.quota.readable) found.add("quota-unreadable");
   else if (quotaSplit(input.quota).room.length === 0) found.add("quota-over-threshold");
   if (!input.hosts.targets(taskId).some((machine) => input.hosts.machines.get(machine)?.ok)) found.add("host-hold");
 
-  return verdictOf(taskId, found);
+  return verdictOf(taskId, found, siblingChain);
 };
 
 /** Launch order among LAUNCH tasks: a due date first (earliest first), then ascending id. */
@@ -555,6 +731,12 @@ export type CandidatesReport = {
   /** When an account is spent: the spent accounts and the ones with room, as "name (pct%)". */
   readonly quotaOver?: readonly string[];
   readonly quotaRoom?: readonly string[];
+  /**
+   * Marked planned tasks whose launch would refuse their contract: `owner-ref-unverified: <ref> (<why>)` for each failed
+   * owner ref of a task refused `owner-ref-unverified`, and, unpaused with JudgeDeps `contracts`, the contract-ref review
+   * reasons or `files-missing: <paths>`. Absent when nothing was found; never part of a verdict's reasons.
+   */
+  readonly contracts?: readonly { readonly taskId: number; readonly findings: readonly string[] }[];
 };
 
 /** The quota notes a report may carry, in output order: header label and CandidatesReport key (quotaOver is followed by quotaRoom). */
@@ -567,8 +749,17 @@ export const formatCandidates = (report: CandidatesReport): string[] => {
     .map(([label, key]) => ` ${label}: ${report[key]!.join(", ")}${key === "quotaOver" ? ` quota-room: ${report.quotaRoom?.length ? report.quotaRoom.join(", ") : "none"}` : ""}`).join("");
   return [
     `AUTOPILOT${report.paused ? " paused: nothing launches" : ""} slots=${report.slots ?? "unlimited"}${report.machines ? ` machines=${report.machines.map((m) => `${m.machine}:${m.slots ?? "unlimited"}`).join(",")}` : ""} candidates=${report.verdicts.length}${quota}`,
-    ...report.verdicts.map((v) => `AUTOPILOT_CANDIDATE #${v.taskId} ${v.verdict} ${v.verdict === "LAUNCH" ? `would-launch${report.machines && v.machine ? ` machine=${v.machine}` : ""}` : v.reasons.join(", ")}`),
+    ...report.verdicts.map((v) => `AUTOPILOT_CANDIDATE #${v.taskId} ${v.verdict} ${v.verdict === "LAUNCH" ? `would-launch${report.machines && v.machine ? ` machine=${v.machine}` : ""}` : v.reasons.join(", ")}${v.siblingChain ? ` sibling-chain: ${v.siblingChain.map((id) => `#${id}`).join(",")} (same owner: ref; remove_dependency unless the task needs their result)` : ""}${findingsText(report, v.taskId)}`),
   ];
+};
+
+const findingsOf = (report: CandidatesReport, taskId: number): readonly string[] | undefined =>
+  report.contracts?.find((c) => c.taskId === taskId)?.findings;
+
+/** ` - <findings>` of the task's contract findings, else empty. */
+const findingsText = (report: CandidatesReport, taskId: number): string => {
+  const findings = findingsOf(report, taskId);
+  return findings ? ` - ${findings.join("; ")}` : "";
 };
 
 /** The `--json` shape of `dori autopilot candidates`. */
@@ -576,7 +767,10 @@ export const candidatesJson = (report: CandidatesReport) => ({
   paused: report.paused,
   slots: report.slots,
   ...(report.machines ? { machines: report.machines } : {}),
-  candidates: report.verdicts.map((v) => ({ taskId: v.taskId, verdict: v.verdict, reasons: v.reasons, ...(report.machines && v.machine ? { machine: v.machine } : {}) })),
+  candidates: report.verdicts.map((v) => {
+    const findings = findingsOf(report, v.taskId);
+    return { taskId: v.taskId, verdict: v.verdict, reasons: v.reasons, ...(report.machines && v.machine ? { machine: v.machine } : {}), ...(v.siblingChain ? { siblingChain: v.siblingChain } : {}), ...(findings ? { findings } : {}) };
+  }),
   ...Object.fromEntries(QUOTA_NOTES.filter(([, key]) => report[key]?.length)
     .flatMap(([, key]): [string, unknown][] => key === "quotaOver" ? [[key, report[key]], ["quotaRoom", report.quotaRoom ?? []]] : [[key, report[key]]])),
 });

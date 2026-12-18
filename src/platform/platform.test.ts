@@ -116,14 +116,12 @@ describe("tauri platform", () => {
       open: "Open",
       checkForUpdates: "Check",
       quit: "Quit",
-      installUpdate: "Install {version}",
+      restartToUpdate: "Restart to {version}",
       downloadUpdate: "Download {version}",
       updateAvailable: "{version} is available",
       upToDate: "Latest version {version}",
       updateCheckFailed: "Update check failed",
-      installUpdatePrompt: "Install {version} and restart?",
-      installAndRestart: "Install and restart",
-      later: "Later",
+      updateReady: "{version} is ready",
       updateFailed: "Update failed",
       stillRunning: "Still running",
     };
@@ -133,20 +131,24 @@ describe("tauri platform", () => {
     expect(internals.invoke).toHaveBeenCalledWith("shell_set_texts", { texts });
   });
 
-  it("reads the app status and runs the app update through the shell commands", async () => {
+  it("reads the app status and the ready update, and runs the update and the restart through the shell commands", async () => {
     const status = { version: "2.0.1", latest: "2.0.2", error: null };
+    const answers: Record<string, unknown> = { desktop_app_status: status, desktop_app_update_ready: "2.0.2" };
     const internals = fakeTauri();
-    internals.invoke.mockImplementation((async (cmd: string) => (cmd === "desktop_app_status" ? status : undefined)) as never);
+    internals.invoke.mockImplementation((async (cmd: string) => answers[cmd]) as never);
     const { appUpdate } = createTauriPlatform(internals);
 
     await expect(appUpdate?.status()).resolves.toEqual(status);
+    await expect(appUpdate?.ready?.()).resolves.toBe("2.0.2");
     await appUpdate?.update?.();
+    await appUpdate?.restart?.();
 
     expect(internals.invoke).toHaveBeenCalledWith("desktop_app_update", undefined);
+    expect(internals.invoke).toHaveBeenCalledWith("desktop_app_restart_to_update", undefined);
   });
 
-  /** A shell that launched the app with `launch` and hands each `deep-link` event to the handlers the page registered. */
-  function deepLinkShell(launch: string[] | null) {
+  /** A shell that launched the app with `launch` and hands each event it sends to the handlers the page registered. */
+  function eventShell(launch: string[] | null = null) {
     const handlers: ((message: unknown) => void)[] = [];
     const internals = {
       invoke: vi.fn(async (cmd: string) => {
@@ -156,12 +158,12 @@ describe("tauri platform", () => {
       }),
       transformCallback: vi.fn((callback: (message: unknown) => void) => handlers.push(callback)),
     };
-    const send = (urls: string[]) => handlers.forEach((handler) => handler({ event: "deep-link", id: 1, payload: urls }));
+    const send = (event: string, payload: unknown) => handlers.forEach((handler) => handler({ event, id: 1, payload }));
     return { internals, send };
   }
 
   it("delivers the launch links once and each deep link the app is opened with, until unsubscribed", async () => {
-    const { internals, send } = deepLinkShell(["toodo://open#host=launch&grant=g"]);
+    const { internals, send } = eventShell(["toodo://open#host=launch&grant=g"]);
     const tauri = createTauriPlatform(internals);
     const first = vi.fn();
     const second = vi.fn();
@@ -169,7 +171,7 @@ describe("tauri platform", () => {
     const stopFirst = tauri.onOpenUrl(first);
     const stopSecond = tauri.onOpenUrl(second);
     await vi.waitFor(() => expect(first).toHaveBeenCalledWith("toodo://open#host=launch&grant=g"));
-    send(["toodo://open#host=later&grant=h"]);
+    send("deep-link", ["toodo://open#host=later&grant=h"]);
     stopFirst();
     stopSecond();
 
@@ -181,7 +183,7 @@ describe("tauri platform", () => {
   });
 
   it("delivers no launch link when the app was started without one", async () => {
-    const { internals } = deepLinkShell(null);
+    const { internals } = eventShell(null);
     const opened = vi.fn();
 
     createTauriPlatform(internals).onOpenUrl(opened);
@@ -190,9 +192,42 @@ describe("tauri platform", () => {
 
     expect(opened).not.toHaveBeenCalled();
   });
+
+  it("reports the version of each update the shell readies, until unsubscribed", async () => {
+    const { internals, send } = eventShell();
+    const ready = vi.fn();
+
+    const stop = createTauriPlatform(internals).appUpdate?.onReady?.(ready);
+    send("app-update-ready", "2.0.2");
+    stop?.();
+
+    expect(internals.invoke).toHaveBeenCalledWith("plugin:event|listen", { event: "app-update-ready", target: { kind: "Any" }, handler: 1 });
+    expect(ready.mock.calls).toEqual([["2.0.2"]]);
+    await vi.waitFor(() =>
+      expect(internals.invoke).toHaveBeenCalledWith("plugin:event|unlisten", { event: "app-update-ready", eventId: 1 }),
+    );
+  });
 });
 
 describe("capacitor platform", () => {
+  it("hands a file to the shell's viewer with its name, type, and bytes in base64", async () => {
+    const ToodoFiles = { open: vi.fn(async () => {}) };
+    const capacitor = createCapacitorPlatform({ Plugins: { ToodoFiles } });
+
+    await capacitor.saveFile(new File(["%PDF-1.4\n"], "report.pdf", { type: "application/pdf" }));
+
+    expect(ToodoFiles.open).toHaveBeenCalledWith({ name: "report.pdf", type: "application/pdf", data: btoa("%PDF-1.4\n") });
+  });
+
+  it("confirms the bundle through the live-update plugin, and does nothing without it", async () => {
+    const CapacitorUpdater = { notifyAppReady: vi.fn(async () => ({})) };
+
+    await createCapacitorPlatform({ Plugins: { CapacitorUpdater } }).appReady();
+    expect(CapacitorUpdater.notifyAppReady).toHaveBeenCalledOnce();
+
+    await expect(createCapacitorPlatform({ Plugins: {} }).appReady()).resolves.toBeUndefined();
+  });
+
   it("maps network status changes and removes its listener", async () => {
     let listener: (status: { connected: boolean }) => void = () => {};
     const remove = vi.fn(async () => {});

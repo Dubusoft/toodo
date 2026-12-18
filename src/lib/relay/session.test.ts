@@ -261,21 +261,4 @@ describe("relay session liveness", () => {
     expect(live.closed).toBeUndefined();
     expect(sockets[0]!.pings).toBe(5);
   });
-
-  it("verifies a session that answers, and closes one that does not answer in time", async () => {
-    vi.useFakeTimers();
-    const { connect, sockets } = await relay(() => new Promise<Response>(() => undefined));
-    const session = await connect();
-    expect(await session.verify(5000)).toBe(true);
-    expect(session.closed).toBeUndefined();
-
-    sockets[0]!.answers = false;
-    const verified = session.verify(5000);
-    await vi.advanceTimersByTimeAsync(4999);
-    expect(session.closed).toBeUndefined();
-    await vi.advanceTimersByTimeAsync(1);
-    expect(await verified).toBe(false);
-    expect(session.closed?.code).toBe(CloseCode.Timeout);
-    expect(await session.verify(5000)).toBe(false);
-  });
 });

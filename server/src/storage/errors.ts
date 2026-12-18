@@ -44,7 +44,7 @@ export type StorageFailure =
   | { readonly kind: "chat_message_not_found"; readonly message: number }
   /** Only a person's own message is deleted, not the agent's or the system's, nor one that
    * records a choice. */
-  | { readonly kind: "chat_message_not_deletable"; readonly message: number; readonly why: "agent" | "system" | "choice" }
+  | { readonly kind: "chat_message_not_deletable"; readonly message: number; readonly why: "agent" | "system" | "choice" | "form" }
   /** Only a person's message gets receipts. */
   | { readonly kind: "not_a_persons_message"; readonly message: number }
   /** Only the agent's message can be the reply that handled a person's message. */
@@ -65,6 +65,19 @@ export type StorageFailure =
   | { readonly kind: "chat_action_chosen"; readonly message: number; readonly key: string }
   /** The agent closed the message's actions at `at`; it takes no choice since. */
   | { readonly kind: "chat_actions_closed"; readonly message: number; readonly at: number }
+  /** The agent's message asks no form. */
+  | { readonly kind: "chat_form_not_found"; readonly message: number }
+  /** The answers do not fit the form on the message, as `problem` says. */
+  | { readonly kind: "chat_form_answers_invalid"; readonly message: number; readonly problem: string }
+  /** The effect key named an earlier message of the agent, posted with other content. */
+  | { readonly kind: "chat_effect_conflict"; readonly key: string; readonly message: number }
+  /** A keyed post answers only an unhandled person's message in the place it posts to: this one is in
+   * `elsewhere` (a thread, or `null` for a channel), or was answered by `reply` (or a task) already. */
+  | {
+      readonly kind: "chat_handle_refused";
+      readonly message: number;
+      readonly why: { readonly answeredBy: number | null } | { readonly elsewhere: string };
+    }
   | { readonly kind: "chat_attachment_not_found"; readonly attachment: number }
   /** The upload is on a message or a task already, or was uploaded by the other side of the chat. */
   | { readonly kind: "chat_attachment_not_free"; readonly attachment: number }
@@ -72,9 +85,12 @@ export type StorageFailure =
   | { readonly kind: "sticky_note_not_found"; readonly note: number }
   /** The owner edits or removes a note only while it is open, before the lead closed it. */
   | { readonly kind: "sticky_note_closed"; readonly note: number; readonly status: string }
+  /** The owner answers a note only while the lead asks about it. */
+  | { readonly kind: "sticky_note_not_asking"; readonly note: number; readonly status: string }
   /** The lead asks about a note only once it took it, and closes it only while it is open. */
   | { readonly kind: "sticky_note_not_open"; readonly note: number; readonly status: string; readonly change: "ask" | "close" }
-  /** The thread was not opened to ask about a note. */
+  /** The thread was not opened to ask about a note, as threads were before questions moved
+   * to the board. */
   | { readonly kind: "chat_thread_without_sticky_note"; readonly thread: number }
   | { readonly kind: "device_not_found"; readonly device: number }
   /** The device has not subscribed to push notifications. */
@@ -151,9 +167,13 @@ function describe(failure: StorageFailure): string {
     case "chat_message_not_found":
       return `chat message ${failure.message} does not exist; take message ids from peek_pending, take_pending or list_chat`;
     case "chat_message_not_deletable":
-      return failure.why === "choice"
-        ? `chat message ${failure.message} records a choice on an action, which stays; only a person's own messages can be deleted`
-        : `chat message ${failure.message} was written by the ${failure.why}; only a person's own messages can be deleted`;
+      if (failure.why === "choice") {
+        return `chat message ${failure.message} records a choice on an action, which stays; only a person's own messages can be deleted`;
+      }
+      if (failure.why === "form") {
+        return `chat message ${failure.message} records the answers to a form, which stay; only a person's own messages can be deleted`;
+      }
+      return `chat message ${failure.message} was written by the ${failure.why}; only a person's own messages can be deleted`;
     case "not_a_persons_message":
       return `chat message ${failure.message} was not written by a person; only people's messages are acknowledged and handled`;
     case "not_an_agents_message":
@@ -176,6 +196,21 @@ function describe(failure: StorageFailure): string {
       return `action ${debugString(failure.key)} was chosen on chat message ${failure.message} already; a message takes one choice`;
     case "chat_actions_closed":
       return `the actions of chat message ${failure.message} were closed at ${failure.at}; it takes no other choice`;
+    case "chat_form_not_found":
+      return `chat message ${failure.message} asks no form; list_chat shows a message's form`;
+    case "chat_form_answers_invalid":
+      return `the answers do not fit the form on chat message ${failure.message}: ${failure.problem}`;
+    case "chat_effect_conflict":
+      return `effect_key ${debugString(failure.key)} already posted chat message ${failure.message} with other content; resend the exact earlier content with this key to get that message's receipt, or read it with list_chat`;
+    case "chat_handle_refused": {
+      const { why } = failure;
+      if ("elsewhere" in why) {
+        return `the owner message ${failure.message} is in ${why.elsewhere}, not where this keyed reply posts; post it there, or drop ${failure.message} from handles`;
+      }
+      return why.answeredBy === null
+        ? `the owner message ${failure.message} is already handled; read it with list_chat`
+        : `the owner message ${failure.message} is already answered by ${why.answeredBy}; read it with list_chat`;
+    }
     case "chat_attachment_not_found":
       return `chat attachment ${failure.attachment} does not exist; upload the file first and pass the id it returns`;
     case "chat_attachment_not_free":
@@ -191,8 +226,10 @@ function describe(failure: StorageFailure): string {
         return `sticky note ${failure.note} is posted; take it with take_sticky_notes first`;
       }
       return failure.change === "ask"
-        ? `sticky note ${failure.note} is ${failure.status}; a thread is opened only for a taken note, and a note has one thread (get_sticky_note ${failure.note} shows it)`
+        ? `sticky note ${failure.note} is ${failure.status}; ask_sticky_note asks only about a taken note, and an asking note waits on the owner's answer on the board (get_sticky_note ${failure.note} shows the question)`
         : `sticky note ${failure.note} is ${failure.status} already; get_sticky_note ${failure.note} shows its tasks and close note`;
+    case "sticky_note_not_asking":
+      return `sticky note ${failure.note} is ${failure.status}; only a note the lead asks about can be answered`;
     case "chat_thread_without_sticky_note":
       return `chat thread ${failure.thread} was not opened about a sticky note; list_threads shows each thread's stickyNoteId`;
     case "device_not_found":

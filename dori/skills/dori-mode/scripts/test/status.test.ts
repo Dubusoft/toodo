@@ -94,6 +94,18 @@ test("status lists working lanes with model, age and last progress; paused and c
   expect(text).not.toContain("beta");
 });
 
+test("status carries the archived lanes its reader returns, given the open keys, only when one is passed", async () => {
+  const f = await fixture();
+  await f.registry.write(lane("alpha"));
+  await f.registry.write(lane("gamma", { closedAt: OPENED, task: 12 }));
+  expect("recentClosed" in (await collectStatus(f.deps))).toBe(false);
+  let asked: string[] = [];
+  const s = await collectStatus({ ...f.deps, recentClosed: async (open) => { asked = [...open]; return f.registry.archived(); } });
+  expect(asked).toEqual(["alpha"]);
+  expect(s.recentClosed).toEqual([{ key: "gamma", task: 12, ageMin: 90, machine: "local", closedAt: OPENED }]);
+  expect(s.lanes.map((l) => l.key)).toEqual(["alpha"]);
+});
+
 test("status lists toodo.service in place of the supervisor unit while it runs the supervisor", async () => {
   toodoActive = true;
   try {

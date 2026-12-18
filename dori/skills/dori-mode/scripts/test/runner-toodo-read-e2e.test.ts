@@ -27,6 +27,8 @@ import { fakeToodo } from "./support/fake-toodo.ts";
 const LABEL = "r1";
 const OWNERS: Record<string, string> = { "ap-10-1": LABEL, "ap-12-1": "r2" };
 const TOKENS: Record<string, string> = { "ap-10-1": "token-a-0123456789", "ap-12-1": "token-b-0123456789" };
+/** Each lane's recorded registry task. */
+const TASKS: Record<string, number> = { "ap-10-1": 10, "ap-12-1": 12 };
 
 let tmp: ReturnType<typeof withState>;
 const cleanups: (() => void)[] = [];
@@ -77,7 +79,7 @@ const remote = async () => {
     laneOwner: (key) => OWNERS[key],
     runnerUnsandboxed: () => false,
     granter: supervisorGranter({ store: { readAll: async () => new Map(), read: async () => "" } }),
-    toodoReader: laneToodoReader({ client: toodo.client, log }),
+    toodoReader: laneToodoReader({ client: toodo.client, taskOf: async (key) => TASKS[key], log }),
     log,
   });
   const stopAccept = acceptRunners(hub, listener, { auth, log, onSecret: (label, frame, ctx) => { void handler(label, frame, ctx); } });
@@ -106,7 +108,7 @@ const local = () => {
   const toodo = toodoOf();
   const lanePath = join(tmp.dir, "local-lane.sock");
   const listener = listenUnix(lanePath);
-  const stop = serveLaneSocket(listener, { tokenFor: (key, token) => TOKENS[key] === token, toodoRead: laneToodoReader({ client: toodo.client, log: () => {} }) },
+  const stop = serveLaneSocket(listener, { tokenFor: (key, token) => TOKENS[key] === token, toodoRead: laneToodoReader({ client: toodo.client, taskOf: async (key) => TASKS[key], log: () => {} }) },
     () => { throw new Error("nothing is published in this test"); }, () => {});
   cleanups.push(() => { stop(); listener.close(); });
   return { lanePath, toodo };

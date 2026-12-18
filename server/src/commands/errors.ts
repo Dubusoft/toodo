@@ -124,6 +124,7 @@ function storageCode(failure: StorageFailure): CommandErrorCode {
     case "device_not_found":
     case "push_subscription_not_found":
     case "chat_action_not_found":
+    case "chat_form_not_found":
     case "chat_attachment_not_found":
     case "task_attachment_not_found":
       return "notFound";
@@ -149,10 +150,14 @@ function storageCode(failure: StorageFailure): CommandErrorCode {
     case "chat_action_chosen":
     case "chat_actions_closed":
     case "chat_attachment_not_free":
+    case "chat_handle_refused":
     case "sticky_note_not_open":
+    case "sticky_note_not_asking":
       return "rejected";
     case "self_relation":
     case "plan_link_out_of_range":
+    case "chat_form_answers_invalid":
+    case "chat_effect_conflict":
     case "invalid_backup":
       return "invalidInput";
     case "invalid_data":

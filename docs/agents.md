@@ -31,11 +31,15 @@ it: rules the owner sets, which the agent follows, and memories, durable lessons
 for the workspace. When it starts, the agent also reads the global guidelines, which apply
 to every workspace, with `get_guidelines` `{"scope": "global"}`. `start_task` and
 `get_task` include the effective list in `guidelines` (the global ones, with
-`workspaceId: null`, and the workspace's own), and `get_guidelines` with `workspace_id`
-lists the same. An agent records a new lesson with `add_guideline` (kind `memory`, the
-default) and keeps memories current with `update_guideline` and `remove_guideline`; it
-leaves rules to the user. It can't add, change, or remove a global guideline: the owner
-edits those in Settings > AI guidelines.
+`workspaceId: null`, and the workspace's own) without pruned memories, and
+`get_guidelines` with `workspace_id` lists them all. An agent records a new lesson with
+`add_guideline` (kind `memory`, the default) and keeps memories current with
+`update_guideline` and `remove_guideline`; it leaves rules to the user. When it finishes a
+task, it rates each memory that bore on the work with `update_guideline` `effect`
+(`helped`, `no_effect`, or `harmful`); a memory rated `no_effect` or `harmful` is pruned,
+no longer handed out with tasks, until it is rewritten and rated again, or removed. It
+can't add, change, or remove a global guideline: the owner edits those in Settings > AI
+guidelines.
 
 Rules both texts state, such as the task description format, how completion criteria are
 checked, and how tasks are concluded, live once in `server/src/mcp/shared/`. A template
@@ -197,21 +201,21 @@ agents only; chat apps connected over OAuth neither see nor call them.
    { "id": 7, "task_ids": [53, 54] }
    ```
 
-3. For an unclear note, ask the owner in a thread opened for it, post the question with
-   `reply_in_chat` `thread_id`, and mark the thread `awaiting` with `update_thread`. The
-   note is `asking` until it is closed; create no task before the answer.
+3. For an unclear note, ask the owner on the board with `ask_sticky_note`; no chat thread
+   is opened. The note is `asking` until the owner answers; create no task before the answer.
 
    ```json
-   { "sticky_note_id": 8, "title": "Note #8: which page?" }
+   { "id": 8, "question": "Which page: sign-in or sign-up?" }
    ```
 
-   The owner's answer arrives as a chat message in that thread; `get_sticky_note`
-   `{"thread_id": N}` finds the note it is about. Closing the note closes its thread.
+   The owner answers on the board, and the note comes back to `take_sticky_notes` with
+   `question`, `answer`, and `answeredAt`. A note asked about in a chat thread before keeps
+   it: `get_sticky_note` `{"thread_id": N}` finds it, and closing the note closes that thread.
 4. A note with nothing to do, such as a duplicate, is dismissed: `close_sticky_note`
    without `task_ids` and with a `note` saying why.
 
 `list_sticky_notes` lists the open notes, or with `open: false` the closed ones, and
-`get_sticky_note` reads one with its tasks and thread.
+`get_sticky_note` reads one with its question, answer, tasks, and any old thread.
 
 ## Rules for Orchestrators
 

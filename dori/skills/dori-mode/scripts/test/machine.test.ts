@@ -7,14 +7,14 @@ import { closedWorktreeSweep } from "../src/closed-cleanup.ts";
 import { freshnessTick } from "../src/freshness.ts";
 import { githubTargets } from "../src/github-events.ts";
 import { type LaneOps, LaneOpsError, machineRunner, runnerOf } from "../src/lane-ops.ts";
-import { adoptLane, launchLane } from "../src/launch.ts";
+import { adoptLane, laneBriefPath, launchLane, type TaskLaunch } from "../src/launch.ts";
 import { footer } from "../src/launch-footer.ts";
 import { pauseLane, resumeLane } from "../src/pause.ts";
 import { type Lane, statusOf } from "../src/registry.ts";
 import type { Runner } from "../src/run.ts";
 import { resolveSession } from "../src/session-id.ts";
 import { syncRegistry } from "../src/sync.ts";
-import { depsFor, fakeClock, newWorld, type OpsEntry, sent, withState, type World, withSqliteStore, WT } from "./fakes.ts";
+import { depsFor, fakeClock, newWorld, type OpsEntry, sent, taskInput, withState, type World, withSqliteStore, WT } from "./fakes.ts";
 
 const T0 = Date.parse("2026-01-01T12:00:00Z");
 const MACHINE = "build host";
@@ -29,6 +29,11 @@ const lane = (patch: Partial<Lane> = {}): Lane => ({
   key: "remote-lane", title: "remote", thread: "none", pane: "w:p3", machine: MACHINE,
   brief: join(state.dir, "brief.md"), cwd: "/remote-only/repo", done: "closed acme/app#3",
   openedAt: new Date(T0).toISOString(), ...patch,
+});
+
+/** Lane `l` launched or adopted on its task, its brief `briefText` rendered in memory. */
+const asTask = (l: Lane, briefText = "work\n"): TaskLaunch => taskInput({
+  key: l.key, title: l.title, done: l.done, thread: l.thread, briefText, ...(l.machine ? { machine: l.machine } : {}), ...(l.cwd ? { cwd: l.cwd } : {}),
 });
 
 const labelOf = (op: string, first: unknown): string => {
@@ -76,10 +81,9 @@ test("a remote launch starts the lane through the machine's runner and persists 
   const d = deps();
   shellPane();
   const input = lane();
-  await Bun.write(input.brief, "execute the requested work\n");
   // An identical local pane ID must not make the remote pane owned.
   await d.registry.write(lane({ key: "local-owner", machine: undefined }));
-  const result = await launchLane(d, input);
+  const result = await launchLane(d, asTask(input, "execute the requested work\n"));
   expectRemote();
   expect(result.startup).toStartWith("STARTUP_OK remote-lane w:p3");
   expect(await d.registry.read(input.key)).toMatchObject({ machine: MACHINE, runner: MACHINE, pane: "w:p3", tab: "w:t3", remoteCwd: "/remote-only/repo" });
@@ -95,9 +99,8 @@ test("a remote launch starts the lane through the machine's runner and persists 
 
 test("a plain remote launch without --cwd names no directory (the runner's defaultCwd), never the lead's leadCwd", async () => {
   const d = deps();
-  await Bun.write(lane().brief, "work\n");
   world.startResult = { pane: "w:p7", tab: "w:t7", startup: { verdict: "ok", detail: "" } };
-  const bare = await launchLane(d, lane({ pane: undefined, cwd: undefined }));
+  const bare = await launchLane(d, asTask(lane({ pane: undefined, cwd: undefined })));
   expect(startInput()).toMatchObject({ machine: MACHINE });
   expect(startInput()).not.toHaveProperty("cwd");
   expect(bare.lane.cwd).toBeUndefined();
@@ -107,9 +110,8 @@ test("a plain remote launch without --cwd names no directory (the runner's defau
 test("plain remote launch never sends the lead's leadCwd", async () => {
   const d = deps();
   const config = { ...d.config, leadCwd: "/lead-only-dir" };
-  await Bun.write(lane().brief, "work\n");
   world.startResult = { pane: "w:p8", tab: "w:t8", startup: { verdict: "ok", detail: "" } };
-  expect((await launchLane({ ...d, config }, lane({ pane: undefined }))).lane.tab).toBe("w:t8");
+  expect((await launchLane({ ...d, config }, asTask(lane({ pane: undefined })))).lane.tab).toBe("w:t8");
   expectRemote();
   expect(startInput()).toMatchObject({ machine: MACHINE, cwd: "/remote-only/repo" });
   expect(startInput()).not.toHaveProperty("target");
@@ -121,10 +123,9 @@ test("plain remote launch never sends the lead's leadCwd", async () => {
 test("a remote launch hands the complete brief text to the machine's runner, never a lead-local path", async () => {
   const d = deps();
   shellPane();
-  const input = lane({ key: `remote-posix-${process.pid}`, brief: join(state.dir, "quoted ' brief.md") });
-  await Bun.write(input.brief, "literal ' quote and $(printf INJECTED) and `printf INJECTED`\n");
-  await launchLane(d, input);
-  const shipped = await Bun.file(input.brief).text();
+  const input = lane({ key: `remote-posix-${process.pid}` });
+  await launchLane(d, asTask(input, "literal ' quote and $(printf INJECTED) and `printf INJECTED`\n"));
+  const shipped = await Bun.file(laneBriefPath(state.dir, input.key)).text();
   const start = startInput();
   expect(start?.briefText).toBe(shipped);
   expect(String(start?.briefText)).toContain(`~/.toodo/runner/bin/dori report ${input.key} done`);
@@ -161,11 +162,11 @@ test("close runs a remote lane's command signals in the local leadCwd, also for 
 
 test("adopt --machine keeps the given directory as the remote path, never as a local cwd", async () => {
   const d = deps();
-  const adopted = await adoptLane(d, { ...lane({ cwd: "D:\\dev\\app" }), pane: "w:p3" });
+  const adopted = await adoptLane(d, { ...asTask(lane({ cwd: "D:\\dev\\app" })), pane: "w:p3" });
   expect(adopted).toMatchObject({ remoteCwd: "D:\\dev\\app", runner: MACHINE });
   expect(adopted.cwd).toBeUndefined();
   expect(opsOf("adopt")[0]?.args).toMatchObject({ key: "remote-lane", machine: MACHINE, pane: "w:p3", cwd: "D:\\dev\\app" });
-  expect((await adoptLane(d, { ...lane({ key: "local-adopted", machine: undefined, cwd: "/repo/x" }), pane: "w:p4" })).cwd).toBe("/repo/x");
+  expect((await adoptLane(d, { ...asTask(lane({ key: "local-adopted", machine: undefined, cwd: "/repo/x" })), pane: "w:p4" })).cwd).toBe("/repo/x");
 });
 
 test("adopt without --machine refuses a pane id the local runner does not list; with --machine the same id is adopted", async () => {
@@ -177,16 +178,15 @@ test("adopt without --machine refuses a pane id the local runner does not list; 
       return adopt(input);
     },
   });
-  await expect(adoptLane(d, { ...lane({ machine: undefined }), pane: "w:p3" })).rejects.toThrow("needs --machine");
+  await expect(adoptLane(d, { ...asTask(lane({ machine: undefined })), pane: "w:p3" })).rejects.toThrow("needs --machine");
   expect(await d.registry.read("remote-lane")).toBeNull();
-  expect((await adoptLane(d, { ...lane(), pane: "w:p3" })).machine).toBe(MACHINE);
+  expect((await adoptLane(d, { ...asTask(lane()), pane: "w:p3" })).machine).toBe(MACHINE);
 });
 
 test("a remote start the runner refuses is not registered as a launched lane", async () => {
   const d = deps(true, { start: async () => { throw new LaneOpsError("LANE_OP_FAILED", MACHINE, "RUNNER_LANE_START_FAILED machine disconnected"); } });
   const input = lane({ pane: undefined });
-  await Bun.write(input.brief, "work\n");
-  await expect(launchLane(d, input)).rejects.toThrow("machine disconnected");
+  await expect(launchLane(d, asTask(input))).rejects.toThrow("machine disconnected");
   expect(await d.registry.read(input.key)).toBeNull();
 });
 
@@ -194,14 +194,13 @@ test("a remote startup failure the runner reports becomes the STARTUP_ERROR line
   const d = deps();
   world.startResult = { pane: "w:p3", tab: "w:t3", startup: { verdict: "error", detail: "Error: No API key" } };
   const input = lane({ pane: undefined });
-  await Bun.write(input.brief, "work\n");
-  expect((await launchLane(d, input)).startup).toBe("STARTUP_ERROR remote-lane w:p3: Error: No API key");
+  expect((await launchLane(d, asTask(input))).startup).toBe("STARTUP_ERROR remote-lane w:p3: Error: No API key");
   expectRemote();
 });
 
 test("adopt records machine and sync reads its inventory and session through the machine's runner", async () => {
   const d = deps();
-  await adoptLane(d, { ...lane(), pane: "w:p3" });
+  await adoptLane(d, { ...asTask(lane()), pane: "w:p3" });
   expect((await d.registry.read("remote-lane"))?.machine).toBe(MACHINE);
   world.inspection = { session: { id: "remote-session", via: "argv" } };
   const result = await syncRegistry(d, true);
@@ -217,7 +216,7 @@ test("adopt records machine and sync reads its inventory and session through the
 test("local entries stay local without machine: every call goes to the local runner", async () => {
   const d = deps(false);
   const input = lane({ machine: undefined });
-  await adoptLane(d, { ...input, pane: "w:p3" });
+  await adoptLane(d, { ...asTask(input), pane: "w:p3" });
   await syncRegistry(d, false);
   expect((await d.registry.read(input.key))?.machine).toBeUndefined();
   expect(routed.length).toBeGreaterThan(0);
@@ -448,7 +447,7 @@ test("sync's session update re-reads the lane, so an objection written while syn
       return inspect(l, want);
     },
   });
-  await adoptLane(d, { ...lane(), pane: "w:p3" });
+  await adoptLane(d, { ...asTask(lane()), pane: "w:p3" });
   world.inspection = { session: { id: "remote-session", via: "argv" } };
   await syncRegistry(d, true);
   const after = await d.registry.read("remote-lane");

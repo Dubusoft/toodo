@@ -13,10 +13,11 @@ export {
   useReorderChatChannels,
   useDeleteChatChannel,
   useDeleteChatMessage,
-  useCreateChatThread,
   useUpdateChatThread,
   chatMessages,
   useChooseChatAction,
+  useSaveChatFormDraft,
+  useSubmitChatForm,
   useSearchChat,
 } from "./chat";
 export {
@@ -46,6 +47,7 @@ export {
   useUpdateStickyNote,
   useHoldStickyNote,
   useRemoveStickyNote,
+  useAnswerStickyNote,
 } from "./sticky-notes";
 export {
   useArchive,
@@ -70,7 +72,9 @@ export {
   loadedTasks,
   cachedTasks,
   useOlderTasksWhileShown,
+  useRecentlyCompleted,
   useTasks,
+  useTaskSearch,
   startTaskKey,
   useStartTask,
   useCompleteTask,

@@ -77,7 +77,7 @@ Dori はあなたの話し方に合わせます。短く、くだけた調子で
 |---|---|
 | `leadCwd` | レーンが始まるディレクトリで、レーンが worktree を作るリポジトリ |
 | `agentCommand` | エージェントの起動コマンド。`{model}` と `{prompt}` を含む argv のリスト |
-| `hooks.threadReply` | メッセンジャー CLI を `{thread}` と `{text}` を含む argv のリストで。レーンの進捗投稿に使います。 |
+| `hooks.threadReply` | 任意のメッセンジャー CLI（`{thread}` と `{text}` を含む argv リスト）。Toodo タスクのないレーンのサンドボックス通知にのみ使い、設定されていない場合は Toodo チャットのデフォルトルームに通知します。 |
 
 残り(時間、しきい値、heavy スロット数)は既定値で十分です。全項目の表は [`references/scripts.md`](skills/dori-mode/references/scripts.md) にあります。環境変数 `DORI_CONFIG`、`DORI_STATE_DIR`、`DORI_LEAD_PANE` はファイルより優先されます。
 
@@ -157,7 +157,7 @@ CLI には、Dori に必要なメッセンジャーまわりの機能も入っ�
 
 | コマンド | やること |
 |---|---|
-| `dori send --to REF\|alerts --text X [--file PATH ...]` | Toodo チャットに投稿します(`--to alerts` は既定のルーム)。`$(` を含む文字列は拒否します |
+| `dori send --to REF\|alerts --text X [--file PATH ...]` | Toodo チャットに投稿します(`--to alerts` は既定のルーム)。文字列は書いたとおりに投稿し、秘密の値だけを伏せます |
 | `dori typing REF [--off]` | Toodo チャットのチャンネルやスレッドで入力中の表示を出す、または消します |
 | `dori transcribe <file>` | `hooks.transcribe` のコマンドで音声メッセージを文字にする |
 | `dori can-launch` | もうひとつレーンを開く余裕があるかを確かめる |
@@ -173,7 +173,7 @@ CI は型チェックだけを回します。テストはローカルで回し�
 cd skills/dori-mode/scripts
 bun install
 bun test           # 偽の hc、git、gh で振る舞いを確かめるテスト
-bunx tsc --noEmit  # 型チェック
+bunx tsgo --noEmit # 型チェック
 ```
 
 テストが本物の pane、リポジトリ、GitHub に触れることはありません。

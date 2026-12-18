@@ -746,7 +746,7 @@ The MCP server has 44 tools:
   `take_deleted_chat`, `ack_chat`, `reply_in_chat`, `close_chat_actions`, `mark_chat_handled`, `list_chat`, `search_chat`, `set_typing`, `list_channels`,
   `create_channel`, `list_threads`, `create_thread`, `update_thread`.
 - Sticky notes (see [Sticky notes](#sticky-notes)): `peek_sticky_notes`,
-  `take_sticky_notes`, `list_sticky_notes`, `get_sticky_note`, `close_sticky_note`.
+  `take_sticky_notes`, `list_sticky_notes`, `get_sticky_note`, `ask_sticky_note`, `close_sticky_note`.
 
 Two of them help an agent wire a plan:
 
@@ -803,13 +803,13 @@ shares with the `initialize` instructions come from `server/src/mcp/shared/` (se
 ### Chat
 
 The web app has a chat with the agent connected over MCP: the round button at the bottom
-right opens it, and shows how many of the agent's messages are unread in every channel and
-in the threads of the tasks the chat lists.
-A thread the agent marked as waiting on an answer (a decision or request) is louder than
-an unread count: the button rings in amber with a flag and the number of such threads,
-the thread's entry in the chat's list is tinted with a Decision mark, and the sidebar's
-Needs attention lists it first, opening its thread in the chat. The chat never opens by
-itself.
+right opens it, and shows how many of the agent's messages are unread in its channels.
+A thread that follows no task and that the agent marked as waiting on an answer (a decision
+or request) is louder than an unread count: the button rings in amber with a flag and the
+number of such threads, the conversation's header shows a Decision mark with that number
+that opens the longest waiting one, and the sidebar's Needs attention lists it first,
+opening it in the chat (a task's thread opens in the task's details). The chat never opens
+by itself.
 The chat's agent is Dori by default: the chat shows it under the name and avatar of
 `TOODO_CHAT_AGENT_NAME` (default `Dori`) and `TOODO_CHAT_AGENT_AVATAR`. The server does not
 run the agent itself; Dori, or any other agent with the `mcp-token`, takes the chat's
@@ -824,20 +824,18 @@ Threads are opened by the agent for a task (Dori opens one per task it works on)
 listed task without one, by opening the task in the chat; the web app has no form to start
 one, and a thread always opens in the default room. The task's details show its thread and
 its conversation. A task has one thread: opening a second one
-for it, or linking it to another thread, is refused. The chat's list shows the channels,
-channel 1 (the default room) first, then the tasks that need an answer (`in_review`, or a
-question in their thread nobody answered) and the `in_progress` tasks a lane works on (a
-`lane:` ref), each named by its task and with the latest message of its thread on one
-line; other tasks' threads open from the task's details, and the Completed button beside In
-progress lists the closed threads, those of finished tasks, and those that
-follow no task (opened by hand in earlier versions, or unlinked from their task), latest
-first, opening each one's conversation. A channel lists no threads under it. Each channel
-and thread keeps how far people read it, so the app shows unread counts per channel and per
-thread, closed ones included, until people read it. A channel counts its own messages, which opening it reaches; each
-thread counts on its own, so the threads of tasks the list leaves out (finished ones, for
-example) do not keep the count up.
+for it, or linking it to another thread, is refused. The chat's list shows the channels
+alone, in the order people set by dragging them: a topic gets a channel of its own, which
+people delete once it is over. The chat lists no threads. A task's thread shows in the
+task's details; a thread that follows no task (a sticky note's question, or one from an
+earlier version) opens in the chat only from where it is asked about: the Decision mark,
+Needs attention, the sticky note, a notification, a link, or a search hit. Each channel and
+thread keeps how far people read it. A channel counts its own messages, which opening it
+reaches; the round button adds up the channels' counts only, so a thread the chat does not
+list never keeps it up.
 A channel's bell turns its notifications on or off for every device. A thread is `open`, or
-`closed` when its conversation is over; a closed thread takes no messages until reopened.
+`closed` when its conversation is over; a closed thread takes no messages until the agent
+reopens it. The app has no button to close or reopen a thread.
 A thread waiting on a person's answer (`awaitingAt` set) is always open: asking to close it
 leaves it open, unless the same edit clears the wait, and marking a closed thread as waiting
 reopens it.
@@ -860,11 +858,11 @@ Each message carries its `channelId` and `threadId`. `list_chat` lists the lates
 with their receipts, of every place or only of `channel_id` (the channel itself) or
 `thread_id`, and `before` pages back. `list_channels` lists the channels with `push` and
 `unread`, and `create_channel` adds one. `create_thread` opens the thread of `task_id` in
-channel 1 (a task has one thread, so `list_threads` with `task_id` finds it first), or with
-`sticky_note_id` instead a thread that asks about a sticky note (see
-[Sticky notes](#sticky-notes)); `list_threads` lists threads by `channel_id` or `task_id`
-with their `status`, `closedAt`, `lastMessage`, `awaitingAt`, `awaitingQuestion`, and
-`stickyNoteId`; and
+channel 1 (a task has one thread, so `list_threads` with `task_id` finds it first); a
+sticky note is asked about on the board instead (see [Sticky notes](#sticky-notes));
+`list_threads` lists threads by `channel_id` or `task_id` with their `status`, `closedAt`,
+`lastMessage`, `awaitingAt`, `awaitingQuestion`, and `stickyNoteId` (the note asked about in
+a thread before questions moved to the board); and
 `update_thread` changes a
 thread's `title`, its task (`task_id`, or `unlink_task`), its `status`, or its waiting
 state (`awaiting`). Set `awaiting: true` while the agent waits for an answer, such as a
@@ -894,6 +892,18 @@ the agent has acted on the answer it calls `close_chat_actions` with the message
 on `chat-changed`, and any further choice on the message is refused with HTTP 409 and a
 `chat_actions_closed` storage failure. Without `changeable` a second choice is refused as
 before.
+
+**Forms.** `reply_in_chat` also takes a `form`, `{ "title", "items" }`, with 1 to 30
+items, each `{ "id", "question", "details", "options", "recommend", "allow_text" }`:
+questions a person answers together in one dialog of the app, each by choosing an option
+or, where `allow_text` is set, by writing an answer. The app saves the answers as a draft
+every device shares (`save_chat_form_draft`, the message's `form.draft`) and submits them
+all at once (`submit_chat_form`). A submission reaches the agent as a person's message in
+the same place, one line per item as its body and `formOf: { messageId, answers }`, each
+answer `{ item, choice, text }`; the agent's message shows it in `form.submitted`. Both
+commands announce `chat-changed`. A later submission with other answers is a new message
+that replaces it, until the agent calls `close_chat_actions` on the message, which closes
+the form as it closes actions.
 
 **Attachments.** People attach files in the app and the agent with
 `POST /mcp/attachments?name=<file name>` (the file as the body, its `Content-Type`, and the
@@ -959,17 +969,23 @@ call them.
    dismisses it with the close note `removed by owner`, or edit it, which dismisses it with
    `replaced by sticky note #<id>` and posts the edit as that new note for the next take.
 2. `close_sticky_note` closes a taken or asking note: with `task_ids`, the tasks made for it,
-   it is `registered`; without them it is `dismissed`, which needs a `note` saying why. Its
-   question thread, if any, is closed with it and waits on nobody any more.
-3. `create_thread` with `sticky_note_id` instead of `task_id` opens a thread in channel 1 to
-   ask the owner about a taken note, which becomes `asking`; the thread carries
-   `stickyNoteId`, and `get_sticky_note` with `thread_id` finds the note from it.
+   it is `registered`; without them it is `dismissed`, which needs a `note` saying why. A
+   chat thread it was asked about in before questions moved to the board is closed with it
+   and waits on nobody any more.
+3. `ask_sticky_note` (`id`, `question`) asks the owner about a taken note on the board, with
+   no chat thread: the note becomes `asking` with the trimmed `question` (Markdown, not
+   empty), an earlier answer is cleared, `sticky-notes-changed` carries `{ "change": "ask" }`,
+   and the owner's devices get an `awaiting_answer` notification whose `stickyNoteId` opens
+   the board. The owner answers there (`answer_sticky_note`, see [API](#api)): the note is
+   `posted` again, held by nothing, so the next `take_sticky_notes` hands it back with
+   `question`, `answer`, and `answeredAt`. Notes asked about in a chat thread before keep
+   `threadId`, and `get_sticky_note` with `thread_id` still finds them.
 
 `list_sticky_notes` lists the open notes oldest first, or with `open: false` a page of the
 closed ones latest first (`before` pages back); `workspace_id` narrows either list.
 `get_sticky_note` takes exactly one of `id` and `thread_id` and replies with the note, its
-`tasks` (`id`, `workspaceId`, `title`, `status`), and its `thread`. Each change is announced
-as `sticky-notes-changed`. Every note these tools return carries `autopilot`, the owner's
+`tasks` (`id`, `workspaceId`, `title`, `status`), and its old `thread`. Every note carries
+`question`, `answer`, and `answeredAt`. Each change is announced as `sticky-notes-changed`. Every note these tools return carries `autopilot`, the owner's
 choice for it (on by default): create the note's tasks with that `autopilot` value.
 
 ### Task Resources
@@ -1270,7 +1286,12 @@ command without a toodo.dev account.
   fail with `stickyNoteClosed` once it is closed. A posted note is edited in place; a taken
   or asking one is dismissed as `replaced by sticky note #<id>` and `update_sticky_note`
   answers with that new posted note. A removal dismisses the note as `removed by owner`;
-  either closes the note's question thread.
+  either closes a chat thread the note was asked about in before. `answer_sticky_note`
+  (`{ "id", "answer" }`) answers the lead's question about an `asking` note: the trimmed
+  answer (not empty) is stored with `answeredAt`, and the note is `posted` again for the
+  lead to take at once; any other open note fails with `rejected`, a closed one with
+  `stickyNoteClosed`. `sticky-notes-changed` carries `{ "change": "answer" }` for it,
+  `{ "change": "ask" }` for the lead's question, and `null` for any other change.
 - `GET /api/events`: server-sent events `tasks-changed`, `workspaces-changed`,
   `guidelines-changed`, `task-status-changed`, `task-ready`, `chat-changed`,
   `chat-typing`, `chat-action-chosen`, `app-language-changed`, and `sticky-notes-changed`
@@ -1297,7 +1318,9 @@ command without a toodo.dev account.
   MCP token from loopback only, even in public mode, and a push is refused with `400`
   when it is not a snapshot or `413` above 2 MB. Lane screens and the quota are read only
   while a panel is open. The supervisor pushes every 30 seconds (10 while a panel is open), and on its next pass, within
-  5 seconds, once a runner joins or leaves; a machine removed through `POST /api/machines` leaves the kept snapshot
+  5 seconds, once a runner joins or leaves or the set of lanes waiting on a terminal prompt changes.
+  Even with `?watch=0`, `asking` follows the runner's last observation unless a successful screen read supersedes it.
+  A machine removed through `POST /api/machines` leaves the kept snapshot
   and every stream at once. A screen from a runner at protocol 12 or later also carries `styled`, the same
   lines with their SGR colors, read as a watch-only viewer that never types into or resizes the lane's
   terminal; the lane view draws them in the terminal's colors, scaled down to the panel's width instead
@@ -1339,8 +1362,9 @@ command without a toodo.dev account.
   `GET /api/machines` answers `{ "ok": true, "machines": [...], "jobs": [...] }`: the server
   host (runner `local`) and every runner the supervisor knows, each with its state, runner
   version, OS and hc's and omo's versions (a worker's through its runner, `null` with the
-  reason while it cannot be asked), why they cannot be installed or updated there
-  (`jobsUnavailable`: `runner-outdated` or `unsupported-os`, `null` when they can), the
+  reason while it cannot be asked), why jobs cannot run there (`jobsUnavailable`:
+  `runner-outdated` for a runner that cannot run tool jobs, including older Windows runners;
+  `null` when they can; older servers may also send `unsupported-os`), the
   providers omo signs in there (`accounts`: omo's own list from `get_auth_providers` over
   `omo --mode rpc`, each with its id, name, `authType` (`oauth` or `api_key`), whether it is
   signed in and from where (`configured`, `source`, `envName`), its account count read with

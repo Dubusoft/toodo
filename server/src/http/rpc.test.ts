@@ -74,10 +74,16 @@ describe("arguments", () => {
     expect((await rpc("list_effective_guidelines", {})).body).toEqual([global]);
 
     const updated = (await rpc("update_guideline", { guideline: { id: global.id, kind: "memory", body: "Changed" } })).body;
-    expect(updated).toMatchObject({ id: global.id, workspaceId: null, kind: "memory", body: "Changed" });
-    expect((await rpc("delete_guideline", { id: global.id })).body).toEqual(updated);
+    expect(updated).toMatchObject({ id: global.id, workspaceId: null, kind: "memory", effect: "unrated", body: "Changed" });
+    const rated = (await rpc("update_guideline", { guideline: { id: global.id, kind: "memory", body: "Changed", effect: "no_effect" } })).body;
+    expect(rated).toEqual({ ...updated, effect: "no_effect" });
+    const ratedRule = await rpc("update_guideline", { guideline: { id: global.id, kind: "rule", body: "Changed", effect: "helped" } });
+    expect(ratedRule.body).toMatchObject({ code: "rejected" });
+    // Without an effect, the stored one stays.
+    expect((await rpc("update_guideline", { guideline: { id: global.id, kind: "memory", body: "Changed" } })).body).toEqual(rated);
+    expect((await rpc("delete_guideline", { id: global.id })).body).toEqual(rated);
     expect((await rpc("list_effective_guidelines", { workspaceId: null })).body).toEqual([]);
-    expect(announced.mock.calls.slice(2)).toEqual([[null], [null]]);
+    expect(announced.mock.calls.slice(2)).toEqual([[null], [null], [null], [null]]);
     announced.mockRestore();
   });
 
@@ -106,6 +112,25 @@ describe("arguments", () => {
     expect((await rpc("create_sticky_note", { note: { body: "By hand", clientId: "n3", autopilot: false } })).body.autopilot).toBe(false);
     expect(announced.mock.calls.length).toBe(6);
     announced.mockRestore();
+  });
+
+  test("the owner answers a note the lead asks about, which posts it again for the lead", async () => {
+    const note = (await rpc("create_sticky_note", { note: { workspaceId: null, body: "Ship", clientId: "a1" } })).body;
+    expect((await rpc("answer_sticky_note", { id: note.id, answer: "Beta" })).body).toMatchObject({ kind: "rejected", code: "rejected" });
+    server.services.storage.db.run(
+      "UPDATE sticky_notes SET status = 'asking', question = 'Which build?', held_until = 4102444800 WHERE id = ?1",
+      [note.id],
+    );
+    expect((await rpc("answer_sticky_note", { id: note.id, answer: "  " })).body).toMatchObject({ code: "invalidInput" });
+    const announced = spyOn(server.services, "stickyNotesChanged");
+    const answered = (await rpc("answer_sticky_note", { id: note.id, answer: " The beta build " })).body;
+    expect(answered).toMatchObject({
+      id: note.id, status: "posted", question: "Which build?", answer: "The beta build", answeredAt: expect.any(Number),
+    });
+    expect(server.services.storage.getStickyNote(note.id)?.heldUntil).toBeNull();
+    expect(announced.mock.calls).toEqual([["answer"]]);
+    announced.mockRestore();
+    expect((await rpc("answer_sticky_note", { id: 999, answer: "x" })).body).toMatchObject({ code: "stickyNoteNotFound" });
   });
 
   test("arguments of the wrong type are refused as serde words it", async () => {

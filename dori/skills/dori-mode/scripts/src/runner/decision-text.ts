@@ -1,5 +1,7 @@
+import { basename } from "node:path";
 import { oneLine } from "../line-text.ts";
 import { SECRET_NAME } from "../secret-name.ts";
+import { decodeFormValue, encodeFormValue, INTERVIEW_FORM_MIN_ITEMS, parseFormItems, type InterviewForm } from "./interview-form.ts";
 
 /**
  * The fixed text form of a lane question that asks the owner to choose (owner decision channel). The lane CLI checks
@@ -34,6 +36,9 @@ export const DECISION_REASON_MAX = 300;
 export const DECISION_WAITING_MAX = 300;
 export const DECISION_DOC_MAX = 200;
 export const DECISION_CONTEXT_MAX = 500;
+export const INTERVIEW_TEXT_HEAD = "INTERVIEW v1";
+
+export type InterviewChoices = DecisionChoices & { readonly form: InterviewForm };
 
 /** Where a question stands in a decision interview: item `step` of `total`, `rest` the option that takes the recommendation for it and every remaining item. */
 export type InterviewStep = {
@@ -148,6 +153,31 @@ export const parseDecisionText = (text: string): DecisionChoices | undefined => 
   return decisionChoicesProblem(choices) === undefined ? choices : undefined;
 };
 
+/** A whole interview travels as one question report without changing the runner's report protocol. */
+export const serializeInterviewText = (choices: InterviewChoices): string => [
+  INTERVIEW_TEXT_HEAD, `Q: ${choices.question}`, `DOC: ${JSON.stringify(choices.form.path)}`,
+  `ITEMS: ${encodeFormValue(choices.form.items)}`, `WAIT: ${choices.waiting}`, "MODE: blocking",
+].join("\n");
+
+export const parseInterviewText = (text: string): InterviewChoices | undefined => {
+  const match = /^INTERVIEW v1\r?\nQ: ([^\r\n]+)\r?\nDOC: ("[^\r\n]*")\r?\nITEMS: ([\w-]+)\r?\nWAIT: ([^\r\n]+)\r?\nMODE: blocking$/
+    .exec(text.trim());
+  if (!match) return undefined;
+  const [, question = "", doc = "", token = "", waiting = ""] = match;
+  if (!question.trim() || question.length > DECISION_QUESTION_MAX || !waiting.trim() || waiting.length > DECISION_WAITING_MAX) return undefined;
+  let path: unknown;
+  try { path = JSON.parse(doc); }
+  catch (e) { if (e instanceof SyntaxError) return undefined; throw e; }
+  if (typeof path !== "string" || !path.trim() || /[\r\n\0]/.test(path)) return undefined;
+  const items = parseFormItems(decodeFormValue(token));
+  if (!items || items.length < INTERVIEW_FORM_MIN_ITEMS || items.some((i) => !i.allowText)) return undefined;
+  return interviewChoices({ path, items }, { question, waiting });
+};
+
+export const interviewChoices = (
+  form: InterviewForm, context: Pick<DecisionChoices, "question" | "waiting">,
+): InterviewChoices => ({ ...context, form, doc: basename(form.path), options: [], recommend: 0, reason: "", blocking: true });
+
 /**
  * The fixed text form of a lane request for owner input (a one-time code, a file or value only the owner can give), carried
  * over a `question` report like DECISION v1. `SEND: thread` asks for a reply in the request thread; `SEND: file <path>`
@@ -219,6 +249,32 @@ export const inputRequestProblem = (request: {
     if (file.length > REQUEST_FILE_MAX) return `--file is longer than ${REQUEST_FILE_MAX} characters`;
   }
   return LONG_LIVED_SECRET.test(`${request.need} ${request.reason}`) ? SECRET_NEEDED : undefined;
+};
+
+/** What an owner card may be about: a one-time code, money, product direction, a long-lived secret, or an operation that is hard to undo. */
+export const OWNER_DECISION_KINDS = ["2fa", "cost", "product", "secret", "irreversible"] as const;
+
+const KIND_LIST = OWNER_DECISION_KINDS.join("|");
+const KIND_NEEDED = `--kind ${KIND_LIST}: an owner card is only for a one-time code, money, product direction, a long-lived secret or a hard-to-undo operation; settle any other choice yourself and open no card`;
+
+/** Agent work an owner card must not ask for, each with the wording that gives it away. A 2FA request may name the login it is for. */
+const AGENT_WORK_ASKS: readonly { readonly work: string; readonly pattern: RegExp; readonly exceptKind?: string }[] = [
+  { work: "retry", pattern: /\b(?:retry|re-?run|try\s+again)\b|재시도|다시\s*시도|다시\s*실행|다시\s*돌려/i },
+  { work: "run QA", pattern: /\bQA\b|\btest\s+(?:it|this)\b|검수|테스트해/i },
+  { work: "log in", pattern: /\b(?:log\s?in|sign\s?in)\b|로그인/i, exceptKind: "2fa" },
+];
+
+/**
+ * Why an owner card (decision or request) cannot be opened (one line), or undefined when it can: a `kind` from
+ * OWNER_DECISION_KINDS, and a question that does not ask the owner to log in (except for a 2fa request), retry or run QA.
+ */
+export const ownerDecisionKindProblem = ({ kind, question }: { kind?: string; question?: string }): string | undefined => {
+  if (!kind) return `needs ${KIND_NEEDED}`;
+  if (!(OWNER_DECISION_KINDS as readonly string[]).includes(kind)) return `unknown kind "${oneLine(kind)}": needs ${KIND_NEEDED}`;
+  const text = oneLine(question ?? "");
+  const ask = AGENT_WORK_ASKS.find((a) => a.exceptKind !== kind && a.pattern.test(text));
+  return ask === undefined ? undefined
+    : `the question asks the owner to ${ask.work}: do that yourself (a lane signs in through the browser skill; only a code that reaches the owner's phone is a 2fa request) and open no card`;
 };
 
 /** `request` (already checked with inputRequestProblem) in the fixed text form. */

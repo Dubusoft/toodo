@@ -25,6 +25,8 @@ import { newSweepCache, passthroughView, type SweepView, sweepRound } from "./sw
 import { type LaneReportStore } from "./lane-report-store.ts";
 import { criticalTick, guardAlertDetail, laneMemoryOf, MACHINE_GUARD_STATE_FILE, type PressureIo, pressureIo, warnMachineLanes } from "./supervise-guard.ts";
 import { errLine } from "./line-text.ts";
+import { leadCommandLine, scanLeadCommands } from "./lead-commands.ts";
+import { sessionDirFor } from "./session-id.ts";
 
 /** The dori checkout this supervisor runs from (the package dir of `dori update`). */
 export const PACKAGE_DIR = join(import.meta.dir, "..");
@@ -66,6 +68,9 @@ export const supervisorSweeps = (
   let view: SweepView = passthroughView(deps.ops);
   let lastArchive = -Infinity;
   const pendingCleanup = newPendingCleanup();
+  // The lead's calls before this supervisor started are never warned; each call is warned (and logged) once.
+  const leadCommandsSince = deps.clock.now();
+  const leadCommandsWarned = new Set<string>();
   // The watch, dead-panes and freshness sweeps read a machine only through an admitted runner connection. A runner
   // without one (right after a restart, before its hello, or gone) is one RUNNER_UNAVAILABLE line per outage, by
   // runner label (the machine it serves as value), instead of one warning per lane and sweep every round.
@@ -153,6 +158,18 @@ export const supervisorSweeps = (
     // of its channel), in its own unit on the next pass, whatever lanes are open.
     ["auto-update", async (emit) => {
       await autoUpdate.tick(emit);
+      return [];
+    }],
+    // Urgent LEAD_HOST_COMMAND when the lead itself ran a forbidden host command (ssh, rm, kill, systemctl, git merge, ...)
+    // instead of handing it to a lane, dori host or dori secret run. Lanes run elsewhere, so their sessions are never read.
+    ["lead-commands", async (emit) => {
+      for (const hit of scanLeadCommands(sessionDirFor(deps.tunables.sessionsDir, deps.config.leadCwd), leadCommandsSince)) {
+        if (leadCommandsWarned.has(hit.id)) continue;
+        const line = leadCommandLine(hit);
+        console.log(line);
+        await emit(line, `lead-host-command:${hit.id}`);
+        leadCommandsWarned.add(hit.id);
+      }
       return [];
     }],
     // Each worker machine with an enrolled runner is judged from its runner's guard sample; nothing is sampled over ssh.

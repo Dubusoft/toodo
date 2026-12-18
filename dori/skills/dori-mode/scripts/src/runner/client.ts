@@ -4,7 +4,7 @@ import type { Clock } from "../run.ts";
 import { BadMacTally, isRejectCode, type PendingRunnerHello, type RunnerAuth, type Session } from "./auth.ts";
 import { OutboxEventTooLarge, type Outbox } from "./outbox.ts";
 import {
-  CLOSED_LANES_PROTO, MAX_FRAME_BYTES, PROTO, SECRET_PROTO, TOODO_READ_PROTO, decodeFrame, secretsSupported, encodeFrame, isQueryType, runnerControl, runnerEvent, ProtocolError,
+  CLOSED_LANES_PROTO, MAX_FRAME_BYTES, PROTO, RUNNER_FEATURES, SECRET_PROTO, TOODO_READ_PROTO, decodeFrame, secretsSupported, encodeFrame, isQueryType, runnerControl, runnerEvent, ProtocolError,
   type AnyRunnerControl, type AnyRunnerEvent, type ClosedLaneBody, type AnySupervisorCommand, type AnySupervisorControl, type InventoryLane, type RejectCode, type RunnerControlBodies, type WorkspaceEntry,
   type RunnerControlType, type RunnerEventBodies, type RunnerEventType, type SupervisorCommand, type SupervisorControlBodies, type SupervisorFrame,
 } from "./protocol.ts";
@@ -152,6 +152,13 @@ export class RunnerClient {
   private badMac = new BadMacTally();
   /** The `proto` of the current connection's `hello.ok`; undefined before it and after a close. */
   private helloProto: number | undefined;
+  private trackAsking = false;
+  private activitySender?: (body: RunnerControlBodies["lane.activity"]) => boolean;
+
+  /** A new sender for each opted-in connection, so the first sample after reconnect is sent even if unchanged. */
+  get activity() {
+    return this.connected ? this.activitySender : undefined;
+  }
   /** Open `secretRequest`s by rid, each bound to the connection it went out on. */
   private readonly secrets = new Map<string, PendingSecret>();
   /** Open `closedLanes` requests by rid, each bound to the connection it went out on. */
@@ -164,6 +171,11 @@ export class RunnerClient {
   }
 
   private sendFrame(frame: Parameters<typeof encodeFrame>[0]): void {
+    // Negotiate again on replay: an older supervisor still needs the sequence number, not the clear signal.
+    if (!this.trackAsking && frame.type === "lane.progress" && frame.body.askingCleared !== undefined) {
+      const { askingCleared: _, ...body } = frame.body;
+      frame = { ...frame, body };
+    }
     const line = encodeFrame(this.session ? this.session.seal(frame) : frame);
     const bytes = Buffer.byteLength(line, "utf8");
     if (bytes > MAX_FRAME_BYTES) throw new Error(`${frame.type} frame is ${bytes} bytes, over ${MAX_FRAME_BYTES}`);
@@ -223,6 +235,7 @@ export class RunnerClient {
       label: this.config.label,
       hostId: this.config.hostId,
       cmdAck: this.deps.state.cmdAck(),
+      features: [...RUNNER_FEATURES],
       ...(this.config.version !== undefined ? { version: this.config.version } : {}),
       ...(this.deps.inventory ? { inventory: this.deps.inventory() } : {}),
       ...(this.deps.workspaces ? this.deps.workspaces() : {}),
@@ -301,7 +314,7 @@ export class RunnerClient {
    * outbox. Returns false, sending nothing, when not connected: a query answer has no use on a later connection.
    */
   control<T extends RunnerControlType>(type: T, body: RunnerControlBodies[T]): boolean {
-    if (!this.connected) return false;
+    if (!this.connected || (type === "lane.activity" && !this.activitySender)) return false;
     this.sendFrame(runnerControl(this.head(), type, body) as AnyRunnerControl);
     return true;
   }
@@ -442,6 +455,8 @@ export class RunnerClient {
     }
     switch (frame.type) {
       case "hello.ok": {
+        this.trackAsking = frame.body.trackAsking === true;
+        this.activitySender = frame.body.trackActivity === true ? (body) => this.control("lane.activity", body) : undefined;
         this.deps.state.observeEpoch(frame.body.epoch);
         this.cursor = frame.body.eventAck;
         this.deps.outbox.ack(this.cursor);

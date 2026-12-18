@@ -36,8 +36,6 @@ export interface Link {
   sendData(message: Uint8Array<ArrayBuffer>): void;
   sendAck(total: number): void;
   close(code: number, reason: string): void;
-  /** Asks the relay for a `pong`, which the owner reports with {@link ClientSession.heard}; a client's link only. */
-  ping?(): void;
 }
 
 export class SessionClosed extends Error {
@@ -286,8 +284,6 @@ export class ClientSession extends Channel {
   #handshake: { resolve: () => void; reject: (error: Error) => void } | undefined;
   readonly #streams = new Map<number, ClientStream>();
   #nextStream = 1;
-  /** Each {@link verify} waiting to hear from the relay, told whether it did. */
-  readonly #verifying = new Set<(heard: boolean) => void>();
 
   constructor(link: Link, hostId: string) {
     super(link);
@@ -370,35 +366,7 @@ export class ClientSession extends Channel {
     }
   }
 
-  /** The owner heard from the relay: any message, a `pong` included. */
-  heard(): void {
-    for (const verifying of this.#verifying) verifying(true);
-  }
-
-  /**
-   * Whether the link still carries messages: pings the relay and resolves true once anything arrives within
-   * `timeoutMs`. Otherwise the socket died without a close reaching this side: the session closes with `4408`, failing
-   * what is open on it, and this resolves false. A closed session resolves false at once.
-   */
-  verify(timeoutMs: number): Promise<boolean> {
-    if (this.closed !== undefined) return Promise.resolve(false);
-    return new Promise((resolve) => {
-      const settle = (heard: boolean) => {
-        clearTimeout(timer);
-        this.#verifying.delete(settle);
-        resolve(heard);
-      };
-      const timer = setTimeout(() => {
-        settle(false);
-        this.close(CloseCode.Timeout, `the relay did not answer within ${timeoutMs / 1000} s`);
-      }, timeoutMs);
-      this.#verifying.add(settle);
-      this.link.ping?.();
-    });
-  }
-
   protected onClose(reason: SessionClosed): void {
-    for (const verifying of this.#verifying) verifying(false);
     this.#handshake?.reject(reason);
     for (const stream of this.#streams.values()) {
       stream.reject(reason);
@@ -613,9 +581,6 @@ export async function connectSession(options: ConnectOptions): Promise<ClientSes
       close: (code, reason) => {
         socket.close(code, reason);
       },
-      ping: () => {
-        if (socket.readyState === socket.OPEN) socket.send("ping");
-      },
     },
     options.hostId,
   );
@@ -630,7 +595,6 @@ export async function connectSession(options: ConnectOptions): Promise<ClientSes
   }, keepaliveMs);
   socket.addEventListener("message", (event: MessageEvent) => {
     heard = true;
-    session.heard();
     const data: unknown = event.data;
     if (typeof data === "string") {
       if (data === "pong") return;

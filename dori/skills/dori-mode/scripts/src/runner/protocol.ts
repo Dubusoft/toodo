@@ -24,15 +24,16 @@ import type { ProviderAccount, SignIn } from "../provider-login.ts";
 import type { Check } from "../signals.ts";
 import { isRecord } from "../guards.ts";
 import type { SupervisorLaneDag } from "../../../../../../src/lib/supervisor-status.ts";
+import type { LaneConversation, LaneDir } from "../../../../../../src/lib/lane-conversation.ts";
 
 /**
  * The protocol version this code speaks. A runner speaks exactly this; a supervisor also accepts `PROTO - 1`. Proto 6
  * adds the secret control frames, proto 7 the `lane.attach` command, proto 9 `lanes.closed`, proto 10 `toodo.read`,
  * proto 11 the heartbeat's `cmdAck`, proto 12 the `styled` source of `q.screen`, proto 13 the web-manual lane
- * (`lane.start` `webManual`, `q.lane.web-terminal`), proto 14 the `q.lane.dag` query, so the supervisor must be upgraded
- * before its runners.
+ * (`lane.start` `webManual`, `q.lane.web-terminal`), proto 14 the `q.lane.dag` query, proto 15 the `reply` report kind
+ * and `lane.report` `replyTo`/`token`, proto 16 `lane.send` `rpcOnly`, so the supervisor must be upgraded before its runners.
  */
-export const PROTO = 14;
+export const PROTO = 16;
 /** The lowest protocol version a supervisor admits (`checkProto`): every admitted connection speaks at least this. */
 export const MIN_PROTO = PROTO - 1;
 /** The first protocol version with `lanes.closed` / `lanes.closed.result` (the cleanup sweep's closed lanes). */
@@ -45,6 +46,99 @@ export const STYLED_SCREEN_PROTO = 12;
 export const WEB_MANUAL_PROTO = 13;
 /** The first protocol version with the `q.lane.dag` query; an older runner would drop it unanswered. */
 export const LANE_DAG_PROTO = 14;
+/** The first protocol version whose lane CLI and `lane.report` take the `reply` kind; an older runner refuses it. */
+export const LANE_REPLY_PROTO = 15;
+/**
+ * The first protocol version whose `lane.send` takes `rpcOnly`: delivered over omo's thread RPC or not at all, never typed
+ * into the pane. An older runner drops the field and would type the text, so the supervisor never sends it one.
+ */
+export const NUDGE_RPC_PROTO = 16;
+/**
+ * The hello feature of a runner whose lanes can answer the owner in their task threads (`reply`, `blocked --to`). The
+ * proto alone does not say it: a build of proto 15 without this feature never gets a conversation lane.
+ */
+export const LANE_ANSWER_FEATURE = "lane-answer-v1";
+/**
+ * The hello feature of a runner that answers `q.lane.conversation` (a lane's omo session, read only,
+ * runner/omo-read.ts). A feature rather than a proto bump, so runners of MIN_PROTO stay admitted; the supervisor sends
+ * the query only to a live connection that announced it.
+ */
+export const LANE_CONVERSATION_FEATURE = "lane-conversation-v1";
+/** A runner that accepts `after` and can watch the lane's session for changes. */
+export const LANE_CONVERSATION_STREAM_FEATURE = "lane-conversation-stream-v1";
+/**
+ * A runner that accepts `toolStatus` and then marks a tool entry `failed` when its live watch saw the call end in an
+ * error; a supervisor that does not ask never gets the field, which an older one refuses.
+ */
+export const LANE_CONVERSATION_TOOL_STATUS_FEATURE = "lane-conversation-tool-status-v1";
+/**
+ * A runner that accepts `toolTitle` and then gives a tool entry its call's one-line `title` (runner/omo-read.ts);
+ * a supervisor that does not ask never gets the field, which an older one refuses.
+ */
+export const LANE_CONVERSATION_TOOL_TITLE_FEATURE = "lane-conversation-tool-title-v1";
+/**
+ * A runner that accepts `toolProgress` and then gives a tool entry still waiting for its result the output its call has
+ * written so far (`progress`, runner/omo-watch.ts); a supervisor that does not ask never gets the field, which an older
+ * one refuses.
+ */
+export const LANE_CONVERSATION_TOOL_PROGRESS_FEATURE = "lane-conversation-tool-progress-v1";
+/**
+ * A runner that accepts `entryTime` and then gives each entry it placed in the session's file the time the file recorded
+ * its message (`at`, runner/omo-read.ts); a supervisor that does not ask never gets the field, which an older one
+ * refuses.
+ */
+export const LANE_CONVERSATION_ENTRY_TIME_FEATURE = "lane-conversation-entry-time-v1";
+/**
+ * A runner that accepts `thinkingTime` and then gives each assistant message that thought a `thinking` entry with how
+ * long (runner/omo-read.ts), and a live watched read how long the assistant has been thinking now (`thinking`,
+ * runner/omo-watch.ts); never what it thought. A supervisor that does not ask never gets either, which an older one
+ * refuses.
+ */
+export const LANE_CONVERSATION_THINKING_TIME_FEATURE = "lane-conversation-thinking-time-v1";
+/**
+ * A runner that accepts `sessionStatus` and then gives a live watched read the omo session's status line (`status`:
+ * its cwd, model, context usage, cost, monitors, background work, and goal), read with a read-only `get_state` from the
+ * session's control endpoint (runner/omo-watch.ts). A supervisor that does not ask never gets it, which an older one
+ * refuses.
+ */
+export const LANE_CONVERSATION_STATUS_FEATURE = "lane-conversation-status-v1";
+/**
+ * A runner that accepts `liveThought` and then gives a live watched read that also asked for `thinkingTime` how long
+ * the message being written thought (`liveThought`, runner/omo-watch.ts) once the assistant no longer thinks, until the
+ * read holds that message. A supervisor that does not ask never gets it, which an older one refuses.
+ */
+export const LANE_CONVERSATION_LIVE_THOUGHT_FEATURE = "lane-conversation-live-thought-v1";
+/**
+ * A runner that accepts `olderPages` and then gives a window the byte offset in the session's JSONL file where its
+ * oldest message starts while older entries exist there (`older`, runner/omo-read.ts), and accepts `before` and then
+ * answers the page of entries before that offset from the file; it also answers a session too long for omo's live
+ * read from the file. A supervisor that does not ask never gets `older`, which an older one refuses, and sends
+ * `before` only to a connection that announced it, as an older runner would answer the newest window instead.
+ */
+export const LANE_CONVERSATION_OLDER_FEATURE = "lane-conversation-older-v1";
+/** The runner clears published questions when the supervisor opts in through `hello.ok`. */
+export const LANE_ASKING_FEATURE = "lane-asking-v1";
+/** Only a supervisor answering with `trackActivity` receives live, unjournaled lane activity. */
+export const LANE_ACTIVITY_FEATURE = "lane-activity-v1";
+/**
+ * The hello feature of a runner that takes `lane.answer`: it answers the question or approval prompt a lane's screen
+ * shows with the prompt's keys. A feature rather than a proto bump; the supervisor sends the command only to a live
+ * connection that announced it, since an older runner refuses it `RUNNER_CMD_REJECTED unknown-type`.
+ */
+export const LANE_PROMPT_ANSWER_FEATURE = "lane-prompt-answer-v1";
+/**
+ * The hello feature of a runner that answers `q.lane.dir` (one folder of a lane's working folder, listed on its host
+ * for the composer's `@` mention). A feature rather than a proto bump; the supervisor sends the query only to a live
+ * connection that announced it, since an older runner refuses it.
+ */
+export const LANE_DIR_FEATURE = "lane-dir-v1";
+/** The features this runner build announces in its hello. */
+export const RUNNER_FEATURES: readonly string[] = [
+  LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_STREAM_FEATURE, LANE_CONVERSATION_TOOL_STATUS_FEATURE,
+  LANE_CONVERSATION_TOOL_TITLE_FEATURE, LANE_CONVERSATION_TOOL_PROGRESS_FEATURE, LANE_CONVERSATION_ENTRY_TIME_FEATURE,
+  LANE_CONVERSATION_THINKING_TIME_FEATURE, LANE_CONVERSATION_STATUS_FEATURE, LANE_CONVERSATION_LIVE_THOUGHT_FEATURE,
+  LANE_CONVERSATION_OLDER_FEATURE, LANE_ASKING_FEATURE, LANE_PROMPT_ANSWER_FEATURE, LANE_DIR_FEATURE, LANE_ACTIVITY_FEATURE,
+];
 /** The first protocol version with the secret frames (`secret.get`, `secret.value`, `secret.run`, `secret.run.result`). */
 export const SECRET_PROTO = 6;
 /** Whether a peer that announced `proto` understands the secret frames; an unknown version does not. */
@@ -227,6 +321,13 @@ export type CommandResults = {
   /** `model`: as for lane.start, sent only with a relaunch. */
   readonly "lane.recover": { readonly pane: string; readonly tab: string; readonly relaunched: boolean; readonly resumed: boolean; readonly startup?: StartupVerdict; readonly model?: string };
   readonly "lane.send": { readonly delivery: "delivered" | "unconfirmed" | "failed" | "sent"; readonly refusal?: string };
+  /**
+   * `answered`: the keys were pressed and the prompt left the screen. `stale`: the screen shows no prompt, or another
+   * one than `question` names, so nothing was pressed. `invalid`: the prompt cannot take the answer (an option it does
+   * not list or has no key for, a text where it takes none), or the lane is web-manual. `failed`: the keys were
+   * refused, or the prompt still shows after them. `detail` says why for every outcome but `answered`.
+   */
+  readonly "lane.answer": { readonly outcome: "answered" | "stale" | "invalid" | "failed"; readonly detail?: string };
   /** `dir`: the added group's path as the lane sees it. */
   readonly "lane.attach": { readonly dir: string };
   readonly "lane.notify": Record<never, never>;
@@ -304,6 +405,11 @@ export type MachineObservation = {
   /** With `tools`: `true` from a runner that installs and updates hc and omo (`tool.job`); absent from an older one. */
   readonly toolJobs?: true;
   /**
+   * With `toolJobs`: `true` from a runner that runs `tool.job` on Windows too (each tool's install.ps1); a Windows
+   * runner without it refuses every tool job, so the supervisor offers none there until it is updated.
+   */
+  readonly windowsToolJobs?: true;
+  /**
    * With `tools`, from a runner that signs in any provider omo lists (`tool.job` `login` with `auth`): those providers
    * and their sign-ins (`null`: omo could not be asked); absent from an older runner, which signed in Claude and Codex
    * only and reported them as `logins`.
@@ -341,6 +447,10 @@ export type QueryResults = {
   readonly "q.lane.files": { readonly files?: LaneOutputFiles };
   /** Since proto 14 (LANE_DAG_PROTO); `dag` is absent for a lane whose DAG bridge has written no readable file. */
   readonly "q.lane.dag": { readonly dag?: SupervisorLaneDag };
+  /** With LANE_CONVERSATION_FEATURE only: the newest window of the lane's omo session, sanitized. */
+  readonly "q.lane.conversation": LaneConversation;
+  /** With LANE_DIR_FEATURE only: one folder of the lane's working folder, without hidden or git-ignored entries. */
+  readonly "q.lane.dir": LaneDir;
   readonly "q.tool.job": ToolJobView;
   /** The runner host's omo.jsonc categories and the models omo there can run (`where` is the file's path there). */
   readonly "q.omo.config": OmoConfigView;
@@ -480,14 +590,19 @@ const EVENT_SCHEMAS = {
     reason: opt({ enum: ["pane-missing", "agent-gone"] }),
   },
   "lane.report": {
-    key: req("string"), kind: req({ enum: ["progress", "question", "blocked", "milestone", "done"] }), text: req("string"),
+    key: req("string"), kind: req({ enum: ["progress", "question", "blocked", "milestone", "done", "reply"] }), text: req("string"),
     evidence: opt("string"), bodyRef: opt({ object: BODY_REF }),
+    /**
+     * Since proto 15, only on `reply` (required) and on a `blocked` that hands a question back (`--to`): the owner
+     * message the lane answers and the question's token from its steering message.
+     */
+    replyTo: opt("string"), token: opt("string"),
     /** Since proto 5, only on `done`: the complete DORI_LANE_OUT snapshot captured with this report. */
     files: opt({ object: LANE_OUTPUT_FILES }),
   },
   "lane.asking": { key: req("string"), text: req("string") },
   /** No runner sends `reportHash` any more (a pane is never read for a report); kept so an older runner's frame still validates. */
-  "lane.progress": { key: req("string"), reportHash: opt("string"), text: opt("string") },
+  "lane.progress": { key: req("string"), reportHash: opt("string"), text: opt("string"), askingCleared: opt("bool") },
   /** The lane confirmed the supervisor's lane message `id` (`dori report ack <id>`, since proto 3). */
   "lane.ack": { key: req("string"), id: req("string") },
   /**
@@ -539,6 +654,11 @@ const COMMAND_SCHEMAS = {
      * or session and its agent waits idle for the owner; the runner keeps the mark and steers it never.
      */
     webManual: opt("bool"),
+    /**
+     * Sent only as `c`, and only to a runner whose live hello announced LANE_ANSWER_FEATURE: a conversation lane. The
+     * runner writes `<runnerDir>/lane-skill.md` from its bundle and names it in the footer (runner/lane-files.ts).
+     */
+    conversation: opt({ enum: ["c"] }),
   }),
   /** Since proto 3: take the existing pane `pane` as lane `key`; issues a token file. */
   "lane.adopt": cmd({ key: req("string"), pane: req("string"), cwd: opt("string"), mode: req("string"), model: req("string") }),
@@ -552,13 +672,27 @@ const COMMAND_SCHEMAS = {
    */
   "lane.recover": cmd({
     key: req("string"), session: opt("string"), briefText: opt("string"), files: opt({ object: LANE_BRIEF_FILES }),
+    /** As for `lane.start`, with `briefText` only. */
+    conversation: opt({ enum: ["c"] }),
   }),
   /** Since proto 7: add `tree` to the running lane's input directory, in place, under a fresh `a<NNNN>` group. */
   "lane.attach": cmd({ key: req("string"), tree: req({ object: LANE_FILE_TREE }) }),
-  /** `mode` and `refuseWhileAsking` since proto 3. */
+  /**
+   * `mode` and `refuseWhileAsking` since proto 3. The runner keys its `omo thread send` by `cmdId` less a trailing
+   * `:<attempt>` (runner/omo-send.ts `sendMessageId`), so every attempt of one lane message reaches the omo session once.
+   * `rpcOnly` since proto 16 (NUDGE_RPC_PROTO): the text goes over omo's thread RPC or not at all; the runner never types it.
+   */
   "lane.send": cmd({
     key: req("string"), text: req("string"), verify: req("bool"), mode: opt({ enum: ["verified", "guarded"] }), refuseWhileAsking: opt("bool"),
+    rpcOnly: opt("bool"),
   }),
+  /**
+   * Only to a runner whose live hello announced LANE_PROMPT_ANSWER_FEATURE: answer the prompt lane `key`'s screen shows
+   * with exactly one of `option` (0-based) or `text` (its own answer). `question` is the prompt's key (ask-user.ts
+   * `questionKey`); the runner reads the screen again and presses nothing unless the prompt there has that key. Absent
+   * (the lead's `dori lane answer` without `--question`): whatever prompt shows now.
+   */
+  "lane.answer": cmd({ key: req("string"), question: opt("string"), option: opt("int"), text: opt("string") }),
   /** Since proto 3: the lane's status as the supervisor holds it, answered to the lane's `dori lane status`. */
   "lane.notify": cmd({
     key: req("string"), status: req("string"),
@@ -615,6 +749,7 @@ const COMMAND_SCHEMAS = {
 } satisfies Readonly<Record<string, Shape>>;
 
 const RUNNER_CONTROL_SCHEMAS = {
+  "lane.activity": { key: req("string"), doing: req("string"), text: opt("string"), step: opt("string"), at: req("int") },
   /** `nonce` (32 random bytes) and `dh` (an ephemeral X25519 public key) open the signed handshake (base64 each). */
   hello: {
     proto: req("int"), gen: req("int"), label: req("string"), hostId: req("string"), cmdAck: req("int"),
@@ -627,6 +762,8 @@ const RUNNER_CONTROL_SCHEMAS = {
     worktreeRoot: opt("string"),
     /** Whether the runner's host can drive a browser with BrowserSkill (policy.ts effectiveBrowser); absent from an older runner. */
     browser: opt("bool"),
+    /** What this runner build can do beyond its proto, e.g. `lane-answer-v1` (`RUNNER_FEATURES`); absent from an older runner. */
+    features: opt("string[]"),
   },
   /**
    * First frame of an enrollment connection. `proof` is HMAC-SHA256 keyed with the enrollment code over the label,
@@ -690,6 +827,12 @@ const QUERY_SCHEMAS = {
   "q.lane.files": query({ key: req("string") }),
   /** Since proto 14: lane `key`'s workflow runs, as its DAG bridge last wrote them (lane-dag.ts). */
   "q.lane.dag": query({ key: req("string") }),
+  /** With LANE_CONVERSATION_FEATURE: lane `key`'s omo session conversation, read and sanitized on the runner's host. */
+  "q.lane.conversation": query({ key: req("string"), after: opt("int"), toolStatus: opt("bool"), toolTitle: opt("bool"),
+    toolProgress: opt("bool"), entryTime: opt("bool"), thinkingTime: opt("bool"), sessionStatus: opt("bool"),
+    liveThought: opt("bool"), before: opt("int"), olderPages: opt("bool") }),
+  /** With LANE_DIR_FEATURE: folder `path` ("" for itself) of lane `key`'s working folder, on the runner's host. */
+  "q.lane.dir": query({ key: req("string"), path: req("string") }),
   /** The state and log so far of the runner's tool job `job` (`tool.job`). */
   "q.tool.job": query({ job: req("string") }),
   /**
@@ -703,7 +846,9 @@ const QUERY_SCHEMAS = {
 
 const SUPERVISOR_CONTROL_SCHEMAS = {
   /** `eventAck` tells the runner where to resume its outbox replay. */
-  "hello.ok": { proto: req("int"), epoch: req("int"), eventAck: req("int") },
+  "hello.ok": {
+    proto: req("int"), epoch: req("int"), eventAck: req("int"), trackAsking: opt("bool"), trackActivity: opt("bool"),
+  },
   "hello.reject": {
     code: req({ enum: ["RUNNER_PROTO_MISMATCH", "RUNNER_CONFLICT", "RUNNER_REVOKED", "RUNNER_AUTH_FAILED", "RUNNER_ENROLL_REFUSED"] }),
     detail: req("string"),

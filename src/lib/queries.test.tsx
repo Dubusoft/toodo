@@ -95,10 +95,11 @@ test.each([
   const message: ChatMessage = {
     id: 18, body: "New reply", channelId: 2, threadId: place.thread ?? null, author: "agent", at: 2,
     deliveredAt: null, ackedAt: null, handledAt: null, handledReplyId: null, handledTaskId: null,
-    overdue: false, actions: [], chosen: null, choices: [], changeable: false, actionsClosed: null, choiceOf: null, attachments: [],
+    overdue: false, actions: [], chosen: null, choices: [], changeable: false, actionsClosed: null, form: null, formOf: null, choiceOf: null,
+    attachments: [],
   };
   const page: ChatView = {
-    agent: { name: "Agent", avatarUrl: null }, messages: [message], hasEarlier: false, typingUntil: null,
+    agent: { name: "Agent", avatarUrl: null }, messages: [message], hasEarlier: false, typingUntil: null, activity: null,
   };
   const channels = [
     { id: 1, name: "general", createdAt: 1, push: true, unread: 0 },
@@ -194,7 +195,7 @@ test("a guidelines-changed event refetches its workspace's guidelines, and every
 });
 
 test("a guideline added to a workspace refetches its list, and a global one every list", async () => {
-  const added = { kind: "rule" as const, createdAt: 1700000000, updatedAt: 1700000000 };
+  const added = { kind: "rule" as const, effect: "unrated" as const, createdAt: 1700000000, updatedAt: 1700000000 };
   mocked.addGuideline.mockResolvedValue({ status: "ok", data: { ...added, id: 1, workspaceId: 2, body: "Run the tests." } });
   mocked.addGlobalGuideline.mockResolvedValue({ status: "ok", data: { ...added, id: 2, workspaceId: null, body: "Write English." } });
   const { invalidated, wrapper } = guidelinesClient();

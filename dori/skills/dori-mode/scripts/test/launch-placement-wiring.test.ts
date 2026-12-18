@@ -12,6 +12,7 @@ import { runSweeps, supervisorSweeps } from "../src/supervise-sweeps.ts";
 import { RunnerGuardBoard } from "../src/runner/guard.ts";
 import { depsFor, fakeClock, newWorld, readJournal, withState } from "./fakes.ts";
 import { enrollRunners, runnerSample } from "./runner-guard-world.ts";
+import { recordToodoInstall, serveToodo } from "./support/toodo-server.ts";
 
 // The CLI cases spawn `bun src/cli.ts`; process startup under a loaded full run outgrows bun's default 5 s.
 setDefaultTimeout(30_000);
@@ -182,9 +183,12 @@ const cliWorld = () => {
   }
   const config = join(state.dir, "config.json");
   writeFileSync(config, JSON.stringify({ guardMachines: { big: "u@big" } }));
+  // Task #7 in a workspace without a repository: the lane's Done is its report file.
+  const toodo = serveToodo([{ id: 7, workspaceId: 1, title: "Big work", description: "goal", status: "planned" }], { 1: { repository: null } });
+  cleanups.push(toodo.stop);
   const cli = async (args: string[]) => {
     const p = Bun.spawn(["bun", join(import.meta.dir, "..", "src", "cli.ts"), ...args], {
-      env: { PATH: `${bin}:${process.env.PATH ?? ""}`, HOME: state.dir, TMPDIR: process.env.TMPDIR ?? state.dir, DORI_CONFIG: config, DORI_STATE_DIR: state.dir },
+      env: { PATH: `${bin}:${process.env.PATH ?? ""}`, TMPDIR: process.env.TMPDIR ?? state.dir, DORI_CONFIG: config, DORI_STATE_DIR: state.dir, ...recordToodoInstall(state.dir, toodo.port) },
       stdout: "pipe", stderr: "pipe",
     });
     const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
@@ -195,13 +199,13 @@ const cliWorld = () => {
 
 test("dori launch on a HOLD machine queues the launch with machine=<label> and exits 4", async () => {
   const w = cliWorld();
-  const r = await w.cli(["launch", "big-lane", "--title", "t", "--brief", "/b.md", "--done", "merged acme/app#1", "--cwd", "/scratch", "--machine", "big"]);
+  const r = await w.cli(["launch", "big-lane", "--task", "7", "--cwd", "/scratch", "--machine", "big"]);
   expect(r.code).toBe(4);
   expect(r.out).toContain("PLACEMENT machine=big source=flag");
   // The reason is checkMachine's (placement.test.ts): big has no runner to observe it.
   expect(r.out).toContain("HOLD machine=big ");
   expect(r.out).toContain("QUEUED big-lane (1 waiting; dori hold list)");
-  expect(launchQueue(w.state.dir).map((q) => [q.key, q.machine])).toEqual([["big-lane", "big"]]);
+  expect(launchQueue(w.state.dir).map((q) => [q.key, q.machine, q.task])).toEqual([["big-lane", "big", 7]]);
   expect(launchHeld(w.state.dir, "big")).toBe(true);
 });
 

@@ -51,6 +51,7 @@ export const settings = {
     latestBuild: "This is the latest version of the app.",
     notChecked: "Not checked yet.",
     newVersion: (version: string) => `Version ${version} of the app is available`,
+    ready: (version: string) => `Version ${version} of the app is ready to install`,
     update: "Update app",
     checkInStore: "Check for app updates in the store.",
     /** Where the mobile app's updates come from: Google Play's testing track on Android, TestFlight on iOS. */
@@ -165,6 +166,10 @@ export const settings = {
         description: "How large the lead's memory may grow: humanMaxKb (15), systemMaxTokens (30000), and triggerPct (80; past it the lead is woken at once).",
       },
       autoReport: { label: "Result reports", description: "Who tells you when a lane finishes." },
+      nudgeWorking: {
+        label: "Nudges for busy lanes",
+        description: "Whether a lane that keeps working without reporting gets a reminder: rpc sends it without typing into the lane's terminal, off sends none.",
+      },
       reportQuietLanes: {
         label: "Lanes that report themselves",
         description: "Lane name patterns (* matches anything) whose lanes post their own results: their finished work is recorded as reported, with no post and no report from the lead.",
@@ -662,9 +667,24 @@ export const settings = {
     back: "Back",
     accounts: "AI sign-ins",
     accountsOf: (machine: string) => `AI provider sign-ins on ${machine}`,
-    noneSignedIn: "No AI account is signed in on this computer yet. Agents cannot work here until one is.",
-    allProviders: (count: number) => `All AI providers (${count})`,
-    otherProvidersOf: (machine: string) => `Other providers on ${machine}`,
+    noneSignedIn:
+      "No AI account is signed in on this computer yet, so agents cannot work here. Sign in with a subscription you already have, such as Claude Pro/Max or ChatGPT Plus/Pro.",
+    /**
+     * The Sign in button under a computer's AI sign-ins, named after the computer, and its menu of the providers not
+     * signed in there: the sign-ins, then the API keys. A provider that cannot be signed in from here is disabled with
+     * why in short (`blocked` says it in full on a provider's row).
+     */
+    signInMenu: {
+      button: "Sign in",
+      label: (machine: string) => `Sign in to an AI provider on ${machine}`,
+      signIns: "Sign in with an account",
+      apiKeys: "Enter an API key",
+      keyReplacesOAuth: "Replaces this provider's sign-in (backed up first).",
+      blocked: {
+        "device-code-hidden": "Sign in on that computer: the code to enter does not reach here.",
+        "browser-only": "Sign in on that computer: it returns only to a browser there.",
+      },
+    },
     authTypes: { oauth: "Sign-in", api_key: "API key" },
     signedIn: (accounts: number | null) => (accounts !== null && accounts > 1 ? `Signed in (${accounts} accounts)` : "Signed in"),
     fromEnvironment: (name: string | null) => (name ? `Set by ${name}` : "Set by the environment"),
@@ -676,6 +696,11 @@ export const settings = {
     signInAgain: (provider: string) => `Sign in to ${provider} again`,
     enterKey: (provider: string) => `Enter an API key for ${provider}`,
     replaceKey: (provider: string) => `Replace the API key for ${provider}`,
+    continueSignIn: (provider: string) => `Continue the sign-in to ${provider}`,
+    /**
+     * What a provider's button shows: its row names the provider, and the labels above name both for screen readers.
+     */
+    actions: { signIn: "Sign in", signInAgain: "Sign in again", enterKey: "Enter key", replaceKey: "Replace key", continueSignIn: "Continue sign-in" },
     keyReplacesOAuth: "Each provider keeps one kind of sign-in: a key replaces this provider's sign-in (it is backed up first).",
     blocked: {
       "device-code-hidden":
@@ -694,6 +719,8 @@ export const settings = {
     jobOn: (machine: string) => `on ${machine}`,
     jobStates: { running: "Running", succeeded: "Done", failed: "Failed", cancelled: "Stopped" },
     jobLog: (title: string) => `Log of ${title}`,
+    /** The disclosure a job's log, which starts with the command it ran, is folded under unless the job failed. */
+    showLog: "Log",
     stop: "Stop",
     exitCode: (code: number) => `exit code ${code}`,
     nowVersion: (tool: string, version: string) => `${tool} is now ${version}.`,

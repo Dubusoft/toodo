@@ -112,6 +112,26 @@ export type SupervisorLaneDag = {
   readonly tasks?: readonly SupervisorLaneTask[];
 };
 
+/**
+ * The newest item of a working lane's conversation as one line, which its runner keeps from watching the lane's omo
+ * session live (the watch its Conversation tab reads), so the app can say what the lane does without opening it.
+ * `doing` names the item's kind as the chat's activity does (`ChatActivityDoing`): `writing` for an assistant reply,
+ * `thinking`, or the kind of the tool it runs or ran last (`reading`, `editing`, `running`, ...); a string, so a kind
+ * a newer runner adds still arrives. `text` is the item's own words, sanitized on the runner: for a reply, its newest
+ * non-empty line; for a tool call, its one-line title; each only when it holds no command, path, code, link, or
+ * secret (`activityStep`), and cut to LANE_ACTIVITY_TEXT_MAX characters. `step` is the to-do step the lane marked
+ * under way, sanitized the same way. `at` is the epoch milliseconds the runner saw the item at.
+ */
+export type SupervisorLaneActivity = {
+  readonly doing: string;
+  readonly text?: string;
+  readonly step?: string;
+  readonly at: number;
+};
+
+/** The longest `SupervisorLaneActivity.text` and `step`, in characters. */
+export const LANE_ACTIVITY_TEXT_MAX = 160;
+
 /** One open lane as the panel shows it. */
 export type SupervisorLane = {
   readonly key: string;
@@ -124,13 +144,25 @@ export type SupervisorLane = {
   readonly model: string | null;
   /** Minutes since the lane opened. */
   readonly ageMin: number;
+  /** Epoch milliseconds the lane closed at: set on the lanes of `recentClosed`, absent on open ones. */
+  readonly closedAt?: number;
   /** The lane's last progress line. */
   readonly progress: string | null;
   /**
    * The lane's latest `dori report` row: its kind (`progress`, `milestone`, `blocked`, `question`, `done`, ...), its text,
    * and `at`, the epoch milliseconds it was reported at. Absent when the lane has no report, and from an older supervisor.
    */
-  readonly report?: { readonly kind: string; readonly text: string; readonly at: number };
+  readonly report?: {
+    readonly kind: string;
+    readonly text: string;
+    readonly at: number;
+    /**
+     * For a `result` report, the state Dori's post stated: its stage (`working`, `pr-open`, `merged`, ...) and, for
+     * `pr-open`, the checks of its pull requests (`pending`, `passed`, `failed`), so the app can show the line in its
+     * own language. Strings, so a stage a newer Dori adds still arrives; absent from an older supervisor.
+     */
+    readonly state?: { readonly stage: string; readonly checks?: string };
+  };
   /** The lane's pull request as an `https` link, when it has one; absent from an older supervisor. */
   readonly prUrl?: string;
   /**
@@ -150,11 +182,41 @@ export type SupervisorLane = {
    */
   readonly screen: SupervisorScreen | { readonly error: string } | null;
   /**
+   * The lane waits on a question or approval prompt. A successful screen read takes precedence over the runner's
+   * last observation, which is available even without a watcher. Absent when not asking or unknown.
+   */
+  readonly asking?: true;
+  /**
+   * The prompt itself, set with `asking`: what the Conversation tab shows as a card the owner answers
+   * (`laneAnswerPath`). Absent with `asking` from an older supervisor.
+   */
+  readonly question?: SupervisorLaneQuestion;
+  /**
    * The lane's workflow runs, read with its screen while a panel is watching: `null` when nobody was, or when its omo
    * has reported none (an agent without the DAG bridge, a runner too old to read it); an error when the read failed.
    * Absent from an older supervisor.
    */
   readonly dag?: SupervisorLaneDag | { readonly error: string } | null;
+  /**
+   * The newest item of the lane's conversation while it works (see `SupervisorLaneActivity`). Absent while its runner
+   * has not seen one, on a lane that does not work, and from an older supervisor or runner.
+   */
+  readonly activity?: SupervisorLaneActivity;
+};
+
+/**
+ * A question or approval prompt on a lane's screen, as its screen parser read it, secrets redacted. `key` names this
+ * prompt (its header, text and options) for an answer, which is refused once the screen shows another. `options` are the
+ * prompt's choices in order; `ownAnswer` says whether it also takes an answer in the owner's own words. `pending` counts
+ * the questions it holds (more than one when it asks several in turn).
+ */
+export type SupervisorLaneQuestion = {
+  readonly key: string;
+  readonly header?: string;
+  readonly text: string;
+  readonly options: readonly string[];
+  readonly ownAnswer: boolean;
+  readonly pending: number;
 };
 
 /** One runner machine Dori knows, connected or not, `local` (this host) first. */
@@ -218,9 +280,20 @@ export type SupervisorStatusSnapshot = {
     | { readonly error: string }
     | null;
   readonly lanes: readonly SupervisorLane[];
+  /**
+   * The lanes that closed last, outside `lanes`: at most SUPERVISOR_RECENT_CLOSED_MAX archived lanes, the latest closed
+   * first, each with its public report alone (no progress, screen or dag). Absent from an older supervisor.
+   */
+  readonly recentClosed?: readonly SupervisorClosedLane[];
   /** Absent from an older supervisor. */
   readonly machines?: readonly SupervisorMachine[];
 };
+
+/** A lane of `recentClosed`: closed, with the time it closed at. */
+export type SupervisorClosedLane = SupervisorLane & { readonly status: "closed"; readonly closedAt: number };
+
+/** The most lanes a snapshot's `recentClosed` holds. */
+export const SUPERVISOR_RECENT_CLOSED_MAX = 30;
 
 /** The core's answer to a push, and to `GET /mcp/supervisor-status`: how many panels are open. */
 export type SupervisorStatusWatchers = { readonly watchers: number };

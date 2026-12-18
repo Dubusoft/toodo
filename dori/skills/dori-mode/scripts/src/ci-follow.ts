@@ -17,6 +17,7 @@ import {
   FINAL_STATES, type Observed, type Operation, operationId, type OperationSpec, type OperationStore, openOperations, perform, plan, type ReadBack, reconcile, settleOperation,
 } from "./operations.ts";
 import { decisionDeliveryRefusal } from "./decision-delivery.ts";
+import { OwnerQuestions, questionServer, steeringQuestionId } from "./owner-questions.ts";
 import { agentRefusal } from "./pane-state.ts";
 import type { Pane } from "./panes.ts";
 import { mergePausedText, readMergePause } from "./merge-pause.ts";
@@ -176,16 +177,17 @@ const panesReader = (deps: FlowDeps): ((lane: Lane) => Promise<Pane[] | Error>) 
 /**
  * Queues a lead steering message to `lane` (`whileWorking`) with its intent `id` and the line the lane confirms it with
  * (`<dori> report ack <id>`), superseding any open message of the same lane and `subject` it replaces (a newer claim
- * notice or objection). Returns the stored message; a known id is the same intent and stays as it is.
+ * notice or objection). `confirm: false` types the text as it is, with no confirmation line (the owner's own words).
+ * Returns the stored message; a known id is the same intent and stays as it is.
  */
 export const queueSteering = (
-  store: LaneMessageStore, now: number, lane: Pick<Lane, "key" | "machine">, message: Pick<LaneMessage, "id" | "subject" | "text" | "refuseWhileAsking">,
+  store: LaneMessageStore, now: number, lane: Pick<Lane, "key" | "machine">, message: Pick<LaneMessage, "id" | "subject" | "text" | "refuseWhileAsking"> & { readonly confirm?: boolean },
 ): LaneMessage => {
   const dori = lane.machine ? RUNNER_LANE_CLI : "dori";
   const queued = queueLaneMessage(store, now, {
     id: message.id, lane: lane.key, subject: message.subject, whileWorking: true,
     ...(message.refuseWhileAsking ? { refuseWhileAsking: true } : {}),
-    text: `${message.text.replace(/\.$/, "")}. Confirm you got this message: ${dori} report ack ${message.id}`,
+    text: message.confirm === false ? message.text : `${message.text.replace(/\.$/, "")}. Confirm you got this message: ${dori} report ack ${message.id}`,
   });
   for (const old of store.list({ lane: lane.key, states: OPEN_MESSAGE_STATES })) {
     if (old.subject === message.subject && old.id !== queued.id) updateLaneMessage(store, old, { state: "superseded", blocked: `replaced by ${queued.id}` }, now);
@@ -196,6 +198,18 @@ export const queueSteering = (
 /** One delivery attempt of a queued message now (its sender's first try); a refusal leaves it queued for deliverLaneMessages. */
 export const deliverLaneMessage = async (deps: FlowDeps, ops: OperationStore, messages: LaneMessageStore, lane: Lane, message: LaneMessage): Promise<LaneMessage> =>
   message.state === "queued" ? deliver(deps, ops, messages, lane, message, panesReader(deps)) : message;
+
+/**
+ * The first attempt of a just-queued direct owner message: the same guards as deliverLaneMessages (an open lane, and,
+ * for a decision answer, decisionDeliveryRefusal: only the asking session, only the newest live revision). A refusal or failure
+ * leaves the message queued; the regular pass decides it (supersedes a refused one, retries or escalates the rest).
+ */
+export const deliverDecisionAnswerNow = async (deps: FlowDeps, ops: OperationStore, messages: LaneMessageStore, message: LaneMessage): Promise<void> => {
+  const lane = await deps.registry.read(message.lane);
+  const current = messages.get(message.id);
+  if (!lane || statusOf(lane) === "closed" || current?.state !== "queued" || decisionDeliveryRefusal(deps.config.stateDir, current, lane)) return;
+  await deliverLaneMessage(deps, ops, messages, lane, current);
+};
 
 /**
  * Why a lead steering message waits without being sent: the lane is paused or has no pane. Anything about the pane
@@ -216,7 +230,18 @@ export const deliverLaneMessages = async (deps: FlowDeps, ops: OperationStore, m
   const panesOf = panesReader(deps);
   for (let message of messages.list({ states: OPEN_MESSAGE_STATES })) {
     const lane = await deps.registry.read(message.lane);
+    if (steeringQuestionId(message.id) !== undefined) {
+      if (lane && message.state === "queued") await deliver(deps, ops, messages, lane, message, panesOf);
+      // Question deadlines and handovers (including missing lanes) replace CI's unconfirmed-message escalation.
+      continue;
+    }
     if (!lane || statusOf(lane) === "closed") {
+      if (message.id.startsWith("owner-msg-")) {
+        const reason = lane ? "lane closed" : "lane record gone";
+        const text = message.text.replace(/\s+/g, " ").trim();
+        // Journal before superseding, like LANE_MESSAGE_UNCONFIRMED below: the journal drops a replay of this id.
+        emit(`owner-msg-undelivered:${message.id}`, `OWNER_MESSAGE_UNDELIVERED ${message.lane} ${message.id}: ${reason}; owner text follows: ${text}`);
+      }
       updateLaneMessage(messages, message, { state: "superseded", blocked: "lane closed" }, deps.clock.now());
       continue;
     }
@@ -240,6 +265,13 @@ const deliver = async (
   deps: FlowDeps, ops: OperationStore, messages: LaneMessageStore, lane: Lane, message: LaneMessage, panesOf: (lane: Lane) => Promise<Pane[] | Error>,
 ): Promise<LaneMessage> => {
   const now = deps.clock.now();
+  const questions = steeringQuestionId(message.id) === undefined ? undefined : new OwnerQuestions(messages);
+  const questionRefusal = () => questions?.deliveryRefusal(message.id, questionServer(deps.tunables.toodoWriter.url), lane);
+  const noQuestion = questionRefusal();
+  if (noQuestion) {
+    const current = messages.get(message.id) ?? message;
+    return current.state !== "queued" ? current : updateLaneMessage(messages, current, { state: "superseded", blocked: noQuestion }, now);
+  }
   // A web-manual lane is human-driven: no queued message (steering, notice, CI or rebase) is ever typed into it. A lane
   // its owner took over keeps its messages queued, and the first pass after the release delivers them.
   const refusal = lane.webManual ? "web-manual lane, driven by its owner"
@@ -258,6 +290,8 @@ const deliver = async (
   let refused: string | undefined;
   let unconfirmed = false;
   const { op } = await perform(ops, deps.clock.now, spec, async () => {
+    const lostQuestion = questionRefusal();
+    if (lostQuestion) return { ok: false, detail: lostQuestion };
     // The runner answers a repeated cmdId with its first result, so each attempt has its own id (done-flow.ts act):
     // a retry after a definitive failure reaches the effect again, while a replay of one attempt keeps its id.
     const id = operationId(spec);
@@ -274,7 +308,9 @@ const deliver = async (
     return { ok: true, detail: delivery === "unconfirmed" ? "typed, not confirmed in the pane" : "" };
   }, readBack);
   const current = messages.get(message.id) ?? message;
-  if (current.state === "acked") return current;
+  if (current.state === "acked" || (questions && current.state === "superseded")) return current;
+  const lostQuestion = questionRefusal();
+  if (lostQuestion) return updateLaneMessage(messages, current, { state: "superseded", blocked: lostQuestion }, deps.clock.now());
   if (op.state === "verified") {
     return updateLaneMessage(messages, current, { state: "delivered", deliveredAt: deps.clock.now(), blocked: undefined, ...(unconfirmed ? { unconfirmed } : {}) }, deps.clock.now());
   }
@@ -284,6 +320,12 @@ const deliver = async (
   const blocked = op.state === "ambiguous"
     ? "an interrupted delivery may or may not have been typed; not retyped"
     : `send failed (${where}): ${(refused ?? op.detail).replace(/\s+/g, " ").slice(0, 240)}`;
+  if (questions) {
+    const latest = messages.get(message.id) ?? current;
+    if (latest.state !== "queued") return latest;
+    const lost = questionRefusal();
+    if (lost) return updateLaneMessage(messages, latest, { state: "superseded", blocked: lost }, deps.clock.now());
+  }
   return updateLaneMessage(messages, current, { blocked }, deps.clock.now());
 };
 
@@ -407,6 +449,13 @@ export class CiFollowUp {
     const pass = this.delivering.then(() => deliverLaneMessages(this.deps, this.ops, this.messages, emit));
     this.delivering = pass.catch(() => {});
     return pass;
+  }
+
+  /** One immediate attempt at a direct owner message (deliverDecisionAnswerNow), after any delivery pass still running. */
+  deliverDecisionAnswer(message: LaneMessage): Promise<void> {
+    const attempt = this.delivering.then(() => deliverDecisionAnswerNow(this.deps, this.ops, this.messages, message));
+    this.delivering = attempt.catch(() => {});
+    return attempt;
   }
 
   /**
@@ -821,9 +870,12 @@ export const launchMergeLane = async (deps: FlowDeps, request: MergeLaneRequest)
   const notice = { key, thread: source.thread, ...(source.task !== undefined ? { task: source.task } : {}), title: source.title };
   const logged = (lines: readonly string[]): void => { for (const line of lines) console.error(line); };
   try {
+    // The merge lane serves the source lane's task (or, a merge lane itself, the task it served) without owning it: the
+    // source lane completes the task, so a second completion never happens.
+    const parentTask = source.task ?? source.parentTask;
     const { startup, notes } = await launchLane(deps, {
-      key, title: `merge ${pull.repo}#${pull.number} into ${request.base}`, brief, done: `pr ${pull.repo} ${JSON.stringify(branch)}`,
-      thread: source.thread, cwd: worktree, shareThread: true,
+      kind: "internal", internal: "merge", key, title: `merge ${pull.repo}#${pull.number} into ${request.base}`, brief, done: `pr ${pull.repo} ${JSON.stringify(branch)}`,
+      thread: source.thread, cwd: worktree, shareThread: true, ...(parentTask !== undefined ? { parentTask } : {}),
     });
     logged(await postSkippedNotices(deps, notice, notes));
     return { ok: true, detail: startup };

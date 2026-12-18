@@ -5,7 +5,13 @@ import { join } from "node:path";
 
 import type { SupervisorDagRun, SupervisorStatusSnapshot } from "../../../../../src/lib/supervisor-status.ts";
 import { quotaReportText, type UsageLookup } from "../src/claude-quota.ts";
-import { collectPanel, STATUS_PANEL_IDLE_MS, STATUS_PANEL_WATCHED_MS, type StatusPanelDeps, statusPanelPass } from "../src/status-panel.ts";
+import {
+  collectPanel, RECENT_CLOSED_REINDEX_MS, recentClosedReader, STATUS_PANEL_IDLE_MS, STATUS_PANEL_WATCHED_MS, type StatusPanelDeps,
+  statusPanelPass,
+} from "../src/status-panel.ts";
+import { Registry } from "../src/registry.ts";
+import { kindStatusText } from "../src/owner-post.ts";
+import { questionKey, screenQuestion } from "../src/ask-user.ts";
 import { type Status, statusPages } from "../src/status.ts";
 
 const AT = Date.parse("2026-10-21T00:53:36.000Z");
@@ -81,7 +87,7 @@ test("a watched snapshot holds the /status pages and the /quota text of the same
   });
   expect(snapshot.quota).toMatchObject({ text: expect.stringContaining("QUOTA | cached read from 40s ago") });
   expect(snapshot.lanes).toEqual([
-    { key: "ap-1-1", status: "working", task: 1, machine: "local", model: "anthropic-subscription/claude-opus-5-5", ageMin: 27, progress: "porting the panel", screen: { text: "screen of ap-1-1" } },
+    { key: "ap-1-1", status: "working", task: 1, machine: "local", model: "anthropic-subscription/claude-opus-5-5", ageMin: 27, progress: null, screen: { text: "screen of ap-1-1" } },
     { key: "ap-2-1", status: "working", task: null, machine: "mac-mini", model: null, ageMin: 3, progress: null, screen: { text: "screen of ap-2-1" } },
   ]);
   expect(snapshot.machines).toEqual([]);
@@ -113,8 +119,8 @@ test("every open lane comes with its status, only working lanes' screens are rea
   ]);
 });
 
-test("a lane's latest report is sent as kind, text, and epoch milliseconds, and a lane without one sends none", async () => {
-  const report = { id: "ap-3-1:0:1", lane: "ap-3-1", generation: 0, seq: 1, kind: "milestone" as const, text: "tests green", at: AT - 60_000 };
+test("a lane's latest report is sent as kind, fixed status text, and epoch milliseconds, never the lane's own words; a lane without one sends none", async () => {
+  const report = { id: "ap-3-1:0:1", lane: "ap-3-1", generation: 0, seq: 1, kind: "milestone" as const, text: "synthetic lane words", at: AT - 60_000 };
   const snapshot = await collectPanel(deps({
     status: async () => ({
       ...status,
@@ -122,12 +128,98 @@ test("a lane's latest report is sent as kind, text, and epoch milliseconds, and 
       otherLanes: [{ key: "ap-3-1", ageMin: 50, machine: "local", status: "done-claimed" as const, report }],
     }),
   }), false);
+  const fixed = { kind: "milestone", text: kindStatusText("milestone", undefined), at: AT - 60_000 };
   expect(snapshot.lanes.map((lane) => [lane.key, lane.report])).toEqual([
-    ["ap-1-1", { kind: "milestone", text: "tests green", at: AT - 60_000 }],
+    ["ap-1-1", fixed],
     ["ap-2-1", undefined],
-    ["ap-3-1", { kind: "milestone", text: "tests green", at: AT - 60_000 }],
+    ["ap-3-1", fixed],
   ]);
+  expect(snapshot.lanes.every((lane) => lane.progress === null)).toBe(true);
   expect("report" in snapshot.lanes[1]!).toBe(false);
+});
+
+test("the archived lanes the status names are sent closed, with their close time and public report alone, watched or not", async () => {
+  const closedAt = new Date(AT - 600_000).toISOString();
+  const report = { id: "ap-5-1:0:1", lane: "ap-5-1", generation: 0, seq: 1, kind: "done" as const, text: "synthetic lane words", at: AT - 700_000 };
+  const dagKeys: string[] = [];
+  const source = deps({
+    status: async () => ({
+      ...status,
+      recentClosed: [
+        { key: "ap-5-1", ageMin: 80, task: 5, machine: "mac-mini", model: "m/one", progress: "own words", repo: "o/r", pr: 3, report, closedAt },
+        { key: "bad-time", ageMin: 1, machine: "local", closedAt: "not a time" },
+      ],
+    }),
+    dag: async (key) => { dagKeys.push(key); return undefined; },
+    screen: async (key) => { if (key === "ap-5-1") throw new Error("an archived lane's screen was read"); return { text: "" }; },
+  });
+  const sent = {
+    key: "ap-5-1", status: "closed" as const, task: 5, machine: "mac-mini", model: "m/one", ageMin: 80, closedAt: AT - 600_000, progress: null,
+    report: { kind: "done", text: kindStatusText("done", undefined), at: AT - 700_000 }, screen: null,
+  };
+  expect((await collectPanel(source, true)).recentClosed).toEqual([sent]);
+  expect((await collectPanel(source, false)).recentClosed).toEqual([sent]);
+  expect(dagKeys).not.toContain("ap-5-1");
+  expect("recentClosed" in (await collectPanel(deps(), true))).toBe(false);
+});
+
+test("the recent-closed reader returns the archive's latest closed lanes, at most 30, none open, re-reading only new keys", async () => {
+  const registry = new Registry(mkdtempSync(join(tmpdir(), "status-panel-archive-")));
+  const closed = (key: string, at: number) =>
+    ({ key, title: "t", brief: "b", done: "d", thread: "discord:1/2", openedAt: new Date(AT - 3_600_000).toISOString(), closedAt: new Date(at).toISOString() }) as never;
+  for (let i = 0; i < 32; i++) await registry.write(closed(`old-${String(i).padStart(2, "0")}`, AT - 100_000 + i));
+  await registry.write(closed("tie-b", AT));
+  await registry.write(closed("tie-a", AT));
+  writeFileSync(join(registry.archiveDir, "corrupt.json"), "{");
+  const reads: string[] = [];
+  const logged: string[] = [];
+  let now = AT;
+  const read = recentClosedReader({ archivedKeys: () => registry.archivedKeys(), read: (key) => { reads.push(key); return registry.read(key); } },
+    () => now, (line) => { logged.push(line); });
+
+  const first = await read(new Set(["old-31"]));
+  expect(first.length).toBe(30);
+  expect(first.slice(0, 4).map((lane) => lane.key)).toEqual(["tie-a", "tie-b", "old-30", "old-29"]);
+  expect(first.map((lane) => lane.key)).not.toContain("old-31");
+  expect(logged).toEqual([expect.stringMatching(/^STATUS_PANEL_ARCHIVE_READ_FAILED corrupt: /)]);
+
+  // Reopened, a lane leaves the archive; a newly closed one joins it and is the only key indexed anew.
+  await registry.write({ ...(await registry.read("tie-a"))!, closedAt: undefined, status: "working" });
+  await registry.write(closed("newest", AT + 1));
+  reads.length = 0;
+  const second = await read(new Set());
+  expect(second.slice(0, 3).map((lane) => lane.key)).toEqual(["newest", "tie-b", "old-31"]);
+  expect(second.map((lane) => lane.key)).not.toContain("tie-a");
+  expect(reads.filter((key) => !second.some((lane) => lane.key === key))).toEqual([]);
+  expect(logged.length).toBe(1);
+
+  // After the reindex interval the whole archive is read again.
+  now += RECENT_CLOSED_REINDEX_MS;
+  reads.length = 0;
+  await read(new Set());
+  expect(new Set(reads).size).toBe(registry.archivedKeys().length);
+});
+
+test("a lane's public status wins over its last report row, and a report kind outside the four status kinds sends none", async () => {
+  const row = (kind: string) => ({ id: "ap-2-1:0:1", lane: "ap-2-1", generation: 0, seq: 1, kind, text: "synthetic", at: AT - 60_000 }) as never;
+  const publicStatus = { text: "public words", kind: "progress", at: AT - 5_000, version: 1 } as never;
+  const snapshot = await collectPanel(deps({
+    status: async () => ({
+      ...status,
+      lanes: [{ ...status.lanes[0]!, report: row("milestone"), publicStatus }, { ...status.lanes[1]!, report: row("question") }],
+    }),
+  }), false);
+  expect(snapshot.lanes[0]!.report).toEqual({ kind: "progress", text: "public words", at: AT - 5_000 });
+  expect("report" in snapshot.lanes[1]!).toBe(false);
+});
+
+test("a result public status is sent with the stage and checks of its post", async () => {
+  const state = { stage: "pr-open", checks: "passed" };
+  const publicStatus = { text: "public words", kind: "result", at: AT - 5_000, version: 1, claimAt: "claim-1", state };
+  const snapshot = await collectPanel(deps({
+    status: async () => ({ ...status, lanes: [{ ...status.lanes[0]!, publicStatus }, status.lanes[1]!] }),
+  }), false);
+  expect(snapshot.lanes[0]!.report).toEqual({ kind: "result", text: "public words", at: AT - 5_000, state });
 });
 
 test("only a lane the owner took over is sent with takeover", async () => {
@@ -136,6 +228,37 @@ test("only a lane the owner took over is sent with takeover", async () => {
   }), false);
   expect(snapshot.lanes.map((lane) => [lane.key, lane.takeover])).toEqual([["ap-1-1", true], ["ap-2-1", undefined]]);
   expect("takeover" in snapshot.lanes[1]!).toBe(false);
+});
+
+test("a successful screen read overrides the runner's asking state in either direction", async () => {
+  const question = "working\n? Question pending (1 unanswered) · 30m\n Deploy - which target should I use?\n [ staging ]  [ production ]";
+  const source = deps({
+    status: async () => ({ ...status, lanes: status.lanes.map((lane) =>
+      lane.key === "ap-2-1" ? { ...lane, asking: true as const } : lane) }),
+    screen: async (key) => ({ text: key === "ap-1-1" ? question : "❯ " }),
+  });
+  const snapshot = await collectPanel(source, true);
+  expect(snapshot.lanes.map((lane) => [lane.key, lane.asking])).toEqual([["ap-1-1", true], ["ap-2-1", undefined]]);
+  expect("asking" in snapshot.lanes[1]!).toBe(false);
+  const skipped = await collectPanel(source, false);
+  expect(skipped.lanes.map((lane) => [lane.screen, lane.asking])).toEqual([[null, undefined], [null, true]]);
+  const failed = await collectPanel({ ...source, screen: async () => { throw new Error("offline"); } }, true);
+  expect(failed.lanes.map((lane) => lane.asking)).toEqual([undefined, true]);
+  // Without a runner observation or a screen read, asking is absent.
+  const unwatched = await collectPanel(deps({ screen: async () => ({ text: question }) }), false);
+  expect(unwatched.lanes.some((lane) => "asking" in lane)).toBe(false);
+});
+
+test("an asking lane carries its prompt, keyed as the runner checks an answer and with its secrets redacted", async () => {
+  const secret = `sk-${"a".repeat(24)}`;
+  const prompt = `? Question pending (1 unanswered) · 30m\n Deploy - use ${secret} to deploy?\n [ staging ]  [ production ]  [ own answer… ]`;
+  const snapshot = await collectPanel(deps({ screen: async (key) => ({ text: key === "ap-1-1" ? prompt : "❯ " }) }), true);
+  const q = screenQuestion(prompt);
+  expect(snapshot.lanes[0]!.question).toEqual({
+    key: q ? questionKey(q) : "", header: "Deploy", text: expect.not.stringContaining(secret), options: ["staging", "production"], ownAnswer: true, pending: 1,
+  });
+  expect(snapshot.lanes[0]!.question?.text).toStartWith("use ");
+  expect("question" in snapshot.lanes[1]!).toBe(false);
 });
 
 test("only a lane with an owner/name repo links its pull request", async () => {
@@ -353,6 +476,23 @@ test("while a panel watches, a lane's changed runs are pushed on the next pass, 
   now += STATUS_PANEL_WATCHED_MS - 5_000;
   await pass();
   expect(server.calls).toHaveLength(5);
+});
+
+test("unwatched passes push changes to the asking set immediately, but not changes in order", async () => {
+  let asking: string[] = [];
+  const server = core(() => 0);
+  const pass = statusPanelPass(deps({
+    fetch: server.fetch, asking: async () => asking,
+    status: async () => ({ ...status, lanes: status.lanes.map((lane) =>
+      asking.includes(lane.key) ? { ...lane, asking: true as const } : lane) }),
+  }));
+  for (const keys of [[], ["ap-1-1"], ["ap-2-1"], ["ap-1-1", "ap-2-1"], ["ap-2-1", "ap-1-1"], []]) {
+    asking = keys;
+    await pass();
+  }
+  expect(server.calls.map((call) => call.method)).toEqual(["PUT", "PUT", "PUT", "PUT", "GET", "PUT"]);
+  expect(server.calls.map((call) => call.body?.lanes.filter((lane) => lane.asking).map((lane) => lane.key)))
+    .toEqual([[], ["ap-1-1"], ["ap-2-1"], ["ap-1-1", "ap-2-1"], undefined, []]);
 });
 
 test("a runner that joins or leaves is pushed on the next pass, ahead of the schedule", async () => {

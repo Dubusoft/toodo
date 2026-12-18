@@ -98,6 +98,18 @@ function placed(element: Element) {
   return { x: Number(x), y: Number(y), width: Number.parseFloat(node.style.width), height: Number.parseFloat(node.style.height) };
 }
 
+/** The visible path of the dependency from `source` to `target` in the first run. */
+function dependencyPath(source: string, target: string) {
+  const path = document.querySelector(`.react-flow__edge[data-id="0:${source}->${target}"] .react-flow__edge-path`);
+  expect(path).toBeInTheDocument();
+  return path!.getAttribute("d")!;
+}
+
+/** The endpoints and curve control points in a routed path, in drawing order. */
+const pathPoints = (path: string) => Array.from(path.matchAll(/(-?[\d.]+),(-?[\d.]+)/g), ([, x, y]) => ({
+  x: Number(x), y: Number(y),
+}));
+
 /** What the screen reader's list of the run named `run` says of each of its steps. */
 const stepsOf = (run: string) =>
   within(screen.getByRole("list", { name: `Steps of ${run}` }))
@@ -305,9 +317,21 @@ describe("LaneDag", () => {
     render(<LaneDag dag={{ at: Date.now(), runs: [overlapping] }} />);
 
     expect(screen.getByText("Wave 1 · 1/1")).toHaveAttribute("data-done", "true");
-    expect(box("scan")).toHaveClass("opacity-60");
+    expect(box("scan")).toHaveAttribute("data-dimmed", "true");
+    expect(box("scan")?.firstElementChild).toHaveClass("opacity-60");
     expect(screen.getByText("Wave 2 · 1/2")).not.toHaveAttribute("data-done");
-    expect(box("g")).not.toHaveClass("opacity-60");
+    expect(box("g")).not.toHaveAttribute("data-dimmed");
+    expect(box("g")?.firstElementChild).not.toHaveClass("opacity-60");
+  });
+
+  it("keeps an opaque card beneath the dimmed step's tint and contents", () => {
+    render(<LaneDag dag={{ at: Date.now(), runs: [overlapping] }} />);
+
+    const card = box("scan")!;
+    expect(card).toHaveAttribute("data-dimmed", "true");
+    expect(card).toHaveClass("bg-card");
+    expect(Array.from(card.classList).some((name) => name.includes("opacity-"))).toBe(false);
+    expect(card.firstElementChild).toHaveClass("opacity-60");
   });
 
   it("sets apart no wave of a run that has ended, nor dims its steps", () => {
@@ -316,7 +340,8 @@ describe("LaneDag", () => {
     expect(screen.queryByText(/^Waves? [\d, ]+ of \d+$/)).not.toBeInTheDocument();
     expect(document.querySelector("[data-current]")).toBeNull();
     expect(screen.getByText("Wave 2 · 1/1")).toHaveAttribute("data-wave", "1");
-    expect(box("b")).not.toHaveClass("opacity-60");
+    expect(box("b")).not.toHaveAttribute("data-dimmed");
+    expect(box("b")?.firstElementChild).not.toHaveClass("opacity-60");
   });
 
   it("starts every column's steps at its top, right below the waves' labels, however many steps it has", () => {
@@ -363,37 +388,150 @@ describe("LaneDag", () => {
     expect(run.height).toBe(placed(box("e11")!).y + 76 + 8 + 8);
   });
 
-  it("joins each step to the steps that depend on it, and draws one thin arrow at each boundary between two waves of a run, none between runs", () => {
+  it("leaves an edge out of a pending step gray and plain, and one out of a running step dashed but still with reduced motion", () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(prefers-reduced-motion: reduce)",
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+    }));
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const run: SupervisorDagRun = {
+      ...releasing,
+      nodes: [step("wait", "pending"), step("go", "running"), step("after-wait", "pending", ["wait"]), step("after-go", "pending", ["go"])],
+      waves: [["wait", "go"], ["after-wait", "after-go"]],
+    };
+    render(<LaneDag dag={{ at: Date.now(), runs: [run] }} />);
+
+    const edge = (id: string) => document.querySelector<SVGGElement>(`.react-flow__edge[data-id="0:${id}"]`)!;
+    const pending = edge("wait->after-wait");
+    expect(pending.classList.contains("animated")).toBe(false);
+    expect(pending.querySelector("path")).toHaveStyle({ strokeWidth: "2" });
+    expect(pending.querySelector("path")).not.toHaveStyle({ stroke: "var(--foreground)" });
+    expect(pending.querySelector("path")?.style.strokeDasharray).toBe("");
+    const running = edge("go->after-go");
+    expect(running.classList.contains("animated")).toBe(false);
+    expect(running.querySelector("path")).toHaveStyle({ stroke: "var(--foreground)", strokeDasharray: "5" });
+  });
+
+  it("joins dependent steps with edges that have no arrowheads or arrows between waves", () => {
     render(<LaneDag dag={{ at: Date.now(), runs: [probe, releasing] }} />);
 
-    // An edge leads into each step from each step it depends on, across waves, within its run alone; the edges into a
-    // running step move and stand out.
+    // An edge leads into each step from each step it depends on, across waves, within its run alone; the edges out of a
+    // running step move.
     const edges = Array.from(document.querySelectorAll<SVGGElement>(".react-flow__edge"));
+    for (const path of document.querySelectorAll(".react-flow__edge path")) {
+      expect(path).not.toHaveAttribute("marker-end");
+    }
+    expect(document.querySelectorAll("marker")).toHaveLength(0);
     expect(edges.map((edge) => [edge.dataset.id, edge.classList.contains("animated")])).toEqual([
       ["0:a->b", false],
-      ["1:scan->build-a", true],
-      ["1:scan->build-b", true],
-      ["1:build-a->ship", false],
-      ["1:build-b->ship", false],
+      ["1:scan->build-a", false],
+      ["1:scan->build-b", false],
+      ["1:build-a->ship", true],
+      ["1:build-b->ship", true],
     ]);
-    expect(edges[1].querySelector("path")).toHaveStyle({ stroke: "var(--foreground)" });
-    expect(edges[3].querySelector("path")).not.toHaveStyle({ stroke: "var(--foreground)" });
-    // Runs of two waves and of three: one arrow and two, none before a run's first wave nor between the runs' boxes,
-    // each titled with the wave the one it leads to runs after.
-    const arrows = Array.from(document.querySelectorAll<HTMLElement>("[data-wave-order]"));
-    expect(arrows.map((arrow) => [arrow.dataset.waveOrder, arrow.title])).toEqual([
-      ["1", "After wave 1"],
-      ["1", "After wave 1"],
-      ["2", "After wave 2"],
+    // An edge out of a completed step is solid and stands out; one out of a running step is dashed, and moves.
+    for (const edge of [edges[0], edges[1], edges[2]]) {
+      expect(edge.querySelector("path")).toHaveStyle({ stroke: "var(--foreground)", strokeWidth: "2" });
+      expect(edge.querySelector("path")?.style.strokeDasharray).toBe("");
+    }
+    for (const edge of [edges[3], edges[4]]) {
+      expect(edge.querySelector("path")).toHaveStyle({ stroke: "var(--foreground)", strokeWidth: "2.5", strokeDasharray: "5" });
+    }
+    expect(dependencyPath("a", "b")).toMatch(/^M [\d.,]+ C [\d.,]+ [\d.,]+ [\d.,]+$/);
+    // No arrow stands between the waves' labels; the labels themselves still render.
+    expect(document.querySelector("[data-wave-order]")).toBeNull();
+    expect(screen.getByText("Wave 2 · 0/2")).toBeInTheDocument();
+    expect(screen.getByText("Wave 3 · 0/1")).toBeInTheDocument();
+  });
+
+  it("spreads three incoming edges down the target's left face in source row order", () => {
+    const sources = ["upper", "middle", "lower"];
+    const run = {
+      ...releasing,
+      nodes: [...sources.map((id) => step(id, "completed")), step("join", "pending", [...sources].reverse())],
+      waves: [sources, ["join"]],
+    };
+    render(<LaneDag dag={{ at: Date.now(), runs: [run] }} />);
+
+    const { x, y, height } = placed(box("join")!);
+    expect(sources.map((source) => pathPoints(dependencyPath(source, "join")).at(-1))).toEqual([
+      { x, y: y + height / 4 },
+      { x, y: y + height / 2 },
+      { x, y: y + 3 * height / 4 },
     ]);
-    for (const arrow of arrows) expect(arrow.querySelector("svg")).toHaveAttribute("stroke-width", "1.5");
-    // The last arrow sits in the middle of the gap between the second wave's frame and the third's, in line with the
-    // third wave's label.
-    const [second, third] = ["Wave 2 · 0/2", "Wave 3 · 0/1"].map((label) => placed(screen.getByText(label)));
-    expect(arrows[2]).toHaveStyle({
-      left: `${-(third.x - (second.x + second.width)) / 2}px`,
-      top: screen.getByText("Wave 3 · 0/1").style.top,
-    });
+  });
+
+  it("routes a curved edge that skips a wave through a row gap without entering either intermediate card", () => {
+    const run = {
+      ...releasing,
+      nodes: [...releasing.nodes.filter(({ id }) => id !== "ship"),
+        step("lower", "completed"), step("skip", "pending", ["lower"])],
+      waves: [["scan", "lower"], ["build-a", "build-b"], ["skip"]],
+    };
+    render(<LaneDag dag={{ at: Date.now(), runs: [run] }} />);
+
+    const path = dependencyPath("lower", "skip");
+    expect(path).toContain(" C ");
+    const points = pathPoints(path);
+    const upper = placed(box("build-a")!);
+    const lower = placed(box("build-b")!);
+    const segments = points.slice(1).map((end, i) => ({ start: points[i], end }));
+    // The straight line across the intermediate column runs from face to face, where the curves beside it end.
+    const crossing = segments.find(({ start, end }) => start.x <= upper.x && end.x >= upper.x + upper.width);
+    expect(crossing).toBeDefined();
+    expect(crossing?.start.y).toBe(crossing?.end.y);
+    expect(crossing?.start.y).toBeGreaterThan(upper.y + upper.height);
+    expect(crossing?.start.y).toBeLessThan(lower.y);
+    for (const { start, end } of segments) {
+      for (const card of [upper, lower]) {
+        const overlaps = Math.min(start.x, end.x) < card.x + card.width && Math.max(start.x, end.x) > card.x
+          && Math.min(start.y, end.y) < card.y + card.height && Math.max(start.y, end.y) > card.y;
+        expect(overlaps).toBe(false);
+      }
+    }
+  });
+
+  it("draws every dependency path without a Q, H, or V command", () => {
+    const skipping = {
+      ...releasing,
+      nodes: [...releasing.nodes, step("lower", "completed"), step("skip", "pending", ["lower"])],
+      waves: [["scan", "lower"], ["build-a", "build-b"], ["ship", "skip"]],
+    };
+    // Listed out of wave order, the dependency leads back from the later column to the earlier one.
+    const reversed = { ...probe, runId: "dag_9", name: "Reversed", waves: [["b"], ["a"]] };
+    render(<LaneDag dag={{ at: Date.now(), runs: [probe, skipping, reversed] }} />);
+
+    const paths = Array.from(document.querySelectorAll(".react-flow__edge-path"), (path) => path.getAttribute("d"));
+    expect(paths).toHaveLength(7);
+    for (const path of paths) expect(path).not.toMatch(/[QHV]/i);
+  });
+
+  it("orders a later column by mean predecessor row, keeping ties and steps without predecessors stable", () => {
+    const sources = ["top", "next", "third", "bottom"];
+    const later = [
+      step("independent-b", "pending"),
+      step("mean-two", "pending", ["top", "next", "bottom", "third"]),
+      step("second-row", "pending", ["next"]),
+      step("first-row", "pending", ["top"]),
+      step("same-mean", "pending", ["bottom", "top"]),
+      step("independent-a", "pending", ["not-in-run"]),
+    ];
+    const run = {
+      ...releasing,
+      nodes: [...sources.map((id) => step(id, "completed")), ...later],
+      waves: [sources, later.map(({ id }) => id)],
+    };
+    render(<LaneDag dag={{ at: Date.now(), runs: [run] }} />);
+
+    const ids = ["first-row", "second-row", "mean-two", "same-mean", "independent-b", "independent-a"];
+    const cards = ids.map((id) => placed(box(id)!));
+    const { y, height } = placed(box("top")!);
+    expect(cards.map((card) => card.y)).toEqual(ids.map((_, i) => y + i * (height + 12)));
   });
 
   it("sizes the graph's panel to the graph: a taller wave gets a taller panel, up to 480 pixels", () => {
@@ -408,6 +546,16 @@ describe("LaneDag", () => {
 
     expect(sixSteps).toBeGreaterThan(twoWaves);
     expect(panelHeight()).toBe(480);
+  });
+
+  it("leaves the scrolling to the graph's panel, which takes all the room a filling window has and no more", () => {
+    render(<LaneDag dag={{ at: Date.now(), runs: [shipping] }} fill />);
+    const body = screen.getByRole("heading", { name: "Workflow" }).parentElement!.parentElement!.nextElementSibling!;
+    const panel = body.firstElementChild as HTMLElement;
+
+    // The window's body passes its room on rather than scroll, and no height or least height keeps the panel taller.
+    expect(body.className).not.toMatch(/overflow-(?:y-)?(?:auto|scroll)/);
+    expect([panel.style.height, panel.style.minHeight]).toEqual(["", ""]);
   });
 
   it("groups buttons that zoom the graph in and out and fit it, outside the drawing a screen reader skips", () => {
@@ -456,9 +604,111 @@ describe("LaneDag", () => {
     expect(fits.later).toHaveLength(fitted + 1);
   });
 
+  it("scrolls as far as the zoomed graph reaches past the panel's view, and pans the view as it scrolls", () => {
+    // jsdom lays nothing out: give the panel's view, and the box React Flow measures itself by, the same size.
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(600);
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(300);
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(600);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(300);
+    // React Flow fits the view on the frame after it is asked to, and with less motion asked for, at once.
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(prefers-reduced-motion: reduce)",
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+    }));
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    render(<LaneDag dag={{ at: Date.now(), runs: [chain(2, 1)] }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Fit to view" }));
+    act(() => {
+      vi.advanceTimersToNextFrame();
+    });
+    // The scroller holds the spacer, which holds React Flow in the view's corner.
+    const spacer = document.querySelector(".react-flow")!.parentElement!.parentElement!;
+    const scroller = spacer.parentElement!;
+    /** Where React Flow draws the graph's origin in the view, in pixels. */
+    const pan = () => {
+      const viewport = document.querySelector<HTMLElement>(".react-flow__viewport")!;
+      const [, x, y] = /translate\((-?[\d.]+)px, ?(-?[\d.]+)px\)/.exec(viewport.style.transform)!;
+      return { x: Number(x), y: Number(y) };
+    };
+
+    // Fitted, the graph keeps to the view with its margin: the spacer reaches no further, and starts where it does.
+    expect(Number.parseFloat(spacer.style.width)).toBeLessThanOrEqual(600);
+    expect(Number.parseFloat(spacer.style.height)).toBeLessThanOrEqual(300);
+    expect([spacer.style.minWidth, spacer.style.minHeight]).toEqual(["calc(100% + 0px)", "calc(100% + 0px)"]);
+
+    fireEvent.wheel(document.querySelector(".react-flow__pane")!, { ctrlKey: true, deltaY: -500 });
+
+    // Zoomed in, the graph reaches past the view's right and bottom ends.
+    expect(Number.parseFloat(spacer.style.width)).toBeGreaterThan(600);
+    expect(Number.parseFloat(spacer.style.height)).toBeGreaterThan(300);
+
+    const before = pan();
+    scroller.scrollLeft += 40;
+    scroller.scrollTop += 30;
+    fireEvent.scroll(scroller);
+
+    expect(pan().x).toBeCloseTo(before.x - 40);
+    expect(pan().y).toBeCloseTo(before.y - 30);
+  });
+
+  it("leaves nothing to scroll along an axis where the whole graph keeps to the view, closer to its edge than a fit's margin", () => {
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(600);
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(300);
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(600);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(300);
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(prefers-reduced-motion: reduce)",
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+    }));
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    render(<LaneDag dag={{ at: Date.now(), runs: [chain(2, 1)] }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Fit to view" }));
+    act(() => {
+      vi.advanceTimersToNextFrame();
+    });
+    const spacer = document.querySelector(".react-flow")!.parentElement!.parentElement!;
+    const viewport = document.querySelector<HTMLElement>(".react-flow__viewport")!;
+    const left = () => Number(/translate\((-?[\d.]+)px/.exec(viewport.style.transform)![1]);
+
+    // Pan the graph to 10 pixels from the view's left edge, short of the 25 pixel margin a fit leaves.
+    const fitted = left();
+    expect(fitted).toBeGreaterThan(10);
+    drag(document.querySelector(".react-flow__pane")!, 10 - fitted);
+
+    expect(left()).toBeCloseTo(10);
+    expect([spacer.style.width, spacer.style.minWidth]).toEqual(["0px", "calc(100% + 0px)"]);
+  });
+
   describe("in a 375 pixel panel", () => {
     // jsdom lays nothing out: give the panel the width of a phone.
     const narrow = () => vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(375);
+
+    it("opens centered on the active wave without panning when Strict Mode replays the mount", () => {
+      narrow();
+      vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(300);
+      vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(375);
+      vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(300);
+      render(<LaneDag dag={{ at: Date.now(), runs: [chain(8, 5)] }} />, { reactStrictMode: true });
+
+      const wave = placed(screen.getByText(/^Wave 6 ·/));
+      const viewport = document.querySelector<HTMLElement>(".react-flow__viewport");
+      const left = Number(/translate\((-?[\d.]+)px/.exec(viewport?.style.transform ?? "")?.[1]);
+      expect(zoomOf()).toBe(1);
+      expect(left + wave.x + wave.width / 2).toBeCloseTo(375 / 2);
+      expect(fits.later).toHaveLength(0);
+    });
 
     it("fits the wave the run is at when the graph is wider than the panel, and follows the run to its next wave", () => {
       narrow();
@@ -715,7 +965,7 @@ describe("LaneDag", () => {
 
       for (const text of [label, "unspecified-high", model]) {
         expect(within(build).getByText(text)).not.toHaveClass("truncate");
-        expect(within(build).getByText(text).parentElement).toBe(build);
+        expect(within(build).getByText(text).parentElement).toBe(build.firstElementChild);
       }
       // Two lines of name, the state line, the chip, and two lines of model, by the estimate jsdom falls back to.
       expect(nodeHeight(label)).toBe(6 * 16 + 12);

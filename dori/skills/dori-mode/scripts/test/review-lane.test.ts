@@ -8,6 +8,7 @@ import { parseSignal } from "../src/signals.ts";
 import { launchReviewLane, reviewBrief, reviewDone } from "../src/review-lane.ts";
 import type { ReviewJob } from "../src/review-receipt.ts";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
+import { serveToodo, toodoTunables } from "./support/toodo-server.ts";
 
 const T0 = Date.parse("2026-11-14T12:00:00Z");
 const cleanups: (() => void)[] = [];
@@ -97,4 +98,17 @@ test("a runner that cannot run a review lane refuses it before any start or HOLD
   const h = world();
   const deps = { ...h.deps, ops: { ...h.deps.ops, observeMachine: async (machine?: string) => ({ ...(await h.deps.ops.observeMachine(machine)), profiles: ["review"] }) } };
   expect((await launchReviewLane(deps, h.request("review-app-7-aaaaaaa"), () => {})).kind).toBe("started");
+});
+
+test("a review lane records review: true and the task it serves as parentTask, and never starts or creates a task", async () => {
+  const h = world();
+  const toodo = serveToodo([], {});
+  cleanups.push(toodo.stop);
+  const deps = { ...h.deps, tunables: toodoTunables(h.deps.tunables, toodo.port, join(h.stateDir, "toodo-token")) };
+  const r = await launchReviewLane(deps, { ...h.request("review-app-9-ccccccc"), parentTask: 42 }, () => {});
+  if (r.kind !== "started") throw new Error(`expected a start, got ${JSON.stringify(r)}`);
+  expect(r.lane).toMatchObject({ review: true, parentTask: 42 });
+  expect(r.lane.task).toBeUndefined();
+  expect(await deps.registry.read("review-app-9-ccccccc")).toMatchObject({ review: true, parentTask: 42 });
+  expect(toodo.commands).toEqual([]);
 });

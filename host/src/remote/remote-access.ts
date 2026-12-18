@@ -133,6 +133,14 @@ export class RemoteAccess {
     return this.#saved?.enabled === true ? this.#saved.machineToken : null;
   }
 
+  /**
+   * The machine token while this machine is signed in to the service, whether remote access is on or off: the GitHub
+   * event queue (host/src/github-feed.ts) is read with it either way. Null while it is not signed in.
+   */
+  machineToken(): string | null {
+    return this.#saved?.machineToken ?? null;
+  }
+
   /** Turns remote access back on after a restart unless it was turned off. */
   async resume(): Promise<void> {
     if (this.#saved !== null && !this.#saved.turnedOff) await this.#enable(this.#generation).catch(() => undefined);

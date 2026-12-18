@@ -28,7 +28,7 @@ export const UNCONFIRMED_LIMIT = 5;
 type ForegroundProcess = { readonly pid?: number; readonly argv?: readonly string[] };
 type ProcessInfo = { readonly shell_pid?: number; readonly foreground_process_group_id?: number; readonly foreground_processes?: readonly ForegroundProcess[] };
 
-export const STARTUP_ERROR = /Cannot find module|All fallback models failed|No API key|model_not_available|No model matching|usage limit|rate limit|quota|Session crashed|unknown provider/i;
+export const STARTUP_ERROR = /Cannot find module|All fallback models failed|No API key|model_not_available|No model matching|usage limit|rate limit|quota|Session crashed|unknown provider|token has expired|sign-in expired|401 Unauthorized|authentication_error|not logged in|please (?:run \/)?log ?in/i;
 
 /** The lead pane's shell and foreground processes, from the runtime that holds it; undefined when it gave none. */
 export const processInfo = async (deps: FlowDeps): Promise<ProcessInfo | undefined> =>

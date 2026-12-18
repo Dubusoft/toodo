@@ -92,6 +92,7 @@ test("dori watch suppresses repeated warnings per lane and reason until they cle
       objectDone: async () => "",
       unpushedWork: async () => [],
       watchTick: async () => results[tick++] ?? [],
+      withdrawClaim: async () => undefined,
     }));
     mock.module(${lanePerms}, () => ({
       callerLane: () => undefined,

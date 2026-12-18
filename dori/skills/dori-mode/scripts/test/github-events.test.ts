@@ -5,6 +5,7 @@ import { Database } from "bun:sqlite";
 
 import { GitHubEvents, githubSummary, githubTargets, importGithub, PRE_SQLITE_GITHUB_FILE } from "../src/github-events.ts";
 import { Repos } from "../src/repos.ts";
+import type { GitHubSignal } from "../../../../../host/src/protocol.ts";
 import type { Ran, Runner } from "../src/run.ts";
 import { SQLITE_FILE } from "../src/store.ts";
 import { eventClass } from "../src/event-policy.ts";
@@ -616,4 +617,106 @@ test("github-events.json moves into the store at the first sqlite start: slimmed
   // And polling on from the imported baseline replays nothing.
   await github.tick(deps, f.emit);
   expect(f.events).toEqual([]);
+});
+
+const signal = (patch: Partial<GitHubSignal>): GitHubSignal => ({ event: "pull_request", repo: "Acme/App", number: null, headSha: null, ref: null, ...patch });
+const pathsSince = (calls: readonly { argv: readonly string[] }[], from: number): readonly string[] => calls.slice(from).map(({ argv }) => argv[5] ?? "");
+const kinds = (events: readonly { line: string }[]): readonly string[] => events.map((e) => e.line.split(" ").slice(1, 3).join(" "));
+
+test("a PR signal re-reads only that PR, emits what the full poll would, and leaves the poll time alone", async () => {
+  const f = await fixture();
+  const polledAt = githubSummary(f.state.dir).polledAt;
+  f.clock.at += 60_000;
+  f.responses.set("repos/acme/app/commits/abc/check-runs?per_page=100", ok({ check_runs: [{ id: 4, status: "completed", conclusion: "success" }] }, '"passed"'));
+  const from = f.calls.length;
+  await f.github.refresh(f.deps, f.emit, [signal({ number: 7 })]);
+  expect(kinds(f.events)).toEqual(["acme/app#7 checks_green"]);
+  const paths = pathsSince(f.calls, from);
+  expect(paths).toContain("repos/acme/app/pulls/7");
+  expect(paths.some((path) => path.startsWith("repos/acme/app/pulls?") || path.startsWith("repos/acme/app/issues?"))).toBe(false);
+  expect(f.github.openPulls()[0]?.checks).toBe("green");
+  expect(githubSummary(f.state.dir).polledAt).toBe(polledAt);
+
+  // The merge is read from GitHub, not from the signal, with the full poll's event ids: a later poll is quiet.
+  f.events.length = 0;
+  f.responses.set("repos/acme/app/pulls/7", ok(pull({ state: "closed", merged_at: "2026-10-20T00:00:00Z", updated_at: "2026-10-20T00:00:00Z" }), '"merged"'));
+  await f.github.refresh(f.deps, f.emit, [signal({ number: 7 })]);
+  expect(kinds(f.events)).toEqual(["acme/app#7 merged", "acme/app#7 updated"]);
+  expect(f.github.mergedPulls().map((p) => p.number)).toEqual([7]);
+  expect(readGithub(f.state.dir).repos["acme/app"].pulls["7"].state).toBe("merged");
+  f.events.length = 0;
+  f.responses.set("repos/acme/app/pulls?state=all&sort=updated&direction=desc&per_page=100", ok([pull({ state: "closed", merged_at: "2026-10-20T00:00:00Z", updated_at: "2026-10-20T00:00:00Z" })], '"list-merged"'));
+  await f.github.tick(f.deps, f.emit);
+  expect(f.events).toEqual([]);
+});
+
+test("a refresh logs one service-log line per re-read PR, changed or not, without emitting an event for it", async () => {
+  const f = await fixture();
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    const lines = (): readonly string[] => log.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith("GITHUB_REFRESH "));
+    await f.github.refresh(f.deps, f.emit, [signal({ number: 7 })]);
+    expect(f.events).toEqual([]);
+    expect(lines()).toEqual(["GITHUB_REFRESH acme/app#7 unchanged"]);
+
+    f.responses.set("repos/acme/app/commits/abc/check-runs?per_page=100", ok({ check_runs: [{ id: 4, status: "completed", conclusion: "success" }] }, '"passed"'));
+    await f.github.refresh(f.deps, f.emit, [signal({ number: 7 })]);
+    expect(kinds(f.events)).toEqual(["acme/app#7 checks_green"]);
+    expect(lines()).toEqual(["GITHUB_REFRESH acme/app#7 unchanged", "GITHUB_REFRESH acme/app#7 changed events=1"]);
+  } finally {
+    log.mockRestore();
+  }
+});
+
+test("a check signal with only a head commit finds the open PR at that commit; a push finds it by branch", async () => {
+  const f = await fixture();
+  f.responses.set("repos/acme/app/commits/abc/check-runs?per_page=100", ok({ check_runs: [{ id: 4, status: "completed", conclusion: "failure" }] }, '"failed"'));
+  const from = f.calls.length;
+  await f.github.refresh(f.deps, f.emit, [signal({ event: "check_suite", headSha: "abc", ref: "feature" })]);
+  expect(kinds(f.events)).toEqual(["acme/app#7 checks_update"]);
+  expect(pathsSince(f.calls, from).filter((path) => path.startsWith("repos/acme/app/pulls"))).toEqual([
+    "repos/acme/app/pulls/7", "repos/acme/app/pulls/7/reviews?per_page=100", "repos/acme/app/pulls/7/comments?per_page=100",
+  ]);
+
+  // A push moves the head, so the snapshot's commit no longer matches: the branch names the PR.
+  f.events.length = 0;
+  f.responses.set("repos/acme/app/pulls/7", ok(pull({ head: { sha: "def", ref: "feature", repo: { full_name: "Acme/App" } }, updated_at: "2026-10-21T00:00:00Z" }), '"pushed"'));
+  f.responses.set("repos/acme/app/commits/def/check-runs?per_page=100", ok({ check_runs: [] }));
+  f.responses.set("repos/acme/app/commits/def/status?per_page=100", ok({ state: "pending", statuses: [] }));
+  await f.github.refresh(f.deps, f.emit, [signal({ event: "push", headSha: "def", ref: "feature" })]);
+  expect(kinds(f.events)).toEqual(["acme/app#7 updated"]);
+  expect(f.github.openPulls()[0]?.sha).toBe("def");
+});
+
+test("a new PR's signal opens it, and an issue signal re-reads the issue list", async () => {
+  const f = await fixture();
+  const fresh = pull({ number: 8, html_url: "https://github.com/acme/app/pull/8", head: { sha: "abc", ref: "other", repo: { full_name: "Acme/App" } } });
+  f.responses.set("repos/acme/app/pulls/8", ok(fresh));
+  for (const path of ["pulls/8/reviews", "issues/8/comments", "pulls/8/comments"]) f.responses.set(`repos/acme/app/${path}?per_page=100`, ok([]));
+  f.responses.set(ISSUES, ok([issue({ number: 1 }), issue({ number: 2, state: "closed" }), issue({ number: 9 })], '"nine"'));
+  await f.github.refresh(f.deps, f.emit, [signal({ number: 8 }), signal({ event: "issues", number: 9 })]);
+  expect(kinds(f.events)).toEqual(["acme/app#8 opened", "acme/app#9 opened"]);
+  expect(f.events[1]?.line.startsWith("GH_ISSUE ")).toBe(true);
+  expect(f.github.openPulls().map((p) => p.number)).toEqual([7, 8]);
+});
+
+test("signals for an untargeted repo, a repo without a baseline, or naming no PR read nothing", async () => {
+  const f = await fixture();
+  const from = f.calls.length;
+  await f.github.refresh(f.deps, f.emit, [
+    signal({ repo: "other/repo", number: 1 }), signal({ repo: null, number: 7 }), signal({ event: "push", headSha: "zzz", ref: "nowhere" }),
+  ]);
+  new Repos(f.state.dir).add("acme/fresh");
+  await f.github.refresh(f.deps, f.emit, [signal({ repo: "acme/fresh", number: 1 })]);
+  expect(pathsSince(f.calls, from)).toEqual([]);
+  expect(f.events).toEqual([]);
+});
+
+test("a repo filter polls only the due repos", async () => {
+  const f = await fixture();
+  new Repos(f.state.dir).add("acme/other");
+  const from = f.calls.length;
+  await f.github.tick(f.deps, f.emit, { repos: new Set(["acme/app"]) });
+  expect(pathsSince(f.calls, from).some((path) => path.includes("acme/other"))).toBe(false);
+  expect(Object.keys(readGithub(f.state.dir).repos)).toEqual(["acme/app"]);
 });

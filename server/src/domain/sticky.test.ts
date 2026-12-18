@@ -12,7 +12,7 @@ import {
   type StickyNoteStatus,
 } from "./sticky.ts";
 
-const CHANGES: readonly StickyNoteChange[] = ["edit", "replace", "remove", "take", "ask", "register", "dismiss"];
+const CHANGES: readonly StickyNoteChange[] = ["edit", "replace", "remove", "answer", "take", "ask", "register", "dismiss"];
 
 test("each change applies only to the statuses it leaves from", () => {
   const allowed = Object.fromEntries(CHANGES.map((change) => [
@@ -26,6 +26,7 @@ test("each change applies only to the statuses it leaves from", () => {
     edit: { posted: "posted" },
     replace: { taken: "dismissed", asking: "dismissed" },
     remove: { posted: "dismissed", taken: "dismissed", asking: "dismissed" },
+    answer: { asking: "posted" },
     take: { posted: "taken" },
     ask: { taken: "asking" },
     register: { taken: "registered", asking: "registered" },
@@ -40,7 +41,8 @@ test("stored statuses parse, and unknown ones do not", () => {
 
 function note(status: StickyNoteStatus): StickyNote {
   return {
-    id: stickyNoteId(1), workspaceId: null, body: "Fix login", status, clientId: null, threadId: null, taskIds: [],
+    id: stickyNoteId(1), workspaceId: null, body: "Fix login", status, clientId: null, threadId: null, question: null,
+    answer: null, answeredAt: null, taskIds: [],
     createdAt: 1000, updatedAt: 1000, heldUntil: null, takenAt: null, closedAt: null, closeNote: null,
     autopilot: true,
   };

@@ -13,7 +13,15 @@ import { ErrorBoundary } from "@/components/error-boundary";
 import { DetailsSheet } from "@/components/details-sheet";
 import { errorMessage } from "@/lib/error-messages";
 import type { Task, TaskId, TaskType, Workspace, WorkspaceId } from "@/lib/bindings";
-import { useDeleteDoneTasks, useDoneTaskCount, useOlderTasksWhileShown, useTasks, useWorkspaces } from "@/lib/queries";
+import {
+  useDeleteDoneTasks,
+  useDoneTaskCount,
+  useOlderTasksWhileShown,
+  useRecentlyCompleted,
+  useTaskSearch,
+  useTasks,
+  useWorkspaces,
+} from "@/lib/queries";
 import { timelineOrder, type TimelineScale } from "@/lib/task-graph";
 import { compareUnblocks, sharedUnblocksOf } from "@/lib/unblocks";
 import {
@@ -139,6 +147,12 @@ function unblocksOrder(tasks: Task[], graph: Task[]): Task[] {
     .map(({ task }) => task);
 }
 
+/** `tasks` by when each was last completed, the latest first; tasks completed at the same time, the newest first. */
+function completionOrder(tasks: Task[]): Task[] {
+  const completed = (task: Task) => task.milestones.completedAt ?? -Infinity;
+  return [...tasks].sort((a, b) => completed(b) - completed(a) || b.id - a.id);
+}
+
 export function TaskList({
   workspace,
   timelineScale,
@@ -181,8 +195,26 @@ export function TaskList({
   const activeFilter = doriConnected ? taskFilter : { ...taskFilter, autopilot: false };
   // While no status is chosen the timeline leaves finished tasks out until Show finished is on.
   const [showFinished, setShowFinished] = useState(false);
-  // A task a link shows or a number search names loads even when it is older than the loaded pages.
-  const allTasks = useTasks([shownTask?.id, detailId, taskNumber(taskFilter.query)]);
+  // A task a link shows, a number search names, or the server's search of the text finds loads even when it is
+  // older than the loaded pages; the filter below still decides which of them the views show. Until the server answers
+  // for a new text, an empty result says the search goes on rather than that nothing matches.
+  const search = useTaskSearch(taskFilter.query);
+  const allTasks = useTasks([shownTask?.id, detailId, taskNumber(taskFilter.query), ...(search.data ?? [])]);
+  // A list narrowed to finished statuses alone shows the latest completions first, so it loads every task completed
+  // lately, also those older than the loaded pages. A workspace only has the list.
+  const byCompletion =
+    (workspace !== null || view === "list") &&
+    taskFilter.statuses.length > 0 &&
+    taskFilter.statuses.every((status) => status === "done" || status === "not_adopted");
+  const recentlyCompleted = useRecentlyCompleted(byCompletion);
+  const loaded = useMemo(() => {
+    const paged = allTasks.data;
+    const recent = byCompletion ? recentlyCompleted.data : undefined;
+    if (paged === undefined || recent === undefined) return paged;
+    const pagedIds = new Set(paged.map((task) => task.id));
+    const more = recent.filter((task) => !pagedIds.has(task.id));
+    return more.length === 0 ? paged : [...paged, ...more].sort((a, b) => a.id - b.id);
+  }, [allTasks.data, recentlyCompleted.data, byCompletion]);
   // On a phone the filters fold behind a button so the view gets most of the screen.
   const [filtersOpen, setFiltersOpen] = useState(false);
   const narrow = useNarrow();
@@ -194,8 +226,8 @@ export function TaskList({
   const previousById = useRef<ReadonlyMap<TaskId, Task>>(new Map());
   const stableTasks = useMemo(() => {
     const previous = previousById.current;
-    return allTasks.data?.map((task) => replaceEqualDeep(previous.get(task.id), task));
-  }, [allTasks.data]);
+    return loaded?.map((task) => replaceEqualDeep(previous.get(task.id), task));
+  }, [loaded]);
   const context = useMemo(() => taskContext(stableTasks, workspaces.data, m), [stableTasks, workspaces.data, m]);
   useLayoutEffect(() => {
     previousById.current = context.byId;
@@ -346,13 +378,15 @@ export function TaskList({
   // The list runs in the reverse of the timeline's rows, the newest work first and older work
   // further down, where older finished tasks load, except that ready tasks alone come in the order
   // of what finishing them frees, counted over every workspace, since a task waiting on one may be
-  // in another. Done tasks are folded away until asked for, or while a search or filter is
-  // narrowing the list.
+  // in another, and finished tasks alone come by when each was completed, the latest first. Done
+  // tasks are folded away until asked for, or while a search or filter is narrowing the list.
   const doneListed = doneShown ?? isFilterActive(activeFilter);
   const readyOnly = taskFilter.statuses.length === 1 && taskFilter.statuses[0] === "ready";
   const ordered = readyOnly
     ? unblocksOrder(filtered ?? [], graph.tasks)
-    : timelineOrder(filtered ?? [], Date.now() / 1000).reverse();
+    : byCompletion
+      ? completionOrder(filtered ?? [])
+      : timelineOrder(filtered ?? [], Date.now() / 1000).reverse();
   const doneCount = ordered.filter(finished).length;
   const listed = doneListed ? ordered : ordered.filter((task) => !finished(task));
   // Prerequisites in other workspaces are drawn too, dimmed, so the wait is visible.
@@ -480,8 +514,8 @@ export function TaskList({
           {filtered.length === 0 && numbered === undefined && !detailsOpen ? (
             <EmptyState
               icon={<Search />}
-              title={m.tasks.noMatches}
-              hint={m.tasks.noMatchesHint}
+              title={search.searching ? m.tasks.searchingOlder : m.tasks.noMatches}
+              hint={search.searching ? undefined : m.tasks.noMatchesHint}
             />
           ) : !showTimeline ? (
             <>
@@ -530,6 +564,9 @@ export function TaskList({
                   {workspace && <DeleteDoneTasks workspace={workspace} />}
                 </div>
               )}
+              {byCompletion && listed.length > 0 && (
+                <p className="text-sm text-muted-foreground">{m.tasks.latestCompletedFirst}</p>
+              )}
               {listed.length > 0 && (
                 <ul aria-label={m.tasks.taskList} className="flex flex-col divide-y rounded-xl border bg-card shadow-xs">
                   {listed.map((task) => (
@@ -549,7 +586,7 @@ export function TaskList({
             </div>
             </ListTaskGraph.Provider>
             )}
-              {detailsOpen && <TaskDetails task={context.byId.get(detailId)!} tasks={allTasks.data ?? []} context={context} onSelect={setDetailId} />}
+              {detailsOpen && <TaskDetails task={context.byId.get(detailId)!} tasks={graph.tasks} context={context} onSelect={setDetailId} />}
             </>
           ) : (
             <ErrorBoundary label="the timeline">

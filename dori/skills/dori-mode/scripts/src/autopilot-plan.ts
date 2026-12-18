@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
 
 import type { AutopilotConfig, ToodoTask } from "./autopilot.ts";
+import { blogCheck } from "./autopilot-blog.ts";
 import { oracleCheck } from "./autopilot-oracle.ts";
 import { githubRepoFromRemote } from "./git-remote.ts";
 import { LANE_NOT_ADOPTED_NAME, LANE_REPORT_NAME } from "./lane-files.ts";
 import { LANE_MODES, type LaneMode } from "./registry.ts";
 import { type RepoFacts, repoBase } from "./repo-facts.ts";
 import { LABEL_PATTERN } from "./runner/protocol.ts";
-import { parseSignal } from "./signals.ts";
+import { doneSyntaxErrors, parseSignal } from "./signals.ts";
 import type { ToodoGuideline } from "./toodo-client.ts";
 
 /**
@@ -33,11 +34,19 @@ import type { ToodoGuideline } from "./toodo-client.ts";
  *   --machine` places it; without it the task is placed like any launch with no repo flag.
  * - `oracle:<required|none>` (optional): whether the task must state its oracle (autopilot-oracle.ts); without it the
  *   task's description and content decide. An incomplete oracle is refused by judge and the executor, not here.
+ * - `blog:<post|none>` (optional): whether the task writes a blog post from the owner's experience (autopilot-blog.ts);
+ *   without it the title decides. A missing experience record is refused by judge and the executor, not here.
+ * - `issue:<owner/repo#N>` (optional): the GitHub issue the task came from; the lane's `ghIssue`, which CI follow-up
+ *   closes once the lane's PR is merged. A task lane's Done gains `; closed <owner/repo#N>`.
+ * - `done:<expression>` (optional, task lanes only): the lane's Done in place of the derived one.
+ * - `autoClose:<machine|lead>` (optional): `machine` settles the lane on its Done signals alone (Lane.autoClose).
+ * - `deliverable:report` (optional): the lane must leave a report (a repo-less task always does).
  * - `approved:<version>`: the lead reviewed the task at that contract version. It binds only while the version holds;
  *   once the task's content changes the approval is stale and the task goes back to review.
  *
  * A task whose contract is missing, invalid or carries a stale approval is not planned: planTask returns `review` with
- * the reasons, for the lead.
+ * the reasons, for the lead. The lane policy (autoClose, ghIssue, requiredReport) comes from these refs only, never
+ * from the description text.
  */
 
 /** Branch names that deploy when merged, whatever the repository calls its default branch. */
@@ -53,7 +62,7 @@ const DEPLOY_BRANCH = /^(main|master|production|prod|stable|release|release[/-].
 export const deployBranch = (name: string, mergeBase: string, repoFacts?: RepoFacts): boolean =>
   DEPLOY_BRANCH.test(name) || (repoFacts !== undefined && !repoFacts.hasMergeBase && name === mergeBase);
 
-export const CONTRACT_REF_KEYS = ["repo", "base", "branch", "mode", "model", "machine", "oracle"] as const;
+export const CONTRACT_REF_KEYS = ["repo", "base", "branch", "mode", "model", "machine", "oracle", "blog", "issue", "done", "autoClose", "deliverable"] as const;
 type ContractKey = (typeof CONTRACT_REF_KEYS)[number];
 const APPROVED_PREFIX = "approved:";
 /**
@@ -112,8 +121,18 @@ export type GuidelineSnapshot = {
   readonly workspaceId: number;
   /** Ascending by id. */
   readonly guidelines: readonly ToodoGuideline[];
-  /** sha256 (first 12 hex digits) over the guidelines' ids, kinds, bodies and update times. */
+  /** sha256 (first 12 hex digits) over the guidelines' ids, kinds, effects, bodies and update times. */
   readonly hash: string;
+};
+
+/** How a task lane is settled and reported, from the task's refs only (never its description). */
+export type LanePolicy = {
+  /** `autoClose:machine`: the Done signals settle the lane alone. */
+  readonly autoClose?: "machine";
+  /** `issue:owner/repo#N`: the issue CI follow-up closes once the lane's PR is merged. */
+  readonly ghIssue?: string;
+  /** The lane must leave a report: a repo-less task, or `deliverable:report`. */
+  readonly requiredReport: boolean;
 };
 
 export type AutopilotContract = {
@@ -136,6 +155,8 @@ export type AutopilotContract = {
   readonly machine?: string;
   /** Why the task must follow its oracle (oracleCheck's reason); absent when the oracle does not apply. */
   readonly oracle?: string;
+  /** Why the lane writes a blog post (blogCheck's reason); absent when it is no blog post. */
+  readonly blog?: string;
   /** Whether the repository has CI, from its RepoFacts; absent when no facts were read (unknown). */
   readonly ci?: boolean;
   readonly guidelines: GuidelineSnapshot;
@@ -162,7 +183,7 @@ export type PlanInput = {
 };
 
 export type Plan =
-  | { readonly kind: "ready"; readonly contract: AutopilotContract; readonly brief: string }
+  | { readonly kind: "ready"; readonly contract: AutopilotContract; readonly brief: string; readonly policy: LanePolicy }
   | { readonly kind: "review"; readonly taskId: number; readonly version: string; readonly reasons: readonly ReviewReason[] };
 
 const sha = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, VERSION_LENGTH);
@@ -216,8 +237,9 @@ export const contractVersion = (task: ToodoTask, workspaceRepository?: string | 
 };
 
 export const snapshotGuidelines = (workspaceId: number, guidelines: readonly ToodoGuideline[]): GuidelineSnapshot => {
-  const sorted = guidelines.filter((g) => g.workspaceId === workspaceId).sort((a, b) => a.id - b.id);
-  return { workspaceId, guidelines: sorted, hash: sha(sorted.map((g) => [g.id, g.kind, g.body, g.updatedAt])) };
+  const pruned = (g: ToodoGuideline): boolean => g.kind === "memory" && (g.effect === "no_effect" || g.effect === "harmful");
+  const sorted = guidelines.filter((g) => g.workspaceId === workspaceId && !pruned(g)).sort((a, b) => a.id - b.id);
+  return { workspaceId, guidelines: sorted, hash: sha(sorted.map((g) => [g.id, g.kind, g.effect, g.body, g.updatedAt])) };
 };
 
 /** One value for `key`: undefined when absent, `conflict` when the task names two different ones. */
@@ -235,8 +257,27 @@ export const machinePin = (task: ToodoTask): string | undefined => {
 /** The repo a task's lane works in: its workspace's GitHub repository, whatever its `repo:` refs say; undefined for none. */
 export const taskRepo = (workspaceRepository?: string | null): string | undefined => workspaceRepo(workspaceRepository);
 
-/** Reads the task's contract, or the reasons it needs the lead's review. */
-export const planTask = (input: PlanInput): Plan => {
+/** `owner/repo#N`, the form of an `issue:` ref. */
+const ISSUE = /^[\w.-]+\/[\w.-]+#[1-9]\d*$/;
+
+/**
+ * How a contract is read. `autopilot` adds the autopilot-only checks (a deployment base, a stale approval) and keeps the
+ * single-signal Done; a task lane (`dori launch --task`) derives a Done that may close its issue too. The other fields
+ * are the launch's own flags, which win over the task's refs.
+ */
+export type ContractOptions = {
+  readonly autopilot: boolean;
+  readonly done?: string;
+  readonly mode?: LaneMode;
+  readonly model?: string;
+  readonly machine?: string;
+};
+
+/** Reads an autopilot task's contract, or the reasons it needs the lead's review. */
+export const planTask = (input: PlanInput): Plan => taskContract(input, { autopilot: true });
+
+/** Reads the task's contract and lane policy, or the reasons it needs the lead's review. */
+export const taskContract = (input: PlanInput, options: ContractOptions): Plan => {
   const { task, config, repoFacts } = input;
   const version = contractVersion(task, input.workspaceRepository);
   const refs = contractRefs(task);
@@ -258,37 +299,58 @@ export const planTask = (input: PlanInput): Plan => {
   };
   const allowedBase = repoFacts ? repoBase(repoFacts) : config.mergeBase;
   const base = pick("base", validBranch) ?? allowedBase;
-  if (base !== allowedBase && deployBranch(base, config.mergeBase, repoFacts)) reasons.add("base-not-allowed");
-  const branch = pick("branch", (v) => validBranch(v) && v !== base) ?? `autopilot/${task.id}`;
+  if (options.autopilot && base !== allowedBase && deployBranch(base, config.mergeBase, repoFacts)) reasons.add("base-not-allowed");
+  const branch = pick("branch", (v) => validBranch(v) && v !== base) ?? `${options.autopilot ? "autopilot" : "task"}/${task.id}`;
   const modeRef = pick("mode", (v) => (LANE_MODES as readonly string[]).includes(v)) as LaneMode | undefined;
-  const { mode, reason: modeReason } = modeRef ? { mode: modeRef, reason: `mode:${modeRef} ref` } : judgeMode(task);
-  const model = pick("model", (v) => MODEL.test(v));
-  const machine = pick("machine", (v) => LABEL_PATTERN.test(v));
+  const { mode, reason: modeReason } = options.mode ? { mode: options.mode, reason: "--mode flag" }
+    : modeRef ? { mode: modeRef, reason: `mode:${modeRef} ref` } : judgeMode(task);
+  const modelRef = pick("model", (v) => MODEL.test(v)), machineRef = pick("machine", (v) => LABEL_PATTERN.test(v));
+  const model = options.model ?? modelRef, machine = options.machine ?? machineRef;
   pick("oracle", (v) => v === "required" || v === "none");
   const oracle = oracleCheck(task);
+  pick("blog", (v) => v === "post" || v === "none");
+  const blog = blogCheck(task);
+  const ghIssue = pick("issue", (v) => ISSUE.test(v));
+  const autoClose = pick("autoClose", (v) => v === "machine" || v === "lead");
+  const deliverable = pick("deliverable", (v) => v === "report");
+  const doneRef = pick("done", (v) => doneSyntaxErrors(v).length === 0);
 
   const approvals = task.refs.filter((r) => r.startsWith(APPROVED_PREFIX)).map((r) => r.slice(APPROVED_PREFIX.length).trim());
   const approvedVersion = approvals.includes(version) ? version : null;
-  if (approvals.length > 0 && approvedVersion === null) reasons.add("approval-stale");
+  if (options.autopilot && approvals.length > 0 && approvedVersion === null) reasons.add("approval-stale");
 
   if (reasons.size > 0) return { kind: "review", taskId: task.id, version, reasons: REVIEW_REASONS.filter((r) => reasons.has(r)) };
-  const done = repo === null ? `file ${JSON.stringify(input.reportFile)}` : `pr ${repo} ${branch}`;
-  parseSignal(done); // a valid repo and branch (or a quoted path) always parse; a throw here is a bug, not a review case
+  const derived = repo === null ? `file ${JSON.stringify(input.reportFile)}` : `pr ${repo} ${branch}`;
+  let done: string;
+  if (options.autopilot) {
+    done = derived;
+    parseSignal(done); // a valid repo and branch (or a quoted path) always parse; a throw here is a bug, not a review case
+  } else {
+    // A task lane's Done may close its issue too: a compound line, checked as validateLaunch checks every Done line.
+    done = options.done ?? doneRef ?? (repo !== null && ghIssue ? `${derived}; closed ${ghIssue}` : derived);
+    if (options.done === undefined && doneSyntaxErrors(done).length > 0) throw new Error(`derived Done line ${JSON.stringify(done)} is not checkable: ${doneSyntaxErrors(done).join("; ")}`);
+  }
+  const policy: LanePolicy = {
+    ...(autoClose === "machine" ? { autoClose: "machine" as const } : {}), ...(ghIssue ? { ghIssue } : {}),
+    requiredReport: repo === null || deliverable === "report",
+  };
   const contract: AutopilotContract = {
     taskId: task.id, version, repo, base, branch: repo === null ? null : branch, done, mode, modeReason, ...(model === undefined ? {} : { model }),
     ...(machine === undefined ? {} : { machine }), ...(repoFacts ? { ci: repoFacts.hasCi } : {}),
-    ...(oracle.applies ? { oracle: oracle.reason } : {}),
+    ...(oracle.applies ? { oracle: oracle.reason } : {}), ...(blog.applies ? { blog: blog.reason } : {}),
     guidelines: snapshotGuidelines(task.workspaceId, input.guidelines), approvedVersion,
   };
-  return { kind: "ready", contract, brief: renderBrief(task, contract, input.tasks, config.mergeBase, allowedBase) };
+  return { kind: "ready", contract, brief: renderBrief(task, contract, input.tasks, config.mergeBase, allowedBase), policy };
 };
 
 const bullet = (text: string): string => `- ${text.trim().replace(/\n/g, "\n  ")}`;
 
 /**
  * The lane brief for a ready contract: the task's title and description as written, its criteria, dependencies,
- * other refs, the workspace guidelines, and the execution contract. `dori launch` appends the common lane footer
- * (reporting, Done, worktree rules), so the brief does not repeat it. `mergeBase` is the configured one and `ownBase`
+ * other refs, its decision notes (an owner decision answered before the lane starts), the workspace guidelines, and the
+ * execution contract (with the oracle and blog-post narrative bullets when they apply). `dori launch` appends the lane footer (reporting,
+ * Done, worktree rules, or for a conversation lane a pointer to the lane skill that holds them), so the brief does not
+ * repeat it. `mergeBase` is the configured one and `ownBase`
  * the repo's own base: a contract on the repo's default branch (a repo without the merge base), one on a feature base
  * (the owner merges its PR) and one without CI each get a line saying so.
  */
@@ -311,6 +373,8 @@ export const renderBrief = (
     return !isContractKey(key) && !r.startsWith(APPROVED_PREFIX);
   });
   if (other.length > 0) out.push("", "## 참조", ...other.map(bullet));
+  const decisions = (task.notes ?? []).filter((n) => n.kind === "decision");
+  if (decisions.length > 0) out.push("", "## 결정", ...decisions.map((n) => bullet(n.body)));
   const rules = contract.guidelines.guidelines.filter((g) => g.kind === "rule");
   const memories = contract.guidelines.guidelines.filter((g) => g.kind === "memory");
   if (rules.length + memories.length > 0) {
@@ -327,7 +391,7 @@ export const renderBrief = (
     );
   } else {
     out.push(
-      bullet(`저장소 ${contract.repo}. origin/${contract.base}에서 브랜치 ${contract.branch}를 만들어 ${contract.base} 브랜치로 PR을 연다. PR 전에 origin/${contract.base} 위로 리베이스한다.`),
+      bullet(`저장소 ${contract.repo}. 수정할 것이 있으면 origin/${contract.base}에서 브랜치 ${contract.branch}를 만들어 ${contract.base} 브랜치로 PR을 연다. PR 전에 origin/${contract.base} 위로 리베이스한다. 수정할 것이 없으면 아래 not-adopted 또는 보고서 경로로 끝낸다.`),
       ...(contract.base !== ownBase
         ? [bullet(`이 태스크의 대상 브랜치는 ${contract.base}다(base:${contract.base}). 푸터 규칙이 ${mergeBase} 브랜치를 말하면 이 레인에서는 ${contract.base} 브랜치를 뜻한다. 슈퍼바이저는 ${mergeBase} 브랜치로 가는 PR만 머지하므로 이 PR은 오너가 머지한다: PR을 열고 done을 보고한다.`)]
         : contract.base === mergeBase ? []
@@ -339,6 +403,9 @@ export const renderBrief = (
   }
   if (contract.oracle) {
     out.push(bullet(`기준 구현이 명세다: 설명의 기준 구현 칸에 적힌 구현과 그 구현이 실제로 읽는 입력 파일을 그대로 기준으로 삼는다. 대상 집합과 개수는 그 입력에서 정하고 가정으로 만들지 않는다. 적힌 대조 방법으로 출력을 비교하고 그 결과를 PR 또는 보고서에 근거로 남긴다. (${contract.oracle})`));
+  }
+  if (contract.blog) {
+    out.push(bullet(`블로그 글은 오너가 실제로 겪은 일에서 쓴다: 설명의 겪은 일 칸과 experience: ref에 붙은 작업 기록·태스크·대화를 읽고 그 경험을 바탕으로 쓴다. 글은 겪은 일 -> 문제 -> 해결 -> 배운 점 순서의 서사로 짜고, 각 부분을 그 기록에 근거해 쓴다. 유입 검색어만으로 주제를 정하지 않고, 글을 위해 재현 실측을 새로 하지 않는다. (${contract.blog})`));
   }
   out.push(
     bullet(`Done = ${contract.done}`),

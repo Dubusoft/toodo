@@ -105,6 +105,13 @@ test("a good read is as old as omo's report: an old report is stale at once, and
   expect(cacheNoteLines(read.cache, now)).toContain("QUOTA | Claude SDK b: last good read 30m ago");
 });
 
+test("a stale read that carries a reason keeps it after stale-read", async () => {
+  answers = [[{ ...good("a", 60), reason: "cli read: exit 1", reportedAt: T0 - STALE_READ_MAX_MS - 1 }]];
+  const read = await readUsage(cached(), now, SIGNAL);
+  expect(read.skipped).toEqual([{ name: "a", reason: "stale-read; cli read: exit 1" }]);
+  expect(quotaSummary(read.usage, read.skipped, read.cache, now)).toEqual({ readable: false, skipped: ["a (stale-read; cli read: exit 1)"] });
+});
+
 test("cache notes name the provider, so same-named accounts of different providers stay apart", async () => {
   const old = T0 - 5 * 60_000;
   answers = [[{ ...good("default", 60), reportedAt: old }, { kind: "success", provider: "openai-codex", account: "default", windows: [{ label: "Weekly", remainingPercent: 90 }], reportedAt: old }]];
@@ -132,7 +139,7 @@ test("the judge counts a stale read with its age as readable, and holds quota-un
     id: 1, workspaceId: 1, title: "t", description: "d", status: "planned", resolution: null, dependsOn: [], refs: ["owner:x"],
     criteria: [{ text: "c", kind: "manual" }], wait: null, autopilot: true, dueDate: null, pausedAt: null, waitSetAt: null,
   };
-  const ctx = { tasks: new Map([[1, task]]), ledger: [], openLanes: new Set<string>(), laneTasks: new Map(), hosts: singleHost({ ok: true }), config: DEFAULT_AUTOPILOT };
+  const ctx = { tasks: new Map([[1, task]]), ledger: [], openLanes: new Set<string>(), laneTasks: new Map(), hosts: singleHost({ ok: true }), config: DEFAULT_AUTOPILOT, blockingDecisionTasks: new Set<number>(), ownerRefFailures: new Map<string, string>() };
   expect(judge({ ...ctx, taskId: 1, quota: summary }).verdict).toBe("LAUNCH");
   expect(judge({ ...ctx, taskId: 1, quota: unreadable }).reasons).toContain("quota-unreadable");
 });

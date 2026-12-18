@@ -1,22 +1,25 @@
 import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, writeFileSync, type Stats } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import { bytes, checkLaneFilesBody, compare, fileSize, hash, invalidFiles, LaneFileError, limit, portableComponent, portablePath, totalSize, treeDigest, validateFileKey, validateLaneTree } from "../lane-file-contract.ts";
+import { LANE_SKILL_FILE, LANE_SKILL_PATH, laneSkillText } from "../lane-skill.ts";
 import { RUNNER_LANE_CLI } from "../launch-footer.ts";
 import { ensureRunnerSubdir, writeRunnerFile } from "./fs-safety.ts";
 import { currentUserSid, evaluateSddl, readSddl } from "./win-acl.ts";
 import type { LaneBriefFiles, LaneFile, LaneFileRun, LaneFileTree, LaneOutputFiles, RunnerEventBodies } from "./protocol.ts";
 
+/** Where the generated footer starts in a brief (launch-footer.ts). */
+const FOOTER_MARK = "\n## Lane footer (written by dori launch)";
 const validRun = (run: LaneFileRun): boolean =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(run.id) && typeof run.requiredReport === "boolean";
 export const validateBriefFiles = (key: string, brief: string, files: LaneBriefFiles): void => {
   validateFileKey(key);
   if (!validRun(files.run)) throw invalidFiles(key, "run-id");
   // The generated footer is not part of the raw user-brief budget.
-  limit(key, "briefBytes", bytes(brief.split("\n## Lane footer (written by dori launch)")[0]!));
+  limit(key, "briefBytes", bytes(brief.split(FOOTER_MARK)[0]!));
   validateLaneTree(key, files.tree, false, true);
   limit(key, "references", files.references.length);
   let end = 0;
-  const footer = brief.indexOf("\n## Lane footer (written by dori launch)");
+  const footer = brief.indexOf(FOOTER_MARK);
   const bodyEnd = footer < 0 ? brief.length : footer;
   const targets = new Set([...files.tree.directories, ...files.tree.files.map((f) => f.path)]);
   for (const ref of files.references) {
@@ -64,8 +67,22 @@ export const rewriteBrief = (brief: string, files: LaneBriefFiles, input: string
   }
   return brief;
 };
-/** Validate completely, stage privately, install all inputs, and publish the rewritten brief last. */
-export const prepareInput = (runnerDir: string, key: string, brief: string, files: LaneBriefFiles, retainOutput: boolean): void => {
+/**
+ * Writes the lane skill from this runner's own bundle at `<runnerDir>/lane-skill.md` (0600, atomic; every lane may read
+ * it, so it holds nothing secret) and returns the brief with the footer's LANE_SKILL_PATH replaced by that path. Only the
+ * footer is rewritten: every file reference sits before it.
+ */
+const withLaneSkill = (runnerDir: string, brief: string): string => {
+  const path = join(runnerDir, LANE_SKILL_FILE);
+  writeRunnerFile(path, laneSkillText());
+  const footer = brief.indexOf(FOOTER_MARK);
+  return footer < 0 ? brief : brief.slice(0, footer) + brief.slice(footer).replace(LANE_SKILL_PATH, path);
+};
+/**
+ * Validate completely, stage privately, install all inputs, and publish the rewritten brief last. A conversation lane
+ * (`conversation` "c") also gets the lane skill its footer points at, written before the brief and the lane's sandbox.
+ */
+export const prepareInput = (runnerDir: string, key: string, brief: string, files: LaneBriefFiles, retainOutput: boolean, conversation?: "c"): void => {
   validateBriefFiles(key, brief, files);
   const paths = laneFilePaths(runnerDir, key);
   ensureRunnerSubdir(runnerDir, "briefs");
@@ -78,7 +95,8 @@ export const prepareInput = (runnerDir: string, key: string, brief: string, file
     renameSync(paths.stage, paths.input);
     if (!retainOutput) removeLaneTree(runnerDir, paths.output);
     ensureRunnerSubdir(runnerDir, join("briefs", `${key}.out`));
-    writeRunnerFile(join(runnerDir, "briefs", `${key}.md`), rewriteBrief(brief, files, paths.input));
+    const rewritten = rewriteBrief(brief, files, paths.input);
+    writeRunnerFile(join(runnerDir, "briefs", `${key}.md`), conversation === "c" ? withLaneSkill(runnerDir, rewritten) : rewritten);
   } catch (error) {
     removeLaneTree(runnerDir, paths.stage);
     throw new LaneFileError("LANE_FILES_WRITE_FAILED", key, "cannot prepare the runner brief and attachment directories; fix runner disk space and permissions, then retry");

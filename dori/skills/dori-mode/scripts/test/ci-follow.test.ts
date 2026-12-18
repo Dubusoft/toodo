@@ -1,3 +1,4 @@
+import { sandboxNoticeText } from "../src/owner-post.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -9,7 +10,6 @@ import { loadConfig } from "../src/config.ts";
 import type { FlowDeps } from "../src/done-flow.ts";
 import { eventClass } from "../src/event-policy.ts";
 import type { OpenPull } from "../src/github-events.ts";
-import { briefIssue, LaunchError } from "../src/launch.ts";
 import { ackLaneMessage, LaneMessageError } from "../src/lane-messages.ts";
 import { type Lane, takeoverReleased } from "../src/registry.ts";
 import type { ReviewReceipt } from "../src/review-receipt.ts";
@@ -608,13 +608,6 @@ test("mergeability GitHub never computes is read MERGEABILITY_READS times, then 
   expect(pauses).toHaveLength(MERGEABILITY_READS - 1);
 });
 
-test("a brief's issue: line binds the lane to a GitHub issue; a malformed one refuses the launch", () => {
-  expect(briefIssue("# Task\nissue: acme/app#5\n")).toBe("acme/app#5");
-  expect(briefIssue("- `issue: acme/app#5`")).toBe("acme/app#5");
-  expect(briefIssue("Background: the issue: see below")).toBeUndefined();
-  expect(() => briefIssue("issue: #5")).toThrow(LaunchError);
-});
-
 test("an issue-bound lane's issue is closed with one comment once its PR is merged into dev, even after the lane closed; later polls and a restart close nothing more", async () => {
   await deps.registry.update(lane.key, () => ({ ...claimedLane, ghIssue: "acme/app#5" }));
   const ci = follow();
@@ -761,5 +754,22 @@ test("a merge lane its sandbox refuses is not started: the refusal is its detail
   expect(r.ok).toBe(false);
   expect(r.detail).toStartWith(`SANDBOX_MISSING ${mergeLaneKey(pull())}: lane-sandbox is not on PATH`);
   expect(world.ops.filter((o) => o.op === "start")).toEqual([]);
-  expect(world.calls.filter((c) => c[0] === "notify")).toEqual([["notify", lane.thread, `[sandbox] ${r.detail}`]]);
+  expect(world.calls.filter((c) => c[0] === "notify")).toEqual([["notify", lane.thread, sandboxNoticeText("refused", undefined)]]);
+});
+
+test("a merge lane serves the source lane's task as parentTask (or the task a merge-lane source serves) and owns none", async () => {
+  const roomy = (argv: readonly string[], opts?: Parameters<typeof deps.run>[1]) =>
+    argv[0] === "df" ? Promise.resolve({ code: 0, out: "Filesystem 1K-blocks Used Available\n/dev/x 1 1 209715200", err: "" }) : deps.run(argv, opts);
+  const ops = { ...deps.ops, exists: async () => [false] };
+  // Each merge worktree is its own checkout outside git here, so no two lanes share one.
+  world.inspection = { git: undefined };
+  for (const [number, source, want] of [[7, { ...claimedLane, task: 42 }, 42], [8, { ...claimedLane, key: "merge-source", parentTask: 51 }, 51]] as const) {
+    const key = mergeLaneKey(pull({ number }));
+    const r = await launchMergeLane({ ...deps, run: roomy, ops }, { key, source, pull: pull({ number }), base: "dev" });
+    expect(r.ok).toBe(true);
+    const merge = await deps.registry.read(key);
+    expect(merge?.parentTask).toBe(want);
+    expect(merge?.task).toBeUndefined();
+    expect(merge?.review).toBeUndefined();
+  }
 });

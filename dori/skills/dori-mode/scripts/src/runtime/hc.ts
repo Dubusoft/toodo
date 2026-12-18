@@ -59,12 +59,19 @@ export const hcVersion = async (run: Runner): Promise<string | undefined> => {
   return r?.code === 0 ? /^hc (\d+\.\d+\.\d+)/.exec(r.out.trim())?.[1] : undefined;
 };
 
+/** Windows PowerShell running the installer script at `url` (`irm <url> | iex`), as hc's and omo's run on Windows. */
+export const powershellInstall = (url: string): string[] =>
+  ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", `irm ${url} | iex`];
+
 /**
- * The POSIX argv that updates an installed hc to its newest release in place (terminals keep running), or installs a
- * missing one with the release installer into ~/.local/bin.
+ * The argv that updates an installed hc to its newest release in place (terminals keep running), or installs a missing
+ * one with the release installer: install.sh into ~/.local/bin, or on Windows (`platform`) install.ps1 under Windows
+ * PowerShell.
  */
-export const hcInstallCommand = (installed: boolean): string[] =>
-  installed ? ["hc", "update"] : ["sh", "-c", `curl -fsSL ${HC_INSTALL_URL} | sh`];
+export const hcInstallCommand = (installed: boolean, platform: NodeJS.Platform = process.platform): string[] =>
+  installed ? ["hc", "update"]
+  : platform === "win32" ? powershellInstall(HC_WINDOWS_INSTALL_URL)
+  : ["sh", "-c", `curl -fsSL ${HC_INSTALL_URL} | sh`];
 
 /**
  * The program an `hc` command runs: on Windows the installer's `hc.exe` (else the `herdr-core.exe` it links to) by its
@@ -93,9 +100,7 @@ export const ensureHc = async (run: Runner, platform: NodeJS.Platform = process.
   const windows = platform === "win32";
   let version = await hcVersion(run);
   if (version === undefined) {
-    await run(windows
-      ? ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", `irm ${HC_WINDOWS_INSTALL_URL} | iex`]
-      : hcInstallCommand(false), { timeoutMs: INSTALL_TIMEOUT_MS });
+    await run(hcInstallCommand(false, platform), { timeoutMs: INSTALL_TIMEOUT_MS });
   } else if (!versionAtLeast(version, HC_MIN_VERSION)) {
     await run(["hc", "update", "--version", HC_MIN_VERSION], { timeoutMs: INSTALL_TIMEOUT_MS });
   } else return version;
@@ -220,8 +225,9 @@ export const hcRuntime = (
       while (rows.length > 0 && rows.at(-1)?.trim() === "") rows.pop();
       return rows.slice(-lines).join("\n");
     },
-    sendText: async (pane, text) => (await hc(run, ["send", address(pane), "--", text])).ran.code === 0,
-    key: async (pane, key) => (await hc(run, ["keys", address(pane), key === "escape" ? "esc" : "enter"])).ran.code === 0,
+    sendText: async (pane, text, opts = {}) => (await hc(run, ["send", ...(opts.force ? ["--force"] : []), address(pane), "--", text])).ran.code === 0,
+    // hc names Escape `esc`; Enter, the arrows and the digits go by the same names.
+    key: async (pane, ...keys) => (await hc(run, ["keys", address(pane), ...keys.map((key) => (key === "escape" ? "esc" : key))])).ran.code === 0,
     processInfo: async (pane) => {
       const { ran, json } = await hc(run, ["get", address(pane)]);
       if (ran.code !== 0 || typeof json.address !== "string") return { error: (ran.err || ran.out).trim() || `hc exited ${ran.code}` };

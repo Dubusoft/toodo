@@ -20,12 +20,10 @@ export const detailsSheet = "[data-details-sheet]";
  * the focus; a later pointer press in the sheet or a focus moved into it brings the sheet to the
  * front, and one inside the chat brings the chat back. On a phone opening a task closes the
  * chat, so the two never meet there. On desktop widths dragging its left edge resizes it leftward.
- * The task's open lane shows with it until it closes (`TaskWithLane` in `lane-view.tsx`): from `lg` up in a
- * full view of its own left of the sheet, layered with it, while the sheet docks against the
- * window's right edge at full height (`lane-view-open` in `src/index.css`); below `lg` in a Lane
- * tab beside the Task tab in the sheet.
- * `full` makes the sheet itself such a view from `lg` up, as a lane alone without a task shows:
- * it fills the window from the sidebar's edge to the right edge, top to bottom, and is not resized.
+ * The task's work, its lane or else its chat thread, shows with it once asked for with Open work (`TaskWithLane` in
+ * `lane-view.tsx`): from `lg` up in a full view of its own left of the sheet, layered with it, while the sheet docks
+ * against the window's right edge at full height (`lane-view-open` in `src/index.css`); below `lg` in a Work tab
+ * beside the Task tab in the sheet. Opening a task shows its details alone.
  *
  * Opening it moves the focus to its heading, unless `takeFocus` is false; closing it returns
  * the focus to `returnFocus()`, or to what had it before, when the focus was in the sheet.
@@ -34,8 +32,6 @@ export const detailsSheet = "[data-details-sheet]";
 export function DetailsSheet({
   ref,
   width,
-  title,
-  full = false,
   takeFocus = true,
   returnFocus,
   onClose,
@@ -44,10 +40,6 @@ export function DetailsSheet({
 }: {
   ref?: Ref<HTMLElement>;
   width: string;
-  /** The sheet's name and heading; Task details unless given. */
-  title?: string;
-  /** From `lg` up, fill the window right of the sidebar rather than float at `width`. */
-  full?: boolean;
   takeFocus?: boolean;
   returnFocus?: () => HTMLElement | null | undefined;
   onClose: () => void;
@@ -104,7 +96,7 @@ export function DetailsSheet({
           ref.current = element;
         }
       }}
-      aria-label={title ?? m.details.sheet.title}
+      aria-label={m.details.sheet.title}
       data-details-sheet=""
       onPointerDown={() => bringToFront("details")}
       onFocus={() => {
@@ -117,16 +109,13 @@ export function DetailsSheet({
         "md:top-[calc(1rem+env(safe-area-inset-top))] md:right-[calc(1rem+env(safe-area-inset-right))] md:bottom-[calc(1rem+env(safe-area-inset-bottom))] md:w-[var(--details-alone-width,var(--sheet-width))] md:rounded-xl",
         // Beside a lane's full view, docked against the window's right edge at full height.
         "lg:lane-view-open:inset-y-0 lg:lane-view-open:right-0 lg:lane-view-open:pt-[env(safe-area-inset-top)] lg:lane-view-open:pb-[env(safe-area-inset-bottom)] lg:lane-view-open:rounded-none lg:lane-view-open:border-y-0 lg:lane-view-open:border-r-0 lg:lane-view-open:shadow-none",
-        // A full sheet is the view itself, right of the sidebar.
-        full &&
-          "lg:inset-y-0 lg:right-0 lg:left-(--sidebar-width) lg:w-auto lg:pt-[env(safe-area-inset-top)] lg:pb-[env(safe-area-inset-bottom)] lg:rounded-none lg:border-0 lg:shadow-none",
       )}
       style={{ "--sheet-width": width } as CSSProperties}
     >
-      {!full && <ResizeHandle label={m.details.sheet.resize} width="details-width" />}
+      <ResizeHandle label={m.details.sheet.resize} width="details-width" />
       <div className="flex shrink-0 items-center justify-between border-b px-4 py-2">
         <h3 ref={heading} tabIndex={-1} className="text-xs font-medium text-muted-foreground outline-none">
-          {title ?? m.details.sheet.title}
+          {m.details.sheet.title}
         </h3>
         <IconButton
           size="sm"
@@ -140,12 +129,14 @@ export function DetailsSheet({
       </div>
       {banner}
       {/* The bottom padding lets the end scroll clear of the chat button floating over this corner. While a lane's
-          panel shows in it (a task's Lane tab, or a lane alone), the list is a column that does not scroll: the lane
-          fills it and only its terminal scrolls. */}
+          panel shows in it (a task's Work tab), the list is a column that does not scroll: the lane
+          fills it and only its terminal scrolls. On a phone it then reaches the bottom, as the floating buttons give
+          way to it (`lane-panel-shown` in `src/index.css`). */}
       <ul
         className={cn(
           "min-h-0 flex-1 overflow-y-auto overscroll-contain pb-20",
           "has-[[data-lane-panel]:not([hidden])]:flex has-[[data-lane-panel]:not([hidden])]:flex-col has-[[data-lane-panel]:not([hidden])]:overflow-hidden",
+          "max-md:has-[[data-lane-panel]:not([hidden])]:pb-0",
         )}
       >
         <ErrorBoundary label="the task details" as="li" className="m-4">

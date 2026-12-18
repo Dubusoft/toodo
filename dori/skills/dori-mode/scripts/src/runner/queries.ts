@@ -1,6 +1,11 @@
 import { existsSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
-import { platform } from "node:os";
+import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { homedir, platform } from "node:os";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
+
+import {
+  isLaneDirPath, LANE_DIR_MAX_ENTRIES, type LaneConversationEntry, type LaneDirEntry,
+} from "../../../../../../src/lib/lane-conversation.ts";
 
 import { omoSessionsDir } from "../config.ts";
 import { isRecord } from "../guards.ts";
@@ -13,10 +18,12 @@ import type { Clock, Runner } from "../run.ts";
 import { hcPaneAbsent } from "../runtime/hc.ts";
 import { type ObserveSpawn, plainRow, readStyled, spawnObserve } from "../runtime/hc-paint.ts";
 import { sessionRuntime } from "../runtime/index.ts";
-import { procTable, resolveSession } from "../session-id.ts";
+import { findSessionFile, procTable, resolveSession, sessionDirOf } from "../session-id.ts";
 import { checkDone, type SignalIo } from "../signals.ts";
 import { gitTools, toolVersions } from "../tool-versions.ts";
 import { gitFacts } from "./lane-git.ts";
+import { omoThreadRead, readSessionTail, sessionWindow } from "./omo-read.ts";
+import type { OmoWatch } from "./omo-watch.ts";
 import { checkQuery, type RunnerPolicy } from "./policy.ts";
 import type {
   AnySupervisorControl, JsonValue, LaneInspection, MachineObservation, QueryBodies, QueryResults, QueryType, RunnerControlBodies, WebTerminalAttestation,
@@ -43,6 +50,7 @@ export const SCREEN_MAX_LINES = 400;
 export type QueryLane = { readonly pane?: string; readonly cwd?: string; readonly webManual?: true; readonly gen?: number };
 
 export type QueryDeps = {
+  readonly omoWatch?: Pick<OmoWatch, "wait"> & Partial<Pick<OmoWatch, "ended" | "settle">>;
   readonly files?: (key: string) => LaneOutputFiles | undefined;
   readonly currentPane?: (key: string, panes: readonly Pane[]) => Promise<Pane | undefined>;
   readonly run: Runner;
@@ -61,6 +69,11 @@ export type QueryDeps = {
   readonly signalIo?: Omit<SignalIo, "cwd">;
   /** The agent session directory a `session` inspection reads when the query names none. */
   readonly sessionsDir?: string;
+  /**
+   * Reads the tail of a session's JSONL file, or the part before a byte offset, for `q.lane.conversation` (default
+   * omo-read.ts `readSessionTail`).
+   */
+  readonly readSession?: typeof readSessionTail;
   /** The guard thresholds runner-config.json sets (policy.ts `guard`), reported by `q.machine.observe`. */
   readonly guard?: RunnerPolicy["guard"];
   /** The agent profiles the runner's policy can start, reported by `q.machine.observe` (review placement reads `review`). */
@@ -170,6 +183,174 @@ export const queryLaneDag = async (deps: Pick<QueryDeps, "home">, body: Body<"q.
 };
 
 /**
+ * How long a lane conversation's first read (`after` 0) holds for the watch to subscribe. The first read answers at
+ * once with what is there; the watch keeps subscribing in the background and the next read streams from it, so the tab
+ * never waits the full LANE_CONVERSATION_WAIT_MS on a fresh session.
+ */
+export const LANE_CONVERSATION_FIRST_READ_HOLD_MS = 2_000;
+
+/**
+ * The limit of each command that resolves a lane's session (`hc get`, `ps`). They answer in well under a second, so a
+ * stalled one must fail the read fast instead of holding it past the supervisor's held-query deadline: the worst case,
+ * 4 commands x 5 s + LANE_CONVERSATION_FIRST_READ_HOLD_MS + OMO_READ_TIMEOUT_MS, stays under 35 s.
+ */
+export const SESSION_RESOLUTION_TIMEOUT_MS = 5_000;
+
+/**
+ * `q.lane.conversation`: lane `key`'s own omo session, resolved from its pane and cwd as `lane.send` resolves it
+ * (runner/lanes.ts `send`), read and sanitized with omo-read.ts `omoThreadRead`, with the delivered messages read from
+ * the session's JSONL file (`readSession`, in its session directory: session-id.ts `sessionDirOf`). A closed lane (no record, no pane, or
+ * no omo running in its pane) is read from its session file on disk (session-id.ts `findSessionFile`): in the sessions
+ * directory, else in the `sessions-archive` beside it that the cleanup sweep moves old sessions to (cleanup.ts). omo
+ * reads it in the lane's cwd when that still exists and else in the home directory, and the answer comes at once: a
+ * closed session never changes, so there is nothing to wait on. With `olderPages` the window says where its oldest
+ * message starts in the session's file (`older`). A `before` read answers at once the page of entries before that byte
+ * offset, read from the session's file alone (omo-read.ts `sessionWindow`), with no omo read and no wait. A bad key, a
+ * `before` with `after` or below 0, a closed lane without a session file, or a failed read throws an error saying so.
+ */
+export const queryLaneConversation = async (
+  deps: Pick<QueryDeps, "run" | "lane" | "sessionsDir" | "omoWatch" | "exists" | "readSession">,
+  body: Body<"q.lane.conversation">,
+): Promise<QueryResults["q.lane.conversation"]> => {
+  if (!LANE_KEY.test(body.key)) throw new Error(`RUNNER_LANE_KEY_INVALID ${JSON.stringify(body.key)}`);
+  if (body.before !== undefined && (body.after !== undefined || body.before < 0)) {
+    throw new Error(`RUNNER_LANE_CONVERSATION_INVALID ${body.key} takes a before of at least 0 and no after with it`);
+  }
+  const record = deps.lane(body.key);
+  const cwd = record?.cwd ?? "";
+  const sessionsDir = deps.sessionsDir ?? defaultSessionsDir();
+  const resolveRun: Runner = (argv, opts) => deps.run(argv, { ...opts, timeoutMs: opts?.timeoutMs ?? SESSION_RESOLUTION_TIMEOUT_MS });
+  const readSession = deps.readSession ?? readSessionTail;
+  const hit = record?.pane ? await resolveSession(record.pane, cwd, await procTable(resolveRun), { run: resolveRun, sessionsDir }) : undefined;
+  const titles = body.toolTitle === true ? { titles: true } : {};
+  // Entries carry the times their session recorded them only for one that asks (`entryTime`), closed lanes included.
+  const times = body.entryTime === true ? { times: true } : {};
+  // Assistant messages give how long they thought only to one that asks (`thinkingTime`), closed lanes included.
+  const thinking = body.thinkingTime === true ? { thinking: true } : {};
+  const older = body.olderPages === true ? { older: true } : {};
+  /** The page before `before` of the session `session` whose file is in `dir`. */
+  const page = async (dir: string, session: string, before: number) => {
+    const slice = await readSession(dir, session, before);
+    if (slice === undefined) throw new Error(`RUNNER_LANE_CONVERSATION ${body.key} has no session file to read older entries from`);
+    return sessionWindow(slice, { cwd, ...titles, ...times, ...thinking, ...older });
+  };
+  if (!hit?.id) {
+    const lane = { key: body.key, ...(cwd ? { cwd } : {}) };
+    const closed = findSessionFile(sessionsDir, lane) ?? findSessionFile(join(dirname(sessionsDir), "sessions-archive"), lane);
+    if (!closed) {
+      throw new Error(`RUNNER_LANE_CONVERSATION ${body.key} ${
+        !record ? "is not a lane this runner holds" : !record.pane ? "has no pane" : "runs no omo session in its pane"}`);
+    }
+    if (body.before !== undefined) return page(dirname(closed.file), closed.id, body.before);
+    const runCwd = cwd !== "" && (deps.exists ?? existsSync)(cwd) ? cwd : homedir();
+    return omoThreadRead(deps.run, {
+      session: closed.id, cwd, runCwd, ...titles, ...times, ...thinking, ...older,
+      transcript: () => readSession(dirname(closed.file), closed.id),
+    });
+  }
+  // Only a supervisor that streams sends `after`, and only it accepts `version` and `live` in the answer: an older
+  // one refuses keys it does not know. Take the cursor before reading so a change during the read still wakes the
+  // next poll. Likewise only one that asks (`toolStatus`) accepts `failed` on a tool entry; the failed call ids mark
+  // entries and never go into the answer themselves. Tool entries carry titles only for one that asks (`toolTitle`),
+  // and running calls their output so far only for one that asks (`toolProgress`). How long the assistant has been
+  // thinking now, which only the watch knows, goes to one that asks (`thinkingTime`) as well, and so does the session's
+  // status line, which only the watch reads (`sessionStatus`), and how long the message being written thought, to
+  // one that asks for both thinking times and that (`liveThought`).
+  if (body.before !== undefined) return page(sessionDirOf(hit, sessionsDir, cwd), hit.id, body.before);
+  const hold = body.after === 0 ? [LANE_CONVERSATION_FIRST_READ_HOLD_MS] : [];
+  const snapshot = body.after === undefined ? undefined : await deps.omoWatch?.wait(hit.id, body.after, ...hold).catch(() => undefined);
+  const failed = body.toolStatus === true ? snapshot?.failed : undefined;
+  const progress = body.toolProgress === true ? snapshot?.progress : undefined;
+  const conversation = await omoThreadRead(deps.run, {
+    session: hit.id, cwd, ...(failed ? { failed } : {}), ...titles, ...times, ...thinking, ...older, ...(progress ? { progress } : {}),
+    transcript: () => readSession(sessionDirOf(hit, sessionsDir, cwd), hit.id),
+  });
+  if (!snapshot) return conversation;
+  // The newest message may have ended before or while the session was read, and the read may not hold it yet: it
+  // shows as it was written until one does, and no longer once one does. Nothing works after it meanwhile, as the next
+  // message's start lets it go.
+  const ended = deps.omoWatch?.ended?.(hit.id);
+  const held = ended !== undefined && holds(conversation.entries, ended.text);
+  if (held) deps.omoWatch?.settle?.(hit.id, ended.seq);
+  const live = ended === undefined ? snapshot.live : held ? undefined : ended.text;
+  const liveThought = ended === undefined ? snapshot.liveThought : held ? undefined : ended.thought;
+  const thinkingNow = ended === undefined ? snapshot.thinking : undefined;
+  return {
+    ...conversation, version: snapshot.version, ...(live !== undefined ? { live } : {}),
+    ...(body.thinkingTime === true && thinkingNow !== undefined ? { thinking: thinkingNow } : {}),
+    ...(body.thinkingTime === true && body.liveThought === true && liveThought !== undefined ? { liveThought } : {}),
+    ...(body.sessionStatus === true && snapshot.status !== undefined ? { status: snapshot.status } : {}),
+  };
+};
+
+/**
+ * Whether the newest assistant entry of `entries` is the message written live as `text`: the same text but for its
+ * whitespace, as a message's text blocks are joined; a cut entry need only start the same. An identical earlier reply
+ * counts too, which costs only a read without it until the next change.
+ */
+const holds = (entries: readonly LaneConversationEntry[], text: string): boolean => {
+  const entry = entries.findLast((e) => e.kind === "assistant");
+  if (entry?.kind !== "assistant") return false;
+  const read = entry.text.replace(/\s+/g, "");
+  const written = text.replace(/\s+/g, "");
+  return read === written || (entry.truncated === true && written.startsWith(read));
+};
+
+/** The limit of the `git check-ignore` a folder listing runs; it answers in well under a second. */
+export const LANE_DIR_GIT_TIMEOUT_MS = 5_000;
+
+/**
+ * `q.lane.dir`: folder `path` of lane `key`'s working folder (its record's cwd), listed on this host for the composer's
+ * `@` mention, folders first, then by name, at most LANE_DIR_MAX_ENTRIES. Hidden entries (a name that starts with `.`)
+ * and what git ignores there are left out; where git cannot say (no repository), every other entry stays. A symbolic
+ * link is listed only when it leads inside the working folder, as a folder or a file by what it leads to. A bad key or
+ * path is refused, a path that names no folder inside the working folder (through a link too) is
+ * RUNNER_LANE_DIR_NOT_FOUND, and a lane without a working folder here throws an error saying why.
+ */
+export const queryLaneDir = async (deps: Pick<QueryDeps, "run" | "lane">, body: Body<"q.lane.dir">): Promise<QueryResults["q.lane.dir"]> => {
+  if (!LANE_KEY.test(body.key)) throw new Error(`RUNNER_LANE_KEY_INVALID ${JSON.stringify(body.key)}`);
+  if (!isLaneDirPath(body.path)) throw new Error(`RUNNER_LANE_DIR_INVALID ${JSON.stringify(body.path)}`);
+  const record = deps.lane(body.key);
+  if (!record?.cwd) throw new Error(`RUNNER_LANE_DIR ${body.key} ${!record ? "is not a lane this runner holds" : "has no working folder"}`);
+  let root: string;
+  try {
+    root = await realpath(record.cwd);
+  } catch {
+    throw new Error(`RUNNER_LANE_DIR ${body.key} has no working folder at ${record.cwd} any more`);
+  }
+  const inside = (path: string): boolean => {
+    const rel = relative(root, path);
+    return rel === "" || (!isAbsolute(rel) && rel.split(sep)[0] !== "..");
+  };
+  const notFound = new Error(`RUNNER_LANE_DIR_NOT_FOUND ${body.key} ${JSON.stringify(body.path)} is no folder of the working folder`);
+  const target = await realpath(join(root, body.path)).catch(() => undefined);
+  if (target === undefined || !inside(target) || !(await stat(target).then((s) => s.isDirectory(), () => false))) throw notFound;
+  // Each entry with the name git is asked about: a folder's ends in `/` so a folder-only pattern (`dist/`) matches it;
+  // a link's never does, as git does not follow it.
+  const found: { readonly entry: LaneDirEntry; readonly asked: string }[] = [];
+  for (const dirent of await readdir(target, { withFileTypes: true })) {
+    const name = dirent.name;
+    if (name.startsWith(".")) continue;
+    if (dirent.isDirectory()) found.push({ entry: { name, dir: true }, asked: `${name}/` });
+    else if (dirent.isFile()) found.push({ entry: { name }, asked: name });
+    else if (dirent.isSymbolicLink()) {
+      const to = await realpath(join(target, name)).then((real) => (inside(real) ? stat(real) : undefined)).catch(() => undefined);
+      if (to?.isDirectory()) found.push({ entry: { name, dir: true }, asked: name });
+      else if (to?.isFile()) found.push({ entry: { name }, asked: name });
+    }
+  }
+  // Exit 0: some names are ignored, listed NUL-separated; 1: none is. Anything else (no repository, a failure) keeps
+  // them all.
+  const ran = found.length === 0 ? undefined : await deps.run(["git", "-C", target, "check-ignore", "--stdin", "-z"], {
+    stdin: found.map((f) => `${f.asked}\0`).join(""), timeoutMs: LANE_DIR_GIT_TIMEOUT_MS,
+  });
+  const ignored = new Set(ran?.code === 0 ? ran.out.split("\0") : []);
+  const entries = found.filter((f) => !ignored.has(f.asked)).map((f) => f.entry)
+    .sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name, "en") : a.dir ? -1 : 1));
+  return { entries: entries.slice(0, LANE_DIR_MAX_ENTRIES), more: entries.length > LANE_DIR_MAX_ENTRIES };
+};
+
+/**
  * `q.lane.web-terminal`: lane `key`'s launch generation and live hc terminal (`currentPane`: the record's hc instance and
  * terminal identity), for any lane this runner started (a web-manual lane, or one the owner takes over). Only a successful hc list proving the recorded
  * pane is absent answers GONE; a recycled address, changed record or failed read is a refusal.
@@ -197,9 +378,10 @@ export const queryWebTerminal = async (deps: Pick<QueryDeps, "run" | "lane" | "c
 /**
  * `q.machine.observe`: this host's guard sample (its `panes` filled from the pane list, -1 when unreadable), pane list,
  * the guard thresholds its runner-config.json sets (`guard`, only when it sets any), its agent profiles (`profiles`), and
- * hc's and omo's versions and git's and gh's (`git`) when the query asks for `tools` (Settings > Dori), with `toolJobs` and the
- * providers omo signs in with their sign-ins (`accounts`) when this runner can install, update and sign in through
- * `tool.job`, and `omoConfig` (asked for `tools` or not) when it reads and sets omo's category models itself.
+ * hc's and omo's versions and git's and gh's (`git`) when the query asks for `tools` (Settings > Dori), with
+ * `toolJobs` (and `windowsToolJobs`: on Windows too) and the providers omo signs in with their sign-ins (`accounts`)
+ * when this runner can install, update and sign in through `tool.job`, and `omoConfig` (asked for `tools` or not)
+ * when it reads and sets omo's category models itself.
  */
 export const observeMachine = async (deps: QueryDeps, body: Body<"q.machine.observe"> = {}): Promise<MachineObservation> => {
   let panes: Pane[] | undefined;
@@ -212,7 +394,9 @@ export const observeMachine = async (deps: QueryDeps, body: Body<"q.machine.obse
     ? {
       tools: versions,
       git,
-      ...(deps.toolJobs ? { toolJobs: true as const, accounts: await readProviderAccounts(deps.run) } : {}),
+      ...(deps.toolJobs
+        ? { toolJobs: true as const, windowsToolJobs: true as const, accounts: await readProviderAccounts(deps.run) }
+        : {}),
     }
     : {};
   return {
@@ -232,6 +416,8 @@ export const answerQuery = async (deps: QueryDeps, query: AnySupervisorControl):
         return files ? { files } : {};
       }
       case "q.lane.dag": return queryLaneDag(deps, body as Body<"q.lane.dag">);
+      case "q.lane.conversation": return queryLaneConversation(deps, body as Body<"q.lane.conversation">);
+      case "q.lane.dir": return queryLaneDir(deps, body as Body<"q.lane.dir">);
       case "q.panes": return queryPanes(deps);
       case "q.screen": return queryScreen(deps, body as Body<"q.screen">);
       case "q.process": return queryProcess(deps, body as Body<"q.process">);
