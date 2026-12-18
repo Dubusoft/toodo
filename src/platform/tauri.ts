@@ -100,6 +100,8 @@ export function createTauriPlatform(internals: TauriInternals): Platform {
     clearChatNotifications: closeReadChatNotifications,
     // A desktop window has no back button; it closes from its title bar or tray.
     onBackButton: () => () => {},
+    // The desktop shell has no live-updated bundle.
+    appReady: async () => {},
     exitApp: async () => {
       throw new PlatformError("unsupported", "The desktop app closes from its window or tray.");
     },

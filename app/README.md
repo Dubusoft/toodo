@@ -51,3 +51,28 @@ has a zone route, which outranks the `*.toodo.dev/*` route or wildcard DNS recor
 deploy` doesn't remove those, so delete them by hand in Cloudflare.
 
 The app on `dev.toodo.dev` is built from `dev`, so it can be newer than a dev host's server.
+
+## Mobile update Worker
+
+`updates/` is a second Worker, `toodo-app-updates`, the live-update endpoint of the mobile app's
+`@capgo/capacitor-updater` plugin (never Capgo's cloud). It is routed on `app.toodo.dev/mobile-updates/*` only; a zone
+route outranks the `toodo-app` custom domain, so the web app on the rest of the host is untouched and is still
+deployed separately.
+
+The Release job writes each channel's newest bundle under `updates/dist/mobile-updates/<channel>/` (git-ignored): a
+`manifest.json` of `version`, `nativeVersion`, `file`, `checksum`, and `sessionKey`, and the encrypted
+`bundle-<sha>.zip`. The assets binding serves those files at `/mobile-updates/<channel>/...`. The Worker's code
+answers only `POST /mobile-updates/check`: the channel is the request's `defaultChannel` (default `production`,
+matching `^[a-z][a-z0-9-]{0,31}$`), `app_id` must be `com.dubusoft.toodo`, and it offers the channel's bundle
+(`version`, `url`, `checksum`, `session_key`) only when the app's `version_build` equals the manifest's
+`nativeVersion` and its `version_name` differs from the manifest's `version`. Every other case answers `200` with
+`kind: "up_to_date"`, which the plugin treats as "no update" rather than an error. Only the `production` channel is
+published, on pushes to `main`.
+
+The bundle is signed: the Capgo CLI encrypts it with the private key of the `MOBILE_UPDATE_PRIVATE_KEY` repository
+secret, and the app only applies a bundle that the public key in `mobile/capacitor.config.json` (`publicKey`)
+verifies. Its `nativeVersion` is `mobile/package.json`'s version, which every store build that changes native code
+bumps, so an app on an older native build never receives a bundle built for a newer one.
+
+The Release workflow deploys it on `main` after it writes the bundle (`wrangler deploy` in `app/updates/`). Test it with
+`bun test ./app/updates`.

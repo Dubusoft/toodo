@@ -8,6 +8,15 @@
   "plugins": {
     "PushNotifications": {
       "presentationOptions": ["badge", "sound", "alert"]
+    },
+    "CapacitorUpdater": {
+      "autoUpdate": true,
+      "updateUrl": "https://app.toodo.dev/mobile-updates/check",
+      "statsUrl": "",
+      "channelUrl": "",
+      "defaultChannel": "production",
+      "appReadyTimeout": 10000,
+      "publicKey": "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEA23IUv9+VS4DKdmphstBd/hUumBqhAwcRVgqMg54GJXw9qV5tHBXp\nr+qw+SzVJOMoztbr+B3f85d8zeumHkFGraPTtUiLx/hYs95vkHdC9bJsUGvch6/e\nV6RdN2DIPLx753ERHZerM+k5DrEEuvHNRA10A3b7anS/+8BGd8Dsxz4Hd5dh89xX\nqsvSAZrE3zTbgmFUF9xfp+E8i2B/UrXUZHHG07bcD3qA5clDqecSSMZ/vvH8E2e9\nyHxhCsgN608CrtDEHmvG9q+8KdmvXY+uL2+yBkzSTGxBExevzwDN5wX1Xeu+Fxmn\nJJvH5tl/NPv+d0FhzIEALOt50QsicY+hKQIDAQAB\n-----END RSA PUBLIC KEY-----\n"
     }
   }
 }

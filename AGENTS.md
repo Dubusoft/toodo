@@ -278,6 +278,10 @@ Layout:
   Cloudflare Worker that serves the web app built with
   `VITE_TOODO_RELAY`, which reaches the host named by its `#host=` link through the relay
   (`src/web/server.ts`, `docs/relay.md`); see `app/README.md`.
+- `app/updates/`: `toodo-app-updates`, a Cloudflare Worker routed at `app.toodo.dev/mobile-updates/*` that
+  answers the mobile app's live-update check (`@capgo/capacitor-updater`, no Capgo cloud) and serves the
+  signed bundles of `app/updates/dist/`, which the `Release` workflow's `mobile-bundle` job writes with
+  `scripts/mobile-bundle.mjs` on every push to `main`.
 - `relay/`: the relay at `relay.toodo.dev`, a Cloudflare Worker with one Durable Object
   per host that carries end-to-end encrypted sessions between clients and a host's uplink
   under Toodo's relay protocol (`docs/relay.md`); see `relay/README.md`.
