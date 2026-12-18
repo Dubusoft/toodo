@@ -25,7 +25,16 @@ import { cn } from "@/lib/utils";
  * folded until asked for; once a capacity is set, whether every period fits it shows folded too.
  * It is saved in this browser only, so each device keeps its own.
  */
-export function PlanView({ tasks, onShowTask }: { tasks: Task[]; onShowTask: (id: TaskId) => void }) {
+export function PlanView({
+  tasks,
+  shownId,
+  onShowTask,
+}: {
+  tasks: Task[];
+  /** The task whose details are open, marked where it is listed. */
+  shownId: TaskId | null;
+  onShowTask: (id: TaskId) => void;
+}) {
   const { m, locale } = useI18n();
   const [scale, setScale] = useState<PlanScale>("quarter");
   const [capacity, setCapacity] = useState<Capacity | null>(loadCapacity);
@@ -82,7 +91,7 @@ export function PlanView({ tasks, onShowTask }: { tasks: Task[]; onShowTask: (id
               label={m.tasks.quarterCapacity}
               size="sm"
               controlStyle={{ minWidth: 128, width: "100%", contain: "inline-size" }}
-              controlClassName="max-md:[&_input]:text-base"
+              controlClassName="max-md:min-h-11 max-md:[&_input]:text-base"
               inputMode="decimal"
               status={Number.isNaN(amount) ? { type: "error", message: m.tasks.invalidCapacity } : undefined}
               statusVariant="tooltip"
@@ -95,6 +104,7 @@ export function PlanView({ tasks, onShowTask }: { tasks: Task[]; onShowTask: (id
               label={m.tasks.capacityUnit}
               isLabelHidden
               size="sm"
+              controlClassName="max-md:min-h-11"
               options={(Object.keys(m.tasks.estimateUnits) as EstimateUnit[]).map((option) => ({ value: option, label: m.tasks.estimateUnits[option] }))}
               value={unit}
               onChange={(value) => changeCapacity(amountText, value as EstimateUnit)}
@@ -108,7 +118,7 @@ export function PlanView({ tasks, onShowTask }: { tasks: Task[]; onShowTask: (id
       </Collapse>
       <ol aria-label={m.tasks.periods} className="flex flex-col gap-3">
         {periods.map((load) => (
-          <PeriodCard key={load.period.from} load={load} unit={shownUnit} onShowTask={onShowTask} />
+          <PeriodCard key={load.period.from} load={load} unit={shownUnit} shownId={shownId} onShowTask={onShowTask} />
         ))}
       </ol>
       {unscheduled.length > 0 && (
@@ -120,14 +130,24 @@ export function PlanView({ tasks, onShowTask }: { tasks: Task[]; onShowTask: (id
             </span>
           </h3>
           <p className="text-xs text-muted-foreground">{m.tasks.unscheduledHint}</p>
-          <TaskLines tasks={unscheduled} onShowTask={onShowTask} />
+          <TaskLines tasks={unscheduled} shownId={shownId} onShowTask={onShowTask} />
         </section>
       )}
     </div>
   );
 }
 
-function PeriodCard({ load, unit, onShowTask }: { load: PeriodLoad; unit: EstimateUnit; onShowTask: (id: TaskId) => void }) {
+function PeriodCard({
+  load,
+  unit,
+  shownId,
+  onShowTask,
+}: {
+  load: PeriodLoad;
+  unit: EstimateUnit;
+  shownId: TaskId | null;
+  onShowTask: (id: TaskId) => void;
+}) {
   const { m } = useI18n();
   const { capacity, estimated, overloaded } = load;
   const share = capacity === null || capacity === 0 ? null : estimated / capacity;
@@ -137,7 +157,7 @@ function PeriodCard({ load, unit, onShowTask }: { load: PeriodLoad; unit: Estima
       data-overloaded={overloaded || undefined}
       className={cn(
         "flex flex-col gap-2 rounded-xl border bg-card p-3 shadow-xs",
-        overloaded && "border-destructive/60 bg-[color-mix(in_oklab,var(--destructive)_5%,var(--card))]",
+        overloaded && "border-destructive/60 bg-destructive-surface",
       )}
     >
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -169,22 +189,35 @@ function PeriodCard({ load, unit, onShowTask }: { load: PeriodLoad; unit: Estima
           {m.tasks.unestimatedTasks(load.unestimated)}
         </p>
       )}
-      {load.tasks.length > 0 && <TaskLines tasks={load.tasks} onShowTask={onShowTask} />}
+      {load.tasks.length > 0 && <TaskLines tasks={load.tasks} shownId={shownId} onShowTask={onShowTask} />}
     </li>
   );
 }
 
-function TaskLines({ tasks, onShowTask }: { tasks: Task[]; onShowTask: (id: TaskId) => void }) {
+function TaskLines({
+  tasks,
+  shownId,
+  onShowTask,
+}: {
+  tasks: Task[];
+  shownId: TaskId | null;
+  onShowTask: (id: TaskId) => void;
+}) {
   const { m, locale } = useI18n();
   return (
     <ul className="flex flex-col text-sm">
       {tasks.map((task) => (
         // A title too long to share its line with the estimate keeps the line, and the estimate moves below it.
-        <li key={task.id} className="flex flex-wrap items-baseline gap-x-2 py-0.5 max-md:gap-y-1">
+        // On a phone the button's tap area and focus ring cover the whole row, the estimate line included.
+        <li key={task.id} className="relative flex flex-wrap items-baseline gap-x-2 py-0.5 max-md:gap-y-1 max-md:py-3">
           <button
             type="button"
+            aria-current={task.id === shownId ? "true" : undefined}
             className={cn(
-              "min-w-0 truncate rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:pt-5 max-md:pb-1 md:-ml-1.5 md:grow md:px-1.5 md:py-1 md:hover:bg-muted",
+              "min-w-0 truncate rounded-md text-left outline-none md:-ml-1.5 md:grow md:px-1.5 md:py-1 md:focus-visible:ring-2 md:focus-visible:ring-ring",
+              "max-md:after:absolute max-md:after:inset-y-0 max-md:after:-inset-x-1.5 max-md:after:rounded-md max-md:after:content-[''] max-md:focus-visible:after:ring-2 max-md:focus-visible:after:ring-ring",
+              // The task whose details are open stays marked, as the current item of the app's other lists is.
+              task.id === shownId ? "bg-primary/10 md:hover:bg-primary/15" : "md:hover:bg-muted",
               task.status === "done" ? "text-muted-foreground line-through hover:[text-decoration-line:line-through_underline]" : "hover:underline",
             )}
             onClick={() => onShowTask(task.id)}

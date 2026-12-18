@@ -8,6 +8,7 @@ import { ToggleButton, ToggleButtonGroup } from "@astryxdesign/core/ToggleButton
 import { EmptyState } from "@/components/task-common";
 import {
   BaseEdge,
+  ConnectionLineType,
   Handle,
   MarkerType,
   Position,
@@ -117,8 +118,11 @@ const labelEdgeGap = 8;
  * is short; with less, the label stays on the bar, on an opaque pill.
  */
 const labelMinRoom = 96;
-/** Least room for a label's workspace and type chips; with less, it keeps the ID, title, and status. */
-const labelFullRoom = 320;
+/**
+ * Least room a label's title keeps past its bar, and beside its workspace and type chips: with less,
+ * the label stays on its bar, and leaves its chips out.
+ */
+const labelTitleRoom = 64;
 /** Distance from the panel's left edge at which the label of a bar that starts off screen is pinned. */
 const pinnedLabelInset = 2;
 /** How far past a bar's right end React Flow starts a dependency line: the source handle's centre. */
@@ -300,8 +304,9 @@ export function TaskGraph({
     () =>
       routes.map(({ edge, clearance }): Edge => {
         const related = chain === null || (chain.has(edge.source) && chain.has(edge.target));
-        // The lines of the selected task's chain stand out along with its bars.
-        const highlighted = chain !== null && related;
+        // The lines of the selected task's chain stand out along with its bars, and so does a selected
+        // line, the one Delete removes.
+        const highlighted = (chain !== null && related) || edits.selectedEdgeIds.has(edge.id);
         return {
           id: edge.id,
           source: String(edge.source),
@@ -403,7 +408,9 @@ export function TaskGraph({
 
   return (
     <section aria-label={m.details.graph.timeline} className="flex flex-1 flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-2 text-xs">
+      {/* From `lg` up the controls keep clear of an open details sheet, as the list's header does; the chart
+          itself runs on under the sheet. */}
+      <div className="flex flex-wrap items-center gap-2 text-xs lg:details-open:pr-(--details-alone-width,var(--details-width))">
         <ToggleButtonGroup
           label={m.details.graph.scale}
           size="sm"
@@ -512,6 +519,8 @@ export function TaskGraph({
                 ariaLabelConfig={m.details.flow}
                 // Arrowheads take the line color (`--xy-edge-stroke`) instead of a fixed light gray.
                 defaultMarkerColor={null}
+                // The line drawn while adding a dependency is stepped like the ones it joins.
+                connectionLineType={ConnectionLineType.Step}
                 defaultViewport={viewport.opening()}
                 onInit={viewport.init}
                 minZoom={1}
@@ -576,7 +585,7 @@ export function TaskGraph({
             // Removing a selected line, confirming a new prerequisite, and their errors float over the
             // chart's top right, below the time axis and above its header, so they never push it down.
             <div
-              className="absolute right-2 flex max-w-[calc(100%-1rem)] flex-col gap-2 rounded-lg border bg-background p-2 text-xs shadow-lg md:max-w-md"
+              className="absolute right-2 flex max-w-[calc(100%-1rem)] flex-col gap-2 rounded-lg border bg-background p-2 text-xs break-words-keep shadow-lg md:max-w-md"
               style={{ top: axisHeight + 8, zIndex: 10 }}
             >
               {removable.length > 0 && (
@@ -795,6 +804,7 @@ function TimelineGrid({ layout }: { layout: TimelineLayout }) {
  */
 function TimelineHeader({ layout, now }: { layout: TimelineLayout; now: Timestamp }) {
   const { x } = useViewport();
+  const width = useStore((state) => state.width);
   const { from, to } = useVisibleRange();
   const { locale, m } = useI18n();
   const { ticks, majorTicks } = timelineAxis(layout, from, to, locale);
@@ -828,9 +838,9 @@ function TimelineHeader({ layout, now }: { layout: TimelineLayout; now: Timestam
             </div>
           );
         })}
-        {/* A fine tick left of the screen would show only the end of its label. */}
+        {/* A fine tick at either edge of the screen would show only part of its label. */}
         {ticks
-          .filter((tick) => tick.x + x >= 0)
+          .filter((tick) => tick.x + x >= 0 && tick.x + x + axisLabelWidth(tick.label) <= width)
           .map((tick) => (
             <div
               key={tick.at}
@@ -908,53 +918,56 @@ function TimelineTooltip({
         <span className={cn("ml-auto shrink-0 rounded-full px-1.5 font-medium", statusStyle)}>{statusLabel}</span>
       </div>
       <p className="break-words-keep font-semibold">{task.title}</p>
-      {milestones.length > 0 && (
-        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
-          {milestones.map(({ label, at }) => (
-            <div key={label} className="contents">
-              <dt className="text-muted-foreground">{label}</dt>
-              <dd className="tabular-nums">
-                <When at={at} />
-              </dd>
-            </div>
-          ))}
-          {active !== null && (
-            <>
-              <dt className="text-muted-foreground">{m.details.graph.active}</dt>
-              <dd className="tabular-nums">{formatDuration(active, m)}</dd>
-            </>
-          )}
-          {waiting !== null && waiting > 0 && (
-            <>
-              <dt className="text-muted-foreground">{m.details.graph.waiting}</dt>
-              <dd className="tabular-nums">{formatDuration(waiting, m)}</dd>
-            </>
-          )}
-        </dl>
-      )}
-      {(task.estimate !== null || task.dueDate !== null) && (
-        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
-          {task.estimate !== null && (
-            <>
-              <dt className="text-muted-foreground">{m.details.graph.estimate}</dt>
-              <dd className="tabular-nums">{formatEstimate(task.estimate, m)}</dd>
-            </>
-          )}
-          {task.dueDate !== null && (
-            <>
-              <dt className="text-muted-foreground">{m.details.due[dueState ?? "upcoming"]}</dt>
-              <dd
-                className={cn(
-                  "tabular-nums",
-                  (dueState === "late" || dueState === "overdue") && toneText.danger,
-                )}
-              >
-                {formatDueDate(task.dueDate, locale)}
-              </dd>
-            </>
-          )}
-        </dl>
-      )}
+      {/* The two lists share one grid, so their values line up in one column. */}
+      <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 empty:hidden">
+        {milestones.length > 0 && (
+          <dl className="col-span-full grid grid-cols-subgrid gap-y-0.5">
+            {milestones.map(({ label, at }) => (
+              <div key={label} className="contents">
+                <dt className="text-muted-foreground">{label}</dt>
+                <dd className="tabular-nums">
+                  <When at={at} />
+                </dd>
+              </div>
+            ))}
+            {active !== null && (
+              <>
+                <dt className="text-muted-foreground">{m.details.graph.active}</dt>
+                <dd className="tabular-nums">{formatDuration(active, m)}</dd>
+              </>
+            )}
+            {waiting !== null && waiting > 0 && (
+              <>
+                <dt className="text-muted-foreground">{m.details.graph.waiting}</dt>
+                <dd className="tabular-nums">{formatDuration(waiting, m)}</dd>
+              </>
+            )}
+          </dl>
+        )}
+        {(task.estimate !== null || task.dueDate !== null) && (
+          <dl className="col-span-full grid grid-cols-subgrid gap-y-0.5">
+            {task.estimate !== null && (
+              <>
+                <dt className="text-muted-foreground">{m.details.graph.estimate}</dt>
+                <dd className="tabular-nums">{formatEstimate(task.estimate, m)}</dd>
+              </>
+            )}
+            {task.dueDate !== null && (
+              <>
+                <dt className="text-muted-foreground">{m.details.due[dueState ?? "upcoming"]}</dt>
+                <dd
+                  className={cn(
+                    "tabular-nums",
+                    (dueState === "late" || dueState === "overdue") && toneText.danger,
+                  )}
+                >
+                  {formatDueDate(task.dueDate, locale)}
+                </dd>
+              </>
+            )}
+          </dl>
+        )}
+      </div>
       <p className="text-muted-foreground">{m.details.graph.clickDetails}</p>
     </div>
   );
@@ -1006,9 +1019,10 @@ function TimelineBarView({
   // bar's edge or under its handle.
   const label = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLSpanElement>(null);
-  const [labelOutside, setLabelOutside] = useState(false);
-  // The label's least width: short of room, with its title cut down to its least width.
-  const [labelLeast, setLabelLeast] = useState(0);
+  // The label's widths: `natural` whole, with its chips; `compact` without its chips; `least`
+  // without its chips and with its title cut down to its least width; `fullLeast` the same with its chips.
+  const [labelSizes, setLabelSizes] = useState({ natural: 0, compact: 0, least: 0, fullLeast: 0 });
+  const labelLeast = labelSizes.least;
   // A label fits only on the work before a wait, so it does not run along the wait into the box after it.
   const labelFits = resume === null ? bar.width : (pauses.at(-1)?.x ?? resume.x);
   // Measuring forces a layout, once per bar. The timeline lays its bars out anew on every render,
@@ -1028,14 +1042,17 @@ function TimelineBarView({
     element.style.maxWidth = "none";
     delete element.dataset.compact;
     const natural = element.offsetWidth;
-    // Measured again without the chips a label short of room leaves out, and with its title at its
-    // least width. Not as min-content: the label does not wrap, so its min-content holds the whole
-    // title. Rounded up, so a label given this width never leaves its title a sliver of a glyph.
-    element.dataset.compact = "";
+    // Measured again with its title at its least width, then without the chips a label short of
+    // room leaves out, whole and with its title at its least width. Not as min-content: the label
+    // does not wrap, so its min-content holds the whole title. Rounded up, so a label given this
+    // width never leaves its title a sliver of a glyph.
     const titleMaxWidth = name.style.maxWidth;
     name.style.maxWidth = "0";
+    const fullLeast = Math.ceil(element.getBoundingClientRect().width);
+    element.dataset.compact = "";
     const least = Math.ceil(element.getBoundingClientRect().width);
     name.style.maxWidth = titleMaxWidth;
+    const compactWhole = element.offsetWidth;
     element.style.minWidth = minWidth;
     element.style.maxWidth = maxWidth;
     if (compact === undefined) {
@@ -1043,9 +1060,9 @@ function TimelineBarView({
     } else {
       element.dataset.compact = compact;
     }
-    setLabelOutside(natural > labelFits);
-    setLabelLeast(least);
+    setLabelSizes({ natural, compact: compactWhole, least, fullLeast });
   }, [labelFits, task.title, workspace, statusLabel]);
+  const labelOutside = labelSizes.natural > labelFits;
   // The room from the bar's left end up to the panel's right edge.
   const reach = useStore((state) => Math.floor(state.width - positionAbsoluteX - state.transform[0] - labelEdgeGap));
   // A dependency line leaving the bar starts at its handle's centre and runs right along a stub
@@ -1054,8 +1071,19 @@ function TimelineBarView({
     ? Math.max(drawnWidth + labelGap - 6, bar.width + sourceHandleOffset + timelineEdgeStub + 5)
     : drawnWidth + labelGap - 6;
   // Where the panel ends too soon after the bar, a label that does not fit on it stays on it anyway.
-  // It goes after the bar only with room for its least width there, so its status is never cut off.
-  const labelLeft = labelOutside && reach - afterBar >= Math.max(labelMinRoom, labelLeast) ? afterBar : 0;
+  // It goes after the bar only with room there for its status and a readable title (or the whole
+  // label without its chips), and with no less room than it has on the bar, so a long bar keeps a
+  // label that runs past it.
+  const labelLeft =
+    labelOutside &&
+    reach - afterBar >=
+      Math.max(
+        labelMinRoom,
+        Math.min(labelSizes.compact, labelLeast + labelTitleRoom),
+        Math.min(labelFits, reach),
+      )
+      ? afterBar
+      : 0;
   // A label that would start off screen is pinned to the panel's left edge, behind a chevron
   // saying that the bar goes on to the left.
   const pinned = labelLeft < offScreen;
@@ -1119,7 +1147,8 @@ function TimelineBarView({
             "absolute inset-y-0 overflow-hidden rounded-md border bg-card shadow-sm",
             selected && "ring-2 ring-primary",
             ready ? barStyles.ready : pending && barStyles.blocked,
-            task.status === "done" && barStyles.done,
+            // Green says the work landed; a task concluded without adopting it keeps the plain bar.
+            task.status === "done" && !isNotAdopted(task) && barStyles.done,
             faded && barStyles.paused,
             behindDue && barStyles.behindDue,
             fade,
@@ -1158,12 +1187,15 @@ function TimelineBarView({
         ref={label}
         className={cn(
           "group/label relative flex items-center gap-1.5 whitespace-nowrap px-1.5 pt-1 text-xs [text-shadow:0_0_3px_var(--background),0_0_3px_var(--background)]",
+          // Under a finger the label takes taps over the bar's whole height, short of the lines between rows.
+          "pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:top-0 pointer-coarse:after:h-7.5 pointer-coarse:after:content-['']",
           dimmed ? "text-muted-foreground" : "text-card-foreground",
           onBar && "rounded-md bg-background",
         )}
         data-pinned={pinned || undefined}
         data-on-bar={onBar || undefined}
-        data-compact={room < labelFullRoom || undefined}
+        // The chips show while the whole label fits, or while its title keeps readable room beside them.
+        data-compact={room < Math.min(labelSizes.natural, labelSizes.fullLeast + labelTitleRoom) || undefined}
         style={{
           width: "max-content",
           maxWidth: room,
