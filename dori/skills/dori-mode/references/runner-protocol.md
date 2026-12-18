@@ -50,6 +50,10 @@ Control frames, used in this release:
 (below) the hub applies its hello rules: `RUNNER_PROTO_MISMATCH` when the protocol version isn't accepted, then the
 fencing rules in [Fencing](#fencing).
 
+A runner advertising `lane-asking-v1` gets `trackAsking: true` in `hello.ok` from a supporting supervisor.
+It sends `lane.asking` as usual and clears the prompt with `lane.progress` (`askingCleared: true`).
+Without that opt-in it omits the field, even on replay. Older runners need a watched screen for `asking`.
+
 Runner events are defined for `lane.started`, `lane.state`, `lane.report`, `lane.asking`, `lane.progress`,
 `lane.ack`, `wait.result`, `job.result`, `guard.sample`, `guard.alert`, `guard.critical`, `heavy.state` and `cmd.result`. Today
 a runner publishes `lane.state`, `lane.progress`, `cmd.result`, `wait.result` and `job.result` and, on a worker, `lane.started`, `lane.report` and

@@ -216,6 +216,7 @@ const onStarted = async (deps: LaneHubDeps, label: string, frame: LaneEventFrame
     if (!current || current.closedAt || current.runner !== label
       || (b.fileRun && ![current.fileRun?.id, current.pendingFileRun?.id].includes(b.fileRun.id))) return undefined;
     return { ...current,
+    asking: undefined,
     pane: b.pane, tab: b.tab, ...(b.session ? { session: b.session } : {}),
     ...(b.fileRun ? { fileRun: b.fileRun, pendingFileRun: undefined } : {}),
     fileProposal: undefined, recoveryPending: undefined, recoveryAfter: undefined, recoveryPreviousPane: undefined, recoveryExhausted: undefined, deadAlertPane: undefined,
@@ -247,11 +248,16 @@ const onState = async (deps: LaneHubDeps, label: string, frame: LaneEventFrame<"
   return;
 };
 
+const setAsking = async (deps: LaneHubDeps, label: string, key: string, asking: true | undefined): Promise<void> => {
+  await deps.registry.update(key, (lane) =>
+    lane && !lane.closedAt && lane.runner === label && lane.asking !== asking ? { ...lane, asking } : undefined);
+};
+
 const onAsking = async (deps: LaneHubDeps, label: string, frame: LaneEventFrame<"lane.asking">, key: string): Promise<void> => {
   // The runner sends its own askingLine (lanes.ts); the line is rebuilt here around the owner-checked key.
   const question = frame.body.text.replace(/^LANE_ASKING \S+ waits on an on-screen question, not dori report: /, "");
   deps.emit(`runner-lane-asking:${label}:${frame.seq}`, askingLine(key, { question, options: [], pending: 1 }));
-  return;
+  if ("tracked" in frame.body && frame.body.tracked === true) await setAsking(deps, label, key, true);
 };
 
 const onAck = async (deps: LaneHubDeps, label: string, frame: LaneEventFrame<"lane.ack">, key: string): Promise<void> => {
@@ -321,13 +327,20 @@ export const acceptLaneEvent = async (deps: LaneHubDeps, label: string, frame: A
     case "lane.started": return onStarted(deps, label, frame, lane, key, position);
     case "lane.state": return onState(deps, label, frame, lane, key);
     case "lane.asking": return onAsking(deps, label, frame, key);
+    case "lane.progress":
+      if (frame.body.askingCleared && "tracked" in frame.body && frame.body.tracked === true) {
+        await setAsking(deps, label, key, undefined);
+      }
+      return;
     case "lane.ack": return onAck(deps, label, frame, key);
     case "lane.report": return onReport(deps, label, frame, lane, key);
     default: return;
   }
 };
 
-export const reconcileInventory = async (deps: LaneHubDeps, label: string, inventory: readonly InventoryLane[]): Promise<void> => {
+export const reconcileInventory = async (
+  deps: LaneHubDeps, label: string, inventory: readonly InventoryLane[], trackAsking = false,
+): Promise<void> => {
   const open = (await deps.registry.open()).filter((l) => !l.closedAt);
   const openKeys = new Set(open.map((l) => l.key));
   const owned = open.filter((l) => l.runner === label);
@@ -336,6 +349,7 @@ export const reconcileInventory = async (deps: LaneHubDeps, label: string, inven
     const runId = deps.newFileRunId?.() ?? randomUUID();
     const refusal = (e: unknown): void => deps.emit(`lane-recover-refused:${label}:${lane.key}:${runId}`, e instanceof Error ? e.message : String(e));
     try {
+    if (lane.asking && !trackAsking) await setAsking(deps, label, lane.key, undefined);
     await deps.notify?.(label, lane);
     const there = seen.get(lane.key);
     if (!there) {

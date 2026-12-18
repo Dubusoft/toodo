@@ -97,6 +97,8 @@ export type Status = {
 };
 
 export type StatusLane = {
+  /** The runner's last observation of a pending on-screen question. */
+  readonly asking?: true;
   readonly key: string; readonly model?: string; readonly ageMin: number; readonly progress?: string; readonly repo?: string; readonly pr?: number;
   /** The Toodo task the lane works on (Lane.task); absent when none was named. */
   readonly task?: number;
@@ -417,6 +419,7 @@ export const collectStatus = async (d: StatusDeps): Promise<Status> => {
     ...(l.publicStatus ? { publicStatus: l.publicStatus } : {}),
     ...(l.webManual ? { webManual: true as const } : {}),
     ...(l.ownerTakeover ? { takeover: true as const } : {}),
+    ...(l.asking ? { asking: true as const } : {}),
     // The same owner rule as runnerLaneCount: the owning runner, else the unowned lane's machine, else local.
     machine: l.runner ?? (l.machine || LOCAL_RUNNER),
   });

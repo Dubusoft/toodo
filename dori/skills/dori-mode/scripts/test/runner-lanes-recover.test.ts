@@ -11,10 +11,15 @@ import { agentArgv, outsideDenyRules } from "../src/runner/lane-launch.ts";
 import { RunnerLanes, type RunnerLanesDeps, serveLaneSocket } from "../src/runner/lanes.ts";
 import type { RunnerPolicy } from "../src/runner/policy.ts";
 import { acceptLaneEvent, type LaneHubDeps, reconcileInventory } from "../src/runner/lanes-hub.ts";
-import { type RunnerEventType, runnerEvent, type TurnEvidence } from "../src/runner/protocol.ts";
+import { RunnerClient } from "../src/runner/client.ts";
+import { Outbox } from "../src/runner/outbox.ts";
+import { RunnerState } from "../src/runner/state.ts";
+import {
+  decodeFrame, encodeFrame, LANE_ASKING_FEATURE, PROTO, type RunnerEventType, runnerEvent, supervisorControl, type TurnEvidence,
+} from "../src/runner/protocol.ts";
 import { STARTUP_GRACE_MS } from "../src/runner/serve.ts";
 import type { Connector, Transport } from "../src/runner/transport.ts";
-import { memoryNetwork } from "./support/memory-transport.ts";
+import { memoryNetwork, memoryPair } from "./support/memory-transport.ts";
 import { fakeClock } from "./fakes.ts";
 import { closes, hcAnswer, type HcPane, launchLines, newHcWorld, opens, sentTo } from "./runner-hc-world.ts";
 
@@ -234,11 +239,50 @@ test("lane.asking: an owned lane's on-screen question is published once, and aga
   // An empty read changes nothing; the prompt going away and coming back raises it again.
   t.world.screen = "";
   expect(await t.lanes.askTick()).toEqual([]);
+  expect(t.published).toHaveLength(1);
   t.world.screen = "plain output, no prompt\n";
   expect(await t.lanes.askTick()).toEqual([]);
+  expect(t.published[1]).toEqual(["lane.progress", { key: "lane-a", askingCleared: true }]);
   t.world.screen = QUESTION;
   expect(await t.lanes.askTick()).toEqual(["lane-a"]);
-  expect(t.published).toHaveLength(2);
+  expect(t.published).toHaveLength(3);
+  expect(t.published[2]).toEqual(t.published[0]);
+});
+
+test.each([false, true])("live and replayed clears require supervisor opt-in: %s", async (supported) => {
+  const { runnerDir } = setup();
+  const clock = fakeClock(T0);
+  const state = new RunnerState(runnerDir, clock);
+  state.boot();
+  const outbox = new Outbox(runnerDir, clock);
+  const pair = memoryPair();
+  const client = new RunnerClient({ label: "box", hostId: "host" }, { state, outbox, clock, connect: async () => pair.runner });
+  const received: unknown[] = [];
+  pair.supervisor.onLine((line) => {
+    const frame = decodeFrame(line, "runner");
+    if (frame.type === "hello") {
+      expect(frame.body.features).toContain(LANE_ASKING_FEATURE);
+      pair.supervisor.send(encodeFrame(supervisorControl({ runner: "box", gen: 1, epoch: 1 }, "hello.ok", {
+        proto: PROTO, epoch: 1, eventAck: 0, ...(supported ? { trackAsking: true } : {}),
+      })));
+    } else if ("seq" in frame) received.push([frame.seq, frame.type, frame.body]);
+  });
+  try {
+    const clear = { key: "lane-a", askingCleared: true };
+    client.publish("lane.progress", clear);
+    const connected = client.connectOnce();
+    await Promise.resolve();
+    pair.pump();
+    expect((await connected).ok).toBe(true);
+    client.publish("lane.progress", clear);
+    pair.pump();
+    const expected = supported ? clear : { key: "lane-a" };
+    expect(received).toEqual([[1, "lane.progress", expected], [2, "lane.progress", expected]]);
+  } finally {
+    pair.sever();
+    outbox.close();
+    state.close();
+  }
 });
 
 test("lane.asking: a sandboxed lane's external_directory prompt is answered with Allow once, and raised only if it stays", async () => {
@@ -267,8 +311,10 @@ test("lane.asking: a sandboxed lane's external_directory prompt is answered with
   expect(await t.lanes.askTick()).toEqual(["lane-b"]);
   expect(keys()).toEqual([["t1", "enter"], ["t1", "enter"]]);
   // Deny selected is never pressed: Enter there would abort the agent's turn.
+  t.published.length = 0;
   t.world.screen = "plain output, no prompt\n";
   await t.lanes.askTick();
+  expect(t.published).toEqual([["lane.progress", { key: "lane-b", askingCleared: true }]]);
   t.world.screen = outside.replace(" → Allow once\n   Allow always\n   Deny", "   Allow once\n   Allow always\n → Deny");
   expect((await t.lanes.askTick()).sort()).toEqual(["lane-a", "lane-b"]);
   expect(keys()).toHaveLength(2);

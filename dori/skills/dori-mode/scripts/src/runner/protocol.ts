@@ -82,10 +82,12 @@ export const LANE_CONVERSATION_TOOL_TITLE_FEATURE = "lane-conversation-tool-titl
  * one refuses.
  */
 export const LANE_CONVERSATION_TOOL_PROGRESS_FEATURE = "lane-conversation-tool-progress-v1";
+/** The runner clears published questions when the supervisor opts in through `hello.ok`. */
+export const LANE_ASKING_FEATURE = "lane-asking-v1";
 /** The features this runner build announces in its hello. */
 export const RUNNER_FEATURES: readonly string[] = [
   LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_STREAM_FEATURE, LANE_CONVERSATION_TOOL_STATUS_FEATURE,
-  LANE_CONVERSATION_TOOL_TITLE_FEATURE, LANE_CONVERSATION_TOOL_PROGRESS_FEATURE,
+  LANE_CONVERSATION_TOOL_TITLE_FEATURE, LANE_CONVERSATION_TOOL_PROGRESS_FEATURE, LANE_ASKING_FEATURE,
 ];
 /** The first protocol version with the secret frames (`secret.get`, `secret.value`, `secret.run`, `secret.run.result`). */
 export const SECRET_PROTO = 6;
@@ -541,7 +543,7 @@ const EVENT_SCHEMAS = {
   },
   "lane.asking": { key: req("string"), text: req("string") },
   /** No runner sends `reportHash` any more (a pane is never read for a report); kept so an older runner's frame still validates. */
-  "lane.progress": { key: req("string"), reportHash: opt("string"), text: opt("string") },
+  "lane.progress": { key: req("string"), reportHash: opt("string"), text: opt("string"), askingCleared: opt("bool") },
   /** The lane confirmed the supervisor's lane message `id` (`dori report ack <id>`, since proto 3). */
   "lane.ack": { key: req("string"), id: req("string") },
   /**
@@ -774,7 +776,7 @@ const QUERY_SCHEMAS = {
 
 const SUPERVISOR_CONTROL_SCHEMAS = {
   /** `eventAck` tells the runner where to resume its outbox replay. */
-  "hello.ok": { proto: req("int"), epoch: req("int"), eventAck: req("int") },
+  "hello.ok": { proto: req("int"), epoch: req("int"), eventAck: req("int"), trackAsking: opt("bool") },
   "hello.reject": {
     code: req({ enum: ["RUNNER_PROTO_MISMATCH", "RUNNER_CONFLICT", "RUNNER_REVOKED", "RUNNER_AUTH_FAILED", "RUNNER_ENROLL_REFUSED"] }),
     detail: req("string"),

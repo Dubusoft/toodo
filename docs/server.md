@@ -1309,7 +1309,9 @@ command without a toodo.dev account.
   MCP token from loopback only, even in public mode, and a push is refused with `400`
   when it is not a snapshot or `413` above 2 MB. Lane screens and the quota are read only
   while a panel is open. The supervisor pushes every 30 seconds (10 while a panel is open), and on its next pass, within
-  5 seconds, once a runner joins or leaves; a machine removed through `POST /api/machines` leaves the kept snapshot
+  5 seconds, once a runner joins or leaves or the set of lanes waiting on a terminal prompt changes.
+  Even with `?watch=0`, `asking` follows the runner's last observation unless a successful screen read supersedes it.
+  A machine removed through `POST /api/machines` leaves the kept snapshot
   and every stream at once. A screen from a runner at protocol 12 or later also carries `styled`, the same
   lines with their SGR colors, read as a watch-only viewer that never types into or resizes the lane's
   terminal; the lane view draws them in the terminal's colors, scaled down to the panel's width instead

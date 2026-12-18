@@ -817,7 +817,7 @@ export class RunnerLanes {
 
   /**
    * One pass over the owned lanes: a question prompt on a lane's screen not published yet goes out as `lane.asking`
-   * and is remembered in the record (`lastAsk`); a lane whose prompt is gone forgets it, so its next question goes out
+   * and is remembered in the record (`lastAsk`); a lane whose prompt is gone clears it, so its next question goes out
    * again. An empty or failed screen read changes nothing. Returns the keys published. Each change is written to the
    * lane's current record: the pass awaits screen reads, and a lane started or closed meanwhile must stay so.
    *
@@ -838,12 +838,15 @@ export class RunnerLanes {
       const q = screenQuestion(screen);
       const seen = q ? questionKey(q) : undefined;
       if (seen === record.lastAsk) continue;
+      const published = record.lastAsk && !record.lastAsk.startsWith("auto:");
       if (q && seen && !record.webManual && record.lastAsk !== `auto:${seen}` && sandboxedLane(record.profile, record.sandbox) && sandboxOutsidePrompt(q)
         && await sessionRuntime(this.deps.run).key(record.pane, "enter").catch(() => false)) {
+        if (published) this.deps.publish("lane.progress", { key: record.key, askingCleared: true });
         this.update(record.key, (r) => ({ ...r, lastAsk: `auto:${seen}` }));
         continue;
       }
       if (q) { this.deps.publish("lane.asking", { key: record.key, text: askingLine(record.key, q) }); asked.push(record.key); }
+      else if (published) this.deps.publish("lane.progress", { key: record.key, askingCleared: true });
       this.update(record.key, ({ lastAsk: _was, ...rest }) => (seen ? { ...rest, lastAsk: seen } : rest));
     }
     return asked;

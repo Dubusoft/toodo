@@ -94,6 +94,25 @@ describe("agentLanes", () => {
     ]);
     expect(lanes.finished.map((finished) => finished.key)).toEqual(["verified", "closed"]);
   });
+
+  it("counts an open lane whose screen shows a question or approval prompt as awaiting an answer, before any other standing", () => {
+    const lanes = agentLanes(
+      snapshot([
+        lane("working"),
+        lane("prompt", { asking: true }),
+        lane("paused-prompt", { status: "paused", asking: true, report: { kind: "blocked", text: "", at: 1 } }),
+        lane("closed-prompt", { status: "closed", asking: true }),
+      ]),
+      [],
+    );
+
+    expect(lanes.open.map(({ lane, standing }) => [lane.key, standing])).toEqual([
+      ["paused-prompt", "answer"],
+      ["prompt", "answer"],
+      ["working", "working"],
+    ]);
+    expect(lanes.finished.map((finished) => finished.key)).toEqual(["closed-prompt"]);
+  });
 });
 
 describe("AgentStatus", () => {
