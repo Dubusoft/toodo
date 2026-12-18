@@ -208,7 +208,6 @@ export const tasks = {
   labelsField: (suffix: string) => `Labels${suffix}`,
   confirmPrerequisite: (id: number) => `Confirm prerequisite of #${id}`,
   confirmPrerequisiteHint: (id: number, prerequisite: string) => `Adding ${prerequisite} as a prerequisite pauses #${id} until ${prerequisite} is done.`,
-  pausing: "Pausing...",
   pauseAndAdd: "Pause and add",
   planScales: {
     quarter: "Quarter",

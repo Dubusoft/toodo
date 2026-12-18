@@ -191,8 +191,8 @@ function CriterionItem({ task, criterion, detailed }: { task: Task; criterion: C
                 size="sm"
                 variant="primary"
                 className="max-md:min-h-11"
-                label={checkCriterion.isPending ? m.details.actions.saving : m.common.save}
-                isDisabled={checkCriterion.isPending}
+                label={m.common.save}
+                isLoading={checkCriterion.isPending}
               />
               <Button
                 type="button"

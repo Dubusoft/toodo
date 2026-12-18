@@ -54,6 +54,11 @@ const heading = cn(body, headingLook);
 const breakable = (children: ReactNode) =>
   Children.map(children, (child) => (typeof child === "string" ? breakAtHyphens(child) : child));
 
+// A code block or table wider than the text scrolls sideways, and WebKit lets the keyboard reach such a box only
+// when the box takes the focus itself. The ring is drawn inside it: the viewer's body scrolls with no side padding
+// and would cut off a ring drawn outside.
+const scrollerFocus = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
+
 // Only these images are fetched, and only in a document (see `documentComponents`).
 const webImage = /^https?:/i;
 
@@ -110,12 +115,17 @@ const components: Components = {
   ),
   ol: ({ children }) => <ol className="list-decimal pl-5">{children}</ol>,
   input: ({ type, checked }) => type === "checkbox" ? <Checkbox checked={checked} /> : null,
-  blockquote: ({ children }) => <blockquote className="border-l-2 pl-3">{children}</blockquote>,
+  blockquote: ({ children }) => (
+    // Its paragraphs take its muted color rather than the color the theme gives every paragraph.
+    <blockquote className="border-l-2 border-input pl-3 text-muted-foreground [&_p]:text-inherit">{children}</blockquote>
+  ),
   pre: ({ children }) => (
     // The block sets the size of its code, which would otherwise shrink again by the inline code's 0.85em.
     <pre
+      tabIndex={0}
       className={cn(
-        "overflow-x-auto rounded-md bg-muted p-2 font-mono focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-[1em]",
+        "overflow-x-auto rounded-md bg-muted p-2 font-mono [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-[1em]",
+        scrollerFocus,
         small,
       )}
     >
@@ -126,7 +136,7 @@ const components: Components = {
     <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.85em]">{breakable(children)}</code>
   ),
   table: ({ children }) => (
-    <div className="overflow-x-auto">
+    <div tabIndex={0} className={cn("overflow-x-auto", scrollerFocus)}>
       <table className={cn("border-collapse", small)}>{children}</table>
     </div>
   ),
