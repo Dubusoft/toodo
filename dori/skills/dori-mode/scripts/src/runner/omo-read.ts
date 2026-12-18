@@ -18,8 +18,9 @@ import { MAX_FRAME_BYTES } from "./protocol.ts";
  * system items are dropped before anything is answered. `omo thread read` leaves out the messages delivered to the
  * session (`omo thread send`: the owner's and the lead's), so they are read from the tail of the session's JSONL file
  * and put back at their place in the window (`withDeliveries`). A session too long for omo's live read window
- * (`message_too_large`) is read from that file alone (`sessionWindow`), and so are the pages of entries older than a
- * window, each ending at the byte offset where the newer one's oldest message starts (LaneConversation `older`).
+ * (`message_too_large`) or read while the omo host is down (`host_unavailable`, as on an idle machine) is read from
+ * that file alone (`sessionWindow`), and so are the pages of entries older than a window, each ending at the byte
+ * offset where the newer one's oldest message starts (LaneConversation `older`).
  */
 
 /** How long one `omo thread read` may take; like `omo thread send` (omo-send.ts OMO_SEND_TIMEOUT_MS). */
@@ -478,9 +479,10 @@ export const readSessionTail = async (dir: string, session: string, before?: num
 
 /**
  * One read's ok answer, or why it failed (`scoped` when omo did not find the thread in the caller's workspace,
- * `tooLarge` when the session does not fit omo's live read window at any limit).
+ * `fromFile` when omo cannot answer the live read: the session does not fit its window at any limit, or its host is
+ * down).
  */
-type Read = { readonly answer: Obj } | { readonly error: string; readonly scoped?: true; readonly tooLarge?: true };
+type Read = { readonly answer: Obj } | { readonly error: string; readonly scoped?: true; readonly fromFile?: true };
 
 const once = async (run: Runner, input: OmoReadInput, allScope: boolean): Promise<Read> => {
   const argv = [
@@ -502,7 +504,7 @@ const once = async (run: Runner, input: OmoReadInput, allScope: boolean): Promis
     const message = typeof error.message === "string" ? `: ${error.message.slice(0, 200)}` : "";
     return {
       error: `omo ${code}${message}`, ...(code === "not_found" || code === "scope_denied" ? { scoped: true as const } : {}),
-      ...(code === "message_too_large" ? { tooLarge: true as const } : {}),
+      ...(code === "message_too_large" || code === "host_unavailable" ? { fromFile: true as const } : {}),
     };
   }
   if (ran.code !== 0) return { error: `omo exit ${ran.code}${ran.err ? `: ${ran.err.slice(0, 160)}` : ""}` };
@@ -518,15 +520,16 @@ const once = async (run: Runner, input: OmoReadInput, allScope: boolean): Promis
  * recorded when `times` asks, and sanitizes it (`sanitizeConversation`, marking the calls in `failed`, giving the
  * running ones their `progress`, and the thinking times when `thinking` asks). With `older`, the answer says where its
  * oldest message starts in the file when the window was placed there and older entries exist. A session omo refuses
- * as too large for its live read (`message_too_large`, at any limit) is answered from the transcript alone instead
- * (`sessionWindow`). Throws an error saying why on a missing binary, a non-zero exit, a timeout, unparsable output, or
- * an omo error (a too large session without a readable transcript too).
+ * as too large for its live read (`message_too_large`, at any limit), or cannot read because its host is down
+ * (`host_unavailable`), is answered from the transcript alone instead (`sessionWindow`). Throws an error saying why on
+ * a missing binary, a non-zero exit, a timeout, unparsable output, or an omo error (one answered from the transcript
+ * too when none is readable).
  */
 export const omoThreadRead = async (run: Runner, input: OmoReadInput): Promise<LaneConversation> => {
   let read = await once(run, input, false);
   if ("scoped" in read) read = await once(run, input, true);
   if ("error" in read) {
-    const slice = read.tooLarge === true ? await input.transcript?.().catch(() => undefined) : undefined;
+    const slice = read.fromFile === true ? await input.transcript?.().catch(() => undefined) : undefined;
     if (slice === undefined) throw new Error(read.error);
     return sessionWindow(slice, input);
   }

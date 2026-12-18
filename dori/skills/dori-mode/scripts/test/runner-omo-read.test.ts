@@ -378,10 +378,23 @@ test("a session omo refuses as too large is read from its file: the newest windo
   await expect(omoThreadRead(unread.run, { session: SESSION, cwd: "/repo", transcript: async () => undefined }))
     .rejects.toThrow("omo message_too_large");
   let asked = false;
-  const down = fakeOmo(omoError("host_unavailable"));
-  await expect(omoThreadRead(down.run, { session: SESSION, cwd: "/repo", transcript: async () => { asked = true; return whole(""); } }))
-    .rejects.toThrow("omo host_unavailable");
+  const failed = fakeOmo(omoError("invalid_arguments"));
+  await expect(omoThreadRead(failed.run, { session: SESSION, cwd: "/repo", transcript: async () => { asked = true; return whole(""); } }))
+    .rejects.toThrow("omo invalid_arguments");
   expect(asked).toBe(false);
+});
+
+test("a session read while the omo host is down is read from its file, and without the file the error stands", async () => {
+  const lines = [bookkeeping, fileLine(user("first")), fileLine(assistant(text("a1")))];
+  const down = fakeOmo(omoError("host_unavailable"));
+  const window = await omoThreadRead(down.run, { session: SESSION, cwd: "/repo", transcript: async () => whole(file(...lines)) });
+  expect(down.calls.map((c) => c.argv)).toEqual([readArgv(false)]);
+  expect(said(window)).toEqual(["user:first", "assistant:a1"]);
+  const unread = fakeOmo(omoError("host_unavailable"));
+  await expect(omoThreadRead(unread.run, { session: SESSION, cwd: "/repo", transcript: async () => undefined }))
+    .rejects.toThrow("host_unavailable");
+  await expect(omoThreadRead(fakeOmo(omoError("host_unavailable")).run, { session: SESSION, cwd: "/repo" }))
+    .rejects.toThrow("host_unavailable");
 });
 
 test("a window says where its oldest message starts, and the page before that offset holds the older entries whole", async () => {
