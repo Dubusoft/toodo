@@ -261,6 +261,9 @@ export const details: Partial<Messages["details"]> = {
       filesLoading: "파일을 불러오는 중...",
       noMatchingFiles: "일치하는 파일이 없습니다",
       filesFailed: (reason) => `파일 목록을 읽지 못했습니다: ${reason}`,
+      filesServerOutdated: "파일 목록을 보려면 서버의 Toodo를 업데이트하세요.",
+      filesRunnerOutdated:
+        "이 레인의 러너는 아직 파일 목록을 보여 줄 수 없습니다. 레인 컴퓨터의 Dori를 업데이트하고 러너가 연결되어 있는지 확인하세요.",
       questionLabel: "레인의 질문",
       questionTitle: "답변을 기다리는 중",
       questionCount: (count) => `질문 ${count}개 중 하나`,

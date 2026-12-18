@@ -1491,9 +1491,32 @@ describe("LaneConversation's @ menu", () => {
 
     typeInComposer("@notes");
     const menu = await screen.findByRole("listbox", { name: t.filesMenu });
-    expect(await within(menu).findByText(t.filesFailed("the runner does not announce lane-dir-v1"))).toBeVisible();
+    expect(await within(menu).findByText(t.filesRunnerOutdated)).toBeVisible();
     fireEvent.keyDown(composerInput(), { key: "Enter" });
     await waitFor(() => expect(sends).toEqual([{ text: "@notes" }]));
+    expect(reads).toEqual([DIR]);
+  });
+
+  it("says the server needs an update when it answers the listing with a bare 404, and reads it once", async () => {
+    serve(windowOf(brief));
+    const reads: string[] = [];
+    const other = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string, init?: RequestInit) => {
+        if (!path.startsWith(DIR)) return other(path, init);
+        reads.push(path);
+        return new Response(null, { status: 404 });
+      }),
+    );
+    renderConversation();
+    await screen.findByText(brief.text);
+
+    typeInComposer("@notes");
+    const menu = await screen.findByRole("listbox", { name: t.filesMenu });
+    expect(await within(menu).findByText(t.filesServerOutdated)).toBeVisible();
+    typeInComposer("@notes2");
+    await waitFor(() => expect(within(menu).getByText(t.filesServerOutdated)).toBeVisible());
     expect(reads).toEqual([DIR]);
   });
 });

@@ -268,6 +268,9 @@ export const details = {
       filesLoading: "Loading files...",
       noMatchingFiles: "No matching files",
       filesFailed: (reason: string) => `Could not list the files: ${reason}`,
+      filesServerOutdated: "Update Toodo on the server to list files here.",
+      filesRunnerOutdated:
+        "This lane's runner cannot list files yet. Update Dori on its machine and check that the runner is connected.",
       // The question or approval prompt the lane waits on, as a card in the composer's place that the owner answers.
       questionLabel: "The lane's question",
       // The card's title when the prompt has no header of its own.
