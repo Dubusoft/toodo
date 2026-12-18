@@ -7,7 +7,7 @@ import { addKnownSecrets, replaceKnownSecrets } from "../src/redact.ts";
 import { LANE_SUMMARY_NAME } from "../src/lane-files.ts";
 import { deriveLaneState } from "../src/lane-state.ts";
 import { laneSummary } from "../src/lane-toodo.ts";
-import { banmalEndings, checkOwnerPost, type CheckContext, claimProblems, labelFormProblems, leakProblems, problemText, DEFAULT_OWNER_BANNED_TERMS, FOLLOW_UPS_MAX, fixedNext, parseLaneFollowUps, parseLaneSummary, type OwnerPost, type PostState, type ProblemCode, renderOwnerPost, stateSentence, SUMMARY_MAX } from "../src/owner-post.ts";
+import { banmalEndings, checkOwnerPost, type CheckContext, claimProblems, labelFormProblems, leakProblems, problemText, DEFAULT_OWNER_BANNED_TERMS, FOLLOW_UPS_MAX, fixedNext, parseLaneFollowUps, parseLaneSummary, type OwnerPost, type PostState, type ProblemCode, renderOwnerPost, SLOT_MAX, stateSentence, SUMMARY_MAX, taskFinishedText } from "../src/owner-post.ts";
 import type { Lane } from "../src/registry.ts";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
 
@@ -392,6 +392,17 @@ test("a full English post reads as sentences, line by line, with no slot label",
     "https://example.test/pull/1 https://example.test/pull/2",
   ]);
   for (const line of lines) for (const label of OLD_LABELS) expect({ line, label, found: line.includes(`${label}:`) || line.includes(`(${label}:`) }).toEqual({ line, label, found: false });
+});
+
+test("the finished-task line names the task as #N in Korean or English, with its title on one line when it has one", () => {
+  expect(taskFinishedText(951, "Ship the\n  chat notice", "done", "ko")).toBe("#951 작업이 끝났습니다: Ship the chat notice");
+  expect(taskFinishedText(951, "Ship the chat notice", "done", "en")).toBe("#951 has been finished: Ship the chat notice");
+  expect(taskFinishedText(951, "Drop it", "not-adopted", "Korean")).toBe("#951 작업은 채택되지 않고 마무리되었습니다: Drop it");
+  expect(taskFinishedText(951, "Drop it", "not-adopted", "English")).toBe("#951 was closed without being adopted: Drop it");
+  // No title (or a blank one) leaves the number alone; a language Dori has no line for reads English.
+  expect(taskFinishedText(951, undefined, "done", "ko")).toBe("#951 작업이 끝났습니다");
+  expect(taskFinishedText(951, "  ", "done", "ja")).toBe("#951 has been finished");
+  expect(taskFinishedText(951, "x".repeat(SLOT_MAX + 50), "done", "en")).toBe(`#951 has been finished: ${"x".repeat(SLOT_MAX)}`);
 });
 
 test("leakProblems refuses a stored secret value without printing it", () => {

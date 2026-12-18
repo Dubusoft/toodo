@@ -30,7 +30,7 @@ import { appendOwnerPost, attachLaneOutput, laneFollowUps, laneSummary, resumeWa
 import { remindOwnerDecisions, routeToodoOwnerMessage, toodoDecisionTick } from "./decision-toodo-cards.ts";
 import type { LaneThreadRouting } from "./lane-thread-inbound.ts";
 import { OwnerQuestions, questionServer } from "./owner-questions.ts";
-import { taskBlocker, taskFinisher } from "./task-finish.ts";
+import { taskBlocker, taskFinishedNotice, taskFinisher } from "./task-finish.ts";
 import { ToodoClient, ToodoMcp, ToodoWriter } from "./toodo-client.ts";
 import { writeGatewayStatus } from "./gateway-status.ts";
 import { collectStatus, type StatusDeps } from "./status.ts";
@@ -408,10 +408,14 @@ const sweepTask = (p: SweepTaskParts): (() => Promise<void>) => {
     summary: (lane) => laneSummary(deps.config.stateDir, lane.key, deps.config.ownerLanguage, { shas: (lane.claim?.pulls ?? []).map((p) => p.sha), bannedTerms: deps.config.ownerBannedTerms }),
     followUps: (lane) => laneFollowUps(deps.config.stateDir, lane.key, deps.config.ownerLanguage, { shas: (lane.claim?.pulls ?? []).map((p) => p.sha), bannedTerms: deps.config.ownerBannedTerms }),
   });
+  // Each task it finishes also gets one line in the chat's default room, in the Toodo app's language.
+  const announceTaskFinished = taskFinishedNotice({
+    chat: () => toodoChat(deps.tunables.toodoWriter), client: new ToodoClient(deps.tunables.toodoEvents), language: () => deps.config.ownerLanguage,
+  });
   // A clean done claim of a lane config autoReport covers is posted as its report by the supervisor (auto-report.ts).
   const autoReport = autoReportPoster(deps);
   // The watch sweep holds a lane whose review is pending through the same gate CI follow-up merges with (D11).
-  const sweepDeps: FlowDeps = withReviewHold({ ...deps, leadDelivered: (id) => supervisor.leadDelivered(id), finishTask, blockTask: taskBlocker(toodoWriter), autoReport }, p.review);
+  const sweepDeps: FlowDeps = withReviewHold({ ...deps, leadDelivered: (id) => supervisor.leadDelivered(id), finishTask, blockTask: taskBlocker(toodoWriter), announceTaskFinished, autoReport }, p.review);
   const sweeps = supervisorSweeps(sweepDeps, home, async (line, id) => { enqueue(id, line); }, p.reports, pressureIo(sweepDeps), p.runnerGuard, p.openPulls, p.ownerAlert, p.onAutoUpdate).map(([name, step]): Sweep => [name, async (emit) =>
     p.watchdog.track(`sweep:${name}`, sweepProbe.step(`loop:sweep:${name}`, () => step(emit)))]);
   const recentWarnings = new Map<string, number>();

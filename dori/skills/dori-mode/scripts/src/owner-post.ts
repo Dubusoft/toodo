@@ -1,4 +1,5 @@
 import { guardText } from "./messenger/http.ts";
+import { oneLine } from "./line-text.ts";
 import { fileSecretKind, secretKind, type SecretKind } from "./redact.ts";
 
 /*
@@ -466,6 +467,28 @@ export const stateSentence = (state: PostState, language: string | undefined): s
 
 /** The fixed status line of report kind `kind` in `language`: never the lane's text. */
 export const kindStatusText = (kind: StatusKind, language: string | undefined): string => SENTENCES[factLanguage(language)].kinds[kind];
+
+/** How the supervisor finished a lane's task: completed, or concluded not adopted. */
+export type TaskFinishOutcome = "done" | "not-adopted";
+
+/**
+ * The default room's line about a finished task, in the Toodo app's languages (Korean or English); `#<id>` stays plain
+ * text so the web chat links it to the task.
+ */
+const TASK_FINISHED: Readonly<Record<"ko" | "en", Readonly<Record<TaskFinishOutcome, (task: number) => string>>>> = {
+  ko: { done: (task) => `#${task} 작업이 끝났습니다`, "not-adopted": (task) => `#${task} 작업은 채택되지 않고 마무리되었습니다` },
+  en: { done: (task) => `#${task} has been finished`, "not-adopted": (task) => `#${task} was closed without being adopted` },
+};
+
+/**
+ * The one line telling the owner task `task` was finished with `outcome`, in `language` (Korean when it reads as
+ * Korean, else English), with the task's title on one line and clipped to SLOT_MAX when it has one.
+ */
+export const taskFinishedText = (task: number, title: string | undefined, outcome: TaskFinishOutcome, language: string | undefined): string => {
+  const head = TASK_FINISHED[factLanguage(language) === "ko" ? "ko" : "en"][outcome](task);
+  const shown = oneLine(title ?? "", SLOT_MAX);
+  return shown ? `${head}: ${shown}` : head;
+};
 
 /** The status line a published post leaves on its thread: its state sentence's first sentence. */
 export const postStatusText = (state: PostState, language: string | undefined): string => {

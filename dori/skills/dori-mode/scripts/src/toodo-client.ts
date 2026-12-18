@@ -30,7 +30,9 @@ export type ToodoClientConfig = { readonly url: string; readonly tokenFile: stri
 export type ToodoFetch = (url: string, init: RequestInit) => Promise<Response>;
 
 /** The read commands of toodo-server's `/api/rpc` that ToodoClient sends (all in toodo's read-only device scope). */
-export type ToodoReadCommand = "list_tasks" | "get_task" | "list_guidelines" | "get_workspace" | "list_task_relations" | "get_chat_message" | "list_chat";
+export type ToodoReadCommand =
+  | "list_tasks" | "get_task" | "list_guidelines" | "get_workspace" | "list_task_relations" | "get_chat_message" | "list_chat"
+  | "get_app_language";
 
 export class ToodoUnreadable extends Error {
   constructor(message: string, readonly status?: number) {
@@ -279,6 +281,13 @@ export class ToodoClient {
   async task(id: number): Promise<ToodoTask | undefined> {
     const reply = await this.call("get_task", { id }, true);
     return reply === undefined ? undefined : toTask(reply);
+  }
+
+  /** The Toodo app's language (the server's `app_language` setting), or null while the owner has not set it. */
+  async appLanguage(): Promise<"en" | "ko" | null> {
+    const reply = await this.call("get_app_language", {});
+    if (reply === null || reply === "en" || reply === "ko") return reply;
+    throw new ToodoUnreadable(`toodo-server get_app_language answered ${JSON.stringify(reply)}`);
   }
 
   /** One task with its start and latest status move (ToodoTaskMoves), or undefined when toodo-server has no such task. */
