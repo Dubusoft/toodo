@@ -695,6 +695,21 @@ describe("LaneDag", () => {
     // jsdom lays nothing out: give the panel the width of a phone.
     const narrow = () => vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(375);
 
+    it("opens centered on the active wave without panning when Strict Mode replays the mount", () => {
+      narrow();
+      vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(300);
+      vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(375);
+      vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(300);
+      render(<LaneDag dag={{ at: Date.now(), runs: [chain(8, 5)] }} />, { reactStrictMode: true });
+
+      const wave = placed(screen.getByText(/^Wave 6 ·/));
+      const viewport = document.querySelector<HTMLElement>(".react-flow__viewport");
+      const left = Number(/translate\((-?[\d.]+)px/.exec(viewport?.style.transform ?? "")?.[1]);
+      expect(zoomOf()).toBe(1);
+      expect(left + wave.x + wave.width / 2).toBeCloseTo(375 / 2);
+      expect(fits.later).toHaveLength(0);
+    });
+
     it("fits the wave the run is at when the graph is wider than the panel, and follows the run to its next wave", () => {
       narrow();
       const { rerender } = render(<LaneDag dag={{ at: Date.now(), runs: [chain(8, 5)] }} />);

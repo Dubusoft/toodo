@@ -375,11 +375,12 @@ const SIDE_BY_SIDE_REM = 36;
 /**
  * Whether `view`, a lane's view, is at least `SIDE_BY_SIDE_REM` wide. Its own width decides, not the window's: the
  * same window leaves a lane's view more room on the Agents page than beside a task's details, and less in a sheet. It
- * is measured before the view's first paint, so that the view shows in its layout from the start, and again whenever
- * its width changes.
+ * is measured before the view's first paint and again whenever its width changes. Until that first measurement it
+ * returns null, so a workflow already loaded does not fit itself to a stacked panel before taking its place beside
+ * the conversation.
  */
-function useWideView(view: HTMLElement | null): boolean {
-  const [wide, setWide] = useState(false);
+function useWideView(view: HTMLElement | null): boolean | null {
+  const [wide, setWide] = useState<boolean | null>(null);
   useLayoutEffect(() => {
     if (view === null) return;
     const measure = () => {
@@ -1058,7 +1059,7 @@ export function LaneView({
             )}
           </div>
         </PanelControlContext.Provider>
-        {twoPanels && alone !== "terminal" && (
+        {twoPanels && alone !== "terminal" && wide !== null && (
           <PanelControlContext.Provider value={controlOf("workflow")}>
             {/* Side by side, a third of the row's width at its full height, which its workflow fills. Stacked, under
                 the terminal's panel, at most a share of the view, and less when the terminal's window and its
@@ -1282,7 +1283,7 @@ function ClosedLane({
         <div hidden={alone === "workflow"} className="flex min-w-0 flex-1 flex-col">
           <LaneConversation laneKey={laneKey} closed thread={thread} />
         </div>
-        {dag !== null && alone !== "terminal" && (
+        {dag !== null && alone !== "terminal" && wide !== null && (
           <div
             className={cn(
               "flex min-h-0 min-w-0 flex-col",
