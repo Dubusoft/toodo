@@ -1,10 +1,10 @@
 import { useEffect, useState, type ReactElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render as renderBare, screen, within } from "@testing-library/react";
+import { act, fireEvent, render as renderBare, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { MentionInChat } from "@/components/chat/conversation";
 import { LaneWatch } from "@/components/lane-watch";
-import { LoneLane, TaskWithLane } from "@/components/lane-view";
+import { LoneLane, showTaskThread, TaskWithLane } from "@/components/lane-view";
 import {
   commands,
   type ChatAttachment,
@@ -1700,7 +1700,8 @@ describe("TaskWithLane of a task's thread", () => {
     expect(await waiting.findByRole("combobox", { name: "Message input" })).toBeInTheDocument();
   });
 
-  it("switches between the lane and its reports, opening on the reports while the thread waits on an answer", async () => {
+  it("shows the thread in the lane's conversation, with no switch, its composer on Dori while the thread waits on an answer", async () => {
+    const t = en.details.lane.conversation;
     localStorage.setItem("toodo-server-token", "secret");
     followStatusRecordingPaths();
     listedTasks = [chatTask(7)];
@@ -1709,24 +1710,50 @@ describe("TaskWithLane of a task's thread", () => {
     render(<Details task={7} />);
 
     const panel = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
-    expect(await panel.findByRole("radio", { name: "Reports & decisions" })).toBeChecked();
-    expect(await panel.findByText("Which path should the view take?")).toBeInTheDocument();
-    expect(panel.queryByRole("region", { name: "Lane ap-7-1" })).toBeNull();
-
-    fireEvent.click(panel.getByRole("radio", { name: "Lane" }));
-    expect(await panel.findByRole("region", { name: "Lane ap-7-1" })).toBeInTheDocument();
-    expect(panel.queryByText("Which path should the view take?")).toBeNull();
+    expect(panel.getByRole("region", { name: "Lane ap-7-1" })).toBeInTheDocument();
+    const conversation = within(await panel.findByRole("region", { name: "Conversation of ap-7-1" }));
+    expect(await conversation.findByText("Which path should the view take?")).toBeInTheDocument();
+    expect(panel.queryByRole("radio", { name: "Reports & decisions" })).toBeNull();
+    expect(panel.getByRole("radio", { name: t.toDori })).toBeChecked();
+    expect(panel.getByRole("textbox", { name: t.messageDori })).toBeInTheDocument();
   });
 
-  it("opens the lane, not the reports, while the thread waits on nothing", async () => {
+  it("shows the thread in the lane's conversation, its composer on the lane, while the thread waits on nothing", async () => {
+    const t = en.details.lane.conversation;
     localStorage.setItem("toodo-server-token", "secret");
     followStatusRecordingPaths();
     listedTasks = [chatTask(7)];
     taskChat.thread = chatThread(7);
+    taskChat.messages = [report(7, "Started on the view.")];
     render(<Details task={7} />);
     const panel = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
-    expect(await panel.findByRole("radio", { name: "Lane" })).toBeChecked();
     expect(panel.getByRole("region", { name: "Lane ap-7-1" })).toBeInTheDocument();
+    const conversation = within(await panel.findByRole("region", { name: "Conversation of ap-7-1" }));
+    expect(await conversation.findByText("Started on the view.")).toBeInTheDocument();
+    expect(panel.queryByRole("radio", { name: "Reports & decisions" })).toBeNull();
+    expect(panel.getByRole("radio", { name: t.toLane })).toBeChecked();
+    expect(panel.getByRole("textbox", { name: t.message("ap-7-1") })).toBeInTheDocument();
+  });
+
+  it("below lg opens the Lane tab on a request to show the thread, at the message it names in the conversation", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    narrowWindow();
+    followStatusRecordingPaths();
+    listedTasks = [chatTask(7)];
+    taskChat.thread = chatThread(7);
+    taskChat.messages = [report(7, "Which path should the view take?")];
+    render(<Details task={7} />);
+    const laneTab = await screen.findByRole("tab", { name: "Lane" });
+    expect(laneTab).toHaveAttribute("aria-selected", "false");
+
+    act(() => showTaskThread(7 as TaskId, 1));
+    expect(laneTab).toHaveAttribute("aria-selected", "true");
+    const conversation = await within(screen.getByRole("tabpanel", { name: "Lane" })).findByRole("region", {
+      name: "Conversation of ap-7-1",
+    });
+    const row = (await within(conversation).findByText("Which path should the view take?")).closest("[data-message-id]");
+    expect(row).toHaveAttribute("data-message-id", "1");
+    await vi.waitFor(() => expect(row).toHaveAttribute("data-highlighted", "true"));
   });
 
   it("creates the task's thread with Write to Dori while Dori is connected, and opens it", async () => {
