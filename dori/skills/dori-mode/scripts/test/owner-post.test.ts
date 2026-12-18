@@ -395,14 +395,14 @@ test("a full English post reads as sentences, line by line, with no slot label",
 });
 
 test("the finished-task line names the task as #N in Korean or English, with its title on one line when it has one", () => {
-  expect(taskFinishedText(951, "Ship the\n  chat notice", "done", "ko")).toBe("#951 작업이 끝났습니다: Ship the chat notice");
-  expect(taskFinishedText(951, "Ship the chat notice", "done", "en")).toBe("#951 has been finished: Ship the chat notice");
-  expect(taskFinishedText(951, "Drop it", "not-adopted", "Korean")).toBe("#951 작업은 채택되지 않고 마무리되었습니다: Drop it");
-  expect(taskFinishedText(951, "Drop it", "not-adopted", "English")).toBe("#951 was closed without being adopted: Drop it");
+  expect(taskFinishedText(951, "Ship the\n  chat notice", "done", "ko")).toBe("#951 Ship the chat notice: 작업이 끝났습니다.");
+  expect(taskFinishedText(951, "Ship the chat notice", "done", "en")).toBe("#951 Ship the chat notice: finished.");
+  expect(taskFinishedText(951, "Drop it", "not-adopted", "Korean")).toBe("#951 Drop it: 채택되지 않고 마무리되었습니다.");
+  expect(taskFinishedText(951, "Drop it", "not-adopted", "English")).toBe("#951 Drop it: closed without being adopted.");
   // No title (or a blank one) leaves the number alone; a language Dori has no line for reads English.
-  expect(taskFinishedText(951, undefined, "done", "ko")).toBe("#951 작업이 끝났습니다");
-  expect(taskFinishedText(951, "  ", "done", "ja")).toBe("#951 has been finished");
-  expect(taskFinishedText(951, "x".repeat(SLOT_MAX + 50), "done", "en")).toBe(`#951 has been finished: ${"x".repeat(SLOT_MAX)}`);
+  expect(taskFinishedText(951, undefined, "done", "ko")).toBe("#951 작업이 끝났습니다.");
+  expect(taskFinishedText(951, "  ", "done", "ja")).toBe("#951 has been finished.");
+  expect(taskFinishedText(951, "x".repeat(SLOT_MAX + 50), "done", "en")).toBe(`#951 ${"x".repeat(SLOT_MAX)}: finished.`);
 });
 
 test("leakProblems refuses a stored secret value without printing it", () => {
