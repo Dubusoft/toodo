@@ -12,6 +12,7 @@ import {
   FIRST_CHANNEL,
   chatChannelId,
 } from "../domain/chat.ts";
+import { type TaskId, taskId } from "../domain/model.ts";
 import { channelExists, locate } from "./chat-places.ts";
 import { StorageError } from "./errors.ts";
 
@@ -179,6 +180,8 @@ export interface ChatNotice {
   channel: string;
   threadId: ChatThreadId | null;
   thread: string | null;
+  /** The task the thread belongs to; `null` in a channel itself or a thread of no task. */
+  taskId: TaskId | null;
   /** Whether the thread waits on the people's answer; `false` in a channel itself. */
   awaiting: boolean;
 }
@@ -198,17 +201,24 @@ export function chatNotice(db: Database, channelId: ChatChannelId, threadId: Cha
     return null;
   }
   if (threadId === null) {
-    return { channelId, channel: row.name, threadId: null, thread: null, awaiting: false };
+    return { channelId, channel: row.name, threadId: null, thread: null, taskId: null, awaiting: false };
   }
   const thread = db
-    .query<{ title: string; awaiting_at: number | null }, [number]>(
-      "SELECT title, awaiting_at FROM chat_threads WHERE id = ?1",
+    .query<{ title: string; task_id: number | null; awaiting_at: number | null }, [number]>(
+      "SELECT title, task_id, awaiting_at FROM chat_threads WHERE id = ?1",
     )
     .get(threadId);
   if (thread === null) {
     throw new StorageError({ kind: "chat_thread_not_found", thread: threadId });
   }
-  return { channelId, channel: row.name, threadId, thread: thread.title, awaiting: thread.awaiting_at !== null };
+  return {
+    channelId,
+    channel: row.name,
+    threadId,
+    thread: thread.title,
+    taskId: thread.task_id === null ? null : taskId(thread.task_id),
+    awaiting: thread.awaiting_at !== null,
+  };
 }
 
 /** The agent's latest message in thread `threadId`, or `null` before its first. */

@@ -138,7 +138,8 @@ function pushMessage(data) {
   }
 }
 
-// The channel and thread a chat notification opens; null for a notification of a task.
+// The channel and thread a chat notification opens, and the task whose thread it is (null for a thread of no task
+// or an older server); null for a notification of a task.
 function chatTarget(message) {
   if (message.chat !== true) {
     return null;
@@ -146,6 +147,7 @@ function chatTarget(message) {
   return {
     channelId: typeof message.channelId === "number" ? message.channelId : null,
     threadId: typeof message.threadId === "number" ? message.threadId : null,
+    taskId: typeof message.taskId === "number" ? message.taskId : null,
   };
 }
 
@@ -153,7 +155,9 @@ function chatAddress(chat) {
   if (chat.channelId === null) {
     return "/?chat";
   }
-  return "/?chat=" + chat.channelId + (chat.threadId === null ? "" : "&thread=" + chat.threadId);
+  const thread = chat.threadId === null ? "" : "&thread=" + chat.threadId;
+  const task = chat.threadId === null || !chat.taskId ? "" : "&task=" + chat.taskId;
+  return "/?chat=" + chat.channelId + thread + task;
 }
 
 self.addEventListener("push", (event) => {
@@ -178,7 +182,7 @@ self.addEventListener("notificationclick", (event) => {
   const taskId = event.notification.data?.taskId ?? null;
   // A notification shown by an earlier worker carries chat as true, without a place.
   const shown = event.notification.data?.chat ?? null;
-  const chat = shown === true ? { channelId: null, threadId: null } : shown;
+  const chat = shown === true ? { channelId: null, threadId: null, taskId: null } : shown;
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
       // The most recently focused window comes first.
@@ -187,7 +191,8 @@ self.addEventListener("notificationclick", (event) => {
         return self.clients.openWindow(chat ? chatAddress(chat) : taskId === null ? "/" : "/?task=" + taskId);
       }
       if (chat) {
-        open.postMessage({ type: OPEN_CHAT, channelId: chat.channelId, threadId: chat.threadId });
+        const { channelId, threadId, taskId: threadTask = null } = chat;
+        open.postMessage({ type: OPEN_CHAT, channelId, threadId, taskId: threadTask });
       } else if (taskId !== null) {
         open.postMessage({ type: OPEN_TASK, taskId });
       }

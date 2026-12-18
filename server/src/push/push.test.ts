@@ -207,7 +207,14 @@ describe("push delivery", () => {
       finished: await subscribed(db, "Finished", "https://push.example/finished", { ...none, finished: true }),
       none: await subscribed(db, "None", "https://push.example/none", none),
     };
-    const notice = { channelId: chatChannelId(1), channel: "work", threadId: chatThreadId(3), thread: "Deploy", awaiting: false };
+    const notice = {
+      channelId: chatChannelId(1),
+      channel: "work",
+      threadId: chatThreadId(3),
+      thread: "Deploy",
+      taskId: null,
+      awaiting: false,
+    };
     const watch = new Watch();
     watch.tasks([
       { id: taskId(1), status: "planned", resolution: null, title: "A" },
@@ -348,7 +355,7 @@ describe("push worker", () => {
     set("in_review");
     worker.tasksChanged();
     worker.alert(
-      agentMessageAlert("Helper", { channelId: chatChannelId(1), channel: "work", threadId: null, thread: null, awaiting: false }, 9, "Done", false),
+      agentMessageAlert("Helper", { channelId: chatChannelId(1), channel: "work", threadId: null, thread: null, taskId: null, awaiting: false }, 9, "Done", false),
     );
     await worker.idle();
     expect(transport.requests.length).toBe(2);
@@ -369,7 +376,7 @@ describe("push worker", () => {
 
     tasks = [{ id: taskId(1), status: "in_review", resolution: null, title: "Ship" }];
     worker.alert(
-      agentMessageAlert("Helper", { channelId: chatChannelId(1), channel: "work", threadId: null, thread: null, awaiting: false }, 9, "Done", false),
+      agentMessageAlert("Helper", { channelId: chatChannelId(1), channel: "work", threadId: null, thread: null, taskId: null, awaiting: false }, 9, "Done", false),
     );
     await worker.idle();
     worker.tasksChanged();
@@ -407,7 +414,14 @@ describe("push worker", () => {
 });
 
 describe("push worker while the owner uses a device", () => {
-  const general = { channelId: chatChannelId(1), channel: "general", threadId: null, thread: null, awaiting: false };
+  const general = {
+    channelId: chatChannelId(1),
+    channel: "general",
+    threadId: null,
+    thread: null,
+    taskId: null,
+    awaiting: false,
+  };
   const PC = deviceId(1);
 
   /** A PC and a phone subscribed with every notification on, a worker on a clock the test
@@ -549,7 +563,14 @@ describe("native push delivery", () => {
     return { fake, transport, gateway, push, db, app };
   }
 
-  const NOTICE: ChatNotice = { channel: "general", thread: null, channelId: chatChannelId(1), threadId: null, awaiting: false };
+  const NOTICE: ChatNotice = {
+    channel: "general",
+    thread: null,
+    channelId: chatChannelId(1),
+    threadId: null,
+    taskId: null,
+    awaiting: false,
+  };
   const calm = { ...testAlert(), kind: "completion" as const, urgent: false, tag: "task-1-completion" };
 
   const nativeFailures = (db: Database) =>

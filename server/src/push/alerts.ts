@@ -25,6 +25,7 @@ export type Alert = {
   readonly body: string;
   /** A later notification with the same tag replaces the earlier one. */
   readonly tag: string;
+  /** The task it tells of; a chat alert carries the task of its thread, `null` in a channel. */
   readonly taskId: number | null;
   /** The channel and thread clicking it opens in the chat. */
   readonly chat: ChatTarget | null;
@@ -90,7 +91,7 @@ export function agentMessageAlert(
     title: `${agent} in ${placeName(notice)}`,
     body: shorten(body),
     tag: `chat-${id}`,
-    taskId: null,
+    taskId: notice.taskId,
     chat: { channelId: notice.channelId, threadId: notice.threadId },
     message: id,
   };
@@ -106,7 +107,7 @@ export function awaitingAlert(agent: string, notice: ChatNotice, latest: LatestM
     title: `${agent} is waiting for your answer in ${placeName(notice)}`,
     body: shorten(latest?.body ?? notice.thread ?? notice.channel),
     tag: latest === null ? `thread-${notice.threadId}-awaiting` : `chat-${latest.id}`,
-    taskId: null,
+    taskId: notice.taskId,
     chat: { channelId: notice.channelId, threadId: notice.threadId },
     message: latest?.id ?? null,
   };
