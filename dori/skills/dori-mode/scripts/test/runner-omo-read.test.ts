@@ -5,6 +5,7 @@ import {
 } from "../../../../../src/lib/lane-conversation.ts";
 import type { Ran, RunOptions } from "../src/run.ts";
 import { CONVERSATION_MAX_BYTES, OMO_READ_MAX_BYTES, OMO_READ_TIMEOUT_MS, type OmoItem, omoThreadRead, sanitizeConversation } from "../src/runner/omo-read.ts";
+import { isLaneLaunchPrompt, laneLaunchPrompt } from "../src/runner/lane-launch.ts";
 import { MAX_FRAME_BYTES } from "../src/runner/protocol.ts";
 import { LANE_CONVERSATION_FIRST_READ_HOLD_MS, queryLaneConversation, SESSION_RESOLUTION_TIMEOUT_MS } from "../src/runner/queries.ts";
 import { hcAnswer, newHcWorld } from "./runner-hc-world.ts";
@@ -140,6 +141,17 @@ test("long text and outputs are cut and marked truncated, and only the newest en
   const newest = big.entries.at(-1);
   expect(newest?.kind === "user" && newest.text.startsWith(`${LANE_CONVERSATION_MAX_ENTRIES - 1} `)).toBe(true);
   expect(big.more).toBe(true);
+});
+
+test("the lane's launch prompt gives no entry, whatever omo expanded around it, and other user messages do", () => {
+  const expanded = `${"skill instruction ".repeat(600)}<user-request>ulw set goal and work. ${laneLaunchPrompt("ulw", "/tmp/briefs/lane-a.md", "lane-a")}</user-request>`;
+  expect(expanded.length).toBeGreaterThan(LANE_CONVERSATION_TEXT_MAX);
+  const result = sanitizeConversation([
+    user(expanded), assistant(text("on it"), call("bash")), tool("done"), user("[LEAD] check the tests"), user("please hurry"),
+  ], false, null);
+  expect(result.entries.map((e) => e.kind === "user" ? e.text : e.kind)).toEqual(["assistant", "tool", "[LEAD] check the tests", "please hurry"]);
+  expect(isLaneLaunchPrompt(expanded)).toBe(true);
+  expect(isLaneLaunchPrompt("Read and execute the lane brief at x")).toBe(false);
 });
 
 test("an item keeps its id in two overlapping windows, and identical items in one window get distinct ids", () => {

@@ -6,6 +6,7 @@ import {
   type LaneConversation, type LaneConversationEntry,
 } from "../../../../../../src/lib/lane-conversation.ts";
 import type { Runner } from "../run.ts";
+import { isLaneLaunchPrompt } from "./lane-launch.ts";
 import { MAX_FRAME_BYTES } from "./protocol.ts";
 
 /**
@@ -121,7 +122,8 @@ const toolCallsOf = (
 const entryBytes = (entry: LaneConversationEntry): number => Buffer.byteLength(JSON.stringify(entry), "utf8") + 1;
 
 /**
- * Sanitizes one window of omo items, oldest first, into conversation entries. User items give their text, assistant
+ * Sanitizes one window of omo items, oldest first, into conversation entries. User items give their text, except the
+ * lane's launch prompt (`isLaneLaunchPrompt`, matched on its full text before any cut), which gives no entry; assistant
  * items their joined text blocks and one `tool` entry per tool call (its name, and its title when `titles` gives the
  * lane's cwd); each tool item's text is the output of the next unanswered call of the assistant message before it, in
  * order, so a call without one yet has output null. A tool entry whose output came is marked `failed` when its call's
@@ -162,7 +164,9 @@ export const sanitizeConversation = (
       };
       continue;
     }
-    const text = cut(textOf(value), LANE_CONVERSATION_TEXT_MAX);
+    const full = textOf(value);
+    if (item.role === "user" && isLaneLaunchPrompt(full)) continue;
+    const text = cut(full, LANE_CONVERSATION_TEXT_MAX);
     if (text.text.trim() !== "") entries.push({ kind: item.role, id, text: text.text, ...(text.truncated ? { truncated: true as const } : {}) });
     if (item.role !== "assistant") continue;
     pending = toolCallsOf(value, titles).map(({ name, title, callId }, index) => ({
