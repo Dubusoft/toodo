@@ -25,7 +25,7 @@ import { AccountMenu } from "@/components/account-menu";
 import { AgentStatus } from "@/components/agent-status";
 import { Chat, type ChatOpening } from "@/components/chat-panel";
 import { firstChannel } from "@/components/chat/storage";
-import { MentionInChat, ShowMessageInChat, ShowThread } from "@/components/chat/conversation";
+import { MentionInChat, ShowMessageInChat, ShowTask, ShowThread } from "@/components/chat/conversation";
 import { CommandPalette, ShortcutsDialog, type PaletteCommand } from "@/components/command-palette";
 import { ResizeHandle } from "@/components/resize-handle";
 import { useDoriConnected } from "@/components/dori-config-panel";
@@ -430,8 +430,16 @@ export default function App() {
     return [...actions.filter((action) => action !== false), ...taskCommands];
   };
 
+  // A task link in the chat or in a thread shown beside a task opens the task. A phone has no room for both, so the
+  // chat gives way to the task's details.
+  const showTaskFromLink = (id: TaskId) => {
+    if (narrow) setChatOpen(false);
+    showTask(id);
+  };
+
   return (
     <ShowThread value={showThread}><ShowMessageInChat value={showMessage}><MentionInChat value={mentionInChat}>
+    <ShowTask value={showTaskFromLink}>
       {/* The page reaches under the status bar, the home indicator and, held sideways, the notch (`viewport-fit=cover` in
           index.html); the padding keeps the app clear of them. Surfaces fixed over the screen's edges keep clear themselves. */}
       <div className="flex h-dvh bg-background pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-foreground print:block print:h-auto">
@@ -695,11 +703,7 @@ export default function App() {
                 onOpenChange={setChatOpen}
                 target={chatTarget}
                 onTargetShown={() => setChatTarget(null)}
-                onShowTask={(id) => {
-                  // A phone has no room for both, so the chat gives way to the task's details.
-                  if (narrow) setChatOpen(false);
-                  showTask(id);
-                }}
+                onShowTask={showTaskFromLink}
               />
             </ErrorBoundary>
           )}
@@ -722,6 +726,6 @@ export default function App() {
         {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
         <ExitOnBack />
       </div>
-    </MentionInChat></ShowMessageInChat></ShowThread>
+    </ShowTask></MentionInChat></ShowMessageInChat></ShowThread>
   );
 }

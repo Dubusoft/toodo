@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useState, type ReactElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render as renderBare, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
-import { MentionInChat } from "@/components/chat/conversation";
+import { MentionInChat, ShowTask } from "@/components/chat/conversation";
 import { LaneWatch } from "@/components/lane-watch";
 import { LaneView, LoneLane, showTaskThread, TaskWithLane } from "@/components/lane-view";
 import {
@@ -1760,6 +1760,24 @@ describe("TaskWithLane of a task's thread", () => {
     expect(await panel.findByRole("combobox", { name: "Message input" })).toBeInTheDocument();
     expect(panel.queryByRole("radiogroup")).toBeNull();
     expect(screen.getByText("task details")).toBeVisible();
+  });
+
+  it("opens the task a report names by its number, as a task link in the chat does", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    followStatusRecordingPaths();
+    listedTasks = [chatTask(8), chatTask(12)];
+    taskChat.thread = chatThread(8);
+    taskChat.messages = [report(8, "Follows up on #12.")];
+    const showTask = vi.fn();
+    render(
+      <ShowTask value={showTask}>
+        <Details task={8} />
+      </ShowTask>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Open work" }));
+    const panel = within(await screen.findByRole("complementary", { name: "Reports & decisions of #8" }));
+    fireEvent.click(await panel.findByRole("button", { name: /^Open task #12/ }));
+    expect(showTask).toHaveBeenCalledWith(12);
   });
 
   it("keeps a done task's thread read only, following it up in a channel, unless it waits on an answer", async () => {

@@ -5,6 +5,7 @@ import {
   type RefObject,
   Suspense,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -48,7 +49,7 @@ import { type SearchableItem, TypeaheadItem } from "@astryxdesign/core/Typeahead
 import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button, IconButton } from "@/components/button";
 import { hasTouchKeyboard, useTriggerMenuAboveComposer } from "@/components/chat/composer";
-import { earlierPrefetchMargin, LoadFailed, useLoadEarlier } from "@/components/chat/conversation";
+import { earlierPrefetchMargin, LoadFailed, ShowTask, useLoadEarlier } from "@/components/chat/conversation";
 import { ItemPanel } from "@/components/chat/form-dialog";
 import { ConversationMessage } from "@/components/chat/messages";
 import { Collapse, CollapseChevron } from "@/components/collapse";
@@ -1768,8 +1769,8 @@ type OpenLane = {
  * shows as one muted line, as a tool call does, and another answer in the muted bubble of the owner's messages.
  * Cards take answers in place, a decision one in the owner's own words too while it takes answers in the open lane;
  * a closed lane's decisions show their options read only. While the lane is open, a request the thread waits on takes
- * the owner's words under its card (`RequestAnswer`). Reports, follow-ups and links to messages open in `TaskThread`
- * instead.
+ * the owner's words under its card (`RequestAnswer`). A task number in a card's text opens that task (`ShowTask`), as
+ * in the chat. Reports, follow-ups and links to messages open in `TaskThread` instead.
  */
 export function LaneConversation(props: { laneKey: string; thread?: ChatThread } & (OpenLane | { closed: true })) {
   const { laneKey, thread } = props;
@@ -1783,6 +1784,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
   const t = m.details.lane.conversation;
   const visible = useSyncExternalStore(subscribeVisibility, pageVisible);
   const queryClient = useQueryClient();
+  const showTask = useContext(ShowTask);
   const read = useQuery({
     // Apart from the open lane's, whose reads follow its version.
     queryKey: closed ? ["lane-conversation", laneKey, "closed"] : ["lane-conversation", laneKey],
@@ -2057,6 +2059,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
               highlighted={false}
               inLane
               cardContent={decisionContent}
+              onShowTask={showTask ?? undefined}
             />
           ))}
           {waiting !== null && place !== null && <RequestAnswer request={waiting} place={place} />}

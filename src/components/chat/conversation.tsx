@@ -91,6 +91,12 @@ export const MentionInChat = createContext<((task: TaskId, channel: ChatChannelI
  */
 export const ShowMessageInChat = createContext<((reference: MessageRef) => void) | null>(null);
 
+/**
+ * Opens task `id`'s details, as a task link in the chat does, for the task numbers in a thread shown outside the chat.
+ * Null where the app provides none: they stay text there.
+ */
+export const ShowTask = createContext<((id: TaskId) => void) | null>(null);
+
 /** How far above the top of a conversation's view its earlier messages start loading. */
 export const earlierPrefetchMargin = "400px 0px 0px 0px";
 
