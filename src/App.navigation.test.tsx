@@ -605,7 +605,7 @@ describe("App: search, command palette, and navigation", () => {
     renderApp();
     await openDetails("Add storage");
 
-    fireEvent.click(await screen.findByRole("button", { name: "Show reports & decisions" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open work" }));
 
     expect(await screen.findByRole("complementary", { name: "Reports & decisions of #1" })).toBeInTheDocument();
     await waitFor(() => expect(mocked.listChat).toHaveBeenCalledWith({ thread: 5 }, null));
@@ -625,6 +625,37 @@ describe("App: search, command palette, and navigation", () => {
     expect(await screen.findByRole("complementary", { name: "Reports & decisions of #1" })).toBeInTheDocument();
     await waitFor(() => expect(mocked.listChat).toHaveBeenCalledWith({ thread: 5 }, null));
     expect(screen.queryByRole("dialog", { name: "Chat" })).not.toBeInTheDocument();
+  });
+
+  it("opens a lane from the navigation on its work area, and a task from the main view on its details alone", async () => {
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(1, 1, "Add storage")] });
+    vi.mocked(useSupervisorStatus).mockReturnValue({
+      snapshot: {
+        at: Date.now(),
+        status: [],
+        quota: null,
+        lanes: [
+          { key: "ap-1-1", status: "working", task: 1, machine: "local", model: null, ageMin: 1, progress: null, screen: null },
+        ],
+        machines: [{ label: "local", state: "connected", version: null, sample: null }],
+      },
+      error: null,
+    });
+    window.history.replaceState(null, "", "/?view=list");
+    renderApp();
+
+    // From the main view the details open with the work area closed.
+    await openDetails("Add storage");
+    expect(await screen.findByRole("button", { name: "Open work" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Lane ap-1-1" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close details" }));
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Task details" })).not.toBeInTheDocument());
+
+    // From the navigation the same task opens on its lane.
+    fireEvent.click(await screen.findByRole("button", { name: "Show lane ap-1-1" }));
+    expect(await screen.findByRole("region", { name: "Lane ap-1-1" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open work" })).not.toBeInTheDocument();
   });
 
   it("opens an address naming a thread and its task in the task's details without waiting for the threads", async () => {

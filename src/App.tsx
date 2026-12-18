@@ -178,8 +178,8 @@ export default function App() {
   };
   // A clicked notification opens its task.
   useEffect(() => listenForOpenTask(showTask), []);
-  // A lane from the navigation opens its task's details, beside which a working lane shows itself,
-  // or the lane alone without a task.
+  // A lane from the navigation opens its task's details with the task's work area open on the lane, or the lane
+  // alone without a task. A task clicked in the main view opens its details alone.
   const [loneLane, setLoneLane] = useState<string | null>(null);
   useCloseOnBack(loneLane !== null, () => setLoneLane(null));
   const showLoneLane = (key: string) => {
@@ -192,6 +192,7 @@ export default function App() {
       showLoneLane(lane.key);
     } else {
       setLoneLane(null);
+      showTaskThread(lane.task as TaskId);
       showTask(lane.task as TaskId);
     }
   };
