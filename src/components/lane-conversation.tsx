@@ -1521,12 +1521,14 @@ function Composer({
 }
 
 /**
- * What the conversation of an open lane takes besides its key: whether the lane works, and what its composer takes
- * (`Composer`).
+ * What the conversation of an open lane takes besides its key: whether the lane works, or that its status is not known
+ * yet (`opening`), and what its composer takes (`Composer`).
  */
 type OpenLane = {
   closed?: false;
   working: boolean;
+  /** Whether the lane's status is not known yet, as while its view awaits the first status (`LaneView`). */
+  opening?: boolean;
   asking: boolean;
   /** The prompt the lane waits on, which the status lists with `asking`; absent from an older supervisor. */
   question?: SupervisorLaneQuestion;
@@ -1565,6 +1567,8 @@ type OpenLane = {
  * a call that folds sits below what shows, unless the view is so near the end that it ends where the entries now do.
  * A runner that cannot read conversations, or a read that failed, says so in place of the entries, or under the
  * entries already shown. The lane's to-do list, as its agent last showed it, stays pinned under them (`LaneTodos`).
+ * With nothing in it, an open lane's conversation says what the lane does, as far as its status is known: that it
+ * opens while its status is not known yet (`opening`), that it works (`working`), or else that it has no messages yet.
  * A text the owner sent shows as theirs after the entries until the lane's copy of it shows among the entries that were
  * not shown as it was sent, wherever they sit (`isCopyOf`), and sending one reads the conversation again at once. The
  * composer's text, `draft`, is kept by the caller (`onDraftChange`), so that it outlives the tab; `asking`, `question`,
@@ -1586,6 +1590,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
   const lane = props.closed === true ? null : props;
   const closed = lane === null;
   const working = lane !== null && lane.working;
+  const opening = lane !== null && lane.opening === true;
   const asking = lane !== null && lane.asking;
   const { locale, m } = useI18n();
   const t = m.details.lane.conversation;
@@ -1667,6 +1672,9 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
       : unsupported
         ? t.unsupported
         : t.failed(refusal.error);
+  // What a conversation with nothing in it says: a closed lane's gets no more; an open lane's says what the lane does,
+  // as far as its status is known.
+  const empty = closed ? t.emptyClosed : opening ? t.emptyOpening : working ? t.emptyWorking : t.empty;
 
   // Only the full thread marks reports read and suppresses notifications for them.
   const place: ChatPlace | null = thread === undefined ? null : { thread: thread.id };
@@ -1811,8 +1819,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
               role={alarming ? "alert" : "status"}
               className={cn("text-center text-sm break-words-keep", alarming ? "text-destructive" : "text-muted-foreground")}
             >
-              {problem ??
-                (latest === null || (place !== null && chat.isPending) ? t.loading : closed ? t.emptyClosed : t.empty)}
+              {problem ?? (latest === null || (place !== null && chat.isPending) ? t.loading : empty)}
             </p>
             {closed && problem !== null && (
               <Button
