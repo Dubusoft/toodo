@@ -52,7 +52,8 @@ operator sets it up once:
    Issues, and subscribe it to `pull_request`, `pull_request_review`, `pull_request_review_comment`,
    `issue_comment`, `check_run`, `check_suite`, `status`, `workflow_run`, and `issues`. The App leaves
    Contents off so it never reads code; `push` requires Contents permission, and the Worker handles
-   `push` once Contents: read is granted.
+   `push` once Contents: read is granted. Pushes to a pull request's base branch are picked up by the
+   Dori supervisor's regular GitHub reconciliation poll, so the App keeps the smallest permissions.
 2. Set the Worker secrets with `npx --yes wrangler@4 secret put <name>`: `GITHUB_WEBHOOK_SECRET` (the
    webhook secret), `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` (the App's PEM key, PKCS#1 or PKCS#8),
    `GITHUB_CLIENT_ID`, and `GITHUB_CLIENT_SECRET` (the App's OAuth client).
