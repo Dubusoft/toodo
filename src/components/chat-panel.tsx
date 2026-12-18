@@ -274,7 +274,17 @@ function ChatPanel({
     const found = allThreads.data?.find((candidate) => candidate.id === id);
     return found === undefined ? title : threadName(found, taskList);
   };
-  const close = <IconButton variant="ghost" size="sm" label={m.chat.close} icon={<X />} onClick={onClose} />;
+  // On a phone it is a 44 px touch target at the top of the screen, so its focus ring is drawn inside it.
+  const close = (
+    <IconButton
+      variant="ghost"
+      size="sm"
+      className="max-md:min-h-11 max-md:min-w-11 max-md:[--focus-outline-offset:-3px]"
+      label={m.chat.close}
+      icon={<X />}
+      onClick={onClose}
+    />
+  );
 
   return (
     <section
