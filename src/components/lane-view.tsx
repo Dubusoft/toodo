@@ -32,7 +32,7 @@ import type { MessageJump } from "@/components/chat/conversation";
 import type { ChatAttachment, ChatAttachmentId, ChatMessageId, TaskId } from "@/lib/bindings";
 import { errorMessage } from "@/lib/error-messages";
 import { bringToFront } from "@/lib/front-panel";
-import { DoriLanguage, useMessages } from "@/lib/i18n";
+import { useMessages } from "@/lib/i18n";
 import { belowLg, useNarrow } from "@/lib/narrow";
 import {
   queryKeys,
@@ -1017,16 +1017,14 @@ export function LoneLane({ laneKey }: { laneKey: string }) {
   const { snapshot, error } = useSupervisorStatus(true);
   return (
     <li data-lane-panel="lone" className="flex min-h-0 flex-1 flex-col p-4">
-      <DoriLanguage>
-        <LaneView laneKey={laneKey} snapshot={snapshot} error={error} />
-      </DoriLanguage>
+      <LaneView laneKey={laneKey} snapshot={snapshot} error={error} />
     </li>
   );
 }
 
 /**
  * The header of a task's lane view on a wide window: its title (the lane's, unless `title` names what the view shows
- * instead) and the button that closes it, in Dori's language.
+ * instead) and the button that closes it.
  */
 function LaneAsideHeader({ title, onClose }: { title?: string; onClose: () => void }) {
   const m = useMessages();
@@ -1485,7 +1483,7 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
           </ul>
         </div>
         <div id={lanePanel} role="tabpanel" aria-label={areaTab} data-lane-panel="tab" hidden={!laneTab} className="flex min-h-0 flex-1 flex-col p-4">
-          {laneTab && <DoriLanguage>{body}</DoriLanguage>}
+          {laneTab && body}
         </div>
       </li>
     );
@@ -1520,14 +1518,12 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
               "lg:inset-y-0 lg:left-(--sidebar-width) lg:right-(--details-alone-width,var(--details-width)) lg:pt-[env(safe-area-inset-top)] lg:pb-[env(safe-area-inset-bottom)]",
             )}
           >
-            <DoriLanguage>
-              <LaneAsideHeader
-                title={hasLane ? undefined : t.reportsTab}
-                onClose={() => (area ? setDismissed(true) : setRestShown(false))}
-              />
-              {/* A column that does not scroll: the lane fills it and its terminal takes the room left. */}
-              <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-4">{body}</div>
-            </DoriLanguage>
+            <LaneAsideHeader
+              title={hasLane ? undefined : t.reportsTab}
+              onClose={() => (area ? setDismissed(true) : setRestShown(false))}
+            />
+            {/* A column that does not scroll: the lane fills it and its terminal takes the room left. */}
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-4">{body}</div>
           </aside>,
           document.body,
         )}
