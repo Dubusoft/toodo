@@ -37,7 +37,7 @@ export const LANE_CONVERSATION_MAX_ENTRIES = 200;
 /**
  * One entry of the conversation, oldest first. `id` is stable for the same content at the same place in the session
  * (a hash of the role, the content, and how many identical items came before it in the window).
- * - `user`: a message the lane received (its brief, the lead's and the owner's messages).
+ * - `user`: a message the lane received (the lead's and the owner's messages; its launch prompt is not an entry).
  * - `assistant`: the text blocks of one assistant message, joined; a message with only thinking or tool calls has none.
  * - `tool`: one tool call, by its name, with the output of the tool result that answered it (`null` until it came).
  *   `title` is the call's one line, up to LANE_CONVERSATION_TITLE_MAX characters, which only a runner that announced

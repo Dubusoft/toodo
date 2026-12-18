@@ -6,6 +6,26 @@ export const quote = (arg: string): string => (/^[\w./:@=-]+$/.test(arg) ? arg :
 
 const psQuote = (value: string): string => `'${value.replace(/'/g, "''")}'`;
 
+const LAUNCH_BEFORE_BRIEF = "Read and execute the lane brief at ";
+const LAUNCH_BEFORE_KEY = " in full. You are the ";
+const LAUNCH_AFTER_KEY = " lane; report as the brief's footer says.";
+
+/** The prompt a lane's agent is launched with: the keywords, then the sentence that sends it to its brief. */
+export const laneLaunchPrompt = (keywords: string, brief: string, key: string): string =>
+  `${keywords}. ${LAUNCH_BEFORE_BRIEF}${brief}${LAUNCH_BEFORE_KEY}${key}${LAUNCH_AFTER_KEY}`;
+
+const escapedPattern = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const LAUNCH_SENTENCE = new RegExp(
+  `${escapedPattern(LAUNCH_BEFORE_BRIEF)}[\\s\\S]+?${escapedPattern(LAUNCH_BEFORE_KEY)}[\\s\\S]+?${escapedPattern(LAUNCH_AFTER_KEY)}`,
+);
+
+/**
+ * Whether a text holds the sentence of `laneLaunchPrompt`, whatever omo put around it: it expands the keywords into a
+ * long instruction block, so the launch prompt is stored in the session as the text that ends with that sentence.
+ */
+export const isLaneLaunchPrompt = (text: string): boolean => LAUNCH_SENTENCE.test(text);
+
 /**
  * The line typed into a Windows lane's hc terminal (Windows PowerShell 5.1): a nested `powershell -NoLogo
  * -EncodedCommand <base64(utf16le(script))>`, so the variables live only in the nested process and the typed text is

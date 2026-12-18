@@ -7,7 +7,7 @@ import type { Proc } from "../lane-memory.ts";
 import { ASK_SCREEN_LINES, askingLine, sandboxOutsidePrompt, screenQuestion, type ScreenQuestion } from "../ask-user.ts";
 import { listPanes, paneAlive, readScreen, sendGuarded, sendVerified, type Pane } from "../panes.ts";
 import type { Clock, Runner } from "../run.ts";
-import { agentArgv, argvModel, manualAgentArgv, omoBridgeArgv, omoCommandIndex, outsideDenyRules, powershellLaunchLine, quote, removeLegacyLaneMcp } from "./lane-launch.ts";
+import { agentArgv, argvModel, laneLaunchPrompt, manualAgentArgv, omoBridgeArgv, omoCommandIndex, outsideDenyRules, powershellLaunchLine, quote, removeLegacyLaneMcp } from "./lane-launch.ts";
 import { LANE_DAG_ENV, laneDagFile } from "../lane-dag.ts";
 import { installOmoDagBridge } from "../omo-dag-bridge.ts";
 import { ensureRunnerSubdir, RUNNER_PATHS, writeRunnerFile } from "./fs-safety.ts";
@@ -386,7 +386,7 @@ export class RunnerLanes {
     if (!hcInstance) throw new Error("RUNNER_HC_INSTANCE_UNKNOWN cannot identify the hc server");
     const brief = this.briefPath(key);
     const keywords = input.keywords ?? (input.mode === "mass-ulw" ? "mass-ulw" : "ulw");
-    const prompt = `${keywords}. Read and execute the lane brief at ${brief} in full. You are the ${key} lane; report as the brief's footer says.`;
+    const prompt = laneLaunchPrompt(keywords, brief, key);
     const agentValues = { prompt, model: input.model, brief };
     // Grants resolve before a terminal opens: a name the table no longer has, or a path it may not name, starts nothing.
     const granted = input.grants?.length
