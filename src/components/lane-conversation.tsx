@@ -48,6 +48,7 @@ import { hasTouchKeyboard, useTriggerMenuAboveComposer } from "@/components/chat
 import { earlierPrefetchMargin, LoadFailed, useLoadEarlier } from "@/components/chat/conversation";
 import { ConversationMessage } from "@/components/chat/messages";
 import { Collapse, CollapseChevron } from "@/components/collapse";
+import { LaneSessionStatusLine } from "@/components/lane-session-status";
 import { Markdown } from "@/components/task-common";
 import { commands, type ChatMessage as ThreadMessage, type ChatPlace, type ChatThread } from "@/lib/bindings";
 import { errorMessage } from "@/lib/error-messages";
@@ -1554,6 +1555,9 @@ type OpenLane = {
  * Consecutive calls of one tool show as one row that names the tool and counts the calls, folded at first; unfolded,
  * it shows each call and how long its agent thought between them, and folded, still the calls that failed or run
  * (`ToolGroup`).
+ * Over the entries, the status line of the lane's session shows its working folder, model, context, cost, monitors,
+ * background work and goal as a runner that watches the session live reads them from omo (`LaneSessionStatusLine`),
+ * renewed with every read, never on a closed lane's conversation.
  * Mounted only while its tab shows, it reads the conversation while the page shows (`document.visibilityState`). While
  * the runner watches the session, a window carries its `version`, and the next read asks for what comes after it at
  * once: the runner holds that read until the conversation changes, and the message being written (`live`) shows after
@@ -1633,6 +1637,8 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
   // How long its agent had thought when the newest read answered, while it thinks now; as with `live`, never on a
   // closed lane's session or while the newest read failed.
   const thinking = closed || read.isError ? undefined : latest?.thinking;
+  // The session's status line as the newest read gave it, on the same terms.
+  const status = closed || read.isError ? undefined : latest?.status;
   const [shown, setShown] = useState<{ from: ConversationWindow | null; entries: readonly LaneConversationEntry[] }>({
     from: null,
     entries: [],
@@ -1780,6 +1786,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
   };
   return (
     <div className="flex min-h-40 min-w-0 flex-1 basis-0 flex-col overflow-hidden rounded-md border">
+      {status !== undefined && <LaneSessionStatusLine status={status} />}
       <div
         ref={scroller}
         role="region"

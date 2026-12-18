@@ -475,6 +475,13 @@ test("q.lane.conversation reads the lane's own omo session in its cwd, and says 
   expect(plainThought.entries.map((e) => e.kind)).toEqual(["thinking", "assistant"]);
   expect(plainThought).not.toHaveProperty("thinking");
   expect(JSON.stringify([thought, unthought, plainThought])).not.toContain(SECRET_THINKING);
+
+  // And only one that asks for the session's status line gets it from the watch.
+  const status = { cwd: "~/repo", cost: 0.5, monitors: { count: 1, names: ["ci"] }, background: { count: 0, names: [] } };
+  const watched = { wait: async () => ({ version: 6, failed: new Set<string>(), progress: new Map<string, string>(), status }) };
+  expect((await queryLaneConversation({ ...deps, omoWatch: watched }, { key: "lane-a", after: 5, sessionStatus: true })).status)
+    .toEqual(status);
+  expect(await queryLaneConversation({ ...deps, omoWatch: watched }, { key: "lane-a", after: 5 })).not.toHaveProperty("status");
 });
 
 test("q.lane.conversation reads a closed lane's newest non-empty session file at once, in its cwd or else at home", async () => {

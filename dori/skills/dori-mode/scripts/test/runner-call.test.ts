@@ -15,7 +15,7 @@ const fakeTimers = () => {
 
 const setup = (over: {
   connected?: boolean; proto?: number; lowRefusal?: Error; attemptFailure?: Error; conversation?: boolean; stream?: boolean; toolStatus?: boolean; toolTitle?: boolean;
-  toolProgress?: boolean; entryTime?: boolean; thinkingTime?: boolean; promptAnswer?: boolean;
+  toolProgress?: boolean; entryTime?: boolean; thinkingTime?: boolean; sessionStatus?: boolean; promptAnswer?: boolean;
 } = {}) => {
   const sent: { label: string; type: string; body: Record<string, unknown> }[] = [];
   const controls: { label: string; type: string; body: Record<string, unknown> }[] = [];
@@ -35,6 +35,7 @@ const setup = (over: {
       laneConversationToolProgressSupported: () => over.toolProgress ?? false,
       laneConversationEntryTimeSupported: () => over.entryTime ?? false,
       laneConversationThinkingTimeSupported: () => over.thinkingTime ?? false,
+      laneConversationStatusSupported: () => over.sessionStatus ?? false,
       lanePromptAnswerSupported: () => over.promptAnswer ?? false,
     },
     proto: () => "proto" in over ? over.proto : MIN_PROTO,
@@ -276,6 +277,17 @@ test("a q.lane.conversation asks for thinking times only of a connection that an
   void thinking.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
   expect([...older.controls, ...thinking.controls].map((c) => c.body)).toEqual([
     { key: "a", entryTime: true, qid: "q:1000:1" }, { ...ask, qid: "q:1000:1" },
+  ]);
+});
+
+test("a q.lane.conversation asks for the session's status line only of a connection that announced it", () => {
+  const ask = { key: "a", thinkingTime: true, sessionStatus: true };
+  const older = setup({ conversation: true, thinkingTime: true });
+  void older.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  const status = setup({ conversation: true, thinkingTime: true, sessionStatus: true });
+  void status.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  expect([...older.controls, ...status.controls].map((c) => c.body)).toEqual([
+    { key: "a", thinkingTime: true, qid: "q:1000:1" }, { ...ask, qid: "q:1000:1" },
   ]);
 });
 

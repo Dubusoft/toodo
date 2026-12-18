@@ -6,7 +6,7 @@ import type { JsonValue } from "../src/runner/protocol.ts";
 import { LOCAL_RUNNER } from "../src/runner/serve.ts";
 import { fakeLaneOps, newWorld, sent, WT } from "./fakes.ts";
 import {
-  LANE_CONVERSATION_OUTPUT_MAX, LANE_CONVERSATION_TEXT_MAX, LANE_CONVERSATION_TITLE_MAX,
+  LANE_CONVERSATION_OUTPUT_MAX, LANE_CONVERSATION_TEXT_MAX, LANE_CONVERSATION_TITLE_MAX, LANE_STATUS_NAMES_MAX, LANE_STATUS_TEXT_MAX,
 } from "../../../../../src/lib/lane-conversation.ts";
 
 type Invocation =
@@ -391,6 +391,27 @@ describe("laneOps routing", () => {
     }
   });
 
+  test("conversation takes the session's status line, and refuses a malformed one", async () => {
+    const jobs = { count: 0, names: [] };
+    const status = {
+      cwd: "~/worktree/toodo", model: "Claude Opus 5.5", thinking: "medium", context: { percent: 14.7, tokens: 147_036, window: 1_000_000 },
+      cost: 1.11, monitors: { count: 2, names: ["ci watch"] }, background: jobs, goal: "active",
+    };
+    for (const value of [{ ...CONVERSATION, version: 4, status }, { ...CONVERSATION, status: { monitors: jobs, background: jobs } }]) {
+      const call = recording({ queries: { "q.lane.conversation": () => value } });
+      expect<unknown>(await laneOps(call, clock()).conversation(remote)).toEqual(value);
+    }
+    for (const bad of [
+      { ...status, monitors: undefined }, { ...status, goal: "running" }, { ...status, cost: -1 }, { ...status, screen: "text" },
+      { ...status, cwd: "x".repeat(LANE_STATUS_TEXT_MAX + 1) }, { ...status, context: { percent: 1, tokens: 1.5, window: 10 } },
+      { ...status, monitors: { count: 1, names: Array(LANE_STATUS_NAMES_MAX + 1).fill("m") } },
+      { ...status, background: { count: -1, names: [] } },
+    ]) {
+      const refusing = recording({ queries: { "q.lane.conversation": () => ({ ...CONVERSATION, status: bad }) } });
+      await expect(laneOps(refusing, clock()).conversation(remote)).rejects.toThrow("malformed q.result q.lane.conversation");
+    }
+  });
+
   test("conversation takes thinking entries and how long the lane thinks now, and refuses malformed ones", async () => {
     const thought = { ...CONVERSATION, version: 3, thinking: 1_250, entries: [
       { kind: "thinking", id: "t", at: 1_797_000_000_000, ms: 20 }, { kind: "thinking", id: "z", ms: 0 },
@@ -421,7 +442,7 @@ describe("laneOps routing", () => {
     const throwing = recording({ queries: { "q.lane.conversation": () => CONVERSATION }, stream: () => { throw new Error("hub closed"); } });
     await laneOps(throwing, clock()).conversation(remote, 8);
     expect([...stream.seen, ...older.seen, ...throwing.seen].map((s) => s.body)).toEqual([
-      { key: "far", after: 8, toolStatus: true, toolTitle: true, toolProgress: true, entryTime: true, thinkingTime: true },
+      { key: "far", after: 8, toolStatus: true, toolTitle: true, toolProgress: true, entryTime: true, thinkingTime: true, sessionStatus: true },
       { key: "far", toolTitle: true, entryTime: true, thinkingTime: true },
       { key: "far", toolTitle: true, entryTime: true, thinkingTime: true },
       { key: "far", toolTitle: true, entryTime: true, thinkingTime: true },
