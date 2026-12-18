@@ -137,11 +137,6 @@ export const details = {
     removeFile: (name: string) => `Remove ${name}`,
     remove: "Remove",
   },
-  threads: {
-    ofTask: (id: number) => `Threads of #${id}`,
-    count: (n: number) => `Threads (${n})`,
-    unread: (n: number) => `${n} unread`,
-  },
   sheet: {
     title: "Task details",
     resize: "Resize the task details",
@@ -155,6 +150,14 @@ export const details = {
     show: "Show lane details",
     taskTab: "Task",
     laneTab: "Lane",
+    /** The task's chat thread in its lane area: Dori's reports and the decisions and requests it waits on. */
+    reportsTab: "Reports & decisions",
+    reportsOf: (id: number) => `Reports & decisions of #${id}`,
+    showReports: "Show reports & decisions",
+    /** The switch between the lane and the task's reports and decisions when the area holds both. */
+    areaShown: "Lane or reports & decisions",
+    /** Creates the task's chat thread, where Dori reports on it, when it has none yet. */
+    writeToDori: "Write to Dori",
     panelShown: "Panel to show",
     maximizeWorkflow: "Maximize workflow",
     maximizeSubagents: "Maximize subagents",

@@ -25,14 +25,14 @@ import { AccountMenu } from "@/components/account-menu";
 import { AgentStatus } from "@/components/agent-status";
 import { Chat, type ChatOpening } from "@/components/chat-panel";
 import { firstChannel } from "@/components/chat/storage";
-import { ShowMessageInChat, ShowThreadInChat } from "@/components/chat/conversation";
+import { MentionInChat, ShowMessageInChat, ShowThread } from "@/components/chat/conversation";
 import { CommandPalette, ShortcutsDialog, type PaletteCommand } from "@/components/command-palette";
 import { ResizeHandle } from "@/components/resize-handle";
 import { useDoriConnected } from "@/components/dori-config-panel";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { ExitOnBack } from "@/components/exit-on-back";
 import { InstallBanner } from "@/components/install-banner";
-import { LoneLane } from "@/components/lane-view";
+import { LoneLane, showTaskThread } from "@/components/lane-view";
 import { NeedsAttention } from "@/components/needs-attention";
 import { usePushPromptAfterSignIn } from "@/components/notifications-panel";
 import { TaskList, loadTaskGraph, type TaskDraft, type ShownTask } from "@/components/task-list";
@@ -43,13 +43,22 @@ import { Button, IconButton } from "@/components/button";
 import type { Viewing } from "@/components/machine-tree";
 import { NewWorkspaceDialog, WorkspaceList, WorkspaceLoadError } from "@/components/workspace-list";
 import { WorkScreen } from "@/components/work-screen";
-import type { ChatThread, Task, TaskId, WorkspaceId } from "@/lib/bindings";
+import { commands, type ChatChannelId, type ChatMessageId, type ChatThread, type Task, type TaskId, type WorkspaceId } from "@/lib/bindings";
 import type { SupervisorLane } from "@/lib/supervisor-status";
 import { useCloseOnBack } from "@/lib/close-on-back";
 import { keepFocusIn } from "@/lib/focus-trap";
 import { useLocaleFromSettings, useMessages } from "@/lib/i18n";
 import appIcon from "@/web/pwa/icon.svg";
-import { CommandFailure, findChatMessage, queryKeys, useChatThreads, useServerEvents, useTasks, useWorkspaces } from "@/lib/queries";
+import {
+  CommandFailure,
+  findChatMessage,
+  queryKeys,
+  unwrap,
+  useChatThreads,
+  useServerEvents,
+  useTasks,
+  useWorkspaces,
+} from "@/lib/queries";
 import { useNarrow } from "@/lib/narrow";
 import { useRoute, type Route } from "@/lib/route";
 import { isPaletteKey, singleKeyShortcut } from "@/lib/shortcuts";
@@ -188,8 +197,12 @@ export default function App() {
     if (routeTask !== null) setLoneLane(null);
   }, [routeTask]);
   // The chat opens from its button, from a clicked chat notification, from a decision under Needs
-  // attention, or at an address with `?chat`; the place named is shown until the chat takes it.
-  const [chatOpen, setChatOpenState] = useState(() => new URLSearchParams(location.search).has("chat"));
+  // attention, or at an address with `?chat`; the place named is shown until the chat takes it. A thread an
+  // address names opens where it is shown instead (`openChatTarget`, below), which may be a task's details.
+  const [initialTarget] = useState(() => chatTargetAt(location.search));
+  const [chatOpen, setChatOpenState] = useState(
+    () => new URLSearchParams(location.search).has("chat") && (initialTarget === null || initialTarget.thread === null),
+  );
   // The sticky notes board opens over the same corner, so opening one closes the other.
   const [stickyOpen, setStickyOpenState] = useState(false);
   const setChatOpen = (open: boolean) => {
@@ -201,47 +214,89 @@ export default function App() {
     if (open) setChatOpenState(false);
   };
   const serverDown = useServerDown();
-  const [chatTarget, setChatTarget] = useState<ChatOpening | null>(() => chatTargetAt(location.search));
-  // The phone header's Needs answer opens the one thread waiting on an answer, or the chat's list of them.
+  const [chatTarget, setChatTarget] = useState<ChatOpening | null>(() =>
+    initialTarget !== null && initialTarget.thread === null ? initialTarget : null,
+  );
   const queryClient = useQueryClient();
+  // Read by the openers registered once below, which a phone's chat gives way to.
+  const narrowNow = useRef(narrow);
+  narrowNow.current = narrow;
+  const openChat = (target: ChatOpening) => {
+    setChatTarget(target);
+    setChatOpen(true);
+  };
+  // A task's thread opens in the task's details, on its reports and decisions; a phone has no room for the chat too.
+  const openTaskThread = (task: TaskId, message: ChatMessageId | null) => {
+    if (narrowNow.current) setChatOpen(false);
+    showTask(task);
+    showTaskThread(task, message);
+  };
+  // A sticky note's thread opens in the chat, over whatever is shown, and a task's thread in the task's details.
+  const showThread = (thread: ChatThread, message: ChatMessageId | null = null) => {
+    if (thread.taskId !== null) openTaskThread(thread.taskId, message);
+    else openChat({ channel: thread.channelId, thread: thread.id, message });
+  };
+  // A finished task's reports are read only: what follows it up is asked in a channel, with the task mentioned.
+  const mentionInChat = (task: TaskId, channel: ChatChannelId) => openChat({ mention: task, channel });
+  // A place a notification, an address, or a link names opens where it is shown: a thread is looked up in the threads
+  // listed, loaded first when they are not and anew when it is not among them, to tell a task's thread. One that
+  // cannot be looked up opens in the chat, which shows any thread.
+  const openChatTarget = (target: ChatOpening) => {
+    if (!("thread" in target) || target.thread === null) {
+      openChat(target);
+      return;
+    }
+    const id = target.thread;
+    const listed = { queryKey: queryKeys.chatThreads({}), queryFn: () => unwrap(commands.listChatThreads({})) };
+    const find = (threads: ChatThread[]) => threads.find((thread) => thread.id === id);
+    queryClient
+      .ensureQueryData(listed)
+      .then(async (threads) => find(threads) ?? find(await queryClient.fetchQuery(listed)))
+      .then(
+        (thread) => {
+          if (thread !== undefined && thread.taskId !== null) openTaskThread(thread.taskId, target.message ?? null);
+          else openChat(target);
+        },
+        (error: unknown) => {
+          console.warn(`toodo: chat thread ${id} could not be looked up`, error);
+          openChat(target);
+        },
+      );
+  };
+  useEffect(() => {
+    if (initialTarget !== null && initialTarget.thread !== null) openChatTarget(initialTarget);
+  }, []);
+  // The phone header's Needs answer opens the one thread waiting on an answer where it is shown, or else the menu, whose
+  // Needs attention lists them all.
   const { data: waiting = 0 } = useChatThreads({}, waitingCount);
   const showWaiting = () => {
     const threads = queryClient.getQueryData<ChatThread[]>(queryKeys.chatThreads({}))?.filter(awaitsAnswer);
-    setChatTarget(threads?.length === 1 ? { channel: threads[0].channelId, thread: threads[0].id } : { list: true });
-    setChatOpen(true);
-  };
-  // A sticky note's thread and a task's thread in its details open in the chat, over whatever is shown.
-  const showThread = (thread: ChatThread) => {
-    setChatTarget({ channel: thread.channelId, thread: thread.id });
-    setChatOpen(true);
+    if (threads?.length === 1) showThread(threads[0]);
+    else setMenuOpen(true);
   };
   // A reference to a chat message in any text opens the chat at it: an address names the message's place, a
   // `msg:` token's is looked up, and one that cannot be found opens the chat with a note saying so. It stays the
   // same function, so the Markdown that reads it is not drawn again with each render of the app.
   const showMessage = useCallback((reference: MessageRef) => {
-    const open = (target: ChatOpening) => {
-      setChatTarget(target);
-      setChatOpen(true);
-    };
     if (reference.place !== null) {
-      open({ ...reference.place, message: reference.message });
+      openChatTarget({ ...reference.place, message: reference.message });
       return;
     }
     findChatMessage(reference.message).then(
-      (found) => open({ channel: found.channelId, thread: found.threadId, message: found.id }),
+      (found) => openChatTarget({ channel: found.channelId, thread: found.threadId, message: found.id }),
       (error: unknown) => {
         if (!(error instanceof CommandFailure && error.code === "chatMessageNotFound")) {
           console.warn(`toodo: chat message ${reference.message} could not be looked up`, error);
         }
-        open({ missingMessage: reference.message });
+        openChat({ missingMessage: reference.message });
       },
     );
   }, []);
   useEffect(
     () =>
       listenForOpenChat((target) => {
-        if (target !== null) setChatTarget(target);
-        setChatOpen(true);
+        if (target !== null) openChatTarget(target);
+        else setChatOpen(true);
       }),
     [],
   );
@@ -250,8 +305,8 @@ export default function App() {
     () =>
       listenForNativeOpen({
         openChat: (target) => {
-          if (target !== null) setChatTarget(target);
-          setChatOpen(true);
+          if (target !== null) openChatTarget(target);
+          else setChatOpen(true);
         },
         openTask: showTask,
       }),
@@ -375,7 +430,7 @@ export default function App() {
   };
 
   return (
-    <ShowThreadInChat value={showThread}><ShowMessageInChat value={showMessage}>
+    <ShowThread value={showThread}><ShowMessageInChat value={showMessage}><MentionInChat value={mentionInChat}>
       {/* The page reaches under the status bar, the home indicator and, held sideways, the notch (`viewport-fit=cover` in
           index.html); the padding keeps the app clear of them. Surfaces fixed over the screen's edges keep clear themselves. */}
       <div className="flex h-dvh bg-background pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-foreground print:block print:h-auto">
@@ -422,10 +477,9 @@ export default function App() {
             <ErrorBoundary label="the tasks that need attention">
               <NeedsAttention
                 onShow={showTask}
-                onOpenChat={(target) => {
+                onOpenThread={(thread) => {
                   setMenuOpen(false);
-                  setChatTarget(target);
-                  setChatOpen(true);
+                  showThread(thread);
                 }}
               />
             </ErrorBoundary>
@@ -655,6 +709,6 @@ export default function App() {
         {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
         <ExitOnBack />
       </div>
-    </ShowMessageInChat></ShowThreadInChat>
+    </MentionInChat></ShowMessageInChat></ShowThread>
   );
 }

@@ -129,8 +129,8 @@ export const app = {
     giveWork: "Give Dori work in chat",
     viewTimeline: "View timeline",
     recentlyFinished: "Recently finished",
-    /** The phone header's button that opens the chat threads waiting on an answer. */
-    needsAnswerButton: (count: number) => `Needs answer: ${count} ${count === 1 ? "thread" : "threads"}`,
+    /** The phone header's button that opens what waits on an answer: tasks' reports and decisions, and threads. */
+    needsAnswerButton: (count: number) => `Needs answer: ${count}`,
   },
   /** The Agents page's live screens: the live terminal of each working lane in a tab of its own, beside the lane's task. */
   work: {
@@ -146,6 +146,8 @@ export const app = {
     title: "Needs attention",
     waiting: "Waiting on your decision",
     openChat: "Open its chat",
+    /** A decision of a task opens in the task's details, on its reports and decisions. */
+    openReports: "Open its reports & decisions",
     tasks: "Tasks needing attention",
     showTimeline: "Show on the timeline",
     reasons: { blocker_note: "Blocker", stalled: "Stalled" },

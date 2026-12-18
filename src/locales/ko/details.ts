@@ -141,11 +141,6 @@ export const details: Partial<Messages["details"]> = {
     removeFile: (name: string) => `${name} 삭제`,
     remove: "삭제",
   },
-  threads: {
-    ofTask: (id: number) => `#${id} 대화`,
-    count: (n: number) => `대화 (${n}개)`,
-    unread: (n: number) => `읽지 않은 메시지 ${n}개`,
-  },
   sheet: {
     title: "태스크 상세",
     resize: "태스크 상세 크기 조절",
@@ -159,6 +154,11 @@ export const details: Partial<Messages["details"]> = {
     show: "레인 상세 보기",
     taskTab: "태스크",
     laneTab: "레인",
+    reportsTab: "보고·결정",
+    reportsOf: (id) => `#${id} 보고·결정`,
+    showReports: "보고·결정 보기",
+    areaShown: "레인 또는 보고·결정",
+    writeToDori: "Dori에게 쓰기",
     panelShown: "표시할 패널",
     maximizeWorkflow: "워크플로 최대화",
     maximizeSubagents: "서브에이전트 최대화",

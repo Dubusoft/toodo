@@ -2,11 +2,15 @@ import { useEffect, useState, type ReactElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render as renderBare, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
+import { MentionInChat } from "@/components/chat/conversation";
 import { LaneWatch } from "@/components/lane-watch";
 import { LoneLane, TaskWithLane } from "@/components/lane-view";
 import {
   commands,
   type ChatAttachment,
+  type ChatMessage,
+  type ChatThread,
+  type ChatView,
   type LaneTerminalCloseReason,
   type ManualLaneEndReply,
   type ManualLaneStartReply,
@@ -117,6 +121,135 @@ function conversationReply(path: string): Response | undefined {
   return Response.json({ ok: true, conversation: { entries: [], more: false, state: null } } satisfies LaneConversationReply);
 }
 
+/**
+ * What the task's lane area reads besides its lane, as the server has it: the task's chat thread (none unless a test
+ * gives one), its messages, and whether Dori is set up (it is not unless a test says so); the tasks are `listedTasks`.
+ * The threads a test creates are kept in `created`.
+ */
+const taskChat: { thread: ChatThread | null; messages: ChatMessage[]; dori: boolean; created: unknown[] } = {
+  thread: null,
+  messages: [],
+  dori: false,
+  created: [],
+};
+
+/**
+ * Answers what the task's lane area asks the server for its thread from `taskChat`: Dori's config (refused as a server
+ * without Dori unless `taskChat.dori`), and the commands (a command it does not name answers nothing), opening the
+ * task's thread on `create_chat_thread`; `undefined` for any other request.
+ */
+function taskChatReply(path: string, init: RequestInit): Response | undefined {
+  if (path === "/api/dori/config") {
+    return taskChat.dori
+      ? Response.json({ path: "/home/a/.dori/config.json", present: true, error: null, entries: [] })
+      : new Response("Toodo API: not found.\n", { status: 404 });
+  }
+  if (!path.startsWith("/api/rpc/")) return undefined;
+  const args = JSON.parse(String(init.body ?? "{}")) as { thread?: { title: string; taskId: TaskId } };
+  switch (path.slice("/api/rpc/".length)) {
+    case "list_chat_threads":
+      return Response.json(taskChat.thread === null ? [] : [taskChat.thread]);
+    case "list_chat":
+      return Response.json({
+        agent: { name: "Dori", avatarUrl: null },
+        messages: taskChat.messages,
+        hasEarlier: false,
+        typingUntil: null,
+      } satisfies ChatView);
+    case "create_chat_thread":
+      taskChat.created.push(args.thread);
+      taskChat.thread = { ...chatThread(args.thread?.taskId ?? 0), title: args.thread?.title ?? "" };
+      return Response.json(taskChat.thread);
+    default:
+      return Response.json(null);
+  }
+}
+
+/** Task `id`'s thread, open and waiting on nothing unless `overrides` say otherwise. */
+function chatThread(id: number, overrides: Partial<ChatThread> = {}): ChatThread {
+  return {
+    id: 50 + id,
+    channelId: 1,
+    title: `#${id} Ship it`,
+    taskId: id as TaskId,
+    status: "open",
+    createdAt: 1,
+    closedAt: null,
+    unread: 0,
+    lastMessageAt: null,
+    lastMessage: null,
+    awaitingAt: null,
+    awaitingQuestion: null,
+    stickyNoteId: null,
+    ...overrides,
+  };
+}
+
+/** Task `id`, unfinished unless `overrides` say otherwise. */
+function chatTask(id: number, overrides: Partial<Task> = {}): Task {
+  return {
+    id: id as TaskId,
+    workspaceId: 1,
+    taskType: "feat",
+    title: "Ship it",
+    description: "",
+    status: "in_progress",
+    dependsOn: [],
+    issue: null,
+    estimate: null,
+    dueDate: null,
+    labels: [],
+    refs: [],
+    resolution: null,
+    completionNote: null,
+    notes: [],
+    criteria: [],
+    wait: null,
+    autopilot: false,
+    autopilotAt: null,
+    timeline: [],
+    milestones: {
+      plannedAt: null,
+      startedAt: null,
+      reviewAt: null,
+      completedAt: null,
+      reopenedAt: null,
+      pausedAt: null,
+      lastReviewAt: null,
+      activeSeconds: 0,
+      pauseCount: 0,
+    },
+    ...overrides,
+  };
+}
+
+/** Dori's report `body` in task `id`'s thread. */
+function report(id: number, body: string): ChatMessage {
+  return {
+    id: 1,
+    channelId: 1,
+    threadId: 50 + id,
+    author: "agent",
+    body,
+    at: 1_700_000_000,
+    deliveredAt: null,
+    ackedAt: null,
+    handledAt: null,
+    handledReplyId: null,
+    handledTaskId: null,
+    overdue: false,
+    actions: [],
+    chosen: null,
+    choices: [],
+    changeable: false,
+    actionsClosed: null,
+    form: null,
+    formOf: null,
+    choiceOf: null,
+    attachments: [],
+  };
+}
+
 /** Opens the Terminal tab of the lane view shown, which opens on the lane's conversation, once the view shows. */
 async function showTerminal() {
   fireEvent.click(await screen.findByRole("radio", { name: en.details.lane.terminalDebug }));
@@ -162,8 +295,8 @@ function followStatusRecordingPaths(screen?: LaneScreen, at?: number): { paths: 
   const watches: string[] = [];
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (path: string) => {
-      const answered = taskFilesReply(path) ?? conversationReply(path);
+    vi.fn(async (path: string, init: RequestInit = {}) => {
+      const answered = taskFilesReply(path) ?? taskChatReply(path, init) ?? conversationReply(path);
       if (answered !== undefined) return answered;
       if (path.startsWith("/api/lanes/")) {
         watches.push(path);
@@ -218,6 +351,7 @@ afterEach(() => {
   listedTasks = [];
   taskFiles.list = [];
   taskFiles.contents = {};
+  Object.assign(taskChat, { thread: null, messages: [], dori: false, created: [] });
   vi.unstubAllGlobals();
   localStorage.clear();
 });
@@ -427,7 +561,7 @@ function serveStart({ ends = [], controls: replies = [] }: { ends?: Response[]; 
           }),
           { status: 200, headers: { "content-type": "text/event-stream" } },
         );
-      const answered = taskFilesReply(path) ?? conversationReply(path);
+      const answered = taskFilesReply(path) ?? taskChatReply(path, init) ?? conversationReply(path);
       if (answered !== undefined) return answered;
       if (path.startsWith("/api/supervisor/status")) {
         return open((stream) => {
@@ -973,6 +1107,7 @@ describe("LaneView conversation", () => {
         }
         return (
           taskFilesReply(path) ??
+          taskChatReply(path, init) ??
           (path.startsWith("/api/lanes/") ? new Response("Toodo API: not found.\n", { status: 404 }) : streamOf(shown))
         );
       }),
@@ -1047,8 +1182,9 @@ function serveStatus(shown: SupervisorStatusSnapshot) {
   vi.stubGlobal(
     "fetch",
     vi.fn(
-      async (path: string) =>
+      async (path: string, init: RequestInit = {}) =>
         taskFilesReply(path) ??
+        taskChatReply(path, init) ??
         conversationReply(path) ??
         (path.startsWith("/api/lanes/") ? new Response("Toodo API: not found.\n", { status: 404 }) : streamOf(shown)),
     ),
@@ -1516,6 +1652,96 @@ describe("TaskWithLane of a closed lane", () => {
   });
 });
 
+describe("TaskWithLane of a task's thread", () => {
+  it("offers a task's reports and decisions beside a task no lane works on, where the owner writes", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    followStatusRecordingPaths();
+    listedTasks = [chatTask(8)];
+    taskChat.thread = chatThread(8);
+    taskChat.messages = [report(8, "Tests pass on the branch.")];
+    render(<Details task={8} />);
+
+    // From lg up a thread alone starts closed, as a saved workflow does.
+    fireEvent.click(await screen.findByRole("button", { name: "Show reports & decisions" }));
+    const panel = within(await screen.findByRole("complementary", { name: "Reports & decisions of #8" }));
+    expect(await panel.findByText("Tests pass on the branch.")).toBeInTheDocument();
+    expect(await panel.findByRole("combobox", { name: "Message input" })).toBeInTheDocument();
+    expect(panel.queryByRole("radiogroup")).toBeNull();
+    expect(screen.getByText("task details")).toBeVisible();
+  });
+
+  it("keeps a done task's thread read only, following it up in a channel, unless it waits on an answer", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    followStatusRecordingPaths();
+    listedTasks = [chatTask(8, { status: "done" })];
+    taskChat.thread = chatThread(8);
+    taskChat.messages = [report(8, "Merged.")];
+    const mention = vi.fn();
+    const { unmount } = render(
+      <MentionInChat value={mention}>
+        <Details task={8} />
+      </MentionInChat>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Show reports & decisions" }));
+    const finished = within(await screen.findByRole("complementary", { name: "Reports & decisions of #8" }));
+    expect(await finished.findByText("Merged.")).toBeInTheDocument();
+    expect(finished.queryByRole("combobox", { name: "Message input" })).toBeNull();
+    fireEvent.click(await finished.findByRole("button", { name: "Mention in channel" }));
+    expect(mention).toHaveBeenCalledWith(8, 1);
+    unmount();
+
+    // Waiting on an answer, it shows by itself and takes the answer.
+    taskChat.thread = chatThread(8, { awaitingAt: 10, awaitingQuestion: "Which path?" });
+    render(<Details task={8} />);
+    const waiting = within(await screen.findByRole("complementary", { name: "Reports & decisions of #8" }));
+    expect(await waiting.findByRole("combobox", { name: "Message input" })).toBeInTheDocument();
+  });
+
+  it("switches between the lane and its reports, opening on the reports while the thread waits on an answer", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    followStatusRecordingPaths();
+    listedTasks = [chatTask(7)];
+    taskChat.thread = chatThread(7, { awaitingAt: 10, awaitingQuestion: "Which path?" });
+    taskChat.messages = [report(7, "Which path should the view take?")];
+    render(<Details task={7} />);
+
+    const panel = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
+    expect(await panel.findByRole("radio", { name: "Reports & decisions" })).toBeChecked();
+    expect(await panel.findByText("Which path should the view take?")).toBeInTheDocument();
+    expect(panel.queryByRole("region", { name: "Lane ap-7-1" })).toBeNull();
+
+    fireEvent.click(panel.getByRole("radio", { name: "Lane" }));
+    expect(await panel.findByRole("region", { name: "Lane ap-7-1" })).toBeInTheDocument();
+    expect(panel.queryByText("Which path should the view take?")).toBeNull();
+  });
+
+  it("opens the lane, not the reports, while the thread waits on nothing", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    followStatusRecordingPaths();
+    listedTasks = [chatTask(7)];
+    taskChat.thread = chatThread(7);
+    render(<Details task={7} />);
+    const panel = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
+    expect(await panel.findByRole("radio", { name: "Lane" })).toBeChecked();
+    expect(panel.getByRole("region", { name: "Lane ap-7-1" })).toBeInTheDocument();
+  });
+
+  it("creates the task's thread with Write to Dori while Dori is connected, and opens it", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    followStatusRecordingPaths();
+    taskChat.dori = true;
+    listedTasks = [chatTask(8)];
+    render(<Details task={8} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Write to Dori" }));
+    const panel = within(await screen.findByRole("complementary", { name: "Reports & decisions of #8" }));
+    expect(await panel.findByRole("combobox", { name: "Message input" })).toBeInTheDocument();
+    expect(taskChat.created).toEqual([{ title: "#8 Ship it", taskId: 8 }]);
+    expect(screen.queryByRole("button", { name: "Write to Dori" })).toBeNull();
+  });
+
+});
+
 describe("LaneView status line", () => {
   // xterm.js loads with the first lane terminal shown; load it once here, outside any test's wait.
   beforeAll(() => import("@/components/lane-watch"));
@@ -1786,7 +2012,7 @@ function serveWatches() {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: string, init: RequestInit = {}) => {
-      const answered = taskFilesReply(path) ?? conversationReply(path);
+      const answered = taskFilesReply(path) ?? taskChatReply(path, init) ?? conversationReply(path);
       if (answered !== undefined) return answered;
       if (path.startsWith("/api/supervisor/status")) return streamOf(snapshot());
       if (path.endsWith("/actions")) return new Response(null, { status: 204 });

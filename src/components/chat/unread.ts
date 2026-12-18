@@ -1,5 +1,4 @@
 import type { ChatChannel, ChatPlace, ChatThread } from "@/lib/bindings";
-import type { TaskChats } from "@/lib/task-chats";
 
 /** The unread messages of a thread. */
 export function threadUnread(thread: ChatThread | null): number {
@@ -19,10 +18,9 @@ export function threadsUnread(threads: readonly (ChatThread | null)[]): SectionU
 }
 
 /**
- * The unread messages the chat lists, which the floating button shows: every channel's, and
- * those of the threads of the tasks it lists. Reading each listed place clears its share.
+ * The unread messages the chat lists, which the floating button shows: every channel's, and those of the
+ * `threads` it lists. Reading each listed place clears its share.
  */
-export function totalUnread(channels: readonly ChatChannel[], tasks: TaskChats): number {
-  const threads = [...tasks.needsAnswer, ...tasks.inProgress].map((chat) => threadUnread(chat.thread));
-  return [...channels.map((channel) => channel.unread), ...threads].reduce((total, count) => total + count, 0);
+export function totalUnread(channels: readonly ChatChannel[], threads: readonly ChatThread[]): number {
+  return [...channels, ...threads].reduce((total, place) => total + place.unread, 0);
 }
