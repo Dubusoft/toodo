@@ -7,15 +7,18 @@ import {
   LANE_CONVERSATION_IDLE_POLL_MS,
   LANE_CONVERSATION_WORKING_POLL_MS,
   LANE_SEND_TEXT_MAX,
+  type LaneAnswerReply,
   type LaneConversationEntry,
   type LaneConversationReply,
   type LaneSendReply,
 } from "@/lib/lane-conversation";
+import type { SupervisorLaneQuestion } from "@/lib/supervisor-status";
 import { en } from "@/locales/en";
 
 const t = en.details.lane.conversation;
 const PATH = "/api/supervisor/lanes/ap-7-1/conversation";
 const MESSAGES = "/api/supervisor/lanes/ap-7-1/messages";
+const ANSWER = "/api/supervisor/lanes/ap-7-1/answer";
 
 const brief: LaneConversationEntry = { kind: "user", id: "u1", text: "Add the Conversation tab." };
 const plan: LaneConversationEntry = { kind: "assistant", id: "a1", text: "Reading **lane-view.tsx** first." };
@@ -37,6 +40,24 @@ const planned: LaneConversationEntry = {
     "  Survey:",
     "    - [ ] Read lane-view.tsx (in progress)",
   ].join("\n"),
+};
+
+/** A prompt that asks two questions in turn, on its first, which takes an answer in the owner's own words too. */
+const region: SupervisorLaneQuestion = {
+  key: "q-region",
+  header: "Region",
+  text: "Which region should the deploy go to?",
+  options: ["seoul", "tokyo"],
+  ownAnswer: true,
+  pending: 2,
+};
+/** An approval prompt with no header of its own, which takes only its options. */
+const permission: SupervisorLaneQuestion = {
+  key: "q-permission",
+  text: "Permission required: bash git push origin main",
+  options: ["Allow once", "Allow always", "Deny"],
+  ownAnswer: false,
+  pending: 1,
 };
 
 /** The newest window of lane ap-7-1's conversation, holding `entries`, as the core answers it. */
@@ -121,22 +142,46 @@ function answerSends(...replies: LaneSendReply[]): unknown[] {
 }
 
 /**
- * Shows lane ap-7-1's conversation as its tab does while the lane works, keeping what was typed in its composer as the
- * tab does. `asking` and `takeover` are what the status lists for the lane, and `onShowTerminal` opens the terminal.
+ * Answers the owner's answers to the prompt lane ap-7-1 shows with `replies` in turn, each once it settles and with a
+ * status the core may give it, and leaves every other request to the fetch stubbed before; returns the bodies sent.
  */
-function renderConversation({
-  asking = false,
-  takeover = false,
-  onShowTerminal = () => {},
-}: { asking?: boolean; takeover?: boolean; onShowTerminal?: () => void } = {}) {
+function serveAnswers(...replies: (LaneAnswerReply | Promise<LaneAnswerReply>)[]): unknown[] {
+  const answers: unknown[] = [];
+  const other = globalThis.fetch;
+  const refused = { stale: 409, takeover: 409, "not-found": 404, unsupported: 503, unavailable: 503, invalid: 400 } as const;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path !== ANSWER) return other(path, init);
+      expect(init?.method).toBe("POST");
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer secret");
+      expect(new Headers(init?.headers).get("content-type")).toBe("application/json");
+      answers.push(JSON.parse(String(init?.body)));
+      const reply = await replies[answers.length - 1];
+      return Response.json(reply, { status: reply.ok ? 200 : refused[reply.code] });
+    }),
+  );
+  return answers;
+}
+
+/** What the status lists for lane ap-7-1 that its tab takes. */
+type Listed = { asking?: boolean; question?: SupervisorLaneQuestion; takeover?: boolean };
+
+/**
+ * Shows lane ap-7-1's conversation as its tab does while the lane works, keeping what was typed in its composer as the
+ * tab does. `asking`, `question`, and `takeover` are what the status lists for the lane, and `onShowTerminal` opens the
+ * terminal; `relist` shows the same tab as a newer status lists the lane.
+ */
+function renderConversation({ onShowTerminal = () => {}, ...listed }: Listed & { onShowTerminal?: () => void } = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  function Tab() {
+  function Tab({ asking = false, question, takeover = false }: Listed) {
     const [draft, setDraft] = useState("");
     return (
       <LaneConversation
         laneKey="ap-7-1"
         working
         asking={asking}
+        question={question}
         takeover={takeover}
         draft={draft}
         onDraftChange={setDraft}
@@ -144,12 +189,13 @@ function renderConversation({
       />
     );
   }
-  const rendered = render(
+  const tab = (status: Listed) => (
     <QueryClientProvider client={queryClient}>
-      <Tab />
-    </QueryClientProvider>,
+      <Tab {...status} />
+    </QueryClientProvider>
   );
-  return { queryClient, unmount: rendered.unmount };
+  const rendered = render(tab(listed));
+  return { queryClient, unmount: rendered.unmount, relist: (status: Listed) => rendered.rerender(tab(status)) };
 }
 
 /** Shows lane ap-7-1's conversation as a closed lane's view does, read only. */
@@ -674,7 +720,7 @@ describe("LaneConversation", () => {
     expect(sends).toEqual([]);
   });
 
-  it("asks for the answer in the terminal in the composer's place while the lane waits on a question prompt", async () => {
+  it("asks for the answer in the terminal in the composer's place while the lane waits on a prompt the status does not list", async () => {
     serve(windowOf(brief));
     const onShowTerminal = vi.fn();
     renderConversation({ asking: true, onShowTerminal });
@@ -701,6 +747,142 @@ describe("LaneConversation", () => {
     expect(input).not.toBeInTheDocument();
     expect(within(conversation).queryByText("Ship it")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: t.openTerminal }));
+    expect(onShowTerminal).toHaveBeenCalledOnce();
+  });
+
+  it("shows the prompt the status lists in the composer's place, as a card with its header, question, and options", async () => {
+    serve(windowOf(brief));
+    const onShowTerminal = vi.fn();
+    const { relist } = renderConversation({ asking: true, question: region, onShowTerminal });
+    const card = await screen.findByRole("region", { name: t.questionLabel });
+    expect(within(card).getByText("Region")).toBeVisible();
+    expect(within(card).getByText(t.questionCount(2))).toBeVisible();
+    expect(within(card).getByText(region.text)).toBeVisible();
+    const options = within(card).getByRole("group", { name: region.text });
+    expect(within(options).getAllByRole("button").map((button) => button.textContent)).toEqual(["seoul", "tokyo"]);
+    expect(within(card).getByRole("textbox", { name: t.ownAnswer })).toBeVisible();
+    // The card takes the place of the composer and of the hint to answer in the terminal, which it opens too.
+    expect(screen.queryByRole("textbox", { name: t.message("ap-7-1") })).toBeNull();
+    expect(screen.queryByText(t.askingHint)).toBeNull();
+    fireEvent.click(within(card).getByRole("button", { name: t.openTerminal }));
+    expect(onShowTerminal).toHaveBeenCalledOnce();
+
+    // A prompt with no header says that the lane waits for an answer; one that takes only its options has no field.
+    relist({ asking: true, question: permission });
+    const approval = screen.getByRole("region", { name: t.questionLabel });
+    expect(within(approval).getByText(t.questionTitle)).toBeVisible();
+    expect(within(approval).queryByText(t.questionCount(1))).toBeNull();
+    expect(within(approval).getByText(permission.text)).toBeVisible();
+    expect(within(approval).getAllByRole("button", { name: /^Allow|^Deny$/ })).toHaveLength(3);
+    expect(within(approval).queryByRole("textbox")).toBeNull();
+  });
+
+  it("answers the prompt with the option picked, then takes no other answer until the status lists another prompt", async () => {
+    serve(windowOf(brief));
+    let settle: (reply: LaneAnswerReply) => void = () => {};
+    const answers = serveAnswers(new Promise((resolve) => (settle = resolve)), { ok: true });
+    const { relist } = renderConversation({ asking: true, question: region });
+    const card = await screen.findByRole("region", { name: t.questionLabel });
+    const seoul = within(card).getByRole("button", { name: "seoul" });
+    const field = within(card).getByRole("textbox", { name: t.ownAnswer });
+
+    fireEvent.click(within(card).getByRole("button", { name: "tokyo" }));
+    await waitFor(() => expect(answers).toEqual([{ question: region.key, option: 1 }]));
+    // While the answer goes, the card takes no other.
+    expect(seoul).toHaveAttribute("aria-disabled", "true");
+    expect(field).toHaveAttribute("aria-disabled", "true");
+
+    await act(async () => settle({ ok: true }));
+    expect(await within(card).findByText(t.answered)).toBeVisible();
+    expect(seoul).toHaveAttribute("aria-disabled", "true");
+    expect(within(card).getByRole("button", { name: "tokyo" })).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(seoul);
+    expect(answers).toHaveLength(1);
+
+    // The lane shows another prompt: the card answers it afresh.
+    relist({ asking: true, question: permission });
+    const next = screen.getByRole("region", { name: t.questionLabel });
+    expect(within(next).queryByText(t.answered)).toBeNull();
+    fireEvent.click(within(next).getByRole("button", { name: "Deny" }));
+    await waitFor(() =>
+      expect(answers).toEqual([
+        { question: region.key, option: 1 },
+        { question: permission.key, option: 2 },
+      ]),
+    );
+    expect(await within(next).findByText(t.answered)).toBeVisible();
+
+    // The lane shows no prompt any more: the composer is back.
+    relist({});
+    expect(screen.queryByRole("region", { name: t.questionLabel })).toBeNull();
+    expect(composerInput()).toBeInTheDocument();
+  });
+
+  it("answers in the owner's own words where the prompt takes them, trimmed, and nothing longer than a lane takes", async () => {
+    serve(windowOf(brief));
+    const answers = serveAnswers({ ok: true });
+    renderConversation({ asking: true, question: region });
+    const card = await screen.findByRole("region", { name: t.questionLabel });
+    const field = within(card).getByRole("textbox", { name: t.ownAnswer });
+    const submit = within(card).getByRole("button", { name: t.answer });
+    expect(submit).toHaveAttribute("aria-disabled", "true");
+
+    fireEvent.change(field, { target: { value: "x".repeat(LANE_SEND_TEXT_MAX + 1) } });
+    expect(await within(card).findByText(t.tooLong(LANE_SEND_TEXT_MAX + 1, LANE_SEND_TEXT_MAX))).toBeVisible();
+    expect(submit).toHaveAttribute("aria-disabled", "true");
+    fireEvent.submit(field.closest("form")!);
+    expect(answers).toEqual([]);
+
+    fireEvent.change(field, { target: { value: "  busan  " } });
+    fireEvent.click(submit);
+    await waitFor(() => expect(answers).toEqual([{ question: region.key, text: "busan" }]));
+    expect(await within(card).findByText(t.answered)).toBeVisible();
+    expect(field).toHaveAttribute("aria-disabled", "true");
+    expect(field).toHaveValue("  busan  ");
+  });
+
+  it("says the question changed when the lane no longer shows it, and waits for the next one", async () => {
+    serve(windowOf(brief));
+    const answers = serveAnswers({ ok: false, code: "stale", error: "the lane no longer shows that prompt" });
+    const { relist } = renderConversation({ asking: true, question: region });
+    const card = await screen.findByRole("region", { name: t.questionLabel });
+    fireEvent.click(within(card).getByRole("button", { name: "seoul" }));
+    expect(await within(card).findByText(t.answerStale)).toBeVisible();
+    expect(screen.queryByText(/no longer shows that prompt/)).toBeNull();
+    expect(within(card).getByRole("button", { name: "tokyo" })).toHaveAttribute("aria-disabled", "true");
+    expect(within(card).getByRole("textbox", { name: t.ownAnswer })).toHaveAttribute("aria-disabled", "true");
+
+    relist({ asking: true, question: permission });
+    const next = screen.getByRole("region", { name: t.questionLabel });
+    expect(within(next).queryByText(t.answerStale)).toBeNull();
+    expect(within(next).getByRole("button", { name: "Allow once" })).not.toHaveAttribute("aria-disabled", "true");
+    expect(answers).toEqual([{ question: region.key, option: 0 }]);
+  });
+
+  it("says why an answer was refused or failed, and takes an answer again, with the terminal at hand", async () => {
+    serve(windowOf(brief));
+    const answers = serveAnswers(
+      { ok: false, code: "takeover", error: "the owner holds the lane's terminal" },
+      { ok: false, code: "unsupported", error: "the lane's runner cannot answer prompts" },
+      { ok: false, code: "unavailable", error: "the lane's runner is away" },
+      { ok: false, code: "invalid", error: "the prompt lists no option 3" },
+    );
+    const onShowTerminal = vi.fn();
+    renderConversation({ asking: true, question: region, onShowTerminal });
+    const card = await screen.findByRole("region", { name: t.questionLabel });
+    const seoul = within(card).getByRole("button", { name: "seoul" });
+    for (const problem of [
+      t.answerTakeover,
+      t.answerUnsupported,
+      t.answerFailed("the lane's runner is away"),
+      t.answerFailed("the prompt lists no option 3"),
+    ]) {
+      fireEvent.click(seoul);
+      await waitFor(() => expect(within(card).getByRole("alert")).toHaveTextContent(problem));
+      expect(seoul).not.toHaveAttribute("aria-disabled", "true");
+    }
+    expect(answers).toEqual(Array(4).fill({ question: region.key, option: 0 }));
+    fireEvent.click(within(card).getByRole("button", { name: t.openTerminal }));
     expect(onShowTerminal).toHaveBeenCalledOnce();
   });
 

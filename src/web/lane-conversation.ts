@@ -1,11 +1,15 @@
 /**
  * The lane panel's Conversation tab reads lane `key`'s conversation with `GET /api/supervisor/lanes/<key>/conversation`
  * and sends the owner's messages to the lane with `POST /api/supervisor/lanes/<key>/messages`
- * (`src/lib/lane-conversation.ts`), signed in as the scheduled jobs panel's calls are.
+ * (`src/lib/lane-conversation.ts`), signed in as the scheduled jobs panel's calls are. It answers the question prompt
+ * the lane shows with `POST /api/supervisor/lanes/<key>/answer` the same way.
  */
 import {
+  laneAnswerPath,
   laneConversationPath,
   laneMessagesPath,
+  type LaneAnswerReply,
+  type LaneAnswerRequest,
   type LaneConversationReply,
   type LaneSendReply,
 } from "@/lib/lane-conversation";
@@ -38,6 +42,12 @@ const isSendReply = (body: unknown): body is LaneSendReply =>
     body,
     (answer) => "delivery" in answer && (answer.delivery === "delivered" || answer.delivery === "unconfirmed"),
   );
+
+/** Whether `body` reads as the core's answer to an answer: taken, which carries nothing more, or a refusal. */
+const isAnswerReply = (body: unknown): body is LaneAnswerReply => readsAs(body, () => true);
+
+/** `Request` without its `laneKey`, one member of a union at a time: the body of a lane route, which names the lane. */
+type RouteBody<Request> = Request extends unknown ? Omit<Request, "laneKey"> : never;
 
 /**
  * Requests lane route `path` of the core, signed in, and returns the core's answer as `isReply` reads it, whatever its
@@ -99,5 +109,18 @@ export function sendLaneMessage(key: string, text: string): Promise<LaneSendRepl
     laneMessagesPath(key),
     { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) },
     isSendReply,
+  );
+}
+
+/**
+ * Answers the question or approval prompt lane `key` shows with `answer`: one of its options, or the owner's own words,
+ * for the prompt `answer.question` names. The core answers with a `LaneAnswerReply` whatever its status (a prompt the
+ * lane no longer shows is `stale`, a runner away a 503), so such a refusal is the reply too.
+ */
+export function answerLaneQuestion(key: string, answer: RouteBody<LaneAnswerRequest>): Promise<LaneAnswerReply> {
+  return laneRequest(
+    laneAnswerPath(key),
+    { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(answer) },
+    isAnswerReply,
   );
 }

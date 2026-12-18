@@ -24,7 +24,7 @@ export const cliSocketPath = (runnerDir: string): string => join(runnerDir, RUNN
  * The feature checks the relay answers from the supervisor's live view of the runner connections: a boolean each, and
  * never a sign that the runner was heard from.
  */
-const FEATURE_OPS = ["lane-answer", "lane-conversation", "lane-conversation-stream"] as const;
+const FEATURE_OPS = ["lane-answer", "lane-conversation", "lane-conversation-stream", "lane-prompt-answer"] as const;
 type FeatureOp = typeof FEATURE_OPS[number];
 const isFeatureOp = (op: unknown): op is FeatureOp => FEATURE_OPS.some((feature) => feature === op);
 
@@ -62,6 +62,7 @@ const handle = async (request: unknown, calls: RunnerCall): Promise<RelayReply> 
     if (raw.op === "lane-conversation-stream") {
       return { id, ok: true, value: (await calls.laneConversationStreamSupported?.(label)) ?? false };
     }
+    if (raw.op === "lane-prompt-answer") return { id, ok: true, value: (await calls.lanePromptAnswerSupported?.(label)) ?? false };
     if (typeof raw.type !== "string" || !isObject(raw.body)) return { id, ok: false, code: "LANE_OP_FAILED", label, detail: "malformed relay request" };
     const opts = isObject(raw.opts) ? raw.opts : {};
     const timeoutMs = isTimeout(opts.timeoutMs) ? opts.timeoutMs : undefined;
@@ -180,6 +181,7 @@ export const cliRunnerCall = (socketPath: string, deps: { readonly connect?: Con
     laneAnswerSupported: async (label) => (await request(label, { op: "lane-answer" }, QUERY_TIMEOUT_MS)) === true,
     laneConversationSupported: async (label) => (await request(label, { op: "lane-conversation" }, QUERY_TIMEOUT_MS)) === true,
     laneConversationStreamSupported: async (label) => (await request(label, { op: "lane-conversation-stream" }, QUERY_TIMEOUT_MS)) === true,
+    lanePromptAnswerSupported: async (label) => (await request(label, { op: "lane-prompt-answer" }, QUERY_TIMEOUT_MS)) === true,
     refresh: async (label) => {
       const value = (await request(label, { op: "connected" }, QUERY_TIMEOUT_MS)) === true;
       known.set(label, value);

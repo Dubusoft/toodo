@@ -56,7 +56,8 @@ export const hcAnswer = (w: HcWorld, argv: readonly string[]): Ran | undefined =
   if (argv[0] !== "hc") return undefined;
   if (argv[1] === "--version") return { code: 0, out: `hc ${HC_MIN_VERSION}\n`, err: "" };
   if (argv[1] !== "--json") return ok({});
-  const [verb, target] = [argv[2], argv[3] ?? ""];
+  // `hc send --force <address>` types into a terminal blocked on a question prompt (the prompt's own answer).
+  const [verb, target] = [argv[2], (argv[2] === "send" && argv[3] === "--force" ? argv[4] : argv[3]) ?? ""];
   if (verb === "server") return w.instance === undefined ? fail("no core") : ok({ core: { id: w.instance }, pid: 7 });
   if (verb === "ls") return ok({ terminals: w.panes.map((p) => ({ address: addressOf(p.pane_id), state: "live" })) });
   if (verb === "get") { const t = terminal(w, target); return t ? ok(t) : fail("not found"); }

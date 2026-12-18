@@ -125,6 +125,10 @@ export const runnerEffects = (deps: {
     ...(command.body.rpcOnly ? { rpcOnly: true } : {}),
     messageId: sendMessageId(command.body.cmdId),
   }),
+  "lane.answer": async (command) => deps.lanes.answer(command.body.key, {
+    ...(command.body.question !== undefined ? { question: command.body.question } : {}),
+    ...(command.body.option !== undefined ? { option: command.body.option } : {}), ...(command.body.text !== undefined ? { text: command.body.text } : {}),
+  }),
   "lane.pause": async (command) => deps.lanes.pause(command.body.key, command.body.step),
   "lane.resume": async (command) => deps.lanes.resume(command.body.key, command.body.cmdId),
   "lane.notify": async (command) => deps.lanes.notify(command.body),

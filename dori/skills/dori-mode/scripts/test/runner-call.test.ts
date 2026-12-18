@@ -13,7 +13,10 @@ const fakeTimers = () => {
   return { api, timers, fire: (i = 0) => { const t = timers.filter((x) => x.live)[i]!; t.live = false; t.fn(); } };
 };
 
-const setup = (over: { connected?: boolean; proto?: number; lowRefusal?: Error; attemptFailure?: Error; conversation?: boolean; stream?: boolean; toolStatus?: boolean; toolTitle?: boolean; toolProgress?: boolean } = {}) => {
+const setup = (over: {
+  connected?: boolean; proto?: number; lowRefusal?: Error; attemptFailure?: Error; conversation?: boolean; stream?: boolean; toolStatus?: boolean; toolTitle?: boolean;
+  toolProgress?: boolean; promptAnswer?: boolean;
+} = {}) => {
   const sent: { label: string; type: string; body: Record<string, unknown> }[] = [];
   const controls: { label: string; type: string; body: Record<string, unknown> }[] = [];
   const logs: string[] = [];
@@ -30,6 +33,7 @@ const setup = (over: { connected?: boolean; proto?: number; lowRefusal?: Error; 
       laneConversationToolStatusSupported: () => over.toolStatus ?? false,
       laneConversationToolTitleSupported: () => over.toolTitle ?? false,
       laneConversationToolProgressSupported: () => over.toolProgress ?? false,
+      lanePromptAnswerSupported: () => over.promptAnswer ?? false,
     },
     proto: () => "proto" in over ? over.proto : MIN_PROTO,
     now: () => 1000,
@@ -193,6 +197,16 @@ test("a q.lane.conversation is refused as outdated before a send or timer unless
   const current = setup({ conversation: true });
   void current.calls.query("box", "q.lane.conversation", { key: "a" });
   expect(current.controls.map((c) => c.type)).toEqual(["q.lane.conversation"]);
+});
+
+test("a lane.answer is refused as outdated before a send or timer unless the live connection announced the feature", async () => {
+  const old = setup({ promptAnswer: false });
+  await expect(old.calls.call("box", "lane.answer", { key: "a", option: 0 })).rejects.toMatchObject({ why: "outdated" });
+  expect([old.sent.length, old.t.timers.length, old.calls.pending()]).toEqual([0, 0, 0]);
+  expect(old.calls.lanePromptAnswerSupported("box")).toBe(false);
+  const current = setup({ promptAnswer: true });
+  void current.calls.call("box", "lane.answer", { key: "a", question: "k", option: 0 });
+  expect(current.sent.map((s) => s.type)).toEqual(["lane.answer"]);
 });
 
 test("a q.lane.conversation carries after, with the held deadline, only to a connection that announced the stream", () => {

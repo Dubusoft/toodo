@@ -14,6 +14,7 @@ import { checkCommand, rejectionText, type RunnerPolicy } from "./policy.ts";
 import {
   decodeFrame, encodeFrame, LABEL_PATTERN, LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_STREAM_FEATURE,
   LANE_CONVERSATION_TOOL_STATUS_FEATURE, LANE_CONVERSATION_TOOL_TITLE_FEATURE, LANE_CONVERSATION_TOOL_PROGRESS_FEATURE,
+  LANE_PROMPT_ANSWER_FEATURE,
   MAX_FRAME_BYTES, ProtocolError, supervisorCommand, supervisorControl,
   type AnyRunnerEvent, type AnySupervisorCommand, type ClosedLaneBody, type CommandResults, type Frame, type FrameHead, type InventoryLane, type JsonValue, type LaneStatus,
   type QueryBodies, type QueryType, type RejectCode, type RunnerControl, type RunnerEventBodies, type SupervisorCommandBodies,
@@ -216,6 +217,8 @@ export type RunnerAccept = (() => void) & {
   laneConversationToolTitleSupported(label: string): boolean;
   /** Whether this connection gives running tool calls their output so far when asked (`toolProgress`). */
   laneConversationToolProgressSupported(label: string): boolean;
+  /** Whether this connection answers a lane's on-screen prompt (`lane.answer`). */
+  lanePromptAnswerSupported(label: string): boolean;
 };
 
 type Connection = {
@@ -490,6 +493,7 @@ export const acceptRunners = (hub: RunnerHub, listeners: Listener | readonly Lis
     laneConversationToolStatusSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_TOOL_STATUS_FEATURE),
     laneConversationToolTitleSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_TOOL_TITLE_FEATURE),
     laneConversationToolProgressSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_TOOL_PROGRESS_FEATURE),
+    lanePromptAnswerSupported: (name: string): boolean => announced(name, LANE_PROMPT_ANSWER_FEATURE),
     command<T extends SupervisorCommandType>(name: string, type: T, body: SupervisorCommandBodies[T]): number | undefined {
       if (type === "lane.start" || type === "lane.recover") {
         checkFileCapability(name, type);

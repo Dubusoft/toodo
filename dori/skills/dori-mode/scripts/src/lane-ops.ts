@@ -162,6 +162,13 @@ export type LaneOps = {
   readonly omoConfigSet: (machine: string, body: Omit<SupervisorCommandBodies["omo.config.set"], "cmdId">) => Promise<CommandResults["omo.config.set"]>;
   /** Never throws: an unreachable runner and a failed result are "failed" (logged once per lane per minute); a timed-out or ambiguous result is "unconfirmed". */
   readonly send: (lane: LaneRef, text: string, opts?: SendOptions) => Promise<Delivery>;
+  /**
+   * Answers the prompt the lane's screen shows (`lane.answer`) with `answer`'s option (0-based) or own text, only
+   * while the screen shows the prompt `answer.question` names (any prompt when absent). Throws RUNNER_OUTDATED when
+   * the runner is connected but did not announce LANE_PROMPT_ANSWER_FEATURE, RUNNER_UNAVAILABLE when it is not
+   * connected, and like `start` otherwise; a refusal is the result's outcome.
+   */
+  readonly answer: (lane: LaneRef, answer: LaneAnswerInput) => Promise<CommandResults["lane.answer"]>;
   readonly pause: (lane: LaneRef, step?: "goal" | "stop" | "both") => Promise<CommandResults["lane.pause"]>;
   readonly resume: (lane: LaneRef) => Promise<CommandResults["lane.resume"]>;
   /** Throws LaneOpsError LANE_OP_FAILED with the runner's detail (RUNNER_CMD_REJECTED cwd-outside-roots, RUNNER_LANE_TARGET_BUSY, ...). */
@@ -184,6 +191,9 @@ export type LaneOps = {
   /** Whether that machine's runner is connected now with LANE_ANSWER_FEATURE in its hello; false when that cannot be known. */
   readonly laneAnswerSupported: (machine?: string) => Promise<boolean>;
 };
+
+/** What `LaneOps.answer` sends: the prompt's key (optional) and exactly one of an option and a text. */
+export type LaneAnswerInput = { readonly question?: string } & ({ readonly option: number } | { readonly text: string });
 
 /** The runner profiles `lane.start` names (the runner holds the argv): `sandboxed` wraps `default` in the lane sandbox. */
 const AGENT_PROFILE = "default";
@@ -289,6 +299,7 @@ export const RESULT_GUARDS: { readonly [T in DurableCommandType]: (v: unknown) =
   "lane.resume": (v) => isObj(v) && GOALS(v.goal),
   "lane.recover": (v) => isObj(v) && isStr(v.pane) && isStr(v.tab) && isBool(v.relaunched) && isBool(v.resumed) && (v.startup === undefined || isStartup(v.startup)) && optStr(v.model),
   "lane.send": (v) => isObj(v) && DELIVERIES(v.delivery) && optStr(v.refusal),
+  "lane.answer": (v) => isObj(v) && isStr(v.outcome) && ["answered", "stale", "invalid", "failed"].includes(v.outcome) && optStr(v.detail),
   "lane.notify": (v) => v === undefined || isObj(v),
   "lane.attach": (v) => isObj(v) && isStr(v.dir),
   "lane.git": (v) => isObj(v) && isNum(v.code) && isStr(v.out) && isStr(v.err),
@@ -495,6 +506,19 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
         if (asUnavailable(e)?.why === "timeout") return "unconfirmed";
         return sendFailed(lane.key, label, toOpsError(e, label).message, opts.onFailed);
       }
+    },
+    answer: async (lane, answer) => {
+      const label = runnerOf(lane);
+      let supported: boolean;
+      try { supported = (await call.lanePromptAnswerSupported?.(label)) ?? false; } catch { supported = false; }
+      if (!supported) {
+        if (!call.connected(label)) throw new LaneOpsError("RUNNER_UNAVAILABLE", label, "the runner is not connected");
+        throw new LaneOpsError("RUNNER_OUTDATED", label, "the runner does not announce lane-prompt-answer-v1");
+      }
+      return effect(label, "lane.answer", {
+        key: lane.key, ...(answer.question !== undefined ? { question: answer.question } : {}),
+        ...("option" in answer ? { option: answer.option } : { text: answer.text }),
+      });
     },
     pause: (lane, step) => effect(runnerOf(lane), "lane.pause", { key: lane.key, ...(step ? { step } : {}) }),
     resume: (lane) => effect(runnerOf(lane), "lane.resume", { key: lane.key }),

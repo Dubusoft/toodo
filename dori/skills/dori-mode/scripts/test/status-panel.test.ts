@@ -7,6 +7,7 @@ import type { SupervisorDagRun, SupervisorStatusSnapshot } from "../../../../../
 import { quotaReportText, type UsageLookup } from "../src/claude-quota.ts";
 import { collectPanel, STATUS_PANEL_IDLE_MS, STATUS_PANEL_WATCHED_MS, type StatusPanelDeps, statusPanelPass } from "../src/status-panel.ts";
 import { kindStatusText } from "../src/owner-post.ts";
+import { questionKey, screenQuestion } from "../src/ask-user.ts";
 import { type Status, statusPages } from "../src/status.ts";
 
 const AT = Date.parse("2026-10-21T00:53:36.000Z");
@@ -180,6 +181,18 @@ test("a successful screen read overrides the runner's asking state in either dir
   // Without a runner observation or a screen read, asking is absent.
   const unwatched = await collectPanel(deps({ screen: async () => ({ text: question }) }), false);
   expect(unwatched.lanes.some((lane) => "asking" in lane)).toBe(false);
+});
+
+test("an asking lane carries its prompt, keyed as the runner checks an answer and with its secrets redacted", async () => {
+  const secret = `sk-${"a".repeat(24)}`;
+  const prompt = `? Question pending (1 unanswered) · 30m\n Deploy - use ${secret} to deploy?\n [ staging ]  [ production ]  [ own answer… ]`;
+  const snapshot = await collectPanel(deps({ screen: async (key) => ({ text: key === "ap-1-1" ? prompt : "❯ " }) }), true);
+  const q = screenQuestion(prompt);
+  expect(snapshot.lanes[0]!.question).toEqual({
+    key: q ? questionKey(q) : "", header: "Deploy", text: expect.not.stringContaining(secret), options: ["staging", "production"], ownAnswer: true, pending: 1,
+  });
+  expect(snapshot.lanes[0]!.question?.text).toStartWith("use ");
+  expect("question" in snapshot.lanes[1]!).toBe(false);
 });
 
 test("only a lane with an owner/name repo links its pull request", async () => {

@@ -84,10 +84,16 @@ export const LANE_CONVERSATION_TOOL_TITLE_FEATURE = "lane-conversation-tool-titl
 export const LANE_CONVERSATION_TOOL_PROGRESS_FEATURE = "lane-conversation-tool-progress-v1";
 /** The runner clears published questions when the supervisor opts in through `hello.ok`. */
 export const LANE_ASKING_FEATURE = "lane-asking-v1";
+/**
+ * The hello feature of a runner that takes `lane.answer`: it answers the question or approval prompt a lane's screen
+ * shows with the prompt's keys. A feature rather than a proto bump; the supervisor sends the command only to a live
+ * connection that announced it, since an older runner refuses it `RUNNER_CMD_REJECTED unknown-type`.
+ */
+export const LANE_PROMPT_ANSWER_FEATURE = "lane-prompt-answer-v1";
 /** The features this runner build announces in its hello. */
 export const RUNNER_FEATURES: readonly string[] = [
   LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_STREAM_FEATURE, LANE_CONVERSATION_TOOL_STATUS_FEATURE,
-  LANE_CONVERSATION_TOOL_TITLE_FEATURE, LANE_CONVERSATION_TOOL_PROGRESS_FEATURE, LANE_ASKING_FEATURE,
+  LANE_CONVERSATION_TOOL_TITLE_FEATURE, LANE_CONVERSATION_TOOL_PROGRESS_FEATURE, LANE_ASKING_FEATURE, LANE_PROMPT_ANSWER_FEATURE,
 ];
 /** The first protocol version with the secret frames (`secret.get`, `secret.value`, `secret.run`, `secret.run.result`). */
 export const SECRET_PROTO = 6;
@@ -271,6 +277,13 @@ export type CommandResults = {
   /** `model`: as for lane.start, sent only with a relaunch. */
   readonly "lane.recover": { readonly pane: string; readonly tab: string; readonly relaunched: boolean; readonly resumed: boolean; readonly startup?: StartupVerdict; readonly model?: string };
   readonly "lane.send": { readonly delivery: "delivered" | "unconfirmed" | "failed" | "sent"; readonly refusal?: string };
+  /**
+   * `answered`: the keys were pressed and the prompt left the screen. `stale`: the screen shows no prompt, or another
+   * one than `question` names, so nothing was pressed. `invalid`: the prompt cannot take the answer (an option it does
+   * not list or has no key for, a text where it takes none), or the lane is web-manual. `failed`: the keys were
+   * refused, or the prompt still shows after them. `detail` says why for every outcome but `answered`.
+   */
+  readonly "lane.answer": { readonly outcome: "answered" | "stale" | "invalid" | "failed"; readonly detail?: string };
   /** `dir`: the added group's path as the lane sees it. */
   readonly "lane.attach": { readonly dir: string };
   readonly "lane.notify": Record<never, never>;
@@ -627,6 +640,13 @@ const COMMAND_SCHEMAS = {
     key: req("string"), text: req("string"), verify: req("bool"), mode: opt({ enum: ["verified", "guarded"] }), refuseWhileAsking: opt("bool"),
     rpcOnly: opt("bool"),
   }),
+  /**
+   * Only to a runner whose live hello announced LANE_PROMPT_ANSWER_FEATURE: answer the prompt lane `key`'s screen shows
+   * with exactly one of `option` (0-based) or `text` (its own answer). `question` is the prompt's key (ask-user.ts
+   * `questionKey`); the runner reads the screen again and presses nothing unless the prompt there has that key. Absent
+   * (the lead's `dori lane answer` without `--question`): whatever prompt shows now.
+   */
+  "lane.answer": cmd({ key: req("string"), question: opt("string"), option: opt("int"), text: opt("string") }),
   /** Since proto 3: the lane's status as the supervisor holds it, answered to the lane's `dori lane status`. */
   "lane.notify": cmd({
     key: req("string"), status: req("string"),

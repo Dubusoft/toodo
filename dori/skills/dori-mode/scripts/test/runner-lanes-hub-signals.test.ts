@@ -281,8 +281,8 @@ test("P2: the owner's lane.asking raises urgent LANE_ASKING, as a local lane's q
   // What the runner actually sends (lanes.ts): its own askingLine, which keeps one prefix, not two.
   await acceptLaneEvent(t.hub, "worker-a", t.event("lane.asking", { key: "lane-a", text: askingLine("lane-a", { question: "Pick a region", options: ["seoul", "tokyo"], pending: 1 }) }));
   expect(t.emitted).toEqual([
-    ["runner-lane-asking:worker-a:1", "LANE_ASKING lane-a waits on an on-screen question, not dori report: Proceed with the migration? [y/n]"],
-    ["runner-lane-asking:worker-a:2", "LANE_ASKING lane-a waits on an on-screen question, not dori report: Pick a region | options: seoul / tokyo"],
+    ["runner-lane-asking:worker-a:1", "LANE_ASKING lane-a waits on an on-screen question, not dori report: Proceed with the migration? [y/n] | answer: dori lane answer lane-a --option N (from 1) or --text TEXT"],
+    ["runner-lane-asking:worker-a:2", "LANE_ASKING lane-a waits on an on-screen question, not dori report: Pick a region | options: seoul / tokyo | answer: dori lane answer lane-a --option N (from 1) or --text TEXT"],
   ]);
   expect(eventClass(t.emitted[0]?.[1] ?? "")).toBe("lead-urgent");
 });

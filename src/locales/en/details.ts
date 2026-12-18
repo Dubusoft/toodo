@@ -259,6 +259,20 @@ export const details = {
       sendTakeover: "Not sent: you control this lane's terminal. Release control, then send the message again.",
       askingHint: "The lane is waiting on a question or approval prompt. Answer it in the Terminal tab.",
       openTerminal: "Open terminal",
+      // The question or approval prompt the lane waits on, as a card in the composer's place that the owner answers.
+      questionLabel: "The lane's question",
+      // The card's title when the prompt has no header of its own.
+      questionTitle: "Waiting for your answer",
+      // A prompt that asks several questions in turn; the card shows the one on screen.
+      questionCount: (count: number) => `One of ${count} questions`,
+      ownAnswer: "Your own answer",
+      ownAnswerPlaceholder: "Type your own answer",
+      answer: "Answer",
+      answered: "Answered. Waiting for the lane to continue…",
+      answerStale: "The question on the lane's screen changed, so nothing was answered. Waiting for the next one…",
+      answerTakeover: "Not answered: you control this lane's terminal. Answer there, or release control and try again.",
+      answerUnsupported: "This lane's runner cannot answer questions from here yet. Answer in the terminal.",
+      answerFailed: (reason: string) => `Could not answer the question: ${reason}`,
       // The lane's to-do list, as its agent's omo `todo` tool last showed it, pinned under the conversation.
       todos: "To-dos",
       todosLabel: "The lane's to-do list",

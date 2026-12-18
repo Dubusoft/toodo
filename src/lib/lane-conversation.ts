@@ -113,3 +113,33 @@ export type LaneSendRequest = { readonly laneKey: string; readonly text: string 
 export type LaneSendReply =
   | { readonly ok: true; readonly delivery: "delivered" | "unconfirmed" }
   | { readonly ok: false; readonly code: "asking" | "takeover" | "not-found" | "unavailable" | "invalid"; readonly error: string };
+
+// The owner's answer to the question or approval prompt a lane's screen shows (`SupervisorLane.question`):
+// `POST /api/supervisor/lanes/<key>/answer` with the JSON body `{ question, option }` or `{ question, text }`. The core
+// hands it to the host, the host to the supervisor Worker, which answers it as `dori lane answer` does: the lane's runner
+// reads the lane's screen again, and only while it still shows the prompt `question` names does it pick the option (or
+// type the text as the prompt's own answer) with the prompt's keys. omo offers no structured answer for these prompts: its
+// terminal control endpoint lists no select or confirm dialog and refuses answers to a blocking question.
+
+/** The route of the owner's answers to lane `key`'s on-screen prompt. */
+export const laneAnswerPath = (key: string): string => `/api/supervisor/lanes/${encodeURIComponent(key)}/answer`;
+
+/**
+ * `question` is the prompt's `SupervisorLaneQuestion.key`. Exactly one of `option` (a 0-based index into its `options`)
+ * and `text` (an answer of the owner's own words, only where the prompt takes one: `ownAnswer`), at most
+ * LANE_SEND_TEXT_MAX characters after trimming its ends.
+ */
+export type LaneAnswerRequest =
+  | { readonly laneKey: string; readonly question: string; readonly option: number }
+  | { readonly laneKey: string; readonly question: string; readonly text: string };
+
+/**
+ * The Worker's answer. `answered`: the keys were pressed and the prompt left the screen. `stale`: the lane no longer
+ * shows that prompt (it was answered, or another one shows), so nothing was pressed. `takeover`: the owner holds the
+ * lane's web terminal. `not-found`: no open lane has the key. `unsupported`: the lane's runner cannot answer prompts (an
+ * older runner). `unavailable`: the keys could not be pressed, or the prompt still shows after them. `invalid`: the request
+ * was no answer to send (an option the prompt does not list, a text it does not take).
+ */
+export type LaneAnswerReply =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly code: "stale" | "takeover" | "not-found" | "unsupported" | "unavailable" | "invalid"; readonly error: string };
