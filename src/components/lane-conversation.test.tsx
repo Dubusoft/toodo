@@ -1535,6 +1535,8 @@ describe("LaneConversation with the task's thread", () => {
     });
     const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
     expect(await within(conversation).findByText(/Which branch should the release come from\?/)).toBeVisible();
+    expect(within(conversation).getByText(en.chat.laneRequest)).toBeVisible();
+    expect(within(conversation).queryByText(en.chat.laneDecision)).toBeNull();
     const field = await within(conversation).findByRole("textbox", { name: t.decisionAnswer("d479") });
     fireEvent.change(field, { target: { value: "Release from main" } });
     fireEvent.click(within(field.closest("form")!).getByRole("button", { name: t.answer }));
