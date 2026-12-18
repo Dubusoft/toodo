@@ -124,6 +124,8 @@ export type SupervisorLane = {
   readonly model: string | null;
   /** Minutes since the lane opened. */
   readonly ageMin: number;
+  /** Epoch milliseconds the lane closed at: set on the lanes of `recentClosed`, absent on open ones. */
+  readonly closedAt?: number;
   /** The lane's last progress line. */
   readonly progress: string | null;
   /**
@@ -253,9 +255,20 @@ export type SupervisorStatusSnapshot = {
     | { readonly error: string }
     | null;
   readonly lanes: readonly SupervisorLane[];
+  /**
+   * The lanes that closed last, outside `lanes`: at most SUPERVISOR_RECENT_CLOSED_MAX archived lanes, the latest closed
+   * first, each with its public report alone (no progress, screen or dag). Absent from an older supervisor.
+   */
+  readonly recentClosed?: readonly SupervisorClosedLane[];
   /** Absent from an older supervisor. */
   readonly machines?: readonly SupervisorMachine[];
 };
+
+/** A lane of `recentClosed`: closed, with the time it closed at. */
+export type SupervisorClosedLane = SupervisorLane & { readonly status: "closed"; readonly closedAt: number };
+
+/** The most lanes a snapshot's `recentClosed` holds. */
+export const SUPERVISOR_RECENT_CLOSED_MAX = 30;
 
 /** The core's answer to a push, and to `GET /mcp/supervisor-status`: how many panels are open. */
 export type SupervisorStatusWatchers = { readonly watchers: number };

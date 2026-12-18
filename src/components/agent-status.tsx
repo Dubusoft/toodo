@@ -51,9 +51,15 @@ function byReport(a: SupervisorLane, b: SupervisorLane): number {
   return (b.report?.at ?? -Infinity) - (a.report?.at ?? -Infinity) || a.key.localeCompare(b.key);
 }
 
+/** When a finished lane finished: the time it closed, else its latest report's, else never. */
+function finishedAt(lane: SupervisorLane): number {
+  return lane.closedAt ?? lane.report?.at ?? -Infinity;
+}
+
 /**
  * The snapshot's open lanes, the most urgent first (see `LaneStanding`), each standing the latest
- * report first; and its finished lanes (verified done or closed), the latest report first.
+ * report first; and its finished lanes, the latest finished first (see `finishedAt`): its listed lanes
+ * that are verified done or closed, and the archived lanes of `recentClosed` not listed among them.
  */
 export function agentLanes(
   snapshot: SupervisorStatusSnapshot,
@@ -64,7 +70,12 @@ export function agentLanes(
     .filter((lane) => !finished(lane))
     .map((lane) => ({ lane, standing: standingOf(lane, awaiting) }))
     .sort((a, b) => standingRank[a.standing] - standingRank[b.standing] || byReport(a.lane, b.lane));
-  return { open, finished: snapshot.lanes.filter(finished).sort(byReport) };
+  const listed = new Set(snapshot.lanes.map((lane) => lane.key));
+  const closed = (snapshot.recentClosed ?? []).filter((lane) => !listed.has(lane.key));
+  const recent = [...snapshot.lanes.filter(finished), ...closed].sort(
+    (a, b) => finishedAt(b) - finishedAt(a) || a.key.localeCompare(b.key),
+  );
+  return { open, finished: recent };
 }
 
 function unreachable(machine: SupervisorMachine | undefined): machine is SupervisorMachine {
@@ -95,6 +106,8 @@ function LaneCard({
   const machineName = useMachineName();
   const title = task !== undefined ? `#${task.id} ${task.title}` : lane.task !== null ? `#${lane.task}` : lane.key;
   const report = laneLine(lane, m.app.machines.laneReport);
+  // A finished lane shows when it finished; an open one, when it last reported.
+  const at = standing === null ? finishedAt(lane) : (lane.report?.at ?? -Infinity);
   const chip =
     standing === "answer" ? (
       // Filled with a flag as the chat marks a decision, apart from the paler paused chip.
@@ -133,13 +146,9 @@ function LaneCard({
         </span>
         <span className="flex min-w-0 items-baseline gap-2 text-sm text-muted-foreground">
           <span className="line-clamp-2 min-w-0 flex-1 break-words-keep">{report ?? t.noReport}</span>
-          {lane.report !== undefined && (
-            <time
-              className="shrink-0 text-xs"
-              dateTime={new Date(lane.report.at).toISOString()}
-              title={formatFull(lane.report.at / 1000, locale)}
-            >
-              {formatWhen(lane.report.at / 1000, now / 1000, locale, m)}
+          {Number.isFinite(at) && (
+            <time className="shrink-0 text-xs" dateTime={new Date(at).toISOString()} title={formatFull(at / 1000, locale)}>
+              {formatWhen(at / 1000, now / 1000, locale, m)}
             </time>
           )}
         </span>
@@ -149,10 +158,11 @@ function LaneCard({
 }
 
 /**
- * The Agents page, shown while Dori is connected: who is working on what, one card per open lane,
- * the most urgent first, and the lanes that finished lately below them. It follows the Dori status
- * without `watch`, since it shows no lane screen or quota; its live screens are a button away. A
- * card selects its lane's task, whose details open over it, or opens a lane without a task alone.
+ * The Agents page, shown while Dori is connected: under one heading who is working on what, one card
+ * per open lane, the most urgent first, and under another the lanes that finished lately, each section
+ * there with its empty state while it has none. It follows the Dori status without `watch`, since it
+ * shows no lane screen or quota; its live screens are a button away. A card opens its lane as the
+ * navigation does (`onOpenLane`): its task's work area on the lane, or a lane without a task alone.
  */
 export function AgentStatus({
   selectedTask,
@@ -165,7 +175,8 @@ export function AgentStatus({
   /** The task whose details are open, owned by the caller so the address keeps it. */
   selectedTask: TaskId | null;
   onSelectTask: (id: TaskId | null) => void;
-  onOpenLane: (key: string) => void;
+  /** Opens a lane's conversation, open or closed, as a lane in the navigation does. */
+  onOpenLane: (lane: SupervisorLane) => void;
   onOpenChat: () => void;
   onShowTimeline: () => void;
   /** Opens the live screen of each working lane. */
@@ -179,7 +190,8 @@ export function AgentStatus({
   const workspaces = useWorkspaces();
   const lanes = snapshot === null ? null : agentLanes(snapshot, threads.data ?? []);
   // A lane's task, or the one a link opens, may be older than the loaded pages.
-  const tasks = useTasks([selectedTask, ...(snapshot?.lanes.map((lane) => lane.task as TaskId | null) ?? [])]);
+  const shownLanes = lanes === null ? [] : [...lanes.open.map(({ lane }) => lane), ...lanes.finished];
+  const tasks = useTasks([selectedTask, ...shownLanes.map((lane) => lane.task as TaskId | null)]);
   const context = taskContext(tasks.data, workspaces.data, m);
   const selected = selectedTask === null ? undefined : context.byId.get(selectedTask);
   const now = useNow();
@@ -195,7 +207,7 @@ export function AgentStatus({
         machine={snapshot?.machines?.find((machine) => machine.label === lane.machine)}
         now={now}
         muted={standing === null}
-        onOpen={() => (lane.task === null ? onOpenLane(lane.key) : onSelectTask(lane.task as TaskId))}
+        onOpen={() => onOpenLane(lane)}
       />
     );
   };
@@ -232,32 +244,43 @@ export function AgentStatus({
             {t.checking}
           </p>
         )
-      ) : empty ? (
-        <EmptyState
-          icon={<MessageCircle />}
-          title={t.emptyTitle}
-          hint={t.emptyHint}
-          action={
-            <div className="flex flex-wrap justify-center gap-2">
-              <Button variant="primary" className="max-md:min-h-11" label={t.giveWork} icon={<MessageCircle />} onClick={onOpenChat} />
-              {viewTimeline}
-            </div>
-          }
-        />
       ) : (
-        <ul aria-label={t.list} className="flex flex-col divide-y rounded-xl border bg-card shadow-xs">
-          {lanes.open.map(({ lane, standing }) => card(lane, standing))}
-        </ul>
-      )}
-      {lanes !== null && lanes.finished.length > 0 && (
-        <section aria-labelledby="agent-status-finished" className="flex flex-col gap-2">
-          <h3 id="agent-status-finished" className="text-sm font-medium text-muted-foreground">
-            {t.recentlyFinished}
-          </h3>
-          <ul aria-labelledby="agent-status-finished" className="flex flex-col divide-y rounded-xl border bg-card">
-            {lanes.finished.map((lane) => card(lane, null))}
-          </ul>
-        </section>
+        <>
+          <section aria-labelledby="agent-status-running" className="flex flex-col gap-2">
+            <h3 id="agent-status-running" className="text-sm font-medium text-muted-foreground">
+              {t.list}
+            </h3>
+            {empty ? (
+              <EmptyState
+                icon={<MessageCircle />}
+                title={t.emptyTitle}
+                hint={t.emptyHint}
+                action={
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <Button variant="primary" className="max-md:min-h-11" label={t.giveWork} icon={<MessageCircle />} onClick={onOpenChat} />
+                    {viewTimeline}
+                  </div>
+                }
+              />
+            ) : (
+              <ul aria-labelledby="agent-status-running" className="flex flex-col divide-y rounded-xl border bg-card shadow-xs">
+                {lanes.open.map(({ lane, standing }) => card(lane, standing))}
+              </ul>
+            )}
+          </section>
+          <section aria-labelledby="agent-status-finished" className="flex flex-col gap-2">
+            <h3 id="agent-status-finished" className="text-sm font-medium text-muted-foreground">
+              {t.recentlyFinished}
+            </h3>
+            {lanes.finished.length === 0 ? (
+              <p className="text-sm text-muted-foreground">{t.noRecent}</p>
+            ) : (
+              <ul aria-labelledby="agent-status-finished" className="flex flex-col divide-y rounded-xl border bg-card">
+                {lanes.finished.map((lane) => card(lane, null))}
+              </ul>
+            )}
+          </section>
+        </>
       )}
       {!empty && <div className="flex justify-center">{viewTimeline}</div>}
       {selected !== undefined && <TaskDetails task={selected} tasks={tasks.data ?? []} context={context} onSelect={onSelectTask} />}

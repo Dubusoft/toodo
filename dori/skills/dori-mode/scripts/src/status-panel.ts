@@ -17,9 +17,10 @@
 // or paused keeps its last graph (the screens stay working-only). So that a graph follows its lane within one pass, a
 // watched pass that is not otherwise due reads them again and pushes at once when any lane's runs differ from what the
 // last push carried (the runs alone: a rewrite with the same runs is no change).
-import type {
-  SupervisorLane, SupervisorLaneDag, SupervisorLaneQuestion, SupervisorMachine, SupervisorScreen, SupervisorStatusSnapshot, SupervisorStatusWatchers,
+import {
+  SUPERVISOR_RECENT_CLOSED_MAX, type SupervisorClosedLane, type SupervisorLane, type SupervisorLaneDag, SupervisorLaneQuestion, SupervisorMachine, SupervisorScreen, type SupervisorStatusSnapshot, type SupervisorStatusWatchers,
 } from "../../../../../src/lib/supervisor-status.ts";
+import { type Lane, type Registry, statusOf } from "./registry.ts";
 import { questionKey, screenQuestion } from "./ask-user.ts";
 import { redactSecrets } from "./redact.ts";
 import { quotaAccounts, quotaReportText, type UsageLookup } from "./claude-quota.ts";
@@ -67,6 +68,64 @@ export type StatusPanelDeps = {
 };
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** How often the recent-closed index reads the whole archive again, for a key closed again under the same name. */
+export const RECENT_CLOSED_REINDEX_MS = 10 * 60_000;
+/** The archived lanes read in a row while indexing before yielding to the loop: the registry reads are synchronous. */
+const RECENT_CLOSED_BATCH = 50;
+
+/**
+ * The panel's reader of the archived lanes that closed last (StatusDeps.recentClosed): at most
+ * SUPERVISOR_RECENT_CLOSED_MAX, the latest `closedAt` first (then by key), none of the open keys given. It keeps each
+ * archived key's close time, reading only the keys that joined the archive since the last call (and the whole archive
+ * again every RECENT_CLOSED_REINDEX_MS), then reads the chosen lanes afresh. A record that is missing, unreadable, open
+ * again, or without a valid close time is left out alone; a failed read is logged once, when it is indexed.
+ */
+export const recentClosedReader = (
+  registry: Pick<Registry, "archivedKeys" | "read">,
+  now: () => number,
+  log: (line: string) => void = (line) => { console.error(line); },
+): ((open: ReadonlySet<string>) => Promise<Lane[]>) => {
+  // Each archived key's close time in epoch milliseconds, NaN when its record gives none.
+  const closedAt = new Map<string, number>();
+  let indexedAt = Number.NEGATIVE_INFINITY;
+  const closeTime = (lane: Lane | null): number =>
+    lane && statusOf(lane) === "closed" && lane.closedAt ? Date.parse(lane.closedAt) : Number.NaN;
+  const read = async (key: string, quiet: boolean): Promise<Lane | null> => {
+    try { return await registry.read(key); } catch (e) {
+      if (!quiet) log(`STATUS_PANEL_ARCHIVE_READ_FAILED ${key}: ${message(e)}`);
+      return null;
+    }
+  };
+  return async (open) => {
+    if (now() - indexedAt >= RECENT_CLOSED_REINDEX_MS) {
+      closedAt.clear();
+      indexedAt = now();
+    }
+    const keys = registry.archivedKeys();
+    const listed = new Set(keys);
+    for (const key of closedAt.keys()) if (!listed.has(key)) closedAt.delete(key);
+    let indexed = 0;
+    for (const key of keys) {
+      if (closedAt.has(key)) continue;
+      closedAt.set(key, closeTime(await read(key, false)));
+      if (++indexed % RECENT_CLOSED_BATCH === 0) await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    const latest = [...closedAt.entries()]
+      .filter(([key, at]) => !Number.isNaN(at) && !open.has(key))
+      .sort(([a, x], [b, y]) => y - x || a.localeCompare(b))
+      .slice(0, SUPERVISOR_RECENT_CLOSED_MAX);
+    const lanes = await Promise.all(latest.map(([key]) => read(key, true)));
+    return lanes
+      .flatMap((lane) => {
+        const at = closeTime(lane);
+        if (lane) closedAt.set(lane.key, at);
+        return lane && !Number.isNaN(at) ? [{ lane, at }] : [];
+      })
+      .sort((a, b) => b.at - a.at || a.lane.key.localeCompare(b.lane.key))
+      .map(({ lane }) => lane);
+  };
+};
 
 /** A lane's dag as the snapshot carries it: null when it has none, the error when the read failed. */
 const readDag = (dag: NonNullable<StatusPanelDeps["dag"]>, key: string): Promise<NonNullable<SupervisorLane["dag"]> | null> =>
@@ -168,7 +227,20 @@ export const collectPanel = async (deps: StatusPanelDeps, watched: boolean): Pro
       ...(deps.dag ? { dag } : {}),
     };
   }));
-  return { at, status: statusPages(status), quota: await quota, lanes: await lanes, machines: (status.runners ?? []).map(panelMachine) };
+  // A closed lane carries no screen, dag, or words of its own: its public report and the time it closed.
+  const recentClosed = status.recentClosed?.flatMap((lane): SupervisorClosedLane[] => {
+    const closedAt = Date.parse(lane.closedAt);
+    if (Number.isNaN(closedAt)) return [];
+    return [{
+      key: lane.key, status: "closed", task: lane.task ?? null, machine: lane.machine ?? "local", model: lane.model ?? null,
+      ageMin: lane.ageMin, closedAt, progress: null, ...publicReport(lane, deps.language?.()), screen: null,
+    }];
+  });
+  return {
+    at, status: statusPages(status), quota: await quota, lanes: await lanes,
+    ...(recentClosed ? { recentClosed } : {}),
+    machines: (status.runners ?? []).map(panelMachine),
+  };
 };
 
 /** One status panel pass for the supervisor's task loop (supervise-loop.ts). */

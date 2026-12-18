@@ -69,6 +69,8 @@ export type Status = {
   readonly lanes: readonly StatusLane[];
   /** The open lanes that are not working (paused, claimed done, closed and not yet archived, ...): the Toodo panel lists them, the pages do not. */
   readonly otherLanes?: readonly (StatusLane & { readonly status: LaneStatus })[];
+  /** The archived lanes that closed last, the latest first, when StatusDeps.recentClosed asked for them: the panel's. */
+  readonly recentClosed?: readonly (StatusLane & { readonly closedAt: string })[];
   readonly waits: readonly { readonly key: string; readonly until: string; readonly deadline?: string; readonly note?: string; readonly machine?: string }[];
   readonly github: {
     readonly repos: readonly string[];
@@ -313,6 +315,11 @@ export type StatusDeps = {
   readonly registry: Registry;
   /** The runner directory whose health file tells the local runner child's state; without it no child state is shown. */
   readonly runnerDir?: string;
+  /**
+   * The archived lanes that closed last, none of the given open keys (status-panel.ts recentClosedReader): only the
+   * Toodo panel passes it; without it the status has no `recentClosed`.
+   */
+  readonly recentClosed?: (open: ReadonlySet<string>) => Promise<readonly Lane[]>;
 };
 
 const lastTokens = (file: string): number => {
@@ -425,6 +432,9 @@ export const collectStatus = async (d: StatusDeps): Promise<Status> => {
   });
   const lanes = open.filter((l) => statusOf(l) === "working").map(statusLane);
   const otherLanes = open.filter((l) => statusOf(l) !== "working").map((l) => ({ ...statusLane(l), status: statusOf(l) }));
+  const recentClosed = d.recentClosed
+    ? (await d.recentClosed(new Set(open.map((l) => l.key)))).flatMap((l) => (l.closedAt ? [{ ...statusLane(l), closedAt: l.closedAt }] : []))
+    : undefined;
   const ops = openOperations(d.config);
   let runners: RunnerView[];
   try {
@@ -446,6 +456,7 @@ export const collectStatus = async (d: StatusDeps): Promise<Status> => {
     autopilot: pause ? { paused: true, ...pause } : { paused: false },
     lanes,
     otherLanes,
+    ...(recentClosed ? { recentClosed } : {}),
     waits: readWaits(d.config.stateDir),
     github: {
       repos,

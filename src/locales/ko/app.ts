@@ -273,6 +273,7 @@ export const app: Partial<Messages["app"]> = {
     giveWork: "채팅에서 Dori에게 일 맡기기",
     viewTimeline: "타임라인 보기",
     recentlyFinished: "최근 끝난 작업",
+    noRecent: "최근 끝난 작업이 없습니다.",
     needsAnswerButton: (count) => `답변 필요: ${count}개`,
   },
   work: {

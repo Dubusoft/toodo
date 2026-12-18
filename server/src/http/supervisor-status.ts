@@ -5,6 +5,7 @@
 // out of `/api/events`, whose replay they would crowd out.
 
 import {
+  SUPERVISOR_RECENT_CLOSED_MAX,
   SUPERVISOR_STATUS_EVENT,
   type SupervisorLaneStatus,
   type SupervisorMachine,
@@ -149,6 +150,7 @@ const isLane = (value: unknown): boolean =>
   isText(value.machine) &&
   isNullableText(value.model) &&
   Number.isFinite(value.ageMin) &&
+  (value.closedAt === undefined || Number.isFinite(value.closedAt)) &&
   isNullableText(value.progress) &&
   isReport(value.report) &&
   isOptionalLink(value.prUrl) &&
@@ -156,6 +158,14 @@ const isLane = (value: unknown): boolean =>
   (value.takeover === undefined || value.takeover === true) &&
   isDag(value.dag) &&
   isScreen(value.screen);
+
+/** A lane of `recentClosed`: a lane that is closed, at a time a date can hold. */
+const isClosedLane = (value: unknown): boolean =>
+  isLane(value) &&
+  isObject(value) &&
+  value.status === "closed" &&
+  typeof value.closedAt === "number" &&
+  !Number.isNaN(new Date(value.closedAt).getTime());
 
 /** Whether a pushed body is a snapshot the panel can show. */
 export function isSnapshot(value: unknown): value is SupervisorStatusSnapshot {
@@ -167,6 +177,10 @@ export function isSnapshot(value: unknown): value is SupervisorStatusSnapshot {
     isQuota(value.quota) &&
     Array.isArray(value.lanes) &&
     value.lanes.every(isLane) &&
+    (value.recentClosed === undefined ||
+      (Array.isArray(value.recentClosed) &&
+        value.recentClosed.length <= SUPERVISOR_RECENT_CLOSED_MAX &&
+        value.recentClosed.every(isClosedLane))) &&
     (value.machines === undefined || (Array.isArray(value.machines) && value.machines.every(isMachine)))
   );
 }

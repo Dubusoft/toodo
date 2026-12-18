@@ -4,7 +4,7 @@ import { AgentStatus, agentLanes } from "@/components/agent-status";
 import { useDoriConnected } from "@/components/dori-config-panel";
 import type { ChatThread, Task, Workspace } from "@/lib/bindings";
 import { useChatThreads, useTasks, useWorkspaces } from "@/lib/queries";
-import type { SupervisorLane, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
+import type { SupervisorClosedLane, SupervisorLane, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 import { useSupervisorStatus } from "@/web/supervisor-status";
 
 vi.mock("@/web/supervisor-status", () => ({ useSupervisorStatus: vi.fn() }));
@@ -23,17 +23,22 @@ function lane(key: string, overrides: Partial<SupervisorLane> = {}): SupervisorL
   return { key, status: "working", task: null, machine: "local", model: null, ageMin: 5, progress: null, screen: null, ...overrides };
 }
 
-function snapshot(lanes: SupervisorLane[]): SupervisorStatusSnapshot {
+function snapshot(lanes: SupervisorLane[], recentClosed?: SupervisorClosedLane[]): SupervisorStatusSnapshot {
   return {
     at: Date.now(),
     status: [],
     quota: null,
     lanes,
+    ...(recentClosed === undefined ? {} : { recentClosed }),
     machines: [
       { label: "local", state: "connected", version: null, sample: null },
       { label: "mac-mini", name: "Studio", state: "offline", version: null, sample: null },
     ],
   };
+}
+
+function archived(key: string, closedAt: number, overrides: Partial<SupervisorLane> = {}): SupervisorClosedLane {
+  return { ...lane(key, overrides), status: "closed", closedAt };
 }
 
 function waitingThread(taskId: number): ChatThread {
@@ -113,6 +118,38 @@ describe("agentLanes", () => {
     ]);
     expect(lanes.finished.map((finished) => finished.key)).toEqual(["closed-prompt"]);
   });
+
+  it("adds the archived lanes not listed to the finished ones, the latest finished first: closed, else reported", () => {
+    const lanes = agentLanes(
+      snapshot(
+        [
+          lane("working"),
+          lane("verified", { status: "verified-done", report: { kind: "done", text: "", at: 250 } }),
+          lane("listed-closed", { status: "closed", closedAt: 400, report: { kind: "done", text: "", at: 50 } }),
+        ],
+        [
+          // Reported after another lane closed, but closed before it: the close time decides.
+          archived("archived-old", 100, { report: { kind: "done", text: "", at: 900 } }),
+          archived("archived-new", 300),
+          archived("archived-tie-b", 200),
+          archived("archived-tie-a", 200),
+          // Listed in the snapshot too: the listed lane wins.
+          archived("listed-closed", 1),
+        ],
+      ),
+      [],
+    );
+
+    expect(lanes.open.map(({ lane }) => lane.key)).toEqual(["working"]);
+    expect(lanes.finished.map((finished) => finished.key)).toEqual([
+      "listed-closed",
+      "archived-new",
+      "verified",
+      "archived-tie-a",
+      "archived-tie-b",
+      "archived-old",
+    ]);
+  });
 });
 
 describe("AgentStatus", () => {
@@ -151,9 +188,10 @@ describe("AgentStatus", () => {
     expect(solo).toHaveTextContent("No report yet");
 
     fireEvent.click(within(working).getByRole("button"));
-    expect(handlers.onSelectTask).toHaveBeenCalledWith(7);
+    expect(handlers.onOpenLane).toHaveBeenLastCalledWith(expect.objectContaining({ key: "ap-7-1", task: 7 }));
     fireEvent.click(within(solo).getByRole("button"));
-    expect(handlers.onOpenLane).toHaveBeenCalledWith("solo");
+    expect(handlers.onOpenLane).toHaveBeenLastCalledWith(expect.objectContaining({ key: "solo", task: null }));
+    expect(handlers.onSelectTask).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "View timeline" }));
     expect(handlers.onShowTimeline).toHaveBeenCalled();
   });
@@ -162,6 +200,7 @@ describe("AgentStatus", () => {
     const handlers = show({ snapshot: snapshot([lane("ap-7-1", { task: 7, status: "verified-done" })]) });
 
     expect(screen.getByText("No agent is working right now.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 3, name: "Agents at work" })).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: "Agents at work" })).not.toBeInTheDocument();
     const finished = screen.getByRole("list", { name: "Recently finished" });
     expect(finished).toHaveTextContent("#7 Add the agents page");
@@ -169,6 +208,34 @@ describe("AgentStatus", () => {
     expect(handlers.onOpenChat).toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "View timeline" }));
     expect(handlers.onShowTimeline).toHaveBeenCalled();
+  });
+
+  it("heads the running lanes above the finished ones, and says when none finished lately", () => {
+    show({ snapshot: snapshot([lane("ap-7-1", { task: 7 })]) });
+
+    const headings = screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent);
+    expect(headings).toEqual(["Agents at work", "Recently finished"]);
+    expect(screen.getByRole("list", { name: "Agents at work" })).toHaveTextContent("#7 Add the agents page");
+    expect(screen.queryByRole("list", { name: "Recently finished" })).not.toBeInTheDocument();
+    expect(screen.getByText("No recently finished lanes.")).toBeInTheDocument();
+  });
+
+  it("lists the archived lanes under the finished heading with the time they closed, and opens the one clicked", () => {
+    const closedAt = Date.now() - 3_600_000;
+    const handlers = show({
+      snapshot: snapshot([], [archived("ap-8-1", closedAt, { task: 8, report: { kind: "done", text: "", at: closedAt - 600_000 } })]),
+    });
+
+    expect(screen.getByText("No agent is working right now.")).toBeInTheDocument();
+    const [card] = within(screen.getByRole("list", { name: "Recently finished" })).getAllByRole("listitem");
+    expect(card).toHaveTextContent("#8 Fix login");
+    expect(card!.querySelector("time")).toHaveAttribute("dateTime", new Date(closedAt).toISOString());
+    // The archived lane's task may be older than the loaded pages, so it is fetched with the others.
+    expect(vi.mocked(useTasks).mock.lastCall?.[0]).toContain(8);
+
+    fireEvent.click(within(card!).getByRole("button"));
+    expect(handlers.onOpenLane).toHaveBeenCalledWith(expect.objectContaining({ key: "ap-8-1", status: "closed", task: 8 }));
+    expect(handlers.onSelectTask).not.toHaveBeenCalled();
   });
 
   it("shows why the status cannot be read", () => {

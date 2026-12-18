@@ -5,7 +5,11 @@ import { join } from "node:path";
 
 import type { SupervisorDagRun, SupervisorStatusSnapshot } from "../../../../../src/lib/supervisor-status.ts";
 import { quotaReportText, type UsageLookup } from "../src/claude-quota.ts";
-import { collectPanel, STATUS_PANEL_IDLE_MS, STATUS_PANEL_WATCHED_MS, type StatusPanelDeps, statusPanelPass } from "../src/status-panel.ts";
+import {
+  collectPanel, RECENT_CLOSED_REINDEX_MS, recentClosedReader, STATUS_PANEL_IDLE_MS, STATUS_PANEL_WATCHED_MS, type StatusPanelDeps,
+  statusPanelPass,
+} from "../src/status-panel.ts";
+import { Registry } from "../src/registry.ts";
 import { kindStatusText } from "../src/owner-post.ts";
 import { questionKey, screenQuestion } from "../src/ask-user.ts";
 import { type Status, statusPages } from "../src/status.ts";
@@ -132,6 +136,68 @@ test("a lane's latest report is sent as kind, fixed status text, and epoch milli
   ]);
   expect(snapshot.lanes.every((lane) => lane.progress === null)).toBe(true);
   expect("report" in snapshot.lanes[1]!).toBe(false);
+});
+
+test("the archived lanes the status names are sent closed, with their close time and public report alone, watched or not", async () => {
+  const closedAt = new Date(AT - 600_000).toISOString();
+  const report = { id: "ap-5-1:0:1", lane: "ap-5-1", generation: 0, seq: 1, kind: "done" as const, text: "synthetic lane words", at: AT - 700_000 };
+  const dagKeys: string[] = [];
+  const source = deps({
+    status: async () => ({
+      ...status,
+      recentClosed: [
+        { key: "ap-5-1", ageMin: 80, task: 5, machine: "mac-mini", model: "m/one", progress: "own words", repo: "o/r", pr: 3, report, closedAt },
+        { key: "bad-time", ageMin: 1, machine: "local", closedAt: "not a time" },
+      ],
+    }),
+    dag: async (key) => { dagKeys.push(key); return undefined; },
+    screen: async (key) => { if (key === "ap-5-1") throw new Error("an archived lane's screen was read"); return { text: "" }; },
+  });
+  const sent = {
+    key: "ap-5-1", status: "closed" as const, task: 5, machine: "mac-mini", model: "m/one", ageMin: 80, closedAt: AT - 600_000, progress: null,
+    report: { kind: "done", text: kindStatusText("done", undefined), at: AT - 700_000 }, screen: null,
+  };
+  expect((await collectPanel(source, true)).recentClosed).toEqual([sent]);
+  expect((await collectPanel(source, false)).recentClosed).toEqual([sent]);
+  expect(dagKeys).not.toContain("ap-5-1");
+  expect("recentClosed" in (await collectPanel(deps(), true))).toBe(false);
+});
+
+test("the recent-closed reader returns the archive's latest closed lanes, at most 30, none open, re-reading only new keys", async () => {
+  const registry = new Registry(mkdtempSync(join(tmpdir(), "status-panel-archive-")));
+  const closed = (key: string, at: number) =>
+    ({ key, title: "t", brief: "b", done: "d", thread: "discord:1/2", openedAt: new Date(AT - 3_600_000).toISOString(), closedAt: new Date(at).toISOString() }) as never;
+  for (let i = 0; i < 32; i++) await registry.write(closed(`old-${String(i).padStart(2, "0")}`, AT - 100_000 + i));
+  await registry.write(closed("tie-b", AT));
+  await registry.write(closed("tie-a", AT));
+  writeFileSync(join(registry.archiveDir, "corrupt.json"), "{");
+  const reads: string[] = [];
+  const logged: string[] = [];
+  let now = AT;
+  const read = recentClosedReader({ archivedKeys: () => registry.archivedKeys(), read: (key) => { reads.push(key); return registry.read(key); } },
+    () => now, (line) => { logged.push(line); });
+
+  const first = await read(new Set(["old-31"]));
+  expect(first.length).toBe(30);
+  expect(first.slice(0, 4).map((lane) => lane.key)).toEqual(["tie-a", "tie-b", "old-30", "old-29"]);
+  expect(first.map((lane) => lane.key)).not.toContain("old-31");
+  expect(logged).toEqual([expect.stringMatching(/^STATUS_PANEL_ARCHIVE_READ_FAILED corrupt: /)]);
+
+  // Reopened, a lane leaves the archive; a newly closed one joins it and is the only key indexed anew.
+  await registry.write({ ...(await registry.read("tie-a"))!, closedAt: undefined, status: "working" });
+  await registry.write(closed("newest", AT + 1));
+  reads.length = 0;
+  const second = await read(new Set());
+  expect(second.slice(0, 3).map((lane) => lane.key)).toEqual(["newest", "tie-b", "old-31"]);
+  expect(second.map((lane) => lane.key)).not.toContain("tie-a");
+  expect(reads.filter((key) => !second.some((lane) => lane.key === key))).toEqual([]);
+  expect(logged.length).toBe(1);
+
+  // After the reindex interval the whole archive is read again.
+  now += RECENT_CLOSED_REINDEX_MS;
+  reads.length = 0;
+  await read(new Set());
+  expect(new Set(reads).size).toBe(registry.archivedKeys().length);
 });
 
 test("a lane's public status wins over its last report row, and a report kind outside the four status kinds sends none", async () => {
