@@ -1,6 +1,7 @@
 import Foundation
 import QuickLook
 import Capacitor
+import UniformTypeIdentifiers
 
 /// Shows a file the web app fetched, such as an attachment, in Quick Look, whose share button saves or sends it. The
 /// web view downloads nothing by itself, and the app's files come over the relay rather than from a URL to open.
@@ -18,15 +19,17 @@ public class FilesPlugin: CAPPlugin, CAPBridgedPlugin, QLPreviewControllerDataSo
     private var shown: URL?
 
     /// Takes `{ name, type, data }` with `data` the file's bytes in base64, and resolves once the preview is up.
+    /// The type supplies an extension when the name has none, because Quick Look reads the format from the extension.
     @objc func open(_ call: CAPPluginCall) {
         guard let name = call.getString("name"), let data = call.getString("data"),
               let bytes = Data(base64Encoded: data) else {
             call.reject("name and base64 data are required")
             return
         }
+        let type = call.getString("type") ?? ""
         let url: URL
         do {
-            url = try Self.write(bytes, named: name)
+            url = try Self.write(bytes, named: name, type: type)
         } catch {
             call.reject("Could not save the file", nil, error)
             return
@@ -44,14 +47,19 @@ public class FilesPlugin: CAPPlugin, CAPBridgedPlugin, QLPreviewControllerDataSo
         }
     }
 
-    /// Writes the bytes under `name` in a fresh directory, after removing the files shown before.
-    private static func write(_ bytes: Data, named name: String) throws -> URL {
+    /// Writes the bytes under `name` in a fresh directory, adding a type-based extension when Quick Look needs one.
+    private static func write(_ bytes: Data, named name: String, type: String) throws -> URL {
         let files = FileManager.default
         try? files.removeItem(at: directory)
         try files.createDirectory(at: directory, withIntermediateDirectories: true)
         // The name comes from the server; only its last segment is used, so it stays inside the directory.
         var safe = name.replacingOccurrences(of: "/", with: "_")
         if safe.isEmpty || safe == "." || safe == ".." { safe = "file" }
+        let ext = (safe as NSString).pathExtension
+        if (ext.isEmpty || UTType(filenameExtension: ext).map({ $0.isDynamic }) ?? true),
+           let preferredExtension = UTType(mimeType: type)?.preferredFilenameExtension {
+            safe += "." + preferredExtension
+        }
         let url = directory.appendingPathComponent(safe)
         try bytes.write(to: url)
         return url
