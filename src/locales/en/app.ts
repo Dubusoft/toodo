@@ -124,6 +124,8 @@ export const app = {
     needsAnswer: "Needs answer",
     blocked: "Blocked",
     noReport: "No report yet",
+    /** What a finished lane's card says when it has no final result report, by how the lane finished. */
+    finishedLine: { closed: "Closed without a result report.", "verified-done": "Verified as done." },
     emptyTitle: "No agent is working right now.",
     emptyHint: "Give Dori work in the chat; its agents show here while they work on it.",
     giveWork: "Give Dori work in chat",

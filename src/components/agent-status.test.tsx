@@ -238,6 +238,29 @@ describe("AgentStatus", () => {
     expect(handlers.onSelectTask).not.toHaveBeenCalled();
   });
 
+  it("says a lane closed with a plain done report closed without a result, not that it waits for a check", () => {
+    show({ snapshot: snapshot([], [archived("ap-8-1", Date.now() - 60_000, { task: 8, report: { kind: "done", text: "", at: 1 } })]) });
+
+    const card = screen.getByRole("list", { name: "Recently finished" });
+    expect(card).toHaveTextContent("Closed without a result report.");
+    expect(card).not.toHaveTextContent("Waiting for completion check");
+  });
+
+  it("keeps the report line of a closed lane whose result reached a final stage", () => {
+    const report = { kind: "result", text: "", at: 1, state: { stage: "merged" } };
+    show({ snapshot: snapshot([], [archived("ap-8-1", Date.now() - 60_000, { task: 8, report })]) });
+
+    expect(screen.getByRole("list", { name: "Recently finished" })).toHaveTextContent("Merged.");
+  });
+
+  it("keeps the report line of an open lane that claimed to be done", () => {
+    show({ snapshot: snapshot([lane("ap-7-1", { task: 7, status: "done-claimed", report: { kind: "done", text: "", at: 1 } })]) });
+
+    const card = screen.getByRole("list", { name: "Agents at work" });
+    expect(card).toHaveTextContent("Waiting for completion check");
+    expect(card).not.toHaveTextContent("Closed without a result report.");
+  });
+
   it("shows why the status cannot be read", () => {
     show({ snapshot: null, error: "The stream ended." });
 
