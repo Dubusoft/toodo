@@ -8,6 +8,10 @@ import type { RevokeApple, User } from "./accounts.ts";
 import { equalDigest, hash } from "./crypto.ts";
 import { approve, deny, details, parseUserCode, poll, start } from "./devices.ts";
 import { downloads, downloadTarget } from "./downloads.ts";
+import { ackEvents, bindInstallation, expireGitHubEvents, pullEvents, receiveWebhook } from "./github.ts";
+import type { GitHubWebhookConfig } from "./github.ts";
+import { installationAccount, redeliverFailed } from "./github-app.ts";
+import type { GitHubAppConfig, Send } from "./github-app.ts";
 import { adminView, assign, checkMachine, handleName, Handles, machineHandle, owned, ownedMachine } from "./handles.ts";
 import { ApiError, bearer, body, emptyBody, json, ok, origin, text } from "./http.ts";
 import { begin, finish, providers, revokeApple } from "./oauth.ts";
@@ -15,7 +19,7 @@ import type { OAuthConfig } from "./oauth.ts";
 import { status, Store } from "./store.ts";
 import type { D1 } from "./store.ts";
 
-type Env = OAuthConfig & {
+type Env = OAuthConfig & GitHubWebhookConfig & GitHubAppConfig & {
   readonly DB: D1;
   readonly REMOTE_SUFFIX: string;
   readonly ADMIN_TOKEN?: string;
@@ -66,6 +70,40 @@ async function openHost(store: Store, handles: Handles, request: Request, env: E
     : host === null ? `${env.SERVICE_ORIGIN}/account/` : `${env.SERVICE_ORIGIN}/account/?error=machine`;
   const link = opened ?? await missing();
   return seeOther(link, await renew(store, request));
+}
+
+/**
+ * `GET /api/v1/github/setup`, the GitHub App's Setup URL: GitHub sends the browser here after an installation with an
+ * OAuth `code`. The installation is bound to the signed-in account only when that user can see it on GitHub, so one
+ * account cannot claim another's installation. A browser without a session signs in first; `setup_action=request`
+ * (an organization still has to approve) binds nothing. Every outcome is a redirect to the account page.
+ */
+async function githubSetup(store: Store, request: Request, env: Env, send: Send): Promise<Response> {
+  const query = new URL(request.url).searchParams;
+  let user: User;
+  try {
+    user = await session(store, request);
+  } catch (error) { // no-excuse-ok: catch (a browser without a session signs in first)
+    if (!(error instanceof ApiError && error.code === "unauthorized")) throw error;
+    return seeOther(`${env.SERVICE_ORIGIN}/account/?mode=signin`);
+  }
+  const back = async (result: string) => seeOther(`${env.SERVICE_ORIGIN}/account/?github=${result}`, await renew(store, request));
+  if (query.get("setup_action") === "request") return await back("requested");
+  const code = query.get("code");
+  const installation = Number(query.get("installation_id"));
+  if (!code || !Number.isSafeInteger(installation) || installation <= 0 || !env.GITHUB_CLIENT_ID || !env.GITHUB_CLIENT_SECRET) {
+    return await back("error");
+  }
+  let login: string | null;
+  try {
+    login = await installationAccount(env, send, code, installation);
+  } catch (error) { // no-excuse-ok: catch (GitHub failing ends the browser's setup on the account page)
+    if (!(error instanceof ApiError && error.code === "upstream")) throw error;
+    login = null;
+  }
+  if (login === null) return await back("error");
+  await bindInstallation(store, user.id, installation, login);
+  return await back("connected");
 }
 
 /**
@@ -126,6 +164,11 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
   readonly now?: () => number;
 } = {}) {
   return {
+    /** The Cron trigger: drops events past their retention, then asks GitHub to redeliver webhooks that failed. */
+    async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+      await expireGitHubEvents(new Store(env.DB, now));
+      await redeliverFailed(env, send, now() * 1000);
+    },
     async fetch(request: Request, env: Env): Promise<Response> {
       try {
         const path = new URL(request.url).pathname;
@@ -163,6 +206,15 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
             return await openHost(store, handles, request, env);
           case "POST /account/logout":
             return await accountLogout(store, request, env);
+          // GitHub's webhooks and the account's server reach these without a browser's Origin or session.
+          case "GET /github/setup":
+            return await githubSetup(store, request, env, send);
+          case "POST /github/webhook":
+            return await receiveWebhook(store, request, env);
+          case "GET /github/events":
+            return await pullEvents(store, request);
+          case "POST /github/events/ack":
+            return await ackEvents(store, request);
         }
 
         const auth = /^\/auth\/([^/]+)(\/callback)?$/.exec(route);

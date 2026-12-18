@@ -198,3 +198,13 @@ export type RemoteAccessView = RemoteAccessState & {
  * signs the machine out of the service. */
 export const REMOTE_OPS = ["connect", "disconnect", "forget"] as const;
 export type RemoteOp = (typeof REMOTE_OPS)[number];
+
+/** A GitHub App webhook as toodo.dev queues it for the account's server: a summary, never repository content. */
+export type GitHubEvent = {
+  readonly id: number; readonly deliveryId: string; readonly event: string; readonly action: string | null;
+  readonly repo: string | null; readonly number: number | null; readonly headSha: string | null;
+  readonly ref: string | null; readonly state: string | null; readonly merged: boolean | null;
+  readonly actor: string | null; readonly installationId: number; readonly receivedAt: number;
+};
+export type GitHubEventsReply = { readonly events: readonly GitHubEvent[]; readonly cursor: number };
+export type GitHubAckRequest = { readonly cursor: number };

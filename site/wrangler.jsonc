@@ -24,6 +24,8 @@
     }
   ],
   "workers_dev": false,
+  // Expires old GitHub events and asks GitHub to redeliver failed webhooks.
+  "triggers": { "crons": ["*/15 * * * *"] },
   "d1_databases": [{
     "binding": "DB",
     "database_name": "toodo-remote",
