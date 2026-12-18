@@ -14,6 +14,7 @@ import type { Runner } from "./run.ts";
 import { parseSignal, splitDone } from "./signals.ts";
 import { RETENTION, SQLITE_FILE, SqliteStore, StoreError } from "./store.ts";
 import { githubRepoFromRemote } from "./git-remote.ts";
+import type { GitHubSignal } from "../../../../../host/src/protocol.ts";
 
 export class GitHubError extends Error {}
 
@@ -69,6 +70,8 @@ type State = {
   readonly polledAt?: number;
 };
 type Targets = { numbers: Set<number>; branches: Set<string> };
+/** Per followed repo (lowercased), the PR numbers and branches the lanes name in it. */
+export type GitHubTargets = Map<string, Targets>;
 const EMPTY: State = { repos: {}, failures: {} };
 
 /** The response fields the poll reads. The cache keeps only these: a cached PR is a few hundred bytes, not tens of KB. */
@@ -105,7 +108,7 @@ const INTEGRATION_BRANCHES: ReadonlySet<string> = new Set(["main", "master", "de
  * whose runner could not answer is added to `unresolved`: its targets may be incomplete this time, which is not evidence
  * that it owns no PR.
  */
-export const githubTargets = async (lanes: readonly Lane[], ops: Pick<LaneOps, "inspect">, unresolved?: Set<string>): Promise<Map<string, Targets>> => {
+export const githubTargets = async (lanes: readonly Lane[], ops: Pick<LaneOps, "inspect">, unresolved?: Set<string>): Promise<GitHubTargets> => {
   const targets = new Map<string, Targets>();
   const target = (repo: string): Targets => {
     const key = repo.toLowerCase();
@@ -228,6 +231,102 @@ const retainHistory = (pulls: Record<string, Pull>, cache: Readonly<Record<strin
   return kept;
 };
 
+/** What inspecting one repo's PRs reads against: its requests, its committed snapshot, and the lanes' PRs in it. */
+type RepoScan = {
+  readonly api: Api; readonly repo: string; readonly old: RepoState | undefined; readonly lanes: Targets;
+  /** The authenticated login and the repo owner, whose own activity on a PR stays quiet. */
+  readonly self: string; readonly owner: string; readonly emit: Emit;
+};
+
+const scanOf = async (api: Api, repo: string, old: RepoState | undefined, lanes: Targets, emit: Emit): Promise<RepoScan> => ({
+  api, repo, old, lanes, emit, self: text(object((await api.get("user")).body).login).toLowerCase(), owner: repo.split("/")[0] ?? "",
+});
+
+/**
+ * One PR as the poll records it, emitting what changed against the committed snapshot. Without `listed` the PR is
+ * inspected: its detail, checks, reviews and comments are read. With `listed` (its row of the pull list) closed
+ * history is baselined from that row alone and keeps its recorded activity.
+ */
+const inspectPull = async (scan: RepoScan, number: number, listed?: Json): Promise<Pull> => {
+  const { api, repo, old, lanes, self, owner, emit } = scan;
+  const inspect = listed === undefined;
+  const prior = old?.pulls[number];
+  const path = `repos/${repo}/pulls/${number}`;
+  let detail = listed ?? object((await api.get(path)).body);
+  // A detail cached before the head repo was kept would answer 304 without it: read it once unconditionally.
+  if (inspect && !("repo" in object(detail.head))) {
+    delete api.cache[path];
+    detail = object((await api.get(path)).body);
+  }
+  const head = object(detail.head);
+  const headRepo = head.repo === null || head.repo === undefined ? "" : text(object(head.repo).full_name).toLowerCase();
+  const sha = text(head.sha);
+  const state = detail.merged_at ? "merged" : text(detail.state);
+  let checks: Pull["checks"] = prior?.checks ?? "none";
+  const activity: string[] = [];
+  const events: { kind: string; detail: string; identity: string }[] = [];
+  if (inspect) {
+    if (state === "open" || prior?.state === "open") {
+      const runs = await api.pages(`repos/${repo}/commits/${sha}/check-runs?per_page=100`, "check_runs");
+      const statuses = object((await api.get(`repos/${repo}/commits/${sha}/status?per_page=100`)).body);
+      checks = checkState(runs, statuses);
+    }
+    for (const [kind, endpoint] of [
+      ["review", `pulls/${number}/reviews`],
+      ["comment", `issues/${number}/comments`],
+      ["comment", `pulls/${number}/comments`],
+    ] as const) {
+      for (const entry of await api.pages(`repos/${repo}/${endpoint}?per_page=100`)) {
+        const item = object(entry);
+        const actor = object(item.user);
+        const login = text(actor.login).toLowerCase();
+        // Pending reviews are not published activity; bots and the authenticated owner's automation stay quiet.
+        if ((kind === "review" && !item.submitted_at) || actor.type === "Bot" || login.endsWith("[bot]") || login === self || login === owner) continue;
+        const id = `${endpoint}:${item.id}:${text(item.updated_at) || text(item.submitted_at)}:${text(item.state)}`;
+        activity.push(id);
+        const timestamp = text(item.updated_at) || text(item.submitted_at) || text(item.created_at);
+        // Closed history is hydrated only on change. Do not replay old comments
+        // when a previously closed PR receives its first newly observed reply.
+        const historical = prior?.state !== "open" && prior?.activity.length === 0 && timestamp <= prior.updated;
+        if (old && !historical && !prior?.activity.includes(id)) events.push({ kind, detail: `by=${login}`, identity: id });
+      }
+    }
+  } else activity.push(...(prior?.activity ?? []));
+  const current: Pull = {
+    number, state, sha, branch: text(head.ref), ...(headRepo ? { headRepo } : {}), updated: text(detail.updated_at),
+    url: text(detail.html_url), conflicting: detail.mergeable === false || detail.mergeable_state === "dirty", checks, activity,
+  };
+  const lane = sameRepoHead({ repo, headRepo: current.headRepo }) && (lanes.numbers.has(number) || lanes.branches.has(current.branch));
+  if (old && !prior) {
+    events.push({ kind: "opened", detail: `sha=${sha}`, identity: "opened" });
+    if (state === "merged" || state === "closed") events.push({ kind: state, detail: `sha=${sha}`, identity: `${state}:${current.updated}` });
+  }
+  if (prior) {
+    if (state !== prior.state && (state === "merged" || state === "closed")) events.push({ kind: state, detail: `sha=${sha}`, identity: `${state}:${current.updated}` });
+    if (current.conflicting && !prior.conflicting) events.push({ kind: "conflicting", detail: `sha=${sha}`, identity: `${sha}:${current.updated}:conflicting` });
+    if (checks !== prior.checks && (checks === "green" || checks === "failing")) events.push({ kind: checks === "green" ? "checks_green" : lane ? "checks_failing" : "checks_update", detail: `sha=${sha}`, identity: `${sha}:${checks}:${createHash("sha256").update(JSON.stringify(runsIdentity(api.cache, sha))).digest("hex").slice(0, 16)}` });
+    if (current.updated !== prior.updated || sha !== prior.sha) events.push({ kind: "updated", detail: `sha=${sha}`, identity: `${sha}:${current.updated}` });
+  }
+  for (const event of events) emit(`github:${repo}#${number}:${event.identity}`, `GH_PR ${repo}#${number} ${event.kind} ${event.detail} ${current.url}`);
+  return current;
+};
+
+/** Events whose number is a PR's even when the snapshot does not know it yet (a PR opened since the last poll). */
+const PULL_EVENT = /^(?:pull_request|check_run$|check_suite$|workflow_run$)/;
+
+/**
+ * The PR numbers a signal names in a repo's snapshot: its number when that is a PR, else the open PRs whose head is
+ * its commit, else the open PRs on its branch (a push moves the head, so the snapshot still has the old commit).
+ */
+export const signalPulls = (signal: GitHubSignal, pulls: Readonly<Record<string, Pick<Pull, "number" | "state" | "sha" | "branch">>>): readonly number[] => {
+  const { number } = signal;
+  if (number !== null && Number.isInteger(number) && number > 0 && (pulls[number] !== undefined || PULL_EVENT.test(signal.event))) return [number];
+  const open = Object.values(pulls).filter((pull) => pull.state === "open");
+  const atHead = signal.headSha ? open.filter((pull) => pull.sha === signal.headSha) : [];
+  const named = atHead.length > 0 ? atHead : signal.ref ? open.filter((pull) => pull.branch === signal.ref) : [];
+  return named.map((pull) => pull.number);
+};
+
 /**
  * A repo poll cut short (its time budget spent or a request failed): the responses read so far, the snapshot it built,
  * and the PRs it finished (their events already emitted). The next tick resumes from it, so a repo too slow for one
@@ -285,20 +384,29 @@ export class GitHubEvents {
     saveGithub(this.store.database, prev, next);
   }
 
-  async tick(deps: FlowDeps, emit: Emit): Promise<void> {
+  /** The repos the poll follows: those the lanes' PRs and branches name, and every machine repo. */
+  async targets(deps: FlowDeps): Promise<GitHubTargets> {
     const targets = await githubTargets(await deps.registry.open(), deps.ops);
     // Re-read on every tick: machine repos can change without restarting supervise.
     for (const repo of new Repos(this.stateDir).list()) if (!targets.has(repo)) targets.set(repo, { numbers: new Set(), branches: new Set() });
+    return targets;
+  }
+
+  /**
+   * The full poll: every PR and issue of each target repo, or only of `scope.repos` (lowercased) when given, so the
+   * scheduler can poll just the repos that are due. `scope.targets` reuses targets the caller already read.
+   */
+  async tick(deps: FlowDeps, emit: Emit, scope: { readonly repos?: ReadonlySet<string>; readonly targets?: GitHubTargets } = {}): Promise<void> {
+    const targets = scope.targets ?? await this.targets(deps);
     let next = this.state;
-    await Promise.all([...targets].map(async ([repo, lanes]) => {
+    await Promise.all([...targets].filter(([repo]) => !scope.repos || scope.repos.has(repo)).map(async ([repo, lanes]) => {
       const old = this.state.repos[repo];
       const carried = this.partial.get(repo);
       const api = new Api(deps.run, carried?.cache ?? old?.cache ?? {}, deps.tunables.githubTimeoutMs, deps.clock.now());
       const pulls: Record<string, Pull> = { ...old?.pulls, ...carried?.pulls };
       const done = new Set(carried?.done);
       try {
-        const self = text(object((await api.get("user")).body).login).toLowerCase();
-        const owner = repo.split("/")[0];
+        const scan = await scanOf(api, repo, old, lanes, emit);
         const rows = await api.pages(`repos/${repo}/pulls?state=all&sort=updated&direction=desc&per_page=100`);
         await mapLimit(rows, PULL_CONCURRENCY, async (row) => {
           const summary = object(row);
@@ -309,64 +417,7 @@ export class GitHubEvents {
           const prior = old?.pulls[number];
           // Closed history is baselined cheaply; continue following previously open PRs through closure.
           const inspect = summary.state === "open" || prior?.state === "open" || Boolean(old && (!prior || prior.updated !== summary.updated_at));
-          const path = `repos/${repo}/pulls/${number}`;
-          let detail = inspect ? object((await api.get(path)).body) : summary;
-          // A detail cached before the head repo was kept would answer 304 without it: read it once unconditionally.
-          if (inspect && !("repo" in object(detail.head))) {
-            delete api.cache[path];
-            detail = object((await api.get(path)).body);
-          }
-          const head = object(detail.head);
-          const headRepo = head.repo === null || head.repo === undefined ? "" : text(object(head.repo).full_name).toLowerCase();
-          const sha = text(head.sha);
-          const state = detail.merged_at ? "merged" : text(detail.state);
-          let checks: Pull["checks"] = prior?.checks ?? "none";
-          const activity: string[] = [];
-          const events: { kind: string; detail: string; identity: string }[] = [];
-          if (inspect) {
-            if (state === "open" || prior?.state === "open") {
-              const runs = await api.pages(`repos/${repo}/commits/${sha}/check-runs?per_page=100`, "check_runs");
-              const statuses = object((await api.get(`repos/${repo}/commits/${sha}/status?per_page=100`)).body);
-              checks = checkState(runs, statuses);
-            }
-            for (const [kind, endpoint] of [
-              ["review", `pulls/${number}/reviews`],
-              ["comment", `issues/${number}/comments`],
-              ["comment", `pulls/${number}/comments`],
-            ] as const) {
-              for (const entry of await api.pages(`repos/${repo}/${endpoint}?per_page=100`)) {
-                const item = object(entry);
-                const actor = object(item.user);
-                const login = text(actor.login).toLowerCase();
-                // Pending reviews are not published activity; bots and the authenticated owner's automation stay quiet.
-                if ((kind === "review" && !item.submitted_at) || actor.type === "Bot" || login.endsWith("[bot]") || login === self || login === owner) continue;
-                const id = `${endpoint}:${item.id}:${text(item.updated_at) || text(item.submitted_at)}:${text(item.state)}`;
-                activity.push(id);
-                const timestamp = text(item.updated_at) || text(item.submitted_at) || text(item.created_at);
-                // Closed history is hydrated only on change. Do not replay old comments
-                // when a previously closed PR receives its first newly observed reply.
-                const historical = prior?.state !== "open" && prior?.activity.length === 0 && timestamp <= prior.updated;
-                if (old && !historical && !prior?.activity.includes(id)) events.push({ kind, detail: `by=${login}`, identity: id });
-              }
-            }
-          } else activity.push(...(prior?.activity ?? []));
-          const current: Pull = {
-            number, state, sha, branch: text(head.ref), ...(headRepo ? { headRepo } : {}), updated: text(detail.updated_at),
-            url: text(detail.html_url), conflicting: detail.mergeable === false || detail.mergeable_state === "dirty", checks, activity,
-          };
-          const lane = sameRepoHead({ repo, headRepo: current.headRepo }) && (lanes.numbers.has(number) || lanes.branches.has(current.branch));
-          if (old && !prior) {
-            events.push({ kind: "opened", detail: `sha=${sha}`, identity: "opened" });
-            if (state === "merged" || state === "closed") events.push({ kind: state, detail: `sha=${sha}`, identity: `${state}:${current.updated}` });
-          }
-          if (prior) {
-            if (state !== prior.state && (state === "merged" || state === "closed")) events.push({ kind: state, detail: `sha=${sha}`, identity: `${state}:${current.updated}` });
-            if (current.conflicting && !prior.conflicting) events.push({ kind: "conflicting", detail: `sha=${sha}`, identity: `${sha}:${current.updated}:conflicting` });
-            if (checks !== prior.checks && (checks === "green" || checks === "failing")) events.push({ kind: checks === "green" ? "checks_green" : lane ? "checks_failing" : "checks_update", detail: `sha=${sha}`, identity: `${sha}:${checks}:${createHash("sha256").update(JSON.stringify(runsIdentity(api.cache, sha))).digest("hex").slice(0, 16)}` });
-            if (current.updated !== prior.updated || sha !== prior.sha) events.push({ kind: "updated", detail: `sha=${sha}`, identity: `${sha}:${current.updated}` });
-          }
-          for (const event of events) emit(`github:${repo}#${number}:${event.identity}`, `GH_PR ${repo}#${number} ${event.kind} ${event.detail} ${current.url}`);
-          pulls[number] = current;
+          pulls[number] = await inspectPull(scan, number, inspect ? undefined : summary);
           done.add(number);
         });
         const issues = await this.issues(api, repo, old?.issues, deps.config.githubIssueAuthors, emit);
@@ -380,21 +431,81 @@ export class GitHubEvents {
         if (!(e instanceof Error)) throw e;
         // Keep what this tick read (conditional responses and finished PRs) for the next one instead of discarding it.
         this.partial.set(repo, { cache: { ...api.cache }, pulls, done });
-        const now = deps.clock.now();
-        const last = this.state.failures[repo];
-        if (last === undefined || now - last >= 15 * 60_000) {
-          try {
-            emit(`github-error:${repo}:${now}`, `HOST_GITHUB ${repo} poll_failed ${e instanceof GitHubError ? e.message : e.name}`);
-            next = { ...next, failures: { ...next.failures, [repo]: now } };
-          } catch (failed) {
-            // One repo's failure line that cannot be queued must not fail the other repos' poll; it is retried next tick.
-            if (!(failed instanceof Error)) throw failed;
-            console.error(`GITHUB_ERROR ${repo} cannot queue its poll failure: ${failed.message}`);
-          }
-        }
+        next = this.failed(deps, emit, repo, e, next);
       }
     }));
     this.commit({ ...next, polledAt: deps.clock.now() });
+  }
+
+  /**
+   * Re-reads only what `signals` name: per target repo with a baseline (the full poll records it), the PRs a signal
+   * names by number, else the open PRs at its head commit, else those on its branch, each inspected as the full poll
+   * inspects a changed PR, so the same events come out with the same ids. An issue signal naming no known PR re-reads
+   * the repo's issue list. A signal is only a hint of what changed: everything emitted is what GitHub answers now, so
+   * a forged signal costs a few reads. Untargeted repos and repos without a baseline are ignored; a failing repo is
+   * reported as the full poll reports it and leaves the others alone. The poll time is not advanced.
+   */
+  async refresh(deps: FlowDeps, emit: Emit, signals: readonly GitHubSignal[], targets?: GitHubTargets): Promise<void> {
+    const byRepo = new Map<string, GitHubSignal[]>();
+    for (const signal of signals) {
+      const repo = signal.repo?.toLowerCase();
+      if (repo) byRepo.set(repo, [...byRepo.get(repo) ?? [], signal]);
+    }
+    if (byRepo.size === 0) return;
+    const followed = targets ?? await this.targets(deps);
+    let next = this.state;
+    await Promise.all([...byRepo].map(async ([repo, repoSignals]) => {
+      const old = this.state.repos[repo];
+      const lanes = followed.get(repo);
+      if (!old || !lanes) return;
+      const carried = this.partial.get(repo);
+      const known = { ...old.pulls, ...carried?.pulls };
+      const numbers = new Set<number>();
+      let issueList = false;
+      for (const signal of repoSignals) {
+        const named = signalPulls(signal, known);
+        for (const number of named) numbers.add(number);
+        if (named.length === 0 && (signal.event === "issues" || signal.event === "issue_comment")) issueList = true;
+      }
+      if (numbers.size === 0 && !issueList) return;
+      const api = new Api(deps.run, old.cache, deps.tunables.githubTimeoutMs, deps.clock.now());
+      const refreshed: Record<string, Pull> = {};
+      try {
+        const scan = await scanOf(api, repo, old, lanes, emit);
+        await mapLimit([...numbers], PULL_CONCURRENCY, async (number) => { refreshed[number] = await inspectPull(scan, number); });
+        const issues = issueList ? await this.issues(api, repo, old.issues, deps.config.githubIssueAuthors, emit) : old.issues;
+        const pulls = { ...old.pulls, ...refreshed };
+        const cache = retainHistory(pulls, api.cache, deps.clock.now());
+        next = { ...next, repos: { ...next.repos, [repo]: { cache, pulls, ...(issues ? { issues } : {}) } } };
+        // A cut-short full poll resumes from its own snapshot: it gets these PRs and responses too, or it would put
+        // back what this refresh replaced.
+        if (carried) {
+          const cache = { ...carried.cache };
+          for (const [path, entry] of Object.entries(api.cache)) if (old.cache[path] !== entry) cache[path] = entry;
+          this.partial.set(repo, { cache, pulls: { ...carried.pulls, ...refreshed }, done: carried.done });
+        }
+      } catch (e) {
+        if (!(e instanceof Error)) throw e;
+        next = this.failed(deps, emit, repo, e, next);
+      }
+    }));
+    if (next !== this.state) this.commit(next);
+  }
+
+  /** A repo's poll failed: reported at most every 15 minutes, its marker set in the state committed next. */
+  private failed(deps: FlowDeps, emit: Emit, repo: string, e: Error, next: State): State {
+    const now = deps.clock.now();
+    const last = this.state.failures[repo];
+    if (last !== undefined && now - last < 15 * 60_000) return next;
+    try {
+      emit(`github-error:${repo}:${now}`, `HOST_GITHUB ${repo} poll_failed ${e instanceof GitHubError ? e.message : e.name}`);
+      return { ...next, failures: { ...next.failures, [repo]: now } };
+    } catch (failed) {
+      // One repo's failure line that cannot be queued must not fail the other repos' poll; it is retried next tick.
+      if (!(failed instanceof Error)) throw failed;
+      console.error(`GITHUB_ERROR ${repo} cannot queue its poll failure: ${failed.message}`);
+      return next;
+    }
   }
 
   /**

@@ -8,6 +8,7 @@ import {
 import { type AutoUpdate, readServerUpdateStatus } from "./auto-update.ts";
 import { leadContext } from "./commands/context.ts";
 import { envFilePath, loadEnvFile } from "./credentials.ts";
+import { GitHubSignals } from "./github-signals.ts";
 import { runSupervisor } from "./commands/supervise.ts";
 import { loadConfig } from "./config.ts";
 import { MachineAdmin } from "./machine-admin.ts";
@@ -33,6 +34,8 @@ const post = (message: WorkerToHost): void => { self.postMessage(message); };
 
 const controller = new AbortController();
 const configured = loadConfig();
+// The GitHub event queue's pages the host reads, kept until the polling task re-reads what they name.
+const githubSignals = new GitHubSignals();
 // Settings > Dori, relayed by the host: every install, sign-in and ssh read runs here, never on the core's
 // thread. Built once the supervisor's lane operations exist, which reach the workers' runners for their tools.
 const machinesReady = Promise.withResolvers<MachineAdmin>();
@@ -153,6 +156,7 @@ self.addEventListener("message", (event: MessageEvent<HostToWorker | LaneHostToW
     void handleLaneRequest(message);
   }
   else if (message.type === "server-update") void handleServerUpdate(message.id, message.request);
+  else if (message.type === "github-events") githubSignals.push(message.events, Date.now());
   else void machinesReady.promise.then((admin) => admin.handle(message.request)).then((reply) => { post({ type: "machines", id: message.id, reply }); });
 });
 
@@ -195,7 +199,7 @@ machinesReady.resolve(new MachineAdmin({
   publish: (job) => { post({ type: "machine-job", job }); },
 }));
 post({ type: "ready" });
-try { await runSupervisor(deps, controller.signal, { onAutoUpdate: autoUpdateReady.resolve }); }
+try { await runSupervisor(deps, controller.signal, { onAutoUpdate: autoUpdateReady.resolve, githubSignals }); }
 finally { terminals.closeAll(); }
 clearInterval(heartbeat);
 console.log("SUPERVISOR_STOPPED");

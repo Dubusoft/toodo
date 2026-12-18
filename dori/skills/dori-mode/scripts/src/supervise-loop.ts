@@ -38,6 +38,7 @@ import { STATUS_PANEL_PASS_MS, STATUS_PANEL_SCREEN_LINES, statusPanelPass } from
 import { RetryingDelivery, SuperviseError, Supervisor } from "./supervise.ts";
 import { Waits } from "./waits.ts";
 import { GitHubEvents, type OpenPull } from "./github-events.ts";
+import { duePolls, type GitHubSignals } from "./github-signals.ts";
 import { CiFollowUp, defaultCiIo } from "./ci-follow.ts";
 import { ReviewGate } from "./review-gate.ts";
 import { reviewStatusTick } from "./review-status.ts";
@@ -252,7 +253,7 @@ const settle = async (tasks: Promise<unknown> | undefined): Promise<void> => {
 const checkSuperviseConfig = (deps: FlowDeps): void => {
   const bounds: readonly (readonly [Record<string, unknown>, string, string])[] = [
     [deps.tunables, "cacheTtlMin", "positive"], [deps.tunables, "leadContextCapTokens", "positive"],
-    [deps.tunables, "githubPollSeconds", "positive"], [deps.tunables, "githubTimeoutMs", "positive"],
+    [deps.tunables, "githubPollSeconds", "positive"], [deps.tunables, "githubReconcileSeconds", "positive"], [deps.tunables, "githubTimeoutMs", "positive"],
     [deps.tunables, "digestMaxDelayMin", "positive"], [deps.config, "runTimeoutMs", "zero or positive"],
     [deps.tunables, "reportTimeoutMin", "positive"],
     [deps.tunables, "resolveTimeoutMin", "positive"], [deps.tunables, "ownerRemindAfterMin", "zero or positive"], [deps.config, "leadStuckRestartMin", "positive"],
@@ -351,8 +352,12 @@ const autopilotTask = (deps: FlowDeps, ops: OperationStore, registry: EventSourc
  * The GitHub poll and what reads it. One review gate per supervisor (construction recovers its job store): CI follow-up
  * merges only what it approved, and a merge of dori's own repo into dev queues the automatic update (the auto-update
  * sweep runs it).
+ *
+ * A repo's full poll is due githubPollSeconds after its last one, or githubReconcileSeconds after it while the GitHub
+ * event queue covers the repo (`signals`, fed by the host's Worker; `dori supervise` has none, so every repo keeps the
+ * poll cadence). The signals of a pass re-read only the PRs they name, for repos not polled in full in that pass.
  */
-const githubPolling = (deps: FlowDeps, probe: StartupProbe, enqueue: SourceEnqueue) => {
+const githubPolling = (deps: FlowDeps, probe: StartupProbe, enqueue: SourceEnqueue, signals: GitHubSignals | undefined) => {
   const github = probe.step("github", () => new GitHubEvents(deps.config.stateDir, deps.clock.now));
   const ownRepo = doriRepo(deps);
   const review = probe.step("review-gate", () => new ReviewGate(deps));
@@ -362,9 +367,19 @@ const githubPolling = (deps: FlowDeps, probe: StartupProbe, enqueue: SourceEnque
       if (base === "dev" && pull.repo.toLowerCase() === await ownRepo()) noteDevMerge(deps.config.stateDir, `${pull.repo}#${pull.number}`);
     },
   }));
-  // CI follow-up reads the poll it follows, so it runs right after each GitHub tick.
-  const poll = async (): Promise<void> => {
-    await github.tick(deps, enqueue);
+  /** When each target repo's last full poll started. */
+  const fullPolls = new Map<string, number>();
+  // One read after another, never concurrent: the full polls due, then the signals' PRs. CI follow-up reads the poll it
+  // follows, so it runs right after, reacting to an event in the same pass. A signal itself never writes anything.
+  const poll = async (now: number): Promise<void> => {
+    const named = signals?.take() ?? [];
+    const targets = await github.targets(deps);
+    const intervals = { pollMs: deps.tunables.githubPollSeconds * 1_000, reconcileMs: deps.tunables.githubReconcileSeconds * 1_000 };
+    const due = new Set(duePolls(targets.keys(), fullPolls, now, intervals, (repo) => signals?.isCovered(repo, now) ?? false));
+    for (const repo of due) fullPolls.set(repo, now);
+    if (due.size > 0) await github.tick(deps, enqueue, { repos: due, targets });
+    // A repo polled in full this pass already read everything its signals name.
+    await github.refresh(deps, enqueue, named.filter((signal) => !due.has(signal.repo?.toLowerCase() ?? "")), targets);
     await follow.tick(github.openPulls(), enqueue, github.mergedPulls());
     // Timeouts, reviewer intake and close, snapshot release (review-gate.ts); errors per job are logged there.
     await review.tick(enqueue);
@@ -568,7 +583,10 @@ type PollingParts = {
   readonly waits: Waits;
   readonly enqueueWait: SourceEnqueue;
   readonly enqueueSweep: SourceEnqueue;
-  readonly pollGithub: () => Promise<void>;
+  /** The GitHub reads due at `now` (githubPolling). */
+  readonly pollGithub: (now: number) => Promise<void>;
+  /** Signals waiting to be read, which start a GitHub pass without waiting for githubPollSeconds. */
+  readonly githubSignals: GitHubSignals | undefined;
   readonly follow: CiFollowUp;
   readonly watchdog: Watchdog;
   readonly questions: () => OwnerQuestions;
@@ -582,9 +600,13 @@ const pollingPass = (p: PollingParts): (() => Promise<void>) => {
   return async () => {
     const polls = [watchdog.track("waits", registry.guard("waits", p.waits.tick(deps.clock.now, deps.run, p.enqueueWait)))
       .catch((e: unknown) => { console.error(`WAIT_ERROR ${e instanceof Error ? e.message : String(e)}`); })];
-    if (deps.clock.now() - lastGitHub >= deps.tunables.githubPollSeconds * 1_000) {
-      lastGitHub = deps.clock.now();
-      polls.push(watchdog.track("github", registry.guard("github", p.pollGithub()))
+    // Repos fall due at most every githubPollSeconds, checked on that clock; a waiting signal runs a pass at once
+    // without moving it, so a signal never pushes back another repo's due poll.
+    const now = deps.clock.now();
+    const dueCheck = now - lastGitHub >= deps.tunables.githubPollSeconds * 1_000;
+    if (dueCheck || (p.githubSignals?.size ?? 0) > 0) {
+      if (dueCheck) lastGitHub = now;
+      polls.push(watchdog.track("github", registry.guard("github", p.pollGithub(now)))
         .catch((e: unknown) => { console.error(`GITHUB_ERROR ${e instanceof Error ? e.message : String(e)}`); }));
     }
     if (deps.clock.now() - lastLaneMessages >= LANE_MESSAGES_PASS_MS) {
@@ -675,10 +697,12 @@ export const supervise = async (
     readonly configFile?: string;
     /** Gets the automatic update's AutoUpdate once the sweeps made it: the host's Worker starts the app's update with it. */
     readonly onAutoUpdate?: (autoUpdate: AutoUpdate) => void;
+    /** The GitHub event queue's signals the host's Worker relays; without it no repo is covered by events. */
+    readonly githubSignals?: GitHubSignals;
   } = {},
   notify: (state: string) => Promise<boolean> = sdNotify, probe = new StartupProbe(), wait: Pause = pause,
 ): Promise<void> => {
-  const { spawnRunner, configFile, onAutoUpdate } = options;
+  const { spawnRunner, configFile, onAutoUpdate, githubSignals } = options;
   checkSuperviseConfig(deps);
   setDefaultRunTimeout(deps.config.runTimeoutMs);
   let release: (() => void) | undefined;
@@ -754,7 +778,7 @@ export const supervise = async (
       if (TOODO_STICKY_WAKE_EVENTS.has(event)) toodoStickyInbound.wake(event);
     });
     const waits = probe.step("waits", () => new Waits(deps.config.stateDir, deps.tunables.waitMaxFailures, hubCall));
-    const { github, review, follow, poll: pollGithub } = githubPolling(deps, probe, registry.enqueueFor("github"));
+    const { github, review, follow, poll: pollGithub } = githubPolling(deps, probe, registry.enqueueFor("github"), githubSignals);
     ci = follow;
     const boot = randomUUID();
     const sweep = sweepTask({
@@ -840,7 +864,7 @@ export const supervise = async (
       // toodo-server), so they run beside lead delivery, never in front of it.
       task("notices", 5_000, notices),
       task("sweeps", 30_000, sweep),
-      task("polling", 5_000, pollingPass({ deps, registry, waits, enqueueWait, enqueueSweep, pollGithub, follow, watchdog, questions })),
+      task("polling", 5_000, pollingPass({ deps, registry, waits, enqueueWait, enqueueSweep, pollGithub, githubSignals, follow, watchdog, questions })),
       // Lane reports ride their own loop: a GitHub call can hold a polling pass for its whole timeout.
       task("reports", 5_000, routeLaneReports),
       task(AUTOPILOT_TASK, AUTOPILOT_PASS_MS, autopilot.pass),

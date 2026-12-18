@@ -13,6 +13,7 @@ import { type Core, openCore, SERVE_OPTIONS, stopServing } from "../../server/sr
 import { channelOf } from "../../server/src/commands/updates.ts";
 import { inCompiledBinary, VERSION } from "../../server/src/surface/version.ts";
 import { DEFAULT_REMOTE_SERVICE, RELAY_APPS } from "../../src/lib/remote-access.ts";
+import { GitHubFeed } from "./github-feed.ts";
 import { RemoteAccess } from "./remote/remote-access.ts";
 import { DEFAULT_RELAY, loadRelayKey, RelayUplink, type RelayState, relayForward } from "./relay/uplink.ts";
 import { DirectListener, type DirectState } from "./relay/direct.ts";
@@ -292,6 +293,12 @@ export const runHost = async (): Promise<void> => {
   // HOST_LISTENING is out, so a stop request may arrive at any point from here on: handle it before any await.
   // `health` starts after the ping file is read; stop works whether or not it exists yet.
   let health: ReturnType<typeof startHealthcheck> | undefined;
+  // The account's GitHub event queue on toodo.dev, read for the supervisor whenever this machine is signed in there.
+  const githubFeed = host.supervisor === undefined ? undefined : new GitHubFeed({
+    service,
+    token: () => remote.machineToken(),
+    deliver: (events) => supervisor?.githubEvents(events) ?? false,
+  });
   let stopping = false;
   const stop = () => {
     if (stopping) return;
@@ -300,6 +307,7 @@ export const runHost = async (): Promise<void> => {
     // A ping in flight may retry for 40 s; stopping must not wait for it (TimeoutStopSec in host/toodo.service).
     void health?.stop();
     relay?.stop();
+    githubFeed?.stop();
     direct?.setOn(false);
     void Promise.all([host.stop(), remote.stop(), remotePort && stopServing(remotePort, "toodo remote port")]).then(() => core.close()).then(() => {
       console.log("HOST_STOPPED");
@@ -312,6 +320,7 @@ export const runHost = async (): Promise<void> => {
   supervisor?.onJob((job) => { core.machineJob(job); });
   core.listening(Number(host.url.port));
   void remote.resume();
+  githubFeed?.start();
   if (relay !== undefined) {
     console.log(`HOST_RELAY host ${relay.state.hostId} at ${relayOrigin}, online while remote access is on`);
     const follow = () => {
