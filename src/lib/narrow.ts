@@ -7,8 +7,10 @@ const narrowQuery = "(max-width: 47.99rem)";
 export const belowLg = "(max-width: 63.99rem)";
 
 /**
- * Below the xl breakpoint (80rem): the Agents page's open lane shows its live terminal or its task's details one at a
- * time, as a narrower window leaves the terminal too little room beside the details.
+ * Below the xl breakpoint (80rem): an open lane on the Agents page takes turns between its Terminal tab, its Workflow
+ * tab while the lane has a workflow, and its Task tab, as a narrower window leaves the lane too little room beside a
+ * column. From xl up the task's details and the workflow share a column beside the lane instead, which toggles in the
+ * lane's top row open on either tab.
  */
 export const belowXl = "(max-width: 79.99rem)";
 
