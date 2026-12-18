@@ -7,6 +7,7 @@ import { DiscardConfirm, useDiscardGuard } from "@/components/discard-guard";
 import { MarkdownEditor } from "@/components/markdown-editor";
 import type { Task, TaskType } from "@/lib/bindings";
 import { useUpdateTask } from "@/lib/queries";
+import { errorMessage } from "@/lib/error-messages";
 import { formatLabels, type MissingPlanField, parseLabels } from "@/lib/plan";
 import { taskTypeOptions } from "@/components/task-common";
 import { AutopilotField, type PlanDraft, planEstimate, PlanFields } from "@/components/plan-fields";
@@ -99,7 +100,8 @@ export function TaskEditForm({
         <Selector
           label={m.details.edit.type(task.id)}
           isLabelHidden
-          width={112}
+          // Wide enough for the longest type in every locale ("Code cleanup", "New feature").
+          width={144}
           options={taskTypeOptions(m)}
           value={taskType}
           onChange={(type) => setTaskType(type as TaskType)}
@@ -158,7 +160,7 @@ export function TaskEditForm({
       )}
       {updateTask.isError && (
         <p role="alert" className="text-xs text-destructive">
-          {updateTask.error.message}
+          {errorMessage(updateTask.error, m)}
         </p>
       )}
     </form>
