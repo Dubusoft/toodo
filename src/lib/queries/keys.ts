@@ -45,7 +45,7 @@ export const queryKeys = {
   /** Deleted workspaces and tasks; under "tasks", so a tasks-changed event refetches them. */
   archive: ["tasks", "archive"] as const,
   /** The files attached to a task; under "tasks", so a tasks-changed event refetches them. */
-  taskAttachments: (task: TaskId) => ["tasks", "attachments", task] as const,
+  taskAttachments: (task: TaskId | null) => ["tasks", "attachments", task] as const,
   backups: ["backups"] as const,
   backupSettings: ["backup-settings"] as const,
   backupStatus: ["backup-status"] as const,

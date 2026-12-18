@@ -1162,16 +1162,13 @@ function LaneFacts({
 }
 
 /**
- * A closed lane shown alone, its conversation read only (`ClosedLane`), as the Agents page shows a finished lane. The
- * column does not scroll around it (`data-lane-panel`): it fills the room, and the conversation takes the room left;
- * on a phone the floating buttons give way to it (`lane-panel-shown` in `src/index.css`).
+ * A closed lane's conversation alone, read only (`ClosedLane` without a workflow), with no composer, terminal, or
+ * control of the lane: the view the Agents page shows of a finished lane, whose workflow it draws in a tab beside the
+ * task's details instead. It fills its container's height, and the conversation takes the room left under the lane's
+ * note. Callers key it by lane.
  */
 export function LoneLane({ laneKey }: { laneKey: string }) {
-  return (
-    <li data-lane-panel="lone" className="flex min-h-0 flex-1 flex-col p-4">
-      <ClosedLane laneKey={laneKey} dag={null} />
-    </li>
-  );
+  return <ClosedLane laneKey={laneKey} dag={null} />;
 }
 
 /**
@@ -1412,9 +1409,10 @@ function readSavedDag(text: string): SupervisorLaneDag | null {
  * The workflow a lane of task `task` last reported, with the lane's key, which the supervisor saves on the task as the
  * lane closes, on this host or a runner alike: the task's newest saved workflow (`newestSavedDag`), read once, as its
  * file never changes. `null` while the task has none or it loads, and for one that does not read as a lane's workflow
- * (`readSavedDag`) or holds neither a run nor a subagent to draw.
+ * (`readSavedDag`) or holds neither a run nor a subagent to draw; also for no task (`null`), as a lane on the Agents
+ * page may have none, whose files are then not read.
  */
-function useSavedLaneDag(task: TaskId): { laneKey: string; dag: SupervisorLaneDag } | null {
+export function useSavedLaneDag(task: TaskId | null): { laneKey: string; dag: SupervisorLaneDag } | null {
   const newest = newestSavedDag(useTaskAttachments(task).data ?? []);
   // Its text is kept as the file's other reads keep it (`useChatAttachmentText`), and read as a workflow from there.
   const [saved] = useQueries({

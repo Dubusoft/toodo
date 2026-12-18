@@ -486,16 +486,25 @@ describe("AgentStatus: the lane beside the list", () => {
     expect(current()).toEqual(["ap-7-1"]);
   });
 
-  it("shows a finished lane read only, without its task's details or a live screen", () => {
+  it("shows a finished lane read only beside its task's details, with no composer or live screen", () => {
     const closedAt = Date.now() - 60_000;
-    const { showLane } = show({ snapshot: snapshot(lanes, [archived("ap-5-1", closedAt, { task: 9 })]) }, [], "ap-9-1");
+    const state = { snapshot: snapshot(lanes, [archived("ap-5-1", closedAt, { task: 9 })]) };
+    const { showLane, unmount } = show(state, [], "ap-9-1");
 
     expect(current()).toEqual(["ap-9-1"]);
     const view = screen.getByRole("region", { name: "Lane ap-9-1" });
     expect(within(view).getByText(en.details.lane.closedConversationNote)).toBeInTheDocument();
     expect(within(view).queryByRole("radio", { name: en.details.lane.terminalDebug })).toBeNull();
+    expect(within(view).queryByRole("combobox")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Live screen of ap-9-1" })).toBeNull();
+    // As beside an open lane, the column of its task's details stays closed until the Task toggle opens it, the only
+    // toggle of a lane without a workflow.
     expect(screen.queryByRole("complementary")).toBeNull();
     expect(screen.queryByRole("button", { name: work.hideDetails })).toBeNull();
+    expect(within(screen.getByRole("group", { name: en.details.sheet.title })).getAllByRole("button")).toHaveLength(1);
+    fireEvent.click(sideToggle(en.details.lane.taskTab));
+    expect(within(details()).getByText("Old work")).toBeVisible();
+    expect(within(details()).queryByRole("tab")).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
 
     // An archived lane, listed only among the recently closed ones, opens the same way.
@@ -503,6 +512,21 @@ describe("AgentStatus: the lane beside the list", () => {
     expect(current()).toEqual(["ap-5-1"]);
     const archivedView = screen.getByRole("region", { name: "Lane ap-5-1" });
     expect(within(archivedView).getByText(en.details.lane.closedConversationNote)).toBeInTheDocument();
+    expect(within(details()).getByText("Old work")).toBeVisible();
+
+    // Below xl its conversation takes the Terminal tab's place, beside the Task tab.
+    unmount();
+    phoneWindow();
+    show(state, [], "ap-9-1");
+    const tabs = within(screen.getByRole("tablist")).getAllByRole("tab");
+    expect(tabs).toHaveLength(2);
+    const [viewTab, taskTab] = tabs as [HTMLElement, HTMLElement];
+    expect(viewTab).toHaveAccessibleName(en.details.lane.conversation.title);
+    expect(viewTab).toHaveAttribute("aria-selected", "true");
+    expect(taskTab).toHaveAccessibleName(en.details.lane.taskTab);
+    const panel = screen.getByRole("tabpanel", { name: en.details.lane.conversation.title });
+    expect(within(panel).getByText(en.details.lane.closedConversationNote)).toBeVisible();
+    expect(within(panel).queryByRole("combobox")).toBeNull();
   });
 
   it("keeps a lane claimed done live until it closes, then shows it read only", async () => {
@@ -860,6 +884,57 @@ describe("AgentStatus: the lane beside the list", () => {
 
       fireEvent.click(terminalTab);
       expect(await liveScreen("ap-7-1")).toBeInTheDocument();
+    });
+
+    it("draws a finished lane's workflow as the status reports it, else as the lane's task saved it for the lane", async () => {
+      // Signed in, so that the files of a lane's task are read: task 9 holds the workflow its lane ap-9-1 last
+      // reported, which the supervisor saved there as the lane closed.
+      localStorage.setItem("toodo-server-token", "secret");
+      const saved = { id: 5, name: "lane-dag-ap-9-1.json", contentType: "application/json", size: 1 };
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (path: string, init?: RequestInit) => {
+          if (path === "/api/rpc/list_task_attachments") {
+            const { taskId } = JSON.parse(String(init?.body)) as { taskId: number };
+            return Response.json(taskId === 9 ? [saved] : []);
+          }
+          if (path === "/api/chat/attachments/5") return Response.json(workflow);
+          // The lanes' conversations, as lanes with no messages have them.
+          if (/^\/api\/supervisor\/lanes\/[^/]+\/conversation/.test(path)) {
+            return Response.json({ ok: true, conversation: { entries: [], more: false, state: null } });
+          }
+          return new Response("Toodo API: not found.\n", { status: 404 });
+        }),
+      );
+      const closedAt = Date.now() - 60_000;
+      const { showLane } = show(
+        {
+          snapshot: snapshot(
+            [lane("ap-8-1", { status: "verified-done", task: 8, dag: workflow })],
+            [archived("ap-9-1", closedAt, { task: 9 }), archived("ap-9-0", closedAt - 60_000, { task: 9 })],
+          ),
+        },
+        [],
+        "ap-8-1",
+      );
+
+      // A finished lane the status still reports with its workflow offers it as an open one does, beside its
+      // conversation.
+      fireEvent.click(sideToggle(dagTitle));
+      expect(within(details()).getByRole("tab", { name: dagTitle })).toHaveAttribute("aria-selected", "true");
+      expect(await within(details()).findByRole("heading", { name: dagTitle })).toBeVisible();
+      expect(within(screen.getByRole("region", { name: "Lane ap-8-1" })).queryByRole("heading", { name: dagTitle })).toBeNull();
+
+      // An archived lane the status reports without it offers the one its task saved for it.
+      showLane("ap-9-1");
+      expect(await within(details()).findByRole("heading", { name: dagTitle })).toBeVisible();
+      expect(sideToggle(dagTitle)).toHaveAttribute("aria-pressed", "true");
+
+      // Another lane of that task offers none: the task's newest saved workflow is not its own.
+      showLane("ap-9-0");
+      expect(within(screen.getByRole("group", { name: en.details.sheet.title })).getAllByRole("button")).toHaveLength(1);
+      expect(within(details()).queryByRole("tab")).toBeNull();
+      expect(within(details()).getByText("Old work")).toBeVisible();
     });
   });
 });
