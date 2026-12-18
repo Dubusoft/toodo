@@ -241,6 +241,24 @@ test("delivered messages are put back as user entries at their place in the wind
   expect(JSON.stringify(read)).not.toContain("OMO_GATEWAY");
 });
 
+test("a live read's window, with system items and tool calls lacking the file's runtimeItemKey, is placed too", async () => {
+  const system = { role: "system", content: JSON.stringify([text(SECRET_SYSTEM)]) };
+  const [brief, a1, done, a2] = [user("brief"), assistant(text("one"), call("bash")), tool("ok"), assistant(text("two"))];
+  // The file's tool call blocks carry a runtimeItemKey that the live read leaves out.
+  const inFile = (item: OmoItem): string => {
+    const content: unknown = JSON.parse(item.content);
+    const keyed = Array.isArray(content) ? content.map((b) => b.type === "toolCall" ? { ...b, runtimeItemKey: "blk:1" } : b) : content;
+    return fileLine({ ...item, content: JSON.stringify(keyed) });
+  };
+  const transcript = file(
+    delivery("From unclassified / toodo\nolder than the window"), inFile(brief), inFile(a1), inFile(done),
+    delivery("From unclassified / toodo\nhello"), inFile(a2), delivery("From unclassified / toodo\nafter the read"),
+  );
+  const read = await readWith([system, brief, a1, system, done, a2], transcript);
+  expect(said(read)).toEqual(["user:brief", "assistant:one", "tool:bash", "user:hello", "assistant:two", "user:after the read"]);
+  expect(JSON.stringify(read)).not.toContain(SECRET_SYSTEM);
+});
+
 test("a window the file cannot place, a missing or unreadable file, or an empty window is answered as it is", async () => {
   const items = [user("brief"), assistant(text("one"))];
   const plain = said(sanitizeConversation(items, false, "idle"));
