@@ -1410,7 +1410,7 @@ function useLastLane(task: TaskId): string | null {
  * (`showTaskThread`), from a notification, a link, a lane in the navigation, or Needs attention, opens the area (the
  * view from `lg` up, the Work tab below it): with no lane on the full thread at the message it names, else on the lane.
  * A request that names a lane (a lane in the navigation) shows that lane until the first status arrives, which then
- * decides as usual.
+ * decides as usual. A request already pending when the details open opens the area from their first render.
  *
  * The area opens on the task's status, number, and title (`LaneTaskHeading`), so that they read right above the lane's
  * work rather than only in the details beside it, on a wide window and in the Work tab alike.
@@ -1424,15 +1424,16 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
   const t = m.details.lane;
   const id = useId();
   const narrow = useNarrow(belowLg);
-  // Whether the work area is open: the view from `lg` up, the Work tab below it. Closed until asked for.
-  const [open, setOpen] = useState(false);
+  const request = useSyncExternalStore(subscribeThreadRequests, () => threadRequests.get(task));
+  // Whether the work area is open: the view from `lg` up, the Work tab below it. Closed until asked for; a request
+  // already pending as the details open opens it from their first render, so no commit shows the details alone.
+  const [open, setOpen] = useState(() => request !== undefined);
   const [jump, setJump] = useState<MessageJump | null>(null);
   // The lane the last request named, shown while the first status has not arrived to say which lanes exist.
-  const [requestedLane, setRequestedLane] = useState<string | null>(null);
+  const [requestedLane, setRequestedLane] = useState<string | null>(() => request?.lane ?? null);
   // A task has one thread, which Dori opens with the task's first lane.
   const thread = useChatThreads({ taskId: task }).data?.[0];
   const shownTask = useTasks([task]).data?.find((candidate) => candidate.id === task);
-  const request = useSyncExternalStore(subscribeThreadRequests, () => threadRequests.get(task));
   useLayoutEffect(() => {
     if (request === undefined) return;
     threadRequests.delete(task);
