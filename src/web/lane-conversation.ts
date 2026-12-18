@@ -2,15 +2,18 @@
  * The lane panel's Conversation tab reads lane `key`'s conversation with `GET /api/supervisor/lanes/<key>/conversation`
  * and sends the owner's messages to the lane with `POST /api/supervisor/lanes/<key>/messages`
  * (`src/lib/lane-conversation.ts`), signed in as the scheduled jobs panel's calls are. It answers the question prompt
- * the lane shows with `POST /api/supervisor/lanes/<key>/answer` the same way.
+ * the lane shows with `POST /api/supervisor/lanes/<key>/answer` the same way, and lists a folder of the lane's working
+ * folder for the composer's `@` menu with `GET /api/supervisor/lanes/<key>/dir?path=<path>`.
  */
 import {
   laneAnswerPath,
   laneConversationPath,
+  laneDirPath,
   laneMessagesPath,
   type LaneAnswerReply,
   type LaneAnswerRequest,
   type LaneConversationReply,
+  type LaneDirReply,
   type LaneSendReply,
 } from "@/lib/lane-conversation";
 import { LocalizedError } from "@/lib/error-messages";
@@ -45,6 +48,18 @@ const isSendReply = (body: unknown): body is LaneSendReply =>
 
 /** Whether `body` reads as the core's answer to an answer: taken, which carries nothing more, or a refusal. */
 const isAnswerReply = (body: unknown): body is LaneAnswerReply => readsAs(body, () => true);
+
+/** Whether `body` reads as the core's answer to a listing: a folder's entries, or a refusal. */
+const isDirReply = (body: unknown): body is LaneDirReply =>
+  readsAs(
+    body,
+    (answer) =>
+      "dir" in answer &&
+      typeof answer.dir === "object" &&
+      answer.dir !== null &&
+      "entries" in answer.dir &&
+      Array.isArray(answer.dir.entries),
+  );
 
 /** `Request` without its `laneKey`, one member of a union at a time: the body of a lane route, which names the lane. */
 type RouteBody<Request> = Request extends unknown ? Omit<Request, "laneKey"> : never;
@@ -123,4 +138,17 @@ export function answerLaneQuestion(key: string, answer: RouteBody<LaneAnswerRequ
     { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(answer) },
     isAnswerReply,
   );
+}
+
+/**
+ * Lists folder `path` of lane `key`'s working folder ("" for the working folder itself), as the lane's runner reads it.
+ * The core answers with a `LaneDirReply` whatever its status (a folder it does not find is a 404, a runner that cannot
+ * list one a 503), so such a refusal is the reply too. `signal` aborts the read.
+ */
+export function readLaneDir(
+  key: string,
+  path: string,
+  options: { readonly signal?: AbortSignal } = {},
+): Promise<LaneDirReply> {
+  return laneRequest(laneDirPath(key, path), { signal: options.signal }, isDirReply);
 }

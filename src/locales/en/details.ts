@@ -265,6 +265,11 @@ export const details = {
       sendTakeover: "Not sent: you control this lane's terminal. Release control, then send the message again.",
       askingHint: "The lane is waiting on a question or approval prompt. Answer it in the Terminal tab.",
       openTerminal: "Open terminal",
+      // The composer's `@` menu of the files and folders in the lane's working folder, one folder at a time.
+      filesMenu: "Files",
+      filesLoading: "Loading files...",
+      noMatchingFiles: "No matching files",
+      filesFailed: (reason: string) => `Could not list the files: ${reason}`,
       // The question or approval prompt the lane waits on, as a card in the composer's place that the owner answers.
       questionLabel: "The lane's question",
       // The card's title when the prompt has no header of its own.

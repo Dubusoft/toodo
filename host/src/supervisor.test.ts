@@ -202,6 +202,21 @@ describe("SupervisorHost", () => {
     await expect(silent).rejects.toThrow("the supervisor did not answer within 5000 ms");
   });
 
+  test("answers a lane folder request by id with the terminal deadline, and rejects while the Worker is down", async () => {
+    const { host, timers, latest } = setup({ terminalTimeoutMs: 5_000 });
+    await expect(host.dir({ laneKey: "ap-7-1", path: "src" })).rejects.toThrow("the supervisor is idle");
+    host.start();
+    latest().events.message({ type: "ready" });
+    const read = host.dir({ laneKey: "ap-7-1", path: "src" });
+    expect(latest().posted).toEqual([{ type: "lane-dir", id: 1, request: { laneKey: "ap-7-1", path: "src" } }]);
+    const dir = { entries: [{ name: "lib", dir: true as const }], more: false };
+    latest().events.message({ type: "lane-dir", id: 1, reply: { ok: true, dir } });
+    expect(await read).toEqual({ ok: true, dir });
+    const silent = host.dir({ laneKey: "ap-7-1", path: "" });
+    timers.advance(5_000);
+    await expect(silent).rejects.toThrow("the supervisor did not answer within 5000 ms");
+  });
+
   test("answers the owner's message to a lane by id with the terminal deadline, and rejects while the Worker is down", async () => {
     const { host, timers, latest } = setup({ terminalTimeoutMs: 5_000 });
     await expect(host.send({ laneKey: "ap-7-1", text: "hi" })).rejects.toThrow("the supervisor is idle");

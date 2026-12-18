@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { message as chatMessage, thread as chatThread } from "@/components/chat/test-fixtures";
-import { LaneConversation, thinkingDuration } from "@/components/lane-conversation";
+import { LaneConversation, suggestedEntries, thinkingDuration } from "@/components/lane-conversation";
 import type { ChatMessage, ChatThread, ChatView, TaskId } from "@/lib/bindings";
 import {
   LANE_CONVERSATION_IDLE_POLL_MS,
@@ -12,6 +12,8 @@ import {
   type LaneAnswerReply,
   type LaneConversationEntry,
   type LaneConversationReply,
+  type LaneDirEntry,
+  type LaneDirReply,
   type LaneSendReply,
 } from "@/lib/lane-conversation";
 import type { SupervisorLaneQuestion } from "@/lib/supervisor-status";
@@ -21,6 +23,7 @@ const t = en.details.lane.conversation;
 const PATH = "/api/supervisor/lanes/ap-7-1/conversation";
 const MESSAGES = "/api/supervisor/lanes/ap-7-1/messages";
 const ANSWER = "/api/supervisor/lanes/ap-7-1/answer";
+const DIR = "/api/supervisor/lanes/ap-7-1/dir?path=";
 
 const brief: LaneConversationEntry = { kind: "user", id: "u1", text: "Add the Conversation tab." };
 const plan: LaneConversationEntry = { kind: "assistant", id: "a1", text: "Reading **lane-view.tsx** first." };
@@ -173,6 +176,29 @@ function serveAnswers(...replies: (LaneAnswerReply | Promise<LaneAnswerReply>)[]
   return answers;
 }
 
+/**
+ * Answers the listings of lane ap-7-1's working folder with `folders`, each folder's entries by its path, as the core
+ * answers them: a folder it does not hold is a 404, and `refusal`, if given, refuses every listing. Leaves every other
+ * request to the fetch stubbed before; returns the paths read.
+ */
+function serveDir(folders: Record<string, LaneDirEntry[]>, refusal?: Extract<LaneDirReply, { ok: false }>): string[] {
+  const reads: string[] = [];
+  const other = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (!path.startsWith(DIR)) return other(path, init);
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer secret");
+      reads.push(path);
+      const entries = folders[decodeURIComponent(path.slice(DIR.length))];
+      const reply: LaneDirReply =
+        refusal ?? (entries === undefined ? { ok: false, code: "not-found", error: "No such folder" } : { ok: true, dir: { entries, more: false } });
+      return Response.json(reply, { status: reply.ok ? 200 : reply.code === "not-found" ? 404 : 503 });
+    }),
+  );
+  return reads;
+}
+
 /** What the status lists for lane ap-7-1 that its tab takes. */
 type Listed = { asking?: boolean; question?: SupervisorLaneQuestion; takeover?: boolean };
 
@@ -223,8 +249,19 @@ function renderClosedConversation(thread?: ChatThread) {
   );
 }
 
-/** The composer's input under lane ap-7-1's conversation. */
-const composerInput = () => screen.getByRole("textbox", { name: t.message("ap-7-1") });
+/** The composer's input under lane ap-7-1's conversation, a combobox for its `@` menu. */
+const composerInput = () => screen.getByRole("combobox", { name: t.message("ap-7-1") });
+
+/** Types `text` into the composer as a keyboard leaves it: the whole draft, with the caret at its end. */
+function typeInComposer(text: string) {
+  const input = composerInput();
+  input.textContent = text;
+  const caret = document.createRange();
+  caret.setStart(input.firstChild!, text.length);
+  getSelection()?.removeAllRanges();
+  getSelection()?.addRange(caret);
+  fireEvent.input(input);
+}
 
 /** The thread of task 7, which lane ap-7-1 works on. */
 const THREAD = 57;
@@ -908,7 +945,7 @@ describe("LaneConversation", () => {
     const onShowTerminal = vi.fn();
     renderConversation({ asking: true, onShowTerminal });
     expect(await screen.findByText(t.askingHint)).toBeVisible();
-    expect(screen.queryByRole("textbox", { name: t.message("ap-7-1") })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: t.message("ap-7-1") })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: t.openTerminal }));
     expect(onShowTerminal).toHaveBeenCalledOnce();
@@ -945,7 +982,7 @@ describe("LaneConversation", () => {
     expect(within(options).getAllByRole("button").map((button) => button.textContent)).toEqual(["seoul", "tokyo"]);
     expect(within(card).getByRole("textbox", { name: t.ownAnswer })).toBeVisible();
     // The card takes the place of the composer and of the hint to answer in the terminal, which it opens too.
-    expect(screen.queryByRole("textbox", { name: t.message("ap-7-1") })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: t.message("ap-7-1") })).toBeNull();
     expect(screen.queryByText(t.askingHint)).toBeNull();
     fireEvent.click(within(card).getByRole("button", { name: t.openTerminal }));
     expect(onShowTerminal).toHaveBeenCalledOnce();
@@ -1099,7 +1136,7 @@ describe("LaneConversation", () => {
     expect(await within(conversation).findByText(brief.text)).toBeVisible();
     expect(within(conversation).getByText("bash").closest("p")).toHaveTextContent(`${t.tool} bash ${t.toolNoResult}`);
     expect(within(conversation).queryByText(t.working)).toBeNull();
-    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("combobox")).toBeNull();
     expect(screen.queryByRole("button", { name: t.send })).toBeNull();
     expect(reads).toEqual([PATH]);
 
@@ -1236,13 +1273,13 @@ describe("LaneConversation with the task's thread", () => {
     const sent = serveThread([report(1, "Lane ap-7-1 started.", 20), decision]);
     const { unmount } = renderClosedConversation(taskThread());
     expect(await screen.findByText(decision.body)).toBeVisible();
-    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("combobox")).toBeNull();
     expect(sent.map((call) => call.name)).not.toContain("send_chat_message");
     unmount();
 
     renderClosedConversation(taskThread({ status: "closed" }));
     expect(await screen.findByText(decision.body)).toBeVisible();
-    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("combobox")).toBeNull();
   });
 
   it("shows forms and their answers without marking hidden reports read", async () => {
@@ -1265,6 +1302,93 @@ describe("LaneConversation with the task's thread", () => {
     expect(screen.getByText("Stay here")).toBeVisible();
     expect(screen.queryByText("Other answer")).toBeNull();
     expect(sent.map((call) => call.name)).not.toContain("mark_chat_read");
+  });
+});
+
+describe("LaneConversation's @ menu", () => {
+  /** Lane ap-7-1's working folder as its runner lists it, folders first, and its folder src. */
+  const root: LaneDirEntry[] = [
+    { name: "docs", dir: true },
+    { name: "src", dir: true },
+    { name: "test-src", dir: true },
+    { name: "README.md" },
+    { name: "Src.md" },
+  ];
+  const src: LaneDirEntry[] = [{ name: "components", dir: true }, { name: "a.ts" }, { name: "b.ts" }];
+
+  /** The names the menu lists, in order: each row is an entry's name over its path. */
+  const listed = () =>
+    within(screen.getByRole("listbox", { name: t.filesMenu }))
+      .queryAllByRole("option")
+      .map((option) => within(option).getAllByText(/./)[0].textContent);
+
+  it("lists the lane's working folder after an @, folders first, and narrows it to the names typed without reading it again", async () => {
+    serve(windowOf(brief));
+    const reads = serveDir({ "": root });
+    renderConversation();
+    await screen.findByText(brief.text);
+
+    typeInComposer("@");
+    await waitFor(() => expect(listed()).toEqual(["docs/", "src/", "test-src/", "README.md", "Src.md"]));
+    // Names that start with the text come first, then those that hold it, ignoring case, folders first in each.
+    typeInComposer("@sr");
+    await waitFor(() => expect(listed()).toEqual(["src/", "Src.md", "test-src/"]));
+    expect(reads).toEqual([DIR]);
+  });
+
+  it("goes into the folder Tab picks, and the file then picked goes with the message as typed", async () => {
+    serve(windowOf(brief));
+    const reads = serveDir({ "": root, src });
+    const sends = answerSends({ ok: true, delivery: "delivered" });
+    renderConversation();
+    await screen.findByText(brief.text);
+    const input = composerInput();
+
+    typeInComposer("@sr");
+    await waitFor(() => expect(listed()).toEqual(["src/", "Src.md", "test-src/"]));
+    fireEvent.keyDown(input, { key: "Tab" });
+    // Nothing follows a folder's path, and the menu lists the folder.
+    expect(input.textContent).toBe("@src/");
+    await waitFor(() => expect(listed()).toEqual(["components/", "a.ts", "b.ts"]));
+    expect(reads).toEqual([DIR, `${DIR}src`]);
+
+    fireEvent.mouseDown(screen.getByText("a.ts"));
+    expect(input.textContent).toBe("@src/a.ts ");
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(sends).toEqual([{ text: "@src/a.ts" }]));
+  });
+
+  it("quotes a picked path that holds a space", async () => {
+    serve(windowOf(brief));
+    serveDir({ "": root, docs: [{ name: "release notes.md" }] });
+    renderConversation();
+    await screen.findByText(brief.text);
+
+    typeInComposer("@docs/rel");
+    fireEvent.mouseDown(await screen.findByText("release notes.md"));
+    expect(composerInput().textContent).toBe('@"docs/release notes.md" ');
+  });
+
+  it("says why the folder could not be listed and sends what was typed as text", async () => {
+    serve(windowOf(brief));
+    const reads = serveDir({}, { ok: false, code: "unsupported", error: "the runner does not announce lane-dir-v1" });
+    const sends = answerSends({ ok: true, delivery: "delivered" });
+    renderConversation();
+    await screen.findByText(brief.text);
+
+    typeInComposer("@notes");
+    const menu = await screen.findByRole("listbox", { name: t.filesMenu });
+    expect(await within(menu).findByText(t.filesFailed("the runner does not announce lane-dir-v1"))).toBeVisible();
+    fireEvent.keyDown(composerInput(), { key: "Enter" });
+    await waitFor(() => expect(sends).toEqual([{ text: "@notes" }]));
+    expect(reads).toEqual([DIR]);
+  });
+});
+
+describe("suggestedEntries", () => {
+  it("list at most 50 entries", () => {
+    const entries = Array.from({ length: 60 }, (_, index): LaneDirEntry => ({ name: `f${index}.ts` }));
+    expect(suggestedEntries(entries, "")).toEqual(entries.slice(0, 50));
   });
 });
 

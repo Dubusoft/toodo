@@ -11,7 +11,7 @@ import { Outbox } from "../src/runner/outbox.ts";
 import { acceptRunners, drainRunnerAdmin, loadIdentity, type ObservedLane, queueRunnerAdmin, runnerAdminResult, serveRunner, trackedConnector } from "../src/runner/serve.ts";
 import {
   decodeFrame, encodeFrame, LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_STREAM_FEATURE, LANE_PROMPT_ANSWER_FEATURE, MAX_FRAME_BYTES, MIN_PROTO, PROTO,
-  LANE_CONVERSATION_ENTRY_TIME_FEATURE, LANE_CONVERSATION_THINKING_TIME_FEATURE,
+  LANE_CONVERSATION_ENTRY_TIME_FEATURE, LANE_CONVERSATION_THINKING_TIME_FEATURE, LANE_DIR_FEATURE,
   RUNNER_FEATURES, runnerControl, supervisorControl, validateFrame,
 } from "../src/runner/protocol.ts";
 import type { Timers } from "../src/runner/call.ts";
@@ -138,6 +138,17 @@ test("laneConversationSupported reads its own feature from the live connection, 
   expect([w.accept.laneAnswerSupported("box"), w.accept.laneConversationSupported("box")]).toEqual([false, true]);
   w.timers.advance(RUNNER_SILENT_CLOSE_MS);
   expect(w.accept.laneConversationSupported("box")).toBe(false);
+});
+
+test("laneDirSupported reads its own feature from the live connection, apart from the conversation feature", async () => {
+  const w = silenceWorld();
+  await w.link(1, [LANE_CONVERSATION_FEATURE]);
+  expect([w.accept.laneConversationSupported("box"), w.accept.laneDirSupported("box")]).toEqual([true, false]);
+  w.timers.advance(RUNNER_SILENT_CLOSE_MS);
+  await w.link(2, [LANE_DIR_FEATURE]);
+  expect([w.accept.laneConversationSupported("box"), w.accept.laneDirSupported("box")]).toEqual([false, true]);
+  w.timers.advance(RUNNER_SILENT_CLOSE_MS);
+  expect(w.accept.laneDirSupported("box")).toBe(false);
 });
 
 test("a conversation cursor goes only to the live runner that announced streaming", async () => {

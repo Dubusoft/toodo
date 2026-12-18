@@ -49,7 +49,8 @@ import {
   type ManualLaneStartReply,
 } from "../../../src/lib/api.ts";
 import type {
-  LaneAnswerReply, LaneAnswerRequest, LaneConversationReply, LaneConversationRequest, LaneSendReply, LaneSendRequest,
+  LaneAnswerReply, LaneAnswerRequest, LaneConversationReply, LaneConversationRequest, LaneDirReply, LaneDirRequest,
+  LaneSendReply, LaneSendRequest,
 } from "../../../src/lib/lane-conversation.ts";
 import { commandError } from "../commands/errors.ts";
 import { mergeRefs, task as taskView } from "../commands/types.ts";
@@ -70,6 +71,8 @@ export type LaneBridge = {
   readonly terminal: (request: LaneTerminalRequest) => Promise<LaneTerminalReply>;
   /** The newest window of an open lane's omo conversation, read on its runner (`lane-conversation.ts`). */
   readonly conversation: (request: LaneConversationRequest) => Promise<LaneConversationReply>;
+  /** One folder of an open lane's working folder, read on its runner (`lane-conversation.ts`). */
+  readonly dir: (request: LaneDirRequest) => Promise<LaneDirReply>;
   /** Sends the owner's text to an open lane, as `dori lane send` does (`lane-conversation.ts`). */
   readonly send: (request: LaneSendRequest) => Promise<LaneSendReply>;
   /** Answers an open lane's on-screen prompt with the owner's option or text (`lane-conversation.ts`). */

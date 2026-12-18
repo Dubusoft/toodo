@@ -15,7 +15,7 @@ import {
   decodeFrame, encodeFrame, LABEL_PATTERN, LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_STREAM_FEATURE,
   LANE_CONVERSATION_TOOL_STATUS_FEATURE, LANE_CONVERSATION_TOOL_TITLE_FEATURE, LANE_CONVERSATION_TOOL_PROGRESS_FEATURE,
   LANE_CONVERSATION_ENTRY_TIME_FEATURE, LANE_CONVERSATION_THINKING_TIME_FEATURE,
-  LANE_PROMPT_ANSWER_FEATURE,
+  LANE_DIR_FEATURE, LANE_PROMPT_ANSWER_FEATURE,
   MAX_FRAME_BYTES, ProtocolError, supervisorCommand, supervisorControl,
   type AnyRunnerEvent, type AnySupervisorCommand, type ClosedLaneBody, type CommandResults, type Frame, type FrameHead, type InventoryLane, type JsonValue, type LaneStatus,
   type QueryBodies, type QueryType, type RejectCode, type RunnerControl, type RunnerEventBodies, type SupervisorCommandBodies,
@@ -224,6 +224,8 @@ export type RunnerAccept = (() => void) & {
   laneConversationThinkingTimeSupported(label: string): boolean;
   /** Whether this connection answers a lane's on-screen prompt (`lane.answer`). */
   lanePromptAnswerSupported(label: string): boolean;
+  /** Whether this connection lists the folders of a lane's working folder (`q.lane.dir`). */
+  laneDirSupported(label: string): boolean;
 };
 
 type Connection = {
@@ -501,6 +503,7 @@ export const acceptRunners = (hub: RunnerHub, listeners: Listener | readonly Lis
     laneConversationEntryTimeSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_ENTRY_TIME_FEATURE),
     laneConversationThinkingTimeSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_THINKING_TIME_FEATURE),
     lanePromptAnswerSupported: (name: string): boolean => announced(name, LANE_PROMPT_ANSWER_FEATURE),
+    laneDirSupported: (name: string): boolean => announced(name, LANE_DIR_FEATURE),
     command<T extends SupervisorCommandType>(name: string, type: T, body: SupervisorCommandBodies[T]): number | undefined {
       if (type === "lane.start" || type === "lane.recover") {
         checkFileCapability(name, type);
