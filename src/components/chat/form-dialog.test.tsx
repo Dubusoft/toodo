@@ -23,7 +23,7 @@ vi.mock("@/lib/bindings", () => ({
     updateChatThread: vi.fn(),
     listTasks: vi.fn(),
   },
-  events: { chatTyping: { listen: vi.fn() } },
+  events: { chatTyping: { listen: vi.fn() }, chatActivity: { listen: vi.fn() } },
 }));
 
 setupChatTests();

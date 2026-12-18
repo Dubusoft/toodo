@@ -317,7 +317,13 @@ function serveThread(messages: ChatMessage[]): { name: string; args: Record<stri
       const args = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
       sent.push({ name, args });
       if (name === "list_chat") {
-        const view: ChatView = { agent: { name: "Dori", avatarUrl: null }, messages: stored, hasEarlier: false, typingUntil: null };
+        const view: ChatView = {
+          agent: { name: "Dori", avatarUrl: null },
+          messages: stored,
+          hasEarlier: false,
+          typingUntil: null,
+          activity: null,
+        };
         return Response.json(view);
       }
       if (name === "send_chat_message") {

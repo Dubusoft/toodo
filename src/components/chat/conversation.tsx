@@ -31,6 +31,7 @@ import {
   OutgoingMessage,
   size,
   TypingMessage,
+  useActivity,
   useTyping,
   useTypingReply,
   type Size,
@@ -283,6 +284,7 @@ export function Conversation({
   const latest = chat.data?.pages[0];
   const agent = latest?.agent ?? defaultAgent;
   const typing = useTyping(place, latest?.typingUntil);
+  const activity = useActivity(latest?.activity);
   const { dots, reply } = useTypingReply(typing, messages.filter((message) => message.author === "agent").at(-1)?.id);
   const scroller = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
@@ -449,7 +451,7 @@ export function Conversation({
               {outgoing.map((item) => (
                 <OutgoingMessage key={item.clientId} message={item} refresh={refreshChat} />
               ))}
-              {dots && <TypingMessage agent={agent} bubbleRef={measureDots} />}
+              {dots && <TypingMessage agent={agent} activity={activity} bubbleRef={measureDots} />}
             </ChatMessageList>
           </div>
         )}

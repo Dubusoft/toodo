@@ -15,6 +15,7 @@ import { clearWorkspaceMachine } from "../storage/workspaces.ts";
 import * as attachments from "./attachments.ts";
 import { type Caller, failed } from "./auth.ts";
 import { FailedAttempts, text } from "../surface/auth.ts";
+import type * as B from "../../../src/lib/api.ts";
 import type { DoriConfigStore } from "../../../src/lib/dori-config.ts";
 import type { DoriSecretStore } from "../../../src/lib/dori-secrets.ts";
 import * as devices from "./devices.ts";
@@ -136,6 +137,38 @@ async function smallBody(request: Request, limit: number): Promise<string | null
     }
   }
   return Buffer.concat(chunks).toString("utf8");
+}
+
+/** The largest body of `PUT /mcp/lead-activity`, well past an activity with the longest step. */
+const LEAD_ACTIVITY_BODY_LIMIT = 2048;
+
+/** The longest step of a lead activity, in characters. */
+const ACTIVITY_STEP_LIMIT = 120;
+
+/** Every kind of work the lead may be doing, so a kind the app cannot name is refused. */
+const ACTIVITY_DOINGS: Record<B.ChatActivityDoing, true> = {
+  thinking: true, writing: true, reading: true, searching: true, editing: true, running: true, messages: true,
+  replying: true, lanes: true, tasks: true, delegating: true, working: true,
+};
+
+/** `body` as a lead activity change: unset, or a known kind with no step or a step of one short line; `undefined`
+ * for anything else. Only the fields of the contract are kept. */
+function activityChange(body: string): B.ChatActivityChanged | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(body);
+  } catch {
+    return undefined;
+  }
+  if (typeof value !== "object" || value === null || !("activity" in value)) return undefined;
+  const activity: unknown = value.activity;
+  if (activity === null) return { activity: null };
+  if (typeof activity !== "object" || !("doing" in activity) || !("step" in activity)) return undefined;
+  const { doing, step } = activity;
+  if (typeof doing !== "string" || !Object.hasOwn(ACTIVITY_DOINGS, doing)) return undefined;
+  const stepOk = step === null ||
+    (typeof step === "string" && step.length > 0 && [...step].length <= ACTIVITY_STEP_LIMIT && !/[\r\n]/.test(step));
+  return stepOk ? { activity: { doing: doing as B.ChatActivityDoing, step } } : undefined;
 }
 
 function methodNotAllowed(allowed: readonly string[]): Response {
@@ -397,13 +430,26 @@ export function createHandler(options: RouterOptions): Handler {
   function agent(request: Request, pathname: string, connection: Connection): Response | Promise<Response> {
     const access = mcp.admit(request, connection.peer, connection.local);
     if (access instanceof Response) return access;
+    // The supervisor Worker of this process, and nothing else: loopback and the MCP token,
+    // even in public mode, where chat apps reach /mcp from anywhere.
+    const supervisor = access.kind === "static" && connection.local;
     if (pathname === "/mcp/supervisor-status") {
-      // The supervisor Worker of this process, and nothing else: loopback and the MCP token,
-      // even in public mode, where chat apps reach /mcp from anywhere.
-      if (access.kind !== "static" || !connection.local) return localOnly("the supervisor status is local-only");
+      if (!supervisor) return localOnly("the supervisor status is local-only");
       if (request.method === "PUT") return supervisorStatus.push(request);
       if (request.method === "GET") return supervisorStatus.count();
       return methodNotAllowed(["GET", "PUT"]);
+    }
+    if (pathname === "/mcp/lead-activity") {
+      if (!supervisor) return localOnly("the lead activity is local-only");
+      if (request.method !== "PUT") return methodNotAllowed(["PUT"]);
+      return (async () => {
+        const body = await smallBody(request, LEAD_ACTIVITY_BODY_LIMIT);
+        if (body === null) return text(413, `the lead activity is larger than ${LEAD_ACTIVITY_BODY_LIMIT} bytes`);
+        const change = activityChange(body);
+        if (change === undefined) return text(400, "the body is not a lead activity");
+        services.leadActivity(change.activity);
+        return new Response(null, { status: 204 });
+      })();
     }
     if (pathname === "/mcp/attachments") {
       if (request.method !== "POST") return methodNotAllowed(["POST"]);

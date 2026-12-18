@@ -22,6 +22,23 @@ export const chat = {
   choices: "Choices",
   typing: "Typing",
   agentWriting: (name: string) => `${name} is writing`,
+  /** What the agent is doing, shown under its typing dots in place of "Typing": one label per kind of work. */
+  activity: {
+    thinking: "Thinking",
+    writing: "Writing a reply",
+    reading: "Reading files",
+    searching: "Searching the web",
+    editing: "Editing files",
+    running: "Running a command",
+    messages: "Checking messages",
+    replying: "Sending a reply",
+    lanes: "Checking lanes",
+    tasks: "Checking tasks",
+    delegating: "Handing work to helpers",
+    working: "Working",
+  },
+  /** The agent's activity with the step of its to-do it marked under way, in the words it wrote the step in. */
+  activityStep: (activity: string, step: string) => `${activity} · ${step}`,
   chose: "Chose {choice}",
   chooseFailed: (error: string) => `Your choice was not sent: ${error}`,
   choiceApplied: "Already applied",

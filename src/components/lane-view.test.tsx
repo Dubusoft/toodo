@@ -148,6 +148,7 @@ function taskChatReply(path: string): Response | undefined {
         messages: taskChat.messages,
         hasEarlier: false,
         typingUntil: null,
+        activity: null,
       } satisfies ChatView);
     default:
       return Response.json(null);

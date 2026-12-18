@@ -35,6 +35,8 @@ import { ToodoClient, ToodoMcp, ToodoWriter } from "./toodo-client.ts";
 import { writeGatewayStatus } from "./gateway-status.ts";
 import { collectStatus, type StatusDeps } from "./status.ts";
 import { recentClosedReader, STATUS_PANEL_PASS_MS, STATUS_PANEL_SCREEN_LINES, statusPanelPass } from "./status-panel.ts";
+import { leadActivityPass } from "./lead-activity.ts";
+import { OmoWatch } from "./runner/omo-watch.ts";
 import { RetryingDelivery, SuperviseError, Supervisor } from "./supervise.ts";
 import { Waits } from "./waits.ts";
 import { GitHubEvents, type OpenPull } from "./github-events.ts";
@@ -617,7 +619,7 @@ const pollingPass = (p: PollingParts): (() => Promise<void>) => {
   };
 };
 
-type TaskName = SupervisorTask | typeof RUNNERS_TASK | typeof AUTOPILOT_TASK | typeof STATUS_PANEL_TASK;
+type TaskName = SupervisorTask | typeof RUNNERS_TASK | typeof AUTOPILOT_TASK | typeof STATUS_PANEL_TASK | "lead-activity";
 
 /**
  * Runs each task as its own loop until `halted`, so one stuck pass costs only that task. Every pass is tracked as
@@ -867,6 +869,11 @@ export const supervise = async (
       task("reports", 5_000, routeLaneReports),
       task(AUTOPILOT_TASK, AUTOPILOT_PASS_MS, autopilot.pass),
       task(RUNNERS_TASK, RUNNERS_PASS_MS, () => hub.pass()),
+      // The observer holds each pass for a change. Space retries even when there is no terminal to watch.
+      task("lead-activity", 1_000, leadActivityPass({
+        endpoint: deps.tunables.toodoWriter, now: deps.clock.now, session: () => supervisor.leadSessionId(),
+        watch: new OmoWatch(), signal: halted,
+      })),
       task(STATUS_PANEL_TASK, STATUS_PANEL_PASS_MS, statusPanelPass({
         endpoint: deps.tunables.toodoWriter, now: deps.clock.now, timeZone: deps.config.displayTimeZone, language: () => deps.config.ownerLanguage,
         status: () => collectStatus({ ...liveStatusDeps(), recentClosed }),

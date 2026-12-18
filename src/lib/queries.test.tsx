@@ -99,7 +99,7 @@ test.each([
     attachments: [],
   };
   const page: ChatView = {
-    agent: { name: "Agent", avatarUrl: null }, messages: [message], hasEarlier: false, typingUntil: null,
+    agent: { name: "Agent", avatarUrl: null }, messages: [message], hasEarlier: false, typingUntil: null, activity: null,
   };
   const channels = [
     { id: 1, name: "general", createdAt: 1, push: true, unread: 0 },

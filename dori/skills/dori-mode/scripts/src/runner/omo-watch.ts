@@ -3,10 +3,12 @@ import { createConnection, type Socket } from "node:net";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
+import type { ChatActivity, ChatActivityDoing } from "../../../../../../src/lib/api.ts";
 import {
   LANE_CONVERSATION_FAILED_CALLS_MAX, LANE_CONVERSATION_OUTPUT_MAX, LANE_CONVERSATION_TEXT_MAX, LANE_CONVERSATION_WAIT_MS,
 } from "../../../../../../src/lib/lane-conversation.ts";
 import { isRecord } from "../guards.ts";
+import { activityStep, toolDoing } from "../lead-activity.ts";
 import { realTimers, type Timers } from "./call.ts";
 import { LineSplitter } from "./protocol.ts";
 
@@ -23,7 +25,7 @@ import { LineSplitter } from "./protocol.ts";
  */
 
 /** The records that change what the tab shows at once; text deltas and tool progress are batched (`TEXT_BATCH_MS`). */
-const changes = ["message_end", "tool_execution_start", "tool_execution_end", "turn_end", "agent_end"];
+const changes = ["agent_start", "message_end", "tool_execution_start", "tool_execution_end", "turn_end", "agent_end"];
 /**
  * How long text deltas and tool progress gather before held readers wake: each wake costs the runner an `omo thread
  * read`, so a message being written or a command's output is re-read about twice a second rather than per update.
@@ -52,7 +54,14 @@ export type OmoWatchDeps = {
 type Snapshot = {
   readonly version: number; readonly live?: string; readonly failed: ReadonlySet<string>;
   readonly progress: ReadonlyMap<string, string>; readonly thinking?: number;
+  readonly activity?: ChatActivity;
 };
+
+/** The text blocks of a running or finished call, in order. */
+const resultText = (result: unknown): string =>
+  isRecord(result) && Array.isArray(result.content) ? result.content.flatMap((block) =>
+    isRecord(block) && block.type === "text" && typeof block.text === "string" && block.text !== "" ? [block.text] : [])
+    .join("\n\n") : "";
 
 /**
  * The call id and output so far of a `tool_execution_update` row: the joined text blocks of its `partialResult`, which
@@ -60,13 +69,8 @@ type Snapshot = {
  * without splitting a surrogate pair. Undefined for a row without an id or text.
  */
 const progressOf = (row: Record<string, unknown>): { readonly callId: string; readonly text: string } | undefined => {
-  const partial = row.partialResult;
-  if (typeof row.toolCallId !== "string" || !row.toolCallId || !isRecord(partial) || !Array.isArray(partial.content)) {
-    return undefined;
-  }
-  const text = partial.content.flatMap((block) =>
-    isRecord(block) && block.type === "text" && typeof block.text === "string" && block.text !== "" ? [block.text] : [])
-    .join("\n\n");
+  if (typeof row.toolCallId !== "string" || !row.toolCallId) return undefined;
+  const text = resultText(row.partialResult);
   if (text === "") return undefined;
   const tail = text.slice(-LANE_CONVERSATION_OUTPUT_MAX);
   return { callId: row.toolCallId, text: /^[\uDC00-\uDFFF]/.test(tail) ? tail.slice(1) : tail };
@@ -96,6 +100,9 @@ class Session {
   private readonly progress = new Map<string, string>();
   /** When the current thinking run started (`thinking_start`), until it, its message, or the connection ends. */
   private thinkingSince?: number;
+  private busy = false;
+  private step: string | null = null;
+  private readonly running = new Map<string, ChatActivityDoing>();
   private batch?: unknown;
   private idle?: unknown;
   private retry?: unknown;
@@ -136,15 +143,23 @@ class Session {
     socket.once("close", () => {
       if (this.stopped) return;
       this.socket = undefined;
-      this.text = "";
-      this.progress.clear();
-      this.thinkingSince = undefined;
+      this.resetAgent(false);
       this.version++;
       this.clearBatch();
       void this.discover();
     });
     this.notify();
     return true;
+  }
+
+  /** No work survives the agent or the connection that observed it. */
+  private resetAgent(busy: boolean): void {
+    this.busy = busy;
+    this.step = null;
+    this.running.clear();
+    this.text = "";
+    this.progress.clear();
+    this.thinkingSince = undefined;
   }
 
   private record(row: Record<string, unknown>): void {
@@ -154,6 +169,8 @@ class Session {
       if (isRecord(event) && (event.type === "thinking_start" || event.type === "thinking_end")) {
         const since = event.type === "thinking_start" ? this.now() : undefined;
         if (since === undefined && this.thinkingSince === undefined) return;
+        // An observer that joined mid-turn saw no agent_start: any sign of work says the agent works.
+        if (since !== undefined) this.busy = true;
         this.thinkingSince = since;
         this.version++;
         this.notify();
@@ -161,6 +178,7 @@ class Session {
       }
       if (!isRecord(event) || event.type !== "text_delta" || typeof event.delta !== "string" || !event.delta) return;
       this.text += event.delta.slice(0, LANE_CONVERSATION_TEXT_MAX - this.text.length);
+      this.busy = true;
       this.version++;
       // Count every delta but wake readers together, without postponing the first wake on a continuous stream.
       this.batch ??= this.timers.set(() => this.notify(), TEXT_BATCH_MS);
@@ -173,12 +191,27 @@ class Session {
       this.version++;
       this.batch ??= this.timers.set(() => this.notify(), TEXT_BATCH_MS);
     } else if (typeof row.type === "string" && changes.includes(row.type)) {
-      if (row.type === "message_end" || row.type === "turn_end" || row.type === "agent_end") {
+      if (row.type === "agent_start" || row.type === "agent_end") {
+        this.resetAgent(row.type === "agent_start");
+      } else if (row.type === "message_end" || row.type === "turn_end") {
         this.text = "";
         this.thinkingSince = undefined;
+      } else if (row.type === "tool_execution_start" && typeof row.toolCallId === "string"
+        && typeof row.toolName === "string") {
+        this.busy = true;
+        const doing = toolDoing(row.toolName, row.args);
+        if (doing) this.running.set(row.toolCallId, doing);
+      } else if (row.type === "tool_execution_end" && typeof row.toolCallId === "string") {
+        this.progress.delete(row.toolCallId);
+        this.running.delete(row.toolCallId);
+        if (row.toolName === "todo" && row.isError === false) {
+          // Only the marked line of the final list matters here, not the full phase tree the lane tab renders.
+          const output = resultText(row.result);
+          const list = output.slice(Math.max(0, output.lastIndexOf("\nActive phase ")));
+          const marked = list.matchAll(/^    - \[ \] (.+) \(in progress\)$/gm);
+          this.step = activityStep(Array.from(marked).at(-1)?.[1] ?? "");
+        }
       }
-      if (row.type === "agent_end") this.progress.clear();
-      else if (row.type === "tool_execution_end" && typeof row.toolCallId === "string") this.progress.delete(row.toolCallId);
       const failed = failedCallOf(row);
       if (failed !== undefined) {
         // A repeated id keeps its place; past the cap the oldest is dropped.
@@ -209,9 +242,11 @@ class Session {
         if (!this.readers.size && !this.stopped) this.idle = this.timers.set(this.expire, 60_000);
         const live = this.text.replace(/[\uD800-\uDBFF]$/, "");
         const thinking = this.thinkingSince === undefined ? {} : { thinking: Math.max(0, this.now() - this.thinkingSince) };
+        const doing = [...this.running.values()].at(-1) ??
+          (this.thinkingSince !== undefined ? "thinking" : this.text ? "writing" : "working");
         resolve(this.socket ? {
           version: this.version, ...(live ? { live } : {}), failed: new Set(this.failed), progress: new Map(this.progress),
-          ...thinking,
+          ...thinking, ...(this.busy ? { activity: { doing, step: this.step } } : {}),
         } : undefined);
       };
       const deadline = this.timers.set(finish, ms);

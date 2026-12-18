@@ -43,16 +43,21 @@ export const PAGE = 50;
  * again or posts. */
 export const TYPING_FOR = 30;
 
+/** How long what the agent is doing counts after Dori's supervisor says it, in seconds, unless it says again; the
+ * supervisor says it again while the agent works, so a supervisor that stopped saying leaves no stale line. */
+export const ACTIVITY_FOR = 90;
+
 /** The key of `at` among the places the agent writes in. */
 function placeKey(at: B.ChatPlace): string {
   return at.thread !== undefined ? `thread/${at.thread}` : `channel/${at.channel}`;
 }
 
 /** What the server keeps about the chat besides its messages: how the app shows the agent,
- * and until when the agent said it is writing in each place. */
+ * until when the agent said it is writing in each place, and what it is doing, the same in every place. */
 export class ChatState {
   readonly agent: B.ChatAgent;
   readonly #typingUntil = new Map<string, number>();
+  #activity: { activity: B.ChatActivity; until: number } | null = null;
 
   constructor(agent: B.ChatAgent) {
     this.agent = agent;
@@ -72,6 +77,17 @@ export class ChatState {
   typingUntil(at: B.ChatPlace, now: number): number | null {
     const until = this.#typingUntil.get(placeKey(at));
     return until !== undefined && until > now ? until : null;
+  }
+
+  /** Records what the agent is doing as of `now`, for `ACTIVITY_FOR` seconds; `null` when it stopped. */
+  setActivity(activity: B.ChatActivity | null, now: number): void {
+    this.#activity = activity === null ? null : { activity, until: now + ACTIVITY_FOR };
+  }
+
+  /** What the agent is doing as of `now`; `null` when it stopped or nobody said so lately. */
+  activity(now: number): B.ChatActivity | null {
+    const kept = this.#activity;
+    return kept !== null && kept.until > now ? kept.activity : null;
   }
 }
 
@@ -93,6 +109,7 @@ export const listChat: (storage: Storage, chat: ChatState, ...args: Args<"listCh
       messages: messages.map((m) => message(m, now)),
       hasEarlier,
       typingUntil: chat.typingUntil(at, now),
+      activity: chat.activity(now),
     };
   },
 );

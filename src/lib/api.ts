@@ -373,6 +373,7 @@ export function makeEvents(listen: Listen) {
 		taskReady: makeEvent<TaskReady>("task-ready"),
 		chatChanged: makeEvent<ChatChanged>("chat-changed"),
 		chatTyping: makeEvent<ChatTyping>("chat-typing"),
+		chatActivity: makeEvent<ChatActivityChanged>("chat-activity"),
 		chatActionChosen: makeEvent<ChatActionChosen>("chat-action-chosen"),
 		appLanguageChanged: makeEvent<AppLanguageChanged>("app-language-changed"),
 		stickyNotesChanged: makeEvent<StickyNotesChanged>("sticky-notes-changed"),
@@ -465,6 +466,29 @@ export type ChatActionChosen = {
  *  destructive one (`danger`).
  */
 export type ChatActionStyle = "default" | "primary" | "danger";
+
+/**
+ *  What the agent is doing while it works, as Dori's supervisor reads it from the agent's session: `doing`, the kind
+ *  of work, which the app names in its own language, and `step`, the to-do the agent marked under way, in the words
+ *  the agent wrote it in (Dori's language), when it has one that reads as plain words. Neither holds a command, a
+ *  path, or an event name.
+ */
+export type ChatActivity = {
+	doing: ChatActivityDoing,
+	step: string | null,
+};
+
+/**  The agent's activity changed: unset once it stopped working or the supervisor stopped saying. */
+export type ChatActivityChanged = {
+	activity: ChatActivity | null,
+};
+
+/**
+ *  The kind of work the agent is doing: thinking, writing its answer, reading files or the web, editing files,
+ *  running a command, reading or answering the owner's messages, working with lanes or Toodo tasks, handing work to
+ *  subagents, or something else (`working`).
+ */
+export type ChatActivityDoing = "thinking" | "writing" | "reading" | "searching" | "editing" | "running" | "messages" | "replying" | "lanes" | "tasks" | "delegating" | "working";
 
 /**  How the app shows the agent: the name and avatar the server is configured with. */
 export type ChatAgent = {
@@ -731,6 +755,8 @@ export type ChatView = {
 	 *  or never said.
 	 */
 	typingUntil: Timestamp | null,
+	/**  What the agent is doing now, the same in every place; unset when it is not working or nobody said. */
+	activity: ChatActivity | null,
 };
 
 /**  How a completion criterion is checked: by hand (`manual`) or by Toodo. */

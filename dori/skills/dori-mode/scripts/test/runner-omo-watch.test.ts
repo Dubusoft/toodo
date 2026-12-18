@@ -58,6 +58,7 @@ const terminal = async (options: { refuse?: boolean; legacy?: boolean; timers?: 
           else if (request.type === "subscribe_sessions" && request.observe && request.sessions.ids[0] === id) {
             if (options.legacy && Array.isArray(request.mirror)) { reply({}, false); continue; }
             if (options.legacy ? request.mirror !== "all" : !Array.isArray(request.mirror)) return peer.destroy();
+            if (!options.legacy && !request.mirror.includes("agent_start")) return peer.destroy();
             reply({ snapshot: sessions });
             subscribed.resolve(peer);
           } else return peer.destroy();
@@ -80,6 +81,47 @@ const delta = (delta: string, type = "text_delta") => ({ type: "message_update",
 const send = (peer: Socket, ...rows: object[]) =>
   peer.write(rows.map((row) => JSON.stringify({ sessionId: id, ...row }) + "\n").join(""));
 
+test("activity follows overlapping tools ahead of thinking and writing, with only the current plain step", async () => {
+  const t = await terminal();
+  const initial = await t.watch.wait(id);
+  if (!initial) throw new Error("subscription failed");
+  expect(initial.activity).toBeUndefined();
+  const peer = await t.subscribed;
+  let version = initial.version;
+  const next = async (...rows: object[]) => {
+    const held = t.watch.wait(id, version);
+    send(peer, ...rows);
+    const snapshot = await held;
+    if (!snapshot) throw new Error("subscription lost");
+    version = snapshot.version;
+    return snapshot.activity;
+  };
+  const start = (toolName: string) => ({
+    type: "tool_execution_start", toolCallId: toolName, toolName, args: { command: "dori send private" },
+  });
+  const end = (toolCallId: string) => ({ type: "tool_execution_end", toolCallId, toolName: toolCallId });
+  const todo = (step: string, isError = false) => ({
+    ...end("todo"), isError, result: { content: [{ type: "text",
+      text: `Active phase 1/1 "Check" (1/2).\n  Check:\n    - [X] Finished\n    - [ ] ${step} (in progress)` }] },
+  });
+  expect(await next({ type: "agent_start" })).toEqual({ doing: "working", step: null });
+  expect(await next(delta("private"), delta("", "thinking_start"))).toEqual({ doing: "thinking", step: null });
+  expect(await next(start("read"))).toEqual({ doing: "reading", step: null });
+  expect(await next(start("bash"))).toEqual({ doing: "replying", step: null });
+  expect(await next(start("todo"))).toEqual({ doing: "replying", step: null });
+  expect(await next(todo("Check   results"))).toEqual({ doing: "replying", step: "Check results" });
+  expect(await next(todo("Wrong", true))).toEqual({ doing: "replying", step: "Check results" });
+  expect(await next(end("bash"))).toEqual({ doing: "reading", step: "Check results" });
+  expect(await next(end("read"))).toEqual({ doing: "thinking", step: "Check results" });
+  expect(await next(delta("", "thinking_end"))).toEqual({ doing: "writing", step: "Check results" });
+  expect(await next(todo("Read /private"))).toEqual({ doing: "writing", step: null });
+  expect(await next({ type: "message_end" })).toEqual({ doing: "working", step: null });
+  await next(todo("Final check"));
+  await next(start("write"));
+  expect(await next({ type: "agent_end" })).toBeUndefined();
+  expect(await next({ type: "agent_start" })).toEqual({ doing: "working", step: null });
+});
+
 test("a refused binary handshake leaves the reader without a version", async () => {
   const t = await terminal({ refuse: true });
   const result = t.watch.wait(id);
@@ -97,11 +139,17 @@ test("a mirrored burst wakes both readers together with only text and message_en
   const second = t.watch.wait(id, initial.version);
   send(peer, delta("private", "thinking_delta"), delta("arguments", "toolcall_delta"),
     { ...delta("foreign"), sessionId: "other" }, delta("hel"), delta("lo"));
-  const next = { version: initial.version + 2, live: "hello", failed: new Set<string>(), progress: new Map() };
+  // Text seen mid-turn says the agent works, though no agent_start was observed.
+  const next = {
+    version: initial.version + 2, live: "hello", failed: new Set<string>(), progress: new Map(),
+    activity: { doing: "writing" as const, step: null },
+  };
   expect(await Promise.all([first, second])).toEqual([next, next]);
   const end = t.watch.wait(id, next.version);
   send(peer, { type: "message_end" });
-  expect(await end).toEqual({ version: next.version + 1, failed: new Set(), progress: new Map() });
+  expect(await end).toEqual({
+    version: next.version + 1, failed: new Set(), progress: new Map(), activity: { doing: "working", step: null },
+  });
 });
 
 test("a terminal refusing selective mirrors still filters records and caps partial text", async () => {
@@ -111,7 +159,7 @@ test("a terminal refusing selective mirrors still filters records and caps parti
   const result = t.watch.wait(id, initial.version);
   send(await t.subscribed, { type: "turn_start" }, delta("x".repeat(LANE_CONVERSATION_TEXT_MAX + 1)));
   expect(await result).toEqual({ version: initial.version + 1, live: "x".repeat(LANE_CONVERSATION_TEXT_MAX), failed: new Set(),
-    progress: new Map() });
+    progress: new Map(), activity: { doing: "writing", step: null } });
 });
 
 test("a held poll expires unchanged and the last reader's idle deadline closes the observer", async () => {
@@ -190,13 +238,17 @@ test("a thinking run is timed from its start until it, its message or the agent 
   const started = t.watch.wait(id, initial.version);
   send(peer, thinkingEvent("thinking_start"));
   const thinking = await started;
-  expect(thinking).toEqual({ version: initial.version + 1, failed: new Set(), progress: new Map(), thinking: 0 });
+  expect(thinking).toEqual({
+    version: initial.version + 1, failed: new Set(), progress: new Map(), thinking: 0,
+    activity: { doing: "thinking", step: null },
+  });
   if (!thinking) throw new Error("subscription lost");
   clock += 1_500;
   expect((await t.watch.wait(id))?.thinking).toBe(1_500);
   const ended = t.watch.wait(id, thinking.version);
   send(peer, delta("secret thoughts", "thinking_delta"), thinkingEvent("thinking_end"));
-  expect(await ended).toEqual({ version: thinking.version + 1, failed: new Set(), progress: new Map() });
+  const working = { activity: { doing: "working" as const, step: null } };
+  expect(await ended).toEqual({ version: thinking.version + 1, failed: new Set(), progress: new Map(), ...working });
   let version = thinking.version + 1;
   for (const type of ["message_end", "turn_end", "agent_end"]) {
     const start = t.watch.wait(id, version);
@@ -204,7 +256,10 @@ test("a thinking run is timed from its start until it, its message or the agent 
     expect((await start)?.thinking).toBe(0);
     const end = t.watch.wait(id, ++version);
     send(peer, { type });
-    expect(await end).toEqual({ version: ++version, failed: new Set(), progress: new Map() });
+    // The agent works until its end; only agent_end leaves no activity.
+    expect(await end).toEqual({
+      version: ++version, failed: new Set(), progress: new Map(), ...(type === "agent_end" ? {} : working),
+    });
   }
   // An end with no run going changes nothing, so the next change is the turn's end alone.
   const stray = t.watch.wait(id, version);

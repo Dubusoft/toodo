@@ -546,6 +546,7 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
         messages: data.messages.filter(chatAt(place)),
         hasEarlier: false,
         typingUntil: null,
+        activity: null,
       };
     },
     mark_chat_read: () => null,
