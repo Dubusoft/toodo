@@ -14,7 +14,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useMutationState, useQueries, type MutationState } from "@tanstack/react-query";
-import { Keyboard, Maximize2, MessagesSquare, Minimize2, Power, RefreshCw, SquareTerminal, XIcon } from "lucide-react";
+import { ChevronDown, Keyboard, Maximize2, MessagesSquare, Minimize2, Power, RefreshCw, SquareTerminal, XIcon } from "lucide-react";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Badge } from "@astryxdesign/core/Badge";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
@@ -680,11 +680,11 @@ function hasWorkflow(dag: SupervisorLaneDag): boolean {
  * The terminal panel of an open lane's view: the lane's conversation, where the owner messages the lane, with the
  * task's decisions and requests among its entries (`LaneConversation`, `thread`), or `children`, the lane's terminal,
  * kept for debugging, whichever its view shows (`terminal`).
- * A switch at its top chooses between the two (`onTerminalChange`), unless the view's switch above its panels offers
- * them beside the lane's workflow (`switchAbove`, on a narrow window), so that the view shows one switch rather than
- * two that both offer the conversation. The conversation's composer answers the question prompt the lane waits on
- * (`question`), or opens the terminal to answer one the status does not list (`asking`). While the conversation shows, the terminal stays mounted, hidden, so that its
- * watch and any control of it go on; the conversation is mounted only while it shows, so it is read just while
+ * A switch at its top chooses between the two (`onTerminalChange`), unless its view offers the choice above its panels
+ * (`switchAbove`, on a narrow window: in the lane's summary line, or beside the lane's workflow), so that the view shows
+ * one switch rather than two that both offer the conversation. The conversation's composer answers the question prompt
+ * the lane waits on (`question`), or opens the terminal to answer one the status does not list (`asking`). While the
+ * conversation shows, the terminal stays mounted, hidden, so that its watch and any control of it go on; the conversation is mounted only while it shows, so it is read just while
  * someone looks at it, and what was typed in its composer and not sent is kept here, so that it outlives a look at
  * the terminal. Callers key it by lane.
  */
@@ -697,7 +697,6 @@ function TerminalOrConversation({
   thread,
   terminal,
   onTerminalChange,
-  narrow,
   switchAbove,
   children,
 }: {
@@ -709,7 +708,6 @@ function TerminalOrConversation({
   thread: ChatThread | undefined;
   terminal: boolean;
   onTerminalChange: (terminal: boolean) => void;
-  narrow: boolean;
   switchAbove: boolean;
   children: ReactNode;
 }) {
@@ -721,8 +719,8 @@ function TerminalOrConversation({
         <SegmentedControl
           label={t.conversationOrTerminal}
           size="sm"
-          layout={narrow ? "fill" : "hug"}
-          className="shrink-0 md:self-start max-md:[&_[role=radio]]:min-h-11"
+          layout="hug"
+          className="shrink-0 self-start"
           value={terminal ? "terminal" : "conversation"}
           onChange={(value) => onTerminalChange(value === "terminal")}
         >
@@ -768,8 +766,10 @@ function TerminalOrConversation({
  * lane's terminal as the view first shows it.
  * The view fills its container's height and does not scroll: the lane's facts and details keep their height, and the
  * terminal's panel and the workflow share the room under them, the terminal's window taking what its switch and its
- * controls leave. A view at least `SIDE_BY_SIDE_REM` wide, by its own width rather than the window's (`useWideView`),
- * sets the two side by side, each as tall as that room: the terminal's panel, its switch at its top, on the left as the
+ * controls leave. On a narrow window the lane's title, status and facts fold into one summary line that unfolds them,
+ * which holds the switch between the conversation and the terminal too unless a workflow needs the switch below it,
+ * so that the conversation takes most of the screen. A view at least `SIDE_BY_SIDE_REM` wide, by its own width rather
+ * than the window's (`useWideView`), sets the two side by side, each as tall as that room: the terminal's panel, its switch at its top, on the left as the
  * view's main area, and the workflow on the right in a third of the width, filling it (`LaneDag`'s `fill`). A narrower
  * view stacks them: the workflow keeps its height below the terminal's panel, though the graph's panel of a tall
  * workflow takes at most a share of the view and scrolls the graph itself, and the terminal's panel takes the rest.
@@ -808,6 +808,9 @@ export function LaneView({
   const [narrowPanel, setNarrowPanel] = useState(storedNarrowPanel);
   // Whether the terminal's panel shows the terminal rather than the conversation, and the lane that was chosen for.
   const [terminalChoice, setTerminalChoice] = useState<{ laneKey: string; terminal: boolean } | null>(null);
+  // Whether a narrow window unfolds the lane's facts under its summary line.
+  const [factsShown, setFactsShown] = useState(false);
+  const factsId = useId();
   const [view, setView] = useState<HTMLElement | null>(null);
   const wide = useWideView(view);
   if (snapshot === null) {
@@ -895,6 +898,37 @@ export function LaneView({
   ) : (
     <TerminalScreen screen={lane.screen} label={panel.screenOf(lane.key)} />
   );
+  // The lane's facts: those that show under its status, and those its details fold away.
+  const facts = (
+    <>
+      <Fact label={t.opened}>{t.ago(age(lane.ageMin * 60_000, panel))}</Fact>
+      {lane.progress !== null && <Fact label={t.progress}>{lane.progress}</Fact>}
+      {lane.prUrl !== undefined && (
+        <Fact label={t.links}>
+          <span className="flex flex-wrap gap-x-3 gap-y-1">
+            <LaneLink label={t.pullRequest} url={lane.prUrl} />
+          </span>
+        </Fact>
+      )}
+    </>
+  );
+  const moreFacts = (
+    <>
+      <Fact label={t.key}>{lane.key}</Fact>
+      {(snapshot.machines?.length ?? 0) > 1 && (
+        <Fact label={t.machine}>
+          {machineName(lane.machine, machine)}
+          {machine && (
+            <>
+              <MachineStateIcon state={machine.state} label={m.app.machines.states[machine.state]} className="ml-1 align-middle" tooltip={false} />
+              <span className="ml-1 text-muted-foreground">{m.app.machines.states[machine.state]}</span>
+            </>
+          )}
+        </Fact>
+      )}
+      {lane.model !== null && <Fact label={t.model}>{lane.model}</Fact>}
+    </>
+  );
   // Its terminal can be watched live until the lane closes.
   const screen =
     status === "closed" ? (
@@ -905,40 +939,69 @@ export function LaneView({
       <LiveLaneScreen key={lane.key} laneKey={lane.key} updated={updated} warning={warning} recent={recent} />
     );
   return (
-    <section ref={setView} role="region" aria-label={t.label(lane.key)} className="flex min-h-0 flex-1 flex-col gap-4 text-sm">
-      <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-2">
-        <h4 className="min-w-0 font-medium wrap-anywhere">{m.details.sheet.laneTitle}</h4>
-        <LaneStatusBadge lane={lane} className="shrink-0" />
-      </div>
-      <dl className="flex shrink-0 flex-col gap-1 text-xs">
-        <Fact label={t.opened}>{t.ago(age(lane.ageMin * 60_000, panel))}</Fact>
-        {lane.progress !== null && <Fact label={t.progress}>{lane.progress}</Fact>}
-        {lane.prUrl !== undefined && (
-          <Fact label={t.links}>
-            <span className="flex flex-wrap gap-x-3 gap-y-1">
-              <LaneLink label={t.pullRequest} url={lane.prUrl} />
-            </span>
-          </Fact>
-        )}
-      </dl>
-      <details className="shrink-0">
-        <summary className="cursor-pointer rounded-sm text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11 max-md:py-3">{t.details}</summary>
-        <dl className="mt-1 flex flex-col gap-1 text-xs">
-          <Fact label={t.key}>{lane.key}</Fact>
-          {(snapshot.machines?.length ?? 0) > 1 && (
-            <Fact label={t.machine}>
-              {machineName(lane.machine, machine)}
-              {machine && (
-                <>
-                  <MachineStateIcon state={machine.state} label={m.app.machines.states[machine.state]} className="ml-1 align-middle" tooltip={false} />
-                  <span className="ml-1 text-muted-foreground">{m.app.machines.states[machine.state]}</span>
-                </>
-              )}
-            </Fact>
+    <section
+      ref={setView}
+      role="region"
+      aria-label={t.label(lane.key)}
+      className="flex min-h-0 flex-1 flex-col gap-4 text-sm max-md:gap-2"
+    >
+      {narrow ? (
+        // On a narrow window the lane's conversation takes the room: its title, status and facts fold into one line
+        // that unfolds them all, beside the switch between its conversation and its terminal when no workflow needs
+        // the switch below it.
+        <>
+          <div className="flex min-w-0 shrink-0 items-center gap-2">
+            <button
+              type="button"
+              aria-expanded={factsShown}
+              aria-controls={factsId}
+              onClick={() => setFactsShown((shown) => !shown)}
+              className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            >
+              <span className="sr-only">{t.details}</span>
+              <LaneStatusBadge lane={lane} className="shrink-0" />
+              <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+                {lane.progress ?? t.ago(age(lane.ageMin * 60_000, panel))}
+              </span>
+              <ChevronDown
+                aria-hidden
+                className={cn("size-4 shrink-0 text-muted-foreground transition-transform", factsShown && "rotate-180")}
+              />
+            </button>
+            {!twoPanels && status !== "closed" && (
+              <SegmentedControl
+                label={t.conversationOrTerminal}
+                size="sm"
+                layout="hug"
+                className="shrink-0 [&_[role=radio]]:min-h-11"
+                value={terminal ? "terminal" : "conversation"}
+                onChange={(value) => chooseTerminal(value === "terminal")}
+              >
+                <SegmentedControlItem value="conversation" label={t.conversation.title} />
+                <SegmentedControlItem value="terminal" label={t.terminalDebug} />
+              </SegmentedControl>
+            )}
+          </div>
+          {factsShown && (
+            <dl id={factsId} className="flex shrink-0 flex-col gap-1 text-xs">
+              {facts}
+              {moreFacts}
+            </dl>
           )}
-          {lane.model !== null && <Fact label={t.model}>{lane.model}</Fact>}
-        </dl>
-      </details>
+        </>
+      ) : (
+        <>
+          <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-2">
+            <h4 className="min-w-0 font-medium wrap-anywhere">{m.details.sheet.laneTitle}</h4>
+            <LaneStatusBadge lane={lane} className="shrink-0" />
+          </div>
+          <dl className="flex shrink-0 flex-col gap-1 text-xs">{facts}</dl>
+          <details className="shrink-0">
+            <summary className="cursor-pointer rounded-sm text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">{t.details}</summary>
+            <dl className="mt-1 flex flex-col gap-1 text-xs">{moreFacts}</dl>
+          </details>
+        </>
+      )}
       {twoPanels && narrow && (
         <SegmentedControl
           label={t.panelShown}
@@ -977,8 +1040,7 @@ export function LaneView({
                 thread={thread}
                 terminal={terminal}
                 onTerminalChange={chooseTerminal}
-                narrow={narrow}
-                switchAbove={twoPanels && narrow}
+                switchAbove={narrow}
               >
                 {working ? (
                   <ManualLaneScreen
@@ -1054,7 +1116,9 @@ function LaneTaskHeading({ task, label, onClose }: { task: Task | undefined; lab
         {task !== undefined && (
           <div className="flex min-w-0 items-start gap-2">
             <StatusBadge task={task} byId={byId} />
-            <h2 className="min-w-0 text-sm font-semibold break-words">
+            {/* On a phone one line, so that the lane's conversation keeps the room: the Task tab holds the title
+                whole. */}
+            <h2 className="min-w-0 text-sm font-semibold break-words max-md:truncate">
               <span className="font-normal text-muted-foreground">#{task.id}</span> {task.title}
             </h2>
           </div>
@@ -1483,7 +1547,7 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
     </Suspense>
   );
   const body = hasLane && thread !== undefined ? (
-    <div className="flex min-h-0 flex-1 flex-col gap-3">
+    <div className="flex min-h-0 flex-1 flex-col gap-3 max-md:gap-2">
       <SegmentedControl
         label={t.areaShown}
         size="sm"
@@ -1535,7 +1599,7 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
           {laneTab && (
             <>
               <LaneTaskHeading task={shownTask} />
-              <div className="flex min-h-0 flex-1 flex-col p-4">{body}</div>
+              <div className="flex min-h-0 flex-1 flex-col p-4 max-md:py-2">{body}</div>
             </>
           )}
         </div>

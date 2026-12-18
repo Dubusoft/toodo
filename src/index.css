@@ -70,6 +70,11 @@
 @custom-variant details-open (&:where(body:has([data-details-sheet]) *));
 @custom-variant details-front (&:where([data-front-panel="details"] *));
 @custom-variant lane-view-open (&:where(body:has([data-lane-panel="view"]) *));
+/*
+ * A lane's panel shows in the details (a task's Lane tab, or a lane alone). On a phone the details fill the screen and
+ * the lane's composer sits at their bottom, so the floating chat and sticky-note buttons give way to it.
+ */
+@custom-variant lane-panel-shown (&:where(body:has([data-lane-panel]:not([hidden])) *));
 
 /*
  * A navigation machine row (`group/machine` in `machine-tree.tsx`) at rest: from `md` up with a

@@ -85,7 +85,7 @@ export function StickyNotes({
   return (
     <>
       {open && <Board onClose={close} onShowThread={onShowThread} onShowTask={onShowTask} />}
-      <div className={cn("fixed bottom-4 right-20 z-40 print:hidden", (open || chatOpen) && "max-md:hidden")}>
+      <div className={cn("fixed bottom-4 right-20 z-40 print:hidden max-md:lane-panel-shown:hidden", (open || chatOpen) && "max-md:hidden")}>
         <button
           ref={button}
           type="button"

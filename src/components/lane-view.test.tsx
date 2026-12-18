@@ -1376,6 +1376,28 @@ describe("LaneView workflow and subagents", () => {
     expect(recent).not.toBeVisible();
   });
 
+  it("on a phone folds a lane's title and facts into one line beside its conversation or terminal switch", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    phoneWindow();
+    serveStatus(snapshot());
+    render(<Details task={7} />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Lane" }));
+    const lane = within(screen.getByRole("region", { name: "Lane ap-7-1" }));
+    const summary = await lane.findByRole("button", { name: /^Details/ });
+    expect(summary).toHaveAttribute("aria-expanded", "false");
+    expect(summary).toHaveTextContent("writing the view");
+    expect(summary.parentElement).toContainElement(
+      lane.getByRole("radiogroup", { name: en.details.lane.conversationOrTerminal }),
+    );
+    expect(lane.queryByRole("heading", { name: en.details.sheet.laneTitle })).toBeNull();
+    expect(lane.queryByText(en.details.lane.opened)).toBeNull();
+
+    fireEvent.click(summary);
+    expect(summary).toHaveAttribute("aria-expanded", "true");
+    expect(lane.getByText(en.details.lane.opened)).toBeVisible();
+    expect(lane.getByText("ap-7-1", { selector: "dd" })).toBeVisible();
+  });
+
   it("in a wide view sets the conversation left of the workflow at the room's full height, and maximizes either", async () => {
     localStorage.setItem("toodo-server-token", "secret");
     wideView();
