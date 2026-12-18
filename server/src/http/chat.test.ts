@@ -138,7 +138,7 @@ describe("chat", () => {
     const answers = [{ item: "D1", choice: 1, text: null }, { item: "D2", choice: null, text: "Mine" }];
     const submitted = await rpc("submit_chat_form", { messageId: asked.id, answers, clientId: "f1" });
     expect(submitted.status).toBe(200);
-    expect([submitted.body.author, submitted.body.body]).toEqual(["user", 'D1 → 1. A\nD2 → "Mine"']);
+    expect([submitted.body.author, submitted.body.body]).toEqual(["user", 'Q1 → 1. A\nQ2 → "Mine"']);
     expect(submitted.body.formOf).toEqual({ messageId: asked.id, answers });
     expect(stream.ready().map((event) => event.name)).toEqual([READY, "chat-changed", "chat-changed"]);
     const offered = await rpc("get_chat_message", { id: asked.id });

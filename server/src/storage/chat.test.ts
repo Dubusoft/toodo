@@ -613,7 +613,7 @@ describe("chat actions and attachments", () => {
     // The answers come back in the form's order, summed up as a person's message where the form is.
     const { answer, offered } = submit([mine, { item: "D1", choice: 2, text: null }], "c1", 200);
     const answers = [{ item: "D1", choice: 2, text: null }, mine];
-    expect([answer.author, answer.body, answer.threadId]).toEqual(["user", 'D1 → 2. B\nD2 → "Mine"', thread.id]);
+    expect([answer.author, answer.body, answer.threadId]).toEqual(["user", 'Q1 → 2. B\nQ2 → "Mine"', thread.id]);
     expect(answer.formOf).toEqual({ messageId: asked.id, answers });
     expect(offered.form?.submitted).toEqual({ at: 200, answerId: answer.id, answers });
     expect([offered.form?.draft, offered.form?.draftAt]).toEqual([answers, 200]);

@@ -118,18 +118,18 @@ test("answers an interview form in one dialog, keeps its draft, and submits ever
   await expect(dialog).toBeVisible();
   const tabs = dialog.getByRole("tab");
   await expect(tabs).toHaveCount(4);
-  for (const [index, name] of ["D1", "D2", "D3", "Review"].entries()) {
+  for (const [index, name] of ["Q1", "Q2", "Q3", "Review"].entries()) {
     await expect(tabs.nth(index)).toContainText(name);
   }
   // It opens on the first item not yet answered.
-  await expect(dialog.getByRole("tab", { name: /^D1/ })).toHaveAttribute("aria-selected", "true");
+  await expect(dialog.getByRole("tab", { name: /^Q1/ })).toHaveAttribute("aria-selected", "true");
   await expect(dialog.getByRole("heading", { name: form.items[0].question })).toBeVisible();
   for (const detail of form.items[0].details) await expect(dialog.getByText(detail.label, { exact: true })).toBeVisible();
   await expect(dialog.getByText("Recommended", { exact: true })).toHaveCount(1);
 
-  // D1: an option that is not the recommended one; D2: a text of the owner's own.
+  // Q1: an option that is not the recommended one; Q2: a text of the owner's own.
   await dialog.getByRole("radio", { name: /Postgres on the shared host/ }).check();
-  await dialog.getByRole("tab", { name: /^D2/ }).click();
+  await dialog.getByRole("tab", { name: /^Q2/ }).click();
   await dialog.getByRole("textbox", { name: "Write your own" }).fill("Every six hours");
   await expect(dialog.getByRole("radio", { checked: true })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Close" }).click();
@@ -149,10 +149,10 @@ test("answers an interview form in one dialog, keeps its draft, and submits ever
   await again.getByRole("button", { name: "Open", exact: true }).click();
   const reopened = formDialog(app);
   // The first unanswered item opens first.
-  await expect(reopened.getByRole("tab", { name: /^D3/ })).toHaveAttribute("aria-selected", "true");
-  await reopened.getByRole("tab", { name: /^D1/ }).click();
+  await expect(reopened.getByRole("tab", { name: /^Q3/ })).toHaveAttribute("aria-selected", "true");
+  await reopened.getByRole("tab", { name: /^Q1/ }).click();
   await expect(reopened.getByRole("radio", { name: /Postgres on the shared host/ })).toBeChecked();
-  await reopened.getByRole("tab", { name: /^D2/ }).click();
+  await reopened.getByRole("tab", { name: /^Q2/ }).click();
   await expect(reopened.getByRole("textbox", { name: "Write your own" })).toHaveValue("Every six hours");
 
   // Review: one left, filled with its recommendation, then submitted.
