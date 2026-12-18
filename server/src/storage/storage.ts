@@ -62,7 +62,8 @@ export class Storage {
   readonly nextStickyNoteRelease = stickyNotes.nextStickyNoteRelease.bind(null, this);
   readonly pendingStickyNotes = stickyNotes.pendingStickyNotes.bind(null, this);
   readonly stickyNoteOfThread = stickyNotes.stickyNoteOfThread.bind(null, this);
-  readonly askAboutStickyNote = stickyNotes.askAboutStickyNote.bind(null, this);
+  readonly askStickyNote = stickyNotes.askStickyNote.bind(null, this);
+  readonly answerStickyNote = stickyNotes.answerStickyNote.bind(null, this);
   readonly closeStickyNote = stickyNotes.closeStickyNote.bind(null, this);
 
   readonly criterionTask = criteria.criterionTask.bind(null, this);

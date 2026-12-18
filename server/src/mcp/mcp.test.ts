@@ -26,6 +26,7 @@ function endpoint(storage: Storage, publicUrl: string | null = null) {
   const changed: number[] = [];
   const guidelines: (number | null)[] = [];
   const chat: string[] = [];
+  const asked: [number, string | null][] = [];
   let workspaces = 0;
   let stickyNotes = 0;
   const listeners = new Set<() => void>();
@@ -47,6 +48,7 @@ function endpoint(storage: Storage, publicUrl: string | null = null) {
     agentTyping: (at, typing) => chat.push(`typing ${typing} in ${JSON.stringify(at)}`),
     actionChosen: (chosen) => chat.push(`chose ${chosen.key}`),
     stickyNotesChanged: () => stickyNotes++,
+    stickyNoteAsked: (note) => asked.push([note.id, note.question]),
     onChange: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -59,6 +61,7 @@ function endpoint(storage: Storage, publicUrl: string | null = null) {
     changed,
     guidelines,
     chat,
+    asked,
     workspaces: () => workspaces,
     stickyNotes: () => stickyNotes,
     announce: changes,
@@ -111,7 +114,7 @@ test("The tool list is the Rust server's, every tool of it served", async () => 
   const listed = (await rpc(served, "tools/list")).result.tools as Array<{ name: string; inputSchema: Json }>;
   expect(listed).toEqual(TOOL_LIST as never);
   expect(listed.map((tool) => tool.name).sort()).toEqual(Object.keys(TOOLS).sort());
-  expect(listed).toHaveLength(59);
+  expect(listed).toHaveLength(60);
   const start = listed.find((tool) => tool.name === "start_task");
   expect(start?.inputSchema.properties.agent_command).toBeUndefined();
 });
@@ -577,9 +580,9 @@ test("update_thread leaves a waiting thread open and reopens a closed one marked
   expect([reopened.status, reopened.closedAt]).toEqual(["open", null]);
 });
 
-test("Sticky note tools take each note once, ask about one in its thread, and close them", async () => {
+test("Sticky note tools take each note once, ask about one on the board, and close them", async () => {
   const [storage, task] = storageWithTask();
-  const { served, chat, stickyNotes } = endpoint(storage);
+  const { served, chat, stickyNotes, asked } = endpoint(storage);
   const post = (body: string, autopilot?: boolean) =>
     storage.createStickyNote({ workspaceId: task.workspaceId, body, clientId: null, autopilot });
   const [clear, unclear, duplicate] = [post("Add a logout button"), post("Fix the thing", false), post("Add logout")];
@@ -619,44 +622,48 @@ test("Sticky note tools take each note once, ask about one in its thread, and cl
   const again = await call(served, "close_sticky_note", { id: clear.id, task_ids: [task.id] });
   expect([again.isError, again.structuredContent.error.code]).toEqual([true, "rejected"]);
 
-  // create_thread takes exactly one of task_id and sticky_note_id.
-  for (const args of [{ title: "Which thing?" }, { title: "Which thing?", task_id: task.id, sticky_note_id: unclear.id }]) {
-    const refused = await call(served, "create_thread", args);
-    expect([refused.isError, refused.content[0].text]).toEqual([true, expect.stringContaining("exactly one of task_id and sticky_note_id")]);
+  // create_thread opens a task's thread only; a sticky note is asked about on the board.
+  for (const args of [{ title: "Which thing?" }, { title: "Which thing?", sticky_note_id: unclear.id }]) {
+    expect((await call(served, "create_thread", args)).isError).toBe(true);
   }
-  const asked = await value(served, "create_thread", { sticky_note_id: unclear.id, title: "Which thing?" });
-  expect(asked).toMatchObject({ channelId: 1, taskId: null, stickyNoteId: unclear.id, status: "open" });
-  expect(await value(served, "get_sticky_note", { id: unclear.id })).toMatchObject({ status: "asking", autopilot: false });
-  expect((await value(served, "list_threads")).find((t: { id: number }) => t.id === asked.id).stickyNoteId).toBe(unclear.id);
-  const twice = await call(served, "create_thread", { sticky_note_id: unclear.id, title: "Again" });
+  const refusedBlank = await call(served, "ask_sticky_note", { id: unclear.id, question: "  " });
+  expect([refusedBlank.isError, refusedBlank.structuredContent.error.code]).toEqual([true, "invalidInput"]);
+  const asking = await value(served, "ask_sticky_note", { id: unclear.id, question: " Which **thing**? " });
+  expect(asking).toMatchObject({
+    id: unclear.id, status: "asking", question: "Which **thing**?", answer: null, answeredAt: null, threadId: null, autopilot: false,
+  });
+  expect(asked).toEqual([[unclear.id, "Which **thing**?"]]);
+  expect(await value(served, "get_sticky_note", { id: unclear.id })).toMatchObject({ status: "asking", question: "Which **thing**?", thread: null });
+  const twice = await call(served, "ask_sticky_note", { id: unclear.id, question: "Again?" });
   expect([twice.isError, twice.structuredContent.error.code]).toEqual([true, "rejected"]);
 
-  // The owner's answer in the thread leads back to its note.
-  await value(served, "update_thread", { id: asked.id, awaiting: true });
-  const found = await value(served, "get_sticky_note", { thread_id: asked.id });
-  expect([found.id, found.thread.id, found.thread.awaitingAt]).toEqual([unclear.id, asked.id, storage.now()]);
-  for (const args of [{}, { id: unclear.id, thread_id: asked.id }]) {
+  // The owner's answer on the board hands the note back to the next take with the answer.
+  storage.answerStickyNote(unclear.id, "The login page");
+  const back = await value(served, "take_sticky_notes");
+  expect(back).toMatchObject([{ id: unclear.id, status: "taken", question: "Which **thing**?", answer: "The login page", answeredAt: storage.now() }]);
+
+  // get_sticky_note takes exactly one of id and thread_id; a task's thread names no note.
+  for (const args of [{}, { id: unclear.id, thread_id: 1 }]) {
     const refused = await call(served, "get_sticky_note", args);
     expect([refused.isError, refused.content[0].text]).toEqual([true, expect.stringContaining("exactly one of id and thread_id")]);
   }
   const taskThread = await value(served, "create_thread", { task_id: task.id, title: "Add login" });
+  expect(taskThread).toMatchObject({ channelId: 1, taskId: task.id, stickyNoteId: null });
   expect((await call(served, "get_sticky_note", { thread_id: taskThread.id })).structuredContent.error.code).toBe("stickyNoteNotFound");
   expect((await call(served, "get_sticky_note", { id: 999 })).structuredContent.error.code).toBe("stickyNoteNotFound");
 
-  // Closing an asked note closes its thread, which waits on nobody any more.
   const dismissed = await value(served, "close_sticky_note", { id: unclear.id, note: "Duplicate of the logout note" });
-  expect(dismissed).toMatchObject({ status: "dismissed", closeNote: "Duplicate of the logout note", taskIds: [] });
-  expect([dismissed.thread.status, dismissed.thread.awaitingAt]).toEqual(["closed", null]);
+  expect(dismissed).toMatchObject({ status: "dismissed", closeNote: "Duplicate of the logout note", taskIds: [], thread: null });
 
   // A posted note is taken before the lead closes or asks about it.
   const late = post("Late note");
-  for (const [name, args] of [["close_sticky_note", { id: late.id, note: "No" }], ["create_thread", { sticky_note_id: late.id, title: "Late?" }]] as const) {
+  for (const [name, args] of [["close_sticky_note", { id: late.id, note: "No" }], ["ask_sticky_note", { id: late.id, question: "Late?" }]] as const) {
     const refused = await call(served, name, args);
     expect([refused.isError, refused.content[0].text]).toEqual([true, expect.stringContaining("take_sticky_notes")]);
   }
   expect(ids(await value(served, "list_sticky_notes", { open: false }))).toEqual([unclear.id, clear.id]);
   expect(stickyNotes()).toBe(4);
-  expect(chat).toEqual(["changed", "awaiting in Which thing? after nothing", "changed", "changed", "changed"]);
+  expect(chat).toEqual(["changed"]);
 });
 
 test("A task id sent as a string reaches the tool", async () => {
@@ -923,7 +930,7 @@ test("In public mode chat apps reach the tools their OAuth grant allows from any
   );
   const localOnly = ["current_task", "start_task", "resume_task", "end_wait", "update_workspace", "archive_workspace", "complete_task", "conclude_task", "delete_task", "delete_done_tasks", "reopen_task"];
   // Sticky notes go from the owner's board to the local lead only.
-  const stickyTools = ["peek_sticky_notes", "take_sticky_notes", "list_sticky_notes", "get_sticky_note", "close_sticky_note", "create_thread"];
+  const stickyTools = ["peek_sticky_notes", "take_sticky_notes", "list_sticky_notes", "get_sticky_note", "close_sticky_note", "ask_sticky_note", "create_thread"];
   for (const name of [...localOnly, ...stickyTools]) {
     expect(write.has(name)).toBe(false);
     expect(all.has(name)).toBe(true);

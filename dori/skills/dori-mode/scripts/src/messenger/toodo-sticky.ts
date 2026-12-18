@@ -7,11 +7,24 @@ import { ToodoChatError, toodoErrorText } from "./toodo-chat.ts";
  * into tasks. The supervisor hands each posted note to the lead as an urgent `STICKY_NOTE` event through toodo-server's
  * MCP sticky note tools (with the `mcp-token`), the same way it hands over the owner's chat messages (toodo-chat.ts).
  * The lead reads it with get_sticky_note, registers it as tasks (marked for autopilot when the note's autopilot is on) or
- * asks about it in a thread, closes it with close_sticky_note and runs `dori resolved toodo-sticky:<id>`.
+ * asks about it on the board with ask_sticky_note, closes it with close_sticky_note and runs
+ * `dori resolved toodo-sticky:<id>`. The owner answers on the board, and the answered note comes back as a new event.
  */
 
-/** A sticky note as the supervisor journals it; `autopilot` is the value its tasks take (a server that does not send it counts as on). */
-export type ToodoStickyNote = { readonly id: number; readonly workspaceId: number | null; readonly autopilot: boolean; readonly body: string };
+/**
+ * A sticky note as the supervisor journals it; `autopilot` is the value its tasks take (a server that does not send it
+ * counts as on). `question` is what the lead asked on the board, `answer` the owner's reply and `answeredAt` its unix
+ * seconds (a server that does not send them counts as null).
+ */
+export type ToodoStickyNote = {
+  readonly id: number;
+  readonly workspaceId: number | null;
+  readonly autopilot: boolean;
+  readonly body: string;
+  readonly question?: string | null;
+  readonly answer?: string | null;
+  readonly answeredAt?: number | null;
+};
 
 const isId = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0;
 
@@ -21,7 +34,16 @@ const toNotes = (raw: unknown, tool: string): ToodoStickyNote[] => {
     if (!isRecord(note) || !isId(note.id) || typeof note.body !== "string") throw new ToodoChatError(`toodo-server ${tool} returned an unreadable sticky note`);
     if (note.workspaceId !== null && !isId(note.workspaceId)) throw new ToodoChatError(`toodo-server ${tool} returned sticky note ${note.id} with an unreadable workspaceId`);
     if (note.autopilot !== undefined && typeof note.autopilot !== "boolean") throw new ToodoChatError(`toodo-server ${tool} returned sticky note ${note.id} with an unreadable autopilot`);
-    return { id: note.id, workspaceId: note.workspaceId, autopilot: note.autopilot ?? true, body: note.body };
+    for (const key of ["question", "answer"] as const) {
+      if (note[key] != null && typeof note[key] !== "string") throw new ToodoChatError(`toodo-server ${tool} returned sticky note ${note.id} with an unreadable ${key}`);
+    }
+    if (note.answeredAt != null && !isId(note.answeredAt)) throw new ToodoChatError(`toodo-server ${tool} returned sticky note ${note.id} with an unreadable answeredAt`);
+    return {
+      id: note.id, workspaceId: note.workspaceId, autopilot: note.autopilot ?? true, body: note.body,
+      question: (note.question as string | null | undefined) ?? null,
+      answer: (note.answer as string | null | undefined) ?? null,
+      answeredAt: (note.answeredAt as number | null | undefined) ?? null,
+    };
   });
 };
 
@@ -31,14 +53,27 @@ export const pendingStickyNotes = async (mcp: Pick<ToodoMcp, "call">, take: bool
   return toNotes(await mcp.call(tool, {}), tool);
 };
 
-/** The journal id of a sticky note's STICKY_NOTE event, which `dori resolved` takes. */
-export const toodoStickyEventId = (note: number): string => `toodo-sticky:${note}`;
+/**
+ * The journal id of a sticky note's STICKY_NOTE event, which `dori resolved` takes: `toodo-sticky:<id>`, and for an
+ * answered note `toodo-sticky:<id>:answer-<answeredAt>`, so each answer is a new event.
+ */
+export const toodoStickyEventId = (note: number, answeredAt: number | null = null): string =>
+  answeredAt === null ? `toodo-sticky:${note}` : `toodo-sticky:${note}:answer-${answeredAt}`;
 
-/** The journal event of a sticky note: `STICKY_NOTE #<id> workspace=<id|none> autopilot=on|off owner <text on one line>`. */
-export const toodoStickyEvent = (note: ToodoStickyNote): { readonly id: string; readonly line: string } => ({
-  id: toodoStickyEventId(note.id),
-  line: `STICKY_NOTE #${note.id} workspace=${note.workspaceId ?? "none"} autopilot=${note.autopilot ? "on" : "off"} owner ${note.body.replace(/\s+/g, " ").trim() || "(no text)"}`,
-});
+const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
+
+/**
+ * The journal event of a sticky note: `STICKY_NOTE #<id> workspace=<id|none> autopilot=on|off owner <text on one line>`,
+ * and for an answered note that line followed by ` | asked <question> | answered <answer>`, each on one line.
+ */
+export const toodoStickyEvent = (note: ToodoStickyNote): { readonly id: string; readonly line: string } => {
+  const head = `STICKY_NOTE #${note.id} workspace=${note.workspaceId ?? "none"} autopilot=${note.autopilot ? "on" : "off"} owner ${oneLine(note.body) || "(no text)"}`;
+  const answeredAt = note.answeredAt ?? null;
+  if (answeredAt === null) return { id: toodoStickyEventId(note.id), line: head };
+  const asked = oneLine(note.question ?? "") || "(no text)";
+  const answered = oneLine(note.answer ?? "") || "(no text)";
+  return { id: toodoStickyEventId(note.id, answeredAt), line: `${head} | asked ${asked} | answered ${answered}` };
+};
 
 /** Event stream events that start a pass: a sticky note change, and a (re)connect or resync after which changes may be unseen. */
 export const TOODO_STICKY_WAKE_EVENTS: ReadonlySet<string> = new Set(["sticky-notes-changed", "ready", "resync"]);

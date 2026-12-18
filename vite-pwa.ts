@@ -66,6 +66,9 @@ const OPEN_TASK = "toodo-open-task";
 // The message that asks an open page to show the chat at a channel or thread; see
 // listenForOpenChat in src/web/push.ts, which also reads the address a new window opens at.
 const OPEN_CHAT = "toodo-open-chat";
+// The message that asks an open page to show the sticky notes board; see listenForOpenStickyNotes in
+// src/web/push.ts, which also reads the address a new window opens at.
+const OPEN_STICKY_NOTES = "toodo-open-sticky-notes";
 // The message that asks a waiting worker to take over; see reloadIntoNewBuild in src/web/build.ts.
 const SKIP_WAITING = "toodo-skip-waiting";
 
@@ -164,7 +167,11 @@ self.addEventListener("push", (event) => {
   const message = pushMessage(event.data);
   const options = {
     body: typeof message.body === "string" ? message.body : "Open Toodo to see what changed.",
-    data: { taskId: typeof message.taskId === "number" ? message.taskId : null, chat: chatTarget(message) },
+    data: {
+      taskId: typeof message.taskId === "number" ? message.taskId : null,
+      stickyNoteId: typeof message.stickyNoteId === "number" ? message.stickyNoteId : null,
+      chat: chatTarget(message),
+    },
     icon: NOTIFICATION_ICON,
     badge: NOTIFICATION_ICON,
   };
@@ -180,6 +187,7 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const taskId = event.notification.data?.taskId ?? null;
+  const stickyNoteId = event.notification.data?.stickyNoteId ?? null;
   // A notification shown by an earlier worker carries chat as true, without a place.
   const shown = event.notification.data?.chat ?? null;
   const chat = shown === true ? { channelId: null, threadId: null, taskId: null } : shown;
@@ -188,11 +196,20 @@ self.addEventListener("notificationclick", (event) => {
       // The most recently focused window comes first.
       const open = windows[0];
       if (!open) {
-        return self.clients.openWindow(chat ? chatAddress(chat) : taskId === null ? "/" : "/?task=" + taskId);
+        const address = chat
+          ? chatAddress(chat)
+          : stickyNoteId !== null
+            ? "/?sticky=" + stickyNoteId
+            : taskId === null
+              ? "/"
+              : "/?task=" + taskId;
+        return self.clients.openWindow(address);
       }
       if (chat) {
         const { channelId, threadId, taskId: threadTask = null } = chat;
         open.postMessage({ type: OPEN_CHAT, channelId, threadId, taskId: threadTask });
+      } else if (stickyNoteId !== null) {
+        open.postMessage({ type: OPEN_STICKY_NOTES, stickyNoteId });
       } else if (taskId !== null) {
         open.postMessage({ type: OPEN_TASK, taskId });
       }

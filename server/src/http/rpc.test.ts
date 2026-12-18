@@ -114,6 +114,25 @@ describe("arguments", () => {
     announced.mockRestore();
   });
 
+  test("the owner answers a note the lead asks about, which posts it again for the lead", async () => {
+    const note = (await rpc("create_sticky_note", { note: { workspaceId: null, body: "Ship", clientId: "a1" } })).body;
+    expect((await rpc("answer_sticky_note", { id: note.id, answer: "Beta" })).body).toMatchObject({ kind: "rejected", code: "rejected" });
+    server.services.storage.db.run(
+      "UPDATE sticky_notes SET status = 'asking', question = 'Which build?', held_until = 4102444800 WHERE id = ?1",
+      [note.id],
+    );
+    expect((await rpc("answer_sticky_note", { id: note.id, answer: "  " })).body).toMatchObject({ code: "invalidInput" });
+    const announced = spyOn(server.services, "stickyNotesChanged");
+    const answered = (await rpc("answer_sticky_note", { id: note.id, answer: " The beta build " })).body;
+    expect(answered).toMatchObject({
+      id: note.id, status: "posted", question: "Which build?", answer: "The beta build", answeredAt: expect.any(Number),
+    });
+    expect(server.services.storage.getStickyNote(note.id)?.heldUntil).toBeNull();
+    expect(announced.mock.calls).toEqual([["answer"]]);
+    announced.mockRestore();
+    expect((await rpc("answer_sticky_note", { id: 999, answer: "x" })).body).toMatchObject({ code: "stickyNoteNotFound" });
+  });
+
   test("arguments of the wrong type are refused as serde words it", async () => {
     const message = async (command: string, args: unknown) => (await rpc(command, args)).body.message as string;
     expect(await message("get_task", { id: "1" })).toContain('invalid type: string "1", expected i64');

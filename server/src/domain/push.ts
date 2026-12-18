@@ -13,7 +13,8 @@ import { byteLength, isControl, isWhitespace } from "./rust.ts";
  *   thread waits on their answer. Sent when either `important` or `messages` is on.
  * - `agent_message`: any other message. Sent when `messages` is on.
  * - `awaiting_answer`: a thread started waiting on the people's answer, e.g. the agent
- *   asked for something without offering choices. Sent when `important` is on.
+ *   asked for something without offering choices, or the lead asked about a sticky note on
+ *   the board. Sent when `important` is on.
  *
  * Tasks, as their status changes: `task_started` (in progress), `completion` (awaiting
  * completion), and `task_finished` (done: completed or concluded).

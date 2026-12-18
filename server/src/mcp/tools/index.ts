@@ -255,11 +255,8 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
   create_channel: tool(R.createChannel, (context, args) =>
     chatChanged(context, chat.createChannel(context.storage, args))),
   list_threads: tool(R.listThreads, ({ reader }, args) => chat.listThreads(reader, args)),
-  create_thread: tool(R.createThread, (context, args) => {
-    if (args.task_id !== null) return chatChanged(context, chat.createThread(context.storage, args.task_id, args.title));
-    const asked = sticky.askAboutStickyNote(context.storage, args.sticky_note_id, args.title);
-    return stickyNotesChanged(context, chatChanged(context, asked));
-  }),
+  create_thread: tool(R.createThread, (context, args) =>
+    chatChanged(context, chat.createThread(context.storage, args.task_id, args.title))),
   update_thread: tool(R.updateThread, (context, args) => {
     const { thread, awaiting, changed } = chat.updateThread(context.storage, args);
     if (awaiting !== null) context.notifier.agentAwaiting(awaiting.notice, awaiting.latest);
@@ -272,6 +269,11 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
   }),
   list_sticky_notes: tool(R.listStickyNotes, ({ reader }, args) => sticky.listStickyNotes(reader, args)),
   get_sticky_note: tool(R.getStickyNote, ({ reader }, args) => sticky.getStickyNote(reader, args)),
+  ask_sticky_note: tool(R.askStickyNote, (context, args) => {
+    const asked = sticky.askStickyNote(context.storage, args);
+    context.notifier.stickyNoteAsked(asked);
+    return asked;
+  }),
   close_sticky_note: tool(R.closeStickyNote, (context, args) => {
     const closed = sticky.closeStickyNote(context.storage, args);
     if (closed.thread !== null) context.notifier.chatChanged();

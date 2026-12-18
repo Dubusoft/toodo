@@ -392,6 +392,11 @@ export const MIGRATIONS: readonly string[] = [
   // 80: how a guideline memory bore on the work, as an agent rated it; unrated until then, and always for a
   // rule. Memories rated no_effect or harmful are no longer handed to agents with their tasks.
   "ALTER TABLE workspace_guidelines ADD COLUMN effect TEXT NOT NULL DEFAULT 'unrated' CHECK (effect IN ('unrated', 'helped', 'no_effect', 'harmful'))",
+  // 81: the lead asks the owner about an unclear sticky note on the board itself: the question it asked, the owner's
+  // answer, and when it was answered. Notes asked about in a chat thread before keep their thread_id.
+  `ALTER TABLE sticky_notes ADD COLUMN question TEXT;
+  ALTER TABLE sticky_notes ADD COLUMN answer TEXT;
+  ALTER TABLE sticky_notes ADD COLUMN answered_at INTEGER;`,
 ];
 
 /** The schema version this server reads and writes. */

@@ -68,7 +68,14 @@ import { toneChip } from "@/lib/status-styles";
 import { setThemePreference } from "@/lib/theme";
 import type { TimelineScale } from "@/lib/task-graph";
 import { cn } from "@/lib/utils";
-import { chatTargetAt, listenForNativeOpen, listenForOpenChat, listenForOpenTask } from "@/web/push";
+import {
+  chatTargetAt,
+  listenForNativeOpen,
+  listenForOpenChat,
+  listenForOpenStickyNotes,
+  listenForOpenTask,
+  stickyNotesAt,
+} from "@/web/push";
 
 // The review screen loads only when it is first shown.
 const Review = lazy(() => import("@/components/review").then((module) => ({ default: module.Review })));
@@ -203,8 +210,9 @@ export default function App() {
   const [chatOpen, setChatOpenState] = useState(
     () => new URLSearchParams(location.search).has("chat") && (initialTarget === null || initialTarget.thread === null),
   );
-  // The sticky notes board opens over the same corner, so opening one closes the other.
-  const [stickyOpen, setStickyOpenState] = useState(false);
+  // The sticky notes board opens over the same corner, so opening one closes the other. It also opens from a
+  // tapped sticky note question notification, at an address with `?sticky`, or from the service worker's message.
+  const [stickyOpen, setStickyOpenState] = useState(() => stickyNotesAt(location.search));
   const setChatOpen = (open: boolean) => {
     setChatOpenState(open);
     if (open) setStickyOpenState(false);
@@ -305,7 +313,9 @@ export default function App() {
       }),
     [],
   );
-  // A tapped notification of the mobile app opens its chat place or its task, also the one that launched the app.
+  useEffect(() => listenForOpenStickyNotes(() => setStickyOpen(true)), []);
+  // A tapped notification of the mobile app opens its chat place, sticky notes board, or task, also the one that
+  // launched the app.
   useEffect(
     () =>
       listenForNativeOpen({
@@ -313,6 +323,7 @@ export default function App() {
           if (target !== null) openChatTarget(target);
           else setChatOpen(true);
         },
+        openStickyNotes: () => setStickyOpen(true),
         openTask: showTask,
       }),
     [],
@@ -486,6 +497,14 @@ export default function App() {
                   setMenuOpen(false);
                   showThread(thread);
                 }}
+                onOpenStickyNotes={
+                  doriConnected === false
+                    ? undefined
+                    : () => {
+                        setMenuOpen(false);
+                        setStickyOpen(true);
+                      }
+                }
               />
             </ErrorBoundary>
             <nav className="flex flex-col gap-0.5">

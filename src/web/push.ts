@@ -516,6 +516,9 @@ const openTaskMessage = "toodo-open-task";
 /** The message the service worker sends an open page when a chat notification is clicked. */
 const openChatMessage = "toodo-open-chat";
 
+/** The message the service worker sends an open page when a sticky note question notification is clicked. */
+const openStickyNotesMessage = "toodo-open-sticky-notes";
+
 /** The channel, or the thread under it, a clicked chat notification or a link to a chat message shows. */
 export interface ChatTarget {
   readonly channel: ChatChannelId;
@@ -588,24 +591,58 @@ export function listenForOpenChat(open: (target: ChatTarget | null) => void): ()
   return () => container.removeEventListener("message", onMessage);
 }
 
+/**
+ * Whether the address of a page the service worker opened asks for the sticky notes board, as
+ * `?sticky=<note>` (the note whose question was tapped). A junk id asks for nothing.
+ */
+export function stickyNotesAt(search: string): boolean {
+  const text = new URLSearchParams(search).get("sticky");
+  return text !== null && /^\d+$/.test(text) && isId(Number(text));
+}
+
+/**
+ * Calls `open` each time a clicked sticky note question notification asks an open page to show the sticky notes
+ * board. A page the service worker opens gets `?sticky=<note>` in its address instead (see `stickyNotesAt`).
+ * Returns the function that stops listening.
+ */
+export function listenForOpenStickyNotes(open: () => void): () => void {
+  if (!("serviceWorker" in navigator)) {
+    return () => {};
+  }
+  const container = navigator.serviceWorker;
+  const onMessage = ({ data }: MessageEvent<unknown>) => {
+    if (isRecord(data) && data.type === openStickyNotesMessage && isId(data.stickyNoteId)) {
+      open();
+    }
+  };
+  container.addEventListener("message", onMessage);
+  return () => container.removeEventListener("message", onMessage);
+}
+
 /** An id as the native shells carry it: a number on iOS, a numeric string in an Android intent extra. */
 function nativeId(value: unknown): unknown {
   return typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
 }
 
 /**
- * Calls `openChat` or `openTask` for each tap on a notification of the mobile app, from the data the
- * notification carried: a chat one (`chat` set, or a `channelId`) opens its place, with the task of its thread
- * when `taskId` names one, null when the ids are unusable; a task one (`taskId`) opens that task. Anything else
- * is ignored. Returns the function that stops listening.
+ * Calls `openChat`, `openStickyNotes`, or `openTask` for each tap on a notification of the mobile app, from the
+ * data the notification carried: a chat one (`chat` set, or a `channelId`) opens its place, with the task of its
+ * thread when `taskId` names one, null when the ids are unusable; a sticky note one (`stickyNoteId`) opens the
+ * sticky notes board; a task one (`taskId`) opens that task. Anything else is ignored. Returns the function that
+ * stops listening.
  */
 export function listenForNativeOpen(handlers: {
   openChat: (target: ChatTarget | null) => void;
+  openStickyNotes: () => void;
   openTask: (id: TaskId) => void;
 }): () => void {
   return platform.onNotificationOpen((data) => {
     if (data.chat === true || data.chat === "true" || data.channelId !== undefined) {
       handlers.openChat(chatTarget(nativeId(data.channelId), nativeId(data.threadId), nativeId(data.taskId)));
+      return;
+    }
+    if (isId(nativeId(data.stickyNoteId))) {
+      handlers.openStickyNotes();
       return;
     }
     const task = nativeId(data.taskId);

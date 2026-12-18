@@ -11,6 +11,7 @@ vi.mock("@/lib/bindings", () => ({
     updateStickyNote: vi.fn(),
     holdStickyNote: vi.fn(),
     removeStickyNote: vi.fn(),
+    answerStickyNote: vi.fn(),
     listWorkspaces: vi.fn(),
     listChatThreads: vi.fn(),
     listTasks: vi.fn(),
@@ -32,6 +33,9 @@ function note(id: number, body: string, overrides: Partial<StickyNote> = {}): St
     body,
     status: "posted",
     threadId: null,
+    question: null,
+    answer: null,
+    answeredAt: null,
     taskIds: [],
     createdAt: 1700000000,
     takenAt: null,
@@ -361,11 +365,84 @@ describe("StickyNotes", () => {
     }
   });
 
-  it("opens the thread the lead asks about a note in", async () => {
+  it("opens the thread the lead asked about a note in before questions moved to the board", async () => {
     const { onShowThread } = renderBoard([note(3, "Rename the CLI", { status: "asking", threadId: question.id })]);
 
     fireEvent.click(await screen.findByRole("button", { name: "View question" }));
     expect(onShowThread).toHaveBeenCalledWith(question);
+    expect(screen.queryByRole("form", { name: "Answer the question about Note #3" })).not.toBeInTheDocument();
+  });
+
+  it("shows what the lead asks about a note and sends the answer, which hands the note back to the lead", async () => {
+    const asking = note(3, "Rename the CLI", { status: "asking", takenAt: 1700000100, question: "Rename it to **toodo** or `td`?" });
+    const answered = note(3, "Rename the CLI", {
+      takenAt: 1700000100,
+      question: asking.question,
+      answer: "toodo, with td as an alias",
+      answeredAt: 1700000200,
+    });
+    mocked.answerStickyNote.mockImplementation(() => {
+      // The lists' refetch is still on its way when the answer lands.
+      mocked.listStickyNotes.mockReturnValue(new Promise(() => {}));
+      return Promise.resolve(ok(answered));
+    });
+    renderBoard([asking]);
+
+    const item = await screen.findByRole("listitem", { name: "Note #3" });
+    expect(item).toHaveTextContent("Asking you");
+    expect(within(item).getByRole("term")).toHaveTextContent("Dori's question");
+    expect(await within(item).findByText("toodo", { selector: "strong" })).toBeInTheDocument();
+    expect(within(item).queryByRole("button", { name: "View question" })).not.toBeInTheDocument();
+    const form = within(item).getByRole("form", { name: "Answer the question about Note #3" });
+    const send = within(form).getByRole("button", { name: "Answer" });
+    expect(send).toHaveAttribute("aria-disabled", "true");
+    fireEvent.change(within(form).getByRole("textbox", { name: "Your answer" }), {
+      target: { value: "  toodo, with td as an alias " },
+    });
+    expect(send).not.toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(send);
+    await waitFor(() => expect(mocked.answerStickyNote).toHaveBeenCalledWith(3, "toodo, with td as an alias"));
+
+    // Answered, the note waits for the lead again at once, with the question and the answer on it.
+    await waitFor(() => expect(within(item).queryByRole("form")).not.toBeInTheDocument());
+    expect(item).toHaveTextContent("Waiting");
+    expect(within(item).getAllByRole("term").map((term) => term.textContent)).toEqual([
+      "Dori's question",
+      expect.stringMatching(/^Your answer/),
+    ]);
+    expect(within(item).getByText("toodo, with td as an alias")).toBeInTheDocument();
+    expect(mocked.answerStickyNote).toHaveBeenCalledTimes(1);
+  });
+
+  it("says why an answer sent with Cmd+Enter did not reach the lead", async () => {
+    mocked.answerStickyNote.mockResolvedValue({
+      status: "error",
+      error: { code: "stickyNoteClosed", kind: "rejected", message: "sticky note 3 is dismissed" },
+    } as unknown as Awaited<ReturnType<typeof commands.answerStickyNote>>);
+    renderBoard([note(3, "Rename the CLI", { status: "asking", question: "Which name?" })]);
+
+    const form = await screen.findByRole("form", { name: "Answer the question about Note #3" });
+    const field = within(form).getByRole("textbox", { name: "Your answer" });
+    fireEvent.change(field, { target: { value: "toodo" } });
+    fireEvent.keyDown(field, { key: "Enter", metaKey: true });
+
+    expect(await within(form).findByRole("alert")).toHaveTextContent("Dori closed this note already");
+    expect(mocked.answerStickyNote).toHaveBeenCalledWith(3, "toodo");
+    expect(field).toHaveValue("toodo");
+  });
+
+  it("shows the question and the answer of a note read only, on the open and the past notes alike", async () => {
+    const exchange = { question: "Which login page?", answer: "The sign-in page of the web app.", answeredAt: 1700000200 };
+    renderBoard([note(4, "Fix the login page", { status: "taken", takenAt: 1700000300, ...exchange })], true, (before) =>
+      before === null ? [note(2, "Add dark mode", { status: "registered", closedAt: 1700000400, taskIds: [9], ...exchange })] : [],
+    );
+
+    for (const name of ["Note #4", "Note #2"]) {
+      const item = await screen.findByRole("listitem", { name });
+      expect(await within(item).findByText("Which login page?")).toBeInTheDocument();
+      expect(within(item).getByText("The sign-in page of the web app.")).toBeInTheDocument();
+      expect(within(item).queryByRole("form")).not.toBeInTheDocument();
+    }
   });
 
   it("opens the task a note names by its number, leaving unknown numbers and code as text", async () => {
