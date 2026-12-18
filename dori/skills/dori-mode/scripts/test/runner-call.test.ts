@@ -16,7 +16,7 @@ const fakeTimers = () => {
 const setup = (over: {
   connected?: boolean; proto?: number; lowRefusal?: Error; attemptFailure?: Error; conversation?: boolean; stream?: boolean; toolStatus?: boolean; toolTitle?: boolean;
   toolProgress?: boolean; entryTime?: boolean; thinkingTime?: boolean; sessionStatus?: boolean; liveThought?: boolean;
-  promptAnswer?: boolean;
+  older?: boolean; promptAnswer?: boolean;
 } = {}) => {
   const sent: { label: string; type: string; body: Record<string, unknown> }[] = [];
   const controls: { label: string; type: string; body: Record<string, unknown> }[] = [];
@@ -38,6 +38,7 @@ const setup = (over: {
       laneConversationThinkingTimeSupported: () => over.thinkingTime ?? false,
       laneConversationStatusSupported: () => over.sessionStatus ?? false,
       laneConversationLiveThoughtSupported: () => over.liveThought ?? false,
+      laneConversationOlderSupported: () => over.older ?? false,
       lanePromptAnswerSupported: () => over.promptAnswer ?? false,
     },
     proto: () => "proto" in over ? over.proto : MIN_PROTO,
@@ -302,6 +303,23 @@ test("a q.lane.conversation asks for the time the message being written thought 
   expect([...older.controls, ...frozen.controls].map((c) => c.body)).toEqual([
     { key: "a", after: 3, thinkingTime: true, qid: "q:1000:1" }, { ...ask, qid: "q:1000:1" },
   ]);
+});
+
+test("a q.lane.conversation asks for older pages only of a connection that announced them, and refuses a page to any other", async () => {
+  const ask = { key: "a", olderPages: true };
+  const older = setup({ conversation: true });
+  void older.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  const paging = setup({ conversation: true, older: true });
+  void paging.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  void paging.calls.query("box", "q.lane.conversation", { ...ask, before: 4096 }).catch(() => undefined);
+  expect([...older.controls, ...paging.controls].map((c) => c.body)).toEqual([
+    { key: "a", qid: "q:1000:1" }, { ...ask, qid: "q:1000:1" }, { ...ask, before: 4096, qid: "q:1000:2" },
+  ]);
+  const refused = setup({ conversation: true });
+  const page = refused.calls.query("box", "q.lane.conversation", { ...ask, before: 4096 });
+  await expect(page).rejects.toBeInstanceOf(RunnerUnavailable);
+  await expect(page).rejects.toMatchObject({ why: "outdated" });
+  expect(refused.controls).toEqual([]);
 });
 
 test("an rpc-only lane.send is refused as outdated before a send or timer for a runner older than it, and sent to one that has it", async () => {

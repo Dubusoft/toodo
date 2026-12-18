@@ -15,7 +15,7 @@ import {
   decodeFrame, encodeFrame, LABEL_PATTERN, LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_STREAM_FEATURE,
   LANE_CONVERSATION_TOOL_STATUS_FEATURE, LANE_CONVERSATION_TOOL_TITLE_FEATURE, LANE_CONVERSATION_TOOL_PROGRESS_FEATURE,
   LANE_CONVERSATION_ENTRY_TIME_FEATURE, LANE_CONVERSATION_THINKING_TIME_FEATURE, LANE_CONVERSATION_STATUS_FEATURE,
-  LANE_CONVERSATION_LIVE_THOUGHT_FEATURE,
+  LANE_CONVERSATION_LIVE_THOUGHT_FEATURE, LANE_CONVERSATION_OLDER_FEATURE,
   LANE_ACTIVITY_FEATURE, LANE_DIR_FEATURE, LANE_PROMPT_ANSWER_FEATURE,
   MAX_FRAME_BYTES, ProtocolError, supervisorCommand, supervisorControl,
   type AnyRunnerEvent, type AnySupervisorCommand, type ClosedLaneBody, type CommandResults, type Frame, type FrameHead, type InventoryLane, type JsonValue, type LaneStatus,
@@ -228,6 +228,8 @@ export type RunnerAccept = (() => void) & {
   laneConversationStatusSupported(label: string): boolean;
   /** Whether this connection gives how long the message being written thought when asked (`liveThought`). */
   laneConversationLiveThoughtSupported(label: string): boolean;
+  /** Whether this connection says where older entries start (`olderPages`) and answers pages of them (`before`). */
+  laneConversationOlderSupported(label: string): boolean;
   /** Whether this connection answers a lane's on-screen prompt (`lane.answer`). */
   lanePromptAnswerSupported(label: string): boolean;
   /** Whether this connection lists the folders of a lane's working folder (`q.lane.dir`). */
@@ -517,6 +519,7 @@ export const acceptRunners = (hub: RunnerHub, listeners: Listener | readonly Lis
     laneConversationThinkingTimeSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_THINKING_TIME_FEATURE),
     laneConversationStatusSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_STATUS_FEATURE),
     laneConversationLiveThoughtSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_LIVE_THOUGHT_FEATURE),
+    laneConversationOlderSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_OLDER_FEATURE),
     lanePromptAnswerSupported: (name: string): boolean => announced(name, LANE_PROMPT_ANSWER_FEATURE),
     laneDirSupported: (name: string): boolean => announced(name, LANE_DIR_FEATURE),
     command<T extends SupervisorCommandType>(name: string, type: T, body: SupervisorCommandBodies[T]): number | undefined {
@@ -564,6 +567,13 @@ export const acceptRunners = (hub: RunnerHub, listeners: Listener | readonly Lis
       if (type === "q.lane.conversation" && "liveThought" in query
         && !connection.features.includes(LANE_CONVERSATION_LIVE_THOUGHT_FEATURE)) {
         delete query.liveThought;
+      }
+      if (type === "q.lane.conversation" && !connection.features.includes(LANE_CONVERSATION_OLDER_FEATURE)) {
+        // Without `before` such a runner would answer the newest window as if it were the page.
+        if ("before" in query) {
+          throw new RunnerUnavailable(name, "outdated", "a q.lane.conversation page needs a runner that announces lane-conversation-older-v1");
+        }
+        if ("olderPages" in query) delete query.olderPages;
       }
       connection.send(supervisorControl(head(name, connection.gen), type, query as never) as Frame);
       return true;

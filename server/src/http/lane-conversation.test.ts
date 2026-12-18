@@ -5,6 +5,7 @@ import {
   type LaneDirReply, type LaneDirRequest, type LaneSendReply, type LaneSendRequest,
 } from "../../../src/lib/lane-conversation.ts";
 import { AGENT, signInDevice, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
+import { conversation as readConversation } from "./lane-conversation.ts";
 import type { LaneBridge } from "./lane-terminal.ts";
 
 let servers: TestServer[] = [];
@@ -161,6 +162,42 @@ describe("lane conversation", () => {
       expect(await answer.json()).toEqual({ ok: false, code: "unavailable", error: "after is not a conversation version" });
     }
     expect(seen).toHaveLength(2);
+  });
+
+  test("passes the offset of the oldest entries the app holds on as before, and refuses one that is no offset or comes with after", async () => {
+    const seen: LaneConversationRequest[] = [];
+    const page: LaneConversation = { entries: [{ kind: "user", id: "u0", text: "earlier" }], more: true, older: 512, state: null };
+    const server = await start(async (request) => {
+      seen.push(request);
+      return { ok: true, conversation: page };
+    });
+    for (const before of ["4096", "0"]) {
+      const answer = await server.fetch("GET", `${PATH}?before=${before}`, { token: WEB });
+      expect(answer.status).toBe(200);
+      expect(await answer.json()).toEqual({ ok: true, conversation: page });
+    }
+    expect(seen).toEqual([{ laneKey: "ap-2730-1", before: 4096 }, { laneKey: "ap-2730-1", before: 0 }]);
+
+    for (const before of ["-1", "1.5", "abc", "", "1e3", "9007199254740992", "12345678901234567"]) {
+      const answer = await server.fetch("GET", `${PATH}?before=${before}`, { token: WEB });
+      expect(answer.status).toBe(400);
+      expect(await answer.json()).toEqual({ ok: false, code: "unavailable", error: "before is not a conversation offset" });
+    }
+    const both = await server.fetch("GET", `${PATH}?after=3&before=4096`, { token: WEB });
+    expect(both.status).toBe(400);
+    expect(await both.json()).toEqual({ ok: false, code: "unavailable", error: "a read takes after or before, not both" });
+    expect(seen).toHaveLength(2);
+  });
+
+  test("keeps only a read after a version open past the idle timeout: a page before an offset is answered at once", async () => {
+    const never = () => Promise.reject(new Error("not used by this test"));
+    const lanes = bridge(async () => ({ ok: true, conversation }), never, never, never);
+    const held: string[] = [];
+    for (const query of ["?after=3", "?before=4096", ""]) {
+      const answer = await readConversation(lanes, "ap-2730-1", new Request(`http://core${PATH}${query}`), () => held.push(query));
+      expect(answer.status).toBe(200);
+    }
+    expect(held).toEqual(["?after=3"]);
   });
 
   test("answers 404 for a lane that is not open, and 503 when the runner cannot read or the supervisor is down", async () => {

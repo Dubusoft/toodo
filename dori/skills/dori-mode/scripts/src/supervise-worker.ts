@@ -68,12 +68,13 @@ const handleLaneRequest = async (message: LaneHostToWorker): Promise<void> => {
       return;
     case "lane-conversation": {
       // Read through the lane's runner on each request, never kept. Closed lanes are read from their omo session on
-      // their runner. With `after` the runner may hold the answer; the deadlines on the way allow for that.
-      const { laneKey, after } = message.request;
+      // their runner. With `after` the runner may hold the answer; the deadlines on the way allow for that. With
+      // `before` it answers the page of older entries before that offset of the session's file at once.
+      const { laneKey, after, before } = message.request;
       try {
         const lane = (await deps.registry.open()).find((l) => l.key === laneKey) ?? await deps.registry.read(laneKey);
         if (!lane) { post({ type, id, reply: { ok: false, code: "not-found", error: `No lane ${laneKey}` } }); return; }
-        post({ type, id, reply: { ok: true, conversation: await deps.ops.conversation(lane, after) } });
+        post({ type, id, reply: { ok: true, conversation: await deps.ops.conversation(lane, after, before) } });
       } catch (e) {
         const code = e instanceof LaneOpsError && e.code === "RUNNER_CONVERSATION_UNSUPPORTED" ? "unsupported" : "unavailable";
         post({ type, id, reply: { ok: false, code, error: errText(e) } });

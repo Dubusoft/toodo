@@ -4,7 +4,9 @@
 // read it (`LaneRoutes.refuseWatch`), so the route checks no caller of its own. A server without the supervisor
 // (`toodo-server`, or the host in safe mode) answers 503. Nothing here logs the conversation.
 // `?after=<version>` passes on the version the app holds, so the runner may hold the answer until the session changes
-// (`LANE_CONVERSATION_WAIT_MS`); such a request is kept open past the server's idle timeout.
+// (`LANE_CONVERSATION_WAIT_MS`); such a request is kept open past the server's idle timeout. `?before=<offset>` asks
+// instead for the page of entries before that byte offset of the session's file (`LaneConversation.older`), which is
+// answered at once; a request never takes both.
 //
 // `GET /api/supervisor/lanes/<key>/dir?path=<folder>` lists one folder of the lane's working folder for the composer's
 // "@" picker (`LaneBridge.dir`, read on the lane's runner). The same watcher rule applies; a path that is no folder
@@ -36,13 +38,14 @@ const failure = (status: 400 | 404 | 503, code: Extract<LaneConversationReply, {
 const STATUS = { "not-found": 404, unsupported: 503, unavailable: 503 } as const;
 
 /**
- * The `after` query parameter: absent, or a non-negative safe integer written in decimal digits; `null` when neither.
+ * Query parameter `name` (`after` or `before`): absent, or a non-negative safe integer written in decimal digits;
+ * `null` when neither.
  */
-function afterOf(url: URL): number | undefined | null {
-  const raw = url.searchParams.get("after");
+function numberOf(url: URL, name: "after" | "before"): number | undefined | null {
+  const raw = url.searchParams.get(name);
   if (raw === null) return undefined;
-  const after = /^\d{1,16}$/.test(raw) ? Number(raw) : NaN;
-  return Number.isSafeInteger(after) ? after : null;
+  const value = /^\d{1,16}$/.test(raw) ? Number(raw) : NaN;
+  return Number.isSafeInteger(value) ? value : null;
 }
 
 /** `GET /api/supervisor/lanes/<key>/conversation`, for a caller already admitted as a lane watcher. */
@@ -53,13 +56,20 @@ export async function conversation(
   keepOpen: () => void,
 ): Promise<Response> {
   if (!LANE_KEY.test(key)) return failure(400, "not-found", "the lane key is not a lane key");
-  const after = afterOf(new URL(request.url));
+  const url = new URL(request.url);
+  const after = numberOf(url, "after");
   if (after === null) return failure(400, "unavailable", "after is not a conversation version");
+  const before = numberOf(url, "before");
+  if (before === null) return failure(400, "unavailable", "before is not a conversation offset");
+  if (after !== undefined && before !== undefined) return failure(400, "unavailable", "a read takes after or before, not both");
   if (bridge === null) return failure(503, "unavailable", "the Dori supervisor does not run in this server");
+  // Only a read after a version may be held; a page before an offset is answered at once.
   if (after !== undefined) keepOpen();
   let reply: LaneConversationReply;
   try {
-    reply = await bridge.conversation(after === undefined ? { laneKey: key } : { laneKey: key, after });
+    reply = await bridge.conversation(
+      after !== undefined ? { laneKey: key, after } : before !== undefined ? { laneKey: key, before } : { laneKey: key },
+    );
   } catch (error) {
     return failure(503, "unavailable", error instanceof Error ? error.message : String(error));
   }

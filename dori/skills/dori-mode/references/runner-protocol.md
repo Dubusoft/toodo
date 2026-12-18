@@ -932,7 +932,12 @@ a `thinking` entry before its text and tool calls with how long its thinking blo
 `thinking_end` of its `message_update` rows), how long it has been thinking (`thinking`); what it thought never leaves
 the runner. The supervisor asks `toolTitle`, `entryTime`, and `thinkingTime` on every read and `toolStatus`,
 `toolProgress`, and `sessionStatus` on a streaming one, and the hub strips each field for a live connection that did not announce its
-feature, as an older runner's schema refuses it.
+feature, as an older runner's schema refuses it. A runner announces `lane-conversation-older-v1` when it accepts
+`olderPages` and then gives a window the byte offset in the session's JSONL file where its oldest message starts while
+older entries exist there (`older`), and accepts `before` (never with `after`) and then answers at once, from that file
+alone, the page of entries before that offset with the next page's `older`; such a runner also answers a session too
+long for omo's live read (`message_too_large`) from the file. The supervisor asks `olderPages` of such a connection on
+every read and refuses to send `before` to any other, as an older runner would answer the newest window instead.
 The query `q.lane.dir {key, path}` grows the same way: a runner announces `lane-dir-v1` when it lists folder `path`
 ("" for the folder itself) of lane `key`'s working folder for the web app's `@` mention, without hidden entries and what
 git ignores there, refusing a path that leaves the working folder (`RUNNER_LANE_DIR_NOT_FOUND`, through a link too) or

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { message as chatMessage, thread as chatThread } from "@/components/chat/test-fixtures";
 import { DECISION_TEXT_MAX, LaneConversation, suggestedEntries, thinkingDuration } from "@/components/lane-conversation";
 import type { ChatFormAnswer, ChatMessage, ChatThread, ChatView, TaskId } from "@/lib/bindings";
@@ -129,6 +129,52 @@ function serveStream(...answers: (LaneConversationReply | Promise<LaneConversati
     }),
   );
   return { reads, signals };
+}
+
+/**
+ * Answers the reads of lane ap-7-1's conversation with `windows` as `serve` does, and each read of the page before an
+ * offset with what `page` gives for that offset, once it settles; returns the paths read.
+ */
+function servePaged(
+  page: (before: number) => LaneConversationReply | Promise<LaneConversationReply>,
+  ...windows: LaneConversationReply[]
+): string[] {
+  localStorage.setItem("toodo-server-token", "secret");
+  const reads: string[] = [];
+  let read = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      reads.push(path);
+      const before = /\?before=(\d+)$/.exec(path)?.[1];
+      const reply = before === undefined ? windows[Math.min(++read, windows.length) - 1] : await page(Number(before));
+      return Response.json(reply, { status: reply.ok ? 200 : 503 });
+    }),
+  );
+  return reads;
+}
+
+/**
+ * Stands in for IntersectionObserver for the rest of the test; `see` brings what each observer not disconnected yet
+ * watches into view, as scrolling up to it does.
+ */
+function watchIntersections(): { see: () => void } {
+  const live = new Set<() => void>();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      private readonly see: () => void;
+      constructor(callback: IntersectionObserverCallback) {
+        this.see = () => callback([{ isIntersecting: true } as IntersectionObserverEntry], this as never);
+        live.add(this.see);
+      }
+      observe() {}
+      disconnect() {
+        live.delete(this.see);
+      }
+    },
+  );
+  return { see: () => [...live].forEach((see) => see()) };
 }
 
 /**
@@ -477,6 +523,136 @@ describe("LaneConversation", () => {
     for (const text of [brief.text, delivered.text, "The tab is in."]) {
       expect(within(conversation).getAllByText(text)).toHaveLength(1);
     }
+  });
+
+  it("reads the page before the entries once the owner scrolls up to their start, shows it before them, and keeps it", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const view = watchIntersections();
+    const done: LaneConversationEntry = { kind: "assistant", id: "a2", text: "The tab is in." };
+    let answerPage!: (reply: LaneConversationReply) => void;
+    const reads = servePaged(
+      () => new Promise((resolve) => { answerPage = resolve; }),
+      { ok: true, conversation: { entries: [plan, search], more: true, older: 4096, state: "running" } },
+      // A newer window says where its own start is, which is no longer the start of the entries shown.
+      { ok: true, conversation: { entries: [search, build, done], more: true, older: 8192, state: "running" } },
+    );
+    const { queryClient } = renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(await within(conversation).findByText("grep")).toBeInTheDocument();
+    expect(reads).toEqual([`${PATH}?after=0`]);
+
+    // Scrolled up near the start of the entries, which comes into view twice before the read shows.
+    let top = 30;
+    Object.defineProperties(conversation, {
+      scrollHeight: { configurable: true, get: () => (within(conversation).queryByText(brief.text) === null ? 1_000 : 1_600) },
+      scrollTop: { configurable: true, get: () => top, set: (value: number) => { top = value; } },
+    });
+    act(() => {
+      view.see();
+      view.see();
+    });
+    expect(reads).toEqual([`${PATH}?after=0`, `${PATH}?before=4096`]);
+    expect(within(conversation).getByText(t.loadingEarlier)).toBeVisible();
+
+    await act(async () => answerPage({ ok: true, conversation: { entries: [brief], more: false, state: null } }));
+    expect(await within(conversation).findByText(brief.text)).toBeVisible();
+    expect(conversation).toHaveTextContent(/Add the Conversation tab\..*Reading lane-view\.tsx first\..*grep/);
+    // What showed stays in place: the view moved down as far as the page grew the entries above it.
+    expect(top).toBe(630);
+    // With every entry shown, nothing more shows over them.
+    expect(within(conversation).queryByText(t.loadingEarlier)).toBeNull();
+    expect(within(conversation).queryByText(t.earlierUnavailable)).toBeNull();
+
+    // A newer window keeps the page's entries before its own.
+    await act(() => queryClient.refetchQueries());
+    expect(await within(conversation).findByText("The tab is in.")).toBeVisible();
+    expect(conversation).toHaveTextContent(/Add the Conversation tab\..*Reading lane-view\.tsx first\..*grep.*bash.*The tab is in\./);
+    act(() => view.see());
+    expect(reads.filter((path) => path.includes("?before="))).toEqual([`${PATH}?before=4096`]);
+  });
+
+  it("says why the page before the entries could not be read, and reads it again only on Retry", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const view = watchIntersections();
+    const pages: LaneConversationReply[] = [
+      { ok: false, code: "unavailable", error: "the session's file is gone" },
+      { ok: true, conversation: { entries: [brief], more: false, state: null } },
+    ];
+    const reads = servePaged(
+      () => pages.shift()!,
+      { ok: true, conversation: { entries: [plan, search], more: true, older: 4096, state: "running" } },
+    );
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(await within(conversation).findByText("grep")).toBeInTheDocument();
+    act(() => view.see());
+    const failure = await within(conversation).findByRole("alert");
+    expect(failure).toHaveTextContent(t.loadEarlierFailed("the session's file is gone"));
+    act(() => view.see());
+    expect(reads.filter((path) => path.includes("?before="))).toHaveLength(1);
+
+    fireEvent.click(within(failure).getByRole("button", { name: en.common.retry }));
+    expect(await within(conversation).findByText(brief.text)).toBeVisible();
+    expect(within(conversation).queryByRole("alert")).toBeNull();
+    expect(reads.filter((path) => path.includes("?before="))).toEqual([`${PATH}?before=4096`, `${PATH}?before=4096`]);
+  });
+
+  it("says why earlier entries cannot be loaded here when a window holds more than it shows but no offset of them", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const view = watchIntersections();
+    const onShowTerminal = vi.fn();
+    const reads = serve({ ok: true, conversation: { entries: [plan, search], more: true, state: "running" } });
+    const { unmount } = renderConversation({ onShowTerminal });
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(await within(conversation).findByText(`${t.earlierUnavailable} ${t.earlierInTerminal}`)).toBeVisible();
+    fireEvent.click(within(conversation).getByRole("button", { name: t.openTerminal }));
+    expect(onShowTerminal).toHaveBeenCalledTimes(1);
+    act(() => view.see());
+    expect(reads.filter((path) => path.includes("?before="))).toEqual([]);
+
+    // A closed lane has no terminal to offer.
+    unmount();
+    renderClosedConversation();
+    const closed = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(await within(closed).findByText(t.earlierUnavailable)).toBeVisible();
+    expect(within(closed).queryByRole("button", { name: t.openTerminal })).toBeNull();
+  });
+
+  it("reads earlier pages by itself, one at a time, while the entries do not fill the view, though no more is said", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    // A view 400px high, and 100px for each entry it shows: four fit without scrolling.
+    const height = vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(function (this: Element) {
+      return this.getAttribute("role") === "region" ? 400 : 0;
+    });
+    const content = vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+      return this.getAttribute("role") === "region" ? 100 * (this.textContent?.match(/Entry \d/g)?.length ?? 0) : 0;
+    });
+    onTestFinished(() => {
+      height.mockRestore();
+      content.mockRestore();
+    });
+    const entry = (n: number): LaneConversationEntry => ({ kind: "user", id: `u${n}`, text: `Entry ${n}` });
+    const answers: ((reply: LaneConversationReply) => void)[] = [];
+    const reads = servePaged(
+      () => new Promise((resolve) => { answers.push(resolve); }),
+      { ok: true, conversation: { entries: [entry(5), entry(6)], more: false, older: 4096, state: "idle" } },
+    );
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    await waitFor(() => expect(reads).toEqual([`${PATH}?after=0`, `${PATH}?before=4096`]));
+    // The next page waits for this one.
+    await act(async () => {});
+    expect(reads).toHaveLength(2);
+
+    await act(async () => answers[0]!({ ok: true, conversation: { entries: [entry(3), entry(4)], more: false, older: 2048, state: null } }));
+    await waitFor(() => expect(reads).toEqual([`${PATH}?after=0`, `${PATH}?before=4096`, `${PATH}?before=2048`]));
+
+    // Six entries overflow the view: the rest waits for the owner to scroll up to them.
+    await act(async () => answers[1]!({ ok: true, conversation: { entries: [entry(1), entry(2)], more: true, older: 1024, state: null } }));
+    expect(await within(conversation).findByText("Entry 1")).toBeVisible();
+    await act(async () => {});
+    expect(conversation).toHaveTextContent(/Entry 1.*Entry 2.*Entry 3.*Entry 4.*Entry 5.*Entry 6/);
+    expect(reads.filter((path) => path.includes("?before="))).toHaveLength(2);
   });
 
   it("shows each tool call as a card saying whether it runs, is done, failed, or got no result", async () => {
