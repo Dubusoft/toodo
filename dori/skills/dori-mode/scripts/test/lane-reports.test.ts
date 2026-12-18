@@ -197,6 +197,36 @@ test("routing: progress is a digest event and never a thread post, done is the l
   expect(journal).toHaveLength(2);
 });
 
+test("routing: a milestone written after the lane's done claim withdraws it, even in the claim's pass; one written before does not", async () => {
+  const dir = stateDir();
+  const world = newWorld();
+  const deps = depsFor(world, fakeClock(T0), dir);
+  await deps.registry.write(lane(dir));
+  const store = new SqliteLaneReports(storePath(dir));
+  cleanups.push(() => store.close());
+  const journal: [string, string][] = [];
+  const enqueue = (id: string, line: string) => { journal.push([id, line]); };
+  store.append({ lane: "local-lane", generation: 0, kind: "done", text: "done", evidence: "pr acme/app#3", at: T0 });
+  const rework = store.append({ lane: "local-lane", generation: 0, kind: "milestone", text: "scope changed: the done above is void, reworking", at: T0 + 1 });
+  await routeReports(deps, store, enqueue);
+  const withdrawn = await deps.registry.read("local-lane");
+  // Not done-claimed: the watcher never settles or closes the lane on the withdrawn claim.
+  expect(withdrawn && statusOf(withdrawn)).toBe("not-done");
+  const line = journal.find(([id]) => id === `claim-withdrawn:${rework.id}`)?.[1] ?? "";
+  expect(line).toStartWith("LANE_NOT_DONE local-lane the lane withdrew its done claim");
+  expect(eventClass(line, DEFAULT_EVENT_POLICY)).toBe("lead-urgent");
+  // The lane withdrew the claim itself: it is not steered with [LEAD] not done.
+  expect(world.ops.filter((e) => e.op === "send").map((e) => (e.args as { text: string }).text).some((t) => t.startsWith("[LEAD] not done"))).toBe(false);
+
+  // Rows routed before the next claim (here in the same pass, ahead of it) leave that claim standing.
+  store.append({ lane: "local-lane", generation: 0, kind: "progress", text: "rework pushed", at: T0 + 2 });
+  store.append({ lane: "local-lane", generation: 0, kind: "done", text: "done again", evidence: "pr acme/app#3 again", at: T0 + 3 });
+  await routeReports(deps, store, enqueue);
+  const claimed = await deps.registry.read("local-lane");
+  expect(claimed && statusOf(claimed)).toBe("done-claimed");
+  expect(claimed?.claim?.evidence).toBe("pr acme/app#3 again");
+});
+
 test("routing: a done report refused for a blocking owner decision records no claim, no claim event and no done status; the lane hears why", async () => {
   const dir = stateDir();
   const world = newWorld();
