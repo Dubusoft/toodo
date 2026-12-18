@@ -8,6 +8,7 @@ import { DetailField } from "@/components/task-common";
 import { escapeCloses } from "@/components/workspace-list";
 import type { ChatAttachment, ChatAttachmentId, Task } from "@/lib/bindings";
 import { useAttachToTask, useRemoveTaskAttachment, useTaskAttachments } from "@/lib/queries";
+import { platform } from "@/platform";
 import { apiRequest } from "@/web/session";
 
 /**
@@ -27,10 +28,10 @@ function viewedType(contentType: string): string | null {
 /**
  * Opens a file in a new tab, fetched signed in; a file that cannot be shown there is
  * downloaded. The tab is opened at the click, before the fetch, so it is not blocked as a
- * popup.
+ * popup. The mobile app opens no tabs: every file goes to the system's viewer.
  */
 function open(file: ChatAttachment) {
-  const type = viewedType(file.contentType);
+  const type = platform.kind === "capacitor" ? null : viewedType(file.contentType);
   const tab = type === null ? null : window.open("", "_blank");
   if (type === null || tab === null) {
     downloadLogged(file);

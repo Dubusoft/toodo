@@ -26,6 +26,16 @@ export function onNetworkEvents(cb: (online: boolean) => void): Unsubscribe {
   };
 }
 
+/** Downloads `file` under its name through a link to it. */
+export async function downloadFile(file: File): Promise<void> {
+  const url = URL.createObjectURL(file);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = file.name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
 export function createWebPlatform(): Platform {
   return {
     kind: "web",
@@ -56,6 +66,7 @@ export function createWebPlatform(): Platform {
     openUrl: async (url) => {
       window.open(url, "_blank", "noopener,noreferrer");
     },
+    saveFile: downloadFile,
     // Scanning in a browser needs a camera view of its own; the web app offers none yet.
     scanQr: async () => null,
     // Only the desktop shell has a tray and update notifications of its own.

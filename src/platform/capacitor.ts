@@ -29,6 +29,12 @@ export const BARCODE_SCANNER_PLUGIN = "BarcodeScanner";
 export const PUSH_KEY_PLUGIN = "ToodoPushKey";
 
 /**
+ * The plugin `saveFile` uses, which both shells provide: `open({ name, type, data })` keeps the file, `data` its bytes in
+ * base64, in the app's cache and shows it in the system's viewer for `type` (Android) or Quick Look (iOS).
+ */
+export const FILES_PLUGIN = "ToodoFiles";
+
+/**
  * The injected `Capacitor.Plugins` hand back the listener handle itself (`native-bridge.js`), while plugins
  * built with `@capacitor/core` hand back a promise of it; the adapter takes either.
  */
@@ -74,6 +80,9 @@ type SecureStoragePlugin = {
 type PushKeyPlugin = {
   get(): Promise<{ publicKey: string; environment?: "sandbox" | "production" }>;
 };
+type FilesPlugin = {
+  open(options: { name: string; type: string; data: string }): Promise<void>;
+};
 type BarcodeScannerPlugin = {
   isSupported(): Promise<{ supported: boolean }>;
   requestPermissions(): Promise<{ camera: string }>;
@@ -88,7 +97,19 @@ type Plugins = {
   [SECURE_STORAGE_PLUGIN]: SecureStoragePlugin;
   [BARCODE_SCANNER_PLUGIN]: BarcodeScannerPlugin;
   [PUSH_KEY_PLUGIN]: PushKeyPlugin;
+  [FILES_PLUGIN]: FilesPlugin;
 };
+
+/** The bytes of `file` in base64, as the bridge carries them. */
+function base64(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    // A data URL: `data:<type>;base64,<bytes>`.
+    reader.onload = () => resolve(String(reader.result).slice(String(reader.result).indexOf(",") + 1));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
 
 export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
   function plugin<N extends keyof Plugins>(name: N): Plugins[N] {
@@ -207,6 +228,7 @@ export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
     pushRegister,
     pushPermission,
     openUrl: (url) => plugin("Browser").open({ url }),
+    saveFile: async (file) => plugin(FILES_PLUGIN).open({ name: file.name, type: file.type, data: await base64(file) }),
     scanQr,
     // Only the desktop shell has a tray and update notifications of its own.
     setShellTexts: async () => {},

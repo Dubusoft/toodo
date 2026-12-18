@@ -153,6 +153,12 @@ export interface Platform {
   pushPermission(): Promise<PushPermission>;
   /** Opens `url` outside the app: a new browser tab, or the system browser. */
   openUrl(url: string): Promise<void>;
+  /**
+   * Hands the person a file the app fetched, such as an attachment: a browser and the desktop shell download it under
+   * its name; the mobile app, whose web view downloads nothing, opens it in the system's viewer for its type, from
+   * which it can be shared or saved.
+   */
+  saveFile(file: File): Promise<void>;
   /** Scans a QR code with the camera; null when cancelled or unsupported. */
   scanQr(): Promise<string | null>;
   /** Gives the desktop shell its tray and update-notification texts in the UI language; other runtimes ignore it. */
