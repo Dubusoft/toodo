@@ -54,6 +54,9 @@ export function MarkdownAttachmentViewer({ file, onClose }: { file: ChatAttachme
           />
         }
         onOpenChange={(open) => !open && onClose()}
+        // The Close, Astryx's own 32 px button, takes a 44 px box under a finger, its negative margins keeping the
+        // header row and its icon where they were.
+        className="pointer-coarse:[&_.astryx-button:has(.astryx-dialog-header-close-icon)]:-my-1.5 pointer-coarse:[&_.astryx-button:has(.astryx-dialog-header-close-icon)]:-me-1.5 pointer-coarse:[&_.astryx-button:has(.astryx-dialog-header-close-icon)]:min-h-11 pointer-coarse:[&_.astryx-button:has(.astryx-dialog-header-close-icon)]:min-w-11"
       />
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-4">
         {text.isPending ? (

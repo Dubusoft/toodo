@@ -75,11 +75,18 @@ export function OutboxNote({ message, refresh }: { message: OutboxMessage; refre
         variant="ghost"
         size="sm"
         label={m.common.retry}
+        className="pointer-coarse:min-h-11"
         changesData
         onClick={() => void retryChatMessage(message.clientId, refresh)}
       />
       {message.refused !== null && (
-        <Button variant="ghost" size="sm" label={m.chat.discard} onClick={() => discardChatMessage(message.clientId)} />
+        <Button
+          variant="ghost"
+          size="sm"
+          label={m.chat.discard}
+          className="pointer-coarse:min-h-11"
+          onClick={() => discardChatMessage(message.clientId)}
+        />
       )}
     </span>
   );
@@ -189,10 +196,17 @@ function Photos({ photos }: { photos: readonly ChatAttachment[] }) {
       alt: photo.name,
       caption: <PhotoCaption photo={photo} />,
     })),
+    // The viewer's Close, Previous and Next are Astryx buttons of 32 px; under a finger each takes a 44 px target.
+    className: "pointer-coarse:[&_.astryx-button]:min-h-11 pointer-coarse:[&_.astryx-button]:min-w-11",
   });
   return (
     <>
-      <Carousel aria-label={m.chat.photos} gap={1}>
+      {/* The scroll buttons Astryx draws over the photos are 24 px; under a finger each takes a 44 px target. */}
+      <Carousel
+        aria-label={m.chat.photos}
+        gap={1}
+        className="pointer-coarse:[&_.astryx-button]:min-h-11 pointer-coarse:[&_.astryx-button]:min-w-11"
+      >
         {photos.map((photo, index) => {
           const url = urls[index];
           return url.data === undefined ? (
@@ -241,6 +255,7 @@ function Files({ files }: { files: readonly ChatAttachment[] }) {
                 <IconButton
                   variant="ghost"
                   size="sm"
+                  className="pointer-coarse:min-h-11 pointer-coarse:min-w-11"
                   label={m.chat.downloadFile(attachment.name)}
                   icon={<Download />}
                   onClick={() => downloadLogged(attachment)}
