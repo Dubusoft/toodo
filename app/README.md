@@ -74,5 +74,10 @@ secret, and the app only applies a bundle that the public key in `mobile/capacit
 verifies. Its `nativeVersion` is `mobile/package.json`'s version, which every store build that changes native code
 bumps, so an app on an older native build never receives a bundle built for a newer one.
 
+The web app calls `notifyAppReady()` once it has rendered. A bundle that does not within `appReadyTimeout` (10
+seconds) is rolled back to the previous one and kept marked as failed (`autoDeleteFailed: false`): the Worker still
+offers that version, but the plugin does not download a version it has seen fail, so a broken bundle is not applied
+again on every launch. The next published version replaces it.
+
 The Release workflow deploys it on `main` after it writes the bundle (`wrangler deploy` in `app/updates/`). Test it with
 `bun test ./app/updates`.
