@@ -584,7 +584,8 @@ function AgentMessage({
             <>
               <p className={cn("flex items-center gap-1.5 text-xs font-medium", toneText.attention)}>
                 <MessageCircleQuestion aria-hidden className="size-3.5 shrink-0" />
-                {message.form !== null ? m.chat.laneRequest : m.chat.laneDecision}
+                {/* A card with neither buttons nor a form is Dori's request, which takes only words. */}
+                {message.form !== null || message.actions.length === 0 ? m.chat.laneRequest : m.chat.laneDecision}
               </p>
               {content}
             </>
