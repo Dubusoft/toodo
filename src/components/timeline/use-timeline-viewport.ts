@@ -46,7 +46,8 @@ export function useTimelineViewport<N extends Node>({
   // task at its top, or the first one below it that is still shown, stays there. It never stays
   // below the last row, which React Flow would correct only on the next pan.
   const shownLayout = useRef<{ chart: string; start: Timestamp; rows: TaskId[] } | null>(null);
-  const lastViewportY = useRef(0);
+  // Where the view was at the last move, or at the start of the move under way.
+  const lastViewport = useRef({ x: 0, y: 0 });
   useLayoutEffect(() => {
     const previous = shownLayout.current;
     const rows: TaskId[] = [];
@@ -81,17 +82,27 @@ export function useTimelineViewport<N extends Node>({
     }
   }, [chart, layout]);
 
+  /** Notes where a move starts, so its first step is told apart from one that goes nowhere. */
+  function startMove(viewport: { x: number; y: number }) {
+    lastViewport.current = { x: viewport.x, y: viewport.y };
+  }
+
   /**
-   * Asks for older tasks once the view is within a screen of the earliest bar, or of the top row
-   * while it moves up: older work runs left and on top.
+   * Asks for older tasks while the view moves toward them, older work running left and on top:
+   * left within a screen of the earliest bar, or up within a screen of the top row. A move down or
+   * right asks for none, nor does a wheel turning at the bottom row, where the view stays put: the
+   * page would come in above, out of sight, while its loading notice showed.
    */
   function nearPast(viewport: { x: number; y: number }) {
-    const movedUp = viewport.y > lastViewportY.current;
-    lastViewportY.current = viewport.y;
+    const movedLeft = viewport.x > lastViewport.current.x;
+    const movedUp = viewport.y > lastViewport.current.y;
+    lastViewport.current = { x: viewport.x, y: viewport.y };
     const panel = container.current;
     if (onNearPast === undefined || layout.bars.length === 0 || panel === null) return;
     const earliest = Math.min(...layout.bars.map((bar) => bar.x));
-    if (-viewport.x < earliest + panel.clientWidth || (movedUp && -viewport.y < panel.clientHeight)) onNearPast();
+    if ((movedLeft && -viewport.x < earliest + panel.clientWidth) || (movedUp && -viewport.y < panel.clientHeight)) {
+      onNearPast();
+    }
   }
 
   // At the top row the view cannot move up any further, so scrolling up there asks by itself.
@@ -193,6 +204,7 @@ export function useTimelineViewport<N extends Node>({
     ready: panelHeight !== null,
     opening,
     init,
+    startMove,
     nearPast,
     scrollUpAtTop,
     showEarliest,
