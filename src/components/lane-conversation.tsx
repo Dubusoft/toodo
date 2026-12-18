@@ -176,6 +176,36 @@ function decisionOf(message: ThreadMessage): string | null {
 const optionOf = (label: string, option: number) =>
   label.startsWith(`${option}. `) ? label.slice(`${option}. `.length) : label;
 
+/** Dori's marker after the recommended option in a decision card's text (toodoCardText): ` \u2190 <recommended>`. */
+const RECOMMENDED_MARK = /\s*\u2190 \uCD94\uCC9C$/;
+
+const collapseSpace = (text: string) => text.replace(/\s+/g, " ").trim();
+
+/**
+ * The text `body` of a decision card without the paragraph that is the card's own options list: Dori writes the options
+ * into the text as a numbered list, one line per option (`N. <option>`, the recommended one marked), and the panel
+ * shows the options from the card's buttons `actions`, whose labels are those lines with spaces collapsed and cut to
+ * a length ending with an ellipsis. Only a paragraph whose lines match the labels one for one goes; a text with no
+ * such list stays whole.
+ */
+function withoutOptionsList(body: string, actions: ThreadMessage["actions"]): string {
+  const labels = actions.map((action) => action.label);
+  const isList = (paragraph: string) => {
+    const lines = paragraph.split("\n");
+    return (
+      lines.length === labels.length &&
+      lines.every((line, index) => {
+        const text = collapseSpace(line.replace(RECOMMENDED_MARK, ""));
+        const label = labels[index];
+        return label.endsWith("\u2026") ? text.startsWith(label.slice(0, -1)) : text === label;
+      })
+    );
+  };
+  const paragraphs = body.split(/\n\s*\n/);
+  const found = paragraphs.findIndex(isList);
+  return found === -1 || labels.length === 0 ? body : paragraphs.filter((_, index) => index !== found).join("\n\n");
+}
+
 /**
  * Dori's head of a request card, as it writes it (decision-toodo.ts, `tag` and `toodoCardText`): `[<tag> d17]`, where
  * the tag is the Korean word for request (\uC694\uCCAD), with the request's id as for a decision.
@@ -1378,10 +1408,11 @@ function OwnWordsNote({ text, error }: { text: string; error: Error | null }) {
 
 /**
  * Lane decision card `card`, which asks decision `decision` (`d17`), as the decision dialog asks one question
- * (`ItemPanel`): the card's text as Markdown in the question's place, the labels of its buttons as the options with
- * the one Dori recommends marked, and, while the decision takes answers in the open lane (`open`), a field for the
- * owner's own words and one button that answers with the option chosen, as the card's buttons do, or with the words,
- * posted to the task's thread (`place`, `useOwnWords`). The option chosen on the card shows chosen at first. Once the
+ * (`ItemPanel`): the card's text as Markdown in the question's place, left without its own list of the options since
+ * they show below (`withoutOptionsList`), the labels of its buttons as the options with the one Dori recommends
+ * marked, and, while the decision takes answers in the open lane (`open`), a field for the owner's own words and one
+ * button that answers with the option chosen, as the card's buttons do, or with the words, posted to the task's
+ * thread (`place`, `useOwnWords`). The option chosen on the card shows chosen at first. Once the
  * decision is closed, or in a closed lane, the options show read only with the one chosen on the card, and a closed
  * decision says that its choice was applied.
  */
@@ -1409,6 +1440,7 @@ function DecisionPanel({
   const readOnly = !open || card.actionsClosed !== null || (chosen !== 0 && !card.changeable);
   const answer = readOnly ? recorded : given;
   const recommended = card.actions.findIndex((action) => action.style === "primary") + 1;
+  const question = withoutOptionsList(card.body, card.actions);
   const item: ChatFormItem = {
     id: decision,
     // It names the options for a screen reader, as the chat names a card's buttons; the card's text shows in its place.
@@ -1442,8 +1474,8 @@ function DecisionPanel({
         answer={answer}
         readOnly={readOnly}
         question={
-          <Suspense fallback={<span className="whitespace-pre-wrap break-words-keep">{card.body}</span>}>
-            <Markdown source={card.body} className="text-inherit" />
+          <Suspense fallback={<span className="whitespace-pre-wrap break-words-keep">{question}</span>}>
+            <Markdown source={question} className="text-inherit" />
           </Suspense>
         }
         onAnswer={(value) => setGiven(value ?? undefined)}

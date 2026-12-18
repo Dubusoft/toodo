@@ -1789,6 +1789,38 @@ describe("LaneConversation with the task's thread", () => {
     expect(sent.map((call) => call.name)).not.toContain("send_chat_message");
   });
 
+  it("leaves the card's own options list out of the question, since the options show once as radios", async () => {
+    serve(windowOf(brief));
+    serveThread([
+      {
+        ...decisionCard,
+        body: "Which view should it use?\n\n1. Tabs \u2190 \uCD94\uCC9C\n2. Split view",
+        actions: [
+          { key: "d17:1", label: "1. Tabs", style: "primary" },
+          { key: "d17:2", label: "2. Split view" },
+        ],
+      },
+    ]);
+    renderConversation({ thread: taskThread() });
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(await within(conversation).findByText("Which view should it use?")).toBeVisible();
+    expect(within(conversation).queryByText(/Tabs \u2190/)).toBeNull();
+    expect(within(conversation).getAllByText(/Tabs/)).toHaveLength(1);
+    expect(within(conversation).getAllByText(/Split view/)).toHaveLength(1);
+    expect(within(conversation).getByRole("radio", { name: /^1\. Tabs\s*Recommended$/ })).toBeVisible();
+    expect(within(conversation).getByRole("radio", { name: /^2\. Split view$/ })).toBeVisible();
+  });
+
+  it("keeps a decision card's whole text when it holds no list of the card's options", async () => {
+    serve(windowOf(brief));
+    serveThread([{ ...decisionCard, body: "Which store?\n\n1. A different list\n2. Not the options" }]);
+    renderConversation({ thread: taskThread() });
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(await within(conversation).findByText("Which store?")).toBeVisible();
+    expect(within(conversation).getByText(/A different list/)).toBeVisible();
+    expect(within(conversation).getByText(/Not the options/)).toBeVisible();
+  });
+
   it("posts the owner's own words on a decision card to the thread as `d17: <text>` and lists them as the card's pair", async () => {
     serve(windowOf({ ...brief, at: msAt(10) }));
     const sent = serveThread([decisionCard]);
