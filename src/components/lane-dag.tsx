@@ -20,7 +20,7 @@ import {
 import { Badge } from "@astryxdesign/core/Badge";
 import { ButtonGroup } from "@astryxdesign/core/ButtonGroup";
 import {
-  BaseEdge, Handle, Position, ReactFlow, useReactFlow, useStore, useStoreApi,
+  BaseEdge, getNodesBounds, getViewportForBounds, Handle, Position, ReactFlow, useReactFlow, useStore, useStoreApi,
   type Edge, type EdgeProps, type Node, type NodeProps, type XYPosition,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
@@ -1525,9 +1525,9 @@ function fitOptions(nodes: { id: string }[] | undefined) {
  * Fits the graph to its panel again when a run or a subagent comes or goes or a step moves, the panel changes size, or
  * the nodes in focus change, the view moving there as the timeline pans. The waves a run is working on change, and
  * another run comes into focus, without any step moving, so `focus` names the nodes in focus (or is empty for the whole
- * graph) to refit then. The first fit is React Flow's own, drawn before the first paint. Once the user has zoomed
- * (`held`), it fits nothing, so that the lane's live updates do not snap their zoom back, until they fit the view again
- * (`ZoomControls`).
+ * graph) to refit then. Only a change from the previous fit warrants a pan, not a replay of the mount effect in
+ * Strict Mode. Once the user has zoomed (`held`), it fits nothing, so that the lane's live updates do not snap their
+ * zoom back, until they fit the view again (`ZoomControls`).
  */
 function FitOnChange({
   layout,
@@ -1543,12 +1543,11 @@ function FitOnChange({
   const { fitView } = useReactFlow();
   const width = useStore((state) => state.width);
   const height = useStore((state) => state.height);
-  const first = useRef(true);
+  const previous = useRef({ layout, width, height, focus });
   useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
-    }
+    const last = previous.current;
+    if (layout === last.layout && width === last.width && height === last.height && focus === last.focus) return;
+    previous.current = { layout, width, height, focus };
     if (!held.current) void fitView({ ...fitOptions(nodes), duration: panDuration() });
   }, [layout, width, height, focus]);
   return null;
@@ -1719,6 +1718,11 @@ function LaneGraph({ layout, fill }: { layout: GraphLayout; fill: boolean }) {
     return () => observer.disconnect();
   }, [fill]);
   const focus = focusOf(layout, width ?? 0);
+  // React Flow starts its pan and zoom at the default viewport before it applies the queued fit. Give it the same
+  // bounds and zoom limits up front, so even that first frame shows the waves in focus rather than the graph's origin.
+  const bounds = focus === undefined
+    ? { x: 0, y: 0, width: layout.width, height: layout.height }
+    : getNodesBounds(layout.nodes.filter((node) => focus.some(({ id }) => id === node.id)));
   // The height inside the panel's border, where the scroller is, unless the panel fills its room or that room is less
   // tall. The view is measured again as soon as a new layout changes it, so that React Flow takes the view's height
   // before the panel is drawn, rather than once the resize is observed.
@@ -1747,6 +1751,7 @@ function LaneGraph({ layout, fill }: { layout: GraphLayout; fill: boolean }) {
                 edgeTypes={edgeTypes}
                 width={width}
                 height={viewHeight}
+                defaultViewport={getViewportForBounds(bounds, width, viewHeight, MIN_ZOOM, MAX_ZOOM, FIT_PADDING)}
                 fitView
                 fitViewOptions={fitOptions(focus)}
                 minZoom={MIN_USER_ZOOM}
