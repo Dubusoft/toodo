@@ -416,7 +416,7 @@ export function TaskList({
       aria-labelledby="tasks-heading"
       className={cn(
         "flex flex-1 flex-col gap-4 max-md:gap-3",
-        // The list and its edit forms keep clear of the sheet. The timeline keeps its full width
+        // The list keeps clear of the sheet, its rows only from `xl` up (below). The timeline keeps its full width
         // under it, while its header and toolbar stay clear so the search and filters remain visible.
         !showTimeline && clearOfDetails,
       )}
@@ -558,8 +558,14 @@ export function TaskList({
             ) : (
             // The bottom padding lets the last row scroll clear of the floating chat button. On a phone the
             // top margin leaves the touch areas of the filter row and the Done toggle their full 44px.
+            // Below `xl` the rows keep their width under an open details sheet, as they do below `lg`: kept clear,
+            // they would narrow to a few hundred pixels, wrap again, and move under the pointer that opened it.
             <ListTaskGraph.Provider value={graph}>
-            <div role="region" aria-label={m.tasks.region} className="flex flex-col gap-4 pb-14 max-md:mt-2">
+            <div
+              role="region"
+              aria-label={m.tasks.region}
+              className="flex flex-col gap-4 pb-14 max-md:mt-2 lg:max-xl:details-open:-mr-(--details-alone-width,var(--details-width))"
+            >
               {numbered && (
                 <section aria-label={m.tasks.numberMatch} className="flex flex-col gap-2">
                   <h3 className="text-sm font-medium text-muted-foreground">
