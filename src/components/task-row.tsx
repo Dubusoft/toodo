@@ -537,12 +537,12 @@ export const TaskRow = memo(function TaskRow({
           {!detailed && (
             <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground empty:hidden">
               {notAdopted.length > 0 && (
-                <span role="note" aria-label={m.tasks.blockedPrerequisites(task.id)} className={toneText.attention}>
+                <span role="note" aria-label={m.tasks.blockedPrerequisites(task.id)} className={cn("break-words-keep", toneText.attention)}>
                   {m.tasks.prerequisitesNotAdopted(notAdopted.map((id) => taskRef(id, task.workspaceId, context)).join(", "))}
                 </span>
               )}
               {waitingOn.length > 0 && (
-                <span role="note" aria-label={m.tasks.waitingPrerequisites(task.id)} className={toneText.neutral}>
+                <span role="note" aria-label={m.tasks.waitingPrerequisites(task.id)} className={cn("break-words-keep", toneText.neutral)}>
                   {m.tasks.waitingOn(waitingOn.map((id) => taskRef(id, task.workspaceId, context)).join(", "))}
                 </span>
               )}
@@ -714,7 +714,7 @@ export const TaskRow = memo(function TaskRow({
         <p
           role="note"
           aria-label={m.tasks.blockedPrerequisites(task.id)}
-          className={cn("text-xs", toneText.attention)}
+          className={cn("break-words-keep text-xs", toneText.attention)}
         >
           {m.tasks.prerequisitesNotAdoptedHint(notAdopted.map((id) => taskRef(id, task.workspaceId, context)).join(", "), notAdopted.length)}
         </p>
@@ -723,13 +723,13 @@ export const TaskRow = memo(function TaskRow({
         <p
           role="note"
           aria-label={m.tasks.waitingPrerequisites(task.id)}
-          className={cn("text-xs", toneText.neutral)}
+          className={cn("break-words-keep text-xs", toneText.neutral)}
         >
           {m.tasks.waitingOn(waitingOn.map((id) => taskRef(id, task.workspaceId, context)).join(", "))}
         </p>
       )}
       {detailed && task.wait !== null && (
-        <p role="note" aria-label={m.tasks.taskWait(task.id)} className={cn("text-xs", toneText.neutral)}>
+        <p role="note" aria-label={m.tasks.taskWait(task.id)} className={cn("break-words-keep text-xs", toneText.neutral)}>
           {waitText}
         </p>
       )}

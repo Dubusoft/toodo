@@ -293,6 +293,15 @@ export function TaskList({
   // From `lg` up an open details sheet narrows the view beside it, so the filters fold there too:
   // unfolded they would wrap onto more lines and push every row down, under the pointer.
   const folded = narrow || (detailsOpen && wide);
+  // Folding shortens the toolbar, which would pull every row below it up under the pointer that just opened the
+  // details. While only the open details fold the filters, the toolbar keeps the height it had unfolded; opening
+  // the folded filters lets their content set the height again.
+  const toolbar = useRef<HTMLDivElement>(null);
+  const unfoldedHeight = useRef(0);
+  useLayoutEffect(() => {
+    if (!folded && toolbar.current) unfoldedHeight.current = toolbar.current.getBoundingClientRect().height;
+  });
+  const heldHeight = !narrow && detailsOpen && wide && !filtersOpen ? unfoldedHeight.current : 0;
   // From `lg` up content keeps clear of an open details sheet, rather than going under it: the
   // padding is what the sheet covers past the main area's own 2rem padding, plus a 1rem gap. The
   // chat floats over the sheet, so it adds nothing.
@@ -418,7 +427,11 @@ export function TaskList({
         {workspace ? (
           <WorkspaceDetails key={workspace.id} workspace={workspace} />
         ) : (
-          <p className="text-sm text-muted-foreground max-md:hidden">{m.tasks.allWorkspacesHint}</p>
+          // The hint keeps to one line beside an open details sheet: wrapping in the narrowed view, it would push
+          // the row just opened down from under the pointer.
+          <p className="break-words-keep text-sm text-muted-foreground max-md:hidden lg:details-open:truncate">
+            {m.tasks.allWorkspacesHint}
+          </p>
         )}
       </header>
 
@@ -467,7 +480,11 @@ export function TaskList({
       {allTasks.data && tasks && filtered && tasks.length > 0 && (
         <>
           {/* From md up the view switcher lines up with the first row of filters, not the middle of both. */}
-          <div className={cn("flex flex-wrap items-center gap-2 md:items-start", showTimeline && clearOfDetails)}>
+          <div
+            ref={toolbar}
+            style={heldHeight > 0 ? { minHeight: heldHeight } : undefined}
+            className={cn("flex flex-wrap items-center gap-2 md:items-start", showTimeline && clearOfDetails)}
+          >
             {workspace === null && (
               <ToggleButtonGroup
                 label={m.tasks.taskView}
@@ -477,9 +494,9 @@ export function TaskList({
                 // Pressing the shown view again keeps it: one view is always shown.
                 onChange={(next) => typeof next === "string" && onViewChange?.(next as AllView)}
               >
-                <ToggleButton value="timeline" label={m.tasks.timeline} />
-                <ToggleButton value="list" label={m.tasks.list} />
-                {planOffered && <ToggleButton value="plan" label={m.tasks.plan} />}
+                <ToggleButton value="timeline" label={m.tasks.timeline} className="max-md:min-h-11" />
+                <ToggleButton value="list" label={m.tasks.list} className="max-md:min-h-11" />
+                {planOffered && <ToggleButton value="plan" label={m.tasks.plan} className="max-md:min-h-11" />}
               </ToggleButtonGroup>
             )}
             <Button
