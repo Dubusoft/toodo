@@ -147,14 +147,13 @@ export const details = {
   lane: {
     label: (key: string) => `Lane ${key}`,
     close: "Close lane",
-    show: "Show lane details",
+    /** Opens the task's work: its lane, else its chat thread. */
+    openWork: "Open work",
     taskTab: "Task",
-    laneTab: "Lane",
+    workTab: "Work",
     /** The task's chat thread in its lane area: Dori's reports and the decisions and requests it waits on. */
     reportsTab: "Reports & decisions",
-    areaShown: "Lane or reports & decisions",
     reportsOf: (id: number) => `Reports & decisions of #${id}`,
-    showReports: "Show reports & decisions",
     /** Creates the task's chat thread, where Dori reports on it, when it has none yet. */
     writeToDori: "Write to Dori",
     panelShown: "Panel to show",

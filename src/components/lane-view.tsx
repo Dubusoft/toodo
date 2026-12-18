@@ -43,7 +43,6 @@ import {
   type TaskStart,
   type TaskStartVariables,
 } from "@/lib/queries";
-import { awaitsAnswer } from "@/lib/task-chats";
 import type { Tone } from "@/lib/status-styles";
 import type {
   SupervisorLane, SupervisorLaneDag, SupervisorLaneQuestion, SupervisorLaneStatus, SupervisorStatusSnapshot,
@@ -1376,15 +1375,17 @@ function useLastLane(task: TaskId): string | null {
  * lane fills it, its terminal taking the room left. While it shows, the details float no more and dock against the window's right
  * edge at full height (`lane-view-open` in `src/index.css`). It takes the details' place in the
  * sticky-note layering, so a pointer press or the focus in it brings both above the chat, which
- * they cover whole, so the chat closes. Its close button hides it, leaving the details floating as before, and a
- * "Show lane details" button above the task in the details brings it back.
+ * they cover whole, so the chat closes. The view starts closed for every task, one with an open lane too, so that
+ * opening a task shows its details alone: an Open work button above the task in the details opens it, and its close
+ * button closes it again. A Start from this app and a request to show the thread (both below) open it too.
  * Below `lg`, where the room left of the details is too narrow for a lane's screen, the details get
- * a Task tab and a Lane tab instead. They open on the Task tab (unless a Start brings the lane into view, below), and the task stays mounted behind
- * the Lane tab, so an edit in progress survives a look at the lane. The Lane tab fills the details' body, which does not
- * scroll while it shows (`details-sheet.tsx`); the Task tab scrolls as the details do.
+ * a Task tab and a Work tab instead. They open on the Task tab (unless a Start brings the lane into view, below), and
+ * the task stays mounted behind the Work tab, so an edit in progress survives a look at the lane. The Work tab fills
+ * the details' body, which does not scroll while it shows (`details-sheet.tsx`); the Task tab scrolls as the details
+ * do.
  *
  * A Start that opens a manual lane (`useStartTask`) shows in the lane's place at once, whichever row started it: the
- * lane is brought into view once per Start (the view undismissed, or the Lane tab selected), says it is starting
+ * lane is brought into view once per Start (the view opened, or the Work tab selected), says it is starting
  * until the status lists the lane working (a Resume's lane may still be listed paused), in place of any open lane of
  * the task that is not working, then shows the lane taking control of its terminal, once, as Take control does. A
  * Start that opened no lane (the server runs no supervisor, so only the status changed) leaves the details alone once
@@ -1398,53 +1399,43 @@ function useLastLane(task: TaskId): string | null {
  * as a lane closes, on this host or a runner alike: `useSavedLaneDag`), else, once the status is read, the last lane
  * the task names in its refs (`useLastLane`), with its conversation alone. The conversation is read from the lane's
  * runner, as an open lane's is.
- * An open lane, or a Start, always takes its place. From `lg` up its view starts closed, so that a finished task does
- * not cover the window: Show lane details opens it, in the view an open lane takes, and its close button closes it
- * again. Below `lg` the tabs show, opening on the Task tab as for an open lane.
+ * An open lane, or a Start, always takes its place. It opens as an open lane does: with Open work from `lg` up, in
+ * the view an open lane takes, and in the Work tab below `lg`.
  *
  * The area also holds the task's reports and decisions: its chat thread, where Dori posts the lane's reports and the
  * decisions and requests it waits on, and where the owner answers and writes to it. So the area shows for a task with
- * a thread too, also with no lane and once the task is done. With both, a switch opens on the lane, where cards
- * take answers in place, and offers the full thread (`TaskThread`). With no lane the thread fills the area.
- * A closed lane's area and a thread-only one start closed from `lg` up, as said above, unless
- * the thread waits on an answer; a thread-only one's show button names the reports, and below `lg` its tab does. A
- * request to show the thread (`showTaskThread`), from a notification, a link, or Needs attention, opens the area (the
- * view from `lg` up, the Lane tab below it) on the full thread at the message it
- * names. A task with no thread, unfinished, offers to write to Dori in the area's place while Dori is connected
- * (`WriteToDori`), which creates the thread and opens it.
+ * a thread too, also with no lane and once the task is done. With a lane, open or closed, the area is the lane, whose
+ * conversation shows the thread's decision and request cards and takes their answers in place; with no lane the thread
+ * fills the area (`TaskThread`). A thread that waits on an answer opens nothing by itself. A request to show the thread
+ * (`showTaskThread`), from a notification, a link, or Needs attention, opens the area (the view from `lg` up, the Work
+ * tab below it): with no lane on the full thread at the message it names, else on the lane. A task with no thread,
+ * unfinished, offers to write to Dori in the area's place while Dori is connected (`WriteToDori`), which creates the
+ * thread and opens it.
  *
  * The area opens on the task's status, number, and title (`LaneTaskHeading`), so that they read right above the lane's
- * work rather than only in the details beside it, on a wide window and in the Lane tab alike.
+ * work rather than only in the details beside it, on a wide window and in the Work tab alike.
  *
  * The status is followed with `watch` only while an open lane is shown (a closed one has no screen to read), so the
- * supervisor reads the lane's screen just then. Callers key it by task, so another task opens on the Task tab, and a view
- * closed for one task shows again for the next.
+ * supervisor reads the lane's screen just then. Callers key it by task, so another task opens on the Task tab, its view
+ * closed.
  */
 export function TaskWithLane({ task, children }: { task: TaskId; children: ReactNode }) {
   const m = useMessages();
   const t = m.details.lane;
   const id = useId();
   const narrow = useNarrow(belowLg);
-  const [dismissed, setDismissed] = useState(false);
-  // From `lg` up a closed lane, or a thread alone, shows only once asked for, rather than cover the window for every
-  // finished task; either also shows while the thread waits on an answer, until closed (null: neither asked for nor
-  // closed).
-  const [restShown, setRestShown] = useState<boolean | null>(null);
-  const [laneTab, setLaneTab] = useState(false);
-  const [segment, setSegment] = useState<"lane" | "reports">("lane");
+  // Whether the work area is open: the view from `lg` up, the Work tab below it. Closed until asked for.
+  const [open, setOpen] = useState(false);
   const [jump, setJump] = useState<MessageJump | null>(null);
   // A task has one thread, which Dori opens with its first lane or the owner with Write to Dori.
   const thread = useChatThreads({ taskId: task }).data?.[0];
-  const waiting = thread !== undefined && awaitsAnswer(thread);
   const shownTask = useTasks([task]).data?.find((candidate) => candidate.id === task);
   const request = useSyncExternalStore(subscribeThreadRequests, () => threadRequests.get(task));
   useLayoutEffect(() => {
     if (request === undefined) return;
     threadRequests.delete(task);
-    setDismissed(false);
-    setRestShown(true);
-    setLaneTab(true);
-    setSegment("reports");
+    setOpen(true);
+    // Only the thread alone (`TaskThread`) jumps to the message; a lane opens on its conversation.
     setJump(request.message === null ? null : { message: request.message, missing: false });
   }, [request]);
   // Whether the lane showed last render, which decides `watch` before the snapshot is read.
@@ -1483,16 +1474,14 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
   const named = lastLane === null || snapshot === null ? null : { laneKey: lastLane, dag: null };
   const closed = area ? null : (saved ?? named);
   const hasLane = area || closed !== null;
-  const shown = area && (narrow ? laneTab : !dismissed) && (thread === undefined || segment === "lane");
+  const shown = area && open;
   const takeControl = shown && working !== undefined && working.key === startedKey && seen?.controlled !== true;
   if (watching !== shown) setWatching(shown);
   useLayoutEffect(() => {
     if (seen === undefined) return;
     if (seen.opened !== true) {
       seen.opened = true;
-      if (request === undefined) setSegment("lane");
-      setDismissed(false);
-      setLaneTab(true);
+      setOpen(true);
     }
     if (arrived) seen.arrived = true;
     if (ended) seen.ended = true;
@@ -1546,30 +1535,8 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
       <TaskThread task={task} thread={thread} jump={jump} />
     </Suspense>
   );
-  const body = hasLane && thread !== undefined ? (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 max-md:gap-2">
-      <SegmentedControl
-        label={t.areaShown}
-        size="sm"
-        layout={narrow ? "fill" : "hug"}
-        className="shrink-0 md:self-start max-md:[&_[role=radio]]:min-h-11"
-        value={segment}
-        onChange={(value) => {
-          setJump(null);
-          setSegment(value === "reports" ? "reports" : "lane");
-        }}
-      >
-        <SegmentedControlItem value="lane" label={t.laneTab} />
-        <SegmentedControlItem value="reports" label={t.reportsTab} />
-      </SegmentedControl>
-      {segment === "lane" ? lane : reports}
-    </div>
-  ) : hasLane ? (
-    lane
-  ) : (
-    reports
-  );
-  const areaTab = hasLane ? t.laneTab : t.reportsTab;
+  // The lane's conversation holds the thread's decision and request cards; with no lane the thread fills the area.
+  const body = hasLane ? lane : reports;
   if (narrow) {
     const taskPanel = `${id}-task`;
     const lanePanel = `${id}-lane`;
@@ -1582,21 +1549,21 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
             size="sm"
             className="max-md:[&_[role=tab]]:min-h-11"
             hasDivider
-            value={laneTab ? "lane" : "task"}
-            onChange={(value) => setLaneTab(value === "lane")}
+            value={open ? "lane" : "task"}
+            onChange={(value) => setOpen(value === "lane")}
           >
             <Tab value="task" label={t.taskTab} panelId={taskPanel} />
-            <Tab value="lane" label={areaTab} panelId={lanePanel} />
+            <Tab value="lane" label={t.workTab} panelId={lanePanel} />
           </TabList>
         </div>
-        <div id={taskPanel} role="tabpanel" aria-label={t.taskTab} hidden={laneTab}>
+        <div id={taskPanel} role="tabpanel" aria-label={t.taskTab} hidden={open}>
           <ul>
             {writeToDori}
             {children}
           </ul>
         </div>
-        <div id={lanePanel} role="tabpanel" aria-label={areaTab} data-lane-panel="tab" hidden={!laneTab} className="flex min-h-0 flex-1 flex-col">
-          {laneTab && (
+        <div id={lanePanel} role="tabpanel" aria-label={t.workTab} data-lane-panel="tab" hidden={!open} className="flex min-h-0 flex-1 flex-col">
+          {open && (
             <>
               <LaneTaskHeading task={shownTask} />
               <div className="flex min-h-0 flex-1 flex-col p-4 max-md:py-2">{body}</div>
@@ -1606,23 +1573,22 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
       </li>
     );
   }
-  const viewShown = area ? !dismissed : (restShown ?? waiting);
   return (
     <>
       {writeToDori}
-      {!viewShown && (
+      {!open && (
         <li className="flex justify-end px-4 pt-2">
           <Button
             size="sm"
             variant="secondary"
-            icon={hasLane ? <SquareTerminal /> : <MessagesSquare />}
-            label={hasLane ? t.show : t.showReports}
-            onClick={() => (area ? setDismissed(false) : setRestShown(true))}
+            icon={<MessagesSquare />}
+            label={t.openWork}
+            onClick={() => setOpen(true)}
           />
         </li>
       )}
       {children}
-      {viewShown &&
+      {open &&
         createPortal(
           <aside
             aria-label={hasLane ? laneLabel : t.reportsOf(task)}
@@ -1639,7 +1605,7 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
             <LaneTaskHeading
               task={shownTask}
               label={hasLane ? undefined : t.reportsTab}
-              onClose={() => (area ? setDismissed(true) : setRestShown(false))}
+              onClose={() => setOpen(false)}
             />
             {/* A column that does not scroll: the lane fills it and its terminal takes the room left. */}
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-4">{body}</div>
