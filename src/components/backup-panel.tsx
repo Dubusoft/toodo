@@ -7,6 +7,7 @@ import koKR from "@astryxdesign/core/locales/ko-KR.generated.js";
 import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Button } from "@/components/button";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 import type { BackupEntry, BackupSettings } from "@/lib/bindings";
 import { onServerHost } from "@/components/machine-state";
 import { errorMessage } from "@/lib/error-messages";
@@ -48,7 +49,7 @@ function BackupFailureAlert() {
   if (!failure) return null;
   return (
     <p role="alert" aria-label={t.autoFailed} className="break-words rounded-md border border-destructive/40 p-2 text-destructive">
-      {fill(t.failure, { at: <time dateTime={new Date(failure.at * 1000).toISOString()} title={formatFull(failure.at, locale)}>{formatWhen(failure.at, undefined, locale, m)}</time>, message: serverText(failure.message, m, locale) })}
+      {fill(t.failure, { at: <time dateTime={new Date(failure.at * 1000).toISOString()} title={formatFull(failure.at, locale)}>{formatWhen(failure.at, undefined, locale, m)}</time>, message: breakAtHyphens(serverText(failure.message, m, locale)) })}
     </p>
   );
 }
@@ -124,7 +125,7 @@ export function BackupPanel() {
       {confirming && (
         <div role="alertdialog" aria-label={t.confirm} className="flex flex-col gap-1 rounded-md border border-destructive/40 p-2">
           <p className="break-words">
-            {fill(t.replacePrompt, { name: <span className="font-medium">{sourceName(confirming)}</span> })}
+            {fill(t.replacePrompt, { name: <span className="font-medium">{breakAtHyphens(sourceName(confirming))}</span> })}
           </p>
           <div className="flex gap-2">
             <Button
@@ -140,12 +141,12 @@ export function BackupPanel() {
       )}
       {notice && (
         <p role="status" className="break-words text-muted-foreground">
-          {notice}
+          {breakAtHyphens(notice)}
         </p>
       )}
       {error && (
         <p role="alert" className="break-words rounded-md border border-destructive/40 p-2 text-destructive">
-          {errorMessage(error, m)}
+          {breakAtHyphens(errorMessage(error, m))}
         </p>
       )}
       <BackupFailureAlert />
@@ -154,7 +155,7 @@ export function BackupPanel() {
         <Heading level={4} accessibilityLevel={3} weight="semibold">{t.list}</Heading>
         {backups.error && (
           <p role="alert" className="break-words rounded-md border border-destructive/40 p-2 text-destructive">
-            {errorMessage(backups.error, m)}
+            {breakAtHyphens(errorMessage(backups.error, m))}
           </p>
         )}
         {backups.isPending && <p className="text-muted-foreground">{m.common.loading}</p>}
@@ -286,7 +287,7 @@ function AutoBackupForm({ initial }: { initial: BackupSettings }) {
         )}
         {save.isError && (
           <p role="alert" className="break-words rounded-md border border-destructive/40 p-2 text-destructive">
-            {errorMessage(save.error, m)}
+            {breakAtHyphens(errorMessage(save.error, m))}
           </p>
         )}
         <Button
