@@ -9,6 +9,7 @@ import { sampleLoad1 } from "../host-guard.ts";
 import { applyInterviewAnswer, interviewForm, interviewQuestion, interviewSummary, parseDecisionDoc, parseInterviewAnswer } from "./decision-doc.ts";
 import { decisionChoicesProblem, inputRequestProblem, serializeDecisionText, serializeInterviewText, serializeRequestText } from "./decision-text.ts";
 import { isReportKind } from "./report-kinds.ts";
+import { bannedTermsIn } from "../owner-post.ts";
 import { laneSecretExec, SECRET_NAMES_ENV, type ExecGrant } from "./lane-secret-exec.ts";
 import { realClock, run as realRun, type Clock, type Runner } from "../run.ts";
 import { SECRET_NAME } from "../secret-name.ts";
@@ -462,5 +463,17 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
     }
     sentText = serializeDecisionText({ ...choices, recommend: Number((recommend as string).trim()), reason: reason as string, blocking: !nonblocking });
   }
-  return send({ kind, text: sentText, ...(parsed.values.evidence ? { evidence: parsed.values.evidence } : {}), ...answering }, () => { deps.out(`LANE_REPORTED ${key} ${isRequest ? "request" : kind} (through the runner)`); });
+  const label = isRequest ? "request" : kind;
+  // A report reaches the owner, so it must not hold a built-in owner banned term (owner-post.ts; the runner has no
+  // supervisor config). blocked stays open: it is the urgent channel to the lead.
+  if (kind !== "blocked") {
+    const slots: [string, string | undefined][] = [["text", text], ["reason", reason], ...(option ?? []).map((o): [string, string] => ["option", o])];
+    for (const [slot, value] of slots) {
+      const term = value === undefined ? undefined : bannedTermsIn(value)[0];
+      if (term === undefined) continue;
+      deps.err(`REPORT_REFUSED ${label} --${slot} holds "${term}", a term text to the owner must not hold (ownerBannedTerms); not sent. Rewrite without it: name the work as task #N (태스크 #N), address the owner without a title, and run the same dori report command again`);
+      return 2;
+    }
+  }
+  return send({ kind, text: sentText, ...(parsed.values.evidence ? { evidence: parsed.values.evidence } : {}), ...answering }, () => { deps.out(`LANE_REPORTED ${key} ${label} (through the runner)`); });
 };
