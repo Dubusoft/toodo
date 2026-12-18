@@ -9,7 +9,7 @@ import { taskContext } from "@/components/task-list";
 import { EmptyState } from "@/components/task-common";
 import { TaskRow } from "@/components/task-row";
 import type { TaskId } from "@/lib/bindings";
-import { useMessages } from "@/lib/i18n";
+import { DoriLanguage, useMessages } from "@/lib/i18n";
 import { belowLg, useNarrow } from "@/lib/narrow";
 import { useTasks, useWorkspaces } from "@/lib/queries";
 import type { SupervisorLane } from "@/lib/supervisor-status";
@@ -154,7 +154,11 @@ export function WorkScreen({
           hidden={!terminalShown}
           className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-4", !detailsShown && "pb-18")}
         >
-          {terminalShown && <LaneView key={selected.key} laneKey={selected.key} snapshot={snapshot} error={error} />}
+          {terminalShown && (
+            <DoriLanguage>
+              <LaneView key={selected.key} laneKey={selected.key} snapshot={snapshot} error={error} />
+            </DoriLanguage>
+          )}
         </div>
         <div
           id={taskPanel}

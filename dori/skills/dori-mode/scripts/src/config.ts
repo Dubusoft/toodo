@@ -342,10 +342,13 @@ export const defaultConfig = (home = homedir(), root: Pick<ToodoRoot, "state" | 
   laneQuestionAnswerMs: 300_000,
 });
 
-/** The one-line instruction that lanes write their reports and todo items in the owner's language; "" when none is configured. */
+/**
+ * The one-line instruction that lanes write their reports, todo items, conversation replies, and workflow and
+ * subagent labels in the owner's language; "" when none is configured.
+ */
 export const languageInstruction = (ownerLanguage: string | undefined): string => {
   const language = typeof ownerLanguage === "string" ? ownerLanguage.trim() : "";
-  return language ? `Write every dori report text and every todo item in ${language}; code, commands, commit messages and PR text follow the repo convention.` : "";
+  return language ? `Write every dori report text, every todo item, every reply in the lane's Conversation tab, and the names, labels and task summaries of the workflow runs and subagents you start (the lane panel shows them) in ${language}, whatever language a repo's instructions set for chat; prompts to subagents, code, commands, commit messages and PR text follow the repo convention.` : "";
 };
 
 /** The lead's language rule for `ownerLanguage`: every owner-facing message in it; "" when the language is unset. */

@@ -30,7 +30,7 @@ import type { LaneTerminalCloseReason, ManualLaneEndReply } from "@/lib/api";
 import type { ChatAttachment, ChatAttachmentId, TaskId } from "@/lib/bindings";
 import { errorMessage } from "@/lib/error-messages";
 import { bringToFront } from "@/lib/front-panel";
-import { useMessages } from "@/lib/i18n";
+import { DoriLanguage, useMessages } from "@/lib/i18n";
 import { belowLg, useNarrow } from "@/lib/narrow";
 import { queryKeys, startTaskKey, useTaskAttachments, type TaskStart, type TaskStartVariables } from "@/lib/queries";
 import type { Tone } from "@/lib/status-styles";
@@ -973,8 +973,28 @@ export function LoneLane({ laneKey }: { laneKey: string }) {
   const { snapshot, error } = useSupervisorStatus(true);
   return (
     <li data-lane-panel="lone" className="flex min-h-0 flex-1 flex-col p-4">
-      <LaneView laneKey={laneKey} snapshot={snapshot} error={error} />
+      <DoriLanguage>
+        <LaneView laneKey={laneKey} snapshot={snapshot} error={error} />
+      </DoriLanguage>
     </li>
+  );
+}
+
+/** The header of a task's lane view on a wide window: its title and the button that closes it, in Dori's language. */
+function LaneAsideHeader({ onClose }: { onClose: () => void }) {
+  const m = useMessages();
+  return (
+    <div className="flex shrink-0 items-center justify-between border-b px-4 py-2">
+      <h3 className="text-xs font-medium text-muted-foreground">{m.details.sheet.laneTitle}</h3>
+      <IconButton
+        size="sm"
+        variant="ghost"
+        label={m.details.lane.close}
+        tooltip={m.details.lane.close}
+        icon={<XIcon />}
+        onClick={onClose}
+      />
+    </div>
   );
 }
 
@@ -1259,7 +1279,7 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
           <ul>{children}</ul>
         </div>
         <div id={lanePanel} role="tabpanel" aria-label={t.laneTab} data-lane-panel="tab" hidden={!laneTab} className="flex min-h-0 flex-1 flex-col p-4">
-          {laneTab && lane}
+          {laneTab && <DoriLanguage>{lane}</DoriLanguage>}
         </div>
       </li>
     );
@@ -1293,19 +1313,11 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
               "lg:inset-y-0 lg:left-(--sidebar-width) lg:right-(--details-alone-width,var(--details-width)) lg:pt-[env(safe-area-inset-top)] lg:pb-[env(safe-area-inset-bottom)]",
             )}
           >
-            <div className="flex shrink-0 items-center justify-between border-b px-4 py-2">
-              <h3 className="text-xs font-medium text-muted-foreground">{m.details.sheet.laneTitle}</h3>
-              <IconButton
-                size="sm"
-                variant="ghost"
-                label={t.close}
-                tooltip={t.close}
-                icon={<XIcon />}
-                onClick={() => (area ? setDismissed(true) : setSavedShown(false))}
-              />
-            </div>
-            {/* A column that does not scroll: the lane fills it and its terminal takes the room left. */}
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-4">{lane}</div>
+            <DoriLanguage>
+              <LaneAsideHeader onClose={() => (area ? setDismissed(true) : setSavedShown(false))} />
+              {/* A column that does not scroll: the lane fills it and its terminal takes the room left. */}
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-4">{lane}</div>
+            </DoriLanguage>
           </aside>,
           document.body,
         )}

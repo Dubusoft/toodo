@@ -113,11 +113,12 @@ Layout:
     `server/src/storage/app-language.ts`, shared by every device) picks the language of the
     screens: `ko` shows `src/locales/ko/`, `en` shows `src/locales/en/`. While it is unset
     the screens follow the browser's language (Korean when `navigator.language`'s primary
-    subtag is `ko`, English otherwise), and the menu checks the language shown; Dori's language
-    never changes the screens, and a browser that has shown a language starts in it.
+    subtag is `ko`, English otherwise), and the menu checks the language shown; the lane view
+    (the lane panel: its status, conversation, workflow and buttons) shows in Dori's language while one is set,
+    through `DoriLanguage`, and no other screen does; a browser that has shown a language starts in it.
     Dori's language (Dori's `ownerLanguage`, `src/lib/dori-config.ts`) is the language Dori
     and its lanes write to the owner in; its first change sets the unset App language to the
-    language shown, so it never changes the screens. The menu offers it unset, Korean, or
+    language shown, so it never changes the other screens. The menu offers it unset, Korean, or
     English; a language set on the host outside these shows as unset. A key the Korean
     catalog lacks shows its English text. Each catalog has one module per area
     (`common`, `app`, `tasks`, `details`, `chat`, `settings`, `review`, `alerts`, `sticky`); `en` defines the
