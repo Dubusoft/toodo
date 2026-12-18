@@ -482,6 +482,37 @@ test("q.lane.conversation reads the lane's own omo session in its cwd, and says 
   expect((await queryLaneConversation({ ...deps, omoWatch: watched }, { key: "lane-a", after: 5, sessionStatus: true })).status)
     .toEqual(status);
   expect(await queryLaneConversation({ ...deps, omoWatch: watched }, { key: "lane-a", after: 5 })).not.toHaveProperty("status");
+
+  // And only one that asks for both thinking times and it gets how long the message being written thought.
+  items = [assistant(text("earlier"))];
+  const writing = {
+    wait: async () => ({ version: 7, live: "The ans", liveThought: 900, failed: new Set<string>(), progress: new Map<string, string>() }),
+  };
+  const frozen = { key: "lane-a", after: 6, thinkingTime: true, liveThought: true };
+  expect(await queryLaneConversation({ ...deps, omoWatch: writing }, frozen)).toMatchObject({ live: "The ans", liveThought: 900 });
+  for (const ask of [{ ...frozen, liveThought: undefined }, { ...frozen, thinkingTime: undefined }]) {
+    expect(await queryLaneConversation({ ...deps, omoWatch: writing }, ask)).not.toHaveProperty("liveThought");
+  }
+
+  // A message that ended before or while the session was read shows as it was written until a read holds it, with
+  // nothing of a thinking run the read began with; the read that holds it settles it and shows neither.
+  const settled: [string, number][] = [];
+  const handedOff = { seq: 3, text: "The answer", thought: 900 };
+  const ending = {
+    wait: async () => ({ version: 8, live: "The ans", thinking: 50, failed: new Set<string>(), progress: new Map<string, string>() }),
+    ended: () => handedOff, settle: (session: string, seq: number) => { settled.push([session, seq]); },
+  };
+  const missing = await queryLaneConversation({ ...deps, omoWatch: ending }, frozen);
+  expect(missing).toMatchObject({ version: 8, live: "The answer", liveThought: 900 });
+  expect(missing).not.toHaveProperty("thinking");
+  expect(missing.entries.map((e) => e.kind)).toEqual(["assistant"]);
+  expect(settled).toEqual([]);
+  items = [assistant(text("earlier")), assistant({ ...thinking(SECRET_THINKING), startedAt: 0, endedAt: 900 }, text("The\n answer"))];
+  const holding = await queryLaneConversation({ ...deps, omoWatch: ending }, frozen);
+  expect(holding.entries.map((e) => e.kind)).toEqual(["assistant", "thinking", "assistant"]);
+  for (const key of ["live", "liveThought", "thinking"]) expect(holding).not.toHaveProperty(key);
+  expect(settled).toEqual([[SESSION, 3]]);
+  expect(JSON.stringify([missing, holding])).not.toContain(SECRET_THINKING);
 });
 
 test("q.lane.conversation reads a closed lane's newest non-empty session file at once, in its cwd or else at home", async () => {

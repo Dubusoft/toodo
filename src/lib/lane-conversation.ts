@@ -86,6 +86,12 @@ export type LaneConversation = {
    */
   readonly thinking?: number;
   /**
+   * How long the assistant thought before the message it writes now, in milliseconds, once it no longer thinks: from
+   * the end of its thinking until its entries come with the window, so that its thought shows in place before `live`
+   * all along. Only from a runner that watches the session live and was asked for `liveThought`.
+   */
+  readonly liveThought?: number;
+  /**
    * The omo session's status line as its control endpoint last answered `get_state`; only from a runner that watches
    * the session live and was asked for `sessionStatus`.
    */

@@ -1637,6 +1637,8 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
   // How long its agent had thought when the newest read answered, while it thinks now; as with `live`, never on a
   // closed lane's session or while the newest read failed.
   const thinking = closed || read.isError ? undefined : latest?.thinking;
+  // How long it thought before the message it writes now, once it no longer thinks, on the same terms.
+  const liveThought = closed || read.isError || thinking !== undefined ? undefined : latest?.liveThought;
   // The session's status line as the newest read gave it, on the same terms.
   const status = closed || read.isError ? undefined : latest?.status;
   const [shown, setShown] = useState<{ from: ConversationWindow | null; entries: readonly LaneConversationEntry[] }>({
@@ -1667,6 +1669,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
     !asking &&
     live === undefined &&
     thinking === undefined &&
+    liveThought === undefined &&
     !entries.some((entry, index) => entry.kind === "tool" && toolStatus(entry, awaited(index)) === "running");
   const refusal = read.data?.ok === false ? read.data : null;
   // The newest read decides: a failure after a refusal, or a refusal after a failure, replaces it.
@@ -1691,7 +1694,8 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
   // A new object each render would renew the i18n context, and every message under it would render again.
   const i18nOverrides = useMemo(() => ({ [locale]: m.chat.astryx }), [locale, m]);
 
-  const listed = items.length > 0 || sent.length > 0 || live !== undefined || thinking !== undefined;
+  const listed =
+    items.length > 0 || sent.length > 0 || live !== undefined || thinking !== undefined || liveThought !== undefined;
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
@@ -1814,8 +1818,13 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
                 {sent.map((message) => (
                   <SentMessage key={message.key} text={message.text} unconfirmed={message.unconfirmed} />
                 ))}
+                {/* Its thinking shows where its thought will, before the message it writes, from its start on. */}
+                {thinking !== undefined ? (
+                  <ThinkingLine ms={thinking} since={dataUpdatedAt} />
+                ) : (
+                  liveThought !== undefined && <Thought ms={liveThought} />
+                )}
                 {live !== undefined && <LiveMessage text={live} />}
-                {thinking !== undefined && <ThinkingLine ms={thinking} since={dataUpdatedAt} />}
                 {quiet && <WorkingLine />}
               </ChatMessageList>
             </InternationalizationProvider>

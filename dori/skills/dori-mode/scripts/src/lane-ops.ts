@@ -126,7 +126,9 @@ export type LaneOps = {
    * thinking times (`thinkingTime`, kept only for a connection that announced LANE_CONVERSATION_THINKING_TIME_FEATURE),
    * so the window may hold `thinking` entries and a streaming read's answer may carry `thinking`. A streaming read also
    * asks for the omo session's status line (`sessionStatus`, kept only for a connection that announced
-   * LANE_CONVERSATION_STATUS_FEATURE), so its answer may carry `status`, which only a live watch reads.
+   * LANE_CONVERSATION_STATUS_FEATURE), so its answer may carry `status`, which only a live watch reads, and for
+   * how long the message being written thought (`liveThought`, kept only for a connection that announced
+   * LANE_CONVERSATION_LIVE_THOUGHT_FEATURE), so its answer may carry `liveThought`.
    */
   readonly conversation: (lane: LaneRef, after?: number) => Promise<LaneConversation>;
   /**
@@ -296,8 +298,10 @@ const isSessionStatus = (v: unknown): boolean => isObj(v)
   && (v.goal === undefined || oneOf(["active", "blocked", "paused", "done"])(v.goal));
 
 const QUERY_GUARDS: { readonly [T in QueryType]: (v: unknown) => boolean } = {
-  "q.lane.conversation": (v) => isObj(v) && onlyKeys(v, ["version", "live", "thinking", "status", "entries", "more", "state"])
-    && (v.thinking === undefined || isNonNegative(v.thinking)) && (v.status === undefined || isSessionStatus(v.status))
+  "q.lane.conversation": (v) => isObj(v)
+    && onlyKeys(v, ["version", "live", "thinking", "liveThought", "status", "entries", "more", "state"])
+    && (v.thinking === undefined || isNonNegative(v.thinking)) && (v.liveThought === undefined || isNonNegative(v.liveThought))
+    && (v.status === undefined || isSessionStatus(v.status))
     && listOf(v.entries, isConversationEntry) && v.entries.length <= LANE_CONVERSATION_MAX_ENTRIES && isBool(v.more)
     && (v.state === null || isStr(v.state))
     && (v.version === undefined || (Number.isSafeInteger(v.version) && (v.version as number) >= 0))
@@ -451,7 +455,8 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
       }
       try {
         return await query(label, "q.lane.conversation", stream
-          ? { key: lane.key, after, toolStatus: true, toolTitle: true, toolProgress: true, entryTime: true, thinkingTime: true, sessionStatus: true }
+          ? { key: lane.key, after, toolStatus: true, toolTitle: true, toolProgress: true, entryTime: true, thinkingTime: true, sessionStatus: true,
+            liveThought: true }
           : { key: lane.key, toolTitle: true, entryTime: true, thinkingTime: true });
       } catch (e) {
         // The connection changed between the check and the send (call.ts refuses the query as outdated then).

@@ -413,6 +413,9 @@ describe("laneOps routing", () => {
   });
 
   test("conversation takes thinking entries and how long the lane thinks now, and refuses malformed ones", async () => {
+    const frozen = { ...CONVERSATION, version: 4, live: "Writing", liveThought: 0 };
+    expect<unknown>(await laneOps(recording({ queries: { "q.lane.conversation": () => frozen } }), clock()).conversation(remote))
+      .toEqual(frozen);
     const thought = { ...CONVERSATION, version: 3, thinking: 1_250, entries: [
       { kind: "thinking", id: "t", at: 1_797_000_000_000, ms: 20 }, { kind: "thinking", id: "z", ms: 0 },
     ] };
@@ -426,6 +429,8 @@ describe("laneOps routing", () => {
       { ...CONVERSATION, entries: [{ kind: "thinking", id: 7, ms: 20 }] },
       { ...CONVERSATION, entries: [{ kind: "thinking", id: "t", ms: 20, thinking: "what it thought" }] },
       { ...CONVERSATION, thinking: -5 }, { ...CONVERSATION, thinking: "5" },
+      { ...CONVERSATION, liveThought: -1 }, { ...CONVERSATION, liveThought: "5" },
+      { ...CONVERSATION, liveThought: Number.NaN },
     ]) {
       const refusing = recording({ queries: { "q.lane.conversation": () => bad } });
       await expect(laneOps(refusing, clock()).conversation(remote)).rejects.toThrow("malformed q.result q.lane.conversation");
@@ -442,7 +447,10 @@ describe("laneOps routing", () => {
     const throwing = recording({ queries: { "q.lane.conversation": () => CONVERSATION }, stream: () => { throw new Error("hub closed"); } });
     await laneOps(throwing, clock()).conversation(remote, 8);
     expect([...stream.seen, ...older.seen, ...throwing.seen].map((s) => s.body)).toEqual([
-      { key: "far", after: 8, toolStatus: true, toolTitle: true, toolProgress: true, entryTime: true, thinkingTime: true, sessionStatus: true },
+      {
+        key: "far", after: 8, toolStatus: true, toolTitle: true, toolProgress: true, entryTime: true, thinkingTime: true,
+        sessionStatus: true, liveThought: true,
+      },
       { key: "far", toolTitle: true, entryTime: true, thinkingTime: true },
       { key: "far", toolTitle: true, entryTime: true, thinkingTime: true },
       { key: "far", toolTitle: true, entryTime: true, thinkingTime: true },

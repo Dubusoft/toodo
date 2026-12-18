@@ -102,6 +102,12 @@ export const LANE_CONVERSATION_THINKING_TIME_FEATURE = "lane-conversation-thinki
  * refuses.
  */
 export const LANE_CONVERSATION_STATUS_FEATURE = "lane-conversation-status-v1";
+/**
+ * A runner that accepts `liveThought` and then gives a live watched read that also asked for `thinkingTime` how long
+ * the message being written thought (`liveThought`, runner/omo-watch.ts) once the assistant no longer thinks, until the
+ * read holds that message. A supervisor that does not ask never gets it, which an older one refuses.
+ */
+export const LANE_CONVERSATION_LIVE_THOUGHT_FEATURE = "lane-conversation-live-thought-v1";
 /** The runner clears published questions when the supervisor opts in through `hello.ok`. */
 export const LANE_ASKING_FEATURE = "lane-asking-v1";
 /**
@@ -120,8 +126,8 @@ export const LANE_DIR_FEATURE = "lane-dir-v1";
 export const RUNNER_FEATURES: readonly string[] = [
   LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_STREAM_FEATURE, LANE_CONVERSATION_TOOL_STATUS_FEATURE,
   LANE_CONVERSATION_TOOL_TITLE_FEATURE, LANE_CONVERSATION_TOOL_PROGRESS_FEATURE, LANE_CONVERSATION_ENTRY_TIME_FEATURE,
-  LANE_CONVERSATION_THINKING_TIME_FEATURE, LANE_CONVERSATION_STATUS_FEATURE, LANE_ASKING_FEATURE, LANE_PROMPT_ANSWER_FEATURE,
-  LANE_DIR_FEATURE,
+  LANE_CONVERSATION_THINKING_TIME_FEATURE, LANE_CONVERSATION_STATUS_FEATURE, LANE_CONVERSATION_LIVE_THOUGHT_FEATURE,
+  LANE_ASKING_FEATURE, LANE_PROMPT_ANSWER_FEATURE, LANE_DIR_FEATURE,
 ];
 /** The first protocol version with the secret frames (`secret.get`, `secret.value`, `secret.run`, `secret.run.result`). */
 export const SECRET_PROTO = 6;
@@ -812,7 +818,8 @@ const QUERY_SCHEMAS = {
   "q.lane.dag": query({ key: req("string") }),
   /** With LANE_CONVERSATION_FEATURE: lane `key`'s omo session conversation, read and sanitized on the runner's host. */
   "q.lane.conversation": query({ key: req("string"), after: opt("int"), toolStatus: opt("bool"), toolTitle: opt("bool"),
-    toolProgress: opt("bool"), entryTime: opt("bool"), thinkingTime: opt("bool"), sessionStatus: opt("bool") }),
+    toolProgress: opt("bool"), entryTime: opt("bool"), thinkingTime: opt("bool"), sessionStatus: opt("bool"),
+    liveThought: opt("bool") }),
   /** With LANE_DIR_FEATURE: folder `path` ("" for itself) of lane `key`'s working folder, on the runner's host. */
   "q.lane.dir": query({ key: req("string"), path: req("string") }),
   /** The state and log so far of the runner's tool job `job` (`tool.job`). */

@@ -15,7 +15,8 @@ const fakeTimers = () => {
 
 const setup = (over: {
   connected?: boolean; proto?: number; lowRefusal?: Error; attemptFailure?: Error; conversation?: boolean; stream?: boolean; toolStatus?: boolean; toolTitle?: boolean;
-  toolProgress?: boolean; entryTime?: boolean; thinkingTime?: boolean; sessionStatus?: boolean; promptAnswer?: boolean;
+  toolProgress?: boolean; entryTime?: boolean; thinkingTime?: boolean; sessionStatus?: boolean; liveThought?: boolean;
+  promptAnswer?: boolean;
 } = {}) => {
   const sent: { label: string; type: string; body: Record<string, unknown> }[] = [];
   const controls: { label: string; type: string; body: Record<string, unknown> }[] = [];
@@ -36,6 +37,7 @@ const setup = (over: {
       laneConversationEntryTimeSupported: () => over.entryTime ?? false,
       laneConversationThinkingTimeSupported: () => over.thinkingTime ?? false,
       laneConversationStatusSupported: () => over.sessionStatus ?? false,
+      laneConversationLiveThoughtSupported: () => over.liveThought ?? false,
       lanePromptAnswerSupported: () => over.promptAnswer ?? false,
     },
     proto: () => "proto" in over ? over.proto : MIN_PROTO,
@@ -288,6 +290,17 @@ test("a q.lane.conversation asks for the session's status line only of a connect
   void status.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
   expect([...older.controls, ...status.controls].map((c) => c.body)).toEqual([
     { key: "a", thinkingTime: true, qid: "q:1000:1" }, { ...ask, qid: "q:1000:1" },
+  ]);
+});
+
+test("a q.lane.conversation asks for the time the message being written thought only of a connection that announced it", () => {
+  const ask = { key: "a", after: 3, thinkingTime: true, liveThought: true };
+  const older = setup({ conversation: true, stream: true, thinkingTime: true });
+  void older.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  const frozen = setup({ conversation: true, stream: true, thinkingTime: true, liveThought: true });
+  void frozen.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  expect([...older.controls, ...frozen.controls].map((c) => c.body)).toEqual([
+    { key: "a", after: 3, thinkingTime: true, qid: "q:1000:1" }, { ...ask, qid: "q:1000:1" },
   ]);
 });
 

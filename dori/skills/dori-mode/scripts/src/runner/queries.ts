@@ -3,7 +3,9 @@ import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir, platform } from "node:os";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 
-import { isLaneDirPath, LANE_DIR_MAX_ENTRIES, type LaneDirEntry } from "../../../../../../src/lib/lane-conversation.ts";
+import {
+  isLaneDirPath, LANE_DIR_MAX_ENTRIES, type LaneConversationEntry, type LaneDirEntry,
+} from "../../../../../../src/lib/lane-conversation.ts";
 
 import { omoSessionsDir } from "../config.ts";
 import { isRecord } from "../guards.ts";
@@ -48,7 +50,7 @@ export const SCREEN_MAX_LINES = 400;
 export type QueryLane = { readonly pane?: string; readonly cwd?: string; readonly webManual?: true; readonly gen?: number };
 
 export type QueryDeps = {
-  readonly omoWatch?: Pick<OmoWatch, "wait">;
+  readonly omoWatch?: Pick<OmoWatch, "wait"> & Partial<Pick<OmoWatch, "ended" | "settle">>;
   readonly files?: (key: string) => LaneOutputFiles | undefined;
   readonly currentPane?: (key: string, panes: readonly Pane[]) => Promise<Pane | undefined>;
   readonly run: Runner;
@@ -235,7 +237,8 @@ export const queryLaneConversation = async (
   // entries and never go into the answer themselves. Tool entries carry titles only for one that asks (`toolTitle`),
   // and running calls their output so far only for one that asks (`toolProgress`). How long the assistant has been
   // thinking now, which only the watch knows, goes to one that asks (`thinkingTime`) as well, and so does the session's
-  // status line, which only the watch reads (`sessionStatus`).
+  // status line, which only the watch reads (`sessionStatus`), and how long the message being written thought, to
+  // one that asks for both thinking times and that (`liveThought`).
   const hold = body.after === 0 ? [LANE_CONVERSATION_FIRST_READ_HOLD_MS] : [];
   const snapshot = body.after === undefined ? undefined : await deps.omoWatch?.wait(hit.id, body.after, ...hold).catch(() => undefined);
   const failed = body.toolStatus === true ? snapshot?.failed : undefined;
@@ -245,11 +248,34 @@ export const queryLaneConversation = async (
     transcript: () => readSession(sessionDirOf(hit, sessionsDir, cwd), hit.id),
   });
   if (!snapshot) return conversation;
+  // The newest message may have ended before or while the session was read, and the read may not hold it yet: it
+  // shows as it was written until one does, and no longer once one does. Nothing works after it meanwhile, as the next
+  // message's start lets it go.
+  const ended = deps.omoWatch?.ended?.(hit.id);
+  const held = ended !== undefined && holds(conversation.entries, ended.text);
+  if (held) deps.omoWatch?.settle?.(hit.id, ended.seq);
+  const live = ended === undefined ? snapshot.live : held ? undefined : ended.text;
+  const liveThought = ended === undefined ? snapshot.liveThought : held ? undefined : ended.thought;
+  const thinkingNow = ended === undefined ? snapshot.thinking : undefined;
   return {
-    ...conversation, version: snapshot.version, ...(snapshot.live !== undefined ? { live: snapshot.live } : {}),
-    ...(body.thinkingTime === true && snapshot.thinking !== undefined ? { thinking: snapshot.thinking } : {}),
+    ...conversation, version: snapshot.version, ...(live !== undefined ? { live } : {}),
+    ...(body.thinkingTime === true && thinkingNow !== undefined ? { thinking: thinkingNow } : {}),
+    ...(body.thinkingTime === true && body.liveThought === true && liveThought !== undefined ? { liveThought } : {}),
     ...(body.sessionStatus === true && snapshot.status !== undefined ? { status: snapshot.status } : {}),
   };
+};
+
+/**
+ * Whether the newest assistant entry of `entries` is the message written live as `text`: the same text but for its
+ * whitespace, as a message's text blocks are joined; a cut entry need only start the same. An identical earlier reply
+ * counts too, which costs only a read without it until the next change.
+ */
+const holds = (entries: readonly LaneConversationEntry[], text: string): boolean => {
+  const entry = entries.findLast((e) => e.kind === "assistant");
+  if (entry?.kind !== "assistant") return false;
+  const read = entry.text.replace(/\s+/g, "");
+  const written = text.replace(/\s+/g, "");
+  return read === written || (entry.truncated === true && written.startsWith(read));
 };
 
 /** The limit of the `git check-ignore` a folder listing runs; it answers in well under a second. */
