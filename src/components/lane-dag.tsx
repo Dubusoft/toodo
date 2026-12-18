@@ -1824,7 +1824,7 @@ function LaneGraph({ layout, fill }: { layout: GraphLayout; fill: boolean }) {
 function HeadingEnd({ control, label, children }: { control: PanelControl | null; label: string; children: ReactNode }) {
   if (control === null) return children;
   return (
-    <div className="flex items-center gap-x-2">
+    <div className="flex shrink-0 items-center gap-x-2">
       {children}
       <MaximizeButton control={control} label={label} />
     </div>
@@ -1843,8 +1843,11 @@ function HeadingEnd({ control, label, children }: { control: PanelControl | null
  * top right or a pinch, a zoom that holds through the lane's live updates until they fit the view again, and scroll it
  * to each of its ends where it reaches past its panel at that zoom.
  * Like the lane's terminal beside it (`ScreenSection` in `lane-view.tsx`), the workflow is one window: a bordered box
- * whose title bar holds that heading's line over the graph. It keeps the app's theme rather than the terminal's dark
- * one, so the graph's boxes and badges read as they do elsewhere in the app. Given less height than the graph needs,
+ * whose title bar holds that heading's line over the graph. The line is always one line of the height the panels'
+ * header rows share: the run's name is shortened with an ellipsis first, and then, as the window narrows, the wave
+ * progress, the run's progress, and the report's age give way (kept for screen readers) so that nothing wraps. It
+ * keeps the app's theme rather than the terminal's dark one, so the graph's boxes and badges read as they do elsewhere
+ * in the app. Given less height than the graph needs,
  * the window keeps its title bar and its bottom edge in view, and the graph's panel takes at most the room the title
  * bar leaves and scrolls the graph itself, as the terminal's window scrolls its screen.
  * Filling (`fill`), as the lane's view has it while its workflow takes the view's room (`LaneView`), it takes the
@@ -1865,30 +1868,42 @@ export function LaneDag({ dag, fill = false }: { dag: SupervisorLaneDag; fill?: 
     <div
       className={cn(
         // Clipped to its rounded border, and no taller than the room it is given (`min-h-0`): the body, last, passes
-        // the room the title bar leaves on to the graph's panel, which scrolls the graph itself.
-        "flex min-h-0 min-w-0 flex-col overflow-clip rounded-md border",
+        // the room the title bar leaves on to the graph's panel, which scrolls the graph itself. It is the container
+        // the title bar's queries (`@max-*`) measure.
+        "@container flex min-h-0 min-w-0 flex-col overflow-clip rounded-md border",
         "[&>:last-child]:flex [&>:last-child]:min-h-0 [&>:last-child]:flex-col",
         // Filling, the body takes the room the heading leaves, so that the graph's panel can.
         fill && "flex-1 [&>:last-child]:flex-1",
       )}
     >
       <div
-        className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 bg-muted px-2 py-1"
+        // One line of h-9, the height the conversation's status line and the terminal's title bar share, so that the
+        // panels' header rows match. Nothing wraps: the run's name truncates first, and the texts after it turn
+        // screen-reader-only (`@max-*`, by the bar's width) before the label, the badge and the button would shrink.
+        className="flex h-9 shrink-0 flex-nowrap items-center justify-between gap-x-2 bg-muted px-2"
         {...headingToggle(control)}
       >
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <h5 className="text-xs font-medium text-muted-foreground">{focused === null ? s.title : t.title}</h5>
+        <div className="flex min-w-0 flex-nowrap items-center gap-x-2">
+          <h5 className="shrink-0 whitespace-nowrap text-xs font-medium text-muted-foreground">
+            {focused === null ? s.title : t.title}
+          </h5>
           {focused === null ? (
-            <span className="text-xs tabular-nums text-muted-foreground">{subagentSummary(layout.subagents, s)}</span>
+            <span className="min-w-0 truncate text-xs tabular-nums text-muted-foreground">
+              {subagentSummary(layout.subagents, s)}
+            </span>
           ) : (
             <>
               <span className="min-w-0 truncate text-xs font-medium" title={focused.name}>
                 {focused.name}
               </span>
-              <Badge variant={toneBadges[runTone(focused.run.status)]} label={runStatus(focused.run.status, t)} />
-              <span className="text-xs tabular-nums text-muted-foreground">{runProgress(focused.run, t)}</span>
+              <span className="flex shrink-0">
+                <Badge variant={toneBadges[runTone(focused.run.status)]} label={runStatus(focused.run.status, t)} />
+              </span>
+              <span className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground @max-md:sr-only">
+                {runProgress(focused.run, t)}
+              </span>
               {focused.active.length > 0 && focused.waves > 1 && (
-                <span className="text-xs tabular-nums text-muted-foreground">
+                <span className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground @max-lg:sr-only">
                   {t.waveProgress(focused.active.map((x) => x + 1), focused.waves)}
                 </span>
               )}
@@ -1899,7 +1914,9 @@ export function LaneDag({ dag, fill = false }: { dag: SupervisorLaneDag; fill?: 
           control={control}
           label={focused === null ? m.details.lane.maximizeSubagents : m.details.lane.maximizeWorkflow}
         >
-          <span className="text-xs text-muted-foreground">{t.reported(age(now - dag.at, m.settings.supervisorPanel))}</span>
+          <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground @max-xs:sr-only">
+            {t.reported(age(now - dag.at, m.settings.supervisorPanel))}
+          </span>
         </HeadingEnd>
       </div>
       <div className={cn("flex min-h-0 flex-col", fill && "flex-1")}>

@@ -464,7 +464,10 @@ function ScreenSection({ laneKey, status, children }: { laneKey: string; status:
       style={{ backgroundColor: TERMINAL_BACKGROUND }}
     >
       <div
-        className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b bg-muted px-2 py-1"
+        // One line of h-9, the height the conversation's status line and the workflow's title bar share, so that the
+        // panels' header rows match: that of a bar holding a small icon button (1.75rem) and its padding. The title
+        // truncates; the status and the button keep their width.
+        className="flex h-9 shrink-0 flex-nowrap items-center justify-between gap-x-2 border-b bg-muted px-2"
         {...headingToggle(control)}
       >
         <h5 className="min-w-0 truncate text-xs font-medium text-muted-foreground">
@@ -474,7 +477,7 @@ function ScreenSection({ laneKey, status, children }: { laneKey: string; status:
         {control === null ? (
           status
         ) : (
-          <div className="flex min-w-0 items-center gap-x-2">
+          <div className="flex shrink-0 items-center gap-x-2 whitespace-nowrap">
             {status}
             <MaximizeButton control={control} label={t.maximizeTerminal} />
           </div>
@@ -679,13 +682,13 @@ function hasWorkflow(dag: SupervisorLaneDag): boolean {
  * The terminal panel of an open lane's view: the lane's conversation, where the owner messages the lane, with the
  * task's decisions and requests among its entries (`LaneConversation`, `thread`), or `children`, the lane's terminal,
  * kept for debugging, whichever its view shows (`terminal`).
- * A switch at its top chooses between the two (`onTerminalChange`), unless its view offers the choice above its panels
- * (`switchAbove`, on a narrow window: in the lane's summary line, or beside the lane's workflow), so that the view shows
- * one switch rather than two that both offer the conversation. The conversation's composer answers the question prompt
- * the lane waits on (`question`), or opens the terminal to answer one the status does not list (`asking`). While the
- * conversation shows, the terminal stays mounted, hidden, so that its watch and any control of it go on; the conversation is mounted only while it shows, so it is read just while
- * someone looks at it, and what was typed in its composer and not sent is kept here, so that it outlives a look at
- * the terminal. Callers key it by lane.
+ * Its view offers the choice between the two (`onTerminalChange`) above its panels: on a narrow window in the lane's
+ * summary line, or beside the lane's workflow, and on a wide one above the row of panels, so that both panels' boxes
+ * begin at the row's top. The conversation's composer answers the question prompt the lane waits on (`question`), or
+ * opens the terminal to answer one the status does not list (`asking`). While the conversation shows, the terminal
+ * stays mounted, hidden, so that its watch and any control of it go on; the conversation is mounted only while it
+ * shows, so it is read just while someone looks at it, and what was typed in its composer and not sent is kept here,
+ * so that it outlives a look at the terminal. Callers key it by lane.
  */
 function TerminalOrConversation({
   laneKey,
@@ -696,7 +699,6 @@ function TerminalOrConversation({
   thread,
   terminal,
   onTerminalChange,
-  switchAbove,
   children,
 }: {
   laneKey: string;
@@ -707,26 +709,11 @@ function TerminalOrConversation({
   thread: ChatThread | undefined;
   terminal: boolean;
   onTerminalChange: (terminal: boolean) => void;
-  switchAbove: boolean;
   children: ReactNode;
 }) {
-  const t = useMessages().details.lane;
   const [draft, setDraft] = useState("");
   return (
     <>
-      {!switchAbove && (
-        <SegmentedControl
-          label={t.conversationOrTerminal}
-          size="sm"
-          layout="hug"
-          className="shrink-0 self-start"
-          value={terminal ? "terminal" : "conversation"}
-          onChange={(value) => onTerminalChange(value === "terminal")}
-        >
-          <SegmentedControlItem value="conversation" label={t.conversation.title} />
-          <SegmentedControlItem value="terminal" label={t.terminalDebug} />
-        </SegmentedControl>
-      )}
       <div hidden={!terminal} className="flex min-w-0 flex-1 flex-col">
         {children}
       </div>
@@ -1039,6 +1026,22 @@ export function LaneView({
           <SegmentedControlItem value="terminal" label={status === "closed" ? t.terminal : t.terminalDebug} />
         </SegmentedControl>
       )}
+      {/* On a wide window the switch between the conversation and the terminal sits above the row, not in the
+          terminal's column, so that the conversation's box and the workflow's begin at the same top edge. It is
+          hidden while the workflow is alone, as the column is. */}
+      {!narrow && status !== "closed" && alone !== "workflow" && (
+        <SegmentedControl
+          label={t.conversationOrTerminal}
+          size="sm"
+          layout="hug"
+          className="shrink-0 self-start"
+          value={terminal ? "terminal" : "conversation"}
+          onChange={(value) => chooseTerminal(value === "terminal")}
+        >
+          <SegmentedControlItem value="conversation" label={t.conversation.title} />
+          <SegmentedControlItem value="terminal" label={t.terminalDebug} />
+        </SegmentedControl>
+      )}
       {/* Side by side, a row that takes the room the lane's details leave: the terminal's panel on its left, and the
           workflow, when it shows, on its right, either taking the whole row alone. Stacked, it lays out no box of its
           own (`contents`), so that the panels sit in the view as if it were not there, the terminal's panel above the
@@ -1063,7 +1066,6 @@ export function LaneView({
                 thread={thread}
                 terminal={terminal}
                 onTerminalChange={chooseTerminal}
-                switchAbove={narrow}
               >
                 {working ? (
                   <ManualLaneScreen

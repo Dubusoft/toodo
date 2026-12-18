@@ -70,6 +70,7 @@ function Jobs({ Icon, jobs, label }: { Icon: LucideIcon; jobs: LaneSessionJobs; 
         className={cn(
           item,
           "-mx-1 rounded px-1 tabular-nums hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring",
+          "shrink-0",
           jobs.count > 0 && "text-foreground",
         )}
       >
@@ -85,7 +86,9 @@ function Jobs({ Icon, jobs, label }: { Icon: LucideIcon; jobs: LaneSessionJobs; 
  * lane's screen): its working folder, model and thinking level, how much of its context it fills, what it has cost so
  * far, its monitors and other background work, and whether a goal holds it. Each shows as a small icon and short text,
  * with its full wording in a tooltip; the monitors and the background work are buttons that list their names. Items
- * omo did not report are left out, and the goal shows only while one holds the session.
+ * omo did not report are left out, and the goal shows only while one holds the session. The line is always one line of
+ * the height the panels' header rows share: the folder and the model shrink to an ellipsis first, and what still does
+ * not fit is clipped at the line's end rather than wrapped.
  */
 export function LaneSessionStatusLine({ status }: { status: LaneSessionStatus }) {
   const { locale, m } = useI18n();
@@ -110,7 +113,10 @@ export function LaneSessionStatusLine({ status }: { status: LaneSessionStatus })
     <div
       role="group"
       aria-label={t.status}
-      className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground"
+      // One line of h-9, the height the workflow's and the terminal's title bars share, so that the panels' header
+      // rows match. Only the folder and the model shrink (the other items are shrink-0), so the goal, last, is the
+      // last to be clipped by overflow-hidden.
+      className="flex h-9 shrink-0 flex-nowrap items-center gap-x-3 overflow-hidden border-b bg-muted/40 px-3 text-xs text-muted-foreground"
     >
       {status.cwd !== undefined && (
         <Item Icon={FolderOpen} label={t.statusCwd(status.cwd)} className="max-w-48">
@@ -131,13 +137,13 @@ export function LaneSessionStatusLine({ status }: { status: LaneSessionStatus })
         <Item
           Icon={Gauge}
           label={t.statusContext(percent, tokens.format(status.context.tokens), tokens.format(status.context.window))}
-          className="tabular-nums"
+          className="shrink-0 tabular-nums"
         >
           {percent}
         </Item>
       )}
       {cost !== undefined && (
-        <Item Icon={CircleDollarSign} label={t.statusCost(cost)} className="tabular-nums">
+        <Item Icon={CircleDollarSign} label={t.statusCost(cost)} className="shrink-0 tabular-nums">
           {cost}
         </Item>
       )}
@@ -147,13 +153,14 @@ export function LaneSessionStatusLine({ status }: { status: LaneSessionStatus })
         <Item
           Icon={Target}
           label={t.statusGoal[status.goal]}
-          className={
+          className={cn(
+            "shrink-0",
             status.goal === "blocked" || status.goal === "paused"
               ? toneText.attention
               : status.goal === "done"
                 ? toneText.success
-                : toneText.progress
-          }
+                : toneText.progress,
+          )}
         >
           {t.statusGoal[status.goal]}
         </Item>

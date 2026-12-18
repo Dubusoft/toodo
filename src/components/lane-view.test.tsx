@@ -1454,7 +1454,10 @@ describe("LaneView workflow and subagents", () => {
     expect(workflow).toHaveClass("w-1/3", "shrink-0");
     expect(row).toContainElement(conversation);
     expect(workflow.compareDocumentPosition(conversation) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
-    expect(row).toContainElement(lane.getByRole("radiogroup", { name: en.details.lane.conversationOrTerminal }));
+    // The switch sits above the row, so that both panels' boxes begin at the row's top.
+    const views = lane.getByRole("radiogroup", { name: en.details.lane.conversationOrTerminal });
+    expect(row).not.toContainElement(views);
+    expect(views.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(lane.queryByRole("radiogroup", { name: "Panel to show" })).toBeNull();
     // Filling the workflow's height rather than sized by its width.
     expect(graph.style.height).toBe("");
