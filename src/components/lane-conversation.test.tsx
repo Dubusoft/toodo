@@ -863,6 +863,7 @@ describe("LaneConversation", () => {
     // The text left the input for a bubble of its own, which stays while the lane's copy of it has not come.
     expect(await within(conversation).findByText("Ship it")).toBeVisible();
     expect(input).toHaveTextContent("");
+    expect(within(conversation).getByText(t.sending)).toBeVisible();
     expect(within(conversation).queryByText(t.notConfirmed)).toBeNull();
 
     await act(() => queryClient.refetchQueries());
@@ -871,6 +872,7 @@ describe("LaneConversation", () => {
     await waitFor(() => expect(within(conversation).getAllByText("Ship it")).toHaveLength(1));
     expect(within(conversation).getByText("Ship it")).toBeVisible();
     expect(within(conversation).queryByText(t.systemMessage)).toBeNull();
+    expect(within(conversation).queryByText(t.sending)).toBeNull();
   });
 
   it("replaces a sent text's bubble with the lane's copy at its place when the copy shows between entries already shown", async () => {
@@ -905,6 +907,7 @@ describe("LaneConversation", () => {
     fireEvent.input(composerInput(), { target: { textContent: "Ship it" } });
     fireEvent.click(screen.getByRole("button", { name: t.send }));
     expect(await within(conversation).findByText(t.notConfirmed)).toBeVisible();
+    expect(within(conversation).queryByText(t.sending)).toBeNull();
     expect(within(conversation).getByText("Ship it")).toBeVisible();
     expect(sends).toEqual([{ text: "Ship it" }]);
   });

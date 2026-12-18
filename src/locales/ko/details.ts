@@ -250,6 +250,7 @@ export const details: Partial<Messages["details"]> = {
       placeholder: "레인에 메시지 보내기",
       send: "보내기",
       systemMessage: "시스템 메시지",
+      sending: "보내는 중",
       notConfirmed: "아직 확인되지 않음",
       tooLong: (length, max) => `너무 길어서 보낼 수 없습니다: ${length}자 (최대 ${max}자)`,
       sendFailed: (reason) => `메시지를 보내지 못했습니다: ${reason}`,
