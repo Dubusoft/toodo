@@ -85,11 +85,45 @@ export type LaneConversation = {
    * a runner that watches the session live and was asked for `thinkingTime`. The app counts on from it locally.
    */
   readonly thinking?: number;
+  /**
+   * The omo session's status line as its control endpoint last answered `get_state`; only from a runner that watches
+   * the session live and was asked for `sessionStatus`.
+   */
+  readonly status?: LaneSessionStatus;
   readonly entries: readonly LaneConversationEntry[];
   /** Whether older entries exist than the window holds. */
   readonly more: boolean;
   /** The omo session's state when it was read (`running`, `idle`, ...); `null` when omo did not say. */
   readonly state: string | null;
+};
+
+/** The most names a LaneSessionJobs carries; `count` still counts every job. */
+export const LANE_STATUS_NAMES_MAX = 32;
+/** The longest text one LaneSessionStatus field or job name carries, in characters; a longer one is cut. */
+export const LANE_STATUS_TEXT_MAX = 300;
+
+/** Jobs of one kind an omo session keeps running: how many, and the names omo gave of them (at most LANE_STATUS_NAMES_MAX). */
+export type LaneSessionJobs = { readonly count: number; readonly names: readonly string[] };
+
+/**
+ * A lane's omo session at a glance, as the runner read it with a read-only `get_state` from the session's control
+ * endpoint on its own host, never from its screen. `cwd` is the session's working folder, with the runner user's home
+ * as `~`; `model` the model's name and `thinking` its thinking level; `context` how much of the model's context window
+ * the session fills (`percent` of `window` tokens, `tokens` used); `cost` what the session has cost so far, in US
+ * dollars as omo counts it. `monitors` are its terminal monitors; `background` its other background work (background
+ * terminals, subagents and the rest). `goal` is set while omo says a goal holds the session: `active` while the goal
+ * waits to continue, `blocked` or `paused` when omo stopped it for the owner, `done` once the goal completed the run;
+ * a session that runs a turn for its goal says nothing about it, so a running turn shows no goal.
+ */
+export type LaneSessionStatus = {
+  readonly cwd?: string;
+  readonly model?: string;
+  readonly thinking?: string;
+  readonly context?: { readonly percent: number; readonly tokens: number; readonly window: number };
+  readonly cost?: number;
+  readonly monitors: LaneSessionJobs;
+  readonly background: LaneSessionJobs;
+  readonly goal?: "active" | "blocked" | "paused" | "done";
 };
 
 export type LaneConversationRequest = { readonly laneKey: string; readonly after?: number };

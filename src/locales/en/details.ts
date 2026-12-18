@@ -303,6 +303,22 @@ export const details = {
       todoInProgress: "In progress",
       todoPending: "To do",
       todoDropped: "Dropped",
+      // The status line of the lane's omo session over the conversation, as omo reports it: its working folder, model
+      // and thinking level, how much of the context it fills, what it has cost so far, its monitors and other
+      // background work (each a button that lists their names), and whether a goal holds it.
+      status: "The lane's session",
+      statusCwd: (path: string) => `Working folder: ${path}`,
+      statusModel: (model: string) => `Model: ${model}`,
+      statusThinking: (level: string) => `Thinking: ${level}`,
+      statusContext: (percent: string, tokens: string, window: string) =>
+        `Context used: ${percent} (${tokens} of ${window} tokens)`,
+      statusCost: (cost: string) => `Cost so far: ${cost}`,
+      statusMonitors: (count: number) => (count === 1 ? "1 monitor" : `${count} monitors`),
+      statusBackground: (count: number) => (count === 1 ? "1 background job" : `${count} background jobs`),
+      statusNoJobs: "None running.",
+      // Under the names, the jobs omo counted without naming them.
+      statusUnnamed: (count: number) => `${count} more without a name`,
+      statusGoal: { active: "Goal", blocked: "Goal blocked", paused: "Goal paused", done: "Goal done" },
     },
     connecting: "Connecting...",
     inControl: "Typing here",

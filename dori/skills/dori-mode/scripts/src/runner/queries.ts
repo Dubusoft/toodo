@@ -234,7 +234,8 @@ export const queryLaneConversation = async (
   // next poll. Likewise only one that asks (`toolStatus`) accepts `failed` on a tool entry; the failed call ids mark
   // entries and never go into the answer themselves. Tool entries carry titles only for one that asks (`toolTitle`),
   // and running calls their output so far only for one that asks (`toolProgress`). How long the assistant has been
-  // thinking now, which only the watch knows, goes to one that asks (`thinkingTime`) as well.
+  // thinking now, which only the watch knows, goes to one that asks (`thinkingTime`) as well, and so does the session's
+  // status line, which only the watch reads (`sessionStatus`).
   const hold = body.after === 0 ? [LANE_CONVERSATION_FIRST_READ_HOLD_MS] : [];
   const snapshot = body.after === undefined ? undefined : await deps.omoWatch?.wait(hit.id, body.after, ...hold).catch(() => undefined);
   const failed = body.toolStatus === true ? snapshot?.failed : undefined;
@@ -247,6 +248,7 @@ export const queryLaneConversation = async (
   return {
     ...conversation, version: snapshot.version, ...(snapshot.live !== undefined ? { live: snapshot.live } : {}),
     ...(body.thinkingTime === true && snapshot.thinking !== undefined ? { thinking: snapshot.thinking } : {}),
+    ...(body.sessionStatus === true && snapshot.status !== undefined ? { status: snapshot.status } : {}),
   };
 };
 

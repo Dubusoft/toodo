@@ -909,13 +909,18 @@ call's one-line `title` (an eval step's summary, a command, a path relative to t
 `lane-conversation-tool-progress-v1` when it accepts `toolProgress` and then gives a tool entry still waiting for its
 result the newest `LANE_CONVERSATION_OUTPUT_MAX` characters its call has written so far (`progress`, from the omo
 session's `tool_execution_update` rows), `lane-conversation-entry-time-v1` when it accepts `entryTime` and then gives
-each entry it placed in the session's file the time the file recorded its message (`at`), and
+each entry it placed in the session's file the time the file recorded its message (`at`),
+`lane-conversation-status-v1` when it accepts `sessionStatus` and then gives a streaming read the omo session's status
+line (`status`: its cwd with the home as `~`, model name and thinking level, context usage, cost so far, monitors and
+other background work with their counts and names, and whether a goal holds it), read with a read-only
+`get_state {observe: true}` on a connection of its own to the session's control endpoint every few seconds and right
+after a record that may change it, never from the screen, and
 `lane-conversation-thinking-time-v1` when it accepts `thinkingTime` and then gives each assistant message that thought
 a `thinking` entry before its text and tool calls with how long its thinking blocks took (`ms`, their summed
 `endedAt - startedAt`), and a streaming read, while the omo session thinks now (between the `thinking_start` and
 `thinking_end` of its `message_update` rows), how long it has been thinking (`thinking`); what it thought never leaves
-the runner. The supervisor asks `toolTitle`, `entryTime`, and `thinkingTime` on every read and `toolStatus` and
-`toolProgress` on a streaming one, and the hub strips each field for a live connection that did not announce its
+the runner. The supervisor asks `toolTitle`, `entryTime`, and `thinkingTime` on every read and `toolStatus`,
+`toolProgress`, and `sessionStatus` on a streaming one, and the hub strips each field for a live connection that did not announce its
 feature, as an older runner's schema refuses it.
 The query `q.lane.dir {key, path}` grows the same way: a runner announces `lane-dir-v1` when it lists folder `path`
 ("" for the folder itself) of lane `key`'s working folder for the web app's `@` mention, without hidden entries and what

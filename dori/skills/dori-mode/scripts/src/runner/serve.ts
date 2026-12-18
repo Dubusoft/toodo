@@ -14,7 +14,7 @@ import { checkCommand, rejectionText, type RunnerPolicy } from "./policy.ts";
 import {
   decodeFrame, encodeFrame, LABEL_PATTERN, LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_STREAM_FEATURE,
   LANE_CONVERSATION_TOOL_STATUS_FEATURE, LANE_CONVERSATION_TOOL_TITLE_FEATURE, LANE_CONVERSATION_TOOL_PROGRESS_FEATURE,
-  LANE_CONVERSATION_ENTRY_TIME_FEATURE, LANE_CONVERSATION_THINKING_TIME_FEATURE,
+  LANE_CONVERSATION_ENTRY_TIME_FEATURE, LANE_CONVERSATION_THINKING_TIME_FEATURE, LANE_CONVERSATION_STATUS_FEATURE,
   LANE_DIR_FEATURE, LANE_PROMPT_ANSWER_FEATURE,
   MAX_FRAME_BYTES, ProtocolError, supervisorCommand, supervisorControl,
   type AnyRunnerEvent, type AnySupervisorCommand, type ClosedLaneBody, type CommandResults, type Frame, type FrameHead, type InventoryLane, type JsonValue, type LaneStatus,
@@ -222,6 +222,8 @@ export type RunnerAccept = (() => void) & {
   laneConversationEntryTimeSupported(label: string): boolean;
   /** Whether this connection gives how long the assistant thought when asked (`thinkingTime`). */
   laneConversationThinkingTimeSupported(label: string): boolean;
+  /** Whether this connection gives the omo session's status line when asked (`sessionStatus`). */
+  laneConversationStatusSupported(label: string): boolean;
   /** Whether this connection answers a lane's on-screen prompt (`lane.answer`). */
   lanePromptAnswerSupported(label: string): boolean;
   /** Whether this connection lists the folders of a lane's working folder (`q.lane.dir`). */
@@ -502,6 +504,7 @@ export const acceptRunners = (hub: RunnerHub, listeners: Listener | readonly Lis
     laneConversationToolProgressSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_TOOL_PROGRESS_FEATURE),
     laneConversationEntryTimeSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_ENTRY_TIME_FEATURE),
     laneConversationThinkingTimeSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_THINKING_TIME_FEATURE),
+    laneConversationStatusSupported: (name: string): boolean => announced(name, LANE_CONVERSATION_STATUS_FEATURE),
     lanePromptAnswerSupported: (name: string): boolean => announced(name, LANE_PROMPT_ANSWER_FEATURE),
     laneDirSupported: (name: string): boolean => announced(name, LANE_DIR_FEATURE),
     command<T extends SupervisorCommandType>(name: string, type: T, body: SupervisorCommandBodies[T]): number | undefined {
@@ -541,6 +544,10 @@ export const acceptRunners = (hub: RunnerHub, listeners: Listener | readonly Lis
       if (type === "q.lane.conversation" && "thinkingTime" in query
         && !connection.features.includes(LANE_CONVERSATION_THINKING_TIME_FEATURE)) {
         delete query.thinkingTime;
+      }
+      if (type === "q.lane.conversation" && "sessionStatus" in query
+        && !connection.features.includes(LANE_CONVERSATION_STATUS_FEATURE)) {
+        delete query.sessionStatus;
       }
       connection.send(supervisorControl(head(name, connection.gen), type, query as never) as Frame);
       return true;

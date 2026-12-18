@@ -15,6 +15,7 @@ import {
   type LaneDirEntry,
   type LaneDirReply,
   type LaneSendReply,
+  type LaneSessionStatus,
 } from "@/lib/lane-conversation";
 import type { SupervisorLaneQuestion } from "@/lib/supervisor-status";
 import { en } from "@/locales/en";
@@ -819,6 +820,60 @@ describe("LaneConversation", () => {
 
     renderConversation({ working: false });
     expect(await screen.findByText(t.empty)).toHaveAttribute("role", "status");
+  });
+
+  it("shows the session's status line over the conversation as icons and short text, renewed by the next read", async () => {
+    const status: LaneSessionStatus = {
+      cwd: "~/worktree/toodo-ap-7-1",
+      model: "Claude Opus 5.5",
+      thinking: "medium",
+      context: { percent: 14.7036, tokens: 147_036, window: 1_000_000 },
+      cost: 1.1119858,
+      monitors: { count: 2, names: ["ci watch"] },
+      background: { count: 0, names: [] },
+      goal: "active",
+    };
+    const withStatus = (version: number, lineStatus: LaneSessionStatus): LaneConversationReply => ({
+      ok: true,
+      conversation: { version, status: lineStatus, entries: [brief], more: false, state: "running" },
+    });
+    let answer: (reply: LaneConversationReply) => void = () => {};
+    serveStream(withStatus(3, status), new Promise((resolve) => (answer = resolve)));
+    renderConversation();
+    const line = await screen.findByRole("group", { name: t.status });
+    expect(within(line).getByRole("img", { name: t.statusCwd("~/worktree/toodo-ap-7-1") })).toHaveTextContent(/^toodo-ap-7-1$/);
+    expect(within(line).getByRole("img", { name: `${t.statusModel("Claude Opus 5.5")}, ${t.statusThinking("medium")}` }))
+      .toHaveTextContent("Claude Opus 5.5 · medium");
+    expect(within(line).getByRole("img", { name: t.statusContext("15%", "147K", "1M") })).toHaveTextContent(/^15%$/);
+    expect(within(line).getByRole("img", { name: t.statusCost("$1.11") })).toHaveTextContent(/^\$1\.11$/);
+    expect(within(line).getByRole("img", { name: t.statusGoal.active })).toBeVisible();
+    expect(within(line).getByRole("button", { name: t.statusBackground(0) })).toHaveTextContent(/^0$/);
+    // The monitors' button lists their names, and how many more omo counted without one.
+    fireEvent.click(within(line).getByRole("button", { name: t.statusMonitors(2) }));
+    const monitors = await screen.findByRole("dialog", { name: t.statusMonitors(2) });
+    expect(monitors).toHaveTextContent("ci watch");
+    expect(monitors).toHaveTextContent(t.statusUnnamed(1));
+
+    await act(async () =>
+      answer(withStatus(4, { ...status, cost: 2.5, monitors: { count: 0, names: [] }, goal: undefined })),
+    );
+    expect(await within(line).findByRole("img", { name: t.statusCost("$2.50") })).toBeVisible();
+    expect(within(line).getByRole("button", { name: t.statusMonitors(0) })).toBeVisible();
+    expect(within(line).queryByRole("img", { name: t.statusGoal.active })).toBeNull();
+  });
+
+  it("shows no status line without one from the runner, nor in a closed lane's conversation", async () => {
+    const status: LaneSessionStatus = { monitors: { count: 0, names: [] }, background: { count: 0, names: [] } };
+    serve(windowOf(brief));
+    const first = renderConversation();
+    expect(await screen.findByText(brief.text)).toBeVisible();
+    expect(screen.queryByRole("group", { name: t.status })).toBeNull();
+    first.unmount();
+
+    serve({ ok: true, conversation: { status, entries: [brief], more: false, state: "idle" } });
+    renderClosedConversation();
+    expect(await screen.findByText(brief.text)).toBeVisible();
+    expect(screen.queryByRole("group", { name: t.status })).toBeNull();
   });
 
   it("says the lane's runner cannot show conversations yet, and why any other read failed", async () => {

@@ -7,18 +7,21 @@ import { join } from "node:path";
 
 import { LANE_CONVERSATION_OUTPUT_MAX, LANE_CONVERSATION_TEXT_MAX } from "../../../../../src/lib/lane-conversation.ts";
 import type { Timers } from "../src/runner/call.ts";
-import { OmoWatch } from "../src/runner/omo-watch.ts";
+import { OmoWatch, sessionStatusOf } from "../src/runner/omo-watch.ts";
 
 const id = "lane-session";
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const done of cleanups.splice(0).reverse()) await done(); });
 
 /** A terminal with a binary handshake. It accepts only observation of its own session. */
-const terminal = async (options: { refuse?: boolean; legacy?: boolean; timers?: Timers; now?: () => number } = {}) => {
+const terminal = async (options: {
+  refuse?: boolean; legacy?: boolean; timers?: Timers; now?: () => number; state?: () => object | undefined; home?: string;
+} = {}) => {
   const root = await mkdtemp(join(tmpdir(), "tui-"));
   const dir = join(root, "rpc", "tui");
   await mkdir(dir, { recursive: true });
-  const watch = new OmoWatch({ agentDir: root, timers: options.timers, now: options.now });
+  const watch = new OmoWatch({ agentDir: root, timers: options.timers, now: options.now, home: options.home });
+  const stateReads: unknown[] = [];
   cleanups.push(async () => { watch.close(); await rm(root, { recursive: true, force: true }); });
   const listen = async (registry: boolean) => {
     const path = join(registry ? root : dir, "t.sock");
@@ -61,6 +64,11 @@ const terminal = async (options: { refuse?: boolean; legacy?: boolean; timers?: 
             if (!options.legacy && !request.mirror.includes("agent_start")) return peer.destroy();
             reply({ snapshot: sessions });
             subscribed.resolve(peer);
+          } else if (request.type === "get_state" && options.state) {
+            stateReads.push(request);
+            const state = options.state();
+            if (!state) return peer.destroy();
+            reply(state);
           } else return peer.destroy();
         }
       });
@@ -74,7 +82,7 @@ const terminal = async (options: { refuse?: boolean; legacy?: boolean; timers?: 
     });
     return { server, subscribed: subscribed.promise, refused: refused.promise };
   };
-  return { watch, listen, ...await listen(false) };
+  return { watch, listen, stateReads, ...await listen(false) };
 };
 
 const delta = (delta: string, type = "text_delta") => ({ type: "message_update", assistantMessageEvent: { type, delta } });
@@ -265,6 +273,101 @@ test("a thinking run is timed from its start until it, its message or the agent 
   const stray = t.watch.wait(id, version);
   send(peer, thinkingEvent("thinking_end"), { type: "turn_end" });
   expect((await stray)?.version).toBe(version + 1);
+});
+
+/** A `get_state` answer as omo 5.1.129's TUI endpoint gives it, trimmed to the fields the status line reads and a few it does not. */
+const stateOf = (over: Record<string, unknown> = {}) => ({
+  sessionId: id, cwd: "/home/me/worktree/toodo", model: { id: "claude-opus-5-5", name: "Claude Opus 5.5", provider: "anthropic" },
+  thinkingLevel: "medium", contextUsage: { tokens: 147_036, contextWindow: 1_000_000, percent: 14.7036 },
+  usageTotals: { input: 28, output: 10_280, cost: 1.1119858 }, sessionFile: "/private/session.jsonl", permissionPreset: "full-access",
+  lifecycle: { state: "running", waitingOn: { children: 0, background: [], human: [] } },
+  ...over,
+});
+
+test("the status line is read on subscribing and after a lifecycle record, waking readers only when it changed", async () => {
+  let state: object | undefined = stateOf();
+  const t = await terminal({ state: () => state, home: "/home/me" });
+  const initial = await t.watch.wait(id);
+  if (!initial) throw new Error("subscription failed");
+  const first = initial.status ? initial : await t.watch.wait(id, initial.version);
+  expect(first?.status).toEqual({
+    cwd: "~/worktree/toodo", model: "Claude Opus 5.5", thinking: "medium", context: { percent: 14.7036, tokens: 147_036, window: 1_000_000 },
+    cost: 1.1119858, monitors: { count: 0, names: [] }, background: { count: 0, names: [] },
+  });
+  expect(t.stateReads[0]).toEqual({ id: "st", type: "get_state", observe: true });
+  if (!first) throw new Error("subscription lost");
+  const peer = await t.subscribed;
+  // The same line again wakes no one; the held read expires with what it had.
+  const reads = t.stateReads.length;
+  const unchanged = t.watch.wait(id, first.version, 300);
+  send(peer, { type: "session_lifecycle" });
+  expect(await unchanged).toEqual(first);
+  expect(t.stateReads.length).toBe(reads + 1);
+  // A monitor starts: the next read carries it under a new version.
+  state = stateOf({ lifecycle: { state: "waiting_background", waitingOn: { children: 0, human: [], background: [
+    { source: "terminal-monitors", activeCount: 1, items: [{ id: "mon_1", label: "ci watch" }] },
+  ] } } });
+  const changed = t.watch.wait(id, first.version);
+  send(peer, { type: "session_lifecycle" });
+  const next = await changed;
+  expect(next?.version).toBe(first.version + 1);
+  expect(next?.status?.monitors).toEqual({ count: 1, names: ["ci watch"] });
+  // A failed read and an answer for another session keep the last line.
+  for (const answer of [undefined, stateOf({ sessionId: "other", cwd: "/elsewhere" })]) {
+    state = answer;
+    const kept = t.watch.wait(id, next?.version, 300);
+    send(peer, { type: "session_lifecycle" });
+    expect((await kept)?.status).toEqual(next?.status);
+  }
+});
+
+test("the status line is read again every few seconds while subscribed, and not after the observer closed", async () => {
+  const alarms = new Map<unknown, number>();
+  const timers: Timers = { set: (fn, ms) => { alarms.set(fn, ms); return fn; }, clear: (key) => alarms.delete(key) };
+  let cost = 1;
+  const t = await terminal({ timers, state: () => stateOf({ usageTotals: { cost } }) });
+  const initial = await t.watch.wait(id);
+  if (!initial) throw new Error("subscription failed");
+  const pollOf = () => [...alarms].find(([, ms]) => ms === 3_000)?.[0];
+  const first = initial.status ? initial : await t.watch.wait(id, initial.version);
+  while (pollOf() === undefined) await new Promise((resolve) => setImmediate(resolve));
+  expect(first?.status?.cost).toBe(1);
+  cost = 2;
+  const changed = t.watch.wait(id, first?.version);
+  const poll = pollOf();
+  if (typeof poll !== "function") throw new Error("no status poll");
+  alarms.delete(poll);
+  poll();
+  expect((await changed)?.status?.cost).toBe(2);
+  while (pollOf() === undefined) await new Promise((resolve) => setImmediate(resolve));
+  t.watch.close();
+  expect(pollOf()).toBeUndefined();
+});
+
+test("sessionStatusOf counts monitors, other background work and subagents by omo's counts, and says what holds a goal", () => {
+  const waiting = (waitingOn: object, lifecycle: object = {}) => stateOf({ lifecycle: { state: "waiting_background", waitingOn, ...lifecycle } });
+  const status = sessionStatusOf(waiting({
+    children: 1, human: [],
+    childReports: [{ taskId: "t1", label: "explore the repo" }],
+    background: [
+      { source: "terminal-monitors", activeCount: 3, items: [{ id: "mon_1", label: "ci watch" }, { id: "mon_2" }], omittedItems: 1 },
+      { source: "terminal-background-sessions", activeCount: 1, items: [{ id: "bash_2", label: "sleep 900" }] },
+      { source: "goal-monitor", activeCount: 1 },
+    ],
+  }), "/home/me");
+  expect(status).toMatchObject({
+    monitors: { count: 3, names: ["ci watch"] }, background: { count: 2, names: ["sleep 900", "explore the repo"] }, goal: "active",
+  });
+  expect(sessionStatusOf(waiting({ background: [{ source: "goal-monitor", activeCount: 1 }], human: [{ kind: "goal_blocked" }] }), "/").goal)
+    .toBe("blocked");
+  expect(sessionStatusOf(waiting({ human: [{ kind: "goal_paused" }] }), "/").goal).toBe("paused");
+  expect(sessionStatusOf(stateOf({ lifecycle: { state: "done", completion: { kind: "goal" } } }), "/").goal).toBe("done");
+  expect(sessionStatusOf(stateOf({ lifecycle: { state: "done", completion: { kind: "run" } } }), "/").goal).toBeUndefined();
+  // A cwd outside the home stays whole, one that only shares its prefix too; fields of another shape are left out.
+  expect(sessionStatusOf(stateOf({ cwd: "/home/meow/x" }), "/home/me").cwd).toBe("/home/meow/x");
+  expect(sessionStatusOf(stateOf({ cwd: "/home/me" }), "/home/me/").cwd).toBe("~");
+  expect(sessionStatusOf({ sessionId: id, model: null, contextUsage: { tokens: "1" }, usageTotals: { cost: -1 }, lifecycle: 7 }, "/home/me"))
+    .toEqual({ monitors: { count: 0, names: [] }, background: { count: 0, names: [] } });
 });
 
 test("a call that ended in an error is kept as failed from either row, and a successful or malformed one is not", async () => {
