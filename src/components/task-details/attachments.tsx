@@ -13,10 +13,12 @@ import { apiRequest } from "@/web/session";
 /**
  * The type a file opens with in a tab of the app's own origin, or `null` for a file that is
  * downloaded instead: a page or script there would run as the app, so only images, PDFs, and
- * videos open as they are, and text opens as plain text.
+ * videos open as they are, and text opens as plain text. A PDF opens only where the browser shows PDFs: a phone's
+ * Chrome would leave a blank tab and download it under a random name.
  */
 function viewedType(contentType: string): string | null {
-  if (["image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf"].includes(contentType)) return contentType;
+  if (["image/png", "image/jpeg", "image/gif", "image/webp"].includes(contentType)) return contentType;
+  if (contentType === "application/pdf") return navigator.pdfViewerEnabled === false ? null : contentType;
   if (contentType.startsWith("video/")) return contentType;
   if (contentType.startsWith("text/") || contentType === "application/json") return "text/plain;charset=utf-8";
   return null;
