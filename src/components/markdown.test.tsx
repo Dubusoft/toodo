@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ShowMessageInChat } from "@/components/chat/conversation";
 import { commands, type Task } from "@/lib/bindings";
@@ -67,6 +67,34 @@ describe("Markdown", () => {
     expect(openUrl).toHaveBeenCalledWith("https://example.com/docs");
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "logo" })).toHaveAttribute("href", "https://example.com/a.png");
+  });
+
+  describe("document images", () => {
+    const source = "![a](http://example.com/a.png)";
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("requests an http image over https on an https page", () => {
+      vi.stubGlobal("location", { ...window.location, protocol: "https:" });
+      render(<Markdown source={source} variant="document" />);
+
+      expect(screen.getByRole("img", { name: "a" })).toHaveAttribute("src", "https://example.com/a.png");
+    });
+
+    it("keeps the http address on an http page", () => {
+      render(<Markdown source={source} variant="document" />);
+
+      expect(screen.getByRole("img", { name: "a" })).toHaveAttribute("src", "http://example.com/a.png");
+    });
+
+    it("becomes a link to the original address when the image fails to load", () => {
+      vi.stubGlobal("location", { ...window.location, protocol: "https:" });
+      render(<Markdown source={source} variant="document" />);
+
+      fireEvent.error(screen.getByRole("img", { name: "a" }));
+
+      expect(screen.queryByRole("img")).not.toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "a" })).toHaveAttribute("href", "http://example.com/a.png");
+    });
   });
 
   describe("task numbers", () => {
