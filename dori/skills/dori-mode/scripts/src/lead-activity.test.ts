@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { ChatActivity } from "../../../../../src/lib/api.ts";
-import { activityStep, leadActivityPass, toolDoing } from "./lead-activity.ts";
+import { activityStep, laneLineText, leadActivityPass, toolDoing } from "./lead-activity.ts";
 
 test("shell activity follows the first Dori subcommand, not a later command or the summary", () => {
   expect(toolDoing("eval", { code: 'tool.bash({ command: "dori inbox take && dori send" })' })).toBe("messages");
@@ -37,6 +37,16 @@ test("steps fit one line and reject technical text even beyond the cutoff", () =
     expect(activityStep(`${"a".repeat(81)} ${token}`)).toBeNull();
   }
   expect(activityStep(" \t ")).toBeNull();
+});
+
+test("lane lines keep prose with an aside and drop calls, commands and paths whole", () => {
+  expect(laneLineText("Fixed the card layout (phones too) and reran the checks.")).toBe(
+    "Fixed the card layout (phones too) and reran the checks.",
+  );
+  expect(laneLineText(`${"a ".repeat(100)}end`)).toHaveLength(160);
+  for (const line of ["Calling render(lane) next", "Run git push now", "Reading src/app.tsx", "Set TOKEN=abc", "Then cd into it"]) {
+    expect(laneLineText(line)).toBeUndefined();
+  }
 });
 
 const roots: string[] = [];

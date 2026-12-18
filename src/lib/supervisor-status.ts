@@ -112,6 +112,26 @@ export type SupervisorLaneDag = {
   readonly tasks?: readonly SupervisorLaneTask[];
 };
 
+/**
+ * The newest item of a working lane's conversation as one line, which its runner keeps from watching the lane's omo
+ * session live (the watch its Conversation tab reads), so the app can say what the lane does without opening it.
+ * `doing` names the item's kind as the chat's activity does (`ChatActivityDoing`): `writing` for an assistant reply,
+ * `thinking`, or the kind of the tool it runs or ran last (`reading`, `editing`, `running`, ...); a string, so a kind
+ * a newer runner adds still arrives. `text` is the item's own words, sanitized on the runner: for a reply, its newest
+ * non-empty line; for a tool call, its one-line title; each only when it holds no command, path, code, link, or
+ * secret (`activityStep`), and cut to LANE_ACTIVITY_TEXT_MAX characters. `step` is the to-do step the lane marked
+ * under way, sanitized the same way. `at` is the epoch milliseconds the runner saw the item at.
+ */
+export type SupervisorLaneActivity = {
+  readonly doing: string;
+  readonly text?: string;
+  readonly step?: string;
+  readonly at: number;
+};
+
+/** The longest `SupervisorLaneActivity.text` and `step`, in characters. */
+export const LANE_ACTIVITY_TEXT_MAX = 160;
+
 /** One open lane as the panel shows it. */
 export type SupervisorLane = {
   readonly key: string;
@@ -177,6 +197,11 @@ export type SupervisorLane = {
    * Absent from an older supervisor.
    */
   readonly dag?: SupervisorLaneDag | { readonly error: string } | null;
+  /**
+   * The newest item of the lane's conversation while it works (see `SupervisorLaneActivity`). Absent while its runner
+   * has not seen one, on a lane that does not work, and from an older supervisor or runner.
+   */
+  readonly activity?: SupervisorLaneActivity;
 };
 
 /**

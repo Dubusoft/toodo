@@ -890,6 +890,7 @@ export const supervise = async (
           return deps.ops.dag(lane);
         },
         machines: () => readRunnerRows(deps.config.stateDir).map((row) => row.label),
+        activities: async () => hub.activities.snapshot(await deps.registry.open()),
         asking: async () => (await deps.registry.open()).filter((lane) => lane.asking).map((lane) => lane.key),
       })),
     ]);

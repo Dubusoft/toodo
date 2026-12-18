@@ -88,7 +88,7 @@ export type RunnerHubHandle = {
   close(): void;
 };
 
-export type RunnerHubOptions = Pick<HubHooks, "onHeartbeat" | "onHello" | "onEvent" | "onSecret" | "onClosedLanes"> & {
+export type RunnerHubOptions = Pick<HubHooks, "onHeartbeat" | "onHello" | "onEvent" | "onSecret" | "onClosedLanes" | "onActivity"> & {
   /** Discovery and reconnect dependencies; production reads runner-endpoints.json. */
   readonly network?: Partial<DialingOptions>;
   /** hostId of a local runner identity created here (default `os.hostname()`). */
@@ -163,6 +163,7 @@ export const openRunnerHub = (
   let calls: RunnerCalls | undefined;
   const accept = acceptRunners(hub, [listener, network], {
     ...(options.onHeartbeat ? { onHeartbeat: options.onHeartbeat } : {}),
+    ...(options.onActivity ? { onActivity: options.onActivity } : {}),
     ...(options.onSecret ? { onSecret: options.onSecret } : {}),
     ...(options.onClosedLanes ? { onClosedLanes: options.onClosedLanes } : {}),
     onHello: (label, body) => { protos.set(label, body.proto); options.onHello?.(label, body); },

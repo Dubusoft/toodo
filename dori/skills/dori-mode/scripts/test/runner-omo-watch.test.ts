@@ -89,6 +89,41 @@ const delta = (delta: string, type = "text_delta") => ({ type: "message_update",
 const send = (peer: Socket, ...rows: object[]) =>
   peer.write(rows.map((row) => JSON.stringify({ sessionId: id, ...row }) + "\n").join(""));
 
+test("the lane line follows the newest item and retains the last reply without exposing technical text", async () => {
+  const t = await terminal({ now: () => 42 });
+  const initial = await t.watch.wait(id);
+  if (!initial) throw new Error("subscription failed");
+  const peer = await t.subscribed;
+  let version = initial.version;
+  const next = async (row: object) => {
+    const held = t.watch.wait(id, version);
+    send(peer, row);
+    const snapshot = await held;
+    if (!snapshot) throw new Error("subscription lost");
+    version = snapshot.version;
+    return t.watch.activity(id);
+  };
+  const reply = (text: string) => next({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text }] } });
+  const tool = (toolName: string, args: object) => next({ type: "tool_execution_start", toolName, toolCallId: toolName, args });
+  expect(await next(delta("private", "thinking_start"))).toEqual({ doing: "thinking", at: 42 });
+  expect(await tool("read", { path: "README" })).toEqual({ doing: "reading", at: 42 });
+  expect(await tool("bash", { command: "whoami" })).toEqual({ doing: "running", at: 42 });
+  expect(await tool("eval", { summary: "Review the results", code: "private" }))
+    .toEqual({ doing: "running", text: "Review the results", at: 42 });
+  expect(await next(delta("First line\nChecking now.\n "))).toEqual({ doing: "writing", text: "Checking now.", at: 42 });
+  for (const line of ["Check /tmp/results", "git status", "Use `code`", "a.test", "Bearer abcdefghijk", "x".repeat(161) + " /dir"]) {
+    expect(await reply(`Earlier\n${line}`)).toEqual({ doing: "writing", at: 42 });
+  }
+  expect((await reply("😀".repeat(161)))?.text).toBe("😀".repeat(159) + "…");
+  const final = { doing: "writing", text: "Checks passed.", at: 42 };
+  expect(await reply("First\nChecks passed.\n\n")).toEqual(final);
+  expect(await next({ type: "turn_end" })).toEqual(final);
+  expect(await next({ type: "agent_end" })).toEqual(final);
+  const closed = once(peer, "close");
+  t.watch.release(id);
+  await closed;
+});
+
 test("activity follows overlapping tools ahead of thinking and writing, with only the current plain step", async () => {
   const t = await terminal();
   const initial = await t.watch.wait(id);
@@ -118,11 +153,13 @@ test("activity follows overlapping tools ahead of thinking and writing, with onl
   expect(await next(start("bash"))).toEqual({ doing: "replying", step: null });
   expect(await next(start("todo"))).toEqual({ doing: "replying", step: null });
   expect(await next(todo("Check   results"))).toEqual({ doing: "replying", step: "Check results" });
+  expect(t.watch.activity(id)?.step).toBe("Check results");
   expect(await next(todo("Wrong", true))).toEqual({ doing: "replying", step: "Check results" });
   expect(await next(end("bash"))).toEqual({ doing: "reading", step: "Check results" });
   expect(await next(end("read"))).toEqual({ doing: "thinking", step: "Check results" });
   expect(await next(delta("", "thinking_end"))).toEqual({ doing: "writing", step: "Check results" });
   expect(await next(todo("Read /private"))).toEqual({ doing: "writing", step: null });
+  expect(t.watch.activity(id)?.step).toBeUndefined();
   expect(await next({ type: "message_end" })).toEqual({ doing: "working", step: null });
   await next(todo("Final check"));
   await next(start("write"));

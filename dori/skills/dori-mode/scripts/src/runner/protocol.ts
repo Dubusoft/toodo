@@ -110,6 +110,8 @@ export const LANE_CONVERSATION_STATUS_FEATURE = "lane-conversation-status-v1";
 export const LANE_CONVERSATION_LIVE_THOUGHT_FEATURE = "lane-conversation-live-thought-v1";
 /** The runner clears published questions when the supervisor opts in through `hello.ok`. */
 export const LANE_ASKING_FEATURE = "lane-asking-v1";
+/** Only a supervisor answering with `trackActivity` receives live, unjournaled lane activity. */
+export const LANE_ACTIVITY_FEATURE = "lane-activity-v1";
 /**
  * The hello feature of a runner that takes `lane.answer`: it answers the question or approval prompt a lane's screen
  * shows with the prompt's keys. A feature rather than a proto bump; the supervisor sends the command only to a live
@@ -127,7 +129,7 @@ export const RUNNER_FEATURES: readonly string[] = [
   LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_STREAM_FEATURE, LANE_CONVERSATION_TOOL_STATUS_FEATURE,
   LANE_CONVERSATION_TOOL_TITLE_FEATURE, LANE_CONVERSATION_TOOL_PROGRESS_FEATURE, LANE_CONVERSATION_ENTRY_TIME_FEATURE,
   LANE_CONVERSATION_THINKING_TIME_FEATURE, LANE_CONVERSATION_STATUS_FEATURE, LANE_CONVERSATION_LIVE_THOUGHT_FEATURE,
-  LANE_ASKING_FEATURE, LANE_PROMPT_ANSWER_FEATURE, LANE_DIR_FEATURE,
+  LANE_ASKING_FEATURE, LANE_PROMPT_ANSWER_FEATURE, LANE_DIR_FEATURE, LANE_ACTIVITY_FEATURE,
 ];
 /** The first protocol version with the secret frames (`secret.get`, `secret.value`, `secret.run`, `secret.run.result`). */
 export const SECRET_PROTO = 6;
@@ -739,6 +741,7 @@ const COMMAND_SCHEMAS = {
 } satisfies Readonly<Record<string, Shape>>;
 
 const RUNNER_CONTROL_SCHEMAS = {
+  "lane.activity": { key: req("string"), doing: req("string"), text: opt("string"), step: opt("string"), at: req("int") },
   /** `nonce` (32 random bytes) and `dh` (an ephemeral X25519 public key) open the signed handshake (base64 each). */
   hello: {
     proto: req("int"), gen: req("int"), label: req("string"), hostId: req("string"), cmdAck: req("int"),
@@ -835,7 +838,9 @@ const QUERY_SCHEMAS = {
 
 const SUPERVISOR_CONTROL_SCHEMAS = {
   /** `eventAck` tells the runner where to resume its outbox replay. */
-  "hello.ok": { proto: req("int"), epoch: req("int"), eventAck: req("int"), trackAsking: opt("bool") },
+  "hello.ok": {
+    proto: req("int"), epoch: req("int"), eventAck: req("int"), trackAsking: opt("bool"), trackActivity: opt("bool"),
+  },
   "hello.reject": {
     code: req({ enum: ["RUNNER_PROTO_MISMATCH", "RUNNER_CONFLICT", "RUNNER_REVOKED", "RUNNER_AUTH_FAILED", "RUNNER_ENROLL_REFUSED"] }),
     detail: req("string"),

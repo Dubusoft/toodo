@@ -1,5 +1,7 @@
 import type { ChatActivity, ChatActivityChanged, ChatActivityDoing } from "../../../../../src/lib/api.ts";
 import { isRecord } from "./guards.ts";
+import { secretKind } from "./redact.ts";
+import { LANE_ACTIVITY_TEXT_MAX } from "../../../../../src/lib/supervisor-status.ts";
 import type { OmoWatch } from "./runner/omo-watch.ts";
 import { readToken, TOODO_TIMEOUT_MS, type ToodoClientConfig, type ToodoFetch } from "./toodo-client.ts";
 
@@ -30,11 +32,23 @@ export const toolDoing = (name: string, args: unknown): ChatActivityDoing | unde
 };
 
 /** Reject technical text before shortening it, even when the telltale part would fall outside the visible step. */
-export const activityStep = (content: string): string | null => {
+export const activityStep = (content: string, max = 80): string | null => {
   const text = content.trim().replace(/\s+/g, " ");
   if (!text || /[`/\\$<>{}]|--|[\p{L}\p{N}][_.:][\p{L}\p{N}]|\bdori\b/iu.test(text)) return null;
   const chars = Array.from(text);
-  return chars.length <= 80 ? text : `${chars.slice(0, 79).join("")}…`;
+  return chars.length <= max ? text : `${chars.slice(0, max - 1).join("")}…`;
+};
+
+/**
+ * Lane lines can come from free prose. Drop the whole line for credentials, shell syntax or bare commands. A parenthesis
+ * opening right after a name reads as a call; one after a space is prose, such as an aside, and stays.
+ */
+export const laneLineText = (line: string): string | undefined => {
+  const command = /\b(?:git|gh|bunx?|npm|npx|pnpm|yarn|cargo|curl|wget|sudo|bash|zsh|sh|ssh|node|python3?|docker|omo)\b/i;
+  const shell = /(?:^|\s)(?:ls|cd|pwd|rm|cat|echo|grep|rg|mkdir|chmod|cp|mv|touch|make|ps|kill|export|env)(?:\s|$)/;
+  if (command.test(line) || shell.test(line) || /[|&;=[\]_\p{Cc}]|\w\(|(?:^|\s)[.-]\w/u.test(line)) return undefined;
+  const text = activityStep(line, LANE_ACTIVITY_TEXT_MAX);
+  return text && !secretKind(line) ? text : undefined;
 };
 
 type LeadActivityDeps = {

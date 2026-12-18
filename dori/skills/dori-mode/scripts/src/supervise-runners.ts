@@ -9,7 +9,7 @@ import { loadConfig, TOODO_DEFAULT_ROOM_REF } from "./config.ts";
 import { defaultRunnerDir } from "./runner/fs-safety.ts";
 import { readRunnerRows } from "./runner/hub.ts";
 import { fileOutageStore, LivenessMonitor, livenessIo } from "./runner/liveness.ts";
-import { type LaneHubDeps, reconcileInventory, runnerJournalHead } from "./runner/lanes-hub.ts";
+import { LaneActivities, type LaneHubDeps, reconcileInventory, runnerJournalHead } from "./runner/lanes-hub.ts";
 import type { RunnerGuardBoard } from "./runner/guard.ts";
 import { type RunnerCall, RunnerUnavailable } from "./runner/call.ts";
 import { runnerOf } from "./lane-ops.ts";
@@ -80,6 +80,7 @@ export type RunnersContext = {
  * until it opens.
  */
 export class SupervisorRunners {
+  readonly activities = new LaneActivities();
   private hub?: RunnerHubHandle;
   private liveness?: LivenessMonitor;
   private localRunner?: LocalChild;
@@ -197,6 +198,9 @@ export class SupervisorRunners {
       };
       const hub = this.hub = step("runners", () => openRunnerHub(deps.config.stateDir, runnerDir, deps.clock.now, () => performance.now(), (line) => { console.log(line); }, {
         onHeartbeat: (label) => { void monitor?.heartbeat(label).catch(livenessFailed(`heartbeat runner=${label}`)); },
+        onActivity: (label, body) => {
+          inOrder(`activity ${label}`, () => this.activities.accept(deps.registry, label, body));
+        },
         // A runner's cleanup sweep asks for its closed lanes (lanes.closed): local lanes carry no machine, a remote runner's carry its label.
         onClosedLanes: async (label) => closedLanesOf(await deps.registry.archived(), label === LOCAL_RUNNER ? undefined : label),
         // A remote runner's secret.get: decided here with the registry, config and this host's store (secret-serve.ts).

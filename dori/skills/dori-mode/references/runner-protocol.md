@@ -36,10 +36,11 @@ Control frames, used in this release:
 
 - Runner to supervisor: `enroll`, `hello {proto, gen, label, hostId, cmdAck, version?, inventory?, workspaces?, detected?, worktreeRoot?, browser?, nonce, dh}`,
   `auth.proof {sig}`, `runner.rotated {cmdId, runnerPubKey, sig}`, `heartbeat {outbox?: {unacked, oldestAgeMs}, cmdAck?}`,
+  `lane.activity {key, doing, text?, step?, at}` (negotiated below),
   `cmd.status.result {cmdId, state, detail?}`, `q.result {qid, ok, detail, result?}` (protocol 3, see [Queries](#queries)),
   `secret.get {rid, key, names, repo?}` and `secret.run {rid, key, op, repo?}` (protocol 6, see [Secrets](#secrets-over-the-link)),
   `toodo.read {rid, key, op, id?, query?}` (protocol 10, see [Toodo reads](#toodo-reads-over-the-link)).
-- Supervisor to runner: `enroll.ok`, `hello.challenge {nonce, dh, sig, keyFp}`, `hello.ok {proto, epoch, eventAck}`,
+- Supervisor to runner: `enroll.ok`, `hello.challenge {nonce, dh, sig, keyFp}`, `hello.ok {proto, epoch, eventAck, trackAsking?, trackActivity?}`,
   `hello.reject {code, detail}`, `rotate.ok`, `ack {eventAck}`, `cmd.status {cmdId}`, and the queries `q.panes`,
   `q.screen`, `q.process`, `q.stat`, `q.lane.inspect`, `q.machine.observe` (protocol 3), and `secret.value` and
   `secret.run.result {rid, ok, code?, detail?, sealed?: {n, c}}` (protocol 6), and `toodo.read.result` shaped like them
@@ -53,6 +54,15 @@ fencing rules in [Fencing](#fencing).
 A runner advertising `lane-asking-v1` gets `trackAsking: true` in `hello.ok` from a supporting supervisor.
 It sends `lane.asking` as usual and clears the prompt with `lane.progress` (`askingCleared: true`).
 Without that opt-in it omits the field, even on replay. Older runners need a watched screen for `asking`.
+
+A runner advertising `lane-activity-v1` in `hello.features` sends `lane.activity` only after receiving
+`trackActivity: true` in that connection's `hello.ok`. This is a live control frame, never queued or journaled.
+Every two seconds it samples each owned working lane's conversation watch and sends only changed lines
+(also the current line on reconnect). `doing` is the chat activity kind, `at` the observation time in epoch
+milliseconds. `text` is the newest non-empty assistant line or a descriptive tool title, never thinking content
+or command arguments. `step` is the active to-do. Both are checked for technical text and secrets before being
+shortened to 160 characters. The last item survives turn end. The supervisor keeps only the current owner's
+line in memory, dropping it when the lane leaves working status.
 
 Runner events are defined for `lane.started`, `lane.state`, `lane.report`, `lane.asking`, `lane.progress`,
 `lane.ack`, `wait.result`, `job.result`, `guard.sample`, `guard.alert`, `guard.critical`, `heavy.state` and `cmd.result`. Today

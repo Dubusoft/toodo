@@ -85,7 +85,7 @@ const parsed = (content: string): unknown => {
 };
 
 /** The joined `text` blocks of a block array, or the string itself; thinking, tool calls and other blocks add none. */
-const textOf = (value: unknown): string => {
+export const textOf = (value: unknown): string => {
   if (typeof value === "string") return value;
   if (!Array.isArray(value)) return "";
   return value.flatMap((block) => {
@@ -126,11 +126,18 @@ const TITLE_KEYS = [
  * put before another key's value (a todo's `done X`), and a path inside the lane's `cwd` is shown relative to it. Runs
  * of whitespace become one space, and the line is cut to LANE_CONVERSATION_TITLE_MAX.
  */
-const titleOf = (args: Obj | undefined, cwd: string): string | undefined => {
+export const titleOf = (args: Obj | undefined, cwd?: string): string | undefined => {
   if (!args) return undefined;
   const key = TITLE_KEYS.find((k) => typeof args[k] === "string" && args[k].trim() !== "");
   if (key === undefined) return undefined;
-  let value = args[key] as string;
+  const raw = args[key];
+  if (typeof raw !== "string") return undefined;
+  // Without a cwd the caller wants a public activity title. Never take a command or path, even a bare word,
+  // and leave the full description for the caller to check before cutting it.
+  if (cwd === undefined) {
+    return key === "summary" || key === "task_summary" || key === "description" ? raw : undefined;
+  }
+  let value = raw;
   if ((key === "path" || key === "file_path") && cwd !== "" && isAbsolute(value)) {
     const inside = relative(cwd, value);
     if (inside !== "" && !inside.startsWith("..") && !isAbsolute(inside)) value = inside;

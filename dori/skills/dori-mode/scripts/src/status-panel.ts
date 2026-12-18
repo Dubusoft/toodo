@@ -63,6 +63,8 @@ export type StatusPanelDeps = {
   readonly machines?: () => readonly string[];
   /** Open lanes with a pending prompt, read without fetching their screens. */
   readonly asking?: () => Promise<readonly string[]>;
+  /** Live activity also wakes quiet navigation streams, which do not count as panel watchers. */
+  readonly activities?: () => Promise<ReadonlyMap<string, NonNullable<SupervisorLane["activity"]>>>;
   readonly fetch?: ToodoFetch;
   readonly log?: (line: string) => void;
 };
@@ -190,7 +192,10 @@ const panelQuestion = (screen: string): SupervisorLaneQuestion | undefined => {
  * as last cached (null while nothing is) when not `watched`, and a live quota read, the working lanes' screens, and
  * every lane's dag, taken together, when it is.
  */
-export const collectPanel = async (deps: StatusPanelDeps, watched: boolean): Promise<SupervisorStatusSnapshot> => {
+export const collectPanel = async (
+  deps: StatusPanelDeps, watched: boolean, sampled?: ReadonlyMap<string, NonNullable<SupervisorLane["activity"]>>,
+): Promise<SupervisorStatusSnapshot> => {
+  const activities = sampled ?? await deps.activities?.();
   const status = await deps.status();
   const at = Date.parse(status.at);
   const panelQuota = (read: Awaited<ReturnType<UsageLookup>>) =>
@@ -206,6 +211,7 @@ export const collectPanel = async (deps: StatusPanelDeps, watched: boolean): Pro
     ]);
     const question = screen !== null && "text" in screen ? panelQuestion(screen.text) : undefined;
     const asking = screen !== null && "text" in screen ? question !== undefined : lane.asking;
+    const activity = lane.status === "working" ? activities?.get(lane.key) : undefined;
     return {
       key: lane.key,
       status: lane.status,
@@ -213,7 +219,8 @@ export const collectPanel = async (deps: StatusPanelDeps, watched: boolean): Pro
       machine: lane.machine ?? "local",
       model: lane.model ?? null,
       ageMin: lane.ageMin,
-      // The owner sees the lane's public status, never its own words: no progress text, the report's kind and time with a fixed text.
+      // Only sanitized conversation activity carries the lane's words, never raw progress reports.
+      ...(activity ? { activity } : {}),
       progress: null,
       ...publicReport(lane, deps.language?.()),
       // A repo guessed from a worktree directory is no owner/name, so it makes no link.
@@ -252,6 +259,7 @@ export const statusPanelPass = (deps: StatusPanelDeps): (() => Promise<void>) =>
   let lastPush = Number.NEGATIVE_INFINITY;
   let pushedMachines: string | undefined;
   let pushedAsking: string | undefined;
+  let pushedActivity: string | undefined;
   let pushedWatched = false;
   // The listed lanes of the last watched push and their dags' print; undefined after an unwatched push or without `dag`.
   let dagLanes: readonly string[] = [];
@@ -286,7 +294,9 @@ export const statusPanelPass = (deps: StatusPanelDeps): (() => Promise<void>) =>
       const token = readToken(deps.endpoint.tokenFile, (text) => new Error(text));
       const machines = deps.machines?.().join("\n");
       const asking = deps.asking ? JSON.stringify([...(await deps.asking())].sort()) : undefined;
-      const moved = machines !== pushedMachines || asking !== pushedAsking;
+      const activities = await deps.activities?.();
+      const activity = activities && JSON.stringify([...activities]);
+      const moved = machines !== pushedMachines || asking !== pushedAsking || activity !== pushedActivity;
       if (!moved && watchers === 0 && now - lastPush < STATUS_PANEL_IDLE_MS) watchers = await call(token, "GET");
       const every = watchers > 0 ? STATUS_PANEL_WATCHED_MS : STATUS_PANEL_IDLE_MS;
       // A panel that opened since the last push, which was unwatched, waits for no schedule.
@@ -298,10 +308,11 @@ export const statusPanelPass = (deps: StatusPanelDeps): (() => Promise<void>) =>
         pushedMachines = machines;
         pushedAsking = asking;
         pushedWatched = watchers > 0;
-        const snapshot = await collectPanel(deps, pushedWatched);
+        const snapshot = await collectPanel(deps, pushedWatched, activities);
         dagLanes = snapshot.lanes.map((lane) => lane.key);
         pushedDags = pushedWatched && deps.dag ? dagPrint(snapshot.lanes.map((lane) => [lane.key, lane.dag])) : undefined;
         watchers = await call(token, "PUT", JSON.stringify(snapshot));
+        pushedActivity = activity;
       };
       await push();
       // The core's answer to an unwatched push names a panel that opened meanwhile: it gets its full snapshot now.

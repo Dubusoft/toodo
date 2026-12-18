@@ -70,6 +70,21 @@ function putFrom(handle: ReturnType<typeof createHandler>, path: string, peer: s
 }
 
 describe("supervisor status", () => {
+  test("quiet navigation receives a working lane's activity and malformed lines are refused", async () => {
+    const server = await start();
+    const push = (activity: unknown, status = "working") => server.send("PUT", "/mcp/supervisor-status", AGENT, {
+      ...snapshot(1), lanes: [{ ...snapshot(1).lanes[0], status, activity }],
+    });
+    const item = { doing: "writing", text: "Checks passed.", step: "Review changes", at: 5 };
+    expect((await push(item)).status).toBe(200);
+    const quiet = await server.fetch("GET", "/api/supervisor/status?watch=0", { token: WEB });
+    expect((await events(quiet, 1)).map(({ data }) => JSON.parse(data).lanes[0].activity)).toEqual([item]);
+    expect((await push(item, "paused")).status).toBe(400);
+    for (const bad of [{ doing: 1 }, { at: undefined }, { step: "two\nlines" }, { text: "x".repeat(161) }]) {
+      expect((await push({ ...item, ...bad })).status).toBe(400);
+    }
+  });
+
   test("only the MCP token may push, and only a snapshot", async () => {
     const server = await start();
     const push = (token: string | undefined, body: unknown) =>

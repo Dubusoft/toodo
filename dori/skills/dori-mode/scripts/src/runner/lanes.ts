@@ -20,6 +20,9 @@ import { checkCwd, effectiveWorktreeRoot, laneCwd, laneRoot, rejectionText, reso
 import { infoOf, sessionRuntime } from "../runtime/index.ts";
 import { omoSessionsDir } from "../config.ts";
 import { procTable, resolveSession } from "../session-id.ts";
+import type { OmoWatch } from "./omo-watch.ts";
+import type { RunnerClient } from "./client.ts";
+import { SESSION_RESOLUTION_TIMEOUT_MS } from "./queries.ts";
 import { omoSendKey, omoThreadSend } from "./omo-send.ts";
 import { hcPaneAbsent } from "../runtime/hc.ts";
 import { addInput, captureOutput, laneFilePaths, prepareInput, removeLaneTree, validateBriefFiles, type FileReaders } from "./lane-files.ts";
@@ -208,6 +211,66 @@ const webManualRefusal = (key: string, what: string): string => `RUNNER_WEB_MANU
 /** `model`: the model the agent argv names (a profile may pin its own over the requested one). */
 type Launched = { readonly pane: string; readonly resumed: boolean; readonly startup: StartupVerdict; readonly cwd: string; readonly model?: string };
 
+/** Sample once per tick, not once per token. Recheck pane identity less often, sharing one process table
+ * across lanes. A disconnected runner keeps watching so it can send the last line to a replacement hub. */
+export const laneActivityPass = (deps: {
+  readonly watch: Pick<OmoWatch, "activity" | "release">;
+  readonly client: Pick<RunnerClient, "activity" | "connected">;
+  readonly lanes: Pick<RunnerLanes, "records" | "activitySessions">;
+  readonly now: () => number;
+  readonly signal: AbortSignal;
+}) => {
+  const sessions = new Map<string, string>();
+  const sent = new Map<string, string>();
+  let sender: RunnerClient["activity"];
+  let checkAt = -Infinity;
+  let resolving = false;
+  const drop = (key: string, id: string) => {
+    sessions.delete(key);
+    sent.delete(key);
+    deps.watch.release(id);
+  };
+  return async () => {
+    const send = deps.client.activity;
+    if (send !== sender) sent.clear();
+    sender = send;
+    const records = deps.lanes.records();
+    const working = (record: LaneRecord) => (record.notice?.status ?? "working") === "working";
+    for (const [key, id] of sessions) {
+      const record = records[key];
+      if (!record || !working(record) || (!send && deps.client.connected)) {
+        drop(key, id);
+        continue;
+      }
+      const item = deps.watch.activity(id);
+      if (!send || !item) continue;
+      const line = JSON.stringify([item.doing, item.text, item.step]);
+      if (sent.get(key) !== line && send({ key, ...item })) sent.set(key, line);
+    }
+    if (!send || resolving) return;
+    const active = Object.values(records).filter(working);
+    if (!active.length || (deps.now() < checkAt && active.every(({ key }) => sessions.has(key)))) return;
+    resolving = true;
+    try {
+      const found = await deps.lanes.activitySessions(active);
+      if (deps.signal.aborted || deps.client.activity !== send) return;
+      checkAt = deps.now() + 10_000;
+      for (const { key } of active) {
+        const id = found.get(key);
+        const previous = sessions.get(key);
+        if (previous === id) continue;
+        if (previous) drop(key, previous);
+        if (id) {
+          sessions.set(key, id);
+          deps.watch.activity(id);
+        }
+      }
+    } finally {
+      resolving = false;
+    }
+  };
+};
+
 export class RunnerLanes {
   constructor(private readonly deps: RunnerLanesDeps) {}
 
@@ -247,6 +310,21 @@ export class RunnerLanes {
 
   records(): Record<string, LaneRecord> {
     return existsSync(this.file) ? (JSON.parse(readFileSync(this.file, "utf8")) as Record<string, LaneRecord>) : {};
+  }
+
+  /** Resolve only owned terminals. A reused pane address must never expose another lane's conversation. */
+  async activitySessions(records: readonly LaneRecord[]): Promise<Map<string, string>> {
+    const run: Runner = (argv, opts) => this.deps.run(argv, { ...opts, timeoutMs: SESSION_RESOLUTION_TIMEOUT_MS });
+    const runtime = sessionRuntime(run);
+    const [panes, instance, table] = await Promise.all([runtime.listPanes(), runtime.instance(), procTable(run)]);
+    const sessionsDir = this.deps.sessionsDir ?? omoSessionsDir();
+    const found = new Map<string, string>();
+    await Promise.all(records.map(async (record) => {
+      if (!instance || !await this.currentPane(record, panes, instance)) return;
+      const hit = await resolveSession(record.pane, record.cwd, table, { run, sessionsDir });
+      if (hit.id) found.set(record.key, hit.id);
+    }));
+    return found;
   }
 
   private save(records: Record<string, LaneRecord>): void {
