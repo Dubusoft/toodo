@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import type * as B from "../../../src/lib/api.ts";
 import { memoryStorage, newTask, workspace } from "../storage/storage-fixtures.ts";
 import {
+  ACTIVITY_FOR,
   ChatState,
   PAGE,
   TYPING_FOR,
@@ -74,6 +75,28 @@ describe("chat commands", () => {
     expect(listChat(storage, chat, { channel: 2 }, null).typingUntil).toBeNull();
     chat.setTyping({ thread: thread.id }, false, now);
     expect(chat.typingUntil(GENERAL, now)).toBe(now + TYPING_FOR);
+  });
+
+  test("what the agent is doing lasts until it runs out, is said again, or is unset", () => {
+    const chat = state();
+    const reading: B.ChatActivity = { doing: "reading", step: "Read the server routes" };
+    expect(chat.activity(100)).toBeNull();
+    chat.setActivity(reading, 100);
+    expect(chat.activity(100 + ACTIVITY_FOR - 1)).toEqual(reading);
+    expect(chat.activity(100 + ACTIVITY_FOR)).toBeNull();
+    chat.setActivity({ doing: "thinking", step: null }, 150);
+    expect(chat.activity(100 + ACTIVITY_FOR)).toEqual({ doing: "thinking", step: null });
+    chat.setActivity(null, 151);
+    expect(chat.activity(151)).toBeNull();
+  });
+
+  test("chat pages show what the agent is doing in every place", () => {
+    const storage = memoryStorage();
+    const chat = state();
+    expect(listChat(storage, chat, GENERAL, null).activity).toBeNull();
+    chat.setActivity({ doing: "editing", step: null }, storage.now());
+    expect(listChat(storage, chat, GENERAL, null).activity).toEqual({ doing: "editing", step: null });
+    expect(listChat(storage, chat, { channel: 2 }, null).activity).toEqual({ doing: "editing", step: null });
   });
 
   test("chat pages return the client id of a stored message", () => {

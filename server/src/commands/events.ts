@@ -10,6 +10,7 @@ import type { ChatNotice } from "../storage/chat-channels.ts";
 export type {
   AppLanguageChanged,
   ChatActionChosen,
+  ChatActivityChanged,
   ChatChanged,
   ChatTyping,
   GuidelinesChanged,
@@ -29,6 +30,7 @@ export const EVENT_NAMES = {
   taskReady: "task-ready",
   chatChanged: "chat-changed",
   chatTyping: "chat-typing",
+  chatActivity: "chat-activity",
   chatActionChosen: "chat-action-chosen",
   appLanguageChanged: "app-language-changed",
   stickyNotesChanged: "sticky-notes-changed",

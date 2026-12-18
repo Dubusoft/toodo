@@ -3,11 +3,12 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { Chat, type ChatOpening } from "@/components/chat-panel";
 import { ShowThread } from "@/components/chat/conversation";
-import { commands, type ChatMessage, type ChatTyping } from "@/lib/bindings";
+import { commands, type ChatActivityChanged, type ChatMessage, type ChatTyping } from "@/lib/bindings";
 import { queryKeys, uploadChatAttachment } from "@/lib/queries";
 import { flushChatOutbox } from "@/lib/chat-outbox";
 import { bringToFront } from "@/lib/front-panel";
 import { apiRequest } from "@/web/session";
+import { en } from "@/locales/en";
 import { channel, message, mocked, mockedEvents, renderChat, serve, serveTasks, setupChatTests, task, thread } from "@/components/chat/test-fixtures";
 
 vi.mock("@/lib/queries", async (importOriginal) => ({
@@ -38,7 +39,7 @@ vi.mock("@/lib/bindings", () => ({
     updateChatThread: vi.fn(),
     listTasks: vi.fn(),
   },
-  events: { chatTyping: { listen: vi.fn() } },
+  events: { chatTyping: { listen: vi.fn() }, chatActivity: { listen: vi.fn() } },
 }));
 
 setupChatTests();
@@ -73,7 +74,10 @@ function watchIntersections(): Watch[] {
 
 /** A page of a conversation as the server answers it, with earlier messages left before it or none. */
 function chatPage(messages: ChatMessage[], hasEarlier: boolean) {
-  return { status: "ok" as const, data: { agent: { name: "Helper", avatarUrl: null }, messages, hasEarlier, typingUntil: null } };
+  return {
+    status: "ok" as const,
+    data: { agent: { name: "Helper", avatarUrl: null }, messages, hasEarlier, typingUntil: null, activity: null },
+  };
 }
 
 /**
@@ -199,7 +203,7 @@ describe("Chat", () => {
     const earlier = message(1, "agent", "Earlier reply", { channelId: 2 });
     const newest = message(2, "agent", "New reply", { channelId: 2 });
     const view = {
-      agent: { name: "Helper", avatarUrl: null }, messages: [earlier], hasEarlier: false, typingUntil: null,
+      agent: { name: "Helper", avatarUrl: null }, messages: [earlier], hasEarlier: false, typingUntil: null, activity: null,
     };
     let finishRefresh: (() => void) | undefined;
     const refresh = new Promise<Awaited<ReturnType<typeof commands.listChat>>>((resolve) => {
@@ -494,6 +498,38 @@ describe("Chat", () => {
 
     act(() => announce({ payload: { place: { channel: 2 }, until } }));
     expect(await screen.findByText("Typing")).toBeInTheDocument();
+  });
+
+  it("says under the typing dots what the agent is doing, from the chat's answer and then its events", async () => {
+    let announce: (event: { payload: ChatActivityChanged }) => void = () => {};
+    mockedEvents.chatActivity.listen.mockImplementation(async (handler) => {
+      announce = handler as typeof announce;
+      return () => {};
+    });
+    serve([]);
+    mocked.listChat.mockResolvedValue({
+      status: "ok",
+      data: {
+        agent: { name: "Helper", avatarUrl: null },
+        messages: [message(1, "user", "Hello")],
+        hasEarlier: false,
+        typingUntil: Math.floor(Date.now() / 1000) + 30,
+        activity: { doing: "reading", step: null },
+      },
+    });
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+    expect(await screen.findByText(en.chat.activity.reading)).toBeInTheDocument();
+    expect(screen.queryByText(en.chat.typing)).not.toBeInTheDocument();
+
+    const step = "Fix the sign-in form";
+    act(() => announce({ payload: { activity: { doing: "editing", step } } }));
+    expect(screen.getByText(en.chat.activityStep(en.chat.activity.editing, step))).toBeInTheDocument();
+    expect(screen.queryByText(en.chat.activity.reading)).not.toBeInTheDocument();
+
+    // Once nobody says what the agent is doing, the dots say it is typing again.
+    act(() => announce({ payload: { activity: null } }));
+    expect(screen.getByText(en.chat.typing)).toBeInTheDocument();
   });
 
   it("keeps the typing dots until the agent's reply loads, and shows the reply in their place", async () => {

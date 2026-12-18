@@ -22,6 +22,7 @@ import { TypingDots } from "@/components/typing-dots";
 import doriAvatar from "@/web/dori-avatar.png";
 import {
   events,
+  type ChatActivity,
   type ChatAgent,
   type ChatAttachment,
   type ChatMessage,
@@ -402,13 +403,43 @@ function AgentAvatar({ agent }: { agent: ChatAgent }) {
 }
 
 /**
- * The agent writing a reply: bouncing dots in a bubble beside its avatar.
+ * The agent writing a reply: bouncing dots in a bubble beside its avatar, over one line that says what the agent is
+ * doing (`activity`), with the step it is on when it named one, or that it is typing when nobody said. A line longer
+ * than the bubble's room ends in an ellipsis rather than wrapping.
  */
-export function TypingMessage({ agent, bubbleRef }: { agent: ChatAgent; bubbleRef: Ref<HTMLDivElement> }) {
+export function TypingMessage({
+  agent,
+  activity,
+  bubbleRef,
+}: {
+  agent: ChatAgent;
+  activity: ChatActivity | null;
+  bubbleRef: Ref<HTMLDivElement>;
+}) {
   const m = useMessages();
+  const line =
+    activity === null
+      ? m.chat.typing
+      : activity.step === null
+        ? m.chat.activity[activity.doing]
+        : m.chat.activityStep(m.chat.activity[activity.doing], activity.step);
   return (
     <Message sender="assistant" avatar={<AgentAvatar agent={agent} />}>
-      <ChatMessageBubble ref={bubbleRef} metadata={<ChatMessageMetadata footer={m.chat.typing} />}>
+      <ChatMessageBubble
+        ref={bubbleRef}
+        metadata={
+          <ChatMessageMetadata
+            footer={
+              // Astryx sizes the metadata to its content, which would take a line of text in one piece past the
+              // bubble's column; the grid's minmax(0, 1fr) track asks no width of its own, so the line gets at most
+              // the column's and ends in an ellipsis there.
+              <span className="grid grid-cols-1">
+                <span className="truncate">{line}</span>
+              </span>
+            }
+          />
+        }
+      >
         <span role="status" aria-label={m.chat.agentWriting(agent.name)} className="flex h-5 items-center gap-1">
           <TypingDots className="size-1.5" />
         </span>
@@ -696,6 +727,17 @@ export function useTyping(place: ChatPlace, initial: Timestamp | null | undefine
     return () => clearTimeout(timer);
   }, [until]);
   return until !== null && until > Math.max(now, Date.now() / 1000);
+}
+
+/** What the agent is doing, the same in every place: the chat's answer, then its chat-activity events. */
+export function useActivity(initial: ChatActivity | null | undefined): ChatActivity | null {
+  const [activity, setActivity] = useState<ChatActivity | null>(null);
+  useEffect(() => setActivity(initial ?? null), [initial]);
+  useEffect(() => {
+    const listening = events.chatActivity.listen((event) => setActivity(event.payload.activity));
+    return () => void listening.then((unlisten) => unlisten());
+  }, []);
+  return activity;
 }
 
 export type Size = { width: number; height: number };

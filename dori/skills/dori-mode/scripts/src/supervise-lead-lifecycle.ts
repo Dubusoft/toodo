@@ -174,6 +174,14 @@ export class LeadLifecycle {
     return heldSession(dir, hit.pid) ?? { id: hit.id, file: files.find((path) => path.endsWith(`_${hit.id}.jsonl`) || path.endsWith(`/${hit.id}.jsonl`)) };
   }
 
+  /** The session the current lead pane holds, including a session opened after launch. */
+  async sessionId(): Promise<string | undefined> {
+    const { config, run } = this.deps;
+    const cwd = (await paneRow(run, config.leadPane))?.cwd ?? config.leadCwd;
+    const { id, file } = await this.sessionFile(cwd);
+    return id === file ? /(?:^|[/\\_])([0-9a-f-]{36})\.jsonl$/i.exec(id)?.[1] : id || undefined;
+  }
+
   /**
    * True when the restart cap refuses an unread-driven restart (the push ladder). Forced
    * restarts of the last hour count (they still run past the cap). The first refusal of each hour is

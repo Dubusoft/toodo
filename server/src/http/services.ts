@@ -194,6 +194,13 @@ export class Services implements Notifier {
     this.emit(EVENT_NAMES.chatTyping, { place: at, until } satisfies B.ChatTyping);
   }
 
+  /** Dori's supervisor said what the lead agent is doing now, or `null` once it stopped: kept for the chat pages
+   * and sent to every open app. */
+  leadActivity(activity: B.ChatActivity | null): void {
+    this.chat.setActivity(activity, this.storage.now());
+    this.emit(EVENT_NAMES.chatActivity, { activity } satisfies B.ChatActivityChanged);
+  }
+
   actionChosen(chosen: B.ChatActionChosen): void {
     this.emit(EVENT_NAMES.chatActionChosen, chosen);
     this.chatChanged();
