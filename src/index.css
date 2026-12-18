@@ -60,8 +60,6 @@
  * width and the left edge that resizes it. The view layers as part of the details: a press or the
  * focus in it brings the details to the front, so the two come in front of the chat together and,
  * covering it whole, close it (`Chat` in `chat-panel.tsx`).
- * A lane alone, without a task, fills the window right of the sidebar by itself (`full` in
- * `details-sheet.tsx`).
  */
 :root {
     --sidebar-width: 16rem;
@@ -71,8 +69,9 @@
 @custom-variant details-front (&:where([data-front-panel="details"] *));
 @custom-variant lane-view-open (&:where(body:has([data-lane-panel="view"]) *));
 /*
- * A lane's panel shows in the details (a task's Work tab, or a lane alone). On a phone the details fill the screen and
- * the lane's composer sits at their bottom, so the floating chat and sticky-note buttons give way to it.
+ * A lane's panel shows (a task's Work tab in the details, or a finished lane on the Agents page). On a phone it
+ * fills the screen and the lane's composer sits at its bottom, so the floating chat and sticky-note buttons give
+ * way to it.
  */
 @custom-variant lane-panel-shown (&:where(body:has([data-lane-panel]:not([hidden])) *));
 

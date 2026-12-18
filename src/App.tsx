@@ -32,7 +32,7 @@ import { useDoriConnected } from "@/components/dori-config-panel";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { ExitOnBack } from "@/components/exit-on-back";
 import { InstallBanner } from "@/components/install-banner";
-import { laneStatus, LoneLane, showTaskThread } from "@/components/lane-view";
+import { showTaskThread } from "@/components/lane-view";
 import { NeedsAttention } from "@/components/needs-attention";
 import { usePushPromptAfterSignIn } from "@/components/notifications-panel";
 import { TaskList, loadTaskGraph, type TaskDraft, type ShownTask } from "@/components/task-list";
@@ -42,7 +42,6 @@ import { StickyNotes } from "@/components/sticky-notes";
 import { Button, IconButton } from "@/components/button";
 import type { Viewing } from "@/components/machine-tree";
 import { NewWorkspaceDialog, WorkspaceList, WorkspaceLoadError } from "@/components/workspace-list";
-import { WorkScreen } from "@/components/work-screen";
 import { commands, type ChatChannelId, type ChatMessageId, type ChatThread, type Task, type TaskId, type WorkspaceId } from "@/lib/bindings";
 import type { SupervisorLane } from "@/lib/supervisor-status";
 import { useCloseOnBack } from "@/lib/close-on-back";
@@ -79,10 +78,6 @@ import {
 
 // The review screen loads only when it is first shown.
 const Review = lazy(() => import("@/components/review").then((module) => ({ default: module.Review })));
-// A lane with no task opens in the task details' sheet, which loads with the first one shown.
-const TaskDetailsSheet = lazy(() =>
-  import("@/components/task-details").then((module) => ({ default: module.TaskDetailsSheet })),
-);
 
 /** The search field of the shown task view, unless it is folded away on a phone. */
 function searchField(): HTMLInputElement | null {
@@ -141,9 +136,9 @@ export default function App() {
   // Without Dori the chat's button opens how to set it up instead of a chat nobody answers; a
   // decision, a notification, or `?chat` still opens the chat.
   const doriConnected = useDoriConnected();
-  // The Agents page and its live screens show Dori's agents: without Dori, an old link or a phone's
-  // first screen moves to the timeline in that entry's place, so back never returns to them.
-  const agentsRoute = route.page === "agents" || route.page === "work";
+  // The Agents page shows Dori's agents: without Dori, an old link or a phone's first screen moves
+  // to the timeline in that entry's place, so back never returns to it.
+  const agentsRoute = route.page === "agents";
   useEffect(() => {
     if (doriConnected === false && agentsRoute) navigate({ page: "all", view: "timeline", task: null }, { replace: true });
   }, [doriConnected, agentsRoute]);
@@ -178,45 +173,14 @@ export default function App() {
   };
   // A clicked notification opens its task.
   useEffect(() => listenForOpenTask(showTask), []);
-  // A lane from the navigation opens its task's details with the task's work area open on the lane, or the lane
-  // alone without a task. A task clicked in the main view opens its details alone.
-  const [loneLane, setLoneLane] = useState<string | null>(null);
-  // Whether the lone lane was opened as closed, so it shows its closed conversation rather than a live lane.
-  const [loneLaneClosed, setLoneLaneClosed] = useState(false);
-  useCloseOnBack(loneLane !== null, () => setLoneLane(null));
-  const showLoneLane = (key: string, closed = false) => {
-    if ("task" in route && route.task !== null) navigate({ ...route, task: null });
-    setLoneLane(key);
-    setLoneLaneClosed(closed);
-    setMenuOpen(false);
-  };
-  // A lane's task opens where the user is, so the page and the workspace chosen stay: on the Agents page, in the
-  // workspace shown, or in the list or plan of every workspace; anywhere else on the timeline of every workspace.
-  const showLaneTask = (task: TaskId) => {
-    if (route.page === "agents" || route.page === "workspace" || (route.page === "all" && route.view !== "timeline")) {
-      openPage({ ...route, task });
-    } else {
-      showTask(task);
-    }
-  };
-  const showLane = (lane: SupervisorLane) => {
-    const closed = laneStatus(lane) === "closed";
-    if (lane.task === null) {
-      showLoneLane(lane.key, closed);
-    } else {
-      setLoneLane(null);
-      showTaskThread(lane.task as TaskId, null, lane.key, closed);
-      showLaneTask(lane.task as TaskId);
-    }
-  };
+  // A lane from the navigation shows on the Agents page beside its list, as a card there picks it, whether it is open
+  // or closed and whether it works on a task or not.
+  const showLane = (lane: SupervisorLane) => openPage({ page: "agents", lane: lane.key, task: null });
   const routeTask = "task" in route ? route.task : null;
-  // What the navigation highlights: the lane on screen, else the lane of the task whose details are open.
-  const viewedLane = loneLane ?? (route.page === "work" ? route.lane : null);
+  // What the navigation highlights: the lane the Agents page's address names, else the lane of the task whose details
+  // are open.
+  const viewedLane = route.page === "agents" ? route.lane : null;
   const viewing: Viewing | null = viewedLane !== null ? { lane: viewedLane } : routeTask !== null ? { task: routeTask } : null;
-  // A task shown closes a lone lane.
-  useEffect(() => {
-    if (routeTask !== null) setLoneLane(null);
-  }, [routeTask]);
   // The chat opens from its button, from a clicked chat notification, from a decision under Needs
   // attention, or at an address with `?chat`; the place named is shown until the chat takes it. A thread an
   // address names opens where it is shown instead (`openChatTarget`, below), which may be a task's details.
@@ -346,11 +310,10 @@ export default function App() {
   const [addingFirst, setAddingFirst] = useState(false);
   const addFirstButton = useRef<HTMLButtonElement>(null);
   const showingAll = route.page === "all";
-  const showingWork = route.page === "work";
   const selected =
     workspaces.data?.find((workspace) => workspace.id === selectedId) ?? workspaces.data?.[0];
   const showTimeline = () => openPage({ page: "all", view: "timeline", task: null });
-  const showAgents = () => openPage({ page: "agents", task: null });
+  const showAgents = () => openPage({ page: "agents", lane: null, task: null });
   // The timeline's chunk loads alongside the first requests, not after them: TaskList mounts only once they return.
   const timelineRoute = route.page === "all" && route.view === "timeline";
   useEffect(() => {
@@ -593,29 +556,28 @@ export default function App() {
           <main
             className={cn(
               "relative flex min-w-0 flex-1 flex-col print:block print:overflow-visible print:p-0",
-              // The work page fills it edge to edge, so its terminal gets the most room, and scrolls inside itself.
-              showingWork ? "overflow-hidden" : "overflow-y-auto px-4 pt-4 pb-20 md:px-8 md:pt-6",
+              // The Agents page fills it edge to edge, so the lane beside its list gets the most room, and its list and
+              // lane scroll inside themselves.
+              agentsRoute ? "overflow-hidden" : "overflow-y-auto px-4 pt-4 pb-20 md:px-8 md:pt-6",
             )}
           >
             <div className="contents print:hidden">
               <InstallBanner />
             </div>
-            <ErrorBoundary label="this view" resetKey={route.page === "workspace" ? selected?.id : route.page}>
+            {/* Another lane shown on the Agents page clears what failed there, as moving to another view does. */}
+            <ErrorBoundary
+              label="this view"
+              resetKey={route.page === "workspace" ? selected?.id : route.page === "agents" ? `agents:${route.lane}` : route.page}
+            >
               {route.page === "agents" ? (
                 <AgentStatus
+                  laneKey={route.lane}
+                  onSelectLane={(lane) => navigate({ page: "agents", lane, task: null })}
                   selectedTask={route.task}
-                  onSelectTask={(task) => navigate({ page: "agents", task })}
-                  onOpenLane={showLane}
+                  onSelectTask={(task) => navigate({ ...route, task })}
+                  onOpenTask={showTask}
                   onOpenChat={() => setChatOpen(true)}
                   onShowTimeline={showTimeline}
-                  onShowLiveScreens={() => openPage({ page: "work", lane: null })}
-                />
-              ) : route.page === "work" ? (
-                <WorkScreen
-                  laneKey={route.lane}
-                  onSelectLane={(lane) => navigate({ page: "work", lane })}
-                  onOpenTask={showTask}
-                  onShowAgents={showAgents}
                 />
               ) : reviewing ? (
                 <Suspense fallback={<p className="text-sm text-muted-foreground">{m.app.loadingReview}</p>}>
@@ -677,13 +639,6 @@ export default function App() {
                 </>
               )}
             </ErrorBoundary>
-            {loneLane !== null && (
-              <Suspense fallback={null}>
-                <TaskDetailsSheet title={m.details.sheet.laneTitle} full onClose={() => setLoneLane(null)}>
-                  <LoneLane key={loneLane} laneKey={loneLane} closed={loneLaneClosed} />
-                </TaskDetailsSheet>
-              </Suspense>
-            )}
           </main>
         </div>
         <SettingsDialog

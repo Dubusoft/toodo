@@ -12,10 +12,10 @@ describe("route", () => {
       [{ page: "workspace", workspace: 2, task: null }, "?workspace=2"],
       [{ page: "workspace", workspace: 2, task: 7 }, "?workspace=2&task=7"],
       [{ page: "review" }, "?view=review"],
-      [{ page: "agents", task: null }, "?view=agents"],
-      [{ page: "agents", task: 5 }, "?view=agents&task=5"],
-      [{ page: "work", lane: null }, "?view=work"],
-      [{ page: "work", lane: "ap-7-1" }, "?view=work&lane=ap-7-1"],
+      [{ page: "agents", lane: null, task: null }, "?view=agents"],
+      [{ page: "agents", lane: null, task: 5 }, "?view=agents&task=5"],
+      [{ page: "agents", lane: "ap-7-1", task: null }, "?view=agents&lane=ap-7-1"],
+      [{ page: "agents", lane: "ap-7-1", task: 3 }, "?view=agents&lane=ap-7-1&task=3"],
     ];
     for (const [route, search] of routes) {
       expect(routeSearch(route)).toBe(search);
@@ -32,8 +32,11 @@ describe("route", () => {
     expect(parseRoute("?view=timeline&task=4")).toEqual({ ...timeline, task: 4 });
   });
 
-  it("opens no task on the work page, and no lane for an empty one", () => {
-    expect(parseRoute("?view=work&lane=&task=3")).toEqual({ page: "work", lane: null });
+  it("opens an old live screens link on the agents page, on the lane it names", () => {
+    expect(parseRoute("?view=work&lane=ap-7-1")).toEqual({ page: "agents", lane: "ap-7-1", task: null });
+    expect(parseRoute("?view=work")).toEqual({ page: "agents", lane: null, task: null });
+    expect(parseRoute("?view=work&lane=&task=3")).toEqual({ page: "agents", lane: null, task: 3 });
+    expect(routeSearch(parseRoute("?view=work&lane=ap-7-1"))).toBe("?view=agents&lane=ap-7-1");
   });
 
   it("falls back to the timeline for parameters it does not understand", () => {
@@ -47,8 +50,8 @@ describe("useRoute", () => {
     const { result } = renderHook(() => useRoute(() => {}));
     const entries = window.history.length;
 
-    act(() => result.current[1]({ page: "work", lane: null }));
-    expect(window.location.search).toBe("?view=work");
+    act(() => result.current[1]({ page: "agents", lane: "ap-7-1", task: null }));
+    expect(window.location.search).toBe("?view=agents&lane=ap-7-1");
     expect(window.history.length).toBe(entries + 1);
 
     act(() => result.current[1]({ page: "all", view: "timeline", task: null }, { replace: true }));
