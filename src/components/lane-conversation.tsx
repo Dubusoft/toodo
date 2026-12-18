@@ -69,25 +69,45 @@ const NEAR_END_PX = 40;
 
 /**
  * `shown` with the entries of a newer window, `next`, merged in by id: an entry both hold takes its newer version in
- * place (a tool call whose output came), one only `next` holds is appended in its order, and one only `shown` holds
- * stays, as the window moved past it.
+ * place (a tool call whose output came), and one only `shown` holds stays, as the window moved past it. One only `next`
+ * holds goes where the session has it: right after the nearest entry before it in `next` that is shown, so that a
+ * message delivered between two entries already shown shows between them; one that starts `next`, with no shown entry
+ * before it, goes before the first shown entry of `next`. When `next` shares no entry with `shown`, they are appended.
  */
 function mergeEntries(
   shown: readonly LaneConversationEntry[],
   next: readonly LaneConversationEntry[],
 ): readonly LaneConversationEntry[] {
-  const places = new Map(shown.map((entry, index) => [entry.id, index]));
-  const merged = [...shown];
+  const known = new Set(shown.map((entry) => entry.id));
+  const newer = new Map(next.map((entry) => [entry.id, entry]));
+  const before = new Map<string, LaneConversationEntry[]>();
+  const after = new Map<string, LaneConversationEntry[]>();
+  let anchor: string | undefined;
+  let leading: LaneConversationEntry[] = [];
   for (const entry of next) {
-    const place = places.get(entry.id);
-    if (place === undefined) {
-      places.set(entry.id, merged.length);
-      merged.push(entry);
+    if (known.has(entry.id)) {
+      if (anchor === undefined && leading.length > 0) {
+        before.set(entry.id, leading);
+        leading = [];
+      }
+      anchor = entry.id;
+    } else if (anchor === undefined) {
+      leading.push(entry);
     } else {
-      merged[place] = entry;
+      const placed = after.get(anchor);
+      if (placed === undefined) after.set(anchor, [entry]);
+      else placed.push(entry);
     }
   }
-  return merged;
+  // `leading` is what is left when no entry of `next` is shown: it comes after everything shown.
+  return [
+    ...shown.flatMap((entry) => [
+      ...(before.get(entry.id) ?? []),
+      newer.get(entry.id) ?? entry,
+      ...(after.get(entry.id) ?? []),
+    ]),
+    ...leading,
+  ];
 }
 
 type ToolEntry = Extract<LaneConversationEntry, { kind: "tool" }>;
@@ -422,8 +442,8 @@ function LaneTodos({ entries }: { entries: readonly LaneConversationEntry[] }) {
 type Sent = {
   readonly key: number;
   readonly text: string;
-  /** How many entries showed as it was sent: the lane's copy of it comes after them. */
-  readonly after: number;
+  /** The ids of the entries that showed as it was sent: the lane's copy of it is none of them, wherever it shows. */
+  readonly seen: ReadonlySet<string>;
   /** The lane did not confirm that it took the text. */
   readonly unconfirmed: boolean;
 };
@@ -462,15 +482,14 @@ type Refusal = { readonly code: "asking" | "takeover" } | { readonly code: "fail
  * Enter or Send sends it and Shift+Enter starts a new line, though on a touch keyboard, as in the chat, Enter starts a
  * new line and only Send sends. Its text is `draft`, which its caller keeps. Nothing is sent while the text is empty or
  * longer than a lane takes (LANE_SEND_TEXT_MAX, which it says), while a send is under way, or while the server is
- * unreachable. A text the lane took leaves the input for the conversation (`onSent`, with `entries`, how many entries
- * showed as it was sent); one refused or that did not go stays in the input, with why under it.
+ * unreachable. A text the lane took leaves the input for the conversation (`onSent`); one refused or that did not go
+ * stays in the input, with why under it.
  * While the lane waits on a question or approval prompt (`asking`, or a send refused for one until the lane lists the
  * prompt answered), a hint to answer it in the Terminal tab, with a button that opens the tab (`onShowTerminal`), takes
  * the composer's place. While the owner holds the lane's terminal (`takeover`), a note says the lane takes no messages.
  */
 function Composer({
   laneKey,
-  entries,
   asking,
   takeover,
   draft,
@@ -479,13 +498,12 @@ function Composer({
   onSent,
 }: {
   laneKey: string;
-  entries: number;
   asking: boolean;
   takeover: boolean;
   draft: string;
   onDraftChange: (draft: string) => void;
   onShowTerminal: () => void;
-  onSent: (sent: Omit<Sent, "key">) => void;
+  onSent: (sent: Pick<Sent, "text" | "unconfirmed">) => void;
 }) {
   const m = useMessages();
   const t = m.details.lane.conversation;
@@ -508,7 +526,7 @@ function Composer({
     let refused: Refusal | null = null;
     try {
       const reply = await sendLaneMessage(laneKey, text);
-      if (reply.ok) onSent({ text, after: entries, unconfirmed: reply.delivery === "unconfirmed" });
+      if (reply.ok) onSent({ text, unconfirmed: reply.delivery === "unconfirmed" });
       else
         refused =
           reply.code === "asking" || reply.code === "takeover" ? { code: reply.code } : { code: "failed", reason: reply.error };
@@ -629,15 +647,15 @@ type OpenLane = {
  * the entries as it grows. Without a version, or after a failed read, it reads every
  * `LANE_CONVERSATION_WORKING_POLL_MS` while the lane works (`working`), else every `LANE_CONVERSATION_IDLE_POLL_MS`.
  * Leaving the tab aborts a held read.
- * Each window read is merged into what it showed (`mergeEntries`), so the entries the window moved past stay. While it
- * is scrolled to its end it follows new entries and that line, and stays at its end as its view shrinks; scrolled up,
- * it stays where it is.
+ * Each window read is merged into what it showed (`mergeEntries`): the entries the window moved past stay, and a new
+ * entry shows at its place in the session, even between entries already shown. While it is scrolled to its end it
+ * follows new entries and that line, and stays at its end as its view shrinks; scrolled up, it stays where it is.
  * A runner that cannot read conversations, or a read that failed, says so in place of the entries, or under the
  * entries already shown. The lane's to-do list, as its agent last showed it, stays pinned under them (`LaneTodos`).
- * A text the owner sent shows as theirs after the entries until the lane's copy of it shows among the entries that came
- * after it was sent (`isCopyOf`), and sending one reads the conversation again at once. The composer's text, `draft`,
- * is kept by the caller (`onDraftChange`), so that it outlives the tab; `asking`, `takeover`, and `onShowTerminal` are
- * the composer's (`Composer`).
+ * A text the owner sent shows as theirs after the entries until the lane's copy of it shows among the entries that were
+ * not shown as it was sent, wherever they sit (`isCopyOf`), and sending one reads the conversation again at once. The
+ * composer's text, `draft`, is kept by the caller (`onDraftChange`), so that it outlives the tab; `asking`, `takeover`,
+ * and `onShowTerminal` are the composer's (`Composer`).
  * A closed lane's conversation (`closed`) is read only, as the lane left it: it is read once, with no version to
  * follow, and again only on Retry, which shows under why a read failed, said muted rather than as an alert. Nothing in
  * it works any more (a call without a result got none, and no line says that the session works), and it has no
@@ -697,7 +715,8 @@ export function LaneConversation(props: { laneKey: string } & (OpenLane | { clos
   }
   const { entries } = shown;
   const [sent, setSent] = useState<readonly Sent[]>([]);
-  const arrived = (message: Sent) => entries.slice(message.after).some((entry) => isCopyOf(entry, message.text));
+  const arrived = (message: Sent) =>
+    entries.some((entry) => !message.seen.has(entry.id) && isCopyOf(entry, message.text));
   if (sent.some(arrived)) setSent(sent.filter((message) => !arrived(message)));
   const sentKeys = useRef(0);
   // The session works as the runner last read it, or, when the runner did not say, as the lane does; a closed lane's
@@ -742,11 +761,11 @@ export function LaneConversation(props: { laneKey: string } & (OpenLane | { clos
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  const showSent = (message: Omit<Sent, "key">) => {
+  const showSent = (message: Pick<Sent, "text" | "unconfirmed">) => {
     // It follows to the text the owner sent, as the chat does, and reads the lane's copy of it at once.
     atEnd.current = true;
     const key = ++sentKeys.current;
-    setSent((current) => [...current, { ...message, key }]);
+    setSent((current) => [...current, { ...message, key, seen: new Set(entries.map((entry) => entry.id)) }]);
     void refetch();
   };
 
@@ -822,7 +841,6 @@ export function LaneConversation(props: { laneKey: string } & (OpenLane | { clos
       {lane !== null && (
         <Composer
           laneKey={laneKey}
-          entries={entries.length}
           asking={asking}
           takeover={lane.takeover}
           draft={lane.draft}

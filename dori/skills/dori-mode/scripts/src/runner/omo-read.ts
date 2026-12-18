@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { isAbsolute, relative } from "node:path";
+import { open, readdir } from "node:fs/promises";
+import { isAbsolute, join, relative } from "node:path";
 
 import {
   LANE_CONVERSATION_MAX_ENTRIES, LANE_CONVERSATION_OUTPUT_MAX, LANE_CONVERSATION_TEXT_MAX, LANE_CONVERSATION_TITLE_MAX,
@@ -14,7 +15,9 @@ import { MAX_FRAME_BYTES } from "./protocol.ts";
  * newest window, sanitized here on the runner's host so only the user and assistant text and each tool call's name,
  * output and, when asked, one-line title ever leave it. The title is read from a few descriptive arguments only
  * (TITLE_KEYS); the assistant's thinking, every other tool call argument, and system items are dropped before anything
- * is answered.
+ * is answered. `omo thread read` leaves out the messages delivered to the session (`omo thread send`: the owner's and
+ * the lead's), so they are read from the tail of the session's JSONL file and put back at their place in the window
+ * (`withDeliveries`).
  */
 
 /** How long one `omo thread read` may take; like `omo thread send` (omo-send.ts OMO_SEND_TIMEOUT_MS). */
@@ -33,14 +36,21 @@ export const OMO_READ_MAX_BYTES = 1_048_576;
 export const CONVERSATION_MAX_BYTES = MAX_FRAME_BYTES - 64 * 1024;
 
 /**
+ * The most bytes read from the end of a session's JSONL file to find the deliveries in the window: several times
+ * OMO_READ_MAX_BYTES, since the file also holds lines omo never answers (session bookkeeping, custom entries).
+ */
+export const SESSION_TAIL_MAX_BYTES = 8 * 1_048_576;
+
+/**
  * `failed`: the ids of the tool calls a live watch saw end in an error (omo-watch.ts), whose entries say so. `titles`:
  * whether tool entries carry their call's one-line title (`toolTitle`); without it they are as they were before titles.
  * `runCwd`: where omo runs when the lane's `cwd` is gone (a closed lane's removed worktree); titles stay relative to
- * `cwd`.
+ * `cwd`. `transcript`: the tail of the session's JSONL file (`readSessionTail`), or undefined when it cannot be read;
+ * without it the window has no deliveries.
  */
 export type OmoReadInput = {
   readonly session: string; readonly cwd: string; readonly runCwd?: string; readonly failed?: ReadonlySet<string>;
-  readonly titles?: boolean;
+  readonly titles?: boolean; readonly transcript?: () => Promise<string | undefined>;
 };
 
 /** One item of `omo thread read --json`: `content` is a JSON string (a string, or an array of blocks). */
@@ -125,10 +135,11 @@ const toolCallsOf = (
 const entryBytes = (entry: LaneConversationEntry): number => Buffer.byteLength(JSON.stringify(entry), "utf8") + 1;
 
 /**
- * Sanitizes one window of omo items, oldest first, into conversation entries. User items give their text, except the
- * lane's launch prompt (`isLaneLaunchPrompt`, matched on its full text before any cut), which gives no entry; assistant
- * items their joined text blocks and one `tool` entry per tool call (its name, and its title when `titles` gives the
- * lane's cwd); each tool item's text is the output of the next unanswered call of the assistant message before it, in
+ * Sanitizes one window of omo items, oldest first, into conversation entries. User items (the delivered messages
+ * `withDeliveries` put back among them too) give their text, except the lane's launch prompt (`isLaneLaunchPrompt`,
+ * matched on its full text before any cut), which gives no entry; assistant items their joined text blocks and one
+ * `tool` entry per tool call (its name, and its title when `titles` gives the lane's cwd); each tool item's text is
+ * the output of the next unanswered call of the assistant message before it, in
  * order, so a call without one yet has output null. A tool entry whose output came is marked `failed` when its call's
  * id is in `failed`. System items, thinking blocks and tool call arguments other than the title's are dropped. An
  * entry's id hashes its item's role, raw content, and how many identical items came earlier in the window, so the same
@@ -190,6 +201,82 @@ export const sanitizeConversation = (
   return { entries: entries.slice(entries.length - kept), more: truncated || kept < entries.length, state };
 };
 
+/** The roles of the session file's messages as `omo thread read` names them. */
+const ITEM_ROLES: Readonly<Record<string, string>> = { user: "user", assistant: "assistant", toolResult: "tool" };
+
+/** The `From <workspace> / <project>` line omo puts before a delivered message's text. */
+const DELIVERY_HEADER = /^From [^\n]+ \/ [^\n]+$/;
+
+/** A delivered message's text: its `display_text` without the sender header line, or undefined when it has none. */
+const deliveryText = (details: Obj | undefined): string | undefined => {
+  const shown = details?.display_text;
+  if (typeof shown !== "string") return undefined;
+  const at = shown.indexOf("\n");
+  const first = at < 0 ? shown : shown.slice(0, at);
+  return DELIVERY_HEADER.test(first) ? (at < 0 ? "" : shown.slice(at + 1)) : shown;
+};
+
+/**
+ * The window `items` with the messages delivered to the session (`session_control_delivery` entries of its JSONL file,
+ * whose tail is `transcript`) put back as `user` items, each right after the item it follows in the file. The file's
+ * messages (user, assistant and toolResult lines, their `content` as JSON) are matched to the window's items to find
+ * where the window sits; the newest place that matches wins, since the file may have grown since the read. A delivery
+ * after the window's last item is kept, one before its first item is left out. When the window cannot be placed in
+ * the file the window is answered as it is.
+ */
+export const withDeliveries = (items: readonly OmoItem[], transcript: string): readonly OmoItem[] => {
+  if (items.length === 0) return items;
+  /** The file's messages as `role\0content` keys, and the deliveries after each one (index -1: before the first). */
+  const keys: string[] = [];
+  const after = new Map<number, OmoItem[]>();
+  for (const line of transcript.split("\n")) {
+    if (line.trim() === "") continue;
+    let entry: Obj | undefined;
+    try { entry = record(JSON.parse(line)); } catch { continue; }
+    if (entry?.type === "message") {
+      const message = record(entry.message);
+      const role = typeof message?.role === "string" ? ITEM_ROLES[message.role] : undefined;
+      if (role !== undefined && message?.content !== undefined) keys.push(`${role}\0${JSON.stringify(message.content)}`);
+    } else if (entry?.type === "custom_message" && entry.customType === "session_control_delivery") {
+      const text = deliveryText(record(entry.details));
+      if (text === undefined) continue;
+      const at = keys.length - 1;
+      after.set(at, [...(after.get(at) ?? []), { role: "user", content: JSON.stringify(text) }]);
+    }
+  }
+  const window = items.map((item) => `${item.role}\0${item.content}`);
+  let start = -1;
+  for (let s = keys.length - window.length; s >= 0 && start < 0; s -= 1) {
+    if (window.every((key, i) => keys[s + i] === key)) start = s;
+  }
+  if (start < 0) return items;
+  return items.flatMap((item, i) => [item, ...(after.get(start + i) ?? [])]);
+};
+
+/**
+ * The tail of omo session `session`'s JSONL file in session directory `dir` (`<timestamp>_<session>.jsonl`): its last
+ * SESSION_TAIL_MAX_BYTES, from the first whole line. Undefined when the file is missing or cannot be read.
+ */
+export const readSessionTail = async (dir: string, session: string): Promise<string | undefined> => {
+  try {
+    const name = (await readdir(dir)).find((n) => n.endsWith(`_${session}.jsonl`));
+    if (name === undefined) return undefined;
+    const file = await open(join(dir, name), "r");
+    try {
+      const size = (await file.stat()).size;
+      const from = Math.max(0, size - SESSION_TAIL_MAX_BYTES);
+      const buffer = Buffer.alloc(size - from);
+      const { bytesRead } = await file.read(buffer, 0, buffer.length, from);
+      const text = buffer.subarray(0, bytesRead).toString("utf8");
+      return from === 0 ? text : text.slice(text.indexOf("\n") + 1);
+    } finally {
+      await file.close();
+    }
+  } catch {
+    return undefined;
+  }
+};
+
 /** One read's ok answer, or why it failed (`scoped` when omo did not find the thread in the caller's workspace). */
 type Read = { readonly answer: Obj } | { readonly error: string; readonly scoped?: true };
 
@@ -221,9 +308,10 @@ const once = async (run: Runner, input: OmoReadInput, allScope: boolean): Promis
 /**
  * Reads omo session `session` with `omo thread read --limit --max-bytes --json` in the lane's `cwd` (omo resolves
  * threads in the caller's workspace), retrying once with `--all-scope` when omo finds no such thread there
- * (`not_found`) or finds it outside that workspace (`scope_denied`), and sanitizes the window (`sanitizeConversation`,
- * marking the calls in `failed`). Throws an error saying why on a missing binary, a non-zero exit, a timeout,
- * unparsable output, or an omo error.
+ * (`not_found`) or finds it outside that workspace (`scope_denied`), puts the delivered messages of `transcript` back
+ * into the window (`withDeliveries`; a missing or unreadable transcript only leaves them out), and sanitizes it
+ * (`sanitizeConversation`, marking the calls in `failed`). Throws an error saying why on a missing binary, a non-zero
+ * exit, a timeout, unparsable output, or an omo error.
  */
 export const omoThreadRead = async (run: Runner, input: OmoReadInput): Promise<LaneConversation> => {
   let read = await once(run, input, false);
@@ -233,8 +321,10 @@ export const omoThreadRead = async (run: Runner, input: OmoReadInput): Promise<L
     const i = record(item);
     return i && typeof i.role === "string" && typeof i.content === "string" ? [{ role: i.role, content: i.content }] : [];
   });
+  const transcript = await input.transcript?.().catch(() => undefined);
   return sanitizeConversation(
-    items, read.answer.truncated === true, typeof read.answer.state === "string" ? read.answer.state : null, input.failed,
+    transcript === undefined ? items : withDeliveries(items, transcript), read.answer.truncated === true,
+    typeof read.answer.state === "string" ? read.answer.state : null, input.failed,
     input.titles === true ? { cwd: input.cwd } : undefined,
   );
 };

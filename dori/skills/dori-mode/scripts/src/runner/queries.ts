@@ -14,11 +14,11 @@ import type { Clock, Runner } from "../run.ts";
 import { hcPaneAbsent } from "../runtime/hc.ts";
 import { type ObserveSpawn, plainRow, readStyled, spawnObserve } from "../runtime/hc-paint.ts";
 import { sessionRuntime } from "../runtime/index.ts";
-import { findSessionFile, procTable, resolveSession } from "../session-id.ts";
+import { findSessionFile, procTable, resolveSession, sessionDirOf } from "../session-id.ts";
 import { checkDone, type SignalIo } from "../signals.ts";
 import { gitTools, toolVersions } from "../tool-versions.ts";
 import { gitFacts } from "./lane-git.ts";
-import { omoThreadRead } from "./omo-read.ts";
+import { omoThreadRead, readSessionTail } from "./omo-read.ts";
 import type { OmoWatch } from "./omo-watch.ts";
 import { checkQuery, type RunnerPolicy } from "./policy.ts";
 import type {
@@ -65,6 +65,8 @@ export type QueryDeps = {
   readonly signalIo?: Omit<SignalIo, "cwd">;
   /** The agent session directory a `session` inspection reads when the query names none. */
   readonly sessionsDir?: string;
+  /** Reads the tail of a session's JSONL file for `q.lane.conversation` (default omo-read.ts `readSessionTail`). */
+  readonly readSession?: typeof readSessionTail;
   /** The guard thresholds runner-config.json sets (policy.ts `guard`), reported by `q.machine.observe`. */
   readonly guard?: RunnerPolicy["guard"];
   /** The agent profiles the runner's policy can start, reported by `q.machine.observe` (review placement reads `review`). */
@@ -189,7 +191,8 @@ export const SESSION_RESOLUTION_TIMEOUT_MS = 5_000;
 
 /**
  * `q.lane.conversation`: lane `key`'s own omo session, resolved from its pane and cwd as `lane.send` resolves it
- * (runner/lanes.ts `send`), read and sanitized with omo-read.ts `omoThreadRead`. A closed lane (no record, no pane, or
+ * (runner/lanes.ts `send`), read and sanitized with omo-read.ts `omoThreadRead`, with the delivered messages read from
+ * the session's JSONL file (`readSession`, in its session directory: session-id.ts `sessionDirOf`). A closed lane (no record, no pane, or
  * no omo running in its pane) is read from its session file on disk (session-id.ts `findSessionFile`): in the sessions
  * directory, else in the `sessions-archive` beside it that the cleanup sweep moves old sessions to (cleanup.ts). omo
  * reads it in the lane's cwd when that still exists and else in the home directory, and the answer comes at once: a
@@ -197,13 +200,15 @@ export const SESSION_RESOLUTION_TIMEOUT_MS = 5_000;
  * failed read throws an error saying so.
  */
 export const queryLaneConversation = async (
-  deps: Pick<QueryDeps, "run" | "lane" | "sessionsDir" | "omoWatch" | "exists">, body: Body<"q.lane.conversation">,
+  deps: Pick<QueryDeps, "run" | "lane" | "sessionsDir" | "omoWatch" | "exists" | "readSession">,
+  body: Body<"q.lane.conversation">,
 ): Promise<QueryResults["q.lane.conversation"]> => {
   if (!LANE_KEY.test(body.key)) throw new Error(`RUNNER_LANE_KEY_INVALID ${JSON.stringify(body.key)}`);
   const record = deps.lane(body.key);
   const cwd = record?.cwd ?? "";
   const sessionsDir = deps.sessionsDir ?? defaultSessionsDir();
   const resolveRun: Runner = (argv, opts) => deps.run(argv, { ...opts, timeoutMs: opts?.timeoutMs ?? SESSION_RESOLUTION_TIMEOUT_MS });
+  const readSession = deps.readSession ?? readSessionTail;
   const hit = record?.pane ? await resolveSession(record.pane, cwd, await procTable(resolveRun), { run: resolveRun, sessionsDir }) : undefined;
   const titles = body.toolTitle === true ? { titles: true } : {};
   if (!hit?.id) {
@@ -214,7 +219,9 @@ export const queryLaneConversation = async (
         !record ? "is not a lane this runner holds" : !record.pane ? "has no pane" : "runs no omo session in its pane"}`);
     }
     const runCwd = cwd !== "" && (deps.exists ?? existsSync)(cwd) ? cwd : homedir();
-    return omoThreadRead(deps.run, { session: closed.id, cwd, runCwd, ...titles });
+    return omoThreadRead(deps.run, {
+      session: closed.id, cwd, runCwd, ...titles, transcript: () => readSession(dirname(closed.file), closed.id),
+    });
   }
   // Only a supervisor that streams sends `after`, and only it accepts `version` and `live` in the answer: an older
   // one refuses keys it does not know. Take the cursor before reading so a change during the read still wakes the
@@ -225,6 +232,7 @@ export const queryLaneConversation = async (
   const failed = body.toolStatus === true ? snapshot?.failed : undefined;
   const conversation = await omoThreadRead(deps.run, {
     session: hit.id, cwd, ...(failed ? { failed } : {}), ...titles,
+    transcript: () => readSession(sessionDirOf(hit, sessionsDir, cwd), hit.id),
   });
   if (!snapshot) return conversation;
   return { ...conversation, version: snapshot.version, ...(snapshot.live !== undefined ? { live: snapshot.live } : {}) };
