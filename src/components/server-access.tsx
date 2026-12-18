@@ -111,11 +111,12 @@ function SignedOut() {
   );
 }
 
+/** The screen of a directly opened server that has not answered yet, with the relay's spinner. */
 function Checking() {
   const m = useMessages();
   return (
     <AccessCard title={m.settings.serverAccess.title}>
-      <p role="status" className="text-sm text-muted-foreground">{m.settings.setup.checking}</p>
+      <Progress>{m.settings.setup.checking}</Progress>
     </AccessCard>
   );
 }
@@ -392,7 +393,7 @@ function SignIn() {
         </div>
       )}
       {directHost === undefined ? (
-        <p role="status" className="text-sm text-muted-foreground">{m.settings.setup.checking}</p>
+        <Progress>{m.settings.setup.checking}</Progress>
       ) : folded ? (
         <details
           className="text-sm"
