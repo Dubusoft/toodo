@@ -165,6 +165,60 @@ function interleave(entries: readonly LaneConversationEntry[], messages: readonl
 type ToolEntry = Extract<LaneConversationEntry, { kind: "tool" }>;
 
 /**
+ * A member of a run of calls of one tool (`groupCalls`), at `index` among the entries: a call, or how long the agent
+ * thought between two of them.
+ */
+type GroupMember = {
+  readonly entry: ToolEntry | Extract<LaneConversationEntry, { kind: "thinking" }>;
+  readonly index: number;
+};
+
+/** What the conversation lists once consecutive calls of one tool are grouped: an item, or such a run (`ToolGroup`). */
+type Row = Item | { readonly kind: "group"; readonly members: readonly GroupMember[] };
+
+/**
+ * `items` with each run of consecutive calls of one tool as one row (`ToolGroup`): a run starts and ends with a call
+ * and holds at least two calls, all of the same tool, and nothing else than them and how long the agent thought
+ * between two of them. Any other item, such as a message or a call of another tool, ends it, and a call of no such run
+ * stays an item of its own.
+ */
+function groupCalls(items: readonly Item[]): Row[] {
+  const rows: Row[] = [];
+  // The run being gathered: the calls of `tool` so far, with how long the agent thought between them; and how long it
+  // thought after the last of them, which joins the run only once another call of the tool follows.
+  let tool: string | undefined;
+  let run: GroupMember[] = [];
+  let after: GroupMember[] = [];
+  // Ends the run: two calls or more make a group, and a lone call stays an item of its own, as does what follows it.
+  const end = () => {
+    if (run.length > 1) rows.push({ kind: "group", members: run });
+    else rows.push(...run.map((member) => ({ kind: "entry" as const, ...member })));
+    rows.push(...after.map((member) => ({ kind: "entry" as const, ...member })));
+    tool = undefined;
+    run = [];
+    after = [];
+  };
+  for (const item of items) {
+    if (item.kind === "entry" && item.entry.kind === "tool" && item.entry.name === tool) {
+      run.push(...after, { entry: item.entry, index: item.index });
+      after = [];
+    } else if (item.kind === "entry" && item.entry.kind === "thinking" && tool !== undefined) {
+      after.push({ entry: item.entry, index: item.index });
+    } else {
+      end();
+      if (item.kind === "entry" && item.entry.kind === "tool") {
+        tool = item.entry.name;
+        run = [{ entry: item.entry, index: item.index }];
+      } else {
+        rows.push(item);
+      }
+    }
+  }
+  end();
+  return rows;
+}
+
+/**
  * What became of a tool call: its result came (`done`), or came as an error (`failed`); or it has none, and the session
  * still works on it (`running`) or has left it (`no-result`, as when the session was interrupted).
  */
@@ -211,7 +265,8 @@ const toolHeader = "-mx-2 flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1
  * fixed height, the same on a phone, with a scroll of its own that keeps the newest line in view as it comes; scrolled
  * up by the owner, the box stays where they put it until they scroll back to its end. Once the call ended, an opened
  * call's output runs at its full length, wrapped, in the conversation's own scroll; the runner caps a long one and
- * marks it cut. It is memoized like `Entry`, and the conversation decides its status.
+ * marks it cut. It is memoized like `Entry`, and the conversation decides its status. A call of a group of calls
+ * (`ToolGroup`) shows indented under the group's name (`nested`), as its output shows under its own name.
  */
 const ToolCall = memo(function ToolCall({
   name,
@@ -220,6 +275,7 @@ const ToolCall = memo(function ToolCall({
   progress,
   truncated,
   status,
+  nested,
 }: {
   name: string;
   title: string | undefined;
@@ -227,6 +283,7 @@ const ToolCall = memo(function ToolCall({
   progress: string | undefined;
   truncated: boolean;
   status: ToolStatus;
+  nested?: boolean;
 }) {
   const t = useMessages().details.lane.conversation;
   // The owner's choice once they opened (`true`) or closed the call; until then it is open while the call runs.
@@ -288,9 +345,10 @@ const ToolCall = memo(function ToolCall({
   );
   // A failed call's row and output take the destructive tint, so that it stands out among the quiet calls.
   const failed = status === "failed";
-  // Ghost bubbles the message column wide line the agent's text and its tool calls up with the column's text.
+  // Ghost bubbles the message column wide line the agent's text and its tool calls up with the column's text; a call of
+  // a group starts under the group's name, past its icon.
   return (
-    <ChatMessage sender="assistant">
+    <ChatMessage sender="assistant" className={nested ? "ms-5" : undefined}>
       <ChatMessageBubble variant="ghost" width="100%">
         {foldable ? (
           <details
@@ -342,6 +400,122 @@ const ToolCall = memo(function ToolCall({
     </ChatMessage>
   );
 });
+
+/**
+ * A run of consecutive calls of one tool (`groupCalls`) as one row that folds them, laid out as a call's row
+ * (`ToolCall`): an icon, the tool's name, how many calls it made, and the newest call's title as the row's main text,
+ * cut to one line. Its icon says that a call runs, else that one failed, else that the calls are done, or that none
+ * got a result; at its end it counts the calls that failed, else says that a call runs or that none got a result,
+ * and a group whose calls are done says so only to a screen reader, as a call does. A group with a failed call takes
+ * the destructive tint. It is folded at first, and still shows the calls that failed or run, so that a failure and a
+ * running call's output show at a glance; unfolded, it shows every call, and how long the agent thought between
+ * them, in order. Each shows as it does on its own, indented under the group's name, as a message of its own beside
+ * the group's row rather than inside it. `awaited` says whether the session still works on the call at an index,
+ * should it have no result (`toolStatus`). Keyed by its first call, a group stays folded or unfolded as further calls
+ * join it.
+ */
+function ToolGroup({ members, awaited }: { members: readonly GroupMember[]; awaited: (index: number) => boolean }) {
+  const t = useMessages().details.lane.conversation;
+  const [open, setOpen] = useState(false);
+  const membersId = useId();
+  const calls = members.flatMap(({ entry, index }) =>
+    entry.kind === "tool" ? [{ entry, status: toolStatus(entry, awaited(index)) }] : [],
+  );
+  // The calls are all of one tool, and the newest ends the run (`groupCalls`): its title is the row's.
+  const { name, title } = calls[calls.length - 1].entry;
+  const failed = calls.filter((call) => call.status === "failed").length;
+  const status: ToolStatus = calls.some((call) => call.status === "running")
+    ? "running"
+    : failed > 0
+      ? "failed"
+      : calls.every((call) => call.status === "no-result")
+        ? "no-result"
+        : "done";
+  const { icon: Icon, tone } = toolLooks[status];
+  // How many calls failed, while any did, else what became of the calls, as a call's row says it.
+  const outcome =
+    failed > 0
+      ? t.toolCallsFailed(failed)
+      : { running: t.toolRunning, done: t.toolDone, failed: t.toolFailed, "no-result": t.toolNoResult }[status];
+  return (
+    <>
+      <ChatMessage sender="assistant">
+        <ChatMessageBubble variant="ghost" width="100%">
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={membersId}
+            onClick={() => setOpen(!open)}
+            className={cn(
+              toolHeader,
+              // A button is only as wide as its content: as wide as the column, with its padding outside that width,
+              // it reaches past the column's edges as a call's row does.
+              "box-content w-full cursor-pointer text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+              failed > 0 ? "bg-destructive/10 hover:bg-destructive/15" : "hover:bg-muted",
+            )}
+          >
+            <Icon aria-hidden className={cn("size-3.5 shrink-0", tone, status === "running" && "motion-safe:animate-spin")} />
+            <span className="sr-only">{t.tool} </span>
+            {/* The name and the title share the room as a call's do (`ToolCall`), with the count between them. */}
+            <span
+              className={cn(
+                "grid min-w-0 items-center gap-1.5",
+                title
+                  ? "grid-cols-[minmax(0,max-content)_max-content_minmax(0,max-content)]"
+                  : "grid-cols-[minmax(0,max-content)_max-content]",
+              )}
+            >
+              <span title={name} className="min-w-0 truncate font-mono">
+                {name}
+              </span>{" "}
+              <span className="tabular-nums">{t.toolCalls(calls.length)}</span>
+              {title && (
+                <>
+                  {" "}
+                  <span title={title} className="min-w-0 truncate">
+                    {title}
+                  </span>
+                </>
+              )}
+            </span>
+            <ChevronRight
+              aria-hidden
+              className={cn("size-3 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}
+            />{" "}
+            {/* A group whose calls are done stays quiet, as such a call does: only a screen reader says so. */}
+            <span
+              className={status === "done" ? "sr-only" : cn("ms-auto shrink-0", failed > 0 ? "text-destructive" : tone)}
+            >
+              {outcome}
+            </span>
+          </button>
+        </ChatMessageBubble>
+      </ChatMessage>
+      {/* The calls show as messages of their own, laid out in the list beside the group's row rather than in a box. */}
+      <div id={membersId} className="contents">
+        {members.map(({ entry, index }) => {
+          if (entry.kind === "thinking") return open && <Thought key={entry.id} ms={entry.ms} nested />;
+          const callStatus = toolStatus(entry, awaited(index));
+          // Folded, the group still shows a call that failed or runs.
+          return (
+            (open || callStatus === "failed" || callStatus === "running") && (
+              <ToolCall
+                key={entry.id}
+                name={entry.name}
+                title={entry.title}
+                output={entry.output}
+                progress={entry.progress}
+                truncated={entry.truncated === true}
+                status={callStatus}
+                nested
+              />
+            )
+          );
+        })}
+      </div>
+    </>
+  );
+}
 
 /**
  * One message of the conversation: the owner's, in a bubble, or its agent's text, across the column without one. The
@@ -408,21 +582,24 @@ function LiveMessage({ text }: { text: string }) {
 /**
  * A muted line of small text after `icon` that says something of the lane's agent and is no message or call of its
  * own. It is laid out as a tool call's row is, in a ghost bubble the message column wide, so that its icon lines up
- * with those of the calls. `role` is that of a line that says what happens now.
+ * with those of the calls. `role` is that of a line that says what happens now. In a group of calls (`ToolGroup`),
+ * it shows indented under the group's name as the group's calls do (`nested`).
  */
 function MutedLine({
   icon: Icon,
   iconClassName,
   role,
+  nested,
   children,
 }: {
   icon: LucideIcon;
   iconClassName?: string;
   role?: "status" | "timer";
+  nested?: boolean;
   children: ReactNode;
 }) {
   return (
-    <ChatMessage sender="assistant">
+    <ChatMessage sender="assistant" className={nested ? "ms-5" : undefined}>
       <ChatMessageBubble variant="ghost" width="100%">
         <p role={role} className={toolHeader}>
           <Icon aria-hidden className={cn("size-3.5 shrink-0", iconClassName)} />
@@ -458,11 +635,16 @@ export function thinkingDuration(ms: number): string {
 
 /**
  * How long the lane's agent thought before a message of its, `ms`, as the terminal says it: a muted line rather than a
- * message, as it holds nothing of what the agent thought, which the runner never sends.
+ * message, as it holds nothing of what the agent thought, which the runner never sends. Between two calls of a group
+ * (`ToolGroup`), it shows indented as they do (`nested`).
  */
-function Thought({ ms }: { ms: number }) {
+function Thought({ ms, nested }: { ms: number; nested?: boolean }) {
   const t = useMessages().details.lane.conversation;
-  return <MutedLine icon={Brain}>{t.thought(thinkingDuration(ms))}</MutedLine>;
+  return (
+    <MutedLine icon={Brain} nested={nested}>
+      {t.thought(thinkingDuration(ms))}
+    </MutedLine>
+  );
 }
 
 /**
@@ -1071,6 +1253,9 @@ type OpenLane = {
  * (`thinking`), a line after the entries counts how long it has thought so far (`ThinkingLine`). While the session
  * works and nothing else on screen says so (no call runs, no message is being written, its agent is not said to think,
  * and no prompt waits on the owner), a line after the entries says that it works, as the terminal does.
+ * Consecutive calls of one tool show as one row that names the tool and counts the calls, folded at first; unfolded,
+ * it shows each call and how long its agent thought between them, and folded, still the calls that failed or run
+ * (`ToolGroup`).
  * Mounted only while its tab shows, it reads the conversation while the page shows (`document.visibilityState`). While
  * the runner watches the session, a window carries its `version`, and the next read asks for what comes after it at
  * once: the runner holds that read until the conversation changes, and the message being written (`live`) shows after
@@ -1187,6 +1372,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
   const chat = useChat(place);
   const messages = useMemo(() => (chat.data === undefined ? [] : interactions(chatMessages(chat.data))), [chat.data]);
   const items = useMemo(() => interleave(entries, messages), [entries, messages]);
+  const rows = useMemo(() => groupCalls(items), [items]);
   // A new object each render would renew the i18n context, and every message under it would render again.
   const i18nOverrides = useMemo(() => ({ [locale]: m.chat.astryx }), [locale, m]);
 
@@ -1247,19 +1433,23 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
 
   // A closed lane's conversation only looks back: that it could not be read is no alarm.
   const alarming = !closed && problem !== null && !unsupported;
-  // One item of the list: a thread's message as the chat shows it, or an entry of the lane's session.
-  const renderItem = (item: Item) => {
-    if (item.kind === "message") {
+  // One row of the list: a thread's message as the chat shows it, an entry of the lane's session, or a run of calls of
+  // one tool, keyed by its first call so that it stays folded or unfolded as further calls join it.
+  const renderRow = (row: Row) => {
+    if (row.kind === "group") {
+      return <ToolGroup key={row.members[0].entry.id} members={row.members} awaited={awaited} />;
+    }
+    if (row.kind === "message") {
       return (
         <ConversationMessage
-          key={`message:${item.message.id}`}
-          message={item.message}
+          key={`message:${row.message.id}`}
+          message={row.message}
           agent={null}
           highlighted={false}
         />
       );
     }
-    const { entry, index } = item;
+    const { entry, index } = row;
     if (entry.kind === "thinking") return <Thought key={entry.id} ms={entry.ms} />;
     return entry.kind === "tool" ? (
       <ToolCall
@@ -1300,7 +1490,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
             {/* The thread's messages take the chat's words for the parts Astryx draws, as in the chat. */}
             <InternationalizationProvider locale={locale} overrides={i18nOverrides}>
               <ChatMessageList density="compact">
-                {items.map(renderItem)}
+                {rows.map(renderRow)}
                 {sent.map((message) => (
                   <SentMessage key={message.key} text={message.text} unconfirmed={message.unconfirmed} />
                 ))}
