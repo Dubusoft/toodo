@@ -650,6 +650,24 @@ test("a PR signal re-reads only that PR, emits what the full poll would, and lea
   expect(f.events).toEqual([]);
 });
 
+test("a refresh logs one service-log line per re-read PR, changed or not, without emitting an event for it", async () => {
+  const f = await fixture();
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  try {
+    const lines = (): readonly string[] => log.mock.calls.map(([line]) => String(line)).filter((line) => line.startsWith("GITHUB_REFRESH "));
+    await f.github.refresh(f.deps, f.emit, [signal({ number: 7 })]);
+    expect(f.events).toEqual([]);
+    expect(lines()).toEqual(["GITHUB_REFRESH acme/app#7 unchanged"]);
+
+    f.responses.set("repos/acme/app/commits/abc/check-runs?per_page=100", ok({ check_runs: [{ id: 4, status: "completed", conclusion: "success" }] }, '"passed"'));
+    await f.github.refresh(f.deps, f.emit, [signal({ number: 7 })]);
+    expect(kinds(f.events)).toEqual(["acme/app#7 checks_green"]);
+    expect(lines()).toEqual(["GITHUB_REFRESH acme/app#7 unchanged", "GITHUB_REFRESH acme/app#7 changed events=1"]);
+  } finally {
+    log.mockRestore();
+  }
+});
+
 test("a check signal with only a head commit finds the open PR at that commit; a push finds it by branch", async () => {
   const f = await fixture();
   f.responses.set("repos/acme/app/commits/abc/check-runs?per_page=100", ok({ check_runs: [{ id: 4, status: "completed", conclusion: "failure" }] }, '"failed"'));

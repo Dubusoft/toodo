@@ -443,7 +443,8 @@ export class GitHubEvents {
    * inspects a changed PR, so the same events come out with the same ids. An issue signal naming no known PR re-reads
    * the repo's issue list. A signal is only a hint of what changed: everything emitted is what GitHub answers now, so
    * a forged signal costs a few reads. Untargeted repos and repos without a baseline are ignored; a failing repo is
-   * reported as the full poll reports it and leaves the others alone. The poll time is not advanced.
+   * reported as the full poll reports it and leaves the others alone. The poll time is not advanced. Each re-read PR
+   * is logged with its result, changed or not.
    */
   async refresh(deps: FlowDeps, emit: Emit, signals: readonly GitHubSignal[], targets?: GitHubTargets): Promise<void> {
     const byRepo = new Map<string, GitHubSignal[]>();
@@ -472,7 +473,12 @@ export class GitHubEvents {
       const refreshed: Record<string, Pull> = {};
       try {
         const scan = await scanOf(api, repo, old, lanes, emit);
-        await mapLimit([...numbers], PULL_CONCURRENCY, async (number) => { refreshed[number] = await inspectPull(scan, number); });
+        await mapLimit([...numbers], PULL_CONCURRENCY, async (number) => {
+          let count = 0;
+          const counted = { ...scan, emit: (id: string, line: string) => { scan.emit(id, line); count += 1; } };
+          refreshed[number] = await inspectPull(counted, number);
+          console.log(count === 0 ? `GITHUB_REFRESH ${repo}#${number} unchanged` : `GITHUB_REFRESH ${repo}#${number} changed events=${count}`);
+        });
         const issues = issueList ? await this.issues(api, repo, old.issues, deps.config.githubIssueAuthors, emit) : old.issues;
         const pulls = { ...old.pulls, ...refreshed };
         const cache = retainHistory(pulls, api.cache, deps.clock.now());
