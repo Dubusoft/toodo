@@ -472,7 +472,7 @@ export function Chat({
           onTargetShown={onTargetShown}
         />
       )}
-      <div className={cn("fixed bottom-4 right-4 z-40 print:hidden", open && "max-md:hidden")}>
+      <div className={cn("fixed bottom-4 right-4 z-40 print:hidden max-md:lane-panel-shown:hidden", open && "max-md:hidden")}>
         <button
           ref={button}
           type="button"
