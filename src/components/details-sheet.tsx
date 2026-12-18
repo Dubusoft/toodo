@@ -20,11 +20,10 @@ export const detailsSheet = "[data-details-sheet]";
  * the focus; a later pointer press in the sheet or a focus moved into it brings the sheet to the
  * front, and one inside the chat brings the chat back. On a phone opening a task closes the
  * chat, so the two never meet there. On desktop widths dragging its left edge resizes it leftward.
- * The task's open lane shows with it until it closes (`TaskWithLane` in `lane-view.tsx`): from `lg` up in a
- * full view of its own left of the sheet, layered with it, while the sheet docks against the
- * window's right edge at full height (`lane-view-open` in `src/index.css`); below `lg` in a Lane
- * tab beside the Task tab in the sheet. The same place holds the task's reports and decisions, its chat thread, also
- * when the task has no lane or is done.
+ * The task's work, its lane or else its chat thread, shows with it once asked for with Open work (`TaskWithLane` in
+ * `lane-view.tsx`): from `lg` up in a full view of its own left of the sheet, layered with it, while the sheet docks
+ * against the window's right edge at full height (`lane-view-open` in `src/index.css`); below `lg` in a Work tab
+ * beside the Task tab in the sheet. Opening a task shows its details alone.
  * `full` makes the sheet itself such a view from `lg` up, as a lane alone without a task shows:
  * it fills the window from the sidebar's edge to the right edge, top to bottom, and is not resized.
  *
@@ -141,7 +140,7 @@ export function DetailsSheet({
       </div>
       {banner}
       {/* The bottom padding lets the end scroll clear of the chat button floating over this corner. While a lane's
-          panel shows in it (a task's Lane tab, or a lane alone), the list is a column that does not scroll: the lane
+          panel shows in it (a task's Work tab, or a lane alone), the list is a column that does not scroll: the lane
           fills it and only its terminal scrolls. On a phone it then reaches the bottom, as the floating buttons give
           way to it (`lane-panel-shown` in `src/index.css`). */}
       <ul
