@@ -190,9 +190,11 @@ const toolLooks: Record<ToolStatus, { readonly icon: LucideIcon; readonly tone: 
   "no-result": { icon: CircleDashed, tone: toneText.neutral },
 };
 
-// A tool call's card on the message column, and the row that heads it; lines inside it take the colour of its edge.
-const toolCard = "min-w-0 rounded-md border bg-card";
-const toolHeader = "flex min-w-0 items-center gap-1.5 px-2 py-1 text-xs";
+// A tool call on the message column, and the row that heads it. Unlike the lane's and the owner's words, which show in
+// bubbles in the text's own colour, a call is a muted line of small text on a rule down its left edge, so that a run
+// of calls reads as one strip of work beside the conversation; its output unfolds under it in a box of its own.
+const toolCard = "min-w-0 border-s-2";
+const toolHeader = "flex min-w-0 items-center gap-1.5 px-2 py-1 text-xs text-muted-foreground";
 
 /**
  * One tool call of the lane's agent as a card: a header with its status's icon, the tool's name, the call's one line
@@ -280,8 +282,8 @@ const ToolCall = memo(function ToolCall({
       <span className={cn("ms-auto shrink-0", tone)}>{statusName}</span>
     </>
   );
-  const edge = status === "failed" && "border-destructive/40";
-  // Ghost bubbles the message column wide line the agent's text and its tool calls up with the column's text.
+  const edge = status === "failed" && "border-destructive/60";
+  // A ghost bubble the message column wide lines the call up with the bubbles' edges and leaves it the whole width.
   return (
     <ChatMessage sender="assistant">
       <ChatMessageBubble variant="ghost" width="100%">
@@ -297,7 +299,7 @@ const ToolCall = memo(function ToolCall({
             <summary
               className={cn(
                 toolHeader,
-                "cursor-pointer list-none rounded-md group-open:rounded-b-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden",
+                "cursor-pointer list-none rounded-e-md hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden",
               )}
               // A click opens or closes the card through `open` rather than by itself, so that the two never disagree.
               onClick={(event) => {
@@ -316,17 +318,14 @@ const ToolCall = memo(function ToolCall({
                 following.current = element.scrollHeight - element.scrollTop - element.clientHeight < NEAR_END_PX;
               }}
               className={cn(
-                "border-t bg-muted px-2 py-1.5 font-mono text-xs whitespace-pre-wrap wrap-anywhere last:rounded-b-md",
+                "ms-2 rounded-md bg-muted px-2 py-1.5 font-mono text-xs whitespace-pre-wrap wrap-anywhere",
                 // A running call's output scrolls in its own box rather than growing the conversation.
                 running && "max-h-48 overflow-y-auto",
-                edge,
               )}
             >
               {body}
             </pre>
-            {truncated && (
-              <p className={cn("border-t px-2 py-1 text-xs text-muted-foreground", edge)}>{t.outputTruncated}</p>
-            )}
+            {truncated && <p className="ms-2 px-2 py-1 text-xs text-muted-foreground">{t.outputTruncated}</p>}
           </details>
         ) : (
           <p className={cn(toolCard, toolHeader, edge)}>{header}</p>
@@ -337,8 +336,9 @@ const ToolCall = memo(function ToolCall({
 });
 
 /**
- * One message of the conversation: one the lane received, or its agent's text. It is memoized, so a read that left the
- * message as it was neither renders it nor parses its Markdown again.
+ * One message of the conversation: one the lane received, or its agent's text, each in a bubble of its own in the
+ * text's own colour, so that they stand apart from the muted tool calls between them. It is memoized, so a read that
+ * left the message as it was neither renders it nor parses its Markdown again.
  */
 const Entry = memo(function Entry({ entry }: { entry: Exclude<LaneConversationEntry, ToolEntry> }) {
   const t = useMessages().details.lane.conversation;
@@ -354,7 +354,7 @@ const Entry = memo(function Entry({ entry }: { entry: Exclude<LaneConversationEn
     </ChatMessage>
   ) : (
     <ChatMessage sender="assistant">
-      <ChatMessageBubble variant="ghost" width="100%" metadata={cut}>
+      <ChatMessageBubble metadata={cut}>
         <Suspense fallback={plain}>
           <Markdown source={entry.text} className="text-inherit" />
         </Suspense>
@@ -363,12 +363,14 @@ const Entry = memo(function Entry({ entry }: { entry: Exclude<LaneConversationEn
   );
 });
 
-/** The assistant message the lane's agent is writing now, as far as it came; replaced by its entry once it ends. */
+/**
+ * The assistant message the lane's agent is writing now, as far as it came, in the bubble its entry takes once it ends.
+ */
 function LiveMessage({ text }: { text: string }) {
   const plain = <span className="whitespace-pre-wrap break-words-keep">{text}</span>;
   return (
     <ChatMessage sender="assistant">
-      <ChatMessageBubble variant="ghost" width="100%">
+      <ChatMessageBubble>
         <div aria-live="polite" aria-busy>
           <Suspense fallback={plain}>
             <Markdown source={text} className="text-inherit" />
@@ -381,14 +383,14 @@ function LiveMessage({ text }: { text: string }) {
 
 /**
  * The line that says the lane's session works while nothing else on screen does, as the terminal says it. It is
- * boxed as a tool call's header is, so that its icon lines up with those of the calls.
+ * laid out as a tool call's header is, so that its icon lines up with those of the calls.
  */
 function WorkingLine() {
   const t = useMessages().details.lane.conversation;
   return (
     <ChatMessage sender="assistant">
       <ChatMessageBubble variant="ghost" width="100%">
-        <p role="status" className={cn(toolHeader, "border border-transparent text-muted-foreground")}>
+        <p role="status" className={cn(toolHeader, "border-s-2 border-transparent")}>
           <LoaderCircle aria-hidden className="size-3.5 shrink-0 motion-safe:animate-spin" />
           {t.working}
         </p>
