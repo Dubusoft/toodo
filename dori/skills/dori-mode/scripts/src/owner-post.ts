@@ -208,6 +208,10 @@ export const bannedTermRule = (entry: string): RegExp => {
   return new RegExp(entry.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
 };
 
+/** The banned terms `text` holds, as matched (trimmed), one per matching entry of `terms`. */
+export const bannedTermsIn = (text: string, terms: readonly string[] = DEFAULT_OWNER_BANNED_TERMS): string[] =>
+  terms.flatMap((entry) => { const m = bannedTermRule(entry).exec(text); return m ? [m[0].trim()] : []; });
+
 /** Phrases that put off a decision the owner already approved: "if nobody objects", in Korean and English. */
 const DEFERRALS = [
   /반대(?:가|하시는\s*분이)?\s*없(?:으시면|으면|다면)/, /이견(?:이)?\s*없(?:으시면|으면|다면)/, /말씀(?:이)?\s*없(?:으시면|으면)/,
@@ -220,9 +224,8 @@ const DEFERRALS = [
  */
 export const toneProblems = (text: string, ctx: CheckContext = {}, slot = "text"): Problem[] => {
   const problems: Problem[] = [];
-  for (const entry of ctx.bannedTerms ?? DEFAULT_OWNER_BANNED_TERMS) {
-    const m = bannedTermRule(entry).exec(text);
-    if (m) problems.push({ slot, code: "BANNED_TERM", detail: `"${m[0].trim()}" is banned in text to the owner (config ownerBannedTerms); rewrite without it: write 가게 for a shop owner's business, and address the owner without a title` });
+  for (const term of bannedTermsIn(text, ctx.bannedTerms)) {
+    problems.push({ slot, code: "BANNED_TERM", detail: `"${term}" is banned in text to the owner (config ownerBannedTerms); rewrite without it: write 가게 for a shop owner's business, and address the owner without a title` });
   }
   const deferral = DEFERRALS.map((rule) => rule.exec(text)).find(Boolean);
   if (deferral) problems.push({ slot, code: "DEFERRED_DECISION", detail: `"${deferral[0]}" puts off a decision the owner already approved; act on the approval now and say what was done, or ask one clear question with the options` });

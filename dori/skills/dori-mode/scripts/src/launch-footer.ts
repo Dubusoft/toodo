@@ -1,5 +1,5 @@
 import { languageInstruction } from "./config.ts";
-import { FILE_RULES, hostRules, INPUT_TEXT_RULE, JUDGEMENT_RULES, LANE_SKILL_PATH, laneSkillText, ownerDecisionRule, ownerInputRule, PERMISSION_RULE, remoteEffectRule, REPO_TEXT_RULE, SUMMARY_RULE, toolRules } from "./lane-skill.ts";
+import { FILE_RULES, hostRules, INPUT_TEXT_RULE, JUDGEMENT_RULES, LANE_SKILL_PATH, laneSkillText, ownerDecisionRule, ownerInputRule, PERMISSION_RULE, remoteEffectRule, REPO_TEXT_RULE, SUMMARY_RULE, TASK_NAME_RULE, toolRules } from "./lane-skill.ts";
 import type { Lane } from "./registry.ts";
 import { LANE_NOT_ADOPTED_NAME, LANE_REPORT_NAME } from "./lane-files.ts";
 import { type RepoFacts, repoBase } from "./repo-facts.ts";
@@ -81,6 +81,7 @@ export const footerDoneRules = (lane: Lane, ownerLanguage?: string, laneRules: r
   ...(lane.webManual ? [WEB_MANUAL_DONE] : claimRules(lane)),
   REPO_TEXT_RULE,
   INPUT_TEXT_RULE,
+  TASK_NAME_RULE,
   ...(lane.webManual ? [] : [remoteEffectRule(laneCli(lane))]),
   ...JUDGEMENT_RULES,
   ownerDecisionRule("dori"),
@@ -125,7 +126,7 @@ const grantLine = (grants: readonly string[]): string =>
   `- Path grants: ${grants.join(", ")} (its runner's runner-config.json grants table names the paths). Those paths are writable or readable inside the sandbox as the table says; the hide list still wins, and nothing else outside the lane sandbox opens.`;
 
 /** The kinds of a `dori report` footer and where each goes. */
-const REPORT_KINDS_TEXT = "milestone = what landed, standing vs Done, scope change; progress = 1-2 lines (updates the thread status; send the first one as soon as the brief is read and the goal set); question (with --option choices, see the owner-decision rule above), request (owner input, see the owner-input rule above) and blocked wake the lead.";
+const REPORT_KINDS_TEXT = "milestone = what landed, standing vs Done, scope change; progress = 1-2 lines (updates the thread status; send the first one as soon as you have read your task and set the goal); question (with --option choices, see the owner-decision rule above), request (owner input, see the owner-input rule above) and blocked wake the lead.";
 
 /** What a lane's runner reports about driving a browser: `here` (undefined: never reported) and the machines that can. */
 export type BrowserSupport = { readonly here?: boolean; readonly machines: readonly string[] };

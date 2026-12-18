@@ -337,6 +337,34 @@ test("a question without choices is refused with exit 2 and sends nothing", asyn
   expect(sock.requests).toEqual([]);
 });
 
+test("a progress report holding a built-in owner banned term is refused with exit 2 and sends nothing", async () => {
+  const sock = laneSocket();
+  const refused = io();
+  expect(await laneCliMain(["report", "lane-a", "progress", "--text", "브리프대로 테스트를 추가했습니다"], { env, connect: sock.connect, ...refused.deps })).toBe(2);
+  expect(refused.err[0]).toMatch(/^REPORT_REFUSED progress --text holds "브리프".*task #N \(태스크 #N\).*run the same dori report command again$/);
+  expect(refused.out).toEqual([]);
+  expect(sock.requests).toEqual([]);
+});
+
+test("a question whose option holds a banned term is refused", async () => {
+  const sock = laneSocket();
+  const refused = io();
+  expect(await laneCliMain(["report", "lane-a", "question", "--text", "A or B?", "--option", "A", "--option", "브리프 수정", "--recommend", "1", "--reason", "r"], { env, connect: sock.connect, ...refused.deps })).toBe(2);
+  expect(refused.err[0]).toMatch(/^REPORT_REFUSED question --option holds "브리프"/);
+  expect(sock.requests).toEqual([]);
+});
+
+test("a blocked report holding a banned term is still sent to the lead, and a clean progress is sent", async () => {
+  const sock = laneSocket();
+  const blocked = io();
+  expect(await laneCliMain(["report", "lane-a", "blocked", "--text", "브리프의 경로가 없습니다"], { env, connect: sock.connect, ...blocked.deps })).toBe(0);
+  expect(blocked.out).toEqual(["LANE_REPORTED lane-a blocked (through the runner)"]);
+  const clean = io();
+  expect(await laneCliMain(["report", "lane-a", "progress", "--text", "태스크 #12 테스트를 추가했습니다"], { env, connect: sock.connect, ...clean.deps })).toBe(0);
+  expect(clean.out).toEqual(["LANE_REPORTED lane-a progress (through the runner)"]);
+  expect(sock.requests.map((r) => [r.kind, r.text])).toEqual([["blocked", "브리프의 경로가 없습니다"], ["progress", "태스크 #12 테스트를 추가했습니다"]]);
+});
+
 test("choice options are refused for any kind but question", async () => {
   const sock = laneSocket();
   const refused = io();

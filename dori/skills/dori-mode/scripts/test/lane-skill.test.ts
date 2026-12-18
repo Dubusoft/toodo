@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 
 import { languageInstruction } from "../src/config.ts";
 import { FILE_FOOTER_HEADING } from "../src/lane-files.ts";
-import { INPUT_TEXT_RULE, LANE_SKILL_PATH, laneSkillText, remoteEffectRule, SUMMARY_RULE } from "../src/lane-skill.ts";
+import { INPUT_TEXT_RULE, LANE_SKILL_PATH, laneSkillText, remoteEffectRule, SUMMARY_RULE, TASK_NAME_RULE } from "../src/lane-skill.ts";
 import { footer, laneCli, RUNNER_LANE_CLI } from "../src/launch-footer.ts";
 import type { Lane } from "../src/registry.ts";
 import type { RepoFacts } from "../src/repo-facts.ts";
@@ -45,8 +45,8 @@ test("the lane skill holds the private reporting contract and none of the public
   for (const old of ["may reach the owner as your report", "plain chat message", "rejects `reply`", "answer: <answer>", "reply --text"]) expect(text).not.toContain(old);
 });
 
-/** The footer without the no-change lines of a `pr` lane, the remote-effect rule, the input-text rule and the summary rule, which the frozen legacy footer predates. */
-const withoutNoChange = (text: string): string => text.split("\n").filter((l) => !l.includes("Open the PR only when there is a change to ship.") && !l.startsWith("- The PR rules above apply only when the work changes the repo") && !l.startsWith("- Remote effects outlive your session only as receipts") && l !== INPUT_TEXT_RULE && l !== `  ${SUMMARY_RULE.slice(2)}`).join("\n");
+/** The footer without the no-change lines of a `pr` lane, the remote-effect rule, the input-text rule, the task-name rule and the summary rule, which the frozen legacy footer predates, and with its first-progress wording turned back into the frozen one. */
+const withoutNoChange = (text: string): string => text.split("\n").filter((l) => !l.includes("Open the PR only when there is a change to ship.") && !l.startsWith("- The PR rules above apply only when the work changes the repo") && !l.startsWith("- Remote effects outlive your session only as receipts") && l !== INPUT_TEXT_RULE && l !== TASK_NAME_RULE && l !== `  ${SUMMARY_RULE.slice(2)}`).join("\n").replace("as soon as you have read your task and set the goal", "as soon as the brief is read and the goal set");
 
 test("a legacy lane's footer is byte for byte the footer before the lane skill, for every variant and option", () => {
   const options: [string?, string[]?, string?, RepoFacts[]?, { here?: boolean; machines: string[] }?][] = [
