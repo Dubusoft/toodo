@@ -163,14 +163,21 @@ test("only a lane the owner took over is sent with takeover", async () => {
   expect("takeover" in snapshot.lanes[1]!).toBe(false);
 });
 
-test("only a lane whose read screen shows a question prompt is sent with asking", async () => {
+test("a successful screen read overrides the runner's asking state in either direction", async () => {
   const question = "working\n? Question pending (1 unanswered) · 30m\n Deploy - which target should I use?\n [ staging ]  [ production ]";
-  const snapshot = await collectPanel(deps({
+  const source = deps({
+    status: async () => ({ ...status, lanes: status.lanes.map((lane) =>
+      lane.key === "ap-2-1" ? { ...lane, asking: true as const } : lane) }),
     screen: async (key) => ({ text: key === "ap-1-1" ? question : "❯ " }),
-  }), true);
+  });
+  const snapshot = await collectPanel(source, true);
   expect(snapshot.lanes.map((lane) => [lane.key, lane.asking])).toEqual([["ap-1-1", true], ["ap-2-1", undefined]]);
   expect("asking" in snapshot.lanes[1]!).toBe(false);
-  // Unwatched, no screen is read, so no lane is asking.
+  const skipped = await collectPanel(source, false);
+  expect(skipped.lanes.map((lane) => [lane.screen, lane.asking])).toEqual([[null, undefined], [null, true]]);
+  const failed = await collectPanel({ ...source, screen: async () => { throw new Error("offline"); } }, true);
+  expect(failed.lanes.map((lane) => lane.asking)).toEqual([undefined, true]);
+  // Without a runner observation or a screen read, asking is absent.
   const unwatched = await collectPanel(deps({ screen: async () => ({ text: question }) }), false);
   expect(unwatched.lanes.some((lane) => "asking" in lane)).toBe(false);
 });
@@ -390,6 +397,23 @@ test("while a panel watches, a lane's changed runs are pushed on the next pass, 
   now += STATUS_PANEL_WATCHED_MS - 5_000;
   await pass();
   expect(server.calls).toHaveLength(5);
+});
+
+test("unwatched passes push changes to the asking set immediately, but not changes in order", async () => {
+  let asking: string[] = [];
+  const server = core(() => 0);
+  const pass = statusPanelPass(deps({
+    fetch: server.fetch, asking: async () => asking,
+    status: async () => ({ ...status, lanes: status.lanes.map((lane) =>
+      asking.includes(lane.key) ? { ...lane, asking: true as const } : lane) }),
+  }));
+  for (const keys of [[], ["ap-1-1"], ["ap-2-1"], ["ap-1-1", "ap-2-1"], ["ap-2-1", "ap-1-1"], []]) {
+    asking = keys;
+    await pass();
+  }
+  expect(server.calls.map((call) => call.method)).toEqual(["PUT", "PUT", "PUT", "PUT", "GET", "PUT"]);
+  expect(server.calls.map((call) => call.body?.lanes.filter((lane) => lane.asking).map((lane) => lane.key)))
+    .toEqual([[], ["ap-1-1"], ["ap-2-1"], ["ap-1-1", "ap-2-1"], undefined, []]);
 });
 
 test("a runner that joins or leaves is pushed on the next pass, ahead of the schedule", async () => {

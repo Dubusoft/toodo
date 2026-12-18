@@ -160,8 +160,8 @@ export type SupervisorLane = {
    */
   readonly screen: SupervisorScreen | { readonly error: string } | null;
   /**
-   * The lane's screen read for this snapshot shows a question or approval prompt, which the lane waits on: a message
-   * sent to it now is refused. Absent otherwise (no screen read, or none shows one), and from an older supervisor.
+   * The lane waits on a question or approval prompt. A successful screen read takes precedence over the runner's
+   * last observation, which is available even without a watcher. Absent when not asking or unknown.
    */
   readonly asking?: true;
   /**

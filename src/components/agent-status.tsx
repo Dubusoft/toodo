@@ -13,7 +13,7 @@ import type { ChatThread, Task, TaskId } from "@/lib/bindings";
 import { useI18n } from "@/lib/i18n";
 import { useChatThreads, useTasks, useWorkspaces } from "@/lib/queries";
 import type { SupervisorLane, SupervisorMachine, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
-import { waitingThreads } from "@/lib/task-chats";
+import { lanesAwaitingAnswer } from "@/lib/task-chats";
 import { formatFull, formatWhen } from "@/lib/timeline";
 import { cn } from "@/lib/utils";
 import { useSupervisorStatus } from "@/web/supervisor-status";
@@ -21,7 +21,8 @@ import { useSupervisorStatus } from "@/web/supervisor-status";
 /**
  * Where an open lane stands, most urgent first:
  *
- * - `answer`: its task's chat thread waits on the owner's answer.
+ * - `answer`: it waits on the owner's answer: its screen shows a question or approval prompt, or
+ *   its task's chat thread waits on an answer (see `lanesAwaitingAnswer`).
  * - `blocked`: it cannot go on by itself: paused, objected to as not done, or its latest report
  *   says it is blocked.
  * - `claimed`: it claimed to be done and waits for Dori to verify and close it.
@@ -38,9 +39,9 @@ function finished(lane: SupervisorLane): boolean {
   return status === "verified-done" || status === "closed";
 }
 
-function standingOf(lane: SupervisorLane, waiting: ReadonlySet<number>): LaneStanding {
+function standingOf(lane: SupervisorLane, awaiting: (lane: SupervisorLane) => boolean): LaneStanding {
   const status = laneStatus(lane);
-  if (lane.task !== null && waiting.has(lane.task)) return "answer";
+  if (awaiting(lane)) return "answer";
   if (status === "paused" || status === "not-done" || lane.report?.kind === "blocked") return "blocked";
   if (status === "done-claimed") return "claimed";
   return "working";
@@ -58,10 +59,10 @@ export function agentLanes(
   snapshot: SupervisorStatusSnapshot,
   threads: readonly ChatThread[],
 ): { open: StandingLane[]; finished: SupervisorLane[] } {
-  const waiting = new Set(waitingThreads(threads).flatMap((thread) => (thread.taskId === null ? [] : [thread.taskId])));
+  const awaiting = lanesAwaitingAnswer(threads);
   const open = snapshot.lanes
     .filter((lane) => !finished(lane))
-    .map((lane) => ({ lane, standing: standingOf(lane, waiting) }))
+    .map((lane) => ({ lane, standing: standingOf(lane, awaiting) }))
     .sort((a, b) => standingRank[a.standing] - standingRank[b.standing] || byReport(a.lane, b.lane));
   return { open, finished: snapshot.lanes.filter(finished).sort(byReport) };
 }

@@ -186,8 +186,8 @@ export type Lane = {
   readonly lastSeenReport?: string;
   /** The last held-back freshness outcome, so a quiet lane logs each state change once, not every tick. */
   readonly lastFreshnessNote?: string;
-  /** The on-screen question (ask-user prompt) last raised as LANE_ASKING, so one prompt wakes the lead once. */
-  readonly lastAskPrompt?: string;
+  /** The owning runner raised a question and can tell us when it disappears. */
+  readonly asking?: true;
   readonly recoveryAttempts?: number;
   readonly lastRecoveryAt?: number;
   /** A paused lane whose pane read working on the previous freshness tick (two in a row is reported, never a resume). */
@@ -231,6 +231,7 @@ export const withStatus = (lane: Lane, status: LaneStatus, note: string, at: str
   ...lane,
   ...patch,
   status,
+  ...(status === "closed" ? { asking: undefined } : {}),
   history: [...(lane.history ?? []), { at, status, note }],
 });
 

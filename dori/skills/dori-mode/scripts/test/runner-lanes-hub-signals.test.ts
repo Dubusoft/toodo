@@ -4,10 +4,14 @@ import { askingLine } from "../src/ask-user.ts";
 import { eventClass } from "../src/event-policy.ts";
 import { openLaneReports } from "../src/lane-report-store.ts";
 import type { RecoveryLane } from "../src/recover.ts";
-import type { Lane } from "../src/registry.ts";
+import { type Lane, withStatus } from "../src/registry.ts";
+import { RunnerHub } from "../src/runner/hub.ts";
+import { openRunnerJournal } from "../src/runner/serve.ts";
+import { laneEventReader } from "../src/supervise-hub.ts";
+import { collectStatus } from "../src/status.ts";
 import { queueLaneMessage, openLaneMessages } from "../src/lane-messages.ts";
 import { acceptLaneEvent, type LaneHubDeps, reconcileInventory } from "../src/runner/lanes-hub.ts";
-import type { AnyRunnerEvent, RunnerEventType } from "../src/runner/protocol.ts";
+import { type AnyRunnerEvent, LANE_ASKING_FEATURE, PROTO, runnerControl, type RunnerEventType } from "../src/runner/protocol.ts";
 import { RunnerUnavailable } from "../src/runner/call.ts";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
 
@@ -235,6 +239,40 @@ test("the hello calls LaneHubDeps.notify for every lane the runner owns, and onl
   const notified: [string, string][] = [];
   await reconcileInventory({ ...t.hub, notify: (label, lane) => { notified.push([label, lane.key]); } }, "worker-a", [{ key: "lane-a", pane: "pa", tab: "ta" }]);
   expect(notified).toEqual([["worker-a", "lane-a"]]);
+});
+
+test.each([false, true])("journaled questions follow the admitted runner's clear capability: %s", async (supports) => {
+  const t = await setup();
+  const { stateDir, now } = t.hub;
+  const journal = openRunnerJournal(stateDir, now);
+  const hub = new RunnerHub({ stateDir, now, monotonic: now, epoch: 1, commit: journal.commit });
+  cleanups.unshift(() => { hub.close(); journal.close(); });
+  const drain = laneEventReader(stateDir, t.hub);
+  const head = { runner: "worker-a", gen: 1, epoch: 1 };
+  const hello = hub.hello(runnerControl(head, "hello", {
+    label: head.runner, gen: 1, proto: PROTO, hostId: "host", cmdAck: 0, features: supports ? [LANE_ASKING_FEATURE] : [],
+  }));
+  expect(hello.ok && hello.reply.body.trackAsking).toBe(supports ? true : undefined);
+  hub.heartbeat(runnerControl(head, "heartbeat", {}));
+  const ask = () => hub.receive(t.event("lane.asking", { key: "lane-a", text: "Proceed?" }));
+  ask();
+  await drain();
+  expect((await collectStatus(t.deps)).lanes.map((lane) => lane.asking)).toEqual([supports ? true : undefined]);
+  expect(t.emitted).toHaveLength(1);
+  hub.receive(t.event("lane.progress", { key: "lane-a", askingCleared: true }));
+  await drain();
+  expect((await t.read())?.asking).toBeUndefined();
+  expect(t.emitted).toHaveLength(1);
+  ask();
+  hub.receive(t.event("lane.started", { key: "lane-a", pane: "p1", tab: "t1", session: "" }));
+  await drain();
+  expect((await t.read())?.asking).toBeUndefined();
+  ask();
+  await drain();
+  const lane = await t.read();
+  if (!lane) throw new Error("missing lane");
+  expect(lane.asking).toBe(supports ? true : undefined);
+  expect(withStatus(lane, "closed", "finished", new Date(T0).toISOString()).asking).toBeUndefined();
 });
 
 test("P2: the owner's lane.asking raises urgent LANE_ASKING, as a local lane's question does", async () => {

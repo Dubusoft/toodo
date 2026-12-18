@@ -16,7 +16,7 @@ import { runnerOf } from "./lane-ops.ts";
 import { supervisorCommandRunner, supervisorGranter, supervisorSecretHandler } from "./runner/secret-serve.ts";
 import { cliSocketPath, serveCliRelay } from "./runner/cli-relay.ts";
 import { type LocalChild, type LocalChildDeps, localRunnerArgv, spawnProcess, startLocalRunner } from "./runner/local-child.ts";
-import type { InventoryLane } from "./runner/protocol.ts";
+import { LANE_ASKING_FEATURE, type InventoryLane } from "./runner/protocol.ts";
 import type { LaneMessageStore } from "./lane-messages.ts";
 import { drainRunnerAdmin, LOCAL_RUNNER } from "./runner/serve.ts";
 import { closedLanesOf } from "./runner/cleanup.ts";
@@ -228,7 +228,7 @@ export class SupervisorRunners {
         onHello: (label, body) => {
           void monitor?.hello(label, body.gen).catch(livenessFailed(`hello runner=${label}`));
           inOrder(`hello ${label}`, async () => {
-            await reconcileInventory(laneDeps, label, body.inventory ?? []);
+            await reconcileInventory(laneDeps, label, body.inventory ?? [], body.features?.includes(LANE_ASKING_FEATURE));
             // Off the lane-event queue: the read-back awaits the runner's answers, which arrive as lane events too.
             void readBackStarts(label, body.inventory ?? []).catch((e: unknown) => {
               console.error(`RUNNER_READBACK_ERROR runner=${label} ${e instanceof Error ? e.message : String(e)}`);

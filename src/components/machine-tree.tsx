@@ -6,6 +6,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { Bot, Laptop, Monitor, Pencil, Plus, Server, Trash2 } from "lucide-react";
 import { Button, IconButton } from "@/components/button";
+import { DecisionFlag, decisionFill } from "@/components/chat/place-list";
 import { Collapse, CollapseChevron } from "@/components/collapse";
 import { useCursorTooltip } from "@/components/cursor-tooltip";
 import { MoreMenu } from "@/components/more-menu";
@@ -19,9 +20,10 @@ import { useCollapsedMachines } from "@/lib/collapsed-machines";
 import { useMessages } from "@/lib/i18n";
 import { HOST_MACHINE, MACHINE_NAME_LIMIT } from "@/lib/machines";
 import { useNarrow } from "@/lib/narrow";
-import { useTasks } from "@/lib/queries";
+import { useChatThreads, useTasks } from "@/lib/queries";
 import { toneChip, toneText } from "@/lib/status-styles";
 import type { SupervisorLane, SupervisorMachine, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
+import { lanesAwaitingAnswer } from "@/lib/task-chats";
 import { cn } from "@/lib/utils";
 import type { Messages } from "@/locales/en";
 import { useRenameMachine, useRevokeMachine, useSavedMachineNames } from "@/web/machines";
@@ -209,10 +211,17 @@ export const laneLine = (lane: Pick<SupervisorLane, "progress" | "report">, t: L
 /**
  * One lane: its task number and status chip. A working lane shows the chat's typing dots in place
  * of its chip, with its last progress line under it, so it is the one thing in the list that moves
- * while every other lane stays still.
+ * while every other lane stays still. A lane that waits on the owner's answer shows, in place of
+ * either, the chat's mark of a decision waiting on the owner, and its name as strongly as a working lane.
  */
-function LaneItem({ lane, viewed, onShowLane }: { lane: SupervisorLane; viewed: boolean; onShowLane: (lane: SupervisorLane) => void }) {
-  const t = useMessages().app.machines;
+function LaneItem({ lane, viewed, needsAnswer, onShowLane }: {
+  lane: SupervisorLane;
+  viewed: boolean;
+  needsAnswer: boolean;
+  onShowLane: (lane: SupervisorLane) => void;
+}) {
+  const m = useMessages();
+  const t = m.app.machines;
   const working = laneStatus(lane) === "working";
   // A lane is named by its task; the lane key, also in the tooltip, names one without a task.
   const line = laneLine(lane, t.laneReport);
@@ -233,11 +242,27 @@ function LaneItem({ lane, viewed, onShowLane }: { lane: SupervisorLane; viewed: 
         onClick={() => onShowLane(lane)}
       >
         <span className="flex w-full min-w-0 items-center gap-1.5">
-          <Bot aria-hidden className={cn("size-3.5 shrink-0", working ? toneText[laneTones.working] : "text-muted-foreground")} />
-          <span className={cn("min-w-0 flex-1 truncate", working ? "font-medium" : "text-muted-foreground")}>
+          <Bot
+            aria-hidden
+            className={cn(
+              "size-3.5 shrink-0",
+              needsAnswer ? toneText.attention : working ? toneText[laneTones.working] : "text-muted-foreground",
+            )}
+          />
+          <span className={cn("min-w-0 flex-1 truncate", working || needsAnswer ? "font-medium" : "text-muted-foreground")}>
             {lane.task === null ? lane.key : `#${lane.task}`}
           </span>
-          {working && (
+          {needsAnswer ? (
+            // The flag alone in its filled chip, as the chat's list marks a thread waiting on the owner's answer.
+            <span
+              role="img"
+              data-lane-answer
+              aria-label={m.app.agents.needsAnswer}
+              className={cn("flex shrink-0 items-center rounded-full p-1", decisionFill)}
+            >
+              <DecisionFlag />
+            </span>
+          ) : working ? (
             <span
               role="img"
               data-lane-working
@@ -246,8 +271,9 @@ function LaneItem({ lane, viewed, onShowLane }: { lane: SupervisorLane; viewed: 
             >
               <TypingDots className="size-1" />
             </span>
+          ) : (
+            <LaneStatusBadge lane={lane} className="shrink-0" />
           )}
-          {!working && <LaneStatusBadge lane={lane} className="shrink-0" />}
         </span>
         {working && line !== null && (
           <span className="w-full truncate pl-5 text-[11px] text-muted-foreground">{line}</span>
@@ -258,17 +284,19 @@ function LaneItem({ lane, viewed, onShowLane }: { lane: SupervisorLane; viewed: 
   );
 }
 
-function LaneList({ name, lanes, viewing, onShowLane }: {
+function LaneList({ name, lanes, viewing, needsAnswer, onShowLane }: {
   name: string;
   lanes: readonly SupervisorLane[];
   viewing: Viewing | null | undefined;
+  /** Whether a lane waits on the owner's answer. */
+  needsAnswer: (lane: SupervisorLane) => boolean;
   onShowLane: (lane: SupervisorLane) => void;
 }) {
   const t = useMessages().app.machines;
   return (
     <ul aria-label={t.lanesOf(name)} className="ml-5 flex flex-col gap-0.5 border-l border-dashed pl-1">
       {lanes.map((lane) => (
-        <LaneItem key={lane.key} lane={lane} viewed={isViewed(lane, viewing)} onShowLane={onShowLane} />
+        <LaneItem key={lane.key} lane={lane} viewed={isViewed(lane, viewing)} needsAnswer={needsAnswer(lane)} onShowLane={onShowLane} />
       ))}
     </ul>
   );
@@ -560,7 +588,8 @@ function RenameMachineDialog({ label, name, custom, onClose }: { label: string; 
 /**
  * The navigation's machines, each with its workspaces: the server and each runner Dori knows with
  * its state and last reading, and under each the workspaces set to live on it and those its lanes
- * work in, each lane with a chip of its live status; lanes of no workspace come last. The
+ * work in, each lane with a chip of its live status, or the chat's decision flag while it waits on
+ * the owner's answer (see `lanesAwaitingAnswer`); lanes of no workspace come last. The
  * workspaces with no machine set that no lane works in follow under Machine not set. Each machine
  * row, and that group, has a button adding a workspace there. The server is named Local when this
  * page was opened on its host and Server otherwise. It follows the Dori status without counting
@@ -591,12 +620,17 @@ export function MachineTree({
   const t = useMessages().app.machines;
   const { snapshot } = useSupervisorStatus(true, { watch: false });
   const tasks = useTasks(snapshot?.lanes.map((lane) => lane.task as TaskId | null) ?? []);
+  const threads = useChatThreads({});
   const now = useNow();
   const machineName = useMachineName();
   const savedName = useSavedMachineNames();
   const { collapsed, toggle } = useCollapsedMachines();
   const byId = new Map((tasks.data ?? []).map((task) => [task.id, task]));
   const tree = machineTree(snapshot, byId, workspaces);
+  // A closed lane waits on nothing, even while its task's thread waits on an answer for a later lane of the task, which
+  // alone is flagged. A flagged lane is thus never closed, so a folded machine still lists it (see `collapsedView`).
+  const awaitingAnswer = lanesAwaitingAnswer(threads.data ?? []);
+  const needsAnswer = (lane: SupervisorLane) => laneStatus(lane) !== "closed" && awaitingAnswer(lane);
 
   return (
     <>
@@ -622,7 +656,9 @@ export function MachineTree({
                   <Fragment key={workspace.id}>
                     {renderWorkspace(
                       workspace,
-                      lanes.length > 0 ? <LaneList name={workspace.name} lanes={lanes} viewing={viewing} onShowLane={onShowLane} /> : null,
+                      lanes.length > 0 ? (
+                        <LaneList name={workspace.name} lanes={lanes} viewing={viewing} needsAnswer={needsAnswer} onShowLane={onShowLane} />
+                      ) : null,
                       workingCount(lanes),
                     )}
                   </Fragment>
@@ -630,7 +666,7 @@ export function MachineTree({
                 {shown.loose.length > 0 && (
                   <li className="flex flex-col">
                     <span className="block w-full truncate px-2.5 py-1 text-sm text-muted-foreground">{t.noWorkspace}</span>
-                    <LaneList name={t.noWorkspace} lanes={shown.loose} viewing={viewing} onShowLane={onShowLane} />
+                    <LaneList name={t.noWorkspace} lanes={shown.loose} viewing={viewing} needsAnswer={needsAnswer} onShowLane={onShowLane} />
                   </li>
                 )}
               </ul>

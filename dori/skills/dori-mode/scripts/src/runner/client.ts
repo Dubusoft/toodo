@@ -152,6 +152,7 @@ export class RunnerClient {
   private badMac = new BadMacTally();
   /** The `proto` of the current connection's `hello.ok`; undefined before it and after a close. */
   private helloProto: number | undefined;
+  private trackAsking = false;
   /** Open `secretRequest`s by rid, each bound to the connection it went out on. */
   private readonly secrets = new Map<string, PendingSecret>();
   /** Open `closedLanes` requests by rid, each bound to the connection it went out on. */
@@ -164,6 +165,11 @@ export class RunnerClient {
   }
 
   private sendFrame(frame: Parameters<typeof encodeFrame>[0]): void {
+    // Negotiate again on replay: an older supervisor still needs the sequence number, not the clear signal.
+    if (!this.trackAsking && frame.type === "lane.progress" && frame.body.askingCleared !== undefined) {
+      const { askingCleared: _, ...body } = frame.body;
+      frame = { ...frame, body };
+    }
     const line = encodeFrame(this.session ? this.session.seal(frame) : frame);
     const bytes = Buffer.byteLength(line, "utf8");
     if (bytes > MAX_FRAME_BYTES) throw new Error(`${frame.type} frame is ${bytes} bytes, over ${MAX_FRAME_BYTES}`);
@@ -443,6 +449,7 @@ export class RunnerClient {
     }
     switch (frame.type) {
       case "hello.ok": {
+        this.trackAsking = frame.body.trackAsking === true;
         this.deps.state.observeEpoch(frame.body.epoch);
         this.cursor = frame.body.eventAck;
         this.deps.outbox.ack(this.cursor);

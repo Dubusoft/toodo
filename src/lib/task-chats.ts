@@ -1,4 +1,5 @@
 import type { ChatThread, Task } from "@/lib/bindings";
+import type { SupervisorLane } from "@/lib/supervisor-status";
 
 /** Whether `thread` waits on a person's answer to a decision or request the agent posted in it. */
 export function awaitsAnswer(thread: ChatThread): boolean {
@@ -8,6 +9,15 @@ export function awaitsAnswer(thread: ChatThread): boolean {
 /** The threads that wait on a person's answer, the longest waiting first. */
 export function waitingThreads(threads: readonly ChatThread[]): ChatThread[] {
   return threads.filter(awaitsAnswer).sort((a, b) => (a.awaitingAt ?? 0) - (b.awaitingAt ?? 0) || a.id - b.id);
+}
+
+/**
+ * Which lanes wait on the owner's answer, given the chat's `threads`: a lane whose screen shows a question or approval
+ * prompt (`asking`), and one whose task's thread waits on the answer to a decision or request posted in it.
+ */
+export function lanesAwaitingAnswer(threads: readonly ChatThread[]): (lane: Pick<SupervisorLane, "asking" | "task">) => boolean {
+  const waiting = new Set(waitingThreads(threads).flatMap((thread) => (thread.taskId === null ? [] : [thread.taskId])));
+  return (lane) => lane.asking === true || (lane.task !== null && waiting.has(lane.task));
 }
 
 /** The lane a task is worked on in, from its `lane:<key>` ref. */

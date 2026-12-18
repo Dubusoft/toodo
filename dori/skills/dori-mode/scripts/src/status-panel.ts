@@ -9,6 +9,8 @@
 // every push with how many panels follow it, and between pushes the pass asks it (`GET`). A push while none is open
 // carries the shared cache file as it stands (no usage call), so a panel that opens shows usage from the snapshot the
 // core replays, and the pass that hears of the panel pushes a full snapshot at once, off the usual schedule.
+// A change in which lanes are asking also triggers a push, watched or not. A successful screen read overrides
+// the runner's last observation; a failed or skipped read leaves it in effect.
 //
 // Every listed lane's workflow runs (`dag`, read from their runners with `q.lane.dag`) ride with the snapshot while a
 // panel is open, whatever the lane's status: a lane's DAG file lasts until the lane closes, so a lane that claimed done
@@ -55,6 +57,8 @@ export type StatusPanelDeps = {
    * navigation shows a machine that just joined or left within one pass rather than at the next scheduled push.
    */
   readonly machines?: () => readonly string[];
+  /** Open lanes with a pending prompt, read without fetching their screens. */
+  readonly asking?: () => Promise<readonly string[]>;
   readonly fetch?: ToodoFetch;
   readonly log?: (line: string) => void;
 };
@@ -125,6 +129,7 @@ export const collectPanel = async (deps: StatusPanelDeps, watched: boolean): Pro
       watched && lane.status === "working" ? deps.screen(lane.key).catch((e: unknown) => ({ error: message(e) })) : null,
       watched && deps.dag ? readDag(deps.dag, lane.key) : null,
     ]);
+    const asking = screen !== null && "text" in screen ? screenQuestion(screen.text) !== null : lane.asking;
     return {
       key: lane.key,
       status: lane.status,
@@ -140,8 +145,7 @@ export const collectPanel = async (deps: StatusPanelDeps, watched: boolean): Pro
       ...(lane.webManual ? { webManual: true as const } : {}),
       ...(lane.takeover ? { takeover: true as const } : {}),
       screen,
-      // The same prompt read as the runner's ask-user sweep: a question, a permission or approval selection list.
-      ...(screen !== null && "text" in screen && screenQuestion(screen.text) !== null ? { asking: true as const } : {}),
+      ...(asking ? { asking: true as const } : {}),
       ...(deps.dag ? { dag } : {}),
     };
   }));
@@ -156,6 +160,7 @@ export const statusPanelPass = (deps: StatusPanelDeps): (() => Promise<void>) =>
   let watchers = 0;
   let lastPush = Number.NEGATIVE_INFINITY;
   let pushedMachines: string | undefined;
+  let pushedAsking: string | undefined;
   let pushedWatched = false;
   // The listed lanes of the last watched push and their dags' print; undefined after an unwatched push or without `dag`.
   let dagLanes: readonly string[] = [];
@@ -189,7 +194,8 @@ export const statusPanelPass = (deps: StatusPanelDeps): (() => Promise<void>) =>
     try {
       const token = readToken(deps.endpoint.tokenFile, (text) => new Error(text));
       const machines = deps.machines?.().join("\n");
-      const moved = machines !== pushedMachines;
+      const asking = deps.asking ? JSON.stringify([...(await deps.asking())].sort()) : undefined;
+      const moved = machines !== pushedMachines || asking !== pushedAsking;
       if (!moved && watchers === 0 && now - lastPush < STATUS_PANEL_IDLE_MS) watchers = await call(token, "GET");
       const every = watchers > 0 ? STATUS_PANEL_WATCHED_MS : STATUS_PANEL_IDLE_MS;
       // A panel that opened since the last push, which was unwatched, waits for no schedule.
@@ -199,6 +205,7 @@ export const statusPanelPass = (deps: StatusPanelDeps): (() => Promise<void>) =>
         // Counted as pushed before it is sent: a core that is down is tried again on the same schedule, not every pass.
         lastPush = now;
         pushedMachines = machines;
+        pushedAsking = asking;
         pushedWatched = watchers > 0;
         const snapshot = await collectPanel(deps, pushedWatched);
         dagLanes = snapshot.lanes.map((lane) => lane.key);
