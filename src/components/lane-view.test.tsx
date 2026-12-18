@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactElement } from "react";
+import { useEffect, useLayoutEffect, useState, type ReactElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render as renderBare, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -1828,6 +1828,36 @@ describe("TaskWithLane of a task's thread", () => {
     expect(panel.getByRole("region", { name: "Lane ap-7-1" })).toBeInTheDocument();
     expect(screen.queryByText("Reports & decisions")).toBeNull();
     expect(screen.queryByLabelText("Reports & decisions of #7")).toBeNull();
+  });
+
+  it.each([
+    { width: "wide", panel: '[data-lane-panel="view"]' },
+    { width: "narrow", panel: '[data-lane-panel="tab"]:not([hidden])' },
+  ])("opens the work area in its first commit when a request is pending on a $width window", async ({ width, panel }) => {
+    localStorage.setItem("toodo-server-token", "secret");
+    if (width === "narrow") narrowWindow();
+    followStatusRecordingPaths();
+    listedTasks = [chatTask(7)];
+    taskChat.thread = chatThread(7);
+    showTaskThread(7 as TaskId, null, "ap-7-1");
+    // A child's layout effect runs before the parent's, so the probe sees the first commit of the details.
+    const seen: boolean[] = [];
+    function Probe() {
+      useLayoutEffect(() => {
+        seen.push(document.querySelector(panel) !== null);
+      }, []);
+      return <li>task details</li>;
+    }
+    renderBare(
+      <QueryClientProvider client={new QueryClient()}>
+        <ul>
+          <TaskWithLane task={7 as TaskId}>
+            <Probe />
+          </TaskWithLane>
+        </ul>
+      </QueryClientProvider>,
+    );
+    expect(seen).toEqual([true]);
   });
 
   it("below lg opens the Work tab on the lane for a requested report", async () => {
