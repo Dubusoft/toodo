@@ -104,6 +104,8 @@ export type World = {
   sandboxCheck?: Ran;
   /** Every runner is down: reads and effects throw RUNNER_UNAVAILABLE, send answers "failed", status an error. */
   runnerDown?: boolean;
+  /** What every `answer` of a lane's prompt returns (absent: answered), or the LaneOpsError it throws. */
+  answer?: CommandResults["lane.answer"] | LaneOpsError;
   /** The runners' live hellos announce lane-answer-v1 (a launch may make a conversation lane); absent: none does. */
   laneAnswer?: boolean;
 };
@@ -249,6 +251,11 @@ export const fakeLaneOps = (w: World): LaneOps => {
     worktreeJob: (lane) => async (_argv, opts) => { record("worktreeJob", lane.key, { cwd: opts?.cwd }); down(runnerOf(lane)); return { code: 0, out: "", err: "" }; },
     dag: async (lane) => { record("dag", lane.key, {}); down(runnerOf(lane)); return undefined; },
     conversation: async (lane) => { record("conversation", lane.key, {}); down(runnerOf(lane)); return { entries: [], more: false, state: null }; },
+    answer: async (lane, answer) => {
+      record("answer", lane.key, answer); down(runnerOf(lane));
+      if (w.answer instanceof LaneOpsError) throw w.answer;
+      return w.answer ?? { outcome: "answered" };
+    },
     webTerminal: async (lane) => { record("webTerminal", lane.key, {}); down(runnerOf(lane)); throw new LaneOpsError("LANE_OP_FAILED", runnerOf(lane), "no web terminal in the fake World"); },
     panes: async (machine) => { record("panes", undefined, { machine }); down(machineRunner(machine)); return w.panes.map((p) => ({ ...p })); },
     screen: async (ref, lines) => {

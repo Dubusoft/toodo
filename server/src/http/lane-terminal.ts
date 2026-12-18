@@ -49,7 +49,7 @@ import {
   type ManualLaneStartReply,
 } from "../../../src/lib/api.ts";
 import type {
-  LaneConversationReply, LaneConversationRequest, LaneSendReply, LaneSendRequest,
+  LaneAnswerReply, LaneAnswerRequest, LaneConversationReply, LaneConversationRequest, LaneSendReply, LaneSendRequest,
 } from "../../../src/lib/lane-conversation.ts";
 import { commandError } from "../commands/errors.ts";
 import { mergeRefs, task as taskView } from "../commands/types.ts";
@@ -72,6 +72,8 @@ export type LaneBridge = {
   readonly conversation: (request: LaneConversationRequest) => Promise<LaneConversationReply>;
   /** Sends the owner's text to an open lane, as `dori lane send` does (`lane-conversation.ts`). */
   readonly send: (request: LaneSendRequest) => Promise<LaneSendReply>;
+  /** Answers an open lane's on-screen prompt with the owner's option or text (`lane-conversation.ts`). */
+  readonly answer: (request: LaneAnswerRequest) => Promise<LaneAnswerReply>;
   /** Every lease's output; the returned function stops listening. */
   readonly onOutput: (listener: (output: LaneTerminalOutput) => void) => () => void;
 };

@@ -82,6 +82,7 @@ Protocol 3 adds, all optional on existing frames:
 | `lane.pause` | `step` (`goal`, `stop` or `both`, default `both`) |
 | `lane.recover` | `session` (resume that agent session when relaunching) |
 | `lane.send` | `mode` (`verified` or `guarded`), `refuseWhileAsking`; `rpcOnly` since protocol 16 |
+| `lane.answer {key, question?, option?, text?}` | new command, only to a runner that announces `lane-prompt-answer-v1`: answer the prompt lane `key`'s screen shows with exactly one of `option` (0-based) or `text` (its own answer), only while the prompt there has the key `question` (ask-user.ts `questionKey`; absent: whatever prompt shows) |
 | `lane.notify {key, status, objection?: {at, reasons}, claim?: {at, evidence}}` | new command: the lane's status as the supervisor holds it |
 | `lane.git {key, op, root, path?, branch?, remote?}` | new command: `worktree-remove`, `branch-delete` or `remote-branch-delete` in `root`; later `fetch-branch`, `worktree-add`, `leftover-remove`, and `worktree-prune` (`git worktree prune` in `root`, after the closed-lane cleanup removed a worktree; a runner that predates it refuses the op and the sweep only warns). After a successful `worktree-add` the runner names the repo's omo memory in the new worktree: unless the repository tracks `.omo/omo.jsonc` (or the file is already there), it lists `/.omo/omo.jsonc` and `/.omo/omo.jsonc.bak.*` in the repository's shared `info/exclude` and writes `.omo/omo.jsonc` with `memory.agent` = `<owner>-<repo>` of `origin`, lowercased, adding `OMO_MEMORY_NAME <name> <path>` to `out`. No origin URL writes nothing; a repository whose `.gitignore` re-includes the file (`!.omo/omo.jsonc`, which beats `info/exclude`) gets no file either, since it would leave the worktree dirty; that and any other failure add `OMO_MEMORY_NAME_FAILED <path>: <why>` to `err` and the op still succeeds. The file is ignored, so the worktree stays clean for the closed-lane cleanup |
 
@@ -95,6 +96,7 @@ A verified `cmd.result` carries `result` per command type: `lane.start` and `lan
 {verdict, detail}}` (plus `relaunched`, `resumed` for recover), `lane.adopt` `{pane, tab, tokenFile}`, `lane.stop` and
 `lane.close` `{closed: pane|none, gone}`, `lane.pause` `{goal?, working?, stopped?}`, `lane.resume` `{goal, execution?}` (`/goal resume`, then `/resume` when the pane shows omo's Esc-paused footer, then the turn read back: `running` or `held`),
 `lane.send` `{delivery, refusal?}` (omo lanes use `omo thread send --mode auto` in the lane's cwd, unchanged byte for byte and keyed by `cmdId` less its `:<attempt>` for retries. Acceptance means `delivered`; a missing session, error or timeout returns `{delivery: failed, refusal: "RUNNER_LANE_RPC_ONLY <key> not typed: <reason>"}`. Only a known non-omo command or `DORI_LANE_SEND_RPC=off` permits pane delivery; `rpcOnly` forbids even those exceptions), `lane.notify` `{}`, `lane.attach` `{dir}`, `lane.git` `{code, out, err}` (each capped at 4 KiB),
+`lane.answer` `{outcome, detail?}` (`answered`: the prompt's keys were pressed and it left the screen; `stale`: no prompt, or another one, shows, so nothing was pressed; `invalid`: the prompt cannot take the answer, or the lane is web-manual; `failed`: the pane refused the keys, or the prompt still shows after them),
 `lane.observe` `{status}`, `guard.kill` `{killed [{pid, lane?, comm, rssKb}]}`. A runner effect that only returns a
 detail sends no `result`.
 
@@ -908,7 +910,11 @@ call's one-line `title` (an eval step's summary, a command, a path relative to t
 result the newest `LANE_CONVERSATION_OUTPUT_MAX` characters its call has written so far (`progress`, from the omo
 session's `tool_execution_update` rows). The supervisor asks `toolTitle` on every read and `toolStatus` and
 `toolProgress` on a streaming one, and the hub strips each field for a live connection that did not announce its
-feature, as an older runner's schema refuses it. Protocol 14 added `q.lane.dag`; the supervisor shows a proto 13 runner's lanes
+feature, as an older runner's schema refuses it.
+The command `lane.answer` grows the same way: a runner announces `lane-prompt-answer-v1` when it takes it, and the
+supervisor refuses to send it to a live connection that did not (`RUNNER_UNAVAILABLE outdated` from the call), since an
+older runner would refuse it `RUNNER_CMD_REJECTED unknown-type`; the owner's answer from the web app is then
+`unsupported`. Protocol 14 added `q.lane.dag`; the supervisor shows a proto 13 runner's lanes
 without their workflow graphs (`RUNNER_UNAVAILABLE outdated` from the call, see `LANE_DAG_PROTO`). Protocol 13 added
 the web-manual lane (`lane.start` `webManual`, `q.lane.web-terminal`); a current runner attests `q.lane.web-terminal` for any lane it started (the owner's takeover of a lane), while an older one refuses every lane that is not web-manual, so its lanes cannot be taken over. Protocol 12 added the `styled` source of `q.screen`; the supervisor asks a proto 11
 runner for the plain `recent` screen instead (`RUNNER_UNAVAILABLE outdated` from the call, see `STYLED_SCREEN_PROTO`),

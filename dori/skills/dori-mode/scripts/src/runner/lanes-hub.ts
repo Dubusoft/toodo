@@ -253,10 +253,14 @@ const setAsking = async (deps: LaneHubDeps, label: string, key: string, asking: 
     lane && !lane.closedAt && lane.runner === label && lane.asking !== asking ? { ...lane, asking } : undefined);
 };
 
+/** How the lead answers a LANE_ASKING prompt without typing into the lane's pane. */
+const answerHint = (key: string): string => `answer: dori lane answer ${key} --option N (from 1) or --text TEXT`;
+
 const onAsking = async (deps: LaneHubDeps, label: string, frame: LaneEventFrame<"lane.asking">, key: string): Promise<void> => {
-  // The runner sends its own askingLine (lanes.ts); the line is rebuilt here around the owner-checked key.
+  // The runner sends its own askingLine (lanes.ts); the line is rebuilt here around the owner-checked key. Its options
+  // stay in the text the runner wrote, in order, so the lead picks one by its number with `dori lane answer`.
   const question = frame.body.text.replace(/^LANE_ASKING \S+ waits on an on-screen question, not dori report: /, "");
-  deps.emit(`runner-lane-asking:${label}:${frame.seq}`, askingLine(key, { question, options: [], pending: 1 }));
+  deps.emit(`runner-lane-asking:${label}:${frame.seq}`, `${askingLine(key, { question, options: [], pending: 1 })} | ${answerHint(key)}`);
   if ("tracked" in frame.body && frame.body.tracked === true) await setAsking(deps, label, key, true);
 };
 

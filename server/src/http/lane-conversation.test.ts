@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 
 import {
-  LANE_SEND_TEXT_MAX, type LaneConversation, type LaneConversationReply, type LaneConversationRequest, laneMessagesPath,
+  type LaneAnswerReply, type LaneAnswerRequest, laneAnswerPath, LANE_SEND_TEXT_MAX, type LaneConversation, type LaneConversationReply, type LaneConversationRequest, laneMessagesPath,
   type LaneSendReply, type LaneSendRequest,
 } from "../../../src/lib/lane-conversation.ts";
 import { AGENT, signInDevice, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
@@ -9,15 +9,19 @@ import type { LaneBridge } from "./lane-terminal.ts";
 
 let servers: TestServer[] = [];
 
-/** A bridge whose terminal and lifecycle calls are never made: only the conversation and the send answer. */
-function bridge(conversation: LaneBridge["conversation"], send: LaneBridge["send"]): LaneBridge {
+/** A bridge whose terminal and lifecycle calls are never made: only the conversation, the send and the answer reply. */
+function bridge(conversation: LaneBridge["conversation"], send: LaneBridge["send"], answer: LaneBridge["answer"]): LaneBridge {
   const unused = () => Promise.reject(new Error("not used by the conversation routes"));
-  return { stage: unused, discard: unused, end: unused, terminal: unused, onEnded: () => () => {}, onOutput: () => () => {}, conversation, send };
+  return { stage: unused, discard: unused, end: unused, terminal: unused, onEnded: () => () => {}, onOutput: () => () => {}, conversation, send, answer };
 }
 
-async function start(conversation?: LaneBridge["conversation"], send?: LaneBridge["send"]): Promise<TestServer> {
+async function start(
+  conversation?: LaneBridge["conversation"],
+  send?: LaneBridge["send"],
+  answer?: LaneBridge["answer"],
+): Promise<TestServer> {
   const unused = () => Promise.reject(new Error("not used by this test"));
-  const server = await startTestServer(conversation || send ? { lanes: bridge(conversation ?? unused, send ?? unused) } : {});
+  const server = await startTestServer(conversation || send || answer ? { lanes: bridge(conversation ?? unused, send ?? unused, answer ?? unused) } : {});
   servers.push(server);
   return server;
 }
@@ -191,6 +195,93 @@ describe("lane message", () => {
 
     const alone = await start();
     const answer = await post(alone, WEB, JSON.stringify({ text: "hi" }));
+    expect(answer.status).toBe(503);
+    expect(await answer.json()).toEqual({ ok: false, code: "unavailable", error: "the Dori supervisor does not run in this server" });
+  });
+});
+
+describe("lane answer", () => {
+  const ANSWER_PATH = laneAnswerPath("ap-2730-1");
+  const post = (server: TestServer, token: string, body: string) =>
+    server.fetch("POST", ANSWER_PATH, { token, body, headers: { "content-type": "application/json" } });
+
+  test("relays an option or a text answer to the lane for the web token and a full device", async () => {
+    const seen: LaneAnswerRequest[] = [];
+    const server = await start(undefined, undefined, async (request) => {
+      seen.push(request);
+      return { ok: true };
+    });
+    const full = (await signInDevice(server, { label: "Phone", scope: "full" })).body.token as string;
+    for (const token of [WEB, full]) {
+      const answer = await post(server, token, JSON.stringify({ question: "q-1", option: 0 }));
+      expect(answer.status).toBe(200);
+      expect(answer.headers.get("cache-control")).toBe("no-store");
+      expect(await answer.json()).toEqual({ ok: true });
+    }
+    expect((await post(server, WEB, JSON.stringify({ question: "q-1", text: "  use dev  " }))).status).toBe(200);
+    expect(seen).toEqual([
+      { laneKey: "ap-2730-1", question: "q-1", option: 0 },
+      { laneKey: "ap-2730-1", question: "q-1", option: 0 },
+      { laneKey: "ap-2730-1", question: "q-1", text: "  use dev  " },
+    ]);
+  });
+
+  test("refuses a read-only device and a caller without a token without asking the supervisor", async () => {
+    let asked = 0;
+    const server = await start(undefined, undefined, async () => { asked++; return { ok: true }; });
+    const reader = (await signInDevice(server, { label: "Reader", scope: "read" })).body.token as string;
+    const body = JSON.stringify({ question: "q-1", option: 0 });
+    expect((await post(server, reader, body)).status).toBe(403);
+    expect((await server.fetch("POST", ANSWER_PATH, { body })).status).toBe(401);
+    expect(asked).toBe(0);
+  });
+
+  test("refuses a malformed answer with 400 invalid and an oversized body with 413", async () => {
+    let asked = 0;
+    const server = await start(undefined, undefined, async () => { asked++; return { ok: true }; });
+    const bodies = [
+      "{", "[]", JSON.stringify({ option: 0 }), JSON.stringify({ question: "", option: 0 }),
+      JSON.stringify({ question: "q".repeat(65), option: 0 }), JSON.stringify({ question: 3, option: 0 }),
+      JSON.stringify({ question: "q-1" }), JSON.stringify({ question: "q-1", option: 0, text: "x" }),
+      JSON.stringify({ question: "q-1", option: -1 }), JSON.stringify({ question: "q-1", option: 1.5 }),
+      JSON.stringify({ question: "q-1", option: 2 ** 53 }), JSON.stringify({ question: "q-1", option: "1" }),
+      JSON.stringify({ question: "q-1", text: "  \n " }), JSON.stringify({ question: "q-1", text: 3 }),
+      JSON.stringify({ question: "q-1", text: "x".repeat(LANE_SEND_TEXT_MAX + 1) }),
+    ];
+    for (const body of bodies) {
+      const answer = await post(server, WEB, body);
+      expect(answer.status).toBe(400);
+      expect(await answer.json()).toMatchObject({ ok: false, code: "invalid" });
+    }
+    const huge = await post(server, WEB, JSON.stringify({ question: "q-1", text: "x".repeat(70 * 1024) }));
+    expect(huge.status).toBe(413);
+    expect(await huge.json()).toMatchObject({ ok: false, code: "invalid" });
+    const badKey = await server.fetch("POST", laneAnswerPath("a b"), { token: WEB, body: JSON.stringify({ question: "q-1", option: 0 }) });
+    expect(badKey.status).toBe(400);
+    expect(asked).toBe(0);
+  });
+
+  test("answers each refusal with its status and 503 without a supervisor or when it fails", async () => {
+    let reply: LaneAnswerReply | Error = { ok: false, code: "stale", error: "the prompt changed" };
+    const server = await start(undefined, undefined, async () => {
+      if (reply instanceof Error) throw reply;
+      return reply;
+    });
+    const ask = async () => {
+      const answer = await post(server, WEB, JSON.stringify({ question: "q-1", option: 0 }));
+      expect(answer.headers.get("cache-control")).toBe("no-store");
+      return { status: answer.status, body: await answer.json() };
+    };
+    const expected = { stale: 409, takeover: 409, "not-found": 404, unsupported: 503, unavailable: 503, invalid: 400 } as const;
+    for (const [code, status] of Object.entries(expected)) {
+      reply = { ok: false, code: code as keyof typeof expected, error: `refused: ${code}` };
+      expect(await ask()).toEqual({ status, body: reply });
+    }
+    reply = new Error("the supervisor is backoff");
+    expect(await ask()).toEqual({ status: 503, body: { ok: false, code: "unavailable", error: "the supervisor is backoff" } });
+
+    const alone = await start();
+    const answer = await post(alone, WEB, JSON.stringify({ question: "q-1", option: 0 }));
     expect(answer.status).toBe(503);
     expect(await answer.json()).toEqual({ ok: false, code: "unavailable", error: "the Dori supervisor does not run in this server" });
   });

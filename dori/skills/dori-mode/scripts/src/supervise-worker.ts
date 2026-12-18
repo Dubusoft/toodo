@@ -12,6 +12,7 @@ import { runSupervisor } from "./commands/supervise.ts";
 import { loadConfig } from "./config.ts";
 import { MachineAdmin } from "./machine-admin.ts";
 import { LaneOpsError } from "./lane-ops.ts";
+import { answerLane } from "./lane-answer.ts";
 import { sendToLane } from "./lane-send.ts";
 import { errText } from "./line-text.ts";
 import { discardManualLane, endManualLane, startManualLane } from "./manual-start.ts";
@@ -91,6 +92,22 @@ const handleLaneRequest = async (message: LaneHostToWorker): Promise<void> => {
       } catch (e) {
         post({ type, id, reply: { ok: false, code: "unavailable", error: errText(e) } });
       }
+      return;
+    }
+    case "lane-answer": {
+      // The owner's answer to the prompt the lane panel shows, answered as `dori lane answer` answers the lead's, for
+      // the prompt the request names only. Only an open lane gets it; a refusal says why (a runner too old to answer
+      // prompts is unsupported), any other failure is unavailable with its line.
+      const { request } = message;
+      try {
+        const lane = (await deps.registry.open()).find((l) => l.key === request.laneKey);
+        if (!lane) { post({ type, id, reply: { ok: false, code: "not-found", error: `No open lane ${request.laneKey}` } }); return; }
+        const answer = "option" in request ? { question: request.question, option: request.option } : { question: request.question, text: request.text };
+        const answered = await answerLane(deps, lane, answer, "owner");
+        post({ type, id, reply: answered.ok ? { ok: true } : { ok: false, code: answered.refusal ?? "unavailable", error: answered.line } });
+      } catch (e) {
+        post({ type, id, reply: { ok: false, code: "unavailable", error: errText(e) } });
+      }
     }
   }
 };
@@ -114,7 +131,7 @@ self.addEventListener("message", (event: MessageEvent<HostToWorker | LaneHostToW
   // The Toodo web app's scheduled-jobs panel, relayed by the host: applied to sources.json, which the next pass reads.
   else if (message.type === "schedules") void configured.then((config) => { post({ type: "schedules", id: message.id, reply: handleScheduleRequest(config.stateDir, config.displayTimeZone, message.request, Date.now()) }); });
   else if (message.type === "manual-start" || message.type === "manual-discard" || message.type === "manual-end" || message.type === "lane-terminal" || message.type === "lane-conversation"
-    || message.type === "lane-send") {
+    || message.type === "lane-send" || message.type === "lane-answer") {
     void handleLaneRequest(message);
   }
   else if (message.type === "server-update") void handleServerUpdate(message.id, message.request);

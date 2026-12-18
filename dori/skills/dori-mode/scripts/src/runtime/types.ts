@@ -28,6 +28,9 @@ export type OpenSpec = {
   readonly cwd: string;
 };
 
+/** The keys the runner presses: Enter and Escape, and the arrows and digits that answer a prompt (ask-user.ts). */
+export type PromptKey = "enter" | "escape" | "up" | "down" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9";
+
 /**
  * What the runner does with a lane's terminal, in the shapes the lane code reads (`Pane`, `ProcessInfo`). Every call
  * goes through the runner's `Runner`, so tests replace the hc binary with a recorder. Pane arguments use the `hc:` prefix.
@@ -39,9 +42,13 @@ export interface SessionRuntime {
   listPanes(): Promise<Pane[]>;
   /** The last `lines` lines of scrollback and screen, or the visible screen when `lines` is absent. "" when unreadable. */
   read(pane: string, lines?: number): Promise<string>;
-  /** Types `text` and presses Enter once (one atomic paste + Enter). False when the runtime refused it. */
-  sendText(pane: string, text: string): Promise<boolean>;
-  key(pane: string, key: "enter" | "escape"): Promise<boolean>;
+  /**
+   * Types `text` and presses Enter once (one atomic paste + Enter). False when the runtime refused it, as hc refuses a
+   * terminal blocked on a question prompt unless `force` (the text is that prompt's own answer).
+   */
+  sendText(pane: string, text: string, opts?: { readonly force?: boolean }): Promise<boolean>;
+  /** Presses `keys` in order, in one call. */
+  key(pane: string, ...keys: readonly [PromptKey, ...PromptKey[]]): Promise<boolean>;
   /** The pane's shell and foreground processes. */
   processInfo(pane: string): Promise<ProcessRead>;
   /** A new session running the user's shell and nothing else, in `spec.cwd`. Throws when it cannot be opened. */

@@ -18,7 +18,8 @@ import { checkLaneFilesBody } from "../lane-file-contract.ts";
  * older than STYLED_SCREEN_PROTO (which would drop the query unanswered), or a web-manual `lane.start` or
  * `q.lane.web-terminal` for a runner older than WEB_MANUAL_PROTO (which would start an automated lane or drop the
  * query), or a `q.lane.dag` for a runner older than LANE_DAG_PROTO (which would drop it unanswered), or a
- * `q.lane.conversation` for a connection that did not announce LANE_CONVERSATION_FEATURE. `lost`: the CLI relay
+ * `q.lane.conversation` for a connection that did not announce LANE_CONVERSATION_FEATURE, or a `lane.answer` for one
+ * that did not announce LANE_PROMPT_ANSWER_FEATURE (which would refuse it unknown-type). `lost`: the CLI relay
  * closed after the request was sent, so the command may have reached the runner.
  */
 export type CallWhy = "disconnected" | "timeout" | "outdated" | "lost";
@@ -60,6 +61,11 @@ export type RunnerCall = {
    * `after` only then); absent on a call with no view of live connections, which never holds a conversation read.
    */
   laneConversationStreamSupported?(label: string): boolean | Promise<boolean>;
+  /**
+   * Whether the label's live connection announced LANE_PROMPT_ANSWER_FEATURE now (`lane.answer` is sent only then);
+   * absent on a call with no view of live connections.
+   */
+  lanePromptAnswerSupported?(label: string): boolean | Promise<boolean>;
 };
 
 export const CALL_TIMEOUT_MS = 30_000;
@@ -120,7 +126,7 @@ export const ATTEMPT_TYPES: ReadonlySet<DurableCommandType> = new Set(["lane.sta
 export type RunnerCallsDeps = {
   readonly accept: Pick<RunnerAccept, "command" | "control" | "connected"> & Partial<Pick<RunnerAccept,
     "status" | "laneAnswerSupported" | "laneConversationSupported" | "laneConversationStreamSupported" | "laneConversationToolStatusSupported"
-    | "laneConversationToolTitleSupported" | "laneConversationToolProgressSupported">>;
+    | "laneConversationToolTitleSupported" | "laneConversationToolProgressSupported" | "lanePromptAnswerSupported">>;
   readonly attempts?: AttemptLog;
   /** The proto the label said hello with (hub row), undefined when unknown. */
   readonly proto: (label: string) => number | undefined;
@@ -192,6 +198,11 @@ export class RunnerCalls implements RunnerCall {
     return this.deps.accept.laneConversationToolProgressSupported?.(label) ?? false;
   }
 
+  /** Whether the label's live connection announced `lane-prompt-answer-v1` (`RunnerAccept`'s check). */
+  lanePromptAnswerSupported(label: string): boolean {
+    return this.deps.accept.lanePromptAnswerSupported?.(label) ?? false;
+  }
+
   private gate(label: string, type: DurableCommandType | QueryType): void {
     if (!this.deps.accept.connected(label)) throw new RunnerUnavailable(label, "disconnected", `no admitted connection for ${type}`);
     // A known proto was admitted (at least MIN_PROTO), which carries every type; only lane files fail closed on an unknown one.
@@ -217,6 +228,9 @@ export class RunnerCalls implements RunnerCall {
     // Never downgrade either: an older runner would drop `rpcOnly` and type the text into a working lane's pane.
     if (type === "lane.send" && (body as Omit<SupervisorCommandBodies["lane.send"], "cmdId">).rpcOnly === true && (this.deps.proto(label) ?? 0) < NUDGE_RPC_PROTO) {
       throw new RunnerUnavailable(label, "outdated", `an rpc-only lane.send needs proto ${NUDGE_RPC_PROTO}, the runner speaks ${this.deps.proto(label) ?? "an unknown one"}`);
+    }
+    if (type === "lane.answer" && !this.lanePromptAnswerSupported(label)) {
+      throw new RunnerUnavailable(label, "outdated", "lane.answer needs a runner that announces lane-prompt-answer-v1");
     }
     this.n += 1;
     const cmdId = opts.cmdId ?? newCmdId(type, (body as { key?: string }).key, this.deps.now(), this.n);

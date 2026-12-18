@@ -165,11 +165,31 @@ export type SupervisorLane = {
    */
   readonly asking?: true;
   /**
+   * The prompt itself, set with `asking`: what the Conversation tab shows as a card the owner answers
+   * (`laneAnswerPath`). Absent with `asking` from an older supervisor.
+   */
+  readonly question?: SupervisorLaneQuestion;
+  /**
    * The lane's workflow runs, read with its screen while a panel is watching: `null` when nobody was, or when its omo
    * has reported none (an agent without the DAG bridge, a runner too old to read it); an error when the read failed.
    * Absent from an older supervisor.
    */
   readonly dag?: SupervisorLaneDag | { readonly error: string } | null;
+};
+
+/**
+ * A question or approval prompt on a lane's screen, as its screen parser read it, secrets redacted. `key` names this
+ * prompt (its header, text and options) for an answer, which is refused once the screen shows another. `options` are the
+ * prompt's choices in order; `ownAnswer` says whether it also takes an answer in the owner's own words. `pending` counts
+ * the questions it holds (more than one when it asks several in turn).
+ */
+export type SupervisorLaneQuestion = {
+  readonly key: string;
+  readonly header?: string;
+  readonly text: string;
+  readonly options: readonly string[];
+  readonly ownAnswer: boolean;
+  readonly pending: number;
 };
 
 /** One runner machine Dori knows, connected or not, `local` (this host) first. */

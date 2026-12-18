@@ -17,8 +17,11 @@
 // or paused keeps its last graph (the screens stay working-only). So that a graph follows its lane within one pass, a
 // watched pass that is not otherwise due reads them again and pushes at once when any lane's runs differ from what the
 // last push carried (the runs alone: a rewrite with the same runs is no change).
-import type { SupervisorLane, SupervisorLaneDag, SupervisorMachine, SupervisorScreen, SupervisorStatusSnapshot, SupervisorStatusWatchers } from "../../../../../src/lib/supervisor-status.ts";
-import { screenQuestion } from "./ask-user.ts";
+import type {
+  SupervisorLane, SupervisorLaneDag, SupervisorLaneQuestion, SupervisorMachine, SupervisorScreen, SupervisorStatusSnapshot, SupervisorStatusWatchers,
+} from "../../../../../src/lib/supervisor-status.ts";
+import { questionKey, screenQuestion } from "./ask-user.ts";
+import { redactSecrets } from "./redact.ts";
 import { quotaAccounts, quotaReportText, type UsageLookup } from "./claude-quota.ts";
 import type { QuotaPeek } from "./quota-cache.ts";
 import { kindStatusText } from "./owner-post.ts";
@@ -111,6 +114,19 @@ const publicReport = (
 };
 
 /**
+ * The prompt `screen` shows, as the lane panel's question card answers it: keyed as the runner checks an answer
+ * (`questionKey`, over the prompt as read, before redaction), its text redacted as the LANE_ASKING line is.
+ */
+const panelQuestion = (screen: string): SupervisorLaneQuestion | undefined => {
+  const q = screenQuestion(screen);
+  if (!q) return undefined;
+  return {
+    key: questionKey(q), ...(q.header ? { header: redactSecrets(q.header) } : {}), text: redactSecrets(q.question),
+    options: q.options.map((option) => redactSecrets(option)), ownAnswer: q.ownAnswer === true, pending: q.pending,
+  };
+};
+
+/**
  * The snapshot of now: the status pages, every open lane with its status, and the runner machines always; the quota
  * as last cached (null while nothing is) when not `watched`, and a live quota read, the working lanes' screens, and
  * every lane's dag, taken together, when it is.
@@ -129,7 +145,8 @@ export const collectPanel = async (deps: StatusPanelDeps, watched: boolean): Pro
       watched && lane.status === "working" ? deps.screen(lane.key).catch((e: unknown) => ({ error: message(e) })) : null,
       watched && deps.dag ? readDag(deps.dag, lane.key) : null,
     ]);
-    const asking = screen !== null && "text" in screen ? screenQuestion(screen.text) !== null : lane.asking;
+    const question = screen !== null && "text" in screen ? panelQuestion(screen.text) : undefined;
+    const asking = screen !== null && "text" in screen ? question !== undefined : lane.asking;
     return {
       key: lane.key,
       status: lane.status,
@@ -146,6 +163,8 @@ export const collectPanel = async (deps: StatusPanelDeps, watched: boolean): Pro
       ...(lane.takeover ? { takeover: true as const } : {}),
       screen,
       ...(asking ? { asking: true as const } : {}),
+      // The prompt itself, as the runner's ask-user sweep reads it: a question, a permission or approval selection list.
+      ...(question ? { question } : {}),
       ...(deps.dag ? { dag } : {}),
     };
   }));

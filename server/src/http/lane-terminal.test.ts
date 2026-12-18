@@ -52,6 +52,7 @@ class FakeLanes {
     },
     conversation: async () => ({ ok: false, code: "unsupported", error: "the lane's runner cannot read conversations" }),
     send: async () => ({ ok: false, code: "unavailable", error: "the terminal tests send no message" }),
+    answer: async () => ({ ok: false, code: "unavailable", error: "the terminal tests answer no prompt" }),
     onOutput: (listener) => {
       this.#listeners.add(listener);
       return () => this.#listeners.delete(listener);

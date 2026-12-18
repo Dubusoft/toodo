@@ -20,6 +20,7 @@ const recording = (answers: {
   readonly connected?: (label: string) => boolean;
   readonly conversation?: (label: string) => boolean;
   readonly stream?: (label: string) => boolean;
+  readonly promptAnswer?: (label: string) => boolean;
 } = {}): RunnerCall & { readonly seen: Invocation[] } => {
   const seen: Invocation[] = [];
   return {
@@ -39,6 +40,7 @@ const recording = (answers: {
     connected: (label) => answers.connected?.(label) ?? true,
     laneConversationSupported: (label) => answers.conversation?.(label) ?? true,
     laneConversationStreamSupported: (label) => answers.stream?.(label) ?? false,
+    lanePromptAnswerSupported: (label) => answers.promptAnswer?.(label) ?? true,
   };
 };
 
@@ -104,6 +106,7 @@ const ALL = {
     "guard.kill": verified({ killed: [{ pid: 42, lane: "demo", comm: "node", rssKb: 100 }] }),
     "tool.job": verified({ command: "omo update" }),
     "tool.answer": verified({}),
+    "lane.answer": verified({ outcome: "stale", detail: "the lane's screen shows another prompt" }),
     "tool.cancel": verified({}),
     "runner.upgrade": verified({ received: 6, installed: true }),
     "omo.config.set": verified(OMO_VIEW),
@@ -154,6 +157,10 @@ describe("laneOps: one runner call per method", () => {
     ["conversation", (o) => o.conversation(remote), { fn: "query", label: "box", type: "q.lane.conversation", body: { key: "far", toolTitle: true } }, CONVERSATION],
     ["send", (o) => o.send(remote, "hi", { mode: "guarded", refuseWhileAsking: true, inputCheck: false, cmdId: "op:9" }),
       { fn: "call", label: "box", type: "lane.send", body: { key: "far", text: "hi", verify: false, mode: "guarded", refuseWhileAsking: true }, opts: { cmdId: "op:9" } }, "delivered"],
+    ["answer", (o) => o.answer(remote, { question: "k1", option: 1 }), { fn: "call", label: "box", type: "lane.answer", body: { key: "far", question: "k1", option: 1 } },
+      { outcome: "stale", detail: "the lane's screen shows another prompt" }],
+    ["answer", (o) => o.answer(local, { text: "own words" }), { fn: "call", label: LOCAL_RUNNER, type: "lane.answer", body: { key: "demo", text: "own words" } },
+      { outcome: "stale", detail: "the lane's screen shows another prompt" }],
     ["pause", (o) => o.pause(local, "stop"), { fn: "call", label: LOCAL_RUNNER, type: "lane.pause", body: { key: "demo", step: "stop" } },
       { goal: "confirmed", working: false, stopped: true }],
     ["resume", (o) => o.resume(remote), { fn: "call", label: "box", type: "lane.resume", body: { key: "far" } }, { goal: "confirmed" }],
@@ -238,6 +245,14 @@ describe("laneOps: one runner call per method", () => {
   test("every LaneOps method is covered", () => {
     const covered = new Set([...cases.map(([n]) => n), "connected", "laneAnswerSupported"]);
     expect(Object.keys(laneOps(recording(), clock())).filter((k) => !covered.has(k as keyof LaneOps))).toEqual([]);
+  });
+
+  test("answer sends nothing to a runner that does not announce lane-prompt-answer-v1, or is not connected", async () => {
+    const outdated = recording({ ...ALL, promptAnswer: () => false });
+    await expect(laneOps(outdated, clock()).answer(remote, { option: 0 })).rejects.toMatchObject({ code: "RUNNER_OUTDATED", label: "box" });
+    const away = recording({ ...ALL, promptAnswer: () => false, connected: () => false });
+    await expect(laneOps(away, clock()).answer(remote, { option: 0 })).rejects.toMatchObject({ code: "RUNNER_UNAVAILABLE", label: "box" });
+    expect([...outdated.seen, ...away.seen]).toEqual([]);
   });
 
   test("connected asks the machine's runner", () => {

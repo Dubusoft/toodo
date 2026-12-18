@@ -216,6 +216,21 @@ describe("SupervisorHost", () => {
     await expect(silent).rejects.toThrow("the supervisor did not answer within 5000 ms");
   });
 
+  test("answers the owner's answer to a lane prompt by id with the terminal deadline, and rejects while the Worker is down", async () => {
+    const { host, timers, latest } = setup({ terminalTimeoutMs: 5_000 });
+    const request = { laneKey: "ap-7-1", question: "q-1", option: 1 };
+    await expect(host.answer(request)).rejects.toThrow("the supervisor is idle");
+    host.start();
+    latest().events.message({ type: "ready" });
+    const answered = host.answer(request);
+    expect(latest().posted).toEqual([{ type: "lane-answer", id: 1, request }]);
+    latest().events.message({ type: "lane-answer", id: 1, reply: { ok: true } });
+    expect(await answered).toEqual({ ok: true });
+    const silent = host.answer(request);
+    timers.advance(5_000);
+    await expect(silent).rejects.toThrow("the supervisor did not answer within 5000 ms");
+  });
+
   test("gives a lane conversation read with after the runner's hold on top of the terminal deadline", async () => {
     const { host, timers, latest } = setup({ terminalTimeoutMs: 5_000 });
     host.start();

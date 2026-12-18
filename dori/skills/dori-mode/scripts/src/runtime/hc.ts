@@ -225,8 +225,9 @@ export const hcRuntime = (
       while (rows.length > 0 && rows.at(-1)?.trim() === "") rows.pop();
       return rows.slice(-lines).join("\n");
     },
-    sendText: async (pane, text) => (await hc(run, ["send", address(pane), "--", text])).ran.code === 0,
-    key: async (pane, key) => (await hc(run, ["keys", address(pane), key === "escape" ? "esc" : "enter"])).ran.code === 0,
+    sendText: async (pane, text, opts = {}) => (await hc(run, ["send", ...(opts.force ? ["--force"] : []), address(pane), "--", text])).ran.code === 0,
+    // hc names Escape `esc`; Enter, the arrows and the digits go by the same names.
+    key: async (pane, ...keys) => (await hc(run, ["keys", address(pane), ...keys.map((key) => (key === "escape" ? "esc" : key))])).ran.code === 0,
     processInfo: async (pane) => {
       const { ran, json } = await hc(run, ["get", address(pane)]);
       if (ran.code !== 0 || typeof json.address !== "string") return { error: (ran.err || ran.out).trim() || `hc exited ${ran.code}` };

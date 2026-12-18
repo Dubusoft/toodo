@@ -4,7 +4,8 @@ import { join } from "node:path";
 
 import { ATTEMPT_IN_FLIGHT_MS, deliverDecisionAnswerNow, deliverLaneMessages, OWNER_TAKEOVER_REFUSAL, queueSteering } from "../src/ci-follow.ts";
 import { claimDone, type FlowDeps, objectDone } from "../src/done-flow.ts";
-import { laneOps } from "../src/lane-ops.ts";
+import { answerLane } from "../src/lane-answer.ts";
+import { laneOps, LaneOpsError } from "../src/lane-ops.ts";
 import { ackLaneMessage, openLaneMessages } from "../src/lane-messages.ts";
 import { openOperations, operationId, plan, settleOperation } from "../src/operations.ts";
 import { decisionTargetOf, type OwnerDecision, readDecisions, updateDecisions } from "../src/decision-store.ts";
@@ -319,6 +320,37 @@ test("a lane the owner took over keeps its steering queued and gets it after the
   await t.pass();
   expect(t.messages.get(ID)?.state).toBe("delivered");
   expect(t.typed).toEqual([`[LEAD] not done. Confirm you got this message: dori report ack ${ID}`]);
+});
+
+test("dori lane answer hands the answer to the lane's runner and words each outcome for the lead", async () => {
+  const t = await setup();
+  expect(await answerLane(t.deps, lane, { question: "k1", option: 1 })).toEqual({ ok: true, line: "LANE_ANSWERED demo-lane: option 2 was given and the prompt left the screen" });
+  expect(await answerLane(t.deps, lane, { question: "k1", text: "  busan " }, "owner")).toEqual({
+    ok: true, line: "LANE_ANSWERED demo-lane: an own answer (the owner's) was given and the prompt left the screen",
+  });
+  expect(t.world.ops.filter((o) => o.op === "answer").map((o) => o.args)).toEqual([{ question: "k1", option: 1 }, { question: "k1", text: "busan" }]);
+  t.world.answer = { outcome: "stale", detail: "the lane's screen shows another prompt" };
+  expect(await answerLane(t.deps, lane, { option: 0 })).toEqual({
+    ok: false, refusal: "stale", line: "LANE_ANSWER_REFUSED demo-lane: the prompt is no longer on the lane's screen: the lane's screen shows another prompt; nothing was pressed",
+  });
+  t.world.answer = { outcome: "invalid", detail: "option 5 is not one of the prompt's 2 options" };
+  expect((await answerLane(t.deps, lane, { option: 4 })).refusal).toBe("invalid");
+  t.world.answer = { outcome: "failed", detail: "the prompt still shows after the keys" };
+  expect(await answerLane(t.deps, lane, { option: 0 })).toEqual({ ok: false, line: "LANE_ANSWER_FAILED demo-lane: the prompt still shows after the keys; read the pane" });
+  t.world.answer = new LaneOpsError("RUNNER_OUTDATED", "local", "the runner does not announce lane-prompt-answer-v1");
+  expect((await answerLane(t.deps, lane, { option: 0 })).refusal).toBe("unsupported");
+  t.world.answer = new LaneOpsError("RUNNER_UNAVAILABLE", "local", "the runner is not connected");
+  const away = await answerLane(t.deps, lane, { option: 0 });
+  expect([away.ok, away.refusal, away.line]).toEqual([false, undefined, expect.stringMatching(/^LANE_ANSWER_FAILED demo-lane: RUNNER_UNAVAILABLE /)]);
+});
+
+test("dori lane answer refuses a lane the owner took over, and an empty or negative answer, before the runner", async () => {
+  const t = await setup();
+  expect((await answerLane(t.deps, lane, { text: "  " })).refusal).toBe("invalid");
+  expect((await answerLane(t.deps, lane, { option: -1 })).refusal).toBe("invalid");
+  await t.deps.registry.patch(lane.key, { ownerTakeover: { since: new Date(T0).toISOString(), lease: "lease-1" } });
+  expect((await answerLane(t.deps, lane, { option: 0 })).refusal).toBe("takeover");
+  expect(t.world.ops.filter((o) => o.op === "answer")).toEqual([]);
 });
 
 test("dori lane send prints LANE_SEND_UNCONFIRMED when the pane does not confirm it took the text, and LANE_SEND_FAILED when the runner is away", async () => {

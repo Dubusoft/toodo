@@ -9,6 +9,7 @@ import { laneCliMain } from "../src/runner/lane-cli.ts";
 import { laneDagFile } from "../src/lane-dag.ts";
 import { agentArgv, outsideDenyRules } from "../src/runner/lane-launch.ts";
 import { RunnerLanes, type RunnerLanesDeps, serveLaneSocket } from "../src/runner/lanes.ts";
+import { questionKey, screenQuestion } from "../src/ask-user.ts";
 import type { RunnerPolicy } from "../src/runner/policy.ts";
 import { acceptLaneEvent, type LaneHubDeps, reconcileInventory } from "../src/runner/lanes-hub.ts";
 import { RunnerClient } from "../src/runner/client.ts";
@@ -318,6 +319,74 @@ test("lane.asking: a sandboxed lane's external_directory prompt is answered with
   t.world.screen = outside.replace(" → Allow once\n   Allow always\n   Deny", "   Allow once\n   Allow always\n → Deny");
   expect((await t.lanes.askTick()).sort()).toEqual(["lane-a", "lane-b"]);
   expect(keys()).toHaveLength(2);
+});
+
+/** A lane showing QUESTION, its key, and the hc keys and forced sends pressed into its pane since. */
+const asking = async () => {
+  const t = setup();
+  await t.lanes.start(START);
+  t.world.screen = QUESTION;
+  t.world.panes = [{ pane_id: "hc:t1" }];
+  const before = t.calls.length;
+  const pressed = () => t.calls.slice(before).filter((a) => a[0] === "hc" && (a[2] === "keys" || (a[2] === "send" && a[3] === "--force"))).map((a) => a.slice(2));
+  const q = screenQuestion(QUESTION);
+  if (!q) throw new Error("QUESTION parses as no prompt");
+  return { ...t, pressed, key: questionKey(q) };
+};
+
+test("lane.answer refuses as stale when no prompt, or another one, shows, and presses nothing", async () => {
+  const t = await asking();
+  expect((await t.lanes.answer("lane-a", { question: "0000000000000000", option: 0 })).result).toEqual({ outcome: "stale", detail: "the lane's screen shows another prompt" });
+  t.world.screen = "plain output, no prompt\n";
+  expect((await t.lanes.answer("lane-a", { question: t.key, option: 0 })).result).toEqual({ outcome: "stale", detail: "the lane's screen shows no prompt" });
+  expect(t.pressed()).toEqual([]);
+});
+
+test("lane.answer refuses an answer the prompt cannot take as invalid, and presses nothing", async () => {
+  const t = await asking();
+  expect((await t.lanes.answer("lane-a", { question: t.key, option: 2 })).result).toEqual({ outcome: "invalid", detail: "option 3 is not one of the prompt's 2 options" });
+  expect((await t.lanes.answer("lane-a", { option: 0, text: "both" })).result.outcome).toBe("invalid");
+  expect((await t.lanes.answer("lane-a", { text: " \n " })).result).toEqual({ outcome: "invalid", detail: "the text is empty" });
+  expect(t.pressed()).toEqual([]);
+});
+
+test("lane.answer presses the widget's keys, and once the prompt is gone the lane forgets it so the next one is raised", async () => {
+  const t = await asking();
+  expect(await t.lanes.askTick()).toEqual(["lane-a"]);
+  expect(t.lanes.records()["lane-a"]?.lastAsk).toBe(t.key);
+  t.published.length = 0;
+  t.control.beforeRead = async () => { if (t.pressed().length === 2) t.world.screen = "plain output, no prompt\n"; };
+  expect(await t.lanes.answer("lane-a", { question: t.key, option: 1 })).toEqual({ detail: "answered option 2", result: { outcome: "answered" } });
+  expect(t.pressed()).toEqual([["keys", "t1", "enter"], ["keys", "t1", "2"]]);
+  expect(t.lanes.records()["lane-a"]?.lastAsk).toBeUndefined();
+  // The published prompt is cleared for the supervisor as askTick clears one that left the screen.
+  expect(t.published).toEqual([["lane.progress", { key: "lane-a", askingCleared: true }]]);
+  t.control.beforeRead = async () => {};
+  t.world.screen = QUESTION;
+  expect(await t.lanes.askTick()).toEqual(["lane-a"]);
+});
+
+test("lane.answer types an own answer into the blocked prompt and submits its review page", async () => {
+  const t = await asking();
+  const review = " Ask user · 30m\n deploy: busan\n Review your answers\n enter submit  esc cancel";
+  t.control.beforeRead = async () => {
+    const n = t.pressed().length;
+    if (n === 3) t.world.screen = review;
+    if (n === 4) t.world.screen = "plain output, no prompt\n";
+  };
+  expect((await t.lanes.answer("lane-a", { question: t.key, text: "busan\nplease" })).result).toEqual({ outcome: "answered" });
+  expect(t.pressed()).toEqual([
+    ["keys", "t1", "enter"], ["keys", "t1", "down", "down", "enter"], ["send", "--force", "t1", "--", "busan please"], ["keys", "t1", "enter"],
+  ]);
+});
+
+test("lane.answer fails when the prompt still shows after its keys, and keeps it remembered", async () => {
+  const t = await asking();
+  await t.lanes.askTick();
+  expect((await t.lanes.answer("lane-a", { question: t.key, option: 0 })).result).toEqual({ outcome: "failed", detail: "the prompt still shows after the keys" });
+  expect(t.lanes.records()["lane-a"]?.lastAsk).toBe(t.key);
+  t.world.sendCode = 9;
+  expect((await t.lanes.answer("lane-a", { question: t.key, text: "busan" })).result).toEqual({ outcome: "failed", detail: "the pane refused the text" });
 });
 
 test("an ask pass keeps a lane started and drops a lane closed while it reads the screens", async () => {

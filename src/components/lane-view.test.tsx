@@ -1143,6 +1143,20 @@ describe("LaneView conversation", () => {
     expect(lane.getByLabelText("Recent screen of ap-7-1")).toBeVisible();
   });
 
+  it("shows the question prompt the status lists as a card to answer in the conversation", async () => {
+    const shown = asking();
+    const question = { key: "q1", header: "Region", text: "Which region?", options: ["seoul", "tokyo"], ownAnswer: false, pending: 1 };
+    serveLane({ ...shown, lanes: shown.lanes.map((lane) => (lane.key === "ap-7-1" ? { ...lane, question } : lane)) });
+    render(<Details task={7} />);
+    const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
+    const card = within(await lane.findByRole("region", { name: t.conversation.questionLabel }));
+    expect(card.getByText("Region")).toBeVisible();
+    expect(card.getByText("Which region?")).toBeVisible();
+    expect(card.getAllByRole("button", { name: /^(seoul|tokyo)$/ }).map((button) => button.textContent)).toEqual(["seoul", "tokyo"]);
+    expect(lane.queryByText(t.conversation.askingHint)).toBeNull();
+    expect(lane.queryByRole("textbox", { name: message })).toBeNull();
+  });
+
   it("keeps what was typed while the owner answers in the terminal the question prompt a send was refused for", async () => {
     const { sends } = serveLane();
     render(<Details task={7} />);

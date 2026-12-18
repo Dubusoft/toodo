@@ -9,8 +9,14 @@
 // `POST /api/supervisor/lanes/<key>/messages` sends the owner's text to the lane (`LaneBridge.send`, delivered as
 // `dori lane send` does). Only a caller that may control a lane's terminal may send (`LaneRoutes.refuseControl`): a
 // read-only device is refused. Nothing here logs the text.
+//
+// `POST /api/supervisor/lanes/<key>/answer` answers the prompt a lane shows on screen with one of its options or with
+// the owner's own text (`LaneBridge.answer`): the body names the question it answers, so the runner refuses a prompt
+// that has changed meanwhile (409). The same caller rule as the message route applies, and nothing here logs the text.
 
-import { LANE_SEND_TEXT_MAX, type LaneConversationReply, type LaneSendReply } from "../../../src/lib/lane-conversation.ts";
+import {
+  type LaneAnswerReply, type LaneAnswerRequest, LANE_SEND_TEXT_MAX, type LaneConversationReply, type LaneSendReply,
+} from "../../../src/lib/lane-conversation.ts";
 import { json } from "../surface/auth.ts";
 import type { LaneBridge } from "./lane-terminal.ts";
 
@@ -96,4 +102,55 @@ export async function send(bridge: LaneBridge | null, key: string, body: string 
     return sendFailure("unavailable", error instanceof Error ? error.message : String(error));
   }
   return reply.ok ? json(200, reply, NO_STORE) : json(SEND_STATUS[reply.code], reply, NO_STORE);
+}
+
+const ANSWER_STATUS = { stale: 409, takeover: 409, "not-found": 404, unsupported: 503, unavailable: 503, invalid: 400 } as const;
+
+/** The longest question key a prompt answer may name. */
+const QUESTION_KEY_MAX = 64;
+
+const answerFailure = (code: Extract<LaneAnswerReply, { ok: false }>["code"], error: string, status: number = ANSWER_STATUS[code]): Response =>
+  json(status, { ok: false, code, error } satisfies LaneAnswerReply, NO_STORE);
+
+/** The answer a body `{ question, option }` or `{ question, text }` carries, or why it is none. */
+function answerOf(body: string, laneKey: string): LaneAnswerRequest | string {
+  let value: unknown;
+  try {
+    value = JSON.parse(body);
+  } catch {
+    return "the body is not a JSON object";
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "the body is not a JSON object";
+  const { question, option, text } = value as { question?: unknown; option?: unknown; text?: unknown };
+  if (typeof question !== "string" || question.length === 0 || question.length > QUESTION_KEY_MAX) {
+    return "the question is not a question key";
+  }
+  if ((option === undefined) === (text === undefined)) return "the body needs exactly one of option and text";
+  if (option !== undefined) {
+    return typeof option === "number" && Number.isSafeInteger(option) && option >= 0
+      ? { laneKey, question, option }
+      : "the option is not a non-negative integer";
+  }
+  if (typeof text !== "string" || text.trim().length === 0) return "the text is empty";
+  if (text.trim().length > LANE_SEND_TEXT_MAX) return `the text is longer than ${LANE_SEND_TEXT_MAX} characters`;
+  return { laneKey, question, text };
+}
+
+/**
+ * `POST /api/supervisor/lanes/<key>/answer`, for a caller already admitted as a lane's controller. `body` is `null`
+ * once it ran past `LANE_SEND_BODY_LIMIT`, which is refused with 413.
+ */
+export async function answer(bridge: LaneBridge | null, key: string, body: string | null): Promise<Response> {
+  if (!LANE_KEY.test(key)) return answerFailure("not-found", "the lane key is not a lane key", 400);
+  if (body === null) return answerFailure("invalid", "the answer body is too large", 413);
+  const request = answerOf(body, key);
+  if (typeof request === "string") return answerFailure("invalid", request);
+  if (bridge === null) return answerFailure("unavailable", "the Dori supervisor does not run in this server");
+  let reply: LaneAnswerReply;
+  try {
+    reply = await bridge.answer(request);
+  } catch (error) {
+    return answerFailure("unavailable", error instanceof Error ? error.message : String(error));
+  }
+  return reply.ok ? json(200, reply, NO_STORE) : json(ANSWER_STATUS[reply.code], reply, NO_STORE);
 }

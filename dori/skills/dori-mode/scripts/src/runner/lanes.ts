@@ -4,7 +4,9 @@ import { rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { Proc } from "../lane-memory.ts";
-import { ASK_SCREEN_LINES, askingLine, sandboxOutsidePrompt, screenQuestion, type ScreenQuestion } from "../ask-user.ts";
+import {
+  answerSteps, ASK_SCREEN_LINES, askingLine, questionKey, reviewShown, sandboxOutsidePrompt, screenQuestion, type ScreenAnswer,
+} from "../ask-user.ts";
 import { listPanes, paneAlive, readScreen, sendGuarded, sendVerified, type Pane } from "../panes.ts";
 import type { Clock, Runner } from "../run.ts";
 import { agentArgv, argvModel, laneLaunchPrompt, manualAgentArgv, omoBridgeArgv, omoCommandIndex, outsideDenyRules, powershellLaunchLine, quote, removeLegacyLaneMcp } from "./lane-launch.ts";
@@ -153,9 +155,12 @@ export const laneSendRpc = (env: Readonly<Record<string, string | undefined>>): 
 export type Effect<T extends keyof CommandResults> = { readonly detail: string; readonly result: CommandResults[T] };
 
 const hash = (token: string): string => createHash("sha256").update(token).digest("hex");
-/** One question across ticks, like ask-user's own key: header, text and options, not the pending count. */
-const questionKey = (q: ScreenQuestion): string =>
-  createHash("sha256").update(JSON.stringify(q.tabs && q.tabs.length > 1 ? [q.tabs] : [q.header ?? "", q.question, q.options])).digest("hex").slice(0, 16);
+/**
+ * The waits of `answer`: before each step after the first (omo drew what a key opened within 200 ms in every measured
+ * case), and before each read-back of the screen until the prompt is gone; about four seconds in all.
+ */
+const ANSWER_STEP_MS = 250;
+const ANSWER_CHECK_MS = [250, 250, 500, 1000, 2000] as const;
 /** The agent profile of a review lane: always sandboxed, launched with `LANE_SANDBOX_PROFILE=review` (lane-sandbox.sh). */
 export const REVIEW_PROFILE = "review";
 
@@ -727,6 +732,64 @@ export class RunnerLanes {
       : undefined;
     const result = await resume({ run: this.deps.run, clock: this.deps.clock }, record.pane, release);
     return { detail: `resumed goal=${result.goal}`, result };
+  }
+
+  /**
+   * `lane.answer`: answers the prompt the lane's screen shows now with the prompt's keys (ask-user.ts `answerSteps`).
+   * omo offers no structured answer for these prompts, so the runner reads the screen again first and presses nothing
+   * unless a prompt shows and, when `question` names one, it is that prompt. A web-manual lane is its owner's to answer
+   * at the terminal. Once the prompt is gone the lane forgets it (`lastAsk`), so `send` takes text again and the
+   * lane's next prompt (a batch's next question) is published again.
+   */
+  async answer(key: string, body: { readonly question?: string; readonly option?: number; readonly text?: string }): Promise<Effect<"lane.answer">> {
+    const record = this.record(key);
+    const refuse = (outcome: "stale" | "invalid" | "failed", detail: string): Effect<"lane.answer"> =>
+      ({ detail: `answer ${outcome}: ${detail}`, result: { outcome, detail } });
+    if (record.webManual) return refuse("invalid", webManualRefusal(key, "answering"));
+    if ((body.option === undefined) === (body.text === undefined)) return refuse("invalid", "give exactly one of an option and a text");
+    // A text is typed into the prompt's one-line field, where a line break would submit it early.
+    const text = body.text?.replace(/\s+/g, " ").trim();
+    if (text === "") return refuse("invalid", "the text is empty");
+    const answer: ScreenAnswer = text === undefined ? { option: body.option ?? 0 } : { text };
+    await this.requirePane(record);
+    const { run, clock } = this.deps;
+    const read = () => readScreen(run, record.pane, ASK_SCREEN_LINES).catch(() => "");
+    const q = screenQuestion(await read());
+    if (!q) return refuse("stale", "the lane's screen shows no prompt");
+    const asked = questionKey(q);
+    if (body.question !== undefined && body.question !== asked) return refuse("stale", "the lane's screen shows another prompt");
+    const steps = answerSteps(q, answer);
+    if (typeof steps === "string") return refuse("invalid", steps);
+    const runtime = sessionRuntime(run);
+    for (const [i, step] of steps.entries()) {
+      if (i > 0) await clock.sleep(ANSWER_STEP_MS);
+      if ("keys" in step) {
+        const [first, ...more] = step.keys;
+        if (first !== undefined && !(await runtime.key(record.pane, first, ...more))) return refuse("failed", `the pane refused the keys ${step.keys.join(" ")}`);
+      } else if (!(await runtime.sendText(record.pane, step.text, { force: true }))) {
+        // hc refuses a plain send while the terminal is blocked on the prompt; `force` types into its own-answer field.
+        return refuse("failed", "the pane refused the text");
+      }
+    }
+    let submitted = false;
+    for (const wait of ANSWER_CHECK_MS) {
+      await clock.sleep(wait);
+      const screen = await read();
+      if (!screen.trim()) continue;
+      // A batch's last answer and an own answer stop on the review page, which Enter submits; pressed once only.
+      if (reviewShown(screen)) {
+        if (!submitted && await runtime.key(record.pane, "enter")) submitted = true;
+        continue;
+      }
+      const now = screenQuestion(screen);
+      if (now && questionKey(now) === asked) continue;
+      // As askTick forgets a prompt that left the screen: a published one is cleared for the supervisor too.
+      const lastAsk = this.record(key).lastAsk;
+      if (lastAsk && !lastAsk.startsWith("auto:")) this.deps.publish("lane.progress", { key, askingCleared: true });
+      this.update(key, ({ lastAsk: _was, ...rest }) => rest);
+      return { detail: `answered ${"option" in answer ? `option ${answer.option + 1}` : "with text"}`, result: { outcome: "answered" } };
+    }
+    return refuse("failed", "the prompt still shows after the keys");
   }
 
   /** A fresh pane's agent reads unknown until it first reports its state: a lane this young is still starting. */

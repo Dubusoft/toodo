@@ -10,7 +10,7 @@ import { HUB_FILE, readRunnerRows, RUNNER_OFFLINE_MS, RUNNER_SILENT_CLOSE_MS, Ru
 import { Outbox } from "../src/runner/outbox.ts";
 import { acceptRunners, drainRunnerAdmin, loadIdentity, type ObservedLane, queueRunnerAdmin, runnerAdminResult, serveRunner, trackedConnector } from "../src/runner/serve.ts";
 import {
-  decodeFrame, encodeFrame, LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_STREAM_FEATURE, MAX_FRAME_BYTES, MIN_PROTO, PROTO,
+  decodeFrame, encodeFrame, LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_STREAM_FEATURE, LANE_PROMPT_ANSWER_FEATURE, MAX_FRAME_BYTES, MIN_PROTO, PROTO,
   RUNNER_FEATURES, runnerControl, supervisorControl, validateFrame,
 } from "../src/runner/protocol.ts";
 import type { Timers } from "../src/runner/call.ts";
@@ -157,6 +157,17 @@ test("a conversation cursor goes only to the live runner that announced streamin
   for (const after of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
     const frame = supervisorControl({ runner: "box", gen: 1, epoch: 1 }, "q.lane.conversation", { ...plain, after });
     expect(() => validateFrame(frame, "supervisor")).toThrow("body.after");
+  }
+});
+
+test("prompt answers are supported only while the live runner announces lane-prompt-answer-v1", async () => {
+  expect(RUNNER_FEATURES).toContain(LANE_PROMPT_ANSWER_FEATURE);
+  const w = silenceWorld();
+  for (const [gen, features] of [[1, RUNNER_FEATURES], [2, [LANE_CONVERSATION_FEATURE]]] as const) {
+    const link = await w.link(gen, [...features]);
+    expect(w.accept.lanePromptAnswerSupported("box")).toBe(gen === 1);
+    link.transport.close();
+    expect(w.accept.lanePromptAnswerSupported("box")).toBe(false);
   }
 });
 

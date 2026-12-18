@@ -45,7 +45,9 @@ import {
 } from "@/lib/queries";
 import { awaitsAnswer } from "@/lib/task-chats";
 import type { Tone } from "@/lib/status-styles";
-import type { SupervisorLane, SupervisorLaneDag, SupervisorLaneStatus, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
+import type {
+  SupervisorLane, SupervisorLaneDag, SupervisorLaneQuestion, SupervisorLaneStatus, SupervisorStatusSnapshot,
+} from "@/lib/supervisor-status";
 import { TERMINAL_BACKGROUND } from "@/lib/terminal-screen";
 import { cn } from "@/lib/utils";
 import type { Messages } from "@/locales/en";
@@ -679,8 +681,8 @@ function hasWorkflow(dag: SupervisorLaneDag): boolean {
  * (`LaneConversation`), or `children`, the lane's terminal, kept for debugging, whichever its view shows (`terminal`).
  * A switch at its top chooses between the two (`onTerminalChange`), unless the view's switch above its panels offers
  * them beside the lane's workflow (`switchAbove`, on a narrow window), so that the view shows one switch rather than
- * two that both offer the conversation. The conversation's composer opens the terminal too, to answer a question
- * prompt the lane waits on (`asking`). While the conversation shows, the terminal stays mounted, hidden, so that its
+ * two that both offer the conversation. The conversation's composer answers the question prompt the lane waits on
+ * (`question`), or opens the terminal to answer one the status does not list (`asking`). While the conversation shows, the terminal stays mounted, hidden, so that its
  * watch and any control of it go on; the conversation is mounted only while it shows, so it is read just while
  * someone looks at it, and what was typed in its composer and not sent is kept here, so that it outlives a look at
  * the terminal. Callers key it by lane.
@@ -689,6 +691,7 @@ function TerminalOrConversation({
   laneKey,
   working,
   asking,
+  question,
   takeover,
   terminal,
   onTerminalChange,
@@ -699,6 +702,7 @@ function TerminalOrConversation({
   laneKey: string;
   working: boolean;
   asking: boolean;
+  question: SupervisorLaneQuestion | undefined;
   takeover: boolean;
   terminal: boolean;
   onTerminalChange: (terminal: boolean) => void;
@@ -731,6 +735,7 @@ function TerminalOrConversation({
           laneKey={laneKey}
           working={working}
           asking={asking}
+          question={question}
           takeover={takeover}
           draft={draft}
           onDraftChange={setDraft}
@@ -961,6 +966,7 @@ export function LaneView({
                 laneKey={lane.key}
                 working={working}
                 asking={lane.asking === true}
+                question={lane.question}
                 takeover={lane.takeover === true}
                 terminal={terminal}
                 onTerminalChange={chooseTerminal}

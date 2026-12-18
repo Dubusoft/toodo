@@ -3,7 +3,7 @@ import type {
   ServerUpdateStatus,
 } from "../../src/lib/api.ts";
 import {
-  LANE_CONVERSATION_WAIT_MS, type LaneConversationReply, type LaneConversationRequest, type LaneSendReply, type LaneSendRequest,
+  LANE_CONVERSATION_WAIT_MS, type LaneAnswerReply, type LaneAnswerRequest, type LaneConversationReply, type LaneConversationRequest, type LaneSendReply, type LaneSendRequest,
 } from "../../src/lib/lane-conversation.ts";
 import type { MachineJob, MachineReply, MachineRequest } from "../../src/lib/machines.ts";
 import type { ScheduleReply, ScheduleRequest } from "../../src/lib/supervisor-schedules.ts";
@@ -222,6 +222,14 @@ export class SupervisorHost {
     return this.#request<LaneSendReply>((id) => ({ type: "lane-send", id, request }), this.#tune.terminalTimeoutMs);
   }
 
+  /**
+   * Hands the owner's answer to a lane's on-screen prompt to the running Worker, which presses it through the lane's
+   * runner; same deadline as the terminal.
+   */
+  answer(request: LaneAnswerRequest): Promise<LaneAnswerReply> {
+    return this.#request<LaneAnswerReply>((id) => ({ type: "lane-answer", id, request }), this.#tune.terminalTimeoutMs);
+  }
+
   /** The server's own update as the running Worker reads it from the supervisor's state; rejects when it cannot. */
   serverUpdateStatus(): Promise<ServerUpdateStatus> {
     return this.#serverUpdate({ op: "status" }, this.#tune.requestTimeoutMs).then((reply) => reply.update);
@@ -314,7 +322,7 @@ export class SupervisorHost {
       this.#stopping.finish(false);
     } else if (message.type === "schedules" || message.type === "machines" || message.type === "manual-start"
       || message.type === "manual-discard" || message.type === "manual-end" || message.type === "lane-terminal" || message.type === "lane-conversation"
-      || message.type === "lane-send" || message.type === "server-update") {
+      || message.type === "lane-send" || message.type === "lane-answer" || message.type === "server-update") {
       const request = this.#requests.get(message.id);
       if (request === undefined) return;
       this.#requests.delete(message.id);
