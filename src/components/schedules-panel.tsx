@@ -105,7 +105,7 @@ function ScheduleFields({
           />
           {recurrence.kind === "weekly" && (
             <fieldset className="flex flex-col gap-1">
-              <legend className="text-xs font-medium">{t.weekdays}</legend>
+              <legend className="text-sm font-semibold">{t.weekdays}</legend>
               <span className="flex flex-wrap gap-x-3 gap-y-1">
                 {WEEK_ORDER.map((day) => (
                   <CheckboxInput
@@ -151,9 +151,12 @@ function ScheduleFields({
               onChange={(value) => set({ ...recurrence, minute: Number(value) })}
             />
           </span>
-          <p role="note" className="text-xs text-muted-foreground">
-            {describeRecurrence(recurrence, zone, locale)}
-          </p>
+          {/* With no day picked the sentence has nothing to name; the error above already says why. */}
+          {!(recurrence.kind === "weekly" && recurrence.days.length === 0) && (
+            <p role="note" className="text-xs text-muted-foreground">
+              {describeRecurrence(recurrence, zone, locale)}
+            </p>
+          )}
         </>
       )}
       <details
@@ -163,7 +166,7 @@ function ScheduleFields({
           if (open !== draft.advanced) onChange({ ...draft, advanced: open });
         }}
       >
-        <summary className="cursor-pointer text-xs text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.advanced}</summary>
+        <summary className="cursor-pointer rounded-sm text-xs text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:-my-1.5 pointer-coarse:py-3.5">{t.advanced}</summary>
         {draft.advanced && (
           <div className="mt-2 flex flex-col gap-2">
             <TextInput size="sm" label={t.raw} hasSpellCheck={false} value={draft.raw} onChange={(raw) => onChange({ ...draft, raw })} />
@@ -186,12 +189,39 @@ export function resultText(raw: string, t: Messages["settings"]["schedules"]): s
   return raw;
 }
 
+/**
+ * A waiting reason the supervisor recorded (`schedule.ts`) in words; a reason this build does not know stays as
+ * recorded.
+ */
+function waitingText(raw: string, t: Messages["settings"]["schedules"]): string {
+  const runner = /^runner (.+) offline$/.exec(raw);
+  if (runner) return t.waitingRunner(runner[1]);
+  if (raw === "heavy slot") return t.waitingHeavy;
+  return t.waiting(raw);
+}
+
+const RELATIVE_WINDOW_SEC = 7 * 86400;
+
+/**
+ * Scrolls an answer under a job's buttons into view as it appears, since those buttons may sit at the panel's
+ * bottom edge.
+ */
+const reveal = (element: HTMLElement | null) => element?.scrollIntoView?.({ block: "nearest" });
+
+/** A moment in full; a relative time follows only within a week, past which it would just repeat the date. */
 function Moment({ ms }: { ms: number }) {
   const { locale, m } = useI18n();
   const at = seconds(ms);
+  const near = Math.abs(at - Date.now() / 1000) < RELATIVE_WINDOW_SEC;
   return (
     <span title={formatFull(at, locale)}>
-      {formatFull(at, locale)} (<time dateTime={new Date(at * 1000).toISOString()} title={formatFull(at, locale)}>{formatWhen(at, undefined, locale, m)}</time>)
+      {formatFull(at, locale)}
+      {near && (
+        <>
+          {" "}
+          (<time dateTime={new Date(at * 1000).toISOString()} title={formatFull(at, locale)}>{formatWhen(at, undefined, locale, m)}</time>)
+        </>
+      )}
     </span>
   );
 }
@@ -201,6 +231,7 @@ function EditJob({
   zone,
   locale,
   busy,
+  saving,
   onSave,
   onCancel,
 }: {
@@ -208,6 +239,7 @@ function EditJob({
   zone: ScheduleTimeZone;
   locale: Locale;
   busy: boolean;
+  saving: boolean;
   onSave: (request: ScheduleRequest) => void;
   onCancel: () => void;
 }) {
@@ -224,8 +256,8 @@ function EditJob({
     <form aria-label={t.editJob(job.name)} className="flex flex-col gap-2 rounded-md border p-2" onSubmit={submit}>
       <ScheduleFields draft={draft} onChange={setDraft} zone={zone} locale={locale} />
       <div className="flex gap-1">
-        <Button changesData size="sm" variant="primary" type="submit" label={busy ? t.saving : m.common.save} isDisabled={busy || saved === null} />
-        <Button size="sm" variant="ghost" label={m.common.cancel} onClick={onCancel} isDisabled={busy} />
+        <Button changesData size="sm" variant="primary" type="submit" className="pointer-coarse:min-h-11" label={saving ? t.saving : m.common.save} isDisabled={busy || saved === null} />
+        <Button size="sm" variant="ghost" className="pointer-coarse:min-h-11" label={m.common.cancel} onClick={onCancel} isDisabled={busy} />
       </div>
     </form>
   );
@@ -236,12 +268,20 @@ function Job({
   zone,
   locale,
   busy,
+  saving,
+  notice,
+  error,
   change,
 }: {
   job: ScheduledJob;
   zone: ScheduleTimeZone;
   locale: Locale;
   busy: boolean;
+  /** This job's change is the one pending. */
+  saving: boolean;
+  /** What a change to this job answered, shown where the owner acted. */
+  notice: string | null;
+  error: Error | null;
   change: (request: ScheduleRequest, done?: () => void) => void;
 }) {
   const m = useMessages();
@@ -252,7 +292,7 @@ function Job({
   return (
     <li aria-label={t.job(job.name)} className="flex flex-col gap-1.5 py-2 first:pt-0">
       <span className="flex flex-wrap items-baseline gap-x-2">
-        <span className="font-medium break-words">{job.description ?? job.name}</span>
+        <span className="min-w-0 font-medium break-words">{job.description ?? job.name}</span>
         {job.paused && <span className="rounded bg-muted px-1.5 text-xs font-medium">{t.paused}</span>}
       </span>
       <span className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
@@ -262,7 +302,7 @@ function Job({
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
         <dt className="text-muted-foreground">{t.nextRun}</dt>
         <dd>
-          {job.paused ? t.paused : job.waiting !== null ? t.waiting(job.waiting) : job.nextRunAt !== null ? <Moment ms={job.nextRunAt} /> : t.none}
+          {job.paused ? t.paused : job.waiting !== null ? waitingText(job.waiting, t) : job.nextRunAt !== null ? <Moment ms={job.nextRunAt} /> : t.none}
         </dd>
         <dt className="text-muted-foreground">{t.lastRun}</dt>
         <dd>{job.lastRunAt !== null ? <Moment ms={job.lastRunAt} /> : t.never}</dd>
@@ -282,6 +322,7 @@ function Job({
           zone={zone}
           locale={locale}
           busy={busy}
+          saving={saving}
           onSave={(request) => change(request, () => setEditing(false))}
           onCancel={() => setEditing(false)}
         />
@@ -289,8 +330,8 @@ function Job({
         <div role="alertdialog" aria-label={t.confirmRemove(job.name)} className="flex flex-col gap-1 rounded-md border border-destructive/40 p-2">
           <p className="text-xs">{t.removePrompt(job.name)}</p>
           <div className="flex gap-1">
-            <Button changesData size="sm" variant="destructive" label={t.removeJob} isDisabled={busy} onClick={() => change({ op: "remove", name: job.name })} />
-            <Button size="sm" variant="ghost" label={m.common.cancel} onClick={() => setRemoving(false)} isDisabled={busy} />
+            <Button changesData size="sm" variant="destructive" className="pointer-coarse:min-h-11" label={t.removeJob} isDisabled={busy} onClick={() => change({ op: "remove", name: job.name })} />
+            <Button size="sm" variant="ghost" className="pointer-coarse:min-h-11" label={m.common.cancel} onClick={() => setRemoving(false)} isDisabled={busy} />
           </div>
         </div>
       ) : (
@@ -316,6 +357,16 @@ function Job({
           </Button>
         </span>
       )}
+      {notice !== null && (
+        <p ref={reveal} role="status" className="text-xs text-muted-foreground">
+          {notice}
+        </p>
+      )}
+      {error !== null && (
+        <p ref={reveal} role="alert" className="text-xs break-words text-destructive">
+          {error.message}
+        </p>
+      )}
     </li>
   );
 }
@@ -332,7 +383,7 @@ function AskDori({ onOpenChat }: { onOpenChat: () => void }) {
         ))}
       </ul>
       <div>
-        <Button size="sm" variant="secondary" label={t.askDori} onClick={onOpenChat} />
+        <Button size="sm" variant="secondary" className="pointer-coarse:min-h-11" label={t.askDori} onClick={onOpenChat} />
       </div>
     </div>
   );
@@ -352,29 +403,26 @@ export function SchedulesPanel({ active, onOpenChat }: { active: boolean; onOpen
   const jobs = useScheduledJobs(active);
   const mutation = useChangeSchedule();
   const down = supervisorDown(useHostSupervisor(active));
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ name: string; text: string } | null>(null);
 
   function change(request: ScheduleRequest, done?: () => void) {
     setNotice(null);
     mutation.mutate(request, {
       onSuccess: () => {
         done?.();
-        if (request.op === "run-now") setNotice(t.queued(request.name));
+        if (request.op === "run-now") setNotice({ name: request.name, text: t.queued(request.name) });
       },
     });
   }
 
   // While Dori is down the Dori section's status says why, so the supervisor's refusal is not repeated.
-  const error = mutation.error ?? (down ? null : jobs.error);
+  const error = down ? null : jobs.error;
+  // The job the last change was for, so its answer shows under that job's buttons.
+  const acting = mutation.variables !== undefined && "name" in mutation.variables ? mutation.variables.name : null;
   const data = jobs.data;
   return (
     <section aria-label={t.title} className="flex flex-col gap-3 text-sm">
       <p className="text-muted-foreground">{t.intro}</p>
-      {notice !== null && (
-        <p role="status" className="text-muted-foreground">
-          {notice}
-        </p>
-      )}
       {down && <p className="text-muted-foreground">{t.unavailable}</p>}
       {error && (
         <p role="alert" className="break-words text-destructive">
@@ -388,7 +436,17 @@ export function SchedulesPanel({ active, onOpenChat }: { active: boolean; onOpen
       ) : (
         <ul aria-label={t.list} className="flex flex-col divide-y">
           {data.jobs.map((job) => (
-            <Job key={job.name} job={job} zone={data.timeZone} locale={locale} busy={mutation.isPending} change={change} />
+            <Job
+              key={job.name}
+              job={job}
+              zone={data.timeZone}
+              locale={locale}
+              busy={mutation.isPending}
+              saving={mutation.isPending && acting === job.name}
+              notice={notice?.name === job.name ? notice.text : null}
+              error={acting === job.name ? mutation.error : null}
+              change={change}
+            />
           ))}
         </ul>
       )}

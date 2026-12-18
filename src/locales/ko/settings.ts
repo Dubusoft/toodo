@@ -228,6 +228,8 @@ export const settings: Partial<Messages["settings"]> = {
     editJob: (name: string) => `${name} 편집`,
     job: (name: string) => `Dori 정기 실행 ${name}`,
     waiting: (reason: string) => `기다리는 중: ${reason}`,
+    waitingRunner: (machine: string) => `${machine} 컴퓨터가 켜지기를 기다리는 중`,
+    waitingHeavy: "무거운 작업 자리가 나기를 기다리는 중",
     confirmRemove: (name: string) => `${name} 삭제 확인`,
     removePrompt: (name: string) => `${name}을(를) 삭제할까요? 더 이상 실행되지 않아요. Dori에게 다시 요청하면 되돌릴 수 있어요.`,
     runJob: (name: string) => `${name} 지금 실행`,
@@ -266,6 +268,7 @@ export const settings: Partial<Messages["settings"]> = {
   backupPanel: {
     failed: "백업 실패",
     autoFailed: "자동 백업 실패",
+    invalidNumber: "올바른 숫자가 아닙니다",
     failure: "자동 백업 실패 ({at}): {message}",
     restorePicker: "복원할 백업 파일",
     exporting: "내보내는 중...",

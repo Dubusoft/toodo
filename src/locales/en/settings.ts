@@ -239,6 +239,8 @@ export const settings = {
     editJob: (name: string) => `Edit ${name}`,
     job: (name: string) => `Dori routine ${name}`,
     waiting: (reason: string) => `Waiting for a ${reason}`,
+    waitingRunner: (machine: string) => `Waiting for ${machine} to come online`,
+    waitingHeavy: "Waiting for a free heavy-task slot",
     confirmRemove: (name: string) => `Confirm removing ${name}`,
     removePrompt: (name: string) => `Remove ${name}? It stops running; ask Dori to set it up again to bring it back.`,
     runJob: (name: string) => `Run ${name} now`,
@@ -277,6 +279,7 @@ export const settings = {
   backupPanel: {
     failed: "Backup failed",
     autoFailed: "Automatic backup failed",
+    invalidNumber: "Invalid number",
     failure: "The automatic backup {at} failed: {message}",
     restorePicker: "Restore backup file",
     exporting: "Exporting...",

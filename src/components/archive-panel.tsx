@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Heading } from "@astryxdesign/core/Heading";
 import { fill, useMessages } from "@/lib/i18n";
 import { Button } from "@/components/button";
+import { errorMessage } from "@/lib/error-messages";
 import type { TaskId, WorkspaceId } from "@/lib/bindings";
 import { useArchive, usePurgeTask, usePurgeWorkspace, useRestoreTask, useRestoreWorkspace } from "@/lib/queries";
 
@@ -48,7 +49,7 @@ export function ArchivePanel() {
               name: <span className="font-medium">{confirming.name}</span>,
             })}
           </p>
-          <div className="flex gap-1">
+          <div className="flex gap-2">
             <Button
               changesData
               size="sm"
@@ -63,7 +64,7 @@ export function ArchivePanel() {
       )}
       {error && (
         <p role="alert" className="break-words rounded-md border border-destructive/40 p-2 text-destructive">
-          {error.message}
+          {errorMessage(error, m)}
         </p>
       )}
       <ArchiveList label={t.workspaces} empty={t.emptyWorkspaces}>
@@ -139,11 +140,11 @@ function ArchiveItem({
   const accessibleName = name.replace(/\u00A0/g, " ");
   return (
     <li className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1.5 first:pt-0">
-      <span className="flex min-w-0 flex-1 basis-48 flex-col">
+      <span className="flex min-w-0 flex-1 basis-48 flex-col max-md:basis-full">
         <span className="line-clamp-2 font-medium" title={name}>{name}</span>
         <span className="truncate text-muted-foreground" title={detail || undefined}>{detail}</span>
       </span>
-      <span className="flex gap-1">
+      <span className="flex gap-2">
         <Button changesData size="sm" variant="secondary" label={t.restoreItem(accessibleName)} isDisabled={busy} onClick={onRestore}>
           {t.restore}
         </Button>
