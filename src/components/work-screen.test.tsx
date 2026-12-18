@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useDoriConnected } from "@/components/dori-config-panel";
@@ -55,9 +56,22 @@ function show(laneKey: string | null, state: { snapshot: SupervisorStatusSnapsho
   vi.mocked(useSupervisorStatus).mockReturnValue({ snapshot: state.snapshot, error: state.error ?? null });
   const onSelectLane = vi.fn();
   const onShowAgents = vi.fn();
-  const page = (key: string | null) => <WorkScreen laneKey={key} onSelectLane={onSelectLane} onShowAgents={onShowAgents} />;
+  // A lane's view opens on its conversation, read through the query client; signed out, as here, no request goes out.
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const page = (key: string | null) => (
+    <QueryClientProvider client={queryClient}>
+      <WorkScreen laneKey={key} onSelectLane={onSelectLane} onShowAgents={onShowAgents} />
+    </QueryClientProvider>
+  );
   const { rerender } = render(page(laneKey));
   return { onSelectLane, onShowAgents, showLane: (key: string | null) => rerender(page(key)) };
+}
+
+/** Lane `key`'s live screen, once its view's Terminal is opened: the view opens on the lane's conversation. */
+async function liveScreen(key: string) {
+  const view = screen.getByRole("region", { name: `Lane ${key}` });
+  fireEvent.click(within(view).getByRole("radio", { name: en.details.lane.terminalDebug }));
+  return within(view).findByRole("group", { name: `Live screen of ${key}` });
 }
 
 beforeEach(() => {
@@ -80,8 +94,7 @@ describe("WorkScreen", () => {
     expect(within(tabs).getByRole("tab", { name: "#7 Add the work page" })).toHaveAttribute("aria-selected", "true");
     expect(within(tabs).getByRole("tab", { name: "#8 Fix login" })).toHaveAttribute("aria-selected", "false");
     expect(within(tabs).getByRole("tab", { name: "solo" })).toBeInTheDocument();
-    const lane = screen.getByRole("region", { name: "Lane ap-7-1" });
-    expect(await within(lane).findByRole("group", { name: "Live screen of ap-7-1" })).toBeInTheDocument();
+    expect(await liveScreen("ap-7-1")).toBeInTheDocument();
     expect(useSupervisorStatus).toHaveBeenLastCalledWith(true, { watch: true });
   });
 
@@ -118,7 +131,7 @@ describe("WorkScreen", () => {
     expect(screen.getByRole("tab", { name: "#8 Fix login" })).toHaveAttribute("aria-selected", "true");
     const view = screen.getByRole("region", { name: "Lane ap-8-1" });
     expect(within(view).getByText(en.app.machines.laneStatus["done-claimed"])).toBeInTheDocument();
-    expect(await within(view).findByRole("group", { name: "Live screen of ap-8-1" })).toBeInTheDocument();
+    expect(await liveScreen("ap-8-1")).toBeInTheDocument();
 
     vi.mocked(useSupervisorStatus).mockReturnValue({
       snapshot: snapshot([lane("ap-7-1", { task: 7 }), { ...claimed, status: "closed" }]),
@@ -149,7 +162,7 @@ describe("WorkScreen", () => {
     expect(screen.queryByRole("complementary")).toBeNull();
     const details = screen.getByText("Add the work page");
     expect(details).not.toBeVisible();
-    expect(await screen.findByRole("group", { name: "Live screen of ap-7-1" })).toBeInTheDocument();
+    expect(await liveScreen("ap-7-1")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("tab", { name: en.details.lane.taskTab }));
     expect(within(screen.getByRole("tabpanel", { name: en.details.lane.taskTab })).getByText("Add the work page")).toBe(details);
@@ -158,7 +171,7 @@ describe("WorkScreen", () => {
     expect(screen.queryByRole("region", { name: "Lane ap-7-1" })).toBeNull();
 
     fireEvent.click(terminalTab);
-    expect(await screen.findByRole("group", { name: "Live screen of ap-7-1" })).toBeInTheDocument();
+    expect(await liveScreen("ap-7-1")).toBeInTheDocument();
     expect(details).not.toBeVisible();
   });
 

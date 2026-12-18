@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render as renderBare, screen, within } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { LaneWatch } from "@/components/lane-watch";
 import { LoneLane, TaskWithLane } from "@/components/lane-view";
 import {
@@ -182,6 +182,15 @@ function phoneWindow() {
     addEventListener: () => {},
     removeEventListener: () => {},
   }));
+}
+
+/**
+ * Lays a lane's view out 1024px wide, as a wide window's Agents page does, where it sets its workflow and its
+ * conversation side by side: jsdom lays nothing out, so every element reads that wide until the test ends.
+ */
+function wideView() {
+  const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1024);
+  onTestFinished(() => width.mockRestore());
 }
 
 afterEach(() => {
@@ -1128,6 +1137,69 @@ describe("LaneView workflow and subagents", () => {
     expect(terminal).not.toBeVisible();
     expect(lane.queryByRole("button", { name: /^Maximize/ })).toBeNull();
     expect(localStorage.getItem("toodo-lane-narrow-panel")).toBe("workflow");
+  });
+
+  it("in a wide view sets the workflow left of the conversation at the room's full height, and maximizes either", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    wideView();
+    serveStatus(reporting(lastWorkflow));
+    render(<Details task={7} />);
+    const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
+    const heading = await lane.findByRole("heading", { name: "Workflow" });
+    // The graph's panel, the first child of the body that follows the Workflow heading's line; the view's panel that
+    // holds the workflow's window; and the row that holds both panels.
+    const graph = heading.parentElement!.parentElement!.nextElementSibling!.firstElementChild as HTMLElement;
+    const workflow = heading.parentElement!.parentElement!.parentElement!.parentElement!;
+    const row = workflow.parentElement!;
+    const conversation = await lane.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(row).toHaveClass("flex", "min-h-0", "flex-1", "gap-4");
+    expect(workflow).toHaveClass("w-2/5", "shrink-0");
+    expect(row).toContainElement(conversation);
+    expect(workflow.compareDocumentPosition(conversation) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(row).toContainElement(lane.getByRole("radiogroup", { name: en.details.lane.conversationOrTerminal }));
+    expect(lane.queryByRole("radiogroup", { name: "Panel to show" })).toBeNull();
+    // Filling the workflow's height rather than sized by its width.
+    expect(graph.style.height).toBe("");
+
+    const maximize = lane.getByRole("button", { name: "Maximize workflow" });
+    fireEvent.click(maximize);
+    expect(workflow).toHaveClass("flex-1");
+    expect(workflow).not.toHaveClass("w-2/5");
+    expect(conversation).not.toBeVisible();
+
+    fireEvent.click(maximize);
+    expect(workflow).toHaveClass("w-2/5");
+    expect(conversation).toBeVisible();
+
+    await showTerminal();
+    const terminal = lane.getByLabelText("Recent screen of ap-7-1");
+    fireEvent.click(lane.getByRole("button", { name: "Maximize terminal" }));
+    expect(lane.queryByRole("heading", { name: "Workflow" })).toBeNull();
+    expect(row).toContainElement(terminal);
+    expect(terminal).toBeVisible();
+  });
+
+  it("on a phone keeps one panel at a time under its switch, however wide its view measures", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    phoneWindow();
+    wideView();
+    serveStatus(reporting(lastWorkflow));
+    render(<Details task={7} />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Lane" }));
+    const lane = within(screen.getByRole("region", { name: "Lane ap-7-1" }));
+    const panels = within(await lane.findByRole("radiogroup", { name: "Panel to show" }));
+    const conversation = await lane.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(panels.getByRole("radio", { name: "Conversation" })).toBeChecked();
+    expect(conversation).toBeVisible();
+    expect(lane.queryByRole("heading", { name: "Workflow" })).toBeNull();
+
+    fireEvent.click(panels.getByRole("radio", { name: "Workflow" }));
+    const heading = await lane.findByRole("heading", { name: "Workflow" });
+    // The view's panel that holds the workflow's window, alone in the view rather than in a row beside the other.
+    const workflow = heading.parentElement!.parentElement!.parentElement!.parentElement!;
+    expect(workflow).toHaveClass("flex-1");
+    expect(workflow.parentElement).toHaveClass("contents");
+    expect(conversation).not.toBeVisible();
   });
 });
 
