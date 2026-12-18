@@ -427,7 +427,11 @@ export function TaskList({
         {workspace ? (
           <WorkspaceDetails key={workspace.id} workspace={workspace} />
         ) : (
-          <p className="text-sm text-muted-foreground max-md:hidden">{m.tasks.allWorkspacesHint}</p>
+          // The hint keeps to one line beside an open details sheet: wrapping in the narrowed view, it would push
+          // the row just opened down from under the pointer.
+          <p className="break-words-keep text-sm text-muted-foreground max-md:hidden lg:details-open:truncate">
+            {m.tasks.allWorkspacesHint}
+          </p>
         )}
       </header>
 
