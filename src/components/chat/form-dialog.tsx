@@ -3,6 +3,7 @@ import { Circle, CircleAlert, CircleCheck, ClipboardList, Lock } from "lucide-re
 import { Badge } from "@astryxdesign/core/Badge";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { InternationalizationProvider } from "@astryxdesign/core/i18n";
+import koKR from "@astryxdesign/core/locales/ko-KR.generated.js";
 import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { TextArea } from "@astryxdesign/core/TextArea";
@@ -29,9 +30,12 @@ const TEXT_LIMIT = 1000;
 /** The value of the review tab, which no item can take: an item's id has no colon. */
 const REVIEW = ":review";
 
+// Astryx's own Korean strings for the dialog's controls, such as the tabs' keyboard hint.
+const controlMessages = { "ko-KR": koKR };
+
 // A row of the review, as the chat's other lists draw theirs.
 const reviewRow =
-  "flex w-full min-w-0 items-start gap-3 rounded-md px-2 py-1.5 text-left hover:bg-muted pointer-coarse:min-h-11 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
+  "flex w-full min-w-0 items-baseline gap-3 rounded-md px-2 py-1.5 text-left hover:bg-muted pointer-coarse:min-h-11 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
 
 /** The answers given so far, by item id. A text answer keeps what was typed, spaces and all, until it is sent. */
 type Answers = Readonly<Record<string, ChatFormAnswer>>;
@@ -109,7 +113,7 @@ export function ItemPanel({
   const choice = answer?.choice ?? null;
   const text = answer !== undefined && choice === null ? (answer.text ?? "") : "";
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-4 break-words-keep">
       {question ?? <h3 className="text-base font-medium whitespace-pre-wrap break-words-keep">{item.question}</h3>}
       {item.details.length > 0 && (
         <dl className="flex flex-col gap-3 text-sm">
@@ -134,6 +138,8 @@ export function ItemPanel({
             value={String(index + 1)}
             label={<OptionLabel item={item} choice={index + 1} />}
             align="first-line"
+            // Under a finger each option row is 44px tall, as the dialog's tabs and review rows are.
+            className="pointer-coarse:py-3"
           />
         ))}
       </RadioList>
@@ -346,7 +352,7 @@ export function FormContent({
           <div className="text-xs text-muted-foreground">{progress}</div>
         </div>
       ) : (
-        <DialogHeader title={form.title} subtitle={progress} onOpenChange={(open) => !open && onClose()} />
+        <DialogHeader title={<span className="break-words-keep">{form.title}</span>} subtitle={progress} onOpenChange={(open) => !open && onClose()} />
       )}
       <TabList
         role="tablist"
@@ -455,7 +461,11 @@ function FormDialog({
   };
   useCloseOnBack(true, close);
   return (
-    <InternationalizationProvider locale={locale} overrides={{ [locale]: { "@astryx.dialog.close": m.common.close } }}>
+    <InternationalizationProvider
+      locale={locale === "ko" ? "ko-KR" : locale}
+      messages={controlMessages}
+      overrides={{ [locale]: { "@astryx.dialog.close": m.common.close } }}
+    >
       <Dialog
         isOpen
         onOpenChange={(open) => !open && close()}
