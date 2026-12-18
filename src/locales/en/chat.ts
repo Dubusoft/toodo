@@ -7,7 +7,6 @@ export const chat = {
   resizeHeight: "Resize the chat's height",
   resizeBoth: "Resize the chat's width and height",
   decisionCount: (count: number) => `${count} waiting on your decision`,
-  decisionsElsewhere: (count: number) => `${count} waiting on your decision in other threads`,
   openWaiting: (count: number) => `Open the longest waiting decision (${count} waiting in other threads)`,
   unreadCount: (count: number) => `${count} unread`,
   markSectionRead: (section: string) => `Mark everything in ${section} as read`,
@@ -78,7 +77,7 @@ export const chat = {
   listening: "Listening...",
   autoSendCountdown: (seconds: number) => `Sending in ${seconds}s...`,
   cancelAutoSend: "Cancel",
-  threadClosed: "This thread is closed. Reopen it to write in it.",
+  threadClosed: "This conversation is closed.",
   taskFinished: "This task is done. Follow it up in the channel.",
   mentionInChannel: "Mention in channel",
   accountGate: {
@@ -97,11 +96,6 @@ export const chat = {
   channelMoved: (channel: string, place: number, count: number) => `Moved #${channel} to place ${place} of ${count}`,
   channelName: "Channel name",
   add: "Add",
-  needsAnswer: "Needs answer",
-  completed: "Archived",
-  noCompleted: "No archived chats yet.",
-  closeThread: "Close thread",
-  reopenThread: "Reopen thread",
   confirmDeleteChannel: (channel: string) => `Delete #${channel}?`,
   deleteChannelExplanation: (channel: string) =>
     `Every thread and message in #${channel}, with their attachments, is deleted with it. This cannot be undone.`,

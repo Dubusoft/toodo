@@ -157,22 +157,19 @@ describe("Chat", () => {
     await waitFor(() => expect(mocked.markChatRead).toHaveBeenCalledWith({ channel: 1 }, 2));
   });
 
-  it.each([
-    { name: "channel", place: { channel: 2 }, list: "Channels", row: /work/ },
-    { name: "waiting thread", place: { thread: 5 }, list: "Needs answer", row: /Pick a plan/ },
-  ])("leaves a $name's new message unread after a narrow panel goes back to the list", async ({ place, list, row }) => {
-    const channels = (unread: number) => [channel(1, "general"), channel(2, "work", { unread: "channel" in place ? unread : 0 })];
-    const threads = (unread: number) => [thread(5, "Pick a plan", { awaitingAt: 10, unread: "thread" in place ? unread : 0 })];
-    serve([message(1, "agent", "Earlier")], channels(0), threads(0));
+  it("leaves a channel's new message unread after a narrow panel goes back to the list", async () => {
+    const place = { channel: 2 };
+    const channels = (unread: number) => [channel(1, "general"), channel(2, "work", { unread })];
+    serve([message(1, "agent", "Earlier")], channels(0));
     const queryClient = renderChat();
     fireEvent.click(await screen.findByRole("button", { name: /^Open chat/ }));
-    const placeRow = async () => within(await screen.findByRole("list", { name: list })).getByRole("button", { name: row });
+    const placeRow = async () => within(await screen.findByRole("list", { name: "Channels" })).getByRole("button", { name: /work/ });
     fireEvent.click(await placeRow());
     await waitFor(() => expect(mocked.markChatRead).toHaveBeenCalledWith(place, 1));
 
     // jsdom lays nothing out, so the conversation's column measures as hidden, as on a phone.
-    fireEvent.click(screen.getByRole("button", { name: /^Channels(, |$)/ }));
-    serve([message(1, "agent", "Earlier"), message(2, "agent", "New reply")], channels(1), threads(1));
+    fireEvent.click(screen.getByRole("button", { name: "Channels" }));
+    serve([message(1, "agent", "Earlier"), message(2, "agent", "New reply")], channels(1));
     await act(() => queryClient.invalidateQueries({ queryKey: ["chat"] }));
 
     expect(within(await placeRow()).getByText("1")).toBeInTheDocument();
@@ -227,26 +224,24 @@ describe("Chat", () => {
     expect(mocked.markChatRead).not.toHaveBeenCalledWith({ channel: 2 }, 1);
   });
 
-  it("lists no task's thread, waiting, open, or finished, and counts none of them on the chat button", async () => {
-    serve([], undefined, [
+  it("lists the channels alone, no thread waiting, open, or finished, and counts no thread's unread messages", async () => {
+    serve([], [channel(1, "general"), channel(2, "work")], [
       thread(5, "#7 Ship", { taskId: 7, awaitingAt: 10, unread: 3, lastMessage: "Which plan?" }),
       thread(6, "#8 Docs", { taskId: 8, unread: 2 }),
-      thread(7, "#9 Old", { taskId: 9, status: "closed", closedAt: 5 }),
-      thread(8, "Open talk"),
+      thread(7, "Old talk", { status: "closed", closedAt: 5, unread: 4 }),
+      thread(8, "Open talk", { unread: 1 }),
     ]);
     serveTasks([task(7, "in_progress", ["lane:ap-7"]), task(8, "in_review")]);
     renderChat();
     fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
 
-    fireEvent.click(await screen.findByRole("button", { name: /^Archived/, expanded: false }));
-    const past = await screen.findByRole("list", { name: "Archived" });
-    expect(within(past).getAllByRole("button").map((button) => button.textContent)).toEqual(["Open talk"]);
-    expect(screen.queryByRole("list", { name: "Needs answer" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^Opened/ })).not.toBeInTheDocument();
-    expect(screen.queryByText(/#7|#8|#9/)).not.toBeInTheDocument();
+    const nav = await screen.findByRole("navigation", { name: "Chat channels" });
+    await waitFor(() => expect(within(nav).getAllByRole("list").map((list) => list.getAttribute("aria-label"))).toEqual(["Channels"]));
+    expect(within(nav).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["#general", "#work"]);
+    expect(screen.queryByText(/#7|#8|Old talk|Open talk/)).not.toBeInTheDocument();
   });
 
-  it("flags threads waiting on a decision on the chat button and in the list, apart from the unread count", async () => {
+  it("flags threads waiting on a decision on the chat button and in the conversation's header, apart from the unread count", async () => {
     serve([], [channel(1, "general", { unread: 2 })], [
       thread(5, "Pick a plan", { awaitingAt: 10, unread: 1 }),
       thread(6, "Docs"),
@@ -254,56 +249,34 @@ describe("Chat", () => {
     ]);
     renderChat();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Open chat, 1 waiting on your decision, 3 unread" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat, 1 waiting on your decision, 2 unread" }));
 
-    const waiting = await screen.findByRole("list", { name: "Needs answer" });
-    expect(within(waiting).getByRole("button", { name: /Pick a plan/ })).toHaveTextContent("Decision, waiting on your answer1");
-    expect(within(waiting).getAllByRole("button")).toHaveLength(1);
+    const mark = await screen.findByRole("button", { name: "Open the longest waiting decision (1 waiting in other threads)" });
+    expect(mark).toHaveTextContent("1");
+    // Narrow, back to the list names the list alone: the list holds no decision.
+    expect(screen.getByRole("button", { name: "Channels" })).toBeInTheDocument();
   });
 
-  it("shows decisions waiting in other threads by the way back to the list", async () => {
+  it("opens the longest waiting decision from the conversation's header, which drops the mark once it is answered", async () => {
     serve([], [channel(1, "general"), channel(2, "work")], [thread(5, "Pick a plan", { channelId: 2, awaitingAt: 10 })]);
     const queryClient = renderChat();
     fireEvent.click(await screen.findByRole("button", { name: "Open chat, 1 waiting on your decision" }));
+    const channels = await screen.findByRole("list", { name: "Channels" });
 
-    expect(
-      await screen.findByRole("button", { name: "Channels, 1 waiting on your decision in other threads" }),
-    ).toBeInTheDocument();
-    const channels = screen.getByRole("list", { name: "Channels" });
-
-    // The count opens the waiting thread, which then no longer counts as waiting elsewhere.
-    fireEvent.click(screen.getByRole("button", { name: "Open the longest waiting decision (1 waiting in other threads)" }));
+    // The mark opens the waiting thread, which then no longer counts as waiting elsewhere.
+    fireEvent.click(await screen.findByRole("button", { name: "Open the longest waiting decision (1 waiting in other threads)" }));
     await waitFor(() => expect(mocked.listChat).toHaveBeenCalledWith({ thread: 5 }, null));
-    expect(await screen.findByRole("button", { name: "Channels" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Pick a plan" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Open the longest waiting decision/ })).not.toBeInTheDocument();
 
-    // Back in another channel, an answered decision leaves no mark.
+    // Back in a channel, the mark shows again until the decision is answered.
     fireEvent.click(within(channels).getByRole("button", { name: /general/ }));
-    expect(await screen.findByRole("button", { name: /^Channels, 1 waiting/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^Open the longest waiting decision/ })).toBeInTheDocument();
     mocked.listChatThreads.mockResolvedValue({ status: "ok", data: [thread(5, "Pick a plan", { channelId: 2 })] });
     await act(() => queryClient.invalidateQueries({ queryKey: ["chat"] }));
-    expect(await screen.findByRole("button", { name: "Channels" })).toBeInTheDocument();
-  });
-
-  it("moves an archived chat to the top when a new message arrives in it", async () => {
-    serve([], undefined, [thread(5, "Alpha", { lastMessageAt: 20 }), thread(6, "Beta", { lastMessageAt: 10 })]);
-    const queryClient = renderChat();
-    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
-    fireEvent.click(await screen.findByRole("button", { name: /^Archived/, expanded: false }));
-
-    const order = () =>
-      within(screen.getByRole("list", { name: "Archived" }))
-        .getAllByRole("button")
-        .map((button) => button.textContent?.slice(0, 4));
-    await waitFor(() => expect(order()).toEqual(["Alph", "Beta"]));
-
-    // A new message in Beta; a chat change refetches the threads as the server's chat-changed event does.
-    mocked.listChatThreads.mockResolvedValue({
-      status: "ok",
-      data: [thread(5, "Alpha", { lastMessageAt: 20 }), thread(6, "Beta", { lastMessageAt: 30, lastMessage: "Done" })],
-    });
-    await act(() => queryClient.invalidateQueries({ queryKey: ["chat"] }));
-
-    await waitFor(() => expect(order()).toEqual(["Beta", "Alph"]));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /^Open the longest waiting decision/ })).not.toBeInTheDocument(),
+    );
   });
 
   it("sends a message to the shown channel under a client id", async () => {
@@ -936,59 +909,28 @@ describe("Chat", () => {
     await waitFor(() => expect(mocked.listChat).toHaveBeenLastCalledWith({ channel: 1 }, null));
   });
 
-  it("lists the closed and open threads that follow no task under Archived and opens the one picked", async () => {
-    serve([], undefined, [
-      thread(5, "ap-7-1 lane title", { taskId: 7, lastMessage: "Merged", lastMessageAt: 20 }),
-      thread(6, "Old talk", { status: "closed", closedAt: 10 }),
-      thread(8, "Open talk"),
-    ]);
-    renderChat();
-    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
-
-    fireEvent.click(await screen.findByRole("button", { name: /^Archived/, expanded: false }));
-    const past = await screen.findByRole("list", { name: "Archived" });
-    await waitFor(() => expect(within(past).getAllByRole("button").map((b) => b.textContent)).toEqual(["Old talkClosed", "Open talk"]));
-
-    fireEvent.click(within(past).getByRole("button", { name: /Old talk/ }));
-    await waitFor(() => expect(mocked.listChat).toHaveBeenCalledWith({ thread: 6 }, null));
-  });
-
-  it("badges each folded section heading with its unread messages and marks a section read from its heading", async () => {
+  it("badges the folded Channels heading with its unread messages and marks them read from it, no thread with them", async () => {
     serve([message(1, "agent", "One"), message(2, "agent", "Two")], [channel(1, "general"), channel(2, "work", { unread: 150 })], [
       thread(7, "Loose", { channelId: 2, unread: 3 }),
       thread(5, "#7 Ship", { taskId: 7, unread: 4 }),
-      thread(6, "Old talk", { status: "closed", closedAt: 10, unread: 2 }),
     ]);
     serveTasks([task(7, "in_progress", ["lane:ap-7"])]);
     renderChat();
     fireEvent.click(await screen.findByRole("button", { name: /^Open chat/ }));
 
-    const heading = async (section: string) =>
-      (await screen.findByRole("button", { name: `Mark everything in ${section} as read` })).closest("div");
-    // Open sections leave the count to the places they list.
-    expect(await heading("Channels")).not.toHaveTextContent(/99\+/);
+    const heading = async () =>
+      (await screen.findByRole("button", { name: "Mark everything in Channels as read" })).closest("div");
+    // The open section leaves the count to the channels it lists.
+    expect(await heading()).not.toHaveTextContent(/99\+/);
     expect(screen.getByRole("list", { name: "Channels" })).toHaveTextContent(/99\+/);
-    // Archived starts folded and shows its count; a thread that follows no task is counted there.
-    expect(screen.getByRole("button", { name: /^Archived/, expanded: false })).toBeInTheDocument();
-    expect(await heading("Archived")).toHaveTextContent(/5/);
 
-    // Folding and opening move the count to the heading and back at once.
+    // Folding moves the count to the heading at once.
     fireEvent.click(screen.getByRole("button", { name: /^Channels/, expanded: true }));
-    expect(await heading("Channels")).toHaveTextContent(/99\+/);
-    fireEvent.click(screen.getByRole("button", { name: /^Archived/, expanded: false }));
-    expect(await heading("Archived")).not.toHaveTextContent(/5/);
-    const past = screen.getByRole("list", { name: "Archived" });
-    expect(past).toHaveTextContent(/Loose\s*3/);
-    expect(past).toHaveTextContent(/Old talk\s*Closed\s*2/);
+    expect(await heading()).toHaveTextContent(/99\+/);
 
     fireEvent.click(screen.getByRole("button", { name: "Mark everything in Channels as read" }));
     await waitFor(() => expect(mocked.markChatRead).toHaveBeenCalledWith({ channel: 2 }, 2));
     expect(mocked.markChatRead).not.toHaveBeenCalledWith({ thread: 7 }, expect.anything());
-    expect(mocked.markChatRead).not.toHaveBeenCalledWith({ thread: 5 }, expect.anything());
-
-    fireEvent.click(screen.getByRole("button", { name: "Mark everything in Archived as read" }));
-    await waitFor(() => expect(mocked.markChatRead).toHaveBeenCalledWith({ thread: 7 }, 2));
-    await waitFor(() => expect(mocked.markChatRead).toHaveBeenCalledWith({ thread: 6 }, 2));
     expect(mocked.markChatRead).not.toHaveBeenCalledWith({ thread: 5 }, expect.anything());
   });
 
@@ -1000,16 +942,12 @@ describe("Chat", () => {
     mocked.listChat.mockImplementation((place) => (place.channel === 1 ? Promise.resolve(general) : new Promise(() => {})));
     mocked.markChatRead.mockReturnValue(new Promise(() => {}));
     renderChat();
-    fireEvent.click(await screen.findByRole("button", { name: "Open chat, 1 waiting on your decision, 6 unread" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat, 1 waiting on your decision, 2 unread" }));
 
     const channels = await screen.findByRole("list", { name: "Channels" });
     fireEvent.click(within(channels).getByRole("button", { name: /work/ }));
     await waitFor(() => expect(within(channels).getByRole("button", { name: /work/ })).not.toHaveTextContent("2"));
     expect(screen.queryByRole("button", { name: "Mark everything in Channels as read" })).not.toBeInTheDocument();
-
-    const waiting = screen.getByRole("list", { name: "Needs answer" });
-    fireEvent.click(within(waiting).getByRole("button", { name: /Pick a plan/ }));
-    await waitFor(() => expect(within(waiting).getByRole("button", { name: /Pick a plan/ })).not.toHaveTextContent("4"));
 
     fireEvent.click(screen.getAllByRole("button", { name: "Close chat" })[0]);
     expect(await screen.findByRole("button", { name: "Open chat, 1 waiting on your decision" })).toBeInTheDocument();
@@ -1030,15 +968,6 @@ describe("Chat", () => {
     expect(within(channels).getByRole("button", { name: /ops/ })).not.toHaveTextContent("3");
   });
 
-  it("leaves Needs answer out while no thread waits on an answer", async () => {
-    serve([], undefined, [thread(5, "Open talk")]);
-    renderChat();
-    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
-
-    expect(await screen.findByRole("button", { name: /^Archived/ })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: /^Needs answer/ })).not.toBeInTheDocument();
-  });
-
   it("opens Channels at first, folds it from its heading, and keeps that across starts", async () => {
     serve([], [channel(1, "general"), channel(2, "work")]);
     renderChat();
@@ -1054,49 +983,6 @@ describe("Chat", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Channels/, expanded: false }));
     expect(await screen.findByRole("list", { name: "Channels" })).toBeInTheDocument();
     expect(localStorage.getItem("toodo-chat-channels-shown")).toBeNull();
-  });
-
-  it("lists the latest completed chats and more each time the list is scrolled to its end, and keeps the section open across starts", async () => {
-    const ends: { see: () => void }[] = [];
-    vi.stubGlobal(
-      "IntersectionObserver",
-      class {
-        constructor(private readonly callback: IntersectionObserverCallback) {}
-        observe() {
-          ends.push({ see: () => this.callback([{ isIntersecting: true } as IntersectionObserverEntry], this as never) });
-        }
-        disconnect() {}
-      },
-    );
-    onTestFinished(() => {
-      vi.unstubAllGlobals();
-    });
-    serve([], undefined, Array.from({ length: 30 }, (_, i) => thread(10 + i, `Talk ${i}`, { status: "closed", closedAt: i })));
-    serveTasks([]);
-    renderChat();
-    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
-
-    expect(screen.queryByRole("list", { name: "Archived" })).not.toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("button", { name: /^Archived/, expanded: false }));
-    const past = await screen.findByRole("list", { name: "Archived" });
-    await waitFor(() => expect(within(past).getAllByRole("listitem")).toHaveLength(5));
-    expect(within(past).getAllByRole("listitem")[0]).toHaveTextContent("Talk 29");
-    act(() => ends.at(-1)?.see());
-    expect(within(past).getAllByRole("listitem")).toHaveLength(25);
-    const watched = ends.length;
-    act(() => ends.at(-1)?.see());
-    expect(within(past).getAllByRole("listitem")).toHaveLength(30);
-    // With every chat listed there is no end left to watch.
-    expect(ends).toHaveLength(watched);
-    cleanup();
-
-    renderChat();
-    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
-    const reopened = await screen.findByRole("list", { name: "Archived" });
-    expect(within(reopened).getAllByRole("listitem")).toHaveLength(5);
-    fireEvent.click(screen.getByRole("button", { name: /^Archived/, expanded: true }));
-    expect(screen.queryByRole("list", { name: "Archived" })).not.toBeInTheDocument();
-    expect(localStorage.getItem("toodo-chat-completed-shown")).toBeNull();
   });
 
   it("loads earlier messages as the conversation is scrolled near its start, keeping the ones in view in place", async () => {
@@ -1243,24 +1129,17 @@ describe("Chat", () => {
     expect(mocked.listChat).toHaveBeenCalledTimes(2);
   });
 
-  it("closes the shown thread and keeps a closed one from taking messages", async () => {
+  it("shows a closed thread's messages with no composer and no button to reopen it", async () => {
     localStorage.setItem("toodo-chat-place", JSON.stringify({ channel: 1, thread: 5 }));
-    serve([message(3, "agent", "Deployed", { threadId: 5 })], undefined, [thread(5, "Deploy")]);
-    mocked.updateChatThread.mockResolvedValue({ status: "ok", data: thread(5, "Deploy", { status: "closed", closedAt: 9 }) });
+    serve([message(3, "agent", "Deployed", { threadId: 5 })], undefined, [thread(5, "Deploy", { status: "closed", closedAt: 9 })]);
     renderChat();
     fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
 
     // The agent's Markdown loads lazily and replaces its fallback, so the text is looked up again.
     await waitFor(() => expect(screen.getByText("Deployed")).toBeInTheDocument());
-    await waitFor(() => expect(mocked.listChat).toHaveBeenCalledWith({ thread: 5 }, null));
-    mocked.listChatThreads.mockResolvedValue({
-      status: "ok",
-      data: [thread(5, "Deploy", { status: "closed", closedAt: 9 })],
-    });
-    fireEvent.click(await screen.findByRole("button", { name: "Close thread" }));
-    await waitFor(() => expect(mocked.updateChatThread).toHaveBeenCalledWith(5, { status: "closed" }));
-    expect(await screen.findByText("This thread is closed. Reopen it to write in it.")).toBeInTheDocument();
+    expect(await screen.findByText("This conversation is closed.")).toBeInTheDocument();
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /thread/i })).not.toBeInTheDocument();
   });
 
   it("opens a task's thread a notification or a search hit names where the app shows it, not in the chat", async () => {
@@ -1298,14 +1177,6 @@ describe("Chat", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
     await screen.findByRole("combobox");
     expect(screen.queryByRole("button", { name: "Close thread" })).not.toBeInTheDocument();
-  });
-
-  it("offers the close button on an open thread that waits on nothing", async () => {
-    localStorage.setItem("toodo-chat-place", JSON.stringify({ channel: 1, thread: 5 }));
-    serve([message(3, "agent", "Which plan?", { threadId: 5 })], undefined, [thread(5, "Pick a plan")]);
-    renderChat();
-    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
-    expect(await screen.findByRole("button", { name: "Close thread" })).toBeInTheDocument();
   });
 
   it("opens the task a message names by its number, in agent, owner, and system messages alike", async () => {

@@ -12,7 +12,7 @@ import {
   type Selection,
 } from "@/components/chat/storage";
 import { totalUnread } from "@/components/chat/unread";
-import { decisionFill, DecisionFlag, pastThreads, PlaceList } from "@/components/chat/place-list";
+import { decisionFill, DecisionFlag, PlaceList } from "@/components/chat/place-list";
 import { PlaceHeader } from "@/components/chat/place-header";
 import { ChatSearch } from "@/components/chat/chat-search";
 import { taskName } from "@/components/chat/composer";
@@ -120,7 +120,6 @@ function ChatPanel({
   const tasks = useTasks((allThreads.data ?? []).map((candidate) => candidate.taskId));
   const showThread = useContext(ShowThread);
   const listedThreads = chatThreads(allThreads.data ?? []);
-  const past = pastThreads(listedThreads);
   const waiting = waitingThreads(listedThreads);
   // A narrow panel shows either the channels or one conversation.
   const [listShown, setListShown] = useState(target !== null && "list" in target);
@@ -335,24 +334,7 @@ function ChatPanel({
             {channels.isError ? (
               <LoadFailed className="p-3" message={m.chat.channelsFailed(channels.error.message)} onRetry={() => void channels.refetch()} />
             ) : (
-              <PlaceList
-                channels={channelList}
-                waiting={waiting}
-                past={past}
-                threadsNote={
-                  allThreads.data !== undefined ? null : allThreads.isError ? (
-                    <LoadFailed
-                      className="p-3"
-                      message={m.chat.loadFailed(allThreads.error.message)}
-                      onRetry={() => void allThreads.refetch()}
-                    />
-                  ) : (
-                    <p className="p-3 text-sm text-muted-foreground">{m.chat.loading}</p>
-                  )
-                }
-                selection={selection}
-                onSelect={select}
-              />
+              <PlaceList channels={channelList} selection={selection} onSelect={select} />
             )}
           </nav>
         </div>
@@ -440,7 +422,7 @@ export function Chat({
   const m = useMessages();
   const channels = useChatChannels();
   const threads = chatThreads(useChatThreads({}).data ?? []);
-  const unread = open ? 0 : totalUnread(channels.data ?? [], threads);
+  const unread = open ? 0 : totalUnread(channels.data ?? []);
   const decisions = open ? 0 : waitingThreads(threads).length;
   const button = useRef<HTMLButtonElement>(null);
   // On a phone the button is hidden while the chat is open, so closing the chat focuses it once it shows again.
