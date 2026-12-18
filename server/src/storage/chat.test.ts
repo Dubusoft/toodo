@@ -475,6 +475,7 @@ describe("chat channels and threads", () => {
       channel: "general",
       threadId: thread.id,
       thread: "Deploy",
+      taskId: null,
       awaiting: false,
     });
     updateChatThread(db, thread.id, { awaiting: true }, 101);
@@ -484,8 +485,12 @@ describe("chat channels and threads", () => {
       channel: "general",
       threadId: null,
       thread: null,
+      taskId: null,
       awaiting: false,
     });
+    const ship = taskId(insertTask(db, insertWorkspace(db, "toodo"), "Ship"));
+    const followed = createChatThread(db, { channel: FIRST_CHANNEL, title: "#1 Ship", task: ship }, 102);
+    expect(chatNotice(db, FIRST_CHANNEL, followed.id)?.taskId).toBe(ship);
     updateChatChannel(db, FIRST_CHANNEL, { push: false });
     expect(chatNotice(db, FIRST_CHANNEL, thread.id)).toBeNull();
     expect(listChatChannels(db)[0]?.push).toBe(false);

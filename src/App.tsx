@@ -238,12 +238,17 @@ export default function App() {
   };
   // A finished task's reports are read only: what follows it up is asked in a channel, with the task mentioned.
   const mentionInChat = (task: TaskId, channel: ChatChannelId) => openChat({ mention: task, channel });
-  // A place a notification, an address, or a link names opens where it is shown: a thread is looked up in the threads
+  // A place a notification, an address, or a link names opens where it is shown: a thread that names its task (a
+  // notification or an address does) opens in the task's details at once; any other is looked up in the threads
   // listed, loaded first when they are not and anew when it is not among them, to tell a task's thread. One that
   // cannot be looked up opens in the chat, which shows any thread.
-  const openChatTarget = (target: ChatOpening) => {
+  const openChatTarget = (target: ChatOpening & { task?: TaskId | null }) => {
     if (!("thread" in target) || target.thread === null) {
       openChat(target);
+      return;
+    }
+    if (target.task != null) {
+      openTaskThread(target.task, target.message ?? null);
       return;
     }
     const id = target.thread;

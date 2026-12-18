@@ -733,6 +733,11 @@ describe("listenForNativeOpen", () => {
     { name: "a channel without a thread", data: { chat: true, channelId: 4 }, target: { channel: 4, thread: null } },
     { name: "a channel id alone", data: { channelId: "7", threadId: "x" }, target: { channel: 7, thread: null } },
     { name: "a chat without a usable place", data: { chat: true, channelId: "0" }, target: null },
+    {
+      name: "a numeric-string task id",
+      data: { chat: "true", channelId: "2", threadId: "5", taskId: "9" },
+      target: { channel: 2, thread: 5, task: 9 },
+    },
   ])("opens the chat a tap names with $name", async ({ data, target }) => {
     const app = await installApp();
 
@@ -824,10 +829,18 @@ describe("listenForOpenChat", () => {
 
     container.dispatchEvent(new MessageEvent("message", { data: { type: "toodo-open-chat", channelId: 2, threadId: 5 } }));
     container.dispatchEvent(new MessageEvent("message", { data: { type: "toodo-open-chat", channelId: 3, threadId: null } }));
+    container.dispatchEvent(
+      new MessageEvent("message", { data: { type: "toodo-open-chat", channelId: 2, threadId: 6, taskId: 9 } }),
+    );
     container.dispatchEvent(new MessageEvent("message", { data: { type: "toodo-open-chat" } }));
     container.dispatchEvent(new MessageEvent("message", { data: { type: "other", channelId: 4 } }));
 
-    expect(open.mock.calls).toEqual([[{ channel: 2, thread: 5 }], [{ channel: 3, thread: null }], [null]]);
+    expect(open.mock.calls).toEqual([
+      [{ channel: 2, thread: 5 }],
+      [{ channel: 3, thread: null }],
+      [{ channel: 2, thread: 6, task: 9 }],
+      [null],
+    ]);
     stop();
   });
 });
@@ -835,6 +848,8 @@ describe("listenForOpenChat", () => {
 describe("chatTargetAt", () => {
   it.each([
     { search: "?chat=2&thread=5", target: { channel: 2, thread: 5, message: null } },
+    { search: "?chat=2&thread=5&task=9", target: { channel: 2, thread: 5, task: 9, message: null } },
+    { search: "?chat=3&task=9", target: { channel: 3, thread: null, message: null } },
     { search: "?chat=3", target: { channel: 3, thread: null, message: null } },
     { search: "?chat=2&thread=5&message=9", target: { channel: 2, thread: 5, message: 9 } },
     { search: "?chat=3&message=9", target: { channel: 3, thread: null, message: 9 } },
@@ -855,6 +870,10 @@ describe("chatTargetAt", () => {
     const address = chatAddress({ channel: 2, thread: 5, message: 9 });
     expect(address).toBe(`${location.origin}/app/?chat=2&thread=5&message=9#host=abc`);
     expect(chatTargetAt(new URL(address).search)).toEqual({ channel: 2, thread: 5, message: 9 });
+
+    const forTask = chatAddress({ channel: 2, thread: 5, task: 4 });
+    expect(forTask).toBe(`${location.origin}/app/?chat=2&thread=5&task=4#host=abc`);
+    expect(chatTargetAt(new URL(forTask).search)).toEqual({ channel: 2, thread: 5, task: 4, message: null });
     expect(chatAddress({ channel: 3, thread: null, message: 7 })).toBe(`${location.origin}/app/?chat=3&message=7#host=abc`);
   });
 });
