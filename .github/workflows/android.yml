@@ -3,13 +3,15 @@ name: Android
 # Builds the Capacitor Android app (mobile/) as an AAB signed with the upload key (docs/architecture.md, Android
 # release). Pull requests to dev only build: signing and Firebase config are used when secrets reach the run, and
 # the AAB never goes to Play.
-# A push to dev or a manual dispatch also uploads the AAB to the Google Play internal testing track, once the repository
-# variable PLAY_UPLOAD is 'true' (the owner sets it after the first AAB was uploaded by hand in Play Console). The
-# signed AAB is always kept as a workflow artifact. Nothing here reaches production.
+# A push to main or a manual dispatch also uploads the AAB to the Google Play internal testing track, once the
+# repository variable PLAY_UPLOAD is 'true' (the owner sets it after the first AAB was uploaded by hand in Play
+# Console). A push to dev no longer builds or uploads: each dev merge used to upload an AAB and hit Play's "Daily
+# save quota exceeded", so the mobile apps are released only from main. The signed AAB is always kept as a workflow
+# artifact. Nothing here reaches production.
 on:
   push:
     branches:
-      - dev
+      - main
     paths:
       - "mobile/**"
       - "src/**"

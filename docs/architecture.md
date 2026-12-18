@@ -608,8 +608,9 @@ file the Android build skips the google-services plugin.
 ##### Android release (Play internal testing)
 
 The `Android` workflow (`.github/workflows/android.yml`) builds `bundleRelease` and signs the AAB with the
-upload key. It runs on a push to `dev` or a manual dispatch, and builds without uploading on a pull request to
-`dev`. Secrets: `ANDROID_UPLOAD_KEYSTORE_B64` (the base64 PKCS12 keystore), `ANDROID_UPLOAD_KEYSTORE_PASSWORD`,
+upload key. It runs on a push to `main` or a manual dispatch, and builds without uploading on a pull request to
+`dev`; a push to `dev` neither builds nor uploads, because each dev merge hit Play's daily save quota.
+Secrets: `ANDROID_UPLOAD_KEYSTORE_B64` (the base64 PKCS12 keystore), `ANDROID_UPLOAD_KEYSTORE_PASSWORD`,
 `ANDROID_UPLOAD_KEY_ALIAS`, `ANDROID_UPLOAD_KEY_PASSWORD`, `PLAY_SERVICE_ACCOUNT_JSON`, and
 `GOOGLE_SERVICES_JSON` (the Firebase `google-services.json` contents). The `versionCode`
 (`TOODO_ANDROID_VERSION_CODE`) is the workflow's run number plus 100, so it only increases; the `versionName` is
@@ -625,8 +626,8 @@ release status. CI never publishes to production. Play re-signs what it delivers
 
 The iOS workflow (`.github/workflows/ios.yml`) uploads the app to TestFlight, where a CI build can
 be tested and attached to an App Store version for review. The workflow itself never submits a
-build for review or releases it. On each push to `dev` that touches the app, and when dispatched by
-hand, it builds the web bundle, runs `cap sync ios`, and runs
+build for review or releases it. On each push to `main` that touches the app (not on a push to `dev`), and
+when dispatched by hand, it builds the web bundle, runs `cap sync ios`, and runs
 `mobile/ios/scripts/testflight.sh`. That script imports the Apple Distribution certificate into a
 temporary keychain and runs `mobile/ios/scripts/asc-profiles.mjs`, which uses the App Store
 Connect API key to enable Push Notifications and Associated Domains on `com.dubusoft.toodo`,

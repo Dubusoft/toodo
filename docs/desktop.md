@@ -186,14 +186,13 @@ window.
 
 ## Updates
 
-The updater reads a static `latest.json` (`plugins.updater.endpoints`). The default in
-`tauri.conf.json`, which latest-channel builds keep, is the latest GitHub release
-(`https://github.com/Dubusoft/toodo/releases/latest/download/latest.json`). GitHub's latest
-release skips prereleases, so dev-channel builds get the endpoint
-`https://github.com/Dubusoft/toodo/releases/download/updater-dev/latest.json` as a config
-override instead: the prerelease `updater-dev` holds only the `latest.json` of the newest dev
-build (see [macOS Release](#macos-release)). The app checks at startup and again every 6
-hours while it runs; when an update exists it shows a notification (once per version found)
+The updater reads a static `latest.json` (`plugins.updater.endpoints`): the latest GitHub
+release (`https://github.com/Dubusoft/toodo/releases/latest/download/latest.json`), the default
+in `tauri.conf.json`, which CI builds set as well. Desktop apps are built and released only from
+`main` (the latest channel), so this is the only feed. The prerelease `updater-dev`, which fed
+dev-channel builds, still exists on GitHub but is no longer updated, so an installed dev desktop
+build receives no updates (see [macOS Release](#macos-release)). The app checks at startup and
+again every 6 hours while it runs; when an update exists it shows a notification (once per version found)
 and relabels the tray item **Install update &lt;version&gt;**, but installs nothing; a failed
 scheduled check is only logged. **Check for updates** reports its outcome: a notification says
 the app is up to date (with the running version) or that the check failed. When it finds an
@@ -232,8 +231,7 @@ node scripts/desktop-latest-json.mjs --version <version> [--notes-file <notes.md
 Platform keys are `<os>-<arch>` with an optional installer suffix. The URLs default to
 `https://github.com/Dubusoft/toodo/releases/download/v<version>/<artifact name>`, the same
 release as the server assets. Upload `latest.json` and every artifact it names to that
-release; a latest-channel app only sees it once the release is the latest, and a dev-channel
-app once the same `latest.json` is on `updater-dev`.
+release; an app only sees it once the release is the latest.
 
 ## macOS Release
 
@@ -273,21 +271,18 @@ plan -> build -> release -> publish          (npm; never waits on desktop)
   a re-run, not skipped, so `latest.json` always carries the signatures of the tarballs on the
   release.
 
-Both channels run it. Every push to `dev` builds a prerelease `<next patch>-dev.<run>`, which
-gets its own `latest.json`. A push to `main` makes `release.yml` dispatch `npm.yml` with
-`dist-tag=latest`. `plan` picks each channel's updater endpoint (its `updater-endpoint`
-output), which every signed desktop build sets in `plugins.updater.endpoints`: latest builds
-read `releases/latest/download/latest.json`, and dev builds read
-`releases/download/updater-dev/latest.json`. On the dev channel, `desktop-release` then
-creates the prerelease `updater-dev` if it is missing and uploads the run's `latest.json` to
-it with `--clobber`, unless the feed already holds a newer version (a re-run of an older run
-leaves it alone). The feed's URLs point at the files on `v<version>`. The cleanup of older
-dev prereleases only matches `v<x.y.z>-dev.<n>` tags, so it never deletes `updater-dev`.
+Only the latest channel runs them. A push to `main` makes `release.yml` dispatch `npm.yml` with
+`dist-tag=latest`; a push to `dev` publishes the server prerelease `<next patch>-dev.<run>` and
+the npm `dev` tag and builds no desktop app: `desktop`, `desktop-linux`, `desktop-windows`, and
+`desktop-release` are skipped. `plan`'s `updater-endpoint` output, which every signed desktop
+build sets in `plugins.updater.endpoints`, is `releases/latest/download/latest.json`. The
+prerelease `updater-dev` is no longer updated. The cleanup of older dev prereleases only matches
+`v<x.y.z>-dev.<n>` tags, so it never deletes `updater-dev`.
 When every secret below is set, `release.yml` counts a release as done only once
 `latest.json` is on it, along with the Linux and Windows `.sha256` files.
 
 Until all nine values are set, `plan` sets `desktop=false` and prints one `::notice::` that
-lists the missing ones. The macOS `desktop` job still runs on every push: `tauri build --target
+lists the missing ones. The macOS `desktop` job still runs on every latest-channel run: `tauri build --target
 <target> --bundles app` and the same dmgbuild step, with no `APPLE_*` variable and
 `bundle.createUpdaterArtifacts` set to `false`, so the app is neither signed with a Developer
 ID nor notarized and no updater tarball is made. The job checks that it made one `.app` and
