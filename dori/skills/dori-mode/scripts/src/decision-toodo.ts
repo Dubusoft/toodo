@@ -25,6 +25,13 @@ export const toodoCardActions = (d: Pick<OwnerDecision, "id" | "kind" | "options
     ? d.options.map((option, i) => ({ key: toodoChoiceKey(d.id, i + 1), label: buttonLabel(`${i + 1}. ${option}`), style: i + 1 === d.recommend ? "primary" : "default" }))
     : [];
 
+/**
+ * Where the owner answers `d`: a task's decision is posted in the task's Reports & decisions area, any other in this
+ * chat.
+ */
+export const decisionAnswerPlace = (d: Pick<OwnerDecision, "task">): string =>
+  d.task !== undefined ? `#${d.task} 보고·결정` : "이 대화";
+
 const tag = (d: Pick<OwnerDecision, "kind">): string => (d.kind === "request" ? "요청" : "결정");
 
 /** The longest line toodo-server keeps for what a thread waits on (update_thread `question`). */
@@ -53,6 +60,7 @@ export const toodoCardText = (d: OwnerDecision, home: string, title?: string): s
   if (d.form) return scrubForThread(
     `[인터뷰] ${formTitle(d, title)} · ${d.doc} · 결정 ${d.form.items.length}개\n폼을 열어 모든 항목에 답한 뒤 제출해 주세요.`, home,
   );
+  const where = decisionAnswerPlace(d);
   const named = d.task !== undefined && title?.trim();
   const interview = d.kind !== "request" ? d.interview : undefined;
   const head = interview ? [
@@ -68,10 +76,10 @@ export const toodoCardText = (d: OwnerDecision, home: string, title?: string): s
     `필요한 것: ${d.question}`,
     `이유: ${d.reason}`,
     d.secret
-      ? `보내는 곳: Toodo 설정 > Dori > 자세히 > 작업용 비밀 키에서 이름 \`${d.secret}\`으로 값을 추가해 주세요(같은 이름이 있으면 교체). 값은 여기에 붙여넣지 마시고, 넣은 뒤 이 대화에 "완료"라고만 답해 주세요.`
+      ? `보내는 곳: Toodo 설정 > Dori > 자세히 > 작업용 비밀 키에서 이름 \`${d.secret}\`으로 값을 추가해 주세요(같은 이름이 있으면 교체). 값은 여기에 붙여넣지 마시고, 넣은 뒤 ${where}에 "완료"라고만 답해 주세요.`
       : d.file
-      ? `보내는 곳: 파일 \`${d.file}\`에 넣어 주세요. 넣은 뒤 이 대화에 "완료"라고만 답해 주세요.`
-      : "보내는 곳: 이 대화에 답으로 보내 주세요(인증코드처럼 한 번 쓰고 끝나는 값만). 비밀번호나 API 키 같은 오래 쓰는 비밀은 여기에 올리지 마시고 Toodo 설정 > Dori > 자세히 > 작업용 비밀 키에 넣어 주세요.",
+      ? `보내는 곳: 파일 \`${d.file}\`에 넣어 주세요. 넣은 뒤 ${where}에 "완료"라고만 답해 주세요.`
+      : `보내는 곳: ${where}에 답으로 보내 주세요(인증코드처럼 한 번 쓰고 끝나는 값만). 비밀번호나 API 키 같은 오래 쓰는 비밀은 여기에 올리지 마시고 Toodo 설정 > Dori > 자세히 > 작업용 비밀 키에 넣어 주세요.`,
     d.blocking ? `기다리는 쪽: ${d.lane ? `레인 ${d.lane}, ` : ""}${d.waiting}` : `먼저 진행 중: ${d.lane ? `레인 ${d.lane}, ` : ""}${d.waiting}`,
   ].join("\n\n"), home);
   return scrubForThread([
@@ -81,7 +89,7 @@ export const toodoCardText = (d: OwnerDecision, home: string, title?: string): s
     d.options.map((option, i) => `${i + 1}. ${option}${i + 1 === d.recommend ? " ← 추천" : ""}`).join("\n"),
     `추천 이유: ${d.reason}`,
     d.blocking ? `기다리는 동안 멈춘 것: ${d.waiting}` : `먼저 진행 중: 추천안(${d.recommend}번)으로 진행하고 있습니다(${d.waiting}). 다르게 정하시면 되돌립니다.`,
-    `버튼을 누르거나, 이 대화에 번호나 문장으로 답해 주세요. 열린 질문이 여러이면 \`${d.id}=번호\`로 답해 주세요.${interview?.rest
+    `버튼을 누르거나, ${where}에 번호나 문장으로 답해 주세요. 열린 질문이 여러이면 \`${d.id}=번호\`로 답해 주세요.${interview?.rest
       ? ` ${interview.rest}번을 고르거나 "${REST_LABEL}"라고 답하시면 이 항목과 남은 항목을 모두 추천안으로 정합니다.` : ""}`,
   ].join("\n\n"), home);
 };

@@ -2,6 +2,7 @@ import type { LaneMessage, LaneMessageStore } from "./lane-messages.ts";
 import { queueDecisionAnswer, type QueueOutcome, recordAnswerRevision, viaButton } from "./decision-delivery.ts";
 import { answersIn, type AnswerRevision, clickMessageId, type DecisionAnswerValue, type DecisionsFile, decisionTargetOf, directAnswer, hasAnswer, type OwnerDecision, readDecisions, sameTarget, type TargetLane, updateDecisions } from "./decision-store.ts";
 import { answeredLine, choiceLabel, CLOSE_TEXT_STDIN, interviewRecordingText } from "./owner-decisions.ts";
+import { decisionAnswerPlace } from "./decision-toodo.ts";
 import { formAnswerFits, type FormAnswer } from "./runner/interview-form.ts";
 
 /*
@@ -171,10 +172,10 @@ type DecisionClick = { readonly decision: string; readonly choice: number; reado
 /** Routes a Toodo card choice to the lane or the lead and returns any immediate owner reply. */
 export const routeDecisionClick = async (routing: DirectRouting, click: DecisionClick): Promise<string | undefined> => {
   const d = readDecisions(routing.stateDir).decisions.find((x) => x.id === click.decision);
-  if (!d || !answersIn(d, click.channel)) return "이 스레드의 질문 버튼이 아닙니다.";
+  if (!d || !answersIn(d, click.channel)) return "여기에서 답할 수 있는 질문 버튼이 아닙니다.";
   if (!waiting(d)) return `${d.id}은 이미 닫힌 질문입니다.`;
   const newest = d.revisions?.at(-1);
-  if (newest?.choice !== undefined && newest.delivery.state === "acked") return `레인이 이미 ${d.id}의 ${newest.choice}번을 받았습니다. 다른 답은 스레드에 적어 주세요.`;
+  if (newest?.choice !== undefined && newest.delivery.state === "acked") return `레인이 이미 ${d.id}의 ${newest.choice}번을 받았습니다. 다른 답은 ${decisionAnswerPlace(d)}에 적어 주세요.`;
   if (d.kind === "request" || click.choice < 1 || click.choice > d.options.length) return `${d.id}에 없는 선택지입니다.`;
   const lastPick = d.answers?.findLast((a) => a.choice !== undefined);
   const shown = lastPick && (!newest || lastPick.at >= newest.at) ? lastPick.choice : newest?.choice;
@@ -208,7 +209,7 @@ export const routeFormSubmission = async (
   if (d.answers?.some((a) => a.message === message.id)) return { side: "lead" };
   const newest = d.revisions?.at(-1);
   if (newest && (newest.delivery.state === "acked" || routing.store().get(newest.delivery.id)?.state === "acked")) {
-    return { side: "direct", notice: `레인이 이미 ${d.id}의 인터뷰 답변을 받았습니다. 다른 답은 스레드에 적어 주세요.` };
+    return { side: "direct", notice: `레인이 이미 ${d.id}의 인터뷰 답변을 받았습니다. 다른 답은 ${decisionAnswerPlace(d)}에 적어 주세요.` };
   }
   if (!waiting(d)) return { side: "direct", notice: `${d.id}은 이미 닫힌 질문입니다.` };
   const { answers } = submission;
