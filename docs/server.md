@@ -803,13 +803,13 @@ shares with the `initialize` instructions come from `server/src/mcp/shared/` (se
 ### Chat
 
 The web app has a chat with the agent connected over MCP: the round button at the bottom
-right opens it, and shows how many of the agent's messages are unread in every channel and
-in the threads of the tasks the chat lists.
-A thread the agent marked as waiting on an answer (a decision or request) is louder than
-an unread count: the button rings in amber with a flag and the number of such threads,
-the thread's entry in the chat's list is tinted with a Decision mark, and the sidebar's
-Needs attention lists it first, opening its thread in the chat. The chat never opens by
-itself.
+right opens it, and shows how many of the agent's messages are unread in its channels.
+A thread that follows no task and that the agent marked as waiting on an answer (a decision
+or request) is louder than an unread count: the button rings in amber with a flag and the
+number of such threads, the conversation's header shows a Decision mark with that number
+that opens the longest waiting one, and the sidebar's Needs attention lists it first,
+opening it in the chat (a task's thread opens in the task's details). The chat never opens
+by itself.
 The chat's agent is Dori by default: the chat shows it under the name and avatar of
 `TOODO_CHAT_AGENT_NAME` (default `Dori`) and `TOODO_CHAT_AGENT_AVATAR`. The server does not
 run the agent itself; Dori, or any other agent with the `mcp-token`, takes the chat's
@@ -824,20 +824,18 @@ Threads are opened by the agent for a task (Dori opens one per task it works on)
 listed task without one, by opening the task in the chat; the web app has no form to start
 one, and a thread always opens in the default room. The task's details show its thread and
 its conversation. A task has one thread: opening a second one
-for it, or linking it to another thread, is refused. The chat's list shows the channels,
-channel 1 (the default room) first, then the tasks that need an answer (`in_review`, or a
-question in their thread nobody answered) and the `in_progress` tasks a lane works on (a
-`lane:` ref), each named by its task and with the latest message of its thread on one
-line; other tasks' threads open from the task's details, and the Completed button beside In
-progress lists the closed threads, those of finished tasks, and those that
-follow no task (opened by hand in earlier versions, or unlinked from their task), latest
-first, opening each one's conversation. A channel lists no threads under it. Each channel
-and thread keeps how far people read it, so the app shows unread counts per channel and per
-thread, closed ones included, until people read it. A channel counts its own messages, which opening it reaches; each
-thread counts on its own, so the threads of tasks the list leaves out (finished ones, for
-example) do not keep the count up.
+for it, or linking it to another thread, is refused. The chat's list shows the channels
+alone, in the order people set by dragging them: a topic gets a channel of its own, which
+people delete once it is over. The chat lists no threads. A task's thread shows in the
+task's details; a thread that follows no task (a sticky note's question, or one from an
+earlier version) opens in the chat only from where it is asked about: the Decision mark,
+Needs attention, the sticky note, a notification, a link, or a search hit. Each channel and
+thread keeps how far people read it. A channel counts its own messages, which opening it
+reaches; the round button adds up the channels' counts only, so a thread the chat does not
+list never keeps it up.
 A channel's bell turns its notifications on or off for every device. A thread is `open`, or
-`closed` when its conversation is over; a closed thread takes no messages until reopened.
+`closed` when its conversation is over; a closed thread takes no messages until the agent
+reopens it. The app has no button to close or reopen a thread.
 A thread waiting on a person's answer (`awaitingAt` set) is always open: asking to close it
 leaves it open, unless the same edit clears the wait, and marking a closed thread as waiting
 reopens it.

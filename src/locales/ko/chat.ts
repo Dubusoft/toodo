@@ -8,7 +8,6 @@ export const chat: Partial<Messages["chat"]> = {
   resizeHeight: "채팅 높이 조절",
   resizeBoth: "채팅 너비와 높이 조절",
   decisionCount: (count) => `답변 필요 ${count}건`,
-  decisionsElsewhere: (count) => `다른 주제에서 답변 필요 ${count}건`,
   openWaiting: (count) => `가장 오래 기다린 질문 열기 (다른 주제에서 ${count}건 대기)`,
   unreadCount: (count) => `읽지 않은 메시지 ${count}개`,
   markSectionRead: (section) => `${section} 모두 읽음으로 표시`,
@@ -79,7 +78,7 @@ export const chat: Partial<Messages["chat"]> = {
   listening: "듣는 중...",
   autoSendCountdown: (seconds) => `${seconds}초 후 보냅니다...`,
   cancelAutoSend: "취소",
-  threadClosed: "닫힌 주제입니다. 메시지를 쓰려면 다시 여세요.",
+  threadClosed: "닫힌 대화입니다.",
   taskFinished: "완료된 작업입니다. 후속 요청은 대화에서 이어 가세요.",
   mentionInChannel: "대화에서 이어 가기",
   accountGate: {
@@ -98,11 +97,6 @@ export const chat: Partial<Messages["chat"]> = {
   channelMoved: (channel, place, count) => `#${channel} 대화를 ${count}개 중 ${place}번째로 옮겼습니다`,
   channelName: "대화 이름",
   add: "추가",
-  needsAnswer: "답변 필요",
-  completed: "보관됨",
-  noCompleted: "아직 보관된 채팅이 없습니다.",
-  closeThread: "주제 닫기",
-  reopenThread: "주제 다시 열기",
   confirmDeleteChannel: (channel) => `#${channel} 대화를 삭제할까요?`,
   deleteChannelExplanation: (channel) =>
     `#${channel} 대화의 주제와 메시지, 첨부 파일도 모두 함께 삭제됩니다. 삭제한 뒤에는 되돌릴 수 없습니다.`,

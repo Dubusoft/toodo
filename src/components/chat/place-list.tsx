@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { BellOff, CheckCheck, Flag, Plus } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { TextInput } from "@astryxdesign/core/TextInput";
@@ -6,18 +6,12 @@ import { Button, IconButton } from "@/components/button";
 import { Collapse, CollapseChevron } from "@/components/collapse";
 import { useCursorTooltip } from "@/components/cursor-tooltip";
 import { storedSectionShown, storeSectionShown, type Section, type Selection } from "@/components/chat/storage";
-import { threadsUnread, threadUnread, type SectionUnread } from "@/components/chat/unread";
-import { ReportPreview } from "@/components/chat/report-tag";
+import type { SectionUnread } from "@/components/chat/unread";
 import { useReorderDrag } from "@/components/use-reorder-drag";
-import type { ChatChannel, ChatThread, ChatThreadStatus } from "@/lib/bindings";
+import type { ChatChannel, ChatThreadStatus } from "@/lib/bindings";
 import { useCreateChatChannel, useMarkChatPlacesRead, useReorderChatChannels } from "@/lib/queries";
-import { awaitsAnswer } from "@/lib/task-chats";
 import { useMessages } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-
-/** How many past chats the open Archived section lists at first, and how many more each scroll to its end adds. */
-const recentPast = 5;
-const morePast = 20;
 
 /** Whether a section of the chat list is open, and the toggle that opens or folds it and keeps that. */
 function useSectionShown(section: Section): [boolean, () => void] {
@@ -108,23 +102,6 @@ export function DecisionMark() {
   );
 }
 
-/** What a listed thread waits on: the decision mark, then its unread count. */
-function PlaceMarks({ thread }: { thread: ChatThread }) {
-  const m = useMessages();
-  return (
-    <span className="ml-auto flex shrink-0 items-center gap-1">
-      {awaitsAnswer(thread) && (
-        <span className={cn("flex shrink-0 items-center rounded-full p-1", decisionFill)}>
-          <DecisionFlag />
-          <span className="sr-only">{`${m.chat.decision}${m.chat.decisionHint}`}</span>
-        </span>
-      )}
-      <UnreadBadge count={threadUnread(thread)} />
-    </span>
-  );
-}
-
-
 export function ThreadStatusBadge({ status }: { status: ChatThreadStatus }) {
   const m = useMessages();
   if (status === "open") return null;
@@ -136,10 +113,9 @@ export function ThreadStatusBadge({ status }: { status: ChatThreadStatus }) {
  * tint, and bold text means unread messages only, so a place that is both shows both. Every other
  * read place is a shade lighter, so the unread ones stand out.
  */
-function placeItem(selected: boolean, { waiting = false, unread = false }: { waiting?: boolean; unread?: boolean } = {}) {
+function placeItem(selected: boolean, { unread = false }: { unread?: boolean } = {}) {
   return cn(
     "relative flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted pointer-coarse:min-h-11 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
-    waiting && "bg-amber-50 ring-1 ring-amber-300 ring-inset dark:bg-amber-950/60 dark:ring-amber-700",
     selected &&
       "bg-primary/10 hover:bg-primary/15 dark:bg-primary/15 dark:hover:bg-primary/20 before:absolute before:inset-y-1 before:left-0 before:w-[3px] before:rounded-full before:bg-primary",
     unread ? "font-semibold" : !selected && "text-foreground/80",
@@ -255,63 +231,23 @@ function SectionHeading({
 }
 
 /**
- * The threads waiting on the owner's answer under a heading with their count, the longest waiting first, each
- * opening itself; left out while none waits.
- */
-function WaitingThreads({
-  threads,
-  selection,
-  onSelect,
-}: {
-  threads: readonly ChatThread[];
-  selection: Selection;
-  onSelect: (selection: Selection) => void;
-}) {
-  const m = useMessages();
-  if (threads.length === 0) return null;
-  return (
-    <div className="flex flex-col gap-0.5 pt-2">
-      <h3 className="flex min-h-7 items-center gap-1 px-2 pb-1 text-xs font-medium text-muted-foreground">
-        <Flag aria-hidden className="size-3 text-warning" />
-        {m.chat.needsAnswer}
-        <span className="tabular-nums font-normal">{threads.length}</span>
-      </h3>
-      <ul aria-label={m.chat.needsAnswer} className={sectionItems}>
-        {threads.map((thread) => (
-          <ThreadPlace key={thread.id} thread={thread} selection={selection} onSelect={onSelect} />
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-/**
- * The chat's places: the channels, in the order people set by dragging them (or holding one on a
- * touch screen, or Alt with an arrow key), then the threads waiting on an answer and the past chats.
- * Only threads that follow no task are listed (a sticky note's question, a decision without a task):
- * a task's thread is shown in its task's details. A channel lists no threads under it.
+ * The chat's places: the channels alone, in the order people set by dragging them (or holding one on a touch
+ * screen, or Alt with an arrow key). A topic gets a channel of its own, which people delete once it is over. The
+ * chat lists no threads: a task's thread is shown in its task's details, and a thread that follows no task (a
+ * sticky note's question) opens from where it is asked about, such as the header's decision mark or the note.
  */
 export function PlaceList({
   channels,
-  waiting,
-  past,
-  threadsNote,
   selection,
   onSelect,
 }: {
   channels: readonly ChatChannel[];
-  /** The threads waiting on an answer, the longest waiting first. */
-  waiting: readonly ChatThread[];
-  past: readonly ChatThread[];
-  /** Shown in place of the waiting and past chats while the threads are not loaded: loading, or why they failed. */
-  threadsNote: ReactNode;
   selection: Selection;
   onSelect: (selection: Selection) => void;
 }) {
   const m = useMessages();
   const [adding, setAdding] = useState(false);
   const [showChannels, toggleChannels] = useSectionShown("channels");
-  const [showPast, togglePast] = useSectionShown("completed");
   const createChannel = useCreateChatChannel();
   const channelsUnread: SectionUnread = {
     count: channels.reduce((total, channel) => total + channel.unread, 0),
@@ -419,126 +355,6 @@ export function PlaceList({
       <span className="sr-only" aria-live="polite">
         {moved}
       </span>
-      {threadsNote ?? (
-        <>
-          <WaitingThreads threads={waiting} selection={selection} onSelect={onSelect} />
-          <PastChats
-            threads={past}
-            open={showPast}
-            onToggle={togglePast}
-            selection={selection}
-            onSelect={onSelect}
-          />
-        </>
-      )}
     </div>
   );
-}
-
-/**
- * The threads whose conversation is over, latest first, in a section its heading opens and
- * folds. The open section lists the latest few and lists more each time it is scrolled to its
- * end; picking a thread shows it.
- */
-function PastChats({
-  threads,
-  open,
-  onToggle,
-  selection,
-  onSelect,
-}: {
-  threads: readonly ChatThread[];
-  open: boolean;
-  onToggle: () => void;
-  selection: Selection;
-  onSelect: (selection: Selection) => void;
-}) {
-  const m = useMessages();
-  const [limit, setLimit] = useState(recentPast);
-  const end = useRef<HTMLDivElement>(null);
-  const listed = threads.slice(0, limit);
-  const hidden = threads.length - listed.length;
-  // Watched again after each page, so an end still in view lists the next one too.
-  useEffect(() => {
-    const element = end.current;
-    if (element === null) return;
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) setLimit((shown) => shown + morePast);
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [open, limit, hidden]);
-  return (
-    <div className="flex flex-col gap-0.5 pt-2">
-      <SectionHeading
-        label={m.chat.completed}
-        count={threads.length}
-        unread={threadsUnread(threads)}
-        open={open}
-        onToggle={() => {
-          // Opening again starts with the latest few; folding keeps the list it slides away.
-          if (!open) setLimit(recentPast);
-          onToggle();
-        }}
-      />
-      <Collapse open={open} className="flex flex-col gap-0.5">
-        {threads.length === 0 ? (
-          <p className="pl-7 pr-2 text-xs text-muted-foreground">{m.chat.noCompleted}</p>
-        ) : (
-          <ul aria-label={m.chat.completed} className={sectionItems}>
-            {listed.map((thread) => (
-              <ThreadPlace key={thread.id} thread={thread} selection={selection} onSelect={onSelect} />
-            ))}
-          </ul>
-        )}
-        {open && hidden > 0 && <div ref={end} aria-hidden className="h-px" />}
-      </Collapse>
-    </div>
-  );
-}
-
-/** A listed thread: its name and what it waits on, else its latest message, then its status and marks. */
-function ThreadPlace({
-  thread,
-  selection,
-  onSelect,
-}: {
-  thread: ChatThread;
-  selection: Selection;
-  onSelect: (selection: Selection) => void;
-}) {
-  const selected = selection.thread === thread.id;
-  const preview = thread.awaitingQuestion ?? thread.lastMessage;
-  return (
-    <li>
-      <PlaceButton
-        title={thread.title}
-        className={placeItem(selected, { waiting: awaitsAnswer(thread), unread: threadUnread(thread) > 0 })}
-        current={selected}
-        onClick={() => onSelect({ channel: thread.channelId, thread: thread.id })}
-      >
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span data-place-title className="min-w-0 truncate">
-            {thread.title}
-          </span>
-          {preview !== null && (
-            <span className="truncate text-xs font-normal text-muted-foreground"><ReportPreview text={preview} /></span>
-          )}
-        </span>
-        <ThreadStatusBadge status={thread.status} />
-        <PlaceMarks thread={thread} />
-      </PlaceButton>
-    </li>
-  );
-}
-
-/**
- * The threads archived: every one of `threads` but those waiting on an answer, which Needs answer lists, so none
- * vanishes; the latest active first.
- */
-export function pastThreads(threads: readonly ChatThread[]): ChatThread[] {
-  const activity = (thread: ChatThread) => thread.lastMessageAt ?? thread.closedAt ?? thread.createdAt;
-  return threads
-    .filter((thread) => !awaitsAnswer(thread))
-    .sort((a, b) => activity(b) - activity(a) || b.id - a.id);
 }
