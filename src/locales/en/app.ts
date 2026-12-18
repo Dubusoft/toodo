@@ -136,10 +136,12 @@ export const app = {
     /** The phone header's button that opens what waits on an answer: tasks' reports and decisions, and threads. */
     needsAnswerButton: (count: number) => `Needs answer: ${count}`,
   },
-  /** An open lane beside the Agents page's list: its live terminal beside the lane's task. */
+  /** A lane the Agents page shows: the column of its task's details beside it, and the list of agents. */
   work: {
     hideDetails: "Hide task details",
-    showDetails: "Show task details",
+    /** The button at the start of the lane's top row on a wide window that shows or hides the list beside the lane. */
+    showList: "Show agents list",
+    hideList: "Hide agents list",
     noTask: "This lane works on no task.",
   },
   attention: {
