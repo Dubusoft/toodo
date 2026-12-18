@@ -97,8 +97,13 @@ const jobsOf = (sources: readonly Record<string, unknown>[], children = 0, repor
  * The status line of a session from its `get_state` answer (`data`): its cwd with `home` as `~`, its model's name and
  * thinking level, its context usage and cost so far, its monitors, its other background work, and whether a goal holds
  * it (lane-conversation.ts LaneSessionStatus). Fields of another shape are left out; nothing else of `data` is kept.
+ * omo names no goal while a turn runs (`lifecycle.state` is `running`), so a running read that finds none keeps the
+ * `previous` status's goal when it was `active`: a goal's continuation turn must not blink the indicator out. Any
+ * other read decides afresh, and a running read never invents a goal.
  */
-export const sessionStatusOf = (data: Record<string, unknown>, home: string): LaneSessionStatus => {
+export const sessionStatusOf = (
+  data: Record<string, unknown>, home: string, previous?: LaneSessionStatus["goal"],
+): LaneSessionStatus => {
   const root = home.endsWith(sep) ? home.slice(0, -1) : home;
   const cwd = typeof data.cwd === "string" && root !== "" && (data.cwd === root || data.cwd.startsWith(root + sep))
     ? `~${data.cwd.slice(root.length)}`
@@ -118,6 +123,7 @@ export const sessionStatusOf = (data: Record<string, unknown>, home: string): La
     : human.some((entry) => entry.kind === "goal_paused") ? "paused" as const
     : goalActive ? "active" as const
     : lifecycle.state === "done" && isRecord(lifecycle.completion) && lifecycle.completion.kind === "goal" ? "done" as const
+    : lifecycle.state === "running" && previous === "active" ? "active" as const
     : undefined;
   const text = statusText(cwd);
   const thinking = statusText(data.thinkingLevel);
@@ -255,7 +261,7 @@ class Session {
   /**
    * Reads the status line from the subscribed endpoint, and wakes readers with a new version when it changed. One read
    * at a time: a read asked for meanwhile follows it at once. A failed read keeps the last line; the next comes
-   * STATUS_POLL_MS later, while the subscription lasts.
+   * STATUS_POLL_MS later, while the subscription lasts. A running turn keeps the goal the last line showed active.
    */
   private readStatus(): void {
     if (this.statusReading) {
@@ -271,7 +277,7 @@ class Session {
       this.statusReading = false;
       if (this.stopped || this.path !== path) return;
       if (data !== undefined) {
-        const status = sessionStatusOf(data, this.deps.home ?? homedir());
+        const status = sessionStatusOf(data, this.deps.home ?? homedir(), this.status?.goal);
         const json = JSON.stringify(status);
         if (json !== this.statusJson) {
           this.status = status;
