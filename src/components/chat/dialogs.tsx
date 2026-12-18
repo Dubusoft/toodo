@@ -39,7 +39,7 @@ function ConfirmDeleteDialog({
   };
   const dialog = (
     <Dialog isOpen onOpenChange={(open) => !open && close()} width={420}>
-      <DialogHeader title={title} onOpenChange={(open) => !open && close()} />
+      <DialogHeader title={<span className="break-words-keep">{title}</span>} onOpenChange={(open) => !open && close()} />
       <div className="flex flex-col gap-2 py-3 text-sm break-words-keep">
         {children}
         {error !== null && (

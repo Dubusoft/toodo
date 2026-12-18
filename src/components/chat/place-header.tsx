@@ -85,7 +85,7 @@ export function PlaceHeader({
         </button>
       )}
       {/* Narrow, the title and where the thread is stack in two lines; wide, they share the row and where the thread is takes at most part of it. */}
-      <div className="flex min-w-0 flex-1 flex-col justify-center px-1 @2xl:flex-row @2xl:items-center @2xl:gap-1.5">
+      <div className="flex min-w-0 flex-1 flex-col justify-center px-1 @2xl:flex-row @2xl:items-center @2xl:justify-start @2xl:gap-1.5">
         <div className="flex min-w-0 flex-col">
           <h3 className="flex min-w-0 items-center gap-1.5 text-sm font-semibold leading-tight">
             <span className="min-w-0 truncate">{thread !== undefined ? threadLabel : channel === undefined ? null : `#${channel.name}`}</span>

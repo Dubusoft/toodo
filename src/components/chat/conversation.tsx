@@ -376,6 +376,8 @@ export function Conversation({
   // As in other messengers, the microphone holds the send button's place until there is something to send,
   // and keeps it while it listens, so dictation can be stopped once its first phrase lands in the draft.
   const showsMicrophone = voice.speech.isSupported && (voice.speech.isListening || (draft.trim() === "" && uploads.length === 0));
+  // Under a finger the composer's buttons take the theme's md size, whose touch area clears 40px within their gaps.
+  const controlSize = hasTouchKeyboard() ? "md" : "sm";
   const sendDraft = (value: string) => {
     const body = value.trim();
     const attachments = uploads.flatMap((upload) => (upload.attachment === null ? [] : [upload.attachment]));
@@ -403,9 +405,13 @@ export function Conversation({
         }}
       >
         {chat.isError && !chat.isFetchNextPageError ? (
-          <LoadFailed message={m.chat.loadFailed(chat.error.message)} onRetry={() => void chat.refetch()} />
+          <LoadFailed
+            className="m-auto max-w-64 items-center text-center"
+            message={m.chat.loadFailed(chat.error.message)}
+            onRetry={() => void chat.refetch()}
+          />
         ) : messages.length === 0 && outgoing.length === 0 && !dots ? (
-          <p className="m-auto max-w-64 text-center text-sm text-muted-foreground">
+          <p className="m-auto max-w-64 text-balance break-words-keep text-center text-sm text-muted-foreground">
             {chat.isPending ? (
               m.chat.loading
             ) : (
@@ -456,7 +462,7 @@ export function Conversation({
           </div>
         )}
       </div>
-      <div className="border-t p-2">
+      <div className="border-t p-2 break-words-keep">
         {missing !== null && (
           <p role="status" className="px-1 pb-1.5 text-xs text-muted-foreground">
             {m.chat.messageNotFound(missing)}
@@ -479,7 +485,7 @@ export function Conversation({
               <ul aria-label={m.chat.filesToSend} className="flex flex-wrap items-center gap-1.5 px-1 pb-2">
                 {uploads.map((upload) => (
                   <li key={upload.key}>
-                    {upload.preview !== null ? (
+                    {upload.preview !== null && upload.error === null ? (
                       <Thumbnail
                         src={upload.preview}
                         alt={upload.file.name}
@@ -519,7 +525,7 @@ export function Conversation({
             >
               <IconButton
                 variant="ghost"
-                size="sm"
+                size={controlSize}
                 label={m.chat.attachFiles}
                 icon={<Plus />}
                 changesData
@@ -581,16 +587,16 @@ export function Conversation({
                     </div>
                   }
                 >
-                  <IconButton variant="ghost" size="sm" label={m.chat.voiceSettings} icon={<Settings2 />} />
+                  <IconButton variant="ghost" size={controlSize} label={m.chat.voiceSettings} icon={<Settings2 />} />
                 </Popover>
               )}
               {showsMicrophone ? (
-                <ChatDictationButton dictation={voice.speech} size="sm" label={m.chat.voiceInput} />
+                <ChatDictationButton dictation={voice.speech} size={controlSize} label={m.chat.voiceInput} />
               ) : (
                 // Not paused while the server is unreachable: the outbox keeps the message until it answers.
                 <IconButton
                   variant="primary"
-                  size="sm"
+                  size={controlSize}
                   label={m.chat.send}
                   icon={<SendHorizontal />}
                   isDisabled={uploading || (draft.trim() === "" && uploads.every((upload) => upload.attachment === null))}

@@ -118,16 +118,16 @@ function isImage(attachment: ChatAttachment): boolean {
 }
 
 /**
- * Whether a message with images was sent without text: the server then gives it the names of its
- * files as its body, which the images already show.
+ * Whether a message with files was sent without text: the server then gives it the names of its
+ * files as its body, which the photos and file chips already show.
  */
-function photosAlone(message: ChatMessage): boolean {
-  return message.attachments.some(isImage) && message.body === message.attachments.map((file) => file.name).join(", ");
+function filesAlone(message: ChatMessage): boolean {
+  return message.attachments.length > 0 && message.body === message.attachments.map((file) => file.name).join(", ");
 }
 
-/** The text Copy copies from a message: its body, unless it has none of its own, as photos sent alone. */
+/** The text Copy copies from a message: its body, unless it has none of its own, as files sent alone. */
 function copyText(message: ChatMessage): string | null {
-  return message.body === "" || photosAlone(message) ? null : message.body;
+  return message.body === "" || filesAlone(message) ? null : message.body;
 }
 
 // A message's row, whose menu a long-press opens (see `useMessageMenu`): the browser's own callout and selection stay
@@ -159,7 +159,7 @@ function PhotoCaption({ photo }: { photo: ChatAttachment }) {
       <span className="min-w-0 break-all">{photo.name}</span>
       <button
         type="button"
-        className="underline underline-offset-2"
+        className="underline underline-offset-2 pointer-coarse:-my-3 pointer-coarse:py-3"
         onClick={() => downloadLogged(photo)}
         // The viewer takes a finger's tap anywhere on it for its own and swallows the click the lift would bring, so a
         // lift on the button that lost its click downloads here.
@@ -222,14 +222,14 @@ function Files({ files }: { files: readonly ChatAttachment[] }) {
   if (files.length === 0) return null;
   return (
     <>
-      <ul aria-label={m.chat.attachments} className="mt-1.5 flex flex-col gap-1.5">
+      <ul aria-label={m.chat.attachments} className="mt-1.5 flex flex-col gap-1.5 first:mt-0">
         {files.map((attachment) => {
           const markdown = isMarkdown(attachment);
           return (
             <li key={attachment.id} className="flex items-center gap-1">
               <button
                 type="button"
-                className="flex min-w-0 items-center gap-1.5 rounded-md border bg-background px-2 py-1 text-left text-sm hover:bg-muted"
+                className="flex min-w-0 items-center gap-1.5 rounded-md border bg-background px-2 py-1 text-left text-sm hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring pointer-coarse:min-h-11"
                 onClick={() => (markdown ? setViewing(attachment) : downloadLogged(attachment))}
               >
                 <Paperclip aria-hidden className="size-3.5 shrink-0" />
@@ -568,9 +568,9 @@ function AgentMessage({
   const m = useMessages();
   const menu = useMessageMenu();
   const text =
-    (message.body === "" || photosAlone(message)) && message.actions.length === 0 ? null : (
+    (message.body === "" || filesAlone(message)) && message.actions.length === 0 ? null : (
       <>
-        {!photosAlone(message) && (
+        {!filesAlone(message) && (
           <Suspense fallback={<span className="whitespace-pre-wrap break-words-keep">{message.body}</span>}>
             <Markdown source={message.body} className="text-inherit" onShowTask={onShowTask} />
           </Suspense>
