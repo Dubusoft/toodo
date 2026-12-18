@@ -72,6 +72,7 @@ import { cn } from "@/lib/utils";
 import type { Messages } from "@/locales/en";
 import { reachability, subscribeReachability } from "@/web/connection";
 import { answerLaneQuestion, readLaneConversation, readLaneDir, sendLaneMessage } from "@/web/lane-conversation";
+import { ApiFailure } from "@/web/session";
 
 function subscribeVisibility(onChange: () => void): () => void {
   document.addEventListener("visibilitychange", onChange);
@@ -1176,7 +1177,8 @@ function mention(path: string, dir: boolean): string {
 /** A folder of a lane's working folder as the composer's `@` menu knows it: its entries, or why they are not listed. */
 type Listing =
   | { readonly entries: readonly LaneDirEntry[] }
-  // `again` when the core did not answer, such as with no connection, so the folder is read again when next typed.
+  // `failure` is the text the menu shows. `again` when the core did not answer, such as with no connection, so the
+  // folder is read again when next typed.
   | { readonly failure: string; readonly again: boolean };
 
 /**
@@ -1203,12 +1205,16 @@ function laneDirTrigger(laneKey: string, m: Messages, composer: RefObject<HTMLEl
           if (reply.ok) return { entries: reply.dir.entries };
           // A path that names no folder holds nothing to list.
           if (reply.code === "not-found" || reply.code === "invalid") return { entries: [] };
-          return { failure: reply.error, again: false };
+          // A runner older than the listing, or not connected, cannot list anything either.
+          if (reply.code === "unsupported") return { failure: t.filesRunnerOutdated, again: false };
+          return { failure: t.filesFailed(reply.error), again: false };
         },
-        (error: unknown): Listing => ({
-          failure: errorMessage(error instanceof Error ? error : new Error(String(error)), m),
-          again: true,
-        }),
+        (error: unknown): Listing => {
+          // A core that answers with a bare 404 predates the route: asking again would not change its answer.
+          if (error instanceof ApiFailure && error.status === 404) return { failure: t.filesServerOutdated, again: false };
+          const reason = errorMessage(error instanceof Error ? error : new Error(String(error)), m);
+          return { failure: t.filesFailed(reason), again: true };
+        },
       )
       .then((settled) => {
         listings.set(folder, settled);
@@ -1239,7 +1245,7 @@ function laneDirTrigger(laneKey: string, m: Messages, composer: RefObject<HTMLEl
     // Astryx reads it each time it draws the menu, so it says why the folder last asked for could not be read.
     get emptySearchText() {
       const known = listings.get(asked);
-      return known !== undefined && "failure" in known ? t.filesFailed(known.failure) : t.noMatchingFiles;
+      return known !== undefined && "failure" in known ? known.failure : t.noMatchingFiles;
     },
     searchSource: { bootstrap: () => search(""), search },
     // A row is the entry's name, a folder's ending in `/`, over its path in the working folder, which is its ID.
