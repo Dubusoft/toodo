@@ -29,7 +29,7 @@ hosts through the relay (see [architecture.md](architecture.md#native-shells)).
 | `desktop/src/lib.rs` | plugins, window close to tray, deep links, command registration |
 | `desktop/src/tray.rs` | the tray icon and menu |
 | `desktop/src/updater.rs` | update checks and installs |
-| `desktop/src/shell_texts.rs` | the tray, update-notification, and first-close notice texts the web app sends, kept for the next launch |
+| `desktop/src/shell_texts.rs` | the tray, update notification, and first-close notice texts the web app sends, kept for the next launch |
 | `desktop/src/secure_store.rs` | the keychain commands |
 | `desktop/src/server.rs`, `desktop/src/server/` | `ensure_server` and the server commands; archive checks and extraction; version ordering |
 | `desktop/icons/` | app and tray icons |
@@ -80,10 +80,15 @@ npm run tauri build   # or: npm run build
 | `secure_store_remove` | `key` | nothing; a missing key is fine | `secure_store.rs` |
 | `server_install` | none | nothing | `server.rs` |
 | `server_status` | none | `{ installed, running, version, service, linger, error }` | `server.rs` |
+| `server_remote` | `op` (optional) | the local host's remote-access view | `server/remote.rs` |
 | `server_update` | none | nothing | `server.rs` |
 | `server_uninstall` | none | nothing | `server.rs` |
 | `server_enable_linger` | none | nothing | `server.rs` |
-| `shell_set_texts` | `texts`: `{ open, checkForUpdates, quit, installUpdate, downloadUpdate, updateAvailable, upToDate, updateCheckFailed, installUpdatePrompt, installAndRestart, later, updateFailed, stillRunning }` | nothing | `shell_texts.rs` |
+| `shell_set_texts` | `texts`: `{ open, checkForUpdates, quit, restartToUpdate, downloadUpdate, updateAvailable, upToDate, updateCheckFailed, updateReady, updateFailed, stillRunning }` | nothing | `shell_texts.rs` |
+| `desktop_app_status` | none | `{ version, latest, error }`, checked without installing | `updater.rs` |
+| `desktop_app_update` | none | nothing; checks now and downloads an update it finds, returning once it's ready or the download failed (a deb or rpm install opens the release page) | `updater.rs` |
+| `desktop_app_update_ready` | none | the version downloaded, verified, and ready to install, or `null` | `updater.rs` |
+| `desktop_app_restart_to_update` | none | nothing; installs the ready update with no installer UI and relaunches the app, or does nothing when none is ready | `updater.rs` |
 
 Secrets live in the OS keychain (Keychain, Credential Manager, Secret Service) under the
 service `dev.toodo.app`. Links open through `plugin:opener|open_url`, limited to `http` and
@@ -192,19 +197,33 @@ in `tauri.conf.json`, which CI builds set as well. Desktop apps are built and re
 `main` (the latest channel), so this is the only feed. The prerelease `updater-dev`, which fed
 dev-channel builds, still exists on GitHub but is no longer updated, so an installed dev desktop
 build receives no updates (see [macOS Release](#macos-release)). The app checks at startup and
-again every 6 hours while it runs; when an update exists it shows a notification (once per version found)
-and relabels the tray item **Install update &lt;version&gt;**, but installs nothing; a failed
-scheduled check is only logged. **Check for updates** reports its outcome: a notification says
-the app is up to date (with the running version) or that the check failed. When it finds an
-update, or on **Install update &lt;version&gt;**, a native dialog (`tauri-plugin-dialog`) asks
-to install it and restart: **Install and restart** downloads and installs the update and
-restarts, or shows a notification and returns the item to **Check for updates** when that
-fails; **Later** keeps the **Install update** item. The capability grants the page no dialog
-permission. A deb or rpm install can't update itself (the updater only has the AppImage), so
-there the item reads **Download update &lt;version&gt;** and opens that version's GitHub
-release page instead. One update operation runs at a time. Every outcome is logged with the
-`updater:` prefix. The update notifications, the install dialog, and the tray items use the
-same texts as the tray menu, in the app language (`{version}` in a text is replaced by the
+again every 6 hours while it runs. When an update exists, the shell downloads it in the
+background into the app cache dir (`updates/`, one file per version). A cached file for the
+same version is reused when it still verifies, and other versions' files are deleted; a check
+that finds no update clears the dir. Once the download is verified, the update is ready: the
+tray item reads **Restart to update (&lt;version&gt;)** and the page gets the
+`app-update-ready` event with the version. A scheduled download shows no notification, and a
+failed scheduled check is only logged.
+
+No dialog asks anything. The web app shows a banner, **Restart to update**, that doesn't block
+the page and can be dismissed for the version on offer until the page reloads, and Settings >
+General > Version shows the ready version with the same button. Both call
+`desktop_app_restart_to_update`, as the tray item does while an update is ready: the update
+installs with no installer UI and the app relaunches. If the install fails, a notification
+says so, the ready update and its cached file are dropped, and the item returns to **Check for
+updates**. When nobody restarts, the update installs as the app quits (`RunEvent::Exit`, which
+the tray's **Quit** triggers) without relaunching, so the next launch runs the new version.
+
+**Check for updates**, from the tray or the window's `desktop_app_update`, checks now and
+downloads what it finds, reporting with notifications: up to date (with the running version),
+the check failed, or the update is ready to restart into. On Windows the NSIS installer runs
+quietly: `tauri.windows.conf.json` sets `plugins.updater.windows.installMode` to `"quiet"`
+(`/S /UPDATE`, plus `/R` to relaunch on a restart to update but not on quit). A deb or rpm
+install can't update itself (the updater only has the AppImage), so there nothing is
+downloaded: a notification tells of the update once per version, and the item reads
+**Download update &lt;version&gt;** and opens that version's GitHub release page. One update
+operation runs at a time. Every outcome is logged with the `updater:` prefix. The update
+notifications and the tray items use the same texts as the tray menu, in the app language (`{version}` in a text is replaced by the
 version).
 
 Updates must be signed with the release's minisign key, which the owner holds. The

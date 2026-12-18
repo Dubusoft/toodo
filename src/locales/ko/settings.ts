@@ -45,6 +45,7 @@ export const settings: Partial<Messages["settings"]> = {
     latestBuild: "앱이 최신 버전입니다.",
     notChecked: "아직 확인하지 않았습니다.",
     newVersion: (version: string) => `앱 ${version} 업데이트가 나왔습니다`,
+    ready: (version: string) => `앱 ${version} 업데이트를 설치할 준비가 되었습니다`,
     update: "앱 업데이트",
     checkInStore: "앱 업데이트는 스토어에서 확인하세요.",
     storeHow: {

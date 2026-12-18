@@ -51,6 +51,7 @@ export const settings = {
     latestBuild: "This is the latest version of the app.",
     notChecked: "Not checked yet.",
     newVersion: (version: string) => `Version ${version} of the app is available`,
+    ready: (version: string) => `Version ${version} of the app is ready to install`,
     update: "Update app",
     checkInStore: "Check for app updates in the store.",
     /** Where the mobile app's updates come from: Google Play's testing track on Android, TestFlight on iOS. */

@@ -32,19 +32,18 @@ export const app = {
     signOut: "Log out",
     signOutTitle: "Log out of this browser?",
   },
-  // The desktop shell shows these in its tray menu, update notification, update-check result notifications, install confirmation, and first-close notice; it replaces "{version}".
+  // The desktop shell shows these in its tray menu, update notifications, update-check result notifications, and
+  // first-close notice; it replaces "{version}".
   desktopShell: {
     open: "Open Toodo",
     checkForUpdates: "Check for updates",
     quit: "Quit",
-    installUpdate: "Install update {version}",
+    restartToUpdate: "Restart to update ({version})",
     downloadUpdate: "Download update {version}",
     updateAvailable: "Toodo {version} is available",
     upToDate: "You're on the latest version ({version}).",
     updateCheckFailed: "Couldn't check for updates. Try again later.",
-    installUpdatePrompt: "Install Toodo {version} and restart?",
-    installAndRestart: "Install and restart",
-    later: "Later",
+    updateReady: "Toodo {version} is ready. Restart to update.",
     updateFailed: "Couldn't install the update. Try again later.",
     stillRunning: "Toodo is still running in the menu bar or system tray. To quit, right-click its icon and choose Quit.",
   },
@@ -161,6 +160,14 @@ export const app = {
     description: "This tab still runs the earlier version. Reload to switch to the new one.",
     reloading: "Reloading...",
     later: "Later",
+  },
+  /** The desktop app's offer to restart into the update its shell downloaded; quitting Toodo installs it too. */
+  appUpdate: {
+    region: "Toodo update",
+    title: (version: string) => `Toodo ${version} is ready`,
+    description: "Restart now to update, or it installs the next time you quit Toodo.",
+    restart: "Restart to update",
+    restarting: "Restarting...",
   },
   offline: {
     deviceOffline: "This device is offline.",

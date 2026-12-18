@@ -1,4 +1,4 @@
-//! The texts the shell shows itself (tray menu, update notifications and prompt, first-close notice). The web app owns the
+//! The texts the shell shows itself (tray menu, update notifications, first-close notice). The web app owns the
 //! localization and sends them with `shell_set_texts`; the last ones are kept in the app config
 //! dir so the next start already speaks that language before the page loads.
 
@@ -26,14 +26,12 @@ pub struct ShellTexts {
     pub open: String,
     pub check_for_updates: String,
     pub quit: String,
-    pub install_update: String,
+    pub restart_to_update: String,
     pub download_update: String,
     pub update_available: String,
     pub up_to_date: String,
     pub update_check_failed: String,
-    pub install_update_prompt: String,
-    pub install_and_restart: String,
-    pub later: String,
+    pub update_ready: String,
     pub update_failed: String,
     pub still_running: String,
 }
@@ -44,14 +42,12 @@ impl Default for ShellTexts {
             open: "Open Toodo".into(),
             check_for_updates: "Check for updates".into(),
             quit: "Quit".into(),
-            install_update: "Install update {version}".into(),
+            restart_to_update: "Restart to update ({version})".into(),
             download_update: "Download update {version}".into(),
             update_available: "Toodo {version} is available".into(),
             up_to_date: "You're on the latest version ({version}).".into(),
             update_check_failed: "Couldn't check for updates. Try again later.".into(),
-            install_update_prompt: "Install Toodo {version} and restart?".into(),
-            install_and_restart: "Install and restart".into(),
-            later: "Later".into(),
+            update_ready: "Toodo {version} is ready. Restart to update.".into(),
             update_failed: "Couldn't install the update. Try again later.".into(),
             still_running: "Toodo is still running in the menu bar or system tray. To quit, right-click its icon and choose Quit.".into(),
         }
@@ -131,8 +127,8 @@ mod tests {
     #[test]
     fn fill_replaces_the_version_placeholder() {
         assert_eq!(
-            fill("Install update {version}", "2.0.1-dev.556"),
-            "Install update 2.0.1-dev.556"
+            fill("Restart to update ({version})", "2.0.1-dev.556"),
+            "Restart to update (2.0.1-dev.556)"
         );
         assert_eq!(fill("Quit", "2.0.1"), "Quit");
     }
@@ -141,18 +137,21 @@ mod tests {
     fn texts_read_the_camel_case_fields_the_web_app_sends() {
         let json = r#"{
             "open": "a", "checkForUpdates": "b", "quit": "c",
-            "installUpdate": "d {version}", "downloadUpdate": "e {version}",
+            "restartToUpdate": "d {version}", "downloadUpdate": "e {version}",
             "updateAvailable": "f {version}", "upToDate": "g {version}",
-            "installUpdatePrompt": "h {version}", "installAndRestart": "i"
+            "updateReady": "h {version}"
         }"#;
 
         let texts: ShellTexts = serde_json::from_str(json).unwrap();
 
         assert_eq!(texts.check_for_updates, "b");
+        assert_eq!(texts.restart_to_update, "d {version}");
         assert_eq!(texts.update_available, "f {version}");
         assert_eq!(texts.up_to_date, "g {version}");
-        assert_eq!(texts.install_update_prompt, "h {version}");
-        assert_eq!(texts.install_and_restart, "i");
-        assert_eq!(texts.later, "Later");
+        assert_eq!(texts.update_ready, "h {version}");
+        assert_eq!(
+            texts.update_failed,
+            "Couldn't install the update. Try again later."
+        );
     }
 }
