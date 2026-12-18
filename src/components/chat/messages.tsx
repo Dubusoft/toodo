@@ -135,13 +135,36 @@ const menuRow = "group/message [-webkit-touch-callout:none] [@media(hover:none)]
 const highlightable =
   "rounded-lg data-highlighted:bg-(--color-accent-muted) data-highlighted:ring-6 data-highlighted:ring-(color:--color-accent-muted) motion-safe:transition-[background-color,box-shadow] motion-safe:duration-(--duration-medium) motion-safe:ease-(--ease-standard)";
 
+/** Whether `touch` left the screen over `element`, rather than off it after a drag. */
+function liftedOn(element: Element, touch: { clientX: number; clientY: number } | undefined): boolean {
+  const box = element.getBoundingClientRect();
+  return (
+    touch !== undefined &&
+    touch.clientX >= box.left &&
+    touch.clientX <= box.right &&
+    touch.clientY >= box.top &&
+    touch.clientY <= box.bottom
+  );
+}
+
 /** What the viewer shows under a photo: its name and a download of the file. */
 function PhotoCaption({ photo }: { photo: ChatAttachment }) {
   const m = useMessages();
   return (
     <span className="flex flex-wrap items-baseline gap-x-3">
       <span className="min-w-0 break-all">{photo.name}</span>
-      <button type="button" className="underline underline-offset-2" onClick={() => downloadLogged(photo)}>
+      <button
+        type="button"
+        className="underline underline-offset-2"
+        onClick={() => downloadLogged(photo)}
+        // The viewer takes a finger's tap anywhere on it for its own and swallows the click the lift would bring, so a
+        // lift on the button that lost its click downloads here.
+        onTouchEnd={(event) => {
+          if (event.nativeEvent.defaultPrevented && liftedOn(event.currentTarget, event.changedTouches[0])) {
+            downloadLogged(photo);
+          }
+        }}
+      >
         {m.chat.downloadPhoto(formatSize(photo.size))}
       </button>
     </span>
