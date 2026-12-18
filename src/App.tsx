@@ -190,6 +190,15 @@ export default function App() {
     setLoneLaneClosed(closed);
     setMenuOpen(false);
   };
+  // A lane's task opens where the user is, so the page and the workspace chosen stay: on the Agents page, in the
+  // workspace shown, or in the list or plan of every workspace; anywhere else on the timeline of every workspace.
+  const showLaneTask = (task: TaskId) => {
+    if (route.page === "agents" || route.page === "workspace" || (route.page === "all" && route.view !== "timeline")) {
+      openPage({ ...route, task });
+    } else {
+      showTask(task);
+    }
+  };
   const showLane = (lane: SupervisorLane) => {
     const closed = laneStatus(lane) === "closed";
     if (lane.task === null) {
@@ -197,7 +206,7 @@ export default function App() {
     } else {
       setLoneLane(null);
       showTaskThread(lane.task as TaskId, null, lane.key, closed);
-      showTask(lane.task as TaskId);
+      showLaneTask(lane.task as TaskId);
     }
   };
   const routeTask = "task" in route ? route.task : null;
