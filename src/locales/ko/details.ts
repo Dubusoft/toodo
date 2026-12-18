@@ -156,7 +156,6 @@ export const details: Partial<Messages["details"]> = {
     workTab: "작업",
     reportsTab: "보고·결정",
     reportsOf: (id) => `#${id} 보고·결정`,
-    writeToDori: "Dori에게 쓰기",
     panelShown: "표시할 패널",
     maximizeWorkflow: "워크플로 최대화",
     maximizeSubagents: "서브에이전트 최대화",

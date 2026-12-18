@@ -123,29 +123,22 @@ function conversationReply(path: string): Response | undefined {
 
 /**
  * What the task's lane area reads besides its lane, as the server has it: the task's chat thread (none unless a test
- * gives one), its messages, and whether Dori is set up (it is not unless a test says so); the tasks are `listedTasks`.
- * The threads a test creates are kept in `created`.
+ * gives one) and its messages; Dori is never set up; the tasks are `listedTasks`.
  */
-const taskChat: { thread: ChatThread | null; messages: ChatMessage[]; dori: boolean; created: unknown[] } = {
+const taskChat: { thread: ChatThread | null; messages: ChatMessage[] } = {
   thread: null,
   messages: [],
-  dori: false,
-  created: [],
 };
 
 /**
  * Answers what the task's lane area asks the server for its thread from `taskChat`: Dori's config (refused as a server
- * without Dori unless `taskChat.dori`), and the commands (a command it does not name answers nothing), opening the
- * task's thread on `create_chat_thread`; `undefined` for any other request.
+ * without Dori), and the commands (a command it does not name answers nothing); `undefined` for any other request.
  */
-function taskChatReply(path: string, init: RequestInit): Response | undefined {
+function taskChatReply(path: string): Response | undefined {
   if (path === "/api/dori/config") {
-    return taskChat.dori
-      ? Response.json({ path: "/home/a/.dori/config.json", present: true, error: null, entries: [] })
-      : new Response("Toodo API: not found.\n", { status: 404 });
+    return new Response("Toodo API: not found.\n", { status: 404 });
   }
   if (!path.startsWith("/api/rpc/")) return undefined;
-  const args = JSON.parse(String(init.body ?? "{}")) as { thread?: { title: string; taskId: TaskId } };
   switch (path.slice("/api/rpc/".length)) {
     case "list_chat_threads":
       return Response.json(taskChat.thread === null ? [] : [taskChat.thread]);
@@ -156,10 +149,6 @@ function taskChatReply(path: string, init: RequestInit): Response | undefined {
         hasEarlier: false,
         typingUntil: null,
       } satisfies ChatView);
-    case "create_chat_thread":
-      taskChat.created.push(args.thread);
-      taskChat.thread = { ...chatThread(args.thread?.taskId ?? 0), title: args.thread?.title ?? "" };
-      return Response.json(taskChat.thread);
     default:
       return Response.json(null);
   }
@@ -295,8 +284,8 @@ function followStatusRecordingPaths(screen?: LaneScreen, at?: number): { paths: 
   const watches: string[] = [];
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (path: string, init: RequestInit = {}) => {
-      const answered = taskFilesReply(path) ?? taskChatReply(path, init) ?? conversationReply(path);
+    vi.fn(async (path: string) => {
+      const answered = taskFilesReply(path) ?? taskChatReply(path) ?? conversationReply(path);
       if (answered !== undefined) return answered;
       if (path.startsWith("/api/lanes/")) {
         watches.push(path);
@@ -356,7 +345,7 @@ afterEach(() => {
   listedTasks = [];
   taskFiles.list = [];
   taskFiles.contents = {};
-  Object.assign(taskChat, { thread: null, messages: [], dori: false, created: [] });
+  Object.assign(taskChat, { thread: null, messages: [] });
   vi.unstubAllGlobals();
   localStorage.clear();
 });
@@ -580,7 +569,7 @@ function serveStart({ ends = [], controls: replies = [] }: { ends?: Response[]; 
           }),
           { status: 200, headers: { "content-type": "text/event-stream" } },
         );
-      const answered = taskFilesReply(path) ?? taskChatReply(path, init) ?? conversationReply(path);
+      const answered = taskFilesReply(path) ?? taskChatReply(path) ?? conversationReply(path);
       if (answered !== undefined) return answered;
       if (path.startsWith("/api/supervisor/status")) {
         return open((stream) => {
@@ -1117,7 +1106,7 @@ describe("LaneView conversation", () => {
         }
         return (
           taskFilesReply(path) ??
-          taskChatReply(path, init) ??
+          taskChatReply(path) ??
           (path.startsWith("/api/lanes/") ? new Response("Toodo API: not found.\n", { status: 404 }) : streamOf(shown))
         );
       }),
@@ -1210,9 +1199,9 @@ function serveStatus(shown: SupervisorStatusSnapshot) {
   vi.stubGlobal(
     "fetch",
     vi.fn(
-      async (path: string, init: RequestInit = {}) =>
+      async (path: string) =>
         taskFilesReply(path) ??
-        taskChatReply(path, init) ??
+        taskChatReply(path) ??
         conversationReply(path) ??
         (path.startsWith("/api/lanes/") ? new Response("Toodo API: not found.\n", { status: 404 }) : streamOf(shown)),
     ),
@@ -1837,20 +1826,6 @@ describe("TaskWithLane of a task's thread", () => {
     expect(panel.queryByRole("radio", { name: "Reports & decisions" })).toBeNull();
   });
 
-  it("creates the task's thread with Write to Dori while Dori is connected, and opens it", async () => {
-    localStorage.setItem("toodo-server-token", "secret");
-    followStatusRecordingPaths();
-    taskChat.dori = true;
-    listedTasks = [chatTask(8)];
-    render(<Details task={8} />);
-
-    fireEvent.click(await screen.findByRole("button", { name: "Write to Dori" }));
-    const panel = within(await screen.findByRole("complementary", { name: "Reports & decisions of #8" }));
-    expect(await panel.findByRole("combobox", { name: "Message input" })).toBeInTheDocument();
-    expect(taskChat.created).toEqual([{ title: "#8 Ship it", taskId: 8 }]);
-    expect(screen.queryByRole("button", { name: "Write to Dori" })).toBeNull();
-  });
-
 });
 
 describe("LaneView status line", () => {
@@ -2128,7 +2103,7 @@ function serveWatches() {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: string, init: RequestInit = {}) => {
-      const answered = taskFilesReply(path) ?? taskChatReply(path, init) ?? conversationReply(path);
+      const answered = taskFilesReply(path) ?? taskChatReply(path) ?? conversationReply(path);
       if (answered !== undefined) return answered;
       if (path.startsWith("/api/supervisor/status")) return streamOf(snapshot());
       if (path.endsWith("/actions")) return new Response(null, { status: 204 });
