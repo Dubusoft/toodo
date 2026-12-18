@@ -609,7 +609,7 @@ const Entry = memo(function Entry({
   return entry.kind === "user" ? (
     <ChatMessage sender="user">
       {/* Muted rather than the chat's own tint: a lane gets its messages through Dori, the owner's too, which
-          show in the tint only while on their way (`SentMessage`). */}
+          `SentMessage` shows in the same muted bubble while on their way, so it does not change as the copy comes. */}
       <ChatMessageBubble className="bg-muted" metadata={cut}>
         {plain}
       </ChatMessageBubble>
@@ -959,12 +959,19 @@ function isCopyOf(entry: LaneConversationEntry, text: string): boolean {
   return start !== -1 && text.startsWith(entry.text.slice(start));
 }
 
-/** A text the owner sent, in the chat's own tint as theirs, marked while the lane did not confirm that it took it. */
+/**
+ * A text the owner sent, in the same muted bubble as the lane's copy of it that replaces it, so that it does not change
+ * colour then. It says it is sending until the copy comes, and that it is not confirmed when the lane did not confirm
+ * that it took it.
+ */
 function SentMessage({ text, unconfirmed }: { text: string; unconfirmed: boolean }) {
   const t = useMessages().details.lane.conversation;
   return (
     <ChatMessage sender="user">
-      <ChatMessageBubble metadata={unconfirmed ? <ChatMessageMetadata footer={t.notConfirmed} /> : undefined}>
+      <ChatMessageBubble
+        className="bg-muted"
+        metadata={<ChatMessageMetadata footer={unconfirmed ? t.notConfirmed : t.sending} />}
+      >
         <span className="whitespace-pre-wrap break-words-keep">{text}</span>
       </ChatMessageBubble>
     </ChatMessage>

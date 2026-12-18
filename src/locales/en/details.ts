@@ -256,6 +256,7 @@ export const details = {
       placeholder: "Message the lane",
       send: "Send",
       systemMessage: "System message",
+      sending: "Sending",
       notConfirmed: "Not confirmed yet",
       tooLong: (length: number, max: number) => `Too long to send: ${length} characters, at most ${max}.`,
       sendFailed: (reason: string) => `Could not send the message: ${reason}`,
