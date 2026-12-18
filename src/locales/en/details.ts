@@ -244,6 +244,9 @@ export const details = {
       toolDone: "Done",
       toolFailed: "Failed",
       toolNoResult: "No result",
+      // The row that folds two or more consecutive calls of one tool: how many it made, and how many of them failed.
+      toolCalls: (count: number) => `${count} calls`,
+      toolCallsFailed: (count: number) => `${count} failed`,
       emptyOutput: "No output",
       outputTruncated: "Output truncated",
       // After the entries while the lane's session works with no call running and no message being written.

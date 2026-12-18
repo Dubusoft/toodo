@@ -242,6 +242,8 @@ export const details: Partial<Messages["details"]> = {
       toolDone: "완료",
       toolFailed: "실패",
       toolNoResult: "결과 없음",
+      toolCalls: (count) => `${count}회`,
+      toolCallsFailed: (count) => `${count}개 실패`,
       emptyOutput: "출력 없음",
       outputTruncated: "출력 일부만 표시됨",
       working: "작업 중…",

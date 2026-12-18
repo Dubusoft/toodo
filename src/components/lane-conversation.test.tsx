@@ -429,6 +429,72 @@ describe("LaneConversation", () => {
     expect(within(conversation).getByText("grep").closest("summary")).toHaveTextContent(`${t.tool} grep ${t.toolDone}`);
   });
 
+  it("shows consecutive calls of one tool as one row that counts them, and each of the calls once the row unfolds", async () => {
+    const read = (id: string, file: string): LaneConversationEntry => ({
+      kind: "tool",
+      id,
+      name: "read",
+      title: `src/components/${file}`,
+      output: `The contents of ${file}`,
+    });
+    // How long the agent thought between two of the calls stays in their run.
+    const glanced: LaneConversationEntry = { kind: "thinking", id: "h1", ms: 20 };
+    serve(
+      windowOf(
+        brief,
+        plan,
+        read("t10", "lane-view.tsx"),
+        read("t11", "lane-dag.tsx"),
+        glanced,
+        read("t12", "lane-conversation.tsx"),
+        search,
+      ),
+    );
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    const group = await within(conversation).findByRole("button", { name: new RegExp(t.toolCalls(3)) });
+    // One folded row for the three calls, with the newest call's title; the grep call after them is a row of its own.
+    expect(group).toHaveAttribute("aria-expanded", "false");
+    expect(group).toHaveTextContent(`${t.tool} read ${t.toolCalls(3)} src/components/lane-conversation.tsx ${t.toolDone}`);
+    expect(within(conversation).getAllByText("read")).toHaveLength(1);
+    expect(within(conversation).queryByText("src/components/lane-view.tsx")).toBeNull();
+    expect(within(conversation).queryByText(t.thought("20ms"))).toBeNull();
+    expect(within(conversation).getByText("grep").closest("summary")).toHaveTextContent(`${t.tool} grep ${t.toolDone}`);
+
+    fireEvent.click(group);
+    expect(group).toHaveAttribute("aria-expanded", "true");
+    const calls = document.getElementById(group.getAttribute("aria-controls")!)!;
+    expect(within(calls).getAllByText("read")).toHaveLength(3);
+    expect(calls).toHaveTextContent(/lane-view\.tsx.*lane-dag\.tsx.*Thought: 20ms.*lane-conversation\.tsx/);
+    expect(within(calls).getByText("src/components/lane-view.tsx").closest("summary")).toHaveTextContent(
+      `${t.tool} read src/components/lane-view.tsx ${t.toolDone}`,
+    );
+  });
+
+  it("keeps a failed call of a folded group in view, and counts the calls that failed on the group's row", async () => {
+    const edits: LaneConversationEntry[] = [
+      { kind: "tool", id: "t13", name: "edit", title: "src/a.ts", output: "Edited." },
+      { kind: "tool", id: "t14", name: "edit", title: "src/b.ts", output: "No match for the text to replace.", failed: true },
+      { kind: "tool", id: "t15", name: "edit", title: "src/c.ts", output: "Edited." },
+    ];
+    serve(windowOf(brief, plan, ...edits));
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    const group = await within(conversation).findByRole("button", { name: new RegExp(t.toolCalls(3)) });
+    expect(group).toHaveAttribute("aria-expanded", "false");
+    expect(group).toHaveTextContent(`${t.tool} edit ${t.toolCalls(3)} src/c.ts ${t.toolCallsFailed(1)}`);
+    expect(group).toHaveClass("bg-destructive/10");
+
+    // Folded, the group still shows its failed call, and none of the others.
+    const failed = within(conversation).getByText("src/b.ts").closest("summary")!;
+    expect(failed).toHaveTextContent(`${t.tool} edit src/b.ts ${t.toolFailed}`);
+    expect(within(conversation).getAllByText("edit")).toHaveLength(2);
+    expect(within(conversation).queryByText("src/a.ts")).toBeNull();
+    const output = within(failed.closest("details")!).getByText("No match for the text to replace.");
+    fireEvent.click(failed);
+    expect(output).toBeVisible();
+  });
+
   it("shows a running call's card open with what it wrote so far in a box of its own, and folds the card once the call ends", async () => {
     // Only the poll's interval is fake, so that the conversation is read again only as the test asks.
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
