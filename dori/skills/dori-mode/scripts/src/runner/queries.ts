@@ -211,6 +211,8 @@ export const queryLaneConversation = async (
   const readSession = deps.readSession ?? readSessionTail;
   const hit = record?.pane ? await resolveSession(record.pane, cwd, await procTable(resolveRun), { run: resolveRun, sessionsDir }) : undefined;
   const titles = body.toolTitle === true ? { titles: true } : {};
+  // Entries carry the times their session recorded them only for one that asks (`entryTime`), closed lanes included.
+  const times = body.entryTime === true ? { times: true } : {};
   if (!hit?.id) {
     const lane = { key: body.key, ...(cwd ? { cwd } : {}) };
     const closed = findSessionFile(sessionsDir, lane) ?? findSessionFile(join(dirname(sessionsDir), "sessions-archive"), lane);
@@ -220,7 +222,7 @@ export const queryLaneConversation = async (
     }
     const runCwd = cwd !== "" && (deps.exists ?? existsSync)(cwd) ? cwd : homedir();
     return omoThreadRead(deps.run, {
-      session: closed.id, cwd, runCwd, ...titles, transcript: () => readSession(dirname(closed.file), closed.id),
+      session: closed.id, cwd, runCwd, ...titles, ...times, transcript: () => readSession(dirname(closed.file), closed.id),
     });
   }
   // Only a supervisor that streams sends `after`, and only it accepts `version` and `live` in the answer: an older
@@ -233,7 +235,7 @@ export const queryLaneConversation = async (
   const failed = body.toolStatus === true ? snapshot?.failed : undefined;
   const progress = body.toolProgress === true ? snapshot?.progress : undefined;
   const conversation = await omoThreadRead(deps.run, {
-    session: hit.id, cwd, ...(failed ? { failed } : {}), ...titles, ...(progress ? { progress } : {}),
+    session: hit.id, cwd, ...(failed ? { failed } : {}), ...titles, ...times, ...(progress ? { progress } : {}),
     transcript: () => readSession(sessionDirOf(hit, sessionsDir, cwd), hit.id),
   });
   if (!snapshot) return conversation;

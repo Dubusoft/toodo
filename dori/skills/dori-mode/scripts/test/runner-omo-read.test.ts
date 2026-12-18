@@ -54,11 +54,13 @@ const delivery = (shown?: string): string => JSON.stringify({
   display: true, details: { deliverAs: "followUp", ...(shown !== undefined ? { display_text: shown } : {}) },
 });
 const bookkeeping = JSON.stringify({ type: "custom", customType: "work-custody", data: {} });
+/** A session file's `line` as omo writes it, with the time it recorded the line. */
+const stamped = (line: string, timestamp: string): string => JSON.stringify({ ...JSON.parse(line), timestamp });
 const file = (...lines: string[]): string => `${lines.join("\n")}\n`;
-/** Reads `items` with the session file `transcript` (or a failing read). */
-const readWith = (items: readonly OmoItem[], transcript: string | undefined | Error) =>
+/** Reads `items` with the session file `transcript` (or a failing read), asking for entry times when `times`. */
+const readWith = (items: readonly OmoItem[], transcript: string | undefined | Error, times = false) =>
   omoThreadRead(fakeOmo(ok(items)).run, {
-    session: SESSION, cwd: "/repo",
+    session: SESSION, cwd: "/repo", ...(times ? { times: true } : {}),
     transcript: async () => { if (transcript instanceof Error) throw transcript; return transcript; },
   });
 const said = (r: ReturnType<typeof sanitizeConversation>) => r.entries.map((e) => e.kind === "tool" ? `tool:${e.name}` : `${e.kind}:${e.text}`);
@@ -259,6 +261,30 @@ test("a live read's window, with system items and tool calls lacking the file's 
   expect(JSON.stringify(read)).not.toContain(SECRET_SYSTEM);
 });
 
+test("entries carry the time the file recorded their message only when asked, a tool entry its assistant message's", async () => {
+  const [brief, a1, done, a2] = [user("brief"), assistant(text("one"), call("bash"), call("read")), tool("ok"), assistant(text("two"))];
+  const transcript = file(
+    stamped(fileLine(brief), "2026-12-18T01:00:00.000Z"), stamped(fileLine(a1), "2026-12-18T01:00:05.000Z"),
+    stamped(fileLine(done), "2026-12-18T01:00:09.000Z"), stamped(delivery("From unclassified / toodo\nhello"), "2026-12-18T01:00:12.000Z"),
+    stamped(fileLine(a2), "2026-12-18T01:00:20.000Z"),
+  );
+  const timed = await readWith([brief, a1, done, a2], transcript, true);
+  expect(timed.entries.map((e) => [e.kind === "tool" ? `tool:${e.name}:${e.output}` : `${e.kind}:${e.text}`, e.at])).toEqual([
+    ["user:brief", Date.parse("2026-12-18T01:00:00.000Z")], ["assistant:one", Date.parse("2026-12-18T01:00:05.000Z")],
+    ["tool:bash:ok", Date.parse("2026-12-18T01:00:05.000Z")], ["tool:read:null", Date.parse("2026-12-18T01:00:05.000Z")],
+    ["user:hello", Date.parse("2026-12-18T01:00:12.000Z")], ["assistant:two", Date.parse("2026-12-18T01:00:20.000Z")],
+  ]);
+  // Without the ask the answer is what it was before entry times; the ids never depend on them.
+  const plain = await readWith([brief, a1, done, a2], transcript);
+  expect(JSON.stringify(plain)).not.toContain('"at"');
+  expect(plain).toEqual({ ...timed, entries: timed.entries.map(({ at: _at, ...entry }) => entry) });
+  // A window the file cannot place, or no file at all, has no times.
+  const elsewhere = file(stamped(fileLine(assistant(text("other"))), "2026-12-18T01:00:00.000Z"));
+  for (const unplaced of [elsewhere, undefined]) {
+    expect(JSON.stringify(await readWith([brief, a1, done, a2], unplaced, true))).not.toContain('"at"');
+  }
+});
+
 test("a window the file cannot place, a missing or unreadable file, or an empty window is answered as it is", async () => {
   const items = [user("brief"), assistant(text("one"))];
   const plain = said(sanitizeConversation(items, false, "idle"));
@@ -380,6 +406,15 @@ test("q.lane.conversation reads the lane's own omo session in its cwd, and says 
   const delivered = await queryLaneConversation({ ...deps, readSession }, { key: "lane-a" });
   expect(said(delivered)).toEqual(["user:brief", "user:how is it going", "assistant:on it"]);
   expect(sessionReads).toEqual([["/nonexistent-sessions/--repo--", SESSION]]);
+
+  // Only one that asks for entry times gets them.
+  const timedSession = async () => file(
+    stamped(fileLine(items[0]!), "2026-12-18T01:00:00.000Z"), stamped(fileLine(items[1]!), "2026-12-18T01:00:07.000Z"),
+  );
+  const timed = await queryLaneConversation({ ...deps, readSession: timedSession }, { key: "lane-a", entryTime: true });
+  expect(timed.entries.map((e) => e.at)).toEqual([Date.parse("2026-12-18T01:00:00.000Z"), Date.parse("2026-12-18T01:00:07.000Z")]);
+  const untimed = await queryLaneConversation({ ...deps, readSession: timedSession }, { key: "lane-a" });
+  expect(JSON.stringify(untimed)).not.toContain('"at"');
 
   // And only one that asks for progress gets a running call's output so far.
   items = [assistant(call("bash", "call-bash"))];

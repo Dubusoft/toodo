@@ -49,13 +49,18 @@ export const LANE_CONVERSATION_MAX_ENTRIES = 200;
  *   characters, as the tool streams it (a command's output as it runs). Only a runner that watches the session live
  *   while the call runs sees it, and it sends it only to a supervisor that asked (`toolProgress`); it is gone once the
  *   call's `output` came.
+ * `at` is when the session recorded the entry's message, in milliseconds since the epoch, read from the session's file
+ * (a tool entry takes its assistant message's). Only a runner that announced entry times sends it, and only to a
+ * supervisor that asked (`entryTime`); an entry the runner could not place in the file has none. The app orders the
+ * task's chat thread among the entries by it.
  */
 export type LaneConversationEntry =
-  | { readonly kind: "user"; readonly id: string; readonly text: string; readonly truncated?: true }
-  | { readonly kind: "assistant"; readonly id: string; readonly text: string; readonly truncated?: true }
+  | { readonly kind: "user"; readonly id: string; readonly text: string; readonly truncated?: true; readonly at?: number }
+  | { readonly kind: "assistant"; readonly id: string; readonly text: string; readonly truncated?: true; readonly at?: number }
   | {
       readonly kind: "tool";
       readonly id: string;
+      readonly at?: number;
       readonly name: string;
       readonly title?: string;
       readonly output: string | null;

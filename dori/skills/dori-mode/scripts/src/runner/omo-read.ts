@@ -47,16 +47,22 @@ export const SESSION_TAIL_MAX_BYTES = 8 * 1_048_576;
  * `runCwd`: where omo runs when the lane's `cwd` is gone (a closed lane's removed worktree); titles stay relative to
  * `cwd`. `transcript`: the tail of the session's JSONL file (`readSessionTail`), or undefined when it cannot be read;
  * without it the window has no deliveries. `progress`: the output so far of the calls a live watch sees running, by call
- * id (omo-watch.ts), which their entries carry while they wait for their result (`toolProgress`).
+ * id (omo-watch.ts), which their entries carry while they wait for their result (`toolProgress`). `times`: whether
+ * entries carry the time the session's file recorded their message (`entryTime`); without it they are as they were
+ * before entry times.
  */
 export type OmoReadInput = {
   readonly session: string; readonly cwd: string; readonly runCwd?: string; readonly failed?: ReadonlySet<string>;
   readonly titles?: boolean; readonly transcript?: () => Promise<string | undefined>;
-  readonly progress?: ReadonlyMap<string, string>;
+  readonly progress?: ReadonlyMap<string, string>; readonly times?: boolean;
 };
 
-/** One item of `omo thread read --json`: `content` is a JSON string (a string, or an array of blocks). */
-export type OmoItem = { readonly role: string; readonly content: string };
+/**
+ * One item of `omo thread read --json`: `content` is a JSON string (a string, or an array of blocks). `timestamp` is
+ * never in omo's answer: `withDeliveries` sets it, when asked, to the `timestamp` of the session file's line the item
+ * was placed at.
+ */
+export type OmoItem = { readonly role: string; readonly content: string; readonly timestamp?: string };
 
 type Obj = Record<string, unknown>;
 const record = (value: unknown): Obj | undefined =>
@@ -146,7 +152,8 @@ const entryBytes = (entry: LaneConversationEntry): number => Buffer.byteLength(J
  * `failed` when its call's id is in `failed`, and never carries progress. System items, thinking blocks and tool call
  * arguments other than the title's are dropped. An entry's id hashes its item's role, raw content, and how many
  * identical items came earlier in the window, so the same item keeps its id in an overlapping window; a tool entry's id
- * hashes its assistant item's id and the call's index.
+ * hashes its assistant item's id and the call's index. An item with a `timestamp` gives its entries, its tool entries
+ * included, that time as `at` (milliseconds since the epoch); an item without one gives none.
  * Only the newest LANE_CONVERSATION_MAX_ENTRIES entries that fit CONVERSATION_MAX_BYTES are kept; `more` says older ones
  * exist (in the session or dropped here).
  */
@@ -168,6 +175,8 @@ export const sanitizeConversation = (
     seen.set(same, occurrence + 1);
     const id = hash(item.role, item.content, String(occurrence));
     const value = parsed(item.content);
+    const recorded = item.timestamp === undefined ? NaN : Date.parse(item.timestamp);
+    const time = Number.isFinite(recorded) ? { at: recorded } : {};
     if (item.role === "tool") {
       const call = pending.shift();
       if (call === undefined) continue;
@@ -175,8 +184,8 @@ export const sanitizeConversation = (
       if (entry?.kind !== "tool") continue;
       const output = cut(textOf(value), LANE_CONVERSATION_OUTPUT_MAX);
       entries[call.at] = {
-        kind: "tool", id: entry.id, name: entry.name, ...(entry.title !== undefined ? { title: entry.title } : {}),
-        output: output.text, ...(output.truncated ? { truncated: true as const } : {}),
+        kind: "tool", id: entry.id, ...(entry.at !== undefined ? { at: entry.at } : {}), name: entry.name,
+        ...(entry.title !== undefined ? { title: entry.title } : {}), output: output.text, ...(output.truncated ? { truncated: true as const } : {}),
         ...(call.callId !== undefined && failed.has(call.callId) ? { failed: true as const } : {}),
       };
       continue;
@@ -184,11 +193,13 @@ export const sanitizeConversation = (
     const full = textOf(value);
     if (item.role === "user" && isLaneLaunchPrompt(full)) continue;
     const text = cut(full, LANE_CONVERSATION_TEXT_MAX);
-    if (text.text.trim() !== "") entries.push({ kind: item.role, id, text: text.text, ...(text.truncated ? { truncated: true as const } : {}) });
+    if (text.text.trim() !== "") {
+      entries.push({ kind: item.role, id, text: text.text, ...(text.truncated ? { truncated: true as const } : {}), ...time });
+    }
     if (item.role !== "assistant") continue;
     pending = toolCallsOf(value, titles).map(({ name, title, callId }, index) => ({
       at: entries.push({
-        kind: "tool", id: hash(id, String(index)), name, ...(title !== undefined ? { title } : {}), output: null,
+        kind: "tool", id: hash(id, String(index)), ...time, name, ...(title !== undefined ? { title } : {}), output: null,
         ...(callId !== undefined && progress.has(callId) ? { progress: progress.get(callId)! } : {}),
       }) - 1,
       callId,
@@ -253,12 +264,18 @@ const itemKey = (item: OmoItem): string => {
  * the file's messages do not include, and its tool call blocks lack the file's bookkeeping properties
  * (`FILE_ONLY_BLOCK_PROPERTIES`). So only the non-system items are placed, compared without those properties; every
  * item, system ones included, stays in its order. A delivery after the window's last placed item is kept, one before
- * its first item is left out. When the window cannot be placed in the file the window is answered as it is.
+ * its first item is left out. When the window cannot be placed in the file the window is answered as it is. With
+ * `times`, each placed item takes the `timestamp` of the file line it matched and each delivery that of its own line,
+ * so an item left unplaced has none.
  */
-export const withDeliveries = (items: readonly OmoItem[], transcript: string): readonly OmoItem[] => {
+export const withDeliveries = (items: readonly OmoItem[], transcript: string, times = false): readonly OmoItem[] => {
   if (items.length === 0) return items;
-  /** The file's messages as `role\0content` keys, and the deliveries after each one (index -1: before the first). */
+  /**
+   * The file's messages as `role\0content` keys with their lines' timestamps, and the deliveries after each one
+   * (index -1: before the first).
+   */
   const keys: string[] = [];
+  const stamps: (string | undefined)[] = [];
   const after = new Map<number, OmoItem[]>();
   for (const line of transcript.split("\n")) {
     if (line.trim() === "") continue;
@@ -267,12 +284,16 @@ export const withDeliveries = (items: readonly OmoItem[], transcript: string): r
     if (entry?.type === "message") {
       const message = record(entry.message);
       const role = typeof message?.role === "string" ? ITEM_ROLES[message.role] : undefined;
-      if (role !== undefined && message?.content !== undefined) keys.push(`${role}\0${comparableContent(message.content)}`);
+      if (role !== undefined && message?.content !== undefined) {
+        keys.push(`${role}\0${comparableContent(message.content)}`);
+        stamps.push(typeof entry.timestamp === "string" ? entry.timestamp : undefined);
+      }
     } else if (entry?.type === "custom_message" && entry.customType === "session_control_delivery") {
       const text = deliveryText(record(entry.details));
       if (text === undefined) continue;
       const at = keys.length - 1;
-      after.set(at, [...(after.get(at) ?? []), { role: "user", content: JSON.stringify(text) }]);
+      const timestamp = times && typeof entry.timestamp === "string" ? { timestamp: entry.timestamp } : {};
+      after.set(at, [...(after.get(at) ?? []), { role: "user", content: JSON.stringify(text), ...timestamp }]);
     }
   }
   const placed = items.filter((item) => item.role !== "system");
@@ -283,7 +304,12 @@ export const withDeliveries = (items: readonly OmoItem[], transcript: string): r
   }
   if (start < 0) return items;
   let next = 0;
-  return items.flatMap((item) => item.role === "system" ? [item] : [item, ...(after.get(start + next++) ?? [])]);
+  return items.flatMap((item) => {
+    if (item.role === "system") return [item];
+    const at = start + next++;
+    const timestamp = times ? stamps[at] : undefined;
+    return [timestamp === undefined ? item : { ...item, timestamp }, ...(after.get(at) ?? [])];
+  });
 };
 
 /**
@@ -342,8 +368,9 @@ const once = async (run: Runner, input: OmoReadInput, allScope: boolean): Promis
  * Reads omo session `session` with `omo thread read --limit --max-bytes --json` in the lane's `cwd` (omo resolves
  * threads in the caller's workspace), retrying once with `--all-scope` when omo finds no such thread there
  * (`not_found`) or finds it outside that workspace (`scope_denied`), puts the delivered messages of `transcript` back
- * into the window (`withDeliveries`; a missing or unreadable transcript only leaves them out), and sanitizes it
- * (`sanitizeConversation`, marking the calls in `failed` and giving the running ones their `progress`). Throws an
+ * into the window (`withDeliveries`; a missing or unreadable transcript only leaves them out), with the times the file
+ * recorded when `times` asks, and sanitizes it (`sanitizeConversation`, marking the calls in `failed` and giving the
+ * running ones their `progress`). Throws an
  * error saying why on a missing binary, a non-zero exit, a timeout, unparsable output, or an omo error.
  */
 export const omoThreadRead = async (run: Runner, input: OmoReadInput): Promise<LaneConversation> => {
@@ -356,7 +383,7 @@ export const omoThreadRead = async (run: Runner, input: OmoReadInput): Promise<L
   });
   const transcript = await input.transcript?.().catch(() => undefined);
   return sanitizeConversation(
-    transcript === undefined ? items : withDeliveries(items, transcript), read.answer.truncated === true,
+    transcript === undefined ? items : withDeliveries(items, transcript, input.times === true), read.answer.truncated === true,
     typeof read.answer.state === "string" ? read.answer.state : null, input.failed,
     input.titles === true ? { cwd: input.cwd } : undefined, input.progress,
   );
