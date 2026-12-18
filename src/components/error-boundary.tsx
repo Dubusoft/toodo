@@ -69,7 +69,7 @@ function ErrorFallback({ boundary, error, retry }: {
       {detail && detail !== m.app.unexpectedError && (
         <p className={error instanceof LocalizedError
           ? "break-words-keep text-xs text-muted-foreground"
-          : "font-mono text-xs break-all text-muted-foreground"}
+          : "break-words-keep font-mono text-xs text-muted-foreground"}
         >
           {detail}
         </p>

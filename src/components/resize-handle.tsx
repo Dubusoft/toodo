@@ -16,17 +16,26 @@ type Axis = "width" | "height";
  *
  * A panel anchored at its left, like the sidebar, takes `anchor="left"` with `width`: the grip lies
  * along its right edge and dragging it, or ArrowRight, widens the panel toward the window's right.
+ *
+ * A grip along one edge reports the panel's size in pixels as its value, within `min` and `max`, the
+ * range the window's clamp keeps that size in, when the caller gives them.
  */
 export function ResizeHandle({
   width,
   height,
   label,
   anchor,
+  min,
+  max,
 }: {
   width?: PanelSize;
   height?: PanelSize;
   label: string;
   anchor?: "left";
+  /** The least size, in pixels, of a grip along one edge. */
+  min?: number;
+  /** The greatest size, in pixels, of a grip along one edge. */
+  max?: number;
 }) {
   // Which way the pointer moves to grow the panel's width: -1 toward the window's left, 1 toward its right.
   const growWidth = anchor === "left" ? 1 : -1;
@@ -104,6 +113,8 @@ export function ResizeHandle({
       aria-orientation={edge === "left" || edge === "right" ? "vertical" : edge === "top" ? "horizontal" : undefined}
       aria-label={label}
       aria-valuenow={edge === "top-left" ? undefined : shown[edge === "left" || edge === "right" ? "width" : "height"]}
+      aria-valuemin={min}
+      aria-valuemax={max}
       aria-valuetext={
         edge === "top-left" && shown.width !== undefined && shown.height !== undefined
           ? m.app.pixelDimensions(shown.width, shown.height)

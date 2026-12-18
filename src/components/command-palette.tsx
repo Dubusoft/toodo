@@ -8,7 +8,7 @@ import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import type { SearchableItem, SearchSource } from "@astryxdesign/core/Typeahead";
 import { useCloseOnBack } from "@/lib/close-on-back";
-import { useI18n, useMessages } from "@/lib/i18n";
+import { useI18n } from "@/lib/i18n";
 import { shortcuts } from "@/lib/shortcuts";
 
 /** An entry of the command palette: an action, or a task to jump to. */
@@ -136,10 +136,17 @@ export function CommandPalette({ commands, onClose }: { commands: PaletteCommand
 
 /** The list of keyboard shortcuts, opened with `?` or from the command palette. */
 export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
-  const m = useMessages();
+  const { locale, m } = useI18n();
   useModal(onClose);
-  return (
-    <Dialog isOpen onOpenChange={(open) => !open && onClose()} width={448}>
+  const dialog = (
+    // Its close button is big enough to tap on a phone. It bleeds 6px above and below, so the header keeps the
+    // height its title is centred in.
+    <Dialog
+      isOpen
+      onOpenChange={(open) => !open && onClose()}
+      width={448}
+      className="max-md:[&_.astryx-dialog-header-end-content_button]:-my-1.5 max-md:[&_.astryx-dialog-header-end-content_button]:min-h-11 max-md:[&_.astryx-dialog-header-end-content_button]:min-w-11"
+    >
       <DialogHeader title={m.app.shortcuts.title} onOpenChange={(open) => !open && onClose()} />
       <dl className="flex min-h-0 flex-col gap-2 overflow-y-auto py-4 text-sm">
         {shortcuts(m).map((shortcut) => (
@@ -157,5 +164,10 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
       </dl>
       <p className="break-words-keep border-t pt-2 text-xs text-muted-foreground">{m.app.shortcuts.typingHint}</p>
     </Dialog>
+  );
+  return (
+    <InternationalizationProvider locale={locale} overrides={{ [locale]: { "@astryx.dialog.close": m.common.close } }}>
+      {dialog}
+    </InternationalizationProvider>
   );
 }

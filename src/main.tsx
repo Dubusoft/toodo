@@ -66,10 +66,15 @@ function render(app: ReactNode) {
         <I18nProvider>
           <ThemedApp>
             <AppReady />
-            {/* Outside the boundary: an earlier build that fails against a newer server still offers the reload. */}
+            {/* Outside the boundary, at the top where the app's page holds no offer of its own: an earlier build that
+                fails against a newer server still offers the reload, above its failure notice. */}
             <UpdateBanner />
             {demoMode && <DemoBanner />}
-            <ErrorBoundary label="Toodo" className="m-4">
+            {/* The whole app failed: its fallback stands alone, clear of the status bar, centred from `md` up. */}
+            <ErrorBoundary
+              label="Toodo"
+              className="mx-4 mt-[calc(1rem+env(safe-area-inset-top))] mb-4 md:mx-auto md:mt-16 md:max-w-xl"
+            >
               {app}
             </ErrorBoundary>
           </ThemedApp>

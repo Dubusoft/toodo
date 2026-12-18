@@ -39,6 +39,7 @@ import { TaskList, loadTaskGraph, type TaskDraft, type ShownTask } from "@/compo
 import { EmptyState, useServerDown } from "@/components/task-common";
 import { SettingsDialog, type SettingsSection } from "@/components/settings-dialog";
 import { StickyNotes } from "@/components/sticky-notes";
+import { UpdateBanner } from "@/components/update-banner";
 import { Button, IconButton } from "@/components/button";
 import type { Viewing } from "@/components/machine-tree";
 import { NewWorkspaceDialog, WorkspaceList, WorkspaceLoadError } from "@/components/workspace-list";
@@ -86,6 +87,13 @@ function searchField(): HTMLInputElement | null {
 }
 
 const waitingCount = (threads: ChatThread[]) => threads.filter(awaitsAnswer).length;
+
+/**
+ * A navigation button's classes: the page shown, which it presses, is ringed in the accent inside its edge as well as
+ * tinted, so it reads as the current page by more than a faint colour, as the lane being viewed does.
+ */
+const navButtonClass = (current: boolean) =>
+  cn("justify-start max-md:min-h-11", current && "inset-ring-1 inset-ring-sidebar-primary");
 
 export default function App() {
   const m = useMessages();
@@ -440,15 +448,20 @@ export default function App() {
             // The title and the account row stay put and only the list between them scrolls; a short window scrolls it all.
             "flex min-h-0 w-(--sidebar-width) shrink-0 flex-col gap-4 overflow-hidden border-r md:relative bg-sidebar p-3 text-sidebar-foreground short:overflow-y-auto print:hidden",
             "max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:shadow-lg",
+            // A phone's drawer is up to 20rem wide, more than the sidebar's default, so a long machine name has room
+            // beside its row's buttons (`machine-tree.tsx`); 4.5rem of the backdrop stays beside it to tap it closed.
+            "max-md:w-[min(20rem,calc(100vw-4.5rem))]",
             // Fixed over the screen's edge, outside the root's padding, the drawer keeps clear of the status bar, the home
             // indicator and the notch itself.
             "max-md:pt-[calc(0.75rem+env(safe-area-inset-top))] max-md:pb-[calc(0.75rem+env(safe-area-inset-bottom))] max-md:pl-[calc(0.75rem+env(safe-area-inset-left))]",
             !menuOpen && "max-md:hidden",
-            // The offline banner floats over the drawer's foot, so the account row sits above it.
-            serverDown && "max-md:pb-40",
+            // The offline banner floats over the drawer's foot, above the home indicator, so the account row sits
+            // above both.
+            serverDown && "max-md:pb-[calc(10rem+env(safe-area-inset-bottom))]",
           )}
         >
-          <ResizeHandle label={m.app.resizeSidebar} width="sidebar-width" anchor="left" />
+          {/* Its range is the clamp of `--sidebar-width` in `src/index.css`, 12rem to 28rem. */}
+          <ResizeHandle label={m.app.resizeSidebar} width="sidebar-width" anchor="left" min={192} max={448} />
           <div className="flex items-center gap-2">
             <h1 className="flex items-center gap-2 px-1 text-lg font-semibold tracking-tight">
               <img src={appIcon} alt="" className="size-6" />
@@ -488,7 +501,7 @@ export default function App() {
               {doriConnected === true && (
                 <Button
                   variant={agentsRoute ? "secondary" : "ghost"}
-                  className="justify-start max-md:min-h-11"
+                  className={navButtonClass(agentsRoute)}
                   label={m.app.agents.title}
                   icon={<Bot />}
                   aria-pressed={agentsRoute}
@@ -497,7 +510,7 @@ export default function App() {
               )}
               <Button
                 variant={reviewing ? "secondary" : "ghost"}
-                className="justify-start max-md:min-h-11"
+                className={navButtonClass(reviewing)}
                 label={m.app.review}
                 icon={<ChartColumn />}
                 aria-pressed={reviewing}
@@ -505,7 +518,7 @@ export default function App() {
               />
               <Button
                 variant={showingAll ? "secondary" : "ghost"}
-                className="justify-start max-md:min-h-11"
+                className={navButtonClass(showingAll)}
                 label={m.app.allWorkspaces}
                 icon={<Layers />}
                 aria-pressed={showingAll}
@@ -553,15 +566,21 @@ export default function App() {
               </Button>
             )}
           </header>
+          {/* A banner dismissed at its top passes the focus to the page itself (`tabIndex`), which shows no ring. */}
           <main
+            tabIndex={-1}
             className={cn(
-              "relative flex min-w-0 flex-1 flex-col print:block print:overflow-visible print:p-0",
+              "relative flex min-w-0 flex-1 flex-col outline-none print:block print:overflow-visible print:p-0",
               // The Agents page fills it edge to edge, so the lane beside its list gets the most room, and its list and
               // lane scroll inside themselves.
               agentsRoute ? "overflow-hidden" : "overflow-y-auto px-4 pt-4 pb-20 md:px-8 md:pt-6",
+              // The offline banner floats over the page's foot (`offline-screen.tsx`), so the page keeps the room
+              // to scroll its end out from under it.
+              serverDown && "pb-40",
             )}
           >
             <div className="contents print:hidden">
+              <UpdateBanner inline />
               <InstallBanner />
             </div>
             {/* Another lane shown on the Agents page clears what failed there, as moving to another view does. */}
@@ -628,6 +647,7 @@ export default function App() {
                         <Button
                           ref={addFirstButton}
                           variant="primary"
+                          className="max-md:min-h-11"
                           label={m.app.workspace.add}
                           icon={<Plus />}
                           aria-haspopup="dialog"
