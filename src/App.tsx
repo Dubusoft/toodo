@@ -67,6 +67,7 @@ import type { MessageRef } from "@/lib/task-links";
 import { toneChip } from "@/lib/status-styles";
 import { setThemePreference } from "@/lib/theme";
 import type { TimelineScale } from "@/lib/task-graph";
+import type { ReviewView } from "@/components/review";
 import { cn } from "@/lib/utils";
 import {
   chatTargetAt,
@@ -173,6 +174,9 @@ export default function App() {
   }, [menuOpen]);
   // Kept here so switching workspaces or views does not reset them.
   const [timelineScale, setTimelineScale] = useState<TimelineScale>("week");
+  // Opening a task from the review leaves the page, which unmounts it; keeping its period, filters, and open saved
+  // review here lets it come back as the owner left it.
+  const [reviewView, setReviewView] = useState<ReviewView | null>(null);
   const [drafts, setDrafts] = useState<ReadonlyMap<WorkspaceId, TaskDraft>>(new Map());
   const setDraft = (id: WorkspaceId, draft: TaskDraft) => setDrafts((current) => new Map(current).set(id, draft));
   const showTask = (id: TaskId) => {
@@ -608,7 +612,7 @@ export default function App() {
                 />
               ) : reviewing ? (
                 <Suspense fallback={<p className="text-sm text-muted-foreground">{m.app.loadingReview}</p>}>
-                  <Review onShowTask={showTask} />
+                  <Review onShowTask={showTask} view={reviewView} onViewChange={setReviewView} />
                 </Suspense>
               ) : route.page === "all" && workspaces.data?.length ? (
                 <TaskList
