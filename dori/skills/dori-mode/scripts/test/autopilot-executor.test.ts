@@ -45,6 +45,7 @@ const harness = (initial = task(), attempt = 1) => {
   let mutateOnStart = false;
   let worktreeRoot: string | undefined = "/wt/";
   let worktreeError: Error | undefined;
+  let connected = true;
   const dirs: string[] = [];
   const worktrees: { repo: string; base: string; machine?: string }[] = [];
   const calls = { start: 0, admit: 0, launch: 0, blocker: 0, pause: 0, notify: 0, reserve: 0 };
@@ -138,12 +139,14 @@ const harness = (initial = task(), attempt = 1) => {
       return `${placed.machine ? "/remote/wt" : "/wt"}/${repo.split("/").pop()}-${input.key}`;
     },
     notify: (id, line) => { checkpoint(); calls.notify++; notices.set(id, line); },
+    connected: (runner) => { expect(runner).toBe("local"); return connected; },
     repoFacts: async (repo) => { factsAsked.push(repo); return facts; },
   });
   return {
     fresh, calls, lanes, notices, notes, startReasons, pauseReasons, logs, inputs, placements, dirs, worktrees,
     worktreeRoot: (value: string | undefined) => { worktreeRoot = value; },
-    failWorktree: (error: Error) => { worktreeError = error; },
+    failWorktree: (error: Error | undefined) => { worktreeError = error; },
+    connected: (value: boolean) => { connected = value; },
     task: (patch: Partial<ToodoTask>) => { current = { ...current, ...patch }; },
     held: (value: boolean) => { held = value; }, remote: () => { remote = true; },
     observe: (value: Observed) => { observed = value; }, startup: (value: string) => { startup = value; },
@@ -727,6 +730,47 @@ test("a sandbox check that keeps timing out fails the attempt with a blocker aft
   for (let i = 1; i < SANDBOX_START_ATTEMPTS; i++) results.push((await reconcileExecutions({ ...h.fresh(), now: () => T0 + i * SANDBOX_RETRY_DELAY_MS }))[0]?.kind);
   expect(results).toEqual([...Array<string>(SANDBOX_START_ATTEMPTS - 1).fill("held"), "failed"]);
   expect([h.calls.admit, h.calls.blocker, h.calls.pause]).toEqual([SANDBOX_START_ATTEMPTS, 1, 1]);
+  expect((await h.fresh().writer.read(12)).status).toBe("planned");
+  expect(ledgerRows(store)[0]?.state).toBe("failed");
+});
+
+const disconnected = (op: string) => `RUNNER_UNAVAILABLE runner=local disconnected: no admitted connection for ${op}`;
+
+test("a worktree whose runner is disconnected holds the execution until the runner reconnects, then launches it", async () => {
+  const h = harness(); h.failWorktree(new Error(disconnected("q.stat"))); h.connected(false);
+  expect(await runExecutor(h.fresh(), [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "held", reasons: [disconnected("q.stat")] }]);
+  expect(h.logs).toContain(`AUTOPILOT_RUNNER_WAIT ${KEY} runner=local: ${disconnected("q.stat")}`);
+  expect([h.calls.admit, h.calls.blocker, h.calls.pause]).toEqual([0, 0, 0]);
+  expect(ledgerRows(store)[0]?.state).not.toBe("failed");
+  expect((await h.fresh().writer.read(12)).status).toBe("in_progress");
+  expect(await reconcileExecutions(h.fresh())).toEqual([{ taskId: 12, laneKey: KEY, kind: "held", reasons: ["runner local is not connected"] }]);
+  expect(h.worktrees.length).toBe(1);
+  h.failWorktree(undefined); h.connected(true);
+  expect((await reconcileExecutions(h.fresh()))[0]?.kind).toBe("launched");
+  expect([h.calls.start, h.calls.admit, h.calls.launch, h.calls.blocker, h.calls.pause]).toEqual([1, 1, 1, 0, 0]);
+  expect(ledgerRows(store)[0]?.state).toBe("verified");
+});
+
+test("a start refused because its runner is disconnected holds the execution and starts it again once the runner reconnects", async () => {
+  const why = `${KEY}: ${disconnected("lane.start")}`;
+  const h = harness(); h.failAdmission(new Error(why)); h.connected(false);
+  const first = (await runExecutor(h.fresh(), [12]))[0];
+  expect(first?.kind).toBe("held");
+  expect(h.logs.some((line) => line.startsWith(`AUTOPILOT_RUNNER_WAIT ${KEY} runner=local:`))).toBe(true);
+  expect([h.calls.admit, h.calls.blocker, h.calls.pause]).toEqual([1, 0, 0]);
+  expect(ledgerRows(store)[0]?.state).not.toBe("failed");
+  expect((await reconcileExecutions(h.fresh()))[0]?.kind).toBe("held");
+  expect(h.calls.admit).toBe(1);
+  h.failAdmission(undefined); h.connected(true);
+  expect((await reconcileExecutions(h.fresh()))[0]?.kind).toBe("launched");
+  expect([h.calls.start, h.calls.admit, h.calls.launch, h.calls.blocker, h.calls.pause]).toEqual([1, 2, 1, 0, 0]);
+  expect(ledgerRows(store)[0]?.state).toBe("verified");
+});
+
+test("a start the runner refuses outright still fails the attempt with a blocker and pauses the task", async () => {
+  const h = harness(); h.failAdmission(new Error("LANE_OP_FAILED runner=local lane.start refused")); h.observe("not-done");
+  expect((await runExecutor(h.fresh(), [12]))[0]?.kind).toBe("failed");
+  expect([h.calls.blocker, h.calls.pause]).toEqual([1, 1]);
   expect((await h.fresh().writer.read(12)).status).toBe("planned");
   expect(ledgerRows(store)[0]?.state).toBe("failed");
 });

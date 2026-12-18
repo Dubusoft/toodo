@@ -39,6 +39,10 @@ import { ToodoClient, ToodoWriter } from "./toodo-client.ts";
  * lanes of one repo share a memory only when they start inside a worktree that names it. When no worktree can be made
  * (no checkout on that machine, a failed fetch) nothing is admitted or launched: an AUTOPILOT_WORKTREE_FAILED line is
  * logged and the task goes to review with `worktree-failed: <why>`, never to the shared checkout or a cwd-less start.
+ * A placed runner that is disconnected (no admitted connection, so no request was sent and nothing started) is not a
+ * failure: when the worktree, validation or the start meets it, an AUTOPILOT_RUNNER_WAIT line is logged and the
+ * execution stays open and held, keeping its reservation and attempt, until that runner reconnects; the next pass then
+ * runs the same execution again from the guard.
  * Remote placement deliberately drops the runner's declared checkout; the lane starts in the worktree made on that machine.
  * A local repo-less lane cannot start under stateDir (the lane sandbox hides it) and gets a work folder the owner can
  * find, so it starts in an empty <local worktree root>/<key>. The runner refuses a
@@ -67,6 +71,14 @@ export const SANDBOX_START_ATTEMPTS = 3;
 export const SANDBOX_RETRY_DELAY_MS = 2 * 60_000;
 
 const sandboxTimedOut = (e: SandboxRefusal): boolean => e.code === "SANDBOX_UNAVAILABLE" && /timed out/.test(e.message);
+
+/**
+ * The runner label of an error saying that runner is disconnected, as RunnerUnavailable, LaneOpsError and launch.ts's
+ * LaunchError wrapper word it; else undefined. Only `disconnected` counts: no request was sent, so nothing started.
+ * A `timeout` or `lost` runner may have acted and stays a failure.
+ */
+const disconnectedRunner = (e: unknown): string | undefined =>
+  /\bRUNNER_UNAVAILABLE runner=(\S+) disconnected\b/.exec(e instanceof Error ? e.message : String(e))?.[1];
 
 /**
  * An execution's current result. Held and paused executions retain their original reservation. A throw is kept to its
@@ -100,6 +112,8 @@ export type ExecutorDeps = Omit<AutopilotDeps, "toodo"> & {
   /** Makes (or, already there, reuses) the lane's worktree of `repo` at `base` (`origin/<branch>`) on its placed machine; returns its path. */
   readonly makeWorktree: (input: LaunchInput, placed: PlacedLaunch, repo: string, base: string) => Promise<string>;
   readonly notify: (id: string, line: string) => void;
+  /** Whether runner `runner` (a label such as `local`) has an admitted connection now. */
+  readonly connected: (runner: string) => boolean;
   /** The repo's real base branch and CI (readRepoFacts); absent or undefined keeps the configured merge base. */
   readonly repoFacts?: (repo: string) => Promise<RepoFacts | undefined>;
 };
@@ -120,6 +134,8 @@ type Execution = {
   readonly heldAdmission?: true;
   /** A start refused by a timed-out sandbox check is admitted again no earlier than this. */
   readonly sandboxRetryAt?: number;
+  /** The runner a step found disconnected before anything started; the execution waits for it to reconnect. */
+  readonly runnerWait?: string;
   readonly notified?: boolean;
   readonly outcome?: Terminal;
   readonly reasons?: readonly string[];
@@ -271,6 +287,13 @@ const launchReadback = async (deps: ExecutorDeps, row: Operation): Promise<Obser
   return deps.observeLaunch(data.input!);
 };
 
+/** Keeps the execution open and held until runner `label` reconnects; nothing started, so no attempt is used up. */
+const waitForRunner = (deps: ExecutorDeps, row: Operation, label: string, why: string): ExecutorResult => {
+  const data = save(deps, row, { runnerWait: label });
+  deps.out(`AUTOPILOT_RUNNER_WAIT ${data.laneKey} runner=${label}: ${why}`);
+  return { ...resultOf(data, "held"), reasons: [why] };
+};
+
 /**
  * Runs or resumes one execution. The contract is read again (guard) before each effect others can see: the reservation,
  * start-task, the thread and the launch. `prepared` means the caller read it under this same lock with only local writes
@@ -280,6 +303,10 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
   let data = dataOf(deps.store.get(row.id)!);
   if (data.outcome) return finish(deps, row);
   if (data.sandboxRetryAt !== undefined && deps.now() < data.sandboxRetryAt) return resultOf(data, "held");
+  if (data.runnerWait !== undefined) {
+    if (!deps.connected(data.runnerWait)) return { ...resultOf(data, "held"), reasons: [`runner ${data.runnerWait} is not connected`] };
+    data = save(deps, row, { runnerWait: undefined });
+  }
   // Read back an attempted launch before pause or scope checks: its effect may already exist.
   const priorLaunch = deps.store.get(stepId(row, "admit"));
   if (priorLaunch && priorLaunch.state !== "planned") {
@@ -356,6 +383,8 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
   if (repo !== null) {
     try { worktree = await deps.makeWorktree(input, placement, repo, `origin/${data.contract.base}`); } catch (e) {
       const why = e instanceof Error ? e.message : String(e);
+      const waitFor = disconnectedRunner(e);
+      if (waitFor) return waitForRunner(deps, row, waitFor, why);
       deps.out(`AUTOPILOT_WORKTREE_FAILED ${data.laneKey}: ${why}`);
       return stop(deps, row, "review", [`worktree-failed: ${why}`]);
     }
@@ -370,6 +399,8 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
     }
   }
   try { await deps.validate(launch); } catch (e) {
+    const waitFor = disconnectedRunner(e);
+    if (waitFor) return waitForRunner(deps, row, waitFor, e instanceof Error ? e.message : String(e));
     return stop(deps, row, "failed", [e instanceof Error ? e.message : String(e)]);
   }
   // Placement and validation wait on the runner: a pause that landed meanwhile still stops the launch.
@@ -381,6 +412,7 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
     return held.op.state === "ambiguous" ? stop(deps, row, "ambiguous", [held.op.detail]) : resultOf(data, "held");
   }
   let sandboxBusy = false;
+  let waitFor: string | undefined;
   const admitted = await perform(deps.store, deps.now, step(row, "admit", { input: launch, placed, base: data.contract.base }),
     async () => {
       try {
@@ -393,6 +425,8 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
           sandboxBusy = sandboxTimedOut(e);
           save(deps, row, { notStarted: true });
         }
+        waitFor = disconnectedRunner(e);
+        if (waitFor) save(deps, row, { notStarted: true });
         throw e;
       }
     }, () => launchReadback(deps, row));
@@ -401,6 +435,12 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
     deps.store.put({ ...admitted.op, state: "planned", updatedAt: deps.now() });
     save(deps, row, { notStarted: undefined, sandboxRetryAt: deps.now() + SANDBOX_RETRY_DELAY_MS });
     return { ...resultOf(data, "held"), reasons: [admitted.op.detail] };
+  }
+  if (waitFor && admitted.op.state === "failed") {
+    // Nothing started: the start is planned again and the execution waits for the runner, with no attempt cap.
+    deps.store.put({ ...admitted.op, state: "planned", updatedAt: deps.now() });
+    save(deps, row, { notStarted: undefined });
+    return waitForRunner(deps, row, waitFor, admitted.op.detail);
   }
   return stop(deps, row, admitted.op.state === "verified" ? "launched" : admitted.op.state === "failed" ? "failed" : "ambiguous",
     admitted.op.state === "verified" ? undefined : [admitted.op.detail]);
@@ -530,6 +570,7 @@ export const liveExecutorDeps = (
     },
     place: (input) => placeLaunch(flow, input), validate: (input) => validateLaunch(flow, input),
     admit: (input, placed) => admitLaunch(flow, input, placed, log),
+    connected: (runner) => flow.ops.connected(runner),
     queue: () => launchQueue(flow.config.stateDir), dropQueued: (key) => { dequeueLaunch(flow.config.stateDir, key); },
     // The local runner's own report first; config.worktreeRoot is the lead's fallback for that host (ci-follow.ts does the same).
     worktreeRoot: (label) => (flow.runnerWorktreeRoot ?? ((l) => runnerWorktreeRoot(flow.config.stateDir, l)))(label) || flow.config.worktreeRoot || undefined,
