@@ -363,6 +363,37 @@ dialog.exit-confirm button {
 }
 
 /*
+ * The chat's photo viewer (`Photos` in `src/components/chat/messages.tsx`, an Astryx Lightbox) starts below what lies
+ * across the top of the screen. Astryx puts the viewer's counter and close button 12px from the top of the viewport,
+ * over a backdrop the page shows through, so they landed on what sits there: the status bar and the notch, and on a
+ * phone, where the chat fills the screen (`chat-panel.tsx`), the chat's header row with its own back and close
+ * buttons. There the viewer starts below that row (`min-h-11` in `place-header.tsx`, under the safe area the chat
+ * keeps clear). From `md` up the chat floats 5rem above the window's bottom (`md:bottom-20`), as tall as the owner
+ * sized it or its default; once its top comes within the 3.25rem band the controls take, the viewer starts below its
+ * header row instead. The clamp is that step: zero while the chat's top lies below the band, the header row's bottom
+ * edge once it lies inside. The backdrop still dims the whole screen.
+ */
+.chat-photo-viewer {
+  --viewer-top: env(safe-area-inset-top);
+  top: var(--viewer-top);
+  height: calc(100dvh - var(--viewer-top));
+}
+@media (width < 48rem) {
+  .chat-photo-viewer {
+    --viewer-top: calc(env(safe-area-inset-top) + 2.75rem);
+  }
+}
+@media (width >= 48rem) {
+  .chat-photo-viewer {
+    --chat-top: calc(100dvh - 5rem - var(--chat-height, min(42rem, calc(100dvh - 7rem))));
+    --viewer-top: max(
+      env(safe-area-inset-top),
+      clamp(0px, (env(safe-area-inset-top) + 3.25rem - var(--chat-top)) * 1000, var(--chat-top) + 2.75rem)
+    );
+  }
+}
+
+/*
  * Dependency lines follow the theme instead of React Flow's defaults, which fade into the dark
  * background. `--xy-edge-stroke` is not set by React Flow itself, so its lazily loaded
  * stylesheet cannot override it.
@@ -402,6 +433,28 @@ dialog.exit-confirm button {
 .astryx-selector-option-row svg.lucide {
   width: 1rem;
   height: 1rem;
+}
+
+/*
+ * A checkbox stands level with the first line of its label, as a small mark beside a wrapping label does in Astryx's
+ * own rows (Item's `first-line` alignment, whose technique this is). Astryx's CheckboxInput centers its box on the
+ * label and description together, so beside a label that wraps or has a description, such as the chat's voice
+ * settings and Settings > Notifications, the box sat in the middle of the block. The row instead aligns the box's
+ * slot and the label on their first baselines, and the slot holds a zero-width line of label text, centered with the
+ * box, whose baseline is the one aligned: the box's center lands on the center of the label's first line, and a
+ * one-line label sits as before. The slot's `::after` is Astryx's press layer; its `::before` is free.
+ */
+.astryx-checkbox-input > div:first-child {
+  align-items: baseline;
+}
+.astryx-checkbox-input > div:first-child > div:first-child::before {
+  content: "\200B";
+  content: "\200B" / "";
+  inline-size: 0;
+  overflow: hidden;
+  font-family: var(--font-family-body);
+  font-size: var(--text-label-size);
+  line-height: var(--text-label-leading);
 }
 
 /*

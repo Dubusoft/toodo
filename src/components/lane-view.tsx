@@ -1199,7 +1199,7 @@ function LaneTaskHeading({ task, label, onClose }: { task: Task | undefined; lab
             <StatusBadge task={task} byId={byId} />
             {/* On a phone one line, so that the lane's conversation keeps the room: the Task tab holds the title
                 whole. */}
-            <h2 className="min-w-0 text-sm font-semibold break-words max-md:truncate">
+            <h2 className="min-w-0 text-sm font-semibold break-words-keep max-md:truncate">
               <span className="font-normal text-muted-foreground">#{task.id}</span> {task.title}
             </h2>
           </div>

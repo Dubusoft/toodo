@@ -1,7 +1,7 @@
 import { openUrl } from "@/web/opener";
 import { Square, SquareCheck } from "lucide-react";
 import type { Parent, Root, RootContent } from "mdast";
-import { Children, memo, useContext, useState, type ReactNode } from "react";
+import { Children, memo, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -97,6 +97,74 @@ function Checkbox({ checked }: { checked?: boolean }) {
   );
 }
 
+/**
+ * Marks the sides of a box that scrolls sideways where some of its content is hidden, `data-more-left` and
+ * `data-more-right`, for `hiddenSideShades` to shade. It marks them again when the box scrolls, when it or its
+ * content changes size (a table widens once its font loads), and after every render, which may bring longer or
+ * shorter lines.
+ */
+function useHiddenSides<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  useLayoutEffect(() => {
+    const box = ref.current;
+    if (box === null) return;
+    // A pixel of slack: the widths are whole pixels and the scroll offset need not be.
+    const mark = () => {
+      box.toggleAttribute("data-more-left", box.scrollLeft >= 1);
+      box.toggleAttribute("data-more-right", box.scrollWidth - box.clientWidth - box.scrollLeft >= 1);
+    };
+    mark();
+    box.addEventListener("scroll", mark);
+    const observer = new ResizeObserver(mark);
+    for (const part of [box, ...box.children]) observer.observe(part);
+    return () => {
+      box.removeEventListener("scroll", mark);
+      observer.disconnect();
+    };
+  });
+  return ref;
+}
+
+/**
+ * Shades the sides of a box that scrolls sideways where `useHiddenSides` finds content hidden: a phone shows no
+ * scrollbar until the box scrolls, so a long line or a wide table would look cut off. The shade is the text color at
+ * 20%: like the muted tint of a code block (`bg-muted`) it darkens the light theme and lightens the dark one, so it
+ * shows on any surface in either theme. It fades out behind the text within `--spacing-6`, leaving the text readable.
+ */
+const hiddenSideShades = cn(
+  "[--shade:color-mix(in_oklab,var(--foreground)_20%,transparent)]",
+  "[background-image:linear-gradient(to_right,var(--shade-left,transparent),transparent_var(--spacing-6)),linear-gradient(to_left,var(--shade-right,transparent),transparent_var(--spacing-6))]",
+  "data-more-left:[--shade-left:var(--shade)] data-more-right:[--shade-right:var(--shade)]",
+);
+
+function CodeBlock({ children }: { children: ReactNode }) {
+  const ref = useHiddenSides<HTMLPreElement>();
+  return (
+    // The block sets the size of its code, which would otherwise shrink again by the inline code's 0.85em.
+    <pre
+      ref={ref}
+      tabIndex={0}
+      className={cn(
+        "overflow-x-auto rounded-md bg-muted p-2 font-mono [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-[1em]",
+        scrollerFocus,
+        small,
+        hiddenSideShades,
+      )}
+    >
+      {children}
+    </pre>
+  );
+}
+
+function Table({ children }: { children: ReactNode }) {
+  const ref = useHiddenSides<HTMLDivElement>();
+  return (
+    <div ref={ref} tabIndex={0} className={cn("overflow-x-auto", scrollerFocus, hiddenSideShades)}>
+      <table className={cn("border-collapse", small)}>{children}</table>
+    </div>
+  );
+}
+
 // Descriptions come from users and agents; raw HTML is shown as text (react-markdown's
 // default without rehype-raw) and images become links instead of remote fetches.
 const components: Components = {
@@ -119,27 +187,11 @@ const components: Components = {
     // Its paragraphs take its muted color rather than the color the theme gives every paragraph.
     <blockquote className="border-l-2 border-input pl-3 text-muted-foreground [&_p]:text-inherit">{children}</blockquote>
   ),
-  pre: ({ children }) => (
-    // The block sets the size of its code, which would otherwise shrink again by the inline code's 0.85em.
-    <pre
-      tabIndex={0}
-      className={cn(
-        "overflow-x-auto rounded-md bg-muted p-2 font-mono [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-[1em]",
-        scrollerFocus,
-        small,
-      )}
-    >
-      {children}
-    </pre>
-  ),
+  pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
   code: ({ children }) => (
     <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.85em]">{breakable(children)}</code>
   ),
-  table: ({ children }) => (
-    <div tabIndex={0} className={cn("overflow-x-auto", scrollerFocus)}>
-      <table className={cn("border-collapse", small)}>{children}</table>
-    </div>
-  ),
+  table: ({ children }) => <Table>{children}</Table>,
   // `break-word` rather than the container's `anywhere`: a cell keeps its words whole, so a wide
   // table scrolls sideways instead of squeezing its columns until words break mid-letter.
   th: ({ children }) => (

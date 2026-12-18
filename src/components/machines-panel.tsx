@@ -30,6 +30,7 @@ import {
 } from "@/lib/machines";
 import { useNarrow } from "@/lib/narrow";
 import type { Messages } from "@/locales/en";
+import { supervisorDown, useHostSupervisor } from "@/web/host-status";
 import {
   useMachineJobAction,
   useMachineJobs,
@@ -395,11 +396,16 @@ function MachineConfig({ row, t }: { row: MachineRow; t: Texts }) {
 export function RunnerSettings({ active }: { active: boolean }) {
   const t = useMessages().settings.machines;
   const machines = useMachines(active);
+  // With no supervisor the server answers 503; the host's state tells that apart from a real load failure.
+  const doriOff = supervisorDown(useHostSupervisor(active));
   const rows = machines.data?.machines ?? [];
   return (
     <div className="flex flex-col gap-3">
       {machines.isPending && <p className="text-muted-foreground">{t.loading}</p>}
-      {machines.error && <p role="alert" className="break-words text-destructive">{breakAtHyphens(machines.error.message)}</p>}
+      {machines.error && doriOff && <p className="text-muted-foreground">{t.doriOff}</p>}
+      {machines.error && !doriOff && (
+        <p role="alert" className="break-words text-destructive">{breakAtHyphens(machines.error.message)}</p>
+      )}
       {machines.data && rows.length === 0 && <p className="text-muted-foreground">{t.empty}</p>}
       {rows.map((row) => <MachineConfig key={row.label} row={row} t={t} />)}
     </div>
@@ -760,13 +766,15 @@ export function MachinesPanel({ active = false }: { active?: boolean }) {
   const m = useMessages();
   const t = m.settings.machines;
   const machines = useMachines(active);
+  const doriOff = supervisorDown(useHostSupervisor(active));
   const jobs = useMachineJobs(active, machines.data?.jobs ?? []);
   const rows = machines.data?.machines ?? [];
   return (
     <section aria-label={m.settings.sections.machines} className="flex flex-col gap-4 text-sm break-words-keep">
       <p className="text-muted-foreground">{t.intro}</p>
       {machines.isPending && <p role="status" className="text-muted-foreground">{t.loading}</p>}
-      {machines.error && (
+      {machines.error && doriOff && <p className="text-muted-foreground">{t.doriOff}</p>}
+      {machines.error && !doriOff && (
         <div role="alert" className="flex flex-col items-start gap-2 text-destructive">
           <p className="break-words text-destructive">{breakAtHyphens(m.app.machines.loadFailed(machines.error.message))}</p>
           <Button size="sm" variant="secondary" label={m.app.retryNow} onClick={() => void machines.refetch()} />
