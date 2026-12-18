@@ -288,6 +288,33 @@ describe("useSupervisorStatus state", () => {
   });
 });
 
+describe("useSupervisorStatus kept snapshot", () => {
+  it("starts a hook mounted later with the snapshot another one already received", async () => {
+    const first = controlledStream();
+    serverFetch.mockResolvedValueOnce(first.response).mockResolvedValue(controlledStream().response);
+    renderHook(() => useSupervisorStatus(true, { watch: false }));
+    await settle();
+    first.push(frame(snapshot(1)));
+    await settle();
+
+    const second = renderHook(() => useSupervisorStatus(true));
+    expect(second.result.current).toEqual({ snapshot: snapshot(1), error: null });
+  });
+
+  it("starts a new hook at null once every follower has unmounted", async () => {
+    const first = controlledStream();
+    serverFetch.mockResolvedValueOnce(first.response).mockResolvedValue(controlledStream().response);
+    const { unmount } = renderHook(() => useSupervisorStatus(true));
+    await settle();
+    first.push(frame(snapshot(1)));
+    await settle();
+    unmount();
+
+    const next = renderHook(() => useSupervisorStatus(true));
+    expect(next.result.current.snapshot).toBeNull();
+  });
+});
+
 describe("useSupervisorStatus stopping", () => {
   it("aborts the signal on unmount and never reconnects", async () => {
     serverFetch.mockResolvedValue(controlledStream().response);

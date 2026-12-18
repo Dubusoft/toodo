@@ -75,7 +75,7 @@ export function WorkScreen({
         {snapshot === null ? (
           <>
             <p role="status" className="text-sm text-muted-foreground">
-              {m.settings.supervisorPanel.waiting}
+              {m.app.agents.checking}
             </p>
             {error !== null && (
               <p role="alert" className="text-sm break-words-keep text-destructive">

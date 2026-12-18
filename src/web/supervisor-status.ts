@@ -4,6 +4,10 @@
  * supervisor reads lane screens and the quota only while some panel follows the stream, so
  * the stream is open only while `active`, and a view that shows neither follows it without
  * `watch`, which keeps it out of that count. A dropped stream reconnects after a growing delay.
+ *
+ * The newest snapshot any stream received is kept while at least one view follows the status, so a view that starts
+ * following (a page opened beside the navigation's quiet stream) shows it at once instead of waiting for its own first
+ * event; the kept snapshot is dropped when the last follower stops, so nothing stale outlives every stream.
  */
 import { useEffect, useState } from "react";
 import { useMessages } from "@/lib/i18n";
@@ -32,6 +36,10 @@ export function openLanes(snapshot: SupervisorStatusSnapshot): SupervisorLane[] 
   return snapshot.lanes.filter((lane) => lane.status !== "closed");
 }
 
+/** The newest snapshot received by any open stream; `null` while no view follows the status. */
+let kept: SupervisorStatusSnapshot | null = null;
+let followers = 0;
+
 async function follow(
   signal: AbortSignal,
   watch: boolean,
@@ -49,20 +57,29 @@ async function follow(
 
 export function useSupervisorStatus(active: boolean, { watch = true }: { watch?: boolean } = {}): SupervisorStatusState {
   const m = useMessages();
-  const [state, setState] = useState<Omit<SupervisorStatusState, "error"> & { error: unknown }>({ snapshot: null, error: null });
+  const [state, setState] = useState<Omit<SupervisorStatusState, "error"> & { error: unknown }>(() => ({
+    snapshot: active ? kept : null,
+    error: null,
+  }));
   useEffect(() => {
     if (!active) return;
+    followers += 1;
     const controller = new AbortController();
     void followWithRetry(
       controller.signal,
       (received) =>
         follow(controller.signal, watch, (snapshot) => {
           received();
+          if (kept === null || snapshot.at >= kept.at) kept = snapshot;
           setState({ snapshot, error: null });
         }),
       (error) => setState((previous) => ({ ...previous, error })),
     );
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      followers -= 1;
+      if (followers === 0) kept = null;
+    };
   }, [active, watch]);
   const { error, snapshot } = state;
   return { snapshot, error: error instanceof StatusStreamError ? error.display(m) : error instanceof Error ? error.message : error === null ? null : String(error) };

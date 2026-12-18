@@ -177,7 +177,7 @@ describe("WorkScreen", () => {
 
   it("waits for the first status, saying why it has not come", () => {
     show(null, { snapshot: null, error: "no connection" });
-    expect(screen.getByText(en.settings.supervisorPanel.waiting)).toBeInTheDocument();
+    expect(screen.getByText(en.app.agents.checking)).toBeInTheDocument();
     expect(screen.getByText("no connection")).toHaveAttribute("role", "alert");
     expect(screen.queryByRole("tablist")).toBeNull();
   });
