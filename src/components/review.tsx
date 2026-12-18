@@ -73,7 +73,7 @@ import { useI18n, useMessages } from "@/lib/i18n";
 import type { Messages } from "@/locales/en";
 import { activeSeconds, formatDate, formatFull, waitingSeconds, workSegments } from "@/lib/timeline";
 import { cn } from "@/lib/utils";
-import { saveFile } from "@/web/files";
+import { platform } from "@/platform";
 
 const outcomeStyles: Record<ReviewOutcome, string> = {
   completed: toneText.success,
@@ -362,8 +362,9 @@ export function Review({ onShowTask }: { onShowTask?: (id: TaskId) => void }) {
   async function saveAs(format: ReportFormat) {
     try {
       const report = await renderReport(format);
-      // The report is for the user, not the server: the browser downloads it.
-      saveFile(report.fileName, new Blob([report.contents], { type: `${report.mediaType};charset=utf-8` }));
+      // The report is for the user, not the server: the browser downloads it and the mobile app opens it in the
+      // system viewer. The bare media type is what Android matches viewers on.
+      await platform.saveFile(new File([report.contents], report.fileName, { type: report.mediaType }));
       setNotice(() => (messages: Messages["review"]) => messages.downloaded(report.fileName));
     } catch (error) {
       setNotice(() => (messages: Messages["review"]) => messages.exportFailed(error instanceof Error ? error.message : String(error)));
