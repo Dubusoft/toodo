@@ -1,4 +1,4 @@
-import { readdirSync } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import type { Runner } from "./run.ts";
@@ -69,6 +69,41 @@ export const sessionDirFor = (sessionsDir: string, cwd: string): string => join(
 
 /** The agent's session directory: its `--session-dir` when launched with one, else omo's directory for `cwd`. */
 export const sessionDirOf = (hit: Pick<SessionHit, "dir">, sessionsDir: string, cwd: string): string => hit.dir ?? sessionDirFor(sessionsDir, cwd);
+
+/** The filesystem reads `findSessionFile` makes (default: node's `readdirSync`, and `statSync` of regular files). */
+export type SessionFileFs = {
+  readonly listDir?: (dir: string) => readonly string[];
+  readonly stat?: (path: string) => { readonly size: number; readonly mtimeMs: number } | undefined;
+};
+
+/**
+ * A closed lane's omo session on disk, which outlives the lane's runner record and worktree: the newest non-empty
+ * session file (by mtime, then by name) in omo's directory for the lane's `cwd`, or, without a cwd, in every directory
+ * of `sessionsDir` whose name ends with lane `key` (a worktree named after it). Empty files are strays omo left
+ * without a thread. Undefined when none is found.
+ */
+export const findSessionFile = (
+  sessionsDir: string, lane: { readonly key: string; readonly cwd?: string }, fs: SessionFileFs = {},
+): { readonly id: string; readonly file: string } | undefined => {
+  const list = fs.listDir ?? ((d: string) => { try { return readdirSync(d); } catch { return []; } });
+  const stat = fs.stat ?? ((p: string) => {
+    try { const s = statSync(p); return s.isFile() ? s : undefined; } catch { return undefined; }
+  });
+  const dirs = lane.cwd
+    ? [sessionDirFor(sessionsDir, lane.cwd)]
+    : list(sessionsDir).filter((name) => name.endsWith(`-${lane.key}--`)).map((name) => join(sessionsDir, name));
+  let best: { readonly id: string; readonly file: string; readonly name: string; readonly mtimeMs: number } | undefined;
+  for (const dir of dirs) {
+    for (const name of list(dir)) {
+      const id = SESSION_FILE.exec(name)?.[5];
+      const file = join(dir, name);
+      const s = id ? stat(file) : undefined;
+      if (!id || !s || s.size === 0) continue;
+      if (!best || s.mtimeMs > best.mtimeMs || (s.mtimeMs === best.mtimeMs && name > best.name)) best = { id, file, name, mtimeMs: s.mtimeMs };
+    }
+  }
+  return best && { id: best.id, file: best.file };
+};
 
 export type SessionDeps = { readonly run: Runner; readonly sessionsDir: string; readonly listDir?: (dir: string) => readonly string[] };
 

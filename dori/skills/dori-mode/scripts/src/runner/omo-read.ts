@@ -34,9 +34,12 @@ export const CONVERSATION_MAX_BYTES = MAX_FRAME_BYTES - 64 * 1024;
 /**
  * `failed`: the ids of the tool calls a live watch saw end in an error (omo-watch.ts), whose entries say so. `titles`:
  * whether tool entries carry their call's one-line title (`toolTitle`); without it they are as they were before titles.
+ * `runCwd`: where omo runs when the lane's `cwd` is gone (a closed lane's removed worktree); titles stay relative to
+ * `cwd`.
  */
 export type OmoReadInput = {
-  readonly session: string; readonly cwd: string; readonly failed?: ReadonlySet<string>; readonly titles?: boolean;
+  readonly session: string; readonly cwd: string; readonly runCwd?: string; readonly failed?: ReadonlySet<string>;
+  readonly titles?: boolean;
 };
 
 /** One item of `omo thread read --json`: `content` is a JSON string (a string, or an array of blocks). */
@@ -193,7 +196,7 @@ const once = async (run: Runner, input: OmoReadInput, allScope: boolean): Promis
   ];
   let ran;
   try {
-    ran = await run(argv, { cwd: input.cwd, timeoutMs: OMO_READ_TIMEOUT_MS });
+    ran = await run(argv, { cwd: input.runCwd ?? input.cwd, timeoutMs: OMO_READ_TIMEOUT_MS });
   } catch (e) {
     return { error: `omo not run: ${e instanceof Error ? e.message : String(e)}` };
   }

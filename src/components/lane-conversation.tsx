@@ -454,6 +454,20 @@ function Composer({
 }
 
 /**
+ * What the conversation of an open lane takes besides its key: whether the lane works, and what its composer takes
+ * (`Composer`).
+ */
+type OpenLane = {
+  closed?: false;
+  working: boolean;
+  asking: boolean;
+  takeover: boolean;
+  draft: string;
+  onDraftChange: (draft: string) => void;
+  onShowTerminal: () => void;
+};
+
+/**
  * Lane `laneKey`'s conversation, and a composer to message the lane (`Composer`): the messages the lane received as
  * bubbles on the right, its agent's text as Markdown on the left, and each tool call its agent made as a card with the
  * call's one line (`title`) when the runner sent one, as the terminal shows it, saying whether the call runs, is done,
@@ -475,56 +489,56 @@ function Composer({
  * after it was sent (`isCopyOf`), and sending one reads the conversation again at once. The composer's text, `draft`,
  * is kept by the caller (`onDraftChange`), so that it outlives the tab; `asking`, `takeover`, and `onShowTerminal` are
  * the composer's (`Composer`).
+ * A closed lane's conversation (`closed`) is read only, as the lane left it: it is read once, with no version to
+ * follow, and again only on Retry, which shows under why a read failed, said muted rather than as an alert. Nothing in
+ * it works any more (a call without a result got none, and no line says that the session works), and it has no
+ * composer.
  */
-export function LaneConversation({
-  laneKey,
-  working,
-  asking,
-  takeover,
-  draft,
-  onDraftChange,
-  onShowTerminal,
-}: {
-  laneKey: string;
-  working: boolean;
-  asking: boolean;
-  takeover: boolean;
-  draft: string;
-  onDraftChange: (draft: string) => void;
-  onShowTerminal: () => void;
-}) {
+export function LaneConversation(props: { laneKey: string } & (OpenLane | { closed: true })) {
+  const { laneKey } = props;
+  // The open lane whose conversation this is, with what its composer takes; `null` for a closed lane's.
+  const lane = props.closed === true ? null : props;
+  const closed = lane === null;
+  const working = lane !== null && lane.working;
+  const asking = lane !== null && lane.asking;
   const m = useMessages();
   const t = m.details.lane.conversation;
   const visible = useSyncExternalStore(subscribeVisibility, pageVisible);
   const queryClient = useQueryClient();
   const read = useQuery({
-    queryKey: ["lane-conversation", laneKey],
+    // Apart from the open lane's, whose reads follow its version.
+    queryKey: closed ? ["lane-conversation", laneKey, "closed"] : ["lane-conversation", laneKey],
     queryFn: ({ queryKey, signal }) => {
+      // A closed lane's is read as it is, with no version to follow.
+      if (closed) return readLaneConversation(laneKey, { signal });
       const prior = queryClient.getQueryState<LaneConversationReply, Error>(queryKey);
       // `0` asks a runner that can stream for its first version; the supervisor drops it for one that cannot.
       const after = prior?.data?.ok === true ? prior.data.conversation.version ?? 0 : 0;
       return readLaneConversation(laneKey, { after, signal });
     },
     enabled: visible,
+    // A closed lane's no longer changes: once read, it is read again only on Retry.
+    staleTime: closed ? Infinity : 0,
     // A streaming read is asked again as soon as it answers (below); a failed one waits like a poll.
     refetchInterval: (query) =>
-      streamVersion(query.state) !== undefined
+      closed || streamVersion(query.state) !== undefined
         ? false
         : working
           ? LANE_CONVERSATION_WORKING_POLL_MS
           : LANE_CONVERSATION_IDLE_POLL_MS,
     refetchIntervalInBackground: false,
-    // The next read comes within seconds anyway; retrying would only hold back why this one failed.
+    // The next read comes within seconds anyway, or on Retry; retrying would only hold back why this one failed.
     retry: false,
   });
   const latest = read.data?.ok === true ? read.data.conversation : null;
-  const streaming = visible && !read.isError && latest?.version !== undefined;
+  const streaming = !closed && visible && !read.isError && latest?.version !== undefined;
   const { refetch, dataUpdatedAt } = read;
   useEffect(() => {
     // Each window that came with a version starts the next read, which the runner holds until something changes.
     if (streaming) void refetch({ cancelRefetch: false });
   }, [streaming, dataUpdatedAt, refetch]);
-  const live = read.isError ? undefined : latest?.live || undefined;
+  // A closed lane's session writes nothing more.
+  const live = closed || read.isError ? undefined : latest?.live || undefined;
   const [shown, setShown] = useState<{ from: ConversationWindow | null; entries: readonly LaneConversationEntry[] }>({
     from: null,
     entries: [],
@@ -537,8 +551,9 @@ export function LaneConversation({
   const arrived = (message: Sent) => entries.slice(message.after).some((entry) => isCopyOf(entry, message.text));
   if (sent.some(arrived)) setSent(sent.filter((message) => !arrived(message)));
   const sentKeys = useRef(0);
-  // The session works as the runner last read it, or, when the runner did not say, as the lane does.
-  const works = latest === null || latest.state === null ? working : latest.state === "running";
+  // The session works as the runner last read it, or, when the runner did not say, as the lane does; a closed lane's
+  // works no more, whatever omo last recorded of it.
+  const works = !closed && (latest === null || latest.state === null ? working : latest.state === "running");
   const lastMessage = entries.reduce((last, entry, index) => (entry.kind === "tool" ? last : index), -1);
   // Whether the session still works on the call at `index`, should it have no result (`toolStatus`).
   const awaited = (index: number) => works && index > lastMessage;
@@ -575,7 +590,8 @@ export function LaneConversation({
     void refetch();
   };
 
-  const alarming = problem !== null && !unsupported;
+  // A closed lane's conversation only looks back: that it could not be read is no alarm.
+  const alarming = !closed && problem !== null && !unsupported;
   const listed = entries.length > 0 || sent.length > 0 || live !== undefined;
   return (
     <div className="flex min-h-40 min-w-0 flex-1 basis-0 flex-col overflow-hidden rounded-md border">
@@ -615,12 +631,23 @@ export function LaneConversation({
             </ChatMessageList>
           </div>
         ) : (
-          <p
-            role={alarming ? "alert" : "status"}
-            className={cn("m-auto max-w-64 text-center text-sm break-words-keep", alarming ? "text-destructive" : "text-muted-foreground")}
-          >
-            {problem ?? (latest === null ? t.loading : t.empty)}
-          </p>
+          <div className="m-auto flex max-w-64 flex-col items-center gap-2">
+            <p
+              role={alarming ? "alert" : "status"}
+              className={cn("text-center text-sm break-words-keep", alarming ? "text-destructive" : "text-muted-foreground")}
+            >
+              {problem ?? (latest === null ? t.loading : closed ? t.emptyClosed : t.empty)}
+            </p>
+            {closed && problem !== null && (
+              <Button
+                size="sm"
+                variant="secondary"
+                label={m.common.retry}
+                isLoading={read.isFetching}
+                onClick={() => void refetch()}
+              />
+            )}
+          </div>
         )}
       </div>
       {listed && problem !== null && (
@@ -631,16 +658,18 @@ export function LaneConversation({
           {problem}
         </p>
       )}
-      <Composer
-        laneKey={laneKey}
-        entries={entries.length}
-        asking={asking}
-        takeover={takeover}
-        draft={draft}
-        onDraftChange={onDraftChange}
-        onShowTerminal={onShowTerminal}
-        onSent={showSent}
-      />
+      {lane !== null && (
+        <Composer
+          laneKey={laneKey}
+          entries={entries.length}
+          asking={asking}
+          takeover={lane.takeover}
+          draft={lane.draft}
+          onDraftChange={lane.onDraftChange}
+          onShowTerminal={lane.onShowTerminal}
+          onSent={showSent}
+        />
+      )}
     </div>
   );
 }

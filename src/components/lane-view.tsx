@@ -32,7 +32,14 @@ import { errorMessage } from "@/lib/error-messages";
 import { bringToFront } from "@/lib/front-panel";
 import { DoriLanguage, useMessages } from "@/lib/i18n";
 import { belowLg, useNarrow } from "@/lib/narrow";
-import { queryKeys, startTaskKey, useTaskAttachments, type TaskStart, type TaskStartVariables } from "@/lib/queries";
+import {
+  queryKeys,
+  startTaskKey,
+  useTaskAttachments,
+  useTasks,
+  type TaskStart,
+  type TaskStartVariables,
+} from "@/lib/queries";
 import type { Tone } from "@/lib/status-styles";
 import type { SupervisorLane, SupervisorLaneDag, SupervisorLaneStatus, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 import { TERMINAL_BACKGROUND } from "@/lib/terminal-screen";
@@ -315,7 +322,10 @@ function ManualLaneScreen({
   );
 }
 
-/** The two panels of an open lane's view: its workflow, which holds its workflow runs and subagents, and its terminal. */
+/**
+ * The two panels of a lane's view: its workflow, which holds its workflow runs and subagents, and its terminal's,
+ * which a closed lane's view (`ClosedLane`) fills with its conversation.
+ */
 type LanePanel = "workflow" | "terminal";
 
 /** The key that keeps in this browser the panel lanes' views maximize on a wide window; none is not kept. */
@@ -380,8 +390,7 @@ function useWideView(view: HTMLElement | null): boolean {
 /**
  * What the heading of a panel of a lane's view offers to maximize the panel and restore the view's two panels: whether
  * the panel is maximized, and the toggle. `LaneView` gives each of its panels one while it shows both on a wide window;
- * anywhere else a heading reads none (`usePanelControl`), so a closed lane's workflow, shown alone, offers no such
- * control.
+ * anywhere else a heading reads none (`usePanelControl`), so a closed lane's workflow offers no such control.
  */
 export type PanelControl = { readonly maximized: boolean; readonly toggle: () => void };
 
@@ -1060,23 +1069,68 @@ function LaneStartFailed({ error }: { error: Error }) {
 }
 
 /**
- * A closed lane's workflow, its workflow runs and the subagents its omo spawned outside them, `dag`, which holds at
- * least one of either (`useSavedLaneDag`), as the lane last reported them, read only: its key, a note that it is
- * closed, and the graph an open lane's view shows (`LaneDag`), with no terminal and no controls. The graph's panel
- * takes at most the view's height and scrolls the graph itself.
+ * A closed lane of the task, `laneKey`, read only: its key, a note that it is closed, and its conversation as its
+ * runner reads it (`LaneConversation`, `closed`), with no terminal and no controls. When the lane saved its workflow
+ * runs and the subagents its omo spawned outside them as it closed, `dag`, which holds at least one of either
+ * (`useSavedLaneDag`), the graph and the conversation are laid out as an open lane's view lays out its workflow and its
+ * terminal's panel (`LaneView`): side by side in a view at least `SIDE_BY_SIDE_REM` wide (`useWideView`), the graph on
+ * the left in two fifths of the width, filling it; stacked in a narrower view, the graph's panel taking at most a share
+ * of the view and scrolling the graph itself; and one at a time on a narrow window, under a switch, the conversation
+ * unless the workflow was chosen last in this browser (`toodo-lane-narrow-panel`). The conversation stays mounted,
+ * hidden, while the workflow shows alone, and does not remount as the view's width changes. Without a workflow, the
+ * conversation takes the view's room. Callers key it by lane.
  */
-function ClosedLane({ laneKey, dag }: { laneKey: string; dag: SupervisorLaneDag }) {
+function ClosedLane({ laneKey, dag }: { laneKey: string; dag: SupervisorLaneDag | null }) {
   const t = useMessages().details.lane;
+  const narrow = useNarrow();
+  const [narrowPanel, setNarrowPanel] = useState(storedNarrowPanel);
+  const [view, setView] = useState<HTMLElement | null>(null);
+  const wide = useWideView(view);
+  const sideBySide = dag !== null && !narrow && wide;
+  // On a narrow window one panel shows at a time, the one chosen above them.
+  const alone = dag !== null && narrow ? narrowPanel : null;
+  const showNarrow = (value: string) => {
+    const panel = value === "workflow" ? "workflow" : "terminal";
+    storeNarrowPanel(panel);
+    setNarrowPanel(panel);
+  };
   return (
-    <section role="region" aria-label={t.label(laneKey)} className="flex min-h-0 flex-1 flex-col gap-4 text-sm">
+    <section ref={setView} role="region" aria-label={t.label(laneKey)} className="flex min-h-0 flex-1 flex-col gap-4 text-sm">
       <div className="flex shrink-0 flex-col gap-2">
         <h4 className="font-medium wrap-anywhere">{laneKey}</h4>
-        <p className="break-words-keep text-muted-foreground">{t.closedNote}</p>
+        <p className="break-words-keep text-muted-foreground">{dag === null ? t.closedConversationNote : t.closedNote}</p>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col">
-        <Suspense fallback={null}>
-          <LaneDag dag={dag} />
-        </Suspense>
+      {dag !== null && narrow && (
+        <SegmentedControl
+          label={t.panelShown}
+          size="sm"
+          layout="fill"
+          className="shrink-0 max-md:[&_[role=radio]]:min-h-11"
+          value={narrowPanel}
+          onChange={showNarrow}
+        >
+          <SegmentedControlItem value="workflow" label={dag.runs.length > 0 ? t.dag.title : t.subagents.title} />
+          <SegmentedControlItem value="terminal" label={t.conversation.title} />
+        </SegmentedControl>
+      )}
+      {/* Side by side, a row that takes the room under the note; stacked, no box of its own (`contents`). It stays
+          either way, so that the conversation does not remount as the view's width crosses `SIDE_BY_SIDE_REM`. */}
+      <div className={sideBySide ? "flex min-h-0 flex-1 gap-4" : "contents"}>
+        {dag !== null && alone !== "terminal" && (
+          <div
+            className={cn(
+              "flex min-h-0 min-w-0 flex-col",
+              alone === "workflow" ? "flex-1" : sideBySide ? "w-2/5 shrink-0" : "max-h-[35%]",
+            )}
+          >
+            <Suspense fallback={null}>
+              <LaneDag dag={dag} fill={sideBySide || alone === "workflow"} />
+            </Suspense>
+          </div>
+        )}
+        <div hidden={alone === "workflow"} className="flex min-w-0 flex-1 flex-col">
+          <LaneConversation laneKey={laneKey} closed />
+        </div>
       </div>
     </section>
   );
@@ -1138,10 +1192,20 @@ function useSavedLaneDag(task: TaskId): { laneKey: string; dag: SupervisorLaneDa
 }
 
 /**
+ * The key of the lane task `task` was last worked in: the last of its `lane:<key>` refs, as a task gains each ref after
+ * those it has. `null` while it names none, or its tasks load.
+ */
+function useLastLane(task: TaskId): string | null {
+  const refs = useTasks([task]).data?.find((candidate) => candidate.id === task)?.refs ?? [];
+  const ref = refs.filter((candidate) => candidate.startsWith("lane:") && candidate.length > "lane:".length).at(-1);
+  return ref === undefined ? null : ref.slice("lane:".length);
+}
+
+/**
  * A task's details, `children` (the task's row in a task details sheet's list), with the task's lane from the moment
  * it opens until it closes: a working lane, else another open one (paused, claimed done, verified or not done). While
- * `task` has no open lane, and no Start of it from this app is under way or failed, it is the details alone, unless a
- * lane of the task saved its workflow as it closed (below).
+ * `task` has no open lane, and no Start of it from this app is under way or failed, it is the details alone, unless the
+ * task names a lane in its refs or a lane of it saved its workflow as it closed (below).
  *
  * From `lg` up the lane is a full view of its own: it fills the window from the navigation sidebar's
  * edge to the details sheet, top to bottom, covering the list or timeline, and does not scroll: the
@@ -1165,11 +1229,14 @@ function useSavedLaneDag(task: TaskId): { laneKey: string; dag: SupervisorLaneDa
  * Start this view opens, or one it sees pending, drives it: a settled one an earlier view opened, which the mutation
  * cache still keeps, does not reopen the lane area of details opened later.
  *
- * Once the task's lanes have closed, the lane's place offers the workflow runs and subagents the last of them reported,
- * read only (`ClosedLane`): the supervisor saves them on the task as a lane closes, on this host or a runner alike, and
- * the newest saved shows (`useSavedLaneDag`). An open lane, or a Start, always takes its place. From `lg` up its view
- * starts closed, so that a finished task does not cover the window: Show lane details opens it, in the view an open
- * lane takes, and its close button closes it again. Below `lg` the tabs show, opening on the Task tab as for an open lane.
+ * Once the task's lanes have closed, the lane's place offers the last of them, read only (`ClosedLane`): the lane whose
+ * workflow runs and subagents were saved on the task last, with its conversation beside them (the supervisor saves them
+ * as a lane closes, on this host or a runner alike: `useSavedLaneDag`), else, once the status is read, the last lane
+ * the task names in its refs (`useLastLane`), with its conversation alone. The conversation is read from the lane's
+ * runner, as an open lane's is.
+ * An open lane, or a Start, always takes its place. From `lg` up its view starts closed, so that a finished task does
+ * not cover the window: Show lane details opens it, in the view an open lane takes, and its close button closes it
+ * again. Below `lg` the tabs show, opening on the Task tab as for an open lane.
  *
  * The status is followed with `watch` only while an open lane is shown (a closed one has no screen to read), so the
  * supervisor reads the lane's screen just then. Callers key it by task, so another task opens on the Task tab, and a view
@@ -1181,14 +1248,14 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
   const id = useId();
   const narrow = useNarrow(belowLg);
   const [dismissed, setDismissed] = useState(false);
-  // From `lg` up a closed lane's saved workflow shows only once asked for, rather than cover the window for every
-  // finished task.
-  const [savedShown, setSavedShown] = useState(false);
+  // From `lg` up a closed lane shows only once asked for, rather than cover the window for every finished task.
+  const [closedShown, setClosedShown] = useState(false);
   const [laneTab, setLaneTab] = useState(false);
   // Whether the lane showed last render, which decides `watch` before the snapshot is read.
   const [watching, setWatching] = useState(false);
   const { snapshot, error } = useSupervisorStatus(true, { watch: watching });
   const saved = useSavedLaneDag(task);
+  const lastLane = useLastLane(task);
   const latest = useManualStart(task);
   // The Start this view opens (none opened it yet) or sees pending, followed once settled; a settled one an earlier
   // view opened, which the mutation cache still keeps, is left alone.
@@ -1229,8 +1296,10 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
     if (ended) seen.ended = true;
     if (takeControl) seen.controlled = true;
   }, [seen, arrived, ended, takeControl]);
-  // Else the workflow the task's last lane saved as it closed, read only.
-  const closed = area ? null : saved;
+  // Else the task's last closed lane, read only: the one whose workflow was saved on the task last, else the last lane
+  // the task names, with its conversation alone, once the status says that no lane of the task is open.
+  const named = lastLane === null || snapshot === null ? null : { laneKey: lastLane, dag: null };
+  const closed = area ? null : (saved ?? named);
   if (!area && closed === null) return children;
   const failure = startError !== null && <LaneStartFailed error={startError} />;
   const lane =
@@ -1244,7 +1313,7 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
     ) : ended && startedKey !== null ? (
       <LaneEnded laneKey={startedKey} />
     ) : closed !== null ? (
-      <ClosedLane laneKey={closed.laneKey} dag={closed.dag} />
+      <ClosedLane key={closed.laneKey} laneKey={closed.laneKey} dag={closed.dag} />
     ) : (
       failure
     );
@@ -1284,7 +1353,7 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
       </li>
     );
   }
-  const viewShown = area ? !dismissed : savedShown;
+  const viewShown = area ? !dismissed : closedShown;
   return (
     <>
       {!viewShown && (
@@ -1294,7 +1363,7 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
             variant="secondary"
             icon={<SquareTerminal />}
             label={t.show}
-            onClick={() => (area ? setDismissed(false) : setSavedShown(true))}
+            onClick={() => (area ? setDismissed(false) : setClosedShown(true))}
           />
         </li>
       )}
@@ -1314,7 +1383,7 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
             )}
           >
             <DoriLanguage>
-              <LaneAsideHeader onClose={() => (area ? setDismissed(true) : setSavedShown(false))} />
+              <LaneAsideHeader onClose={() => (area ? setDismissed(true) : setClosedShown(false))} />
               {/* A column that does not scroll: the lane fills it and its terminal takes the room left. */}
               <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-4">{lane}</div>
             </DoriLanguage>

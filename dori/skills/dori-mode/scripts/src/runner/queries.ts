@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
-import { platform } from "node:os";
+import { homedir, platform } from "node:os";
+import { dirname, join } from "node:path";
 
 import { omoSessionsDir } from "../config.ts";
 import { isRecord } from "../guards.ts";
@@ -13,7 +14,7 @@ import type { Clock, Runner } from "../run.ts";
 import { hcPaneAbsent } from "../runtime/hc.ts";
 import { type ObserveSpawn, plainRow, readStyled, spawnObserve } from "../runtime/hc-paint.ts";
 import { sessionRuntime } from "../runtime/index.ts";
-import { procTable, resolveSession } from "../session-id.ts";
+import { findSessionFile, procTable, resolveSession } from "../session-id.ts";
 import { checkDone, type SignalIo } from "../signals.ts";
 import { gitTools, toolVersions } from "../tool-versions.ts";
 import { gitFacts } from "./lane-git.ts";
@@ -188,20 +189,33 @@ export const SESSION_RESOLUTION_TIMEOUT_MS = 5_000;
 
 /**
  * `q.lane.conversation`: lane `key`'s own omo session, resolved from its pane and cwd as `lane.send` resolves it
- * (runner/lanes.ts `send`), read and sanitized with omo-read.ts `omoThreadRead`. A bad key, a lane this runner holds no
- * record or pane of, or a pane running no omo session throws an error saying so, as does a failed read.
+ * (runner/lanes.ts `send`), read and sanitized with omo-read.ts `omoThreadRead`. A closed lane (no record, no pane, or
+ * no omo running in its pane) is read from its session file on disk (session-id.ts `findSessionFile`): in the sessions
+ * directory, else in the `sessions-archive` beside it that the cleanup sweep moves old sessions to (cleanup.ts). omo
+ * reads it in the lane's cwd when that still exists and else in the home directory, and the answer comes at once: a
+ * closed session never changes, so there is nothing to wait on. A bad key, a closed lane without a session file, or a
+ * failed read throws an error saying so.
  */
 export const queryLaneConversation = async (
-  deps: Pick<QueryDeps, "run" | "lane" | "sessionsDir" | "omoWatch">, body: Body<"q.lane.conversation">,
+  deps: Pick<QueryDeps, "run" | "lane" | "sessionsDir" | "omoWatch" | "exists">, body: Body<"q.lane.conversation">,
 ): Promise<QueryResults["q.lane.conversation"]> => {
   if (!LANE_KEY.test(body.key)) throw new Error(`RUNNER_LANE_KEY_INVALID ${JSON.stringify(body.key)}`);
   const record = deps.lane(body.key);
-  if (!record) throw new Error(`RUNNER_LANE_CONVERSATION ${body.key} is not a lane this runner holds`);
-  if (!record.pane) throw new Error(`RUNNER_LANE_CONVERSATION ${body.key} has no pane`);
-  const cwd = record.cwd ?? "";
+  const cwd = record?.cwd ?? "";
+  const sessionsDir = deps.sessionsDir ?? defaultSessionsDir();
   const resolveRun: Runner = (argv, opts) => deps.run(argv, { ...opts, timeoutMs: opts?.timeoutMs ?? SESSION_RESOLUTION_TIMEOUT_MS });
-  const hit = await resolveSession(record.pane, cwd, await procTable(resolveRun), { run: resolveRun, sessionsDir: deps.sessionsDir ?? defaultSessionsDir() });
-  if (!hit.id) throw new Error(`RUNNER_LANE_CONVERSATION ${body.key} runs no omo session in its pane`);
+  const hit = record?.pane ? await resolveSession(record.pane, cwd, await procTable(resolveRun), { run: resolveRun, sessionsDir }) : undefined;
+  const titles = body.toolTitle === true ? { titles: true } : {};
+  if (!hit?.id) {
+    const lane = { key: body.key, ...(cwd ? { cwd } : {}) };
+    const closed = findSessionFile(sessionsDir, lane) ?? findSessionFile(join(dirname(sessionsDir), "sessions-archive"), lane);
+    if (!closed) {
+      throw new Error(`RUNNER_LANE_CONVERSATION ${body.key} ${
+        !record ? "is not a lane this runner holds" : !record.pane ? "has no pane" : "runs no omo session in its pane"}`);
+    }
+    const runCwd = cwd !== "" && (deps.exists ?? existsSync)(cwd) ? cwd : homedir();
+    return omoThreadRead(deps.run, { session: closed.id, cwd, runCwd, ...titles });
+  }
   // Only a supervisor that streams sends `after`, and only it accepts `version` and `live` in the answer: an older
   // one refuses keys it does not know. Take the cursor before reading so a change during the read still wakes the
   // next poll. Likewise only one that asks (`toolStatus`) accepts `failed` on a tool entry; the failed call ids mark
@@ -210,7 +224,7 @@ export const queryLaneConversation = async (
   const snapshot = body.after === undefined ? undefined : await deps.omoWatch?.wait(hit.id, body.after, ...hold).catch(() => undefined);
   const failed = body.toolStatus === true ? snapshot?.failed : undefined;
   const conversation = await omoThreadRead(deps.run, {
-    session: hit.id, cwd, ...(failed ? { failed } : {}), ...(body.toolTitle === true ? { titles: true } : {}),
+    session: hit.id, cwd, ...(failed ? { failed } : {}), ...titles,
   });
   if (!snapshot) return conversation;
   return { ...conversation, version: snapshot.version, ...(snapshot.live !== undefined ? { live: snapshot.live } : {}) };

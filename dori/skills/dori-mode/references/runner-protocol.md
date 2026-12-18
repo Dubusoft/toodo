@@ -895,7 +895,8 @@ working lanes get no nudge until it is upgraded. Protocol 15 added the `reply` r
 connection only, and gives a lane the conversation mode of `references/messaging.md` (Lane conversation) only while its
 runner announces it, so a runner without it never sees the new fields. The lane conversation reads
 (`q.lane.conversation`, `runner/omo-read.ts`) grow the same way, by feature rather than protocol: a runner announces
-`lane-conversation-v1` when it answers the query at all, `lane-conversation-stream-v1` when it accepts `after` and holds
+`lane-conversation-v1` when it answers the query at all (a closed lane's too, from its omo session file on disk, at
+once and without streaming), `lane-conversation-stream-v1` when it accepts `after` and holds
 the answer until the session changes, `lane-conversation-tool-status-v1` when it accepts `toolStatus` and then marks a
 tool entry `failed`, and `lane-conversation-tool-title-v1` when it accepts `toolTitle` and then gives a tool entry its
 call's one-line `title` (an eval step's summary, a command, a path relative to the lane's cwd; no other argument). The
