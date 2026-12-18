@@ -153,7 +153,7 @@ export function fixture() {
     GOOGLE_CLIENT_ID: googleClient.id, GOOGLE_CLIENT_SECRET: googleClient.secret,
     APPLE_CLIENT_ID: appleClient.id, APPLE_TEAM_ID: appleClient.team, APPLE_KEY_ID: appleClient.key, APPLE_PRIVATE_KEY: applePem,
     GITHUB_WEBHOOK_SECRET: "test-webhook-secret", GITHUB_CLIENT_ID: "github-client", GITHUB_CLIENT_SECRET: "github-secret",
-    GITHUB_APP_SLUG: "toodo-dev" });
+    GITHUB_APP_SLUG: "toodo-by-dubusoft" });
 
   function request(path: string, options: {
     readonly method?: string; readonly input?: unknown; readonly headers?: Record<string, string>;
