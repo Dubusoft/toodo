@@ -392,7 +392,7 @@ function UserMessage({
   message: ChatMessage;
   highlighted: boolean;
   onShowTask?: (id: TaskId) => void;
-  onDelete: (message: ChatMessage) => void;
+  onDelete?: (message: ChatMessage) => void;
 }) {
   const m = useMessages();
   const menu = useMessageMenu();
@@ -450,7 +450,7 @@ function AgentMessage({
   onShowTask,
 }: {
   message: ChatMessage;
-  agent: ChatAgent;
+  agent: ChatAgent | null;
   highlighted: boolean;
   growReply?: Ref<HTMLDivElement>;
   onShowTask?: (id: TaskId) => void;
@@ -459,7 +459,7 @@ function AgentMessage({
   return (
     <Message
       sender="assistant"
-      avatar={<AgentAvatar agent={agent} />}
+      avatar={agent === null ? undefined : <AgentAvatar agent={agent} />}
       data-message-id={message.id}
       data-highlighted={highlighted || undefined}
       className={cn(menuRow, highlightable)}
@@ -507,13 +507,14 @@ export const ConversationMessage = memo(function ConversationMessage({
   onDelete,
 }: {
   message: ChatMessage;
-  agent: ChatAgent;
+  /** Lane decisions show without the chat agent's avatar. */
+  agent: ChatAgent | null;
   /** Whether a link jumped to it a moment ago. */
   highlighted: boolean;
   growReply?: Ref<HTMLDivElement>;
   onShowTask?: (id: TaskId) => void;
   /** Asks before deleting the person's own message. */
-  onDelete: (message: ChatMessage) => void;
+  onDelete?: (message: ChatMessage) => void;
 }) {
   switch (message.author) {
     case "system":

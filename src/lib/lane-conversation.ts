@@ -56,7 +56,7 @@ export const LANE_CONVERSATION_MAX_ENTRIES = 200;
  * `at` is when the session recorded the entry's message, in milliseconds since the epoch, read from the session's file
  * (a tool or thinking entry takes its assistant message's). Only a runner that announced entry times sends it, and only to a
  * supervisor that asked (`entryTime`); an entry the runner could not place in the file has none. The app orders the
- * task's chat thread among the entries by it.
+ * task's decision and request cards and their answers among the entries by it.
  */
 export type LaneConversationEntry =
   | { readonly kind: "user"; readonly id: string; readonly text: string; readonly truncated?: true; readonly at?: number }
