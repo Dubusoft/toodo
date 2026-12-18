@@ -27,6 +27,17 @@ const search: LaneConversationEntry = {
   truncated: true,
 };
 const build: LaneConversationEntry = { kind: "tool", id: "t2", name: "bash", output: null };
+const planned: LaneConversationEntry = {
+  kind: "tool",
+  id: "t8",
+  name: "todo",
+  output: [
+    "Overall: 0/1 done, 1 open.",
+    'Active phase 1/1 "Survey" (0/1).',
+    "  Survey:",
+    "    - [ ] Read lane-view.tsx (in progress)",
+  ].join("\n"),
+};
 
 /** The newest window of lane ap-7-1's conversation, holding `entries`, as the core answers it. */
 const windowOf = (...entries: LaneConversationEntry[]): LaneConversationReply => ({
@@ -281,6 +292,56 @@ describe("LaneConversation", () => {
     expect(title).toHaveAttribute("title", "src/components/lane-view.tsx");
     expect(title.closest("summary")).toHaveTextContent(`${t.tool} read src/components/lane-view.tsx ${t.toolDone}`);
     expect(within(conversation).getByText("grep").closest("summary")).toHaveTextContent(`${t.tool} grep ${t.toolDone}`);
+  });
+
+  it("pins the to-do list of the lane's newest todo call outside the conversation's scroll, each to-do with its status", async () => {
+    const updated: LaneConversationEntry = {
+      kind: "tool",
+      id: "t9",
+      name: "todo",
+      output: [
+        "Overall: 2/4 done, 2 open.",
+        'Active phase 2/2 "Build" (1/3).',
+        "  Survey:",
+        "    - [X] Read lane-view.tsx",
+        "  Build:",
+        "    - [ ] Add the Conversation tab (in progress)",
+        "    - [ ] Test the tab",
+        "    - [ ] Fold the tab on a phone (dropped)",
+      ].join("\n"),
+    };
+    serve(windowOf(brief, planned, plan, updated, search));
+    renderConversation();
+    const todos = await screen.findByRole("region", { name: t.todosLabel });
+    expect(screen.getByRole("region", { name: "Conversation of ap-7-1" })).not.toContainElement(todos);
+    // The dropped to-do counts as done, as omo counts it.
+    expect(within(todos).getByText(t.todosCount(2, 4))).toBeVisible();
+    const todo = (text: string) => within(todos).getByText(text).closest("li");
+    expect(todo("Read lane-view.tsx")).toHaveTextContent(`${t.todoCompleted} Read lane-view.tsx`);
+    expect(todo("Add the Conversation tab")).toHaveTextContent(`${t.todoInProgress} Add the Conversation tab`);
+    expect(todo("Test the tab")).toHaveTextContent(`${t.todoPending} Test the tab`);
+    expect(todo("Fold the tab on a phone")).toHaveTextContent(`${t.todoDropped} Fold the tab on a phone`);
+    expect(within(todos).getAllByRole("listitem")).toHaveLength(4);
+    // Each phase under its name, as the list has more than one; from `md` up it always shows, without a toggle.
+    expect(within(todos).getByText("Survey")).toBeVisible();
+    expect(within(todos).getByText("Build")).toBeVisible();
+    expect(within(todos).queryByRole("button")).toBeNull();
+  });
+
+  it("pins no to-do list until the lane's agent shows one", async () => {
+    serve(windowOf(brief, plan, search), windowOf(brief, plan, search, planned));
+    const { queryClient } = renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(await within(conversation).findByText("grep")).toBeVisible();
+    expect(screen.queryByRole("region", { name: t.todosLabel })).toBeNull();
+
+    await act(() => queryClient.refetchQueries());
+    const todos = await screen.findByRole("region", { name: t.todosLabel });
+    expect(within(todos).getByText("Read lane-view.tsx").closest("li")).toHaveTextContent(
+      `${t.todoInProgress} Read lane-view.tsx`,
+    );
+    // A list of one phase goes without its name.
+    expect(within(todos).queryByText("Survey")).toBeNull();
   });
 
   it("says that the session works after the entries while no call of it runs and no message is being written", async () => {

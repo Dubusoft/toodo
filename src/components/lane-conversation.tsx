@@ -1,10 +1,24 @@
-import { memo, Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  memo,
+  Suspense,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { type QueryState, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ChevronRight,
+  Circle,
   CircleCheck,
   CircleDashed,
+  CircleDot,
+  CircleSlash,
   CircleX,
+  ListTodo,
   LoaderCircle,
   SendHorizontal,
   SquareTerminal,
@@ -19,6 +33,7 @@ import {
 } from "@astryxdesign/core/Chat";
 import { Button, IconButton } from "@/components/button";
 import { hasTouchKeyboard } from "@/components/chat/composer";
+import { Collapse, CollapseChevron } from "@/components/collapse";
 import { Markdown } from "@/components/task-common";
 import { errorMessage } from "@/lib/error-messages";
 import { useMessages } from "@/lib/i18n";
@@ -30,6 +45,8 @@ import {
   type LaneConversationEntry,
   type LaneConversationReply,
 } from "@/lib/lane-conversation";
+import { laneTodos, type LaneTodoStatus } from "@/lib/lane-todos";
+import { useNarrow } from "@/lib/narrow";
 import { toneText } from "@/lib/status-styles";
 import { cn } from "@/lib/utils";
 import { reachability, subscribeReachability } from "@/web/connection";
@@ -270,6 +287,137 @@ function WorkingLine() {
   );
 }
 
+/**
+ * How each to-do status shows: its icon, the icon's colour, and the to-do's text. Each icon has its own shape, so the
+ * statuses differ without their colour too, as the tool calls' do. The to-do under way stands out, and those done or
+ * dropped step back, struck through. It takes a still mark rather than a spinner: a to-do stays under way while the
+ * session idles or waits on the owner.
+ */
+const todoLooks: Record<LaneTodoStatus, { readonly icon: LucideIcon; readonly tone: string; readonly text: string }> = {
+  completed: { icon: CircleCheck, tone: toneText.neutral, text: "text-muted-foreground line-through" },
+  in_progress: { icon: CircleDot, tone: toneText.info, text: "font-medium" },
+  pending: { icon: Circle, tone: toneText.neutral, text: "" },
+  dropped: { icon: CircleSlash, tone: toneText.neutral, text: "text-muted-foreground line-through" },
+};
+
+/** A to-do's status before its text: the status's icon, and its name, which only a screen reader reads. */
+function TodoMark({ status, className }: { status: LaneTodoStatus; className?: string }) {
+  const t = useMessages().details.lane.conversation;
+  const { icon: Icon, tone } = todoLooks[status];
+  const name = {
+    completed: t.todoCompleted,
+    in_progress: t.todoInProgress,
+    pending: t.todoPending,
+    dropped: t.todoDropped,
+  }[status];
+  return (
+    <>
+      <Icon aria-hidden className={cn("size-3.5 shrink-0", tone, className)} />
+      <span className="sr-only">{name} </span>
+    </>
+  );
+}
+
+/**
+ * The lane's to-do list, as its agent's omo `todo` tool last showed it among `entries` (`laneTodos`), pinned between
+ * the conversation and its composer so that it shows however far the conversation scrolls, as the terminal pins its
+ * todo panel. Its header counts the to-dos done, the dropped ones with them as omo counts them. Under it each to-do
+ * shows with its status, under its phase's name when the list has more than one phase; a long list scrolls in a box of
+ * its own rather than taking the conversation's room, and brings the to-do under way (else the next one) into view as
+ * it comes. On a phone the header folds and unfolds the list, folded at first, and names that to-do while it is folded;
+ * from `md` up the list always shows, without a toggle. Nothing shows while the list holds no to-do.
+ */
+function LaneTodos({ entries }: { entries: readonly LaneConversationEntry[] }) {
+  const t = useMessages().details.lane.conversation;
+  const phases = useMemo(() => (laneTodos(entries) ?? []).filter((phase) => phase.tasks.length > 0), [entries]);
+  const narrow = useNarrow();
+  const [expanded, setExpanded] = useState(false);
+  const listId = useId();
+  const list = useRef<HTMLDivElement>(null);
+  const currentRow = useRef<HTMLLIElement>(null);
+  const todos = phases.flatMap((phase) => phase.tasks);
+  const current =
+    todos.find((todo) => todo.status === "in_progress") ?? todos.find((todo) => todo.status === "pending");
+  const place = current === undefined ? -1 : todos.indexOf(current);
+  const folded = narrow && !expanded;
+  useLayoutEffect(() => {
+    const box = list.current;
+    const row = currentRow.current;
+    // Centred in the list's own scroll, which leaves the page where it is; only when that to-do changes or the list
+    // unfolds, as every read parses the list again, so that a list scrolled by hand stays where it was put.
+    if (box !== null && row !== null) box.scrollTop = row.offsetTop - (box.clientHeight - row.offsetHeight) / 2;
+  }, [place, current?.content, folded]);
+  if (todos.length === 0) return null;
+  const done = todos.filter((todo) => todo.status === "completed" || todo.status === "dropped").length;
+  const header = "flex w-full min-w-0 items-center gap-1.5 px-3 py-1.5 text-xs";
+  // The spaces keep the words apart where the header is read as one text, as the tool calls' headers do.
+  const summary = (
+    <>
+      <ListTodo aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+      <span className="shrink-0 font-medium">{t.todos}</span>{" "}
+      <span className="shrink-0 text-muted-foreground tabular-nums">{t.todosCount(done, todos.length)}</span>
+      {folded && current !== undefined && (
+        <>
+          {" "}
+          <span className="flex min-w-0 items-center gap-1.5">
+            <TodoMark status={current.status} />
+            <span className="min-w-0 truncate">{current.content}</span>
+          </span>
+        </>
+      )}
+    </>
+  );
+  return (
+    <div role="region" aria-label={t.todosLabel} className="shrink-0 border-t bg-muted/40">
+      {narrow ? (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls={listId}
+          title={expanded ? t.todoHide : t.todoShow}
+          className={cn(
+            header,
+            "min-h-11 text-start hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+          )}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {summary}
+          <CollapseChevron open={expanded} className="ms-auto size-3.5 text-muted-foreground" />
+        </button>
+      ) : (
+        <div className={header}>{summary}</div>
+      )}
+      <div id={listId}>
+        <Collapse open={!folded}>
+          <div ref={list} className="relative max-h-40 space-y-1.5 overflow-y-auto px-3 pb-2 text-xs">
+            {phases.map((phase, number) => (
+              <div key={number}>
+                {phases.length > 1 && (
+                  <p className="pb-0.5 text-xs font-medium break-words-keep text-muted-foreground">{phase.name}</p>
+                )}
+                <ul className="flex flex-col gap-1">
+                  {phase.tasks.map((todo, index) => (
+                    <li
+                      key={index}
+                      ref={todo === current ? currentRow : undefined}
+                      className="flex min-w-0 items-start gap-1.5"
+                    >
+                      <TodoMark status={todo.status} className="mt-px" />
+                      <span className={cn("min-w-0 break-words-keep", todoLooks[todo.status].text)}>
+                        {todo.content}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </Collapse>
+      </div>
+    </div>
+  );
+}
+
 /** A text the owner sent the lane, shown as theirs until the lane's copy of it shows. */
 type Sent = {
   readonly key: number;
@@ -482,9 +630,10 @@ type OpenLane = {
  * `LANE_CONVERSATION_WORKING_POLL_MS` while the lane works (`working`), else every `LANE_CONVERSATION_IDLE_POLL_MS`.
  * Leaving the tab aborts a held read.
  * Each window read is merged into what it showed (`mergeEntries`), so the entries the window moved past stay. While it
- * is scrolled to its end it follows new entries and that line; scrolled up, it stays where it is.
+ * is scrolled to its end it follows new entries and that line, and stays at its end as its view shrinks; scrolled up,
+ * it stays where it is.
  * A runner that cannot read conversations, or a read that failed, says so in place of the entries, or under the
- * entries already shown.
+ * entries already shown. The lane's to-do list, as its agent last showed it, stays pinned under them (`LaneTodos`).
  * A text the owner sent shows as theirs after the entries until the lane's copy of it shows among the entries that came
  * after it was sent (`isCopyOf`), and sending one reads the conversation again at once. The composer's text, `draft`,
  * is kept by the caller (`onDraftChange`), so that it outlives the tab; `asking`, `takeover`, and `onShowTerminal` are
@@ -582,6 +731,17 @@ export function LaneConversation(props: { laneKey: string } & (OpenLane | { clos
     const element = scroller.current;
     if (element !== null && atEnd.current) element.scrollTop = element.scrollHeight;
   }, [newest, live, sent.length, quiet]);
+  useEffect(() => {
+    const element = scroller.current;
+    if (element === null) return;
+    // The view shrinks as the to-do list under it unfolds or grows, or the composer takes more lines: scrolled to its
+    // end, it stays there.
+    const observer = new ResizeObserver(() => {
+      if (atEnd.current) element.scrollTop = element.scrollHeight;
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
   const showSent = (message: Omit<Sent, "key">) => {
     // It follows to the text the owner sent, as the chat does, and reads the lane's copy of it at once.
     atEnd.current = true;
@@ -650,6 +810,7 @@ export function LaneConversation(props: { laneKey: string } & (OpenLane | { clos
           </div>
         )}
       </div>
+      <LaneTodos entries={entries} />
       {listed && problem !== null && (
         <p
           role={alarming ? "alert" : "status"}
