@@ -197,7 +197,7 @@ describe("LaneConversation", () => {
     expect(output).toBeVisible();
     expect(within(call).getByText(t.outputTruncated)).toBeVisible();
 
-    // A call whose result has not come has nothing to unfold.
+    // A running call that wrote nothing yet has nothing to unfold.
     const pending = within(conversation).getByText("bash");
     expect(pending.closest("details")).toBeNull();
     expect(pending.closest("p")).toHaveTextContent(`${t.tool} bash ${t.toolRunning}`);
@@ -311,6 +311,109 @@ describe("LaneConversation", () => {
     expect(title).toHaveAttribute("title", "src/components/lane-view.tsx");
     expect(title.closest("summary")).toHaveTextContent(`${t.tool} read src/components/lane-view.tsx ${t.toolDone}`);
     expect(within(conversation).getByText("grep").closest("summary")).toHaveTextContent(`${t.tool} grep ${t.toolDone}`);
+  });
+
+  it("shows a running call's card open with what it wrote so far in a box of its own, and folds the card once the call ends", async () => {
+    // Only the poll's interval is fake, so that the conversation is read again only as the test asks.
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const running: LaneConversationEntry = { ...build, progress: "Running 12 tests" };
+    serve(windowOf(brief, plan, running), windowOf(brief, plan, { ...build, output: "Running 12 tests\n12 passed" }));
+    const { queryClient } = renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    const progress = await within(conversation).findByText("Running 12 tests");
+    expect(progress.closest("details")).toHaveAttribute("open");
+    expect(progress).toBeVisible();
+    // The output scrolls in a box of fixed height rather than growing the conversation.
+    expect(progress).toHaveClass("max-h-48", "overflow-y-auto");
+    expect(within(conversation).getByText("bash").closest("summary")).toHaveTextContent(`${t.tool} bash ${t.toolRunning}`);
+
+    await act(() => queryClient.refetchQueries());
+    const output = await within(conversation).findByText(/12 passed/);
+    expect(output.closest("details")).not.toHaveAttribute("open");
+    expect(output).not.toBeVisible();
+    const header = within(conversation).getByText("bash").closest("summary")!;
+    expect(header).toHaveTextContent(`${t.tool} bash ${t.toolDone}`);
+
+    // Opened once the call ended, the output runs at its full length in the conversation's own scroll.
+    fireEvent.click(header);
+    expect(output).toBeVisible();
+    expect(output).not.toHaveClass("max-h-48");
+    expect(output).not.toHaveClass("overflow-y-auto");
+  });
+
+  it("keeps a card as the owner left it, whatever its call does after", async () => {
+    // Only the poll's interval is fake, so that the conversation is read again only as the test asks.
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const running: LaneConversationEntry = { ...build, progress: "Running 12 tests" };
+    serve(
+      windowOf(brief, plan, search, running),
+      windowOf(brief, plan, search, { ...running, progress: "Running 12 tests\n3 passed" }),
+      windowOf(brief, plan, search, { ...build, output: "Running 12 tests\n12 passed" }),
+    );
+    const { queryClient } = renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    const progress = await within(conversation).findByText("Running 12 tests");
+    const found = within(conversation).getByText("src/components/lane-view.tsx:42: export function LaneView");
+    const header = (name: string) => within(conversation).getByText(name).closest("summary")!;
+    // The owner opens the finished search's card, and closes the running build's.
+    fireEvent.click(header("grep"));
+    fireEvent.click(header("bash"));
+    expect(found).toBeVisible();
+    expect(progress).not.toBeVisible();
+
+    // The build wrote more: its card stays closed, and the search's stays open.
+    await act(() => queryClient.refetchQueries());
+    expect(await within(conversation).findByText(/3 passed/)).not.toBeVisible();
+    expect(found).toBeVisible();
+
+    // Opened again by the owner, the build's card stays open once its call ended.
+    fireEvent.click(header("bash"));
+    expect(within(conversation).getByText(/3 passed/)).toBeVisible();
+    await act(() => queryClient.refetchQueries());
+    expect(await within(conversation).findByText(/12 passed/)).toBeVisible();
+    expect(header("bash")).toHaveTextContent(`${t.tool} bash ${t.toolDone}`);
+  });
+
+  it("keeps a running call's box at its newest line as the output grows, but not while the owner scrolled it up", async () => {
+    // Only the poll's interval is fake, so that the conversation is read again only as the test asks.
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const writing = (lines: number): LaneConversationEntry => ({
+      ...build,
+      progress: Array.from({ length: lines }, (_, line) => `line ${line + 1}`).join("\n"),
+    });
+    serve(...[1, 2, 3, 4].map((lines) => windowOf(brief, plan, writing(lines))));
+    const { queryClient } = renderConversation();
+    const box = await screen.findByText("line 1");
+    // jsdom lays nothing out: the box shows 100px of the 300px its output takes, so it scrolls 200px at most.
+    let top = 0;
+    Object.defineProperties(box, {
+      clientHeight: { configurable: true, get: () => 100 },
+      scrollHeight: { configurable: true, get: () => 300 },
+      scrollTop: {
+        configurable: true,
+        get: () => top,
+        set: (value: number) => {
+          top = Math.max(0, Math.min(value, 200));
+        },
+      },
+    });
+    await act(() => queryClient.refetchQueries());
+    expect(await screen.findByText(/line 2/)).toBe(box);
+    expect(top).toBe(200);
+
+    // Scrolled up by the owner, the box stays where they put it as the output grows.
+    top = 50;
+    fireEvent.scroll(box);
+    await act(() => queryClient.refetchQueries());
+    expect(await screen.findByText(/line 3/)).toBe(box);
+    expect(top).toBe(50);
+
+    // Scrolled back near its end, it follows the output again.
+    top = 180;
+    fireEvent.scroll(box);
+    await act(() => queryClient.refetchQueries());
+    expect(await screen.findByText(/line 4/)).toBe(box);
+    expect(top).toBe(200);
   });
 
   it("pins the to-do list of the lane's newest todo call outside the conversation's scroll, each to-do with its status", async () => {
