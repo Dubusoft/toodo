@@ -46,11 +46,13 @@ export const SESSION_TAIL_MAX_BYTES = 8 * 1_048_576;
  * whether tool entries carry their call's one-line title (`toolTitle`); without it they are as they were before titles.
  * `runCwd`: where omo runs when the lane's `cwd` is gone (a closed lane's removed worktree); titles stay relative to
  * `cwd`. `transcript`: the tail of the session's JSONL file (`readSessionTail`), or undefined when it cannot be read;
- * without it the window has no deliveries.
+ * without it the window has no deliveries. `progress`: the output so far of the calls a live watch sees running, by call
+ * id (omo-watch.ts), which their entries carry while they wait for their result (`toolProgress`).
  */
 export type OmoReadInput = {
   readonly session: string; readonly cwd: string; readonly runCwd?: string; readonly failed?: ReadonlySet<string>;
   readonly titles?: boolean; readonly transcript?: () => Promise<string | undefined>;
+  readonly progress?: ReadonlyMap<string, string>;
 };
 
 /** One item of `omo thread read --json`: `content` is a JSON string (a string, or an array of blocks). */
@@ -139,17 +141,18 @@ const entryBytes = (entry: LaneConversationEntry): number => Buffer.byteLength(J
  * `withDeliveries` put back among them too) give their text, except the lane's launch prompt (`isLaneLaunchPrompt`,
  * matched on its full text before any cut), which gives no entry; assistant items their joined text blocks and one
  * `tool` entry per tool call (its name, and its title when `titles` gives the lane's cwd); each tool item's text is
- * the output of the next unanswered call of the assistant message before it, in
- * order, so a call without one yet has output null. A tool entry whose output came is marked `failed` when its call's
- * id is in `failed`. System items, thinking blocks and tool call arguments other than the title's are dropped. An
- * entry's id hashes its item's role, raw content, and how many identical items came earlier in the window, so the same
- * item keeps its id in an overlapping window; a tool entry's id hashes its assistant item's id and the call's index.
+ * the output of the next unanswered call of the assistant message before it, in order, so a call without one yet has
+ * output null and carries its call's output so far from `progress`, if any. A tool entry whose output came is marked
+ * `failed` when its call's id is in `failed`, and never carries progress. System items, thinking blocks and tool call
+ * arguments other than the title's are dropped. An entry's id hashes its item's role, raw content, and how many
+ * identical items came earlier in the window, so the same item keeps its id in an overlapping window; a tool entry's id
+ * hashes its assistant item's id and the call's index.
  * Only the newest LANE_CONVERSATION_MAX_ENTRIES entries that fit CONVERSATION_MAX_BYTES are kept; `more` says older ones
  * exist (in the session or dropped here).
  */
 export const sanitizeConversation = (
   items: readonly OmoItem[], truncated: boolean, state: string | null, failed: ReadonlySet<string> = new Set(),
-  titles?: { readonly cwd: string },
+  titles?: { readonly cwd: string }, progress: ReadonlyMap<string, string> = new Map(),
 ): LaneConversation => {
   const seen = new Map<string, number>();
   const entries: LaneConversationEntry[] = [];
@@ -186,6 +189,7 @@ export const sanitizeConversation = (
     pending = toolCallsOf(value, titles).map(({ name, title, callId }, index) => ({
       at: entries.push({
         kind: "tool", id: hash(id, String(index)), name, ...(title !== undefined ? { title } : {}), output: null,
+        ...(callId !== undefined && progress.has(callId) ? { progress: progress.get(callId)! } : {}),
       }) - 1,
       callId,
     }));
@@ -310,8 +314,8 @@ const once = async (run: Runner, input: OmoReadInput, allScope: boolean): Promis
  * threads in the caller's workspace), retrying once with `--all-scope` when omo finds no such thread there
  * (`not_found`) or finds it outside that workspace (`scope_denied`), puts the delivered messages of `transcript` back
  * into the window (`withDeliveries`; a missing or unreadable transcript only leaves them out), and sanitizes it
- * (`sanitizeConversation`, marking the calls in `failed`). Throws an error saying why on a missing binary, a non-zero
- * exit, a timeout, unparsable output, or an omo error.
+ * (`sanitizeConversation`, marking the calls in `failed` and giving the running ones their `progress`). Throws an
+ * error saying why on a missing binary, a non-zero exit, a timeout, unparsable output, or an omo error.
  */
 export const omoThreadRead = async (run: Runner, input: OmoReadInput): Promise<LaneConversation> => {
   let read = await once(run, input, false);
@@ -325,6 +329,6 @@ export const omoThreadRead = async (run: Runner, input: OmoReadInput): Promise<L
   return sanitizeConversation(
     transcript === undefined ? items : withDeliveries(items, transcript), read.answer.truncated === true,
     typeof read.answer.state === "string" ? read.answer.state : null, input.failed,
-    input.titles === true ? { cwd: input.cwd } : undefined,
+    input.titles === true ? { cwd: input.cwd } : undefined, input.progress,
   );
 };

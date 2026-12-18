@@ -143,6 +143,18 @@ test("a tool entry carries a one-line title from its call's descriptive argument
   expect(JSON.stringify(plain)).not.toContain("title");
 });
 
+test("only a tool entry still waiting for its output carries its call's progress", () => {
+  const progress = new Map([["call-done", "half"], ["call-running", "so far"]]);
+  const items = [assistant(call("bash", "call-done"), call("bash", "call-running"), call("read", "call-quiet")), tool("all")];
+  const result = sanitizeConversation(items, false, null, new Set(), undefined, progress);
+  expect(result.entries.map((e) => e.kind === "tool" ? [e.output, e.progress] : e.kind)).toEqual([
+    ["all", undefined], [null, "so far"], [null, undefined],
+  ]);
+  expect(result.entries[0]).not.toHaveProperty("progress");
+  const plain = sanitizeConversation(items, false, null);
+  expect(JSON.stringify(plain)).not.toContain("progress");
+});
+
 test("long text and outputs are cut and marked truncated, and only the newest entries are kept", () => {
   const long = sanitizeConversation([user("u".repeat(LANE_CONVERSATION_TEXT_MAX + 1)), assistant(call("bash")), tool("o".repeat(LANE_CONVERSATION_OUTPUT_MAX + 5))], false, null);
   expect(long.entries.map((e) => [e.kind, e.kind === "tool" ? e.output?.length : e.text.length, e.truncated])).toEqual([
@@ -297,7 +309,9 @@ test("q.lane.conversation reads the lane's own omo session in its cwd, and says 
   expect(omoCalls).toHaveLength(1);
 
   const ready = Promise.withResolvers<void>();
-  const changed = Promise.withResolvers<{ version: number; live: string; failed: ReadonlySet<string> }>();
+  const changed = Promise.withResolvers<{
+    version: number; live: string; failed: ReadonlySet<string>; progress: ReadonlyMap<string, string>;
+  }>();
   const omoWatch = { wait: (session: string, after?: number, ms?: number) => {
     // The first read (after 0) holds only briefly; the watch keeps subscribing for the next read.
     expect([session, after, ms]).toEqual([SESSION, 0, LANE_CONVERSATION_FIRST_READ_HOLD_MS]);
@@ -307,7 +321,7 @@ test("q.lane.conversation reads the lane's own omo session in its cwd, and says 
   const held = queryLaneConversation({ ...deps, omoWatch }, { key: "lane-a", after: 0 });
   await ready.promise;
   expect(omoCalls).toHaveLength(1);
-  changed.resolve({ version: 1, live: "starting", failed: new Set(["call-x"]) });
+  changed.resolve({ version: 1, live: "starting", failed: new Set(["call-x"]), progress: new Map([["call-x", "partial"]]) });
   const answer = await held;
   expect(answer).toMatchObject({ version: 1, live: "starting", entries: [{ text: "brief" }, { text: "on it" }] });
   expect(Object.keys(answer).sort()).toEqual(["entries", "live", "more", "state", "version"]);
@@ -325,7 +339,7 @@ test("q.lane.conversation reads the lane's own omo session in its cwd, and says 
 
   // Only a supervisor that asks for tool statuses gets the failed mark; neither answer carries the call ids.
   items = [assistant(call("bash", "call-bash")), tool("boom")];
-  const watching = { wait: async () => ({ version: 3, failed: new Set(["call-bash"]) }) };
+  const watching = { wait: async () => ({ version: 3, failed: new Set(["call-bash"]), progress: new Map<string, string>() }) };
   const asked = await queryLaneConversation({ ...deps, omoWatch: watching }, { key: "lane-a", after: 2, toolStatus: true });
   expect(asked).toEqual({ entries: [{ kind: "tool", id: expect.any(String), name: "bash", output: "boom", failed: true }], more: false, state: "idle", version: 3 });
   const quiet = await queryLaneConversation({ ...deps, omoWatch: watching }, { key: "lane-a", after: 2 });
@@ -348,6 +362,14 @@ test("q.lane.conversation reads the lane's own omo session in its cwd, and says 
   const delivered = await queryLaneConversation({ ...deps, readSession }, { key: "lane-a" });
   expect(said(delivered)).toEqual(["user:brief", "user:how is it going", "assistant:on it"]);
   expect(sessionReads).toEqual([["/nonexistent-sessions/--repo--", SESSION]]);
+
+  // And only one that asks for progress gets a running call's output so far.
+  items = [assistant(call("bash", "call-bash"))];
+  const running = { wait: async () => ({ version: 4, failed: new Set<string>(), progress: new Map([["call-bash", "building"]]) }) };
+  const progressing = await queryLaneConversation({ ...deps, omoWatch: running }, { key: "lane-a", after: 3, toolProgress: true });
+  expect(progressing.entries).toEqual([{ kind: "tool", id: expect.any(String), name: "bash", output: null, progress: "building" }]);
+  const unprogressed = await queryLaneConversation({ ...deps, omoWatch: running }, { key: "lane-a", after: 3 });
+  expect(unprogressed.entries[0]).not.toHaveProperty("progress");
 });
 
 test("q.lane.conversation reads a closed lane's newest non-empty session file at once, in its cwd or else at home", async () => {

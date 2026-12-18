@@ -120,7 +120,7 @@ export const ATTEMPT_TYPES: ReadonlySet<DurableCommandType> = new Set(["lane.sta
 export type RunnerCallsDeps = {
   readonly accept: Pick<RunnerAccept, "command" | "control" | "connected"> & Partial<Pick<RunnerAccept,
     "status" | "laneAnswerSupported" | "laneConversationSupported" | "laneConversationStreamSupported" | "laneConversationToolStatusSupported"
-    | "laneConversationToolTitleSupported">>;
+    | "laneConversationToolTitleSupported" | "laneConversationToolProgressSupported">>;
   readonly attempts?: AttemptLog;
   /** The proto the label said hello with (hub row), undefined when unknown. */
   readonly proto: (label: string) => number | undefined;
@@ -185,6 +185,11 @@ export class RunnerCalls implements RunnerCall {
   /** Whether the label's live connection announced `lane-conversation-tool-title-v1` (`RunnerAccept`'s check). */
   laneConversationToolTitleSupported(label: string): boolean {
     return this.deps.accept.laneConversationToolTitleSupported?.(label) ?? false;
+  }
+
+  /** Whether the label's live connection announced `lane-conversation-tool-progress-v1` (`RunnerAccept`'s check). */
+  laneConversationToolProgressSupported(label: string): boolean {
+    return this.deps.accept.laneConversationToolProgressSupported?.(label) ?? false;
   }
 
   private gate(label: string, type: DurableCommandType | QueryType): void {
@@ -253,8 +258,8 @@ export class RunnerCalls implements RunnerCall {
       throw new RunnerUnavailable(label, "outdated", "q.lane.conversation needs a runner that announces lane-conversation-v1");
     }
     // A conversation cursor goes only to a connection that announced the stream now, and only then waits for a held
-    // answer; an older runner reads at once without it. The asks for tool statuses and titles go only to a connection
-    // that announced them, as an older runner's schema refuses the fields.
+    // answer; an older runner reads at once without it. The asks for tool statuses, titles and progress go only to a
+    // connection that announced them, as an older runner's schema refuses the fields.
     let held = false;
     let sending: object = body;
     if (type === "q.lane.conversation" && "after" in body) {
@@ -270,6 +275,10 @@ export class RunnerCalls implements RunnerCall {
     }
     if (type === "q.lane.conversation" && "toolTitle" in sending && !this.laneConversationToolTitleSupported(label)) {
       const { toolTitle: _toolTitle, ...rest } = sending;
+      sending = rest;
+    }
+    if (type === "q.lane.conversation" && "toolProgress" in sending && !this.laneConversationToolProgressSupported(label)) {
+      const { toolProgress: _toolProgress, ...rest } = sending;
       sending = rest;
     }
     this.n += 1;

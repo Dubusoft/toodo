@@ -45,6 +45,10 @@ export const LANE_CONVERSATION_MAX_ENTRIES = 200;
  *   `failed` marks a result the tool reported as an error. Only a runner that watched the session live when the call
  *   ended knows it, and it sends it only to a supervisor that asked (`toolStatus`), so a call without it may still have
  *   failed.
+ *   `progress` is the output a call without a result has written so far, its newest LANE_CONVERSATION_OUTPUT_MAX
+ *   characters, as the tool streams it (a command's output as it runs). Only a runner that watches the session live
+ *   while the call runs sees it, and it sends it only to a supervisor that asked (`toolProgress`); it is gone once the
+ *   call's `output` came.
  */
 export type LaneConversationEntry =
   | { readonly kind: "user"; readonly id: string; readonly text: string; readonly truncated?: true }
@@ -55,6 +59,7 @@ export type LaneConversationEntry =
       readonly name: string;
       readonly title?: string;
       readonly output: string | null;
+      readonly progress?: string;
       readonly truncated?: true;
       readonly failed?: true;
     };

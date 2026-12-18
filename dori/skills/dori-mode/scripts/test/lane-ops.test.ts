@@ -5,7 +5,9 @@ import { type CallOptions, type CallResult, type RunnerCall, RunnerUnavailable }
 import type { JsonValue } from "../src/runner/protocol.ts";
 import { LOCAL_RUNNER } from "../src/runner/serve.ts";
 import { fakeLaneOps, newWorld, sent, WT } from "./fakes.ts";
-import { LANE_CONVERSATION_TEXT_MAX, LANE_CONVERSATION_TITLE_MAX } from "../../../../../src/lib/lane-conversation.ts";
+import {
+  LANE_CONVERSATION_OUTPUT_MAX, LANE_CONVERSATION_TEXT_MAX, LANE_CONVERSATION_TITLE_MAX,
+} from "../../../../../src/lib/lane-conversation.ts";
 
 type Invocation =
   | { readonly fn: "call"; readonly label: string; readonly type: string; readonly body: unknown; readonly opts?: CallOptions }
@@ -310,11 +312,23 @@ describe("laneOps routing", () => {
       { ...CONVERSATION, entries: [{ ...entry, failed: true }] },
       { ...CONVERSATION, entries: [{ kind: "tool", id: "x", name: "bash", title: 7, output: null }] },
       { ...CONVERSATION, entries: [{ kind: "tool", id: "x", name: "bash", title: "t".repeat(LANE_CONVERSATION_TITLE_MAX + 1), output: null }] },
+      { ...CONVERSATION, entries: [{ kind: "tool", id: "x", name: "bash", output: "done", progress: "half" }] },
+      { ...CONVERSATION, entries: [{ kind: "tool", id: "x", name: "bash", output: null, progress: 7 }] },
+      { ...CONVERSATION, entries: [{ kind: "tool", id: "x", name: "bash", output: null, progress: "p".repeat(LANE_CONVERSATION_OUTPUT_MAX + 1) }] },
       { ...CONVERSATION, entries: Array.from({ length: 201 }, () => entry) },
     ]) {
       const call = recording({ queries: { "q.lane.conversation": () => value } });
       await expect(laneOps(call, clock()).conversation(remote)).rejects.toThrow("malformed q.result q.lane.conversation");
     }
+  });
+
+  test("conversation takes a running tool entry's progress of at most the longest an output may be", async () => {
+    const running = {
+      ...CONVERSATION,
+      entries: [{ kind: "tool", id: "x", name: "bash", output: null, progress: "p".repeat(LANE_CONVERSATION_OUTPUT_MAX) }],
+    };
+    const call = recording({ queries: { "q.lane.conversation": () => running } });
+    expect<unknown>(await laneOps(call, clock()).conversation(remote)).toEqual(running);
   });
 
   test("conversation takes a tool entry marked failed", async () => {
@@ -339,7 +353,7 @@ describe("laneOps routing", () => {
     const throwing = recording({ queries: { "q.lane.conversation": () => CONVERSATION }, stream: () => { throw new Error("hub closed"); } });
     await laneOps(throwing, clock()).conversation(remote, 8);
     expect([...stream.seen, ...older.seen, ...throwing.seen].map((s) => s.body)).toEqual([
-      { key: "far", after: 8, toolStatus: true, toolTitle: true }, { key: "far", toolTitle: true },
+      { key: "far", after: 8, toolStatus: true, toolTitle: true, toolProgress: true }, { key: "far", toolTitle: true },
       { key: "far", toolTitle: true }, { key: "far", toolTitle: true },
     ]);
     for (const value of [
