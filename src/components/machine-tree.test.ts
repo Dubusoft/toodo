@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { onServerHost } from "@/components/machine-state";
-import { activityLine, collapsedView, isViewed, laneLine, machineTree } from "@/components/machine-tree";
+import { activityLine, collapsedView, isViewed, laneLine, machineTree, openLaneLine } from "@/components/machine-tree";
 import { parseCollapsedMachines } from "@/lib/collapsed-machines";
 import { messagesFor } from "@/lib/i18n";
 import type { Task, TaskId, Workspace } from "@/lib/bindings";
@@ -130,6 +130,43 @@ describe("laneLine", () => {
     expect(laneLine({ progress: null, report: later }, ko)).toBe("Checks were skipped.");
     expect(laneLine({ progress: null, report: { ...later, state: { stage: "toString" } } }, ko)).toBe("Checks were skipped.");
   });
+});
+
+describe("openLaneLine", () => {
+  const progress = { kind: "progress", text: "Working", at: 1 };
+  const open = (status: SupervisorLane["status"], extra: Partial<SupervisorLane> = {}): SupervisorLane => ({
+    ...lane("a", "local", 10),
+    status,
+    report: progress,
+    ...extra,
+  });
+
+  for (const locale of ["en", "ko"] as const) {
+    const m = messagesFor(locale);
+    const at = locale === "en" ? 0 : 1;
+    const pick = <T,>(texts: readonly [T, T]): T => texts[at]!;
+
+    it(`says a lane that simply works is working, in ${locale}`, () => {
+      expect(openLaneLine(open("working"), false, m)).toBe(pick(["Working", "작업 중"]));
+    });
+
+    it(`says a working lane that waits on an answer shows its question, else that it waits, in ${locale}`, () => {
+      const asked = open("working", { question: { text: "Keep the old API?" } } as Partial<SupervisorLane>);
+      expect(openLaneLine(asked, true, m)).toBe("Keep the old API?");
+      expect(openLaneLine(open("working"), true, m)).toBe(m.app.agents.answerLine);
+    });
+
+    it(`says a paused, not-done, or claimed lane what it is, not that it works, in ${locale}`, () => {
+      expect(openLaneLine(open("paused"), false, m)).toBe(pick(["It is paused.", "잠시 멈췄습니다."]));
+      expect(openLaneLine(open("not-done"), false, m)).toBe(m.app.machines.laneStatusHint["not-done"]);
+      expect(openLaneLine(open("done-claimed"), false, m)).toBe(pick(["Completion is being checked.", "완료 확인 중입니다."]));
+    });
+
+    it(`keeps the report's line of a paused lane whose report is not a progress report, in ${locale}`, () => {
+      const blocked = open("paused", { report: { kind: "blocked", text: "Stuck", at: 1 } });
+      expect(openLaneLine(blocked, false, m)).toBe(laneLine(blocked, m.app.machines.laneReport));
+    });
+  }
 });
 
 describe("activityLine", () => {
