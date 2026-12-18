@@ -87,6 +87,8 @@ export const chat: Partial<Messages["chat"]> = {
   },
   decision: "답변 필요",
   decisionHint: ", 답변 대기 중",
+  laneDecision: "결정",
+  laneRequest: "요청",
   threadStatus: { closed: "닫힘" },
   notificationsOff: "알림 꺼짐",
   channels: "대화",
