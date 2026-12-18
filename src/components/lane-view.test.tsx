@@ -19,7 +19,6 @@ import {
 } from "@/lib/bindings";
 import { belowLg } from "@/lib/narrow";
 import type { LaneConversationEntry, LaneConversationReply, LaneSendReply } from "@/lib/lane-conversation";
-import { messagesFor } from "@/lib/i18n";
 import { useStartTask, useTaskAttachments } from "@/lib/queries";
 import type {
   SupervisorLane,
@@ -1020,7 +1019,7 @@ describe("LaneView takeover of an autopilot lane", () => {
   });
 });
 
-/** A server whose Dori writes to its owner in `language`; an empty one leaves Dori's language unset. */
+/** A server whose Dori writes to its owner in `language`. */
 const doriConfig = (language: string): DoriConfigView => ({
   path: "/home/a/.dori/config.json",
   present: true,
@@ -1029,28 +1028,17 @@ const doriConfig = (language: string): DoriConfigView => ({
 });
 
 describe("LaneView language", () => {
-  const statusBadge = () => document.querySelector("[data-lane-status='working']");
-
-  it("shows its strings in Dori's language, though the App language is English", async () => {
-    vi.mocked(fetchDoriConfig).mockResolvedValue(doriConfig(" korean "));
+  it("follows the App language, though Dori's language is Korean", async () => {
+    vi.mocked(fetchDoriConfig).mockResolvedValue(doriConfig("Korean"));
     serveStart().publish(snapshot());
     render(
       <ul>
         <LoneLane laneKey="ap-7-1" />
       </ul>,
     );
-    await vi.waitFor(() => expect(statusBadge()).toHaveTextContent(messagesFor("ko").app.machines.laneStatus.working));
-  });
-
-  it("keeps the App language while Dori's language is unset", async () => {
-    vi.mocked(fetchDoriConfig).mockResolvedValue(doriConfig(""));
-    serveStart().publish(snapshot());
-    render(
-      <ul>
-        <LoneLane laneKey="ap-7-1" />
-      </ul>,
+    await vi.waitFor(() =>
+      expect(document.querySelector("[data-lane-status='working']")).toHaveTextContent(en.app.machines.laneStatus.working),
     );
-    await vi.waitFor(() => expect(statusBadge()).toHaveTextContent(en.app.machines.laneStatus.working));
   });
 });
 

@@ -1,14 +1,14 @@
 // The web app's UI language. The App language setting, kept on the server for every device,
 // picks it; until it is set the screens follow the browser's language: Korean for a Korean
-// browser, English for any other. Dori's language (`ownerLanguage`) decides only the lane view
-// (`DoriLanguage`) and nothing else. The catalogs live in `src/locales/<locale>/`, one module per
-// area; a key the Korean catalog lacks shows its English text.
+// browser, English for any other. Dori's language (`ownerLanguage`) never decides it. The
+// catalogs live in `src/locales/<locale>/`, one module per area; a key the Korean catalog lacks
+// shows its English text.
 import { createContext, Fragment, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { en, type Messages } from "@/locales/en";
 import { ko } from "@/locales/ko";
 import { commands, type AppLanguage } from "@/lib/bindings";
-import { DORI_LANGUAGE_KEY, DORI_TIME_ZONE_KEY } from "@/lib/dori-config";
+import { DORI_TIME_ZONE_KEY } from "@/lib/dori-config";
 import { unwrap } from "@/lib/queries/command";
 import { doriConfigKey } from "@/lib/queries/keys";
 import { setDisplayTimeZone } from "@/lib/timeline";
@@ -124,28 +124,6 @@ export function useI18n(): { locale: Locale; m: Messages } {
 
 export function useMessages(): Messages {
   return useContext(I18nContext).messages;
-}
-
-/** The locale Dori's language names (`Korean`, `English`, trimmed, any case); null for anything else. */
-function doriLocale(language: string | undefined): Locale | null {
-  const name = language?.trim().toLowerCase();
-  return name === "korean" ? "ko" : name === "english" ? "en" : null;
-}
-
-/**
- * Shows its children in Dori's language (`ownerLanguage`), which the lane view uses: Dori and its lanes write in
- * it, so the lane's screens read the same. While Dori's language is unset, unknown, still loading, or unreadable,
- * the children keep the App language.
- */
-export function DoriLanguage({ children }: { children: ReactNode }) {
-  const outer = useContext(I18nContext);
-  const config = useQuery({ queryKey: doriConfigKey, queryFn: fetchDoriConfig, retry: false, staleTime: Infinity });
-  const locale = doriLocale(config.data?.entries.find((entry) => entry.key === DORI_LANGUAGE_KEY)?.value);
-  const value = useMemo<I18n>(
-    () => (locale === null ? outer : { ...outer, locale, messages: messagesFor(locale) }),
-    [outer, locale],
-  );
-  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }
 
 /** The query of Dori's secrets, which the Settings page lists and changes. */
