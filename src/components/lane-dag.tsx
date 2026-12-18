@@ -20,7 +20,7 @@ import {
 import { Badge } from "@astryxdesign/core/Badge";
 import { ButtonGroup } from "@astryxdesign/core/ButtonGroup";
 import {
-  BaseEdge, Handle, MarkerType, Position, ReactFlow, useReactFlow, useStore, useStoreApi,
+  BaseEdge, Handle, Position, ReactFlow, useReactFlow, useStore, useStoreApi,
   type Edge, type EdgeProps, type Node, type NodeProps, type XYPosition,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
@@ -152,15 +152,12 @@ const stepHandles = (height: number) => [
 ];
 const pointHandle = { width: 0, height: 0, minWidth: 0, minHeight: 0, border: 0 };
 
-/** Both arrowheads stay the same size, independent of the stroke, and span about 11 pixels at zoom 1. */
-const arrow = { type: MarkerType.ArrowClosed, markerUnits: "userSpaceOnUse", width: 25, height: 25 };
 const edgeStyle = { strokeWidth: 2 };
 /**
  * The edges out of a running or completed step stand out, as the timeline's chain of a selected task does: the
  * ones out of a running step are dashed, and move unless the user asks for less motion, and the ones out of a
  * completed step are solid. The dash is spelled out, as React Flow's own is drawn only while an edge moves.
  */
-const activeArrow = { ...arrow, color: "var(--foreground)" };
 const runningEdgeStyle = { stroke: "var(--foreground)", strokeWidth: 2.5, strokeDasharray: 5 };
 const doneEdgeStyle = { stroke: "var(--foreground)", strokeWidth: 2 };
 /**
@@ -974,7 +971,6 @@ function routeEdges(
       source: source.node.id,
       target: target.node.id,
       animated: running && !still,
-      markerEnd: running || done ? activeArrow : arrow,
       style: running ? runningEdgeStyle : done ? doneEdgeStyle : edgeStyle,
       data: { start, end, legs },
     };
@@ -985,9 +981,9 @@ function routeEdges(
  * Draws a routed edge: a move to its start, then for each leg a straight line to where the leg starts and one cubic
  * curve with both control points at the leg's channel, then a straight line to its end. A line is left out where the
  * path is already at its point, so an edge between adjacent columns is a single curve. Each curve leaves and meets
- * the card edges level, so the edge enters its target horizontally, under its arrowhead.
+ * the card edges level, so the edge enters its target horizontally.
  */
-function DependencyEdge({ id, data, markerEnd, style }: EdgeProps<RoutedEdge>) {
+function DependencyEdge({ id, data, style }: EdgeProps<RoutedEdge>) {
   if (data === undefined) return null;
   const { start, end, legs } = data;
   const path = [`M ${start.x},${start.y}`];
@@ -1001,7 +997,7 @@ function DependencyEdge({ id, data, markerEnd, style }: EdgeProps<RoutedEdge>) {
     here = to;
   }
   lineTo(end);
-  return <BaseEdge id={id} path={path.join(" ")} markerEnd={markerEnd} style={style} />;
+  return <BaseEdge id={id} path={path.join(" ")} style={style} />;
 }
 
 /**
@@ -1749,8 +1745,6 @@ function LaneGraph({ layout, fill }: { layout: GraphLayout; fill: boolean }) {
                 edges={layout.edges}
                 nodeTypes={nodeTypes}
                 edgeTypes={edgeTypes}
-                // Arrowheads take the line color (`--xy-edge-stroke`) instead of a fixed light gray.
-                defaultMarkerColor={null}
                 width={width}
                 height={viewHeight}
                 fitView

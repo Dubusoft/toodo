@@ -417,12 +417,16 @@ describe("LaneDag", () => {
     expect(running.querySelector("path")).toHaveStyle({ stroke: "var(--foreground)", strokeDasharray: "5" });
   });
 
-  it("joins each step to the steps that depend on it, and draws one thin arrow at each boundary between two waves of a run, none between runs", () => {
+  it("joins dependent steps with edges that have no arrowheads or arrows between waves", () => {
     render(<LaneDag dag={{ at: Date.now(), runs: [probe, releasing] }} />);
 
     // An edge leads into each step from each step it depends on, across waves, within its run alone; the edges out of a
     // running step move.
     const edges = Array.from(document.querySelectorAll<SVGGElement>(".react-flow__edge"));
+    for (const path of document.querySelectorAll(".react-flow__edge path")) {
+      expect(path).not.toHaveAttribute("marker-end");
+    }
+    expect(document.querySelectorAll("marker")).toHaveLength(0);
     expect(edges.map((edge) => [edge.dataset.id, edge.classList.contains("animated")])).toEqual([
       ["0:a->b", false],
       ["1:scan->build-a", false],
