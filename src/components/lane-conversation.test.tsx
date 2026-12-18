@@ -290,8 +290,9 @@ const decisionCard = report(2, "Which store should the cache use?", 40, {
 });
 
 /**
- * Serves task 7's thread, holding `messages`, as the server does: it stores a message posted there and records a choice
- * on one. The page's report of the chat it shows is taken, and every other request is left to the fetch stubbed before.
+ * Serves task 7's thread, holding `messages`, as the server does: it stores a message posted there, and a choice on one
+ * as the owner's message that holds the option's label and answers the card. The page's report of the chat it shows is
+ * taken, and every other request is left to the fetch stubbed before.
  * Returns the commands the conversation sent, by name with their arguments.
  */
 function serveThread(messages: ChatMessage[]): { name: string; args: Record<string, unknown> }[] {
@@ -316,9 +317,20 @@ function serveThread(messages: ChatMessage[]): { name: string; args: Record<stri
         return Response.json(posted);
       }
       if (name === "choose_chat_action") {
-        const choice = { key: String(args.key), at: BASE + 45, choiceId: 99 };
-        stored = stored.map((message) => (message.id === args.messageId ? { ...message, chosen: choice, choices: [choice] } : message));
-        return Response.json(stored.find((message) => message.id === args.messageId));
+        const key = String(args.key);
+        const offered = stored.find((message) => message.id === args.messageId)!;
+        const label = offered.actions.find((action) => action.key === key)?.label ?? key;
+        const answer = chatMessage(100 + stored.length, "user", label, {
+          threadId: THREAD,
+          at: BASE + 45,
+          choiceOf: { messageId: offered.id, key },
+        });
+        const choice = { key, at: answer.at, choiceId: answer.id };
+        stored = [
+          ...stored.map((message) => (message === offered ? { ...message, chosen: choice, choices: [choice] } : message)),
+          answer,
+        ];
+        return Response.json(answer);
       }
       return Response.json(null);
     }),
@@ -1238,6 +1250,8 @@ describe("LaneConversation with the task's thread", () => {
     renderConversation({ thread: taskThread({ awaitingAt: BASE + 40, awaitingQuestion: "Which path?" }) });
     const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
     const choices = await within(conversation).findByRole("group", { name: en.chat.choices });
+    // The card says what it asks for, as the prompt a lane waits on does.
+    expect(within(conversation).getByText(en.chat.laneDecision)).toBeVisible();
     fireEvent.click(within(choices).getByRole("button", { name: "Split view" }));
     await waitFor(() =>
       expect(sent).toContainEqual({
@@ -1248,9 +1262,12 @@ describe("LaneConversation with the task's thread", () => {
     await waitFor(() =>
       expect(within(choices).getByRole("button", { name: "Split view" })).toHaveAttribute("aria-pressed", "true"),
     );
-    // The decision stays where it was, between the entries it came between.
+    // The owner's choice follows the card as a line that names it.
+    const chose = en.chat.chose.replace("{choice}", "Split view");
+    expect(await within(conversation).findByText((_, element) => element?.textContent === chose)).toBeVisible();
+    // The decision stays where it was, between the entries it came between, with the choice right under it.
     expect(conversation).toHaveTextContent(
-      /Add the Conversation tab\..*Which path should the view take\?.*Split view.*Reading lane-view\.tsx first\./,
+      /Add the Conversation tab\..*Which path should the view take\?.*Chose Split view.*Reading lane-view\.tsx first\./,
     );
   });
 
@@ -1311,6 +1328,8 @@ describe("LaneConversation with the task's thread", () => {
     ]);
     renderConversation({ thread: taskThread() });
     expect(await screen.findByText("Destination")).toBeVisible();
+    // The card says what it asks for, as the prompt a lane waits on does.
+    expect(screen.getByText(en.chat.laneRequest)).toBeVisible();
     expect(screen.getByText("Stay here")).toBeVisible();
     expect(screen.queryByText("Other answer")).toBeNull();
     expect(sent.map((call) => call.name)).not.toContain("mark_chat_read");

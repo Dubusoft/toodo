@@ -86,6 +86,10 @@ export const chat = {
   },
   decision: "Decision",
   decisionHint: ", waiting on your answer",
+  /** The line over a decision card of a task's thread in a lane's conversation. */
+  laneDecision: "Decision",
+  /** The line over a request card of a task's thread in a lane's conversation, which asks with a form. */
+  laneRequest: "Request",
   threadStatus: { closed: "Closed" },
   notificationsOff: "Notifications off",
   channels: "Channels",

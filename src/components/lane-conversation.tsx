@@ -1573,9 +1573,12 @@ type OpenLane = {
  * follow, and again only on Retry, which shows under why a read failed, said muted rather than as an alert. Nothing in
  * it works any more (a call without a result got none, and no line says that the session works or its agent thinks),
  * and it has no composer. From the task's thread it shows only decisions, requests and their answers in time order
- * (`interleave`). Cards take answers in place, and while the lane is open, a decision that still takes answers takes
- * one in the owner's own words under its card too (`DecisionAnswer`). Reports, follow-ups and links to messages open
- * in `TaskThread` instead.
+ * (`interleave`), in the lane's tone rather than the chat's (`inLane`): a card's text runs across the column as its
+ * agent's does, under a line that names it a decision or a request, with its choices quiet until one is chosen; a
+ * choice shows as one muted line, as a tool call does, and another answer in the muted bubble of the owner's messages.
+ * Cards take answers in place, and while the lane is open, a decision that still takes answers takes one in the
+ * owner's own words under its card too (`DecisionAnswer`). Reports, follow-ups and links to messages open in
+ * `TaskThread` instead.
  */
 export function LaneConversation(props: { laneKey: string; thread?: ChatThread } & (OpenLane | { closed: true })) {
   const { laneKey, thread } = props;
@@ -1731,9 +1734,9 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
 
   // A closed lane's conversation only looks back: that it could not be read is no alarm.
   const alarming = !closed && problem !== null && !unsupported;
-  // One row of the list: a thread's card with the owner's answers to it as the chat shows them, an entry of the lane's
-  // session, or a run of calls of one tool, keyed by its first call so that it stays folded or unfolded as further calls
-  // join it.
+  // One row of the list: a thread's card with the owner's answers to it, drawn in the lane's tone (`inLane`), an entry
+  // of the lane's session, or a run of calls of one tool, keyed by its first call so that it stays folded or unfolded
+  // as further calls join it.
   const renderRow = (row: Row) => {
     if (row.kind === "group") {
       return <ToolGroup key={row.members[0].entry.id} members={row.members} awaited={awaited} />;
@@ -1745,7 +1748,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
       return (
         <Fragment key={`message:${card.id}`}>
           {[card, ...answers].map((message) => (
-            <ConversationMessage key={message.id} message={message} agent={null} highlighted={false} />
+            <ConversationMessage key={message.id} message={message} agent={null} highlighted={false} inLane />
           ))}
           {decision !== null && place !== null && <DecisionAnswer decision={decision} place={place} />}
         </Fragment>
