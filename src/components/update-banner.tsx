@@ -1,9 +1,10 @@
 import { useLayoutEffect, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import { RefreshCw } from "lucide-react";
 import { readyAppUpdateKey, useReadyAppUpdate } from "@/components/app-version";
 import { Button } from "@/components/button";
-import { useMessages } from "@/lib/i18n";
+import { useI18n, useMessages } from "@/lib/i18n";
 import { tonePanel } from "@/lib/status-styles";
 import { cn } from "@/lib/utils";
 import { platform, type AppUpdate } from "@/platform";
@@ -176,6 +177,7 @@ function UpdateOffer({
   inline: boolean;
   children: ReactNode;
 }) {
+  const { locale, m } = useI18n();
   return (
     <div
       role="status"
@@ -192,7 +194,10 @@ function UpdateOffer({
         <p className="font-medium">{title}</p>
         <p className="text-xs">{description}</p>
       </div>
-      <div className="flex gap-1 max-md:gap-2">{children}</div>
+      {/* A reload or restart under way is announced in the app's language, not the Astryx default. */}
+      <InternationalizationProvider locale={locale} overrides={{ [locale]: { "@astryx.button.loading": m.common.loading, "@astryx.spinner.loading": m.common.loading } }}>
+        <div className="flex gap-1 max-md:gap-2">{children}</div>
+      </InternationalizationProvider>
     </div>
   );
 }
