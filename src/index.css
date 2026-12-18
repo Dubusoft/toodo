@@ -69,7 +69,7 @@
 @custom-variant details-front (&:where([data-front-panel="details"] *));
 @custom-variant lane-view-open (&:where(body:has([data-lane-panel="view"]) *));
 /*
- * A lane's panel shows (a task's Work tab in the details, or a finished lane on the Agents page). On a phone it
+ * A lane's panel shows (a task's Work tab in the details). On a phone it
  * fills the screen and the lane's composer sits at its bottom, so the floating chat and sticky-note buttons give
  * way to it.
  */
