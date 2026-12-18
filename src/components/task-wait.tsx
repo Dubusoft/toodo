@@ -106,8 +106,16 @@ export function WaitForm({ task, onDone }: { task: Task; onDone: () => void }) {
           icon={<AlarmClock />}
           label={waitTask.isPending ? m.details.actions.saving : task.wait === null ? m.details.wait.submit : m.details.wait.change}
           isDisabled={waitTask.isPending || !valid}
+          className="max-md:min-h-11"
         />
-        <Button type="button" size="sm" variant="ghost" label={m.details.actions.back} onClick={onDone} />
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          label={m.details.actions.back}
+          onClick={onDone}
+          className="max-md:min-h-11"
+        />
       </div>
       {waitTask.isError && (
         <p role="alert" className="text-xs text-destructive">

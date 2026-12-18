@@ -379,8 +379,9 @@ export function TaskList({
   // further down, where older finished tasks load, except that ready tasks alone come in the order
   // of what finishing them frees, counted over every workspace, since a task waiting on one may be
   // in another, and finished tasks alone come by when each was completed, the latest first. Done
-  // tasks are folded away until asked for, or while a search or filter is narrowing the list.
-  const doneListed = doneShown ?? isFilterActive(activeFilter);
+  // tasks are folded away until asked for, or while a search or filter is narrowing the list. A list of finished
+  // tasks alone never folds them, since folding would leave it blank.
+  const doneListed = byCompletion || (doneShown ?? isFilterActive(activeFilter));
   const readyOnly = taskFilter.statuses.length === 1 && taskFilter.statuses[0] === "ready";
   const ordered = readyOnly
     ? unblocksOrder(filtered ?? [], graph.tasks)
@@ -425,20 +426,34 @@ export function TaskList({
 
       {workspace && onDraftChange && <NewTaskForm workspace={workspace} draft={draft} onChange={onDraftChange} />}
 
-      {/* Stays mounted so screen readers hear loading start and finish, and how many tasks a search leaves. */}
-      <p role="status" className={cn("text-sm text-muted-foreground", !allTasks.isPending && "sr-only")}>
-        {allTasks.isPending
-          ? m.tasks.loadingTasks
-          : tasks && filtered
-            ? m.tasks.shownTasks(filtered.length + (numbered ? 1 : 0), tasks.length)
-            : ""}
-      </p>
+      {/* Stays mounted so screen readers hear loading start and finish, and how many tasks a search leaves. While
+          the first page loads, a spinner accompanies the text, as it does for older pages. */}
+      <div className={cn("flex items-start gap-2", !allTasks.isPending && "sr-only")}>
+        {allTasks.isPending && <Spinner aria-hidden className="shrink-0" />}
+        <p role="status" className="text-sm text-muted-foreground">
+          {allTasks.isPending
+            ? m.tasks.loadingTasks
+            : tasks && filtered
+              ? m.tasks.shownTasks(filtered.length + (numbered ? 1 : 0), tasks.length)
+              : ""}
+        </p>
+      </div>
+      {/* The timeline's outline stands in from the start, so nothing moves when the tasks and the chart arrive. */}
+      {allTasks.isPending && showTimeline && <TimelineSkeleton />}
       {allTasks.isError && (
         <div className="flex flex-wrap items-center gap-2">
-          <p role="alert" className="text-sm text-destructive">
+          <p role="alert" className="break-words-keep text-sm text-destructive">
             {m.tasks.loadTasksError(errorMessage(allTasks.error, m))}
           </p>
-          <Button size="sm" variant="secondary" label={m.app.retryNow} onClick={() => void allTasks.refetch()} />
+          {/* It spins while the list is asked for again, also when the cached list stays shown meanwhile. */}
+          <Button
+            size="sm"
+            variant="secondary"
+            className="max-md:min-h-11"
+            label={m.app.retryNow}
+            isLoading={allTasks.isFetching}
+            onClick={() => void allTasks.refetch()}
+          />
         </div>
       )}
       {tasks?.length === 0 && (
@@ -513,7 +528,7 @@ export function TaskList({
           {/* An open details sheet keeps its view mounted when completing the shown task leaves no match. */}
           {filtered.length === 0 && numbered === undefined && !detailsOpen ? (
             <EmptyState
-              icon={<Search />}
+              icon={search.searching ? <Spinner aria-hidden /> : <Search />}
               title={search.searching ? m.tasks.searchingOlder : m.tasks.noMatches}
               hint={search.searching ? undefined : m.tasks.noMatchesHint}
             />
@@ -542,24 +557,28 @@ export function TaskList({
                       doriConnected={doriConnected}
                       showWorkspace={workspace === null || numbered.workspaceId !== workspace.id}
                       onShowDetails={showDetails}
+                      selected={numbered.id === detailId}
                     />
                   </ul>
                 </section>
               )}
               {doneCount > 0 && (
                 <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="flex items-center gap-1.5 text-sm font-medium text-muted-foreground">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      label={m.tasks.doneCount(doneCount)}
-                      icon={<ChevronDown aria-hidden className={cn("transition-transform", !doneListed && "-rotate-90")} />}
-                      aria-expanded={doneListed}
-                      onClick={() => setDoneShown(!doneListed)}
-                    >
-                      {fill(m.tasks.doneCountStyled, { count: <span className="tabular-nums font-normal">{doneCount}</span> })}
-                    </Button>
-                  </h3>
+                  {/* A list of finished tasks alone has nothing to fold, so it keeps only the delete action. */}
+                  {!byCompletion && (
+                    <h3 className="flex items-center gap-1.5 text-sm font-medium text-muted-foreground">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        label={m.tasks.doneCount(doneCount)}
+                        icon={<ChevronDown aria-hidden className={cn("transition-transform", !doneListed && "-rotate-90")} />}
+                        aria-expanded={doneListed}
+                        onClick={() => setDoneShown(!doneListed)}
+                      >
+                        {fill(m.tasks.doneCountStyled, { count: <span className="tabular-nums font-normal">{doneCount}</span> })}
+                      </Button>
+                    </h3>
+                  )}
                   {/* Deleting acts on every done task of a workspace, so only a workspace's own list offers it. */}
                   {workspace && <DeleteDoneTasks workspace={workspace} />}
                 </div>
@@ -578,6 +597,7 @@ export function TaskList({
                       doriConnected={doriConnected}
                       showWorkspace={workspace === null}
                       onShowDetails={showDetails}
+                      selected={task.id === detailId}
                     />
                   ))}
                 </ul>
@@ -913,17 +933,20 @@ function DeleteDoneTasks({ workspace }: { workspace: Workspace }) {
                 ? m.tasks.countingDone
                 : m.tasks.deleteDoneDescription(counted)}
             </span>
-            <Button
-              changesData
-              size="sm"
-              variant="destructive"
-              label={deleteDone.isPending ? m.tasks.deleting : m.tasks.confirmDelete}
-              icon={<Trash2 />}
-              isDisabled={deleteDone.isPending || counted === undefined || count.isFetching}
-              onClick={() => deleteDone.mutate(workspace.id, { onSuccess: stopConfirming })}
-            />
-            {/* Focus lands on Back, so pressing Enter or Space again cannot delete. */}
-            <Button size="sm" variant="ghost" label={m.tasks.back} autoFocus onClick={stopConfirming} />
+            {/* The two buttons wrap as one unit, so Confirm never stays beside the text while Back drops. */}
+            <div className="flex shrink-0 items-center gap-1 max-md:gap-2">
+              <Button
+                changesData
+                size="sm"
+                variant="destructive"
+                label={deleteDone.isPending ? m.tasks.deleting : m.tasks.confirmDelete}
+                icon={<Trash2 />}
+                isDisabled={deleteDone.isPending || counted === undefined || count.isFetching}
+                onClick={() => deleteDone.mutate(workspace.id, { onSuccess: stopConfirming })}
+              />
+              {/* Focus lands on Back, so pressing Enter or Space again cannot delete. */}
+              <Button size="sm" variant="ghost" label={m.tasks.back} autoFocus onClick={stopConfirming} />
+            </div>
           </>
         ) : (
           <Button
