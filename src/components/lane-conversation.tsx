@@ -158,6 +158,30 @@ function decisionOf(message: ThreadMessage): string | null {
 }
 
 /**
+ * Dori's head of a request card, as it writes it (decision-toodo.ts, `tag` and `toodoCardText`): `[<tag> d17]`, where
+ * the tag is the Korean word for request (\uC694\uCCAD), with the request's id as for a decision.
+ */
+const REQUEST_TAG = "\uC694\uCCAD";
+const REQUEST_HEAD = new RegExp(`^\\[${REQUEST_TAG} d(\\d{1,9})\\]`);
+
+/**
+ * The request a Dori request card `message` makes, such as `d17`: an agent message with no buttons and no form (a
+ * request takes only words, so Dori gives its card none) whose first line starts with the request's head; else `null`.
+ */
+function requestOf(message: ThreadMessage): string | null {
+  if (message.author !== "agent" || message.actions.length > 0 || message.form !== null) return null;
+  const head = REQUEST_HEAD.exec(message.body.split("\n", 1)[0]);
+  return head === null ? null : decisionId(head[1]);
+}
+
+/**
+ * Whether the task's thread still waits on request `request` (`d17`): its awaiting question, which Dori writes as the
+ * request's head and the question (decision-toodo.ts, `toodoWaitLine`), starts with that request's head.
+ */
+const awaitsRequest = (thread: ChatThread | undefined, request: string) =>
+  thread?.awaitingQuestion?.startsWith(`[${REQUEST_TAG} ${request}]`) === true;
+
+/**
  * The decision the owner's chat `message` answers in their own words, and those words, as Dori reads them
  * (parseAnswerForm): a message with no attachments whose whole trimmed body is `d17: <text>`, the text trimmed and at
  * most DECISION_TEXT_MAX characters; `null` for another.
@@ -174,15 +198,17 @@ type Interaction = { readonly card: ThreadMessage; readonly answers: readonly Th
 
 /**
  * The decision and request cards across all loaded pages, oldest first, each with only the owner's answers to it: a
- * choice, a form's answers, or an answer in their own words to a decision card (`ownWordsOf`), as a copy that holds
- * those words alone, without the decision's id before them. An answer in their own words goes to the newest card of
- * its decision. An answer to a card not loaded is left out.
+ * choice, a form's answers, or an answer in their own words to a decision or request card (`ownWordsOf`), as a copy
+ * that holds those words alone, without the id before them. An answer in their own words goes to the newest card of
+ * its decision or request. An answer to a card not loaded is left out.
  */
 function interactions(messages: readonly ThreadMessage[]): Interaction[] {
-  const cards = messages.filter((m) => m.author === "agent" && (m.actions.length > 0 || m.form !== null));
+  const cards = messages.filter(
+    (m) => m.author === "agent" && (m.actions.length > 0 || m.form !== null || requestOf(m) !== null),
+  );
   const answers = new Map<number, ThreadMessage[]>(cards.map((card) => [card.id, []]));
   const byDecision = new Map(cards.flatMap((card) => {
-    const decision = decisionOf(card);
+    const decision = decisionOf(card) ?? requestOf(card);
     return decision === null ? [] : [[decision, card.id] as const];
   }));
   for (const message of messages) {
@@ -1282,13 +1308,13 @@ function laneDirTrigger(laneKey: string, m: Messages, composer: RefObject<HTMLEl
 }
 
 /**
- * Under a lane's decision card that still takes answers, a field for the owner's answer to decision `decision` (`d17`)
- * in their own words, and a button that posts it to the task's thread (`place`) as the message Dori takes for that
- * answer, `d17: <text>` (`ownWordsOf`). The text is trimmed and at most DECISION_TEXT_MAX characters, which it says;
- * nothing is sent while it is empty or too long, or while a send is under way. The field empties once the answer is
- * posted and the thread read again, which lists it as the card's pair; an answer that did not go stays in it, with why
- * under it. Sent again unchanged, it goes under the same client id, so the thread stores it once should the first try
- * have reached the server.
+ * Under a lane's decision card that still takes answers, or a request card the thread still waits on, a field for the
+ * owner's answer to decision or request `decision` (`d17`) in their own words, and a button that posts it to the
+ * task's thread (`place`) as the message Dori takes for that answer, `d17: <text>` (`ownWordsOf`). The text is
+ * trimmed and at most DECISION_TEXT_MAX characters, which it says; nothing is sent while it is empty or too long, or
+ * while a send is under way. The field empties once the answer is posted and the thread read again, which lists it as
+ * the card's pair; an answer that did not go stays in it, with why under it. Sent again unchanged, it goes under the
+ * same client id, so the thread stores it once should the first try have reached the server.
  */
 function DecisionAnswer({ decision, place }: { decision: string; place: ChatPlace }) {
   const m = useMessages();
@@ -1757,7 +1783,13 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
     }
     if (row.kind === "message") {
       const { card, answers } = row.interaction;
-      const decision = lane !== null && card.actionsClosed === null ? decisionOf(card) : null;
+      const request = requestOf(card);
+      // A decision card takes words while its actions are open; a request card, while the thread waits on that request.
+      const decision = lane === null
+        ? null
+        : request === null
+          ? card.actionsClosed === null ? decisionOf(card) : null
+          : awaitsRequest(thread, request) ? request : null;
       // The field follows the card's answers, so that it never comes between a question and its answer.
       return (
         <Fragment key={`message:${card.id}`}>
