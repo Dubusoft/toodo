@@ -561,3 +561,22 @@ dialog.exit-confirm button {
     break-inside: avoid;
   }
 }
+
+/*
+ * The chat's photo viewer (`Photos` in `chat/messages.tsx`, an Astryx Lightbox) draws its counter, Close, Previous
+ * and Next over the page, which its backdrop only dims. Astryx backs them only when zoom is on (`hasZoom`, which puts
+ * each button in a span of its own), so without it their white text and icons are lost over a light page: the sidebar
+ * on a wide screen, the chat header on a phone. They take that zoom backing here, a pill of the on-light color at 75%
+ * under on-dark text, the counter padded inline as Astryx pads it. A button's hover and press still paint over the
+ * pill (`background-image`), a disabled one keeps its half opacity, and its focus outline stays Astryx's. Unlayered,
+ * these rules win over Astryx's layered ones whatever their specificity.
+ */
+.astryx-lightbox [data-lightbox-chrome] > .astryx-button,
+.astryx-lightbox [data-lightbox-chrome] > .astryx-text {
+  border-radius: var(--radius-full);
+  background-color: color-mix(in srgb, var(--color-on-light) 75%, transparent);
+  color: var(--color-on-dark);
+}
+.astryx-lightbox [data-lightbox-chrome] > .astryx-text {
+  padding-inline: var(--spacing-2);
+}
