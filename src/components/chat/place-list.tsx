@@ -94,7 +94,12 @@ export function DecisionFlag({ className }: { className?: string }) {
 export function DecisionMark() {
   const m = useMessages();
   return (
-    <span className={cn("flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 text-xs font-semibold", decisionFill)}>
+    <span
+      className={cn(
+        "flex h-5 shrink-0 items-center gap-0.5 rounded-full px-1.5 text-(length:--text-xs) font-semibold",
+        decisionFill,
+      )}
+    >
       <DecisionFlag />
       {m.chat.decision}
       <span className="sr-only">{m.chat.decisionHint}</span>

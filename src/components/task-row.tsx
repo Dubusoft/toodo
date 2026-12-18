@@ -102,6 +102,8 @@ type TaskRowProps = TaskGraphProps & {
   readonly navigation?: SheetNavigation;
   /** Opens the named task's details, including when a manual lane starts. */
   readonly onShowDetails?: (id: TaskId) => void;
+  /** The task the details sheet shows, so its row in the list stands out beside the sheet. */
+  readonly selected?: boolean;
 };
 
 function sameTaskRow(a: TaskRowProps, b: TaskRowProps): boolean {
@@ -109,7 +111,7 @@ function sameTaskRow(a: TaskRowProps, b: TaskRowProps): boolean {
   if (
     task !== b.task || a.showWorkspace !== b.showWorkspace ||
     a.doriConnected !== b.doriConnected || a.detailed !== b.detailed ||
-    a.navigation !== b.navigation || a.onShowDetails !== b.onShowDetails
+    a.navigation !== b.navigation || a.onShowDetails !== b.onShowDetails || a.selected !== b.selected
   ) return false;
 
   if (a.context === b.context && a.tasks === b.tasks) return true;
@@ -149,6 +151,7 @@ export const TaskRow = memo(function TaskRow({
   detailed = false,
   navigation,
   onShowDetails,
+  selected = false,
 }: TaskRowProps) {
   const { m, locale } = useI18n();
   const startTask = useStartTask(task.id);
@@ -419,6 +422,7 @@ export const TaskRow = memo(function TaskRow({
   return (
     <li
       data-task-row={detailed ? undefined : task.id}
+      aria-current={selected ? "true" : undefined}
       // A row off screen stays in the page, for find in page and j and k, but the browser skips its
       // layout and paint, keeping the size it last had (a typical row's until it was on screen).
       className={cn(
@@ -426,6 +430,8 @@ export const TaskRow = memo(function TaskRow({
         detailed
           ? "gap-3 p-4"
           : "gap-1.5 px-4 py-3 [contain-intrinsic-size:auto_96px] [content-visibility:auto] max-md:gap-2",
+        // The tint follows the list's rounded corners at either end, as the sidebar marks its open workspace.
+        selected && "bg-primary/10 first:rounded-t-xl last:rounded-b-xl",
       )}
     >
       {editing ? (

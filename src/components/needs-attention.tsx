@@ -34,17 +34,11 @@ const itemButton =
 /** A row's one tooltip: the full title and question the row truncates, over the action a press does. */
 function RowHint({ title, question, hint }: { title: string; question: string | null; hint: string }) {
   return (
-    <>
-      {title}
-      <br />
-      {question !== null && (
-        <>
-          {question}
-          <br />
-        </>
-      )}
-      {hint}
-    </>
+    <span className="flex flex-col gap-1">
+      <span className="font-medium">{title}</span>
+      {question !== null && <span>{question}</span>}
+      <span className="opacity-80">{hint}</span>
+    </span>
   );
 }
 
@@ -115,7 +109,7 @@ export function NeedsAttention({
         {/* The same badge as the reasons below, so the block uses one attention colour. */}
         <Badge variant={toneBadges.attention} label={count} className="ml-auto tabular-nums" />
       </h2>
-      <div className="flex max-h-60 flex-col gap-0.5 overflow-y-auto">
+      <div className="flex max-h-60 flex-col gap-0.5 overflow-y-auto max-md:max-h-none">
         {decisions.length > 0 && (
           <ul aria-label={copy.waiting} className="flex flex-col gap-0.5">
             {decisions.map((thread) => {
