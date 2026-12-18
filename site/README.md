@@ -50,7 +50,9 @@ operator sets it up once:
    `https://toodo.dev/api/v1/github/setup`, and "Request user authorization (OAuth) during installation"
    on. Give it read-only permissions for Metadata, Pull requests, Checks, Commit statuses, Actions, and
    Issues, and subscribe it to `pull_request`, `pull_request_review`, `pull_request_review_comment`,
-   `issue_comment`, `check_run`, `check_suite`, `status`, `workflow_run`, `issues`, and `push`.
+   `issue_comment`, `check_run`, `check_suite`, `status`, `workflow_run`, and `issues`. The App leaves
+   Contents off so it never reads code; `push` requires Contents permission, and the Worker handles
+   `push` once Contents: read is granted.
 2. Set the Worker secrets with `npx --yes wrangler@4 secret put <name>`: `GITHUB_WEBHOOK_SECRET` (the
    webhook secret), `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` (the App's PEM key, PKCS#1 or PKCS#8),
    `GITHUB_CLIENT_ID`, and `GITHUB_CLIENT_SECRET` (the App's OAuth client).
