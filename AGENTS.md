@@ -320,7 +320,7 @@ Run from the repository root unless noted. Package manager is npm.
   build:web+sync` (`build:shell`, then `cap sync`); open with `npx cap open ios` or
   `npx cap open android` in `mobile/`. The UI is always the bundled `dist-web` (no
   `server.url`). Android handles App Links of `app.toodo.dev` and `dev.toodo.dev`
-  (`app/.well-known/assetlinks.json`) and provides `ToodoSecureStorage`, `ToodoPushKey`, and `BarcodeScanner`
+  (`app/.well-known/assetlinks.json`) and provides `ToodoSecureStorage`, `ToodoPushKey`, `ToodoFiles`, and `BarcodeScanner`
   as local plugins; a release build is signed from the `TOODO_ANDROID_KEYSTORE_FILE`,
   `TOODO_ANDROID_KEYSTORE_PASSWORD`, `TOODO_ANDROID_KEY_ALIAS`, and `TOODO_ANDROID_KEY_PASSWORD`
   environment. The `Android` workflow (`.github/workflows/android.yml`) builds the signed AAB from the

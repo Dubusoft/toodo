@@ -22,6 +22,7 @@
 		7A1D0E112F0A0000000C0FEE /* PushEnvelope.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1D0E102F0A0000000C0FEE /* PushEnvelope.swift */; };
 		7A1D0E122F0A0000000C0FEE /* PushEnvelope.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1D0E102F0A0000000C0FEE /* PushEnvelope.swift */; };
 		7A1D0E142F0A0000000C0FEE /* PushKeyPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1D0E132F0A0000000C0FEE /* PushKeyPlugin.swift */; };
+		7A1D0E282F0A0000000C0FEE /* FilesPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1D0E272F0A0000000C0FEE /* FilesPlugin.swift */; };
 		7A1D0E162F0A0000000C0FEE /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1D0E152F0A0000000C0FEE /* NotificationService.swift */; };
 		7A1D0E1A2F0A0000000C0FEE /* NotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 7A1D0E192F0A0000000C0FEE /* NotificationService.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
@@ -68,6 +69,7 @@
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
 		7A1D0E102F0A0000000C0FEE /* PushEnvelope.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushEnvelope.swift; sourceTree = "<group>"; };
 		7A1D0E132F0A0000000C0FEE /* PushKeyPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushKeyPlugin.swift; sourceTree = "<group>"; };
+		7A1D0E272F0A0000000C0FEE /* FilesPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesPlugin.swift; sourceTree = "<group>"; };
 		7A1D0E152F0A0000000C0FEE /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
 		7A1D0E172F0A0000000C0FEE /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		7A1D0E182F0A0000000C0FEE /* NotificationService.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = NotificationService.entitlements; sourceTree = "<group>"; };
@@ -121,6 +123,7 @@
 				7A1D0E042F0A0000000C0FEE /* SecureStoragePlugin.swift */,
 				7A1D0E062F0A0000000C0FEE /* BarcodeScannerPlugin.swift */,
 				7A1D0E132F0A0000000C0FEE /* PushKeyPlugin.swift */,
+				7A1D0E272F0A0000000C0FEE /* FilesPlugin.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
@@ -271,6 +274,7 @@
 				7A1D0E072F0A0000000C0FEE /* BarcodeScannerPlugin.swift in Sources */,
 				7A1D0E112F0A0000000C0FEE /* PushEnvelope.swift in Sources */,
 				7A1D0E142F0A0000000C0FEE /* PushKeyPlugin.swift in Sources */,
+				7A1D0E282F0A0000000C0FEE /* FilesPlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

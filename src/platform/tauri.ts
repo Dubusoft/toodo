@@ -1,7 +1,7 @@
 /** The Tauri 2 desktop shell, reached through the `__TAURI_INTERNALS__` it injects. */
 import type { RemoteAccessView } from "@/lib/remote-access";
 import { deferUnsubscribe, PlatformError, type AppUpdateStatus, type DesktopServerStatus, type Platform, type Unsubscribe } from "@/platform/types";
-import { onNetworkEvents } from "@/platform/web";
+import { downloadFile, onNetworkEvents } from "@/platform/web";
 import { closeReadChatNotifications } from "@/web/chat-notifications";
 
 type TauriInternals = NonNullable<Window["__TAURI_INTERNALS__"]>;
@@ -115,6 +115,7 @@ export function createTauriPlatform(internals: TauriInternals): Platform {
       throw new PlatformError("unsupported", "The desktop app has no native push notifications.");
     },
     openUrl: (url) => invoke(TAURI_OPEN_URL_COMMAND, { url }),
+    saveFile: downloadFile,
     scanQr: async () => null,
     setShellTexts: (texts) => invoke("shell_set_texts", { texts }),
     server: {

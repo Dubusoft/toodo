@@ -193,6 +193,15 @@ describe("tauri platform", () => {
 });
 
 describe("capacitor platform", () => {
+  it("hands a file to the shell's viewer with its name, type, and bytes in base64", async () => {
+    const ToodoFiles = { open: vi.fn(async () => {}) };
+    const capacitor = createCapacitorPlatform({ Plugins: { ToodoFiles } });
+
+    await capacitor.saveFile(new File(["%PDF-1.4\n"], "report.pdf", { type: "application/pdf" }));
+
+    expect(ToodoFiles.open).toHaveBeenCalledWith({ name: "report.pdf", type: "application/pdf", data: btoa("%PDF-1.4\n") });
+  });
+
   it("maps network status changes and removes its listener", async () => {
     let listener: (status: { connected: boolean }) => void = () => {};
     const remove = vi.fn(async () => {});

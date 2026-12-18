@@ -457,6 +457,32 @@ describe("TaskList of a workspace", () => {
     expect(screen.getByRole("complementary", { name: "Task details" })).toBeInTheDocument();
   });
 
+  it("downloads a task's PDF under its name where the browser shows no PDFs, without a blank tab", async () => {
+    // As a phone's Chrome, which would download a PDF opened in a tab under a random name.
+    Object.defineProperty(navigator, "pdfViewerEnabled", { configurable: true, value: false });
+    onTestFinished(() => void Reflect.deleteProperty(navigator, "pdfViewerEnabled"));
+    // jsdom has no object URLs.
+    URL.createObjectURL = () => `blob:${crypto.randomUUID()}`;
+    onTestFinished(() => void Reflect.deleteProperty(URL, "createObjectURL"));
+    const saved: string[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      saved.push(this.download);
+    });
+    onTestFinished(() => click.mockRestore());
+    const opened = vi.spyOn(window, "open").mockReturnValue(null);
+    onTestFinished(() => opened.mockRestore());
+    mocked.listTaskAttachments.mockResolvedValue(ok([{ id: 9, name: "report.pdf", contentType: "application/pdf", size: 397 }]));
+    vi.mocked(apiRequest).mockImplementation(async () => new Response("%PDF-1.4"));
+    renderTasks(app, [task(4, app, "Draft chapter", { status: "in_progress" })]);
+
+    const details = await openDetails("Draft chapter");
+    const files = await within(details).findByRole("list", { name: "Files of #4" });
+    fireEvent.click(within(files).getByRole("button", { name: "report.pdf" }));
+
+    await waitFor(() => expect(saved).toEqual(["report.pdf"]));
+    expect(opened).not.toHaveBeenCalled();
+  });
+
   it("deletes the done tasks of the workspace only once confirmed", async () => {
     mocked.deleteDoneTasks.mockResolvedValue(ok(2));
     renderTasks(app, [

@@ -6,5 +6,6 @@ class ToodoBridgeViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(SecureStoragePlugin())
         bridge?.registerPluginInstance(BarcodeScannerPlugin())
         bridge?.registerPluginInstance(PushKeyPlugin())
+        bridge?.registerPluginInstance(FilesPlugin())
     }
 }
