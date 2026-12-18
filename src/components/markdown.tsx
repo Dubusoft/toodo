@@ -1,7 +1,7 @@
 import { openUrl } from "@/web/opener";
 import { Square, SquareCheck } from "lucide-react";
 import type { Parent, Root, RootContent } from "mdast";
-import { memo, useContext, type ReactNode } from "react";
+import { memo, useContext, useState, type ReactNode } from "react";
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -54,6 +54,27 @@ const webImage = /^https?:/i;
 function ImageLink({ src, alt }: { src?: unknown; alt?: string }) {
   const href = typeof src === "string" ? src : undefined;
   return <Link href={href}>{alt || href}</Link>;
+}
+
+/**
+ * A document's web image. On an https page an http image is mixed content: the browser upgrades it and warns, and
+ * the image fails where the host has no https. So it is requested over https there, and if it still fails to load,
+ * it becomes a link to the original address.
+ */
+function DocumentImage({ src, alt }: { src: string; alt?: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <ImageLink src={src} alt={alt} />;
+  const shown = location.protocol === "https:" ? src.replace(/^http:/i, "https:") : src;
+  return (
+    <img
+      src={shown}
+      alt={alt ?? ""}
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+      className="inline max-w-full"
+    />
+  );
 }
 
 function Checkbox({ checked }: { checked?: boolean }) {
@@ -185,7 +206,7 @@ function remarkPathBackslashes() {
 
 // A Markdown file read on its own, under the title of the dialog that shows it: its top two heading
 // levels stand out as a document's, and its web images show, requested without the app's address
-// as the referrer. Raw HTML stays text here too.
+// as the referrer and, on an https page, over https (see `DocumentImage`). Raw HTML stays text here too.
 const documentComponents: Components = {
   ...components,
   h1: ({ children }) => (
@@ -196,7 +217,7 @@ const documentComponents: Components = {
   ),
   img: ({ src, alt }) =>
     typeof src === "string" && webImage.test(src) ? (
-      <img src={src} alt={alt ?? ""} loading="lazy" referrerPolicy="no-referrer" className="inline max-w-full" />
+      <DocumentImage src={src} alt={alt} />
     ) : (
       <ImageLink src={src} alt={alt} />
     ),
