@@ -302,46 +302,33 @@ function interleave(entries: readonly LaneConversationEntry[], interactions: rea
 
 type ToolEntry = Extract<LaneConversationEntry, { kind: "tool" }>;
 
-/**
- * A member of a run of calls of one tool (`groupCalls`), at `index` among the entries: a call, or how long the agent
- * thought between two of them.
- */
-type GroupMember = {
-  readonly entry: ToolEntry | Extract<LaneConversationEntry, { kind: "thinking" }>;
-  readonly index: number;
-};
+/** A member of a run of calls of one tool (`groupCalls`): a call, at `index` among the entries. */
+type GroupMember = { readonly entry: ToolEntry; readonly index: number };
 
 /** What the conversation lists once consecutive calls of one tool are grouped: an item, or such a run (`ToolGroup`). */
 type Row = Item | { readonly kind: "group"; readonly members: readonly GroupMember[] };
 
 /**
- * `items` with each run of consecutive calls of one tool as one row (`ToolGroup`): a run starts and ends with a call
- * and holds at least two calls, all of the same tool, and nothing else than them and how long the agent thought
- * between two of them. Any other item, such as a message or a call of another tool, ends it, and a call of no such run
- * stays an item of its own.
+ * `items` with each run of consecutive calls of one tool as one row (`ToolGroup`): a run holds at least two calls, all
+ * of the same tool, with nothing between them. Any other item, such as a message, how long the agent thought, or a call
+ * of another tool, ends it, so that every thought shows in its place, and a call of no such run stays an item of its
+ * own.
  */
 function groupCalls(items: readonly Item[]): Row[] {
   const rows: Row[] = [];
-  // The run being gathered: the calls of `tool` so far, with how long the agent thought between them; and how long it
-  // thought after the last of them, which joins the run only once another call of the tool follows.
+  // The run being gathered: the calls of `tool` so far.
   let tool: string | undefined;
   let run: GroupMember[] = [];
-  let after: GroupMember[] = [];
-  // Ends the run: two calls or more make a group, and a lone call stays an item of its own, as does what follows it.
+  // Ends the run: two calls or more make a group, and a lone call stays an item of its own.
   const end = () => {
     if (run.length > 1) rows.push({ kind: "group", members: run });
     else rows.push(...run.map((member) => ({ kind: "entry" as const, ...member })));
-    rows.push(...after.map((member) => ({ kind: "entry" as const, ...member })));
     tool = undefined;
     run = [];
-    after = [];
   };
   for (const item of items) {
     if (item.kind === "entry" && item.entry.kind === "tool" && item.entry.name === tool) {
-      run.push(...after, { entry: item.entry, index: item.index });
-      after = [];
-    } else if (item.kind === "entry" && item.entry.kind === "thinking" && tool !== undefined) {
-      after.push({ entry: item.entry, index: item.index });
+      run.push({ entry: item.entry, index: item.index });
     } else {
       end();
       if (item.kind === "entry" && item.entry.kind === "tool") {
@@ -546,19 +533,16 @@ const ToolCall = memo(function ToolCall({
  * got a result; at its end it counts the calls that failed, else says that a call runs or that none got a result,
  * and a group whose calls are done says so only to a screen reader, as a call does. A group with a failed call takes
  * the destructive tint. It is folded at first, and still shows the calls that failed or run, so that a failure and a
- * running call's output show at a glance; unfolded, it shows every call, and how long the agent thought between
- * them, in order. Each shows as it does on its own, indented under the group's name, as a message of its own beside
- * the group's row rather than inside it. `awaited` says whether the session still works on the call at an index,
- * should it have no result (`toolStatus`). Keyed by its first call, a group stays folded or unfolded as further calls
- * join it.
+ * running call's output show at a glance; unfolded, it shows every call, in order. Each shows as it does on its own,
+ * indented under the group's name, as a message of its own beside the group's row rather than inside it. `awaited`
+ * says whether the session still works on the call at an index, should it have no result (`toolStatus`). Keyed by its
+ * first call, a group stays folded or unfolded as further calls join it.
  */
 function ToolGroup({ members, awaited }: { members: readonly GroupMember[]; awaited: (index: number) => boolean }) {
   const t = useMessages().details.lane.conversation;
   const [open, setOpen] = useState(false);
   const membersId = useId();
-  const calls = members.flatMap(({ entry, index }) =>
-    entry.kind === "tool" ? [{ entry, status: toolStatus(entry, awaited(index)) }] : [],
-  );
+  const calls = members.map(({ entry, index }) => ({ entry, status: toolStatus(entry, awaited(index)) }));
   // The calls are all of one tool, and the newest ends the run (`groupCalls`): its title is the row's.
   const { name, title } = calls[calls.length - 1].entry;
   const failed = calls.filter((call) => call.status === "failed").length;
@@ -632,7 +616,6 @@ function ToolGroup({ members, awaited }: { members: readonly GroupMember[]; awai
       {/* The calls show as messages of their own, laid out in the list beside the group's row rather than in a box. */}
       <div id={membersId} className="contents">
         {members.map(({ entry, index }) => {
-          if (entry.kind === "thinking") return open && <Thought key={entry.id} ms={entry.ms} nested />;
           const callStatus = toolStatus(entry, awaited(index));
           // Folded, the group still shows a call that failed or runs.
           return (
@@ -720,24 +703,21 @@ function LiveMessage({ text }: { text: string }) {
 /**
  * A muted line of small text after `icon` that says something of the lane's agent and is no message or call of its
  * own. It is laid out as a tool call's row is, in a ghost bubble the message column wide, so that its icon lines up
- * with those of the calls. `role` is that of a line that says what happens now. In a group of calls (`ToolGroup`),
- * it shows indented under the group's name as the group's calls do (`nested`).
+ * with those of the calls. `role` is that of a line that says what happens now.
  */
 function MutedLine({
   icon: Icon,
   iconClassName,
   role,
-  nested,
   children,
 }: {
   icon: LucideIcon;
   iconClassName?: string;
   role?: "status" | "timer";
-  nested?: boolean;
   children: ReactNode;
 }) {
   return (
-    <ChatMessage sender="assistant" className={nested ? "ms-5" : undefined}>
+    <ChatMessage sender="assistant">
       <ChatMessageBubble variant="ghost" width="100%">
         <p role={role} className={toolHeader}>
           <Icon aria-hidden className={cn("size-3.5 shrink-0", iconClassName)} />
@@ -773,13 +753,12 @@ export function thinkingDuration(ms: number): string {
 
 /**
  * How long the lane's agent thought before a message of its, `ms`, as the terminal says it: a muted line rather than a
- * message, as it holds nothing of what the agent thought, which the runner never sends. Between two calls of a group
- * (`ToolGroup`), it shows indented as they do (`nested`).
+ * message, as it holds nothing of what the agent thought, which the runner never sends.
  */
-function Thought({ ms, nested }: { ms: number; nested?: boolean }) {
+function Thought({ ms }: { ms: number }) {
   const t = useMessages().details.lane.conversation;
   return (
-    <MutedLine icon={Brain} nested={nested}>
+    <MutedLine icon={Brain}>
       {t.thought(thinkingDuration(ms))}
     </MutedLine>
   );
