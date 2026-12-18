@@ -57,6 +57,16 @@ const doriConfig = (language: string): DoriConfigView => ({
   entries: [{ key: "ownerLanguage", kind: "string", describe: "", values: null, required: false, value: language, access: "edit", restart: false }],
 });
 
+/** A screen of the md breakpoint's width or up (`wide`), or a phone's: the width queries match only on a wide one. */
+function stubViewport(wide: boolean) {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: wide && query === "(min-width: 768px)",
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+}
+
 /** The screens in the language the settings pick, as the app follows them. */
 function Localized({ children }: { children: ReactNode }) {
   useLocaleFromSettings();
@@ -98,6 +108,7 @@ describe("AccountMenu", () => {
   beforeEach(() => {
     relay.host = null;
     relay.kind = "web";
+    stubViewport(true);
     serveDevices();
     accountLogout = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null));
     vi.mocked(useRemoteAccess).mockReturnValue({ data: { state: "online", handle: "dubu", service: "https://toodo.dev" } } as ReturnType<typeof useRemoteAccess>);
@@ -179,6 +190,20 @@ describe("AccountMenu", () => {
     // The App language was unset, so it is set to the one the screens show: Dori's change leaves the screens alone.
     expect(mocked.setAppLanguage).toHaveBeenCalledWith("en");
     expect(document.documentElement.lang).toBe("en");
+  });
+
+  it("drills into a language on a phone, replacing the menu with the choices and a way back", async () => {
+    stubViewport(false);
+    renderMenu();
+    const menu = await openMenu();
+    await openLanguage(menu, "App language");
+
+    // jsdom does not apply the rule that hides the root menu while a drilled-in view has a header, so this checks
+    // what it renders: the choices, the view's title, and the Back row.
+    const group = await languageGroup("App language");
+    expect(within(group).getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["Korean", "English"]);
+    expect(screen.getAllByText("App language").length).toBeGreaterThan(1);
+    expect(screen.getByRole("menuitem", { name: "Back" })).toBeInTheDocument();
   });
 
   it("shows a Dori language set on the host that the menu no longer offers as unset", async () => {

@@ -1,4 +1,4 @@
-import { useCallback, useState, type Ref } from "react";
+import { useCallback, useState, useSyncExternalStore, type Ref } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Avatar } from "@astryxdesign/core/Avatar";
@@ -28,6 +28,25 @@ import { useSupervisorNotice } from "@/web/host-status";
 import { useRemoteAccess } from "@/web/remote-access";
 import { forgetToken } from "@/web/session";
 import { useSupervisorStatus } from "@/web/supervisor-status";
+
+const WIDE_QUERY = "(min-width: 768px)";
+
+/** Whether the screen is phone-width, below the md breakpoint; a browser without matchMedia counts as wide. */
+function usePhone() {
+  return useSyncExternalStore(
+    (notify) => {
+      const query = window.matchMedia?.(WIDE_QUERY);
+      query?.addEventListener("change", notify);
+      return () => query?.removeEventListener("change", notify);
+    },
+    () => window.matchMedia?.(WIDE_QUERY).matches === false,
+  );
+}
+
+/** The title of a drilled-in submenu, in the small text of the root menu's header, which it replaces. */
+function SubMenuHeader({ title }: { title: string }) {
+  return <div className="px-2 pt-2 pb-1 text-xs font-medium">{title}</div>;
+}
 
 /** Who is signed in here: the toodo.dev handle once this machine has one, and this browser's device name. */
 function useAccount() {
@@ -144,6 +163,7 @@ export function AccountMenu({ onOpenSettings, triggerRef }: { onOpenSettings: ()
   const language = useAppLanguageChoice();
   const doriLanguage = useDoriLanguageChoice();
   const serverDown = useServerDown();
+  const phone = usePhone();
   // Dori's language waits for the App language to be read too: its first change sets the App language when unset.
   const languagesDisabled = language.value === null || serverDown;
   const [usageOpen, setUsageOpen] = useState(false);
@@ -151,51 +171,69 @@ export function AccountMenu({ onOpenSettings, triggerRef }: { onOpenSettings: ()
   const signOut = useMutation({ mutationFn: signOutThisDevice, onSuccess: forgetToken });
   return (
     <>
-      <DropdownMenu
-        placement="above"
-        menuWidth={232}
-        // Under a finger its rows are 44px tall, past Astryx's default 300px cap, which would scroll Log out
-        // out of view.
-        menuMaxHeight={480}
-        header={
-          <div className="flex flex-col gap-2 px-2 pt-2 pb-1 text-xs">
-            <div className="flex flex-col">
-              <span className="truncate font-medium">{account.name}</span>
-              {account.device !== null && <span className="truncate text-muted-foreground">{t.thisBrowser(account.device)}</span>}
+      {/* A drilled-in language names itself in its header, so its Back row needs no "to <menu>", which would read
+          the trigger's name ("Account: <name>"); and it says Back in the app's language. */}
+      <AstryxI18n overrides={{ "@astryx.dropdownMenu.backTo": m.app.back }}>
+        <DropdownMenu
+          placement="above"
+          menuWidth={232}
+          // Under a finger its rows are 44px tall, past Astryx's default 300px cap, which would scroll Log out
+          // out of view.
+          menuMaxHeight={480}
+          header={
+            <div className="flex flex-col gap-2 px-2 pt-2 pb-1 text-xs">
+              <div className="flex flex-col">
+                <span className="truncate font-medium">{account.name}</span>
+                {account.device !== null && <span className="truncate text-muted-foreground">{t.thisBrowser(account.device)}</span>}
+              </div>
+              {/* The theme is a control rather than a row, so it sits above the rows, next to Language. */}
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">{m.settings.theme}</span>
+                <ThemeToggle />
+              </div>
             </div>
-            {/* The theme is a control rather than a row, so it sits above the rows, next to Language. */}
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-muted-foreground">{m.settings.theme}</span>
-              <ThemeToggle />
-            </div>
-          </div>
-        }
-        renderTrigger={(trigger) => <AccountButton trigger={trigger} triggerRef={triggerRef} account={account} />}
-      >
-        {/* The screens' language (App) and the one Dori writes to the owner in, each a popup of its own beside the
-            menu, on a phone too: drilled in, its choices would sit under the menu's header, the theme, as if they
-            were its. One popup for both ran past the foot of a phone's screen, and moved up over the theme. */}
-        <DropdownMenuSubMenu icon={<Languages />} label={m.settings.appLanguage} presentation="flyout" isDisabled={languagesDisabled}>
-          <DropdownMenuRadioGroup label={m.settings.appLanguage} value={language.value ?? undefined} onChange={language.choose}>
-            {language.options.map((option) => (
-              <DropdownMenuRadioItem key={option.value} value={option.value} label={option.label} />
-            ))}
-          </DropdownMenuRadioGroup>
-        </DropdownMenuSubMenu>
-        {doriLanguage && (
-          <DropdownMenuSubMenu icon={<Languages />} label={m.settings.doriLanguage} presentation="flyout" isDisabled={languagesDisabled}>
-            <DropdownMenuRadioGroup label={m.settings.doriLanguage} value={doriLanguage.value} onChange={doriLanguage.choose}>
-              {doriLanguage.options.map((option) => (
-                <DropdownMenuRadioItem key={option.value} value={option.value} label={option.label} isDisabled={!doriLanguage.editable} />
+          }
+          renderTrigger={(trigger) => <AccountButton trigger={trigger} triggerRef={triggerRef} account={account} />}
+        >
+          {/* The screens' language (App) and the one Dori writes to the owner in, each a submenu of its own.
+              Beside the menu a flyout fits, but on a phone only about 130px remain to its right, so a wide one
+              slid over the menu and cut its rows. There each drills in and replaces the whole menu, with a Back
+              row. Its header, the submenu's title, makes the menu's own header (the account and the theme) step
+              aside, so the choices do not sit under the theme as if it were part of them. */}
+          <DropdownMenuSubMenu
+            icon={<Languages />}
+            label={m.settings.appLanguage}
+            presentation={phone ? "drill-in" : "flyout"}
+            header={phone ? <SubMenuHeader title={m.settings.appLanguage} /> : undefined}
+            isDisabled={languagesDisabled}
+          >
+            <DropdownMenuRadioGroup label={m.settings.appLanguage} value={language.value ?? undefined} onChange={language.choose}>
+              {language.options.map((option) => (
+                <DropdownMenuRadioItem key={option.value} value={option.value} label={option.label} />
               ))}
             </DropdownMenuRadioGroup>
           </DropdownMenuSubMenu>
-        )}
-        <DropdownMenuItem icon={<Settings />} label={m.settings.title} onClick={onOpenSettings} />
-        <DropdownMenuItem icon={<Gauge />} label={t.usage} onClick={() => setUsageOpen(true)} />
-        <DropdownMenuDivider />
-        <DropdownMenuItem icon={<LogOut />} label={t.signOut} isDisabled={serverDown} onClick={() => setConfirmingSignOut(true)} />
-      </DropdownMenu>
+          {doriLanguage && (
+            <DropdownMenuSubMenu
+              icon={<Languages />}
+              label={m.settings.doriLanguage}
+              presentation={phone ? "drill-in" : "flyout"}
+              header={phone ? <SubMenuHeader title={m.settings.doriLanguage} /> : undefined}
+              isDisabled={languagesDisabled}
+            >
+              <DropdownMenuRadioGroup label={m.settings.doriLanguage} value={doriLanguage.value} onChange={doriLanguage.choose}>
+                {doriLanguage.options.map((option) => (
+                  <DropdownMenuRadioItem key={option.value} value={option.value} label={option.label} isDisabled={!doriLanguage.editable} />
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuSubMenu>
+          )}
+          <DropdownMenuItem icon={<Settings />} label={m.settings.title} onClick={onOpenSettings} />
+          <DropdownMenuItem icon={<Gauge />} label={t.usage} onClick={() => setUsageOpen(true)} />
+          <DropdownMenuDivider />
+          <DropdownMenuItem icon={<LogOut />} label={t.signOut} isDisabled={serverDown} onClick={() => setConfirmingSignOut(true)} />
+        </DropdownMenu>
+      </AstryxI18n>
       {/* Mounted only while shown: a closed dialog stays in the page as a modal, which pauses the single-key shortcuts. */}
       {usageOpen && <UsageDialog onClose={() => setUsageOpen(false)} />}
       {/* On a phone the two actions stack, so each keeps a 44px target under a finger. */}
