@@ -72,6 +72,7 @@ export function WorkspaceDetails({ workspace }: { workspace: Workspace }) {
             // the edit form behind "Edit workspace".
             <Button
               size="sm"
+              className="max-md:min-h-11"
               variant="secondary"
               label={copy.setRepository}
               icon={<FolderGit2 />}
@@ -93,7 +94,14 @@ export function WorkspaceDetails({ workspace }: { workspace: Workspace }) {
                 {workspace.repository}
               </a>
           )}
-          <Button size="sm" variant="ghost" label={copy.edit} icon={<Pencil />} onClick={() => open("name")} />
+          <Button
+            size="sm"
+            className="max-md:min-h-11"
+            variant="ghost"
+            label={copy.edit}
+            icon={<Pencil />}
+            onClick={() => open("name")}
+          />
         </p>
         {workspace.description !== null && (
           <Suspense fallback={<p className="whitespace-pre-wrap break-words-keep text-inherit">{workspace.description}</p>}>
@@ -110,7 +118,7 @@ export function WorkspaceDetails({ workspace }: { workspace: Workspace }) {
     <form
       onSubmit={submit}
       aria-label={copy.details}
-      className="flex flex-col gap-1.5"
+      className="flex flex-col gap-1.5 break-words-keep"
       onKeyDown={guard.onKeyDown}
     >
       <TextInput size="sm" label={copy.name} value={name} onChange={setName} hasAutoFocus={editing === "name"} />

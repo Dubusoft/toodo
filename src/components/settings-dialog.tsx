@@ -382,7 +382,7 @@ export function SettingsDialog({
             section !== null && "max-md:hidden",
           )}
         >
-          <div className="flex items-center gap-2 px-1">
+          <div className="flex items-center gap-2 px-2.5">
             <h2 id="settings-title" className="text-lg font-semibold tracking-tight md:text-base">
               {m.settings.title}
             </h2>
@@ -404,7 +404,7 @@ export function SettingsDialog({
                     type="button"
                     aria-expanded={expanded(group)}
                     onClick={() => setAdvancedOpen(!advancedOpen)}
-                    className="mt-2 flex items-center gap-1 rounded-md px-2.5 py-1 text-left text-xs font-medium text-muted-foreground outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 max-md:min-h-11 [&_svg]:size-3.5 [&_svg]:shrink-0"
+                    className="mt-2 flex items-center gap-1 rounded-md px-2.5 py-1 text-left text-xs font-medium text-muted-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11 [&_svg]:size-3.5 [&_svg]:shrink-0"
                   >
                     <ChevronDown aria-hidden className={cn("transition-transform", !expanded(group) && "-rotate-90")} />
                     <span>{m.settings.groups[group.id]}</span>
@@ -427,7 +427,7 @@ export function SettingsDialog({
                       tabIndex={selected ? 0 : -1}
                       onClick={() => choose(item.id)}
                       className={cn(
-                        "flex items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 max-md:min-h-11 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground",
+                        "flex items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground",
                         selected && "md:bg-secondary md:font-medium",
                       )}
                     >

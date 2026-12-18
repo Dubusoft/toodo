@@ -55,7 +55,7 @@ function ErrorAlert({ error, text }: { error: Error; text: string }) {
       </p>
       {error instanceof PushSetupError && (
         <details>
-          <summary className="cursor-pointer text-muted-foreground">{t.details}</summary>
+          <summary className="cursor-pointer rounded-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:-my-1 pointer-coarse:py-3">{t.details}</summary>
           <p className="break-words text-muted-foreground">{error.detail}</p>
         </details>
       )}
@@ -144,7 +144,7 @@ function PushControls({ state }: { state: PushState }) {
             ))}
           </RadioList>
           <details>
-            <summary className="cursor-pointer text-muted-foreground">{t.more}</summary>
+            <summary className="cursor-pointer rounded-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:-my-1 pointer-coarse:py-3">{t.more}</summary>
             <fieldset className="flex flex-col gap-1 pt-2">
               <legend className="mb-1 font-semibold">{t.sections.tasks}</legend>
               {taskKeys.map((key) => (
@@ -173,7 +173,7 @@ function PushControls({ state }: { state: PushState }) {
       ) : !state.device ? (
         <>
           <p>{m.app.serverText.pushNeedsDevice}</p>
-          <Button size="sm" variant="primary" className="self-start" label={t.signInAgain} onClick={forgetToken}>
+          <Button size="sm" variant="primary" className="self-start max-md:min-h-11" label={t.signInAgain} onClick={forgetToken}>
             {t.signInAgain}
           </Button>
         </>

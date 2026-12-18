@@ -78,6 +78,7 @@ export function Guidelines({ scope }: { scope: GuidelineScope }) {
   const add = !adding && (
     <Button
       size="sm"
+      className="max-md:min-h-11"
       variant="secondary"
       label={copy.add}
       tooltip={copy.addTooltip}
@@ -92,7 +93,7 @@ export function Guidelines({ scope }: { scope: GuidelineScope }) {
   return (
     <section
       aria-label={global ? m.settings.sections.guidelines : copy.title}
-      className={cn("flex flex-col", global ? "gap-3" : "gap-2")}
+      className={cn("flex flex-col break-words-keep", global ? "gap-3" : "gap-2")}
     >
       {global ? (
         <div className="flex flex-wrap items-start gap-2">
@@ -106,7 +107,7 @@ export function Guidelines({ scope }: { scope: GuidelineScope }) {
               type="button"
               aria-expanded={expanded}
               aria-controls={panel}
-              className="flex items-center gap-1.5 rounded-sm text-left outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 max-md:min-h-11"
+              className="flex items-center gap-1.5 rounded-sm text-left outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring max-md:min-h-11"
               onClick={() => setShown(!expanded)}
             >
               <ChevronDown aria-hidden className={cn("size-4 shrink-0 transition-transform", !expanded && "-rotate-90")} />
@@ -119,7 +120,7 @@ export function Guidelines({ scope }: { scope: GuidelineScope }) {
       {guidelines.isError && (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-destructive">
           <p className="text-xs text-destructive">{copy.loadFailed(errorMessage(guidelines.error, m))}</p>
-          <Button size="sm" variant="secondary" label={m.app.retryNow} onClick={() => void guidelines.refetch()} />
+          <Button size="sm" className="max-md:min-h-11" variant="secondary" label={m.app.retryNow} onClick={() => void guidelines.refetch()} />
         </div>
       )}
       <div id={panel} hidden={!expanded} className="flex flex-col gap-2">
@@ -249,6 +250,7 @@ function GuidelineItem({ guideline, position }: { guideline: Guideline; position
 
   function stopConfirming() {
     setConfirming(false);
+    deleteGuideline.reset();
     setRefocus("delete");
   }
 
@@ -312,18 +314,28 @@ function GuidelineItem({ guideline, position }: { guideline: Guideline; position
           onKeyDown={escapeCloses(stopConfirming, deleteGuideline.isPending)}
         >
           <span className="mr-1">{copy.deleteQuestion(copy.inlineKinds[guideline.kind])}</span>
-          <Button
-            changesData
-            size="sm"
-            variant="destructive"
-            label={copy.confirmDelete(name)}
-            icon={<Trash2 />}
-            isDisabled={deleteGuideline.isPending}
-            onClick={() => deleteGuideline.mutate(guideline.id)}
-          >
-            {deleteGuideline.isPending ? copy.deleting : m.common.delete}
-          </Button>
-          <Button size="sm" variant="ghost" label={m.app.back} autoFocus onClick={stopConfirming} />
+          <span className="flex gap-1 max-md:gap-2">
+            <Button
+              changesData
+              size="sm"
+              className="max-md:min-h-11"
+              variant="destructive"
+              label={copy.confirmDelete(name)}
+              icon={<Trash2 />}
+              isDisabled={deleteGuideline.isPending}
+              onClick={() => deleteGuideline.mutate(guideline.id)}
+            >
+              {deleteGuideline.isPending ? copy.deleting : m.common.delete}
+            </Button>
+            <Button
+              size="sm"
+              className="max-md:min-h-11"
+              variant="ghost"
+              label={m.app.back}
+              autoFocus
+              onClick={stopConfirming}
+            />
+          </span>
         </div>
       )}
       {deleteGuideline.isError && (

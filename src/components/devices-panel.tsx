@@ -82,7 +82,7 @@ function DeviceRow({
               <>
                 <p>{t.revokeCurrent}</p>
                 <details>
-                  <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.signInAgainHelp}</summary>
+                  <summary className="cursor-pointer rounded-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:-my-3 pointer-coarse:py-3">{t.signInAgainHelp}</summary>
                   <p className="text-muted-foreground">{t.signInAgainCommand}</p>
                 </details>
               </>
@@ -182,7 +182,7 @@ export function DevicesPanel({ active = false }: { active?: boolean }) {
     <DeviceRow key={device.id} device={device} canRevoke={current?.scope !== "read"} accountShown={accountShown}>
       {earlier.length > 0 && (
         <details>
-          <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.earlier(earlier.length)}</summary>
+          <summary className="cursor-pointer rounded-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:-my-3 pointer-coarse:py-3">{t.earlier(earlier.length)}</summary>
           <ul aria-label={t.earlierList(localizeDeviceLabel(device.label, m))} className="mt-2 flex flex-col gap-2 border-l-2 border-border pl-3">
             {earlier.map((other) => row(other))}
           </ul>
@@ -218,7 +218,7 @@ export function DevicesPanel({ active = false }: { active?: boolean }) {
         )}
         {signedOut.length > 0 && (
           <details>
-            <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.signedOut(signedOut.length)}</summary>
+            <summary className="cursor-pointer rounded-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:-my-3 pointer-coarse:py-3">{t.signedOut(signedOut.length)}</summary>
             <ul aria-label={t.signedOutList} className="flex flex-col gap-2 pt-2">
               {signedOut.map((device) => row(device))}
             </ul>
@@ -226,7 +226,7 @@ export function DevicesPanel({ active = false }: { active?: boolean }) {
         )}
         {devices.data && (
           <details>
-            <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.adminHelp}</summary>
+            <summary className="cursor-pointer rounded-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:-my-3 pointer-coarse:py-3">{t.adminHelp}</summary>
             <div className="flex flex-col gap-2 pt-2 text-muted-foreground">
               <p className="text-muted-foreground">{t.signInHelp}</p>
               {password.data !== undefined && (

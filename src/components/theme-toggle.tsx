@@ -30,8 +30,9 @@ export function ThemeToggle() {
           tooltip={m.settings.themes[value]}
           icon={<Icon />}
           isIconOnly
-          // A phone gets buttons big enough to tap.
-          className="max-md:min-h-11 max-md:min-w-11"
+          // A phone gets buttons big enough to tap. The chosen theme gets a 1px edge, since the pressed tint alone
+          // is only about 1.2:1 against its surroundings.
+          className="max-md:min-h-11 max-md:min-w-11 aria-pressed:ring-1 aria-pressed:ring-muted-foreground"
         />
       ))}
     </ToggleButtonGroup>

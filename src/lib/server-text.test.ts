@@ -48,7 +48,7 @@ describe("serverText", () => {
         ko,
         "ko",
       ),
-    ).toBe("Toodo 0.9.0+abc123이 소스 체크아웃에서 실행 중이라 toodo update가 git으로 업데이트합니다. 비교할 릴리스가 없습니다.");
+    ).toBe("Toodo(0.9.0+abc123)는 소스 체크아웃에서 실행 중이라 toodo update가 git으로 업데이트합니다. 비교할 릴리스가 없습니다.");
   });
 
   it("tells the notes that repeat a status change reason recorded at the same time", () => {

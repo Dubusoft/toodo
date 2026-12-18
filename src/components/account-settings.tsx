@@ -44,23 +44,24 @@ export function AccountSettings() {
       <Heading level={4} accessibilityLevel={3} weight="semibold">{t.title}</Heading>
       <p className="text-muted-foreground">{handle === null ? t.intro : t.signedInAs(handle)}</p>
       <div className="flex flex-col items-start gap-2">
-        <Button variant="primary" label={t.manageAccount} onClick={() => manageAccount.mutate()} />
+        <Button variant="primary" className="max-md:min-h-11" label={t.manageAccount} onClick={() => manageAccount.mutate()} />
         {manageAccount.error && <p className="text-destructive">{manageAccount.error.message}</p>}
       </div>
       <div className="flex flex-col items-start gap-2">
-        <Button variant="secondary" label={t.signOut} onClick={() => setConfirming("signOut")} />
+        <Button variant="secondary" className="max-md:min-h-11" label={t.signOut} onClick={() => setConfirming("signOut")} />
       </div>
       <details>
-        <summary className="cursor-pointer text-muted-foreground">{t.advanced}</summary>
+        <summary className="cursor-pointer rounded-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:-my-1 pointer-coarse:py-3">{t.advanced}</summary>
         <div className="flex flex-col gap-5 pt-3">
           <section aria-label={t.serverTitle} className="flex flex-col items-start gap-2">
             <Heading level={4} accessibilityLevel={3} weight="semibold">{t.serverTitle}</Heading>
-            <Button variant="secondary" label={t.disconnectServer} onClick={() => setConfirming("disconnect")} />
+            <Button variant="secondary" className="max-md:min-h-11" label={t.disconnectServer} onClick={() => setConfirming("disconnect")} />
             {disconnectServer.isSuccess && (
               <div role="status" className="flex flex-col items-start gap-2">
                 <p>{t.disconnectServerPending}</p>
                 <Button
                   variant="secondary"
+                  className="max-md:min-h-11"
                   label={t.disconnectServerFinished}
                   onClick={() => {
                     leaveServer();
@@ -71,7 +72,7 @@ export function AccountSettings() {
             )}
           </section>
           <div className="flex flex-col items-start gap-2 border-t pt-4">
-            <Button variant="destructive" label={t.deleteAccount} onClick={() => setConfirming("delete")} />
+            <Button variant="destructive" className="max-md:min-h-11" label={t.deleteAccount} onClick={() => setConfirming("delete")} />
           </div>
         </div>
       </details>
