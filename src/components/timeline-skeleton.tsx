@@ -14,7 +14,7 @@ const rowWidths = [300, 260, 320, 280, 300, 240];
 export function TimelineSkeleton() {
   const m = useMessages();
   return (
-    <section aria-busy="true" className="flex flex-1 flex-col gap-2 pb-14">
+    <section aria-busy="true" className="flex flex-1 flex-col gap-2">
       <p role="status" className="sr-only">
         {m.tasks.loadingTimeline}
       </p>
@@ -31,7 +31,7 @@ export function TimelineSkeleton() {
         </div>
         {/* The legend trigger, and from 768 px the open legend's line of marks. */}
         <div className="flex basis-full flex-col gap-1">
-          <div className="flex h-[17px] items-center">
+          <div className="flex h-[17px] items-center max-md:h-11">
             <Skeleton width={64} height={12} radius={1} index={3} />
           </div>
           <div className="flex h-5 items-center max-md:hidden">

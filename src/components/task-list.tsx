@@ -522,7 +522,7 @@ export function TaskList({
             {showPlan ? (
               <>
                 {finishedShown && <OlderTasksLoader edge="top" />}
-                <PlanView tasks={timelineTasks} onShowTask={setDetailId} />
+                <PlanView tasks={timelineTasks} shownId={detailsOpen ? detailId : null} onShowTask={setDetailId} />
               </>
             ) : (
             // The bottom padding lets the last row scroll clear of the floating chat button. On a phone the

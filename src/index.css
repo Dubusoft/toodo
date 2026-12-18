@@ -144,6 +144,7 @@
     --color-input: var(--input);
     --color-border: var(--border);
     --color-destructive: var(--destructive);
+    --color-destructive-surface: var(--destructive-surface);
     --color-warning: var(--warning);
     --color-accent-foreground: var(--accent-foreground);
     --color-accent: var(--accent);
@@ -243,6 +244,9 @@
     --accent: var(--color-overlay-hover);
     --accent-foreground: var(--color-text-primary);
     --destructive: var(--color-text-error);
+    /* A card tinted red, such as an overloaded plan period. It mixes in the saturated error hue rather than
+       the text red, which in the dark theme is a pale pink that only lightens the card. */
+    --destructive-surface: color-mix(in oklab, var(--color-error) 8%, var(--card));
     --warning: var(--color-text-warning);
     --border: var(--color-border);
     /* Field edges: at least 3:1 against the background and cards. */
@@ -356,6 +360,7 @@ dialog.exit-confirm:not(:modal) {
 .react-flow {
   --xy-edge-stroke: var(--dependency-line);
   --xy-edge-stroke-selected: var(--foreground);
+  --xy-connectionline-stroke: var(--foreground);
 }
 
 /*
