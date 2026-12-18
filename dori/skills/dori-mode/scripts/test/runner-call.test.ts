@@ -13,7 +13,7 @@ const fakeTimers = () => {
   return { api, timers, fire: (i = 0) => { const t = timers.filter((x) => x.live)[i]!; t.live = false; t.fn(); } };
 };
 
-const setup = (over: { connected?: boolean; proto?: number; lowRefusal?: Error; attemptFailure?: Error; conversation?: boolean; stream?: boolean; toolStatus?: boolean; toolTitle?: boolean } = {}) => {
+const setup = (over: { connected?: boolean; proto?: number; lowRefusal?: Error; attemptFailure?: Error; conversation?: boolean; stream?: boolean; toolStatus?: boolean; toolTitle?: boolean; toolProgress?: boolean } = {}) => {
   const sent: { label: string; type: string; body: Record<string, unknown> }[] = [];
   const controls: { label: string; type: string; body: Record<string, unknown> }[] = [];
   const logs: string[] = [];
@@ -29,6 +29,7 @@ const setup = (over: { connected?: boolean; proto?: number; lowRefusal?: Error; 
       laneConversationStreamSupported: () => over.stream ?? false,
       laneConversationToolStatusSupported: () => over.toolStatus ?? false,
       laneConversationToolTitleSupported: () => over.toolTitle ?? false,
+      laneConversationToolProgressSupported: () => over.toolProgress ?? false,
     },
     proto: () => "proto" in over ? over.proto : MIN_PROTO,
     now: () => 1000,
@@ -225,6 +226,17 @@ test("a q.lane.conversation asks for tool titles only of a connection that annou
   const titled = setup({ conversation: true, toolTitle: true });
   void titled.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
   expect([...older.controls, ...titled.controls].map((c) => c.body)).toEqual([
+    { key: "a", qid: "q:1000:1" }, { ...ask, qid: "q:1000:1" },
+  ]);
+});
+
+test("a q.lane.conversation asks for tool progress only of a connection that announced it", () => {
+  const ask = { key: "a", toolProgress: true };
+  const older = setup({ conversation: true, toolTitle: true });
+  void older.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  const progressing = setup({ conversation: true, toolProgress: true });
+  void progressing.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  expect([...older.controls, ...progressing.controls].map((c) => c.body)).toEqual([
     { key: "a", qid: "q:1000:1" }, { ...ask, qid: "q:1000:1" },
   ]);
 });

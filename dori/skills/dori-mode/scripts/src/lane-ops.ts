@@ -13,7 +13,8 @@ import { isLaneOutputFiles } from "./lane-files.ts";
 import { LANE_DAG_VERSION, parseLaneDag } from "./lane-dag.ts";
 import type { SupervisorLaneDag } from "../../../../../src/lib/supervisor-status.ts";
 import {
-  LANE_CONVERSATION_MAX_ENTRIES, LANE_CONVERSATION_TEXT_MAX, LANE_CONVERSATION_TITLE_MAX, type LaneConversation,
+  LANE_CONVERSATION_MAX_ENTRIES, LANE_CONVERSATION_OUTPUT_MAX, LANE_CONVERSATION_TEXT_MAX, LANE_CONVERSATION_TITLE_MAX,
+  type LaneConversation,
 } from "../../../../../src/lib/lane-conversation.ts";
 import { checkLaneFilesBody } from "./lane-file-contract.ts";
 import type { LaneBriefFiles, LaneFileTree, LaneOutputFiles } from "./runner/protocol.ts";
@@ -113,8 +114,10 @@ export type LaneOps = {
    * the reader holds, lets the runner hold the answer until the session changes; it is sent only to a runner whose
    * connection announced LANE_CONVERSATION_STREAM_FEATURE, and dropped for any other. Such a read also asks for tool
    * statuses (`toolStatus`, kept only for a connection that announced LANE_CONVERSATION_TOOL_STATUS_FEATURE), so a
-   * tool entry may carry `failed`. Every read asks for tool titles (`toolTitle`, kept only for a connection that
-   * announced LANE_CONVERSATION_TOOL_TITLE_FEATURE), so a tool entry may carry `title`.
+   * tool entry may carry `failed`, and for running calls' output so far (`toolProgress`, kept only for a connection
+   * that announced LANE_CONVERSATION_TOOL_PROGRESS_FEATURE), so a tool entry without output may carry `progress`; only
+   * a live watch knows either. Every read asks for tool titles (`toolTitle`, kept only for a connection that announced
+   * LANE_CONVERSATION_TOOL_TITLE_FEATURE), so a tool entry may carry `title`.
    */
   readonly conversation: (lane: LaneRef, after?: number) => Promise<LaneConversation>;
   // reads (q.*; throw LaneOpsError RUNNER_UNAVAILABLE / RUNNER_OUTDATED / LANE_OP_FAILED)
@@ -234,13 +237,15 @@ const isLaneDag = (v: unknown): boolean =>
 const onlyKeys = (v: Obj, keys: readonly string[]): boolean => Object.keys(v).every((k) => keys.includes(k));
 /**
  * One LaneConversationEntry: a user or assistant text, or a tool call's name, title of at most
- * LANE_CONVERSATION_TITLE_MAX characters, and output (and whether it failed), with no other field.
+ * LANE_CONVERSATION_TITLE_MAX characters, and output (and whether it failed), or its progress of at most
+ * LANE_CONVERSATION_OUTPUT_MAX characters while it has no output, with no other field.
  */
 const isConversationEntry = (v: unknown): boolean => isObj(v) && isStr(v.id) && (v.truncated === undefined || v.truncated === true) && (
   (oneOf(["user", "assistant"])(v.kind) && isStr(v.text) && onlyKeys(v, ["kind", "id", "text", "truncated"]))
   || (v.kind === "tool" && isStr(v.name) && (v.output === null || isStr(v.output)) && (v.failed === undefined || v.failed === true)
     && (v.title === undefined || (isStr(v.title) && v.title.length <= LANE_CONVERSATION_TITLE_MAX))
-    && onlyKeys(v, ["kind", "id", "name", "title", "output", "truncated", "failed"])));
+    && (v.progress === undefined || (v.output === null && isStr(v.progress) && v.progress.length <= LANE_CONVERSATION_OUTPUT_MAX))
+    && onlyKeys(v, ["kind", "id", "name", "title", "output", "progress", "truncated", "failed"])));
 
 const QUERY_GUARDS: { readonly [T in QueryType]: (v: unknown) => boolean } = {
   "q.lane.conversation": (v) => isObj(v) && onlyKeys(v, ["version", "live", "entries", "more", "state"])
@@ -394,7 +399,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
       }
       try {
         return await query(label, "q.lane.conversation", stream
-          ? { key: lane.key, after, toolStatus: true, toolTitle: true }
+          ? { key: lane.key, after, toolStatus: true, toolTitle: true, toolProgress: true }
           : { key: lane.key, toolTitle: true });
       } catch (e) {
         // The connection changed between the check and the send (call.ts refuses the query as outdated then).

@@ -5,7 +5,7 @@ import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { LANE_CONVERSATION_TEXT_MAX } from "../../../../../src/lib/lane-conversation.ts";
+import { LANE_CONVERSATION_OUTPUT_MAX, LANE_CONVERSATION_TEXT_MAX } from "../../../../../src/lib/lane-conversation.ts";
 import type { Timers } from "../src/runner/call.ts";
 import { OmoWatch } from "../src/runner/omo-watch.ts";
 
@@ -97,11 +97,11 @@ test("a mirrored burst wakes both readers together with only text and message_en
   const second = t.watch.wait(id, initial.version);
   send(peer, delta("private", "thinking_delta"), delta("arguments", "toolcall_delta"),
     { ...delta("foreign"), sessionId: "other" }, delta("hel"), delta("lo"));
-  const next = { version: initial.version + 2, live: "hello", failed: new Set<string>() };
+  const next = { version: initial.version + 2, live: "hello", failed: new Set<string>(), progress: new Map() };
   expect(await Promise.all([first, second])).toEqual([next, next]);
   const end = t.watch.wait(id, next.version);
   send(peer, { type: "message_end" });
-  expect(await end).toEqual({ version: next.version + 1, failed: new Set() });
+  expect(await end).toEqual({ version: next.version + 1, failed: new Set(), progress: new Map() });
 });
 
 test("a terminal refusing selective mirrors still filters records and caps partial text", async () => {
@@ -110,7 +110,8 @@ test("a terminal refusing selective mirrors still filters records and caps parti
   if (!initial) throw new Error("subscription failed");
   const result = t.watch.wait(id, initial.version);
   send(await t.subscribed, { type: "turn_start" }, delta("x".repeat(LANE_CONVERSATION_TEXT_MAX + 1)));
-  expect(await result).toEqual({ version: initial.version + 1, live: "x".repeat(LANE_CONVERSATION_TEXT_MAX), failed: new Set() });
+  expect(await result).toEqual({ version: initial.version + 1, live: "x".repeat(LANE_CONVERSATION_TEXT_MAX), failed: new Set(),
+    progress: new Map() });
 });
 
 test("a held poll expires unchanged and the last reader's idle deadline closes the observer", async () => {
@@ -143,13 +144,40 @@ test("on close the watcher finds a replacement through the registry and resumes 
   t.server.close();
   (await t.subscribed).destroy();
   const peer = await replacement.subscribed;
-  expect(await held).toEqual({ version: initial.version + 1, failed: new Set() });
+  expect(await held).toEqual({ version: initial.version + 1, failed: new Set(), progress: new Map() });
   let version = initial.version + 1;
   for (const type of ["tool_execution_start", "tool_execution_end", "turn_end", "agent_end"]) {
     const changed = t.watch.wait(id, version);
     send(peer, { type });
-    expect(await changed).toEqual({ version: ++version, failed: new Set() });
+    expect(await changed).toEqual({ version: ++version, failed: new Set(), progress: new Map() });
   }
+});
+
+test("a running call's output so far is kept per call, replaced by each update, and cleared when the call or agent ends", async () => {
+  const t = await terminal();
+  const initial = await t.watch.wait(id);
+  if (!initial) throw new Error("subscription failed");
+  const peer = await t.subscribed;
+  const update = (toolCallId: unknown, ...texts: string[]) => ({
+    type: "tool_execution_update", toolCallId, toolName: "bash", args: { command: "secret" },
+    partialResult: { content: [...texts.map((text) => ({ type: "text", text })), { type: "image" }], details: {} },
+  });
+  const long = "\u{1F600}" + "x".repeat(LANE_CONVERSATION_OUTPUT_MAX - 1);
+  const burst = t.watch.wait(id, initial.version);
+  send(peer, update("call-a", "one"), update("call-b", long), update("call-a", "one", "two"), update(7, "bad"),
+    update("call-c"));
+  const kept = await burst;
+  expect(kept).toEqual({
+    version: initial.version + 3, failed: new Set(),
+    progress: new Map([["call-b", "x".repeat(LANE_CONVERSATION_OUTPUT_MAX - 1)], ["call-a", "one\n\ntwo"]]),
+  });
+  if (!kept) throw new Error("subscription lost");
+  const ended = t.watch.wait(id, kept.version);
+  send(peer, { type: "tool_execution_end", toolCallId: "call-a", isError: false });
+  expect((await ended)?.progress).toEqual(new Map([["call-b", "x".repeat(LANE_CONVERSATION_OUTPUT_MAX - 1)]]));
+  const done = t.watch.wait(id, kept.version + 1);
+  send(peer, { type: "agent_end" });
+  expect((await done)?.progress).toEqual(new Map());
 });
 
 test("a call that ended in an error is kept as failed from either row, and a successful or malformed one is not", async () => {

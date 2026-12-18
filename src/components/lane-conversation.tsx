@@ -148,25 +148,35 @@ const toolHeader = "flex min-w-0 items-center gap-1.5 px-2 py-1 text-xs";
  * (`title`) when the runner sent one, and the status's name, and the call's output folded under the header in
  * monospace, marked when it was cut. As in the terminal, a title is the header's main text, cut to one line, and the
  * name a muted label before it; the two share the room the header leaves them, so that a long name leaves a long title
- * at least half of it, on a phone too. Without a title, the name is the main text. A call without output, or with empty
- * output, is the header alone. Opened, the output runs at its full length, wrapped, in the conversation's own scroll
- * rather than a scroll of its own; the runner caps a long one and marks it cut. It is memoized like `Entry`, and the
- * conversation decides its status.
+ * at least half of it, on a phone too. Without a title, the name is the main text. Until its result comes, a call
+ * shows what it wrote so far (`progress`) in place of its output. A call without output, or with empty output, is the
+ * header alone, as is a running one that wrote nothing yet. A running call's card shows open, and folds by itself once
+ * the call ends; a card the owner opened or closed stays as they left it. While the call runs, its output shows in a
+ * box of fixed height, the same on a phone, with a scroll of its own that keeps the newest line in view as it comes;
+ * scrolled up by the owner, the box stays where they put it until they scroll back to its end. Once the call ended, an
+ * opened card's output runs at its full length, wrapped, in the conversation's own scroll; the runner caps a long one
+ * and marks it cut. It is memoized like `Entry`, and the conversation decides its status.
  */
 const ToolCall = memo(function ToolCall({
   name,
   title,
   output,
+  progress,
   truncated,
   status,
 }: {
   name: string;
   title: string | undefined;
   output: string | null;
+  progress: string | undefined;
   truncated: boolean;
   status: ToolStatus;
 }) {
   const t = useMessages().details.lane.conversation;
+  // The owner's choice once they opened (`true`) or closed the card; until then it is open while the call runs.
+  const [userOpen, setUserOpen] = useState<boolean | null>(null);
+  const running = status === "running";
+  const open = userOpen ?? running;
   const { icon: Icon, tone } = toolLooks[status];
   const statusName = {
     running: t.toolRunning,
@@ -174,7 +184,15 @@ const ToolCall = memo(function ToolCall({
     failed: t.toolFailed,
     "no-result": t.toolNoResult,
   }[status];
-  const foldable = output !== null && output !== "";
+  const body = output ?? progress;
+  const foldable = body !== undefined && body !== "";
+  // The box of a running call's output follows its newest line while the owner keeps it scrolled to its end.
+  const box = useRef<HTMLPreElement>(null);
+  const following = useRef(true);
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (element !== null && running && following.current) element.scrollTop = element.scrollHeight;
+  }, [body, running, open]);
   const label = (
     <span title={name} className={cn("min-w-0 truncate font-mono", title && "text-muted-foreground")}>
       {name}
@@ -217,22 +235,43 @@ const ToolCall = memo(function ToolCall({
     <ChatMessage sender="assistant">
       <ChatMessageBubble variant="ghost" width="100%">
         {foldable ? (
-          <details className={cn("group", toolCard, edge)}>
+          <details
+            open={open}
+            // The browser opens a folded card itself to show a match of find in page: the owner opened it.
+            onToggle={(event) => {
+              if (event.currentTarget.open !== open) setUserOpen(event.currentTarget.open);
+            }}
+            className={cn("group", toolCard, edge)}
+          >
             <summary
               className={cn(
                 toolHeader,
                 "cursor-pointer list-none rounded-md group-open:rounded-b-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden",
               )}
+              // A click opens or closes the card through `open` rather than by itself, so that the two never disagree.
+              onClick={(event) => {
+                event.preventDefault();
+                // Opened again, a running call's box shows its newest line, wherever it was left.
+                if (!open) following.current = true;
+                setUserOpen(!open);
+              }}
             >
               {header}
             </summary>
             <pre
+              ref={box}
+              onScroll={(event) => {
+                const element = event.currentTarget;
+                following.current = element.scrollHeight - element.scrollTop - element.clientHeight < NEAR_END_PX;
+              }}
               className={cn(
                 "border-t bg-muted px-2 py-1.5 font-mono text-xs whitespace-pre-wrap wrap-anywhere last:rounded-b-md",
+                // A running call's output scrolls in its own box rather than growing the conversation.
+                running && "max-h-48 overflow-y-auto",
                 edge,
               )}
             >
-              {output}
+              {body}
             </pre>
             {truncated && (
               <p className={cn("border-t px-2 py-1 text-xs text-muted-foreground", edge)}>{t.outputTruncated}</p>
@@ -638,9 +677,10 @@ type OpenLane = {
  * bubbles on the right, its agent's text as Markdown on the left, and each tool call its agent made as a card with the
  * call's one line (`title`) when the runner sent one, as the terminal shows it, saying whether the call runs, is done,
  * failed, or got no result, whose output unfolds under it. A call runs while its result has not come, the session
- * works, and no message came after it. Only a runner that watches the session live says that a call failed: read
- * otherwise, it shows as done. While the session works and nothing else on screen says so (no call runs, no message is
- * being written, and no prompt waits on the owner), a line after the entries says that it works, as the terminal does.
+ * works, and no message came after it; its card shows open with what the call wrote so far, and folds once the call
+ * ends (`ToolCall`). Only a runner that watches the session live says that a call failed: read otherwise, it shows as
+ * done. While the session works and nothing else on screen says so (no call runs, no message is being written, and no
+ * prompt waits on the owner), a line after the entries says that it works, as the terminal does.
  * Mounted only while its tab shows, it reads the conversation while the page shows (`document.visibilityState`). While
  * the runner watches the session, a window carries its `version`, and the next read asks for what comes after it at
  * once: the runner holds that read until the conversation changes, and the message being written (`live`) shows after
@@ -649,7 +689,9 @@ type OpenLane = {
  * Leaving the tab aborts a held read.
  * Each window read is merged into what it showed (`mergeEntries`): the entries the window moved past stay, and a new
  * entry shows at its place in the session, even between entries already shown. While it is scrolled to its end it
- * follows new entries and that line, and stays at its end as its view shrinks; scrolled up, it stays where it is.
+ * stays there whatever changes its height or its view's: new entries, that line, a running call's output as it grows,
+ * a card that folds, or a view that shrinks. Scrolled up, it stays where it is: running calls are the last entries, so
+ * a card that folds sits below what shows, unless the view is so near the end that it ends where the entries now do.
  * A runner that cannot read conversations, or a read that failed, says so in place of the entries, or under the
  * entries already shown. The lane's to-do list, as its agent last showed it, stays pinned under them (`LaneTodos`).
  * A text the owner sent shows as theirs after the entries until the lane's copy of it shows among the entries that were
@@ -743,24 +785,23 @@ export function LaneConversation(props: { laneKey: string } & (OpenLane | { clos
         ? t.unsupported
         : t.failed(refusal.error);
 
+  const listed = entries.length > 0 || sent.length > 0 || live !== undefined;
   const scroller = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
-  const newest = entries.at(-1)?.id;
   useLayoutEffect(() => {
     const element = scroller.current;
-    if (element !== null && atEnd.current) element.scrollTop = element.scrollHeight;
-  }, [newest, live, sent.length, quiet]);
-  useEffect(() => {
-    const element = scroller.current;
     if (element === null) return;
-    // The view shrinks as the to-do list under it unfolds or grows, or the composer takes more lines: scrolled to its
-    // end, it stays there.
+    // Scrolled to its end, it stays there as the entries change height (an entry comes, a running call's output grows
+    // or its card folds, the message being written grows) or the view shrinks (the to-do list under it unfolds or
+    // grows, or the composer takes more lines). Observed before the first paint, it opens at its end.
     const observer = new ResizeObserver(() => {
       if (atEnd.current) element.scrollTop = element.scrollHeight;
     });
     observer.observe(element);
+    if (content.current !== null) observer.observe(content.current);
     return () => observer.disconnect();
-  }, []);
+  }, [listed]);
   const showSent = (message: Pick<Sent, "text" | "unconfirmed">) => {
     // It follows to the text the owner sent, as the chat does, and reads the lane's copy of it at once.
     atEnd.current = true;
@@ -771,7 +812,6 @@ export function LaneConversation(props: { laneKey: string } & (OpenLane | { clos
 
   // A closed lane's conversation only looks back: that it could not be read is no alarm.
   const alarming = !closed && problem !== null && !unsupported;
-  const listed = entries.length > 0 || sent.length > 0 || live !== undefined;
   return (
     <div className="flex min-h-40 min-w-0 flex-1 basis-0 flex-col overflow-hidden rounded-md border">
       <div
@@ -786,7 +826,7 @@ export function LaneConversation(props: { laneKey: string } & (OpenLane | { clos
       >
         {listed ? (
           // The entries start at the bottom, as in a chat, until they fill the view.
-          <div className="mt-auto">
+          <div ref={content} className="mt-auto">
             <ChatMessageList density="compact">
               {entries.map((entry, index) =>
                 entry.kind === "tool" ? (
@@ -795,6 +835,7 @@ export function LaneConversation(props: { laneKey: string } & (OpenLane | { clos
                     name={entry.name}
                     title={entry.title}
                     output={entry.output}
+                    progress={entry.progress}
                     truncated={entry.truncated === true}
                     status={toolStatus(entry, awaited(index))}
                   />
