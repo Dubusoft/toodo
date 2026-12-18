@@ -72,7 +72,8 @@ A numbered choice or a submitted interview form can go directly to the lane that
 queue. Two or more undecided items open one form; exactly one opens a card. A form submission names its card, not the
 latest question in the thread. Its delivery lists every answer and
 includes the exact `dori report <key> interview --doc PATH --answer dN=@TOKEN` command. A resubmission before the
-lane's ack is a correction; after the ack Dori tells the owner to write any further change in the thread. If the
+lane's ack is a correction; after the ack Dori tells the owner to write any further change in the task's Reports &
+decisions (`#<id> 보고·결정`), or in the conversation where a decision without a task was asked. If the
 lane cannot take it directly, or the lead opened the form, the lead receives `OWNER_DECISION_ANSWERED` with the
 `dori decision interview` command instead. Other answers still go to the lead.
 

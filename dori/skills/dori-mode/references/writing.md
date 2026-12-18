@@ -23,13 +23,18 @@ Each piece of work gets its own thread (or topic) with:
 
 When the work is done, leave the thread as it is: the lane's report and its follow-ups land there, and a new request in it is new work.
 
+Task threads aren't in the owner's chat list. The owner reads a task's reports, decision and request cards, and
+answers them, in the task details' Reports & decisions area (Korean UI `#<id> 보고·결정`). So when you tell the owner
+where a task's report, decision or reply is, name that area (in Korean `#<id> 보고·결정`), never "the <id> thread" or
+"N 스레드".
+
 ## Files
 
 Send finished files (videos, images, reports) the moment they exist, in the main channel rather than buried in a thread. For anything visual, show before and after.
 
 ## Asking
 
-Ask only for what needs the owner's hand or a product choice with no obvious answer. Give numbered options with your pick, and ping again until it is settled. The owner reserves a decision only by saying so in its thread.
+Ask only for what needs the owner's hand or a product choice with no obvious answer. Give numbered options with your pick, and ping again until it is settled. The owner reserves a decision only by saying so in its task's Reports & decisions (or the thread where it was asked).
 
 ## Visitors
 

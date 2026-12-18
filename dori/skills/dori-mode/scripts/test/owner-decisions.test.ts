@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { decisionMain } from "../src/decision-cli.ts";
-import { recordOwnerAnswer, routeFormSubmission } from "../src/decision-inbound.ts";
+import { recordOwnerAnswer, routeDecisionClick, routeFormSubmission } from "../src/decision-inbound.ts";
 import { type OwnerDecision, readDecisions, updateDecisions } from "../src/decision-store.ts";
 import {
   answeredLine,
@@ -323,6 +323,51 @@ test("a thread request card sends long-lived secrets to Toodo Settings, and a fi
   const [thread, file] = fake.posts.map((p) => p.body.split("\n\n")[3]);
    expect(thread).toContain("Toodo 설정 > Dori > 자세히 > 작업용 비밀 키에 넣어 주세요");
   expect(file).toBe("보내는 곳: 파일 '~/.config/dori/release.jks'에 넣어 주세요. 넣은 뒤 이 대화에 \"완료\"라고만 답해 주세요.");
+});
+
+test("a task decision card tells the owner to answer in the task's Reports & decisions area, a task-less one in this chat", async () => {
+  const dir = stateDir();
+  const fake = fakeChat();
+  const ctx = context(dir, fake.chat);
+  await open(ctx, { task: 77 });
+  await open(ctx);
+  const [bound, loose] = fake.posts.map((p) => p.body);
+  expect(bound).toContain("#77 보고·결정에 번호나 문장으로 답해 주세요");
+  expect(bound).not.toContain("이 대화");
+  expect(loose).toContain("이 대화에 번호나 문장으로 답해 주세요");
+});
+
+test("a task request card names the Reports & decisions area for a plain, file, and secret request", async () => {
+  const dir = stateDir();
+  const fake = fakeChat();
+  const ctx = context(dir, fake.chat);
+  const base = { reason: "Needed", waiting: "Sign-in", blocking: true };
+  for (const [i, extra] of [{}, { file: "~/.config/dori/release.jks" }, { secret: "NPM_TOKEN" }].entries()) {
+    await openLaneDecision(ctx, { key: `lane-${i}`, task: 77, thread: "none" },
+      { id: `row-${i}`, text: serializeRequestText({ need: "The value", ...base, ...extra }) });
+  }
+  expect(fake.posts).toHaveLength(3);
+  for (const post of fake.posts) {
+    expect(post.body).toContain("#77 보고·결정에");
+    expect(post.body).not.toContain("이 대화");
+  }
+});
+
+test("a click on a decision the lane already acked says where else to answer: the task's area or this chat", async () => {
+  const dir = stateDir();
+  const fake = fakeChat();
+  const ctx = context(dir, fake.chat);
+  await openLaneDecision(ctx, { key: "lane-a", task: 77, thread: "none" }, { id: "row-1", text: serializeDecisionText(choices) });
+  await openLaneDecision(ctx, { key: "lane-b", thread: "none" }, { id: "row-2", text: serializeDecisionText(choices) });
+  updateDecisions(dir, (f) => ({ file: { ...f, decisions: f.decisions.map((d) => ({ ...d,
+    revisions: [{ choice: 1, delivery: { state: "acked" } }] as unknown as OwnerDecision["revisions"] })) }, result: undefined }));
+  const routing = { stateDir: dir, store: () => { throw new Error("not a lane"); }, lanes: async () => [],
+    now: ctx.now, emit: async () => {}, log: () => {} };
+  const [bound, loose] = readDecisions(dir).decisions;
+  const click = (d: OwnerDecision | undefined) =>
+    routeDecisionClick(routing, { decision: d?.id ?? "", choice: 2, channel: d?.toodo?.place ?? "", interaction: "toodo-1" });
+  expect(await click(bound)).toBe("레인이 이미 d1의 1번을 받았습니다. 다른 답은 #77 보고·결정에 적어 주세요.");
+  expect(await click(loose)).toBe("레인이 이미 d2의 1번을 받았습니다. 다른 답은 이 대화에 적어 주세요.");
 });
 
 test("a lead decision opened with relayTo keeps it: its answer tells the lead the close types --text into the lane, and the owner sees no lane text", async () => {
