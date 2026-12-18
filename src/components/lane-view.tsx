@@ -20,7 +20,8 @@ import { Badge } from "@astryxdesign/core/Badge";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { Button, IconButton } from "@/components/button";
-import { LaneConversation, type LaneThread, type ThreadRequest } from "@/components/lane-conversation";
+import type { MessageJump } from "@/components/chat/conversation";
+import { LaneConversation } from "@/components/lane-conversation";
 import type { TerminalEnding } from "@/components/lane-xterm";
 import { age, STALE_AFTER_MS, useNow } from "@/components/supervisor-status-panel";
 import { MachineStateIcon, useMachineName } from "@/components/machine-state";
@@ -28,7 +29,7 @@ import { Progress } from "@/components/progress";
 import { StatusBadge, toneBadges } from "@/components/task-common";
 import { TerminalScreen } from "@/components/terminal-screen";
 import type { LaneTerminalCloseReason, ManualLaneEndReply } from "@/lib/api";
-import type { ChatAttachment, ChatAttachmentId, ChatMessageId, Task, TaskId } from "@/lib/bindings";
+import type { ChatAttachment, ChatAttachmentId, ChatMessageId, ChatThread, Task, TaskId } from "@/lib/bindings";
 import { errorMessage } from "@/lib/error-messages";
 import { bringToFront } from "@/lib/front-panel";
 import { useMessages } from "@/lib/i18n";
@@ -42,7 +43,7 @@ import {
   type TaskStart,
   type TaskStartVariables,
 } from "@/lib/queries";
-import { awaitsAnswer, finishedThread } from "@/lib/task-chats";
+import { awaitsAnswer } from "@/lib/task-chats";
 import type { Tone } from "@/lib/status-styles";
 import type {
   SupervisorLane, SupervisorLaneDag, SupervisorLaneQuestion, SupervisorLaneStatus, SupervisorStatusSnapshot,
@@ -677,7 +678,7 @@ function hasWorkflow(dag: SupervisorLaneDag): boolean {
 
 /**
  * The terminal panel of an open lane's view: the lane's conversation, where the owner messages the lane, with the
- * task's thread among its entries when it has one (`LaneConversation`, `thread`), or `children`, the lane's terminal,
+ * task's decisions and requests among its entries (`LaneConversation`, `thread`), or `children`, the lane's terminal,
  * kept for debugging, whichever its view shows (`terminal`).
  * A switch at its top chooses between the two (`onTerminalChange`), unless the view's switch above its panels offers
  * them beside the lane's workflow (`switchAbove`, on a narrow window), so that the view shows one switch rather than
@@ -705,7 +706,7 @@ function TerminalOrConversation({
   asking: boolean;
   question: SupervisorLaneQuestion | undefined;
   takeover: boolean;
-  thread: LaneThread | undefined;
+  thread: ChatThread | undefined;
   terminal: boolean;
   onTerminalChange: (terminal: boolean) => void;
   narrow: boolean;
@@ -750,23 +751,6 @@ function TerminalOrConversation({
 }
 
 /**
- * The requests to show a task's thread (`showTaskThread`) for which a lane's view already brought its conversation,
- * where the thread shows, into view: each does so once, however often the view remounts, so that it does not undo a
- * panel the owner chose since.
- */
-const requestsShown = new WeakSet<ThreadRequest>();
-
-/** Calls `show` once for each request to show the task's thread that `thread` carries (`requestsShown`). */
-function useOnThreadRequest(thread: LaneThread | undefined, show: () => void): void {
-  const request = thread?.request ?? null;
-  useLayoutEffect(() => {
-    if (request === null || requestsShown.has(request)) return;
-    requestsShown.add(request);
-    show();
-  }, [request]);
-}
-
-/**
  * One lane as the Dori status snapshot shows it: its live status, machine, model and age, its last
  * progress line, its thread and pull request, its workflow, its workflow runs and the subagents its omo spawned outside
  * them drawn as one graph, as last reported and live while it works, whatever its status (`LaneDag`), and its terminal,
@@ -774,9 +758,7 @@ function useOnThreadRequest(thread: LaneThread | undefined, show: () => void): v
  * Until the lane closes, its terminal's panel opens on the lane's conversation, where the owner messages the lane, and
  * a switch above it shows the terminal instead, for debugging (`TerminalOrConversation`). The conversation shows first
  * for each lane, as the choice is not kept, unless the view takes control of the lane's terminal as it first shows it
- * (`takeControl`, below): then the terminal does. With the lane's task's thread (`thread`), the conversation shows the
- * thread's messages among its entries, and a request to show the thread shows the conversation, once: rather than the
- * terminal, and rather than the workflow alone (`useOnThreadRequest`), though what this browser keeps stays.
+ * (`takeControl`, below): then the terminal does. The conversation includes cards and answers from `thread`.
  * The terminal's status line says how old the snapshot is: of the screen it read when that is what shows, of the
  * status otherwise; a stale snapshot or an error shows in its place, and beside the Live badge too, which states
  * no age.
@@ -815,7 +797,7 @@ export function LaneView({
   snapshot: SupervisorStatusSnapshot | null;
   error: string | null;
   takeControl?: boolean;
-  thread?: LaneThread;
+  thread?: ChatThread;
 }) {
   const m = useMessages();
   const t = m.details.lane;
@@ -828,11 +810,6 @@ export function LaneView({
   const [terminalChoice, setTerminalChoice] = useState<{ laneKey: string; terminal: boolean } | null>(null);
   const [view, setView] = useState<HTMLElement | null>(null);
   const wide = useWideView(view);
-  useOnThreadRequest(thread, () => {
-    setTerminalChoice({ laneKey, terminal: false });
-    setNarrowPanel("terminal");
-    setMaximized((panel) => (panel === "workflow" ? null : panel));
-  });
   if (snapshot === null) {
     return (
       <section role="region" aria-label={t.label(laneKey)} className="flex flex-col gap-2 text-sm">
@@ -1120,7 +1097,7 @@ function subscribeThreadRequests(listener: () => void): () => void {
 }
 
 /**
- * Asks task `task`'s lane area to show the task's chat thread, in the lane's conversation or alone, and to show
+ * Asks task `task`'s lane area to open Reports & decisions and to show
  * `message` there when given. The task's details take the request as they show (`TaskWithLane`), so it may come just
  * before they open, as when a notification or a link opens the task for its thread.
  */
@@ -1182,9 +1159,8 @@ function LaneStartFailed({ error }: { error: Error }) {
 
 /**
  * A closed lane of the task, `laneKey`, read only: its key, a note that it is closed, and its conversation as its
- * runner reads it (`LaneConversation`, `closed`), with no terminal and no controls, but with the task's thread among
- * its entries when it has one (`thread`), which a request to show the thread shows on a narrow window rather than the
- * workflow, once (`useOnThreadRequest`). When the lane saved its workflow runs and the subagents its omo spawned
+ * runner reads it (`LaneConversation`, `closed`), with no terminal or composer, but with cards and answers from
+ * `thread`. When the lane saved its workflow runs and the subagents its omo spawned
  * outside them as it closed, `dag`, which holds at least one of either (`useSavedLaneDag`), the conversation and the
  * graph are laid out as an open lane's view lays out its terminal's panel and its workflow (`LaneView`): side by side
  * in a view at least `SIDE_BY_SIDE_REM` wide (`useWideView`), the conversation on the left and the graph on the right
@@ -1201,14 +1177,13 @@ function ClosedLane({
 }: {
   laneKey: string;
   dag: SupervisorLaneDag | null;
-  thread?: LaneThread;
+  thread?: ChatThread;
 }) {
   const t = useMessages().details.lane;
   const narrow = useNarrow();
   const [narrowPanel, setNarrowPanel] = useState(storedNarrowPanel);
   const [view, setView] = useState<HTMLElement | null>(null);
   const wide = useWideView(view);
-  useOnThreadRequest(thread, () => setNarrowPanel("terminal"));
   const sideBySide = dag !== null && !narrow && wide;
   // On a narrow window one panel shows at a time, the one chosen above them.
   const alone = dag !== null && narrow ? narrowPanel : null;
@@ -1365,14 +1340,12 @@ function useLastLane(task: TaskId): string | null {
  *
  * The area also holds the task's reports and decisions: its chat thread, where Dori posts the lane's reports and the
  * decisions and requests it waits on, and where the owner answers and writes to it. So the area shows for a task with
- * a thread too, also with no lane and once the task is done. With a lane's place, the lane's conversation shows the
- * thread's messages among its entries in time order, their choices answered in place, and its composer writes to the
- * lane or to Dori in the thread (`LaneThread`); a place with no conversation (a Start under way, a lane that ended
- * before it worked, or a Start that failed) shows the thread under it (`TaskThread`), and with a thread alone the
- * thread fills the area. A closed lane's area and a thread-only one start closed from `lg` up, as said above, unless
+ * a thread too, also with no lane and once the task is done. With both, a switch opens on the lane, where cards
+ * take answers in place, and offers the full thread (`TaskThread`). With no lane the thread fills the area.
+ * A closed lane's area and a thread-only one start closed from `lg` up, as said above, unless
  * the thread waits on an answer; a thread-only one's show button names the reports, and below `lg` its tab does. A
  * request to show the thread (`showTaskThread`), from a notification, a link, or Needs attention, opens the area (the
- * view from `lg` up, the Lane tab below it) on the lane's conversation, or on the thread alone, at the message it
+ * view from `lg` up, the Lane tab below it) on the full thread at the message it
  * names. A task with no thread, unfinished, offers to write to Dori in the area's place while Dori is connected
  * (`WriteToDori`), which creates the thread and opens it.
  *
@@ -1394,13 +1367,12 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
   // closed).
   const [restShown, setRestShown] = useState<boolean | null>(null);
   const [laneTab, setLaneTab] = useState(false);
-  // The last request to show the task's thread, with the message it names, if any.
-  const [asked, setAsked] = useState<ThreadRequest | null>(null);
+  const [segment, setSegment] = useState<"lane" | "reports">("lane");
+  const [jump, setJump] = useState<MessageJump | null>(null);
   // A task has one thread, which Dori opens with its first lane or the owner with Write to Dori.
   const thread = useChatThreads({ taskId: task }).data?.[0];
   const waiting = thread !== undefined && awaitsAnswer(thread);
   const shownTask = useTasks([task]).data?.find((candidate) => candidate.id === task);
-  const finished = thread !== undefined && finishedThread(shownTask, thread);
   const request = useSyncExternalStore(subscribeThreadRequests, () => threadRequests.get(task));
   useLayoutEffect(() => {
     if (request === undefined) return;
@@ -1408,7 +1380,8 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
     setDismissed(false);
     setRestShown(true);
     setLaneTab(true);
-    setAsked({ jump: request.message === null ? null : { message: request.message, missing: false } });
+    setSegment("reports");
+    setJump(request.message === null ? null : { message: request.message, missing: false });
   }, [request]);
   // Whether the lane showed last render, which decides `watch` before the snapshot is read.
   const [watching, setWatching] = useState(false);
@@ -1446,13 +1419,14 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
   const named = lastLane === null || snapshot === null ? null : { laneKey: lastLane, dag: null };
   const closed = area ? null : (saved ?? named);
   const hasLane = area || closed !== null;
-  const shown = area && (narrow ? laneTab : !dismissed);
+  const shown = area && (narrow ? laneTab : !dismissed) && (thread === undefined || segment === "lane");
   const takeControl = shown && working !== undefined && working.key === startedKey && seen?.controlled !== true;
   if (watching !== shown) setWatching(shown);
   useLayoutEffect(() => {
     if (seen === undefined) return;
     if (seen.opened !== true) {
       seen.opened = true;
+      if (request === undefined) setSegment("lane");
       setDismissed(false);
       setLaneTab(true);
     }
@@ -1474,8 +1448,6 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
     );
   }
   const failure = startError !== null && <LaneStartFailed error={startError} />;
-  // The thread as the lane's conversation shows it, among its entries.
-  const laneThread: LaneThread | undefined = thread === undefined ? undefined : { thread, finished, request: asked };
   const lane =
     shownLane !== undefined ? (
       <div className="flex min-h-0 flex-1 flex-col gap-4">
@@ -1485,7 +1457,7 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
           snapshot={snapshot}
           error={error}
           takeControl={takeControl}
-          thread={laneThread}
+          thread={thread}
         />
       </div>
     ) : starting ? (
@@ -1493,7 +1465,7 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
     ) : ended && startedKey !== null ? (
       <LaneEnded laneKey={startedKey} />
     ) : closed !== null ? (
-      <ClosedLane key={closed.laneKey} laneKey={closed.laneKey} dag={closed.dag} thread={laneThread} />
+      <ClosedLane key={closed.laneKey} laneKey={closed.laneKey} dag={closed.dag} thread={thread} />
     ) : (
       failure
     );
@@ -1507,21 +1479,31 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
           : m.details.sheet.laneTitle;
   const reports = thread !== undefined && (
     <Suspense fallback={null}>
-      <TaskThread task={task} thread={thread} jump={asked?.jump ?? null} />
+      <TaskThread task={task} thread={thread} jump={jump} />
     </Suspense>
   );
-  // The lane's conversation shows the thread among its entries. A lane's place without a conversation (a Start under
-  // way, a lane that ended before it worked, or a Start that failed) shows the thread under it, and with no lane's
-  // place the thread fills the area.
-  const body = !hasLane ? (
-    reports
-  ) : thread !== undefined && shownLane === undefined && closed === null ? (
-    <div className="flex min-h-0 flex-1 flex-col gap-4">
-      {lane}
-      {reports}
+  const body = hasLane && thread !== undefined ? (
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
+      <SegmentedControl
+        label={t.areaShown}
+        size="sm"
+        layout={narrow ? "fill" : "hug"}
+        className="shrink-0 md:self-start max-md:[&_[role=radio]]:min-h-11"
+        value={segment}
+        onChange={(value) => {
+          setJump(null);
+          setSegment(value === "reports" ? "reports" : "lane");
+        }}
+      >
+        <SegmentedControlItem value="lane" label={t.laneTab} />
+        <SegmentedControlItem value="reports" label={t.reportsTab} />
+      </SegmentedControl>
+      {segment === "lane" ? lane : reports}
     </div>
-  ) : (
+  ) : hasLane ? (
     lane
+  ) : (
+    reports
   );
   const areaTab = hasLane ? t.laneTab : t.reportsTab;
   if (narrow) {

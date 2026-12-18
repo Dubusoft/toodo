@@ -3,12 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { message as chatMessage, thread as chatThread } from "@/components/chat/test-fixtures";
-import {
-  LaneConversation,
-  thinkingDuration,
-  type LaneThread,
-  type ThreadRequest,
-} from "@/components/lane-conversation";
+import { LaneConversation, thinkingDuration } from "@/components/lane-conversation";
 import type { ChatMessage, ChatThread, ChatView, TaskId } from "@/lib/bindings";
 import {
   LANE_CONVERSATION_IDLE_POLL_MS,
@@ -191,7 +186,7 @@ function renderConversation({
   onShowTerminal = () => {},
   thread,
   ...listed
-}: Listed & { onShowTerminal?: () => void; thread?: LaneThread } = {}) {
+}: Listed & { onShowTerminal?: () => void; thread?: ChatThread } = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   function Tab({ asking = false, question, takeover = false }: Listed) {
     const [draft, setDraft] = useState("");
@@ -219,7 +214,7 @@ function renderConversation({
 }
 
 /** Shows lane ap-7-1's conversation as a closed lane's view does, read only, with the task's `thread`, if any. */
-function renderClosedConversation(thread?: LaneThread) {
+function renderClosedConversation(thread?: ChatThread) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
@@ -242,14 +237,11 @@ const msAt = (seconds: number) => (BASE + seconds) * 1000;
 const report = (id: number, body: string, seconds: number, overrides: Partial<ChatMessage> = {}): ChatMessage =>
   chatMessage(id, "agent", body, { threadId: THREAD, at: BASE + seconds, ...overrides });
 
-/**
- * Task 7's thread as the lane's view hands it to the conversation: open and waiting on nothing unless `overrides` say
- * otherwise, its task unfinished, and asked to show `request`, if any.
- */
-const taskThread = (overrides: Partial<ChatThread> = {}, request: ThreadRequest | null = null): LaneThread => ({
-  thread: chatThread(THREAD, "#7 Ship it", { taskId: 7 as TaskId, ...overrides }),
-  finished: false,
-  request,
+const taskThread = (overrides: Partial<ChatThread> = {}) =>
+  chatThread(THREAD, "#7 Ship it", { taskId: 7 as TaskId, ...overrides });
+
+const decision = report(2, "Which path should the view take?", 40, {
+  actions: [{ key: "tabs", label: "Tabs" }, { key: "split", label: "Split view" }],
 });
 
 /**
@@ -741,11 +733,8 @@ describe("LaneConversation", () => {
   it("sends the owner's text with Enter, shows it as theirs until the lane's copy of it shows, and reads again at once", async () => {
     // Only the poll's interval is fake, so that the conversation is read again only as the send asks.
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    const copy: LaneConversationEntry = {
-      kind: "user",
-      id: "u2",
-      text: "[dori] Owner wrote in the lane panel:\nShip it. Confirm you got this message: dori report ack lane-send-ap-7-1-1",
-    };
+    // The supervisor types the owner's text into the lane as written, with no marker.
+    const copy: LaneConversationEntry = { kind: "user", id: "u2", text: "Ship it" };
     const reads = serve(windowOf(brief), windowOf(brief), windowOf(brief, copy));
     const sends = answerSends({ ok: true, delivery: "delivered" });
     const { queryClient } = renderConversation();
@@ -766,19 +755,17 @@ describe("LaneConversation", () => {
     expect(within(conversation).queryByText(t.notConfirmed)).toBeNull();
 
     await act(() => queryClient.refetchQueries());
-    expect(await within(conversation).findByText(/Owner wrote in the lane panel: Ship it\./)).toBeVisible();
-    expect(within(conversation).queryByText("Ship it")).toBeNull();
-    expect(reads).toHaveLength(3);
+    await waitFor(() => expect(reads).toHaveLength(3));
+    // The lane's copy takes the bubble's place: the text shows once, as the owner's, and not as a system line.
+    await waitFor(() => expect(within(conversation).getAllByText("Ship it")).toHaveLength(1));
+    expect(within(conversation).getByText("Ship it")).toBeVisible();
+    expect(within(conversation).queryByText(t.systemMessage)).toBeNull();
   });
 
   it("replaces a sent text's bubble with the lane's copy at its place when the copy shows between entries already shown", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const done: LaneConversationEntry = { kind: "assistant", id: "a2", text: "The tab is in." };
-    const copy: LaneConversationEntry = {
-      kind: "user",
-      id: "u2",
-      text: "[dori] Owner wrote in the lane panel:\nShip it. Confirm you got this message: dori report ack lane-send-ap-7-1-1",
-    };
+    const copy: LaneConversationEntry = { kind: "user", id: "u2", text: "Ship it" };
     const reads = serve(windowOf(brief, plan, done), windowOf(brief, plan, done), windowOf(brief, plan, copy, done));
     answerSends({ ok: true, delivery: "delivered" });
     const { queryClient } = renderConversation();
@@ -791,9 +778,10 @@ describe("LaneConversation", () => {
     expect(await within(conversation).findByText("Ship it")).toBeVisible();
 
     await act(() => queryClient.refetchQueries());
-    expect(await within(conversation).findByText(/Owner wrote in the lane panel: Ship it\./)).toBeVisible();
-    expect(within(conversation).queryByText("Ship it")).toBeNull();
-    expect(conversation).toHaveTextContent(/Reading lane-view\.tsx first\..*Owner wrote in the lane panel.*The tab is in\./);
+    await waitFor(() =>
+      expect(conversation).toHaveTextContent(/Reading lane-view\.tsx first\..*Ship it.*The tab is in\./),
+    );
+    expect(within(conversation).getAllByText("Ship it")).toHaveLength(1);
   });
 
   it("keeps showing a text the lane did not confirm it took, saying so", async () => {
@@ -1070,33 +1058,55 @@ describe("LaneConversation", () => {
 });
 
 describe("LaneConversation with the task's thread", () => {
-  it("shows the thread's messages among the entries in time order, an entry without a time at the one's before it", async () => {
+  it("folds supervisor instructions but leaves the owner's words visible", async () => {
+    const lead = "[LEAD] Recheck the build.";
+    const relay = "[dori] Owner answered.";
+    serve(windowOf({ ...brief, text: lead }, { ...brief, id: "u2", text: relay }, { ...brief, id: "u3" }));
+    renderConversation();
+    expect(await screen.findByText(brief.text)).toBeVisible();
+    const lines = screen.getAllByText(t.systemMessage);
+    expect(lines).toHaveLength(2);
+    expect(screen.getByText(lead)).not.toBeVisible();
+    expect(screen.getByText(relay)).not.toBeVisible();
+    fireEvent.click(lines[0]);
+    expect(screen.getByText(lead)).toBeVisible();
+    expect(screen.getByText(relay)).not.toBeVisible();
+  });
+
+  it("orders cards and their answers among entries without listing reports, system notices or unrelated posts", async () => {
     const done: LaneConversationEntry = { kind: "assistant", id: "a2", text: "The tab is in.", at: msAt(50) };
     serve(windowOf({ ...brief, at: msAt(10) }, { ...plan, at: msAt(30) }, search, done));
     serveThread([
       report(1, "Lane ap-7-1 started.", 20),
-      report(2, "Which path should the view take?", 40),
+      decision,
       report(3, "Merged.", 60),
+      report(4, "Use tabs", 61, { author: "user", choiceOf: { messageId: 2, key: "tabs" } }),
+      report(5, "Free post", 62, { author: "user" }),
+      report(6, "Notice", 63, { author: "system" }),
+      report(7, "Orphan", 64, { author: "user", choiceOf: { messageId: 3, key: "tabs" } }),
     ]);
     renderConversation({ thread: taskThread() });
     const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
-    expect(await within(conversation).findByText("Merged.")).toBeVisible();
+    expect(await within(conversation).findByText("Use tabs")).toBeVisible();
+    for (const text of ["Lane ap-7-1 started.", "Merged.", "Free post", "Notice", "Orphan"]) {
+      expect(conversation).not.toHaveTextContent(text);
+    }
     expect(await within(conversation).findByText("The tab is in.")).toBeVisible();
     // The grep call has no time of its own: it takes the plan's, so the question asked after the plan follows it.
     expect(conversation).toHaveTextContent(
-      /Add the Conversation tab\..*Lane ap-7-1 started\..*Reading lane-view\.tsx first\..*grep.*Which path should the view take\?.*The tab is in\..*Merged\./,
+      /Add the Conversation tab\..*Reading lane-view\.tsx first\..*grep.*Which path should the view take\?.*The tab is in\..*Use tabs/,
     );
   });
 
-  it("shows the thread's messages after the entries while no entry has a time, as from a runner that sends none", async () => {
+  it("shows cards after the entries while no entry has a time, as from a runner that sends none", async () => {
     serve(windowOf(brief, plan));
-    serveThread([report(1, "Lane ap-7-1 started.", 20), report(2, "Which path should the view take?", 40)]);
+    serveThread([report(1, "Lane ap-7-1 started.", 20), decision]);
     renderConversation({ thread: taskThread() });
     const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
     expect(await within(conversation).findByText("Which path should the view take?")).toBeVisible();
     expect(await within(conversation).findByText("lane-view.tsx", { selector: "strong" })).toBeVisible();
     expect(conversation).toHaveTextContent(
-      /Add the Conversation tab\..*Reading lane-view\.tsx first\..*Lane ap-7-1 started\..*Which path should the view take\?/,
+      /Add the Conversation tab\..*Reading lane-view\.tsx first\..*Which path should the view take\?/,
     );
   });
 
@@ -1129,73 +1139,66 @@ describe("LaneConversation with the task's thread", () => {
     );
   });
 
-  it("posts the owner's text to Dori in the thread through the chat's outbox once the composer is switched to Dori", async () => {
+  it("sends the owner's text only to the lane even with an open thread", async () => {
     serve(windowOf(brief));
-    const sends = answerSends();
+    const sends = answerSends({ ok: true, delivery: "delivered" });
     const sent = serveThread([report(1, "Lane ap-7-1 started.", 20)]);
     renderConversation({ thread: taskThread() });
     const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
-    expect(await within(conversation).findByText("Lane ap-7-1 started.")).toBeVisible();
-    // While the thread waits on nothing, the composer writes to the lane.
-    const targets = screen.getByRole("radiogroup", { name: t.sendTo });
-    expect(within(targets).getByRole("radio", { name: t.toLane })).toBeChecked();
-    expect(composerInput()).toBeInTheDocument();
-
-    fireEvent.click(within(targets).getByRole("radio", { name: t.toDori }));
-    const input = screen.getByRole("textbox", { name: t.messageDori });
+    expect(await within(conversation).findByText(brief.text)).toBeVisible();
+    expect(screen.queryByRole("radio", { name: "To Dori" })).toBeNull();
+    const input = composerInput();
     fireEvent.input(input, { target: { textContent: "Go with the split view" } });
     fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() =>
-      expect(sent).toContainEqual({
-        name: "send_chat_message",
-        args: { place: { thread: THREAD }, body: "Go with the split view", clientId: expect.any(String), attachments: [] },
-      }),
-    );
+    await waitFor(() => expect(sends).toEqual([{ text: "Go with the split view" }]));
     expect(await within(conversation).findByText("Go with the split view")).toBeVisible();
     expect(input).toHaveTextContent("");
-    expect(sends).toEqual([]);
+    expect(sent.map((call) => call.name)).not.toContain("send_chat_message");
   });
 
-  it("opens the composer on Dori while the thread waits on an answer", async () => {
+  it("keeps the lane composer while the thread waits on an answer", async () => {
     serve(windowOf(brief));
-    serveThread([report(2, "Which path should the view take?", 40)]);
+    serveThread([decision]);
     renderConversation({ thread: taskThread({ awaitingAt: BASE + 40, awaitingQuestion: "Which path?" }) });
-    const targets = await screen.findByRole("radiogroup", { name: t.sendTo });
-    expect(within(targets).getByRole("radio", { name: t.toDori })).toBeChecked();
-    expect(screen.getByRole("textbox", { name: t.messageDori })).toBeInTheDocument();
-    expect(screen.queryByRole("textbox", { name: t.message("ap-7-1") })).toBeNull();
+    expect(await screen.findByText(decision.body)).toBeVisible();
+    expect(screen.queryByRole("radio", { name: "To Dori" })).toBeNull();
+    expect(composerInput()).toBeVisible();
   });
 
-  it("gives a closed lane's conversation a composer to Dori alone while the thread takes messages, and none after", async () => {
+  it("never offers a composer on a closed lane, even when its thread takes messages", async () => {
     serve(windowOf(brief));
-    const sent = serveThread([report(1, "Lane ap-7-1 started.", 20)]);
+    const sent = serveThread([report(1, "Lane ap-7-1 started.", 20), decision]);
     const { unmount } = renderClosedConversation(taskThread());
-    const input = await screen.findByRole("textbox", { name: t.messageDori });
-    expect(screen.queryByRole("radiogroup", { name: t.sendTo })).toBeNull();
-    fireEvent.input(input, { target: { textContent: "Ship it" } });
-    fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() =>
-      expect(sent).toContainEqual({
-        name: "send_chat_message",
-        args: { place: { thread: THREAD }, body: "Ship it", clientId: expect.any(String), attachments: [] },
-      }),
-    );
+    expect(await screen.findByText(decision.body)).toBeVisible();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(sent.map((call) => call.name)).not.toContain("send_chat_message");
     unmount();
 
-    // Once its task is done, the thread takes no more messages.
-    renderClosedConversation({ ...taskThread(), finished: true });
-    expect(await screen.findByText("Lane ap-7-1 started.")).toBeVisible();
+    renderClosedConversation(taskThread({ status: "closed" }));
+    expect(await screen.findByText(decision.body)).toBeVisible();
     expect(screen.queryByRole("textbox")).toBeNull();
   });
 
-  it("scrolls to the thread's message a request names and highlights it, and marks what it shows read", async () => {
+  it("shows forms and their answers without marking hidden reports read", async () => {
     serve(windowOf(brief));
-    const sent = serveThread([report(1, "Lane ap-7-1 started.", 20), report(2, "Which path should the view take?", 40)]);
-    renderConversation({ thread: taskThread({}, { jump: { message: 1, missing: false } }) });
-    const row = (await screen.findByText("Lane ap-7-1 started.")).closest("[data-message-id]");
-    expect(row).toHaveAttribute("data-message-id", "1");
-    await waitFor(() => expect(row).toHaveAttribute("data-highlighted", "true"));
-    await waitFor(() => expect(sent).toContainEqual({ name: "mark_chat_read", args: { place: { thread: THREAD }, upTo: 2 } }));
+    const item = { id: "A", question: "Where?", options: ["Here"], details: [], recommend: null, allowText: false };
+    const answers = [{ item: "A", choice: 1, text: null }];
+    const sent = serveThread([
+      report(1, "Lane ap-7-1 started.", 20),
+      report(2, "", 40, {
+        form: {
+          form: { title: "Destination", items: [item] },
+          draft: [], draftAt: null, submitted: { at: BASE + 41, answerId: 3, answers },
+        },
+      }),
+      report(3, "Stay here", 41, { author: "user", formOf: { messageId: 2, answers } }),
+      report(4, "Other answer", 42, { author: "user", formOf: { messageId: 1, answers } }),
+    ]);
+    renderConversation({ thread: taskThread() });
+    expect(await screen.findByText("Destination")).toBeVisible();
+    expect(screen.getByText("Stay here")).toBeVisible();
+    expect(screen.queryByText("Other answer")).toBeNull();
+    expect(sent.map((call) => call.name)).not.toContain("mark_chat_read");
   });
 });
 

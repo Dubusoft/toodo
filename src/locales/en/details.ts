@@ -152,6 +152,7 @@ export const details = {
     laneTab: "Lane",
     /** The task's chat thread in its lane area: Dori's reports and the decisions and requests it waits on. */
     reportsTab: "Reports & decisions",
+    areaShown: "Lane or reports & decisions",
     reportsOf: (id: number) => `Reports & decisions of #${id}`,
     showReports: "Show reports & decisions",
     /** Creates the task's chat thread, where Dori reports on it, when it has none yet. */
@@ -254,12 +255,7 @@ export const details = {
       message: (key: string) => `Message to ${key}`,
       placeholder: "Message the lane",
       send: "Send",
-      // The switch above the composer while the task's thread takes messages: the lane, or Dori in the thread.
-      sendTo: "Send to",
-      toLane: "To lane",
-      toDori: "To Dori",
-      messageDori: "Message to Dori",
-      placeholderDori: "Message Dori",
+      systemMessage: "System message",
       notConfirmed: "Not confirmed yet",
       tooLong: (length: number, max: number) => `Too long to send: ${length} characters, at most ${max}.`,
       sendFailed: (reason: string) => `Could not send the message: ${reason}`,
