@@ -148,6 +148,8 @@ export const app = {
     openChat: "Open its chat",
     /** A decision of a task opens in the task's details, on its reports and decisions. */
     openReports: "Open its reports & decisions",
+    stickyNotes: "Sticky notes Dori asks about",
+    answerOnBoard: "Answer on the sticky notes board",
     tasks: "Tasks needing attention",
     showTimeline: "Show on the timeline",
     reasons: { blocker_note: "Blocker", stalled: "Stalled" },

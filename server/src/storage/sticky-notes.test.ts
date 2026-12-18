@@ -1,11 +1,19 @@
 import { expect, test } from "bun:test";
 
-import { FIRST_CHANNEL } from "../domain/chat.ts";
+import { FIRST_CHANNEL, type ChatThread } from "../domain/chat.ts";
 import { workspaceId } from "../domain/model.ts";
-import { EDIT_HOLD, POSTED_HOLD, stickyNoteId } from "../domain/sticky.ts";
+import { EDIT_HOLD, POSTED_HOLD, stickyNoteId, type StickyNoteId } from "../domain/sticky.ts";
 import { createChatThread, listChatThreads } from "./chat-threads.ts";
 import { expectFailure, memoryStorage, newTask, workspace } from "./storage-fixtures.ts";
 import { CLOSED_PAGE, REMOVED_BY_OWNER, replacedBy } from "./sticky-notes.ts";
+import type { Storage } from "./storage.ts";
+
+/** Asks about a taken note in a chat thread, as the lead did before questions moved to the board. */
+function askInThread(storage: Storage, note: StickyNoteId): ChatThread {
+  const thread = createChatThread(storage.db, { channel: FIRST_CHANNEL, title: "Which build?", task: null }, storage.now());
+  storage.db.run("UPDATE sticky_notes SET status = 'asking', thread_id = ?2 WHERE id = ?1", [note, thread.id]);
+  return thread;
+}
 
 test("a posted note is stored once per client id, for a live workspace or none", () => {
   const storage = memoryStorage(100);
@@ -13,7 +21,7 @@ test("a posted note is stored once per client id, for a live workspace or none",
   const posted = storage.createStickyNote({ workspaceId: toodo.id, body: "Fix login", clientId: "c1" });
   expect(posted).toEqual({
     id: posted.id, workspaceId: toodo.id, body: "Fix login", status: "posted", clientId: "c1", threadId: null,
-    taskIds: [], createdAt: 100, updatedAt: 100, heldUntil: 100 + POSTED_HOLD, takenAt: null, closedAt: null, closeNote: null,
+    question: null, answer: null, answeredAt: null, taskIds: [], createdAt: 100, updatedAt: 100, heldUntil: 100 + POSTED_HOLD, takenAt: null, closedAt: null, closeNote: null,
     autopilot: true,
   });
   const manual = storage.createStickyNote({ workspaceId: null, body: "By hand", clientId: "c0", autopilot: false });
@@ -61,7 +69,7 @@ test("an edit of a note the lead has replaces it with a new posted note, which t
   const note = storage.createStickyNote({ workspaceId: null, body: "Ship", clientId: "c1", autopilot: false });
   storage.setClock(() => 100 + POSTED_HOLD);
   expect(storage.pendingStickyNotes(true).map((n) => n.id)).toEqual([note.id]);
-  const thread = storage.askAboutStickyNote(note.id, "Which build?");
+  const thread = askInThread(storage, note.id);
 
   storage.setClock(() => 150);
   const replacement = storage.updateStickyNote(note.id, { workspaceId: toodo.id, body: "Ship the beta build" });
@@ -83,7 +91,7 @@ test("an edit of a note the lead has replaces it with a new posted note, which t
 
   // An edit that sets autopilot gives the replacement that value instead of the old note's.
   storage.setClock(() => 150 + POSTED_HOLD);
-  storage.askAboutStickyNote(replacement.id, "Which beta?");
+  storage.askStickyNote(replacement.id, "Which beta?");
   const switched = storage.updateStickyNote(replacement.id, { workspaceId: null, body: "Ship beta 2", autopilot: true });
   expect([switched.body, switched.autopilot]).toEqual(["Ship beta 2", true]);
 });
@@ -131,7 +139,7 @@ test("the owner removes a note the lead has, and its question thread closes with
   const note = storage.createStickyNote({ workspaceId: null, body: "Ship", clientId: "c1" });
   storage.setClock(() => 100 + POSTED_HOLD);
   storage.pendingStickyNotes(true);
-  const thread = storage.askAboutStickyNote(note.id, "Which build?");
+  const thread = askInThread(storage, note.id);
   storage.setClock(() => 200);
   expect(storage.removeStickyNote(note.id)).toMatchObject({
     status: "dismissed", closedAt: 200, closeNote: REMOVED_BY_OWNER, threadId: thread.id,
@@ -178,6 +186,44 @@ test("open notes come oldest first, closed ones a page at a time with their task
   storage.archiveTask(task.id);
   storage.purgeTask(task.id);
   expect(storage.getStickyNote(notes[0]!.id)?.taskIds).toEqual([]);
+});
+
+test("the lead asks about a taken note on the board, and the owner's answer hands it back at once", () => {
+  const storage = memoryStorage(100);
+  const note = storage.createStickyNote({ workspaceId: null, body: "Ship", clientId: "c1" });
+  expectFailure(() => storage.askStickyNote(note.id, "Which build?"), {
+    kind: "sticky_note_not_open", note: note.id, status: "posted", change: "ask",
+  });
+  storage.setClock(() => 100 + POSTED_HOLD);
+  storage.pendingStickyNotes(true);
+  expectFailure(() => storage.answerStickyNote(note.id, "Beta"), { kind: "sticky_note_not_asking", note: note.id, status: "taken" });
+
+  const threads = listChatThreads(storage.db, {}).length;
+  expect(storage.askStickyNote(note.id, "Which build?")).toMatchObject({
+    status: "asking", question: "Which build?", answer: null, answeredAt: null, threadId: null,
+  });
+  expect(listChatThreads(storage.db, {})).toHaveLength(threads);
+  expectFailure(() => storage.askStickyNote(note.id, "Again?"), {
+    kind: "sticky_note_not_open", note: note.id, status: "asking", change: "ask",
+  });
+
+  // The answer posts the note again, held by nothing, so the next take hands it over with the answer.
+  storage.setClock(() => 200);
+  expect(storage.answerStickyNote(note.id, "The beta build")).toMatchObject({
+    status: "posted", question: "Which build?", answer: "The beta build", answeredAt: 200, heldUntil: null,
+  });
+  expect(storage.nextStickyNoteRelease()).toBeNull();
+  expect(storage.pendingStickyNotes(true)).toMatchObject([
+    { id: note.id, status: "taken", takenAt: 200, question: "Which build?", answer: "The beta build", answeredAt: 200 },
+  ]);
+
+  // Asking again replaces the question and clears the earlier answer.
+  expect(storage.askStickyNote(note.id, "Which beta?")).toMatchObject({
+    status: "asking", question: "Which beta?", answer: null, answeredAt: null,
+  });
+  storage.removeStickyNote(note.id);
+  expectFailure(() => storage.answerStickyNote(note.id, "Late"), { kind: "sticky_note_closed", note: note.id, status: "dismissed" });
+  expectFailure(() => storage.answerStickyNote(stickyNoteId(99), "x"), { kind: "sticky_note_not_found", note: 99 });
 });
 
 test("a chat thread names the sticky note asked about in it", () => {

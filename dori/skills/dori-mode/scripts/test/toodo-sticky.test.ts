@@ -42,6 +42,23 @@ test("the journal line carries the note's autopilot value, and a server that omi
   expect([...journal.values()]).toEqual(["STICKY_NOTE #5 workspace=none autopilot=off owner off note", "STICKY_NOTE #6 workspace=1 autopilot=on owner old server"]);
 });
 
+test("an answered note is journaled as a new event with the question and the answer on one line", async () => {
+  const journal = new Map<string, string>();
+  const answered = { ...note(8, "fix the\nlogin", 2), question: "Which\n  page?", answer: "The  admin\npage", answeredAt: 1_760_000_000 };
+  const asked = { ...note(9, "x"), question: "Which?", answer: null, answeredAt: null };
+  await inbound(async (name) => (name === "peek_sticky_notes" ? [answered, asked] : []), journal).tick();
+  expect([...journal]).toEqual([
+    ["toodo-sticky:8:answer-1760000000", "STICKY_NOTE #8 workspace=2 autopilot=on owner fix the login | asked Which page? | answered The admin page"],
+    ["toodo-sticky:9", "STICKY_NOTE #9 workspace=none autopilot=on owner x"],
+  ]);
+});
+
+test("a note whose question, answer or answeredAt has the wrong type is unreadable", async () => {
+  await expect(inbound(async () => [{ ...note(7, "x"), question: 3 }], new Map()).tick()).rejects.toThrow("unreadable question");
+  await expect(inbound(async () => [{ ...note(7, "x"), answer: {} }], new Map()).tick()).rejects.toThrow("unreadable answer");
+  await expect(inbound(async () => [{ ...note(7, "x"), answeredAt: "now" }], new Map()).tick()).rejects.toThrow("unreadable answeredAt");
+});
+
 test("a note whose autopilot is not a boolean is unreadable", async () => {
   const bad = { ...note(7, "x"), autopilot: "yes" };
   await expect(inbound(async () => [bad], new Map()).tick()).rejects.toThrow("unreadable autopilot");

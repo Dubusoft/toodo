@@ -1,7 +1,7 @@
 // The sticky notes the owner posts for the lead, with the tasks each was registered as.
 
 import { taskId, workspaceId, type TaskId, type WorkspaceId } from "../domain/model.ts";
-import { FIRST_CHANNEL, chatThreadId, type ChatThread, type ChatThreadId } from "../domain/chat.ts";
+import { chatThreadId, type ChatThreadId } from "../domain/chat.ts";
 import { debugString } from "../domain/rust.ts";
 import {
   EDIT_HOLD,
@@ -15,7 +15,6 @@ import {
   type StickyNoteStatus,
 } from "../domain/sticky.ts";
 import { taskExists, threadPlace } from "./chat-places.ts";
-import { createChatThread, findThread } from "./chat-threads.ts";
 import { StorageError } from "./errors.ts";
 import type { Storage } from "./storage.ts";
 import { getWorkspace } from "./workspaces.ts";
@@ -56,6 +55,9 @@ type StickyNoteRow = {
   readonly status: string;
   readonly client_id: string | null;
   readonly thread_id: number | null;
+  readonly question: string | null;
+  readonly answer: string | null;
+  readonly answered_at: number | null;
   readonly created_at: number;
   readonly updated_at: number;
   readonly held_until: number | null;
@@ -67,8 +69,8 @@ type StickyNoteRow = {
   readonly task_ids: string | null;
 };
 
-const SELECT = `SELECT n.id, n.workspace_id, n.body, n.status, n.client_id, n.thread_id, n.created_at,
-         n.updated_at, n.held_until, n.taken_at, n.closed_at, n.close_note, n.autopilot,
+const SELECT = `SELECT n.id, n.workspace_id, n.body, n.status, n.client_id, n.thread_id, n.question, n.answer,
+         n.answered_at, n.created_at, n.updated_at, n.held_until, n.taken_at, n.closed_at, n.close_note, n.autopilot,
          (SELECT group_concat(t.task_id, ',') FROM (SELECT task_id FROM sticky_note_tasks
             WHERE note_id = n.id ORDER BY task_id) AS t) AS task_ids
      FROM sticky_notes n`;
@@ -85,6 +87,9 @@ function stickyNote(row: StickyNoteRow): StickyNote {
     status,
     clientId: row.client_id,
     threadId: row.thread_id === null ? null : chatThreadId(row.thread_id),
+    question: row.question,
+    answer: row.answer,
+    answeredAt: row.answered_at,
     taskIds: row.task_ids === null ? [] : row.task_ids.split(",").map((id) => taskId(Number(id))),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -116,15 +121,20 @@ function leadChange(note: StickyNote, change: Extract<StickyNoteChange, "take" |
   return next;
 }
 
-/** Refuses a change of the owner to a note that is closed already. */
-function ownerChange(note: StickyNote, change: Extract<StickyNoteChange, "edit" | "replace" | "remove">): StickyNoteStatus {
+/** Refuses a change of the owner to a note that is closed already, and an answer to an open
+ * note the lead is not asking about. */
+function ownerChange(note: StickyNote, change: Extract<StickyNoteChange, "edit" | "replace" | "remove" | "answer">): StickyNoteStatus {
   const next = nextStickyNoteStatus(note.status, change);
-  if (next === null) throw new StorageError({ kind: "sticky_note_closed", note: note.id, status: note.status });
-  return next;
+  if (next !== null) return next;
+  if (note.closedAt === null && change === "answer") {
+    throw new StorageError({ kind: "sticky_note_not_asking", note: note.id, status: note.status });
+  }
+  throw new StorageError({ kind: "sticky_note_closed", note: note.id, status: note.status });
 }
 
-/** Closes `note` with `status` and the close note `why` at `now`, and its question thread,
- * if any, with it, so the thread waits on nobody any more. */
+/** Closes `note` with `status` and the close note `why` at `now`, and the chat thread it was
+ * asked about in before questions moved to the board, if any, so that thread waits on nobody
+ * any more. */
 function closeNote(storage: Storage, note: StickyNote, status: StickyNoteStatus, why: string | null, now: number): void {
   storage.db.run(
     "UPDATE sticky_notes SET status = ?2, close_note = ?3, closed_at = ?4, updated_at = ?4 WHERE id = ?1",
@@ -202,7 +212,7 @@ export function pendingStickyNotes(storage: Storage, take: boolean): StickyNote[
   }, "immediate");
 }
 
-/** The note asked about in `thread`. */
+/** The note asked about in `thread`, before questions moved to the board. */
 export function stickyNoteOfThread(storage: Storage, thread: ChatThreadId): StickyNote {
   const row = storage.db.query<StickyNoteRow, [number]>(`${SELECT} WHERE n.thread_id = ?1`).get(thread);
   if (row !== null) return stickyNote(row);
@@ -210,25 +220,37 @@ export function stickyNoteOfThread(storage: Storage, thread: ChatThreadId): Stic
   throw new StorageError({ kind: "chat_thread_without_sticky_note", thread });
 }
 
-/** Opens a thread titled `title` in the first channel to ask the owner about a taken note,
- * which then waits on the answer as `asking`. Returns the thread, which names the note. */
-export function askAboutStickyNote(storage: Storage, id: StickyNoteId, title: string): ChatThread {
+/** Asks the owner `question` about a taken note on the board, where the owner answers it;
+ * the note waits on the answer as `asking`. An earlier answer is cleared. */
+export function askStickyNote(storage: Storage, id: StickyNoteId, question: string): StickyNote {
   return storage.transaction(() => {
     const status = leadChange(requireStickyNote(storage, id), "ask");
-    const now = storage.now();
-    const thread = createChatThread(storage.db, { channel: FIRST_CHANNEL, title, task: null }, now);
-    storage.db.run("UPDATE sticky_notes SET status = ?2, thread_id = ?3, updated_at = ?4 WHERE id = ?1", [
-      id,
-      status,
-      thread.id,
-      now,
-    ]);
-    return findThread(storage.db, thread.id);
+    storage.db.run(
+      `UPDATE sticky_notes SET status = ?2, question = ?3, answer = NULL, answered_at = NULL, updated_at = ?4
+       WHERE id = ?1`,
+      [id, status, question, storage.now()],
+    );
+    return requireStickyNote(storage, id);
+  }, "immediate");
+}
+
+/** Stores the owner's `answer` to the lead's question about an asking note and posts the
+ * note again, held by nothing, so the next take hands it to the lead with the answer. */
+export function answerStickyNote(storage: Storage, id: StickyNoteId, answer: string): StickyNote {
+  return storage.transaction(() => {
+    const status = ownerChange(requireStickyNote(storage, id), "answer");
+    storage.db.run(
+      `UPDATE sticky_notes SET status = ?2, answer = ?3, answered_at = ?4, held_until = NULL, updated_at = ?4
+       WHERE id = ?1`,
+      [id, status, answer, storage.now()],
+    );
+    return requireStickyNote(storage, id);
   }, "immediate");
 }
 
 /** Closes a taken or asking note: registered as `close.tasks`, or dismissed when there are
- * none. Its question thread, if any, is closed with it and waits on nobody any more. */
+ * none. A chat thread it was asked about in before is closed with it and waits on nobody any
+ * more. */
 export function closeStickyNote(storage: Storage, id: StickyNoteId, close: StickyNoteClose): StickyNote {
   return storage.transaction(() => {
     const note = requireStickyNote(storage, id);
@@ -272,7 +294,8 @@ export function createStickyNote(storage: Storage, input: NewStickyNote): Sticky
  * posted note, which the lead has not received, is changed in place and no longer held, so
  * the lead takes the saved text. A note the lead has (taken or asking) is replaced instead:
  * a new posted note carries the edit, so the lead receives it as a note of its own, and the
- * old one is closed as dismissed, replaced by it, with its question thread.
+ * old one is closed as dismissed, replaced by it, with the chat thread it was asked about in
+ * before, if any.
  */
 export function updateStickyNote(storage: Storage, id: StickyNoteId, edit: StickyNoteEdit): StickyNote {
   return storage.transaction(() => {
@@ -318,7 +341,7 @@ export function holdStickyNote(storage: Storage, id: StickyNoteId, held: boolean
 }
 
 /** Takes an open note off the board, whether or not the lead has it: it is closed as
- * dismissed, removed by the owner, with its question thread. */
+ * dismissed, removed by the owner, with the chat thread it was asked about in before, if any. */
 export function removeStickyNote(storage: Storage, id: StickyNoteId): StickyNote {
   return storage.transaction(() => {
     const note = requireStickyNote(storage, id);

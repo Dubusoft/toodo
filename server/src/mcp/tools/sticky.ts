@@ -1,12 +1,12 @@
 // The lead's side of the sticky notes: it takes the notes the owner posted on the board,
-// reads them, asks the owner about one in a chat thread when it is unclear, and closes each
+// reads them, asks the owner about one on the board when it is unclear, and closes each
 // as registered with the tasks it made for it or as dismissed with a note why. These tools
 // stay with local agents: chat apps connected over OAuth neither see nor call them.
 
 import type * as B from "../../../../src/lib/api.ts";
-import { thread, threadTitle } from "../../commands/chat-types.ts";
+import { thread } from "../../commands/chat-types.ts";
 import { invalidInput } from "../../commands/errors.ts";
-import { stickyNote } from "../../commands/sticky.ts";
+import { stickyNote, stickyNoteText } from "../../commands/sticky.ts";
 import { chatThreadId } from "../../domain/chat.ts";
 import { taskId, workspaceId } from "../../domain/model.ts";
 import type { TaskStatus } from "../../domain/status.ts";
@@ -20,7 +20,8 @@ import type * as R from "./requests.ts";
 /** A task a note was registered as, as get_sticky_note names it. */
 type NoteTask = { id: number; workspaceId: number; title: string; status: TaskStatus };
 
-/** A note as get_sticky_note returns it: with its tasks and the thread that asks about it. */
+/** A note as get_sticky_note returns it: with its tasks and the chat thread it was asked
+ * about in before questions moved to the board. */
 export type StickyNoteDetails = B.StickyNote & { tasks: NoteTask[]; thread: B.ChatThread | null };
 
 /** The posted notes the lead has not received yet, oldest first; with `take` they are marked
@@ -59,9 +60,11 @@ export function getStickyNote(storage: Storage, request: ReturnType<typeof R.get
   return details(storage, note);
 }
 
-/** Opens a thread to ask the owner about a taken note; the note is `asking` from then on. */
-export function askAboutStickyNote(storage: Storage, id: number, title: string): B.ChatThread {
-  return thread(storage.askAboutStickyNote(stickyNoteId(id), threadTitle(title)));
+/** Asks the owner about a taken note on the board; the note is `asking` until the owner
+ * answers there. */
+export function askStickyNote(storage: Storage, request: ReturnType<typeof R.askStickyNote>): B.StickyNote {
+  const asked = storage.askStickyNote(stickyNoteId(request.id), stickyNoteText(request.question, "question"));
+  return stickyNote(asked, storage.now());
 }
 
 /** Closes a note as registered with `task_ids`, or as dismissed without tasks, which needs a

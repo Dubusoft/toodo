@@ -346,8 +346,13 @@ export function makeCommands(invoke: Invoke) {
 		 *  stays open. A note the lead has already is returned unchanged.
 		 */
 		holdStickyNote: (id: StickyNoteId, held: boolean) => typedError<StickyNote, CommandError>(invoke("hold_sticky_note", { id, held })),
-		/**  Takes an open note off the board, closing it (and its question thread) as dismissed. */
+		/**  Takes an open note off the board, closing it (and its old question thread, if any) as dismissed. */
 		removeStickyNote: (id: StickyNoteId) => typedError<StickyNote, CommandError>(invoke("remove_sticky_note", { id })),
+		/**
+		 *  Answers the lead's question about an asking note, trimmed and non-empty, which posts
+		 *  the note again: the lead takes it at once with the answer.
+		 */
+		answerStickyNote: (id: StickyNoteId, answer: string) => typedError<StickyNote, CommandError>(invoke("answer_sticky_note", { id, answer })),
 	};
 }
 
@@ -1368,8 +1373,14 @@ export type StickyNote = {
 	/**  Markdown. */
 	body: string,
 	status: StickyNoteStatus,
-	/**  The chat thread the lead asks about it in. */
+	/**  The chat thread the lead asked about it in, for a note asked about before questions moved to the board. */
 	threadId: ChatThreadId | null,
+	/**  What the lead asked the owner about it, in Markdown. */
+	question: string | null,
+	/**  The owner's answer to `question`. */
+	answer: string | null,
+	/**  When the owner answered. */
+	answeredAt: Timestamp | null,
 	/**  The tasks it was registered as. */
 	taskIds: TaskId[],
 	createdAt: Timestamp,
@@ -1405,13 +1416,19 @@ export type StickyNoteId = number;
 
 /**
  *  Where a sticky note stands: `posted` on the board; `taken` by the lead; `asking`, while
- *  the lead asks about it in a chat thread; closed as `registered` with its tasks or
+ *  the lead asks about it on the board, until the owner answers; closed as `registered` with its tasks or
  *  `dismissed` without. The owner may change or remove it until it is closed.
  */
 export type StickyNoteStatus = "posted" | "taken" | "asking" | "registered" | "dismissed";
 
-/**  A sticky note was posted, changed, or closed. */
-export type StickyNotesChanged = null;
+/**
+ *  A sticky note was posted, changed, or closed: `change` is `ask` when the lead asked the
+ *  owner about one and `answer` when the owner answered; `null` for every other change.
+ */
+export type StickyNotesChanged = { change: StickyNoteEventChange } | null;
+
+/**  The sticky note changes `sticky-notes-changed` names. */
+export type StickyNoteEventChange = "ask" | "answer";
 
 export type Task = {
 	id: TaskId,

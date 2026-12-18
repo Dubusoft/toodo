@@ -32,6 +32,8 @@ export type Alert = {
   /** The chat message it tells of; once people read it there, a notification still held
    * for a device is dropped (see `PushWorker`). */
   readonly message: number | null;
+  /** The sticky note it asks about; clicking it opens the sticky note board. */
+  readonly stickyNoteId: number | null;
 };
 
 /** A place in the chat a notification opens: a channel, or a thread under it. */
@@ -41,7 +43,8 @@ export type ChatTarget = {
 };
 
 /** The notification as the service worker receives it: `kind` and `urgent` stay on the
- * server, and the chat place is sent only when set, as `chat: true` beside the ids. */
+ * server, the chat place is sent only when set, as `chat: true` beside the ids, and so is
+ * `stickyNoteId`. */
 export function alertPayload(alert: Alert): Record<string, unknown> {
   const payload: Record<string, unknown> = {
     title: alert.title,
@@ -54,6 +57,7 @@ export function alertPayload(alert: Alert): Record<string, unknown> {
     payload.channelId = alert.chat.channelId;
     payload.threadId = alert.chat.threadId;
   }
+  if (alert.stickyNoteId !== null) payload.stickyNoteId = alert.stickyNoteId;
   return payload;
 }
 
@@ -67,6 +71,7 @@ export function testAlert(): Alert {
     taskId: null,
     chat: null,
     message: null,
+    stickyNoteId: null,
   };
 }
 
@@ -94,6 +99,7 @@ export function agentMessageAlert(
     taskId: notice.taskId,
     chat: { channelId: notice.channelId, threadId: notice.threadId },
     message: id,
+    stickyNoteId: null,
   };
 }
 
@@ -110,6 +116,23 @@ export function awaitingAlert(agent: string, notice: ChatNotice, latest: LatestM
     taskId: notice.taskId,
     chat: { channelId: notice.channelId, threadId: notice.threadId },
     message: latest?.id ?? null,
+    stickyNoteId: null,
+  };
+}
+
+/** The agent, named `agent`, asked the owner `question` about sticky note `note`, which now
+ * waits on the answer on the board; clicking it opens the board. */
+export function stickyNoteAskingAlert(agent: string, note: number, question: string): Alert {
+  return {
+    kind: "awaiting_answer",
+    urgent: true,
+    title: `${agent} asks about sticky note #${note}`,
+    body: shorten(question),
+    tag: `sticky-${note}-asking`,
+    taskId: null,
+    chat: null,
+    message: null,
+    stickyNoteId: note,
   };
 }
 
@@ -126,6 +149,7 @@ function taskAlert(kind: PushKind, title: string, task: TaskId, name: string): A
     taskId: task,
     chat: null,
     message: null,
+    stickyNoteId: null,
   };
 }
 

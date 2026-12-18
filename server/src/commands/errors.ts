@@ -152,6 +152,7 @@ function storageCode(failure: StorageFailure): CommandErrorCode {
     case "chat_attachment_not_free":
     case "chat_handle_refused":
     case "sticky_note_not_open":
+    case "sticky_note_not_asking":
       return "rejected";
     case "self_relation":
     case "plan_link_out_of_range":

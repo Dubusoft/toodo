@@ -302,6 +302,33 @@
     }
   },
   {
+    "name": "ask_sticky_note",
+    "description": "Ask the owner about a sticky note you took (take_sticky_notes) that is unclear, on the sticky note board itself: no chat thread is opened. The note becomes asking and shows question until the owner answers on the board; the answer posts it again, so the next take_sticky_notes hands it back to you with question, answer, and answeredAt. Create no task for it until then. Asking again replaces the question and clears an earlier answer. Returns the note.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "The taken sticky note to ask about.",
+          "pattern": "^[0-9]+$",
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "question": {
+          "description": "What you ask the owner, in Markdown; at most 4000 characters after trimming, and not empty.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "question"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "name": "check_criterion",
     "description": "Check (met true, the default) or uncheck a manual completion criterion of a task that is not done, with evidence of what shows it holds, e.g. {\"criterion_id\": 2, \"evidence\": \"...\"}. criterion_id (or id) alone finds its task; task_id is optional and must be that task when given. Toodo checks the other kinds itself. Once every criterion of an in_progress task is met, it awaits completion (in_review) until the user, or complete_task, confirms it. Returns a receipt {id, status, ready, criterionId, state} of the criterion; pass verbose true for the whole task with its criteria instead.",
     "inputSchema": {
@@ -383,7 +410,7 @@
   },
   {
     "name": "close_sticky_note",
-    "description": "Close a sticky note you took: with task_ids, the tasks you created for it (put sticky:<id> in their refs), it is registered; without them it is dismissed, and note must say why, such as a duplicate. Its question thread, if any, is closed with it. Returns the note with its tasks.",
+    "description": "Close a sticky note you took: with task_ids, the tasks you created for it (put sticky:<id> in their refs), it is registered; without them it is dismissed, and note must say why, such as a duplicate. A chat thread it was asked about in before questions moved to the board, if any, is closed with it. Returns the note with its tasks.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -998,29 +1025,17 @@
   },
   {
     "name": "create_thread",
-    "description": "Open a thread in the first channel, titled title, for exactly one of task_id or sticky_note_id. With task_id it is the task's thread, which the task's detail in the app shows; a task has one thread, so look for it with list_threads task_id first. With sticky_note_id it asks the owner about a sticky note you took (take_sticky_notes) that is unclear: the note becomes asking and names the thread. Post in it with reply_in_chat thread_id. Returns the thread.",
+    "description": "Open the thread of task_id in the first channel, titled title; the task's detail in the app shows it. A task has one thread, so look for it with list_threads task_id first. Post in it with reply_in_chat thread_id. To ask the owner about a sticky note, use ask_sticky_note instead. Returns the thread.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
-        "sticky_note_id": {
-          "default": null,
-          "description": "The taken sticky note to ask the owner about; the note then waits on the answer as asking. Send this or task_id, not both.",
-          "pattern": "^[0-9]+$",
-          "type": [
-            "integer",
-            "string",
-            "null"
-          ]
-        },
         "task_id": {
-          "default": null,
-          "description": "The task it follows; the task's detail in the app shows the thread. Send this or sticky_note_id, not both.",
+          "description": "The task it follows; the task's detail in the app shows the thread.",
           "pattern": "^[0-9]+$",
           "type": [
             "integer",
-            "string",
-            "null"
+            "string"
           ]
         },
         "title": {
@@ -1029,6 +1044,7 @@
         }
       },
       "required": [
+        "task_id",
         "title"
       ],
       "type": "object"
@@ -1215,7 +1231,7 @@
   },
   {
     "name": "get_sticky_note",
-    "description": "Read a sticky note with the tasks it was registered as and the thread that asks about it, by exactly one of id or thread_id; thread_id finds the note an owner's answer in that thread is about.",
+    "description": "Read a sticky note with its question and answer, the tasks it was registered as, and the chat thread it was asked about in before questions moved to the board, by exactly one of id or thread_id; thread_id finds the note an owner's answer in such a thread is about.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1232,7 +1248,7 @@
         },
         "thread_id": {
           "default": null,
-          "description": "The chat thread opened about the note with create_thread sticky_note_id.",
+          "description": "A chat thread a note was asked about in before questions moved to the board.",
           "pattern": "^[0-9]+$",
           "type": [
             "integer",
@@ -1487,7 +1503,7 @@
   },
   {
     "name": "list_threads",
-    "description": "List chat threads, the latest active first, with status (open or closed), closedAt, taskId, stickyNoteId (the sticky note asked about in it), and unread; channel_id or task_id narrows them.",
+    "description": "List chat threads, the latest active first, with status (open or closed), closedAt, taskId, stickyNoteId (the sticky note asked about in it before questions moved to the board), and unread; channel_id or task_id narrows them.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2478,7 +2494,7 @@
   },
   {
     "name": "take_sticky_notes",
-    "description": "Take the sticky notes the owner posted that you have not taken yet, oldest first, marking them taken: the board shows them as delivered and the owner can no longer edit them. Register each as tasks, created with the note's autopilot value, or ask about it, then close it with close_sticky_note.",
+    "description": "Take the sticky notes the owner posted that you have not taken yet, oldest first, marking them taken: the board shows them as delivered and the owner can no longer edit them. A note the owner answered comes back with question, answer, and answeredAt. Register each as tasks, created with the note's autopilot value, or ask about it with ask_sticky_note, then close it with close_sticky_note.",
     "inputSchema": {
       "properties": {},
       "type": "object"

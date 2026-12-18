@@ -30,6 +30,7 @@ export function toolContext(storage: ReturnType<typeof memoryStorage>): ToolCont
     notifier: {
       tasksChanged: ignore, workspacesChanged: ignore, guidelinesChanged: ignore, chatChanged: ignore,
       agentPosted: ignore, agentAwaiting: ignore, agentTyping: ignore, actionChosen: ignore, stickyNotesChanged: ignore,
+      stickyNoteAsked: ignore,
     },
   };
 }

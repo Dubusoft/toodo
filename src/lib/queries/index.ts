@@ -48,6 +48,7 @@ export {
   useUpdateStickyNote,
   useHoldStickyNote,
   useRemoveStickyNote,
+  useAnswerStickyNote,
 } from "./sticky-notes";
 export {
   useArchive,

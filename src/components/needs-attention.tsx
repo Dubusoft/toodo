@@ -5,9 +5,10 @@ import { DecisionMark } from "@/components/chat/place-list";
 import { useCursorTooltip } from "@/components/cursor-tooltip";
 import { toneBadges } from "@/components/task-common";
 import { needsAttention, type AttentionReason } from "@/lib/attention";
-import type { ChatThread, TaskId } from "@/lib/bindings";
+import type { ChatThread, StickyNote, TaskId } from "@/lib/bindings";
 import { useMessages } from "@/lib/i18n";
-import { useChatThreads, useTasks } from "@/lib/queries";
+import { plainMarkdown } from "@/lib/markdown-text";
+import { useChatThreads, useStickyNotes, useTasks } from "@/lib/queries";
 import { toneText } from "@/lib/status-styles";
 import { waitingThreads } from "@/lib/task-chats";
 import { cn } from "@/lib/utils";
@@ -16,6 +17,16 @@ const reasonVariants: Record<AttentionReason, BadgeVariant> = {
   blocker_note: toneBadges.attention,
   stalled: toneBadges.neutral,
 };
+
+/** A sticky note the lead asks the user about, with the question, which the user answers on the board. */
+function asksUser(note: StickyNote): note is StickyNote & { question: string } {
+  return note.status === "asking" && note.question !== null;
+}
+
+/** Markdown as one line of plain text, for a row that cuts it short. */
+function oneLine(source: string): string {
+  return plainMarkdown(source).replace(/\s+/g, " ").trim();
+}
 
 const itemButton =
   "flex min-w-0 flex-1 flex-col gap-1 rounded-md px-1.5 py-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
@@ -68,22 +79,28 @@ function AttentionRow({
  * What waits on the user, gathered at the top of the sidebar so an alert leads straight to it:
  * first the chat threads waiting on their decision, each with the question it waits on and
  * opening its thread where it is shown (a task's in the task's details, on its reports and decisions), then
- * the tasks needing attention, each shown on the timeline. Hidden while nothing does.
+ * the sticky notes the lead asks about, each with its question and opening the sticky notes board, where it
+ * is answered, then the tasks needing attention, each shown on the timeline. Hidden while nothing does.
  */
 export function NeedsAttention({
   onShow,
   onOpenThread,
+  onOpenStickyNotes,
 }: {
   onShow: (id: TaskId) => void;
   onOpenThread: (thread: ChatThread) => void;
+  /** Opens the sticky notes board; without it, as while Dori is not set up, no sticky note is listed. */
+  onOpenStickyNotes?: () => void;
 }) {
-  const { app: { attention: copy } } = useMessages();
+  const { app: { attention: copy }, sticky } = useMessages();
   const tasks = useTasks();
   const threads = useChatThreads({});
+  const notes = useStickyNotes();
   const decisions = waitingThreads(threads.data ?? []);
+  const questions = onOpenStickyNotes === undefined ? [] : (notes.data ?? []).filter(asksUser);
   const items = needsAttention(tasks.data ?? [], Date.now() / 1000);
   const taskOf = new Map((tasks.data ?? []).map((task) => [task.id, task]));
-  const count = decisions.length + items.length;
+  const count = decisions.length + questions.length + items.length;
   if (count === 0) {
     return null;
   }
@@ -122,6 +139,33 @@ export function NeedsAttention({
                   {thread.awaitingQuestion !== null && (
                     <span className="truncate text-xs text-muted-foreground">{thread.awaitingQuestion}</span>
                   )}
+                </AttentionRow>
+              );
+            })}
+          </ul>
+        )}
+        {onOpenStickyNotes !== undefined && questions.length > 0 && (
+          <ul aria-label={copy.stickyNotes} className="flex flex-col gap-0.5">
+            {questions.map((note) => {
+              const body = oneLine(note.body);
+              const question = oneLine(note.question);
+              return (
+                <AttentionRow
+                  key={note.id}
+                  title={body}
+                  question={question}
+                  hint={copy.answerOnBoard}
+                  onClick={onOpenStickyNotes}
+                >
+                  <span className="flex min-w-0 items-center gap-1.5 text-xs">
+                    <span className="shrink-0 tabular-nums text-muted-foreground">{sticky.item(note.id)}</span>
+                    <span className="truncate font-medium">{body}</span>
+                  </span>
+                  <span className="flex flex-wrap gap-1">
+                    <Badge variant={toneBadges.attention} label={sticky.status.asking} />
+                  </span>
+                  {/* What the lead asks, on a line of its own like a decision's question. */}
+                  <span className="truncate text-xs text-muted-foreground">{question}</span>
                 </AttentionRow>
               );
             })}
