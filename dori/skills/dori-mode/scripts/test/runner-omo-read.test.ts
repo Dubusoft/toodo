@@ -448,10 +448,41 @@ test("an omo window placed in the session file says where its oldest message sta
   // omo called its window whole, but the file holds older entries: the window says there are more.
   expect((await at(placed, true)).more).toBe(true);
   expect(await at(placed, false)).not.toHaveProperty("older");
-  // Nothing but the launch prompt and bookkeeping before it, or a window the file does not hold: no older.
+  // Nothing but the launch prompt and bookkeeping before it, or a window the file does not hold (the file's own
+  // window is answered, which starts at the file's start): no older.
   const launch = fileLine(user(laneLaunchPrompt("ulw", "/tmp/briefs/lane-a.md", "lane-a")));
   expect(await at(file(bookkeeping, launch, fileLine(items[0]!), fileLine(items[1]!)), true)).not.toHaveProperty("older");
   expect(await at(file(older, fileLine(user("other"))), true)).not.toHaveProperty("older");
+});
+
+test("an omo window whose newest message is not in the session file yet is answered from the file when older is asked", async () => {
+  const brief = user("brief");
+  const reply = assistant(text("on it"));
+  const unwritten = assistant(text("still writing"));
+  const live = [brief, reply, unwritten];
+  const earlier = Array.from({ length: LANE_CONVERSATION_MAX_ENTRIES + 2 }, (_, i) => fileLine(user(`m${i}`)));
+  const lines = [...earlier, fileLine(brief), fileLine(reply)];
+  const transcript = file(...lines);
+  const read = (asked: boolean) => omoThreadRead(fakeOmo(ok(live, { truncated: true, state: "running" })).run, {
+    session: SESSION, cwd: "/repo", transcript: async () => whole(transcript), ...(asked ? { older: true } : {}),
+  });
+  // The oldest kept entry is the file's fifth line: the last LANE_CONVERSATION_MAX_ENTRIES of its entries are kept.
+  const offset = lines.slice(0, 4).reduce((sum, line) => sum + Buffer.byteLength(line) + 1, 0);
+  const paged = await read(true);
+  expect(paged.older).toBe(offset);
+  expect(paged.state).toBe("running");
+  expect(paged.more).toBe(true);
+  expect(paged.entries).toHaveLength(LANE_CONVERSATION_MAX_ENTRIES);
+  expect(said(paged).slice(0, 2)).toEqual(["user:m4", "user:m5"]);
+  expect(said(paged).slice(-3)).toEqual(["user:m" + (LANE_CONVERSATION_MAX_ENTRIES + 1), "user:brief", "assistant:on it"]);
+  expect(said(paged)).not.toContain("assistant:still writing");
+  expect(paged).toEqual({ ...sessionWindow(whole(transcript), { cwd: "/repo", older: true }), state: "running" });
+  // Without older asked the live window is answered as it is.
+  const live3 = await read(false);
+  expect(said(live3)).toEqual(["user:brief", "assistant:on it", "assistant:still writing"]);
+  expect(live3).not.toHaveProperty("older");
+  expect(live3.state).toBe("running");
+  expect(live3.more).toBe(true);
 });
 
 test("an omo error, a timeout, a failed exit, unparsable output or a missing binary rejects with why, retrying only scope errors", async () => {

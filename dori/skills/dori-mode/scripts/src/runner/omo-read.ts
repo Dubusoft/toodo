@@ -382,9 +382,10 @@ const earlierIn = (lines: readonly SessionLine[], from: number) => (offset: numb
  * the file's messages do not include, and its tool call blocks lack the file's bookkeeping properties
  * (`FILE_ONLY_BLOCK_PROPERTIES`). So only the non-system items are placed, compared without those properties; every
  * item, system ones included, stays in its order. A delivery after the window's last placed item is kept, one before
- * its first item is left out. When the window cannot be placed in the file the window is answered as it is. With
- * `times`, each placed item takes the `timestamp` of the file line it matched and each delivery that of its own line,
- * so an item left unplaced has none. Each placed item and delivery takes its line's `offset`.
+ * its first item is left out. When the window cannot be placed in the file the window itself is returned (the
+ * same array, which `omoThreadRead` tells it by) and nothing is added to it. With `times`, each placed item takes
+ * the `timestamp` of the file line it matched and each delivery that of its own line, so an item left unplaced has
+ * none. Each placed item and delivery takes its line's `offset`.
  */
 const withDeliveries = (items: readonly OmoItem[], lines: readonly SessionLine[], times = false): readonly OmoItem[] => {
   if (items.length === 0) return items;
@@ -519,11 +520,14 @@ const once = async (run: Runner, input: OmoReadInput, allScope: boolean): Promis
  * into the window (`withDeliveries`; a missing or unreadable transcript only leaves them out), with the times the file
  * recorded when `times` asks, and sanitizes it (`sanitizeConversation`, marking the calls in `failed`, giving the
  * running ones their `progress`, and the thinking times when `thinking` asks). With `older`, the answer says where its
- * oldest message starts in the file when the window was placed there and older entries exist. A session omo refuses
- * as too large for its live read (`message_too_large`, at any limit), or cannot read because its host is down
- * (`host_unavailable`), is answered from the transcript alone instead (`sessionWindow`). Throws an error saying why on
- * a missing binary, a non-zero exit, a timeout, unparsable output, or an omo error (one answered from the transcript
- * too when none is readable).
+ * oldest message starts in the file when the window was placed there and older entries exist. When `older` asks and
+ * the window cannot be placed in the file (its newest message is still being written, or a compaction made omo's view
+ * differ from the file), the file's own window is answered instead (`sessionWindow`, with the state omo answered)
+ * when it holds an entry, so the older entries can still be paged; without `older` the window is answered as it is.
+ * A session omo refuses as too large for its live read (`message_too_large`, at any limit), or cannot read because
+ * its host is down (`host_unavailable`), is answered from the transcript alone instead (`sessionWindow`). Throws an
+ * error saying why on a missing binary, a non-zero exit, a timeout, unparsable output, or an omo error (one answered
+ * from the transcript too when none is readable).
  */
 export const omoThreadRead = async (run: Runner, input: OmoReadInput): Promise<LaneConversation> => {
   let read = await once(run, input, false);
@@ -539,9 +543,14 @@ export const omoThreadRead = async (run: Runner, input: OmoReadInput): Promise<L
   });
   const slice = await input.transcript?.().catch(() => undefined);
   const lines = slice === undefined ? undefined : sessionLines(slice);
+  const state = typeof read.answer.state === "string" ? read.answer.state : null;
+  const window = lines === undefined ? items : withDeliveries(items, lines, input.times === true);
+  if (input.older === true && slice !== undefined && items.length > 0 && window === items) {
+    const fromFile = sessionWindow(slice, input);
+    if (fromFile.entries.length > 0) return { ...fromFile, state };
+  }
   return sanitizeConversation(
-    lines === undefined ? items : withDeliveries(items, lines, input.times === true), read.answer.truncated === true,
-    typeof read.answer.state === "string" ? read.answer.state : null, input.failed,
+    window, read.answer.truncated === true, state, input.failed,
     input.titles === true ? { cwd: input.cwd } : undefined, input.progress, input.thinking === true,
     input.older === true && slice !== undefined && lines !== undefined ? earlierIn(lines, slice.from) : undefined,
   );
