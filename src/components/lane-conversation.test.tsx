@@ -223,6 +223,25 @@ describe("LaneConversation", () => {
     expect(conversation).toHaveTextContent(/Add the Conversation tab\..*Reading lane-view\.tsx first\..*grep.*bash.*The tab is in\./);
   });
 
+  it("shows an entry a later window newly holds between two entries already shown at its place in the session", async () => {
+    const delivered: LaneConversationEntry = { kind: "user", id: "u2", text: "Lead says: mind the mobile layout." };
+    const done: LaneConversationEntry = { kind: "assistant", id: "a2", text: "The tab is in." };
+    serve(windowOf(brief, plan, done), windowOf(plan, delivered, done));
+    const { queryClient } = renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(await within(conversation).findByText("The tab is in.")).toBeVisible();
+    expect(within(conversation).queryByText(delivered.text)).toBeNull();
+
+    await act(() => queryClient.refetchQueries());
+    expect(await within(conversation).findByText(delivered.text)).toBeVisible();
+    expect(conversation).toHaveTextContent(
+      /Add the Conversation tab\..*Reading lane-view\.tsx first\..*Lead says: mind the mobile layout\..*The tab is in\./,
+    );
+    for (const text of [brief.text, delivered.text, "The tab is in."]) {
+      expect(within(conversation).getAllByText(text)).toHaveLength(1);
+    }
+  });
+
   it("shows each tool call as a card saying whether it runs, is done, failed, or got no result", async () => {
     // The agent wrote after the read call, so its result will not come.
     const interrupted: LaneConversationEntry = { kind: "tool", id: "t3", name: "read", output: null };
@@ -472,6 +491,31 @@ describe("LaneConversation", () => {
     expect(await within(conversation).findByText(/Owner wrote in the lane panel: Ship it\./)).toBeVisible();
     expect(within(conversation).queryByText("Ship it")).toBeNull();
     expect(reads).toHaveLength(3);
+  });
+
+  it("replaces a sent text's bubble with the lane's copy at its place when the copy shows between entries already shown", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const done: LaneConversationEntry = { kind: "assistant", id: "a2", text: "The tab is in." };
+    const copy: LaneConversationEntry = {
+      kind: "user",
+      id: "u2",
+      text: "[dori] Owner wrote in the lane panel:\nShip it. Confirm you got this message: dori report ack lane-send-ap-7-1-1",
+    };
+    const reads = serve(windowOf(brief, plan, done), windowOf(brief, plan, done), windowOf(brief, plan, copy, done));
+    answerSends({ ok: true, delivery: "delivered" });
+    const { queryClient } = renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    await within(conversation).findByText("The tab is in.");
+
+    fireEvent.input(composerInput(), { target: { textContent: "Ship it" } });
+    fireEvent.keyDown(composerInput(), { key: "Enter" });
+    await waitFor(() => expect(reads).toHaveLength(2));
+    expect(await within(conversation).findByText("Ship it")).toBeVisible();
+
+    await act(() => queryClient.refetchQueries());
+    expect(await within(conversation).findByText(/Owner wrote in the lane panel: Ship it\./)).toBeVisible();
+    expect(within(conversation).queryByText("Ship it")).toBeNull();
+    expect(conversation).toHaveTextContent(/Reading lane-view\.tsx first\..*Owner wrote in the lane panel.*The tab is in\./);
   });
 
   it("keeps showing a text the lane did not confirm it took, saying so", async () => {

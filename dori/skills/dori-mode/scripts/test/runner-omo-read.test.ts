@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -7,7 +8,9 @@ import {
   LANE_CONVERSATION_MAX_ENTRIES, LANE_CONVERSATION_OUTPUT_MAX, LANE_CONVERSATION_TEXT_MAX, LANE_CONVERSATION_TITLE_MAX,
 } from "../../../../../src/lib/lane-conversation.ts";
 import type { Ran, RunOptions } from "../src/run.ts";
-import { CONVERSATION_MAX_BYTES, OMO_READ_MAX_BYTES, OMO_READ_TIMEOUT_MS, type OmoItem, omoThreadRead, sanitizeConversation } from "../src/runner/omo-read.ts";
+import {
+  CONVERSATION_MAX_BYTES, OMO_READ_MAX_BYTES, OMO_READ_TIMEOUT_MS, type OmoItem, omoThreadRead, readSessionTail, sanitizeConversation,
+} from "../src/runner/omo-read.ts";
 import { isLaneLaunchPrompt, laneLaunchPrompt } from "../src/runner/lane-launch.ts";
 import { MAX_FRAME_BYTES } from "../src/runner/protocol.ts";
 import { LANE_CONVERSATION_FIRST_READ_HOLD_MS, queryLaneConversation, SESSION_RESOLUTION_TIMEOUT_MS } from "../src/runner/queries.ts";
@@ -42,6 +45,23 @@ const fakeOmo = (...answers: (Ran | Error)[]) => {
 const ok = (items: readonly OmoItem[], extra: object = {}): Ran =>
   ({ code: 0, out: JSON.stringify({ kind: "ok", thread: SESSION, items: items.map((item, i) => ({ seq: i + 1, ...item })), truncated: false, state: "idle", ...extra }), err: "" });
 const omoError = (code: string): Ran => ({ code: 1, out: JSON.stringify({ kind: "error", error: { code, message: `omo says ${code}` } }), err: "" });
+/** The session file's line for `item`, as omo writes it. */
+const fileLine = (item: OmoItem): string =>
+  JSON.stringify({ type: "message", message: { role: item.role === "tool" ? "toolResult" : item.role, content: JSON.parse(item.content) } });
+/** The session file's line for a message delivered with `omo thread send`, shown as `shown` (none when undefined). */
+const delivery = (shown?: string): string => JSON.stringify({
+  type: "custom_message", customType: "session_control_delivery", content: "From a / b [OMO_GATEWAY v=1]\nrelayed\n\"raw\"",
+  display: true, details: { deliverAs: "followUp", ...(shown !== undefined ? { display_text: shown } : {}) },
+});
+const bookkeeping = JSON.stringify({ type: "custom", customType: "work-custody", data: {} });
+const file = (...lines: string[]): string => `${lines.join("\n")}\n`;
+/** Reads `items` with the session file `transcript` (or a failing read). */
+const readWith = (items: readonly OmoItem[], transcript: string | undefined | Error) =>
+  omoThreadRead(fakeOmo(ok(items)).run, {
+    session: SESSION, cwd: "/repo",
+    transcript: async () => { if (transcript instanceof Error) throw transcript; return transcript; },
+  });
+const said = (r: ReturnType<typeof sanitizeConversation>) => r.entries.map((e) => e.kind === "tool" ? `tool:${e.name}` : `${e.kind}:${e.text}`);
 const readArgv = (allScope: boolean) => [
   "omo", "thread", "read", SESSION, "--limit", String(LANE_CONVERSATION_MAX_ENTRIES), "--max-bytes", String(OMO_READ_MAX_BYTES), "--json",
   ...(allScope ? ["--all-scope"] : []),
@@ -186,6 +206,52 @@ test("a read runs omo thread read in the lane's cwd with the timeout, and retrie
   }
 });
 
+test("delivered messages are put back as user entries at their place in the window, in file order", async () => {
+  const brief = user("brief");
+  const [a1, a2, a3] = [assistant(text("one")), assistant(text("two"), call("bash")), assistant(text("three"))];
+  const done = tool("ok");
+  const transcript = file(
+    fileLine(brief), delivery("From unclassified / toodo\nolder than the window"), fileLine(a1), bookkeeping,
+    delivery("From unclassified / toodo\nhello\nthere"), fileLine(a2), fileLine(done),
+    delivery("From unclassified / toodo\nfirst"), bookkeeping, delivery("no header"), delivery(), fileLine(a3),
+    delivery("From unclassified / toodo\nafter the read"),
+  );
+  // The file grew past the read: the window ends at the tool result.
+  const read = await readWith([a1, a2, done], transcript);
+  expect(said(read)).toEqual(["assistant:one", "user:hello\nthere", "assistant:two", "tool:bash", "user:first", "user:no header"]);
+  // A delivery keeps its id in an overlapping window, and one after the window's last item is kept.
+  const later = await readWith([a2, done, a3], transcript);
+  expect(said(later)).toEqual([
+    "assistant:two", "tool:bash", "user:first", "user:no header", "assistant:three", "user:after the read",
+  ]);
+  const idOf = (r: typeof read, t: string) => r.entries.find((e) => e.kind === "user" && e.text === t)?.id;
+  expect(idOf(later, "first")).toBe(idOf(read, "first")!);
+  expect(JSON.stringify(read)).not.toContain("OMO_GATEWAY");
+});
+
+test("a window the file cannot place, a missing or unreadable file, or an empty window is answered as it is", async () => {
+  const items = [user("brief"), assistant(text("one"))];
+  const plain = said(sanitizeConversation(items, false, "idle"));
+  const shifted = file(fileLine(user("brief")), delivery("From a / b\nlost"), fileLine(assistant(text("other"))));
+  for (const transcript of [shifted, undefined, new Error("EACCES"), "", "not json\n"]) {
+    expect(said(await readWith(items, transcript))).toEqual(plain);
+  }
+  expect((await readWith([], file(delivery("From a / b\nalone")))).entries).toEqual([]);
+});
+
+test("a session file's tail is read by the session id in its directory, and a missing one reads as undefined", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "omo-read-"));
+  try {
+    await writeFile(join(dir, `2026-12-18T00-07-50-438Z_${SESSION}.jsonl.claude-sdk-oauth-binding.json`), "{}");
+    expect(await readSessionTail(dir, SESSION)).toBeUndefined();
+    await writeFile(join(dir, `2026-12-18T00-07-50-438Z_${SESSION}.jsonl`), file(delivery("x")));
+    expect(await readSessionTail(dir, SESSION)).toBe(file(delivery("x")));
+    expect(await readSessionTail(join(dir, "missing"), SESSION)).toBeUndefined();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("an omo error, a timeout, a failed exit, unparsable output or a missing binary rejects with why, retrying only scope errors", async () => {
   const cases: [string, (Ran | Error)[], string, number][] = [
     ["host down", [omoError("host_unavailable")], "omo host_unavailable: omo says host_unavailable", 1],
@@ -271,6 +337,17 @@ test("q.lane.conversation reads the lane's own omo session in its cwd, and says 
   const titled = await queryLaneConversation({ ...deps, omoWatch: watching }, { key: "lane-a", toolTitle: true });
   expect(titled.entries[0]).toMatchObject({ name: "bash", title: `run ${SECRET_ARGUMENT}` });
   expect(quiet.entries[0]).not.toHaveProperty("title");
+
+  // The delivered messages come from the session's file in omo's directory for the lane's cwd.
+  items = [user("brief"), assistant(text("on it"))];
+  const sessionReads: [string, string][] = [];
+  const readSession = async (dir: string, session: string) => {
+    sessionReads.push([dir, session]);
+    return file(fileLine(items[0]!), delivery("From unclassified / toodo\nhow is it going"), fileLine(items[1]!));
+  };
+  const delivered = await queryLaneConversation({ ...deps, readSession }, { key: "lane-a" });
+  expect(said(delivered)).toEqual(["user:brief", "user:how is it going", "assistant:on it"]);
+  expect(sessionReads).toEqual([["/nonexistent-sessions/--repo--", SESSION]]);
 });
 
 test("q.lane.conversation reads a closed lane's newest non-empty session file at once, in its cwd or else at home", async () => {
