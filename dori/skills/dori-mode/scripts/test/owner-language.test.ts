@@ -18,7 +18,7 @@ const lane = (over: Partial<Lane> = {}): Lane => ({
 test("languageInstruction is empty when the language is unset or blank", () => {
   expect(languageInstruction(undefined)).toBe("");
   expect(languageInstruction("  ")).toBe("");
-  expect(languageInstruction(" Korean ")).toContain("in Korean;");
+  expect(languageInstruction(" Korean ")).toContain("in Korean, whatever language a repo's instructions set for chat;");
 });
 
 test("footer carries the language line only when ownerLanguage is set, for every report mode", () => {
@@ -27,7 +27,8 @@ test("footer carries the language line only when ownerLanguage is set, for every
     expect(without).not.toContain("every todo item");
     expect(footer(l, "")).toBe(without);
     const set = footer(l, "Korean");
-    expect(set).toContain("- Write every dori report text and every todo item in Korean; code, commands, commit messages and PR text follow the repo convention.");
+    expect(set).toContain("- Write every dori report text, every todo item, every reply in the lane's Conversation tab, and the names, labels and task summaries of the workflow runs and subagents you start (the lane panel shows them) in Korean, whatever language a repo's instructions set for chat; prompts to subagents, code, commands, commit messages and PR text follow the repo convention.");
+    expect(set).toContain("prompts to subagents, code, commands, commit messages and PR text follow the repo convention.");
     expect(set.replace(/- Write every dori report[^\n]*\n/, "")).toBe(without);
     const shared = footer(l, "Korean", ["Use repository conventions."]).split("### This lane")[0]!;
     expect(shared).toContain("briefs/<key>.files are read-only snapshots");
@@ -52,5 +53,5 @@ const nudgeText = async (ownerLanguage: string | undefined): Promise<string> => 
 
 test("the freshness nudge repeats the language instruction only when ownerLanguage is set", async () => {
   expect(await nudgeText(undefined)).not.toContain("every todo item");
-  expect(await nudgeText("Korean")).toContain("Write every dori report text and every todo item in Korean;");
+  expect(await nudgeText("Korean")).toContain("Write every dori report text, every todo item, every reply in the lane's Conversation tab");
 });

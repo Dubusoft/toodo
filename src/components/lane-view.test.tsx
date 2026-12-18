@@ -15,6 +15,7 @@ import {
 } from "@/lib/bindings";
 import { belowLg } from "@/lib/narrow";
 import type { LaneConversationReply, LaneSendReply } from "@/lib/lane-conversation";
+import { messagesFor } from "@/lib/i18n";
 import { useStartTask, useTaskAttachments } from "@/lib/queries";
 import type {
   SupervisorLane,
@@ -25,7 +26,15 @@ import type {
 } from "@/lib/supervisor-status";
 import { en } from "@/locales/en";
 import { FakeTerminal, FakeWebglAddon } from "@/test/fake-xterm";
+import type { DoriConfigView } from "@/lib/dori-config";
+import { fetchDoriConfig } from "@/web/dori-config";
 import { useSupervisorStatus } from "@/web/supervisor-status";
+
+// Dori's config is unreadable unless a test serves it, as on a server without it.
+vi.mock("@/web/dori-config", () => ({
+  fetchDoriConfig: vi.fn(() => Promise.reject(new Error("Not Found"))),
+  saveDoriConfig: vi.fn(),
+}));
 
 /** While `on`, a lane's watch attaches at once, as one the supervisor serves does; otherwise the real watch runs. */
 const liveWatch = vi.hoisted(() => ({ on: false }));
@@ -862,6 +871,40 @@ describe("LaneView takeover of an autopilot lane", () => {
     lane.publish(takenOver());
     expect(await screen.findByText(t.ownerInControl)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: t.takeOver })).toBeNull();
+  });
+});
+
+/** A server whose Dori writes to its owner in `language`; an empty one leaves Dori's language unset. */
+const doriConfig = (language: string): DoriConfigView => ({
+  path: "/home/a/.dori/config.json",
+  present: true,
+  error: null,
+  entries: [{ key: "ownerLanguage", kind: "string", describe: "", values: null, required: false, value: language, access: "edit", restart: false }],
+});
+
+describe("LaneView language", () => {
+  const statusBadge = () => document.querySelector("[data-lane-status='working']");
+
+  it("shows its strings in Dori's language, though the App language is English", async () => {
+    vi.mocked(fetchDoriConfig).mockResolvedValue(doriConfig(" korean "));
+    serveStart().publish(snapshot());
+    render(
+      <ul>
+        <LoneLane laneKey="ap-7-1" />
+      </ul>,
+    );
+    await vi.waitFor(() => expect(statusBadge()).toHaveTextContent(messagesFor("ko").app.machines.laneStatus.working));
+  });
+
+  it("keeps the App language while Dori's language is unset", async () => {
+    vi.mocked(fetchDoriConfig).mockResolvedValue(doriConfig(""));
+    serveStart().publish(snapshot());
+    render(
+      <ul>
+        <LoneLane laneKey="ap-7-1" />
+      </ul>,
+    );
+    await vi.waitFor(() => expect(statusBadge()).toHaveTextContent(en.app.machines.laneStatus.working));
   });
 });
 
