@@ -196,8 +196,9 @@ function Photos({ photos }: { photos: readonly ChatAttachment[] }) {
       alt: photo.name,
       caption: <PhotoCaption photo={photo} />,
     })),
-    // The viewer's Close, Previous and Next are Astryx buttons of 32 px; under a finger each takes a 44 px target.
-    className: "pointer-coarse:[&_.astryx-button]:min-h-11 pointer-coarse:[&_.astryx-button]:min-w-11",
+    // It starts below the chat's header row and the screen's top inset, clear of their buttons (`src/index.css`).
+    // Its Close, Previous and Next are Astryx buttons of 32 px; under a finger each takes a 44 px target.
+    className: "chat-photo-viewer pointer-coarse:[&_.astryx-button]:min-h-11 pointer-coarse:[&_.astryx-button]:min-w-11",
   });
   return (
     <>
