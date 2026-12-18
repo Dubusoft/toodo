@@ -2,14 +2,14 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 import { replaceFileAtomic } from "./durable-write.ts";
-import { claimDone, type Emit, type FlowDeps, laneMeta } from "./done-flow.ts";
-import { type Lane, statusOf } from "./registry.ts";
+import { claimDone, type Emit, type FlowDeps, laneMeta, withdrawClaim } from "./done-flow.ts";
+import { type Claim, type Lane, statusOf } from "./registry.ts";
 import type { EventMeta } from "./supervise-journal.ts";
 import { REPORT_KINDS, type ReportKind } from "./runner/report-kinds.ts";
 import { LaneFileError } from "./lane-file-contract.ts";
 import { type OpenResult, openedLine } from "./owner-decisions.ts";
 import { parseRequestText } from "./runner/decision-text.ts";
-import { type LaneReport, type LaneReportStore, laneGeneration, type ReportRoute, UNFENCED_GENERATION } from "./lane-report-store.ts";
+import { type LaneReport, type LaneReportStore, laneGeneration, reportOrder, type ReportRoute, UNFENCED_GENERATION } from "./lane-report-store.ts";
 import { oneLine } from "./line-text.ts";
 import { type LaneStatusKind, recordLaneMilestone, setPublicStatus } from "./lane-toodo.ts";
 import { checkNote, kindStatusText, leakProblems, problemText } from "./owner-post.ts";
@@ -33,6 +33,21 @@ const STATUS_KINDS: ReadonlySet<ReportKind> = new Set<ReportKind>(["progress", "
 const ENGINE_ONLY_C_KINDS: ReadonlySet<ReportKind> = new Set<ReportKind>(["progress", "milestone"]);
 /** The word a conversation lane's engine-only report event carries after its kind. */
 export const CONVERSATION_TAG = "(c)";
+
+/** Report kinds that say the lane is at work again: one written after its done claim withdraws it (withdrawClaim). */
+const WORKING_KINDS: ReadonlySet<ReportKind> = new Set<ReportKind>(["progress", "milestone", "blocked"]);
+
+/**
+ * Whether `report` was written after the done claim `claim`: after the done row that made it (rows are routed oldest
+ * first, so one routed in the same pass as the claim still counts), else, for a claim made with `dori claim-done`,
+ * after the claim's time.
+ */
+const writtenAfterClaim = (store: LaneReportStore, report: LaneReport, claim: Claim): boolean => {
+  // done-flow.ts claimEventId's format, spelled here as at the claim's routing below.
+  const event = `done-claim:${report.lane}:${claim.id ?? claim.at}`;
+  const done = store.list({ lane: report.lane }).find((r) => r.kind === "done" && r.eventId === event);
+  return done ? reportOrder(done, report) < 0 : report.at > Date.parse(claim.at);
+};
 
 const inline = (text: string): boolean => text.trim().split("\n").length <= INLINE_REPORT_LINES && oneLine(text).length <= INLINE_REPORT_MAX;
 
@@ -216,6 +231,12 @@ export const routeReports = async (
         if (claim) eventId = `done-claim:${report.lane}:${claim.id ?? claim.at}`;
         route = "claim";
       } else {
+        // A lane that reports work after its done claim is at work again: the claim is withdrawn, never closed on.
+        const claim = lane.claim;
+        if (WORKING_KINDS.has(report.kind) && claim && statusOf(lane) === "done-claimed" && writtenAfterClaim(store, report, claim)) {
+          const withdrawn = await withdrawClaim(deps, lane, claim, `it reported ${report.kind} after it (${summary(report.text)})`);
+          if (withdrawn) await enqueue(`claim-withdrawn:${report.id}`, withdrawn, laneMeta(lane));
+        }
         eventId = `lane-report:${report.id}`;
         const tag = conversation && ENGINE_ONLY_C_KINDS.has(report.kind) ? CONVERSATION_TAG : undefined;
         // A milestone becomes a task note only when the task can show it (owner-post.ts checkNote); the lead hears why not.
