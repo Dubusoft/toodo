@@ -231,6 +231,10 @@ export const details = {
       label: (key: string) => `Conversation of ${key}`,
       loading: "Loading the conversation...",
       empty: "No messages yet.",
+      // An open lane's while its status is not known yet, as before the first status arrives.
+      emptyOpening: "Opening the lane...",
+      // A working lane's, whose messages come as it works.
+      emptyWorking: "The lane is working. Its messages show here as they come.",
       // A closed lane's, which gets no more.
       emptyClosed: "No messages.",
       unsupported: "This lane's runner cannot show conversations yet.",

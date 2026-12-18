@@ -298,6 +298,20 @@ function followStatusRecordingPaths(screen?: LaneScreen, at?: number): { paths: 
   return { paths, watches };
 }
 
+/**
+ * Answers each read of the status with `reply`, such as one that never comes, and leaves every other request to the
+ * fetch stubbed before.
+ */
+function answerStatus(reply: () => Promise<Response>) {
+  const answered = vi.mocked(fetch);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((path: string, init?: RequestInit) =>
+      path.startsWith("/api/supervisor/status") ? reply() : answered(path, init),
+    ),
+  );
+}
+
 function Details({ task }: { task: number }) {
   return (
     <ul>
@@ -1186,6 +1200,18 @@ describe("LaneView conversation", () => {
     fireEvent.click(lane.getByRole("radio", { name: t.conversation.title }));
     expect(await lane.findByRole("combobox", { name: message })).toHaveTextContent("Ship it");
   });
+
+  it("shows the lane's conversation before the first status arrives, with no terminal or switch to it", async () => {
+    serveLane();
+    answerStatus(() => new Promise<Response>(() => {}));
+    showTaskThread(7 as TaskId, null, "ap-7-1");
+    render(<Details task={7} />);
+    const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
+    expect(await lane.findByText(brief.text)).toBeVisible();
+    expect(lane.getByRole("combobox", { name: message })).toBeVisible();
+    expect(lane.queryByRole("radiogroup", { name: t.conversationOrTerminal })).toBeNull();
+    expect(lane.queryByLabelText("Recent screen of ap-7-1")).toBeNull();
+  });
 });
 
 /** `snapshot()` with lane ap-7-1's workflow runs and subagents as its omo reported them, `dag`. */
@@ -1843,16 +1869,10 @@ describe("TaskWithLane of a task's thread", () => {
     await vi.waitFor(() => expect(row).toHaveAttribute("data-highlighted", "true"));
   });
 
-  it("opens the lane a request from the navigation names before the first status arrives", async () => {
+  it("opens the lane a request from the navigation names on its conversation before the first status arrives", async () => {
     localStorage.setItem("toodo-server-token", "secret");
     followStatusRecordingPaths();
-    const answered = vi.mocked(fetch);
-    vi.stubGlobal(
-      "fetch",
-      vi.fn((path: string, init?: RequestInit) =>
-        path.startsWith("/api/supervisor/status") ? new Promise<Response>(() => {}) : answered(path, init),
-      ),
-    );
+    answerStatus(() => new Promise<Response>(() => {}));
     listedTasks = [chatTask(7)];
     taskChat.thread = chatThread(7);
     render(<Details task={7} />);
@@ -1860,7 +1880,11 @@ describe("TaskWithLane of a task's thread", () => {
 
     act(() => showTaskThread(7 as TaskId, null, "ap-7-1"));
     const panel = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
-    expect(panel.getByRole("region", { name: "Lane ap-7-1" })).toBeInTheDocument();
+    const lane = within(panel.getByRole("region", { name: "Lane ap-7-1" }));
+    // Its conversation holds nothing yet, and no status says how the lane is: it says that the lane opens.
+    expect(await lane.findByText(en.details.lane.conversation.emptyOpening)).toBeVisible();
+    expect(lane.getByRole("combobox", { name: en.details.lane.conversation.message("ap-7-1") })).toBeVisible();
+    expect(screen.queryByText(en.settings.supervisorPanel.waiting)).toBeNull();
     expect(screen.queryByText("Reports & decisions")).toBeNull();
     expect(screen.queryByLabelText("Reports & decisions of #7")).toBeNull();
   });
@@ -2322,5 +2346,20 @@ describe("LoneLane", () => {
     expect(lane.queryByRole("combobox")).toBeNull();
     expect(paths).toEqual([]);
     expect(watches).toEqual([]);
+  });
+
+  it("shows the lane's conversation while the first snapshot is awaited, and why the status could not be read under it", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    followStatusRecordingPaths();
+    answerStatus(async () => new Response("Toodo API: supervisor unavailable.\n", { status: 503 }));
+    render(
+      <ul>
+        <LoneLane laneKey="solo" />
+      </ul>,
+    );
+    const lane = within(screen.getByRole("region", { name: "Lane solo" }));
+    expect(await lane.findByText(en.details.lane.conversation.emptyOpening)).toBeVisible();
+    expect(lane.getByRole("combobox", { name: en.details.lane.conversation.message("solo") })).toBeVisible();
+    expect(await lane.findByRole("alert")).toHaveTextContent(en.settings.supervisorPanel.streamFailed(503));
   });
 });

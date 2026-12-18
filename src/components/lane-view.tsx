@@ -756,6 +756,10 @@ function TerminalOrConversation({
  * a switch above it shows the terminal instead, for debugging (`TerminalOrConversation`). The conversation shows first
  * for each lane, as the choice is not kept, unless the view takes control of the lane's terminal as it first shows it
  * (`takeControl`, below): then the terminal does. The conversation includes cards and answers from `thread`.
+ * Until the first snapshot comes (`snapshot` is `null`), the view shows the lane's conversation alone, as an open
+ * lane's whose status is not known yet (`LaneConversation`'s `opening`), with the error, if any, under it: none of the
+ * lane's facts, no terminal, and no switch to it. What was typed in its composer and not sent is kept here, for the
+ * lane it was typed for.
  * The terminal's status line says how old the snapshot is: of the screen it read when that is what shows, of the
  * status otherwise; a stale snapshot or an error shows in its place, and beside the Live badge too, which states
  * no age.
@@ -807,15 +811,35 @@ export function LaneView({
   const [narrowPanel, setNarrowPanel] = useState(storedNarrowPanel);
   // Whether the terminal's panel shows the terminal rather than the conversation, and the lane that was chosen for.
   const [terminalChoice, setTerminalChoice] = useState<{ laneKey: string; terminal: boolean } | null>(null);
+  // What was typed in the conversation's composer and not sent while the first snapshot is awaited, and the lane it was
+  // typed for; once the snapshot shows the lane, its terminal's panel keeps its own (`TerminalOrConversation`).
+  const [awaitedDraft, setAwaitedDraft] = useState({ laneKey, text: "" });
   // Whether a narrow window unfolds the lane's facts under its summary line.
   const [factsShown, setFactsShown] = useState(false);
   const factsId = useId();
   const [view, setView] = useState<HTMLElement | null>(null);
   const wide = useWideView(view);
   if (snapshot === null) {
+    // The terminal its conversation offers when a send finds the lane waiting on a prompt shows once the snapshot shows
+    // the lane: there is none to show before.
     return (
-      <section role="region" aria-label={t.label(laneKey)} className="flex flex-col gap-2 text-sm">
-        <p className="text-muted-foreground">{m.settings.supervisorPanel.waiting}</p>
+      <section
+        role="region"
+        aria-label={t.label(laneKey)}
+        className="flex min-h-0 flex-1 flex-col gap-4 text-sm max-md:gap-2"
+      >
+        <LaneConversation
+          key={laneKey}
+          laneKey={laneKey}
+          thread={thread}
+          working={false}
+          opening
+          asking={false}
+          takeover={false}
+          draft={awaitedDraft.laneKey === laneKey ? awaitedDraft.text : ""}
+          onDraftChange={(text) => setAwaitedDraft({ laneKey, text })}
+          onShowTerminal={() => setTerminalChoice({ laneKey, terminal: true })}
+        />
         {error !== null && (
           <p role="alert" className="break-words-keep text-destructive">
             {error}

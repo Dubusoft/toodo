@@ -199,14 +199,22 @@ function serveDir(folders: Record<string, LaneDirEntry[]>, refusal?: Extract<Lan
   return reads;
 }
 
-/** What the status lists for lane ap-7-1 that its tab takes. */
-type Listed = { asking?: boolean; question?: SupervisorLaneQuestion; takeover?: boolean };
+/**
+ * What the status lists for lane ap-7-1 that its tab takes, or `opening` while its tab shows before any status does.
+ */
+type Listed = {
+  working?: boolean;
+  opening?: boolean;
+  asking?: boolean;
+  question?: SupervisorLaneQuestion;
+  takeover?: boolean;
+};
 
 /**
- * Shows lane ap-7-1's conversation as its tab does while the lane works, keeping what was typed in its composer as the
- * tab does. `asking`, `question`, and `takeover` are what the status lists for the lane, `onShowTerminal` opens the
- * terminal, and `thread` is the task's thread the lane's view hands it, if any; `relist` shows the same tab as a newer
- * status lists the lane.
+ * Shows lane ap-7-1's conversation as its tab does, while the lane works unless `working` says otherwise, keeping what
+ * was typed in its composer as the tab does. `working`, `asking`, `question`, and `takeover` are what the status lists
+ * for the lane, `opening` that no status lists it yet, `onShowTerminal` opens the terminal, and `thread` is the task's
+ * thread the lane's view hands it, if any; `relist` shows the same tab as a newer status lists the lane.
  */
 function renderConversation({
   onShowTerminal = () => {},
@@ -214,13 +222,14 @@ function renderConversation({
   ...listed
 }: Listed & { onShowTerminal?: () => void; thread?: ChatThread } = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  function Tab({ asking = false, question, takeover = false }: Listed) {
+  function Tab({ working = true, opening, asking = false, question, takeover = false }: Listed) {
     const [draft, setDraft] = useState("");
     return (
       <LaneConversation
         laneKey="ap-7-1"
         thread={thread}
-        working
+        working={working}
+        opening={opening}
         asking={asking}
         question={question}
         takeover={takeover}
@@ -790,6 +799,20 @@ describe("LaneConversation", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(t.failed("proxy failed"));
     expect(screen.getByText(brief.text)).toBeVisible();
     expect(screen.queryByRole("timer")).toBeNull();
+  });
+
+  it("says what an open lane does while its conversation holds nothing: that it opens, works, or has no messages yet", async () => {
+    serve(windowOf());
+    const first = renderConversation({ working: false, opening: true });
+    expect(await screen.findByText(t.emptyOpening)).toHaveAttribute("role", "status");
+    first.unmount();
+
+    const second = renderConversation();
+    expect(await screen.findByText(t.emptyWorking)).toHaveAttribute("role", "status");
+    second.unmount();
+
+    renderConversation({ working: false });
+    expect(await screen.findByText(t.empty)).toHaveAttribute("role", "status");
   });
 
   it("says the lane's runner cannot show conversations yet, and why any other read failed", async () => {

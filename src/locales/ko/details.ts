@@ -230,6 +230,8 @@ export const details: Partial<Messages["details"]> = {
       label: (key) => `${key} 대화`,
       loading: "대화를 불러오는 중...",
       empty: "아직 메시지가 없습니다.",
+      emptyOpening: "레인을 여는 중이에요...",
+      emptyWorking: "레인이 작업 중이에요. 메시지가 오면 여기에 보여요.",
       emptyClosed: "메시지가 없습니다.",
       unsupported: "이 레인의 러너는 아직 대화를 보여 줄 수 없습니다.",
       failed: (reason) => `대화를 읽지 못했습니다: ${reason}`,
