@@ -81,6 +81,15 @@ const checkboxIndicator = {
 };
 
 /**
+ * An off switch's track: the mid gray of the Astryx palette, `--color-border-gray`. A switch's track
+ * needs 3:1 against what it sits on and its thumb 3:1 against the track; the Astryx default, the
+ * translucent `--color-background-gray`, reaches only 1.2-1.7:1 for either, and the mid gray at least
+ * 3.8:1 in both modes on the page, cards, and popovers. It is set as the switch's own gray, so the off
+ * fill, its hover tint, and the disabled look still derive from it as in Astryx.
+ */
+const switchTrack = { base: { "--color-background-gray": "var(--color-border-gray)" } };
+
+/**
  * A menu radio row's circle before its label under a finger too, where it is under a mouse and
  * where radios conventionally go. Astryx moves it to the row's end on a coarse pointer, so the
  * account menu's Language choices put it on opposite sides on a phone and on a laptop.
@@ -124,6 +133,7 @@ export const toodoTheme = defineTheme({
     "number-input": compactControl,
     typeahead: compactControl,
     "segmented-control": compactControl,
+    switch: switchTrack,
     "dropdown-menu-item": menuRow,
     "selector-option-row": menuRow,
     "radio-indicator": radioIndicator,
