@@ -1,5 +1,4 @@
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
-import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import { Download } from "lucide-react";
 import { Suspense } from "react";
 import { breakAtHyphens } from "@/components/break-at-hyphens";
@@ -8,7 +7,7 @@ import { downloadLogged, formatSize } from "@/components/chat/attachments";
 import { Markdown } from "@/components/task-common";
 import type { ChatAttachment } from "@/lib/bindings";
 import { useCloseOnBack } from "@/lib/close-on-back";
-import { useI18n } from "@/lib/i18n";
+import { AstryxI18n, useI18n } from "@/lib/i18n";
 import { useNarrow } from "@/lib/narrow";
 import { useChatAttachmentText } from "@/lib/queries";
 
@@ -29,7 +28,7 @@ export function isMarkdown(file: ChatAttachment): boolean {
  * text, as in descriptions; only its web images are fetched (see `markdown.tsx`).
  */
 export function MarkdownAttachmentViewer({ file, onClose }: { file: ChatAttachment; onClose: () => void }) {
-  const { locale, m } = useI18n();
+  const { m } = useI18n();
   const narrow = useNarrow();
   const text = useChatAttachmentText(file.id);
   useCloseOnBack(true, onClose);
@@ -83,8 +82,8 @@ export function MarkdownAttachmentViewer({ file, onClose }: { file: ChatAttachme
     </Dialog>
   );
   return (
-    <InternationalizationProvider locale={locale} overrides={{ [locale]: { "@astryx.dialog.close": m.common.close } }}>
+    <AstryxI18n overrides={{ "@astryx.dialog.close": m.common.close }}>
       {dialog}
-    </InternationalizationProvider>
+    </AstryxI18n>
   );
 }

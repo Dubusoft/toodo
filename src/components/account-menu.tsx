@@ -13,7 +13,6 @@ import {
   type DropdownMenuTriggerProps,
 } from "@astryxdesign/core/DropdownMenu";
 import { Item } from "@astryxdesign/core/Item";
-import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import { Gauge, Languages, LogOut, Settings } from "lucide-react";
 import { useAppLanguageChoice } from "@/components/app-language-setting";
 import { BackupStatusLabel } from "@/components/backup-panel";
@@ -21,7 +20,7 @@ import { useDoriLanguageChoice } from "@/components/dori-config-panel";
 import { Quota } from "@/components/supervisor-status-panel";
 import { useServerDown } from "@/components/task-common";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { useI18n, useMessages } from "@/lib/i18n";
+import { AstryxI18n, useI18n, useMessages } from "@/lib/i18n";
 import { useBackupStatus } from "@/lib/queries";
 import { devicesKey } from "@/lib/queries/keys";
 import { listDevices, localizeDeviceLabel, signOutThisDevice } from "@/web/devices";
@@ -58,7 +57,7 @@ function useTriggerRef(menu: (element: HTMLElement | null) => void, caller: Ref<
 
 /** Dori's usage of its AI accounts, the same as Settings > Dori shows, following the supervisor's snapshots while it is shown. */
 function UsageDialog({ onClose }: { onClose: () => void }) {
-  const { locale, m } = useI18n();
+  const { m } = useI18n();
   const { snapshot, error } = useSupervisorStatus(true);
   const notice = useSupervisorNotice(true);
   const problem = notice?.message ?? (snapshot === null ? error : null);
@@ -88,9 +87,9 @@ function UsageDialog({ onClose }: { onClose: () => void }) {
     </Dialog>
   );
   return (
-    <InternationalizationProvider locale={locale} overrides={{ [locale]: { "@astryx.dialog.close": m.common.close } }}>
+    <AstryxI18n overrides={{ "@astryx.dialog.close": m.common.close }}>
       {dialog}
-    </InternationalizationProvider>
+    </AstryxI18n>
   );
 }
 

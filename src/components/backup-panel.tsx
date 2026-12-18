@@ -1,9 +1,7 @@
 import { useState, type FormEvent } from "react";
-import { fill, useI18n, useMessages } from "@/lib/i18n";
+import { AstryxI18n, fill, useI18n, useMessages } from "@/lib/i18n";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { Heading } from "@astryxdesign/core/Heading";
-import { InternationalizationProvider } from "@astryxdesign/core/i18n";
-import koKR from "@astryxdesign/core/locales/ko-KR.generated.js";
 import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Button } from "@/components/button";
@@ -213,16 +211,13 @@ function AutoBackupSettings() {
 }
 
 function AutoBackupForm({ initial }: { initial: BackupSettings }) {
-  const { locale, m } = useI18n();
+  const { m } = useI18n();
   const t = m.settings.backupPanel;
   const save = useSaveBackupSettings();
   const [enabled, setEnabled] = useState(initial.enabled);
   const [intervalHours, setIntervalHours] = useState(initial.intervalHours);
   const [keep, setKeep] = useState(initial.keep);
   const [directory, setDirectory] = useState(initial.directory ?? "");
-  // Astryx's Korean catalog lacks the number fields' error, which would otherwise show in English.
-  const controlMessages = { "ko-KR": { ...koKR, "@astryx.numberInput.invalidNumber": t.invalidNumber } };
-
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     save.mutate({ enabled, intervalHours, keep, directory: directory.trim() || null });
@@ -232,8 +227,9 @@ function AutoBackupForm({ initial }: { initial: BackupSettings }) {
   // left between facing strips keeps the browser's touch adjustment from moving a tap on one field onto the other,
   // which Astryx would then drop. "More options" pads its own 44px row instead of reaching into the keep row. The
   // form's own top margin keeps the same 28px from the Export row above, which the section's 8px gap would not.
+  // Astryx's Korean catalog lacks the number fields' error, which would otherwise show in English.
   return (
-    <InternationalizationProvider locale={locale === "ko" ? "ko-KR" : locale} messages={controlMessages}>
+    <AstryxI18n overrides={{ "@astryx.numberInput.invalidNumber": t.invalidNumber }}>
       <form onSubmit={submit} aria-label={t.auto} className="flex flex-col gap-2 pointer-coarse:mt-5 pointer-coarse:gap-7">
         <CheckboxInput size="sm" label={t.autoToggle} value={enabled} onChange={setEnabled} />
         <div className="flex items-center gap-2">
@@ -299,6 +295,6 @@ function AutoBackupForm({ initial }: { initial: BackupSettings }) {
           isDisabled={save.isPending}
         />
       </form>
-    </InternationalizationProvider>
+    </AstryxI18n>
   );
 }

@@ -6,8 +6,6 @@ import { DropdownMenu, DropdownMenuGroup, DropdownMenuItem } from "@astryxdesign
 import { Icon } from "@astryxdesign/core/Icon";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { InternationalizationProvider } from "@astryxdesign/core/i18n";
-import koKR from "@astryxdesign/core/locales/ko-KR.generated.js";
 import { ProblemText } from "@/components/add-machine";
 import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button } from "@/components/button";
@@ -407,9 +405,6 @@ export function RunnerSettings({ active }: { active: boolean }) {
     </div>
   );
 }
-
-const controlMessages = { "ko-KR": koKR };
-
 /** A category's model or reasoning level that the file leaves unset: the AI agent tool's own default applies. */
 const UNSET = "";
 
@@ -523,7 +518,7 @@ function OmoCategoryRow({ entry, models, editable, save, t }: {
  * built-in categories, then those the file adds, each with its model and reasoning level.
  */
 function OmoModels({ machine, name, t }: { machine: string; name: string; t: Texts }) {
-  const { locale, m } = useI18n();
+  const { m } = useI18n();
   const omo = useOmoModels(machine, true);
   const save = useSaveOmoModel(machine);
   const view = omo.data;
@@ -535,30 +530,28 @@ function OmoModels({ machine, name, t }: { machine: string; name: string; t: Tex
     </ul>
   );
   return (
-    <InternationalizationProvider locale={locale === "ko" ? "ko-KR" : locale} messages={controlMessages}>
-      <div className="flex flex-col gap-3 pt-2">
-        {omo.isPending && <p role="status" className="text-muted-foreground">{t.omoModels.loading}</p>}
-        {omo.error && <p role="alert" className="break-words text-destructive">{breakAtHyphens(omo.error.message)}</p>}
-        {view && (
-          <>
-            <p className="text-muted-foreground">{t.omoModels.intro}</p>
-            <p className="text-muted-foreground">{fill(t.omoModels.where, { path: <code className="break-all">{view.where}</code> })}</p>
-            {view.error !== null && <p role="alert" className="break-words text-destructive">{breakAtHyphens(view.error)}</p>}
-            {!view.present && <p>{t.omoModels.absent}</p>}
-            {view.modelsError !== null && (
-              <p role="status" className="break-words text-warning">{breakAtHyphens(m.settings.doriConfig.modelsIncomplete(view.modelsError))}</p>
-            )}
-            {list(view, t.omoModels.listOf(name), true)}
-            {view.categories.some((entry) => !entry.builtIn) && (
-              <div className="flex flex-col gap-2">
-                <h5 className="text-xs font-medium text-muted-foreground">{t.omoModels.added}</h5>
-                {list(view, t.omoModels.added, false)}
-              </div>
-            )}
-          </>
-        )}
-      </div>
-    </InternationalizationProvider>
+    <div className="flex flex-col gap-3 pt-2">
+      {omo.isPending && <p role="status" className="text-muted-foreground">{t.omoModels.loading}</p>}
+      {omo.error && <p role="alert" className="break-words text-destructive">{breakAtHyphens(omo.error.message)}</p>}
+      {view && (
+        <>
+          <p className="text-muted-foreground">{t.omoModels.intro}</p>
+          <p className="text-muted-foreground">{fill(t.omoModels.where, { path: <code className="break-all">{view.where}</code> })}</p>
+          {view.error !== null && <p role="alert" className="break-words text-destructive">{breakAtHyphens(view.error)}</p>}
+          {!view.present && <p>{t.omoModels.absent}</p>}
+          {view.modelsError !== null && (
+            <p role="status" className="break-words text-warning">{breakAtHyphens(m.settings.doriConfig.modelsIncomplete(view.modelsError))}</p>
+          )}
+          {list(view, t.omoModels.listOf(name), true)}
+          {view.categories.some((entry) => !entry.builtIn) && (
+            <div className="flex flex-col gap-2">
+              <h5 className="text-xs font-medium text-muted-foreground">{t.omoModels.added}</h5>
+              {list(view, t.omoModels.added, false)}
+            </div>
+          )}
+        </>
+      )}
+    </div>
   );
 }
 

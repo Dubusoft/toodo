@@ -271,8 +271,13 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    /* Keep native focus outlines at the full app ring color. */
+    @apply border-border outline-ring;
     }
+  /* Native disclosure markers need the same clear focus outline as other controls. */
+  summary:focus-visible {
+    @apply outline-2 outline-offset-2 outline-ring;
+  }
   /*
    * The platform's own font smoothing, which the Astryx reset turns off on macOS; without it
    * Hangul strokes render thin.

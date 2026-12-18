@@ -1,8 +1,6 @@
 import { lazy, Suspense, useEffect, useId, useState, useSyncExternalStore, type ReactNode } from "react";
 import { fill, useI18n, useMessages } from "@/lib/i18n";
 import { formatFull } from "@/lib/timeline";
-import { InternationalizationProvider } from "@astryxdesign/core/i18n";
-import koKR from "@astryxdesign/core/locales/ko-KR.generated.js";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { BrowserAccountSignIn } from "@/components/browser-account-sign-in";
@@ -32,20 +30,11 @@ import { setupState, type SetupState } from "@/web/setup";
 /** How often the sign-in screen asks whether its command ran. */
 const WAIT_INTERVAL_MS = 2000;
 
-/**
- * Astryx's own Korean strings, such as the platform tabs' keyboard hint: the app mounts no Astryx
- * `InternationalizationProvider` of its own, so without them the hint stays English on Korean screens.
- */
-const controlMessages = { "ko-KR": koKR };
-
 /** The class of a link styled as the primary button, with Astryx's focus ring and a 44px target on phones. */
 const linkButton =
   "self-start rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground " +
   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring " +
   "max-md:flex max-md:min-h-11 max-md:items-center";
-
-/** The class of the disclosure toggles of these screens, with Astryx's focus ring instead of the browser's own. */
-const summaryFocus = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 /** The first-run setup, loaded only for a server that needs it. */
 const SetupWizard = lazy(() => import("@/components/setup-wizard").then((module) => ({ default: module.SetupWizard })));
@@ -152,7 +141,7 @@ function Unreachable({ error }: { error: string }) {
     <AccessCard title={t.title}>
       <p role="alert" className="text-sm text-destructive">{t.relayUnreachable}</p>
       <details className="text-xs text-muted-foreground">
-        <summary className={`cursor-pointer py-3.5 ${summaryFocus}`}>{t.accountOpenFailedDetails}</summary>
+        <summary className="cursor-pointer py-3.5">{t.accountOpenFailedDetails}</summary>
         <p className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">{error}</p>
       </details>
       <div className="flex flex-col gap-2">
@@ -335,13 +324,11 @@ function SignIn() {
       <p className="text-sm text-muted-foreground">{t.intro}</p>
       {pending && (
         <div className="flex flex-col gap-2">
-          <InternationalizationProvider locale={locale === "ko" ? "ko-KR" : locale} messages={controlMessages}>
-            <TabList role="tablist" size="sm" hasDivider className="max-md:[&_[role=tab]]:min-h-11" value={platform} onChange={(value) => { setPlatform(value as SignInPlatform); setCopied(false); }}>
-              {SIGN_IN_PLATFORMS.map((name) => (
-                <Tab key={name} value={name} label={t.platformTabs[name]} panelId={panelId} />
-              ))}
-            </TabList>
-          </InternationalizationProvider>
+          <TabList role="tablist" size="sm" hasDivider className="max-md:[&_[role=tab]]:min-h-11" value={platform} onChange={(value) => { setPlatform(value as SignInPlatform); setCopied(false); }}>
+            {SIGN_IN_PLATFORMS.map((name) => (
+              <Tab key={name} value={name} label={t.platformTabs[name]} panelId={panelId} />
+            ))}
+          </TabList>
           <div id={panelId} role="tabpanel" aria-label={t.command} className="flex flex-col gap-2">
             <code className="block select-all whitespace-pre-wrap [overflow-wrap:anywhere] rounded-md bg-muted p-3 font-mono text-xs">{command}</code>
             {platform === "windows" && <p className="text-xs text-muted-foreground">{t.windowsHint}</p>}
@@ -413,7 +400,7 @@ function SignIn() {
             if (event.currentTarget.open) setOtherWaysOpened(true);
           }}
         >
-          <summary className={`cursor-pointer py-3.5 text-sm text-muted-foreground ${summaryFocus}`}>{t.otherWays}</summary>
+          <summary className="cursor-pointer py-3.5 text-sm text-muted-foreground">{t.otherWays}</summary>
           {otherWaysOpened && <div className="flex flex-col gap-3">{signInByCommand}</div>}
         </details>
       ) : (

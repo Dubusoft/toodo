@@ -41,7 +41,6 @@ import {
   ChatMessageList,
   ChatMessageMetadata,
 } from "@astryxdesign/core/Chat";
-import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
@@ -64,7 +63,7 @@ import {
   type ChatThread,
 } from "@/lib/bindings";
 import { errorMessage } from "@/lib/error-messages";
-import { useI18n, useMessages } from "@/lib/i18n";
+import { AstryxI18n, useI18n, useMessages } from "@/lib/i18n";
 import {
   isLaneDirPath,
   LANE_CONVERSATION_IDLE_POLL_MS,
@@ -1780,7 +1779,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
   const working = lane !== null && lane.working;
   const opening = lane !== null && lane.opening === true;
   const asking = lane !== null && lane.asking;
-  const { locale, m } = useI18n();
+  const { m } = useI18n();
   const t = m.details.lane.conversation;
   const visible = useSyncExternalStore(subscribeVisibility, pageVisible);
   const queryClient = useQueryClient();
@@ -1901,9 +1900,6 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
   const messages = useMemo(() => (chat.data === undefined ? [] : interactions(chatMessages(chat.data))), [chat.data]);
   const items = useMemo(() => interleave(entries, messages), [entries, messages]);
   const rows = useMemo(() => groupCalls(items), [items]);
-  // A new object each render would renew the i18n context, and every message under it would render again.
-  const i18nOverrides = useMemo(() => ({ [locale]: m.chat.astryx }), [locale, m]);
-
   // A window with no entries of its own but earlier ones shows them loading, or why they cannot load here.
   const listed =
     hasEarlier || items.length > 0 || sent.length > 0 || live !== undefined || thinking !== undefined ||
@@ -2152,7 +2148,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
               </div>
             )}
             {/* The thread's messages take the chat's words for the parts Astryx draws, as in the chat. */}
-            <InternationalizationProvider locale={locale} overrides={i18nOverrides}>
+            <AstryxI18n overrides={m.chat.astryx}>
               <ChatMessageList density="compact">
                 {rows.map(renderRow)}
                 {sent.map((message) => (
@@ -2167,7 +2163,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
                 {live !== undefined && <LiveMessage text={live} />}
                 {quiet && <WorkingLine />}
               </ChatMessageList>
-            </InternationalizationProvider>
+            </AstryxI18n>
           </div>
         ) : (
           <div className="m-auto flex max-w-64 flex-col items-center gap-2">

@@ -2,8 +2,6 @@ import { useI18n, useMessages } from "@/lib/i18n";
 import { useEffect, useId, useRef, type Ref } from "react";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { DateInput, type DateInputProps } from "@astryxdesign/core/DateInput";
-import { InternationalizationProvider } from "@astryxdesign/core/i18n";
-import koKR from "@astryxdesign/core/locales/ko-KR.generated.js";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import type { Estimate, EstimateUnit } from "@/lib/bindings";
@@ -11,7 +9,6 @@ import { type MissingPlanField, parseEstimateAmount } from "@/lib/plan";
 import { useDoriConnected } from "@/components/dori-config-panel";
 
 const estimateUnits: EstimateUnit[] = ["hours", "days", "weeks", "months"];
-const controlMessages = { "ko-KR": koKR };
 
 
 /**
@@ -63,23 +60,21 @@ export function DueDateField({
   onChange: (dueDate: string) => void;
   inputRef?: Ref<HTMLInputElement>;
 }) {
-  const { m, locale } = useI18n();
+  const { m } = useI18n();
   return (
-    <InternationalizationProvider locale={locale === "ko" ? "ko-KR" : locale} messages={controlMessages}>
-      <DateInput
-        ref={inputRef}
-        size="sm"
-        // Astryx sets a 180px min-width on the control; a narrower field lets it spill over the next one.
-        width={180}
-        label={m.tasks.dueStates.upcoming}
-        aria-label={m.tasks.dueDateField(suffix)}
-        hasClear
-        format="system_date"
-        // A due date is blank or `YYYY-MM-DD`, from the server or from this field.
-        value={(value || undefined) as DateInputProps["value"]}
-        onChange={(date) => onChange(date ?? "")}
-      />
-    </InternationalizationProvider>
+    <DateInput
+      ref={inputRef}
+      size="sm"
+      // Astryx sets a 180px min-width on the control; a narrower field lets it spill over the next one.
+      width={180}
+      label={m.tasks.dueStates.upcoming}
+      aria-label={m.tasks.dueDateField(suffix)}
+      hasClear
+      format="system_date"
+      // A due date is blank or `YYYY-MM-DD`, from the server or from this field.
+      value={(value || undefined) as DateInputProps["value"]}
+      onChange={(date) => onChange(date ?? "")}
+    />
   );
 }
 

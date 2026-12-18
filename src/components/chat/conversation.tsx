@@ -12,7 +12,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Plus, SendHorizontal, Settings2 } from "lucide-react";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { Popover } from "@astryxdesign/core/Popover";
-import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { Thumbnail } from "@astryxdesign/core/Thumbnail";
 import { Token } from "@astryxdesign/core/Token";
@@ -69,7 +68,7 @@ import {
   useTasks,
 } from "@/lib/queries";
 import { errorMessage } from "@/lib/error-messages";
-import { useI18n, useMessages } from "@/lib/i18n";
+import { AstryxI18n, useI18n, useMessages } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { MessageRef } from "@/lib/task-links";
 import { setVoiceAutoSend, useVoiceAutoSend, useVoiceInput } from "@/lib/voice";
@@ -246,7 +245,7 @@ export function Conversation({
   jump?: MessageJump | null;
   onShowTask?: (id: TaskId) => void;
 }) {
-  const { locale, m } = useI18n();
+  const { m } = useI18n();
   const chat = useChat(place);
   const queryClient = useQueryClient();
   const refreshChat = () => queryClient.invalidateQueries({ queryKey: queryKeys.chat });
@@ -265,9 +264,6 @@ export function Conversation({
   const loadedTasks = useRef<readonly Task[]>([]);
   loadedTasks.current = tasks.data ?? [];
   const triggers = useMemo(() => [taskTrigger(() => loadedTasks.current, m.chat)], [m]);
-  // A new object each render would renew the i18n context, and every Astryx avatar in the list would update on each
-  // keystroke of the draft.
-  const i18nOverrides = useMemo(() => ({ [locale]: m.chat.astryx }), [locale, m]);
   const [uploads, setUploads] = useState<readonly Upload[]>([]);
   // The digests of the files held for the next message, kept outside state so a paste that lands while an
   // earlier one is still being read sees it.
@@ -632,9 +628,9 @@ export function Conversation({
     </div>
   );
   return (
-    <InternationalizationProvider locale={locale} overrides={i18nOverrides}>
+    <AstryxI18n overrides={m.chat.astryx}>
       {content}
-    </InternationalizationProvider>
+    </AstryxI18n>
   );
 }
 

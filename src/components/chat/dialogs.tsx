@@ -1,14 +1,13 @@
 import { useState, type ReactNode } from "react";
 import { Bell, BellOff, Pencil, Trash2 } from "lucide-react";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
-import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button, IconButton } from "@/components/button";
 import { firstChannel } from "@/components/chat/storage";
 import type { ChatChannel, ChatMessage } from "@/lib/bindings";
 import { errorMessage } from "@/lib/error-messages";
 import { useDeleteChatChannel, useDeleteChatMessage, useUpdateChatChannel } from "@/lib/queries";
-import { useI18n, useMessages } from "@/lib/i18n";
+import { AstryxI18n, useI18n, useMessages } from "@/lib/i18n";
 import { useCloseOnBack } from "@/lib/close-on-back";
 
 /**
@@ -33,7 +32,7 @@ function ConfirmDeleteDialog({
   onClose: () => void;
   children: ReactNode;
 }) {
-  const { locale, m } = useI18n();
+  const { m } = useI18n();
   useCloseOnBack(true, () => close());
   const close = () => {
     if (!pending) onClose();
@@ -63,9 +62,9 @@ function ConfirmDeleteDialog({
     </Dialog>
   );
   return (
-    <InternationalizationProvider locale={locale} overrides={{ [locale]: { "@astryx.dialog.close": m.common.close } }}>
+    <AstryxI18n overrides={{ "@astryx.dialog.close": m.common.close }}>
       {dialog}
-    </InternationalizationProvider>
+    </AstryxI18n>
   );
 }
 
