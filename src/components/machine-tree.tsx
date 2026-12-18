@@ -211,6 +211,25 @@ export const laneLine = (lane: Pick<SupervisorLane, "progress" | "report">, t: L
 };
 
 /**
+ * The line an open lane shows in the app's language `m`: its latest report's line (`laneLine`), except for a lane that
+ * does not simply work while that report is a plain progress report, whose line says it is working and so contradicts
+ * its chip. That lane (`answer`: it waits on the owner's answer; or paused, objected to as not done, or claimed as
+ * done) shows the prompt it waits on, else that it waits on the owner's answer; the line Dori writes for a paused or
+ * claimed lane; and what the chip of any other lane means. The sidebar and the Agents card share it, so a lane reads
+ * the same in both.
+ */
+export const openLaneLine = (lane: SupervisorLane, answer: boolean, m: Messages): string | null => {
+  const status = laneStatus(lane);
+  if (lane.report?.kind !== "progress" || (!answer && status === "working")) {
+    return laneLine(lane, m.app.machines.laneReport);
+  }
+  if (answer) return lane.question?.text ?? m.app.agents.answerLine;
+  if (status === "paused") return m.app.machines.laneReport.stages.paused;
+  if (status === "done-claimed") return m.app.machines.laneReport.stages.claimed;
+  return m.app.machines.laneStatusHint[status];
+};
+
+/**
  * The line a working lane shows for the newest item of its conversation (`SupervisorLane.activity`), in the app's
  * language `m`, with the labels the chat gives the agent's activity: the item's own words as its runner kept them,
  * never translated, alone for a reply and after its kind's label for a tool call or thinking (`Reading files · ...`);
@@ -235,7 +254,8 @@ export const activityLine = (
  * report's line, so it is the one thing in the list that moves while every other lane stays still. A lane that waits
  * on the owner's answer shows, in place of either, the chat's mark of a decision waiting on the owner, and its name as
  * strongly as a working lane; it keeps its report's line, as does a lane that reported a block, since that line says
- * so. Its tooltip shows the whole task title and the line.
+ * so. Its tooltip shows the whole task title and the line. A lane that waits on the answer, is paused, objected to as
+ * not done, or claimed as done shows the same line as its Agents card (`openLaneLine`), not that it is working.
  */
 function LaneItem({ lane, taskTitle, viewed, needsAnswer, onShowLane }: {
   lane: SupervisorLane;
@@ -250,7 +270,7 @@ function LaneItem({ lane, taskTitle, viewed, needsAnswer, onShowLane }: {
   const working = laneStatus(lane) === "working";
   const activity = working && !needsAnswer && lane.report?.kind !== "blocked" ? lane.activity : undefined;
   // A lane is named by its task; the lane key, also in the tooltip, names one without a task.
-  const line = activity === undefined ? laneLine(lane, t.laneReport) : activityLine(activity, m);
+  const line = activity === undefined ? openLaneLine(lane, needsAnswer, m) : activityLine(activity, m);
   const hint = (
     <>
       {taskTitle !== undefined && <span className="block break-words-keep">{breakAtHyphens(`#${lane.task} ${taskTitle}`)}</span>}
