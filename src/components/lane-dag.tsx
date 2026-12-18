@@ -114,8 +114,11 @@ const WAVE_INSET = 8;
 const RUN_INSET = 8;
 const RUN_LABEL_HEIGHT = 20;
 const RUN_LABEL_GAP = 4;
-/** The zoom the graph is fitted within, never larger than life nor too small to read, and the margin around it. */
-const MIN_ZOOM = 0.5;
+/**
+ * The zoom the graph is fitted within, never larger than life nor too small to read, its text (`TEXT_SIZE`) drawn at
+ * 9 pixels at the least, and the margin around it.
+ */
+const MIN_ZOOM = 0.75;
 const MAX_ZOOM = 1;
 const FIT_PADDING = 0.1;
 /**
@@ -196,10 +199,10 @@ const settledStates: ReadonlySet<string> = new Set<StepState>(["completed", "fai
 
 /**
  * A wave the run has passed, each of its steps settled, is labeled muted after a check, and a wave it has yet to reach
- * fainter still, as a step not run yet is dashed.
+ * muted without one: any fainter, its label would read under 4.5:1 on the run's box.
  */
 const doneWaveText = "text-muted-foreground";
-const laterWaveText = "text-muted-foreground/70";
+const laterWaveText = "text-muted-foreground";
 
 /** The run statuses omo names and the tone of each; a run in any other status is neutral. */
 const runTones: Record<"running" | "paused" | "completed" | "failed" | "cancelled", Tone> = {
@@ -609,8 +612,11 @@ const outputRoom = ({ text }: StepLines, height: number) =>
     Math.floor((height - STEP_PADDING - text * STEP_LINE_HEIGHT - OUTPUT_RULE) / STEP_LINE_HEIGHT),
   );
 
-/** The classes that wrap text to its box, breaking a word wider than a line anywhere, so that a word never overflows. */
-const wrapText = "whitespace-normal break-words [overflow-wrap:anywhere]";
+/**
+ * The classes that wrap text to its box between words, never inside a Hangul word, as the graph counts its lines
+ * (`wrapLines`), and break a word wider than a line anywhere, so that a word never overflows (`break-words-keep`).
+ */
+const wrapText = "whitespace-normal break-words-keep";
 
 /** The style that cuts text short past `lines` lines, ending the last with an ellipsis. */
 const clamp = (lines: number) => ({
@@ -1230,8 +1236,8 @@ const edgeTypes = { dependency: DependencyEdge };
  * line and how far the step has got are short and keep to a line each, cut short to the box only were they wider than
  * it, the state line before its time. The output is cut at `outputLines` lines, ending with an ellipsis. The box's
  * title says it all, the full output too, the runner in one line (`Runner.text`), what the step runs after (`after`),
- * and `error`, why it failed. Every box paints the card color beneath its tint. A dimmed step fades its tint and
- * contents, but not the card beneath them, so that the steps still running stand out without edges showing through.
+ * and `error`, why it failed. Every box paints the card color beneath its tint. A dimmed step drops its tint for the
+ * card's border and fill, so that the steps still running stand out; its text, unfaded, still reads at 4.5:1 or more.
  * The box fills the node React Flow places it in, and a step includes the handles React Flow uses to link edges.
  */
 function StepBox({
@@ -1274,7 +1280,8 @@ function StepBox({
       className={cn(
         "flex size-full flex-col justify-center rounded-md border px-2 py-1 text-xs text-foreground",
         look.box,
-        dimmed && "opacity-60",
+        // `cn` drops a class of the tint only for a later one of the same variant, so the dark ones are named too.
+        dimmed && "border-border bg-card dark:border-border dark:bg-card",
       )}
     >
       {handles && <Handle type="target" position={Position.Left} isConnectable={false} style={pointHandle} />}

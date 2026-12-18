@@ -487,7 +487,7 @@ const ToolCall = memo(function ToolCall({
             <summary
               className={cn(
                 toolHeader,
-                "cursor-pointer list-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden",
+                "cursor-pointer list-none max-md:min-h-11 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden",
                 failed ? "bg-destructive/10 hover:bg-destructive/15" : "hover:bg-muted",
               )}
               // A click opens or closes the call through `open` rather than by itself, so that the two never disagree.
@@ -571,8 +571,9 @@ function ToolGroup({ members, awaited }: { members: readonly GroupMember[]; awai
             className={cn(
               toolHeader,
               // A button is only as wide as its content: as wide as the column, with its padding outside that width,
-              // it reaches past the column's edges as a call's row does.
-              "box-content w-full cursor-pointer text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
+              // it reaches past the column's edges as a call's row does. On a phone it is a touch target of at least
+              // 44px, as a call's row is, with no padding there: in a content box, padding adds to that height.
+              "box-content w-full cursor-pointer text-start max-md:min-h-11 max-md:py-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
               failed > 0 ? "bg-destructive/10 hover:bg-destructive/15" : "hover:bg-muted",
             )}
           >
@@ -657,7 +658,7 @@ const Entry = memo(function Entry({
       <ChatMessage sender="assistant">
         <ChatMessageBubble variant="ghost" width="100%">
           <details className="-mx-2 px-2 py-1 text-xs text-muted-foreground">
-            <summary className="cursor-pointer">{t.systemMessage}</summary>
+            <summary className="cursor-pointer max-md:py-3">{t.systemMessage}</summary>
             {plain}
             {cut}
           </details>
@@ -1461,7 +1462,14 @@ function DecisionPanel({
       />
       {!readOnly && (
         <div className="flex justify-end">
-          <Button type="submit" variant="primary" label={t.answer} isLoading={sending} isDisabled={!ready} />
+          <Button
+            type="submit"
+            variant="primary"
+            className="max-md:min-h-11"
+            label={t.answer}
+            isLoading={sending}
+            isDisabled={!ready}
+          />
         </div>
       )}
       <OwnWordsNote text={text} error={words.error} />
@@ -2172,6 +2180,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
               <Button
                 size="sm"
                 variant="secondary"
+                className="max-md:min-h-11"
                 label={m.common.retry}
                 isLoading={read.isFetching}
                 onClick={() => void refetch()}

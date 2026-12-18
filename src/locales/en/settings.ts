@@ -881,6 +881,11 @@ export const settings = {
     staleRead: (age: string) => `Last good read ${age} ago`,
     readAgo: (age: string) => `Read ${age} ago`,
     unavailable: (reason: string) => `No usage read (${reason})`,
+    /** Why an account has no usage, by the reason the supervisor names; `unavailable` shows any other as it came. */
+    unavailableReasons: {
+      "token-expired": "Its sign-in expired, so no usage was read. Sign in to this account again.",
+      "stale-read": "Its last usage read is too old to show.",
+    },
     noAccounts: "No AI account reported its usage.",
   },
 };

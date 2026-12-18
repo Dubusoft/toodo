@@ -43,8 +43,13 @@ function Item({ Icon, label, children, className }: { Icon: LucideIcon; label: s
   );
 }
 
-/** Jobs of one kind as an icon and their count, a button that lists their names. */
-function Jobs({ Icon, jobs, label }: { Icon: LucideIcon; jobs: LaneSessionJobs; label: string }) {
+/**
+ * Jobs of one kind as an icon and their count, a button that lists their names. Its hit area reaches past the button,
+ * which keeps the size of its text, so that the line does not grow: to 24px tall, and on a phone to a fingertip's 44px,
+ * more below the button than above it, as the conversation's box clips what rises above the line. The line sets how
+ * far it reaches sideways on a phone (`className`).
+ */
+function Jobs({ Icon, jobs, label, className }: { Icon: LucideIcon; jobs: LaneSessionJobs; label: string; className?: string }) {
   const t = useI18n().m.details.lane.conversation;
   const unnamed = jobs.count - jobs.names.length;
   return (
@@ -74,8 +79,9 @@ function Jobs({ Icon, jobs, label }: { Icon: LucideIcon; jobs: LaneSessionJobs; 
         className={cn(
           item,
           "-mx-1 rounded px-1 tabular-nums hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring",
-          "shrink-0",
+          "relative shrink-0 before:absolute before:inset-x-0 before:-inset-y-1 max-md:before:-top-2 max-md:before:-bottom-4",
           jobs.count > 0 && "text-foreground",
+          className,
         )}
       >
         <Icon aria-hidden className={icon} />
@@ -132,7 +138,7 @@ export function LaneSessionStatusLine({ status }: { status: LaneSessionStatus })
         >
           <span className="[overflow-wrap:anywhere]">
             {status.model}
-            {status.thinking !== undefined && <span className="opacity-70"> · {status.thinking}</span>}
+            {status.thinking !== undefined && ` · ${status.thinking}`}
           </span>
         </Item>
       )}
@@ -150,16 +156,19 @@ export function LaneSessionStatusLine({ status }: { status: LaneSessionStatus })
           {cost}
         </Item>
       )}
-      <Jobs Icon={Radar} jobs={status.monitors} label={t.statusMonitors(status.monitors.count)} />
-      <Jobs Icon={Layers} jobs={status.background} label={t.statusBackground(status.background.count)} />
+      {/* On a phone the two buttons' hit areas reach a fingertip's 44px wide: out to the items beside them, and halfway
+          across the gap between them. */}
+      <Jobs Icon={Radar} jobs={status.monitors} label={t.statusMonitors(status.monitors.count)} className="max-md:before:-start-2 max-md:before:-end-0.5" />
+      <Jobs Icon={Layers} jobs={status.background} label={t.statusBackground(status.background.count)} className="max-md:before:-start-0.5 max-md:before:-end-2" />
       {status.goal !== undefined && (
         <Item
           Icon={Target}
           label={t.statusGoal[status.goal]}
           className={cn(
             "shrink-0",
+            // A shade darker than `toneText.attention` in light, which falls short of 4.5:1 on the line's tint.
             status.goal === "blocked" || status.goal === "paused"
-              ? toneText.attention
+              ? "text-amber-800 dark:text-amber-300"
               : status.goal === "done"
                 ? toneText.success
                 : toneText.progress,

@@ -853,6 +853,10 @@ export const settings: Partial<Messages["settings"]> = {
     staleRead: (age: string) => `마지막 정상 읽기 ${age} 전`,
     readAgo: (age: string) => `${age} 전에 읽음`,
     unavailable: (reason: string) => `사용량을 읽지 못함 (${reason})`,
+    unavailableReasons: {
+      "token-expired": "로그인이 만료되어 사용량을 읽지 못했습니다. 이 계정에 다시 로그인하세요.",
+      "stale-read": "마지막으로 읽은 사용량이 너무 오래되어 표시하지 않습니다.",
+    },
     noAccounts: "사용량을 보고한 AI 계정이 없습니다.",
   },
 };

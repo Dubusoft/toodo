@@ -213,6 +213,7 @@ function ManualLaneScreen({
     <Button
       size="sm"
       variant="destructive"
+      className="max-md:min-h-11"
       label={t.endLane}
       icon={<Power />}
       changesData
@@ -239,6 +240,7 @@ function ManualLaneScreen({
                 <Button
                   size="sm"
                   variant="secondary"
+                  className="max-md:min-h-11"
                   label={takeover ? t.takeOver : t.takeControl}
                   icon={takeover ? <Keyboard /> : <SquareTerminal />}
                   changesData
@@ -288,6 +290,7 @@ function ManualLaneScreen({
             <Button
               size="sm"
               variant="secondary"
+              className="max-md:min-h-11"
               label={takeover ? t.releaseTakeover : t.releaseControl}
               onClick={() => setControl(null)}
             />
@@ -614,7 +617,7 @@ function LiveLaneScreen({
         <p role="status" className="min-w-0 flex-1 basis-48 text-xs break-words-keep text-muted-foreground">
           {problem.reason === "refused" ? t.watchRefused(failureReason(problem.error, m)) : t.watchEnded[problem.reason]}
         </p>
-        <Button size="sm" variant="secondary" label={t.reconnect} icon={<RefreshCw />} onClick={() => reconnect(true)} />
+        <Button size="sm" variant="secondary" className="max-md:min-h-11" label={t.reconnect} icon={<RefreshCw />} onClick={() => reconnect(true)} />
       </div>
     ) : (
       isTransient(problem.reason) && (
@@ -950,19 +953,20 @@ export function LaneView({
     >
       {/* One row holds the lane's status badge, which opens its facts, and the switch between its conversation and its
           terminal. On a narrow window the badge fills the row and the switch shows unless a workflow needs the switch
-          below it; on a wide window the switch comes first, hidden while the workflow is alone, and the badge sits at
-          the row's right end. The switch sits above the panels, not in the terminal's column, so that the
-          conversation's box and the workflow's begin at the same top edge. */}
-      <div className="flex min-w-0 shrink-0 items-center gap-2">
+          below it; the switch wraps onto a line of its own where it would leave the badge less than 12rem, so that the
+          progress beside the badge stays readable. On a wide window the switch comes first, hidden while the workflow
+          is alone, and the badge sits at the row's right end. The switch sits above the panels, not in the terminal's
+          column, so that the conversation's box and the workflow's begin at the same top edge. */}
+      <div className="flex min-w-0 shrink-0 items-center gap-2 max-md:flex-wrap">
         {narrow ? (
           <>
-            <LaneFacts lane={lane} machine={machine} machineCount={snapshot.machines?.length ?? 0} className="flex-1" />
+            <LaneFacts lane={lane} machine={machine} machineCount={snapshot.machines?.length ?? 0} className="min-w-48 flex-1" />
             {!twoPanels && status !== "closed" && (
               <SegmentedControl
                 label={t.conversationOrTerminal}
                 size="sm"
                 layout="hug"
-                className="shrink-0 [&_[role=radio]]:min-h-11"
+                className="shrink-0 [&_[role=radio]]:min-h-11 [&_[role=radio]]:min-w-11"
                 value={terminal ? "terminal" : "conversation"}
                 onChange={(value) => chooseTerminal(value === "terminal")}
               >
@@ -978,7 +982,7 @@ export function LaneView({
                 label={t.conversationOrTerminal}
                 size="sm"
                 layout="hug"
-                className="shrink-0"
+                className="shrink-0 [&_[role=radio]]:min-h-6"
                 value={terminal ? "terminal" : "conversation"}
                 onChange={(value) => chooseTerminal(value === "terminal")}
               >

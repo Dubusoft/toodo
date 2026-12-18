@@ -273,6 +273,7 @@ export const app: Partial<Messages["app"]> = {
     blocked: "막힘",
     noReport: "아직 보고 없음",
     finishedLine: { closed: "결과 보고 없이 닫혔습니다.", "verified-done": "완료로 확인되었습니다." },
+    answerLine: "답변을 기다리고 있습니다.",
     emptyTitle: "지금 작업 중인 에이전트가 없습니다.",
     emptyHint: "채팅에서 Dori에게 일을 맡기면, 작업하는 동안 에이전트가 여기에 표시됩니다.",
     giveWork: "채팅에서 Dori에게 일 맡기기",

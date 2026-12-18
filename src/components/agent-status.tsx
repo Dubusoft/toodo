@@ -100,6 +100,19 @@ function finishedLine(lane: SupervisorLane, m: Messages): string {
 }
 
 /**
+ * The line of an open lane that does not simply work while its latest report is a plain progress report, whose line
+ * says it is working and so contradicts its chip: the prompt a lane waiting on an answer shows, else that it waits on
+ * the owner's answer; the line Dori writes for a paused or claimed lane; and what the chip of any other lane means.
+ */
+function heldLine(lane: SupervisorLane, standing: Exclude<LaneStanding, "working">, m: Messages): string {
+  if (standing === "answer") return lane.question?.text ?? m.app.agents.answerLine;
+  const status = laneStatus(lane);
+  if (status === "paused") return m.app.machines.laneReport.stages.paused;
+  if (status === "done-claimed") return m.app.machines.laneReport.stages.claimed;
+  return m.app.machines.laneStatusHint[status];
+}
+
+/**
  * The snapshot's open lanes, the most urgent first (see `LaneStanding`), each standing the latest
  * report first; and its finished lanes, the latest finished first (see `finishedAt`): its listed lanes
  * that are verified done or closed, and the archived lanes of `recentClosed` not listed among them.
@@ -134,8 +147,9 @@ function laneTitle(lane: SupervisorLane, task: Task | undefined): string {
  * One lane's card: its title with its chip and the time of its line right after it, where the eye reads the title (on
  * the next line when the title leaves them no room, so they never squeeze it), then its workspace and machine, then its
  * line. A lane that simply works says what it is doing (`activityLine`) and when it was seen doing it; a lane in any
- * other standing keeps its latest report's line and time, which say what the owner must know, and a finished one says
- * how and when it ended. The card of the lane shown beside the list is marked (`selected`).
+ * other standing keeps its latest report's line and time, which say what the owner must know, unless that report only
+ * says it is working (`heldLine`), and a finished one says how and when it ended. The card of the lane shown beside the
+ * list is marked (`selected`).
  */
 function LaneCard({
   lane,
@@ -168,7 +182,9 @@ function LaneCard({
       ? activityLine(activity, m)
       : standing === null
         ? finishedLine(lane, m)
-        : laneLine(lane, m.app.machines.laneReport);
+        : standing !== "working" && lane.report?.kind === "progress"
+          ? heldLine(lane, standing, m)
+          : laneLine(lane, m.app.machines.laneReport);
   const at =
     activity !== undefined ? activity.at : standing === null ? finishedAt(lane) : (lane.report?.at ?? -Infinity);
   const chip =
