@@ -472,8 +472,8 @@ export const kindStatusText = (kind: StatusKind, language: string | undefined): 
 export type TaskFinishOutcome = "done" | "not-adopted";
 
 /**
- * The default room's line about a finished task, in the Toodo app's languages (Korean or English); `#<id>` stays plain
- * text so the web chat links it to the task.
+ * The default room's line about a finished task, in Dori's language (Korean or English); `#<id>` stays plain text so
+ * the web chat links it to the task.
  */
 const TASK_FINISHED: Readonly<Record<"ko" | "en", Readonly<Record<TaskFinishOutcome, (task: number) => string>>>> = {
   ko: { done: (task) => `#${task} 작업이 끝났습니다`, "not-adopted": (task) => `#${task} 작업은 채택되지 않고 마무리되었습니다` },
