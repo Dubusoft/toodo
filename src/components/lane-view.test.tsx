@@ -1254,11 +1254,11 @@ describe("LaneView workflow and subagents", () => {
     await showTerminal();
     const maximize = await lane.findByRole("button", { name: "Maximize workflow" });
     const terminal = lane.getByLabelText("Recent screen of ap-7-1");
-    // The graph's panel, the first child of the body that follows the Workflow heading's line: sized by its width above
+    // The graph's panel, the first child of the body that follows the Workflow heading's line: sized by its width below
     // the terminal, or by CSS to fill the room it is given.
     const graph = lane.getByRole("heading", { name: "Workflow" }).parentElement!.parentElement!.nextElementSibling!
       .firstElementChild as HTMLElement;
-    expect(terminal.compareDocumentPosition(graph) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    expect(terminal.compareDocumentPosition(graph) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(maximize).toHaveAttribute("aria-pressed", "false");
     expect(lane.getByRole("button", { name: "Maximize terminal" })).toHaveAttribute("aria-pressed", "false");
     expect(graph.style.height).not.toBe("");
@@ -1366,7 +1366,7 @@ describe("LaneView workflow and subagents", () => {
     expect(recent).not.toBeVisible();
   });
 
-  it("in a wide view sets the workflow left of the conversation at the room's full height, and maximizes either", async () => {
+  it("in a wide view sets the conversation left of the workflow at the room's full height, and maximizes either", async () => {
     localStorage.setItem("toodo-server-token", "secret");
     wideView();
     serveStatus(reporting(lastWorkflow));
@@ -1380,9 +1380,9 @@ describe("LaneView workflow and subagents", () => {
     const row = workflow.parentElement!;
     const conversation = await lane.findByRole("region", { name: "Conversation of ap-7-1" });
     expect(row).toHaveClass("flex", "min-h-0", "flex-1", "gap-4");
-    expect(workflow).toHaveClass("w-2/5", "shrink-0");
+    expect(workflow).toHaveClass("w-1/3", "shrink-0");
     expect(row).toContainElement(conversation);
-    expect(workflow.compareDocumentPosition(conversation) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(workflow.compareDocumentPosition(conversation) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
     expect(row).toContainElement(lane.getByRole("radiogroup", { name: en.details.lane.conversationOrTerminal }));
     expect(lane.queryByRole("radiogroup", { name: "Panel to show" })).toBeNull();
     // Filling the workflow's height rather than sized by its width.
@@ -1391,15 +1391,16 @@ describe("LaneView workflow and subagents", () => {
     const maximize = lane.getByRole("button", { name: "Maximize workflow" });
     fireEvent.click(maximize);
     expect(workflow).toHaveClass("flex-1");
-    expect(workflow).not.toHaveClass("w-2/5");
+    expect(workflow).not.toHaveClass("w-1/3");
     expect(conversation).not.toBeVisible();
 
     fireEvent.click(maximize);
-    expect(workflow).toHaveClass("w-2/5");
+    expect(workflow).toHaveClass("w-1/3");
     expect(conversation).toBeVisible();
 
     await showTerminal();
     const terminal = lane.getByLabelText("Recent screen of ap-7-1");
+    expect(workflow.compareDocumentPosition(terminal) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
     fireEvent.click(lane.getByRole("button", { name: "Maximize terminal" }));
     expect(lane.queryByRole("heading", { name: "Workflow" })).toBeNull();
     expect(row).toContainElement(terminal);
@@ -1584,7 +1585,7 @@ describe("TaskWithLane of a closed lane", () => {
     expect(screen.queryByRole("complementary")).toBeNull();
   });
 
-  it("in a wide view sets the closed lane's conversation right of its saved workflow, read once and read only", async () => {
+  it("in a wide view sets the closed lane's conversation left of its saved workflow, read once and read only", async () => {
     wideView();
     const reads = serveLeftConversation();
     saveWorkflow(5, "ap-9-1", lastWorkflow);
@@ -1599,9 +1600,9 @@ describe("TaskWithLane of a closed lane", () => {
     const row = workflow.parentElement!;
     const conversation = await lane.findByRole("region", { name: "Conversation of ap-9-1" });
     expect(row).toHaveClass("flex", "min-h-0", "flex-1", "gap-4");
-    expect(workflow).toHaveClass("w-2/5", "shrink-0");
+    expect(workflow).toHaveClass("w-1/3", "shrink-0");
     expect(row).toContainElement(conversation);
-    expect(workflow.compareDocumentPosition(conversation) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(workflow.compareDocumentPosition(conversation) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
     expect(lane.queryByRole("radiogroup")).toBeNull();
     expect(lane.queryByRole("button", { name: /^Maximize/ })).toBeNull();
     // Read as the lane left it, once, with no version to follow, and with no composer to message the closed lane.

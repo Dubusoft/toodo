@@ -364,11 +364,11 @@ function storeNarrowPanel(panel: LanePanel): void {
 }
 
 /**
- * How wide a lane's view must be, in rem, to set its workflow and its terminal's panel side by side rather than one
+ * How wide a lane's view must be, in rem, to set its terminal's panel and its workflow side by side rather than one
  * above the other: 36rem (576px). The Agents page's lane column, the window less the 256px sidebar, the 400px task
  * details beside it and 32px of padding, reaches it from a 1280px window (592px), so desktop windows set the two side
  * by side there, while a details sheet between `md` and `lg`, at most 480px less its padding (448px), keeps them
- * stacked. At it the workflow takes two fifths of the row and the conversation the rest, about 330px after the gap.
+ * stacked. At it the workflow takes a third of the row (192px) and the conversation the rest, 368px after the gap.
  */
 const SIDE_BY_SIDE_REM = 36;
 
@@ -758,13 +758,13 @@ function TerminalOrConversation({
  * a web-manual lane's, or an autopilot lane's once the owner takes it over. `takeControl` takes control of a web-manual
  * lane's terminal as the view first shows it.
  * The view fills its container's height and does not scroll: the lane's facts and details keep their height, and the
- * workflow and the terminal's panel share the room under them, the terminal's window taking what its switch and its
+ * terminal's panel and the workflow share the room under them, the terminal's window taking what its switch and its
  * controls leave. A view at least `SIDE_BY_SIDE_REM` wide, by its own width rather than the window's (`useWideView`),
- * sets the two side by side, each as tall as that room: the workflow on the left in two fifths of the width, filling
- * it (`LaneDag`'s `fill`), and the terminal's panel, its switch at its top, on the right in the rest. A narrower view
- * stacks them: the workflow keeps its height above the terminal's panel, though the graph's panel of a tall workflow
- * takes at most a share of the view and scrolls the graph itself, and the terminal's panel takes the rest. Without a
- * workflow, the terminal's panel takes all of it.
+ * sets the two side by side, each as tall as that room: the terminal's panel, its switch at its top, on the left as the
+ * view's main area, and the workflow on the right in a third of the width, filling it (`LaneDag`'s `fill`). A narrower
+ * view stacks them: the workflow keeps its height below the terminal's panel, though the graph's panel of a tall
+ * workflow takes at most a share of the view and scrolls the graph itself, and the terminal's panel takes the rest.
+ * Without a workflow, the terminal's panel takes all of it.
  * With a workflow to show beside the terminal, either panel can take the room of both. On a wide window
  * each panel's heading offers to maximize it and to restore both (`PanelControl`: a button at the heading's end, or a
  * double-click on it), and the panel maximized is kept in this browser (`toodo-lane-maximized`). On a narrow window
@@ -942,30 +942,13 @@ export function LaneView({
           <SegmentedControlItem value="terminal" label={status === "closed" ? t.terminal : t.terminalDebug} />
         </SegmentedControl>
       )}
-      {/* Side by side, a row that takes the room the lane's details leave: the workflow on its left, when it shows, and
-          the terminal's panel on its right, either taking the whole row alone. Stacked, it lays out no box of its own
-          (`contents`), so that the panels sit in the view as if it were not there. It stays either way, so that
-          neither panel remounts as the view's width crosses `SIDE_BY_SIDE_REM`: the terminal's watch, any control of
-          it, and a draft in the conversation go on. */}
+      {/* Side by side, a row that takes the room the lane's details leave: the terminal's panel on its left, and the
+          workflow, when it shows, on its right, either taking the whole row alone. Stacked, it lays out no box of its
+          own (`contents`), so that the panels sit in the view as if it were not there, the terminal's panel above the
+          workflow. It stays either way, the terminal's panel always its first child, so that neither panel remounts
+          as the view's width crosses `SIDE_BY_SIDE_REM`: the terminal's watch, any control of it, and a draft in the
+          conversation go on. */}
       <div className={sideBySide ? "flex min-h-0 flex-1 gap-4" : "contents"}>
-        {twoPanels && alone !== "terminal" && (
-          <PanelControlContext.Provider value={controlOf("workflow")}>
-            {/* Side by side, two fifths of the row's width at its full height, which its workflow fills. Stacked, at
-                most a share of the view, and less when the terminal's window and its controls need the room, so that
-                the graph's panel of a tall workflow takes at most that room and scrolls the graph itself, rather than
-                push the terminal out of the view. Alone, it takes the room of both, its workflow filling it. */}
-            <div
-              className={cn(
-                "flex min-h-0 min-w-0 flex-col",
-                alone === "workflow" ? "flex-1" : sideBySide ? "w-2/5 shrink-0" : "max-h-[35%]",
-              )}
-            >
-              <Suspense fallback={null}>
-                <LaneDag dag={dag} fill={sideBySide || alone === "workflow"} />
-              </Suspense>
-            </div>
-          </PanelControlContext.Provider>
-        )}
         <PanelControlContext.Provider value={controlOf("terminal")}>
           {/* Hidden rather than unmounted while the workflow is alone, so that its watch and any control of it
               go on. */}
@@ -1002,6 +985,25 @@ export function LaneView({
             )}
           </div>
         </PanelControlContext.Provider>
+        {twoPanels && alone !== "terminal" && (
+          <PanelControlContext.Provider value={controlOf("workflow")}>
+            {/* Side by side, a third of the row's width at its full height, which its workflow fills. Stacked, under
+                the terminal's panel, at most a share of the view, and less when the terminal's window and its
+                controls need the room, so that the graph's panel of a tall workflow takes at most that room and
+                scrolls the graph itself, rather than crowd the terminal out of the view. Alone, it takes the room of
+                both, its workflow filling it. */}
+            <div
+              className={cn(
+                "flex min-h-0 min-w-0 flex-col",
+                alone === "workflow" ? "flex-1" : sideBySide ? "w-1/3 shrink-0" : "max-h-[35%]",
+              )}
+            >
+              <Suspense fallback={null}>
+                <LaneDag dag={dag} fill={sideBySide || alone === "workflow"} />
+              </Suspense>
+            </div>
+          </PanelControlContext.Provider>
+        )}
       </div>
     </section>
   );
@@ -1130,13 +1132,14 @@ function LaneStartFailed({ error }: { error: Error }) {
  * A closed lane of the task, `laneKey`, read only: its key, a note that it is closed, and its conversation as its
  * runner reads it (`LaneConversation`, `closed`), with no terminal and no controls. When the lane saved its workflow
  * runs and the subagents its omo spawned outside them as it closed, `dag`, which holds at least one of either
- * (`useSavedLaneDag`), the graph and the conversation are laid out as an open lane's view lays out its workflow and its
- * terminal's panel (`LaneView`): side by side in a view at least `SIDE_BY_SIDE_REM` wide (`useWideView`), the graph on
- * the left in two fifths of the width, filling it; stacked in a narrower view, the graph's panel taking at most a share
- * of the view and scrolling the graph itself; and one at a time on a narrow window, under a switch, the conversation
- * unless the workflow was chosen last in this browser (`toodo-lane-narrow-panel`). The conversation stays mounted,
- * hidden, while the workflow shows alone, and does not remount as the view's width changes. Without a workflow, the
- * conversation takes the view's room. Callers key it by lane.
+ * (`useSavedLaneDag`), the conversation and the graph are laid out as an open lane's view lays out its terminal's panel
+ * and its workflow (`LaneView`): side by side in a view at least `SIDE_BY_SIDE_REM` wide (`useWideView`), the
+ * conversation on the left and the graph on the right in a third of the width, filling it; stacked in a narrower view,
+ * the conversation above the graph, whose panel takes at most a share of the view and scrolls the graph itself; and
+ * one at a time on a narrow window, under a switch, the conversation unless the workflow was chosen last in this
+ * browser (`toodo-lane-narrow-panel`). The conversation stays mounted, hidden, while the workflow shows alone, and
+ * does not remount as the view's width changes. Without a workflow, the conversation takes the view's room. Callers
+ * key it by lane.
  */
 function ClosedLane({ laneKey, dag }: { laneKey: string; dag: SupervisorLaneDag | null }) {
   const t = useMessages().details.lane;
@@ -1171,14 +1174,19 @@ function ClosedLane({ laneKey, dag }: { laneKey: string; dag: SupervisorLaneDag 
           <SegmentedControlItem value="terminal" label={t.conversation.title} />
         </SegmentedControl>
       )}
-      {/* Side by side, a row that takes the room under the note; stacked, no box of its own (`contents`). It stays
-          either way, so that the conversation does not remount as the view's width crosses `SIDE_BY_SIDE_REM`. */}
+      {/* Side by side, a row that takes the room under the note, the conversation on its left and the workflow on its
+          right in a third of its width; stacked, no box of its own (`contents`), the conversation above the workflow.
+          It stays either way, the conversation always its first child, so that the conversation does not remount as
+          the view's width crosses `SIDE_BY_SIDE_REM`. */}
       <div className={sideBySide ? "flex min-h-0 flex-1 gap-4" : "contents"}>
+        <div hidden={alone === "workflow"} className="flex min-w-0 flex-1 flex-col">
+          <LaneConversation laneKey={laneKey} closed />
+        </div>
         {dag !== null && alone !== "terminal" && (
           <div
             className={cn(
               "flex min-h-0 min-w-0 flex-col",
-              alone === "workflow" ? "flex-1" : sideBySide ? "w-2/5 shrink-0" : "max-h-[35%]",
+              alone === "workflow" ? "flex-1" : sideBySide ? "w-1/3 shrink-0" : "max-h-[35%]",
             )}
           >
             <Suspense fallback={null}>
@@ -1186,9 +1194,6 @@ function ClosedLane({ laneKey, dag }: { laneKey: string; dag: SupervisorLaneDag 
             </Suspense>
           </div>
         )}
-        <div hidden={alone === "workflow"} className="flex min-w-0 flex-1 flex-col">
-          <LaneConversation laneKey={laneKey} closed />
-        </div>
       </div>
     </section>
   );
