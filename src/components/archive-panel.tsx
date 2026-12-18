@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Heading } from "@astryxdesign/core/Heading";
 import { fill, useMessages } from "@/lib/i18n";
 import { Button } from "@/components/button";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { errorMessage } from "@/lib/error-messages";
 import type { TaskId, WorkspaceId } from "@/lib/bindings";
 import { useArchive, usePurgeTask, usePurgeWorkspace, useRestoreTask, useRestoreWorkspace } from "@/lib/queries";
@@ -46,7 +47,7 @@ export function ArchivePanel() {
         >
           <p className="break-words">
             {fill(confirming.kind === "workspace" ? t.confirmWorkspace : t.confirmTask, {
-              name: <span className="font-medium">{confirming.name}</span>,
+              name: <span className="font-medium">{breakAtHyphens(confirming.name)}</span>,
             })}
           </p>
           <div className="flex gap-2">
@@ -64,7 +65,7 @@ export function ArchivePanel() {
       )}
       {error && (
         <p role="alert" className="break-words rounded-md border border-destructive/40 p-2 text-destructive">
-          {errorMessage(error, m)}
+          {breakAtHyphens(errorMessage(error, m))}
         </p>
       )}
       <ArchiveList label={t.workspaces} empty={t.emptyWorkspaces}>
@@ -141,7 +142,7 @@ function ArchiveItem({
   return (
     <li className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1.5 first:pt-0">
       <span className="flex min-w-0 flex-1 basis-48 flex-col max-md:basis-full">
-        <span className="line-clamp-2 font-medium" title={name}>{name}</span>
+        <span className="line-clamp-2 font-medium" title={name}>{breakAtHyphens(name)}</span>
         <span className="truncate text-muted-foreground" title={detail || undefined}>{detail}</span>
       </span>
       <span className="flex gap-2">
