@@ -90,8 +90,21 @@ export interface AppUpdateStatus {
 /** The app's own update, as far as the shell can see or run it. */
 export interface AppUpdate {
   status(): Promise<AppUpdateStatus>;
-  /** Checks and, after the person confirms, installs and restarts; absent where an app store updates the app. */
+  /**
+   * Checks now and downloads a newer release without asking (a deb or rpm install opens its release page instead),
+   * resolving once it is ready (see `onReady`) or its download failed, which the shell reports itself; absent where an
+   * app store updates the app.
+   */
   update?(): Promise<void>;
+  /** The version downloaded and ready to install, or null while none is; absent where the shell readies none. */
+  ready?(): Promise<string | null>;
+  /** Calls `cb` with the version each time a download completes and its update becomes ready to install. */
+  onReady?(cb: (version: string) => void): Unsubscribe;
+  /**
+   * Installs the ready update with no installer UI and relaunches the app; does nothing when none is ready. A ready
+   * update the person does not restart into installs when the app quits.
+   */
+  restart?(): Promise<void>;
 }
 
 /** The texts the desktop shell shows itself; the shell replaces `{version}` in a template with the version. */
@@ -99,15 +112,16 @@ export interface ShellTexts {
   readonly open: string;
   readonly checkForUpdates: string;
   readonly quit: string;
-  readonly installUpdate: string;
+  /** The tray's update item while an update is ready to install: it restarts into it. */
+  readonly restartToUpdate: string;
+  /** With `updateAvailable`, only where the app cannot install its updates itself: a deb or rpm install. */
   readonly downloadUpdate: string;
   readonly updateAvailable: string;
   /** `{version}` is the version of the running app. */
   readonly upToDate: string;
   readonly updateCheckFailed: string;
-  readonly installUpdatePrompt: string;
-  readonly installAndRestart: string;
-  readonly later: string;
+  /** The notification once a download the person started, from the tray or the window, is ready to install. */
+  readonly updateReady: string;
   readonly updateFailed: string;
   /** The notice the first close of the window shows: the app keeps running in the tray. */
   readonly stillRunning: string;

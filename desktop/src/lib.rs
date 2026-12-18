@@ -36,7 +36,6 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_deep_link::init())
-        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -76,15 +75,19 @@ pub fn run() {
             shell_texts::shell_set_texts,
             updater::desktop_app_status,
             updater::desktop_app_update,
+            updater::desktop_app_update_ready,
+            updater::desktop_app_restart_to_update,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the Toodo desktop shell")
-        .run(|_app, _event| {
+        .run(|app, event| match event {
+            // An update downloaded but not restarted to installs as the app quits, so the next
+            // launch is the new version.
+            tauri::RunEvent::Exit => updater::install_on_exit(app),
             // The dock icon brings back a window hidden to the tray.
             #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Reopen { .. } = _event {
-                show_main_window(_app);
-            }
+            tauri::RunEvent::Reopen { .. } => show_main_window(app),
+            _ => {}
         });
 }
 

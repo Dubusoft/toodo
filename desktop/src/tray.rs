@@ -33,7 +33,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             OPEN => show_main_window(app),
-            UPDATE => updater::check_from_tray(app.clone()),
+            UPDATE => updater::update_from_tray(app.clone()),
             QUIT => app.exit(0),
             _ => {}
         })

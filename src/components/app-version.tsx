@@ -1,5 +1,5 @@
-import { useState, useSyncExternalStore, type ReactNode } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleArrowUp } from "lucide-react";
 import { Button } from "@/components/button";
 import { useMessages } from "@/lib/i18n";
@@ -10,6 +10,9 @@ import { reloadIntoNewBuild, runningBuild, servedBuild, subscribeNewBuild } from
 import { isAppleMobile } from "@/web/install";
 
 const appUpdateKey = ["app-update"] as const;
+
+/** The query of the update the desktop shell has ready, under the status's key: refreshing that reads it again too. */
+export const readyAppUpdateKey = [...appUpdateKey, "ready"] as const;
 
 /** The desktop app's check asks its update feed, so once in a while is enough, as for the server's update check. */
 const CHECK_STALE_MS = 6 * 60 * 60 * 1000;
@@ -76,15 +79,50 @@ function WebAppVersion() {
 }
 
 /**
- * The desktop or mobile app's release. The desktop app's check tells of a newer one, and its button runs the tray's
- * Check for updates, which asks before it installs and restarts; the mobile app is updated by its store, which only
- * the phone can check.
+ * The version of the desktop app's update that its shell downloaded and has ready to install, or null while none is
+ * (and outside the desktop app): read when first shown, and again with the status each time the shell readies one.
+ * The update banner shares it with Settings > General > Version.
+ */
+export function useReadyAppUpdate(appUpdate: AppUpdate | undefined): string | null {
+  const queryClient = useQueryClient();
+  const { data } = useQuery({
+    queryKey: readyAppUpdateKey,
+    queryFn: async () => (await appUpdate?.ready?.()) ?? null,
+    enabled: appUpdate?.ready !== undefined,
+    // The shell answers, also while the server does not.
+    networkMode: "always",
+    retry: false,
+  });
+  useEffect(
+    () => appUpdate?.onReady?.(() => void queryClient.invalidateQueries({ queryKey: appUpdateKey })),
+    [appUpdate, queryClient],
+  );
+  return data ?? null;
+}
+
+/**
+ * The desktop or mobile app's release. The desktop app's check tells of a newer one, and its button does what the
+ * tray's update item does: it checks for a newer release and downloads it, and restarts into one that is ready. The
+ * mobile app is updated by its store, which only the phone can check.
  */
 function NativeAppVersion({ appUpdate }: { appUpdate: AppUpdate }) {
   const m = useMessages();
   const t = m.settings.appUpdate;
-  const status = useQuery({ queryKey: appUpdateKey, queryFn: () => appUpdate.status(), retry: false, staleTime: CHECK_STALE_MS });
-  const install = useMutation({ mutationFn: async () => appUpdate.update?.(), onSettled: () => status.refetch() });
+  const queryClient = useQueryClient();
+  const status = useQuery({
+    queryKey: appUpdateKey,
+    queryFn: () => appUpdate.status(),
+    // The shell answers, also while the server does not.
+    networkMode: "always",
+    retry: false,
+    staleTime: CHECK_STALE_MS,
+  });
+  const ready = useReadyAppUpdate(appUpdate);
+  const install = useMutation({
+    mutationFn: async (action: "restart" | "update") => (action === "restart" ? appUpdate.restart?.() : appUpdate.update?.()),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: appUpdateKey }),
+  });
+  const restarting = install.isPending && install.variables === "restart";
   const latest = status.data?.latest ?? null;
   const failure = status.error ? reason(status.error) : (status.data?.error ?? null);
   return (
@@ -99,7 +137,9 @@ function NativeAppVersion({ appUpdate }: { appUpdate: AppUpdate }) {
         </>
       ) : (
         <>
-          {latest !== null ? (
+          {ready !== null ? (
+            <NewerNotice>{t.ready(`v${ready}`)}</NewerNotice>
+          ) : latest !== null ? (
             <NewerNotice>{t.newVersion(`v${latest}`)}</NewerNotice>
           ) : failure !== null ? (
             <p className="break-words text-muted-foreground">{m.settings.updateCheckFailed(failure)}</p>
@@ -110,9 +150,17 @@ function NativeAppVersion({ appUpdate }: { appUpdate: AppUpdate }) {
             size="sm"
             variant="secondary"
             className="self-start"
-            label={latest !== null ? t.update : m.app.desktopShell.checkForUpdates}
+            label={
+              ready === null
+                ? latest !== null
+                  ? t.update
+                  : m.app.desktopShell.checkForUpdates
+                : restarting
+                  ? m.app.appUpdate.restarting
+                  : m.app.appUpdate.restart
+            }
             isDisabled={install.isPending}
-            onClick={() => install.mutate()}
+            onClick={() => install.mutate(ready === null ? "update" : "restart")}
           />
           {install.error && <p role="alert" className="break-words text-destructive">{reason(install.error)}</p>}
         </>
