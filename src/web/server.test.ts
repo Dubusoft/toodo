@@ -197,6 +197,21 @@ describe("relayedServer", () => {
       expect(tried).toEqual(["ws://10.0.0.5:47618", "ws://127.0.0.1:47618"]);
     });
 
+    it("dials only wss: and loopback endpoints from a secure page, so no ws: socket to the LAN marks it not secure", async () => {
+      localStorage.setItem(
+        directKey,
+        JSON.stringify(["ws://192.168.1.5:47618", "ws://127.0.0.1:47618", "wss://10.0.0.5:47618", "ws://172.20.0.1:47618"]),
+      );
+      const tried: string[] = [];
+      const connect = async ({ relay }: { relay: string }) => {
+        tried.push(relay);
+        return fakeSession([]);
+      };
+      const server = relayedServer("wss://relay.test", HOST, connect, undefined, undefined, true);
+      expect((await server.fetch("/api")).ok).toBe(true);
+      expect(tried).toEqual(["ws://127.0.0.1:47618", "wss://10.0.0.5:47618"]);
+    });
+
     it("falls back to the relay at once when every direct endpoint fails", async () => {
       vi.useFakeTimers();
       localStorage.setItem(directKey, JSON.stringify([DIRECT]));
