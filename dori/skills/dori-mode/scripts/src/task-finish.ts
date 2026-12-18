@@ -4,11 +4,10 @@ import { dirname, join } from "node:path";
 import { AUTO_RETRY_LIMIT, LANE_DONE_EVENT, LANE_FAILED_EVENT } from "./autopilot.ts";
 import { pullRequestRef } from "./lane-toodo.ts";
 import type { Lane } from "./registry.ts";
-import type { ToodoClient, ToodoTaskRecord, ToodoWriter } from "./toodo-client.ts";
-import { TOODO_DEFAULT_ROOM, type ToodoChat } from "./messenger/toodo-chat.ts";
+import type { ToodoTaskRecord, ToodoWriter } from "./toodo-client.ts";
 import { errLine, oneLine } from "./line-text.ts";
 import {
-  checkNote, fixedNext, type FollowUp, leakProblems, type OwnerPost, renderOwnerPost, type TaskFinishOutcome, type TaskState, taskFinishedText,
+  checkNote, fixedNext, type FollowUp, leakProblems, type OwnerPost, renderOwnerPost, type TaskState,
   taskSubject,
 } from "./owner-post.ts";
 import { mergeAnchor as shaAnchor } from "./owner-post-store.ts";
@@ -174,32 +173,6 @@ export const taskBlocker = (writer: Pick<ToodoWriter, "reportBlocker" | "pause">
 
 /** Tags whose task the supervisor finished (completed, or concluded not adopted) and read back. */
 export const taskCompleted = (finish: TaskFinish | undefined): boolean => finish?.tag === "done" || finish?.tag === "append-failed" || finish?.tag === "not-adopted";
-
-/** Posts the Toodo chat default room's one line about task `task`, which the supervisor finished with `outcome`. */
-export type TaskFinishedNotice = (task: number, outcome: TaskFinishOutcome) => Promise<void>;
-
-export type TaskFinishedNoticeDeps = {
-  readonly chat: () => Pick<ToodoChat, "reply" | "capabilities">;
-  /** Reads the task's title. */
-  readonly client: Pick<ToodoClient, "task">;
-  /** Dori's language (config ownerLanguage), the line's language: Dori speaks in chat, whatever the app shows. */
-  readonly language: () => string | undefined;
-};
-
-/**
- * The supervisor's notice of a finished task in the default room (owner-post.ts taskFinishedText), apart from the
- * result post in the task's own thread. A server whose chat takes `effectKey` gets `task-finished:<task>`, so a notice
- * replayed after a crash before the task's mark is written stays one message; an older server gets the post unkeyed,
- * and the mark alone keeps a resumed close from posting again. A failed post throws to the caller.
- */
-export const taskFinishedNotice = (deps: TaskFinishedNoticeDeps): TaskFinishedNotice => async (task, outcome) => {
-  // Without its title the line names the task by number only.
-  const title = await deps.client.task(task).then((t) => t?.title, () => undefined);
-  const chat = deps.chat();
-  const effectKey = (await chat.capabilities()).effectKey ? `task-finished:${task}` : undefined;
-  const text = taskFinishedText(task, title, outcome, deps.language());
-  await chat.reply(TOODO_DEFAULT_ROOM, text, [], [], [], false, undefined, effectKey);
-};
 
 /**
  * An autopilot outcome line after its lane's task follow-up: AUTOPILOT_LANE_DONE asks the lead to complete the task only
