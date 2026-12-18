@@ -24,6 +24,10 @@ vi.mock("@/web/supervisor-status", async (original) => ({
   ...(await original<typeof import("@/web/supervisor-status")>()),
   useSupervisorStatus: vi.fn(),
 }));
+// A lane's live terminal mounts xterm, which jsdom cannot run.
+vi.mock("@xterm/xterm", async () => ({ Terminal: (await import("@/test/fake-xterm")).FakeTerminal }));
+vi.mock("@xterm/addon-fit", async () => ({ FitAddon: (await import("@/test/fake-xterm")).FakeFitAddon }));
+vi.mock("@xterm/addon-webgl", async () => ({ WebglAddon: (await import("@/test/fake-xterm")).FakeWebglAddon }));
 
 /** Sets Dori up on the server, which shows the Agents page. */
 function connectDori() {
@@ -656,6 +660,39 @@ describe("App: search, command palette, and navigation", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Show lane ap-1-1" }));
     expect(await screen.findByRole("region", { name: "Lane ap-1-1" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open work" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the page and workspace the user chose when a lane is opened from the navigation or the Agents page", async () => {
+    connectDori();
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(1, 1, "Add storage")] });
+    vi.mocked(useSupervisorStatus).mockReturnValue({
+      snapshot: {
+        at: Date.now(),
+        status: [],
+        quota: null,
+        lanes: [
+          { key: "ap-1-1", status: "working", task: 1, machine: "local", model: null, ageMin: 1, progress: null, screen: null },
+        ],
+        machines: [{ label: "local", state: "connected", version: null, sample: null }],
+      },
+      error: null,
+    });
+
+    // From a workspace page the lane's task opens in that workspace, not on the All workspaces timeline.
+    window.history.replaceState(null, "", "/?workspace=1");
+    const workspacePage = renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Show lane ap-1-1" }));
+    expect(await screen.findByRole("region", { name: "Lane ap-1-1" })).toBeInTheDocument();
+    expect(window.location.search).toBe("?workspace=1&task=1");
+    workspacePage.unmount();
+
+    // From the Agents page the lane's card opens its task on the Agents page.
+    window.history.replaceState(null, "", "/?view=agents");
+    renderApp();
+    fireEvent.click(await screen.findByText("#1 Add storage"));
+    expect(await screen.findByRole("region", { name: "Lane ap-1-1" })).toBeInTheDocument();
+    expect(window.location.search).toBe("?view=agents&task=1");
   });
 
   it("opens an address naming a thread and its task in the task's details without waiting for the threads", async () => {
