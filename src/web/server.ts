@@ -63,6 +63,17 @@ function directEndpoints(value: unknown): string[] {
   });
 }
 
+/**
+ * Whether a page may dial `endpoint` and stay secure: a browser page served over https treats a `ws:` socket to anything
+ * but loopback as mixed content and marks the whole page "Not secure", so there only `wss:` and loopback endpoints are
+ * dialed. `securePage` is false for the native shells and for pages served over http, which dial every endpoint.
+ */
+function dialable(endpoint: string, securePage: boolean): boolean {
+  if (!securePage) return true;
+  const url = new URL(endpoint);
+  return url.protocol === "wss:" || url.hostname.startsWith("127.");
+}
+
 /** The direct endpoints kept under `storageKey`, or none when nothing valid is kept there. */
 function storedEndpoints(storageKey: string): string[] {
   const stored = localStorage.getItem(storageKey);
@@ -189,8 +200,9 @@ function failure(error: unknown): TypeError {
  * A session is opened directly when the host's direct endpoints are known (kept under `key("toodo-direct")`): each is
  * tried at once, and the relay too once they had `DIRECT_HEAD_START_MS` or all failed, so a host on the same machine
  * or LAN is reached without the relay's round trip while one out of reach costs a second at most. Only loopback and
- * private-network addresses are used. A browser on an https page refuses a `ws:` socket to a LAN address at once, which
- * just falls back to the relay; the desktop shell and the Android shell allow these sockets. The client pins
+ * private-network addresses are used. A browser page served over https (`securePage`) dials only `wss:` and loopback
+ * endpoints (`dialable`): a `ws:` socket to a LAN address would mark the page "Not secure" as mixed content. The
+ * desktop shell and the Android shell dial every endpoint. The client pins
  * the host id in the handshake either way, so a direct endpoint is trusted no more than the relay. Once a session
  * opens, the app learns the endpoints in the background from `GET /api/host` when it is signed in, keeping them for
  * the next session and forgetting them when the host has its direct listener off.
@@ -202,6 +214,7 @@ export function relayedServer(
   connect: (options: ConnectOptions) => Promise<ClientSession> = connectSession,
   onPause: Platform["onPause"] = (cb) => (platform.kind === "capacitor" ? platform.onPause(cb) : () => undefined),
   onResume: Platform["onResume"] = (cb) => (platform.kind === "capacitor" ? platform.onResume(cb) : () => undefined),
+  securePage: boolean = platform.kind === "web" && location.protocol === "https:",
 ): Server {
   const key = (name: string) => `relay:${hostId}:${name}`;
   /**
@@ -244,7 +257,8 @@ export function relayedServer(
     const opening = new Promise<ClientSession>((resolve, reject) => {
       abandon = reject;
       const timer = setTimeout(() => reject(new Error(`no session within ${CONNECT_TIMEOUT_MS / 1000} s`)), CONNECT_TIMEOUT_MS);
-      firstSession(connect, relay, hostId, storedEndpoints(key(DIRECT_KEY))).then(
+      const endpoints = storedEndpoints(key(DIRECT_KEY)).filter((endpoint) => dialable(endpoint, securePage));
+      firstSession(connect, relay, hostId, endpoints).then(
         (opened) => {
           clearTimeout(timer);
           // A session that came after the wait was given up is not used.
