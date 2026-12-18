@@ -173,6 +173,20 @@ export const queryLaneDag = async (deps: Pick<QueryDeps, "home">, body: Body<"q.
 };
 
 /**
+ * How long a lane conversation's first read (`after` 0) holds for the watch to subscribe. The first read answers at
+ * once with what is there; the watch keeps subscribing in the background and the next read streams from it, so the tab
+ * never waits the full LANE_CONVERSATION_WAIT_MS on a fresh session.
+ */
+export const LANE_CONVERSATION_FIRST_READ_HOLD_MS = 2_000;
+
+/**
+ * The limit of each command that resolves a lane's session (`hc get`, `ps`). They answer in well under a second, so a
+ * stalled one must fail the read fast instead of holding it past the supervisor's held-query deadline: the worst case,
+ * 4 commands x 5 s + LANE_CONVERSATION_FIRST_READ_HOLD_MS + OMO_READ_TIMEOUT_MS, stays under 35 s.
+ */
+export const SESSION_RESOLUTION_TIMEOUT_MS = 5_000;
+
+/**
  * `q.lane.conversation`: lane `key`'s own omo session, resolved from its pane and cwd as `lane.send` resolves it
  * (runner/lanes.ts `send`), read and sanitized with omo-read.ts `omoThreadRead`. A bad key, a lane this runner holds no
  * record or pane of, or a pane running no omo session throws an error saying so, as does a failed read.
@@ -185,13 +199,15 @@ export const queryLaneConversation = async (
   if (!record) throw new Error(`RUNNER_LANE_CONVERSATION ${body.key} is not a lane this runner holds`);
   if (!record.pane) throw new Error(`RUNNER_LANE_CONVERSATION ${body.key} has no pane`);
   const cwd = record.cwd ?? "";
-  const hit = await resolveSession(record.pane, cwd, await procTable(deps.run), { run: deps.run, sessionsDir: deps.sessionsDir ?? defaultSessionsDir() });
+  const resolveRun: Runner = (argv, opts) => deps.run(argv, { ...opts, timeoutMs: opts?.timeoutMs ?? SESSION_RESOLUTION_TIMEOUT_MS });
+  const hit = await resolveSession(record.pane, cwd, await procTable(resolveRun), { run: resolveRun, sessionsDir: deps.sessionsDir ?? defaultSessionsDir() });
   if (!hit.id) throw new Error(`RUNNER_LANE_CONVERSATION ${body.key} runs no omo session in its pane`);
   // Only a supervisor that streams sends `after`, and only it accepts `version` and `live` in the answer: an older
   // one refuses keys it does not know. Take the cursor before reading so a change during the read still wakes the
   // next poll. Likewise only one that asks (`toolStatus`) accepts `failed` on a tool entry; the failed call ids mark
   // entries and never go into the answer themselves. Tool entries carry titles only for one that asks (`toolTitle`).
-  const snapshot = body.after === undefined ? undefined : await deps.omoWatch?.wait(hit.id, body.after).catch(() => undefined);
+  const hold = body.after === 0 ? [LANE_CONVERSATION_FIRST_READ_HOLD_MS] : [];
+  const snapshot = body.after === undefined ? undefined : await deps.omoWatch?.wait(hit.id, body.after, ...hold).catch(() => undefined);
   const failed = body.toolStatus === true ? snapshot?.failed : undefined;
   const conversation = await omoThreadRead(deps.run, {
     session: hit.id, cwd, ...(failed ? { failed } : {}), ...(body.toolTitle === true ? { titles: true } : {}),

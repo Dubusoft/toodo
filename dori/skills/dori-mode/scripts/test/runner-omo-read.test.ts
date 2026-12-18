@@ -6,7 +6,7 @@ import {
 import type { Ran, RunOptions } from "../src/run.ts";
 import { CONVERSATION_MAX_BYTES, OMO_READ_MAX_BYTES, OMO_READ_TIMEOUT_MS, type OmoItem, omoThreadRead, sanitizeConversation } from "../src/runner/omo-read.ts";
 import { MAX_FRAME_BYTES } from "../src/runner/protocol.ts";
-import { queryLaneConversation } from "../src/runner/queries.ts";
+import { LANE_CONVERSATION_FIRST_READ_HOLD_MS, queryLaneConversation, SESSION_RESOLUTION_TIMEOUT_MS } from "../src/runner/queries.ts";
 import { hcAnswer, newHcWorld } from "./runner-hc-world.ts";
 
 const SESSION = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
@@ -190,7 +190,9 @@ test("q.lane.conversation reads the lane's own omo session in its cwd, and says 
   const world = newHcWorld();
   world.panes = [{ pane_id: "hc:t1", agent: "omo", agent_status: "idle" }];
   const omoCalls: { argv: string[]; opts?: RunOptions }[] = [];
+  const resolutionCalls: { argv: string[]; opts?: RunOptions }[] = [];
   const run = async (argv: readonly string[], opts?: RunOptions): Promise<Ran> => {
+    if (argv[0] !== "omo") resolutionCalls.push({ argv: [...argv], ...(opts ? { opts } : {}) });
     if (argv[0] === "ps" && argv[1] === "-A") return { code: 0, out: `  100     1 -zsh\n  200   100 omo --session ${SESSION} --model m1`, err: "" };
     if (argv[0] === "omo") { omoCalls.push({ argv: [...argv], ...(opts ? { opts } : {}) }); return ok(items); }
     return hcAnswer(world, argv) ?? { code: 0, out: "", err: "" };
@@ -200,6 +202,10 @@ test("q.lane.conversation reads the lane's own omo session in its cwd, and says 
   const deps = { run, lane: (key: string) => lanes[key], sessionsDir: "/nonexistent-sessions" };
   expect((await queryLaneConversation(deps, { key: "lane-a" })).entries.map((e) => e.kind)).toEqual(["user", "assistant"]);
   expect(omoCalls).toEqual([{ argv: readArgv(false), opts: { cwd: "/repo", timeoutMs: OMO_READ_TIMEOUT_MS } }]);
+  // Every command that resolves the session carries the short limit, while the omo read keeps its own.
+  expect(resolutionCalls.some((c) => c.argv[0] === "ps")).toBe(true);
+  expect(resolutionCalls.some((c) => c.argv[0] === "hc")).toBe(true);
+  for (const c of resolutionCalls) expect([c.argv, c.opts?.timeoutMs]).toEqual([c.argv, SESSION_RESOLUTION_TIMEOUT_MS]);
 
   await expect(queryLaneConversation(deps, { key: "lane-z" })).rejects.toThrow("RUNNER_LANE_CONVERSATION lane-z is not a lane this runner holds");
   await expect(queryLaneConversation(deps, { key: "lane-b" })).rejects.toThrow("RUNNER_LANE_CONVERSATION lane-b has no pane");
@@ -210,8 +216,9 @@ test("q.lane.conversation reads the lane's own omo session in its cwd, and says 
 
   const ready = Promise.withResolvers<void>();
   const changed = Promise.withResolvers<{ version: number; live: string; failed: ReadonlySet<string> }>();
-  const omoWatch = { wait: (session: string, after?: number) => {
-    expect([session, after]).toEqual([SESSION, 0]);
+  const omoWatch = { wait: (session: string, after?: number, ms?: number) => {
+    // The first read (after 0) holds only briefly; the watch keeps subscribing for the next read.
+    expect([session, after, ms]).toEqual([SESSION, 0, LANE_CONVERSATION_FIRST_READ_HOLD_MS]);
     ready.resolve();
     return changed.promise;
   } };
@@ -223,6 +230,10 @@ test("q.lane.conversation reads the lane's own omo session in its cwd, and says 
   expect(answer).toMatchObject({ version: 1, live: "starting", entries: [{ text: "brief" }, { text: "on it" }] });
   expect(Object.keys(answer).sort()).toEqual(["entries", "live", "more", "state", "version"]);
   expect(omoCalls).toHaveLength(2);
+  const holds: unknown[][] = [];
+  const recording = { wait: async (...args: unknown[]) => { holds.push(args); return undefined; } };
+  await queryLaneConversation({ ...deps, omoWatch: recording }, { key: "lane-a", after: 2 });
+  expect(holds).toEqual([[SESSION, 2]]);
   const failed = { wait: async () => { throw new Error("unavailable"); } };
   const plain = await queryLaneConversation({ ...deps, omoWatch: failed }, { key: "lane-a", after: 1 });
   expect(plain.version).toBeUndefined();
