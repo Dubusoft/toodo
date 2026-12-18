@@ -40,7 +40,18 @@ export function PlaceHeader({
   const m = useMessages();
   const rename = useUpdateChatChannel();
   const [renaming, setRenaming] = useState(false);
-  const close = <IconButton variant="ghost" size="sm" label={m.chat.close} icon={<X />} onClick={onClose} />;
+  // On a phone it is a 44 px touch target at the top of the screen, so its focus ring is drawn inside it. It overhangs
+  // the header by a pixel instead of growing it, so the header stays 44 px like the channel list's.
+  const close = (
+    <IconButton
+      variant="ghost"
+      size="sm"
+      className="max-md:-my-px max-md:min-h-11 max-md:min-w-11 max-md:[--focus-outline-offset:-3px]"
+      label={m.chat.close}
+      icon={<X />}
+      onClick={onClose}
+    />
+  );
   if (renaming && channel !== undefined && thread === undefined) {
     return (
       <div className="flex min-h-11 shrink-0 items-center gap-1 border-b px-1">

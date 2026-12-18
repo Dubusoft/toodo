@@ -240,7 +240,7 @@ export function MissingPlanMark({ task, onEdit }: { task: Task; onEdit: (field: 
       title={m.tasks.missingPlanHint}
       data-missing-plan={missing.join(" ")}
       // On a phone the tap area reaches 44px through a pseudo-element, so the meta line it sits in keeps its height.
-      className="relative cursor-pointer rounded-sm underline decoration-dotted underline-offset-2 outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 max-md:before:absolute max-md:before:inset-x-0 max-md:before:-inset-y-3 max-md:before:content-['']"
+      className="relative cursor-pointer rounded-sm underline decoration-dotted underline-offset-2 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:before:absolute max-md:before:inset-x-0 max-md:before:-inset-y-3 max-md:before:content-['']"
       onClick={() => onEdit(missing[0])}
     >
       {label}
