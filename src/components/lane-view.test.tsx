@@ -423,7 +423,11 @@ describe("TaskWithLane", () => {
     expect(within(lane).getByText("Working")).toBeInTheDocument();
     expect(within(lane).queryByText("mac-mini")).toBeNull();
     expect(within(lane).getByText("writing the view")).toBeInTheDocument();
-    expect(within(lane).getByRole("link", { name: "Pull request" })).toHaveAttribute("href", "https://github.com/o/r/pull/9");
+    // The lane's links sit in the facts its status badge opens.
+    fireEvent.click(within(lane).getByRole("button", { name: /^Details/ }));
+    const facts = within(await screen.findByRole("dialog", { name: en.details.sheet.laneTitle }));
+    expect(facts.getByRole("link", { name: "Pull request" })).toHaveAttribute("href", "https://github.com/o/r/pull/9");
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     // Its terminal shows in a tab beside the conversation the view opens on.
     await showTerminal();
     expect(await within(lane).findByLabelText("Recent screen of ap-7-1")).toHaveTextContent("$ npm test");
@@ -1414,7 +1418,7 @@ describe("LaneView workflow and subagents", () => {
     expect(recent).not.toBeVisible();
   });
 
-  it("on a phone folds a lane's title and facts into one line beside its conversation or terminal switch", async () => {
+  it("on a phone opens a lane's facts from a status badge in the row of its conversation or terminal switch", async () => {
     localStorage.setItem("toodo-server-token", "secret");
     phoneWindow();
     serveStatus(snapshot());
@@ -1422,18 +1426,35 @@ describe("LaneView workflow and subagents", () => {
     fireEvent.click(await screen.findByRole("tab", { name: "Work" }));
     const lane = within(screen.getByRole("region", { name: "Lane ap-7-1" }));
     const summary = await lane.findByRole("button", { name: /^Details/ });
-    expect(summary).toHaveAttribute("aria-expanded", "false");
     expect(summary).toHaveTextContent("writing the view");
-    expect(summary.parentElement).toContainElement(
-      lane.getByRole("radiogroup", { name: en.details.lane.conversationOrTerminal }),
-    );
+    expect(
+      lane.getByRole("radiogroup", { name: en.details.lane.conversationOrTerminal }).parentElement,
+    ).toContainElement(summary);
     expect(lane.queryByRole("heading", { name: en.details.sheet.laneTitle })).toBeNull();
     expect(lane.queryByText(en.details.lane.opened)).toBeNull();
 
     fireEvent.click(summary);
-    expect(summary).toHaveAttribute("aria-expanded", "true");
-    expect(lane.getByText(en.details.lane.opened)).toBeVisible();
-    expect(lane.getByText("ap-7-1", { selector: "dd" })).toBeVisible();
+    const facts = within(await screen.findByRole("dialog", { name: en.details.sheet.laneTitle }));
+    expect(facts.getByText(en.details.lane.opened)).toBeVisible();
+    expect(facts.getByText("ap-7-1", { selector: "dd" })).toBeVisible();
+  });
+
+  it("in a wide view opens a lane's facts from its status badge instead of showing them in a block", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    wideView();
+    serveStatus(snapshot());
+    render(<Details task={7} />);
+    await openWork();
+    const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
+    const summary = await lane.findByRole("button", { name: /^Details/ });
+    expect(lane.queryByRole("heading", { name: en.details.sheet.laneTitle })).toBeNull();
+    expect(lane.queryByText(en.details.lane.opened)).toBeNull();
+
+    fireEvent.click(summary);
+    const facts = within(await screen.findByRole("dialog", { name: en.details.sheet.laneTitle }));
+    expect(facts.getByText(en.details.lane.opened)).toBeVisible();
+    expect(facts.getByText("ap-7-1", { selector: "dd" })).toBeVisible();
+    expect(facts.getByText(en.details.lane.model)).toBeVisible();
   });
 
   it("in a wide view sets the conversation left of the workflow at the room's full height, and maximizes either", async () => {
