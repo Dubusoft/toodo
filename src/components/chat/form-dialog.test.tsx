@@ -147,7 +147,7 @@ describe("a form on the agent's message", () => {
     serve([formMessage()]);
     renderChat();
     const dialog = await openForm();
-    expect(within(dialog).getByRole("tab", { name: /^D1/ })).toHaveAttribute("aria-selected", "true");
+    expect(within(dialog).getByRole("tab", { name: /^Q1/ })).toHaveAttribute("aria-selected", "true");
     expect(within(dialog).getByText("Tasks are stored on the owner's machine.")).toBeInTheDocument();
 
     vi.useFakeTimers();
@@ -162,7 +162,7 @@ describe("a form on the agent's message", () => {
     } finally {
       vi.useRealTimers();
     }
-    expect(within(dialog).getByRole("tab", { name: /^D1/ })).toHaveAccessibleName(/Answered/);
+    expect(within(dialog).getByRole("tab", { name: /^Q1/ })).toHaveAccessibleName(/Answered/);
 
     // A right-click in the dialog is the dialog's, not the message's.
     const question = within(dialog).getByRole("heading", { name: "Which database should the server use?" });
@@ -183,7 +183,7 @@ describe("a form on the agent's message", () => {
     renderChat();
     const dialog = await openForm();
     // It reopens with the draft, at the first item the draft leaves unanswered.
-    expect(within(dialog).getByRole("tab", { name: /^D2/ })).toHaveAttribute("aria-selected", "true");
+    expect(within(dialog).getByRole("tab", { name: /^Q2/ })).toHaveAttribute("aria-selected", "true");
     fireEvent.click(within(dialog).getByRole("tab", { name: "Review" }));
 
     expect(reviewRows(dialog)).toEqual([
@@ -208,7 +208,32 @@ describe("a form on the agent's message", () => {
 
     // A row opens its item.
     fireEvent.click(within(within(dialog).getByRole("list", { name: "Review" })).getAllByRole("button")[2]);
-    expect(within(dialog).getByRole("tab", { name: /^D3/ })).toHaveAttribute("aria-selected", "true");
+    expect(within(dialog).getByRole("tab", { name: /^Q3/ })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("names each item by its place in the form, Q1 to Q3, in the tabs, the panel and the review", async () => {
+    serve([formMessage()]);
+    renderChat();
+    const dialog = await openForm();
+
+    // An item's tab is named by its place, then by the mark that says whether it is answered.
+    const tabs = within(dialog).getAllByRole("tab");
+    expect(tabs).toHaveLength(4);
+    expect(tabs[0]).toHaveAccessibleName(/^Q1\D/);
+    expect(tabs[1]).toHaveAccessibleName(/^Q2\D/);
+    expect(tabs[2]).toHaveAccessibleName(/^Q3\D/);
+    expect(tabs[3]).toHaveAccessibleName("Review");
+    expect(within(dialog).getByRole("tabpanel", { name: "Q1" })).toHaveTextContent(
+      "Which database should the server use?",
+    );
+    fireEvent.click(within(dialog).getByRole("tab", { name: "Review" }));
+    expect(reviewRows(dialog)).toEqual([
+      expect.stringMatching(/^Q1Which database/),
+      expect.stringMatching(/^Q2Which port/),
+      expect.stringMatching(/^Q3When should/),
+    ]);
+    // The agent's ids name the items only in what is sent.
+    expect(dialog).not.toHaveTextContent(/D[1-3]/);
   });
 
   it("submits an answer to every item at once, an option or a text of one's own, and closes", async () => {
@@ -260,7 +285,7 @@ describe("a form on the agent's message", () => {
     expect(note.querySelector("time")).toHaveAttribute("datetime", new Date(1700000050 * 1000).toISOString());
     expect(within(dialog).getByRole("button", { name: "Submit changes" })).toHaveAttribute("aria-disabled", "true");
 
-    fireEvent.click(within(dialog).getByRole("tab", { name: /^D3/ }));
+    fireEvent.click(within(dialog).getByRole("tab", { name: /^Q3/ }));
     fireEvent.click(within(dialog).getByRole("radio", { name: /Next month/ }));
     fireEvent.click(within(dialog).getByRole("tab", { name: "Review" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Submit changes" }));
@@ -291,7 +316,7 @@ describe("a form on the agent's message", () => {
     expect(within(dialog).queryByRole("button", { name: /Submit/ })).not.toBeInTheDocument();
     expect(within(dialog).queryByRole("button", { name: "Rest as recommended" })).not.toBeInTheDocument();
 
-    fireEvent.click(within(dialog).getByRole("tab", { name: /^D1/ }));
+    fireEvent.click(within(dialog).getByRole("tab", { name: /^Q1/ }));
     const radios = within(dialog).getAllByRole("radio");
     expect(radios).toHaveLength(2);
     for (const radio of radios) expect(radio).toBeDisabled();
@@ -299,7 +324,7 @@ describe("a form on the agent's message", () => {
     // An option answered, the text field is left out.
     expect(within(dialog).queryByRole("textbox")).not.toBeInTheDocument();
 
-    fireEvent.click(within(dialog).getByRole("tab", { name: /^D3/ }));
+    fireEvent.click(within(dialog).getByRole("tab", { name: /^Q3/ }));
     expect(within(dialog).getByRole("textbox", { name: "Write your own" })).toHaveAttribute("readonly");
     expect(within(dialog).getByRole("textbox", { name: "Write your own" })).toHaveValue("After the release");
 

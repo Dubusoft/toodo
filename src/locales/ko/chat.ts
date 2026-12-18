@@ -49,6 +49,7 @@ export const chat: Partial<Messages["chat"]> = {
     closed: "닫힘",
     open: "열기",
     questions: "질문",
+    itemLabel: (position) => `Q${position}`,
     review: "검토",
     answeredMark: "답변함",
     notAnswered: "답변 안 함",
