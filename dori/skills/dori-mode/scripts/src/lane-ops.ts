@@ -118,7 +118,9 @@ export type LaneOps = {
    * that announced LANE_CONVERSATION_TOOL_PROGRESS_FEATURE), so a tool entry without output may carry `progress`; only
    * a live watch knows either. Every read asks for tool titles (`toolTitle`, kept only for a connection that announced
    * LANE_CONVERSATION_TOOL_TITLE_FEATURE), so a tool entry may carry `title`, and for entry times (`entryTime`, kept
-   * only for a connection that announced LANE_CONVERSATION_ENTRY_TIME_FEATURE), so an entry may carry `at`.
+   * only for a connection that announced LANE_CONVERSATION_ENTRY_TIME_FEATURE), so an entry may carry `at`, and for
+   * thinking times (`thinkingTime`, kept only for a connection that announced LANE_CONVERSATION_THINKING_TIME_FEATURE),
+   * so the window may hold `thinking` entries and a streaming read's answer may carry `thinking`.
    */
   readonly conversation: (lane: LaneRef, after?: number) => Promise<LaneConversation>;
   // reads (q.*; throw LaneOpsError RUNNER_UNAVAILABLE / RUNNER_OUTDATED / LANE_OP_FAILED)
@@ -249,8 +251,9 @@ const onlyKeys = (v: Obj, keys: readonly string[]): boolean => Object.keys(v).ev
 /**
  * One LaneConversationEntry: a user or assistant text, or a tool call's name, title of at most
  * LANE_CONVERSATION_TITLE_MAX characters, and output (and whether it failed), or its progress of at most
- * LANE_CONVERSATION_OUTPUT_MAX characters while it has no output, with no other field. Any of them may carry the time
- * its session recorded it (`at`, milliseconds since the epoch).
+ * LANE_CONVERSATION_OUTPUT_MAX characters while it has no output, or how long an assistant message thought (`ms`, a
+ * finite non-negative number), with no other field. Any of them may carry the time its session recorded it (`at`,
+ * milliseconds since the epoch).
  */
 const isConversationEntry = (v: unknown): boolean => isObj(v) && isStr(v.id) && (v.truncated === undefined || v.truncated === true)
   && (v.at === undefined || (Number.isSafeInteger(v.at) && (v.at as number) >= 0)) && (
@@ -258,10 +261,14 @@ const isConversationEntry = (v: unknown): boolean => isObj(v) && isStr(v.id) && 
   || (v.kind === "tool" && isStr(v.name) && (v.output === null || isStr(v.output)) && (v.failed === undefined || v.failed === true)
     && (v.title === undefined || (isStr(v.title) && v.title.length <= LANE_CONVERSATION_TITLE_MAX))
     && (v.progress === undefined || (v.output === null && isStr(v.progress) && v.progress.length <= LANE_CONVERSATION_OUTPUT_MAX))
-    && onlyKeys(v, ["kind", "id", "at", "name", "title", "output", "progress", "truncated", "failed"])));
+    && onlyKeys(v, ["kind", "id", "at", "name", "title", "output", "progress", "truncated", "failed"]))
+  || (v.kind === "thinking" && isNonNegative(v.ms) && onlyKeys(v, ["kind", "id", "at", "ms"])));
+/** A finite number of at least 0. */
+const isNonNegative = (v: unknown): boolean => typeof v === "number" && Number.isFinite(v) && v >= 0;
 
 const QUERY_GUARDS: { readonly [T in QueryType]: (v: unknown) => boolean } = {
-  "q.lane.conversation": (v) => isObj(v) && onlyKeys(v, ["version", "live", "entries", "more", "state"])
+  "q.lane.conversation": (v) => isObj(v) && onlyKeys(v, ["version", "live", "thinking", "entries", "more", "state"])
+    && (v.thinking === undefined || isNonNegative(v.thinking))
     && listOf(v.entries, isConversationEntry) && v.entries.length <= LANE_CONVERSATION_MAX_ENTRIES && isBool(v.more)
     && (v.state === null || isStr(v.state))
     && (v.version === undefined || (Number.isSafeInteger(v.version) && (v.version as number) >= 0))
@@ -413,8 +420,8 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
       }
       try {
         return await query(label, "q.lane.conversation", stream
-          ? { key: lane.key, after, toolStatus: true, toolTitle: true, toolProgress: true, entryTime: true }
-          : { key: lane.key, toolTitle: true, entryTime: true });
+          ? { key: lane.key, after, toolStatus: true, toolTitle: true, toolProgress: true, entryTime: true, thinkingTime: true }
+          : { key: lane.key, toolTitle: true, entryTime: true, thinkingTime: true });
       } catch (e) {
         // The connection changed between the check and the send (call.ts refuses the query as outdated then).
         if (e instanceof LaneOpsError && e.code === "RUNNER_OUTDATED") throw new LaneOpsError("RUNNER_CONVERSATION_UNSUPPORTED", label, e.detail);

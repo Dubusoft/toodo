@@ -8,7 +8,8 @@
 // The runner sanitizes on its own host, so nothing else ever crosses the wire: the entries hold the user and
 // assistant text and, for each tool call, the tool's name, a one-line title the runner picks from the call's
 // descriptive arguments (the line a terminal shows for it, such as a step's summary, a file's path, or a command), and
-// its output; never the rest of a tool call's arguments, such as code or file contents, nor the assistant's thinking.
+// its output, and how long the assistant thought; never the rest of a tool call's arguments, such as code or file
+// contents, nor what the assistant thought.
 // `omo thread read` numbers items within the window it returns, so an entry's `id` is a hash of its content instead,
 // and the app merges overlapping windows by it.
 // Types and constants only: the server, the host, the web app, and the supervisor in `dori/` all import this file.
@@ -49,8 +50,11 @@ export const LANE_CONVERSATION_MAX_ENTRIES = 200;
  *   characters, as the tool streams it (a command's output as it runs). Only a runner that watches the session live
  *   while the call runs sees it, and it sends it only to a supervisor that asked (`toolProgress`); it is gone once the
  *   call's `output` came.
+ * - `thinking`: how long one assistant message thought (`ms`, the summed `endedAt - startedAt` of its thinking
+ *   blocks), shown before that message's text and tool calls; never what it thought. Only a runner that announced
+ *   thinking times sends it, and only to a supervisor that asked (`thinkingTime`).
  * `at` is when the session recorded the entry's message, in milliseconds since the epoch, read from the session's file
- * (a tool entry takes its assistant message's). Only a runner that announced entry times sends it, and only to a
+ * (a tool or thinking entry takes its assistant message's). Only a runner that announced entry times sends it, and only to a
  * supervisor that asked (`entryTime`); an entry the runner could not place in the file has none. The app orders the
  * task's chat thread among the entries by it.
  */
@@ -67,7 +71,8 @@ export type LaneConversationEntry =
       readonly progress?: string;
       readonly truncated?: true;
       readonly failed?: true;
-    };
+    }
+  | { readonly kind: "thinking"; readonly id: string; readonly at?: number; readonly ms: number };
 
 /** The newest window of a lane's conversation, as its runner read it. */
 export type LaneConversation = {
@@ -75,6 +80,11 @@ export type LaneConversation = {
   readonly version?: number;
   /** The current assistant message's text deltas only, up to LANE_CONVERSATION_TEXT_MAX. */
   readonly live?: string;
+  /**
+   * How long the assistant has been thinking when the runner answered, in milliseconds, while it thinks now; only from
+   * a runner that watches the session live and was asked for `thinkingTime`. The app counts on from it locally.
+   */
+  readonly thinking?: number;
   readonly entries: readonly LaneConversationEntry[];
   /** Whether older entries exist than the window holds. */
   readonly more: boolean;

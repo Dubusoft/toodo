@@ -908,7 +908,13 @@ tool entry `failed`, `lane-conversation-tool-title-v1` when it accepts `toolTitl
 call's one-line `title` (an eval step's summary, a command, a path relative to the lane's cwd; no other argument), and
 `lane-conversation-tool-progress-v1` when it accepts `toolProgress` and then gives a tool entry still waiting for its
 result the newest `LANE_CONVERSATION_OUTPUT_MAX` characters its call has written so far (`progress`, from the omo
-session's `tool_execution_update` rows). The supervisor asks `toolTitle` on every read and `toolStatus` and
+session's `tool_execution_update` rows), `lane-conversation-entry-time-v1` when it accepts `entryTime` and then gives
+each entry it placed in the session's file the time the file recorded its message (`at`), and
+`lane-conversation-thinking-time-v1` when it accepts `thinkingTime` and then gives each assistant message that thought
+a `thinking` entry before its text and tool calls with how long its thinking blocks took (`ms`, their summed
+`endedAt - startedAt`), and a streaming read, while the omo session thinks now (between the `thinking_start` and
+`thinking_end` of its `message_update` rows), how long it has been thinking (`thinking`); what it thought never leaves
+the runner. The supervisor asks `toolTitle`, `entryTime`, and `thinkingTime` on every read and `toolStatus` and
 `toolProgress` on a streaming one, and the hub strips each field for a live connection that did not announce its
 feature, as an older runner's schema refuses it.
 The command `lane.answer` grows the same way: a runner announces `lane-prompt-answer-v1` when it takes it, and the

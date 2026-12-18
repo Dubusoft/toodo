@@ -13,11 +13,11 @@ import { MAX_FRAME_BYTES } from "./protocol.ts";
 /**
  * Reading a lane's omo session for the web app's Conversation tab (`q.lane.conversation`): `omo thread read` of the
  * newest window, sanitized here on the runner's host so only the user and assistant text and each tool call's name,
- * output and, when asked, one-line title ever leave it. The title is read from a few descriptive arguments only
- * (TITLE_KEYS); the assistant's thinking, every other tool call argument, and system items are dropped before anything
- * is answered. `omo thread read` leaves out the messages delivered to the session (`omo thread send`: the owner's and
- * the lead's), so they are read from the tail of the session's JSONL file and put back at their place in the window
- * (`withDeliveries`).
+ * output and, when asked, one-line title and how long each assistant message thought ever leave it. The title is read
+ * from a few descriptive arguments only (TITLE_KEYS); what the assistant thought, every other tool call argument, and
+ * system items are dropped before anything is answered. `omo thread read` leaves out the messages delivered to the
+ * session (`omo thread send`: the owner's and the lead's), so they are read from the tail of the session's JSONL file
+ * and put back at their place in the window (`withDeliveries`).
  */
 
 /** How long one `omo thread read` may take; like `omo thread send` (omo-send.ts OMO_SEND_TIMEOUT_MS). */
@@ -49,12 +49,13 @@ export const SESSION_TAIL_MAX_BYTES = 8 * 1_048_576;
  * without it the window has no deliveries. `progress`: the output so far of the calls a live watch sees running, by call
  * id (omo-watch.ts), which their entries carry while they wait for their result (`toolProgress`). `times`: whether
  * entries carry the time the session's file recorded their message (`entryTime`); without it they are as they were
- * before entry times.
+ * before entry times. `thinking`: whether an assistant message that thought gives a `thinking` entry with how long
+ * (`thinkingTime`); without it the window has none, as before thinking times.
  */
 export type OmoReadInput = {
   readonly session: string; readonly cwd: string; readonly runCwd?: string; readonly failed?: ReadonlySet<string>;
   readonly titles?: boolean; readonly transcript?: () => Promise<string | undefined>;
-  readonly progress?: ReadonlyMap<string, string>; readonly times?: boolean;
+  readonly progress?: ReadonlyMap<string, string>; readonly times?: boolean; readonly thinking?: boolean;
 };
 
 /**
@@ -91,6 +92,23 @@ const textOf = (value: unknown): string => {
     const b = record(block);
     return b?.type === "text" && typeof b.text === "string" && b.text !== "" ? [b.text] : [];
   }).join("\n\n");
+};
+
+/**
+ * How long an assistant message thought: the summed `endedAt - startedAt` (milliseconds, never negative) of its
+ * thinking blocks that carry both as finite numbers, or undefined when it has none. Only the times are read, never the
+ * thinking itself.
+ */
+const thinkingMsOf = (value: unknown): number | undefined => {
+  if (!Array.isArray(value)) return undefined;
+  let ms: number | undefined;
+  for (const block of value) {
+    const b = record(block);
+    if (b?.type !== "thinking" || typeof b.startedAt !== "number" || typeof b.endedAt !== "number") continue;
+    if (!Number.isFinite(b.startedAt) || !Number.isFinite(b.endedAt)) continue;
+    ms = (ms ?? 0) + Math.max(0, b.endedAt - b.startedAt);
+  }
+  return ms;
 };
 
 /**
@@ -149,8 +167,10 @@ const entryBytes = (entry: LaneConversationEntry): number => Buffer.byteLength(J
  * `tool` entry per tool call (its name, and its title when `titles` gives the lane's cwd); each tool item's text is
  * the output of the next unanswered call of the assistant message before it, in order, so a call without one yet has
  * output null and carries its call's output so far from `progress`, if any. A tool entry whose output came is marked
- * `failed` when its call's id is in `failed`, and never carries progress. System items, thinking blocks and tool call
- * arguments other than the title's are dropped. An entry's id hashes its item's role, raw content, and how many
+ * `failed` when its call's id is in `failed`, and never carries progress. With `thinking`, an assistant item whose
+ * thinking blocks carry their start and end times first gives one `thinking` entry with how long they took
+ * (`thinkingMsOf`), its id hashing the item's id and `thinking`. System items, what the thinking blocks say, and tool
+ * call arguments other than the title's are dropped. An entry's id hashes its item's role, raw content, and how many
  * identical items came earlier in the window, so the same item keeps its id in an overlapping window; a tool entry's id
  * hashes its assistant item's id and the call's index. An item with a `timestamp` gives its entries, its tool entries
  * included, that time as `at` (milliseconds since the epoch); an item without one gives none.
@@ -159,7 +179,7 @@ const entryBytes = (entry: LaneConversationEntry): number => Buffer.byteLength(J
  */
 export const sanitizeConversation = (
   items: readonly OmoItem[], truncated: boolean, state: string | null, failed: ReadonlySet<string> = new Set(),
-  titles?: { readonly cwd: string }, progress: ReadonlyMap<string, string> = new Map(),
+  titles?: { readonly cwd: string }, progress: ReadonlyMap<string, string> = new Map(), thinking = false,
 ): LaneConversation => {
   const seen = new Map<string, number>();
   const entries: LaneConversationEntry[] = [];
@@ -192,6 +212,8 @@ export const sanitizeConversation = (
     }
     const full = textOf(value);
     if (item.role === "user" && isLaneLaunchPrompt(full)) continue;
+    const thought = thinking && item.role === "assistant" ? thinkingMsOf(value) : undefined;
+    if (thought !== undefined) entries.push({ kind: "thinking", id: hash(id, "thinking"), ...time, ms: thought });
     const text = cut(full, LANE_CONVERSATION_TEXT_MAX);
     if (text.text.trim() !== "") {
       entries.push({ kind: item.role, id, text: text.text, ...(text.truncated ? { truncated: true as const } : {}), ...time });
@@ -369,8 +391,8 @@ const once = async (run: Runner, input: OmoReadInput, allScope: boolean): Promis
  * threads in the caller's workspace), retrying once with `--all-scope` when omo finds no such thread there
  * (`not_found`) or finds it outside that workspace (`scope_denied`), puts the delivered messages of `transcript` back
  * into the window (`withDeliveries`; a missing or unreadable transcript only leaves them out), with the times the file
- * recorded when `times` asks, and sanitizes it (`sanitizeConversation`, marking the calls in `failed` and giving the
- * running ones their `progress`). Throws an
+ * recorded when `times` asks, and sanitizes it (`sanitizeConversation`, marking the calls in `failed`, giving the
+ * running ones their `progress`, and the thinking times when `thinking` asks). Throws an
  * error saying why on a missing binary, a non-zero exit, a timeout, unparsable output, or an omo error.
  */
 export const omoThreadRead = async (run: Runner, input: OmoReadInput): Promise<LaneConversation> => {
@@ -385,6 +407,6 @@ export const omoThreadRead = async (run: Runner, input: OmoReadInput): Promise<L
   return sanitizeConversation(
     transcript === undefined ? items : withDeliveries(items, transcript, input.times === true), read.answer.truncated === true,
     typeof read.answer.state === "string" ? read.answer.state : null, input.failed,
-    input.titles === true ? { cwd: input.cwd } : undefined, input.progress,
+    input.titles === true ? { cwd: input.cwd } : undefined, input.progress, input.thinking === true,
   );
 };

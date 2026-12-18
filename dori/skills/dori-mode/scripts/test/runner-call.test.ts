@@ -15,7 +15,7 @@ const fakeTimers = () => {
 
 const setup = (over: {
   connected?: boolean; proto?: number; lowRefusal?: Error; attemptFailure?: Error; conversation?: boolean; stream?: boolean; toolStatus?: boolean; toolTitle?: boolean;
-  toolProgress?: boolean; entryTime?: boolean; promptAnswer?: boolean;
+  toolProgress?: boolean; entryTime?: boolean; thinkingTime?: boolean; promptAnswer?: boolean;
 } = {}) => {
   const sent: { label: string; type: string; body: Record<string, unknown> }[] = [];
   const controls: { label: string; type: string; body: Record<string, unknown> }[] = [];
@@ -34,6 +34,7 @@ const setup = (over: {
       laneConversationToolTitleSupported: () => over.toolTitle ?? false,
       laneConversationToolProgressSupported: () => over.toolProgress ?? false,
       laneConversationEntryTimeSupported: () => over.entryTime ?? false,
+      laneConversationThinkingTimeSupported: () => over.thinkingTime ?? false,
       lanePromptAnswerSupported: () => over.promptAnswer ?? false,
     },
     proto: () => "proto" in over ? over.proto : MIN_PROTO,
@@ -264,6 +265,17 @@ test("a q.lane.conversation asks for entry times only of a connection that annou
   void timed.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
   expect([...older.controls, ...timed.controls].map((c) => c.body)).toEqual([
     { key: "a", qid: "q:1000:1" }, { ...ask, qid: "q:1000:1" },
+  ]);
+});
+
+test("a q.lane.conversation asks for thinking times only of a connection that announced them", () => {
+  const ask = { key: "a", entryTime: true, thinkingTime: true };
+  const older = setup({ conversation: true, entryTime: true });
+  void older.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  const thinking = setup({ conversation: true, entryTime: true, thinkingTime: true });
+  void thinking.calls.query("box", "q.lane.conversation", ask).catch(() => undefined);
+  expect([...older.controls, ...thinking.controls].map((c) => c.body)).toEqual([
+    { key: "a", entryTime: true, qid: "q:1000:1" }, { ...ask, qid: "q:1000:1" },
   ]);
 });
 
