@@ -25,7 +25,6 @@ function header(shown: ChatThread, width: number) {
         onSearch={noop}
         onClose={noop}
         onOpenWaiting={noop}
-        onShowTask={noop}
       />
     </div>,
   );

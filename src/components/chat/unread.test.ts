@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { threadsUnread, threadUnread, totalUnread } from "@/components/chat/unread";
-import type { ChatChannel, ChatThread, Task } from "@/lib/bindings";
+import type { ChatChannel, ChatThread } from "@/lib/bindings";
 
 function channel(id: number, unread: number): ChatChannel {
   return { id, name: `channel ${id}`, push: true, createdAt: 1, unread };
@@ -22,10 +22,6 @@ function thread(id: number, unread: number): ChatThread {
     lastMessage: null,
     stickyNoteId: null,
   };
-}
-
-function task(id: number): Task {
-  return { id, title: `Task ${id}`, status: "in_progress", refs: [], dependsOn: [], timeline: [], notes: [] } as unknown as Task;
 }
 
 describe("threadUnread", () => {
@@ -56,29 +52,12 @@ describe("threadsUnread", () => {
 });
 
 describe("totalUnread", () => {
-  it("adds every channel's unread messages to those of the waiting and in-progress task threads", () => {
-    const tasks = {
-      needsAnswer: [{ task: task(1), thread: thread(10, 4) }],
-      inProgress: [{ task: task(2), thread: thread(11, 7) }],
-    };
-    expect(totalUnread([channel(1, 2), channel(2, 3)], tasks)).toBe(16);
-  });
-
-  it("counts a task without a thread as none", () => {
-    const tasks = { needsAnswer: [], inProgress: [{ task: task(2), thread: null }] };
-    expect(totalUnread([channel(1, 2)], tasks)).toBe(2);
-  });
-
-  it("ignores task chat groups other than the ones listed", () => {
-    const tasks = {
-      needsAnswer: [],
-      inProgress: [],
-      completed: [{ task: task(3), thread: thread(12, 9) }],
-    };
-    expect(totalUnread([channel(1, 1)], tasks)).toBe(1);
+  it("adds every channel's unread messages to those of the threads listed", () => {
+    expect(totalUnread([channel(1, 2), channel(2, 3)], [thread(10, 4), thread(11, 7)])).toBe(16);
   });
 
   it("is zero for nothing unread", () => {
-    expect(totalUnread([], { needsAnswer: [], inProgress: [] })).toBe(0);
+    expect(totalUnread([channel(1, 0)], [thread(10, 0)])).toBe(0);
+    expect(totalUnread([], [])).toBe(0);
   });
 });

@@ -11,7 +11,7 @@ import { ReportPreview } from "@/components/chat/report-tag";
 import { useReorderDrag } from "@/components/use-reorder-drag";
 import type { ChatChannel, ChatThread, ChatThreadStatus } from "@/lib/bindings";
 import { useCreateChatChannel, useMarkChatPlacesRead, useReorderChatChannels } from "@/lib/queries";
-import { awaitsAnswer, awaitsSupervisor, hasPullRequest, type TaskChat, type TaskChats } from "@/lib/task-chats";
+import { awaitsAnswer } from "@/lib/task-chats";
 import { useMessages } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
@@ -109,9 +109,8 @@ export function DecisionMark() {
 }
 
 /** What a listed thread waits on: the decision mark, then its unread count. */
-function PlaceMarks({ thread }: { thread: ChatThread | null }) {
+function PlaceMarks({ thread }: { thread: ChatThread }) {
   const m = useMessages();
-  if (thread === null) return null;
   return (
     <span className="ml-auto flex shrink-0 items-center gap-1">
       {awaitsAnswer(thread) && (
@@ -193,43 +192,6 @@ function titleCut(row: HTMLElement): boolean {
   return shown !== null && shown.scrollWidth > shown.clientWidth;
 }
 
-/** A listed task: its number and title, and under them what its thread waits on, else its latest message. */
-function TaskPlace({ chat, selected, onOpen }: { chat: TaskChat; selected: boolean; onOpen: () => void }) {
-  const m = useMessages();
-  const { task, thread } = chat;
-  const supervisorAwaited = task.status === "in_review" && (thread === null || !awaitsAnswer(thread)) && awaitsSupervisor(task, Date.now() / 1000);
-  const status = thread?.awaitingQuestion ?? thread?.lastMessage ?? (task.status === "in_review" && !supervisorAwaited ? m.tasks.statuses.in_review : "");
-  return (
-    <li>
-      <PlaceButton
-        title={`#${task.id} ${task.title}`}
-        className={placeItem(selected, {
-          waiting: thread !== null && awaitsAnswer(thread),
-          unread: threadUnread(thread) > 0,
-        })}
-        current={selected}
-        onClick={onOpen}
-      >
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="flex min-w-0 items-center gap-1.5">
-            <span className="shrink-0 text-muted-foreground">{`#${task.id}`}</span>
-            <span data-place-title className="min-w-0 truncate">
-              {task.title}
-            </span>
-            {supervisorAwaited && (
-              <span className="shrink-0 text-xs font-normal text-muted-foreground">
-                {hasPullRequest(task) ? m.chat.awaitingMerge : m.chat.awaitingCompletion}
-              </span>
-            )}
-          </span>
-          {status !== "" && <span className="truncate text-xs font-normal text-muted-foreground"><ReportPreview text={status} /></span>}
-        </span>
-        <PlaceMarks thread={thread} />
-      </PlaceButton>
-    </li>
-  );
-}
-
 /** A chat list section's items, indented past their heading's label. */
 const sectionItems = "flex flex-col gap-0.5 pl-5";
 
@@ -293,107 +255,62 @@ function SectionHeading({
 }
 
 /**
- * A group of listed tasks under a heading with their count, left out while it is empty unless
- * it is `kept`. Given `onToggle`, its heading opens and folds it. `threads` that follow no listed
- * task go first, each opening itself.
+ * The threads waiting on the owner's answer under a heading with their count, the longest waiting first, each
+ * opening itself; left out while none waits.
  */
-function TaskGroup({
-  label,
-  icon,
-  kept = false,
-  open = true,
-  onToggle,
-  chats,
-  threads = [],
-  nameOf,
+function WaitingThreads({
+  threads,
   selection,
   onSelect,
-  onOpenTask,
 }: {
-  label: string;
-  icon?: ReactNode;
-  kept?: boolean;
-  open?: boolean;
-  onToggle?: () => void;
-  chats: readonly TaskChat[];
-  threads?: readonly ChatThread[];
-  nameOf: (thread: ChatThread) => string;
+  threads: readonly ChatThread[];
   selection: Selection;
   onSelect: (selection: Selection) => void;
-  onOpenTask: (chat: TaskChat) => void;
 }) {
-  const count = chats.length + threads.length;
-  if (count === 0 && !kept) return null;
+  const m = useMessages();
+  if (threads.length === 0) return null;
   return (
     <div className="flex flex-col gap-0.5 pt-2">
-      {onToggle === undefined ? (
-        <h3 className="flex min-h-7 items-center gap-1 px-2 pb-1 text-xs font-medium text-muted-foreground">
-          {icon}
-          {label}
-          <span className="tabular-nums font-normal">{count}</span>
-        </h3>
-      ) : (
-        <SectionHeading
-          label={label}
-          count={count}
-          unread={threadsUnread([...threads, ...chats.map((chat) => chat.thread)])}
-          open={open}
-          onToggle={onToggle}
-        />
-      )}
-      <Collapse open={open}>
-        <ul aria-label={label} className={sectionItems}>
-          {threads.map((thread) => (
-            <ThreadPlace key={`thread-${thread.id}`} thread={thread} nameOf={nameOf} selection={selection} onSelect={onSelect} />
-          ))}
-          {chats.map((chat) => (
-            <TaskPlace
-              key={chat.task.id}
-              chat={chat}
-              selected={chat.thread !== null && selection.thread === chat.thread.id}
-              onOpen={() => onOpenTask(chat)}
-            />
-          ))}
-        </ul>
-      </Collapse>
+      <h3 className="flex min-h-7 items-center gap-1 px-2 pb-1 text-xs font-medium text-muted-foreground">
+        <Flag aria-hidden className="size-3 text-warning" />
+        {m.chat.needsAnswer}
+        <span className="tabular-nums font-normal">{threads.length}</span>
+      </h3>
+      <ul aria-label={m.chat.needsAnswer} className={sectionItems}>
+        {threads.map((thread) => (
+          <ThreadPlace key={thread.id} thread={thread} selection={selection} onSelect={onSelect} />
+        ))}
+      </ul>
     </div>
   );
 }
 
 /**
  * The chat's places: the channels, in the order people set by dragging them (or holding one on a
- * touch screen, or Alt with an arrow key), then the tasks that need an
- * answer and the in-progress tasks a lane works on, each opening its thread, and the past chats.
- * A channel lists no threads under it: every thread follows a task, opened by the agent or by
- * opening a listed task, never by hand.
+ * touch screen, or Alt with an arrow key), then the threads waiting on an answer and the past chats.
+ * Only threads that follow no task are listed (a sticky note's question, a decision without a task):
+ * a task's thread is shown in its task's details. A channel lists no threads under it.
  */
 export function PlaceList({
   channels,
-  tasks,
-  waitingAlone,
+  waiting,
   past,
   threadsNote,
-  nameOf,
   selection,
   onSelect,
-  onOpenTask,
 }: {
   channels: readonly ChatChannel[];
-  tasks: TaskChats;
-  /** Threads waiting on an answer that no task under Needs answer lists: those without a task, or whose task is finished. */
-  waitingAlone: readonly ChatThread[];
+  /** The threads waiting on an answer, the longest waiting first. */
+  waiting: readonly ChatThread[];
   past: readonly ChatThread[];
-  /** Shown in place of the task groups and past chats while the threads are not loaded: loading, or why they failed. */
+  /** Shown in place of the waiting and past chats while the threads are not loaded: loading, or why they failed. */
   threadsNote: ReactNode;
-  nameOf: (thread: ChatThread) => string;
   selection: Selection;
   onSelect: (selection: Selection) => void;
-  onOpenTask: (chat: TaskChat) => void;
 }) {
   const m = useMessages();
   const [adding, setAdding] = useState(false);
   const [showChannels, toggleChannels] = useSectionShown("channels");
-  const [showInProgress, toggleInProgress] = useSectionShown("inProgress");
   const [showPast, togglePast] = useSectionShown("completed");
   const createChannel = useCreateChatChannel();
   const channelsUnread: SectionUnread = {
@@ -504,32 +421,11 @@ export function PlaceList({
       </span>
       {threadsNote ?? (
         <>
-          <TaskGroup
-            label={m.chat.needsAnswer}
-            icon={<Flag aria-hidden className="size-3 text-warning" />}
-            chats={tasks.needsAnswer}
-            threads={waitingAlone}
-            nameOf={nameOf}
-            selection={selection}
-            onSelect={onSelect}
-            onOpenTask={onOpenTask}
-          />
-          <TaskGroup
-            label={m.chat.inProgress}
-            kept
-            open={showInProgress}
-            onToggle={toggleInProgress}
-            chats={tasks.inProgress}
-            nameOf={nameOf}
-            selection={selection}
-            onSelect={onSelect}
-            onOpenTask={onOpenTask}
-          />
+          <WaitingThreads threads={waiting} selection={selection} onSelect={onSelect} />
           <PastChats
             threads={past}
             open={showPast}
             onToggle={togglePast}
-            nameOf={nameOf}
             selection={selection}
             onSelect={onSelect}
           />
@@ -548,14 +444,12 @@ function PastChats({
   threads,
   open,
   onToggle,
-  nameOf,
   selection,
   onSelect,
 }: {
   threads: readonly ChatThread[];
   open: boolean;
   onToggle: () => void;
-  nameOf: (thread: ChatThread) => string;
   selection: Selection;
   onSelect: (selection: Selection) => void;
 }) {
@@ -593,7 +487,7 @@ function PastChats({
         ) : (
           <ul aria-label={m.chat.completed} className={sectionItems}>
             {listed.map((thread) => (
-              <ThreadPlace key={thread.id} thread={thread} nameOf={nameOf} selection={selection} onSelect={onSelect} />
+              <ThreadPlace key={thread.id} thread={thread} selection={selection} onSelect={onSelect} />
             ))}
           </ul>
         )}
@@ -606,12 +500,10 @@ function PastChats({
 /** A listed thread: its name and what it waits on, else its latest message, then its status and marks. */
 function ThreadPlace({
   thread,
-  nameOf,
   selection,
   onSelect,
 }: {
   thread: ChatThread;
-  nameOf: (thread: ChatThread) => string;
   selection: Selection;
   onSelect: (selection: Selection) => void;
 }) {
@@ -620,14 +512,14 @@ function ThreadPlace({
   return (
     <li>
       <PlaceButton
-        title={nameOf(thread)}
+        title={thread.title}
         className={placeItem(selected, { waiting: awaitsAnswer(thread), unread: threadUnread(thread) > 0 })}
         current={selected}
         onClick={() => onSelect({ channel: thread.channelId, thread: thread.id })}
       >
         <span className="flex min-w-0 flex-1 flex-col">
           <span data-place-title className="min-w-0 truncate">
-            {nameOf(thread)}
+            {thread.title}
           </span>
           {preview !== null && (
             <span className="truncate text-xs font-normal text-muted-foreground"><ReportPreview text={preview} /></span>
@@ -641,16 +533,12 @@ function ThreadPlace({
 }
 
 /**
- * The threads archived: closed ones, those of finished tasks, those that follow no task (opened by
- * hand before threads followed tasks, or unlinked from theirs), and the open ones of unfinished
- * tasks that `listed` does not list under Opened (planned, paused, or in progress without a lane),
- * so they never vanish; the latest active first. A thread waiting on an answer is never archived:
- * Needs answer lists it.
+ * The threads archived: every one of `threads` but those waiting on an answer, which Needs answer lists, so none
+ * vanishes; the latest active first.
  */
-export function pastThreads(threads: readonly ChatThread[], listed: TaskChats): ChatThread[] {
-  const listedIds = new Set([...listed.needsAnswer, ...listed.inProgress].map((chat) => chat.thread?.id));
+export function pastThreads(threads: readonly ChatThread[]): ChatThread[] {
   const activity = (thread: ChatThread) => thread.lastMessageAt ?? thread.closedAt ?? thread.createdAt;
   return threads
-    .filter((thread) => !awaitsAnswer(thread) && (thread.status !== "open" || !listedIds.has(thread.id)))
+    .filter((thread) => !awaitsAnswer(thread))
     .sort((a, b) => activity(b) - activity(a) || b.id - a.id);
 }

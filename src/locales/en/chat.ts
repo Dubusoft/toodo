@@ -98,9 +98,6 @@ export const chat = {
   channelName: "Channel name",
   add: "Add",
   needsAnswer: "Needs answer",
-  inProgress: "Opened",
-  awaitingMerge: "Awaiting merge",
-  awaitingCompletion: "Awaiting completion",
   completed: "Archived",
   noCompleted: "No archived chats yet.",
   closeThread: "Close thread",
@@ -125,8 +122,6 @@ export const chat = {
   unmuteChannel: (channel: string) => `Turn on notifications for #${channel}`,
   notificationsFailed: (channel: string, error: string) => `The notifications of #${channel} could not be changed: ${error}`,
   inChannel: (channel: string) => `in #${channel}`,
-  inChannelWithTask: "{channel} · {task}",
-  taskLink: (id: number) => `task #${id}`,
   searchMessages: "Search messages",
   /** Read before a thread's status line under its title in the conversation's header. */
   threadStatusLine: "Current status",

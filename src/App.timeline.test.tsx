@@ -410,7 +410,7 @@ describe("App: timeline", () => {
     );
   });
 
-  it("lists the threads waiting on a decision first under Needs attention with the question they wait on, and opens one in the chat", async () => {
+  it("lists the threads waiting on a decision first under Needs attention with the question they wait on, and opens a task's in its details", async () => {
     const waiting = { id: 5, channelId: 1, title: "#3 Add UI", taskId: 3, status: "open" as const, createdAt: 1, closedAt: null, awaitingAt: 10, awaitingQuestion: "[decision d1] Which path?", unread: 0, lastMessageAt: 12, lastMessage: "[progress] Still building", stickyNoteId: null };
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(3, 1, "Add UI", { status: "in_progress" })] });
@@ -423,8 +423,10 @@ describe("App: timeline", () => {
     expect(screen.queryByRole("dialog", { name: "Chat" })).not.toBeInTheDocument();
 
     fireEvent.click(within(decisions).getByRole("button", { name: /Add UI/ }));
-    expect(await screen.findByRole("dialog", { name: "Chat" })).toBeInTheDocument();
+    // Waiting on an answer, the task's reports and decisions open beside its details, at once on the reports.
+    expect(await screen.findByRole("complementary", { name: "Reports & decisions of #3" })).toBeInTheDocument();
     await waitFor(() => expect(mocked.listChat).toHaveBeenCalledWith({ thread: 5 }, null));
+    expect(screen.queryByRole("dialog", { name: "Chat" })).not.toBeInTheDocument();
   });
 
   it("gathers tasks needing attention in the sidebar and shows one on the timeline", async () => {

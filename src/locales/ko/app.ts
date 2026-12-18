@@ -118,6 +118,7 @@ export const app: Partial<Messages["app"]> = {
     title: "확인 필요",
     waiting: "답변 필요",
     openChat: "관련 채팅 열기",
+    openReports: "보고·결정 열기",
     tasks: "확인이 필요한 태스크",
     showTimeline: "타임라인에서 보기",
     reasons: { blocker_note: "차단 요인", stalled: "정체" },
@@ -270,7 +271,7 @@ export const app: Partial<Messages["app"]> = {
     giveWork: "채팅에서 Dori에게 일 맡기기",
     viewTimeline: "타임라인 보기",
     recentlyFinished: "최근 끝난 작업",
-    needsAnswerButton: (count) => `답변 필요: 주제 ${count}개`,
+    needsAnswerButton: (count) => `답변 필요: ${count}개`,
   },
   work: {
     title: "실시간 화면",

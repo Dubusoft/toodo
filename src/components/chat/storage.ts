@@ -14,7 +14,6 @@ export const firstChannel: ChatChannelId = 1;
  */
 const sections = {
   channels: { key: "toodo-chat-channels-shown", shown: true },
-  inProgress: { key: "toodo-chat-in-progress-shown", shown: true },
   completed: { key: "toodo-chat-completed-shown", shown: false },
 } as const;
 

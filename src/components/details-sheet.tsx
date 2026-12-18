@@ -23,7 +23,8 @@ export const detailsSheet = "[data-details-sheet]";
  * The task's open lane shows with it until it closes (`TaskWithLane` in `lane-view.tsx`): from `lg` up in a
  * full view of its own left of the sheet, layered with it, while the sheet docks against the
  * window's right edge at full height (`lane-view-open` in `src/index.css`); below `lg` in a Lane
- * tab beside the Task tab in the sheet.
+ * tab beside the Task tab in the sheet. The same place holds the task's reports and decisions, its chat thread, also
+ * when the task has no lane or is done.
  * `full` makes the sheet itself such a view from `lg` up, as a lane alone without a task shows:
  * it fills the window from the sidebar's edge to the right edge, top to bottom, and is not resized.
  *

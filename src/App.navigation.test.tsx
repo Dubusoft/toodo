@@ -458,7 +458,7 @@ describe("App: search, command palette, and navigation", () => {
     mocked.listChatThreads.mockResolvedValue({ status: "ok", data: [thread(1, 10), thread(2, 20), thread(3, null)] as never });
     renderApp();
 
-    expect(await screen.findByRole("button", { name: "Needs answer: 2 threads" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Needs answer: 2" })).toBeInTheDocument();
   });
 
   it("opens the phone menu as a modal drawer and returns focus when it closes", async () => {
@@ -580,38 +580,50 @@ describe("App: search, command palette, and navigation", () => {
     expect(await screen.findByRole("heading", { name: "All workspaces" })).toBeInTheDocument();
   });
 
-  it("opens the chat with a task's thread selected instead of expanding the conversation in its details", async () => {
+  const taskThread = {
+    id: 5,
+    channelId: 1,
+    title: "#1 Add storage",
+    taskId: 1,
+    status: "open" as const,
+    createdAt: 1,
+    closedAt: null,
+    unread: 0,
+    lastMessageAt: null,
+    lastMessage: null,
+    awaitingAt: null,
+    awaitingQuestion: null,
+    stickyNoteId: null,
+  };
+
+  it("shows a task's thread in its details, on its reports and decisions, not in the chat", async () => {
     connectDori();
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(1, 1, "Add storage")] });
-    mocked.listChatThreads.mockResolvedValue({
-      status: "ok",
-      data: [
-        {
-          id: 5,
-          channelId: 1,
-          title: "#1 Add storage",
-          taskId: 1,
-          status: "open",
-          createdAt: 1,
-          closedAt: null,
-          unread: 0,
-          lastMessageAt: null,
-          lastMessage: null,
-          awaitingAt: null,
-          awaitingQuestion: null,
-          stickyNoteId: null,
-        },
-      ],
-    });
+    mocked.listChatThreads.mockResolvedValue({ status: "ok", data: [taskThread] });
     window.history.replaceState(null, "", "/?view=list");
     renderApp();
-    const details = await openDetails("Add storage");
+    await openDetails("Add storage");
 
-    fireEvent.click(await within(details).findByRole("button", { name: "#1 Add storage" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Show reports & decisions" }));
 
-    expect(await screen.findByRole("dialog", { name: "Chat" })).toHaveAttribute("data-state", "open");
+    expect(await screen.findByRole("complementary", { name: "Reports & decisions of #1" })).toBeInTheDocument();
     await waitFor(() => expect(mocked.listChat).toHaveBeenCalledWith({ thread: 5 }, null));
-    expect(within(details).queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Chat" })).not.toBeInTheDocument();
+  });
+
+  it("opens an address naming a task's thread, as a notification does, in the task's details on its reports", async () => {
+    connectDori();
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(1, 1, "Add storage")] });
+    mocked.listChatThreads.mockResolvedValue({ status: "ok", data: [taskThread] });
+    window.history.replaceState(null, "", "/?chat=1&thread=5");
+    renderApp();
+
+    const details = await screen.findByRole("complementary", { name: "Task details" });
+    expect(within(details).getByRole("heading", { name: "Add storage" })).toBeInTheDocument();
+    expect(await screen.findByRole("complementary", { name: "Reports & decisions of #1" })).toBeInTheDocument();
+    await waitFor(() => expect(mocked.listChat).toHaveBeenCalledWith({ thread: 5 }, null));
+    expect(screen.queryByRole("dialog", { name: "Chat" })).not.toBeInTheDocument();
   });
 });

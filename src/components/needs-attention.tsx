@@ -5,13 +5,12 @@ import { DecisionMark } from "@/components/chat/place-list";
 import { useCursorTooltip } from "@/components/cursor-tooltip";
 import { toneBadges } from "@/components/task-common";
 import { needsAttention, type AttentionReason } from "@/lib/attention";
-import type { TaskId } from "@/lib/bindings";
+import type { ChatThread, TaskId } from "@/lib/bindings";
 import { useMessages } from "@/lib/i18n";
 import { useChatThreads, useTasks } from "@/lib/queries";
 import { toneText } from "@/lib/status-styles";
 import { waitingThreads } from "@/lib/task-chats";
 import { cn } from "@/lib/utils";
-import type { ChatTarget } from "@/web/push";
 
 const reasonVariants: Record<AttentionReason, BadgeVariant> = {
   blocker_note: toneBadges.attention,
@@ -68,15 +67,15 @@ function AttentionRow({
 /**
  * What waits on the user, gathered at the top of the sidebar so an alert leads straight to it:
  * first the chat threads waiting on their decision, each with the question it waits on and
- * opening its thread in the chat, then
+ * opening its thread where it is shown (a task's in the task's details, on its reports and decisions), then
  * the tasks needing attention, each shown on the timeline. Hidden while nothing does.
  */
 export function NeedsAttention({
   onShow,
-  onOpenChat,
+  onOpenThread,
 }: {
   onShow: (id: TaskId) => void;
-  onOpenChat: (target: ChatTarget) => void;
+  onOpenThread: (thread: ChatThread) => void;
 }) {
   const { app: { attention: copy } } = useMessages();
   const tasks = useTasks();
@@ -109,8 +108,8 @@ export function NeedsAttention({
                   key={thread.id}
                   title={task?.title ?? thread.title}
                   question={thread.awaitingQuestion}
-                  hint={copy.openChat}
-                  onClick={() => onOpenChat({ channel: thread.channelId, thread: thread.id })}
+                  hint={thread.taskId === null ? copy.openChat : copy.openReports}
+                  onClick={() => onOpenThread(thread)}
                 >
                   <span className="flex min-w-0 items-center gap-1.5 text-xs">
                     {task !== undefined && <span className="tabular-nums text-muted-foreground">#{task.id}</span>}

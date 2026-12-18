@@ -3,10 +3,10 @@ import { ArrowLeft, Lock, RotateCcw, Search, X } from "lucide-react";
 import { IconButton } from "@/components/button";
 import { decisionFill, DecisionFlag, NameForm, ThreadStatusBadge } from "@/components/chat/place-list";
 import { ChannelActions } from "@/components/chat/dialogs";
-import type { ChatChannel, ChatThread, ChatThreadStatus, TaskId } from "@/lib/bindings";
+import type { ChatChannel, ChatThread, ChatThreadStatus } from "@/lib/bindings";
 import { useUpdateChatChannel, useUpdateChatThread } from "@/lib/queries";
 import { awaitsAnswer } from "@/lib/task-chats";
-import { fill, useMessages } from "@/lib/i18n";
+import { useMessages } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 /** Closes or reopens a thread, as its status allows; a thread waiting on an answer is not offered the close. */
@@ -32,7 +32,8 @@ export function ThreadActions({ thread }: { thread: ChatThread }) {
 /**
  * The conversation's header, one row: back to the list (narrow), the name of the shown channel or
  * thread, the search of every message (narrow, where the list hides with the search button of its
- * header), what can be done to the channel or thread, and the chat's close button.
+ * header), what can be done to the channel or thread, and the chat's close button. The chat shows only threads that
+ * follow no task, so a thread is named with its channel alone.
  */
 export function PlaceHeader({
   channel,
@@ -43,7 +44,6 @@ export function PlaceHeader({
   onSearch,
   onClose,
   onOpenWaiting,
-  onShowTask,
 }: {
   channel: ChatChannel | undefined;
   thread: ChatThread | undefined;
@@ -54,7 +54,6 @@ export function PlaceHeader({
   onSearch: () => void;
   onClose: () => void;
   onOpenWaiting: (thread: ChatThread) => void;
-  onShowTask: (id: TaskId) => void;
 }) {
   const m = useMessages();
   const rename = useUpdateChatChannel();
@@ -82,7 +81,6 @@ export function PlaceHeader({
       </div>
     );
   }
-  const taskId = thread?.taskId ?? null;
   const statusLine = thread?.statusLine ?? null;
   return (
     <div className="relative flex min-h-11 shrink-0 items-center gap-1 border-b px-2 pointer-coarse:gap-5">
@@ -122,7 +120,7 @@ export function PlaceHeader({
           {waiting.length > 9 ? "9+" : waiting.length}
         </button>
       )}
-      {/* Narrow, the title and where the thread is stack in two lines; wide, they share the row and where the thread is takes at most part of it, so a long name leaves its task link in reach. */}
+      {/* Narrow, the title and where the thread is stack in two lines; wide, they share the row and where the thread is takes at most part of it. */}
       <div className="flex min-w-0 flex-1 flex-col justify-center px-1 @2xl:flex-row @2xl:items-center @2xl:gap-1.5">
         <div className="flex min-w-0 flex-col">
           <h3 className="flex min-w-0 items-center gap-1.5 text-sm font-semibold leading-tight">
@@ -138,24 +136,8 @@ export function PlaceHeader({
           )}
         </div>
         {thread !== undefined && channel !== undefined && (
-          // Only the channel's name is cut, so the task link stays whole; wide, its hit area reaches the header's height.
           <p className="flex max-w-full shrink-0 items-center gap-1 whitespace-nowrap text-xs leading-tight text-muted-foreground @2xl:max-w-[45%]">
-            {taskId === null ? (
-              <span className="min-w-0 truncate">{m.chat.inChannel(channel.name)}</span>
-            ) : (
-              fill(m.chat.inChannelWithTask, {
-                channel: <span className="min-w-0 truncate">{m.chat.inChannel(channel.name)}</span>,
-                task: (
-                  <button
-                    type="button"
-                    className="relative shrink-0 underline before:absolute before:-inset-x-1 before:-inset-y-1 @2xl:before:-inset-y-3.5"
-                    onClick={() => onShowTask(taskId)}
-                  >
-                    {m.chat.taskLink(taskId)}
-                  </button>
-                ),
-              })
-            )}
+            <span className="min-w-0 truncate">{m.chat.inChannel(channel.name)}</span>
           </p>
         )}
       </div>
