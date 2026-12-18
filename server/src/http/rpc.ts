@@ -356,6 +356,7 @@ const STRUCTS: Readonly<Record<string, Decoder<unknown>>> = {
     statuses: optional(vec(taskStatus)),
     ids: optional(vec(i64)),
     before: optional(i64),
+    completedSince: optional(i64),
     limit: optional(i64),
   }, false),
   NewTask: struct("NewTask", {

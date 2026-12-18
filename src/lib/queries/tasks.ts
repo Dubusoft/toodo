@@ -157,6 +157,25 @@ export function useTasks(wanted: readonly (TaskId | null | undefined)[] = []) {
   return { ...pages, data: [...paged, ...extraTasks].sort((a, b) => a.id - b.id) };
 }
 
+/** How far back `useRecentlyCompleted` reaches: a week, in seconds. */
+export const recentlyCompletedWindow = 7 * 24 * 60 * 60;
+
+/**
+ * The tasks of every workspace completed within `recentlyCompletedWindow` of when the caller
+ * mounted, loaded while `enabled`. The task list's pages go back by ID, so a task created long
+ * ago and completed lately may sit on a page not loaded yet; this brings it in with the rest.
+ */
+export function useRecentlyCompleted(enabled: boolean) {
+  const [since] = useState(() => Math.floor(Date.now() / 1000) - recentlyCompletedWindow);
+  return useQuery({
+    // Under the pages' key, so whatever refreshes the pages refreshes these too.
+    queryKey: [...queryKeys.tasks, "completed-since", since],
+    queryFn: () => listTasks({ statuses: ["done"], completedSince: since }),
+    enabled,
+    staleTime: tasksStaleTime,
+  });
+}
+
 /** How long the search text rests before the server searches it, so typing asks once rather than per key. */
 const searchDelay = 250;
 

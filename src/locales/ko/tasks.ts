@@ -97,6 +97,7 @@ export const tasks: Partial<Messages["tasks"]> = {
   numberedTask: "태스크 {number}",
   doneCountStyled: "완료 {count}개",
   doneCount: (n: number) => `완료 ${n}개`,
+  latestCompletedFirst: "최근에 완료된 순서",
   deleteDoneQuestion: (n?: number) => `완료 태스크${n === undefined ? "를 모두" : ` ${n}개를`} 삭제할까요?`,
   deleteDoneDescription: (n: number) => `완료 태스크 ${n}개를 삭제할까요? 기록과 함께 설정 > 휴지통으로 이동하며, 그곳에서 복원할 수 있습니다.`,
   countDoneError: (error: string) => `완료 태스크 수를 확인하지 못했습니다: ${error} 뒤로 간 다음 완료 태스크 삭제를 다시 선택하세요.`,
