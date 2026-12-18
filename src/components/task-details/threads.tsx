@@ -9,7 +9,7 @@ import type { ChatThread, TaskId } from "@/lib/bindings";
 import { errorMessage } from "@/lib/error-messages";
 import { useMessages } from "@/lib/i18n";
 import { useCreateChatThread, useTasks } from "@/lib/queries";
-import { awaitsAnswer } from "@/lib/task-chats";
+import { finishedThread } from "@/lib/task-chats";
 import { showChat } from "@/web/activity";
 
 /**
@@ -27,7 +27,7 @@ export function TaskThread({ task: id, thread, jump }: { task: TaskId; thread: C
     showChat({ channel: thread.channelId, thread: thread.id });
     return () => showChat(null);
   }, [thread.channelId, thread.id]);
-  const finished = task?.status === "done" && !awaitsAnswer(thread);
+  const finished = finishedThread(task, thread);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <Conversation

@@ -1,6 +1,7 @@
 import {
   memo,
   Suspense,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -32,13 +33,28 @@ import {
   ChatMessageList,
   ChatMessageMetadata,
 } from "@astryxdesign/core/Chat";
+import { InternationalizationProvider } from "@astryxdesign/core/i18n";
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Button, IconButton } from "@/components/button";
-import { hasTouchKeyboard } from "@/components/chat/composer";
+import { hasTouchKeyboard, MentionButton } from "@/components/chat/composer";
+import {
+  earlierPrefetchMargin,
+  LoadFailed,
+  MentionInChat,
+  useLoadEarlier,
+  useMessageJump,
+  useShownRead,
+  type MessageJump,
+} from "@/components/chat/conversation";
+import { DeleteMessageDialog } from "@/components/chat/dialogs";
+import { ConversationMessage, defaultAgent, OutgoingMessage } from "@/components/chat/messages";
 import { Collapse, CollapseChevron } from "@/components/collapse";
 import { Markdown } from "@/components/task-common";
+import type { ChatMessage as ThreadMessage, ChatPlace, ChatThread } from "@/lib/bindings";
+import { chatOutbox, queueChatMessage, samePlace, subscribeChatOutbox } from "@/lib/chat-outbox";
 import { errorMessage } from "@/lib/error-messages";
-import { useMessages } from "@/lib/i18n";
+import { useI18n, useMessages } from "@/lib/i18n";
 import {
   LANE_CONVERSATION_IDLE_POLL_MS,
   LANE_CONVERSATION_WORKING_POLL_MS,
@@ -49,9 +65,13 @@ import {
 } from "@/lib/lane-conversation";
 import { laneTodos, type LaneTodo, type LaneTodoPhase, type LaneTodoStatus } from "@/lib/lane-todos";
 import { useNarrow } from "@/lib/narrow";
+import { chatMessages, queryKeys, useChat } from "@/lib/queries";
+import { randomId } from "@/lib/random-id";
 import { toneText } from "@/lib/status-styles";
 import type { SupervisorLaneQuestion } from "@/lib/supervisor-status";
+import { awaitsAnswer } from "@/lib/task-chats";
 import { cn } from "@/lib/utils";
+import { showChat } from "@/web/activity";
 import { reachability, subscribeReachability } from "@/web/connection";
 import { answerLaneQuestion, readLaneConversation, sendLaneMessage } from "@/web/lane-conversation";
 
@@ -111,6 +131,34 @@ function mergeEntries(
     ]),
     ...leading,
   ];
+}
+
+/** What the conversation lists: an entry of the lane's session, at `index` among the entries, or a thread's message. */
+type Item =
+  | { readonly kind: "entry"; readonly entry: LaneConversationEntry; readonly index: number }
+  | { readonly kind: "message"; readonly message: ThreadMessage };
+
+/**
+ * The lane's `entries` and the task's thread's `messages`, each oldest first, in one list in time order. An entry's
+ * time is its `at`, else the nearest earlier entry's, and a message goes before the first entry whose time is later
+ * than the message's (`at`, in seconds where an entry's is in milliseconds); the messages come in time order, so those
+ * before an entry are the ones not listed yet that are older than it. A message no entry's time is later than comes
+ * after the entries, as every message does while no entry has a time, from a runner that sends none.
+ */
+function interleave(entries: readonly LaneConversationEntry[], messages: readonly ThreadMessage[]): Item[] {
+  const items: Item[] = [];
+  let next = 0;
+  let time: number | undefined;
+  for (const [index, entry] of entries.entries()) {
+    time = entry.at ?? time;
+    while (time !== undefined && next < messages.length && messages[next].at * 1000 < time) {
+      items.push({ kind: "message", message: messages[next] });
+      next += 1;
+    }
+    items.push({ kind: "entry", entry, index });
+  }
+  for (const message of messages.slice(next)) items.push({ kind: "message", message });
+  return items;
 }
 
 type ToolEntry = Extract<LaneConversationEntry, { kind: "tool" }>;
@@ -765,13 +813,20 @@ function QuestionCard({
 /** Why the last send did not go: the lane shows a question prompt, the owner holds its terminal, or what failed. */
 type Refusal = { readonly code: "asking" | "takeover" } | { readonly code: "failed"; readonly reason: string };
 
+/** Who takes what the composer sends: the lane, or Dori in the task's thread. */
+type Target = "lane" | "thread";
+
 /**
- * The composer under lane `laneKey`'s conversation, which sends the owner's message to the lane (`sendLaneMessage`):
+ * The composer under lane `laneKey`'s conversation, which sends the owner's message to the open lane, `lane`
+ * (`sendLaneMessage`), or posts it to Dori in the task's thread, `thread`, while the thread takes messages (`onPost`).
+ * With both, a switch above the input picks which: the thread while it waits on an answer, else the lane, until the
+ * owner picks one. A closed lane's composer (`lane` null) posts to the thread alone, without the switch.
  * Enter or Send sends it and Shift+Enter starts a new line, though on a touch keyboard, as in the chat, Enter starts a
- * new line and only Send sends. Its text is `draft`, which its caller keeps. Nothing is sent while the text is empty or
- * longer than a lane takes (LANE_SEND_TEXT_MAX, which it says), while a send is under way, or while the server is
- * unreachable. A text the lane took leaves the input for the conversation (`onSent`); one refused or that did not go
- * stays in the input, with why under it.
+ * new line and only Send sends. Its text is `draft`, which its caller keeps. Nothing is sent while the text is empty,
+ * nor to the lane while it is longer than a lane takes (LANE_SEND_TEXT_MAX, which it says), while a send is under way,
+ * or while the server is unreachable. A text the lane took leaves the input for the conversation (`onSent`); one
+ * refused or that did not go stays in the input, with why under it. A post to the thread leaves the input at once: the
+ * chat's outbox keeps it until the server stores it, even while the server is unreachable, and says why if refused.
  * While the lane waits on a question or approval prompt that the status lists (`question`), a card that answers it
  * takes the composer's place (`QuestionCard`). While it waits on one the status does not list (`asking` from an older
  * supervisor, or a send refused for one until the lane lists the prompt answered), a hint to answer it in the Terminal
@@ -780,39 +835,48 @@ type Refusal = { readonly code: "asking" | "takeover" } | { readonly code: "fail
  */
 function Composer({
   laneKey,
-  asking,
-  question,
-  takeover,
+  lane,
+  thread,
   draft,
   onDraftChange,
-  onShowTerminal,
   onSent,
+  onPost,
 }: {
   laneKey: string;
-  asking: boolean;
-  question: SupervisorLaneQuestion | undefined;
-  takeover: boolean;
+  lane: OpenLane | null;
+  thread: ChatThread | null;
   draft: string;
   onDraftChange: (draft: string) => void;
-  onShowTerminal: () => void;
   onSent: (sent: Pick<Sent, "text" | "unconfirmed">) => void;
+  onPost: (text: string) => void;
 }) {
   const m = useMessages();
   const t = m.details.lane.conversation;
   const reach = useSyncExternalStore(subscribeReachability, reachability);
   const [sending, setSending] = useState(false);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
+  const asking = lane !== null && lane.asking;
   // A prompt the lane listed and lists no more was answered: a send refused for one may go through now.
   const [listedAsking, setListedAsking] = useState(asking);
   if (listedAsking !== asking) {
     setListedAsking(asking);
     if (!asking && refusal?.code === "asking") setRefusal(null);
   }
+  // Who the owner picked to take the text while both the lane and the thread do; null until they pick.
+  const [picked, setPicked] = useState<Target | null>(null);
+  const target: Target =
+    lane === null ? "thread" : thread === null ? "lane" : (picked ?? (awaitsAnswer(thread) ? "thread" : "lane"));
+  const toLane = target === "lane";
   const text = draft.trim();
-  const tooLong = text.length > LANE_SEND_TEXT_MAX;
-  const ready = text !== "" && !tooLong && !sending && reach !== "unreachable" && reach !== "retrying";
+  const tooLong = toLane && text.length > LANE_SEND_TEXT_MAX;
+  const ready = text !== "" && (!toLane || (!tooLong && !sending && reach !== "unreachable" && reach !== "retrying"));
   const send = async () => {
     if (!ready) return;
+    if (!toLane) {
+      onPost(text);
+      onDraftChange("");
+      return;
+    }
     setSending(true);
     setRefusal(null);
     let refused: Refusal | null = null;
@@ -831,11 +895,14 @@ function Composer({
     onDraftChange(refused === null ? "" : text);
   };
 
-  if (question !== undefined) {
+  const question = lane?.question;
+  if (lane !== null && question !== undefined) {
     // Keyed by the prompt, so that what became of an answer to one prompt says nothing of the next.
-    return <QuestionCard key={question.key} laneKey={laneKey} question={question} onShowTerminal={onShowTerminal} />;
+    return (
+      <QuestionCard key={question.key} laneKey={laneKey} question={question} onShowTerminal={lane.onShowTerminal} />
+    );
   }
-  if (asking || refusal?.code === "asking") {
+  if (lane !== null && (asking || refusal?.code === "asking")) {
     return (
       <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-t px-3 py-2">
         <p role="status" className={cn("min-w-0 flex-1 basis-48 text-xs break-words-keep", toneText.attention)}>
@@ -847,19 +914,32 @@ function Composer({
           className="max-md:min-h-11"
           label={t.openTerminal}
           icon={<SquareTerminal />}
-          onClick={onShowTerminal}
+          onClick={lane.onShowTerminal}
         />
       </div>
     );
   }
+  // Why a send to the lane did not go, said while the composer sends to the lane.
   const problem =
-    refusal === null ? null : refusal.code === "failed" ? t.sendFailed(refusal.reason) : t.sendTakeover;
+    !toLane || refusal === null ? null : refusal.code === "failed" ? t.sendFailed(refusal.reason) : t.sendTakeover;
   return (
     <div className="shrink-0 border-t p-2">
+      {lane !== null && thread !== null && (
+        <SegmentedControl
+          label={t.sendTo}
+          size="sm"
+          className="mb-2 max-md:[&_[role=radio]]:min-h-11"
+          value={target}
+          onChange={(value) => setPicked(value === "thread" ? "thread" : "lane")}
+        >
+          <SegmentedControlItem value="lane" label={t.toLane} />
+          <SegmentedControlItem value="thread" label={t.toDori} />
+        </SegmentedControl>
+      )}
       <div className="flex items-end gap-1 rounded-2xl border border-input bg-background p-1 focus-within:border-ring">
         <ChatComposerInput
-          label={t.message(laneKey)}
-          placeholder={t.placeholder}
+          label={toLane ? t.message(laneKey) : t.messageDori}
+          placeholder={toLane ? t.placeholder : t.placeholderDori}
           // On a phone the input is a touch target of at least 44px: its lines are padded, and its placeholder moved
           // down as far, so that one line sits at the button's middle whatever the phone's font size makes it. Hangul
           // keeps whole words, as in the chat.
@@ -890,7 +970,9 @@ function Composer({
           className="shrink-0 max-md:min-h-11 max-md:min-w-11"
           label={t.send}
           icon={<SendHorizontal />}
-          changesData
+          // The outbox keeps a post to the thread while the server is unreachable; the lane takes a text only while it
+          // answers.
+          changesData={toLane}
           isLoading={sending}
           isDisabled={text === "" || tooLong}
           onClick={() => void send()}
@@ -905,7 +987,9 @@ function Composer({
           {problem}
         </p>
       ) : (
-        takeover && (
+        lane !== null &&
+        toLane &&
+        lane.takeover && (
           <p role="status" className="px-1 pt-1 text-xs break-words-keep text-muted-foreground">
             {t.takeoverNote}
           </p>
@@ -929,6 +1013,21 @@ type OpenLane = {
   draft: string;
   onDraftChange: (draft: string) => void;
   onShowTerminal: () => void;
+};
+
+/** A request to show a task's thread (`showTaskThread`): a new one each time it is asked, with the message it names. */
+export type ThreadRequest = { readonly jump: MessageJump | null };
+
+/**
+ * The task's chat thread a lane's conversation shows among its entries (`thread`), where Dori posts the lane's reports
+ * and the decisions and requests it waits on, and where the owner answers and writes to Dori. `finished`: the task is
+ * done and the thread waits on no answer, so it takes no more messages (`finishedThread`). `request`: the last request
+ * to show the thread, if any, which shows the message it names there.
+ */
+export type LaneThread = {
+  readonly thread: ChatThread;
+  readonly finished: boolean;
+  readonly request: ThreadRequest | null;
 };
 
 /**
@@ -960,16 +1059,26 @@ type OpenLane = {
  * A closed lane's conversation (`closed`) is read only, as the lane left it: it is read once, with no version to
  * follow, and again only on Retry, which shows under why a read failed, said muted rather than as an alert. Nothing in
  * it works any more (a call without a result got none, and no line says that the session works), and it has no
- * composer.
+ * composer to message the lane.
+ * With the task's thread (`thread`), it shows the thread's messages among the entries in time order (`interleave`) as
+ * the chat shows them: Dori's with its avatar, in Markdown, with their files and the choices of a decision or a
+ * request, which record the owner's choice in place, and the owner's own with their receipts, one on its way after the
+ * entries as the outbox holds it. The thread is read as the chat reads it, its earlier messages once the oldest loaded
+ * comes near the top of the view, and what shows counts as read; while it shows, the server sends this device no
+ * notification of a message there (`showChat`). The message a request to show the thread names scrolls into view and is
+ * highlighted, as in the chat (`useMessageJump`). While the thread takes messages (it is open and its task is not
+ * `finished`), the composer posts to it as well as to the lane (`Composer`), and a closed lane's conversation gets a
+ * composer that posts to it alone; once the task is finished, a closed lane's offers to follow it up in a channel
+ * instead (`MentionInChat`).
  */
-export function LaneConversation(props: { laneKey: string } & (OpenLane | { closed: true })) {
-  const { laneKey } = props;
+export function LaneConversation(props: { laneKey: string; thread?: LaneThread } & (OpenLane | { closed: true })) {
+  const { laneKey, thread } = props;
   // The open lane whose conversation this is, with what its composer takes; `null` for a closed lane's.
   const lane = props.closed === true ? null : props;
   const closed = lane === null;
   const working = lane !== null && lane.working;
   const asking = lane !== null && lane.asking;
-  const m = useMessages();
+  const { locale, m } = useI18n();
   const t = m.details.lane.conversation;
   const visible = useSyncExternalStore(subscribeVisibility, pageVisible);
   const queryClient = useQueryClient();
@@ -1044,10 +1153,36 @@ export function LaneConversation(props: { laneKey: string } & (OpenLane | { clos
         ? t.unsupported
         : t.failed(refusal.error);
 
-  const listed = entries.length > 0 || sent.length > 0 || live !== undefined;
+  // The task's thread, read as the chat reads it; nothing is read without one.
+  const place: ChatPlace | null = thread === undefined ? null : { thread: thread.thread.id };
+  const chat = useChat(place);
+  const messages = useMemo(() => (chat.data === undefined ? [] : chatMessages(chat.data)), [chat.data]);
+  const agent = chat.data?.pages[0]?.agent ?? defaultAgent;
+  const refreshChat = () => queryClient.invalidateQueries({ queryKey: queryKeys.chat });
+  // The owner's posts to the thread that the server has not stored yet, which the chat's outbox keeps.
+  const outbox = useSyncExternalStore(subscribeChatOutbox, chatOutbox);
+  const stored = new Set(messages.map((message) => message.clientId));
+  const outgoing =
+    place === null ? [] : outbox.filter((message) => samePlace(message.place, place) && !stored.has(message.clientId));
+  const items = useMemo(() => interleave(entries, messages), [entries, messages]);
+  // The owner's own message of the thread whose deletion waits on their confirmation.
+  const [deleting, setDeleting] = useState<ThreadMessage | null>(null);
+  useShownRead(place, chat, messages.at(-1)?.id);
+  const shownThread = thread?.thread;
+  useEffect(() => {
+    if (shownThread === undefined) return;
+    showChat({ channel: shownThread.channelId, thread: shownThread.id });
+    return () => showChat(null);
+  }, [shownThread?.channelId, shownThread?.id]);
+  // A new object each render would renew the i18n context, and every message under it would render again.
+  const i18nOverrides = useMemo(() => ({ [locale]: m.chat.astryx }), [locale, m]);
+
+  const listed = items.length > 0 || outgoing.length > 0 || sent.length > 0 || live !== undefined;
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
+  // Where the conversation was scrolled to as last seen: by its own scroll to its end, or by the last scroll event.
+  const lastTop = useRef(0);
   useLayoutEffect(() => {
     const element = scroller.current;
     if (element === null) return;
@@ -1055,12 +1190,44 @@ export function LaneConversation(props: { laneKey: string } & (OpenLane | { clos
     // or its card folds, the message being written grows) or the view shrinks (the to-do list under it unfolds or
     // grows, or the composer takes more lines). Observed before the first paint, it opens at its end.
     const observer = new ResizeObserver(() => {
-      if (atEnd.current) element.scrollTop = element.scrollHeight;
+      if (!atEnd.current) return;
+      element.scrollTop = element.scrollHeight;
+      lastTop.current = element.scrollTop;
     });
     observer.observe(element);
     if (content.current !== null) observer.observe(content.current);
     return () => observer.disconnect();
   }, [listed]);
+  const loadEarlier = useLoadEarlier(scroller, chat);
+  const oldest = messages[0]?.id;
+  // The thread's message a request names shows, which stops the conversation following its end.
+  const { highlighted, missing } = useMessageJump(thread?.request?.jump ?? null, {
+    scroller,
+    chat,
+    oldest,
+    loadEarlier,
+    unfollow: () => {
+      atEnd.current = false;
+    },
+  });
+  const watching = chat.hasNextPage && !chat.isFetchingNextPage && !chat.isFetchNextPageError;
+  // The thread's earlier messages load once its oldest loaded comes within `earlierPrefetchMargin` of the top of the
+  // view, before the reader reaches it: older than it, they show above it, wherever it sits among the entries. It is
+  // watched again after each page, so that one still within reach loads the page before it too. A page that failed to
+  // load is asked for again only from its retry.
+  useEffect(() => {
+    const element = scroller.current;
+    const oldestRow = oldest === undefined ? null : element?.querySelector(`[data-message-id="${oldest}"]`);
+    if (!watching || !element || !oldestRow) return;
+    const observer = new IntersectionObserver(
+      (seen) => {
+        if (seen.some((entry) => entry.isIntersecting)) loadEarlier();
+      },
+      { root: element, rootMargin: earlierPrefetchMargin },
+    );
+    observer.observe(oldestRow);
+    return () => observer.disconnect();
+  }, [watching, oldest]);
   const showSent = (message: Pick<Sent, "text" | "unconfirmed">) => {
     // It follows to the text the owner sent, as the chat does, and reads the lane's copy of it at once.
     atEnd.current = true;
@@ -1068,9 +1235,50 @@ export function LaneConversation(props: { laneKey: string } & (OpenLane | { clos
     setSent((current) => [...current, { ...message, key, seen: new Set(entries.map((entry) => entry.id)) }]);
     void refetch();
   };
+  const post = (text: string) => {
+    if (place === null) return;
+    // It follows to the post, as the chat does.
+    atEnd.current = true;
+    void queueChatMessage({ clientId: randomId(), place, body: text, attachments: [] }, refreshChat);
+  };
+  // The thread takes the owner's messages while it is open and its task is not finished.
+  const postable = thread !== undefined && thread.thread.status === "open" && !thread.finished ? thread.thread : null;
+  // What the owner writes in a closed lane's composer, which posts to the thread; an open lane's caller keeps its own.
+  const [closedDraft, setClosedDraft] = useState("");
+  const mentionInChat = useContext(MentionInChat);
+  // The task a closed lane's conversation offers to follow up in a channel once it is finished.
+  const followUp = closed && thread?.finished === true ? thread.thread.taskId : null;
 
   // A closed lane's conversation only looks back: that it could not be read is no alarm.
   const alarming = !closed && problem !== null && !unsupported;
+  // One item of the list: a thread's message as the chat shows it, or an entry of the lane's session.
+  const renderItem = (item: Item) => {
+    if (item.kind === "message") {
+      return (
+        <ConversationMessage
+          key={`message:${item.message.id}`}
+          message={item.message}
+          agent={agent}
+          highlighted={item.message.id === highlighted}
+          onDelete={setDeleting}
+        />
+      );
+    }
+    const { entry, index } = item;
+    return entry.kind === "tool" ? (
+      <ToolCall
+        key={entry.id}
+        name={entry.name}
+        title={entry.title}
+        output={entry.output}
+        progress={entry.progress}
+        truncated={entry.truncated === true}
+        status={toolStatus(entry, awaited(index))}
+      />
+    ) : (
+      <Entry key={entry.id} entry={entry} />
+    );
+  };
   return (
     <div className="flex min-h-40 min-w-0 flex-1 basis-0 flex-col overflow-hidden rounded-md border">
       <div
@@ -1080,34 +1288,33 @@ export function LaneConversation(props: { laneKey: string } & (OpenLane | { clos
         className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 py-2"
         onScroll={(event) => {
           const element = event.currentTarget;
+          // Following its end, only a scroll up leaves it. The lane's entries and the thread's messages are read apart,
+          // so the other can come between the conversation's own scroll to its end and that scroll's event, which then
+          // finds it short of the end, or scrolled down as the browser holds what shows in place; the next resize
+          // takes it to the end.
+          const down = element.scrollTop >= lastTop.current;
+          lastTop.current = element.scrollTop;
+          if (atEnd.current && down) return;
           atEnd.current = element.scrollHeight - element.scrollTop - element.clientHeight < NEAR_END_PX;
         }}
       >
         {listed ? (
           // The entries start at the bottom, as in a chat, until they fill the view.
           <div ref={content} className="mt-auto">
-            <ChatMessageList density="compact">
-              {entries.map((entry, index) =>
-                entry.kind === "tool" ? (
-                  <ToolCall
-                    key={entry.id}
-                    name={entry.name}
-                    title={entry.title}
-                    output={entry.output}
-                    progress={entry.progress}
-                    truncated={entry.truncated === true}
-                    status={toolStatus(entry, awaited(index))}
-                  />
-                ) : (
-                  <Entry key={entry.id} entry={entry} />
-                ),
-              )}
-              {sent.map((message) => (
-                <SentMessage key={message.key} text={message.text} unconfirmed={message.unconfirmed} />
-              ))}
-              {live !== undefined && <LiveMessage text={live} />}
-              {quiet && <WorkingLine />}
-            </ChatMessageList>
+            {/* The thread's messages take the chat's words for the parts Astryx draws, as in the chat. */}
+            <InternationalizationProvider locale={locale} overrides={i18nOverrides}>
+              <ChatMessageList density="compact">
+                {items.map(renderItem)}
+                {outgoing.map((message) => (
+                  <OutgoingMessage key={message.clientId} message={message} refresh={refreshChat} />
+                ))}
+                {sent.map((message) => (
+                  <SentMessage key={message.key} text={message.text} unconfirmed={message.unconfirmed} />
+                ))}
+                {live !== undefined && <LiveMessage text={live} />}
+                {quiet && <WorkingLine />}
+              </ChatMessageList>
+            </InternationalizationProvider>
           </div>
         ) : (
           <div className="m-auto flex max-w-64 flex-col items-center gap-2">
@@ -1115,7 +1322,8 @@ export function LaneConversation(props: { laneKey: string } & (OpenLane | { clos
               role={alarming ? "alert" : "status"}
               className={cn("text-center text-sm break-words-keep", alarming ? "text-destructive" : "text-muted-foreground")}
             >
-              {problem ?? (latest === null ? t.loading : closed ? t.emptyClosed : t.empty)}
+              {problem ??
+                (latest === null || (place !== null && chat.isPending) ? t.loading : closed ? t.emptyClosed : t.empty)}
             </p>
             {closed && problem !== null && (
               <Button
@@ -1138,18 +1346,38 @@ export function LaneConversation(props: { laneKey: string } & (OpenLane | { clos
           {problem}
         </p>
       )}
-      {lane !== null && (
-        <Composer
-          laneKey={laneKey}
-          asking={asking}
-          question={lane.question}
-          takeover={lane.takeover}
-          draft={lane.draft}
-          onDraftChange={lane.onDraftChange}
-          onShowTerminal={lane.onShowTerminal}
-          onSent={showSent}
+      {chat.isError && (
+        <LoadFailed
+          className="shrink-0 border-t px-3 py-2"
+          message={(chat.isFetchNextPageError ? m.chat.loadEarlierFailed : m.chat.loadFailed)(errorMessage(chat.error, m))}
+          onRetry={() => void (chat.isFetchNextPageError ? loadEarlier() : chat.refetch())}
         />
       )}
+      {missing !== null && (
+        <p role="status" className="shrink-0 border-t px-3 py-1.5 text-xs break-words-keep text-muted-foreground">
+          {m.chat.messageNotFound(missing)}
+        </p>
+      )}
+      {lane !== null || postable !== null ? (
+        <Composer
+          laneKey={laneKey}
+          lane={lane}
+          thread={postable}
+          draft={lane === null ? closedDraft : lane.draft}
+          onDraftChange={lane === null ? setClosedDraft : lane.onDraftChange}
+          onSent={showSent}
+          onPost={post}
+        />
+      ) : (
+        followUp !== null &&
+        mentionInChat !== null && (
+          <div className="flex shrink-0 flex-col items-center gap-1.5 border-t px-3 py-2">
+            <p className="text-center text-xs text-muted-foreground">{m.chat.taskFinished}</p>
+            <MentionButton onMention={(channel) => mentionInChat(followUp, channel)} />
+          </div>
+        )
+      )}
+      {deleting !== null && <DeleteMessageDialog message={deleting} onClose={() => setDeleting(null)} />}
     </div>
   );
 }

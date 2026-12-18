@@ -6,6 +6,14 @@ export function awaitsAnswer(thread: ChatThread): boolean {
   return thread.awaitingAt !== null;
 }
 
+/**
+ * Whether `thread`, task `task`'s, is finished: the task is done and the thread waits on no answer, which the owner
+ * must still be able to give, so it takes no more messages.
+ */
+export function finishedThread(task: Pick<Task, "status"> | undefined, thread: ChatThread): boolean {
+  return task?.status === "done" && !awaitsAnswer(thread);
+}
+
 /** The threads that wait on a person's answer, the longest waiting first. */
 export function waitingThreads(threads: readonly ChatThread[]): ChatThread[] {
   return threads.filter(awaitsAnswer).sort((a, b) => (a.awaitingAt ?? 0) - (b.awaitingAt ?? 0) || a.id - b.id);

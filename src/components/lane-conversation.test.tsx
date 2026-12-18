@@ -2,7 +2,9 @@ import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { LaneConversation } from "@/components/lane-conversation";
+import { message as chatMessage, thread as chatThread } from "@/components/chat/test-fixtures";
+import { LaneConversation, type LaneThread, type ThreadRequest } from "@/components/lane-conversation";
+import type { ChatMessage, ChatThread, ChatView, TaskId } from "@/lib/bindings";
 import {
   LANE_CONVERSATION_IDLE_POLL_MS,
   LANE_CONVERSATION_WORKING_POLL_MS,
@@ -169,16 +171,22 @@ type Listed = { asking?: boolean; question?: SupervisorLaneQuestion; takeover?: 
 
 /**
  * Shows lane ap-7-1's conversation as its tab does while the lane works, keeping what was typed in its composer as the
- * tab does. `asking`, `question`, and `takeover` are what the status lists for the lane, and `onShowTerminal` opens the
- * terminal; `relist` shows the same tab as a newer status lists the lane.
+ * tab does. `asking`, `question`, and `takeover` are what the status lists for the lane, `onShowTerminal` opens the
+ * terminal, and `thread` is the task's thread the lane's view hands it, if any; `relist` shows the same tab as a newer
+ * status lists the lane.
  */
-function renderConversation({ onShowTerminal = () => {}, ...listed }: Listed & { onShowTerminal?: () => void } = {}) {
+function renderConversation({
+  onShowTerminal = () => {},
+  thread,
+  ...listed
+}: Listed & { onShowTerminal?: () => void; thread?: LaneThread } = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   function Tab({ asking = false, question, takeover = false }: Listed) {
     const [draft, setDraft] = useState("");
     return (
       <LaneConversation
         laneKey="ap-7-1"
+        thread={thread}
         working
         asking={asking}
         question={question}
@@ -198,18 +206,76 @@ function renderConversation({ onShowTerminal = () => {}, ...listed }: Listed & {
   return { queryClient, unmount: rendered.unmount, relist: (status: Listed) => rendered.rerender(tab(status)) };
 }
 
-/** Shows lane ap-7-1's conversation as a closed lane's view does, read only. */
-function renderClosedConversation() {
+/** Shows lane ap-7-1's conversation as a closed lane's view does, read only, with the task's `thread`, if any. */
+function renderClosedConversation(thread?: LaneThread) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
+  return render(
     <QueryClientProvider client={queryClient}>
-      <LaneConversation laneKey="ap-7-1" closed />
+      <LaneConversation laneKey="ap-7-1" closed thread={thread} />
     </QueryClientProvider>,
   );
 }
 
 /** The composer's input under lane ap-7-1's conversation. */
 const composerInput = () => screen.getByRole("textbox", { name: t.message("ap-7-1") });
+
+/** The thread of task 7, which lane ap-7-1 works on. */
+const THREAD = 57;
+/** When the entries and the thread's messages of the tests below were recorded, in seconds since the epoch. */
+const BASE = 1_700_000_000;
+/** `seconds` after BASE in milliseconds, as an entry carries when the session recorded it (`at`). */
+const msAt = (seconds: number) => (BASE + seconds) * 1000;
+
+/** Dori's message `body` in task 7's thread, posted `seconds` after BASE. */
+const report = (id: number, body: string, seconds: number, overrides: Partial<ChatMessage> = {}): ChatMessage =>
+  chatMessage(id, "agent", body, { threadId: THREAD, at: BASE + seconds, ...overrides });
+
+/**
+ * Task 7's thread as the lane's view hands it to the conversation: open and waiting on nothing unless `overrides` say
+ * otherwise, its task unfinished, and asked to show `request`, if any.
+ */
+const taskThread = (overrides: Partial<ChatThread> = {}, request: ThreadRequest | null = null): LaneThread => ({
+  thread: chatThread(THREAD, "#7 Ship it", { taskId: 7 as TaskId, ...overrides }),
+  finished: false,
+  request,
+});
+
+/**
+ * Serves task 7's thread, holding `messages`, as the server does: it stores a message posted there and records a choice
+ * on one. The page's report of the chat it shows is taken, and every other request is left to the fetch stubbed before.
+ * Returns the commands the conversation sent, by name with their arguments.
+ */
+function serveThread(messages: ChatMessage[]): { name: string; args: Record<string, unknown> }[] {
+  const sent: { name: string; args: Record<string, unknown> }[] = [];
+  let stored = messages;
+  const other = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path === "/api/push/activity") return new Response(null, { status: 204 });
+      if (!path.startsWith("/api/rpc/")) return other(path, init);
+      const name = path.slice("/api/rpc/".length);
+      const args = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      sent.push({ name, args });
+      if (name === "list_chat") {
+        const view: ChatView = { agent: { name: "Dori", avatarUrl: null }, messages: stored, hasEarlier: false, typingUntil: null };
+        return Response.json(view);
+      }
+      if (name === "send_chat_message") {
+        const posted = chatMessage(100 + stored.length, "user", String(args.body), { threadId: THREAD, clientId: String(args.clientId) });
+        stored = [...stored, posted];
+        return Response.json(posted);
+      }
+      if (name === "choose_chat_action") {
+        const choice = { key: String(args.key), at: BASE + 45, choiceId: 99 };
+        stored = stored.map((message) => (message.id === args.messageId ? { ...message, chosen: choice, choices: [choice] } : message));
+        return Response.json(stored.find((message) => message.id === args.messageId));
+      }
+      return Response.json(null);
+    }),
+  );
+  return sent;
+}
 
 function setVisibility(state: DocumentVisibilityState) {
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
@@ -937,5 +1003,135 @@ describe("LaneConversation", () => {
     expect(await screen.findByText(brief.text)).toBeVisible();
     expect(reads).toEqual([PATH, PATH]);
     expect(screen.queryByRole("button", { name: en.common.retry })).toBeNull();
+  });
+});
+
+describe("LaneConversation with the task's thread", () => {
+  it("shows the thread's messages among the entries in time order, an entry without a time at the one's before it", async () => {
+    const done: LaneConversationEntry = { kind: "assistant", id: "a2", text: "The tab is in.", at: msAt(50) };
+    serve(windowOf({ ...brief, at: msAt(10) }, { ...plan, at: msAt(30) }, search, done));
+    serveThread([
+      report(1, "Lane ap-7-1 started.", 20),
+      report(2, "Which path should the view take?", 40),
+      report(3, "Merged.", 60),
+    ]);
+    renderConversation({ thread: taskThread() });
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(await within(conversation).findByText("Merged.")).toBeVisible();
+    expect(await within(conversation).findByText("The tab is in.")).toBeVisible();
+    // The grep call has no time of its own: it takes the plan's, so the question asked after the plan follows it.
+    expect(conversation).toHaveTextContent(
+      /Add the Conversation tab\..*Lane ap-7-1 started\..*Reading lane-view\.tsx first\..*grep.*Which path should the view take\?.*The tab is in\..*Merged\./,
+    );
+  });
+
+  it("shows the thread's messages after the entries while no entry has a time, as from a runner that sends none", async () => {
+    serve(windowOf(brief, plan));
+    serveThread([report(1, "Lane ap-7-1 started.", 20), report(2, "Which path should the view take?", 40)]);
+    renderConversation({ thread: taskThread() });
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(await within(conversation).findByText("Which path should the view take?")).toBeVisible();
+    expect(await within(conversation).findByText("lane-view.tsx", { selector: "strong" })).toBeVisible();
+    expect(conversation).toHaveTextContent(
+      /Add the Conversation tab\..*Reading lane-view\.tsx first\..*Lane ap-7-1 started\..*Which path should the view take\?/,
+    );
+  });
+
+  it("records the owner's choice on a decision of the thread in place, among the lane's entries", async () => {
+    serve(windowOf({ ...brief, at: msAt(10) }, { ...plan, at: msAt(50) }));
+    const sent = serveThread([
+      report(2, "Which path should the view take?", 40, {
+        actions: [
+          { key: "tabs", label: "Tabs", style: "primary" },
+          { key: "split", label: "Split view" },
+        ],
+      }),
+    ]);
+    renderConversation({ thread: taskThread({ awaitingAt: BASE + 40, awaitingQuestion: "Which path?" }) });
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    const choices = await within(conversation).findByRole("group", { name: en.chat.choices });
+    fireEvent.click(within(choices).getByRole("button", { name: "Split view" }));
+    await waitFor(() =>
+      expect(sent).toContainEqual({
+        name: "choose_chat_action",
+        args: { messageId: 2, key: "split", clientId: expect.any(String) },
+      }),
+    );
+    await waitFor(() =>
+      expect(within(choices).getByRole("button", { name: "Split view" })).toHaveAttribute("aria-pressed", "true"),
+    );
+    // The decision stays where it was, between the entries it came between.
+    expect(conversation).toHaveTextContent(
+      /Add the Conversation tab\..*Which path should the view take\?.*Split view.*Reading lane-view\.tsx first\./,
+    );
+  });
+
+  it("posts the owner's text to Dori in the thread through the chat's outbox once the composer is switched to Dori", async () => {
+    serve(windowOf(brief));
+    const sends = answerSends();
+    const sent = serveThread([report(1, "Lane ap-7-1 started.", 20)]);
+    renderConversation({ thread: taskThread() });
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(await within(conversation).findByText("Lane ap-7-1 started.")).toBeVisible();
+    // While the thread waits on nothing, the composer writes to the lane.
+    const targets = screen.getByRole("radiogroup", { name: t.sendTo });
+    expect(within(targets).getByRole("radio", { name: t.toLane })).toBeChecked();
+    expect(composerInput()).toBeInTheDocument();
+
+    fireEvent.click(within(targets).getByRole("radio", { name: t.toDori }));
+    const input = screen.getByRole("textbox", { name: t.messageDori });
+    fireEvent.input(input, { target: { textContent: "Go with the split view" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() =>
+      expect(sent).toContainEqual({
+        name: "send_chat_message",
+        args: { place: { thread: THREAD }, body: "Go with the split view", clientId: expect.any(String), attachments: [] },
+      }),
+    );
+    expect(await within(conversation).findByText("Go with the split view")).toBeVisible();
+    expect(input).toHaveTextContent("");
+    expect(sends).toEqual([]);
+  });
+
+  it("opens the composer on Dori while the thread waits on an answer", async () => {
+    serve(windowOf(brief));
+    serveThread([report(2, "Which path should the view take?", 40)]);
+    renderConversation({ thread: taskThread({ awaitingAt: BASE + 40, awaitingQuestion: "Which path?" }) });
+    const targets = await screen.findByRole("radiogroup", { name: t.sendTo });
+    expect(within(targets).getByRole("radio", { name: t.toDori })).toBeChecked();
+    expect(screen.getByRole("textbox", { name: t.messageDori })).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: t.message("ap-7-1") })).toBeNull();
+  });
+
+  it("gives a closed lane's conversation a composer to Dori alone while the thread takes messages, and none after", async () => {
+    serve(windowOf(brief));
+    const sent = serveThread([report(1, "Lane ap-7-1 started.", 20)]);
+    const { unmount } = renderClosedConversation(taskThread());
+    const input = await screen.findByRole("textbox", { name: t.messageDori });
+    expect(screen.queryByRole("radiogroup", { name: t.sendTo })).toBeNull();
+    fireEvent.input(input, { target: { textContent: "Ship it" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() =>
+      expect(sent).toContainEqual({
+        name: "send_chat_message",
+        args: { place: { thread: THREAD }, body: "Ship it", clientId: expect.any(String), attachments: [] },
+      }),
+    );
+    unmount();
+
+    // Once its task is done, the thread takes no more messages.
+    renderClosedConversation({ ...taskThread(), finished: true });
+    expect(await screen.findByText("Lane ap-7-1 started.")).toBeVisible();
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it("scrolls to the thread's message a request names and highlights it, and marks what it shows read", async () => {
+    serve(windowOf(brief));
+    const sent = serveThread([report(1, "Lane ap-7-1 started.", 20), report(2, "Which path should the view take?", 40)]);
+    renderConversation({ thread: taskThread({}, { jump: { message: 1, missing: false } }) });
+    const row = (await screen.findByText("Lane ap-7-1 started.")).closest("[data-message-id]");
+    expect(row).toHaveAttribute("data-message-id", "1");
+    await waitFor(() => expect(row).toHaveAttribute("data-highlighted", "true"));
+    await waitFor(() => expect(sent).toContainEqual({ name: "mark_chat_read", args: { place: { thread: THREAD }, upTo: 2 } }));
   });
 });

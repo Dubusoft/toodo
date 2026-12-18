@@ -154,8 +154,6 @@ export const details = {
     reportsTab: "Reports & decisions",
     reportsOf: (id: number) => `Reports & decisions of #${id}`,
     showReports: "Show reports & decisions",
-    /** The switch between the lane and the task's reports and decisions when the area holds both. */
-    areaShown: "Lane or reports & decisions",
     /** Creates the task's chat thread, where Dori reports on it, when it has none yet. */
     writeToDori: "Write to Dori",
     panelShown: "Panel to show",
@@ -252,6 +250,12 @@ export const details = {
       message: (key: string) => `Message to ${key}`,
       placeholder: "Message the lane",
       send: "Send",
+      // The switch above the composer while the task's thread takes messages: the lane, or Dori in the thread.
+      sendTo: "Send to",
+      toLane: "To lane",
+      toDori: "To Dori",
+      messageDori: "Message to Dori",
+      placeholderDori: "Message Dori",
       notConfirmed: "Not confirmed yet",
       tooLong: (length: number, max: number) => `Too long to send: ${length} characters, at most ${max}.`,
       sendFailed: (reason: string) => `Could not send the message: ${reason}`,

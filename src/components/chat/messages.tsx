@@ -80,6 +80,32 @@ export function OutboxNote({ message, refresh }: { message: OutboxMessage; refre
   );
 }
 
+/**
+ * A message the person sent that the outbox holds until the server stores it: sending, then, once sending it failed,
+ * waiting for the server or refused, with what its note offers (`OutboxNote`). `refresh` reloads the chat.
+ */
+export function OutgoingMessage({ message, refresh }: { message: OutboxMessage; refresh: () => Promise<unknown> }) {
+  return (
+    <Message sender="user">
+      <ChatMessageBubble
+        metadata={
+          <ChatMessageMetadata
+            status={message.refused !== null ? "error" : "sending"}
+            footer={
+              message.refused !== null || message.waiting ? <OutboxNote message={message} refresh={refresh} /> : undefined
+            }
+          />
+        }
+      >
+        <span className="whitespace-pre-wrap break-words-keep">{message.body}</span>
+        {message.attachments.length > 0 && (
+          <p className="text-xs opacity-80">{message.attachments.map((attachment) => attachment.name).join(", ")}</p>
+        )}
+      </ChatMessageBubble>
+    </Message>
+  );
+}
+
 /** The images the server sends inline, which the chat shows in place. */
 export const inlineImages = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
@@ -472,7 +498,7 @@ function AgentMessage({
  * such as a keystroke in the draft or a new message after it, does not render it, nor parse its Markdown, again.
  * `growReply` is given to the reply alone, so the other messages' props stay the same.
  */
-const ConversationMessage = memo(function ConversationMessage({
+export const ConversationMessage = memo(function ConversationMessage({
   message,
   agent,
   highlighted,
