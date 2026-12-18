@@ -167,7 +167,7 @@ function Board({
         <IconButton
           variant="ghost"
           size="sm"
-          className="ml-auto max-md:min-h-11 max-md:min-w-11"
+          className="ml-auto max-md:min-h-11 max-md:min-w-11 max-md:[--focus-outline-offset:-3px]"
           label={t.close}
           icon={<X />}
           onClick={onClose}

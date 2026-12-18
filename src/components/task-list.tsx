@@ -438,8 +438,6 @@ export function TaskList({
               : ""}
         </p>
       </div>
-      {/* The timeline's outline stands in from the start, so nothing moves when the tasks and the chart arrive. */}
-      {allTasks.isPending && showTimeline && <TimelineSkeleton />}
       {allTasks.isError && (
         <div className="flex flex-wrap items-center gap-2">
           <p role="alert" className="break-words-keep text-sm text-destructive">
