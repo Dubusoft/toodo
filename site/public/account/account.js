@@ -12,15 +12,33 @@ const refusals = {
   failed: "Sign-in did not complete. Try again.",
   machine: "That machine is not online for this account. Run the install command on it again.",
 };
+/**
+ * What the page says when the GitHub App's Setup URL (`/api/v1/github/setup`) sends the browser back with `?github=`.
+ */
+const githubOutcomes = {
+  connected: { message: "GitHub connected.", error: false },
+  requested: { message: "Your organization must approve the installation. It shows here once an owner approves it.", error: false },
+  error: { message: "GitHub could not be connected. Try again.", error: true },
+};
 /** How often the page checks whether the machine came online while it shows the install command. */
 const SETUP_CHECK_MS = 5000;
 let link = null;
 let setupCheck = null;
 const query = new URLSearchParams(location.search);
 const refusal = refusals[query.get("error")] ?? "";
-if (query.has("error")) history.replaceState(null, "", location.pathname + (validCode ? `?code=${deviceCode}` : ""));
-/** What the page says again once a new install command is ready: the refusal it opened with, or a server's disconnect. */
-let standing = { message: refusal, error: Boolean(refusal) };
+const githubOutcome = githubOutcomes[query.get("github")] ?? null;
+if (query.has("error") || query.has("github")) {
+  history.replaceState(null, "", location.pathname + (validCode ? `?code=${deviceCode}` : ""));
+}
+/**
+ * The notice the page opened with: a sign-in's refusal, or how the GitHub App's setup went. Each redraw says it again,
+ * as the "Working…" of the load before it replaced it.
+ */
+const opening = refusal ? { message: refusal, error: true } : githubOutcome ?? { message: "", error: false };
+/**
+ * What the page says again once a new install command is ready: the notice it opened with, or a server's disconnect.
+ */
+let standing = opening;
 let account = null;
 let providers = [];
 /**
@@ -132,11 +150,87 @@ function machineItem(machine) {
   return item;
 }
 
+/** The repositories a GitHub App installation reaches, in one line: the first three by name, then how many more. */
+function repositoriesLine({ repositorySelection, repositories, repositoryCount }) {
+  if (repositorySelection === "all") return "All repositories";
+  // GitHub could not be asked, or did not list them.
+  if (repositorySelection === null || repositories === null || repositoryCount === null) return "Repositories unavailable";
+  if (repositoryCount === 0) return "No repositories";
+  const names = repositories.slice(0, 3).join(", ");
+  const more = repositoryCount - Math.min(repositories.length, 3);
+  const count = `${repositoryCount} ${repositoryCount === 1 ? "repository" : "repositories"}`;
+  return `${count}: ${names}${more > 0 ? ` and ${more} more` : ""}`;
+}
+
+// An installation is changed or uninstalled on GitHub; disconnecting it here only stops its events from reaching the
+// account's server.
+function installationItem(installation) {
+  const item = document.createElement("li");
+  const label = document.createElement("span");
+  const name = document.createElement("strong");
+  name.textContent = installation.account;
+  const detail = document.createElement("small");
+  detail.className = "machine-detail";
+  detail.textContent = repositoriesLine(installation);
+  label.append(name, detail);
+  const actions = document.createElement("span");
+  actions.className = "machine-actions";
+  const manage = Object.assign(document.createElement("a"), {
+    className: "btn btn--ghost", href: installation.manageUrl, target: "_blank", rel: "noopener",
+    textContent: "Manage on GitHub",
+  });
+  const remove = Object.assign(document.createElement("button"), {
+    type: "button", className: "btn btn--ghost danger", textContent: "Disconnect",
+  });
+  remove.addEventListener("click", () => {
+    if (!confirm(`Disconnect ${installation.account} from this Toodo account? Its events stop reaching your server. `
+      + "The App stays installed on GitHub until you uninstall it there.")) return;
+    void run(async () => {
+      await api(`/account/github/installations/${installation.installationId}`, "DELETE");
+      await loadGitHub();
+      notice(`${installation.account} disconnected.`);
+    });
+  });
+  actions.append(manage, remove);
+  item.append(label, actions);
+  return item;
+}
+
+/**
+ * Shows the GitHub App installations bound to the account in the GitHub card. It runs beside the rest of the page, not
+ * through `run()`, so a slow or failing answer holds up nothing else and leaves the page's notice alone.
+ */
+async function loadGitHub() {
+  const status = element("github-status");
+  const install = element("github-connect");
+  let installUrl;
+  let installations;
+  try {
+    ({ installUrl, installations } = await api("/account/github"));
+  } catch (error) {
+    element("github-list").hidden = true;
+    install.hidden = true;
+    status.hidden = false;
+    status.textContent = `GitHub status could not be loaded: ${error.message}`;
+    return;
+  }
+  const connected = installations.length > 0;
+  element("github-installations").replaceChildren(...installations.map(installationItem));
+  element("github-list").hidden = !connected;
+  status.hidden = connected && Boolean(installUrl);
+  status.textContent = installUrl ? "Not connected." : "Connecting GitHub is unavailable right now.";
+  install.hidden = !installUrl;
+  if (!installUrl) return;
+  install.href = installUrl;
+  install.className = `btn ${connected ? "btn--ghost" : "btn--primary"}`;
+  install.textContent = connected ? "Connect another account" : "Connect GitHub";
+}
+
 // The app's own sign-in (`choose=1`, which the Worker adds to its open link) while this browser is still signed in, as
 // after logging out of the app: instead of going on to `next` at once the page asks whether to continue as this account or to sign out
 // and sign in with another.
 function showChooser() {
-  for (const id of ["authentication", "account", "setup", "delete"]) element(id).hidden = true;
+  for (const id of ["authentication", "account", "github", "setup", "delete"]) element(id).hidden = true;
   element("chooser").hidden = false;
   element("title").textContent = "Continue to Toodo";
   element("lede").textContent = "Choose the account the app signs in with.";
@@ -152,13 +246,14 @@ function show() {
   element("chooser").hidden = true;
   element("authentication").hidden = Boolean(account);
   element("account").hidden = !account;
+  element("github").hidden = !account;
   const arrivedToDelete = Boolean(account) && sessionStorage.getItem(DELETE_INTENT) === "1";
   if (arrivedToDelete) {
     sessionStorage.removeItem(DELETE_INTENT);
     deleteRequested = true;
   }
   element("delete").hidden = !account || !deleteRequested;
-  notice(refusal, Boolean(refusal));
+  notice(opening.message, opening.error);
   if (!account) {
     clearTimeout(setupCheck);
     showSignIn();
@@ -255,6 +350,7 @@ async function load() {
     return;
   }
   show();
+  if (account) void loadGitHub();
 }
 
 element("logout").addEventListener("click", () => void run(async () => {

@@ -8,7 +8,8 @@ import type { RevokeApple, User } from "./accounts.ts";
 import { equalDigest, hash } from "./crypto.ts";
 import { approve, deny, details, parseUserCode, poll, start } from "./devices.ts";
 import { downloads, downloadTarget } from "./downloads.ts";
-import { ackEvents, bindInstallation, expireGitHubEvents, pullEvents, receiveWebhook } from "./github.ts";
+import { accountGitHub, ackEvents, bindInstallation, expireGitHubEvents, pullEvents, receiveWebhook, unbindInstallation }
+  from "./github.ts";
 import type { GitHubWebhookConfig } from "./github.ts";
 import { installationAccount, redeliverFailed } from "./github-app.ts";
 import type { GitHubAppConfig, Send } from "./github-app.ts";
@@ -329,6 +330,8 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
             case "POST /account/link-code":
               await emptyBody(request);
               return json(await issueLinkCode(store, user.id));
+            case "GET /account/github":
+              return json(await accountGitHub(store, user.id, env, send, now()));
             case "DELETE /account/identities/google":
             case "DELETE /account/identities/apple": {
               await emptyBody(request);
@@ -355,6 +358,12 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
               owned(row, user.id);
               await handles.unlink(row, await ownedMachine(store, row.handle, Number(machine)));
             });
+            return json(ok);
+          }
+          const installation = /^\/account\/github\/installations\/(\d{1,15})$/.exec(route)?.[1];
+          if (installation && method === "DELETE") {
+            await emptyBody(request);
+            await unbindInstallation(store, user.id, Number(installation));
             return json(ok);
           }
           const code = /^\/connect\/([^/]+)$/.exec(route)?.[1];

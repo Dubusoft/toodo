@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { ConnectPollReply, ConnectRequest, GitHubEventsReply } from "../../src/lib/remote-access.ts";
+import type { AccountGitHubReply, ConnectPollReply, ConnectRequest, GitHubEventsReply } from "../../src/lib/remote-access.ts";
 import { bindInstallation, expireGitHubEvents } from "./github.ts";
 import { fixture, origin } from "./test-fixture.ts";
 
@@ -219,6 +219,123 @@ test("setup waiting for an organization's approval redirects as requested and bi
   const response = await setup(f, `installation_id=${installationId}&setup_action=request`, cookie);
   expect(response.headers.get("Location")).toBe(`${origin}/account/?github=requested`);
   expect(installations(f)).toEqual([]);
+});
+
+const appKey = await crypto.subtle.generateKey(
+  { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+  true, ["sign", "verify"]) as CryptoKeyPair;
+const appPem = `-----BEGIN PRIVATE KEY-----\n${
+  Buffer.from(await crypto.subtle.exportKey("pkcs8", appKey.privateKey)).toString("base64")}\n-----END PRIVATE KEY-----\n`;
+const installUrl = "https://github.com/apps/toodo-dev/installations/new";
+
+/**
+ * Acts as the App toward a fake GitHub that knows these installations: each answers its account and repository
+ * selection, issues a token, and lists its repositories for that token. An installation set to a status number
+ * answers that status instead.
+ */
+function app(f: Fixture, known: Record<number, number | {
+  readonly login: string; readonly type: "User" | "Organization"; readonly selection: "all" | "selected";
+  readonly repositories: readonly string[]; readonly total: number;
+}>) {
+  f.env.GITHUB_APP_ID = "12345";
+  f.env.GITHUB_APP_PRIVATE_KEY = appPem;
+  for (const [id, installation] of Object.entries(known)) {
+    f.github.set(`https://api.github.com/app/installations/${id}`, init => {
+      if (!new Headers(init.headers).get("Authorization")?.startsWith("Bearer ey")) return new Response(null, { status: 401 });
+      if (typeof installation === "number") return Response.json({ message: "Not Found" }, { status: installation });
+      return Response.json({ id: Number(id), account: { login: installation.login, type: installation.type },
+        repository_selection: installation.selection });
+    });
+    f.github.set(`https://api.github.com/app/installations/${id}/access_tokens`, init => init.method === "POST"
+      ? Response.json({ token: `ghs_${id}` }, { status: 201 }) : new Response(null, { status: 405 }));
+  }
+  f.github.set("https://api.github.com/installation/repositories?per_page=100", init => {
+    const id = new Headers(init.headers).get("Authorization")?.replace("Bearer ghs_", "");
+    const installation = known[Number(id)];
+    if (installation === undefined || typeof installation === "number") return new Response(null, { status: 401 });
+    return Response.json({ total_count: installation.total,
+      repositories: installation.repositories.map(name => ({ full_name: name, private: true })) });
+  });
+}
+
+async function listed(f: Fixture, cookie: Record<string, string>) {
+  const response = await f.request("/account/github", { headers: cookie });
+  expect(response.status).toBe(200);
+  return await response.json<AccountGitHubReply>();
+}
+
+test("an account without GitHub gets the App's install page and no installations", async () => {
+  using f = fixture();
+  const cookie = await f.signUp("workshop");
+  expect(await listed(f, cookie)).toEqual({ installUrl, installations: [] });
+});
+
+test("the account's installations list their repositories, oldest first, with where to manage them", async () => {
+  using f = fixture();
+  const { cookie, userId } = await server(f);
+  f.advance(60);
+  await bindInstallation(f.store, userId, 77, "acme");
+  app(f, {
+    [installationId]: { login: "workshop", type: "User", selection: "all", repositories: ["workshop/a", "workshop/b"],
+      total: 2 },
+    77: { login: "acme", type: "Organization", selection: "selected", repositories: ["acme/site"], total: 150 },
+  });
+  expect(await listed(f, cookie)).toEqual({ installUrl, installations: [
+    { installationId, account: "workshop", repositorySelection: "all", repositories: ["workshop/a", "workshop/b"],
+      repositoryCount: 2, manageUrl: `https://github.com/settings/installations/${installationId}`,
+      connectedAt: f.now() - 60 },
+    { installationId: 77, account: "acme", repositorySelection: "selected", repositories: ["acme/site"],
+      repositoryCount: 150, manageUrl: "https://github.com/organizations/acme/settings/installations/77",
+      connectedAt: f.now() },
+  ] });
+});
+
+test("an installation GitHub cannot be asked about is still listed with what toodo.dev keeps", async () => {
+  using f = fixture();
+  const { cookie } = await server(f);
+  const kept = { installationId, account: "workshop", repositorySelection: null, repositories: null, repositoryCount: null,
+    manageUrl: `https://github.com/settings/installations/${installationId}`, connectedAt: f.now() };
+  expect(await listed(f, cookie)).toEqual({ installUrl, installations: [kept] });
+  app(f, { [installationId]: 500 });
+  expect(await listed(f, cookie)).toEqual({ installUrl, installations: [kept] });
+  expect(installations(f)).toHaveLength(1);
+});
+
+test("an installation GitHub no longer knows is unbound and left out", async () => {
+  using f = fixture();
+  const { cookie } = await server(f);
+  app(f, { [installationId]: 404 });
+  expect(await listed(f, cookie)).toEqual({ installUrl, installations: [] });
+  expect(installations(f)).toEqual([]);
+});
+
+test("disconnecting unbinds the installation and drops its queued events; another account's answers 404", async () => {
+  using f = fixture();
+  const { cookie, userId } = await server(f);
+  await deliver(f, "pull_request", pullRequest(7));
+  await f.signUp("other");
+  const { id: otherId } = f.db.query("SELECT id FROM users WHERE id != ?").get(userId) as { readonly id: number };
+  await bindInstallation(f.store, otherId, 77, "acme");
+  await deliver(f, "pull_request", { ...pullRequest(8), installation: { id: 77 } });
+
+  const foreign = await f.request("/account/github/installations/77", { method: "DELETE", headers: cookie });
+  expect(foreign.status).toBe(404);
+  expect((await foreign.json<{ readonly error: string }>()).error).toBe("not_found");
+  const response = await f.request(`/account/github/installations/${installationId}`, { method: "DELETE", headers: cookie });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ ok: true });
+  expect(installations(f).map(row => row["installation_id"])).toEqual([77]);
+  expect(rows(f).map(row => row["installation_id"])).toEqual([77]);
+  expect((await f.request(`/account/github/installations/${installationId}`, { method: "DELETE", headers: cookie })).status)
+    .toBe(404);
+});
+
+test("a browser without a session cannot read or disconnect installations", async () => {
+  using f = fixture();
+  await server(f);
+  expect((await f.request("/account/github")).status).toBe(401);
+  expect((await f.request(`/account/github/installations/${installationId}`, { method: "DELETE" })).status).toBe(401);
+  expect(installations(f)).toHaveLength(1);
 });
 
 test("the Cron trigger expires events older than three days", async () => {

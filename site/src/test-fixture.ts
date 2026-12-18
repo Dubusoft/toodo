@@ -147,10 +147,13 @@ export function fixture() {
       ?? Promise.reject(new TypeError(`Unexpected request: ${url}`)),
     now: () => time,
   });
-  const env = { DB: binding, SERVICE_ORIGIN: origin, REMOTE_SUFFIX: "toodo.dev", ADMIN_TOKEN: admin,
+  // The App's credentials stay unset unless a test acts as the App, so the Cron trigger asks GitHub for nothing.
+  const app: { GITHUB_APP_ID?: string; GITHUB_APP_PRIVATE_KEY?: string } = {};
+  const env = Object.assign(app, { DB: binding, SERVICE_ORIGIN: origin, REMOTE_SUFFIX: "toodo.dev", ADMIN_TOKEN: admin,
     GOOGLE_CLIENT_ID: googleClient.id, GOOGLE_CLIENT_SECRET: googleClient.secret,
     APPLE_CLIENT_ID: appleClient.id, APPLE_TEAM_ID: appleClient.team, APPLE_KEY_ID: appleClient.key, APPLE_PRIVATE_KEY: applePem,
-    GITHUB_WEBHOOK_SECRET: "test-webhook-secret", GITHUB_CLIENT_ID: "github-client", GITHUB_CLIENT_SECRET: "github-secret" };
+    GITHUB_WEBHOOK_SECRET: "test-webhook-secret", GITHUB_CLIENT_ID: "github-client", GITHUB_CLIENT_SECRET: "github-secret",
+    GITHUB_APP_SLUG: "toodo-dev" });
 
   function request(path: string, options: {
     readonly method?: string; readonly input?: unknown; readonly headers?: Record<string, string>;
@@ -231,7 +234,7 @@ export function fixture() {
     return cookie;
   }
 
-  return { db, store: new Store(binding, () => time), providers, github, now: () => time,
+  return { db, store: new Store(binding, () => time), providers, github, env, now: () => time,
     scheduled: () => service.scheduled({} as ScheduledController, env),
     fetch: (request: Request) => service.fetch(request, env), advance: (seconds: number) => { time += seconds; }, request, post, page,
     form, begin, callback, grant, signIn, signUp, [Symbol.dispose]: () => db.close(),
