@@ -2,12 +2,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { LoneLane } from "@/components/lane-view";
+import { LaneView } from "@/components/lane-view";
 import { Quota, SupervisorStatusPanel } from "@/components/supervisor-status-panel";
 import { LANE_TERMINAL_TICKET_HEADER, type LaneTerminalAction, type LaneTerminalEvent } from "@/lib/api";
 import type { SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 import { setDisplayTimeZone } from "@/lib/timeline";
 import { FakeTerminal } from "@/test/fake-xterm";
+import { useSupervisorStatus } from "@/web/supervisor-status";
 
 vi.mock("@xterm/xterm", async () => ({ Terminal: (await import("@/test/fake-xterm")).FakeTerminal }));
 vi.mock("@xterm/addon-fit", async () => ({ FitAddon: (await import("@/test/fake-xterm")).FakeFitAddon }));
@@ -202,6 +203,16 @@ function serveTerminal({ watches = [], controls = [] }: { watches?: Response[]; 
   };
 }
 
+/** A lane followed live (`useSupervisorStatus`), shown alone as the Agents page's open lane is. */
+function LiveLane({ laneKey }: { laneKey: string }) {
+  const { snapshot, error } = useSupervisorStatus(true);
+  return (
+    <li data-lane-panel="lone" className="flex min-h-0 flex-1 flex-col p-4">
+      <LaneView laneKey={laneKey} snapshot={snapshot} error={error} />
+    </li>
+  );
+}
+
 describe("LaneView control of a web-manual lane", () => {
   // xterm.js loads with the first lane terminal shown; load it once here, outside any test's wait.
   beforeAll(() => Promise.all([import("@/components/lane-watch"), import("@/components/manual-terminal")]));
@@ -210,7 +221,7 @@ describe("LaneView control of a web-manual lane", () => {
     serveTerminal();
     renderLane(
       <ul>
-        <LoneLane laneKey="ap-8-1" />
+        <LiveLane laneKey="ap-8-1" />
       </ul>,
     );
     expect(await screen.findByLabelText("Recent screen of ap-8-1")).toHaveTextContent("$ npm test");
@@ -222,7 +233,7 @@ describe("LaneView control of a web-manual lane", () => {
     const lane = serveTerminal({ watches: [Response.json(WATCH)], controls: [Response.json(LEASE)] });
     const { unmount } = renderLane(
       <ul>
-        <LoneLane laneKey={MANUAL} />
+        <LiveLane laneKey={MANUAL} />
       </ul>,
     );
     fireEvent.click(await screen.findByRole("radio", { name: "Terminal (debug)" }));
@@ -276,7 +287,7 @@ describe("LaneView control of a web-manual lane", () => {
     });
     renderLane(
       <ul>
-        <LoneLane laneKey={MANUAL} />
+        <LiveLane laneKey={MANUAL} />
       </ul>,
     );
     fireEvent.click(await screen.findByRole("radio", { name: "Terminal (debug)" }));
@@ -312,7 +323,7 @@ describe("LaneView live view of a working lane", () => {
     const lane = serveTerminal({ watches: [Response.json(WATCH)] });
     const { unmount } = renderLane(
       <ul>
-        <LoneLane laneKey="ap-8-1" />
+        <LiveLane laneKey="ap-8-1" />
       </ul>,
     );
     fireEvent.click(await screen.findByRole("radio", { name: "Terminal (debug)" }));
@@ -349,7 +360,7 @@ describe("LaneView live view of a working lane", () => {
     const lane = serveTerminal({ watches: [Response.json(WATCH)] });
     const first = renderLane(
       <ul>
-        <LoneLane laneKey="ap-8-1" />
+        <LiveLane laneKey="ap-8-1" />
       </ul>,
     );
     fireEvent.click(await screen.findByRole("radio", { name: "Terminal (debug)" }));
@@ -369,7 +380,7 @@ describe("LaneView live view of a working lane", () => {
     first.unmount();
     renderLane(
       <ul>
-        <LoneLane laneKey="ap-8-1" />
+        <LiveLane laneKey="ap-8-1" />
       </ul>,
     );
     fireEvent.click(await screen.findByRole("radio", { name: "Terminal (debug)" }));

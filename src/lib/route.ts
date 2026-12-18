@@ -7,22 +7,21 @@ import { entryState } from "@/lib/close-on-back";
  * browser's back and forward buttons all return to it:
  *
  * - `?view=review`: the review page.
- * - `?view=agents`: the Agents page, who is working on what, the phone's first screen.
- * - `?view=work`: the Agents page's live screens, the live terminal of each working lane, in tabs, beside its
- *   task; `lane=<key>` names the lane shown, else the first working one shows. Both need Dori: the app moves
- *   a server without it from them to the timeline.
+ * - `?view=agents`: the Agents page, the phone's first screen: who is working on what, beside the lane picked from
+ *   them; `lane=<key>` names the lane shown, else a wide window shows one of those listed and a phone the list alone.
+ *   An old `?view=work` link, to the live screens the page took in, opens it too. It needs Dori: the app moves a
+ *   server without it from there to the timeline.
  * - `?workspace=<id>`: a workspace's task list.
  * - neither: every workspace, on the timeline or, with `view=list`, in the list, or, with
  *   `view=plan`, as the work planned per quarter or year. The timeline is the default, and
  *   `view=timeline` names it explicitly, as a phone writes it, where an empty address opens
  *   the agents page instead.
  *
- * `task=<id>` adds the task selected there, whose details are open; the review and work pages select none.
+ * `task=<id>` adds the task selected there, whose details are open; the review page selects none.
  */
 export type Route =
   | { page: "review" }
-  | { page: "agents"; task: TaskId | null }
-  | { page: "work"; lane: string | null }
+  | { page: "agents"; lane: string | null; task: TaskId | null }
   | { page: "all"; view: AllView; task: TaskId | null }
   | { page: "workspace"; workspace: WorkspaceId; task: TaskId | null };
 
@@ -40,12 +39,9 @@ export function parseRoute(search: string): Route {
   if (view === "review") {
     return { page: "review" };
   }
-  if (view === "work") {
-    return { page: "work", lane: params.get("lane") || null };
-  }
   const task = idParam(params.get("task"));
-  if (view === "agents") {
-    return { page: "agents", task };
+  if (view === "agents" || view === "work") {
+    return { page: "agents", lane: params.get("lane") || null, task };
   }
   const workspace = idParam(params.get("workspace"));
   if (workspace !== null) {
@@ -60,14 +56,14 @@ export function parseRoute(search: string): Route {
  */
 export function routeSearch(route: Route, explicitTimeline = false): string {
   const params = new URLSearchParams();
-  if (route.page === "review" || route.page === "agents" || route.page === "work") {
+  if (route.page === "review" || route.page === "agents") {
     params.set("view", route.page);
   } else if (route.page === "workspace") {
     params.set("workspace", String(route.workspace));
   } else if (route.view !== "timeline" || explicitTimeline) {
     params.set("view", route.view);
   }
-  if (route.page === "work" && route.lane !== null) {
+  if (route.page === "agents" && route.lane !== null) {
     params.set("lane", route.lane);
   }
   if ("task" in route && route.task !== null) {
@@ -105,7 +101,8 @@ export function useRoute(
 ): [Route, (next: Route, options?: NavigateOptions) => void] {
   const [route, setRoute] = useState(() => {
     if (phone && location.search === "") {
-      history.replaceState(history.state, "", `${location.pathname}${routeSearch({ page: "agents", task: null })}${location.hash}`);
+      const agents = routeSearch({ page: "agents", lane: null, task: null });
+      history.replaceState(history.state, "", `${location.pathname}${agents}${location.hash}`);
     }
     return parseRoute(location.search);
   });
@@ -131,7 +128,7 @@ export function useRoute(
     // On a phone, closing a task of every workspace that the app was opened at (a notification's
     // `?task=`) goes to the agents page in that entry's place, so back from there still leaves the app.
     const coldClose = phone && closingTask && requested.page === "all" && routeFrom === undefined;
-    const next: Route = coldClose ? { page: "agents", task: null } : requested;
+    const next: Route = coldClose ? { page: "agents", lane: null, task: null } : requested;
     const search = routeSearch(next, phone);
     // Compared with the address shown, not `route` or `location`: a second call for the same change
     // before the next render (a click beside the timeline's bars both clicks its pane and lets go

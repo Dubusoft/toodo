@@ -114,13 +114,12 @@ export const app = {
     empty: "Nothing to preview",
     hint: "Markdown supported",
   },
-  /** The Agents page, shown while Dori is connected: who is working on what, with the live screens a step away. */
+  /** The Agents page, shown while Dori is connected: who is working on what, beside the lane picked from them. */
   agents: {
     title: "Agents",
     checking: "Checking agents...",
     streamFailed: (error: string) => `Could not read what the agents are doing: ${error}`,
     list: "Agents at work",
-    open: (title: string) => `Open ${title}`,
     needsAnswer: "Needs answer",
     blocked: "Blocked",
     noReport: "No report yet",
@@ -132,18 +131,17 @@ export const app = {
     viewTimeline: "View timeline",
     recentlyFinished: "Recently finished",
     noRecent: "No recently finished lanes.",
+    /** What the room beside the list says while no lane is listed to show there. */
+    noLane: "No lane to show.",
+    noLaneHint: "The lane you pick in the list shows here, live while it works.",
     /** The phone header's button that opens what waits on an answer: tasks' reports and decisions, and threads. */
     needsAnswerButton: (count: number) => `Needs answer: ${count}`,
   },
-  /** The Agents page's live screens: the live terminal of each working lane in a tab of its own, beside the lane's task. */
+  /** An open lane beside the Agents page's list: its live terminal beside the lane's task. */
   work: {
-    title: "Live screens",
-    lanes: "Working lanes",
     hideDetails: "Hide task details",
     showDetails: "Show task details",
     noTask: "This lane works on no task.",
-    emptyTitle: "No lane is working right now.",
-    emptyHint: "Give Dori work in the chat; each lane working on it opens here with its live terminal.",
   },
   attention: {
     title: "Needs attention",
