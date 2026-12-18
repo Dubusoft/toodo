@@ -143,14 +143,16 @@ export function checkFormAnswers(
 }
 
 /** The body of a person's message that submits `answers` to `form`, in the form's order: one line per item,
- * `D1 → 2. <option>` for a choice or `D3 → "<text>"` for text, so it reads in any language. */
+ * `Q1 → 2. <option>` for a choice or `Q3 → "<text>"` for text, so it reads in any language. Items are named
+ * Q1, Q2 by their place in the form, as the form dialog names them; the item ids stay in the answers. */
 export function formSummary(form: ChatForm, answers: readonly ChatFormAnswer[]): string {
   return answers
     .map((answer) => {
-      const item = form.items.find((candidate) => candidate.id === answer.item);
+      const position = form.items.findIndex((candidate) => candidate.id === answer.item);
+      const item = form.items[position];
       const given =
         answer.choice !== null ? `${answer.choice}. ${item?.options[answer.choice - 1] ?? ""}` : `"${answer.text}"`;
-      return `${answer.item} → ${given}`;
+      return `Q${position + 1} → ${given}`;
     })
     .join("\n");
 }
