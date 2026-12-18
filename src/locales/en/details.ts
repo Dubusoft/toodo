@@ -239,6 +239,14 @@ export const details = {
       emptyClosed: "No messages.",
       unsupported: "This lane's runner cannot show conversations yet.",
       failed: (reason: string) => `Could not read the conversation: ${reason}`,
+      // Over the oldest entries shown, while the page of entries before them loads, or why it could not be loaded.
+      loadingEarlier: "Loading earlier messages...",
+      loadEarlierFailed: (reason: string) => `Earlier messages could not be loaded: ${reason}`,
+      // Over the oldest entries shown when the session holds earlier ones that the lane's runner cannot read page by
+      // page: why, and where they still are. An open lane's adds `earlierInTerminal`, beside a button to its terminal.
+      earlierUnavailable:
+        "Earlier messages cannot be loaded here: this lane's runner cannot read its session's history page by page. The full history stays in the lane's session on its machine.",
+      earlierInTerminal: "Open the lane's terminal to read it there.",
       truncated: "Truncated",
       tool: "Tool",
       toolRunning: "Running",

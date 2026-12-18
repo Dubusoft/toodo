@@ -14,9 +14,18 @@
 // and the app merges overlapping windows by it.
 // Types and constants only: the server, the host, the web app, and the supervisor in `dori/` all import this file.
 
-/** The route of lane `key`'s conversation. */
-export const laneConversationPath = (key: string, after?: number): string =>
-  `/api/supervisor/lanes/${encodeURIComponent(key)}/conversation${after === undefined ? "" : `?after=${after}`}`;
+// A session too long for omo's live read window is read from its JSONL file on the runner's host instead, and the
+// entries older than a window are read page by page from that file: a window says where in the file its oldest
+// message starts (`older`), and a read with that offset as `before` answers the entries before it, with the `older`
+// of the next page.
+
+/**
+ * The route of lane `key`'s conversation: the newest window, or with `after` the one after that version, or with
+ * `before` the page of entries before that byte offset of the session's file (LaneConversation `older`).
+ */
+export const laneConversationPath = (key: string, after?: number, before?: number): string =>
+  `/api/supervisor/lanes/${encodeURIComponent(key)}/conversation${
+    before !== undefined ? `?before=${before}` : after === undefined ? "" : `?after=${after}`}`;
 
 /** How long the runner waits for a change when the reader already has the current version. */
 export const LANE_CONVERSATION_WAIT_MS = 20_000;
@@ -99,6 +108,12 @@ export type LaneConversation = {
   readonly entries: readonly LaneConversationEntry[];
   /** Whether older entries exist than the window holds. */
   readonly more: boolean;
+  /**
+   * The byte offset in the session's JSONL file where the window's oldest message starts, while older entries exist
+   * there: a read with it as `before` answers the page of entries before it. Only a runner that announced older pages
+   * sends it, and only to a supervisor that asked (`olderPages`); a window with `more` and no `older` cannot be paged.
+   */
+  readonly older?: number;
   /** The omo session's state when it was read (`running`, `idle`, ...); `null` when omo did not say. */
   readonly state: string | null;
 };
@@ -132,7 +147,8 @@ export type LaneSessionStatus = {
   readonly goal?: "active" | "blocked" | "paused" | "done";
 };
 
-export type LaneConversationRequest = { readonly laneKey: string; readonly after?: number };
+/** A read of lane `laneKey`'s conversation; `after` and `before` (see laneConversationPath) are never both set. */
+export type LaneConversationRequest = { readonly laneKey: string; readonly after?: number; readonly before?: number };
 
 /** How many failed tool call ids a runner keeps per watched session, the newest. */
 export const LANE_CONVERSATION_FAILED_CALLS_MAX = 500;

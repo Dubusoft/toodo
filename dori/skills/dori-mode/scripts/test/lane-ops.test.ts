@@ -20,6 +20,7 @@ const recording = (answers: {
   readonly connected?: (label: string) => boolean;
   readonly conversation?: (label: string) => boolean;
   readonly stream?: (label: string) => boolean;
+  readonly older?: (label: string) => boolean;
   readonly promptAnswer?: (label: string) => boolean;
   readonly dir?: (label: string) => boolean;
 } = {}): RunnerCall & { readonly seen: Invocation[] } => {
@@ -41,6 +42,7 @@ const recording = (answers: {
     connected: (label) => answers.connected?.(label) ?? true,
     laneConversationSupported: (label) => answers.conversation?.(label) ?? true,
     laneConversationStreamSupported: (label) => answers.stream?.(label) ?? false,
+    laneConversationOlderSupported: (label) => answers.older?.(label) ?? false,
     lanePromptAnswerSupported: (label) => answers.promptAnswer?.(label) ?? true,
     laneDirSupported: (label) => answers.dir?.(label) ?? true,
   };
@@ -460,6 +462,36 @@ describe("laneOps routing", () => {
       { ...CONVERSATION, live: 7 }, { ...CONVERSATION, live: "x".repeat(LANE_CONVERSATION_TEXT_MAX + 1) },
     ]) {
       const call = recording({ queries: { "q.lane.conversation": () => value } });
+      await expect(laneOps(call, clock()).conversation(remote)).rejects.toThrow("malformed q.result q.lane.conversation");
+    }
+  });
+
+  test("conversation asks where older entries start and sends before only to a runner that announced older pages", async () => {
+    const window = { ...CONVERSATION, more: true, older: 4096 };
+    const paging = recording({ queries: { "q.lane.conversation": () => window }, stream: () => true, older: () => true });
+    expect<unknown>(await laneOps(paging, clock()).conversation(remote)).toEqual(window);
+    expect<unknown>(await laneOps(paging, clock()).conversation(remote, 8)).toEqual(window);
+    expect<unknown>(await laneOps(paging, clock()).conversation(remote, undefined, 4096)).toEqual(window);
+    expect(paging.seen.map((s) => s.body)).toEqual([
+      { key: "far", toolTitle: true, entryTime: true, thinkingTime: true, olderPages: true },
+      {
+        key: "far", after: 8, toolStatus: true, toolTitle: true, toolProgress: true, entryTime: true, thinkingTime: true,
+        sessionStatus: true, liveThought: true, olderPages: true,
+      },
+      { key: "far", before: 4096, toolTitle: true, entryTime: true, thinkingTime: true, olderPages: true },
+    ]);
+
+    const older = recording({ queries: { "q.lane.conversation": () => CONVERSATION } });
+    const refused = laneOps(older, clock()).conversation(remote, undefined, 4096);
+    await expect(refused).rejects.toBeInstanceOf(LaneOpsError);
+    await expect(refused).rejects.toMatchObject({ code: "RUNNER_CONVERSATION_UNSUPPORTED" });
+    expect(older.seen).toEqual([]);
+    // The connection changed between the check and the send.
+    const changed = recording({ queries: { "q.lane.conversation": down("box", "outdated") }, older: () => true });
+    await expect(laneOps(changed, clock()).conversation(remote, undefined, 4096)).rejects.toMatchObject({ code: "RUNNER_CONVERSATION_UNSUPPORTED" });
+
+    for (const value of [{ ...CONVERSATION, older: -1 }, { ...CONVERSATION, older: 1.5 }, { ...CONVERSATION, older: "5" }]) {
+      const call = recording({ queries: { "q.lane.conversation": () => value }, older: () => true });
       await expect(laneOps(call, clock()).conversation(remote)).rejects.toThrow("malformed q.result q.lane.conversation");
     }
   });

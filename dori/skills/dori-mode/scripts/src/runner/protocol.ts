@@ -108,6 +108,14 @@ export const LANE_CONVERSATION_STATUS_FEATURE = "lane-conversation-status-v1";
  * read holds that message. A supervisor that does not ask never gets it, which an older one refuses.
  */
 export const LANE_CONVERSATION_LIVE_THOUGHT_FEATURE = "lane-conversation-live-thought-v1";
+/**
+ * A runner that accepts `olderPages` and then gives a window the byte offset in the session's JSONL file where its
+ * oldest message starts while older entries exist there (`older`, runner/omo-read.ts), and accepts `before` and then
+ * answers the page of entries before that offset from the file; it also answers a session too long for omo's live
+ * read from the file. A supervisor that does not ask never gets `older`, which an older one refuses, and sends
+ * `before` only to a connection that announced it, as an older runner would answer the newest window instead.
+ */
+export const LANE_CONVERSATION_OLDER_FEATURE = "lane-conversation-older-v1";
 /** The runner clears published questions when the supervisor opts in through `hello.ok`. */
 export const LANE_ASKING_FEATURE = "lane-asking-v1";
 /** Only a supervisor answering with `trackActivity` receives live, unjournaled lane activity. */
@@ -129,7 +137,7 @@ export const RUNNER_FEATURES: readonly string[] = [
   LANE_ANSWER_FEATURE, LANE_CONVERSATION_FEATURE, LANE_CONVERSATION_STREAM_FEATURE, LANE_CONVERSATION_TOOL_STATUS_FEATURE,
   LANE_CONVERSATION_TOOL_TITLE_FEATURE, LANE_CONVERSATION_TOOL_PROGRESS_FEATURE, LANE_CONVERSATION_ENTRY_TIME_FEATURE,
   LANE_CONVERSATION_THINKING_TIME_FEATURE, LANE_CONVERSATION_STATUS_FEATURE, LANE_CONVERSATION_LIVE_THOUGHT_FEATURE,
-  LANE_ASKING_FEATURE, LANE_PROMPT_ANSWER_FEATURE, LANE_DIR_FEATURE, LANE_ACTIVITY_FEATURE,
+  LANE_CONVERSATION_OLDER_FEATURE, LANE_ASKING_FEATURE, LANE_PROMPT_ANSWER_FEATURE, LANE_DIR_FEATURE, LANE_ACTIVITY_FEATURE,
 ];
 /** The first protocol version with the secret frames (`secret.get`, `secret.value`, `secret.run`, `secret.run.result`). */
 export const SECRET_PROTO = 6;
@@ -822,7 +830,7 @@ const QUERY_SCHEMAS = {
   /** With LANE_CONVERSATION_FEATURE: lane `key`'s omo session conversation, read and sanitized on the runner's host. */
   "q.lane.conversation": query({ key: req("string"), after: opt("int"), toolStatus: opt("bool"), toolTitle: opt("bool"),
     toolProgress: opt("bool"), entryTime: opt("bool"), thinkingTime: opt("bool"), sessionStatus: opt("bool"),
-    liveThought: opt("bool") }),
+    liveThought: opt("bool"), before: opt("int"), olderPages: opt("bool") }),
   /** With LANE_DIR_FEATURE: folder `path` ("" for itself) of lane `key`'s working folder, on the runner's host. */
   "q.lane.dir": query({ key: req("string"), path: req("string") }),
   /** The state and log so far of the runner's tool job `job` (`tool.job`). */

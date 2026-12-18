@@ -128,9 +128,12 @@ export type LaneOps = {
    * asks for the omo session's status line (`sessionStatus`, kept only for a connection that announced
    * LANE_CONVERSATION_STATUS_FEATURE), so its answer may carry `status`, which only a live watch reads, and for
    * how long the message being written thought (`liveThought`, kept only for a connection that announced
-   * LANE_CONVERSATION_LIVE_THOUGHT_FEATURE), so its answer may carry `liveThought`.
+   * LANE_CONVERSATION_LIVE_THOUGHT_FEATURE), so its answer may carry `liveThought`. Every read of a connection that
+   * announced LANE_CONVERSATION_OLDER_FEATURE asks where older entries start (`olderPages`), so the answer may carry
+   * `older`; `before`, such an offset, reads the page of entries before it instead, sent only to such a runner (any
+   * other throws RUNNER_CONVERSATION_UNSUPPORTED) and never with `after`.
    */
-  readonly conversation: (lane: LaneRef, after?: number) => Promise<LaneConversation>;
+  readonly conversation: (lane: LaneRef, after?: number, before?: number) => Promise<LaneConversation>;
   /**
    * Folder `path` ("" for the folder itself) of the lane's working folder as its runner lists it (`q.lane.dir`); throws
    * RUNNER_DIR_UNSUPPORTED when the runner is not connected or its connection did not announce LANE_DIR_FEATURE, and
@@ -299,7 +302,8 @@ const isSessionStatus = (v: unknown): boolean => isObj(v)
 
 const QUERY_GUARDS: { readonly [T in QueryType]: (v: unknown) => boolean } = {
   "q.lane.conversation": (v) => isObj(v)
-    && onlyKeys(v, ["version", "live", "thinking", "liveThought", "status", "entries", "more", "state"])
+    && onlyKeys(v, ["version", "live", "thinking", "liveThought", "status", "entries", "more", "older", "state"])
+    && (v.older === undefined || isCount(v.older))
     && (v.thinking === undefined || isNonNegative(v.thinking)) && (v.liveThought === undefined || isNonNegative(v.liveThought))
     && (v.status === undefined || isSessionStatus(v.status))
     && listOf(v.entries, isConversationEntry) && v.entries.length <= LANE_CONVERSATION_MAX_ENTRIES && isBool(v.more)
@@ -441,7 +445,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
         throw e;
       }
     },
-    conversation: async (lane, after) => {
+    conversation: async (lane, after, before) => {
       const label = runnerOf(lane);
       let supported: boolean;
       try { supported = (await call.laneConversationSupported?.(label)) ?? false; } catch { supported = false; }
@@ -449,15 +453,23 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
         const why = call.connected(label) ? "the runner does not announce lane-conversation-v1" : "the runner is not connected";
         throw new LaneOpsError("RUNNER_CONVERSATION_UNSUPPORTED", label, why);
       }
+      let older: boolean;
+      try { older = (await call.laneConversationOlderSupported?.(label)) ?? false; } catch { older = false; }
+      if (before !== undefined && !older) {
+        throw new LaneOpsError("RUNNER_CONVERSATION_UNSUPPORTED", label, "the runner does not announce lane-conversation-older-v1");
+      }
       let stream = false;
-      if (after !== undefined) {
+      if (after !== undefined && before === undefined) {
         try { stream = (await call.laneConversationStreamSupported?.(label)) ?? false; } catch { stream = false; }
       }
+      const pages = older ? { olderPages: true } : {};
       try {
-        return await query(label, "q.lane.conversation", stream
-          ? { key: lane.key, after, toolStatus: true, toolTitle: true, toolProgress: true, entryTime: true, thinkingTime: true, sessionStatus: true,
-            liveThought: true }
-          : { key: lane.key, toolTitle: true, entryTime: true, thinkingTime: true });
+        return await query(label, "q.lane.conversation", before !== undefined
+          ? { key: lane.key, before, toolTitle: true, entryTime: true, thinkingTime: true, olderPages: true }
+          : stream
+            ? { key: lane.key, after, toolStatus: true, toolTitle: true, toolProgress: true, entryTime: true, thinkingTime: true, sessionStatus: true,
+              liveThought: true, ...pages }
+            : { key: lane.key, toolTitle: true, entryTime: true, thinkingTime: true, ...pages });
       } catch (e) {
         // The connection changed between the check and the send (call.ts refuses the query as outdated then).
         if (e instanceof LaneOpsError && e.code === "RUNNER_OUTDATED") throw new LaneOpsError("RUNNER_CONVERSATION_UNSUPPORTED", label, e.detail);

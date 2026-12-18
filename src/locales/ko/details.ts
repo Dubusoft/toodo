@@ -235,6 +235,11 @@ export const details: Partial<Messages["details"]> = {
       emptyClosed: "메시지가 없습니다.",
       unsupported: "이 레인의 러너는 아직 대화를 보여 줄 수 없습니다.",
       failed: (reason) => `대화를 읽지 못했습니다: ${reason}`,
+      loadingEarlier: "이전 메시지를 불러오는 중...",
+      loadEarlierFailed: (reason) => `이전 메시지를 불러오지 못했습니다: ${reason}`,
+      earlierUnavailable:
+        "이전 메시지는 여기서 불러올 수 없습니다: 이 레인의 러너는 세션 기록을 페이지 단위로 읽을 수 없습니다. 전체 기록은 레인 컴퓨터의 세션에 그대로 남아 있습니다.",
+      earlierInTerminal: "레인의 터미널을 열어 그곳에서 읽어 보세요.",
       truncated: "일부만 표시됨",
       tool: "도구",
       toolRunning: "실행 중",

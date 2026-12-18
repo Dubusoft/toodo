@@ -10,6 +10,7 @@ import {
 import type { Ran, RunOptions } from "../src/run.ts";
 import {
   CONVERSATION_MAX_BYTES, OMO_READ_MAX_BYTES, OMO_READ_TIMEOUT_MS, type OmoItem, omoThreadRead, readSessionTail, sanitizeConversation,
+  sessionWindow,
 } from "../src/runner/omo-read.ts";
 import { isLaneLaunchPrompt, laneLaunchPrompt } from "../src/runner/lane-launch.ts";
 import { MAX_FRAME_BYTES } from "../src/runner/protocol.ts";
@@ -57,11 +58,13 @@ const bookkeeping = JSON.stringify({ type: "custom", customType: "work-custody",
 /** A session file's `line` as omo writes it, with the time it recorded the line. */
 const stamped = (line: string, timestamp: string): string => JSON.stringify({ ...JSON.parse(line), timestamp });
 const file = (...lines: string[]): string => `${lines.join("\n")}\n`;
+/** A session file read from its start: `text` as a SessionSlice at offset 0. */
+const whole = (text: string) => ({ text, from: 0 });
 /** Reads `items` with the session file `transcript` (or a failing read), asking for entry times when `times`. */
 const readWith = (items: readonly OmoItem[], transcript: string | undefined | Error, times = false) =>
   omoThreadRead(fakeOmo(ok(items)).run, {
     session: SESSION, cwd: "/repo", ...(times ? { times: true } : {}),
-    transcript: async () => { if (transcript instanceof Error) throw transcript; return transcript; },
+    transcript: async () => { if (transcript instanceof Error) throw transcript; return transcript === undefined ? undefined : whole(transcript); },
   });
 const said = (r: ReturnType<typeof sanitizeConversation>) => r.entries.map((e) =>
   e.kind === "tool" ? `tool:${e.name}` : e.kind === "thinking" ? `thinking:${e.ms}` : `${e.kind}:${e.text}`);
@@ -335,11 +338,107 @@ test("a session file's tail is read by the session id in its directory, and a mi
     await writeFile(join(dir, `2026-12-18T00-07-50-438Z_${SESSION}.jsonl.claude-sdk-oauth-binding.json`), "{}");
     expect(await readSessionTail(dir, SESSION)).toBeUndefined();
     await writeFile(join(dir, `2026-12-18T00-07-50-438Z_${SESSION}.jsonl`), file(delivery("x")));
-    expect(await readSessionTail(dir, SESSION)).toBe(file(delivery("x")));
+    expect(await readSessionTail(dir, SESSION)).toEqual(whole(file(delivery("x"))));
     expect(await readSessionTail(join(dir, "missing"), SESSION)).toBeUndefined();
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("a session omo refuses as too large is read from its file: the newest window with its deliveries and times", async () => {
+  const bash = { ...call("bash", "call-bash"), runtimeItemKey: "rk-1" };
+  const lines = [
+    bookkeeping, stamped(fileLine(user("first")), "2026-12-18T01:00:00.000Z"),
+    stamped(fileLine(assistant(text("a1"), bash)), "2026-12-18T01:00:01.000Z"), fileLine(tool("out1")),
+    stamped(delivery("From a / b\nowner says"), "2026-12-18T01:00:02.000Z"), fileLine(assistant(text("a2"))),
+  ];
+  const read = (asked: object) => {
+    const omo = fakeOmo(omoError("message_too_large"));
+    return { omo, answer: omoThreadRead(omo.run, { session: SESSION, cwd: "/repo", transcript: async () => whole(file(...lines)), ...asked }) };
+  };
+  const { omo, answer } = read({ times: true, older: true });
+  const window = await answer;
+  expect(omo.calls.map((c) => c.argv)).toEqual([readArgv(false)]);
+  expect(said(window)).toEqual(["user:first", "assistant:a1", "tool:bash", "user:owner says", "assistant:a2"]);
+  expect(window).toMatchObject({ more: false, state: null });
+  expect(window).not.toHaveProperty("older");
+  expect(window.entries[2]).toMatchObject({ kind: "tool", output: "out1", at: Date.parse("2026-12-18T01:00:01.000Z") });
+  expect(window.entries.map((e) => e.at)).toEqual([
+    Date.parse("2026-12-18T01:00:00.000Z"), Date.parse("2026-12-18T01:00:01.000Z"), Date.parse("2026-12-18T01:00:01.000Z"),
+    Date.parse("2026-12-18T01:00:02.000Z"), undefined,
+  ]);
+  expect(JSON.stringify(window)).not.toContain(SECRET_ARGUMENT);
+  // The file's bookkeeping properties do not change an entry's id (another value of the same length keeps the offsets).
+  const plain = sessionWindow(whole(file(...lines.map((l) => l.replace('"runtimeItemKey":"rk-1"', '"runtimeItemKey":"rk-2"')))), { cwd: "/repo" });
+  expect(plain.entries.map((e) => e.id)).toEqual(window.entries.map((e) => e.id));
+  expect(JSON.stringify(await read({}).answer)).not.toContain('"at"');
+
+  // Without the file the refusal stands, and other errors never read it.
+  const unread = fakeOmo(omoError("message_too_large"));
+  await expect(omoThreadRead(unread.run, { session: SESSION, cwd: "/repo", transcript: async () => undefined }))
+    .rejects.toThrow("omo message_too_large");
+  let asked = false;
+  const down = fakeOmo(omoError("host_unavailable"));
+  await expect(omoThreadRead(down.run, { session: SESSION, cwd: "/repo", transcript: async () => { asked = true; return whole(""); } }))
+    .rejects.toThrow("omo host_unavailable");
+  expect(asked).toBe(false);
+});
+
+test("a window says where its oldest message starts, and the page before that offset holds the older entries whole", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "omo-read-"));
+  try {
+    // 49 identical messages, one assistant message with a tool call and its result, then 199 more identical messages:
+    // the newest 200 entries would split the assistant message from its tool call, so the window ends after it.
+    const lines = [
+      bookkeeping, ...Array.from({ length: 49 }, () => fileLine(user("same"))), fileLine(assistant(text("plan"), call("bash"))),
+      fileLine(tool("out")), ...Array.from({ length: 199 }, () => fileLine(user("same"))),
+    ];
+    const offsetOf = (index: number) => lines.slice(0, index).reduce((sum, line) => sum + Buffer.byteLength(line) + 1, 0);
+    await writeFile(join(dir, `2026-12-18T00-07-50-438Z_${SESSION}.jsonl`), file(...lines));
+
+    const tail = await readSessionTail(dir, SESSION);
+    expect(tail).toEqual(whole(file(...lines)));
+    const window = sessionWindow(tail!, { cwd: "/repo", older: true });
+    expect(window.entries).toHaveLength(199);
+    expect(window).toMatchObject({ more: true, older: offsetOf(52), state: null });
+    expect(sessionWindow(tail!, { cwd: "/repo" })).not.toHaveProperty("older");
+
+    const slice = await readSessionTail(dir, SESSION, window.older);
+    expect(slice).toEqual(whole(file(...lines.slice(0, 52))));
+    const page = sessionWindow(slice!, { cwd: "/repo", older: true });
+    expect(said(page)).toEqual([...Array.from({ length: 49 }, () => "user:same"), "assistant:plan", "tool:bash"]);
+    expect(page.entries[50]).toMatchObject({ kind: "tool", output: "out" });
+    expect(page).toEqual({ entries: page.entries, more: false, state: null });
+
+    // Every id is distinct across the pages, and the same line keeps its id in another read.
+    const ids = [...window.entries, ...page.entries].map((e) => e.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(sessionWindow((await readSessionTail(dir, SESSION, window.older))!, { cwd: "/repo" }).entries.map((e) => e.id))
+      .toEqual(page.entries.map((e) => e.id));
+    // A slice that starts after the file's start has older lines before it.
+    expect(sessionWindow({ text: file(fileLine(user("late"))), from: 4096 }, { cwd: "/repo", older: true }))
+      .toMatchObject({ more: true, older: 4096 });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("an omo window placed in the session file says where its oldest message starts, only when asked and older ones exist", async () => {
+  const items = [user("brief"), assistant(text("on it"))];
+  const older = fileLine(user("earlier"));
+  const placed = file(older, delivery("From a / b\nfirst"), fileLine(items[0]!), fileLine(items[1]!));
+  const at = (transcript: string, asked: boolean) => omoThreadRead(fakeOmo(ok(items)).run, {
+    session: SESSION, cwd: "/repo", transcript: async () => whole(transcript), ...(asked ? { older: true } : {}),
+  });
+  const offset = Buffer.byteLength(older) + 1 + Buffer.byteLength(delivery("From a / b\nfirst")) + 1;
+  expect((await at(placed, true)).older).toBe(offset);
+  // omo called its window whole, but the file holds older entries: the window says there are more.
+  expect((await at(placed, true)).more).toBe(true);
+  expect(await at(placed, false)).not.toHaveProperty("older");
+  // Nothing but the launch prompt and bookkeeping before it, or a window the file does not hold: no older.
+  const launch = fileLine(user(laneLaunchPrompt("ulw", "/tmp/briefs/lane-a.md", "lane-a")));
+  expect(await at(file(bookkeeping, launch, fileLine(items[0]!), fileLine(items[1]!)), true)).not.toHaveProperty("older");
+  expect(await at(file(older, fileLine(user("other"))), true)).not.toHaveProperty("older");
 });
 
 test("an omo error, a timeout, a failed exit, unparsable output or a missing binary rejects with why, retrying only scope errors", async () => {
@@ -435,16 +534,16 @@ test("q.lane.conversation reads the lane's own omo session in its cwd, and says 
   const sessionReads: [string, string][] = [];
   const readSession = async (dir: string, session: string) => {
     sessionReads.push([dir, session]);
-    return file(fileLine(items[0]!), delivery("From unclassified / toodo\nhow is it going"), fileLine(items[1]!));
+    return whole(file(fileLine(items[0]!), delivery("From unclassified / toodo\nhow is it going"), fileLine(items[1]!)));
   };
   const delivered = await queryLaneConversation({ ...deps, readSession }, { key: "lane-a" });
   expect(said(delivered)).toEqual(["user:brief", "user:how is it going", "assistant:on it"]);
   expect(sessionReads).toEqual([["/nonexistent-sessions/--repo--", SESSION]]);
 
   // Only one that asks for entry times gets them.
-  const timedSession = async () => file(
+  const timedSession = async () => whole(file(
     stamped(fileLine(items[0]!), "2026-12-18T01:00:00.000Z"), stamped(fileLine(items[1]!), "2026-12-18T01:00:07.000Z"),
-  );
+  ));
   const timed = await queryLaneConversation({ ...deps, readSession: timedSession }, { key: "lane-a", entryTime: true });
   expect(timed.entries.map((e) => e.at)).toEqual([Date.parse("2026-12-18T01:00:00.000Z"), Date.parse("2026-12-18T01:00:07.000Z")]);
   const untimed = await queryLaneConversation({ ...deps, readSession: timedSession }, { key: "lane-a" });
@@ -513,6 +612,42 @@ test("q.lane.conversation reads the lane's own omo session in its cwd, and says 
   for (const key of ["live", "liveThought", "thinking"]) expect(holding).not.toHaveProperty(key);
   expect(settled).toEqual([[SESSION, 3]]);
   expect(JSON.stringify([missing, holding])).not.toContain(SECRET_THINKING);
+});
+
+test("q.lane.conversation with before answers the page before that offset from the session's file at once", async () => {
+  const world = newHcWorld();
+  world.panes = [{ pane_id: "hc:t1", agent: "omo", agent_status: "idle" }];
+  const omoCalls: string[][] = [];
+  const run = async (argv: readonly string[]): Promise<Ran> => {
+    if (argv[0] === "ps" && argv[1] === "-A") return { code: 0, out: `  100     1 -zsh\n  200   100 omo --session ${SESSION} --model m1`, err: "" };
+    if (argv[0] === "omo") { omoCalls.push([...argv]); return ok([user("newest")]); }
+    return hcAnswer(world, argv) ?? { code: 0, out: "", err: "" };
+  };
+  const sessionReads: unknown[][] = [];
+  const readSession = async (dir: string, session: string, before?: number) => {
+    sessionReads.push([dir, session, before]);
+    return { text: file(stamped(fileLine(user("older")), "2026-12-18T01:00:00.000Z"), fileLine(assistant(text("reply")))), from: 100 };
+  };
+  const unwatched = { wait: () => { throw new Error("a page must not watch"); } };
+  const deps = { run, lane: () => ({ pane: "hc:t1", cwd: "/repo" }), sessionsDir: "/nonexistent-sessions", omoWatch: unwatched, readSession };
+  const page = await queryLaneConversation(deps, { key: "lane-a", before: 500, olderPages: true, entryTime: true });
+  expect(page).toEqual({
+    entries: [
+      { kind: "user", id: expect.any(String), text: "older", at: Date.parse("2026-12-18T01:00:00.000Z") },
+      { kind: "assistant", id: expect.any(String), text: "reply" },
+    ],
+    more: true, older: 100, state: null,
+  });
+  expect(sessionReads).toEqual([["/nonexistent-sessions/--repo--", SESSION, 500]]);
+  expect(omoCalls).toEqual([]);
+  expect(await queryLaneConversation(deps, { key: "lane-a", before: 500 })).not.toHaveProperty("older");
+
+  await expect(queryLaneConversation(deps, { key: "lane-a", before: 500, after: 2 })).rejects.toThrow("RUNNER_LANE_CONVERSATION_INVALID");
+  await expect(queryLaneConversation(deps, { key: "lane-a", before: -1 })).rejects.toThrow("RUNNER_LANE_CONVERSATION_INVALID");
+  const unreadable = { ...deps, readSession: async () => undefined };
+  await expect(queryLaneConversation(unreadable, { key: "lane-a", before: 500 }))
+    .rejects.toThrow("RUNNER_LANE_CONVERSATION lane-a has no session file to read older entries from");
+  expect(omoCalls).toEqual([]);
 });
 
 test("q.lane.conversation reads a closed lane's newest non-empty session file at once, in its cwd or else at home", async () => {

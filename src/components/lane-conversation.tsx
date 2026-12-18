@@ -42,6 +42,7 @@ import {
   ChatMessageMetadata,
 } from "@astryxdesign/core/Chat";
 import { InternationalizationProvider } from "@astryxdesign/core/i18n";
+import { Spinner } from "@astryxdesign/core/Spinner";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { type SearchableItem, TypeaheadItem } from "@astryxdesign/core/Typeahead";
@@ -106,6 +107,7 @@ const NEAR_END_PX = 40;
  * holds goes where the session has it: right after the nearest entry before it in `next` that is shown, so that a
  * message delivered between two entries already shown shows between them; one that starts `next`, with no shown entry
  * before it, goes before the first shown entry of `next`. When `next` shares no entry with `shown`, they are appended.
+ * A page of the entries before those shown takes them the same way, as its `next`, so that they follow it.
  */
 function mergeEntries(
   shown: readonly LaneConversationEntry[],
@@ -1724,6 +1726,11 @@ type OpenLane = {
  * stays there whatever changes its height or its view's: new entries, that line, a running call's output as it grows,
  * a call that folds, or a view that shrinks. Scrolled up, it stays where it is: running calls are the last entries, so
  * a call that folds sits below what shows, unless the view is so near the end that it ends where the entries now do.
+ * The entries before the first window read load a page at a time once the owner scrolls near their start, and at once
+ * while they do not fill the view, which cannot be scrolled then: a window or page says where in the session's file
+ * the entries before it end (`older`), the page read with that offset shows before them, and what shows stays in
+ * place. A window that holds more than it shows but gives no such offset says over its entries why the earlier ones
+ * cannot be loaded here, and on an open lane offers its terminal instead.
  * A runner that cannot read conversations, or a read that failed, says so in place of the entries, or under the
  * entries already shown. The lane's to-do list, as its agent last showed it, stays pinned under them (`LaneTodos`).
  * With nothing in it, an open lane's conversation says what the lane does, as far as its status is known: that it
@@ -1798,14 +1805,28 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
   const liveThought = closed || read.isError || thinking !== undefined ? undefined : latest?.liveThought;
   // The session's status line as the newest read gave it, on the same terms.
   const status = closed || read.isError ? undefined : latest?.status;
-  const [shown, setShown] = useState<{ from: ConversationWindow | null; entries: readonly LaneConversationEntry[] }>({
-    from: null,
-    entries: [],
-  });
+  // The entries shown: every window read merged in, and every page of the entries before them. `more` and `older` say
+  // what the session holds before them (`LaneConversation`), as the first window read said, then as each page did;
+  // `pages` counts the pages put in.
+  const [shown, setShown] = useState<{
+    from: ConversationWindow | null;
+    entries: readonly LaneConversationEntry[];
+    more: boolean;
+    older: number | undefined;
+    pages: number;
+  }>({ from: null, entries: [], more: false, older: undefined, pages: 0 });
   if (latest !== null && latest !== shown.from) {
-    setShown({ from: latest, entries: mergeEntries(shown.entries, latest.entries) });
+    setShown({
+      ...shown,
+      from: latest,
+      entries: mergeEntries(shown.entries, latest.entries),
+      // A newer window holds entries after those shown, never before them.
+      ...(shown.from === null ? { more: latest.more, older: latest.older } : {}),
+    });
   }
   const { entries } = shown;
+  // Whether the session holds entries before those shown: as a window or page says, or by the offset of them it gives.
+  const hasEarlier = shown.more || shown.older !== undefined;
   const [sent, setSent] = useState<readonly Sent[]>([]);
   const arrived = (message: Sent) =>
     entries.some((entry) => !message.seen.has(entry.id) && isCopyOf(entry, message.text));
@@ -1863,8 +1884,10 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
   // A new object each render would renew the i18n context, and every message under it would render again.
   const i18nOverrides = useMemo(() => ({ [locale]: m.chat.astryx }), [locale, m]);
 
+  // A window with no entries of its own but earlier ones shows them loading, or why they cannot load here.
   const listed =
-    items.length > 0 || sent.length > 0 || live !== undefined || thinking !== undefined || liveThought !== undefined;
+    hasEarlier || items.length > 0 || sent.length > 0 || live !== undefined || thinking !== undefined ||
+    liveThought !== undefined;
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
@@ -1911,6 +1934,79 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
     observer.observe(oldestRow);
     return () => observer.disconnect();
   }, [watching, oldest]);
+  // The read of the page of entries before those shown: `null` while none runs, else under way (`error` null) or
+  // failed and why, which waits for its retry.
+  const [earlier, setEarlier] = useState<{ error: Error | null } | null>(null);
+  // The start of the entries can come into view again before a read's state shows: one read at a time.
+  const readingEarlier = useRef(false);
+  // How far the end of the entries was below the top of the view as a page came: once the page shows, the view is put
+  // back as far from the end, as for the thread's earlier messages (`useLoadEarlier`), so that what showed stays put.
+  const earlierFromEnd = useRef<number | null>(null);
+  const readEarlier = async () => {
+    const before = shown.older;
+    if (before === undefined || readingEarlier.current) return;
+    readingEarlier.current = true;
+    setEarlier({ error: null });
+    try {
+      const reply = await readLaneConversation(laneKey, { before });
+      if (!reply.ok) {
+        setEarlier({ error: new Error(reply.error) });
+        return;
+      }
+      const page = reply.conversation;
+      const element = scroller.current;
+      if (element !== null) earlierFromEnd.current = element.scrollHeight - element.scrollTop;
+      setShown((current) => ({
+        ...current,
+        entries: mergeEntries(page.entries, current.entries),
+        more: page.more,
+        // An offset that leads no further back ends the paging, so that no page is read over and over.
+        older: page.older !== undefined && page.older < before ? page.older : undefined,
+        pages: current.pages + 1,
+      }));
+      // Older than any text sent from here, the page holds no copy of one (`isCopyOf`).
+      const ids = page.entries.map((entry) => entry.id);
+      setSent((current) => current.map((message) => ({ ...message, seen: new Set([...message.seen, ...ids]) })));
+      setEarlier(null);
+    } catch (error) {
+      setEarlier({ error: error instanceof Error ? error : new Error(String(error)) });
+    } finally {
+      readingEarlier.current = false;
+    }
+  };
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (element === null || earlierFromEnd.current === null) return;
+    element.scrollTop = element.scrollHeight - earlierFromEnd.current;
+    earlierFromEnd.current = null;
+  }, [shown.pages]);
+  const earlierStart = useRef<HTMLDivElement>(null);
+  // Whether the start of the entries is watched: while the session holds earlier entries a page of which can be read,
+  // and no read of one runs or waits for its retry.
+  const pageable = shown.older !== undefined && earlier === null;
+  // While the entries do not fill the view, which cannot be scrolled up to their start then, the page before them loads
+  // at once, and the next one after it, until they fill it or nothing earlier is left; a view with no height, such as
+  // a hidden one, loads none. Else the page loads once their start comes within `earlierPrefetchMargin` of the top of
+  // the view, before the reader reaches it, as the thread's earlier messages do. Either way the entries are looked at
+  // again after each page, so that a start still within reach loads the page before it too.
+  useEffect(() => {
+    const view = scroller.current;
+    if (!pageable || view === null) return;
+    if (view.clientHeight > 0 && view.scrollHeight <= view.clientHeight) {
+      void readEarlier();
+      return;
+    }
+    const start = earlierStart.current;
+    if (start === null) return;
+    const observer = new IntersectionObserver(
+      (seen) => {
+        if (seen.some((entry) => entry.isIntersecting)) void readEarlier();
+      },
+      { root: view, rootMargin: earlierPrefetchMargin },
+    );
+    observer.observe(start);
+    return () => observer.disconnect();
+  }, [pageable, shown.older, listed]);
   const showSent = (message: Pick<Sent, "text" | "unconfirmed">) => {
     // It follows to the text the owner sent, as the chat does, and reads the lane's copy of it at once.
     atEnd.current = true;
@@ -1990,6 +2086,51 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
         {listed ? (
           // The entries start at the bottom, as in a chat, until they fill the view.
           <div ref={content} className="mt-auto">
+            {hasEarlier && (
+              // As tall as the loading line, so the line comes and goes without moving the entries below it.
+              <div className="flex min-h-6 flex-col items-center justify-center pb-2">
+                {pageable && <div ref={earlierStart} aria-hidden className="h-px self-stretch" />}
+                {earlier === null ? (
+                  shown.older === undefined && (
+                    <div className="flex max-w-sm flex-col items-center gap-2">
+                      <p className="text-center text-xs text-muted-foreground break-words-keep">
+                        {t.earlierUnavailable}
+                        {lane !== null && ` ${t.earlierInTerminal}`}
+                      </p>
+                      {lane !== null && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          className="max-md:min-h-11"
+                          label={t.openTerminal}
+                          icon={<SquareTerminal />}
+                          onClick={lane.onShowTerminal}
+                        />
+                      )}
+                    </div>
+                  )
+                ) : earlier.error === null ? (
+                  <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <Spinner size="sm" aria-hidden className="shrink-0" />
+                    {t.loadingEarlier}
+                  </p>
+                ) : (
+                  // A closed lane's conversation only looks back: that a page of it could not be read is no alarm.
+                  <div role={closed ? "status" : "alert"} className="flex flex-wrap items-center justify-center gap-2">
+                    <p className={cn("text-center text-xs break-words-keep", closed ? "text-muted-foreground" : "text-destructive")}>
+                      {t.loadEarlierFailed(errorMessage(earlier.error, m))}
+                    </p>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="max-md:min-h-11"
+                      label={m.common.retry}
+                      onClick={() => void readEarlier()}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
             {/* The thread's messages take the chat's words for the parts Astryx draws, as in the chat. */}
             <InternationalizationProvider locale={locale} overrides={i18nOverrides}>
               <ChatMessageList density="compact">

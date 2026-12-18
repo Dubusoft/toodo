@@ -106,13 +106,17 @@ async function laneRequest<Reply>(
  * Reads lane `key`'s conversation. The core answers with a `LaneConversationReply` whatever its status (a lane it does
  * not know is a 404, a runner that cannot read it a 503), so such a refusal is the reply too. `after`, the version of
  * the last window read, lets the runner hold the answer until the conversation changes; `signal` aborts such a held
- * read.
+ * read. `before`, the `older` offset of the oldest entries shown, reads the page of entries before them instead.
  */
 export function readLaneConversation(
   key: string,
-  options: { readonly after?: number; readonly signal?: AbortSignal } = {},
+  options: { readonly after?: number; readonly before?: number; readonly signal?: AbortSignal } = {},
 ): Promise<LaneConversationReply> {
-  return laneRequest(laneConversationPath(key, options.after), { signal: options.signal }, isConversationReply);
+  return laneRequest(
+    laneConversationPath(key, options.after, options.before),
+    { signal: options.signal },
+    isConversationReply,
+  );
 }
 
 /**

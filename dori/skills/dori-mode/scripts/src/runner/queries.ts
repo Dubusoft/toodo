@@ -22,7 +22,7 @@ import { findSessionFile, procTable, resolveSession, sessionDirOf } from "../ses
 import { checkDone, type SignalIo } from "../signals.ts";
 import { gitTools, toolVersions } from "../tool-versions.ts";
 import { gitFacts } from "./lane-git.ts";
-import { omoThreadRead, readSessionTail } from "./omo-read.ts";
+import { omoThreadRead, readSessionTail, sessionWindow } from "./omo-read.ts";
 import type { OmoWatch } from "./omo-watch.ts";
 import { checkQuery, type RunnerPolicy } from "./policy.ts";
 import type {
@@ -69,7 +69,10 @@ export type QueryDeps = {
   readonly signalIo?: Omit<SignalIo, "cwd">;
   /** The agent session directory a `session` inspection reads when the query names none. */
   readonly sessionsDir?: string;
-  /** Reads the tail of a session's JSONL file for `q.lane.conversation` (default omo-read.ts `readSessionTail`). */
+  /**
+   * Reads the tail of a session's JSONL file, or the part before a byte offset, for `q.lane.conversation` (default
+   * omo-read.ts `readSessionTail`).
+   */
   readonly readSession?: typeof readSessionTail;
   /** The guard thresholds runner-config.json sets (policy.ts `guard`), reported by `q.machine.observe`. */
   readonly guard?: RunnerPolicy["guard"];
@@ -200,14 +203,19 @@ export const SESSION_RESOLUTION_TIMEOUT_MS = 5_000;
  * no omo running in its pane) is read from its session file on disk (session-id.ts `findSessionFile`): in the sessions
  * directory, else in the `sessions-archive` beside it that the cleanup sweep moves old sessions to (cleanup.ts). omo
  * reads it in the lane's cwd when that still exists and else in the home directory, and the answer comes at once: a
- * closed session never changes, so there is nothing to wait on. A bad key, a closed lane without a session file, or a
- * failed read throws an error saying so.
+ * closed session never changes, so there is nothing to wait on. With `olderPages` the window says where its oldest
+ * message starts in the session's file (`older`). A `before` read answers at once the page of entries before that byte
+ * offset, read from the session's file alone (omo-read.ts `sessionWindow`), with no omo read and no wait. A bad key, a
+ * `before` with `after` or below 0, a closed lane without a session file, or a failed read throws an error saying so.
  */
 export const queryLaneConversation = async (
   deps: Pick<QueryDeps, "run" | "lane" | "sessionsDir" | "omoWatch" | "exists" | "readSession">,
   body: Body<"q.lane.conversation">,
 ): Promise<QueryResults["q.lane.conversation"]> => {
   if (!LANE_KEY.test(body.key)) throw new Error(`RUNNER_LANE_KEY_INVALID ${JSON.stringify(body.key)}`);
+  if (body.before !== undefined && (body.after !== undefined || body.before < 0)) {
+    throw new Error(`RUNNER_LANE_CONVERSATION_INVALID ${body.key} takes a before of at least 0 and no after with it`);
+  }
   const record = deps.lane(body.key);
   const cwd = record?.cwd ?? "";
   const sessionsDir = deps.sessionsDir ?? defaultSessionsDir();
@@ -219,6 +227,13 @@ export const queryLaneConversation = async (
   const times = body.entryTime === true ? { times: true } : {};
   // Assistant messages give how long they thought only to one that asks (`thinkingTime`), closed lanes included.
   const thinking = body.thinkingTime === true ? { thinking: true } : {};
+  const older = body.olderPages === true ? { older: true } : {};
+  /** The page before `before` of the session `session` whose file is in `dir`. */
+  const page = async (dir: string, session: string, before: number) => {
+    const slice = await readSession(dir, session, before);
+    if (slice === undefined) throw new Error(`RUNNER_LANE_CONVERSATION ${body.key} has no session file to read older entries from`);
+    return sessionWindow(slice, { cwd, ...titles, ...times, ...thinking, ...older });
+  };
   if (!hit?.id) {
     const lane = { key: body.key, ...(cwd ? { cwd } : {}) };
     const closed = findSessionFile(sessionsDir, lane) ?? findSessionFile(join(dirname(sessionsDir), "sessions-archive"), lane);
@@ -226,9 +241,11 @@ export const queryLaneConversation = async (
       throw new Error(`RUNNER_LANE_CONVERSATION ${body.key} ${
         !record ? "is not a lane this runner holds" : !record.pane ? "has no pane" : "runs no omo session in its pane"}`);
     }
+    if (body.before !== undefined) return page(dirname(closed.file), closed.id, body.before);
     const runCwd = cwd !== "" && (deps.exists ?? existsSync)(cwd) ? cwd : homedir();
     return omoThreadRead(deps.run, {
-      session: closed.id, cwd, runCwd, ...titles, ...times, ...thinking, transcript: () => readSession(dirname(closed.file), closed.id),
+      session: closed.id, cwd, runCwd, ...titles, ...times, ...thinking, ...older,
+      transcript: () => readSession(dirname(closed.file), closed.id),
     });
   }
   // Only a supervisor that streams sends `after`, and only it accepts `version` and `live` in the answer: an older
@@ -239,12 +256,13 @@ export const queryLaneConversation = async (
   // thinking now, which only the watch knows, goes to one that asks (`thinkingTime`) as well, and so does the session's
   // status line, which only the watch reads (`sessionStatus`), and how long the message being written thought, to
   // one that asks for both thinking times and that (`liveThought`).
+  if (body.before !== undefined) return page(sessionDirOf(hit, sessionsDir, cwd), hit.id, body.before);
   const hold = body.after === 0 ? [LANE_CONVERSATION_FIRST_READ_HOLD_MS] : [];
   const snapshot = body.after === undefined ? undefined : await deps.omoWatch?.wait(hit.id, body.after, ...hold).catch(() => undefined);
   const failed = body.toolStatus === true ? snapshot?.failed : undefined;
   const progress = body.toolProgress === true ? snapshot?.progress : undefined;
   const conversation = await omoThreadRead(deps.run, {
-    session: hit.id, cwd, ...(failed ? { failed } : {}), ...titles, ...times, ...thinking, ...(progress ? { progress } : {}),
+    session: hit.id, cwd, ...(failed ? { failed } : {}), ...titles, ...times, ...thinking, ...older, ...(progress ? { progress } : {}),
     transcript: () => readSession(sessionDirOf(hit, sessionsDir, cwd), hit.id),
   });
   if (!snapshot) return conversation;
