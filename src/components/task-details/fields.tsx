@@ -21,6 +21,7 @@ import { type TaskContext, DueDate, DetailField, LinkedTask, TaskLabels, useServ
 import { PullRequestLink } from "@/components/pull-request-link";
 import { openUrl } from "@/web/opener";
 import { useDoriConnected } from "@/components/dori-config-panel";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 
 /** What a status change with a reason did, e.g. `Started` or `Paused`. */
 function eventLabel(event: TaskEvent, m: Messages): string {
@@ -63,7 +64,7 @@ function TaskReasons({ id, events }: { id: number; events: TaskEvent[] }) {
         >
           <When className="shrink-0 text-muted-foreground" at={event.at} />
           <span className="shrink-0 font-medium">{eventLabel(event, m)}</span>
-          <span className="min-w-0 whitespace-pre-line break-words-keep max-md:basis-full">{serverText(event.reason ?? "", m, locale)}</span>
+          <span className="min-w-0 whitespace-pre-line break-words-keep max-md:basis-full">{breakAtHyphens(serverText(event.reason ?? "", m, locale))}</span>
         </li>
       ))}
     </ol>

@@ -5,6 +5,7 @@ import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { TextArea } from "@astryxdesign/core/TextArea";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button, IconButton } from "@/components/button";
 import { DiscardConfirm, useDiscardGuard } from "@/components/discard-guard";
 import { Markdown, toneBadges } from "@/components/task-common";
@@ -252,7 +253,7 @@ function NoteBody({
 /** Markdown on a note, whose task numbers link to their tasks; it shows as written while the renderer loads. */
 function NoteMarkdown({ source, onShowTask }: { source: string; onShowTask: (id: TaskId) => void }) {
   return (
-    <Suspense fallback={<p className="whitespace-pre-wrap break-words-keep text-sm">{source}</p>}>
+    <Suspense fallback={<p className="whitespace-pre-wrap break-words-keep text-sm">{breakAtHyphens(source)}</p>}>
       <Markdown source={source} className="text-foreground" onShowTask={onShowTask} />
     </Suspense>
   );

@@ -12,6 +12,7 @@ import { toneChip, toneText, type Tone } from "@/lib/status-styles";
 import { formatRemaining } from "@/lib/timeline";
 import { cn } from "@/lib/utils";
 import { reachability, subscribeReachability } from "@/web/connection";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 
 /** A dashed placeholder for a list with nothing in it yet. */
 export function EmptyState({
@@ -53,7 +54,7 @@ type MarkdownProps = ComponentProps<typeof import("@/components/markdown").defau
 
 // When the renderer cannot be loaded, the text shows as written instead of failing the view around it.
 function PlainMarkdown({ source }: MarkdownProps) {
-  return <p className="whitespace-pre-line break-words-keep">{source}</p>;
+  return <p className="whitespace-pre-line break-words-keep">{breakAtHyphens(source)}</p>;
 }
 
 const LazyMarkdown = lazy<ComponentType<MarkdownProps>>(() => loadMarkdown().catch(() => ({ default: PlainMarkdown })));

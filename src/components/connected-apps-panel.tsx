@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import { Card } from "@astryxdesign/core/Card";
 import { fill, useI18n, useMessages } from "@/lib/i18n";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button } from "@/components/button";
 import { breakableUrl } from "@/components/agent-access-panel";
 import { formatFull, formatWhen } from "@/lib/timeline";
@@ -81,7 +82,7 @@ function AppRow({ app }: { app: ConnectedApp }) {
 
   return (
     <li aria-label={t.app(name)} className="flex flex-col gap-0.5">
-      <span className="break-words font-medium">{name}</span>
+      <span className="break-words font-medium">{breakAtHyphens(name)}</span>
       <span className="text-muted-foreground">{app.scopes.split(" ").includes("toodo.write") ? t.readWrite : t.read}</span>
       <span className="text-muted-foreground">
         <time dateTime={new Date(app.createdAt * 1000).toISOString()} title={formatFull(app.createdAt, locale)}>{t.connected(formatWhen(app.createdAt, undefined, locale, m))}</time>
@@ -117,7 +118,7 @@ function AppRow({ app }: { app: ConnectedApp }) {
           </div>
           {revoke.error && (
             <p role="alert" className="break-words text-destructive">
-              {revoke.error.message}
+              {breakAtHyphens(revoke.error.message)}
             </p>
           )}
         </div>
@@ -156,7 +157,7 @@ export function ChatAppsCard() {
         <p className="text-muted-foreground">{m.settings.connections.chatAppsIntro}</p>
         {connected.error && (
           <p role="alert" className="break-words text-destructive">
-            {connected.error.message}
+            {breakAtHyphens(connected.error.message)}
           </p>
         )}
         {connected.data && (

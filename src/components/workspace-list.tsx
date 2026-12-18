@@ -17,6 +17,7 @@ import { useCreateWorkspace, useDeleteWorkspace, useWorkspaces } from "@/lib/que
 import type { SupervisorLane } from "@/lib/supervisor-status";
 import { cn } from "@/lib/utils";
 import { unreachableCause } from "@/web/connection";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 
 export const inputClass =
   "h-8 w-full min-w-0 rounded-lg border border-input bg-background px-2.5 text-sm outline-none max-md:h-11 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50";
@@ -132,7 +133,9 @@ export function WorkspaceLoadError() {
     <div role="alert" className="flex flex-col items-start gap-2">
       {/* Coloured and sized on the <p>: the Astryx reset gives every <p> the body text's, over what it would inherit. */}
       <p className="break-words-keep text-sm text-destructive">
-        {copy.loadFailed(workspaces.error ? errorMessage(workspaces.error, m) : unreachableCause(m) || copy.noReply)}
+        {breakAtHyphens(
+          copy.loadFailed(workspaces.error ? errorMessage(workspaces.error, m) : unreachableCause(m) || copy.noReply),
+        )}
       </p>
       <Button
         size="sm"
@@ -247,7 +250,7 @@ function WorkspaceItem({ workspace, selected, working, onSelect, children }: Wor
           }}
         >
           <p className="break-words-keep text-xs text-muted-foreground">
-            {copy.removeQuestion(workspace.name)}
+            {breakAtHyphens(copy.removeQuestion(workspace.name))}
           </p>
           {deleteWorkspace.isError && (
             <p role="alert" className="text-xs text-destructive">

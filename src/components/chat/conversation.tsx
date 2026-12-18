@@ -22,6 +22,7 @@ import {
   ChatMessageList,
   type ChatComposerInputHandle,
 } from "@astryxdesign/core/Chat";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button, IconButton } from "@/components/button";
 import {
   defaultAgent,
@@ -437,7 +438,7 @@ export function Conversation({
                 {chat.isFetchNextPageError && (
                   <div role="alert" className="flex flex-wrap items-center justify-center gap-2 text-xs text-destructive">
                     <p className="break-words-keep text-xs text-destructive">
-                      {m.chat.loadEarlierFailed(errorMessage(chat.error, m))}
+                      {breakAtHyphens(m.chat.loadEarlierFailed(errorMessage(chat.error, m)))}
                     </p>
                     <Button size="sm" variant="secondary" label={m.app.retryNow} onClick={loadEarlier} />
                   </div>
@@ -642,7 +643,7 @@ export function LoadFailed({ message, onRetry, className }: { message: string; o
   const m = useMessages();
   return (
     <div role="alert" className={cn("flex flex-col items-start gap-2 text-sm text-destructive", className)}>
-      <p className="break-words-keep text-destructive">{message}</p>
+      <p className="break-words-keep text-destructive">{breakAtHyphens(message)}</p>
       <Button variant="secondary" size="sm" label={m.common.retry} onClick={onRetry} />
     </div>
   );

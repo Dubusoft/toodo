@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { RotateCcw, TriangleAlert } from "lucide-react";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button } from "@/components/button";
 import { errorMessage, LocalizedError } from "@/lib/error-messages";
 import { useMessages } from "@/lib/i18n";
@@ -71,7 +72,7 @@ function ErrorFallback({ boundary, error, retry }: {
           ? "break-words-keep text-xs text-muted-foreground"
           : "break-words-keep font-mono text-xs text-muted-foreground"}
         >
-          {detail}
+          {error instanceof LocalizedError ? breakAtHyphens(detail) : detail}
         </p>
       )}
       <div className="flex flex-wrap gap-2">

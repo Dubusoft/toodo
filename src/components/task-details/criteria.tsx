@@ -14,6 +14,7 @@ import { toneText } from "@/lib/status-styles";
 import { cn } from "@/lib/utils";
 import { DetailField, useServerDown } from "@/components/task-common";
 import { takesTarget } from "@/components/criteria-editor";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 
 
 
@@ -139,7 +140,7 @@ function CriterionItem({ task, criterion, detailed }: { task: Task; criterion: C
             detailed ? "break-words-keep md:py-0.5" : "truncate",
             criterion.state === "failed" && toneText.danger,
           )}
-        >{criterion.text}</span>
+        >{breakAtHyphens(criterion.text)}</span>
         {criterion.kind !== "manual" && (
           <Badge className="shrink-0" label={m.details.criterionKind[criterion.kind]} />
         )}
@@ -150,7 +151,7 @@ function CriterionItem({ task, criterion, detailed }: { task: Task; criterion: C
       {detailed && target && <code className={cn(indent, "break-all text-xs text-muted-foreground")}>{target}</code>}
       {detailed && (criterion.evidence || checkedBy) && (
         <p className={cn(indent, "whitespace-pre-line break-words-keep text-xs text-muted-foreground")}>
-          {criterion.evidence}
+          {criterion.evidence && breakAtHyphens(criterion.evidence)}
           {criterion.evidence && checkedBy && " \u00b7 "}
           {who !== null && fill(m.details.criteria.checkedBy, {
             who,

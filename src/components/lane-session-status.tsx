@@ -10,6 +10,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Popover } from "@astryxdesign/core/Popover";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { useI18n } from "@/lib/i18n";
 import type { LaneSessionJobs, LaneSessionStatus } from "@/lib/lane-conversation";
@@ -65,7 +66,7 @@ function Jobs({ Icon, jobs, label, className }: { Icon: LucideIcon; jobs: LaneSe
           ) : (
             <ul className="flex flex-col gap-0.5">
               {jobs.names.map((name, index) => (
-                <li key={`${index}:${name}`}>{name}</li>
+                <li key={`${index}:${name}`}>{breakAtHyphens(name)}</li>
               ))}
               {unnamed > 0 && <li className="text-muted-foreground">{t.statusUnnamed(unnamed)}</li>}
             </ul>

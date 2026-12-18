@@ -74,6 +74,7 @@ import type { Messages } from "@/locales/en";
 import { activeSeconds, formatDate, formatFull, waitingSeconds, workSegments } from "@/lib/timeline";
 import { cn } from "@/lib/utils";
 import { platform } from "@/platform";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 
 const outcomeStyles: Record<ReviewOutcome, string> = {
   completed: toneText.success,
@@ -379,7 +380,7 @@ export function Review({ onShowTask }: { onShowTask?: (id: TaskId) => void }) {
           {viewing && snapshot.data ? snapshot.data.summary.title : m.review.periodTitles[shownPeriod.kind]}
         </h2>
         <p className="break-words-keep text-sm text-muted-foreground">
-          {m.review.workRecorded(formatReviewDay(shownPeriod.from, locale), formatReviewDay(shownPeriod.to, locale), scope)}{" "}
+          {breakAtHyphens(m.review.workRecorded(formatReviewDay(shownPeriod.from, locale), formatReviewDay(shownPeriod.to, locale), scope))}{" "}
           {viewing ? (
             snapshot.data && (
               <span>
@@ -618,7 +619,7 @@ export function Review({ onShowTask }: { onShowTask?: (id: TaskId) => void }) {
                       // A phone shows two lines, since a touch cannot show the title tooltip.
                       className="min-w-0 flex-1 text-left text-sm font-medium hover:underline md:truncate max-md:line-clamp-2 max-md:min-h-11 max-md:break-words-keep"
                     >
-                      {task.title}
+                      {breakAtHyphens(task.title)}
                     </button>
                     {task.resolution === "not_adopted" && <Badge className="shrink-0" label={m.review.notAdopted} />}
                     {archived && <Badge className="shrink-0" label={m.review.archived} />}
@@ -648,7 +649,7 @@ export function Review({ onShowTask }: { onShowTask?: (id: TaskId) => void }) {
                   )}
                   {task.completionNote && (
                     <p aria-label={m.review.completionNote(task.id)} className="whitespace-pre-line break-words-keep text-xs">
-                      {task.completionNote}
+                      {breakAtHyphens(task.completionNote)}
                     </p>
                   )}
                   {shown && <TaskTime task={task} shown={shown} />}
@@ -699,10 +700,12 @@ function TaskTime({ task, shown }: { task: Task; shown: Shown }) {
         <ul aria-label={m.review.taskWaits(task.id)} className="flex flex-col gap-0.5">
           {waits.map((wait) => (
             <li key={wait.start} className="break-words-keep">
-              {(wait.end === null ? m.review.ongoingWait : m.review.endedWait)(
-                formatSpan(Math.max((wait.end ?? now) - wait.start, 0), m),
-                formatReviewDay(formatDate(wait.start), locale),
-                wait.reason ?? m.review.noWaitReason,
+              {breakAtHyphens(
+                (wait.end === null ? m.review.ongoingWait : m.review.endedWait)(
+                  formatSpan(Math.max((wait.end ?? now) - wait.start, 0), m),
+                  formatReviewDay(formatDate(wait.start), locale),
+                  wait.reason ?? m.review.noWaitReason,
+                ),
               )}
             </li>
           ))}
@@ -776,7 +779,11 @@ function YearInReviewPanel({ entries }: { entries: ReviewEntry[] }) {
                   <When className="ml-auto shrink-0 text-xs text-muted-foreground" at={at} />
                 </div>
                 <p aria-label={m.review.researchConclusion(task.id)} className="whitespace-pre-line break-words-keep text-xs">
-                  {task.completionNote ?? <span className="text-muted-foreground">{m.review.noConclusion}</span>}
+                  {task.completionNote === null ? (
+                    <span className="text-muted-foreground">{m.review.noConclusion}</span>
+                  ) : (
+                    breakAtHyphens(task.completionNote)
+                  )}
                 </p>
               </li>
             ))}

@@ -9,6 +9,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import koKR from "@astryxdesign/core/locales/ko-KR.generated.js";
 import { ProblemText } from "@/components/add-machine";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button } from "@/components/button";
 import { type ChoiceOption, ConfigEntryRow } from "@/components/dori-config-panel";
 import { JobCard, JobConfirm } from "@/components/job-controls";
@@ -117,7 +118,9 @@ function InstallButton({ machine, tool, installed, busy, t }: { machine: string;
       onBack={() => setConfirming(false)}
       t={t}
     >
-      {installed ? t.confirmUpdate(name, machineHere(machine, t)) : t.confirmInstall(name, machineHere(machine, t))}
+      {breakAtHyphens(
+        installed ? t.confirmUpdate(name, machineHere(machine, t)) : t.confirmInstall(name, machineHere(machine, t)),
+      )}
     </JobConfirm>
   );
 }
@@ -148,7 +151,7 @@ function AccountRow({ machine, account, replacesOAuth, busy, running, onShow, t 
   return (
     <li aria-label={`${name} (${t.authTypes[authType]})`} className="flex flex-col gap-1">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="min-w-24">{name}</span>
+        <span className="min-w-24">{breakAtHyphens(name)}</span>
         <span className="text-xs text-muted-foreground">{t.authTypes[authType]}</span>
         <Badge variant={!configured ? "neutral" : rejected.length > 0 ? "error" : "success"} label={accountState(account, t)} />
         {account.blocked === null && (
@@ -167,10 +170,10 @@ function AccountRow({ machine, account, replacesOAuth, busy, running, onShow, t 
           </Button>
         )}
       </div>
-      {configured && rejected.length > 0 && <p role="alert" className="break-words text-destructive">{t.signInRejected(rejected.join(", "))}</p>}
+      {configured && rejected.length > 0 && <p role="alert" className="break-words text-destructive">{breakAtHyphens(t.signInRejected(rejected.join(", ")))}</p>}
       {account.blocked !== null && <p className="text-muted-foreground">{t.blocked[account.blocked]}</p>}
       {replacesOAuth && <p className="text-muted-foreground">{t.keyReplacesOAuth}</p>}
-      {action.error && <p role="alert" className="break-words text-destructive">{action.error.message}</p>}
+      {action.error && <p role="alert" className="break-words text-destructive">{breakAtHyphens(action.error.message)}</p>}
     </li>
   );
 }
@@ -269,7 +272,7 @@ function SignInMenu({ machine, name, offered, replacesOAuth, primary, busy, onSh
         {signIns.length > 0 && <DropdownMenuGroup title={t.signInMenu.signIns}>{signIns.map(item)}</DropdownMenuGroup>}
         {keys.length > 0 && <DropdownMenuGroup title={t.signInMenu.apiKeys}>{keys.map(item)}</DropdownMenuGroup>}
       </DropdownMenu>
-      {action.error && <p role="alert" className="break-words text-destructive">{action.error.message}</p>}
+      {action.error && <p role="alert" className="break-words text-destructive">{breakAtHyphens(action.error.message)}</p>}
     </>
   );
 }
@@ -352,7 +355,7 @@ function RunnerConfig({ machine, t }: { machine: string; t: Texts }) {
   return (
     <div className="flex flex-col gap-3 pt-2">
       {config.isPending && <p className="text-muted-foreground">{t.loading}</p>}
-      {config.error && <p role="alert" className="break-words text-destructive">{config.error.message}</p>}
+      {config.error && <p role="alert" className="break-words text-destructive">{breakAtHyphens(config.error.message)}</p>}
       {view && (
         <>
           <p className="text-muted-foreground">{fill(t.configWhere, { path: <code className="break-all">{view.where}</code> })}</p>
@@ -377,14 +380,14 @@ function MachineConfig({ row, t }: { row: MachineRow; t: Texts }) {
   if (!row.config) {
     return (
       <div className="flex flex-col gap-1">
-        <span className="font-medium">{name}</span>
+        <span className="font-medium">{breakAtHyphens(name)}</span>
         <p className="text-muted-foreground">{t.configElsewhere}</p>
       </div>
     );
   }
   return (
     <details onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="cursor-pointer font-medium pointer-coarse:-my-3 pointer-coarse:py-3">{name}</summary>
+      <summary className="cursor-pointer font-medium pointer-coarse:-my-3 pointer-coarse:py-3">{breakAtHyphens(name)}</summary>
       {open && <RunnerConfig machine={row.label} t={t} />}
     </details>
   );
@@ -398,7 +401,7 @@ export function RunnerSettings({ active }: { active: boolean }) {
   return (
     <div className="flex flex-col gap-3">
       {machines.isPending && <p className="text-muted-foreground">{t.loading}</p>}
-      {machines.error && <p role="alert" className="break-words text-destructive">{machines.error.message}</p>}
+      {machines.error && <p role="alert" className="break-words text-destructive">{breakAtHyphens(machines.error.message)}</p>}
       {machines.data && rows.length === 0 && <p className="text-muted-foreground">{t.empty}</p>}
       {rows.map((row) => <MachineConfig key={row.label} row={row} t={t} />)}
     </div>
@@ -510,7 +513,7 @@ function OmoCategoryRow({ entry, models, editable, save, t }: {
         </div>
       )}
       {store.isSuccess && !changed && <p role="status" className="text-muted-foreground">{t.omoModels.saved}</p>}
-      {store.error && <p role="alert" className="break-words text-destructive">{store.error.message}</p>}
+      {store.error && <p role="alert" className="break-words text-destructive">{breakAtHyphens(store.error.message)}</p>}
     </li>
   );
 }
@@ -535,15 +538,15 @@ function OmoModels({ machine, name, t }: { machine: string; name: string; t: Tex
     <InternationalizationProvider locale={locale === "ko" ? "ko-KR" : locale} messages={controlMessages}>
       <div className="flex flex-col gap-3 pt-2">
         {omo.isPending && <p role="status" className="text-muted-foreground">{t.omoModels.loading}</p>}
-        {omo.error && <p role="alert" className="break-words text-destructive">{omo.error.message}</p>}
+        {omo.error && <p role="alert" className="break-words text-destructive">{breakAtHyphens(omo.error.message)}</p>}
         {view && (
           <>
             <p className="text-muted-foreground">{t.omoModels.intro}</p>
             <p className="text-muted-foreground">{fill(t.omoModels.where, { path: <code className="break-all">{view.where}</code> })}</p>
-            {view.error !== null && <p role="alert" className="break-words text-destructive">{view.error}</p>}
+            {view.error !== null && <p role="alert" className="break-words text-destructive">{breakAtHyphens(view.error)}</p>}
             {!view.present && <p>{t.omoModels.absent}</p>}
             {view.modelsError !== null && (
-              <p role="status" className="break-words text-warning">{m.settings.doriConfig.modelsIncomplete(view.modelsError)}</p>
+              <p role="status" className="break-words text-warning">{breakAtHyphens(m.settings.doriConfig.modelsIncomplete(view.modelsError))}</p>
             )}
             {list(view, t.omoModels.listOf(name), true)}
             {view.categories.some((entry) => !entry.builtIn) && (
@@ -596,13 +599,13 @@ function MachineCard({ row, jobs, t }: { row: MachineRow; jobs: readonly Machine
     <li aria-label={t.machine(machineName(row, t))} className="flex flex-col gap-2 rounded-lg border p-3">
       <div className="flex flex-wrap items-center gap-2">
         <MachineStateIcon state={row.state} label={t.states[row.state]} />
-        <span className="min-w-0 font-medium">{machineName(row, t)}</span>
+        <span className="min-w-0 font-medium">{breakAtHyphens(machineName(row, t))}</span>
         {(host || row.name !== null) && <span className="min-w-0 font-mono text-xs [word-break:normal] text-muted-foreground">{row.label}</span>}
       </div>
       {row.os && <p className="text-muted-foreground">{t.osNames[row.os] ?? row.os}</p>}
       {toolAttention && (
         <div className="flex flex-col gap-2">
-          {tools === null && row.toolsError && <p className="break-words text-muted-foreground">{t.toolsUnknown(row.toolsError)}</p>}
+          {tools === null && row.toolsError && <p className="break-words text-muted-foreground">{breakAtHyphens(t.toolsUnknown(row.toolsError))}</p>}
           {missing.map((tool) => (
             <div key={tool} className="flex flex-wrap items-center gap-2">
               <span className="text-muted-foreground">{t.notInstalled(t.toolNames[tool])}</span>
@@ -667,7 +670,7 @@ function SignInBox({ job, signIn, t }: { job: MachineJob; signIn: SignInPrompt; 
         <p role="status" className="text-muted-foreground">{t.signInWaiting}</p>
       ) : signIn.options !== null ? (
         <div role="group" aria-label={signIn.ask} className="flex flex-col gap-2">
-          <p>{signIn.ask}</p>
+          <p>{breakAtHyphens(signIn.ask)}</p>
           <div className="flex flex-wrap gap-2">
             {signIn.options.map((option) => (
               <Button
@@ -707,7 +710,7 @@ function SignInBox({ job, signIn, t }: { job: MachineJob; signIn: SignInPrompt; 
           />
         </form>
       )}
-      {answer.error && <p role="alert" className="break-words text-destructive">{answer.error.message}</p>}
+      {answer.error && <p role="alert" className="break-words text-destructive">{breakAtHyphens(answer.error.message)}</p>}
     </div>
   );
 }
@@ -726,7 +729,7 @@ export function MachineJobCard({ job, t }: { job: MachineJob; t: Texts }) {
       exitCode={job.exitCode}
       log={job.log}
       t={t}
-      meta={job.kind !== "runner" && <span className="text-muted-foreground">{t.jobOn(machineHere(job.machine, t))}</span>}
+      meta={job.kind !== "runner" && <span className="text-muted-foreground">{breakAtHyphens(t.jobOn(machineHere(job.machine, t)))}</span>}
       action={job.state === "running" && (
         <Button
           changesData
@@ -738,12 +741,12 @@ export function MachineJobCard({ job, t }: { job: MachineJob; t: Texts }) {
           onClick={() => cancel.mutate({ op: "cancel", job: job.id })}
         />
       )}
-      footer={cancel.error && <p role="alert" className="break-words text-destructive">{cancel.error.message}</p>}
+      footer={cancel.error && <p role="alert" className="break-words text-destructive">{breakAtHyphens(cancel.error.message)}</p>}
     >
       {job.state === "running" && job.signIn && <SignInBox job={job} signIn={job.signIn} t={t} />}
-      {job.state === "succeeded" && job.kind === "login" && job.provider && <p role="status">{t.signedInNow(job.provider.name)}</p>}
+      {job.state === "succeeded" && job.kind === "login" && job.provider && <p role="status">{breakAtHyphens(t.signedInNow(job.provider.name))}</p>}
       {job.state === "succeeded" && job.kind === "install" && job.tool && job.version && <p role="status">{t.nowVersion(t.toolNames[job.tool], job.version)}</p>}
-      {job.state === "succeeded" && job.kind === "runner" && <p role="status">{t.runnerAdded(job.machine)}</p>}
+      {job.state === "succeeded" && job.kind === "runner" && <p role="status">{breakAtHyphens(t.runnerAdded(job.machine))}</p>}
       {job.state === "failed" && job.problem && (
         <div role="alert" className="flex flex-col gap-1 rounded-md border border-destructive/50 p-2">
           <ProblemText problem={{ code: job.problem }} t={t} />
@@ -772,7 +775,7 @@ export function MachinesPanel({ active = false }: { active?: boolean }) {
       {machines.isPending && <p role="status" className="text-muted-foreground">{t.loading}</p>}
       {machines.error && (
         <div role="alert" className="flex flex-col items-start gap-2 text-destructive">
-          <p className="break-words text-destructive">{m.app.machines.loadFailed(machines.error.message)}</p>
+          <p className="break-words text-destructive">{breakAtHyphens(m.app.machines.loadFailed(machines.error.message))}</p>
           <Button size="sm" variant="secondary" label={m.app.retryNow} onClick={() => void machines.refetch()} />
         </div>
       )}

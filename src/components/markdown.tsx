@@ -1,10 +1,11 @@
 import { openUrl } from "@/web/opener";
 import { Square, SquareCheck } from "lucide-react";
 import type { Parent, Root, RootContent } from "mdast";
-import { memo, useContext, useState, type ReactNode } from "react";
+import { Children, memo, useContext, useState, type ReactNode } from "react";
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { ShowMessageInChat } from "@/components/chat/conversation";
 import { MessageRefLink, TaskLinks, TaskNumberLink } from "@/components/task-links";
 import type { TaskId } from "@/lib/bindings";
@@ -47,6 +48,11 @@ const small = "text-(length:--font-size-sm)";
 // The extra space above a heading ties it to the text it introduces rather than the text before it.
 const headingLook = "font-semibold text-foreground not-first:mt-1";
 const heading = cn(body, headingLook);
+
+// The text children of an element with a break opportunity after each "-", "/" and "\" (see `breakAtHyphens`), so a
+// long name wraps between its parts under `.break-words-keep`; elements among the children are kept as they are.
+const breakable = (children: ReactNode) =>
+  Children.map(children, (child) => (typeof child === "string" ? breakAtHyphens(child) : child));
 
 // Only these images are fetched, and only in a document (see `documentComponents`).
 const webImage = /^https?:/i;
@@ -95,7 +101,9 @@ const components: Components = {
   h4: ({ children }) => <h5 className={heading}>{children}</h5>,
   h5: ({ children }) => <h6 className={heading}>{children}</h6>,
   h6: ({ children }) => <h6 className={heading}>{children}</h6>,
-  a: ({ href, children }) => <Link href={href}>{children}</Link>,
+  p: ({ children }) => <p>{breakable(children)}</p>,
+  li: ({ className, children }) => <li className={className}>{breakable(children)}</li>,
+  a: ({ href, children }) => <Link href={href}>{breakable(children)}</Link>,
   img: ({ src, alt }) => <ImageLink src={src} alt={alt} />,
   ul: ({ className, children }) => (
     <ul className={cn("list-disc pl-5", className === "contains-task-list" && "list-none pl-0.5")}>{children}</ul>
@@ -114,7 +122,9 @@ const components: Components = {
       {children}
     </pre>
   ),
-  code: ({ children }) => <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.85em]">{children}</code>,
+  code: ({ children }) => (
+    <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.85em]">{breakable(children)}</code>
+  ),
   table: ({ children }) => (
     <div className="overflow-x-auto">
       <table className={cn("border-collapse", small)}>{children}</table>
@@ -122,8 +132,10 @@ const components: Components = {
   ),
   // `break-word` rather than the container's `anywhere`: a cell keeps its words whole, so a wide
   // table scrolls sideways instead of squeezing its columns until words break mid-letter.
-  th: ({ children }) => <th className="border px-2 py-1 text-left font-medium [overflow-wrap:break-word]">{children}</th>,
-  td: ({ children }) => <td className="border px-2 py-1 [overflow-wrap:break-word]">{children}</td>,
+  th: ({ children }) => (
+    <th className="border px-2 py-1 text-left font-medium [overflow-wrap:break-word]">{breakable(children)}</th>
+  ),
+  td: ({ children }) => <td className="border px-2 py-1 [overflow-wrap:break-word]">{breakable(children)}</td>,
   hr: () => <hr className="border-border" />,
   // Only `remarkTaskNumbers` makes spans, each holding one task number or one chat message's token.
   span: ({ node, children }) => {

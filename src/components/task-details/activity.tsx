@@ -7,6 +7,7 @@ import { markdownPreview } from "@/lib/markdown";
 import { restatesStatusReason, serverText } from "@/lib/server-text";
 import { Badge, type BadgeProps } from "@astryxdesign/core/Badge";
 import { DetailField, Markdown, toneBadges } from "@/components/task-common";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 
 const noteKindVariants: Record<NoteKind, BadgeProps["variant"]> = {
   progress: toneBadges.neutral,
@@ -62,7 +63,7 @@ export function TaskNotes({ task, detailed }: { task: Task; detailed: boolean })
               <NoteKindBadge kind={note.kind} />
               <When className="text-muted-foreground" at={note.at} />
             </div>
-            <Suspense fallback={<p className="whitespace-pre-line break-words-keep">{serverText(note.body, m, locale)}</p>}>
+            <Suspense fallback={<p className="whitespace-pre-line break-words-keep">{breakAtHyphens(serverText(note.body, m, locale))}</p>}>
               <Markdown source={serverText(note.body, m, locale)} className="text-foreground" />
             </Suspense>
           </li>

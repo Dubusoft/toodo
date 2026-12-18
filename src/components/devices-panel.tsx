@@ -3,6 +3,7 @@ import { fill, useI18n, useMessages } from "@/lib/i18n";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Heading } from "@astryxdesign/core/Heading";
 import { AccountSettings } from "@/components/account-settings";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button } from "@/components/button";
 import { formatFull, formatWhen } from "@/lib/timeline";
 import { escapeCloses } from "@/components/workspace-list";
@@ -47,7 +48,7 @@ function DeviceRow({
   return (
     <li aria-label={t.device(name)} data-revoked={revoked} className="flex flex-col gap-0.5">
       <span className="min-w-0 break-words">
-        <span className={revoked ? "text-muted-foreground line-through" : "font-medium"}>{name}</span>
+        <span className={revoked ? "text-muted-foreground line-through" : "font-medium"}>{breakAtHyphens(name)}</span>
         {device.current && (
           <span className="ml-1.5 whitespace-nowrap rounded bg-muted px-1.5 py-0.5 text-xs font-medium">{t.current}</span>
         )}
@@ -115,7 +116,7 @@ function DeviceRow({
         ))}
       {revoke.error && (
         <p role="alert" className="break-words text-destructive">
-          {revoke.error.message}
+          {breakAtHyphens(revoke.error.message)}
         </p>
       )}
       {children}

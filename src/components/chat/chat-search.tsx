@@ -1,5 +1,6 @@
 import { useDeferredValue, useState } from "react";
 import { TextInput } from "@astryxdesign/core/TextInput";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 import type { Selection } from "@/components/chat/storage";
 import type { ChatMessageId, ChatSearchHit, ChatThreadId } from "@/lib/bindings";
 import { useSearchChat } from "@/lib/queries";
@@ -63,7 +64,7 @@ export function ChatSearch({
                     <span aria-hidden>·</span>
                     <span className="shrink-0">{formatFull(hit.message.at, locale)}</span>
                   </span>
-                  <span className="line-clamp-2 break-words-keep text-sm">{plainMarkdown(hit.message.body)}</span>
+                  <span className="line-clamp-2 break-words-keep text-sm">{breakAtHyphens(plainMarkdown(hit.message.body))}</span>
                 </button>
               </li>
             ))}

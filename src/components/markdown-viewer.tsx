@@ -2,6 +2,7 @@ import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import { Download } from "lucide-react";
 import { Suspense } from "react";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button, IconButton } from "@/components/button";
 import { downloadLogged, formatSize } from "@/components/chat/attachments";
 import { Markdown } from "@/components/task-common";
@@ -62,12 +63,12 @@ export function MarkdownAttachmentViewer({ file, onClose }: { file: ChatAttachme
         ) : text.isError ? (
           <div className="flex flex-col items-start gap-2 text-sm">
             <p role="alert" className="break-words-keep text-destructive">
-              {m.chat.fileFailed(text.error.message)}
+              {breakAtHyphens(m.chat.fileFailed(text.error.message))}
             </p>
             <Button size="sm" variant="secondary" label={m.common.retry} onClick={() => void text.refetch()} />
           </div>
         ) : (
-          <Suspense fallback={<p className="whitespace-pre-wrap break-words-keep">{text.data}</p>}>
+          <Suspense fallback={<p className="whitespace-pre-wrap break-words-keep">{breakAtHyphens(text.data)}</p>}>
             <Markdown source={text.data} variant="document" className="text-foreground" />
           </Suspense>
         )}

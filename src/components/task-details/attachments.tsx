@@ -10,6 +10,7 @@ import type { ChatAttachment, ChatAttachmentId, Task } from "@/lib/bindings";
 import { useAttachToTask, useRemoveTaskAttachment, useTaskAttachments } from "@/lib/queries";
 import { platform } from "@/platform";
 import { apiRequest } from "@/web/session";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 
 /**
  * The type a file opens with in a tab of the app's own origin, or `null` for a file that is
@@ -98,7 +99,7 @@ export function TaskAttachments({ task }: { task: Task }) {
                 onClick={() => (isMarkdown(file) ? setViewing(file) : open(file))}
               >
                 <Paperclip aria-hidden className="size-3.5 shrink-0" />
-                <span className="break-words-keep line-clamp-2 min-w-0">{file.name}</span>
+                <span className="break-words-keep line-clamp-2 min-w-0">{breakAtHyphens(file.name)}</span>
               </button>
               <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">{formatSize(file.size)}</span>
               <span

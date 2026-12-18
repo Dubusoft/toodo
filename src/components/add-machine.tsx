@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { TextInput } from "@astryxdesign/core/TextInput";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button } from "@/components/button";
 import { useCloseOnBack } from "@/lib/close-on-back";
 import { fill, useMessages } from "@/lib/i18n";
@@ -21,7 +22,7 @@ export function ProblemText({ problem, t }: { problem: Pick<RunnerProblem, "code
   return (
     <>
       <p>{problem.code === "no-hc" ? fill(text, { command: <code className="wrap-anywhere">{HC_INSTALL_COMMAND}</code> }) : text}</p>
-      {problem.detail && <p className="break-words text-xs text-muted-foreground">{t.add.detail(problem.detail)}</p>}
+      {problem.detail && <p className="break-words text-xs text-muted-foreground">{breakAtHyphens(t.add.detail(problem.detail))}</p>}
     </>
   );
 }
@@ -130,18 +131,18 @@ function PasteForm({ source, finding, onConnected, t }: { source: EnrollSource |
       {/* The first name and command wait for the machines list, so a failed list would leave the form empty. */}
       {machines.error && rows === undefined && (
         <div role="alert" className="flex flex-col items-start gap-2">
-          <p className="break-words text-destructive">{m.app.machines.loadFailed(machines.error.message)}</p>
+          <p className="break-words text-destructive">{breakAtHyphens(m.app.machines.loadFailed(machines.error.message))}</p>
           <Button size="sm" variant="secondary" className="pointer-coarse:min-h-11" label={m.app.retryNow} onClick={() => void machines.refetch()} />
         </div>
       )}
-      {issue.error && <p role="alert" className="break-words text-destructive">{t.add.makeFailed(issue.error.message)}</p>}
+      {issue.error && <p role="alert" className="break-words text-destructive">{breakAtHyphens(t.add.makeFailed(issue.error.message))}</p>}
       {!downloadable && !finding && <p role="status" className="text-muted-foreground">{t.add.remoteNeeded}</p>}
       {enrollment && commands && current && (
         <div className="flex flex-col gap-3 rounded-md border border-primary/40 p-3">
           {ENROLL_SHELLS.map((shell) => <CommandBlock key={shell} shell={shell} command={commands[shell]} isDisabled={remaining <= 0} t={t} />)}
           <p role="status" className="text-muted-foreground">{t.add.expiresIn(minutesSeconds(remaining))}</p>
-          <p className="text-muted-foreground">{t.add.waiting(enrollment.label)}</p>
-          {enrollment.relayError !== null && <p className="break-words text-muted-foreground">{t.add.relayUnavailable(enrollment.relayError)}</p>}
+          <p className="text-muted-foreground">{breakAtHyphens(t.add.waiting(enrollment.label))}</p>
+          {enrollment.relayError !== null && <p className="break-words text-muted-foreground">{breakAtHyphens(t.add.relayUnavailable(enrollment.relayError))}</p>}
         </div>
       )}
     </form>

@@ -7,6 +7,7 @@ import koKR from "@astryxdesign/core/locales/ko-KR.generated.js";
 import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { TextArea } from "@astryxdesign/core/TextArea";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button } from "@/components/button";
 import { toneBadges } from "@/components/task-common";
 import { When } from "@/components/when";
@@ -78,7 +79,7 @@ function OptionLabel({ item, choice }: { item: ChatFormItem; choice: number }) {
   return (
     <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
       <span className="break-words-keep">
-        <span className="tabular-nums">{choice}.</span> {item.options[choice - 1]}
+        <span className="tabular-nums">{choice}.</span> {breakAtHyphens(item.options[choice - 1])}
       </span>
       {choice === item.recommend && <Badge variant={toneBadges.info} label={t.recommended} />}
     </span>
@@ -114,13 +115,13 @@ export function ItemPanel({
   const text = answer !== undefined && choice === null ? (answer.text ?? "") : "";
   return (
     <div className="flex flex-col gap-4 break-words-keep">
-      {question ?? <h3 className="text-base font-medium whitespace-pre-wrap break-words-keep">{item.question}</h3>}
+      {question ?? <h3 className="text-base font-medium whitespace-pre-wrap break-words-keep">{breakAtHyphens(item.question)}</h3>}
       {item.details.length > 0 && (
         <dl className="flex flex-col gap-3 text-sm">
           {item.details.map((detail, index) => (
             <div key={index} className="flex flex-col gap-0.5">
               <dt className="text-xs font-medium text-muted-foreground">{detail.label}</dt>
-              <dd className="whitespace-pre-wrap break-words-keep">{detail.text}</dd>
+              <dd className="whitespace-pre-wrap break-words-keep">{breakAtHyphens(detail.text)}</dd>
             </div>
           ))}
         </dl>
@@ -169,7 +170,7 @@ function ReviewAnswer({ item, answer }: { item: ChatFormItem; answer: ChatFormAn
       </span>
     );
   if (answer.choice === null)
-    return <span className="whitespace-pre-wrap break-words-keep">{t.ownAnswerShown(answer.text ?? "")}</span>;
+    return <span className="whitespace-pre-wrap break-words-keep">{breakAtHyphens(t.ownAnswerShown(answer.text ?? ""))}</span>;
   return <OptionLabel item={item} choice={answer.choice} />;
 }
 
@@ -229,7 +230,7 @@ function ReviewPanel({
             <button type="button" className={reviewRow} onClick={() => onShow(item.id)}>
               <span className="min-w-8 shrink-0 font-medium">{t.itemLabel(index + 1)}</span>
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="line-clamp-2 text-xs text-muted-foreground break-words-keep">{item.question}</span>
+                <span className="line-clamp-2 text-xs text-muted-foreground break-words-keep">{breakAtHyphens(item.question)}</span>
                 <ReviewAnswer item={item} answer={sentAnswer(item, answers[item.id])} />
               </span>
             </button>
@@ -348,11 +349,11 @@ export function FormContent({
     <>
       {onClose === undefined ? (
         <div className="flex flex-col gap-0.5 pb-1">
-          <p className="font-medium break-words-keep">{form.title}</p>
+          <p className="font-medium break-words-keep">{breakAtHyphens(form.title)}</p>
           <div className="text-xs text-muted-foreground">{progress}</div>
         </div>
       ) : (
-        <DialogHeader title={<span className="break-words-keep">{form.title}</span>} subtitle={progress} onOpenChange={(open) => !open && onClose()} />
+        <DialogHeader title={<span className="break-words-keep">{breakAtHyphens(form.title)}</span>} subtitle={progress} onOpenChange={(open) => !open && onClose()} />
       )}
       <TabList
         role="tablist"
@@ -407,12 +408,12 @@ export function FormContent({
       </div>
       {save.isError && (
         <p role="alert" className="shrink-0 pb-2 text-xs break-words-keep text-destructive">
-          {t.saveFailed(errorMessage(save.error, m))}
+          {breakAtHyphens(t.saveFailed(errorMessage(save.error, m)))}
         </p>
       )}
       {submit.isError && (
         <p role="alert" className="shrink-0 pb-2 text-xs break-words-keep text-destructive">
-          {t.submitFailed(errorMessage(submit.error, m))}
+          {breakAtHyphens(t.submitFailed(errorMessage(submit.error, m)))}
         </p>
       )}
       {/* In the dialog, a line sets the buttons apart as its footer. */}
@@ -497,7 +498,7 @@ export function FormCard({ message, state }: { message: ChatMessage; state: Chat
       <div className="flex items-start gap-2">
         <ClipboardList aria-hidden className="mt-0.5 size-4 shrink-0" />
         <div className="flex min-w-0 flex-col gap-0.5">
-          <p className="font-medium break-words-keep">{state.form.title}</p>
+          <p className="font-medium break-words-keep">{breakAtHyphens(state.form.title)}</p>
           <p className="text-xs text-muted-foreground">{t.answered(answered, state.form.items.length)}</p>
         </div>
       </div>
@@ -517,7 +518,7 @@ export function FormCard({ message, state }: { message: ChatMessage; state: Chat
       </div>
       {save.isError && !open && (
         <p role="alert" className="text-xs break-words-keep text-destructive">
-          {t.saveFailed(errorMessage(save.error, m))}
+          {breakAtHyphens(t.saveFailed(errorMessage(save.error, m)))}
         </p>
       )}
       {open && <FormDialog message={message} state={state} save={save} onClose={() => setOpen(false)} />}
