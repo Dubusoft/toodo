@@ -1,6 +1,7 @@
 import { lazy, Suspense, useId, useState } from "react";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { TextArea } from "@astryxdesign/core/TextArea";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { useMessages } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
@@ -44,7 +45,7 @@ export function MarkdownEditor({
           className="min-h-17.5 rounded-lg border border-input px-2.5 py-1.5"
         >
           {value.trim() ? (
-            <Suspense fallback={<p className="whitespace-pre-line break-words-keep text-sm text-foreground">{value}</p>}>
+            <Suspense fallback={<p className="whitespace-pre-line break-words-keep text-sm text-foreground">{breakAtHyphens(value)}</p>}>
               <Markdown source={value} className="text-foreground" />
             </Suspense>
           ) : (

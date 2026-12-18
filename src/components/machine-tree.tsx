@@ -5,6 +5,7 @@ import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { Bot, Laptop, Monitor, Pencil, Plus, Server, Trash2 } from "lucide-react";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button, IconButton } from "@/components/button";
 import { DecisionFlag, decisionFill } from "@/components/chat/place-list";
 import { Collapse, CollapseChevron } from "@/components/collapse";
@@ -252,7 +253,7 @@ function LaneItem({ lane, taskTitle, viewed, needsAnswer, onShowLane }: {
   const line = activity === undefined ? laneLine(lane, t.laneReport) : activityLine(activity, m);
   const hint = (
     <>
-      {taskTitle !== undefined && <span className="block break-words-keep">{`#${lane.task} ${taskTitle}`}</span>}
+      {taskTitle !== undefined && <span className="block break-words-keep">{breakAtHyphens(`#${lane.task} ${taskTitle}`)}</span>}
       <span className="block">{line === null ? lane.key : `${lane.key}: ${line}`}</span>
     </>
   );
@@ -435,7 +436,7 @@ function CollapseButton({ label, name, collapsed, onToggle }: { label: string; n
         {/* The icon sits 4px after the chevron on every width, as `MACHINE_LIST` needs; a phone's name sits tighter to leave it room. */}
         <CollapseChevron open={!collapsed} className="size-3.5 text-muted-foreground max-md:mr-0.5" />
         <MachineIcon label={label} />
-        <span className="min-w-0 break-words-keep text-sm font-medium md:truncate max-md:line-clamp-2">{name}</span>
+        <span className="min-w-0 break-words-keep text-sm font-medium md:truncate max-md:line-clamp-2">{breakAtHyphens(name)}</span>
       </button>
     </Tooltip>
   );
@@ -557,7 +558,7 @@ function RemoveRefusedDialog({ name, lanes, onClose }: { name: string; lanes: nu
   return (
     <Dialog isOpen onOpenChange={(isOpen) => !isOpen && onClose()}>
       <DialogHeader title={t.removeName(shortName(name))} />
-      <p className="break-words-keep py-4 text-sm">{t.removeRefused(shortName(name), lanes)}</p>
+      <p className="break-words-keep py-4 text-sm">{breakAtHyphens(t.removeRefused(shortName(name), lanes))}</p>
       <div className="flex shrink-0 justify-end border-t pt-3">
         <Button variant="secondary" label={m.common.close} onClick={onClose} />
       </div>
@@ -602,7 +603,7 @@ function RenameMachineDialog({ label, name, custom, onClose }: { label: string; 
           />
           {rename.isError && (
             <p role="alert" className="text-xs break-words text-destructive">
-              {rename.error.message}
+              {breakAtHyphens(rename.error.message)}
             </p>
           )}
         </div>

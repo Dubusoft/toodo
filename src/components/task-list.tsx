@@ -57,6 +57,7 @@ import { PlanView } from "@/components/plan-view";
 import { TimelineSkeleton } from "@/components/timeline-skeleton";
 import type { AllView } from "@/lib/route";
 import type { Messages } from "@/locales/en";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 
 // The timeline pulls in React Flow, so it loads only when it is first shown.
 export const loadTaskGraph = () => import("@/components/task-graph");
@@ -413,7 +414,7 @@ export function TaskList({
     >
       <header className={cn("flex flex-col max-md:gap-2", showTimeline && clearOfDetails)}>
         <h2 id="tasks-heading" className="break-words-keep text-xl font-semibold tracking-tight">
-          {workspace?.name ?? m.tasks.allWorkspaces}
+          {workspace ? breakAtHyphens(workspace.name) : m.tasks.allWorkspaces}
         </h2>
         {workspace ? (
           <WorkspaceDetails key={workspace.id} workspace={workspace} />
@@ -441,7 +442,7 @@ export function TaskList({
       {allTasks.isError && (
         <div className="flex flex-wrap items-center gap-2">
           <p role="alert" className="break-words-keep text-sm text-destructive">
-            {m.tasks.loadTasksError(errorMessage(allTasks.error, m))}
+            {breakAtHyphens(m.tasks.loadTasksError(errorMessage(allTasks.error, m)))}
           </p>
           {/* It spins while the list is asked for again, also when the cached list stays shown meanwhile. */}
           <Button

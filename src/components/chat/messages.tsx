@@ -11,6 +11,7 @@ import {
   ChatSystemMessage,
   type ChatMessageStatus,
 } from "@astryxdesign/core/Chat";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button, IconButton } from "@/components/button";
 import { isMarkdown, MarkdownAttachmentViewer } from "@/components/markdown-viewer";
 import { downloadLogged, formatSize } from "@/components/chat/attachments";
@@ -101,7 +102,7 @@ export function OutgoingMessage({ message, refresh }: { message: OutboxMessage; 
           />
         }
       >
-        <span className="whitespace-pre-wrap break-words-keep">{message.body}</span>
+        <span className="whitespace-pre-wrap break-words-keep">{breakAtHyphens(message.body)}</span>
         {message.attachments.length > 0 && (
           <p className="text-xs opacity-80">{message.attachments.map((attachment) => attachment.name).join(", ")}</p>
         )}
@@ -391,7 +392,7 @@ function Actions({ message, inLane }: { message: ChatMessage; inLane?: boolean }
       )}
       {choose.isError && (
         <p role="alert" className="text-xs break-words-keep text-destructive">
-          {m.chat.chooseFailed(choose.error.message)}
+          {breakAtHyphens(m.chat.chooseFailed(choose.error.message))}
         </p>
       )}
     </div>
@@ -571,7 +572,7 @@ function AgentMessage({
     (message.body === "" || filesAlone(message)) && message.actions.length === 0 ? null : (
       <>
         {!filesAlone(message) && (
-          <Suspense fallback={<span className="whitespace-pre-wrap break-words-keep">{message.body}</span>}>
+          <Suspense fallback={<span className="whitespace-pre-wrap break-words-keep">{breakAtHyphens(message.body)}</span>}>
             <Markdown source={message.body} className="text-inherit" onShowTask={onShowTask} />
           </Suspense>
         )}

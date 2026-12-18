@@ -12,6 +12,7 @@ import { errorMessage } from "@/lib/error-messages";
 import { useMessages } from "@/lib/i18n";
 import { useAddGuideline, useDeleteGuideline, useGuidelines, useUpdateGuideline } from "@/lib/queries";
 import { cn } from "@/lib/utils";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 
 /** The most characters the server keeps in a guideline body, after trimming. */
 const bodyLimit = 4000;
@@ -119,7 +120,7 @@ export function Guidelines({ scope }: { scope: GuidelineScope }) {
       )}
       {guidelines.isError && (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-destructive">
-          <p className="text-xs text-destructive">{copy.loadFailed(errorMessage(guidelines.error, m))}</p>
+          <p className="text-xs text-destructive">{breakAtHyphens(copy.loadFailed(errorMessage(guidelines.error, m)))}</p>
           <Button size="sm" className="max-md:min-h-11" variant="secondary" label={m.app.retryNow} onClick={() => void guidelines.refetch()} />
         </div>
       )}
@@ -187,7 +188,7 @@ function GuidelineGroup({
 /** The Markdown of a guideline, as plain text until the Markdown renderer has loaded. */
 function GuidelineBody({ body }: { body: string }) {
   return (
-    <Suspense fallback={<p className="min-w-0 flex-1 whitespace-pre-wrap break-words-keep text-sm">{body}</p>}>
+    <Suspense fallback={<p className="min-w-0 flex-1 whitespace-pre-wrap break-words-keep text-sm">{breakAtHyphens(body)}</p>}>
       <Markdown source={body} className="flex-1 text-foreground" />
     </Suspense>
   );

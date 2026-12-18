@@ -46,6 +46,7 @@ import { Spinner } from "@astryxdesign/core/Spinner";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { type SearchableItem, TypeaheadItem } from "@astryxdesign/core/Typeahead";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button, IconButton } from "@/components/button";
 import { hasTouchKeyboard, useTriggerMenuAboveComposer } from "@/components/chat/composer";
 import { earlierPrefetchMargin, LoadFailed, useLoadEarlier } from "@/components/chat/conversation";
@@ -652,7 +653,7 @@ const Entry = memo(function Entry({
 }) {
   const t = useMessages().details.lane.conversation;
   const cut = entry.truncated === true ? <ChatMessageMetadata footer={t.truncated} /> : undefined;
-  const plain = <span className="whitespace-pre-wrap break-words-keep">{entry.text}</span>;
+  const plain = <span className="whitespace-pre-wrap break-words-keep">{breakAtHyphens(entry.text)}</span>;
   if (entry.kind === "user" && (entry.text.startsWith("[LEAD]") || entry.text.startsWith("[dori]"))) {
     return (
       <ChatMessage sender="assistant">
@@ -687,7 +688,7 @@ const Entry = memo(function Entry({
 
 /** The assistant message the lane's agent is writing now, as far as it came; replaced by its entry once it ends. */
 function LiveMessage({ text }: { text: string }) {
-  const plain = <span className="whitespace-pre-wrap break-words-keep">{text}</span>;
+  const plain = <span className="whitespace-pre-wrap break-words-keep">{breakAtHyphens(text)}</span>;
   return (
     <ChatMessage sender="assistant">
       <ChatMessageBubble variant="ghost" width="100%">
@@ -898,7 +899,7 @@ function TodoList({ phases, current }: { phases: readonly LaneTodoPhase[]; curre
       {phases.map((phase, number) => (
         <div key={number}>
           {named && (
-            <p className="snap-start pb-0.5 text-xs font-medium break-words-keep text-muted-foreground">{phase.name}</p>
+            <p className="snap-start pb-0.5 text-xs font-medium break-words-keep text-muted-foreground">{breakAtHyphens(phase.name)}</p>
           )}
           <ul className="flex flex-col gap-1">
             {phase.tasks.map((todo, index) => (
@@ -910,7 +911,7 @@ function TodoList({ phases, current }: { phases: readonly LaneTodoPhase[]; curre
               >
                 <TodoMark status={todo.status} className="mt-px" />
                 <span className={cn("min-w-0 break-words-keep", todoLooks[todo.status].text)}>
-                  {todo.content}
+                  {breakAtHyphens(todo.content)}
                 </span>
               </li>
             ))}
@@ -1028,7 +1029,7 @@ function SentMessage({ text, unconfirmed }: { text: string; unconfirmed: boolean
         className="bg-muted"
         metadata={<ChatMessageMetadata footer={unconfirmed ? t.notConfirmed : t.sending} />}
       >
-        <span className="whitespace-pre-wrap break-words-keep">{text}</span>
+        <span className="whitespace-pre-wrap break-words-keep">{breakAtHyphens(text)}</span>
       </ChatMessageBubble>
     </ChatMessage>
   );
@@ -1108,7 +1109,7 @@ function QuestionCard({
         {/* The space keeps the header and the count apart where the line is read as one text. */}
         <p className={cn("flex min-w-0 flex-1 basis-48 flex-wrap items-center gap-x-1.5 text-xs", toneText.attention)}>
           <MessageCircleQuestion aria-hidden className="size-3.5 shrink-0" />
-          <span className="min-w-0 font-medium break-words-keep">{question.header ?? t.questionTitle}</span>
+          <span className="min-w-0 font-medium break-words-keep">{breakAtHyphens(question.header ?? t.questionTitle)}</span>
           {question.pending > 1 && (
             <>
               {" "}
@@ -1127,7 +1128,7 @@ function QuestionCard({
       </div>
       {/* A long question scrolls in a box of its own, leaving the conversation its room. */}
       <p id={questionId} className="max-h-32 overflow-y-auto text-sm whitespace-pre-wrap break-words-keep">
-        {question.text}
+        {breakAtHyphens(question.text)}
       </p>
       {question.options.length > 0 && (
         <div role="group" aria-labelledby={questionId} className="flex flex-wrap gap-2">
@@ -1197,7 +1198,7 @@ function QuestionCard({
       )}
       {problem !== null && (
         <p role="alert" className="text-xs break-words-keep text-destructive">
-          {problem}
+          {breakAtHyphens(problem)}
         </p>
       )}
     </div>
@@ -1381,7 +1382,7 @@ function OwnWordsNote({ text, error }: { text: string; error: Error | null }) {
   }
   return error === null ? null : (
     <p role="alert" className="text-xs break-words-keep text-destructive">
-      {t.answerFailed(errorMessage(error, m))}
+      {breakAtHyphens(t.answerFailed(errorMessage(error, m)))}
     </p>
   );
 }
@@ -1454,7 +1455,7 @@ function DecisionPanel({
         answer={answer}
         readOnly={readOnly}
         question={
-          <Suspense fallback={<span className="whitespace-pre-wrap break-words-keep">{question}</span>}>
+          <Suspense fallback={<span className="whitespace-pre-wrap break-words-keep">{breakAtHyphens(question)}</span>}>
             <Markdown source={question} className="text-inherit" />
           </Suspense>
         }
@@ -1475,7 +1476,7 @@ function DecisionPanel({
       <OwnWordsNote text={text} error={words.error} />
       {choose.isError && (
         <p role="alert" className="text-xs break-words-keep text-destructive">
-          {m.chat.chooseFailed(choose.error.message)}
+          {breakAtHyphens(m.chat.chooseFailed(choose.error.message))}
         </p>
       )}
       {card.actionsClosed !== null && (
@@ -1684,7 +1685,7 @@ function Composer({
         </p>
       ) : problem !== null ? (
         <p role="alert" className="px-1 pt-1 text-xs break-words-keep text-destructive">
-          {problem}
+          {breakAtHyphens(problem)}
         </p>
       ) : (
         lane.takeover && (
@@ -2137,7 +2138,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
                   // A closed lane's conversation only looks back: that a page of it could not be read is no alarm.
                   <div role={closed ? "status" : "alert"} className="flex flex-wrap items-center justify-center gap-2">
                     <p className={cn("text-center text-xs break-words-keep", closed ? "text-muted-foreground" : "text-destructive")}>
-                      {t.loadEarlierFailed(errorMessage(earlier.error, m))}
+                      {breakAtHyphens(t.loadEarlierFailed(errorMessage(earlier.error, m)))}
                     </p>
                     <Button
                       size="sm"
@@ -2174,7 +2175,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
               role={alarming ? "alert" : "status"}
               className={cn("text-center text-sm break-words-keep", alarming ? "text-destructive" : "text-muted-foreground")}
             >
-              {problem ?? (latest === null || (place !== null && chat.isPending) ? t.loading : empty)}
+              {breakAtHyphens(problem ?? (latest === null || (place !== null && chat.isPending) ? t.loading : empty))}
             </p>
             {closed && problem !== null && (
               <Button
@@ -2195,7 +2196,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
           role={alarming ? "alert" : "status"}
           className={cn("shrink-0 border-t px-3 py-1.5 text-xs break-words-keep", alarming ? "text-destructive" : "text-muted-foreground")}
         >
-          {problem}
+          {breakAtHyphens(problem)}
         </p>
       )}
       {chat.isError && (

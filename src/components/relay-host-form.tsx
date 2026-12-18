@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { Heading } from "@astryxdesign/core/Heading";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { BrowserAccountSignIn } from "@/components/browser-account-sign-in";
 import { Button } from "@/components/button";
 import { Progress } from "@/components/progress";
@@ -194,7 +195,7 @@ function LocalServerSignIn({ server }: { server: DesktopServer }) {
       {message !== null && (pending ? <Progress>{message}</Progress> : <p role="status" className="text-sm">{message}</p>)}
       {error !== null && (
         <>
-          <p role="alert" className="text-sm text-destructive">{error}</p>
+          <p role="alert" className="text-sm text-destructive">{breakAtHyphens(error)}</p>
           <Button type="button" variant="secondary" className="self-start" label={t.localServerRetry} onClick={connect} />
         </>
       )}

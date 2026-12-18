@@ -11,6 +11,7 @@ import {
   PanelRightClose,
   SquareTerminal,
 } from "lucide-react";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button, IconButton } from "@/components/button";
 import { DecisionFlag, decisionFill } from "@/components/chat/place-list";
 import { useDoriConnected } from "@/components/dori-config-panel";
@@ -214,7 +215,7 @@ function LaneCard({
         )}
       >
         <span className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1">
-          <span className={cn("line-clamp-2 min-w-0 font-medium break-words-keep", muted && "text-foreground/80")}>{title}</span>
+          <span className={cn("line-clamp-2 min-w-0 font-medium break-words-keep", muted && "text-foreground/80")}>{breakAtHyphens(title)}</span>
           {/* At least one title line tall, so the chip and the time center on the title's first line. */}
           <span className="flex min-h-lh shrink-0 items-center gap-2">
             {chip}
@@ -239,7 +240,7 @@ function LaneCard({
             </>
           )}
         </span>
-        <span className="line-clamp-2 text-sm text-muted-foreground break-words-keep">{line ?? t.noReport}</span>
+        <span className="line-clamp-2 text-sm text-muted-foreground break-words-keep">{breakAtHyphens(line ?? t.noReport)}</span>
       </button>
     </li>
   );
@@ -591,7 +592,7 @@ export function AgentStatus({
         </h2>
         {error !== null && (
           <p role="alert" className="text-sm text-destructive break-words-keep">
-            {t.streamFailed(error)}
+            {breakAtHyphens(t.streamFailed(error))}
           </p>
         )}
         {snapshot !== null && now - snapshot.at > STALE_AFTER_MS && (

@@ -1,5 +1,6 @@
 import { createContext, Fragment, useContext, type ReactNode } from "react";
 
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { ShowMessageInChat } from "@/components/chat/conversation";
 import type { Task, TaskId } from "@/lib/bindings";
 import { useMessages } from "@/lib/i18n";
@@ -70,7 +71,7 @@ function Parts({ parts }: { parts: readonly TaskTextPart[] }) {
   return parts.map((part, index) => (
     <Fragment key={index}>
       {typeof part === "string" ? (
-        part
+        breakAtHyphens(part)
       ) : isMessageRef(part) ? (
         <MessageRefLink reference={part} />
       ) : (
@@ -84,7 +85,7 @@ function Parts({ parts }: { parts: readonly TaskTextPart[] }) {
 export function PlainTaskText({ text, onShowTask }: { text: string; onShowTask?: (id: TaskId) => void }) {
   const parts = plainTaskTextParts(text);
   const ids = taskIdsOf(parts);
-  if (onShowTask === undefined || ids.length === 0) return parts.some(isMessageRef) ? <Parts parts={parts} /> : text;
+  if (onShowTask === undefined || ids.length === 0) return parts.some(isMessageRef) ? <Parts parts={parts} /> : breakAtHyphens(text);
   return (
     <TaskLinks ids={ids} onShowTask={onShowTask}>
       <Parts parts={parts} />

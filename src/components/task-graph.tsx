@@ -83,6 +83,7 @@ import {
 } from "@/lib/status-styles";
 import { cn } from "@/lib/utils";
 import { useDoriConnected } from "@/components/dori-config-panel";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 
 type BarNode = Node<
   {
@@ -611,7 +612,7 @@ export function TaskGraph({
               {edits.errors.length > 0 && (
                 <div role="alert" className="text-destructive">
                   {edits.errors.map((message, index) => (
-                    <p key={index}>{message}</p>
+                    <p key={index}>{breakAtHyphens(message)}</p>
                   ))}
                 </div>
               )}
@@ -911,13 +912,13 @@ function TimelineTooltip({
       {/* Wraps rather than cutting off the workspace name, which the bar's label may have cut off. */}
       <div className="flex flex-wrap items-center gap-1.5">
         {workspace !== null && (
-          <span className="break-words-keep rounded-sm bg-muted px-1 text-muted-foreground">{workspace}</span>
+          <span className="break-words-keep rounded-sm bg-muted px-1 text-muted-foreground">{breakAtHyphens(workspace)}</span>
         )}
         <TaskTypeBadge type={task.taskType} className="px-1 leading-4" />
         <span className="tabular-nums text-muted-foreground">#{task.id}</span>
         <span className={cn("ml-auto shrink-0 rounded-full px-1.5 font-medium", statusStyle)}>{statusLabel}</span>
       </div>
-      <p className="break-words-keep font-semibold">{task.title}</p>
+      <p className="break-words-keep font-semibold">{breakAtHyphens(task.title)}</p>
       {/* The two lists share one grid, so their values line up in one column. */}
       <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 empty:hidden">
         {milestones.length > 0 && (

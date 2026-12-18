@@ -20,6 +20,7 @@ import { Badge } from "@astryxdesign/core/Badge";
 import { Popover } from "@astryxdesign/core/Popover";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button, IconButton } from "@/components/button";
 import type { MessageJump } from "@/components/chat/conversation";
 import { LaneConversation } from "@/components/lane-conversation";
@@ -223,7 +224,7 @@ function ManualLaneScreen({
   );
   const endFailed = endFailure !== null && !ended && (
     <p role="alert" className="text-xs break-words-keep text-destructive">
-      {endFailedText(endFailure, m)}
+      {breakAtHyphens(endFailedText(endFailure, m))}
     </p>
   );
   const live = control === "live";
@@ -258,7 +259,7 @@ function ManualLaneScreen({
               role={ending.kind === "closed" ? "status" : "alert"}
               className={cn("text-xs break-words-keep", ending.kind === "closed" ? "text-muted-foreground" : "text-destructive")}
             >
-              {controlEndedText(ending, m)}
+              {breakAtHyphens(controlEndedText(ending, m))}
             </p>
           )}
           {endFailed}
@@ -615,7 +616,9 @@ function LiveLaneScreen({
     problem === null || live ? null : phase === "stopped" ? (
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-2 pt-1.5">
         <p role="status" className="min-w-0 flex-1 basis-48 text-xs break-words-keep text-muted-foreground">
-          {problem.reason === "refused" ? t.watchRefused(failureReason(problem.error, m)) : t.watchEnded[problem.reason]}
+          {breakAtHyphens(
+            problem.reason === "refused" ? t.watchRefused(failureReason(problem.error, m)) : t.watchEnded[problem.reason],
+          )}
         </p>
         <Button size="sm" variant="secondary" className="max-md:min-h-11" label={t.reconnect} icon={<RefreshCw />} onClick={() => reconnect(true)} />
       </div>
@@ -858,7 +861,7 @@ export function LaneView({
         />
         {error !== null && (
           <p role="alert" className="break-words-keep text-destructive">
-            {error}
+            {breakAtHyphens(error)}
           </p>
         )}
       </section>
@@ -930,7 +933,7 @@ export function LaneView({
     <p className="px-2 py-1.5 text-muted-foreground">{panel.readingScreen}</p>
   ) : "error" in lane.screen ? (
     <p role="alert" className="px-2 py-1.5 break-words-keep text-destructive">
-      {panel.screenFailure(lane.screen.error)}
+      {breakAtHyphens(panel.screenFailure(lane.screen.error))}
     </p>
   ) : (
     <TerminalScreen screen={lane.screen} label={panel.screenOf(lane.key)} />
@@ -1109,7 +1112,7 @@ function LaneFacts({
           open && (
             <dl className="flex max-w-80 flex-col gap-1 text-xs">
               <Fact label={t.opened}>{t.ago(age(lane.ageMin * 60_000, panel))}</Fact>
-              {lane.progress !== null && <Fact label={t.progress}>{lane.progress}</Fact>}
+              {lane.progress !== null && <Fact label={t.progress}>{breakAtHyphens(lane.progress)}</Fact>}
               {lane.prUrl !== undefined && (
                 <Fact label={t.links}>
                   <span className="flex flex-wrap gap-x-3 gap-y-1">
@@ -1117,10 +1120,10 @@ function LaneFacts({
                   </span>
                 </Fact>
               )}
-              <Fact label={t.key}>{lane.key}</Fact>
+              <Fact label={t.key}>{breakAtHyphens(lane.key)}</Fact>
               {multipleMachines && (
                 <Fact label={t.machine}>
-                  {machineName(lane.machine, machine)}
+                  {breakAtHyphens(machineName(lane.machine, machine))}
                   {machine && (
                     <>
                       <MachineStateIcon
@@ -1134,7 +1137,7 @@ function LaneFacts({
                   )}
                 </Fact>
               )}
-              {lane.model !== null && <Fact label={t.model}>{lane.model}</Fact>}
+              {lane.model !== null && <Fact label={t.model}>{breakAtHyphens(lane.model)}</Fact>}
             </dl>
           )
         }
@@ -1294,7 +1297,7 @@ function LaneStartFailed({ error }: { error: Error }) {
   const m = useMessages();
   return (
     <p role="alert" className="text-sm break-words-keep text-destructive">
-      {m.details.lane.startFailed(errorMessage(error, m))}
+      {breakAtHyphens(m.details.lane.startFailed(errorMessage(error, m)))}
     </p>
   );
 }

@@ -59,6 +59,7 @@ import { TaskEditForm } from "@/components/task-edit-form";
 import { ConcludeForm, ReopenForm, OutcomeForm, ShippedByForm, CompletionNote } from "@/components/task-outcome-forms";
 import { TaskIssue } from "@/components/task-issue";
 import { WaitForm, waitLabel } from "@/components/task-wait";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 
 // Sections only the details view shows load with it, apart from the task list.
 const taskDetails = () => import("@/components/task-details");
@@ -510,7 +511,7 @@ export const TaskRow = memo(function TaskRow({
                 data-task-title
                 onClick={showDetails}
               >
-                <span className="break-words-keep line-clamp-2">{task.title}</span>
+                <span className="break-words-keep line-clamp-2">{breakAtHyphens(task.title)}</span>
               </button>
             )}
             {blocker && (
@@ -525,15 +526,15 @@ export const TaskRow = memo(function TaskRow({
               </span>
             )}
           </div>
-          {detailed && <h3 className="break-words-keep text-base font-semibold leading-snug">{task.title}</h3>}
+          {detailed && <h3 className="break-words-keep text-base font-semibold leading-snug">{breakAtHyphens(task.title)}</h3>}
           {detailed && task.description.trim() && (
             <Suspense
-              fallback={<p className="whitespace-pre-line break-words-keep text-sm text-foreground">{task.description}</p>}
+              fallback={<p className="whitespace-pre-line break-words-keep text-sm text-foreground">{breakAtHyphens(task.description)}</p>}
             >
               <Markdown source={task.description} className="text-foreground" />
             </Suspense>
           )}
-          {preview && <p className="break-words-keep line-clamp-2 text-sm text-muted-foreground">{preview}</p>}
+          {preview && <p className="break-words-keep line-clamp-2 text-sm text-muted-foreground">{breakAtHyphens(preview)}</p>}
           {!detailed && (
             <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground empty:hidden">
               {notAdopted.length > 0 && (
@@ -548,7 +549,7 @@ export const TaskRow = memo(function TaskRow({
               )}
               {task.wait !== null && (
                 <span role="note" aria-label={m.tasks.taskWait(task.id)} className={cn("break-words-keep", toneText.neutral)}>
-                  {waitText}
+                  {waitText && breakAtHyphens(waitText)}
                 </span>
               )}
               {task.dueDate !== null && <DueDate task={task} />}
