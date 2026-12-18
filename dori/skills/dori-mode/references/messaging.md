@@ -86,14 +86,15 @@ An answer goes straight to the lane only when all of these hold, checked when th
 - the lane it names is still registered and not closed, on the same runner and the same session generation it had when it asked. A lane relaunched, replaced or moved to another machine since then is a different target;
 - the answer has the exact form below and picks one option in range.
 
-What the lane gets is the owner's choice for that question and nothing more. It acts on the choice within its brief; a choice that would change its scope, its Done line or another lane's work is still raised with `dori report <key> question` or `blocked`, not assumed.
+What the lane gets is the owner's choice (or answer in their own words) for that question and nothing more. It acts on it within its brief; a choice that would change its scope, its Done line or another lane's work is still raised with `dori report <key> question` or `blocked`, not assumed.
 
 ### Answer form
 
-Only two forms qualify. The whole message, after trimming whitespace, must be one of them:
+Only three forms qualify. The whole message, after trimming whitespace and with no attachments, must be one of them:
 
 - `N`, the option number in ASCII digits, posted in a thread where this is the only open question. In a thread with several open questions, a bare `N` qualifies only as a reply to that question's card, or, when no reply names one, for the only question there still waiting on the owner (one whose direct answer is already on its way to the lane is corrected with its button or `d<ID>=<N>` instead);
-- `d<ID>=<N>` (for example `d17=2`, `d` case-insensitive, no spaces), anywhere the supervisor reads the owner on the Toodo chat.
+- `d<ID>=<N>` (for example `d17=2`, `d` case-insensitive, no spaces), anywhere the supervisor reads the owner on the Toodo chat;
+- `d<ID>: <text>` (for example `d17: Use the existing SQLite store`, `d` case-insensitive), the owner's answer in their own words, anywhere the supervisor reads the owner on the Toodo chat. The text after the colon, trimmed, is 1 to 2000 characters (`DECISION_TEXT_MAX`); the lane gets it in full, quoted, and acts on it as the owner's answer. It must name its decision: a bare text is never direct, and an interview form takes its answers only through the form.
 
 `N` must be between 1 and the number of options. No model, keyword match or "newest question" guess decides a target: if the form does not name exactly one open decision, the answer is not direct.
 
@@ -115,7 +116,7 @@ Every open decision and request is a card in the Toodo chat (`decision-toodo.ts`
 The owner's answers there are routed before they are journaled:
 
 - a card button press (a choice message) is an answer-button click: a direct answer to the lane (`DECISION_ANSWER_DIRECT ... from toodo:thread/<id>/click:toodo-<message> via button`), else an answer the lead holds; the owner gets the status line or the refusal under it, and it is never INBOUND;
-- a reply in the card's place in a qualifying form (`N`, `d<ID>=<N>`) is a direct answer with its status line, never INBOUND;
+- a reply in the card's place in a qualifying form (`N`, `d<ID>=<N>`, `d<ID>: <text>`) is a direct answer with its status line, never INBOUND;
 - any other reply there is recorded as the lead's answer (`OWNER_DECISION_ANSWERED`, its first one) and arrives as `INBOUND toodo:thread/<id> ...` as well, which is where a request's value is. `dori decision close d<ID> --text - <<'EOF'` settles it as usual: it acks the reply and records it handled in Toodo (linked to the card), and relays `--text` to the lane.
 
 A free-text answer is unchanged: it goes to the lead whole, and the lead's `dori decision close --text` relays it.

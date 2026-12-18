@@ -1,7 +1,7 @@
 import type { LaneMessage, LaneMessageStore } from "./lane-messages.ts";
 import { queueDecisionAnswer, type QueueOutcome, recordAnswerRevision, viaButton } from "./decision-delivery.ts";
-import { answersIn, type AnswerRevision, clickMessageId, type DecisionAnswerValue, type DecisionsFile, decisionTargetOf, directAnswer, hasAnswer, type OwnerDecision, readDecisions, sameTarget, type TargetLane, updateDecisions } from "./decision-store.ts";
-import { answeredLine, choiceLabel, CLOSE_TEXT_STDIN, interviewRecordingText } from "./owner-decisions.ts";
+import { answersIn, type AnswerRevision, clickMessageId, DECISION_TEXT_MAX, type DecisionAnswerValue, type DecisionsFile, decisionTargetOf, directAnswer, hasAnswer, type OwnerDecision, readDecisions, sameTarget, type TargetLane, updateDecisions } from "./decision-store.ts";
+import { answeredLine, choiceLabel, CLOSE_TEXT_STDIN, interviewRecordingText, ownWordsLabel } from "./owner-decisions.ts";
 import { decisionAnswerPlace } from "./decision-toodo.ts";
 import { formAnswerFits, type FormAnswer } from "./runner/interview-form.ts";
 
@@ -38,8 +38,12 @@ export type DirectRouting = {
   readonly attempt?: (message: LaneMessage) => Promise<void>;
 };
 
-/** The qualifying answer forms: the whole trimmed text is `N`, or `d<ID>=<N>` (`d` either case). Attachments disqualify. */
-export type AnswerForm = { readonly choice: number; readonly id?: string };
+/**
+ * The qualifying answer forms: the whole trimmed text is `N`, `d<ID>=<N>`, or `d<ID>: <text>`, the owner's own words
+ * (`d` either case; the trimmed text 1 to DECISION_TEXT_MAX characters). Attachments disqualify. An own-words answer
+ * always names its decision: there is no bare text form, since any other text in a thread is a message for the lead.
+ */
+export type AnswerForm = { readonly choice: number; readonly id?: string } | { readonly text: string; readonly id: string };
 
 export const parseAnswerForm = (m: Pick<RoutedMessage, "content" | "attachments">): AnswerForm | undefined => {
   if (m.attachments.length) return undefined;
@@ -47,7 +51,10 @@ export const parseAnswerForm = (m: Pick<RoutedMessage, "content" | "attachments"
   const bare = /^(\d{1,3})$/.exec(text);
   if (bare) return { choice: Number(bare[1]) };
   const named = /^d(\d{1,9})=(\d{1,3})$/i.exec(text);
-  return named ? { id: `d${Number(named[1])}`, choice: Number(named[2]) } : undefined;
+  if (named) return { id: `d${Number(named[1])}`, choice: Number(named[2]) };
+  const own = /^d(\d{1,9}):\s*(\S[\s\S]*)$/i.exec(text);
+  const words = own?.[2]?.trim() ?? "";
+  return own && words && words.length <= DECISION_TEXT_MAX ? { id: `d${Number(own[1])}`, text: words } : undefined;
 };
 
 const waiting = (d: OwnerDecision): boolean => d.state === "open" || d.state === "answered";
@@ -104,7 +111,7 @@ const directOf = (stateDir: string, channel: string, message: string): { readonl
 };
 
 const choiceText = (d: OwnerDecision, r: AnswerRevision): string =>
-  r.form ? "form" : r.choice === undefined ? "withdrawn" : choiceLabel(d, r.choice);
+  r.form ? "form" : r.text ? ownWordsLabel(r.text) : r.choice === undefined ? "withdrawn" : choiceLabel(d, r.choice);
 
 /** Queues the newest revision's lane message and tells the lead: digest, or urgent when the lane may have had an older one. */
 const deliver = async (routing: DirectRouting, d: OwnerDecision, r: AnswerRevision): Promise<void> => {
@@ -150,7 +157,8 @@ const answer = async (routing: DirectRouting, channel: string, m: RoutedMessage)
   if (!form) return "lead";
   const d = answeredDecision(decisions, channel, form);
   if (!d || !delegated(d, await routing.lanes())) return "lead";
-  return (await revise(routing, d, channel, m, { choice: form.choice })) === "refused" ? "lead" : "direct";
+  const value = "text" in form ? { text: form.text } : { choice: form.choice };
+  return (await revise(routing, d, channel, m, value)) === "refused" ? "lead" : "direct";
 };
 
 /**
@@ -175,7 +183,7 @@ export const routeDecisionClick = async (routing: DirectRouting, click: Decision
   if (!d || !answersIn(d, click.channel)) return "여기에서 답할 수 있는 질문 버튼이 아닙니다.";
   if (!waiting(d)) return `${d.id}은 이미 닫힌 질문입니다.`;
   const newest = d.revisions?.at(-1);
-  if (newest?.choice !== undefined && newest.delivery.state === "acked") return `레인이 이미 ${d.id}의 ${newest.choice}번을 받았습니다. 다른 답은 ${decisionAnswerPlace(d)}에 적어 주세요.`;
+  if ((newest?.choice !== undefined || newest?.text) && newest.delivery.state === "acked") return `레인이 이미 ${d.id}의 ${newest.text ? "직접 쓴 답을" : `${newest.choice}번을`} 받았습니다. 다른 답은 ${decisionAnswerPlace(d)}에 적어 주세요.`;
   if (d.kind === "request" || click.choice < 1 || click.choice > d.options.length) return `${d.id}에 없는 선택지입니다.`;
   const lastPick = d.answers?.findLast((a) => a.choice !== undefined);
   const shown = lastPick && (!newest || lastPick.at >= newest.at) ? lastPick.choice : newest?.choice;

@@ -191,7 +191,9 @@ const answeredBy = (d: OwnerDecision, options: CloseOptions): string => {
 const decisionNote = (d: OwnerDecision, options: CloseOptions): string => {
   const rest = options.choice !== undefined && options.choice === d.interview?.rest;
   const picked = rest ? d.recommend : options.choice;
-  const chosen = picked === undefined ? ""
+  // A close without a choice after a direct answer in the owner's own words notes those words instead.
+  const own = picked === undefined ? d.revisions?.at(-1)?.text : undefined;
+  const chosen = picked === undefined ? own ? `Owner's own answer: ${own}\n\n` : ""
     : `Chosen: ${picked}. ${d.options[picked - 1] ?? ""}${rest ? " (the owner took the recommendation for this and every remaining item)" : ""}\n\n`;
   const head = d.source === "lane" ? `Lane ${d.lane ?? "-"} question ${d.id} (answered by ${answeredBy(d, options)})` : `Owner decision ${d.id}`;
   const source = d.doc ? `Source: ${d.doc}${d.interview ? ` (interview ${d.interview.step}/${d.interview.total})` : ""}\n\n` : "";
@@ -212,6 +214,8 @@ const recordDecisionNote = async (ctx: DecisionContext, d: OwnerDecision, option
 export const short = (text: string, max = 80): string => cut(text.replace(/\s+/g, " ").trim(), max);
 /** How the lead's lines name a choice: its number and option text, `choice=2 "Replace"`. */
 export const choiceLabel = (d: Pick<OwnerDecision, "options">, choice: number): string => `choice=${choice} "${short(d.options[choice - 1] ?? "", 80)}"`;
+/** How the lead's lines name an answer in the owner's own words: `text "Use the existing store"`, shortened. */
+export const ownWordsLabel = (text: string): string => `text "${short(text, 80)}"`;
 /** The question as the lead's lines show it: a request marked `[request]`. */
 const subject = (d: OwnerDecision, max = 80): string => (d.kind === "request" ? `[request] ${short(d.question, max - 10)}` : short(d.question, max));
 /** The card's place, or no chat place for a record predating Toodo. */
@@ -286,7 +290,7 @@ const age = (ms: number): string => {
 /** `dori decision list`'s line for one decision. */
 export const decisionListLine = (d: OwnerDecision, now: number): string => {
   const last = d.revisions?.at(-1);
-  const answer = last ? ` answer=r${last.rev}:${last.form ? "form" : last.choice ?? "withdrawn"} delivery=${last.delivery.state}` : "";
+  const answer = last ? ` answer=r${last.rev}:${last.form ? "form" : last.text ? "text" : last.choice ?? "withdrawn"} delivery=${last.delivery.state}` : "";
   const remind = `${d.remindAt !== undefined ? ` remind-at=${new Date(d.remindAt).toISOString()}` : ""}${d.remindedAt !== undefined ? ` reminded=${d.reminders ?? 1}x last=${age(now - d.remindedAt)}` : ""}`;
   return `${d.id} ${d.state} ${d.blocking ? "blocking" : "nonblocking"}${d.task !== undefined ? ` task=#${d.task}` : ""}${d.lane ? ` lane=${d.lane}` : ""}${answer} age=${age(now - d.openedAt)}${remind} thread=${decisionRef(d)} ${subject(d)}`;
 };

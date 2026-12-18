@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { message as chatMessage, thread as chatThread } from "@/components/chat/test-fixtures";
-import { LaneConversation, suggestedEntries, thinkingDuration } from "@/components/lane-conversation";
+import { DECISION_TEXT_MAX, LaneConversation, suggestedEntries, thinkingDuration } from "@/components/lane-conversation";
 import type { ChatMessage, ChatThread, ChatView, TaskId } from "@/lib/bindings";
 import {
   LANE_CONVERSATION_IDLE_POLL_MS,
@@ -279,6 +279,14 @@ const taskThread = (overrides: Partial<ChatThread> = {}) =>
 
 const decision = report(2, "Which path should the view take?", 40, {
   actions: [{ key: "tabs", label: "Tabs" }, { key: "split", label: "Split view" }],
+});
+
+/** Dori's card for decision d17 in task 7's thread: its buttons' keys name the decision and their options. */
+const decisionCard = report(2, "Which store should the cache use?", 40, {
+  actions: [
+    { key: "d17:1", label: "1. A new file", style: "primary" },
+    { key: "d17:2", label: "2. Redis" },
+  ],
 });
 
 /**
@@ -1195,9 +1203,10 @@ describe("LaneConversation with the task's thread", () => {
       expect(conversation).not.toHaveTextContent(text);
     }
     expect(await within(conversation).findByText("The tab is in.")).toBeVisible();
-    // The grep call has no time of its own: it takes the plan's, so the question asked after the plan follows it.
+    // The grep call has no time of its own: it takes the plan's, so the question asked after the plan follows it. The
+    // owner's choice, made after the lane's next entry, stays right under its card all the same, as the question's pair.
     expect(conversation).toHaveTextContent(
-      /Add the Conversation tab\..*Reading lane-view\.tsx first\..*grep.*Which path should the view take\?.*The tab is in\..*Use tabs/,
+      /Add the Conversation tab\..*Reading lane-view\.tsx first\..*grep.*Which path should the view take\?.*Use tabs.*The tab is in\./,
     );
   });
 
@@ -1302,6 +1311,110 @@ describe("LaneConversation with the task's thread", () => {
     expect(screen.getByText("Stay here")).toBeVisible();
     expect(screen.queryByText("Other answer")).toBeNull();
     expect(sent.map((call) => call.name)).not.toContain("mark_chat_read");
+  });
+
+  it("posts the owner's own words under a waiting decision card to the thread and lists them as the card's pair", async () => {
+    serve(windowOf({ ...brief, at: msAt(10) }));
+    const sent = serveThread([decisionCard]);
+    renderConversation({ thread: taskThread() });
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    const field = await within(conversation).findByRole("textbox", { name: t.decisionAnswer("d17") });
+    const answer = within(field.closest("form")!).getByRole("button", { name: t.answer });
+    expect(answer).toHaveAttribute("aria-disabled", "true");
+
+    // An answer too long for the decision says so and is held back.
+    fireEvent.change(field, { target: { value: "x".repeat(DECISION_TEXT_MAX + 1) } });
+    expect(within(conversation).getByText(t.tooLong(DECISION_TEXT_MAX + 1, DECISION_TEXT_MAX))).toBeVisible();
+    expect(answer).toHaveAttribute("aria-disabled", "true");
+
+    fireEvent.change(field, { target: { value: "  Use the existing SQLite store\n" } });
+    expect(answer).not.toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(answer);
+    await waitFor(() =>
+      expect(sent).toContainEqual({
+        name: "send_chat_message",
+        args: {
+          place: { thread: THREAD },
+          body: "d17: Use the existing SQLite store",
+          clientId: expect.any(String),
+          attachments: [],
+        },
+      }),
+    );
+    // The thread is read again: the answer follows its card as the owner's words alone, and the field empties.
+    expect(await within(conversation).findByText("Use the existing SQLite store")).toBeVisible();
+    expect(conversation).toHaveTextContent(/Which store should the cache use\?.*Use the existing SQLite store/);
+    expect(conversation).not.toHaveTextContent("d17:");
+    expect(field).toHaveValue("");
+  });
+
+  it("keeps own words that could not be posted, says why, and posts them again under the same client id", async () => {
+    serve(windowOf(brief));
+    const sent = serveThread([decisionCard]);
+    // The server refuses the first post; the next reaches the thread.
+    const refused: unknown[] = [];
+    const other = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string, init?: RequestInit) => {
+        if (path !== "/api/rpc/send_chat_message" || refused.length > 0) return other(path, init);
+        refused.push(JSON.parse(String(init?.body)));
+        const error = { kind: "invalidInput", code: "invalidInput", message: "The thread is busy." };
+        return Response.json(error, { status: 400 });
+      }),
+    );
+    renderConversation({ thread: taskThread() });
+    const field = await screen.findByRole("textbox", { name: t.decisionAnswer("d17") });
+    const answer = within(field.closest("form")!).getByRole("button", { name: t.answer });
+    fireEvent.change(field, { target: { value: "Use the existing SQLite store" } });
+    fireEvent.click(answer);
+    expect(await screen.findByText(t.answerFailed("The thread is busy."))).toHaveAttribute("role", "alert");
+    expect(field).toHaveValue("Use the existing SQLite store");
+
+    fireEvent.click(answer);
+    await waitFor(() => expect(field).toHaveValue(""));
+    // Sent again as it was, client id and all, so the thread stores it once should the first try have reached it.
+    expect(sent.filter((call) => call.name === "send_chat_message").map((call) => call.args)).toEqual(refused);
+    expect(screen.queryByText(t.answerFailed("The thread is busy."))).toBeNull();
+  });
+
+  it("offers no field for the owner's own words once a decision's actions are closed, nor in a closed lane", async () => {
+    serve(windowOf(brief));
+    serveThread([{ ...decisionCard, actionsClosed: { at: BASE + 50 } }]);
+    const { unmount } = renderConversation({ thread: taskThread() });
+    expect(await screen.findByText(decisionCard.body)).toBeVisible();
+    expect(screen.queryByRole("textbox", { name: t.decisionAnswer("d17") })).toBeNull();
+    expect(composerInput()).toBeVisible();
+    unmount();
+
+    serveThread([decisionCard]);
+    renderClosedConversation(taskThread());
+    expect(await screen.findByText(decisionCard.body)).toBeVisible();
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it("lists the owner's own words to a decision after its card, showing their words alone, and no other text of theirs", async () => {
+    serve(windowOf({ ...brief, at: msAt(10) }, { ...plan, at: msAt(50) }));
+    serveThread([
+      decisionCard,
+      // Posted after the lane's next entry, it still pairs with its card.
+      report(3, " D17:  Keep the cache in SQLite \n", 60, { author: "user" }),
+      report(4, "Free post", 46, { author: "user" }),
+      report(5, "d18: An answer to a decision this thread does not hold", 47, { author: "user" }),
+    ]);
+    renderConversation({ thread: taskThread() });
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(await within(conversation).findByText("Keep the cache in SQLite")).toBeVisible();
+    expect(conversation).toHaveTextContent(
+      /Add the Conversation tab\..*Which store should the cache use\?.*Keep the cache in SQLite.*Reading lane-view\.tsx/,
+    );
+    // The field for another answer follows the answer, never coming between the question and it.
+    const field = within(conversation).getByRole("textbox", { name: "Your own answer to d17" });
+    const answer = within(conversation).getByText("Keep the cache in SQLite");
+    expect(answer.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    for (const text of ["D17:", "Free post", "this thread does not hold"]) {
+      expect(conversation).not.toHaveTextContent(text);
+    }
   });
 });
 

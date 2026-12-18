@@ -1,6 +1,6 @@
 import { deliverLaneMessage, queueSteering } from "./ci-follow.ts";
 import { reachedLane } from "./decision-delivery.ts";
-import { DECISION_RELAY_ATTEMPTS, DECISION_RELAY_RETRY_MS, type DecisionRelay, type OwnerDecision, patchOne, readDecisions } from "./decision-store.ts";
+import { DECISION_RELAY_ATTEMPTS, DECISION_RELAY_RETRY_MS, type DecisionRelay, hasAnswer, type OwnerDecision, patchOne, readDecisions } from "./decision-store.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { type LaneMessageStore, openLaneMessages, updateLaneMessage } from "./lane-messages.ts";
 import { openOperations } from "./operations.ts";
@@ -47,7 +47,7 @@ export const relayLine = (d: OwnerDecision): string | undefined => {
 /** The direct answer revision that already reached the lane, unless the close settled on another choice (a button press the lead took over). */
 const answeredDirectly = (d: OwnerDecision, store: LaneMessageStore): number | undefined => {
   const r = d.revisions?.at(-1);
-  return r && (r.form || r.choice !== undefined) && (d.choice === undefined || d.choice === r.choice)
+  return r && hasAnswer(r) && (d.choice === undefined || d.choice === r.choice)
     && reachedLane(store.get(r.delivery.id)) ? r.rev : undefined;
 };
 

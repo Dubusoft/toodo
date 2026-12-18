@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { decisionAnswerText, decisionDeliveryTick, queueDecisionAnswer, reconcileDecisionDeliveries, reconcileDecisionsAtStart, recordAnswerRevision } from "../src/decision-delivery.ts";
-import { decisionTargetOf, readDecisions } from "../src/decision-store.ts";
+import { DECISION_TEXT_MAX, decisionTargetOf, readDecisions } from "../src/decision-store.ts";
 import { closeOwnerDecision, type DecisionContext, openLaneDecision, openOwnerDecision } from "../src/owner-decisions.ts";
 import { serializeDecisionText, type DecisionChoices } from "../src/runner/decision-text.ts";
 import { ackLaneMessage, SqliteLaneMessages, updateLaneMessage } from "../src/lane-messages.ts";
@@ -113,6 +113,32 @@ test("queueing an answer writes decision-d<ID>-r<n> once, replaces a queued olde
   expect(store.get("decision-d1-r3")?.state).toBe("superseded");
 });
 
+/** An answer to d1 in the owner's own words, as decision-inbound.ts records a `d1: <text>` message. */
+const ownWords = (key: string, text: string, message = "m1") => ({
+  channel: "toodo:thread/1", message, edit: 0, content: `d1: ${text}`, text, target: decisionTargetOf(laneOf(key)),
+});
+
+test("an answer in the owner's own words reaches the lane quoted in full, a blank or too long one is refused, and a later one corrects it", async () => {
+  const dir = stateDir();
+  const store = new SqliteLaneMessages(storePath(dir));
+  const id = await openLane(context(dir), "ap-955-1");
+  const refused = { kind: "refused" as const, reason: `text must be 1-${DECISION_TEXT_MAX} characters` };
+  expect(recordAnswerRevision(dir, id, ownWords("ap-955-1", " "), 10)).toEqual(refused);
+  expect(recordAnswerRevision(dir, id, ownWords("ap-955-1", "x".repeat(DECISION_TEXT_MAX + 1)), 10)).toEqual(refused);
+  const long = `Use the existing SQLite store${" and keep its schema".repeat(10)}`;
+  expect(recordAnswerRevision(dir, id, ownWords("ap-955-1", long), 10)).toMatchObject({ kind: "recorded", revision: { rev: 1, text: long } });
+  const q1 = queueDecisionAnswer(dir, store, id, 11);
+  expect(q1.kind === "queued" && q1.message.text).toBe(
+    `[dori] Owner answered d1 (Which path should we take?) in their own words: "${long}". Revision r1. Confirm with: ~/.toodo/runner/bin/dori report ack decision-d1-r1`,
+  );
+  updateLaneMessage(store, store.get("decision-d1-r1")!, { state: "delivered", deliveredAt: 12 }, 12);
+  recordAnswerRevision(dir, id, ownWords("ap-955-1", "Build a new store", "m2"), 20);
+  const q2 = queueDecisionAnswer(dir, store, id, 21);
+  expect(q2.kind === "queued" && q2.message.text).toBe(
+    '[dori] Owner changed the answer to d1 (Which path should we take?) to their own words: "Build a new store". Revision r2 replaces r1; follow r2. Confirm with: ~/.toodo/runner/bin/dori report ack decision-d1-r2',
+  );
+});
+
 test("a withdrawal before anything reached the lane cancels the queued answer and sends nothing", async () => {
   const dir = stateDir();
   const store = new SqliteLaneMessages(storePath(dir));
@@ -189,6 +215,26 @@ test("a queued direct answer stays open and the lane acknowledgement closes it o
     place: { kind: "thread", id: 1 }, body: "d1 결정 반영: 2번(Build a replacement). 레인 ap-957-1이 2번을 받았습니다.", buttons: [],
   }]);
   expect(events.map(([id]) => id)).toEqual(["decision-acked:d1:r1"]);
+});
+
+test("the lane's acknowledgement of an answer in the owner's own words closes the decision with the own-words close line", async () => {
+  const dir = stateDir();
+  const store = new SqliteLaneMessages(storePath(dir));
+  const fake = fakeChat();
+  const { events, deps } = tickOf(dir, fake.chat);
+  const lanes = async () => [laneOf("ap-957-1")];
+  const id = await openLane(deps, "ap-957-1");
+  recordAnswerRevision(dir, id, ownWords("ap-957-1", "Use the existing SQLite store"), 10);
+  queueDecisionAnswer(dir, store, id, 11);
+  ackLaneMessage(store, "ap-957-1", "decision-d1-r1", 20);
+  await decisionDeliveryTick(deps, store, lanes);
+  await decisionDeliveryTick(deps, store, lanes);
+  expect(readDecisions(dir).decisions[0]).toMatchObject({ state: "closed", closeText: "레인 ap-957-1이 직접 쓴 답을 받았습니다" });
+  expect(readDecisions(dir).decisions[0]?.choice).toBeUndefined();
+  expect(fake.posts.slice(1).map((p) => p.body)).toEqual([
+    'd1 결정 반영: 직접 쓴 답("Use the existing SQLite store"). 레인 ap-957-1이 직접 쓴 답을 받았습니다.',
+  ]);
+  expect(events).toEqual([["decision-acked:d1:r1", 'DECISION_ANSWER_ACKED ap-957-1 d1 r1 text "Use the existing SQLite store" decision-d1-r1: the lane confirmed it received the answer; the decision closes, nothing to do']]);
 });
 
 test("an acked answer whose close failed is closed by the next round, under the same lead event id", async () => {
