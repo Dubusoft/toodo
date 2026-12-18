@@ -23,7 +23,6 @@ import {
   type ChatThreadFilter,
   type ChatThreadId,
   type ChatView,
-  type NewChatThread,
 } from "@/lib/bindings";
 import { platform } from "@/platform";
 import { unwrap } from "./command";
@@ -265,14 +264,6 @@ export function useDeleteChatMessage() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: ChatMessageId) => unwrap(commands.deleteChatMessage(id)),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.chat }),
-  });
-}
-
-export function useCreateChatThread() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (thread: NewChatThread) => unwrap(commands.createChatThread(thread)),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.chat }),
   });
 }

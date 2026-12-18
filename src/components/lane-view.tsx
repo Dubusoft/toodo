@@ -63,7 +63,6 @@ const ManualTerminal = lazy(() => import("@/components/manual-terminal").then((m
 const LaneDag = lazy(() => import("@/components/lane-dag").then((module) => ({ default: module.LaneDag })));
 // A task's reports and decisions load with the task details' sections, which hold the chat's conversation.
 const TaskThread = lazy(() => import("@/components/task-details").then((module) => ({ default: module.TaskThread })));
-const WriteToDori = lazy(() => import("@/components/task-details").then((module) => ({ default: module.WriteToDori })));
 
 /** The room a live terminal fits itself to: all its window (`ScreenSection`) has left under the title bar. */
 function LiveTerminalBox({ className, children }: { className?: string; children: ReactNode }) {
@@ -1409,8 +1408,6 @@ function useLastLane(task: TaskId): string | null {
  * fills the area (`TaskThread`). A thread that waits on an answer opens nothing by itself. A request to show the thread
  * (`showTaskThread`), from a notification, a link, a lane in the navigation, or Needs attention, opens the area (the
  * view from `lg` up, the Work tab below it): with no lane on the full thread at the message it names, else on the lane.
- * A task with no thread, unfinished, offers to write to Dori in the area's place while Dori is connected
- * (`WriteToDori`), which creates the thread and opens it.
  *
  * The area opens on the task's status, number, and title (`LaneTaskHeading`), so that they read right above the lane's
  * work rather than only in the details beside it, on a wide window and in the Work tab alike.
@@ -1427,7 +1424,7 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
   // Whether the work area is open: the view from `lg` up, the Work tab below it. Closed until asked for.
   const [open, setOpen] = useState(false);
   const [jump, setJump] = useState<MessageJump | null>(null);
-  // A task has one thread, which Dori opens with its first lane or the owner with Write to Dori.
+  // A task has one thread, which Dori opens with the task's first lane.
   const thread = useChatThreads({ taskId: task }).data?.[0];
   const shownTask = useTasks([task]).data?.find((candidate) => candidate.id === task);
   const request = useSyncExternalStore(subscribeThreadRequests, () => threadRequests.get(task));
@@ -1487,18 +1484,8 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
     if (ended) seen.ended = true;
     if (takeControl) seen.controlled = true;
   }, [seen, arrived, ended, takeControl]);
-  const writeToDori = thread === undefined && (
-    <Suspense fallback={null}>
-      <WriteToDori task={task} />
-    </Suspense>
-  );
   if (!hasLane && thread === undefined) {
-    return (
-      <>
-        {writeToDori}
-        {children}
-      </>
-    );
+    return <>{children}</>;
   }
   const failure = startError !== null && <LaneStartFailed error={startError} />;
   const lane =
@@ -1557,10 +1544,7 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
           </TabList>
         </div>
         <div id={taskPanel} role="tabpanel" aria-label={t.taskTab} hidden={open}>
-          <ul>
-            {writeToDori}
-            {children}
-          </ul>
+          <ul>{children}</ul>
         </div>
         <div id={lanePanel} role="tabpanel" aria-label={t.workTab} data-lane-panel="tab" hidden={!open} className="flex min-h-0 flex-1 flex-col">
           {open && (
@@ -1575,7 +1559,6 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
   }
   return (
     <>
-      {writeToDori}
       {!open && (
         <li className="flex justify-end px-4 pt-2">
           <Button

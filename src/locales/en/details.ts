@@ -154,8 +154,6 @@ export const details = {
     /** The task's chat thread in its lane area: Dori's reports and the decisions and requests it waits on. */
     reportsTab: "Reports & decisions",
     reportsOf: (id: number) => `Reports & decisions of #${id}`,
-    /** Creates the task's chat thread, where Dori reports on it, when it has none yet. */
-    writeToDori: "Write to Dori",
     panelShown: "Panel to show",
     maximizeWorkflow: "Maximize workflow",
     maximizeSubagents: "Maximize subagents",
