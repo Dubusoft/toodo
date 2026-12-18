@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@astryxdesign/core/Badge";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Button } from "@/components/button";
+import { isWithoutDori } from "@/components/dori-config-panel";
 import { When } from "@/components/when";
 import { escapeCloses } from "@/components/workspace-list";
 import { DORI_SECRET_NAME, type DoriSecretEntry, type DoriSecretsPage, type DoriSecretsView } from "@/lib/dori-secrets";
@@ -21,7 +22,6 @@ type Change = { readonly name: string; readonly value: string; readonly password
 
 /** A secret's value field: typed hidden, never filled in, and offered no autofill but a new password's. */
 const VALUE_FIELD = {
-  size: "sm",
   type: "password",
   autoComplete: "new-password",
   autoCapitalize: "off",
@@ -60,7 +60,6 @@ function PasswordField({ value, onChange, autoFocus = false }: { value: string; 
   const t = useMessages().settings.secrets;
   return (
     <TextInput
-      size="sm"
       type="password"
       label={t.password}
       description={t.passwordHint}
@@ -104,7 +103,8 @@ function ReplaceSecret({ name, reauth, onDone, onClose }: { name: string; reauth
     >
       <TextInput {...VALUE_FIELD} label={t.newValue(name)} hasAutoFocus value={fields.value} onChange={fields.setValue} />
       {needsPassword && <PasswordField value={fields.password} onChange={fields.setPassword} />}
-      <div className="flex gap-1">
+      {/* Under a finger the buttons grow toward 44px; the margin leaves them room above, clear of the field. */}
+      <div className="flex gap-1 pointer-coarse:mt-3">
         <Button changesData type="submit" size="sm" variant="primary" label={t.replace} isDisabled={!ready} />
         <Button size="sm" variant="ghost" label={m.common.cancel} isDisabled={replace.isPending} onClick={onClose} />
       </div>
@@ -139,7 +139,7 @@ function DeleteSecret({ name, reauth, onDone, onClose }: { name: string; reauth:
       <p>{t.deleteWarning(name)}</p>
       <form className="flex flex-col gap-2" onSubmit={submit}>
         {needsPassword && <PasswordField value={fields.password} onChange={fields.setPassword} autoFocus />}
-        <div className="flex gap-1">
+        <div className="flex gap-1 pointer-coarse:mt-3">
           <Button changesData type="submit" size="sm" variant="destructive" label={m.common.delete} isDisabled={!ready} />
           <Button size="sm" variant="ghost" label={t.keep} autoFocus={!needsPassword} isDisabled={remove.isPending} onClick={onClose} />
         </div>
@@ -224,7 +224,6 @@ function AddSecret({ page, onDone }: { page: DoriSecretsPage; onDone: (done: Don
     <form aria-label={t.add} className="flex flex-col gap-3 rounded-lg border p-3" onSubmit={submit}>
       <h4 className="font-medium">{t.add}</h4>
       <TextInput
-        size="sm"
         label={t.name}
         description={t.nameHint}
         autoComplete="off"
@@ -238,7 +237,7 @@ function AddSecret({ page, onDone }: { page: DoriSecretsPage; onDone: (done: Don
       />
       <TextInput {...VALUE_FIELD} label={t.value} description={t.valueHint} value={fields.value} onChange={fields.setValue} isDisabled={add.isPending} />
       {needsPassword && <PasswordField value={fields.password} onChange={fields.setPassword} />}
-      <Button changesData type="submit" size="sm" variant="primary" className="self-start" label={t.addSubmit} isDisabled={!ready} />
+      <Button changesData type="submit" size="sm" variant="primary" className="self-start pointer-coarse:mt-2" label={t.addSubmit} isDisabled={!ready} />
       {add.error && <p role="alert" className="break-words text-destructive">{add.error.message}</p>}
     </form>
   );
@@ -261,7 +260,11 @@ export function DoriSecretsPanel({ active }: { active: boolean }) {
     <section aria-label={t.title} className="flex flex-col gap-4 text-sm break-words-keep">
       <p className="text-muted-foreground">{t.intro}</p>
       {secrets.isPending && <p className="text-muted-foreground">{t.loading}</p>}
-      {secrets.error && <p role="alert" className="break-words text-destructive">{secrets.error.message}</p>}
+      {secrets.error && (
+        <p role="alert" className="break-words text-destructive">
+          {isWithoutDori(secrets.error) ? t.unavailable : secrets.error.message}
+        </p>
+      )}
       {page && (
         <>
           {page.reauth === "refused" && <p role="status" className="text-muted-foreground">{t.serverOnly}</p>}

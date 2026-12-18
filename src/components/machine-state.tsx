@@ -49,7 +49,8 @@ const machineIcons: Record<MachineState, LucideIcon> = {
 
 /**
  * A runner's connection state as a small icon: the state's name is its accessible name and
- * shows in a tooltip on hover or tap.
+ * shows in a tooltip on hover, tap or keyboard focus. With the tooltip the icon is a Tab stop
+ * with a focus ring, and a 44 px touch box on a phone around its 20 px footprint.
  */
 export function MachineStateIcon({
   state,
@@ -69,7 +70,13 @@ export function MachineStateIcon({
       role="img"
       aria-label={label}
       data-machine-state={state}
-      className={cn("inline-flex size-5 shrink-0 items-center justify-center", toneText[machineTones[state]], className)}
+      tabIndex={tooltip ? 0 : undefined}
+      className={cn(
+        "inline-flex size-5 shrink-0 items-center justify-center",
+        tooltip && "rounded-full outline-none focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:-m-3 pointer-coarse:size-11",
+        toneText[machineTones[state]],
+        className,
+      )}
     >
       <Icon aria-hidden className="size-3.5" />
     </span>

@@ -155,7 +155,7 @@ describe("MachinesPanel", () => {
     const server = await screen.findByRole("listitem", { name: "Work computer This server" });
     expect(within(server).getByText("AI agent tool not installed")).toBeInTheDocument();
     expect(within(server).getByRole("button", { name: "Install AI agent tool" })).toBeInTheDocument();
-    expect(within(server).getByText("linux")).toBeInTheDocument();
+    expect(within(server).getByText("Linux")).toBeInTheDocument();
     const details = within(server).getByText("Technical details").closest("details")!;
     expect(details).not.toHaveAttribute("open");
     expect(within(details).getByText("Dori's work tool 0.1.22")).toBeInTheDocument();
@@ -199,7 +199,8 @@ describe("MachinesPanel", () => {
 
     const row = await screen.findByRole("listitem", { name: "Anthropic Subscription (Claude Pro/Max) (Sign-in)" });
     // The state badge and the button that signs it in.
-    expect(within(row).getAllByText("Sign in again")).toHaveLength(2);
+    expect(within(row).getByText("Needs sign-in")).toBeInTheDocument();
+    expect(within(row).getByText("Sign in again")).toBeInTheDocument();
     expect(within(row).getByRole("alert")).toHaveTextContent("Agents cannot use default: its sign-in expired");
     expect(within(row).getByRole("button", { name: "Sign in to Anthropic Subscription (Claude Pro/Max) again" })).toBeInTheDocument();
   });
@@ -226,7 +227,10 @@ describe("MachinesPanel", () => {
     ]);
     const copilot = within(signIns).getByRole("menuitem", { name: "Sign in to GitHub Copilot" });
     expect(copilot).toHaveAttribute("aria-disabled", "true");
-    expect(copilot).toHaveTextContent(/the code to enter does not reach here/);
+    // A disabled row is drawn faint, so its reason is its description and is listed under the rows instead.
+    expect(copilot).toHaveAttribute("aria-description", "Sign in on that computer: the code to enter does not reach here.");
+    expect(copilot).not.toHaveTextContent(/the code to enter does not reach here/);
+    expect(screen.getByText("GitHub Copilot: Sign in on that computer: the code to enter does not reach here.")).toBeInTheDocument();
     const keys = within(menu).getByRole("group", { name: "Enter an API key" });
     expect(within(keys).getAllByRole("menuitem").map((item) => item.getAttribute("aria-label"))).toEqual([
       "Enter an API key for Anthropic Subscription (Claude Pro/Max)",
