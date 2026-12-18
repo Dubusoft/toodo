@@ -213,14 +213,18 @@ export const laneLine = (lane: Pick<SupervisorLane, "progress" | "report">, t: L
  * language `m`, with the labels the chat gives the agent's activity: the item's own words as its runner kept them,
  * never translated, alone for a reply and after its kind's label for a tool call or thinking (`Reading files · ...`);
  * without words, the label with the to-do step the lane marked under way, as the chat's typing line shows it, or the
- * label alone. A kind this app does not know reads as working.
+ * label alone. A kind this app does not know reads as working. The chat's typing line (`TypingMessage`) uses it too,
+ * for the lead's `ChatActivity`, whose `step` is null when it has none.
  */
-export const activityLine = (activity: SupervisorLaneActivity, m: Messages): string => {
+export const activityLine = (
+  activity: Omit<SupervisorLaneActivity, "step" | "at"> & { readonly step?: string | null; readonly at?: number },
+  m: Messages,
+): string => {
   const label = textOf(m.chat.activity, activity.doing) ?? m.chat.activity.working;
   if (activity.text !== undefined) {
     return activity.doing === "writing" ? activity.text : m.chat.activityStep(label, activity.text);
   }
-  return activity.step === undefined ? label : m.chat.activityStep(label, activity.step);
+  return activity.step == null ? label : m.chat.activityStep(label, activity.step);
 };
 
 /**

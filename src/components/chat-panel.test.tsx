@@ -532,6 +532,39 @@ describe("Chat", () => {
     expect(screen.getByText(en.chat.typing)).toBeInTheDocument();
   });
 
+  it("says the words of the agent's newest item under the typing dots, as a working lane's line does", async () => {
+    let announce: (event: { payload: ChatActivityChanged }) => void = () => {};
+    mockedEvents.chatActivity.listen.mockImplementation(async (handler) => {
+      announce = handler as typeof announce;
+      return () => {};
+    });
+    serve([]);
+    const text = "Checking the lane list";
+    mocked.listChat.mockResolvedValue({
+      status: "ok",
+      data: {
+        agent: { name: "Helper", avatarUrl: null },
+        messages: [message(1, "user", "Hello")],
+        hasEarlier: false,
+        typingUntil: Math.floor(Date.now() / 1000) + 30,
+        activity: { doing: "reading", step: null, text },
+      },
+    });
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+    expect(await screen.findByText(en.chat.activityStep(en.chat.activity.reading, text))).toBeInTheDocument();
+
+    // A reply's own words stand alone, without a label.
+    const reply = "Here is the plan";
+    act(() => announce({ payload: { activity: { doing: "writing", step: null, text: reply } } }));
+    expect(screen.getByText(reply)).toBeInTheDocument();
+
+    // The item's words win over the to-do step.
+    act(() => announce({ payload: { activity: { doing: "editing", step: "Fix the sign-in form", text } } }));
+    expect(screen.getByText(en.chat.activityStep(en.chat.activity.editing, text))).toBeInTheDocument();
+    expect(screen.queryByText(/Fix the sign-in form/)).not.toBeInTheDocument();
+  });
+
   it("keeps the typing dots until the agent's reply loads, and shows the reply in their place", async () => {
     let announce: (event: { payload: ChatTyping }) => void = () => {};
     mockedEvents.chatTyping.listen.mockImplementation(async (handler) => {

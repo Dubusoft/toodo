@@ -15,6 +15,7 @@ import { Button, IconButton } from "@/components/button";
 import { isMarkdown, MarkdownAttachmentViewer } from "@/components/markdown-viewer";
 import { downloadLogged, formatSize } from "@/components/chat/attachments";
 import { FormCard, FormContent } from "@/components/chat/form-dialog";
+import { activityLine } from "@/components/machine-tree";
 import { MessageMenu, useMessageMenu } from "@/components/chat/message-menu";
 import { Markdown } from "@/components/task-common";
 import { PlainTaskText } from "@/components/task-links";
@@ -405,8 +406,9 @@ function AgentAvatar({ agent }: { agent: ChatAgent }) {
 
 /**
  * The agent writing a reply: bouncing dots in a bubble beside its avatar, over one line that says what the agent is
- * doing (`activity`), with the step it is on when it named one, or that it is typing when nobody said. A line longer
- * than the bubble's room ends in an ellipsis rather than wrapping.
+ * doing (`activity`), as a working lane's line says it (`activityLine`): the newest item's own words when it has
+ * them, else the step it is on when it named one, or that it is typing when nobody said. A line longer than the
+ * bubble's room ends in an ellipsis rather than wrapping.
  */
 export function TypingMessage({
   agent,
@@ -418,12 +420,7 @@ export function TypingMessage({
   bubbleRef: Ref<HTMLDivElement>;
 }) {
   const m = useMessages();
-  const line =
-    activity === null
-      ? m.chat.typing
-      : activity.step === null
-        ? m.chat.activity[activity.doing]
-        : m.chat.activityStep(m.chat.activity[activity.doing], activity.step);
+  const line = activity === null ? m.chat.typing : activityLine(activity, m);
   return (
     <Message sender="assistant" avatar={<AgentAvatar agent={agent} />}>
       <ChatMessageBubble

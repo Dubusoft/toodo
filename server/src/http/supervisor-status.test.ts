@@ -289,14 +289,15 @@ describe("lead activity", () => {
   test("a push is kept for the chat pages and sent to every open app, and unset again", async () => {
     const server = await start();
     const app = await server.fetch("GET", "/api/events", { token: WEB });
-    expect((await server.send("PUT", "/mcp/lead-activity", AGENT, { activity: reading })).status).toBe(204);
-    expect(kept(server)).toEqual(reading);
+    const activity = { ...reading, text: "Reading the server routes" };
+    expect((await server.send("PUT", "/mcp/lead-activity", AGENT, { activity })).status).toBe(204);
+    expect(kept(server)).toEqual(activity);
     const page = await server.send("POST", "/api/rpc/list_chat", WEB, { place: { channel: 1 }, before: null });
-    expect(page.body.activity).toEqual(reading);
+    expect(page.body.activity).toEqual(activity);
     expect((await server.send("PUT", "/mcp/lead-activity", AGENT, { activity: null })).status).toBe(204);
     expect(kept(server)).toBeNull();
     const seen = (await events(app, 3)).filter((event) => event.event === "chat-activity");
-    expect(seen.map((event) => JSON.parse(event.data))).toEqual([{ activity: reading }, { activity: null }]);
+    expect(seen.map((event) => JSON.parse(event.data))).toEqual([{ activity }, { activity: null }]);
   });
 
   test("only a known kind with no step or a step of one short line is kept", async () => {
@@ -319,6 +320,22 @@ describe("lead activity", () => {
     expect((await server.fetch("PUT", "/mcp/lead-activity", { token: AGENT, body: "{" })).status).toBe(400);
     expect((await server.fetch("GET", "/mcp/lead-activity", { token: AGENT })).status).toBe(405);
     expect(kept(server)).toEqual({ doing: "working", step: "x".repeat(120) });
+  });
+
+  test("optional text must be one non-empty line of at most 160 characters", async () => {
+    const server = await start();
+    const put = (text: unknown) => server.send("PUT", "/mcp/lead-activity", AGENT, {
+      activity: { doing: "reading", step: null, text },
+    });
+    expect((await put("x".repeat(160))).status).toBe(204);
+    expect(kept(server)).toEqual({ doing: "reading", step: null, text: "x".repeat(160) });
+    for (const text of ["", "one\ntwo", 7, "x".repeat(161)]) {
+      expect((await put(text)).status).toBe(400);
+    }
+    expect((await server.send("PUT", "/mcp/lead-activity", AGENT, {
+      activity: { doing: "reading", step: null },
+    })).status).toBe(204);
+    expect(kept(server)).toEqual({ doing: "reading", step: null });
   });
 
   test("only the MCP token may push, and only from this machine", async () => {
