@@ -38,8 +38,8 @@ export function PrerequisiteConfirmation({
           size="sm"
           variant="primary"
           icon={<Pause />}
-          label={pending ? m.tasks.pausing : m.tasks.pauseAndAdd}
-          isDisabled={pending}
+          label={m.tasks.pauseAndAdd}
+          isLoading={pending}
           onClick={onConfirm}
           className="max-md:min-h-11"
         />
@@ -48,7 +48,8 @@ export function PrerequisiteConfirmation({
           variant="ghost"
           label={m.tasks.back}
           autoFocus
-          isDisabled={pending}
+          // Back cannot stop a pause under way; busy rather than disabled, it keeps the focus it took on mount.
+          isLoading={pending}
           onClick={onCancel}
           className="max-md:min-h-11"
         />

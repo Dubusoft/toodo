@@ -159,8 +159,13 @@ describe("App: review", () => {
     expect(await screen.findByRole("button", { name: "Change time zone" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Export & advanced" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Save as snapshot" }));
+    // The notice keeps each date of the title in a span of its own, so its text is matched as a whole.
     expect(
-      await screen.findByText('Saved "Week review 2026-10-12 to 2026-10-18" with 1 task; reopen it from Saved recaps with Show advanced details.'),
+      await screen.findByText(
+        (_, element) =>
+          element?.textContent ===
+          'Saved "Week review 2026-10-12 to 2026-10-18" with 1 task; reopen it from Saved recaps with Show advanced details.',
+      ),
     ).toBeInTheDocument();
     expect(mocked.saveReviewSnapshot).toHaveBeenCalledWith({
       period: "week",
@@ -171,7 +176,8 @@ describe("App: review", () => {
       title: null,
     });
 
-    chooseOption(await screen.findByRole("combobox", { name: "Saved recaps" }), /^Week review 2026-10-12 to 2026-10-18 \(saved/);
+    // The option shows the save date as its description, on a line of its own after the title.
+    chooseOption(await screen.findByRole("combobox", { name: "Saved recaps" }), /^Week review 2026-10-12 to 2026-10-18\s*Saved 2026-10-13$/);
     expect(await screen.findByRole("heading", { name: "Week review 2026-10-12 to 2026-10-18" })).toBeInTheDocument();
     expect(mocked.getReviewSnapshot).toHaveBeenCalledWith(7);
     expect(screen.getByText(/with days in Asia\/Seoul; it stays as it was when saved/)).toBeInTheDocument();

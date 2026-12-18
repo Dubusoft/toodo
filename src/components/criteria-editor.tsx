@@ -1,6 +1,6 @@
 import { en, type Messages } from "@/locales/en";
 import { useMessages } from "@/lib/i18n";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Plus, X } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { TextInput } from "@astryxdesign/core/TextInput";
@@ -66,6 +66,9 @@ export function CriteriaEditor({
   const m = useMessages();
   // The row just added gets the focus.
   const [addedKey, setAddedKey] = useState<number | null>(null);
+  // Where the focus goes when a row is removed: each row's text field by its key, and "Add criterion".
+  const fields = useRef(new Map<number, HTMLInputElement>());
+  const addButton = useRef<HTMLButtonElement>(null);
   const update = (key: number, change: Partial<CriterionDraft>) =>
     onChange(criteria.map((draft) => (draft.key === key ? { ...draft, ...change } : draft)));
 
@@ -73,6 +76,14 @@ export function CriteriaEditor({
     const draft = { ...criterionDraft(), kind };
     setAddedKey(draft.key);
     onChange([...criteria, draft]);
+  }
+
+  // The remove button goes with its row, so the next row's text field takes the focus, or "Add criterion" when the
+  // last row goes.
+  function remove(index: number) {
+    const next = criteria[index + 1];
+    (next === undefined ? addButton.current : fields.current.get(next.key))?.focus();
+    onChange(criteria.filter((_, other) => other !== index));
   }
 
   return (
@@ -91,9 +102,14 @@ export function CriteriaEditor({
                 <span aria-hidden className="w-4 shrink-0 text-right text-xs leading-6 tabular-nums text-muted-foreground">
                   {n}
                 </span>
-                {/* From md on, a wrapped URL field stays in line with the text; below md its fields join the grid. */}
-                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1 max-md:contents">
+                {/* From md on, a wrapped URL field stays in line with the text; below md its fields join the grid.
+                    Aligned to the top, the text stays put when a message shows under an invalid web address. */}
+                <div className="flex min-w-0 flex-1 flex-wrap items-start gap-1 max-md:contents">
                   <TextInput
+                    ref={(element) => {
+                      if (element === null) fields.current.delete(draft.key);
+                      else fields.current.set(draft.key, element);
+                    }}
                     size="sm"
                     containerClassName="flex-1 basis-48"
                     label={m.details.criteria.text(n, taskId)}
@@ -105,7 +121,8 @@ export function CriteriaEditor({
                   />
                   {takesTarget(draft.kind) && (
                     <Badge
-                      className="shrink-0 max-md:col-span-2 max-md:col-start-2 max-md:row-start-2 max-md:justify-self-start"
+                      // 2px down from the row's top: centered on the 24px text field beside it.
+                      className="shrink-0 md:mt-0.5 max-md:col-span-2 max-md:col-start-2 max-md:row-start-2 max-md:justify-self-start"
                       label={m.details.criterionKind[draft.kind]}
                     />
                   )}
@@ -120,8 +137,8 @@ export function CriteriaEditor({
                         inputMode="url"
                         label={m.details.criteria.target(n, taskId)}
                         isLabelHidden
+                        // Shown under the field: why the form cannot be saved, with no hover needed.
                         status={problem === null ? undefined : { type: "error", message: problem }}
-                        statusVariant="tooltip"
                         placeholder={m.details.criteria.urlPlaceholder}
                         value={draft.target}
                         onChange={(target) => update(draft.key, { target })}
@@ -136,7 +153,7 @@ export function CriteriaEditor({
                   tooltip={m.details.criteria.removeTooltip}
                   icon={<X />}
                   className="max-md:col-start-3 max-md:row-start-1"
-                  onClick={() => onChange(criteria.filter((other) => other.key !== draft.key))}
+                  onClick={() => remove(index)}
                 />
               </li>
             );
@@ -145,6 +162,7 @@ export function CriteriaEditor({
       )}
       <div className="flex flex-wrap gap-1">
         <Button
+          ref={addButton}
           type="button"
           size="sm"
           variant="ghost"

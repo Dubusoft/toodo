@@ -48,6 +48,7 @@ export function MarkdownAttachmentViewer({ file, onClose }: { file: ChatAttachme
           <IconButton
             variant="ghost"
             size="sm"
+            className="max-md:min-h-11 max-md:min-w-11"
             label={m.chat.downloadFile(file.name)}
             icon={<Download />}
             onClick={() => downloadLogged(file)}
@@ -65,7 +66,13 @@ export function MarkdownAttachmentViewer({ file, onClose }: { file: ChatAttachme
             <p role="alert" className="break-words-keep text-destructive">
               {breakAtHyphens(m.chat.fileFailed(text.error.message))}
             </p>
-            <Button size="sm" variant="secondary" label={m.common.retry} onClick={() => void text.refetch()} />
+            <Button
+              size="sm"
+              variant="secondary"
+              className="max-md:min-h-11"
+              label={m.common.retry}
+              onClick={() => void text.refetch()}
+            />
           </div>
         ) : (
           <Suspense fallback={<p className="whitespace-pre-wrap break-words-keep">{breakAtHyphens(text.data)}</p>}>

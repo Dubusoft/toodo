@@ -209,7 +209,6 @@ export const tasks: Partial<Messages["tasks"]> = {
   labelsField: (suffix: string) => `${suffix ? `${suffix.slice(4)} ` : ""}라벨`,
   confirmPrerequisite: (id: number) => `#${id} 선행 태스크 추가 확인`,
   confirmPrerequisiteHint: (id: number, prerequisite: string) => `${prerequisite} 태스크를 선행 태스크로 추가하면 완료될 때까지 #${id} 태스크가 일시 중지됩니다.`,
-  pausing: "일시 중지 중...",
   pauseAndAdd: "일시 중지하고 추가",
   planScales: {
     quarter: "분기",
