@@ -370,6 +370,49 @@ test("sessionStatusOf counts monitors, other background work and subagents by om
     .toEqual({ monitors: { count: 0, names: [] }, background: { count: 0, names: [] } });
 });
 
+test("sessionStatusOf keeps an active goal through a running read only, and never invents one", () => {
+  const running = stateOf();
+  const parked = stateOf({ lifecycle: { state: "waiting_background", waitingOn: { children: 0, background: [], human: [] } } });
+  expect(sessionStatusOf(running, "/", "active").goal).toBe("active");
+  expect(sessionStatusOf(running, "/", undefined).goal).toBeUndefined();
+  for (const goal of ["blocked", "paused", "done"] as const) expect(sessionStatusOf(running, "/", goal).goal).toBeUndefined();
+  expect(sessionStatusOf(parked, "/", "active").goal).toBeUndefined();
+  const blocked = stateOf({ lifecycle: { state: "running", waitingOn: { human: [{ kind: "goal_blocked" }] } } });
+  expect(sessionStatusOf(blocked, "/", "active").goal).toBe("blocked");
+  const done = stateOf({ lifecycle: { state: "done", completion: { kind: "goal" } } });
+  expect(sessionStatusOf(done, "/", "active").goal).toBe("done");
+});
+
+test("a watched session keeps its active goal while a turn runs, and drops it once a parked read shows none", async () => {
+  const goalMonitor = { source: "goal-monitor", activeCount: 1 };
+  const lifecycle = { state: "waiting_background", waitingOn: { children: 0, human: [], background: [goalMonitor] } };
+  let state: object = stateOf({ lifecycle, usageTotals: { cost: 1 } });
+  const t = await terminal({ state: () => state });
+  const initial = await t.watch.wait(id);
+  if (!initial) throw new Error("subscription failed");
+  const first = initial.status ? initial : await t.watch.wait(id, initial.version);
+  expect(first?.status?.goal).toBe("active");
+  if (!first) throw new Error("subscription lost");
+  const peer = await t.subscribed;
+  // The goal's continuation turn runs: omo names no goal, but the cost moved so the line changes.
+  state = stateOf({ usageTotals: { cost: 2 } });
+  const running = t.watch.wait(id, first.version);
+  send(peer, { type: "session_lifecycle" });
+  const turn = await running;
+  expect(turn?.status).toMatchObject({ cost: 2, goal: "active" });
+  if (!turn) throw new Error("subscription lost");
+  // The session parks without a goal monitor: the goal is gone.
+  state = stateOf({
+    lifecycle: { state: "waiting_background", waitingOn: { children: 0, background: [], human: [] } },
+    usageTotals: { cost: 3 },
+  });
+  const parked = t.watch.wait(id, turn.version);
+  send(peer, { type: "session_lifecycle" });
+  const after = await parked;
+  expect(after?.status?.cost).toBe(3);
+  expect(after?.status?.goal).toBeUndefined();
+});
+
 test("a call that ended in an error is kept as failed from either row, and a successful or malformed one is not", async () => {
   const t = await terminal();
   const initial = await t.watch.wait(id);

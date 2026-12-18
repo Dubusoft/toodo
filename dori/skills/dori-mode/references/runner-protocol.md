@@ -912,7 +912,8 @@ session's `tool_execution_update` rows), `lane-conversation-entry-time-v1` when 
 each entry it placed in the session's file the time the file recorded its message (`at`),
 `lane-conversation-status-v1` when it accepts `sessionStatus` and then gives a streaming read the omo session's status
 line (`status`: its cwd with the home as `~`, model name and thinking level, context usage, cost so far, monitors and
-other background work with their counts and names, and whether a goal holds it), read with a read-only
+other background work with their counts and names, and whether a goal holds it: omo names none while a turn runs,
+so a running read keeps a goal the last read showed active), read with a read-only
 `get_state {observe: true}` on a connection of its own to the session's control endpoint every few seconds and right
 after a record that may change it, never from the screen, and
 `lane-conversation-thinking-time-v1` when it accepts `thinkingTime` and then gives each assistant message that thought
