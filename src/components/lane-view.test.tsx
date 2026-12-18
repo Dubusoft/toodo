@@ -1194,6 +1194,42 @@ describe("LaneView workflow and subagents", () => {
     expect(localStorage.getItem("toodo-lane-narrow-panel")).toBe("workflow");
   });
 
+  it("on a phone offers an open lane's workflow, conversation and terminal in one switch", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    phoneWindow();
+    serveStatus(reporting(lastWorkflow));
+    render(<Details task={7} />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Lane" }));
+    const lane = within(screen.getByRole("region", { name: "Lane ap-7-1" }));
+    const panels = await lane.findByRole("radiogroup", { name: en.details.lane.panelShown });
+    expect(lane.getAllByRole("radiogroup")).toHaveLength(1);
+    expect(lane.queryByRole("radiogroup", { name: en.details.lane.conversationOrTerminal })).toBeNull();
+    const radios = within(panels).getAllByRole("radio");
+    expect(radios).toHaveLength(3);
+    const [workflow, conversation, terminal] = radios;
+    expect(workflow).toHaveAccessibleName(en.details.lane.dag.title);
+    expect(conversation).toHaveAccessibleName(en.details.lane.conversation.title);
+    expect(terminal).toHaveAccessibleName(en.details.lane.terminalDebug);
+    expect(conversation).toBeChecked();
+    expect(await lane.findByRole("region", { name: "Conversation of ap-7-1" })).toBeVisible();
+    const recent = lane.getByLabelText("Recent screen of ap-7-1");
+    expect(recent).not.toBeVisible();
+
+    fireEvent.click(terminal);
+    expect(terminal).toBeChecked();
+    expect(conversation).not.toBeChecked();
+    expect(recent).toBeVisible();
+    expect(lane.queryByRole("region", { name: "Conversation of ap-7-1" })).toBeNull();
+    // The conversation and the terminal share the terminal's panel, shown by default, which this browser does not keep.
+    expect(localStorage.getItem("toodo-lane-narrow-panel")).toBeNull();
+
+    // Back on the conversation, the terminal stays mounted behind it.
+    fireEvent.click(conversation);
+    expect(await lane.findByRole("region", { name: "Conversation of ap-7-1" })).toBeVisible();
+    expect(lane.getByLabelText("Recent screen of ap-7-1")).toBe(recent);
+    expect(recent).not.toBeVisible();
+  });
+
   it("in a wide view sets the workflow left of the conversation at the room's full height, and maximizes either", async () => {
     localStorage.setItem("toodo-server-token", "secret");
     wideView();

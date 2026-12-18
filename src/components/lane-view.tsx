@@ -668,48 +668,54 @@ function hasWorkflow(dag: SupervisorLaneDag): boolean {
 }
 
 /**
- * The terminal panel of an open lane's view: a switch between the lane's conversation, where the owner messages the
- * lane (`LaneConversation`), and `children`, the lane's terminal, kept for debugging. The conversation shows first
- * every time, as the choice is not kept, unless the view takes control of the lane's terminal as it first shows
- * (`takeControl`, a web-manual lane the owner just started there): then the terminal does. The conversation's
- * composer opens the terminal too, to answer a question prompt the lane waits on (`asking`). While the conversation
- * shows, the terminal stays mounted, hidden, so that its watch and any control of it go on; the conversation is mounted
- * only while it shows, so it is read just while someone looks at it, and what was typed in its composer and not sent
- * is kept here, so that it outlives a look at the terminal. Callers key it by lane.
+ * The terminal panel of an open lane's view: the lane's conversation, where the owner messages the lane
+ * (`LaneConversation`), or `children`, the lane's terminal, kept for debugging, whichever its view shows (`terminal`).
+ * A switch at its top chooses between the two (`onTerminalChange`), unless the view's switch above its panels offers
+ * them beside the lane's workflow (`switchAbove`, on a narrow window), so that the view shows one switch rather than
+ * two that both offer the conversation. The conversation's composer opens the terminal too, to answer a question
+ * prompt the lane waits on (`asking`). While the conversation shows, the terminal stays mounted, hidden, so that its
+ * watch and any control of it go on; the conversation is mounted only while it shows, so it is read just while
+ * someone looks at it, and what was typed in its composer and not sent is kept here, so that it outlives a look at
+ * the terminal. Callers key it by lane.
  */
 function TerminalOrConversation({
   laneKey,
   working,
   asking,
   takeover,
-  takeControl,
+  terminal,
+  onTerminalChange,
   narrow,
+  switchAbove,
   children,
 }: {
   laneKey: string;
   working: boolean;
   asking: boolean;
   takeover: boolean;
-  takeControl: boolean;
+  terminal: boolean;
+  onTerminalChange: (terminal: boolean) => void;
   narrow: boolean;
+  switchAbove: boolean;
   children: ReactNode;
 }) {
   const t = useMessages().details.lane;
-  const [terminal, setTerminal] = useState(takeControl);
   const [draft, setDraft] = useState("");
   return (
     <>
-      <SegmentedControl
-        label={t.conversationOrTerminal}
-        size="sm"
-        layout={narrow ? "fill" : "hug"}
-        className="shrink-0 md:self-start max-md:[&_[role=radio]]:min-h-11"
-        value={terminal ? "terminal" : "conversation"}
-        onChange={(value) => setTerminal(value === "terminal")}
-      >
-        <SegmentedControlItem value="conversation" label={t.conversation.title} />
-        <SegmentedControlItem value="terminal" label={t.terminalDebug} />
-      </SegmentedControl>
+      {!switchAbove && (
+        <SegmentedControl
+          label={t.conversationOrTerminal}
+          size="sm"
+          layout={narrow ? "fill" : "hug"}
+          className="shrink-0 md:self-start max-md:[&_[role=radio]]:min-h-11"
+          value={terminal ? "terminal" : "conversation"}
+          onChange={(value) => onTerminalChange(value === "terminal")}
+        >
+          <SegmentedControlItem value="conversation" label={t.conversation.title} />
+          <SegmentedControlItem value="terminal" label={t.terminalDebug} />
+        </SegmentedControl>
+      )}
       <div hidden={!terminal} className="flex min-w-0 flex-1 flex-col">
         {children}
       </div>
@@ -721,7 +727,7 @@ function TerminalOrConversation({
           takeover={takeover}
           draft={draft}
           onDraftChange={setDraft}
-          onShowTerminal={() => setTerminal(true)}
+          onShowTerminal={() => onTerminalChange(true)}
         />
       )}
     </>
@@ -734,7 +740,9 @@ function TerminalOrConversation({
  * them drawn as one graph, as last reported and live while it works, whatever its status (`LaneDag`), and its terminal,
  * live until the lane closes (`LiveLaneScreen`), though the snapshot reads its recent screen only while it works.
  * Until the lane closes, its terminal's panel opens on the lane's conversation, where the owner messages the lane, and
- * a switch above it shows the terminal instead, for debugging (`TerminalOrConversation`).
+ * a switch above it shows the terminal instead, for debugging (`TerminalOrConversation`). The conversation shows first
+ * for each lane, as the choice is not kept, unless the view takes control of the lane's terminal as it first shows it
+ * (`takeControl`, below): then the terminal does.
  * The terminal's status line says how old the snapshot is: of the screen it read when that is what shows, of the
  * status otherwise; a stale snapshot or an error shows in its place, and beside the Live badge too, which states
  * no age.
@@ -755,10 +763,12 @@ function TerminalOrConversation({
  * double-click on it), and the panel maximized is kept in this browser (`toodo-lane-maximized`). On a narrow window
  * (`useNarrow`) a switch above them shows one panel at a time, at the view's full height, never side by side: the
  * lane's conversation (its terminal once the lane is closed), unless the workflow was chosen last in this browser
- * (`toodo-lane-narrow-panel`). A workflow that takes the room fills it. The terminal, while it does not show, stays
- * mounted, hidden, so that its watch and any control of it go on, and neither panel remounts as the view's width
- * crosses `SIDE_BY_SIDE_REM`; the workflow is drawn only while it shows, as a graph laid out with no room would have to
- * fit itself to the room all over again once it shows.
+ * (`toodo-lane-narrow-panel`). Until the lane closes, that switch offers the conversation and the terminal as choices
+ * of their own beside the workflow, in place of the switch at the top of the terminal's panel, so that the view shows
+ * one switch rather than two that both offer the conversation. A workflow that takes the room fills it. The terminal,
+ * while it does not show, stays mounted, hidden, so that its watch and any control of it go on, and neither panel
+ * remounts as the view's width crosses `SIDE_BY_SIDE_REM`; the workflow is drawn only while it shows, as a graph laid
+ * out with no room would have to fit itself to the room all over again once it shows.
  */
 export function LaneView({
   laneKey,
@@ -778,6 +788,8 @@ export function LaneView({
   const narrow = useNarrow();
   const [maximized, setMaximized] = useState(storedMaximized);
   const [narrowPanel, setNarrowPanel] = useState(storedNarrowPanel);
+  // Whether the terminal's panel shows the terminal rather than the conversation, and the lane that was chosen for.
+  const [terminalChoice, setTerminalChoice] = useState<{ laneKey: string; terminal: boolean } | null>(null);
   const [view, setView] = useState<HTMLElement | null>(null);
   const wide = useWideView(view);
   if (snapshot === null) {
@@ -806,6 +818,12 @@ export function LaneView({
   const panel = m.settings.supervisorPanel;
   const status = laneStatus(lane);
   const working = status === "working";
+  // A lane shown afresh opens its terminal's panel on its conversation, or on its terminal when the view takes
+  // control of it as it first shows it; another lane's choice does not carry over.
+  const startOnTerminal = working && lane.webManual === true && takeControl;
+  if (terminalChoice?.laneKey !== lane.key) setTerminalChoice({ laneKey: lane.key, terminal: startOnTerminal });
+  const terminal = terminalChoice?.laneKey === lane.key ? terminalChoice.terminal : startOnTerminal;
+  const chooseTerminal = (shown: boolean) => setTerminalChoice({ laneKey: lane.key, terminal: shown });
   const snapshotAge = age(now - snapshot.at, panel);
   const statusLine = (label: string | null) => (
     <p role="status" className={cn("text-xs", stale ? "text-destructive" : "text-muted-foreground")}>
@@ -835,10 +853,15 @@ export function LaneView({
             setMaximized(next);
           },
         };
+  // On a narrow window the switch above the panels shows the workflow or the terminal's panel, which, until the lane
+  // closes, it offers as the conversation and the terminal apart.
+  const narrowShown =
+    narrowPanel === "workflow" ? "workflow" : status === "closed" || terminal ? "terminal" : "conversation";
   const showNarrow = (value: string) => {
     const panel = value === "workflow" ? "workflow" : "terminal";
     storeNarrowPanel(panel);
     setNarrowPanel(panel);
+    if (panel === "terminal") chooseTerminal(value === "terminal");
   };
   const updated = statusLine(stale ? panel.stale(snapshotAge) : (recentScreen ? t.screenAge : t.statusAge)(snapshotAge));
   const warning = stale || error !== null ? statusLine(stale ? panel.stale(snapshotAge) : null) : null;
@@ -904,11 +927,12 @@ export function LaneView({
           size="sm"
           layout="fill"
           className="shrink-0 max-md:[&_[role=radio]]:min-h-11"
-          value={narrowPanel}
+          value={narrowShown}
           onChange={showNarrow}
         >
           <SegmentedControlItem value="workflow" label={dag.runs.length > 0 ? t.dag.title : t.subagents.title} />
-          <SegmentedControlItem value="terminal" label={status === "closed" ? t.terminal : t.conversation.title} />
+          {status !== "closed" && <SegmentedControlItem value="conversation" label={t.conversation.title} />}
+          <SegmentedControlItem value="terminal" label={status === "closed" ? t.terminal : t.terminalDebug} />
         </SegmentedControl>
       )}
       {/* Side by side, a row that takes the room the lane's details leave: the workflow on its left, when it shows, and
@@ -948,8 +972,10 @@ export function LaneView({
                 working={working}
                 asking={lane.asking === true}
                 takeover={lane.takeover === true}
-                takeControl={working && lane.webManual === true && takeControl}
+                terminal={terminal}
+                onTerminalChange={chooseTerminal}
                 narrow={narrow}
+                switchAbove={twoPanels && narrow}
               >
                 {working ? (
                   <ManualLaneScreen
