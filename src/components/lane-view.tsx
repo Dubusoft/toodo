@@ -1148,7 +1148,7 @@ function seenOf(start: object): StartSeen {
 }
 
 /**
- * The tasks whose lane area was asked to show their thread (`showTaskThread`), with the message to show there, if any:
+ * The tasks whose work area was asked to open (`showTaskThread`), with the thread message to show there, if any:
  * each stays until the details of its task take it, now or once opened.
  */
 const threadRequests = new Map<TaskId, { message: ChatMessageId | null }>();
@@ -1160,9 +1160,9 @@ function subscribeThreadRequests(listener: () => void): () => void {
 }
 
 /**
- * Asks task `task`'s lane area to open Reports & decisions and to show
- * `message` there when given. The task's details take the request as they show (`TaskWithLane`), so it may come just
- * before they open, as when a notification or a link opens the task for its thread.
+ * Asks task `task`'s work area to open: its lane when it has one, else its thread, at `message` when given. The
+ * task's details take the request as they show (`TaskWithLane`), so it may come just before they open, as when a
+ * notification, a link, or a lane in the navigation opens the task.
  */
 export function showTaskThread(task: TaskId, message: ChatMessageId | null = null): void {
   threadRequests.set(task, { message });
@@ -1407,10 +1407,10 @@ function useLastLane(task: TaskId): string | null {
  * a thread too, also with no lane and once the task is done. With a lane, open or closed, the area is the lane, whose
  * conversation shows the thread's decision and request cards and takes their answers in place; with no lane the thread
  * fills the area (`TaskThread`). A thread that waits on an answer opens nothing by itself. A request to show the thread
- * (`showTaskThread`), from a notification, a link, or Needs attention, opens the area (the view from `lg` up, the Work
- * tab below it): with no lane on the full thread at the message it names, else on the lane. A task with no thread,
- * unfinished, offers to write to Dori in the area's place while Dori is connected (`WriteToDori`), which creates the
- * thread and opens it.
+ * (`showTaskThread`), from a notification, a link, a lane in the navigation, or Needs attention, opens the area (the
+ * view from `lg` up, the Work tab below it): with no lane on the full thread at the message it names, else on the lane.
+ * A task with no thread, unfinished, offers to write to Dori in the area's place while Dori is connected
+ * (`WriteToDori`), which creates the thread and opens it.
  *
  * The area opens on the task's status, number, and title (`LaneTaskHeading`), so that they read right above the lane's
  * work rather than only in the details beside it, on a wide window and in the Work tab alike.
