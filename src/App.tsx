@@ -192,7 +192,7 @@ export default function App() {
       showLoneLane(lane.key);
     } else {
       setLoneLane(null);
-      showTaskThread(lane.task as TaskId);
+      showTaskThread(lane.task as TaskId, null, lane.key);
       showTask(lane.task as TaskId);
     }
   };

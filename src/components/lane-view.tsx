@@ -1147,10 +1147,10 @@ function seenOf(start: object): StartSeen {
 }
 
 /**
- * The tasks whose work area was asked to open (`showTaskThread`), with the thread message to show there, if any:
- * each stays until the details of its task take it, now or once opened.
+ * The tasks whose work area was asked to open (`showTaskThread`), with the thread message to show there, if any, and
+ * the lane the request names, if any: each stays until the details of its task take it, now or once opened.
  */
-const threadRequests = new Map<TaskId, { message: ChatMessageId | null }>();
+const threadRequests = new Map<TaskId, { message: ChatMessageId | null; lane: string | null }>();
 const threadRequestListeners = new Set<() => void>();
 
 function subscribeThreadRequests(listener: () => void): () => void {
@@ -1161,10 +1161,11 @@ function subscribeThreadRequests(listener: () => void): () => void {
 /**
  * Asks task `task`'s work area to open: its lane when it has one, else its thread, at `message` when given. The
  * task's details take the request as they show (`TaskWithLane`), so it may come just before they open, as when a
- * notification, a link, or a lane in the navigation opens the task.
+ * notification, a link, or a lane in the navigation opens the task. A request from a lane names it (`lane`), so the
+ * area is that lane even before the supervisor's status says which lanes exist, rather than the thread meanwhile.
  */
-export function showTaskThread(task: TaskId, message: ChatMessageId | null = null): void {
-  threadRequests.set(task, { message });
+export function showTaskThread(task: TaskId, message: ChatMessageId | null = null, lane: string | null = null): void {
+  threadRequests.set(task, { message, lane });
   for (const listener of threadRequestListeners) listener();
 }
 
@@ -1408,6 +1409,8 @@ function useLastLane(task: TaskId): string | null {
  * fills the area (`TaskThread`). A thread that waits on an answer opens nothing by itself. A request to show the thread
  * (`showTaskThread`), from a notification, a link, a lane in the navigation, or Needs attention, opens the area (the
  * view from `lg` up, the Work tab below it): with no lane on the full thread at the message it names, else on the lane.
+ * A request that names a lane (a lane in the navigation) shows that lane until the first status arrives, which then
+ * decides as usual.
  *
  * The area opens on the task's status, number, and title (`LaneTaskHeading`), so that they read right above the lane's
  * work rather than only in the details beside it, on a wide window and in the Work tab alike.
@@ -1424,6 +1427,8 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
   // Whether the work area is open: the view from `lg` up, the Work tab below it. Closed until asked for.
   const [open, setOpen] = useState(false);
   const [jump, setJump] = useState<MessageJump | null>(null);
+  // The lane the last request named, shown while the first status has not arrived to say which lanes exist.
+  const [requestedLane, setRequestedLane] = useState<string | null>(null);
   // A task has one thread, which Dori opens with the task's first lane.
   const thread = useChatThreads({ taskId: task }).data?.[0];
   const shownTask = useTasks([task]).data?.find((candidate) => candidate.id === task);
@@ -1432,6 +1437,7 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
     if (request === undefined) return;
     threadRequests.delete(task);
     setOpen(true);
+    setRequestedLane(request.lane);
     // Only the thread alone (`TaskThread`) jumps to the message; a lane opens on its conversation.
     setJump(request.message === null ? null : { message: request.message, missing: false });
   }, [request]);
@@ -1470,7 +1476,8 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
   // the task names, with its conversation alone, once the status says that no lane of the task is open.
   const named = lastLane === null || snapshot === null ? null : { laneKey: lastLane, dag: null };
   const closed = area ? null : (saved ?? named);
-  const hasLane = area || closed !== null;
+  const awaitedLane = snapshot === null && !area ? requestedLane : null;
+  const hasLane = area || closed !== null || awaitedLane !== null;
   const shown = area && open;
   const takeControl = shown && working !== undefined && working.key === startedKey && seen?.controlled !== true;
   if (watching !== shown) setWatching(shown);
@@ -1489,7 +1496,9 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
   }
   const failure = startError !== null && <LaneStartFailed error={startError} />;
   const lane =
-    shownLane !== undefined ? (
+    awaitedLane !== null ? (
+      <LaneView laneKey={awaitedLane} snapshot={null} error={error} takeControl={false} thread={thread} />
+    ) : shownLane !== undefined ? (
       <div className="flex min-h-0 flex-1 flex-col gap-4">
         {failure}
         <LaneView
@@ -1510,13 +1519,15 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
       failure
     );
   const laneLabel =
-    shownLane !== undefined
-      ? t.label(shownLane.key)
-      : closed !== null
-        ? t.label(closed.laneKey)
-        : startedKey !== null
-          ? t.label(startedKey)
-          : m.details.sheet.laneTitle;
+    awaitedLane !== null
+      ? t.label(awaitedLane)
+      : shownLane !== undefined
+        ? t.label(shownLane.key)
+        : closed !== null
+          ? t.label(closed.laneKey)
+          : startedKey !== null
+            ? t.label(startedKey)
+            : m.details.sheet.laneTitle;
   const reports = thread !== undefined && (
     <Suspense fallback={null}>
       <TaskThread task={task} thread={thread} jump={jump} />

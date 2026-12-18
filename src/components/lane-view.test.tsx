@@ -1808,6 +1808,28 @@ describe("TaskWithLane of a task's thread", () => {
     await vi.waitFor(() => expect(row).toHaveAttribute("data-highlighted", "true"));
   });
 
+  it("opens the lane a request from the navigation names before the first status arrives", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    followStatusRecordingPaths();
+    const answered = vi.mocked(fetch);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((path: string, init?: RequestInit) =>
+        path.startsWith("/api/supervisor/status") ? new Promise<Response>(() => {}) : answered(path, init),
+      ),
+    );
+    listedTasks = [chatTask(7)];
+    taskChat.thread = chatThread(7);
+    render(<Details task={7} />);
+    await screen.findByRole("button", { name: "Open work" });
+
+    act(() => showTaskThread(7 as TaskId, null, "ap-7-1"));
+    const panel = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
+    expect(panel.getByRole("region", { name: "Lane ap-7-1" })).toBeInTheDocument();
+    expect(screen.queryByText("Reports & decisions")).toBeNull();
+    expect(screen.queryByLabelText("Reports & decisions of #7")).toBeNull();
+  });
+
   it("below lg opens the Work tab on the lane for a requested report", async () => {
     localStorage.setItem("toodo-server-token", "secret");
     narrowWindow();
