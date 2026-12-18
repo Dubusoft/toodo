@@ -3,6 +3,7 @@ import { afterEach, expect, test } from "bun:test";
 import { closeOwnerDecision, closeStaleDecisions, type DecisionContext, openLaneDecision, openOwnerDecision } from "../src/owner-decisions.ts";
 import type { LaneThreadRouting } from "../src/lane-thread-inbound.ts";
 import { decisionDeliveryTick } from "../src/decision-delivery.ts";
+import { parseAnswerForm } from "../src/decision-inbound.ts";
 import { patchOne, readDecisions, type TargetLane } from "../src/decision-store.ts";
 import { SqliteLaneMessages, updateLaneMessage } from "../src/lane-messages.ts";
 import { ToodoChat, type ToodoChatMessage } from "../src/messenger/toodo-chat.ts";
@@ -327,6 +328,56 @@ test("a reply on the card: a bare number answers the lane directly, any other te
   expect(await v.route(v.say(1, "3"))).toBe("direct");
   expect(v.store.get("decision-d1-r1")?.text).toStartWith("[dori] Owner answered d1 (Which path?): 3. Drop. Revision r1.");
   expect(v.toodo.posts.at(-1)?.body).toBe("d1: 3번으로 기록했습니다. 레인 ap-1731-1에 전달하는 중입니다.");
+});
+
+test("`d<ID>: <text>` is a direct answer in the owner's own words; it must name its decision and carry no attachment", async () => {
+  const w = world();
+  await w.ask("ap-1731-1", 1731);
+  await w.tick();
+  const reply = w.say(1, "  D1:  Use the existing SQLite store ");
+  expect(await w.route(reply)).toBe("direct");
+  expect(w.store.get("decision-d1-r1")?.text).toBe('[dori] Owner answered d1 (Which path?) in their own words: "Use the existing SQLite store". Revision r1. Confirm with: ~/.toodo/runner/bin/dori report ack decision-d1-r1');
+  expect(w.emitted).toEqual([`DECISION_ANSWER_DIRECT ap-1731-1 d1 r1 text "Use the existing SQLite store" decision-d1-r1 from toodo:thread/1/${reply.id}: queued for the lane, nothing to do`]);
+  expect(w.toodo.posts.at(-1)).toMatchObject({ body: "d1: 직접 쓴 답을 기록했습니다. 레인 ap-1731-1에 전달하는 중입니다.", handles: [reply.id] });
+  expect(w.decision("d1")?.answers).toBeUndefined();
+  expect(parseAnswerForm({ content: "d1: Keep it", attachments: [{}] })).toBeUndefined();
+  expect(parseAnswerForm({ content: "Use the existing SQLite store", attachments: [] })).toBeUndefined();
+  expect(parseAnswerForm({ content: "d1:   ", attachments: [] })).toBeUndefined();
+  expect(parseAnswerForm({ content: `d1: ${"x".repeat(2001)}`, attachments: [] })).toBeUndefined();
+  expect(parseAnswerForm({ content: `d01:\n${"x".repeat(2000)}`, attachments: [] })).toEqual({ id: "d1", text: "x".repeat(2000) });
+});
+
+test("`d<ID>: <text>` on an interview form, a request, or an unknown decision goes to the lead", async () => {
+  const form = world();
+  await form.ask("ap-1731-1", 1731, serializeInterviewText(interviewFixture()));
+  expect(await form.route(form.say(1, "d1: one day"))).toBe("lead");
+  expect(form.store.list()).toEqual([]);
+
+  const request = world();
+  await request.ask("ap-1731-1", 1731, serializeRequestText({ need: "the 2FA code", reason: "login", waiting: "deploy", blocking: true }));
+  expect(await request.route(request.say(1, "d1: 482913"))).toBe("lead");
+  expect(request.store.list()).toEqual([]);
+  expect(request.emitted[0]).toStartWith("OWNER_DECISION_ANSWERED ap-1731-1 d1 blocking toodo:thread/1: [request] the 2FA code");
+
+  const unknown = world();
+  await unknown.ask("ap-1731-1", 1731);
+  expect(await unknown.route(unknown.say(1, "d9: Use the existing SQLite store"))).toBe("lead");
+  expect(unknown.store.list()).toEqual([]);
+  expect(unknown.decision("d1")?.revisions).toBeUndefined();
+});
+
+test("an answer in the owner's own words corrects an earlier button answer the lane may have", async () => {
+  const w = world();
+  const d = await w.ask("ap-1731-1", 1731);
+  const card = w.toodo.posts[0]!;
+  await w.route(w.say(1, "2. Replace", { message: card.id, key: `${d.id}:2` }));
+  updateLaneMessage(w.store, w.store.get("decision-d1-r1")!, { state: "delivered" }, 2_001);
+  const reply = w.say(1, "d1: Keep both for now");
+  expect(await w.route(reply)).toBe("direct");
+  expect(w.store.get("decision-d1-r2")?.text).toBe('[dori] Owner changed the answer to d1 (Which path?) to their own words: "Keep both for now". Revision r2 replaces r1; follow r2. Confirm with: ~/.toodo/runner/bin/dori report ack decision-d1-r2');
+  expect(w.emitted.at(-1)).toStartWith(`DECISION_ANSWER_CORRECTED ap-1731-1 d1 r2 text "Keep both for now" decision-d1-r2 replaces r1 from toodo:thread/1/${reply.id}:`);
+  expect(w.toodo.posts.at(-1)?.body).toBe("d1: 직접 쓴 답을 바꿔 기록했습니다. 레인 ap-1731-1에 전달하는 중입니다.");
+  expect(w.decision(d.id)?.revisions?.map((r) => `r${r.rev}:${r.choice ?? r.text}`)).toEqual(["r1:2", "r2:Keep both for now"]);
 });
 
 test("a request answered by a reply reaches the lead with its value; the close settles the reply in Toodo and posts one close line under the card", async () => {

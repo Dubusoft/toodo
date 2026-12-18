@@ -1,4 +1,4 @@
-import { type OwnerDecision, patchOne } from "./decision-store.ts";
+import { directAnswer, type OwnerDecision, patchOne } from "./decision-store.ts";
 import { scrubForThread } from "./freshness.ts";
 import { errLine } from "./line-text.ts";
 import { TOODO_DEFAULT_ROOM_REF } from "./config.ts";
@@ -162,7 +162,10 @@ export const cut = (text: string, max: number): string => (text.length <= max ? 
 
 export const decisionCloseText = (d: OwnerDecision, options: CloseOptions, home: string): string => {
   const from = options.from !== undefined && isAnswerRef(options.from);
-  const picked = options.choice !== undefined ? ` ${options.choice}번(${cut(d.options[options.choice - 1] ?? "", 60)})` : "";
+  // Without a choice, a direct answer in the owner's own words that is on its way to the lane (or reached it) is shown.
+  const own = options.choice === undefined && directAnswer(d) ? d.revisions?.at(-1)?.text : undefined;
+  const picked = options.choice !== undefined ? ` ${options.choice}번(${cut(d.options[options.choice - 1] ?? "", 60)})`
+    : own ? ` 직접 쓴 답("${cut(own.replace(/\s+/g, " ").trim(), 60)}")` : "";
   // An owner message the close covered (`--from`, kept as coveredAnswers for the Toodo close line) is the owner's answer.
   const by = d.answeredAt === undefined && !d.revisions?.length && !from && !d.coveredAnswers?.length && !options.cancel && !options.proceeded
     ? " (리드가 정함)" : "";
