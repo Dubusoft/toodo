@@ -16,6 +16,7 @@ import type { SupervisorLane, SupervisorMachine, SupervisorStatusSnapshot } from
 import { lanesAwaitingAnswer } from "@/lib/task-chats";
 import { formatFull, formatWhen } from "@/lib/timeline";
 import { cn } from "@/lib/utils";
+import type { Messages } from "@/locales/en";
 import { useSupervisorStatus } from "@/web/supervisor-status";
 
 /**
@@ -54,6 +55,21 @@ function byReport(a: SupervisorLane, b: SupervisorLane): number {
 /** When a finished lane finished: the time it closed, else its latest report's, else never. */
 function finishedAt(lane: SupervisorLane): number {
   return lane.closedAt ?? lane.report?.at ?? -Infinity;
+}
+
+/** The result stages that end a lane's work, so their line still reads right beside a finished badge. */
+const finalStages: ReadonlySet<string> = new Set(["merged", "report", "review-failed", "not-adopted", "cancelled"]);
+
+/**
+ * The line a finished lane's card shows: its report's line when that report is a result with a final stage, else a
+ * line for how it finished. Any other report (a plain `done`, a progress note, a result still pending) says the lane is
+ * working or waiting on a check, which contradicts its finished badge.
+ */
+function finishedLine(lane: SupervisorLane, m: Messages): string {
+  const report = lane.report;
+  const stage = report?.kind === "result" ? report.state?.stage : undefined;
+  const line = stage !== undefined && finalStages.has(stage) ? laneLine(lane, m.app.machines.laneReport) : null;
+  return line ?? m.app.agents.finishedLine[laneStatus(lane) === "verified-done" ? "verified-done" : "closed"];
 }
 
 /**
@@ -105,7 +121,7 @@ function LaneCard({
   const t = m.app.agents;
   const machineName = useMachineName();
   const title = task !== undefined ? `#${task.id} ${task.title}` : lane.task !== null ? `#${lane.task}` : lane.key;
-  const report = laneLine(lane, m.app.machines.laneReport);
+  const report = standing === null ? finishedLine(lane, m) : laneLine(lane, m.app.machines.laneReport);
   // A finished lane shows when it finished; an open one, when it last reported.
   const at = standing === null ? finishedAt(lane) : (lane.report?.at ?? -Infinity);
   const chip =
