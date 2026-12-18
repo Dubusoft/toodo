@@ -547,7 +547,15 @@ export function Conversation({
                 }}
                 enterKeyHint={hasTouchKeyboard() ? "enter" : "send"}
                 onKeyDown={(event) => {
-                  if (event.key !== "Enter" || event.nativeEvent.isComposing || !hasTouchKeyboard()) return;
+                  if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+                  if (!hasTouchKeyboard()) {
+                    // The input's own Enter ignores an empty input, so a message of files alone is sent here, and
+                    // while a file uploads Enter keeps the draft, which the input would otherwise clear unsent.
+                    if (event.shiftKey || (!uploading && draft.trim() !== "")) return;
+                    event.preventDefault();
+                    sendDraft(draft);
+                    return;
+                  }
                   event.preventDefault();
                   // The input's own Enter sends, so the line break is inserted here instead.
                   document.execCommand("insertLineBreak");

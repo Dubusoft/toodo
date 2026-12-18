@@ -4,7 +4,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { Chat, type ChatOpening } from "@/components/chat-panel";
 import { ShowThread } from "@/components/chat/conversation";
 import { commands, type ChatMessage, type ChatTyping } from "@/lib/bindings";
-import { queryKeys } from "@/lib/queries";
+import { queryKeys, uploadChatAttachment } from "@/lib/queries";
 import { flushChatOutbox } from "@/lib/chat-outbox";
 import { bringToFront } from "@/lib/front-panel";
 import { apiRequest } from "@/web/session";
@@ -297,6 +297,55 @@ describe("Chat", () => {
     expect(body).toBe("Thanks");
     expect(clientId).toMatch(/^[0-9a-f-]{36}$/);
     expect(attachments).toEqual([]);
+  });
+
+  it("sends a message of files alone when Enter is pressed on an empty input", async () => {
+    serve([]);
+    mocked.sendChatMessage.mockResolvedValue({ status: "ok", data: message(2, "user", "") });
+    vi.mocked(uploadChatAttachment).mockResolvedValue({ id: 41, name: "notes.txt", contentType: "text/plain", size: 5 } as Awaited<
+      ReturnType<typeof uploadChatAttachment>
+    >);
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+    const input = await screen.findByRole("combobox");
+
+    fireEvent.paste(input, { clipboardData: { files: [new File(["notes"], "notes.txt", { type: "text/plain" })], getData: () => "" } });
+    // The file is hashed before its upload starts, so the upload is the first thing to wait for.
+    await waitFor(() => expect(uploadChatAttachment).toHaveBeenCalledOnce());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    await waitFor(() => expect(mocked.sendChatMessage).toHaveBeenCalledOnce());
+    const [, body, , attachments] = mocked.sendChatMessage.mock.calls[0];
+    expect(body).toBe("");
+    expect(attachments).toEqual([41]);
+  });
+
+  it("keeps the typed text when Enter is pressed while a file is still uploading", async () => {
+    serve([]);
+    mocked.sendChatMessage.mockResolvedValue({ status: "ok", data: message(2, "user", "Here") });
+    let finish: (attachment: Awaited<ReturnType<typeof uploadChatAttachment>>) => void = () => {};
+    vi.mocked(uploadChatAttachment).mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+    const input = await screen.findByRole("combobox");
+
+    fireEvent.paste(input, { clipboardData: { files: [new File(["notes"], "notes.txt", { type: "text/plain" })], getData: () => "" } });
+    await waitFor(() => expect(uploadChatAttachment).toHaveBeenCalledOnce());
+    fireEvent.input(input, { target: { textContent: "Here" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    expect(mocked.sendChatMessage).not.toHaveBeenCalled();
+    expect(input.textContent).toBe("Here");
+
+    await act(async () => finish({ id: 41, name: "notes.txt", contentType: "text/plain", size: 5 } as Awaited<ReturnType<typeof uploadChatAttachment>>));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
+    expect(input.textContent).toBe("Here");
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    await waitFor(() => expect(mocked.sendChatMessage).toHaveBeenCalledOnce());
+    expect(mocked.sendChatMessage.mock.calls[0][1]).toBe("Here");
+    expect(mocked.sendChatMessage.mock.calls[0][3]).toEqual([41]);
   });
 
   it("deletes a message the person sent once they confirm it", async () => {
