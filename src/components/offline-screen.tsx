@@ -1,10 +1,9 @@
 import { useSyncExternalStore, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import { WifiOff } from "lucide-react";
 import { Button } from "@/components/button";
 import { When } from "@/components/when";
-import { fill, useI18n } from "@/lib/i18n";
+import { AstryxI18n, fill, useI18n } from "@/lib/i18n";
 import { queryKeys } from "@/lib/queries";
 import { reachability, retryNow, signInExpired, subscribeReachability, unreachableCause } from "@/web/connection";
 
@@ -27,7 +26,7 @@ export function ConnectionGate({ children }: { children: ReactNode }) {
 }
 
 function OfflineBanner({ retrying }: { retrying: boolean }) {
-  const { locale, m } = useI18n();
+  const { m } = useI18n();
   const copy = m.app.offline;
   const reason = navigator.onLine ? unreachableCause(m) : copy.deviceOffline;
   // Only a reload signs in to the proxy again, so waiting for an answer would never end.
@@ -64,7 +63,7 @@ function OfflineBanner({ retrying }: { retrying: boolean }) {
         <Button size="sm" variant="secondary" className="max-md:min-h-11" label={m.app.reload} onClick={() => location.reload()} />
       ) : (
         // A retry under way is announced in the app's language, not the Astryx default.
-        <InternationalizationProvider locale={locale} overrides={{ [locale]: { "@astryx.button.loading": m.common.loading, "@astryx.spinner.loading": m.common.loading } }}>
+        <AstryxI18n overrides={{ "@astryx.button.loading": m.common.loading, "@astryx.spinner.loading": m.common.loading }}>
           <Button
             size="sm"
             variant="secondary"
@@ -73,7 +72,7 @@ function OfflineBanner({ retrying }: { retrying: boolean }) {
             isLoading={retrying}
             onClick={retryNow}
           />
-        </InternationalizationProvider>
+        </AstryxI18n>
       )}
     </div>
   );

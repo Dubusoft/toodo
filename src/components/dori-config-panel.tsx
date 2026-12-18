@@ -4,8 +4,6 @@ import { Badge } from "@astryxdesign/core/Badge";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { InternationalizationProvider } from "@astryxdesign/core/i18n";
-import koKR from "@astryxdesign/core/locales/ko-KR.generated.js";
 import { Button } from "@/components/button";
 import {
   DORI_LANGUAGE_KEY,
@@ -29,7 +27,6 @@ import { ApiFailure } from "@/web/session";
 /** The languages the account menu offers for Dori, beside leaving it unset. */
 const LANGUAGES = ["Korean", "English"] as const;
 const UNSET = "";
-const controlMessages = { "ko-KR": koKR };
 
 function savedNotice(saved: DoriConfigSaved, m: Messages): string {
   return saved.restart ? m.settings.savedAfterRestart : m.settings.savedNow;
@@ -237,7 +234,6 @@ export function ConfigEntryRow({ entry, text, save: store, readOnlyNote }: {
   save: (value: string) => Promise<string>;
   readOnlyNote: string;
 }) {
-  const { locale } = useI18n();
   const m = useMessages();
   const [draft, setDraft] = useState(entry.value);
   const [base, setBase] = useState(entry.value);
@@ -284,36 +280,34 @@ export function ConfigEntryRow({ entry, text, save: store, readOnlyNote }: {
     save.reset();
   };
   return (
-    <InternationalizationProvider locale={locale === "ko" ? "ko-KR" : locale} messages={controlMessages}>
-      <li aria-label={label} title={text !== undefined ? entry.key : undefined} className={rowClass(entry)}>
-        <EntryMeta entry={entry} />
-        {entry.kind === "json" || entry.kind === "list" ? (
-          <TextArea {...field} ref={area} rows={rows} onChange={onChange} />
-        ) : (
-          <TextInput {...field} onChange={onChange} />
-        )}
-        {editable && changed && (
-          // Under a finger the buttons grow toward 44px; the margin leaves them room above, clear of the field.
-          <div className="flex gap-1 pointer-coarse:mt-4">
-            <Button
-              changesData
-              size="sm"
-              variant="primary"
-              label={m.settings.saveKey(label)}
-              isLoading={save.isPending}
-              onClick={() => save.mutate(draft)}
-            >
-              {m.common.save}
-            </Button>
-            <Button size="sm" variant="ghost" label={m.settings.revertKey(label)} onClick={() => onChange(entry.value)}>
-              {m.settings.revert}
-            </Button>
-          </div>
-        )}
-        {notice && !changed && <p role="status" className="text-muted-foreground">{notice}</p>}
-        {save.error && <p role="alert" className="break-words text-destructive">{save.error.message}</p>}
-      </li>
-    </InternationalizationProvider>
+    <li aria-label={label} title={text !== undefined ? entry.key : undefined} className={rowClass(entry)}>
+      <EntryMeta entry={entry} />
+      {entry.kind === "json" || entry.kind === "list" ? (
+        <TextArea {...field} ref={area} rows={rows} onChange={onChange} />
+      ) : (
+        <TextInput {...field} onChange={onChange} />
+      )}
+      {editable && changed && (
+        // Under a finger the buttons grow toward 44px; the margin leaves them room above, clear of the field.
+        <div className="flex gap-1 pointer-coarse:mt-4">
+          <Button
+            changesData
+            size="sm"
+            variant="primary"
+            label={m.settings.saveKey(label)}
+            isLoading={save.isPending}
+            onClick={() => save.mutate(draft)}
+          >
+            {m.common.save}
+          </Button>
+          <Button size="sm" variant="ghost" label={m.settings.revertKey(label)} onClick={() => onChange(entry.value)}>
+            {m.settings.revert}
+          </Button>
+        </div>
+      )}
+      {notice && !changed && <p role="status" className="text-muted-foreground">{notice}</p>}
+      {save.error && <p role="alert" className="break-words text-destructive">{save.error.message}</p>}
+    </li>
   );
 }
 

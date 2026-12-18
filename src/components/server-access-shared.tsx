@@ -84,7 +84,7 @@ export function DeviceSettings({ choice, children }: { choice: DeviceChoice; chi
   const lifetimeOptions = LIFETIMES.map(({ label, days }) => ({ value: days === null ? "never" : String(days), label: t.lifetimes[label] }));
   return (
     <details className="text-sm">
-      <summary className="cursor-pointer text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:py-3">
+      <summary className="cursor-pointer text-muted-foreground max-md:py-3">
         {t.settings}
       </summary>
       <div className="mt-2 flex flex-col gap-3">

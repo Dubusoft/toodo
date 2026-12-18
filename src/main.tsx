@@ -11,7 +11,7 @@ import { UpdateBanner } from "@/components/update-banner";
 import { toodoTheme } from "@/lib/astryx-theme";
 import { flushChatOutbox } from "@/lib/chat-outbox";
 import { useFieldHitAreas } from "@/lib/field-hit-areas";
-import { I18nProvider } from "@/lib/i18n";
+import { AstryxI18n, I18nProvider } from "@/lib/i18n";
 import { queryKeys } from "@/lib/queries";
 import { initPanelSizes } from "@/lib/panel-sizes";
 import { initTheme, useColorMode } from "@/lib/theme";
@@ -38,7 +38,7 @@ function ThemedApp({ children }: { children: ReactNode }) {
   useFieldHitAreas();
   return (
     <Theme theme={toodoTheme} mode={useColorMode()}>
-      {children}
+      <AstryxI18n>{children}</AstryxI18n>
     </Theme>
   );
 }

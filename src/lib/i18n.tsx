@@ -4,6 +4,8 @@
 // catalogs live in `src/locales/<locale>/`, one module per area; a key the Korean catalog lacks
 // shows its English text.
 import { createContext, Fragment, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { InternationalizationProvider } from "@astryxdesign/core/i18n";
+import koKR from "@astryxdesign/core/locales/ko-KR.generated.js";
 import { useQuery } from "@tanstack/react-query";
 import { en, type Messages } from "@/locales/en";
 import { ko } from "@/locales/ko";
@@ -124,6 +126,36 @@ export function useI18n(): { locale: Locale; m: Messages } {
 
 export function useMessages(): Messages {
   return useContext(I18nContext).messages;
+}
+
+const astryxMessages = { "ko-KR": koKR };
+
+/**
+ * Gives the Astryx components below it their built-in strings in the app's language: the Korean catalog on Korean
+ * screens, English otherwise. `overrides` are strings of this app that replace single Astryx keys. An Astryx
+ * `InternationalizationProvider` replaces the context of its parent instead of merging with it, so the app wraps
+ * itself in this once and every nested use must go through it again, carrying the catalog with its overrides.
+ * Callers pass a stable overrides object, such as a catalog section like `m.chat.astryx`.
+ */
+export function AstryxI18n({
+  overrides,
+  children,
+}: {
+  overrides?: Record<string, string>;
+  children: ReactNode;
+}) {
+  const { locale } = useI18n();
+  const tag = locale === "ko" ? "ko-KR" : locale;
+  const localizedOverrides = useMemo(() => (overrides ? { [tag]: overrides } : undefined), [tag, overrides]);
+  return (
+    <InternationalizationProvider
+      locale={tag}
+      messages={astryxMessages}
+      overrides={localizedOverrides}
+    >
+      {children}
+    </InternationalizationProvider>
+  );
 }
 
 /** The query of Dori's secrets, which the Settings page lists and changes. */

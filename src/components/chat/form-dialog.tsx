@@ -2,8 +2,6 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Circle, CircleAlert, CircleCheck, ClipboardList, Lock } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
-import { InternationalizationProvider } from "@astryxdesign/core/i18n";
-import koKR from "@astryxdesign/core/locales/ko-KR.generated.js";
 import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { TextArea } from "@astryxdesign/core/TextArea";
@@ -14,7 +12,7 @@ import { When } from "@/components/when";
 import type { ChatForm, ChatFormAnswer, ChatFormItem, ChatFormState, ChatMessage } from "@/lib/bindings";
 import { useCloseOnBack } from "@/lib/close-on-back";
 import { errorMessage } from "@/lib/error-messages";
-import { fill, useI18n, useMessages } from "@/lib/i18n";
+import { AstryxI18n, fill, useI18n, useMessages } from "@/lib/i18n";
 import { useNarrow } from "@/lib/narrow";
 import { useSaveChatFormDraft, useSubmitChatForm } from "@/lib/queries";
 import { randomId } from "@/lib/random-id";
@@ -30,9 +28,6 @@ const DRAFT_DELAY_MS = 600;
 const TEXT_LIMIT = 1000;
 /** The value of the review tab, which no item can take: an item's id has no colon. */
 const REVIEW = ":review";
-
-// Astryx's own Korean strings for the dialog's controls, such as the tabs' keyboard hint.
-const controlMessages = { "ko-KR": koKR };
 
 // A row of the review, as the chat's other lists draw theirs.
 const reviewRow =
@@ -454,7 +449,7 @@ function FormDialog({
   save: ReturnType<typeof useSaveChatFormDraft>;
   onClose: () => void;
 }) {
-  const { locale, m } = useI18n();
+  const { m } = useI18n();
   const narrow = useNarrow();
   const submit = useSubmitChatForm();
   const close = () => {
@@ -462,11 +457,7 @@ function FormDialog({
   };
   useCloseOnBack(true, close);
   return (
-    <InternationalizationProvider
-      locale={locale === "ko" ? "ko-KR" : locale}
-      messages={controlMessages}
-      overrides={{ [locale]: { "@astryx.dialog.close": m.common.close } }}
-    >
+    <AstryxI18n overrides={{ "@astryx.dialog.close": m.common.close }}>
       <Dialog
         isOpen
         onOpenChange={(open) => !open && close()}
@@ -477,7 +468,7 @@ function FormDialog({
       >
         <FormContent message={message} state={state} save={save} submit={submit} onClose={close} />
       </Dialog>
-    </InternationalizationProvider>
+    </AstryxI18n>
   );
 }
 

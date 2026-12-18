@@ -316,7 +316,7 @@ function DesktopStart({ server, connect }: { server: DesktopServer; connect: Rea
             }}
           />
           <details className="text-sm">
-            <summary className="cursor-pointer text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:py-3">
+            <summary className="cursor-pointer text-muted-foreground max-md:py-3">
               {m.settings.accountPanel.advanced}
             </summary>
             <div className="mt-2">

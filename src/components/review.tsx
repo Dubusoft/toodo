@@ -6,8 +6,6 @@ import { DateInput } from "@astryxdesign/core/DateInput";
 import { DropdownMenu, type DropdownMenuOption } from "@astryxdesign/core/DropdownMenu";
 import { Selector } from "@astryxdesign/core/Selector";
 import { ToggleButton, ToggleButtonGroup } from "@astryxdesign/core/ToggleButton";
-import { InternationalizationProvider } from "@astryxdesign/core/i18n";
-import koKR from "@astryxdesign/core/locales/ko-KR.generated.js";
 import { TaskTypeBadge } from "@/components/task-type-badge";
 import { Button, IconButton } from "@/components/button";
 import { EmptyState, MissingPlanMark, TaskLabels } from "@/components/task-common";
@@ -90,7 +88,6 @@ const allWorkspaces = "all";
 const anyLabel = "any";
 
 const periodKinds = ["week", "month", "quarter", "year", "custom"] as const satisfies readonly PeriodKind[];
-const controlMessages = { "ko-KR": koKR };
 
 const advancedKey = "toodo-review-advanced";
 
@@ -426,7 +423,7 @@ export function Review({ onShowTask }: { onShowTask?: (id: TaskId) => void }) {
 
       <div className="flex flex-wrap items-end gap-2 print:hidden">
         {!viewing && (
-          <InternationalizationProvider locale={locale === "ko" ? "ko-KR" : locale} messages={controlMessages}>
+          <>
             <ToggleButtonGroup
               label={m.review.period}
               size="sm"
@@ -497,7 +494,7 @@ export function Review({ onShowTask }: { onShowTask?: (id: TaskId) => void }) {
                 onClick={() => moveTo(periodContaining(period.kind, formatDate(Date.now() / 1000)))}
               />
             )}
-          </InternationalizationProvider>
+          </>
         )}
         {/* A flex box, so no line box adds descender space under the button. */}
         <div className="ml-auto flex">
