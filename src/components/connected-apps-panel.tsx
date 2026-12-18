@@ -166,7 +166,7 @@ export function ChatAppsCard() {
               <p className="text-muted-foreground">{t.empty}</p>
             ) : (
               <>
-                <h5 id={listId} className="pt-2 font-medium">{t.list}</h5>
+                <h5 id={listId} className="pt-2 text-xs font-medium text-muted-foreground">{t.list}</h5>
                 <ul aria-labelledby={listId} className="flex flex-col gap-2">
                   {connected.data.apps.map((app) => (
                     <AppRow key={app.grantId} app={app} />

@@ -239,7 +239,7 @@ function InstallElsewhere({ onConnect }: { onConnect: () => void }) {
   const m = useMessages();
   const t = m.settings.serverAccess;
   const commands = installCommands(__TOODO_VERSION__);
-  const init = <code className="font-mono">toodo init</code>;
+  const init = <code className="whitespace-nowrap font-mono">toodo init</code>;
   return (
     <section aria-label={t.installElsewhere} className="flex flex-col gap-3">
       <Heading level={4} accessibilityLevel={2} weight="semibold">{t.installElsewhere}</Heading>

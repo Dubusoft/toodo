@@ -125,13 +125,13 @@ function PasteForm({ source, finding, onConnected, t }: { source: EnrollSource |
   return (
     <form aria-label={t.add.methods.paste} className="flex flex-col gap-3" onSubmit={submit}>
       {!remoteOnly && <p className="text-muted-foreground">{t.add.pasteIntro}</p>}
-      {!remoteOnly && <TextInput size={narrow ? "lg" : "sm"} label={t.add.label} description={t.add.pasteLabelHelp} hasSpellCheck={false} value={label ?? name} onChange={setLabel} />}
+      {!remoteOnly && <TextInput size={narrow ? "lg" : "sm"} controlClassName="pointer-coarse:min-h-11" label={t.add.label} description={t.add.pasteLabelHelp} hasSpellCheck={false} value={label ?? name} onChange={setLabel} />}
       {(issue.isPending || finding || (wanted !== null && issue.error === null)) && <p role="status" className="text-muted-foreground">{t.add.making}</p>}
       {/* The first name and command wait for the machines list, so a failed list would leave the form empty. */}
       {machines.error && rows === undefined && (
         <div role="alert" className="flex flex-col items-start gap-2">
           <p className="break-words text-destructive">{m.app.machines.loadFailed(machines.error.message)}</p>
-          <Button size="sm" variant="secondary" label={m.app.retryNow} onClick={() => void machines.refetch()} />
+          <Button size="sm" variant="secondary" className="pointer-coarse:min-h-11" label={m.app.retryNow} onClick={() => void machines.refetch()} />
         </div>
       )}
       {issue.error && <p role="alert" className="break-words text-destructive">{t.add.makeFailed(issue.error.message)}</p>}

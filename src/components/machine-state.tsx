@@ -73,7 +73,7 @@ export function MachineStateIcon({
       tabIndex={tooltip ? 0 : undefined}
       className={cn(
         "inline-flex size-5 shrink-0 items-center justify-center",
-        tooltip && "rounded-full outline-none focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:-m-3 pointer-coarse:size-11",
+        tooltip && "rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring pointer-coarse:-m-3 pointer-coarse:size-11",
         toneText[machineTones[state]],
         className,
       )}

@@ -708,7 +708,14 @@ export function MachineTree({
             <li key={node.label} aria-label={t.machine(name)} data-machine={node.label} className="flex flex-col gap-1">
               <div className="group/machine relative flex min-w-0 items-center gap-1.5 pl-1 max-md:gap-1 max-md:pl-0">
                 <CollapseButton label={node.label} name={name} collapsed={folded} onToggle={toggle} />
-                {node.machine && <MachineStateIcon state={node.machine.state} label={t.states[node.machine.state]} />}
+                {/* The name toggle sits right before it, so the icon keeps its 20px box rather than a phone's 44px one. */}
+                {node.machine && (
+                  <MachineStateIcon
+                    state={node.machine.state}
+                    label={t.states[node.machine.state]}
+                    className="pointer-coarse:m-0 pointer-coarse:size-5"
+                  />
+                )}
                 {/* On a phone the row's buttons always show, so the count sits tighter to leave the name room. */}
                 <WorkingCount
                   count={workingCount([...node.workspaces.flatMap(({ lanes }) => lanes), ...node.loose])}

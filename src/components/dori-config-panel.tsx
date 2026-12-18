@@ -1,4 +1,4 @@
-import { type ComponentProps, useState } from "react";
+import { type ComponentProps, useLayoutEffect, useRef, useState } from "react";
 import { type UseQueryResult, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Selector } from "@astryxdesign/core/Selector";
@@ -137,7 +137,7 @@ export function ChoiceSetting({
         placeholder={placeholder}
         // A value too long for the field wraps in the list and can be read whole from the trigger's title.
         renderOption={(option) => <span className="whitespace-normal break-all">{option.label}</span>}
-        renderValue={(option) => <span className="truncate" title={option.label}>{option.label}</span>}
+        renderValue={(option) => <span className="block truncate" title={option.label}>{option.label}</span>}
         isLoading={loading !== undefined || save.isPending}
         status={warning === undefined ? undefined : { type: "warning", message: warning }}
         // A value only the host changes, or one being saved, stays legible rather than drawn as an inactive control.
@@ -253,8 +253,23 @@ export function ConfigEntryRow({ entry, text, save: store, readOnlyNote }: {
   const label = text?.label ?? entry.key;
   const description = [text?.description ?? asSentence(entry.describe), editable ? hint(entry, m) : readOnlyNote].filter(Boolean).join(" ");
   const field = { label, description, value: draft, isReadOnly: !editable, isRequired: entry.required };
-  // Lists and JSON wrap in a field as tall as their lines, up to 12, so a long value reads without scrolling.
-  const rows = Math.min(12, Math.max(entry.kind === "json" ? 3 : 2, draft.split("\n").length));
+  // Lists and JSON wrap in a field as tall as their wrapped lines, up to 12, so a long value reads without scrolling.
+  const minRows = entry.kind === "json" ? 3 : 2;
+  const area = useRef<HTMLTextAreaElement>(null);
+  const [rows, setRows] = useState(minRows);
+  useLayoutEffect(() => {
+    const element = area.current;
+    if (!element) return;
+    const style = getComputedStyle(element);
+    const line = parseFloat(style.lineHeight);
+    if (Number.isNaN(line)) return;
+    // At one row the scroll height is the height the wrapped value needs.
+    const shown = element.rows;
+    element.rows = 1;
+    const needed = Math.ceil((element.scrollHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)) / line);
+    element.rows = shown;
+    setRows(Math.min(12, Math.max(minRows, needed)));
+  }, [draft, minRows]);
   const onChange = (value: string) => {
     setDraft(value);
     setNotice(null);
@@ -265,7 +280,7 @@ export function ConfigEntryRow({ entry, text, save: store, readOnlyNote }: {
       <li aria-label={label} title={text !== undefined ? entry.key : undefined} className={rowClass(entry)}>
         <EntryMeta entry={entry} />
         {entry.kind === "json" || entry.kind === "list" ? (
-          <TextArea {...field} rows={rows} onChange={onChange} />
+          <TextArea {...field} ref={area} rows={rows} onChange={onChange} />
         ) : (
           <TextInput {...field} onChange={onChange} />
         )}

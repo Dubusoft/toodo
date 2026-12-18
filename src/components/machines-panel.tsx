@@ -240,9 +240,9 @@ function SignInMenu({ machine, name, offered, replacesOAuth, primary, busy, onSh
         // The menu renders outside the section, so it keeps Korean words whole itself.
         className="break-words-keep"
         menuWidth={320}
-        menuMaxHeight={480}
+        menuMaxHeight={560}
         footer={blocked.length > 0 && (
-          <ul className="flex flex-col gap-1 px-3 py-2 text-xs text-muted-foreground break-words-keep">
+          <ul className="flex max-w-80 flex-col gap-1 px-3 py-2 text-xs text-muted-foreground break-words-keep">
             {blocked.map(({ account, reason }) => (
               <li key={accountKey(account)}>{t.signInMenu.blockedNote(account.name, t.signInMenu.blocked[reason])}</li>
             ))}
@@ -463,6 +463,7 @@ function OmoCategoryRow({ entry, models, editable, save, t }: {
       <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,10rem)]">
         <Selector
           size={narrow ? "lg" : "sm"}
+          controlClassName="pointer-coarse:min-h-11"
           label={entry.category}
           options={modelOptions}
           hasSearch
@@ -476,6 +477,7 @@ function OmoCategoryRow({ entry, models, editable, save, t }: {
         />
         <Selector
           size={narrow ? "lg" : "sm"}
+          controlClassName="pointer-coarse:min-h-11"
           label={t.omoModels.reasoning}
           options={reasoningOptions}
           value={draft.reasoning}
@@ -593,7 +595,7 @@ function MachineCard({ row, jobs, t }: { row: MachineRow; jobs: readonly Machine
       <div className="flex flex-wrap items-center gap-2">
         <MachineStateIcon state={row.state} label={t.states[row.state]} />
         <span className="min-w-0 font-medium">{machineName(row, t)}</span>
-        {(host || row.name !== null) && <span className="min-w-0 font-mono text-xs text-muted-foreground">{row.label}</span>}
+        {(host || row.name !== null) && <span className="min-w-0 font-mono text-xs [word-break:normal] text-muted-foreground">{row.label}</span>}
       </div>
       {row.os && <p className="text-muted-foreground">{t.osNames[row.os] ?? row.os}</p>}
       {toolAttention && (
@@ -654,7 +656,7 @@ function SignInBox({ job, signIn, t }: { job: MachineJob; signIn: SignInPrompt; 
       {signIn.url !== null && (
         <>
           <p>{signIn.ask === null ? t.signInApprove : t.signInOpen}</p>
-          <a href={signIn.url} target="_blank" rel="noreferrer" className="self-start font-medium text-primary underline underline-offset-2 pointer-coarse:-my-3 pointer-coarse:py-3">
+          <a href={signIn.url} target="_blank" rel="noreferrer" className="self-start font-medium text-primary underline underline-offset-2 pointer-coarse:-mt-3 pointer-coarse:-mb-2 pointer-coarse:py-3">
             {t.openSignIn}
           </a>
         </>
@@ -684,6 +686,7 @@ function SignInBox({ job, signIn, t }: { job: MachineJob; signIn: SignInPrompt; 
           {signIn.secret && <p className="text-muted-foreground">{t.keyNote}</p>}
           <TextInput
             size={narrow ? "lg" : "sm"}
+            controlClassName="pointer-coarse:min-h-11"
             type={signIn.secret ? "password" : "text"}
             label={signIn.ask}
             hasSpellCheck={false}
