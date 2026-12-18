@@ -408,7 +408,7 @@ const sweepTask = (p: SweepTaskParts): (() => Promise<void>) => {
     summary: (lane) => laneSummary(deps.config.stateDir, lane.key, deps.config.ownerLanguage, { shas: (lane.claim?.pulls ?? []).map((p) => p.sha), bannedTerms: deps.config.ownerBannedTerms }),
     followUps: (lane) => laneFollowUps(deps.config.stateDir, lane.key, deps.config.ownerLanguage, { shas: (lane.claim?.pulls ?? []).map((p) => p.sha), bannedTerms: deps.config.ownerBannedTerms }),
   });
-  // Each task it finishes also gets one line in the chat's default room, in the Toodo app's language.
+  // Each task it finishes also gets one line in the chat's default room, in Dori's language (the owner language).
   const announceTaskFinished = taskFinishedNotice({
     chat: () => toodoChat(deps.tunables.toodoWriter), client: new ToodoClient(deps.tunables.toodoEvents), language: () => deps.config.ownerLanguage,
   });

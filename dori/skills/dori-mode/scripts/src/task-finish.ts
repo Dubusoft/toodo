@@ -180,9 +180,9 @@ export type TaskFinishedNotice = (task: number, outcome: TaskFinishOutcome) => P
 
 export type TaskFinishedNoticeDeps = {
   readonly chat: () => Pick<ToodoChat, "reply" | "capabilities">;
-  /** Reads the Toodo app's language and the task's title. */
-  readonly client: Pick<ToodoClient, "appLanguage" | "task">;
-  /** The owner's language (config ownerLanguage), the line's language while the app's is unset or unreadable. */
+  /** Reads the task's title. */
+  readonly client: Pick<ToodoClient, "task">;
+  /** Dori's language (config ownerLanguage), the line's language: Dori speaks in chat, whatever the app shows. */
   readonly language: () => string | undefined;
 };
 
@@ -193,15 +193,11 @@ export type TaskFinishedNoticeDeps = {
  * and the mark alone keeps a resumed close from posting again. A failed post throws to the caller.
  */
 export const taskFinishedNotice = (deps: TaskFinishedNoticeDeps): TaskFinishedNotice => async (task, outcome) => {
-  const [appLanguage, title] = await Promise.all([
-    // An unset or unreadable app language (an older server too) leaves the owner's language to pick.
-    deps.client.appLanguage().catch(() => null),
-    // Without its title the line names the task by number only.
-    deps.client.task(task).then((t) => t?.title, () => undefined),
-  ]);
+  // Without its title the line names the task by number only.
+  const title = await deps.client.task(task).then((t) => t?.title, () => undefined);
   const chat = deps.chat();
   const effectKey = (await chat.capabilities()).effectKey ? `task-finished:${task}` : undefined;
-  const text = taskFinishedText(task, title, outcome, appLanguage ?? deps.language());
+  const text = taskFinishedText(task, title, outcome, deps.language());
   await chat.reply(TOODO_DEFAULT_ROOM, text, [], [], [], false, undefined, effectKey);
 };
 

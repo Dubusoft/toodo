@@ -775,40 +775,24 @@ const recordingChat = (effectKey: boolean) => {
   return { posts, chat };
 };
 
-test("the notice goes to the default room in the app's language with its task key, else in the owner's language", async () => {
+test("the notice goes to the default room in Dori's language with its task key", async () => {
   const keyed = recordingChat(true);
   await taskFinishedNotice({
     chat: keyed.chat, language: () => "Korean",
-    client: { appLanguage: async () => "en", task: async () => ({ title: "Ship the chat notice" }) as Awaited<ReturnType<ToodoClient["task"]>> },
+    client: { task: async () => ({ title: "Ship the chat notice" }) as Awaited<ReturnType<ToodoClient["task"]>> },
   })(951, "done");
-  expect(keyed.posts).toEqual([[TOODO_DEFAULT_ROOM, "#951 has been finished: Ship the chat notice", [], [], [], false, undefined, "task-finished:951"]]);
+  expect(keyed.posts).toEqual([[TOODO_DEFAULT_ROOM, "#951 작업이 끝났습니다: Ship the chat notice", [], [], [], false, undefined, "task-finished:951"]]);
 
-  // An unset app language leaves the owner's; an older server's chat gets the post without a key.
+  // An older server's chat gets the post without a key.
   const unkeyed = recordingChat(false);
-  await taskFinishedNotice({ chat: unkeyed.chat, language: () => "Korean", client: { appLanguage: async () => null, task: async () => undefined } })(952, "not-adopted");
+  await taskFinishedNotice({ chat: unkeyed.chat, language: () => "Korean", client: { task: async () => undefined } })(952, "not-adopted");
   expect(unkeyed.posts.map((p) => [p[1], p[7]])).toEqual([["#952 작업은 채택되지 않고 마무리되었습니다", undefined]]);
 
-  // Neither the app language nor the title read back: the owner's language, the number alone.
+  // The title does not read back: the number alone, in English while Dori's language is English.
   const unread = recordingChat(true);
   const fail = async (): Promise<never> => { throw new ToodoUnreadable("toodo-server is down"); };
-  await taskFinishedNotice({ chat: unread.chat, language: () => "English", client: { appLanguage: fail, task: fail } })(953, "done");
+  await taskFinishedNotice({ chat: unread.chat, language: () => "English", client: { task: fail } })(953, "done");
   expect(unread.posts.map((p) => p[1])).toEqual(["#953 has been finished"]);
-});
-
-test("ToodoClient reads the app language with get_app_language and refuses any other answer", async () => {
-  const client = (body: string, status = 200) => {
-    const urls: string[] = [];
-    const reader = new ToodoClient({ url: "http://toodo.test", tokenFile: join(state.dir, "mcp-token") }, {
-      fetch: async (url) => { urls.push(url); return new Response(body, { status }); }, sleep: async () => {},
-    });
-    return { urls, reader };
-  };
-  const ko = client(`"ko"`);
-  expect(await ko.reader.appLanguage()).toBe("ko");
-  expect(ko.urls).toEqual(["http://toodo.test/api/rpc/get_app_language"]);
-  expect(await client("null").reader.appLanguage()).toBeNull();
-  await expect(client(`"fr"`).reader.appLanguage()).rejects.toThrow(`toodo-server get_app_language answered "fr"`);
-  await expect(client(`{"code":"unknownCommand"}`, 404).reader.appLanguage()).rejects.toThrow("toodo-server does not know get_app_language");
 });
 
 test("needsRealDevice matches criteria asking for a real device or screen and nothing else", () => {
