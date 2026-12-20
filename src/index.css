@@ -307,8 +307,8 @@
 /*
  * On a phone, small print (meta lines, chips, notes) is read at 14px: in the main pane, in the
  * navigation drawer (the only `<aside>` a phone shows outside main; the others sit inside it or show
- * only from `lg` up) and in the update offer, which shows outside main where the app is not
- * mounted (`update-banner.tsx`). The drawer's 11px print, a working lane's progress
+ * only from `lg` up) and in the update offer, the toast fixed over the page outside main
+ * (`update-banner.tsx`). The drawer's 11px print, a working lane's progress
  * line and the working-lane count in `machine-tree.tsx`, is read at 12px: a step below the 14px lane
  * names, and a size the count's pill still holds within its fixed 18px height. Timeline bars and axis
  * labels keep their size, since their layout is measured in pixels.
