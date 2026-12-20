@@ -506,6 +506,37 @@ test("a closed lane's waiting decisions close: a nonblocking one on its recommen
   expect(logs).toEqual(["DECISION_AUTO_CLOSED d1 lane ap-5-1 closed proceeded", "DECISION_AUTO_CLOSED d2 lane ap-5-1 closed cancelled"]);
 });
 
+test("a lane question asked by an earlier session of a relaunched open lane is cancelled with its relay skipped; the current session's and a lead-opened decision stay open", async () => {
+  const dir = stateDir();
+  const ctx = context(dir);
+  await open(ctx, { source: "lane", lane: "ap-5-1" });
+  await open(ctx, { source: "lane", lane: "ap-6-1", question: "Which name?" });
+  await open(ctx, { lane: "ap-5-1", question: "Which port?" });
+  const logs: string[] = [];
+  await closeStaleDecisions({
+    ...ctx, log: (line) => { logs.push(line); },
+    lanes: async () => [{ key: "ap-5-1", lastRecoveryAt: 1_800_000_000_500 }, { key: "ap-6-1", lastRecoveryAt: 1_799_999_999_000 }],
+    tasks: async () => { throw new Error("unexpected task read"); },
+  });
+  const [relaunched, current, lead] = readDecisions(dir).decisions;
+  expect(relaunched).toMatchObject({
+    state: "closed", cancelled: true, closeText: "레인 ap-5-1이 다시 시작되어 이 질문은 닫습니다.",
+    relay: { state: "skipped", lane: "ap-5-1", reason: "lane ap-5-1 was relaunched" },
+  });
+  expect(current?.state).toBe("open");
+  expect(lead?.state).toBe("open");
+  expect(logs).toEqual(["DECISION_AUTO_CLOSED d1 lane ap-5-1 relaunched cancelled"]);
+});
+
+test("a lane question whose text says nonblocking is opened blocking, a lane request keeps its own mode", async () => {
+  const dir = stateDir();
+  const ctx = context(dir);
+  const lane = { key: "lane-x", thread: "none" };
+  await openLaneDecision(ctx, lane, { id: "row-1", text: serializeDecisionText({ ...choices, blocking: false }) });
+  await openLaneDecision(ctx, lane, { id: "row-2", text: serializeRequestText({ need: "The 2FA code", reason: "Sign in", waiting: "Sign-in", blocking: false }) });
+  expect(readDecisions(dir).decisions.map((d) => [d.kind === "request", d.blocking])).toEqual([[false, true], [true, false]]);
+});
+
 test("a laneless decision closes once its task is done, stays open while it is in progress, and a failed task read only logs", async () => {
   const dir = stateDir();
   const fake = fakeChat();

@@ -177,7 +177,7 @@ const SECRET_EXEC_USAGE = "usage: dori secret exec -- <command> [<arg> ...]";
 
 const TOODO_USAGE = "usage: dori toodo get [<task id>] | dori toodo search <query> | dori toodo guidelines (read-only: Toodo writes go through dori report)";
 
-const REPORT_USAGE = "usage: dori report <key> <progress|blocked|milestone|done> --text \"...\" [--evidence \"...\"] | dori report <key> reply --to <message id> --token <token> --text \"<answer>\" | dori report <key> blocked --to <message id> --token <token> --text \"<why the lead should answer>\" | dori report <key> question --text \"<question>\" --option \"<A>\" --option \"<B>\" --recommend N --reason \"<why>\" [--waiting \"<what is paused>\"] [--doc \"<document and item>\"] [--nonblocking] | dori report <key> request --text \"<what you need from the owner>\" --reason \"<why>\" [--secret NAME | --file <path>] [--waiting \"<what is paused>\"] [--nonblocking] | dori report <key> interview --doc <path> [--answer dN=K]";
+const REPORT_USAGE = "usage: dori report <key> <progress|blocked|milestone|done> --text \"...\" [--evidence \"...\"] | dori report <key> reply --to <message id> --token <token> --text \"<answer>\" | dori report <key> blocked --to <message id> --token <token> --text \"<why the lead should answer>\" | dori report <key> question --text \"<question>\" --option \"<A>\" --option \"<B>\" --recommend N --reason \"<why>\" [--waiting \"<what is paused>\"] [--doc \"<document and item>\"] | dori report <key> request --text \"<what you need from the owner>\" --reason \"<why>\" [--secret NAME | --file <path>] [--waiting \"<what is paused>\"] [--nonblocking] | dori report <key> interview --doc <path> [--answer dN=K]";
 const CLAIM_DONE_USAGE = "usage: dori claim-done <key> --evidence \"<merge SHA, ...>\"";
 
 /** What `--help` (or `-h`) prints for each lane command. */
@@ -185,7 +185,7 @@ const LANE_HELP: Record<(typeof LANE_CLI_COMMANDS)[number], string> = {
   report: [
     REPORT_USAGE,
     "  question needs 2-9 --option values, --recommend N (1-based, in range) and --reason; --waiting names what is paused",
-    "  (with --nonblocking: what goes ahead on the recommendation); --doc names the document and item it decides (such as",
+    "  (a question always waits for the owner's answer); --doc names the document and item it decides (such as",
     "  plan.md §9 D3), shown on the card. An open-ended blocker without choices is: blocked --text ...",
     "  request asks the owner for input only they can give (a one-time code such as 2FA, login or device codes, a file or a value)",
     "  in its own thread; the owner replies there. A long-lived secret (password, API key, token) is never asked for in the chat",
@@ -455,13 +455,17 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
       return 2;
     }
   } else {
+    if (nonblocking !== undefined) {
+      deps.err("REPORT_REFUSED a lane question always waits for the owner's answer; drop --nonblocking and park on it (update_goal blocked), and go on only with work that does not depend on the answer");
+      return 2;
+    }
     const choices = { question: text, options: option ?? [], recommend, reason, waiting: waiting ?? `레인 ${key} 진행`, ...(doc !== undefined ? { doc } : {}) };
     const problem = decisionChoicesProblem(choices);
     if (problem) {
       deps.err(`REPORT_REFUSED question needs --option (2-9), --recommend N and --reason; a question without choices is not sent (${problem}). For an open-ended blocker use: dori report ${key} blocked --text ...`);
       return 2;
     }
-    sentText = serializeDecisionText({ ...choices, recommend: Number((recommend as string).trim()), reason: reason as string, blocking: !nonblocking });
+    sentText = serializeDecisionText({ ...choices, recommend: Number((recommend as string).trim()), reason: reason as string, blocking: true });
   }
   const label = isRequest ? "request" : kind;
   // A report reaches the owner, so it must not hold a built-in owner banned term (owner-post.ts; the runner has no
