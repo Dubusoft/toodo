@@ -179,6 +179,12 @@ describe("activityLine", () => {
     expect(activityLine(reply, ko)).toBe("레인 줄을 고쳤습니다.");
   });
 
+  it("shows a command run's words alone in either language", () => {
+    const command = { doing: "running", text: "Unit tests", at: 1 };
+    expect(activityLine(command, en)).toBe("Unit tests");
+    expect(activityLine(command, ko)).toBe("Unit tests");
+  });
+
   it("shows a tool call's title after its kind's label in the app's language, in place of the step under way", () => {
     const tool = { doing: "reading", text: "Lane view layout", step: "Move the chip", at: 1 };
     expect(activityLine(tool, en)).toBe("Reading files · Lane view layout");
@@ -187,6 +193,7 @@ describe("activityLine", () => {
 
   it("shows the step under way after the kind's label when the item has no words, else the label alone", () => {
     expect(activityLine({ doing: "editing", step: "Move the chip", at: 1 }, en)).toBe("Editing files · Move the chip");
+    expect(activityLine({ doing: "running", step: "Move the chip", at: 1 }, en)).toBe("Running a command · Move the chip");
     expect(activityLine({ doing: "running", at: 1 }, ko)).toBe("명령을 실행하는 중");
   });
 
