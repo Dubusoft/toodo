@@ -628,10 +628,12 @@ describe("AgentStatus: the lane screen", () => {
     };
     const dagTitle = en.details.lane.dag.title;
 
-    it("draws an open lane's workflow in the lane's view, beside its conversation", async () => {
+    it("draws an open lane's workflow in the lane's view once its switch shows it", async () => {
       show({ snapshot: snapshot([lane("ap-7-1", { task: 7, dag: workflow })]) }, [], "ap-7-1");
       const view = screen.getByRole("region", { name: "Lane ap-7-1" });
+      expect(within(view).queryByRole("heading", { name: dagTitle })).toBeNull();
 
+      fireEvent.click(await within(view).findByRole("radio", { name: dagTitle }));
       expect(await within(view).findByRole("heading", { name: dagTitle })).toBeVisible();
       expect(screen.queryByRole("tab", { name: dagTitle })).toBeNull();
     });
@@ -668,12 +670,14 @@ describe("AgentStatus: the lane screen", () => {
         "ap-8-1",
       );
 
-      // A finished lane the status still reports with its workflow draws it beside its conversation.
+      // A finished lane the status still reports with its workflow draws it once its switch shows it.
       const reported = screen.getByRole("region", { name: "Lane ap-8-1" });
       expect(within(reported).getByText(en.details.lane.closedNote)).toBeInTheDocument();
+      fireEvent.click(await within(reported).findByRole("radio", { name: dagTitle }));
       expect(await within(reported).findByRole("heading", { name: dagTitle })).toBeVisible();
 
-      // An archived lane the status reports without it draws the one its task saved for it.
+      // An archived lane the status reports without it draws the one its task saved for it, shown at once as the
+      // workflow was chosen last.
       showLane("ap-9-1");
       expect(await within(screen.getByRole("region", { name: "Lane ap-9-1" })).findByRole("heading", { name: dagTitle })).toBeVisible();
 

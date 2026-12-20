@@ -1,20 +1,17 @@
 import {
-  createContext,
   lazy,
   Suspense,
-  useContext,
   useEffect,
   useId,
   useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
-  type MouseEvent,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import { useMutationState, useQueries, type MutationState } from "@tanstack/react-query";
-import { ChevronDown, Keyboard, Maximize2, MessagesSquare, Minimize2, Power, RefreshCw, SquareTerminal, XIcon } from "lucide-react";
+import { ChevronDown, Keyboard, MessagesSquare, Power, RefreshCw, SquareTerminal, XIcon } from "lucide-react";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Popover } from "@astryxdesign/core/Popover";
@@ -336,133 +333,69 @@ function ManualLaneScreen({
 }
 
 /**
- * The two panels of a lane's view: its workflow, which holds its workflow runs and subagents, and its terminal's,
- * which a closed lane's view (`ClosedLane`) fills with its conversation.
+ * The panels a lane's view switches between: its conversation, its workflow, which holds its workflow runs and
+ * subagents, and its terminal. A closed lane's view (`ClosedLane`) offers its conversation and its saved workflow.
  */
-type LanePanel = "workflow" | "terminal";
+type LanePanel = "conversation" | "workflow" | "terminal";
 
-/** The key that keeps in this browser the panel lanes' views maximize on a wide window; none is not kept. */
-const maximizedKey = "toodo-lane-maximized";
-/** The key that keeps in this browser the panel lanes' views show on a narrow window; the terminal is not kept. */
-const narrowPanelKey = "toodo-lane-narrow-panel";
+/**
+ * The key that keeps in this browser whether lanes' views show the workflow, chosen last; any other choice is not
+ * kept, as the terminal is chosen per lane. The name predates the switch showing at every width.
+ */
+const workflowShownKey = "toodo-lane-narrow-panel";
 
-/** The panel lanes' views maximize on a wide window, as kept in this browser: none, unless a panel's name is kept. */
-function storedMaximized(): LanePanel | null {
-  const stored = localStorage.getItem(maximizedKey);
-  return stored === "workflow" || stored === "terminal" ? stored : null;
+/** Whether lanes' views show their workflow, as kept in this browser: only once it was chosen last. */
+function storedWorkflowShown(): boolean {
+  return localStorage.getItem(workflowShownKey) === "workflow";
 }
 
-/** Keeps the panel lanes' views maximize on a wide window; none is not kept. */
-function storeMaximized(panel: LanePanel | null): void {
-  if (panel === null) localStorage.removeItem(maximizedKey);
-  else localStorage.setItem(maximizedKey, panel);
-}
-
-/** The panel lanes' views show on a narrow window, as kept in this browser: the terminal, unless the workflow is kept. */
-function storedNarrowPanel(): LanePanel {
-  return localStorage.getItem(narrowPanelKey) === "workflow" ? "workflow" : "terminal";
-}
-
-/** Keeps the panel lanes' views show on a narrow window; the terminal, shown by default, is not kept. */
-function storeNarrowPanel(panel: LanePanel): void {
-  if (panel === "terminal") localStorage.removeItem(narrowPanelKey);
-  else localStorage.setItem(narrowPanelKey, panel);
+/** Keeps whether lanes' views show their workflow; any other panel, the conversation by default, is not kept. */
+function storeWorkflowShown(shown: boolean): void {
+  if (shown) localStorage.setItem(workflowShownKey, "workflow");
+  else localStorage.removeItem(workflowShownKey);
 }
 
 /**
- * How wide a lane's view must be, in rem, to set its terminal's panel and its workflow side by side rather than one
- * above the other: 36rem (576px), at which the workflow takes a third of the row (192px) and the conversation the
- * rest, 368px after the gap. A lane's view shows on the Agents page's lane screen, whose room depends on the window
- * and the sidebar beside it, so the view measures itself (`useWideView`).
+ * The switch above a lane's view's panels that shows one of them at a time, `panels`, in the order given: on a
+ * narrow window it fills its own line, with touch-sized choices; on a wide one it hugs its choices at the start of
+ * the row that ends with the lane's facts.
  */
-const SIDE_BY_SIDE_REM = 36;
-
-/**
- * Whether `view`, a lane's view, is at least `SIDE_BY_SIDE_REM` wide. Its own width decides, not the window's: the
- * room a window leaves a lane's view depends on what surrounds it, the sidebar and the task's details beside it or a
- * details sheet around it. It is measured before the view's first paint and again whenever its width changes. Until
- * that first measurement it returns null, so a workflow already loaded does not fit itself to a stacked panel before
- * taking its place beside the conversation.
- */
-function useWideView(view: HTMLElement | null): boolean | null {
-  const [wide, setWide] = useState<boolean | null>(null);
-  useLayoutEffect(() => {
-    if (view === null) return;
-    const measure = () => {
-      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
-      setWide(view.clientWidth >= SIDE_BY_SIDE_REM * rem);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(view);
-    return () => observer.disconnect();
-  }, [view]);
-  return wide;
-}
-
-/**
- * What the heading of a panel of a lane's view offers to maximize the panel and restore the view's two panels: whether
- * the panel is maximized, and the toggle. `LaneView` gives each of its panels one while it shows both on a wide window;
- * anywhere else a heading reads none (`usePanelControl`), so a closed lane's workflow offers no such control.
- */
-export type PanelControl = { readonly maximized: boolean; readonly toggle: () => void };
-
-const PanelControlContext = createContext<PanelControl | null>(null);
-
-/** What the heading of the panel of a lane's view it is in offers (`PanelControl`), or null where it offers nothing. */
-export function usePanelControl(): PanelControl | null {
-  return useContext(PanelControlContext);
-}
-
-/**
- * The button that ends a panel's heading and maximizes the panel, or restores the view's two panels once it is
- * maximized (`control`). Its name, `label`, says what it maximizes whatever the state, which it tells by being pressed
- * (`aria-pressed`); its icon and tooltip say what a click does.
- */
-export function MaximizeButton({ control, label }: { control: PanelControl; label: string }) {
+function PanelSwitch({
+  narrow,
+  panels,
+  value,
+  onChange,
+}: {
+  narrow: boolean;
+  panels: readonly { value: LanePanel; label: string }[];
+  value: LanePanel;
+  onChange: (panel: LanePanel) => void;
+}) {
   const t = useMessages().details.lane;
   return (
-    <IconButton
+    <SegmentedControl
+      label={t.panelShown}
       size="sm"
-      variant="ghost"
-      label={label}
-      tooltip={control.maximized ? t.restorePanels : label}
-      icon={control.maximized ? <Minimize2 /> : <Maximize2 />}
-      aria-pressed={control.maximized}
-      onClick={control.toggle}
-    />
+      layout={narrow ? "fill" : "hug"}
+      className={cn("shrink-0", narrow ? "max-md:[&_[role=radio]]:min-h-11" : "[&_[role=radio]]:min-h-6")}
+      value={value}
+      onChange={(chosen) => onChange(chosen as LanePanel)}
+    >
+      {panels.map((panel) => (
+        <SegmentedControlItem key={panel.value} value={panel.value} label={panel.label} />
+      ))}
+    </SegmentedControl>
   );
-}
-
-/**
- * The handlers by which a double-click on a panel's heading line does what its button does (`control`), or none where
- * the heading offers nothing. A double-click on a button or a link in the line is left to it, and one elsewhere selects
- * no word of the line's text.
- */
-export function headingToggle(control: PanelControl | null) {
-  if (control === null) return {};
-  const onControl = (event: MouseEvent) => event.target instanceof Element && event.target.closest("button, a") !== null;
-  return {
-    onMouseDown: (event: MouseEvent) => {
-      if (event.detail > 1 && !onControl(event)) event.preventDefault();
-    },
-    onDoubleClick: (event: MouseEvent) => {
-      if (!onControl(event)) control.toggle();
-    },
-  };
 }
 
 /**
  * A lane's screen as one terminal window: a title bar with the lane's key and the screen's state over the screen, in
  * the terminal's colors. The window is dark in either theme, so it takes the dark theme's tokens (`scheme-dark`): its
  * text, badges, border and scrollbars are a dark terminal's. It takes the height the lane's view leaves it, never less
- * than 10rem, so the view around it does not scroll: only the screen in it does. Where the lane's view lets its
- * terminal be maximized (`usePanelControl`), the title bar ends with the button that does it, and a double-click on the
- * bar does it too.
+ * than 10rem, so the view around it does not scroll: only the screen in it does.
  */
 function ScreenSection({ laneKey, status, children }: { laneKey: string; status: ReactNode; children: ReactNode }) {
   const t = useMessages().details.lane;
-  const control = usePanelControl();
   return (
     <div
       className="flex min-h-40 min-w-0 flex-1 basis-0 flex-col overflow-hidden rounded-md border scheme-dark"
@@ -471,22 +404,14 @@ function ScreenSection({ laneKey, status, children }: { laneKey: string; status:
       <div
         // One line of h-9, the height the conversation's status line and the workflow's title bar share, so that the
         // panels' header rows match: that of a bar holding a small icon button (1.75rem) and its padding. The title
-        // truncates; the status and the button keep their width.
+        // truncates; the status keeps its width.
         className="flex h-9 shrink-0 flex-nowrap items-center justify-between gap-x-2 border-b bg-muted px-2"
-        {...headingToggle(control)}
       >
         <h5 className="min-w-0 truncate text-xs font-medium text-muted-foreground">
           <span className="sr-only">{t.screen} </span>
           {laneKey}
         </h5>
-        {control === null ? (
-          status
-        ) : (
-          <div className="flex shrink-0 items-center gap-x-2 whitespace-nowrap">
-            {status}
-            <MaximizeButton control={control} label={t.maximizeTerminal} />
-          </div>
-        )}
+        {status}
       </div>
       {children}
     </div>
@@ -696,8 +621,7 @@ export function laneWorkflow(lane: SupervisorLane): SupervisorLaneDag | null {
 
 /**
  * A lane's workflow, `dag`, drawn as one graph (`LaneDag`), which loads React Flow with the first one shown; filling
- * (`fill`), it takes the height it is given. Its heading offers to maximize it only inside a lane's view that offers
- * that (`usePanelControl`): drawn anywhere else, as in the Agents page's Workflow tab, it offers nothing to maximize.
+ * (`fill`), it takes the height it is given, as a lane's view has it while its switch shows the workflow.
  */
 export function LaneWorkflow({ dag, fill = false }: { dag: SupervisorLaneDag; fill?: boolean }) {
   return (
@@ -711,13 +635,14 @@ export function LaneWorkflow({ dag, fill = false }: { dag: SupervisorLaneDag; fi
  * The terminal panel of an open lane's view: the lane's conversation, where the owner messages the lane, with the
  * task's decisions and requests among its entries (`LaneConversation`, `thread`), or `children`, the lane's terminal,
  * kept for debugging, whichever its view shows (`terminal`).
- * Its view offers the choice between the two (`onTerminalChange`) above its panels: on a narrow window in the lane's
- * summary line, or beside the lane's workflow, and on a wide one above the row of panels, so that both panels' boxes
- * begin at the row's top. The conversation's composer answers the question prompt the lane waits on (`question`), or
+ * Its view offers the choice between the two (`onTerminalChange`) in the switch above its panels, beside its
+ * workflow when it has one, so that the panel's box begins at the top of the room the switch leaves. The
+ * conversation's composer answers the question prompt the lane waits on (`question`), or
  * opens the terminal to answer one the status does not list (`asking`). While the conversation shows, the terminal
  * stays mounted, hidden, so that its watch and any control of it go on; the conversation is mounted only while it
- * shows, so it is read just while someone looks at it, and what was typed in its composer and not sent is kept here,
- * so that it outlives a look at the terminal. Callers key it by lane.
+ * shows here, so it is read just while someone looks at it, and what was typed in its composer and not sent is kept
+ * here, so that it outlives a look at the terminal. While the view shows the workflow, this panel stays mounted,
+ * hidden, the conversation with it. Callers key it by lane.
  */
 function TerminalOrConversation({
   laneKey,
@@ -768,10 +693,14 @@ function TerminalOrConversation({
  * progress line, its thread and pull request, its workflow, its workflow runs and the subagents its omo spawned outside
  * them drawn as one graph, as last reported and live while it works, whatever its status (`LaneDag`), and its terminal,
  * live until the lane closes (`LiveLaneScreen`), though the snapshot reads its recent screen only while it works.
- * Until the lane closes, its terminal's panel opens on the lane's conversation, where the owner messages the lane, and
- * a switch above it shows the terminal instead, for debugging (`TerminalOrConversation`). The conversation shows first
- * for each lane, as the choice is not kept, unless the view takes control of the lane's terminal as it first shows it
- * (`takeControl`, below): then the terminal does. The conversation includes cards and answers from `thread`.
+ * The view shows one of the lane's panels at a time at its full height, chosen in one switch above them at every
+ * window width (`PanelSwitch`), in this order: the lane's conversation, where the owner messages the lane, until the
+ * lane closes; its workflow while it has one; and its terminal, for debugging until the lane closes. The conversation
+ * shows first for each lane unless the workflow was chosen last in this browser (`toodo-lane-narrow-panel`), as the
+ * terminal is chosen per lane and not kept, or unless the view takes control of the lane's terminal as it first shows
+ * it (`takeControl`, below): then the terminal does. A closed lane shows its terminal in the conversation's place.
+ * Without a workflow, the switch offers the conversation and the terminal alone. The conversation includes cards and
+ * answers from `thread`.
  * Until the first snapshot comes (`snapshot` is `null`), the view shows the lane's conversation alone, as an open
  * lane's whose status is not known yet (`LaneConversation`'s `opening`), with the error, if any, under it: none of the
  * lane's facts, no terminal, and no switch to it. What was typed in its composer and not sent is kept here, for the
@@ -783,27 +712,14 @@ function TerminalOrConversation({
  * this view follows it so (see `useSupervisorStatus`). A working lane's terminal can be typed into (`ManualLaneScreen`):
  * a web-manual lane's, or an autopilot lane's once the owner takes it over. `takeControl` takes control of a web-manual
  * lane's terminal as the view first shows it.
- * The view fills its container's height and does not scroll: the lane's facts and details keep their height, and the
- * terminal's panel and the workflow share the room under them, the terminal's window taking what its switch and its
- * controls leave. On a narrow window the lane's title, status and facts fold into one summary line that unfolds them,
- * which holds the switch between the conversation and the terminal too unless a workflow needs the switch below it,
- * so that the conversation takes most of the screen. A view at least `SIDE_BY_SIDE_REM` wide, by its own width rather
- * than the window's (`useWideView`), sets the two side by side, each as tall as that room: the terminal's panel, its switch at its top, on the left as the
- * view's main area, and the workflow on the right in a third of the width, filling it (`LaneDag`'s `fill`). A narrower
- * view stacks them: the workflow keeps its height below the terminal's panel, though the graph's panel of a tall
- * workflow takes at most a share of the view and scrolls the graph itself, and the terminal's panel takes the rest.
- * Without a workflow, the terminal's panel takes all of it.
- * With a workflow to show beside the terminal, either panel can take the room of both. On a wide window
- * each panel's heading offers to maximize it and to restore both (`PanelControl`: a button at the heading's end, or a
- * double-click on it), and the panel maximized is kept in this browser (`toodo-lane-maximized`). On a narrow window
- * (`useNarrow`) a switch above them shows one panel at a time, at the view's full height, never side by side: the
- * lane's conversation (its terminal once the lane is closed), unless the workflow was chosen last in this browser
- * (`toodo-lane-narrow-panel`). Until the lane closes, that switch offers the conversation and the terminal as choices
- * of their own beside the workflow, in place of the switch at the top of the terminal's panel, so that the view shows
- * one switch rather than two that both offer the conversation. A workflow that takes the room fills it. The terminal,
- * while it does not show, stays mounted, hidden, so that its watch and any control of it go on, and neither panel
- * remounts as the view's width crosses `SIDE_BY_SIDE_REM`; the workflow is drawn only while it shows, as a graph laid
- * out with no room would have to fit itself to the room all over again once it shows.
+ * The view fills its container's height and does not scroll: the lane's facts and the switch keep their height, and
+ * the panel shown takes the room under them; the terminal's window takes what its controls leave, and the workflow
+ * fills it (`LaneDag`'s `fill`). On a wide window the switch starts the row that ends with the lane's facts; on a
+ * narrow one (`useNarrow`) the lane's title, status and facts fold into one summary line that unfolds them, with the
+ * switch on a line of its own under it. The terminal, while it does not show, stays mounted, hidden, so that its
+ * watch and any control of it go on, and so does the conversation while the workflow shows, so that a draft in it
+ * survives; the workflow is drawn only while it shows, as a graph laid out with no room would have to fit itself to
+ * the room all over again once it shows.
  */
 export function LaneView({
   laneKey,
@@ -822,15 +738,12 @@ export function LaneView({
   const t = m.details.lane;
   const now = useNow();
   const narrow = useNarrow();
-  const [maximized, setMaximized] = useState(storedMaximized);
-  const [narrowPanel, setNarrowPanel] = useState(storedNarrowPanel);
+  const [workflowShown, setWorkflowShown] = useState(storedWorkflowShown);
   // Whether the terminal's panel shows the terminal rather than the conversation, and the lane that was chosen for.
   const [terminalChoice, setTerminalChoice] = useState<{ laneKey: string; terminal: boolean } | null>(null);
   // What was typed in the conversation's composer and not sent while the first snapshot is awaited, and the lane it was
   // typed for; once the snapshot shows the lane, its terminal's panel keeps its own (`TerminalOrConversation`).
   const [awaitedDraft, setAwaitedDraft] = useState({ laneKey, text: "" });
-  const [view, setView] = useState<HTMLElement | null>(null);
-  const wide = useWideView(view);
   if (snapshot === null) {
     // The terminal its conversation offers when a send finds the lane waiting on a prompt shows once the snapshot shows
     // the lane: there is none to show before.
@@ -875,9 +788,13 @@ export function LaneView({
   const status = laneStatus(lane);
   const working = status === "working";
   // A lane shown afresh opens its terminal's panel on its conversation, or on its terminal when the view takes
-  // control of it as it first shows it; another lane's choice does not carry over.
+  // control of it as it first shows it, even if the workflow was chosen last; another lane's choice does not carry
+  // over.
   const startOnTerminal = working && lane.webManual === true && takeControl;
-  if (terminalChoice?.laneKey !== lane.key) setTerminalChoice({ laneKey: lane.key, terminal: startOnTerminal });
+  if (terminalChoice?.laneKey !== lane.key) {
+    setTerminalChoice({ laneKey: lane.key, terminal: startOnTerminal });
+    if (startOnTerminal) setWorkflowShown(false);
+  }
   const terminal = terminalChoice?.laneKey === lane.key ? terminalChoice.terminal : startOnTerminal;
   const chooseTerminal = (shown: boolean) => setTerminalChoice({ laneKey: lane.key, terminal: shown });
   const snapshotAge = age(now - snapshot.at, panel);
@@ -888,34 +805,22 @@ export function LaneView({
   );
   const recentScreen = working && lane.screen !== null && !("error" in lane.screen);
   const dag = laneWorkflow(lane);
-  // Beside a workflow the terminal can give up its room or take the workflow's: on a narrow window one panel shows at a
-  // time, the one chosen above them, and on a wide one either may be maximized. A wide view on a wide window sets the
-  // two side by side.
-  const twoPanels = dag !== null;
-  const sideBySide = twoPanels && !narrow && wide;
-  const alone = !twoPanels ? null : narrow ? narrowPanel : maximized;
-  /** What `panel`'s heading offers (`PanelControl`): nothing on a narrow window, which shows the panels one at a time. */
-  const controlOf = (panel: LanePanel): PanelControl | null =>
-    !twoPanels || narrow
-      ? null
-      : {
-          maximized: maximized === panel,
-          toggle: () => {
-            const next = maximized === panel ? null : panel;
-            storeMaximized(next);
-            setMaximized(next);
-          },
-        };
-  // On a narrow window the switch above the panels shows the workflow or the terminal's panel, which, until the lane
-  // closes, it offers as the conversation and the terminal apart.
-  const narrowShown =
-    narrowPanel === "workflow" ? "workflow" : status === "closed" || terminal ? "terminal" : "conversation";
-  const showNarrow = (value: string) => {
-    const panel = value === "workflow" ? "workflow" : "terminal";
-    storeNarrowPanel(panel);
-    setNarrowPanel(panel);
-    if (panel === "terminal") chooseTerminal(value === "terminal");
+  // The switch offers the conversation until the lane closes, the workflow while there is one, and the terminal.
+  const panels: { value: LanePanel; label: string }[] = [
+    ...(status === "closed" ? [] : [{ value: "conversation" as const, label: t.conversation.title }]),
+    ...(dag === null ? [] : [{ value: "workflow" as const, label: dag.runs.length > 0 ? t.dag.title : t.subagents.title }]),
+    { value: "terminal", label: status === "closed" ? t.terminal : t.terminalDebug },
+  ];
+  const shown: LanePanel =
+    dag !== null && workflowShown ? "workflow" : status === "closed" || terminal ? "terminal" : "conversation";
+  const show = (panel: LanePanel) => {
+    storeWorkflowShown(panel === "workflow");
+    setWorkflowShown(panel === "workflow");
+    if (panel !== "workflow") chooseTerminal(panel === "terminal");
   };
+  const panelSwitch = panels.length > 1 && (
+    <PanelSwitch narrow={narrow} panels={panels} value={shown} onChange={show} />
+  );
   const updated = statusLine(stale ? panel.stale(snapshotAge) : (recentScreen ? t.screenAge : t.statusAge)(snapshotAge));
   const warning = stale || error !== null ? statusLine(stale ? panel.stale(snapshotAge) : null) : null;
   // The snapshot reads the screen of a working lane only.
@@ -941,129 +846,64 @@ export function LaneView({
     );
   return (
     <section
-      ref={setView}
       role="region"
       aria-label={t.label(lane.key)}
       className="flex min-h-0 flex-1 flex-col gap-4 text-sm max-md:gap-2"
     >
-      {/* One row holds the lane's status badge, which opens its facts, and the switch between its conversation and its
-          terminal. On a narrow window the badge fills the row and the switch shows unless a workflow needs the switch
-          below it; the switch wraps onto a line of its own where it would leave the badge less than 12rem, so that the
-          progress beside the badge stays readable. On a wide window the switch comes first, hidden while the workflow
-          is alone, and the badge sits at the row's right end. The switch sits above the panels, not in the terminal's
-          column, so that the conversation's box and the workflow's begin at the same top edge. */}
-      <div className="flex min-w-0 shrink-0 items-center gap-2 max-md:flex-wrap">
-        {narrow ? (
-          <>
-            <LaneFacts lane={lane} machine={machine} machineCount={snapshot.machines?.length ?? 0} className="min-w-48 flex-1" />
-            {!twoPanels && status !== "closed" && (
-              <SegmentedControl
-                label={t.conversationOrTerminal}
-                size="sm"
-                layout="hug"
-                className="shrink-0 [&_[role=radio]]:min-h-11 [&_[role=radio]]:min-w-11"
-                value={terminal ? "terminal" : "conversation"}
-                onChange={(value) => chooseTerminal(value === "terminal")}
-              >
-                <SegmentedControlItem value="conversation" label={t.conversation.title} />
-                <SegmentedControlItem value="terminal" label={t.terminalDebug} />
-              </SegmentedControl>
-            )}
-          </>
-        ) : (
-          <>
-            {status !== "closed" && alone !== "workflow" && (
-              <SegmentedControl
-                label={t.conversationOrTerminal}
-                size="sm"
-                layout="hug"
-                className="shrink-0 [&_[role=radio]]:min-h-6"
-                value={terminal ? "terminal" : "conversation"}
-                onChange={(value) => chooseTerminal(value === "terminal")}
-              >
-                <SegmentedControlItem value="conversation" label={t.conversation.title} />
-                <SegmentedControlItem value="terminal" label={t.terminalDebug} />
-              </SegmentedControl>
-            )}
-            <LaneFacts lane={lane} machine={machine} machineCount={snapshot.machines?.length ?? 0} className="ml-auto" />
-          </>
-        )}
-      </div>
-      {twoPanels && narrow && (
-        <SegmentedControl
-          label={t.panelShown}
-          size="sm"
-          layout="fill"
-          className="shrink-0 max-md:[&_[role=radio]]:min-h-11"
-          value={narrowShown}
-          onChange={showNarrow}
-        >
-          <SegmentedControlItem value="workflow" label={dag.runs.length > 0 ? t.dag.title : t.subagents.title} />
-          {status !== "closed" && <SegmentedControlItem value="conversation" label={t.conversation.title} />}
-          <SegmentedControlItem value="terminal" label={status === "closed" ? t.terminal : t.terminalDebug} />
-        </SegmentedControl>
+      {/* On a wide window one row holds the switch at its start and the lane's status badge, which opens its facts,
+          at its end. On a narrow window the badge fills its row as the lane's summary line, and the switch fills a
+          line of its own under it. The switch sits above the panels, so that each panel's box begins at the top of
+          the room it leaves. */}
+      {narrow ? (
+        <>
+          <LaneFacts lane={lane} machine={machine} machineCount={snapshot.machines?.length ?? 0} className="min-w-0 shrink-0" />
+          {panelSwitch}
+        </>
+      ) : (
+        <div className="flex min-w-0 shrink-0 items-center gap-2">
+          {panelSwitch}
+          <LaneFacts lane={lane} machine={machine} machineCount={snapshot.machines?.length ?? 0} className="ml-auto" />
+        </div>
       )}
-      {/* Side by side, a row that takes the room the switch row leaves: the terminal's panel on its left, and the
-          workflow, when it shows, on its right, either taking the whole row alone. Stacked, it lays out no box of its
-          own (`contents`), so that the panels sit in the view as if it were not there, the terminal's panel above the
-          workflow. It stays either way, the terminal's panel always its first child, so that neither panel remounts
-          as the view's width crosses `SIDE_BY_SIDE_REM`: the terminal's watch, any control of it, and a draft in the
-          conversation go on. */}
-      <div className={sideBySide ? "flex min-h-0 flex-1 gap-4" : "contents"}>
-        <PanelControlContext.Provider value={controlOf("terminal")}>
-          {/* Hidden rather than unmounted while the workflow is alone, so that its watch and any control of it
-              go on. */}
-          <div hidden={alone === "workflow"} className="flex min-w-0 flex-1 flex-col gap-2">
-            {status === "closed" ? (
-              screen
-            ) : (
-              <TerminalOrConversation
+      {/* The conversation and the terminal, hidden rather than unmounted while the workflow shows, so that the
+          terminal's watch, any control of it, and a draft in the conversation go on. */}
+      <div hidden={shown === "workflow"} className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+        {status === "closed" ? (
+          screen
+        ) : (
+          <TerminalOrConversation
+            key={lane.key}
+            laneKey={lane.key}
+            working={working}
+            asking={lane.asking === true}
+            question={lane.question}
+            takeover={lane.takeover === true}
+            thread={thread}
+            terminal={terminal}
+            onTerminalChange={chooseTerminal}
+          >
+            {working ? (
+              <ManualLaneScreen
                 key={lane.key}
                 laneKey={lane.key}
-                working={working}
-                asking={lane.asking === true}
-                question={lane.question}
-                takeover={lane.takeover === true}
-                thread={thread}
-                terminal={terminal}
-                onTerminalChange={chooseTerminal}
+                task={lane.task}
+                takeover={lane.webManual !== true}
+                takenOver={lane.takeover === true}
+                takeControl={lane.webManual === true && takeControl}
               >
-                {working ? (
-                  <ManualLaneScreen
-                    key={lane.key}
-                    laneKey={lane.key}
-                    task={lane.task}
-                    takeover={lane.webManual !== true}
-                    takenOver={lane.takeover === true}
-                    takeControl={lane.webManual === true && takeControl}
-                  >
-                    {screen}
-                  </ManualLaneScreen>
-                ) : (
-                  screen
-                )}
-              </TerminalOrConversation>
+                {screen}
+              </ManualLaneScreen>
+            ) : (
+              screen
             )}
-          </div>
-        </PanelControlContext.Provider>
-        {twoPanels && alone !== "terminal" && wide !== null && (
-          <PanelControlContext.Provider value={controlOf("workflow")}>
-            {/* Side by side, a third of the row's width at its full height, which its workflow fills. Stacked, under
-                the terminal's panel, at most a share of the view, and less when the terminal's window and its
-                controls need the room, so that the graph's panel of a tall workflow takes at most that room and
-                scrolls the graph itself, rather than crowd the terminal out of the view. Alone, it takes the room of
-                both, its workflow filling it. */}
-            <div
-              className={cn(
-                "flex min-h-0 min-w-0 flex-col",
-                alone === "workflow" ? "flex-1" : sideBySide ? "w-1/3 shrink-0" : "max-h-[35%]",
-              )}
-            >
-              <LaneWorkflow dag={dag} fill={sideBySide || alone === "workflow"} />
-            </div>
-          </PanelControlContext.Provider>
+          </TerminalOrConversation>
         )}
       </div>
+      {dag !== null && shown === "workflow" && (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <LaneWorkflow dag={dag} fill />
+        </div>
+      )}
     </section>
   );
 }
@@ -1296,14 +1136,12 @@ function LaneStartFailed({ error }: { error: Error }) {
  * A closed lane of the task, `laneKey`, read only: its key, a note that it is closed, and its conversation as its
  * runner reads it (`LaneConversation`, `closed`), with no terminal or composer, but with cards and answers from
  * `thread`. When the lane saved its workflow runs and the subagents its omo spawned
- * outside them as it closed, `dag`, which holds at least one of either (`useSavedLaneDag`), the conversation and the
- * graph are laid out as an open lane's view lays out its terminal's panel and its workflow (`LaneView`): side by side
- * in a view at least `SIDE_BY_SIDE_REM` wide (`useWideView`), the conversation on the left and the graph on the right
- * in a third of the width, filling it; stacked in a narrower view, the conversation above the graph, whose panel takes
- * at most a share of the view and scrolls the graph itself; and one at a time on a narrow window, under a switch, the
- * conversation unless the workflow was chosen last in this browser (`toodo-lane-narrow-panel`). The conversation stays
- * mounted, hidden, while the workflow shows alone, and does not remount as the view's width changes. Without a
- * workflow, the conversation takes the view's room. Callers key it by lane.
+ * outside them as it closed, `dag`, which holds at least one of either (`useSavedLaneDag`), the view shows one of
+ * the conversation and the graph at a time, at its full height, as an open lane's view does (`LaneView`): the same
+ * switch above them at every window width (`PanelSwitch`) offers the conversation, then the workflow, and shows the
+ * conversation unless the workflow was chosen last in this browser (`toodo-lane-narrow-panel`). The conversation
+ * stays mounted, hidden, while the workflow shows, which fills the room and is drawn only while it shows. Without a
+ * workflow, the conversation takes the view's room, with no switch. Callers key it by lane.
  */
 function ClosedLane({
   laneKey,
@@ -1316,55 +1154,38 @@ function ClosedLane({
 }) {
   const t = useMessages().details.lane;
   const narrow = useNarrow();
-  const [narrowPanel, setNarrowPanel] = useState(storedNarrowPanel);
-  const [view, setView] = useState<HTMLElement | null>(null);
-  const wide = useWideView(view);
-  const sideBySide = dag !== null && !narrow && wide;
-  // On a narrow window one panel shows at a time, the one chosen above them.
-  const alone = dag !== null && narrow ? narrowPanel : null;
-  const showNarrow = (value: string) => {
-    const panel = value === "workflow" ? "workflow" : "terminal";
-    storeNarrowPanel(panel);
-    setNarrowPanel(panel);
+  const [workflowShown, setWorkflowShown] = useState(storedWorkflowShown);
+  const shown: LanePanel = dag !== null && workflowShown ? "workflow" : "conversation";
+  const show = (panel: LanePanel) => {
+    storeWorkflowShown(panel === "workflow");
+    setWorkflowShown(panel === "workflow");
   };
   return (
-    <section ref={setView} role="region" aria-label={t.label(laneKey)} className="flex min-h-0 flex-1 flex-col gap-4 text-sm">
+    <section role="region" aria-label={t.label(laneKey)} className="flex min-h-0 flex-1 flex-col gap-4 text-sm">
       <div className="flex shrink-0 flex-col gap-2">
         <h4 className="font-medium wrap-anywhere">{laneKey}</h4>
         <p className="break-words-keep text-muted-foreground">{dag === null ? t.closedConversationNote : t.closedNote}</p>
       </div>
-      {dag !== null && narrow && (
-        <SegmentedControl
-          label={t.panelShown}
-          size="sm"
-          layout="fill"
-          className="shrink-0 max-md:[&_[role=radio]]:min-h-11"
-          value={narrowPanel}
-          onChange={showNarrow}
-        >
-          <SegmentedControlItem value="workflow" label={dag.runs.length > 0 ? t.dag.title : t.subagents.title} />
-          <SegmentedControlItem value="terminal" label={t.conversation.title} />
-        </SegmentedControl>
+      {dag !== null && (
+        <PanelSwitch
+          narrow={narrow}
+          panels={[
+            { value: "conversation", label: t.conversation.title },
+            { value: "workflow", label: dag.runs.length > 0 ? t.dag.title : t.subagents.title },
+          ]}
+          value={shown}
+          onChange={show}
+        />
       )}
-      {/* Side by side, a row that takes the room under the note, the conversation on its left and the workflow on its
-          right in a third of its width; stacked, no box of its own (`contents`), the conversation above the workflow.
-          It stays either way, the conversation always its first child, so that the conversation does not remount as
-          the view's width crosses `SIDE_BY_SIDE_REM`. */}
-      <div className={sideBySide ? "flex min-h-0 flex-1 gap-4" : "contents"}>
-        <div hidden={alone === "workflow"} className="flex min-w-0 flex-1 flex-col">
-          <LaneConversation laneKey={laneKey} closed thread={thread} />
-        </div>
-        {dag !== null && alone !== "terminal" && wide !== null && (
-          <div
-            className={cn(
-              "flex min-h-0 min-w-0 flex-col",
-              alone === "workflow" ? "flex-1" : sideBySide ? "w-1/3 shrink-0" : "max-h-[35%]",
-            )}
-          >
-            <LaneWorkflow dag={dag} fill={sideBySide || alone === "workflow"} />
-          </div>
-        )}
+      {/* Hidden rather than unmounted while the workflow shows, so that the conversation does not load again. */}
+      <div hidden={shown === "workflow"} className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <LaneConversation laneKey={laneKey} closed thread={thread} />
       </div>
+      {dag !== null && shown === "workflow" && (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <LaneWorkflow dag={dag} fill />
+        </div>
+      )}
     </section>
   );
 }

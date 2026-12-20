@@ -157,10 +157,6 @@ export const details: Partial<Messages["details"]> = {
     reportsTab: "보고·결정",
     reportsOf: (id) => `#${id} 보고·결정`,
     panelShown: "표시할 패널",
-    maximizeWorkflow: "워크플로 최대화",
-    maximizeSubagents: "서브에이전트 최대화",
-    maximizeTerminal: "터미널 최대화",
-    restorePanels: "원래 크기로",
     machine: "작업용 컴퓨터",
     model: "모델",
     key: "레인 키",
@@ -224,7 +220,6 @@ export const details: Partial<Messages["details"]> = {
     terminal: "터미널",
     terminalDebug: "터미널 (디버깅)",
     terminalOf: (key) => `${key} 터미널`,
-    conversationOrTerminal: "대화 또는 터미널",
     conversation: {
       title: "대화",
       label: (key) => `${key} 대화`,
