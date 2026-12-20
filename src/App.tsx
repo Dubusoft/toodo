@@ -39,7 +39,6 @@ import { TaskList, loadTaskGraph, type TaskDraft, type ShownTask } from "@/compo
 import { EmptyState, useServerDown } from "@/components/task-common";
 import { SettingsDialog, type SettingsSection } from "@/components/settings-dialog";
 import { StickyNotes } from "@/components/sticky-notes";
-import { UpdateBanner } from "@/components/update-banner";
 import { Button, IconButton } from "@/components/button";
 import type { Viewing } from "@/components/machine-tree";
 import { NewWorkspaceDialog, WorkspaceList, WorkspaceLoadError } from "@/components/workspace-list";
@@ -88,13 +87,6 @@ function searchField(): HTMLInputElement | null {
 }
 
 const waitingCount = (threads: ChatThread[]) => threads.filter(awaitsAnswer).length;
-
-/**
- * A navigation button's classes: the page shown, which it presses, is ringed in the accent inside its edge as well as
- * tinted, so it reads as the current page by more than a faint colour, as the lane being viewed does.
- */
-const navButtonClass = (current: boolean) =>
-  cn("justify-start max-md:min-h-11", current && "inset-ring-1 inset-ring-sidebar-primary");
 
 export default function App() {
   const m = useMessages();
@@ -513,7 +505,7 @@ export default function App() {
               {doriConnected === true && (
                 <Button
                   variant={agentsRoute ? "secondary" : "ghost"}
-                  className={navButtonClass(agentsRoute)}
+                  className="justify-start max-md:min-h-11"
                   label={m.app.agents.title}
                   icon={<Bot />}
                   aria-pressed={agentsRoute}
@@ -522,7 +514,7 @@ export default function App() {
               )}
               <Button
                 variant={reviewing ? "secondary" : "ghost"}
-                className={navButtonClass(reviewing)}
+                className="justify-start max-md:min-h-11"
                 label={m.app.review}
                 icon={<ChartColumn />}
                 aria-pressed={reviewing}
@@ -530,7 +522,7 @@ export default function App() {
               />
               <Button
                 variant={showingAll ? "secondary" : "ghost"}
-                className={navButtonClass(showingAll)}
+                className="justify-start max-md:min-h-11"
                 label={m.app.allWorkspaces}
                 icon={<Layers />}
                 aria-pressed={showingAll}
@@ -578,7 +570,7 @@ export default function App() {
               </Button>
             )}
           </header>
-          {/* A banner dismissed at its top passes the focus to the page itself (`tabIndex`), which shows no ring. */}
+          {/* The update offer's Later passes the focus to the page itself (`tabIndex`), which shows no ring. */}
           <main
             tabIndex={-1}
             className={cn(
@@ -592,7 +584,6 @@ export default function App() {
             )}
           >
             <div className="contents print:hidden">
-              <UpdateBanner inline />
               <InstallBanner />
             </div>
             {/* Another lane shown on the Agents page clears what failed there, as moving to another view does. */}

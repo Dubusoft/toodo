@@ -66,8 +66,8 @@ function render(app: ReactNode) {
         <I18nProvider>
           <ThemedApp>
             <AppReady />
-            {/* Outside the boundary, at the top where the app's page holds no offer of its own: an earlier build that
-                fails against a newer server still offers the reload, above its failure notice. */}
+            {/* The one update offer, a toast over the app. Outside the boundary, so an earlier build that fails
+                against a newer server still offers the reload. */}
             <UpdateBanner />
             {demoMode && <DemoBanner />}
             {/* The whole app failed: its fallback stands alone, clear of the status bar, centred from `md` up. */}
