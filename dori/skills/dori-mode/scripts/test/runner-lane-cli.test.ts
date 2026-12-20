@@ -375,12 +375,25 @@ test("choice options are refused for any kind but question", async () => {
 test("a valid question is sent in the fixed DECISION v1 text and round-trips", async () => {
   const sock = laneSocket();
   const ok = io();
-  const args = ["report", "lane-a", "question", "--text", "Which db?", "--option", "sqlite", "--option", "postgres", "--recommend", "2", "--reason", "scales", "--nonblocking"];
+  const args = ["report", "lane-a", "question", "--text", "Which db?", "--option", "sqlite", "--option", "postgres", "--recommend", "2", "--reason", "scales"];
   expect(await laneCliMain(args, { env, connect: sock.connect, ...ok.deps })).toBe(0);
   expect(ok.out).toEqual(["LANE_REPORTED lane-a question (through the runner)"]);
   const sent = String(sock.requests[0]?.text);
   expect(sent.startsWith("DECISION v1")).toBe(true);
-  expect(parseDecisionText(sent)).toEqual({ question: "Which db?", options: ["sqlite", "postgres"], recommend: 2, reason: "scales", waiting: "레인 lane-a 진행", blocking: false });
+  expect(parseDecisionText(sent)).toEqual({ question: "Which db?", options: ["sqlite", "postgres"], recommend: 2, reason: "scales", waiting: "레인 lane-a 진행", blocking: true });
+});
+
+test("a question refuses --nonblocking and sends nothing; a request still takes it", async () => {
+  const sock = laneSocket();
+  const refused = io();
+  const question = ["report", "lane-a", "question", "--text", "Which db?", "--option", "sqlite", "--option", "postgres", "--recommend", "2", "--reason", "scales", "--nonblocking"];
+  expect(await laneCliMain(question, { env, connect: sock.connect, ...refused.deps })).toBe(2);
+  expect(refused.err[0]).toContain("REPORT_REFUSED a lane question always waits for the owner's answer");
+  expect(sock.requests).toEqual([]);
+  const ok = io();
+  const request = ["report", "lane-a", "request", "--text", "a 2FA code", "--reason", "login", "--nonblocking"];
+  expect(await laneCliMain(request, { env, connect: sock.connect, ...ok.deps })).toBe(0);
+  expect(parseRequestText(String(sock.requests[0]?.text))?.blocking).toBe(false);
 });
 
 test("a question with --doc is sent as DECISION v2 carrying it; --doc goes with no other kind", async () => {
