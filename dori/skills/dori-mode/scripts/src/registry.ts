@@ -383,13 +383,21 @@ export class Registry {
     return missing ? null : (stored as T | null);
   }
 
-  /** Remove only the caller's failed admission, never a lane that has since been replaced or launched. */
-  async releaseReservation(key: string, token: string): Promise<void> {
+  /**
+   * Remove only the caller's failed admission, never a lane that has since been replaced or launched. With
+   * `keepStarted` a reservation the runner's lane.started already gave a pane is launched too and stays: true says it
+   * was kept, for the caller to confirm. An adoption omits it, since its draft carries the pane before the runner
+   * takes it over.
+   */
+  async releaseReservation(key: string, token: string, options: { readonly keepStarted?: boolean } = {}): Promise<boolean> {
     const release = await this.lock(key);
     try {
-      if ((await this.read(key))?.launchReservation !== token) return;
+      const current = await this.read(key);
+      if (current?.launchReservation !== token) return false;
+      if (options.keepStarted && current.pane) return true;
       unlinkSync(this.path(key));
       syncDir(this.dir);
+      return false;
     } finally { release(); }
   }
 

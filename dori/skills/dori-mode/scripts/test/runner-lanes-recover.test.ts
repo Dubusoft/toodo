@@ -631,6 +631,38 @@ test("lane.adopt takes an existing hc terminal with a token file; keyForPane map
   await expect(t.lanes.recover("lane-z")).rejects.toThrow("RUNNER_LANE_ADOPTED");
 });
 
+test("lane.adopt of a lane the runner records takes it over again in the same live pane; another or a gone pane is refused", async () => {
+  const t = setup();
+  await t.lanes.start(START);
+  const before = t.lanes.records()["lane-a"];
+  if (!before) throw new Error("lane-a has no record");
+  const tokenFile = t.lanes.tokenPath("lane-a");
+  const token = readFileSync(tokenFile, "utf8");
+  t.world.panes = [{ pane_id: before.pane }, { pane_id: "hc:t9" }];
+  const adopt = (pane: string) => t.lanes.adopt({ cmdId: `a-${pane}`, key: "lane-a", pane, mode: "ulw", model: "m1" });
+  await expect(adopt("hc:t9")).rejects.toThrow(`RUNNER_LANE_EXISTS lane-a in pane ${before.pane}`);
+
+  const adopted = await adopt(before.pane);
+  expect(adopted.result).toEqual({ pane: before.pane, tab: before.tab, tokenFile });
+  // The record is kept as started (not marked adopted) and the running agent's token stays valid.
+  expect(t.lanes.records()["lane-a"]).toEqual(before);
+  expect(readFileSync(tokenFile, "utf8")).toBe(token);
+  expect(t.lanes.tokenFor("lane-a", token)).toBe(true);
+  expect(t.published.at(-1)).toEqual(["lane.started", {
+    key: "lane-a", pane: before.pane, tab: before.tab, session: "", ...(before.fileRun ? { fileRun: before.fileRun } : {}),
+  }]);
+
+  // A token file that is gone is issued again at the same path.
+  rmSync(tokenFile);
+  expect((await adopt(before.pane)).detail).toBe(`re-adopted pane=${before.pane}; token reissued`);
+  const reissued = readFileSync(tokenFile, "utf8");
+  expect(reissued).not.toBe(token);
+  expect(t.lanes.tokenFor("lane-a", reissued)).toBe(true);
+
+  t.world.panes = [];
+  await expect(adopt(before.pane)).rejects.toThrow("RUNNER_LANE_EXISTS lane-a; its pane");
+});
+
 test("B7: adopt checks the pane's own cwd against allowedRoots (real paths, symlink escape)", async () => {
   const base = mkdtempSync(join(tmpdir(), "runner-lanes-cwd-"));
   dirs.push(base);

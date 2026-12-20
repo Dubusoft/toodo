@@ -201,6 +201,15 @@ test("managed started events accept only current/pending runs even when the pane
   expect((await t.read())?.pendingFileRun).toBeUndefined();
 });
 
+test("a re-adopted lane with no file run takes the run its runner's start carries in its own pane, and only there", async () => {
+  const run = { id: "00000000-0000-4000-8000-000000000001", requiredReport: false };
+  const t = await setup();
+  await acceptLaneEvent(t.hub, "worker-a", t.event("lane.started", { key: "lane-a", pane: "p2", tab: "t1", session: "", fileRun: run }));
+  expect((await t.read())?.fileRun).toBeUndefined();
+  await acceptLaneEvent(t.hub, "worker-a", t.event("lane.started", { key: "lane-a", pane: "p1", tab: "t1", session: "", fileRun: run }));
+  expect(await t.read()).toMatchObject({ pane: "p1", fileRun: run });
+});
+
 test.each(["recover", "lane-start"])("failed %s results restore only their matching proposal and survive registry reload", async (prefix) => {
   const active = { id: "00000000-0000-4000-8000-000000000001", requiredReport: false };
   const pending = { ...active, id: "00000000-0000-4000-8000-000000000002" };
@@ -307,6 +316,31 @@ test("the owner's lane.ack acks the addressed lane message; a wrong lane's or un
   expect(t.emitted[0]?.[1]).toStartWith("LANE_ACK_FAILED lane-a m2 ");
   await acceptLaneEvent(hub, "worker-b", t.event("lane.ack", { key: "lane-a", id: "m1" }));
   expect(t.emitted[2]?.[1]).toStartWith("RUNNER_FORGED_EVENT runner=worker-b key=lane-a type=lane.ack");
+});
+
+test("an event for a key the registry has no lane for is LANE_ORPHAN once per runner and key and stores nothing", async () => {
+  const t = await setup();
+  const store = openLaneReports(t.deps.config);
+  cleanups.push(() => { store.close(); });
+  await acceptLaneEvent(t.hub, "worker-a", t.event("lane.report", { key: "ghost", kind: "done", text: "finished" }));
+  await acceptLaneEvent(t.hub, "worker-a", t.event("lane.state", { key: "ghost", status: "working", pane: "p9" }));
+  await acceptLaneEvent(t.hub, "worker-a", t.event("lane.report", { key: "ghost", kind: "done", text: "again" }));
+  expect(t.emitted.map(([id]) => id)).toEqual(["lane-orphan:worker-a:ghost", "lane-orphan:worker-a:ghost", "lane-orphan:worker-a:ghost"]);
+  expect(t.emitted[0]?.[1]).toStartWith("LANE_ORPHAN ghost runner=worker-a ");
+  expect(t.emitted[0]?.[1]).not.toContain("dori adopt");
+  expect(t.emitted[1]?.[1]).toContain("dori adopt ghost --machine worker-a --pane p9");
+  expect(store.list()).toEqual([]);
+  expect(await t.deps.registry.read("ghost")).toBeNull();
+});
+
+test("an event for a lane another runner owns is still RUNNER_FORGED_EVENT", async () => {
+  const t = await setup();
+  await acceptLaneEvent(t.hub, "worker-b", t.event("lane.report", { key: "lane-a", kind: "done", text: "x" }));
+  await acceptLaneEvent(t.hub, "worker-b", t.event("lane.state", { key: "lane-a", status: "idle" }));
+  expect(t.emitted.map(([, line]) => line)).toEqual([
+    "RUNNER_FORGED_EVENT runner=worker-b key=lane-a type=lane.report owner=worker-a",
+    "RUNNER_FORGED_EVENT runner=worker-b key=lane-a type=lane.state owner=worker-a",
+  ]);
 });
 
 test("the hello calls LaneHubDeps.notify for every lane the runner owns, and only those", async () => {

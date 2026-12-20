@@ -665,9 +665,14 @@ export class RunnerLanes {
    * Takes the existing hc terminal `pane` of this host as lane `key`: hc must list it (`RUNNER_LANE_PANE_MISSING`) and it
    * must belong to no other lane. Issues a token into `briefs/<key>.token`;
    * the lane has no token variable, so the lane CLI reads that file by key.
+   *
+   * A lane this runner already records is taken over again (`readopt`) when the record names the same `pane` and hc
+   * still lists that terminal: the supervisor may have lost a lane whose start it saw fail, while the runner kept it.
+   * A record in any other pane is `RUNNER_LANE_EXISTS`.
    */
   async adopt(body: SupervisorCommandBodies["lane.adopt"]): Promise<Effect<"lane.adopt">> {
-    if (this.records()[body.key]) throw new Error(`RUNNER_LANE_EXISTS ${body.key}`);
+    const existing = this.records()[body.key];
+    if (existing) return this.readopt(existing, body.pane);
     const owner = this.keyForPane(body.pane);
     if (owner) throw new Error(`RUNNER_LANE_TARGET_BUSY pane ${body.pane} is already lane ${owner}`);
     const hcInstance = await this.instance();
@@ -689,6 +694,28 @@ export class RunnerLanes {
     });
     this.deps.publish("lane.started", { key: body.key, pane: body.pane, tab: "", session: "" });
     return { detail: `adopted pane=${body.pane}`, result: { pane: body.pane, tab: "", tokenFile } };
+  }
+
+  /**
+   * Takes over lane `record` again in its own live `pane`: the record stays as it is (a started lane is not marked
+   * adopted, so it can still be recovered from its brief) and `lane.started` goes out for it, as `recover` does for a
+   * live lane. Its token is kept, since the running agent holds it; only a token file that is gone gets a fresh token
+   * at the same path, as the lane could not authenticate without one anyway.
+   */
+  private async readopt(record: LaneRecord, pane: string): Promise<Effect<"lane.adopt">> {
+    if (record.pane !== pane) throw new Error(`RUNNER_LANE_EXISTS ${record.key} in pane ${record.pane}`);
+    if (!await this.currentPane(record)) throw new Error(`RUNNER_LANE_EXISTS ${record.key}; its pane ${record.pane} is gone`);
+    const tokenFile = this.tokenPath(record.key);
+    let detail = `re-adopted pane=${record.pane}`;
+    if (!existsSync(tokenFile)) {
+      const token = this.newToken();
+      ensureRunnerSubdir(this.deps.runnerDir, RUNNER_PATHS.briefs);
+      writeRunnerFile(tokenFile, token);
+      this.update(record.key, (r) => ({ ...r, tokenHash: hash(token) }));
+      detail += "; token reissued";
+    }
+    this.deps.publish("lane.started", { key: record.key, pane: record.pane, tab: record.tab, session: "", ...(record.fileRun ? { fileRun: record.fileRun } : {}) });
+    return { detail, result: { pane: record.pane, tab: record.tab, tokenFile } };
   }
 
   /** Stores the status the supervisor holds for the lane, answered to the lane's `dori lane status`. */
