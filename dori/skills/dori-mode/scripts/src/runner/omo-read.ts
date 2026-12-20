@@ -19,13 +19,19 @@ import { MAX_FRAME_BYTES } from "./protocol.ts";
  * session (`omo thread send`: the owner's and the lead's), so they are read from the tail of the session's JSONL file
  * and put back at their place in the window (`withDeliveries`). A session too long for omo's live read window
  * (`message_too_large`), read while the omo host is down (`host_unavailable`, as on an idle machine), or whose live
- * read timed out (the host stalls) is read from that file alone (`sessionWindow`), and so are the pages of entries
- * older than a window, each ending at the byte offset where the newer one's oldest message starts (LaneConversation
- * `older`).
+ * read timed out (the host stalls: after OMO_READ_FALLBACK_TIMEOUT_MS when the file can answer) is read from that
+ * file alone (`sessionWindow`), and so are the pages of entries older than a window, each ending at the byte offset
+ * where the newer one's oldest message starts (LaneConversation `older`).
  */
 
 /** How long one `omo thread read` may take; like `omo thread send` (omo-send.ts OMO_SEND_TIMEOUT_MS). */
 export const OMO_READ_TIMEOUT_MS = 10_000;
+/**
+ * The limit of a live `omo thread read` when the session's file can answer instead (`transcript`): the file answers in
+ * milliseconds, while a stalled omo host would hold the tab for the full OMO_READ_TIMEOUT_MS. A read with no
+ * `transcript` keeps OMO_READ_TIMEOUT_MS, since nothing else can answer it.
+ */
+export const OMO_READ_FALLBACK_TIMEOUT_MS = 2_000;
 /**
  * The most bytes of items omo is asked for: the largest `--max-bytes` omo takes (1 MiB; more is refused as
  * `invalid_arguments`), far wider than its default 64KB window. omo counts the items' full content against it (images
@@ -491,13 +497,14 @@ const once = async (run: Runner, input: OmoReadInput, allScope: boolean): Promis
     "omo", "thread", "read", input.session, "--limit", String(LANE_CONVERSATION_MAX_ENTRIES), "--max-bytes", String(OMO_READ_MAX_BYTES), "--json",
     ...(allScope ? ["--all-scope"] : []),
   ];
+  const timeoutMs = input.transcript !== undefined ? OMO_READ_FALLBACK_TIMEOUT_MS : OMO_READ_TIMEOUT_MS;
   let ran;
   try {
-    ran = await run(argv, { cwd: input.runCwd ?? input.cwd, timeoutMs: OMO_READ_TIMEOUT_MS });
+    ran = await run(argv, { cwd: input.runCwd ?? input.cwd, timeoutMs });
   } catch (e) {
     return { error: `omo not run: ${e instanceof Error ? e.message : String(e)}` };
   }
-  if (ran.timedOut) return { error: `omo thread read timed out after ${OMO_READ_TIMEOUT_MS} ms`, fromFile: true as const };
+  if (ran.timedOut) return { error: `omo thread read timed out after ${timeoutMs} ms`, fromFile: true as const };
   let answer: Obj | undefined;
   try { answer = record(JSON.parse(ran.out)); } catch { answer = undefined; }
   const error = record(answer?.error);
@@ -526,9 +533,10 @@ const once = async (run: Runner, input: OmoReadInput, allScope: boolean): Promis
  * differ from the file), the file's own window is answered instead (`sessionWindow`, with the state omo answered)
  * when it holds an entry, so the older entries can still be paged; without `older` the window is answered as it is.
  * A session omo refuses as too large for its live read (`message_too_large`, at any limit), or cannot read because
- * its host is down (`host_unavailable`), or whose read timed out, is answered from the transcript alone instead
- * (`sessionWindow`). Throws an error saying why on a missing binary, a non-zero exit, a timeout, unparsable output, or
- * an omo error (a timeout or one of those two is answered from the transcript when it is readable).
+ * its host is down (`host_unavailable`), or whose read timed out (after OMO_READ_FALLBACK_TIMEOUT_MS when there is a
+ * transcript, else OMO_READ_TIMEOUT_MS), is answered from the transcript alone instead (`sessionWindow`). Throws an
+ * error saying why on a missing binary, a non-zero exit, a timeout, unparsable output, or an omo error (a timeout or
+ * one of those two is answered from the transcript when it is readable).
  */
 export const omoThreadRead = async (run: Runner, input: OmoReadInput): Promise<LaneConversation> => {
   let read = await once(run, input, false);
