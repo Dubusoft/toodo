@@ -348,7 +348,7 @@ describe("App: search, command palette, and navigation", () => {
     expect(within(palette).queryByText("Show agents")).not.toBeInTheDocument();
   });
 
-  it("shows one Agents tab while Dori is connected, which opens the list beside a lane, picked from it, and back", async () => {
+  it("shows one Agents tab while Dori is connected, which opens the list, a lane in its place picked from it, and back", async () => {
     connectDori();
     lanesWorkingOn(1, 2);
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
@@ -365,25 +365,24 @@ describe("App: search, command palette, and navigation", () => {
     expect(agents).toHaveAttribute("aria-pressed", "true");
 
     expect(screen.queryByRole("button", { name: "Live screens" })).not.toBeInTheDocument();
-    // The first lane shows beside the list until another is picked.
-    expect(await screen.findByRole("region", { name: "Lane ap-1-1" })).toBeInTheDocument();
-    expect(await screen.findByRole("heading", { level: 2, name: "Agents" })).toBeInTheDocument();
+    // The list shows alone, no lane beside it, until a card is picked.
+    await waitFor(() => laneCard("ap-1-1"));
+    expect(screen.queryByRole("region", { name: /^Lane / })).not.toBeInTheDocument();
 
-    // A card shows its lane in place of the other, as a tab does, in a new history entry and no dialog.
+    // A card shows its lane in the list's place, in a new history entry and no dialog.
     const entries = window.history.length;
-    fireEvent.click(await waitFor(() => laneCard("ap-2-1")));
+    fireEvent.click(laneCard("ap-2-1"));
     expect(window.location.search).toBe("?view=agents&lane=ap-2-1");
     expect(window.history.length).toBe(entries + 1);
     expect(await screen.findByRole("region", { name: "Lane ap-2-1" })).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Lane ap-1-1" })).not.toBeInTheDocument();
-    expect(laneCard("ap-2-1")).toHaveAttribute("aria-current", "true");
+    expect(screen.queryByRole("list", { name: "Agents at work" })).not.toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 2, name: "Agents" })).toBeInTheDocument();
     expect(agents).toHaveAttribute("aria-pressed", "true");
 
     await goBack();
     expect(window.location.search).toBe("?view=agents");
-    expect(await screen.findByRole("region", { name: "Lane ap-1-1" })).toBeInTheDocument();
+    await waitFor(() => laneCard("ap-2-1"));
+    expect(screen.queryByRole("region", { name: "Lane ap-2-1" })).not.toBeInTheDocument();
   });
 
   it("opens an old live screens address on the Agents page, on the lane it names", async () => {
@@ -394,10 +393,9 @@ describe("App: search, command palette, and navigation", () => {
     window.history.replaceState(null, "", "/?view=work&lane=ap-2-1");
     renderApp();
 
-    expect(await screen.findByRole("heading", { level: 2, name: "Agents" })).toBeInTheDocument();
     expect(await screen.findByRole("region", { name: "Lane ap-2-1" })).toBeInTheDocument();
-    expect(laneCard("ap-2-1")).toHaveAttribute("aria-current", "true");
-    expect(screen.getByRole("button", { name: "Show lane ap-2-1" })).toHaveAttribute("aria-current", "true");
+    expect(screen.queryByRole("list", { name: "Agents at work" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Show lane ap-2-1" })).toHaveAttribute("aria-current", "true");
   });
 
   it("opens the Agents page from the command palette while Dori is connected", async () => {
@@ -676,6 +674,8 @@ describe("App: search, command palette, and navigation", () => {
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(1, 1, "Add storage")] });
     mocked.listChatThreads.mockResolvedValue({ status: "ok", data: [taskThread] });
+    // The details wait for Dori's status to tell whether the task has a lane, whose screen the thread would move to.
+    lanesWorkingOn();
     window.history.replaceState(null, "", "/?chat=1&thread=5");
     renderApp();
 
@@ -701,11 +701,11 @@ describe("App: search, command palette, and navigation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close details" }));
     await waitFor(() => expect(screen.queryByRole("complementary", { name: "Task details" })).not.toBeInTheDocument());
 
-    // From the navigation the same task's lane shows on the Agents page, beside the list, in no sheet.
+    // From the navigation the same task's lane shows on the Agents page, in the list's place, in no sheet.
     fireEvent.click(await screen.findByRole("button", { name: "Show lane ap-1-1" }));
     expect(window.location.search).toBe("?view=agents&lane=ap-1-1");
     expect(await screen.findByRole("region", { name: "Lane ap-1-1" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 2, name: "Agents" })).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Agents at work" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open work" })).not.toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
@@ -723,7 +723,6 @@ describe("App: search, command palette, and navigation", () => {
     expect(window.location.search).toBe("?view=agents&lane=ap-2-1");
     expect(await screen.findByRole("region", { name: "Lane ap-2-1" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Task timeline" })).not.toBeInTheDocument();
-    expect(laneCard("ap-2-1")).toHaveAttribute("aria-current", "true");
     expect(screen.getByRole("button", { name: "Show lane ap-2-1" })).toHaveAttribute("aria-current", "true");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
@@ -749,6 +748,7 @@ describe("App: search, command palette, and navigation", () => {
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(1, 1, "Add storage")] });
     let listed: (reply: { status: "ok"; data: (typeof taskThread)[] }) => void = () => {};
     mocked.listChatThreads.mockReturnValue(new Promise((resolve) => (listed = resolve)));
+    lanesWorkingOn();
     window.history.replaceState(null, "", "/?chat=1&thread=5&task=1");
     renderApp();
 

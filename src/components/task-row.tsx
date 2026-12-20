@@ -246,7 +246,8 @@ export const TaskRow = memo(function TaskRow({
           onSelect: () => {
             const resumeInPlace = paused && hasAutopilotLane(task);
             startTask.mutate({ resumeInPlace });
-            // A manual lane opens for the task: its details show the lane as it starts (`TaskWithLane`).
+            // A manual lane opens for the task: its details say it is starting, then move to the lane's screen on the
+            // Agents page (`TaskWithLane`).
             if (!resumeInPlace) showDetails?.();
           },
         }

@@ -285,15 +285,7 @@ export const app: Partial<Messages["app"]> = {
     viewTimeline: "타임라인 보기",
     recentlyFinished: "최근 끝난 작업",
     noRecent: "최근 끝난 작업이 없습니다.",
-    noLane: "표시할 레인이 없습니다.",
-    noLaneHint: "목록에서 고른 레인이 여기에 표시되며, 작업 중인 레인은 실시간으로 보입니다.",
     needsAnswerButton: (count) => `답변 필요: ${count}개`,
-  },
-  work: {
-    hideDetails: "태스크 상세 숨기기",
-    showList: "에이전트 목록 보기",
-    hideList: "에이전트 목록 숨기기",
-    noTask: "이 레인은 태스크 없이 작업 중입니다.",
   },
   machines: {
     title: "작업용 컴퓨터",
