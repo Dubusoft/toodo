@@ -1873,13 +1873,16 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
   const refusal = read.data?.ok === false ? read.data : null;
   // The newest read decides: a failure after a refusal, or a refusal after a failure, replaces it.
   const unsupported = !read.isError && refusal?.code === "unsupported";
+  const slow = !read.isError && refusal?.code === "slow";
   const problem = read.isError
     ? t.failed(errorMessage(read.error, m))
     : refusal === null
       ? null
       : unsupported
         ? t.unsupported
-        : t.failed(refusal.error);
+        : slow
+          ? t.slow
+          : t.failed(refusal.error);
   // What a conversation with nothing in it says: a closed lane's gets no more; an open lane's says what the lane does,
   // as far as its status is known.
   const empty = closed ? t.emptyClosed : opening ? t.emptyOpening : working ? t.emptyWorking : t.empty;
@@ -2034,7 +2037,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
   };
 
   // A closed lane's conversation only looks back: that it could not be read is no alarm.
-  const alarming = !closed && problem !== null && !unsupported;
+  const alarming = !closed && problem !== null && !unsupported && !slow;
   // One row of the list: a thread's card with the owner's answers to it, drawn in the lane's tone (`inLane`), an entry
   // of the lane's session, or a run of calls of one tool, keyed by its first call so that it stays folded or unfolded
   // as further calls join it.
@@ -2176,7 +2179,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
             >
               {breakAtHyphens(problem ?? (latest === null || (place !== null && chat.isPending) ? t.loading : empty))}
             </p>
-            {closed && problem !== null && (
+            {(closed || slow) && problem !== null && (
               <Button
                 size="sm"
                 variant="secondary"

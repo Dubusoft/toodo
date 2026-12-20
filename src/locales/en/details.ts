@@ -239,6 +239,8 @@ export const details = {
       emptyClosed: "No messages.",
       unsupported: "This lane's runner cannot show conversations yet.",
       failed: (reason: string) => `Could not read the conversation: ${reason}`,
+      // The lane's runner could not read the session in time; trying again may succeed.
+      slow: "Reading the conversation took too long. Try again in a moment.",
       // Over the oldest entries shown, while the page of entries before them loads, or why it could not be loaded.
       loadingEarlier: "Loading earlier messages...",
       loadEarlierFailed: (reason: string) => `Earlier messages could not be loaded: ${reason}`,

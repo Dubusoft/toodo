@@ -155,12 +155,13 @@ export const LANE_CONVERSATION_FAILED_CALLS_MAX = 500;
 
 /**
  * The Worker's answer. `not-found`: no open lane has the key. `unsupported`: the lane's runner is not connected or
- * cannot read conversations (an older runner). `unavailable`: the read failed (no omo session in the lane's pane, an
- * omo error, a timeout); `error` says why.
+ * cannot read conversations (an older runner). `slow`: the lane's runner could not read the session in time (a read
+ * that timed out); trying again may succeed. `unavailable`: the read failed (no omo session in the lane's pane, an
+ * omo error); `error` says why.
  */
 export type LaneConversationReply =
   | { readonly ok: true; readonly conversation: LaneConversation }
-  | { readonly ok: false; readonly code: "not-found" | "unsupported" | "unavailable"; readonly error: string };
+  | { readonly ok: false; readonly code: "not-found" | "unsupported" | "slow" | "unavailable"; readonly error: string };
 
 // The owner's message to a lane: `POST /api/supervisor/lanes/<key>/messages` with the JSON body `{ text }`. The core
 // hands it to the host, the host to the supervisor Worker, which delivers it as `dori lane send` does (`sendToLane`):

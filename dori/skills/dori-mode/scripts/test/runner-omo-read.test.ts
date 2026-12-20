@@ -397,6 +397,17 @@ test("a session read while the omo host is down is read from its file, and witho
     .rejects.toThrow("host_unavailable");
 });
 
+test("a timed-out read is read from the session's file, and without the file the timeout error stands", async () => {
+  const lines = [bookkeeping, fileLine(user("first")), fileLine(assistant(text("a1")))];
+  const timedOut = { code: 124, out: "", err: "", timedOut: true };
+  const stalled = fakeOmo(timedOut);
+  const window = await omoThreadRead(stalled.run, { session: SESSION, cwd: "/repo", transcript: async () => whole(file(...lines)) });
+  expect(stalled.calls.map((c) => c.argv)).toEqual([readArgv(false)]);
+  expect(said(window)).toEqual(["user:first", "assistant:a1"]);
+  await expect(omoThreadRead(fakeOmo(timedOut).run, { session: SESSION, cwd: "/repo", transcript: async () => undefined }))
+    .rejects.toThrow("omo thread read timed out after");
+});
+
 test("a window says where its oldest message starts, and the page before that offset holds the older entries whole", async () => {
   const dir = await mkdtemp(join(tmpdir(), "omo-read-"));
   try {
