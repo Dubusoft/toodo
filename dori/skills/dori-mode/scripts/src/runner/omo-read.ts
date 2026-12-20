@@ -18,9 +18,10 @@ import { MAX_FRAME_BYTES } from "./protocol.ts";
  * system items are dropped before anything is answered. `omo thread read` leaves out the messages delivered to the
  * session (`omo thread send`: the owner's and the lead's), so they are read from the tail of the session's JSONL file
  * and put back at their place in the window (`withDeliveries`). A session too long for omo's live read window
- * (`message_too_large`) or read while the omo host is down (`host_unavailable`, as on an idle machine) is read from
- * that file alone (`sessionWindow`), and so are the pages of entries older than a window, each ending at the byte
- * offset where the newer one's oldest message starts (LaneConversation `older`).
+ * (`message_too_large`), read while the omo host is down (`host_unavailable`, as on an idle machine), or whose live
+ * read timed out (the host stalls) is read from that file alone (`sessionWindow`), and so are the pages of entries
+ * older than a window, each ending at the byte offset where the newer one's oldest message starts (LaneConversation
+ * `older`).
  */
 
 /** How long one `omo thread read` may take; like `omo thread send` (omo-send.ts OMO_SEND_TIMEOUT_MS). */
@@ -480,8 +481,8 @@ export const readSessionTail = async (dir: string, session: string, before?: num
 
 /**
  * One read's ok answer, or why it failed (`scoped` when omo did not find the thread in the caller's workspace,
- * `fromFile` when omo cannot answer the live read: the session does not fit its window at any limit, or its host is
- * down).
+ * `fromFile` when omo cannot answer the live read: the session does not fit its window at any limit, its host is
+ * down, or the read timed out).
  */
 type Read = { readonly answer: Obj } | { readonly error: string; readonly scoped?: true; readonly fromFile?: true };
 
@@ -496,7 +497,7 @@ const once = async (run: Runner, input: OmoReadInput, allScope: boolean): Promis
   } catch (e) {
     return { error: `omo not run: ${e instanceof Error ? e.message : String(e)}` };
   }
-  if (ran.timedOut) return { error: `omo thread read timed out after ${OMO_READ_TIMEOUT_MS} ms` };
+  if (ran.timedOut) return { error: `omo thread read timed out after ${OMO_READ_TIMEOUT_MS} ms`, fromFile: true as const };
   let answer: Obj | undefined;
   try { answer = record(JSON.parse(ran.out)); } catch { answer = undefined; }
   const error = record(answer?.error);
@@ -525,9 +526,9 @@ const once = async (run: Runner, input: OmoReadInput, allScope: boolean): Promis
  * differ from the file), the file's own window is answered instead (`sessionWindow`, with the state omo answered)
  * when it holds an entry, so the older entries can still be paged; without `older` the window is answered as it is.
  * A session omo refuses as too large for its live read (`message_too_large`, at any limit), or cannot read because
- * its host is down (`host_unavailable`), is answered from the transcript alone instead (`sessionWindow`). Throws an
- * error saying why on a missing binary, a non-zero exit, a timeout, unparsable output, or an omo error (one answered
- * from the transcript too when none is readable).
+ * its host is down (`host_unavailable`), or whose read timed out, is answered from the transcript alone instead
+ * (`sessionWindow`). Throws an error saying why on a missing binary, a non-zero exit, a timeout, unparsable output, or
+ * an omo error (a timeout or one of those two is answered from the transcript when it is readable).
  */
 export const omoThreadRead = async (run: Runner, input: OmoReadInput): Promise<LaneConversation> => {
   let read = await once(run, input, false);

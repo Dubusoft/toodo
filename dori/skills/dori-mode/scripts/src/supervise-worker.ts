@@ -76,8 +76,12 @@ const handleLaneRequest = async (message: LaneHostToWorker): Promise<void> => {
         if (!lane) { post({ type, id, reply: { ok: false, code: "not-found", error: `No lane ${laneKey}` } }); return; }
         post({ type, id, reply: { ok: true, conversation: await deps.ops.conversation(lane, after, before) } });
       } catch (e) {
-        const code = e instanceof LaneOpsError && e.code === "RUNNER_CONVERSATION_UNSUPPORTED" ? "unsupported" : "unavailable";
-        post({ type, id, reply: { ok: false, code, error: errText(e) } });
+        const error = errText(e);
+        // A read that timed out: the runner's own `omo thread read timed out after` (omo-read.ts), or the supervisor's
+        // deadline for a runner that never answers the query (`no q.result for q.lane.conversation`, call.ts).
+        const slow = /omo thread read timed out after|no q\.result for q\.lane\.conversation .* within \d+ ms/.test(error);
+        const code = e instanceof LaneOpsError && e.code === "RUNNER_CONVERSATION_UNSUPPORTED" ? "unsupported" : slow ? "slow" : "unavailable";
+        post({ type, id, reply: { ok: false, code, error } });
       }
       return;
     }

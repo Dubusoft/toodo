@@ -1578,6 +1578,21 @@ describe("LaneConversation", () => {
     expect(reads).toEqual([PATH, PATH]);
     expect(screen.queryByRole("button", { name: en.common.retry })).toBeNull();
   });
+
+  it("says muted that an open lane's conversation read timed out, and reads it again on Retry", async () => {
+    const raw = "LANE_OP_FAILED runner=box RUNNER_QUERY_FAILED q.lane.conversation omo thread read timed out after 10000 ms";
+    const reads = serve({ ok: false, code: "slow", error: raw }, windowOf(brief));
+    renderConversation();
+    const problem = await screen.findByText(t.slow);
+    expect(problem).toHaveAttribute("role", "status");
+    expect(screen.queryByText(raw)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(reads).toEqual([`${PATH}?after=0`]);
+
+    fireEvent.click(screen.getByRole("button", { name: en.common.retry }));
+    expect(await screen.findByText(brief.text)).toBeVisible();
+    expect(reads).toEqual([`${PATH}?after=0`, `${PATH}?after=0`]);
+  });
 });
 
 describe("LaneConversation with the task's thread", () => {

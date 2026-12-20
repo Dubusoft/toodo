@@ -235,6 +235,7 @@ export const details: Partial<Messages["details"]> = {
       emptyClosed: "메시지가 없습니다.",
       unsupported: "이 레인의 러너는 아직 대화를 보여 줄 수 없습니다.",
       failed: (reason) => `대화를 읽지 못했습니다: ${reason}`,
+      slow: "대화를 읽는 데 시간이 너무 오래 걸렸습니다. 잠시 후 다시 시도해 주세요.",
       loadingEarlier: "이전 메시지를 불러오는 중...",
       loadEarlierFailed: (reason) => `이전 메시지를 불러오지 못했습니다: ${reason}`,
       earlierUnavailable:
