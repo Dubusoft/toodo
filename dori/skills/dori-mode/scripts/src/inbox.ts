@@ -432,7 +432,7 @@ export const pausedLaneNotices = (events: readonly { readonly line: string }[], 
 
 /**
  * The one-line checklist for a taken batch that mixes owner chat (INBOUND) with lane outcome obligations (an
- * outcome event, or an UNREPORTED reminder): `checklist:<first id>\tCHECKLIST this batch owes: ...`, in the same
+ * outcome event, a REPORT_OPEN listing, or an UNREPORTED warning): `checklist:<first id>\tCHECKLIST this batch owes: ...`, in the same
  * id<TAB>line shape as the other lines. `lines` are id<TAB>line texts (events plus reminders). Undefined unless both
  * kinds are present.
  */
@@ -447,7 +447,7 @@ export const checklistLine = (lines: readonly string[]): string | undefined => {
     const line = text.slice(tab + 1);
     firstId ??= id;
     if (OWNER_LINE.test(line)) owners.add(id);
-    const lane = outcomeLane(line) ?? (line.startsWith("UNREPORTED ") ? line.split(" ")[1] : undefined);
+    const lane = outcomeLane(line) ?? (line.startsWith("UNREPORTED ") || line.startsWith("REPORT_OPEN ") ? line.split(" ")[1] : undefined);
     if (lane && !lanes.includes(lane)) lanes.push(lane);
   }
   const owner = owners.size;

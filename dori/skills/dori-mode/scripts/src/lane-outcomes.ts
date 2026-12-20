@@ -137,9 +137,13 @@ export const publishedUnreported = (stateDir: string): Published[] => {
   return Array.isArray(list) ? list.filter((item: Partial<Published>) => typeof item?.lane === "string" && LANE_KEY.test(item.lane) && typeof item.since === "number") : [];
 };
 
-/** `dori inbox take`'s reminder lines (id<TAB>line, like the events) from the supervisor's published obligations. */
+/**
+ * `dori inbox take`'s listing of the supervisor's published open obligations (id<TAB>line, like the events):
+ * `report-open:<key>\tREPORT_OPEN <key> since <ISO>: <rule>`. It only lists what is owed, possibly seconds old; the
+ * late warning is the UNREPORTED event (tickOnce).
+ */
 export const takeReminders = (stateDir: string): string[] =>
-  publishedUnreported(stateDir).map((item) => `unreported:${item.lane}\tUNREPORTED ${item.lane} since ${new Date(item.since).toISOString()}: ${reportRule(item.lane)}`);
+  publishedUnreported(stateDir).map((item) => `report-open:${item.lane}\tREPORT_OPEN ${item.lane} since ${new Date(item.since).toISOString()}: ${reportRule(item.lane)}`);
 
 export class OutcomeTracking {
   private published?: string;
@@ -261,7 +265,8 @@ export class OutcomeTracking {
       outcome.events?.some((id) => this.core.delivered.has(id));
     if (!this.journal.outcomes?.some(ready)) return;
     const now = this.core.deps.clock.now();
-    this.journal = { ...this.journal, outcomes: this.journal.outcomes.map((outcome) => ready(outcome) ? { ...outcome, deliveredAt: now } : outcome) };
+    const upto = this.core.logSize();
+    this.journal = { ...this.journal, outcomes: this.journal.outcomes.map((outcome) => ready(outcome) ? { ...outcome, deliveredAt: now, deliveredUpto: upto } : outcome) };
     this.core.persist("normal");
   }
 
@@ -277,8 +282,9 @@ export class OutcomeTracking {
   }
 
   /**
-   * One pass: receipts first, then one urgent UNREPORTED when a delivered turn ends (working observed after delivery,
-   * then idle/done), or reportTimeoutMin passes. Later reminders back off up to REPORT_REPEAT_MAX_MS. A lane with
+   * One pass: receipts first, then one urgent UNREPORTED when a delivered turn ends (working observed after delivery and
+   * after the lead took the outcome, deliveredUpto, then idle/done), or reportTimeoutMin passes. A turn that ends before
+   * the take is some other turn (push mode logs events while the lead works on something else) and ends nothing. Later reminders back off up to REPORT_REPEAT_MAX_MS. A lane with
    * `autoClose: machine` closes with no lead wake and owes no report. Nothing is reminded while a lead restart runs: the
    * published list is kept current, and the new lead's `dori inbox take` prints every open obligation. Reported rows are
    * dropped after REPORTED_KEEP_MS. A claim-only row is dropped once the registry holds an objection made at or after it
@@ -294,6 +300,7 @@ export class OutcomeTracking {
   }
 
   private async tickOnce(registry: Pick<Registry, "read">, leadStatus?: () => Promise<string | undefined>): Promise<void> {
+    this.core.consumeTakes();
     this.consumeReceipts(await this.receiptClaims(registry));
     if (this.journal.restart) { this.publish(); return; }
     const watching = (outcome: LaneOutcome) => outcome.reportedAt === undefined && outcome.deliveredAt !== undefined && !(outcome.reminders ?? 0);
@@ -340,7 +347,8 @@ export class OutcomeTracking {
       }
       const reminders = outcome.reminders ?? 0;
       const turnEnded = watching(outcome) && outcome.deliveredWorking && (status === "idle" || status === "done");
-      if (watching(outcome) && status === "working" && !outcome.deliveredWorking) {
+      const taken = outcome.deliveredUpto === undefined || (this.journal.inbox?.takenOffset ?? Infinity) >= outcome.deliveredUpto;
+      if (watching(outcome) && taken && status === "working" && !outcome.deliveredWorking) {
         outcome = { ...outcome, deliveredWorking: true };
         changed = true;
       }
