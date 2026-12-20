@@ -25,7 +25,6 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { IconButton } from "@/components/button";
-import { headingToggle, MaximizeButton, usePanelControl, type PanelControl } from "@/components/lane-view";
 import { age, useNow } from "@/components/supervisor-status-panel";
 import { toneBadges } from "@/components/task-common";
 import { panDuration } from "@/components/timeline/geometry";
@@ -1825,20 +1824,6 @@ function LaneGraph({ layout, fill }: { layout: GraphLayout; fill: boolean }) {
 }
 
 /**
- * The end of a section's heading line, `children`, and, where the lane's view lets the panel the section heads be
- * maximized (`control`), the button that does it, named `label`.
- */
-function HeadingEnd({ control, label, children }: { control: PanelControl | null; label: string; children: ReactNode }) {
-  if (control === null) return children;
-  return (
-    <div className="flex shrink-0 items-center gap-x-2">
-      {children}
-      <MaximizeButton control={control} label={label} />
-    </div>
-  );
-}
-
-/**
  * A lane's workflow: its workflow (mass-ulw) runs and the subagents its omo spawned outside them, `dag`, which holds
  * at least one of either, as it last reported them (live while it works), drawn as one graph: each run in a box of its
  * own, oldest first, with a labeled column for each of its waves and the waves it is working on set apart while it is
@@ -1849,7 +1834,7 @@ function HeadingEnd({ control, label, children }: { control: PanelControl | null
  * run, out of how many, instead, and their box is kept in view. The user may zoom the graph with the buttons at its
  * top right or a pinch, a zoom that holds through the lane's live updates until they fit the view again, and scroll it
  * to each of its ends where it reaches past its panel at that zoom.
- * Like the lane's terminal beside it (`ScreenSection` in `lane-view.tsx`), the workflow is one window: a bordered box
+ * Like the lane's terminal (`ScreenSection` in `lane-view.tsx`), the workflow is one window: a bordered box
  * whose title bar holds that heading's line over the graph. The line is always one line of the height the panels'
  * header rows share: the run's name is shortened with an ellipsis first, and then, as the window narrows, the wave
  * progress, the run's progress, and the report's age give way (kept for screen readers) so that nothing wraps. It
@@ -1857,17 +1842,14 @@ function HeadingEnd({ control, label, children }: { control: PanelControl | null
  * in the app. Given less height than the graph needs,
  * the window keeps its title bar and its bottom edge in view, and the graph's panel takes at most the room the title
  * bar leaves and scrolls the graph itself, as the terminal's window scrolls its screen.
- * Filling (`fill`), as the lane's view has it while its workflow takes the view's room (`LaneView`), it takes the
- * height it is given, and the graph's panel takes all of it the heading leaves. Where the lane's view lets its workflow
- * be maximized (`usePanelControl`), the heading's line ends with the button that does it, and a double-click on the
- * line does it too.
+ * Filling (`fill`), as the lane's view has it while its switch shows the workflow (`LaneView`), it takes the height
+ * it is given, and the graph's panel takes all of it the heading leaves.
  */
 export function LaneDag({ dag, fill = false }: { dag: SupervisorLaneDag; fill?: boolean }) {
   const m = useMessages();
   const t = m.details.lane.dag;
   const s = m.details.lane.subagents;
   const now = useNow();
-  const control = usePanelControl();
   const measure = useTextMeasure();
   const layout = layoutGraph(dag.runs.map(shownRun), dag.tasks ?? [], now, t, s, measure, lessMotion());
   const focused = layout.focus === null ? null : layout.runs[layout.focus];
@@ -1886,9 +1868,8 @@ export function LaneDag({ dag, fill = false }: { dag: SupervisorLaneDag; fill?: 
       <div
         // One line of h-9, the height the conversation's status line and the terminal's title bar share, so that the
         // panels' header rows match. Nothing wraps: the run's name truncates first, and the texts after it turn
-        // screen-reader-only (`@max-*`, by the bar's width) before the label, the badge and the button would shrink.
+        // screen-reader-only (`@max-*`, by the bar's width) before the label and the badge would shrink.
         className="flex h-9 shrink-0 flex-nowrap items-center justify-between gap-x-2 bg-muted px-2"
-        {...headingToggle(control)}
       >
         <div className="flex min-w-0 flex-nowrap items-center gap-x-2">
           <h5 className="shrink-0 whitespace-nowrap text-xs font-medium text-muted-foreground">
@@ -1917,14 +1898,9 @@ export function LaneDag({ dag, fill = false }: { dag: SupervisorLaneDag; fill?: 
             </>
           )}
         </div>
-        <HeadingEnd
-          control={control}
-          label={focused === null ? m.details.lane.maximizeSubagents : m.details.lane.maximizeWorkflow}
-        >
-          <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground @max-xs:sr-only">
-            {t.reported(age(now - dag.at, m.settings.supervisorPanel))}
-          </span>
-        </HeadingEnd>
+        <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground @max-xs:sr-only">
+          {t.reported(age(now - dag.at, m.settings.supervisorPanel))}
+        </span>
       </div>
       <div className={cn("flex min-h-0 flex-col", fill && "flex-1")}>
         <LaneGraph layout={layout} fill={fill} />

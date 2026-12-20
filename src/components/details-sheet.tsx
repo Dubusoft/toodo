@@ -20,10 +20,11 @@ export const detailsSheet = "[data-details-sheet]";
  * the focus; a later pointer press in the sheet or a focus moved into it brings the sheet to the
  * front, and one inside the chat brings the chat back. On a phone opening a task closes the
  * chat, so the two never meet there. On desktop widths dragging its left edge resizes it leftward.
- * The task's work, its lane or else its chat thread, shows with it once asked for with Open work (`TaskWithLane` in
- * `lane-view.tsx`): from `lg` up in a full view of its own left of the sheet, layered with it, while the sheet docks
- * against the window's right edge at full height (`lane-view-open` in `src/index.css`); below `lg` in a Work tab
- * beside the Task tab in the sheet. Opening a task shows its details alone.
+ * The task's work is reached with Open work (`TaskWithLane` in `lane-view.tsx`): its lane shows on the Agents page's
+ * lane screen, never in the sheet. A task with a chat thread and no lane shows the thread with the sheet instead: from
+ * `lg` up in a full view of its own left of the sheet, layered with it, while the sheet docks against the window's
+ * right edge at full height (`lane-view-open` in `src/index.css`); below `lg` in a Work tab beside the Task tab in the
+ * sheet. Opening a task shows its details alone.
  *
  * Opening it moves the focus to its heading, unless `takeFocus` is false; closing it returns
  * the focus to `returnFocus()`, or to what had it before, when the focus was in the sheet.

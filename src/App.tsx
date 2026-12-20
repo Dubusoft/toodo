@@ -68,6 +68,7 @@ import { setThemePreference } from "@/lib/theme";
 import type { TimelineScale } from "@/lib/task-graph";
 import type { ReviewView } from "@/components/review";
 import { cn } from "@/lib/utils";
+import { listenForLaneScreen } from "@/lib/lane-screen";
 import {
   chatTargetAt,
   listenForNativeOpen,
@@ -177,9 +178,18 @@ export default function App() {
   };
   // A clicked notification opens its task.
   useEffect(() => listenForOpenTask(showTask), []);
-  // A lane from the navigation shows on the Agents page beside its list, as a card there picks it, whether it is open
-  // or closed and whether it works on a task or not.
+  // A lane from the navigation shows on the Agents page's lane screen, in its list's place, as a card there opens it,
+  // whether it is open or closed and whether it works on a task or not.
   const showLane = (lane: SupervisorLane) => openPage({ page: "agents", lane: lane.key, task: null });
+  // A task's details ask for its lane on the Agents page's lane screen (Open work, a Start from this app, a request to
+  // show its thread): the page shows it in place of its list. The listener is registered once, so it reads the latest
+  // `openPage`, whose navigation depends on the route and the window's width.
+  const openPageNow = useRef(openPage);
+  openPageNow.current = openPage;
+  useEffect(
+    () => listenForLaneScreen((request) => openPageNow.current({ page: "agents", lane: request.laneKey, task: null })),
+    [],
+  );
   const routeTask = "task" in route ? route.task : null;
   // What the navigation highlights: the lane the Agents page's address names, else the lane of the task whose details
   // are open.

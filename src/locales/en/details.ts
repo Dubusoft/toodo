@@ -155,10 +155,6 @@ export const details = {
     reportsTab: "Reports & decisions",
     reportsOf: (id: number) => `Reports & decisions of #${id}`,
     panelShown: "Panel to show",
-    maximizeWorkflow: "Maximize workflow",
-    maximizeSubagents: "Maximize subagents",
-    maximizeTerminal: "Maximize terminal",
-    restorePanels: "Restore panels",
     machine: "Machine",
     model: "Model",
     key: "Lane key",
@@ -224,7 +220,6 @@ export const details = {
     // The terminal's tab beside the conversation, which an open lane's panel shows first.
     terminalDebug: "Terminal (debug)",
     terminalOf: (key: string) => `Terminal of ${key}`,
-    conversationOrTerminal: "Conversation or terminal",
     // The Conversation tab an open lane's panel opens on: the lane's omo session, and a composer to message the lane.
     conversation: {
       title: "Conversation",

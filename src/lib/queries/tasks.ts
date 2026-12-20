@@ -219,7 +219,7 @@ export function useTaskSearch(query: string) {
  */
 const unansweredStarts = new Map<TaskId, string>();
 
-/** The mutation key of task `id`'s Starts (`useStartTask`), which its lane's view reads (`TaskWithLane`). */
+/** The mutation key of task `id`'s Starts (`useStartTask`), which its details read (`TaskWithLane`). */
 export const startTaskKey = (id: TaskId) => ["startTask", id] as const;
 
 /** What a Start asks for: whether a paused task's autopilot lane resumes in place, rather than a manual lane opening. */

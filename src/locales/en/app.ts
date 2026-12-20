@@ -118,7 +118,7 @@ export const app = {
     empty: "Nothing to preview",
     hint: "Markdown supported",
   },
-  /** The Agents page, shown while Dori is connected: who is working on what, beside the lane picked from them. */
+  /** The Agents page, shown while Dori is connected: who is working on what, and the lane screen of the one picked. */
   agents: {
     title: "Agents",
     checking: "Checking agents...",
@@ -137,19 +137,8 @@ export const app = {
     viewTimeline: "View timeline",
     recentlyFinished: "Recently finished",
     noRecent: "No recently finished lanes.",
-    /** What the room beside the list says while no lane is listed to show there. */
-    noLane: "No lane to show.",
-    noLaneHint: "The lane you pick in the list shows here, live while it works.",
     /** The phone header's button that opens what waits on an answer: tasks' reports and decisions, and threads. */
     needsAnswerButton: (count: number) => `Needs answer: ${count}`,
-  },
-  /** A lane the Agents page shows: the column of its task's details beside it, and the list of agents. */
-  work: {
-    hideDetails: "Hide task details",
-    /** The button at the start of the lane's top row on a wide window that shows or hides the list beside the lane. */
-    showList: "Show agents list",
-    hideList: "Hide agents list",
-    noTask: "This lane works on no task.",
   },
   attention: {
     title: "Needs attention",
