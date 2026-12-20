@@ -198,6 +198,8 @@ export const details = {
     closedConversationNote: "This lane is closed. You can still read its conversation.",
     preparing: "Starting a lane for this task...",
     preparingHint: "Its terminal opens here once the lane is working.",
+    /** The hint in a task's details, which move to the lane's screen. */
+    preparingMoveHint: "Its screen opens under Agents once the lane starts, with its terminal.",
     startFailed: (reason: string) => `The lane did not start: ${reason}`,
     takeControl: "Type here",
     takeControlHint: "Its agent waits for you: choose Type here to type into its terminal from this page. Only one browser can type at a time.",

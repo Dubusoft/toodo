@@ -1109,7 +1109,10 @@ function useManualStart(task: TaskId) {
   return latest?.state.variables?.resumeInPlace === false ? latest : undefined;
 }
 
-/** A manual lane on its way for the task: Start awaits the server's answer, or the status does not yet list its lane working. */
+/**
+ * A manual lane on its way for the task: with no key, the note in a task's details says the lane's screen opens;
+ * with a key, the lane screen says its terminal opens in place.
+ */
 export function LaneStarting({ laneKey }: { laneKey: string | null }) {
   const m = useMessages();
   const t = m.details.lane;
@@ -1117,7 +1120,7 @@ export function LaneStarting({ laneKey }: { laneKey: string | null }) {
     <section role="region" aria-label={laneKey === null ? m.details.sheet.laneTitle : t.label(laneKey)} className="flex flex-col gap-2 text-sm">
       {laneKey !== null && <h4 className="font-medium wrap-anywhere">{laneKey}</h4>}
       <Progress>{t.preparing}</Progress>
-      <p className="text-xs text-muted-foreground">{t.preparingHint}</p>
+      <p className="text-xs text-muted-foreground">{laneKey === null ? t.preparingMoveHint : t.preparingHint}</p>
     </section>
   );
 }

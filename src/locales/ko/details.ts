@@ -199,6 +199,7 @@ export const details: Partial<Messages["details"]> = {
     closedConversationNote: "이 레인은 닫혔습니다. 레인의 대화는 계속 볼 수 있습니다.",
     preparing: "이 태스크의 레인을 시작하는 중...",
     preparingHint: "레인이 작업을 시작하면 여기서 터미널이 열립니다.",
+    preparingMoveHint: "레인이 시작되면 Agents에서 레인 화면과 터미널이 열립니다.",
     startFailed: (reason) => `레인이 시작되지 않았습니다: ${reason}`,
     takeControl: "직접 입력하기",
     takeControlHint: "에이전트가 입력을 기다립니다. 직접 입력하기를 누르면 여기서 터미널에 입력할 수 있습니다. 한 번에 한 브라우저에서만 입력할 수 있습니다.",
