@@ -157,14 +157,18 @@ test("a taken outcome still ends its reporting turn and pushes UNREPORTED before
   supervisor.enqueue("closed:alpha", "LANE_CLOSED alpha x");
   await flush(supervisor);
   expect(readJournal(f.state.dir).outcomes[0].deliveredAt).toBe(f.clock.now());
-  expect(readJournal(f.state.dir).outcomes[0].deliveredWorking).toBe(true);
+  // Working before the take is not the reporting turn yet.
+  expect(readJournal(f.state.dir).outcomes[0].deliveredWorking).toBeUndefined();
   leadTake(f.state.dir, { maxBytes: 16_384, now: f.clock.now() });
+  f.clock.at += 1_000;
+  await flush(supervisor);
+  expect(readJournal(f.state.dir).outcomes[0].deliveredWorking).toBe(true);
   f.pane.agent_status = "idle";
   f.clock.at += 2_000;
   await flush(supervisor);
   const reminders = readJournal(f.state.dir).events.filter((event: { line: string }) => event.line.startsWith("UNREPORTED "));
   expect(reminders).toHaveLength(1);
-  expect(reminders[0].id).toBe(`unreported:alpha:${f.clock.now() - 2_000}:1`);
+  expect(reminders[0].id).toBe(`unreported:alpha:${f.clock.now() - 3_000}:1`);
   expect(f.texts()).toHaveLength(2);
   expect(f.texts()[1]).toStartWith("[dori] supervisor: 1 new event (urgent: UNREPORTED; lanes: alpha).");
 });
@@ -372,7 +376,7 @@ test("a finished lane taken but not reported keeps an idle lead pushed and escal
   expect(prompt).toContain("it did not take pushed events (1 finished lane(s) not reported to the owner for 5 min)");
   // The prompt carries no obligation line: the new lead's take prints it as a reminder.
   expect(prompt).not.toContain("UNREPORTED alpha");
-  expect(takeReminders(f.state.dir)).toEqual([expect.stringMatching(/^unreported:alpha\tUNREPORTED alpha since /)]);
+  expect(takeReminders(f.state.dir)).toEqual([expect.stringMatching(/^report-open:alpha\tREPORT_OPEN alpha since /)]);
   recordReported(f.state.dir, "alpha", f.clock.now());
   await supervisor.reportTick();
   const pushed = f.texts().length;

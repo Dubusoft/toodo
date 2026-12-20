@@ -54,7 +54,12 @@ export type LaneOutcome = {
   readonly note?: string;
   /** When an outcome first reached the lead's delivery log (after a cold restart, only once confirmed). */
   readonly deliveredAt?: number;
-  /** A working pane observation made after delivery; idle/done can now end that turn. */
+  /**
+   * The lead-events.log size when the outcome was delivered. The turn-end trigger waits until the take cursor
+   * (inbox.takenOffset) reaches it: a turn that ends before the lead took the outcome is not its reporting turn.
+   */
+  readonly deliveredUpto?: number;
+  /** A working pane observation made after delivery and after the take (deliveredUpto); idle/done can now end that turn. */
   readonly deliveredWorking?: true;
   /** UNREPORTED events enqueued so far, and when the last one was. */
   readonly reminders?: number;
