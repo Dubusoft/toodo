@@ -7,6 +7,7 @@ import { autopilotLaneKey, DEFAULT_AUTOPILOT, ledgerRows, type ToodoTask } from 
 import {
   type ExecutorDeps, type ExecutorResult, LAUNCH_READBACK_GRACE_MS, reconcileExecutions, runExecutor, SANDBOX_RETRY_DELAY_MS, SANDBOX_START_ATTEMPTS,
 } from "../src/autopilot-executor.ts";
+import { holdAutopilot } from "../src/autopilot-cli.ts";
 import { REPO_MISMATCH_FIX } from "../src/autopilot-plan.ts";
 import { AutopilotTick } from "../src/autopilot-tick.ts";
 import { type LaunchInput, launchBrief, SandboxRefusal } from "../src/launch.ts";
@@ -435,6 +436,14 @@ test("pause stops new executions and prevents a held launch from draining", asyn
   expect((await reconcileExecutions(h.fresh(freshStore())))[0]?.kind).toBe("paused");
   expect(h.calls.launch).toBe(0);
   expect(launchQueue(dir)[0]?.key).toBe(KEY);
+});
+
+test("a hold stops new executions like a pause, and starts nothing", async () => {
+  const h = harness();
+  holdAutopilot(dir, "runner upgrade", T0 + 60_000, T0);
+  expect((await runExecutor(h.fresh(), [12]))[0]?.kind).toBe("paused");
+  expect(store.list()).toEqual([]);
+  expect(h.calls).toEqual({ start: 0, admit: 0, launch: 0, blocker: 0, pause: 0, notify: 0, reserve: 0 });
 });
 
 test("a pause that lands while the launch is placed stops before admission, and the same key launches after resume", async () => {

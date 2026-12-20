@@ -23,7 +23,9 @@ import { npmPrefixOf } from "./update.ts";
  * next version instead of failing every check. The supervisor's auto-update sweep (AutoUpdate.tick) starts the update
  * on its next pass, whatever lanes are open: nothing the update restarts stops a lane (the lanes run in hc, apart from
  * the supervisor and the runners; lane CLI calls retry the lane socket through a restart and runner events replay from
- * the runner's outbox), so it does not wait for them.
+ * the runner's outbox), so it does not wait for them. Only a runner restart that lands on a lane.start orphans the
+ * lane, so before it installs each worker runner the update holds autopilot launches and waits until no lane.start
+ * sent to that runner is in flight (runner/upgrade.ts).
  * The update restarts the supervisor, so it never runs inline: it runs outside the supervisor's service, as the
  * transient user unit dori-auto-update (`systemd-run --user`) on Linux, as the one-shot launchd job of that label on
  * macOS, and as the one-shot scheduled task \toodo\toodo-update on Windows (which deletes itself once it ran), and

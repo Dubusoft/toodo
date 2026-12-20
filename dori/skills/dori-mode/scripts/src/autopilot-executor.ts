@@ -8,7 +8,7 @@ import {
 import { isRecord } from "./guards.ts";
 import { blogCheck } from "./autopilot-blog.ts";
 import { oracleCheck } from "./autopilot-oracle.ts";
-import { type AutopilotDeps, EXECUTE_ACTION as EXECUTE, liveJudgeDeps, readPause, reserveAutopilot } from "./autopilot-cli.ts";
+import { type AutopilotDeps, EXECUTE_ACTION as EXECUTE, autopilotLaunchLockPath, liveJudgeDeps, readLaunchStop, reserveAutopilot } from "./autopilot-cli.ts";
 import { type AutopilotContract, type LanePolicy, planTask, REPO_MISMATCH_FIX, taskRepo } from "./autopilot-plan.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { type LaunchInput, SandboxRefusal, type TaskLaunch, validateLaunch } from "./launch.ts";
@@ -327,7 +327,7 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
         reconciled.state === "verified" ? undefined : [reconciled.detail]);
     }
   }
-  if (readPause(deps.pauseFile)) return resultOf(data, "paused");
+  if (readLaunchStop(deps.pauseFile, deps.now())) return resultOf(data, "paused");
   const changed = prepared ? undefined : await guard(deps, row);
   if (changed) return changed;
   await perform(deps.store, deps.now, step(row, "prepare", { taskId: data.taskId, laneKey: data.laneKey, version: data.contract.version, base: data.contract.base }),
@@ -369,7 +369,7 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
   };
   const beforeLaunch = await guard(deps, row);
   if (beforeLaunch) return beforeLaunch;
-  if (readPause(deps.pauseFile)) return resultOf(data, "paused");
+  if (readLaunchStop(deps.pauseFile, deps.now())) return resultOf(data, "paused");
   if (deps.store.get(stepId(row, "hold"))?.state === "verified") {
     // A held key left the queue without this execution: a manual launch is never repeated, a manual drop is the lead's call.
     if (await deps.readLane(data.laneKey)) return stop(deps, row, "ambiguous", ["held launch started outside the executor"]);
@@ -404,7 +404,7 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
     return stop(deps, row, "failed", [e instanceof Error ? e.message : String(e)]);
   }
   // Placement and validation wait on the runner: a pause that landed meanwhile still stops the launch.
-  if (readPause(deps.pauseFile)) return resultOf(data, "paused");
+  if (readLaunchStop(deps.pauseFile, deps.now())) return resultOf(data, "paused");
   if (!placed.plan.check.verdict.ok) {
     const held = await perform(deps.store, deps.now, step(row, "hold", { input: launch, placed, base: data.contract.base }),
       async () => ({ ok: (await deps.admit(launch, placed)).kind === "held", detail: "queued" }),
@@ -472,7 +472,7 @@ export const runExecutor = async (deps: ExecutorDeps, taskIds: readonly number[]
       const effectFree = (op: Operation) => op.state === "failed" && dataOf(op).outcome === "review" && !deps.store.get(`${op.lane}/${LAUNCH_ACTION}/${op.target}`);
       const existing = executions.find((op) => Number(op.target) > state.through && !effectFree(op));
       if (existing) { results.push(resultOf(dataOf(existing), dataOf(existing).outcome!)); continue; }
-      if (readPause(deps.pauseFile)) { results.push({ taskId, kind: "paused" }); continue; }
+      if (readLaunchStop(deps.pauseFile, deps.now())) { results.push({ taskId, kind: "paused" }); continue; }
       if (state.attempts > 0) { results.push({ taskId, kind: "refused" }); continue; }
       const attempt = Math.max(state.through, ...executions.map((op) => Number(op.target))) + 1;
       const ready = await prepare(deps, taskId, attempt);
@@ -553,7 +553,7 @@ export const liveExecutorDeps = (
     ...liveJudgeDeps(flow, store), stateDir: flow.config.stateDir, ciMergeBase: flow.config.ciMergeBase,
     toodo: () => new ToodoClient(flow.tunables.toodoEvents), writer: new ToodoWriter(flow.tunables.toodoWriter),
     now: flow.clock.now, out: log, err: log, notify,
-    lock: () => acquireStateLock(join(flow.config.stateDir, "autopilot-launch.lock.sqlite")),
+    lock: () => acquireStateLock(autopilotLaunchLockPath(flow.config.stateDir)),
     readLane: (key) => flow.registry.read(key),
     repoFacts: (repo) => readRepoFacts(flow.run, repo, flow.config.autopilot.mergeBase),
     observeLaunch: async (input) => {
