@@ -1,12 +1,21 @@
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { checkRunnerPolicies, staleRunnerLabels, upgradeRunners } from "../src/runner/upgrade.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { inFlightStarts } from "../src/runner/hub.ts";
+import { checkRunnerPolicies, LANE_START_IN_FLIGHT_MS, staleRunnerLabels, upgradeRunners, waitForStarts } from "../src/runner/upgrade.ts";
 import { updateInstall } from "../src/update.ts";
 import type { Ran, Runner } from "../src/run.ts";
+
+/** No autopilot hold and no lane.start in flight. */
+const quiet = { hold: async () => {}, drain: async () => {}, release: () => {} };
 
 test("when the second runner's install fails the third is still upgraded and RUNNER_UPGRADE_FAILED is logged once", async () => {
   const installed: string[] = [];
   const log: string[] = [];
   const result = await upgradeRunners({
+    ...quiet,
     labels: ["worker-a", "worker-b", "worker-c"],
     install: async (label) => { installed.push(label); return label === "worker-b" ? { ok: false, detail: "RUNNER_INSTALL_UNREACHABLE ssh failed" } : { ok: true, version: "abc123" }; },
     confirm: async () => true,
@@ -22,11 +31,94 @@ test("a runner that never says hello with a higher gen fails alone and the rollo
   const installed: string[] = [];
   const log: string[] = [];
   await upgradeRunners({
+    ...quiet,
     labels: ["worker-a", "worker-b"], install: async (label) => { installed.push(label); return { ok: true }; },
     confirm: async (label) => label !== "worker-a", log: (line) => { log.push(line); },
   });
   expect(installed).toEqual(["worker-a", "worker-b"]);
   expect(log).toEqual(["RUNNER_UPGRADE_FAILED runner=worker-a no hello with a higher gen after the install", "RUNNER_UPGRADED runner=worker-b"]);
+});
+
+test("each runner is held then drained before its install, and the hold is released once after the last runner", async () => {
+  const order: string[] = [];
+  const result = await upgradeRunners({
+    labels: ["worker-a", "worker-b"],
+    hold: async (label) => { order.push(`hold ${label}`); },
+    drain: async (label) => { order.push(`drain ${label}`); },
+    release: () => { order.push("release"); },
+    install: async (label) => { order.push(`install ${label}`); return { ok: true }; },
+    confirm: async (label) => { order.push(`confirm ${label}`); return true; },
+    log: () => {},
+  });
+  expect(result).toEqual({ upgraded: 2, failed: [] });
+  expect(order).toEqual([
+    "hold worker-a", "drain worker-a", "install worker-a", "confirm worker-a",
+    "hold worker-b", "drain worker-b", "install worker-b", "confirm worker-b",
+    "release",
+  ]);
+});
+
+test("a drain that throws fails only its runner, the next runner still upgrades, and the hold is released once", async () => {
+  const installed: string[] = [];
+  const log: string[] = [];
+  let released = 0;
+  const result = await upgradeRunners({
+    labels: ["worker-a", "worker-b"],
+    hold: async () => {},
+    drain: async (label) => { if (label === "worker-a") throw new Error("runners.sqlite\nunreadable"); },
+    release: () => { released += 1; },
+    install: async (label) => { installed.push(label); return { ok: true }; },
+    confirm: async () => true,
+    log: (line) => { log.push(line); },
+  });
+  expect(installed).toEqual(["worker-b"]);
+  expect(result).toEqual({ upgraded: 1, failed: ["worker-a"] });
+  expect(log).toEqual(["RUNNER_UPGRADE_FAILED runner=worker-a runners.sqlite unreadable", "RUNNER_UPGRADED runner=worker-b"]);
+  expect(released).toBe(1);
+});
+
+test("an empty rollout still releases the hold once", async () => {
+  let released = 0;
+  await upgradeRunners({ ...quiet, labels: [], release: () => { released += 1; }, install: async () => ({ ok: true }), confirm: async () => true, log: () => {} });
+  expect(released).toBe(1);
+});
+
+test("waitForStarts sleeps while a lane.start is in flight, logs the wait once, and returns once none is", async () => {
+  let now = 1_000_000;
+  const sinces: number[] = [];
+  const sleeps: number[] = [];
+  const log: string[] = [];
+  const answers = [["ap-1", "ap-2"], ["ap-2"], []];
+  await waitForStarts("worker-a", {
+    pending: (since) => { sinces.push(since); return answers.shift()!; },
+    now: () => now,
+    sleep: async (ms) => { sleeps.push(ms); now += ms; },
+    log: (line) => { log.push(line); },
+  });
+  expect(sinces).toEqual([1_000_000 - LANE_START_IN_FLIGHT_MS, 1_002_000 - LANE_START_IN_FLIGHT_MS, 1_004_000 - LANE_START_IN_FLIGHT_MS]);
+  expect(sleeps).toEqual([2_000, 2_000]);
+  expect(log).toEqual(["RUNNER_UPGRADE_WAITING runner=worker-a lane.start in flight: ap-1,ap-2"]);
+});
+
+test("inFlightStarts reads only the lane.start rows of that runner at or after since, and [] without a database", () => {
+  const dir = mkdtempSync(join(tmpdir(), "in-flight-starts-"));
+  try {
+    expect(inFlightStarts(dir, "worker-a", 0)).toEqual([]);
+    const db = new Database(join(dir, "runners.sqlite"));
+    db.run(`CREATE TABLE runner_attempts (
+      cmdId TEXT PRIMARY KEY, label TEXT NOT NULL, type TEXT NOT NULL, key TEXT, body TEXT NOT NULL, epoch INTEGER NOT NULL, at INTEGER NOT NULL
+    )`);
+    const insert = db.query("INSERT INTO runner_attempts (cmdId, label, type, key, body, epoch, at) VALUES (?, ?, ?, ?, '{}', 1, ?)");
+    insert.run("c-old", "worker-a", "lane.start", "ap-old", 90);
+    insert.run("c-late", "worker-a", "lane.start", "ap-late", 300);
+    insert.run("c-edge", "worker-a", "lane.start", null, 100);
+    insert.run("c-close", "worker-a", "lane.close", "ap-close", 200);
+    insert.run("c-other", "worker-b", "lane.start", "ap-other", 200);
+    db.close();
+    expect(inFlightStarts(dir, "worker-a", 100)).toEqual(["c-edge", "ap-late"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("the rollout skips the local runner and workers already on the wanted version", () => {

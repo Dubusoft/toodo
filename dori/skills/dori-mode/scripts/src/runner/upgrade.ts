@@ -4,10 +4,15 @@
  * wait for its hello with a higher gen (the restarted process), and only then go to the next. A runner that fails logs
  * one `RUNNER_UPGRADE_FAILED runner=<label> ...` line, keeps the old version and stays connected on the previous
  * protocol; the rollout goes on with the next runner.
+ * Before each install the rollout holds autopilot launches and waits until no `lane.start` sent to that runner is in
+ * flight: a runner restart that lands on a lane.start orphans the lane. A hold or wait that fails fails that runner
+ * alone (still stale, so the next update retries it), and the hold is lifted once when the rollout ends, however it
+ * ends.
  */
 
 import { createHash } from "node:crypto";
 
+import { COMMAND_TIMEOUTS } from "./call.ts";
 import type { CommandResults, SupervisorCommandBodies } from "./protocol.ts";
 
 export type UpgradeStep = { readonly ok: true; readonly version?: string } | { readonly ok: false; readonly detail: string };
@@ -34,8 +39,44 @@ export const upgradeOverLink = async (
   return { ok: false, detail: `the runner took all ${bytes.length} bytes over its link but did not install the bundle` };
 };
 
+/**
+ * How long a `lane.start` counts as in flight. The supervisor gives up on its answer after the call's timeout, and the
+ * runner keeps its reply within that same 90 s budget; the 30 s margin covers the record and the reply in transit. A
+ * lane.start recorded earlier than this has been answered or given up on by both sides.
+ */
+export const LANE_START_IN_FLIGHT_MS = COMMAND_TIMEOUTS["lane.start"]! + 30_000;
+
+/** How long one runner's hold on autopilot launches lasts before it lapses by itself; renewed before each runner. */
+export const UPGRADE_HOLD_MS = 15 * 60_000;
+
+/** The interval at which `waitForStarts` reads the in-flight lane.start commands again. */
+const START_POLL_MS = 2_000;
+
+/**
+ * Returns once no `lane.start` sent to runner `label` is in flight (`pending` reads the ones recorded since a time). It
+ * logs one `RUNNER_UPGRADE_WAITING` line the first time it has to wait, and always ends: a recorded lane.start leaves
+ * the window `LANE_START_IN_FLIGHT_MS` after it was sent, answered or not.
+ */
+export const waitForStarts = async (
+  label: string,
+  d: { pending: (since: number) => readonly string[]; now: () => number; sleep: (ms: number) => Promise<void>; log: (line: string) => void },
+): Promise<void> => {
+  for (let logged = false; ; logged = true) {
+    const keys = d.pending(d.now() - LANE_START_IN_FLIGHT_MS);
+    if (keys.length === 0) return;
+    if (!logged) d.log(`RUNNER_UPGRADE_WAITING runner=${label} lane.start in flight: ${keys.join(",")}`);
+    await d.sleep(START_POLL_MS);
+  }
+};
+
 export type UpgradeDeps = {
   readonly labels: readonly string[];
+  /** Holds autopilot launches (renewing the hold) and returns once a launch already under way has finished. */
+  readonly hold: (label: string) => Promise<void>;
+  /** Returns once no `lane.start` sent to runner `label` is in flight. */
+  readonly drain: (label: string) => Promise<void>;
+  /** Lifts the hold on autopilot launches. */
+  readonly release: () => void;
   readonly install: (label: string) => Promise<UpgradeStep>;
   /** Resolves true once the runner said hello with a gen above the one it had before the install. */
   readonly confirm: (label: string) => Promise<boolean>;
@@ -82,16 +123,23 @@ export const checkRunnerPolicies = async (deps: PolicyCheckDeps): Promise<{ read
 export const upgradeRunners = async (deps: UpgradeDeps): Promise<{ readonly upgraded: number; readonly failed: readonly string[] }> => {
   let upgraded = 0;
   const failed: string[] = [];
-  for (const label of deps.labels) {
-    const step = await deps.install(label).catch((e: unknown): UpgradeStep => ({ ok: false, detail: e instanceof Error ? e.message : String(e) }));
-    const detail = !step.ok ? step.detail : (await deps.confirm(label)) ? undefined : "no hello with a higher gen after the install";
-    if (detail !== undefined) {
-      deps.log(`RUNNER_UPGRADE_FAILED runner=${label} ${detail.replace(/\s+/g, " ")}`);
-      failed.push(label);
-      continue;
+  const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+  const fail = (label: string, detail: string): void => {
+    deps.log(`RUNNER_UPGRADE_FAILED runner=${label} ${detail.replace(/\s+/g, " ")}`);
+    failed.push(label);
+  };
+  try {
+    for (const label of deps.labels) {
+      const quiet = await deps.hold(label).then(() => deps.drain(label)).then(() => undefined, message);
+      if (quiet !== undefined) { fail(label, quiet); continue; }
+      const step = await deps.install(label).catch((e: unknown): UpgradeStep => ({ ok: false, detail: message(e) }));
+      const detail = !step.ok ? step.detail : (await deps.confirm(label)) ? undefined : "no hello with a higher gen after the install";
+      if (detail !== undefined) { fail(label, detail); continue; }
+      upgraded += 1;
+      deps.log(`RUNNER_UPGRADED runner=${label}${step.ok && step.version ? ` version=${step.version}` : ""}`);
     }
-    upgraded += 1;
-    deps.log(`RUNNER_UPGRADED runner=${label}${step.ok && step.version ? ` version=${step.version}` : ""}`);
+  } finally {
+    deps.release();
   }
   return { upgraded, failed };
 };

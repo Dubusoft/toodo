@@ -4,7 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { type AutopilotConfig, DEFAULT_AUTOPILOT, type HostSummary, ledgerRows, type QuotaSummary, taskFingerprint, type ToodoTask } from "../src/autopilot.ts";
-import { type AutopilotDeps, autopilotMain, EXECUTE_ACTION, type HostTask, type JudgeDeps, judgeCandidates, liveJudgeDeps, quotaSummary, type TaskHosts } from "../src/autopilot-cli.ts";
+import {
+  type AutopilotDeps, autopilotMain, EXECUTE_ACTION, holdAutopilot, type HostTask, type JudgeDeps, judgeCandidates, liveJudgeDeps, quotaSummary,
+  releaseAutopilotHold, type TaskHosts,
+} from "../src/autopilot-cli.ts";
 import { defaultConfig } from "../src/config.ts";
 import type { HostSample } from "../src/host-guard.ts";
 import type { LaneOps } from "../src/lane-ops.ts";
@@ -113,7 +116,7 @@ test("judgeCandidates refuses a marked task whose owner refs name no owner messa
   const chat = chatFetch({ 42: { channelId: 1, threadId: null, author: "user" } }, {}, tasks);
   const client = new ToodoClient({ url: "http://toodo.test", tokenFile }, { fetch: chat.fetch });
   const report = await judgeCandidates({
-    config: DEFAULT_AUTOPILOT, store, pauseFile: join(dir, "autopilot-pause.json"), toodo: () => client,
+    config: DEFAULT_AUTOPILOT, store, pauseFile: join(dir, "autopilot-pause.json"), now: () => T0, toodo: () => client,
     openLanes: async () => new Set(), laneTasks: async () => new Map(), blockingDecisionTasks: () => new Set<number>(),
     quota: async () => ({ readable: true, accounts: [{ name: "default", maxUsedPct: 10 }] }),
     hosts: async () => ({ defaultMachine: "local", machines: new Map([["local", { ok: true }]]), targets: new Map() }),
@@ -618,6 +621,39 @@ test("an unparsable pause file still pauses", async () => {
   expect((await harness([task(12)]).run("launch", "12")).err).toEqual(["AUTOPILOT_LAUNCH_REFUSED #12 paused since ? (dori autopilot resume lifts it)"]);
 });
 
+// update hold
+
+test("a hold refuses a reserve and shows in candidates until it is released", async () => {
+  holdAutopilot(dir, "runner upgrade", T0 + 120_000, T0);
+  const h = harness([task(12)]);
+  expect(await h.run("launch", "12")).toEqual({
+    code: 1, out: [], err: ["AUTOPILOT_LAUNCH_REFUSED #12 held by a runner upgrade until 2026-01-01T12:02:00.000Z: runner upgrade"],
+  });
+  expect((await h.run("candidates")).out[0]).toBe("AUTOPILOT paused: nothing launches slots=unlimited candidates=1");
+  expect(rows()).toEqual([]);
+  releaseAutopilotHold(dir);
+  expect((await h.run("launch", "12")).out).toEqual(["AUTOPILOT_RESERVED #12 lane=ap-12-1 attempt=1"]);
+});
+
+test("a hold whose until has passed no longer refuses a reserve", async () => {
+  holdAutopilot(dir, "runner upgrade", T0 + 120_000, T0);
+  expect((await harness([task(12)], { ok: true }, T0 + 180_000).run("launch", "12")).out)
+    .toEqual(["AUTOPILOT_RESERVED #12 lane=ap-12-1 attempt=1"]);
+});
+
+test("a pause wins over a hold", async () => {
+  holdAutopilot(dir, "runner upgrade", T0 + 120_000, T0);
+  const h = harness([task(12)]);
+  await h.run("pause", "--reason", "freeze");
+  expect((await h.run("launch", "12")).err)
+    .toEqual(["AUTOPILOT_LAUNCH_REFUSED #12 paused since 2026-01-01T12:01:00.000Z: freeze (dori autopilot resume lifts it)"]);
+});
+
+test("an unparsable hold file does not block a reserve", async () => {
+  writeFileSync(join(dir, "autopilot-hold.json"), "{not json");
+  expect((await harness([task(12)]).run("launch", "12")).out).toEqual(["AUTOPILOT_RESERVED #12 lane=ap-12-1 attempt=1"]);
+});
+
 // other subcommands
 
 test("usage errors exit 2 with the usage; the removed bundle and schedule subcommands are unknown", async () => {
@@ -727,7 +763,7 @@ test("with contracts, marked planned tasks whose launch would refuse a contract 
   ];
   const workspaces: number[] = [];
   const deps: JudgeDeps = {
-    config: DEFAULT_AUTOPILOT, store, pauseFile: join(dir, "autopilot-pause.json"),
+    config: DEFAULT_AUTOPILOT, store, pauseFile: join(dir, "autopilot-pause.json"), now: () => T0,
     toodo: () => ({
       flaggedTasks: async () => tasks.filter((t) => t.autopilot && t.status === "planned"),
       tasksByIds: async (ids) => tasks.filter((t) => ids.includes(t.id)),
