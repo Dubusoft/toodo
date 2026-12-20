@@ -40,9 +40,10 @@ test("the default table classifies every line as the hard-coded list did, except
   // CI follow-up messages the lane about failing checks and conflicts first, and a merged PR is read back by the
   // supervisor: for the lead these are digest. The done claim and the lane close are urgent like LEGACY_URGENT.
   // ACK_MISSING is no longer enqueued (push delivery re-pushes unacked owner messages), and the Discord-only owner events
-  // (an edit, a delete, a visitor, an unhandled reminder) no longer arrive: an old journal's line is digest.
+  // (an edit, a delete, a visitor, an unhandled reminder) no longer arrive: an old journal's line is digest. So is a
+  // working lane's NO-PROGRESS, which freshness no longer raises.
   expect(differ).toEqual(corpus.filter((line) => /^GH_PR \S+ (checks_failing|conflicting|merged)(?: |$)/.test(line)
-    || /^(ACK_MISSING|INBOUND_EDIT|INBOUND_DELETE|VISITOR|UNHANDLED)( |$)/.test(line)));
+    || /^(ACK_MISSING|INBOUND_EDIT|INBOUND_DELETE|VISITOR|UNHANDLED|NO-PROGRESS)( |$)/.test(line)));
   expect(differ.every((line) => eventPriority(line) === "digest")).toBe(true);
   expect(corpus.filter((line) => eventPriority(line) === "urgent").length).toBeGreaterThan(LEGACY_URGENT.length);
 });

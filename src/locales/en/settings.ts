@@ -166,10 +166,6 @@ export const settings = {
         description: "How large the lead's memory may grow: humanMaxKb (15), systemMaxTokens (30000), and triggerPct (80; past it the lead is woken at once).",
       },
       autoReport: { label: "Result reports", description: "Who tells you when a lane finishes." },
-      nudgeWorking: {
-        label: "Nudges for busy lanes",
-        description: "Whether a lane that keeps working without reporting gets a reminder: rpc sends it without typing into the lane's terminal, off sends none.",
-      },
       reportQuietLanes: {
         label: "Lanes that report themselves",
         description: "Lane name patterns (* matches anything) whose lanes post their own results: their finished work is recorded as reported, with no post and no report from the lead.",
