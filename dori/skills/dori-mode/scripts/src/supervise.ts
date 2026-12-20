@@ -125,6 +125,11 @@ export class Supervisor {
   /** Consumes `dori resolved` receipts and enqueues UNRESOLVED for decision events the lead left open past resolveTimeoutMin. */
   resolveTick(): void { this.decisions.tick(); }
 
+  /** Only a recorded resolution counts. An event not yet tracked is not a closed obligation. */
+  resolved(id: string): boolean {
+    return this.core.journal.pending?.some((item) => item.id === id && item.resolvedAt !== undefined) ?? false;
+  }
+
   announcementsSettled(): Promise<void> { return this.outbox.settled(); }
 
   flush(): Promise<void> { return this.delivery.flush(); }

@@ -476,6 +476,8 @@ const writeHeartbeat = (deps: FlowDeps): void => {
 
 type LaneReportParts = {
   readonly deps: FlowDeps;
+  readonly supervisor: Supervisor;
+  readonly activities: SupervisorRunners["activities"];
   readonly ops: OperationStore;
   readonly reports: LaneReportStore;
   readonly review: ReviewGate;
@@ -502,7 +504,10 @@ const laneReportsPass = (p: LaneReportParts): (() => Promise<void>) => {
       nextHistoryPrune = now + 60 * 60_000;
     }
     const questions = p.questions();
-    const lines = await routeReports(deps, reports, enqueue, home, (lane, report) => openLaneDecision(decisions, lane, report), questions);
+    const lines = await routeReports(deps, reports, enqueue, home, (lane, report) => openLaneDecision(decisions, lane, report), questions, {
+      resolved: (id) => p.supervisor.resolved(id),
+      snapshot: (open) => p.activities.snapshot(open),
+    });
     // A result post a crash left without its report receipt gets it now (lane-toodo.ts settleOwnerPostReceipts).
     await settleOwnerPostReceipts(deps);
     // Owner messages the retired direct delivery left with a lane go to the lead (lane-thread-inbound.ts).
@@ -800,15 +805,16 @@ export const supervise = async (
       config: deps.config, toodo: chat, now: deps.clock.now, home, taskNotes: new ToodoWriter(deps.tunables.toodoWriter),
       taskTitle: async (task) => (await new ToodoClient(deps.tunables.toodoEvents).task(task))?.title,
     };
-    const routeLaneReports = laneReportsPass({
-      deps, ops, reports: reportStore, review, decisions: decisionCtx, home, enqueue: enqueueSweep, watchdog, questions,
-    });
     const notices = ownerNotices({ deps, supervisor, decisions: decisionCtx, laneMessages: laneMessageStore });
     const hub = runners = new SupervisorRunners({
       deps, home, operations: ops, boot, emit: (id, line) => { enqueueSweep(id, line); }, reports: () => reports, laneMessages: laneMessageStore,
       settleWait: (label, waitId) => { waits.settleRemote(label, waitId, enqueueWait); }, systemPost, spawnRunner, signal: AbortSignal.any([signal, stop.signal]),
     });
     await hub.tryOpen((name, work) => probe.step(name, work));
+    const routeLaneReports = laneReportsPass({
+      deps, ops, reports: reportStore, review, decisions: decisionCtx, home, enqueue: enqueueSweep, watchdog, questions,
+      supervisor, activities: hub.activities,
+    });
     // config.json edits apply without a restart: the live keys are written into the config objects every part holds
     // (this loop's and the supervisor core's), so in-flight events, waits and lanes are untouched.
     const tellLanesLanguage = async (language: string | undefined): Promise<void> => {

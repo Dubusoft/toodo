@@ -78,21 +78,56 @@ export const POISON_ALERT_AFTER = 3;
 const failures = new WeakMap<LaneReportStore, Map<string, number>>();
 
 /** The newest status each lane still owes its public status, by lane key: written after the pass, retried until it lands. */
-type PendingStatus = { readonly lane: Lane; readonly kind: LaneStatusKind; readonly version: number };
+type PendingStatus = {
+  readonly lane: Lane; readonly kind: LaneStatusKind; readonly version: number;
+  readonly blockedEventId?: string; readonly resumeVersion?: number;
+};
 const statuses = new WeakMap<LaneReportStore, Map<string, PendingStatus>>();
 
 /** Queues the status routed row `report` of lane `lane` sets; an older row than the one queued is dropped. */
-const queueStatus = (pending: Map<string, PendingStatus>, lane: Lane, report: LaneReport): void => {
+const queueStatus = (pending: Map<string, PendingStatus>, lane: Lane, report: LaneReport, eventId?: string): void => {
   if (!STATUS_KINDS.has(report.kind)) return;
   if ((pending.get(lane.key)?.version ?? 0) >= report.seq) return;
-  pending.set(lane.key, { lane, kind: report.kind as LaneStatusKind, version: report.seq });
+  const blockedEventId = report.kind === "blocked" ? eventId : undefined;
+  pending.set(lane.key, { lane, kind: report.kind as LaneStatusKind, version: report.seq, blockedEventId });
+};
+
+type WorkSignals = {
+  readonly resolved: (eventId: string) => boolean;
+  readonly snapshot: (open: readonly Lane[]) => ReadonlyMap<string, { readonly at: number }>;
+};
+
+/** A parked lane may still finish the report tool call and write a closing message. */
+const BLOCKED_ACTIVITY_GRACE_MS = 3 * 60_000;
+
+/**
+ * Restore Working only for the blocker still on display. A real report in this pass always takes precedence:
+ * the synthetic update has sequence zero so even the first report can replace it on a retry.
+ */
+const queueResumedLanes = async (deps: FlowDeps, store: LaneReportStore, signals: WorkSignals): Promise<void> => {
+  const pending = statuses.get(store);
+  if (!pending) return;
+  const open = await deps.registry.open();
+  const activities = signals.snapshot(open);
+  for (const lane of open) {
+    const held = lane.publicStatus;
+    if (statusOf(lane) !== "working" || held?.kind !== "blocked" || pending.has(lane.key)) continue;
+    const seen = activities.get(lane.key)?.at;
+    // A status set before blockers carried their event id falls back to the newest blocked row routed to the journal by
+    // the time the status was written (statuses are written after the pass that consumed their row).
+    const eventId = held.blockedEventId ?? store.list({ lane: lane.key }).findLast((row) =>
+      row.kind === "blocked" && row.route === "journal" && row.consumedAt !== undefined && row.consumedAt <= held.at)?.eventId;
+    if ((eventId && signals.resolved(eventId)) || (seen !== undefined && seen > held.at + BLOCKED_ACTIVITY_GRACE_MS)) {
+      pending.set(lane.key, { lane, kind: "progress", version: 0, resumeVersion: held.version });
+    }
+  }
 };
 
 /** Writes every queued status line; a failure is logged as TOODO_STATUS_LINE_FAILED and stays queued for the next pass. */
 const writeStatuses = async (deps: FlowDeps, pending: Map<string, PendingStatus>): Promise<void> => {
   for (const [key, status] of pending) {
     try {
-      await setPublicStatus(deps, status.lane, kindStatusText(status.kind, deps.config.ownerLanguage), status.kind);
+      await setPublicStatus(deps, status.lane, kindStatusText(status.kind, deps.config.ownerLanguage), status);
       if (pending.get(key) === status) pending.delete(key);
     } catch (e) {
       console.error(`TOODO_STATUS_LINE_FAILED ${key} ${status.version}: ${toodoErrorText(e)}`);
@@ -175,7 +210,7 @@ const targetedReport = async (
  */
 export const routeReports = async (
   deps: FlowDeps, store: LaneReportStore, enqueue: ReportEnqueue, home = process.env.HOME ?? "",
-  openDecision?: DecisionOpener, ownerQuestions?: OwnerQuestions,
+  openDecision?: DecisionOpener, ownerQuestions?: OwnerQuestions, signals?: WorkSignals,
 ): Promise<string[]> => {
   const out: string[] = [];
   const failed = failures.get(store) ?? new Map<string, number>();
@@ -199,7 +234,7 @@ export const routeReports = async (
           store.consume(report.id, deps.clock.now(), result.route, result.eventId);
           failed.delete(report.id);
           // A handed-over question is the lead's now.
-          if (lane && report.kind === "blocked" && result.route === "journal") queueStatus(pendingStatuses, lane, report);
+          if (lane && report.kind === "blocked" && result.route === "journal") queueStatus(pendingStatuses, lane, report, result.eventId);
           out.push(`LANE_REPORT_ROUTED ${report.id} ${report.kind} ${result.route}`);
         } finally { messages?.close(); }
         continue;
@@ -246,7 +281,7 @@ export const routeReports = async (
         route = "journal";
       }
       // A lane's progress, milestones, blockers and done claim set its public status to a fixed text: never its words.
-      if (lane && route !== "late" && !notClaimed) queueStatus(pendingStatuses, lane, report);
+      if (lane && route !== "late" && !notClaimed) queueStatus(pendingStatuses, lane, report, eventId);
       // A milestone also lands on the task as a progress note, when the task can show it.
       if (lane && route !== "late" && report.kind === "milestone" && !checkNote(report.text, { laneKeys: [lane.key] }).length) await recordLaneMilestone(deps, lane, report.text);
       // A routed report is the lane being heard, like a thread reply: freshness neither nudges it nor raises NO-PROGRESS.
@@ -289,6 +324,7 @@ export const routeReports = async (
       }
     }
   }
+  if (signals) await queueResumedLanes(deps, store, signals);
   await writeStatuses(deps, pendingStatuses);
   return out;
 };
