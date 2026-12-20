@@ -3,13 +3,15 @@
 # Usage: lane-sandbox <cmd> [args...] | lane-sandbox --check | lane-sandbox --explain
 # --explain prints what the profile a lane in the current directory would get (same environment, DORI_LANE_KEY defaulting
 # to "explain") lets it touch, instead of running anything: one "<mode> <path>" line per profile path, where a later line
-# wins at and below its path. Modes: rw, ro (readable, writes refused) and hide (reads and writes refused). Outside every
-# line reads are allowed and writes refused; a * stands for one path component.
+# wins at and below its path. Modes: rw (deletes allowed too), ro (readable, writes refused) and hide (reads and writes
+# refused). Outside every line reads and writes are allowed but deletes and renames away are refused; a * stands for one
+# path component.
 # Same inputs as the Linux (bubblewrap) lane-sandbox. A command runs only with DORI_LANE_KEY set (dori launch and the
 # runner set it; the lead never runs behind this wrapper): without it the command is refused (exit 2), never run
 # unsandboxed. Host paths come from the environment, colon-separated:
-#   LANE_SANDBOX_RW      extra writable directories (e.g. your worktree root, a scratch dir; the runner's grants)
-#   LANE_SANDBOX_RO      extra readable directories (the runner's grants); the runner dir's secrets, ~/.ssh, credential
+#   LANE_SANDBOX_RW      extra writable directories, deletes included (e.g. your worktree root, a scratch dir; the
+#                        runner's grants)
+#   LANE_SANDBOX_RO      extra read-only directories (the runner's grants); the runner dir's secrets, ~/.ssh, credential
 #                        and hide-list refusals come after them
 #   LANE_SANDBOX_NO_CWD  directories too broad to make writable as the cwd (e.g. the parents of the worktree root)
 #   DORI_LANE_TOKEN_FILE the lane's own token file, readable
@@ -18,17 +20,21 @@
 #                        (hooks excluded), so a lane can fetch there and `git worktree add` into the worktree root
 #
 # Seatbelt cannot hide or remap paths the way bubblewrap does; it only refuses access (EPERM). So the profile allows
-# reads almost everywhere and refuses writes outside $HOME and /opt/homebrew, which are writable but for what the host
-# later runs or trusts outside the sandbox: the Toodo root (T in the ROOT block below: ~/.toodo, TOODO_HOME, or ~/.dori
-# before the move) with everything in it but its work dirs (ROOT_RW: research and heavy), ~/.ssh, ~/Library/LaunchAgents, ~/Library/Keychains, the shell
-# startup files, ~/.local/bin, ~/.bun/bin, ~/.cargo/bin, ~/.gitconfig and ~/.config/git and gh (HOST_RUN below),
-# and the directories holding them (~, ~/.config, ~/.local, ~/.bun, ~/.cargo, ~/Library) and the links the move leaves (~/.dori,
-# ~/work, ~/work/repos) themselves, so none of them can be renamed away and replaced by a symlink. Writable again after those refusals: the cwd (worktree) and its git
-# common dir, the runner's worktree root and the .git directories of the repos under its repos root, the lane's own
-# TMPDIR, ~/.omo, ~/.cache, the lane's brief out dir, package caches, Xcode's per-user dirs, /tmp,
-# Claude Code's lock dir, the user's login keychain file (and its atomic-write temp copies) and the terminal and null
-# devices, and the root's work dirs; the hooks of those git dirs stay refused, and so does a cwd's git dir that is the
-# root's or holds it. Reads are refused only for secrets, by targeted refusals that come after every grant: what
+# reads, writes and connects almost everywhere (plain OS permissions still apply) and refuses writes only to what the
+# host later runs or trusts outside the sandbox: the Toodo root (T in the ROOT block below: ~/.toodo, TOODO_HOME, or
+# ~/.dori before the move) with everything in it but its work dirs (ROOT_RW: research and heavy), ~/.ssh,
+# ~/Library/LaunchAgents, ~/Library/Keychains, the shell startup files, ~/.local/bin, ~/.bun/bin, ~/.cargo/bin,
+# ~/.gitconfig and ~/.config/git and gh (HOST_RUN below), and the directories holding them (~, ~/.config, ~/.local,
+# ~/.bun, ~/.cargo, ~/Library) and the links the move leaves (~/.dori, ~/work, ~/work/repos) themselves, so none of them
+# can be renamed away and replaced by a symlink; the read grants (LANE_SANDBOX_RO) are refused for writes too.
+# Deleting (unlink, rmdir) and renaming a file away from its path are refused everywhere else, except in the DELETABLE
+# set, the explicit write grants that come after that refusal: the cwd (worktree) and its git common dir, the runner's
+# worktree root and the .git directories of the repos under its repos root, the lane's own TMPDIR, ~/.omo, ~/.cache, the
+# lane's brief out dir, package caches, Xcode's per-user dirs, /tmp, the agent and build tool state of DELETABLE_HOME
+# (Claude Code's lock dir among it), the user's login keychain file (and its atomic-write temp copies), the terminal and
+# null devices, the write grants (LANE_SANDBOX_RW) and the root's work dirs; the hooks of those git dirs stay refused,
+# and so does a cwd's git dir that is the root's or holds it. Truncating a file in place stays allowed: it is a write.
+# Reads are refused only for secrets, by targeted refusals that come after every grant: what
 # RUNNER_CREDENTIALS names in the runner dir (its keys, relay key, sockets, state, outbox and bodies, and every lane's
 # token; the lane socket's dir and the lane's own token are re-opened after it) and the credential stores in
 # CREDENTIALS, MAC_CREDENTIALS and ROOT_CREDENTIALS below (the root's env, secrets, state, server data and backups;
@@ -88,8 +94,8 @@ MAC_CREDENTIALS=(
   "Library/Cookies"
 )
 
-# What the host later runs or trusts outside the sandbox, under $HOME: refused for writes after the $HOME write grant,
-# like the whole root (build_profile). The lane's brief out dir, the root's work dirs (ROOT_RW) and the login keychain
+# What the host later runs or trusts outside the sandbox, under $HOME: refused for writes, like the whole root
+# (build_profile). The lane's brief out dir, the root's work dirs (ROOT_RW) and the login keychain
 # file are writable again after it. An entry may be a glob, like the CREDENTIALS ones.
 HOST_RUN=".ssh Library/LaunchAgents Library/Keychains .bashrc .bash_profile .bash_login .bash_logout .profile
   .zshrc .zprofile .zshenv .zlogin .zlogout .local/bin .bun/bin .cargo/bin .gitconfig .config/git .config/gh
@@ -103,6 +109,9 @@ HOST_RUN_PARENTS=". .config .local .bun .cargo Library"
 HOST_RUN_LINKS=".dori work work/repos"
 # The root's work dirs: writable again after the root's write refusal.
 ROOT_RW="research heavy"
+# Agent and build tool state under $HOME a lane may delete in (each whether it exists now or appears later), the same
+# list in both templates. The credential refusals still come after it (e.g. ~/.gradle/gradle.properties).
+DELETABLE_HOME=".claude .codex .local/state/claude .gradle .android .swiftpm"
 
 SBX=/usr/bin/sandbox-exec
 # macOS's own OpenSSL-format root bundle (what curl and git use by default).
@@ -232,7 +241,7 @@ case "$key" in . | ..) key="_$key" ;; esac
 # Fills the globals PROFILE and PARAMS.
 build_profile() {
   local n=0 p w_rules="" r_rules="" o_rules="" d_rules="" g_rules="" h_rules="" a_rules="" gcd broad kc rr
-  local u_rules="" l_rules="" q
+  local u_rules="" l_rules="" ro_rules="" q
   PARAMS=()
   # param NAME PATH: adds -D NAME=<real path of PATH>.
   # The paths --explain lists, each as resolved for its parameter (LAST is the last one param resolved).
@@ -245,10 +254,6 @@ build_profile() {
   o() { param "O$n" "$1"; XO+=("$LAST"); o_rules="$o_rules (subpath (param \"O$n\"))"; n=$((n + 1)); }
   local rc_rules=""
 
-  param HOME_DIR "$H"
-  XHOME=$LAST
-  param HOMEBREW /opt/homebrew
-  XHOMEBREW=$LAST
   set -f
   for p in $HOST_RUN; do
     deny_target "U$n" "$H/$p"
@@ -281,8 +286,9 @@ build_profile() {
     "$H/.cargo/registry" "$H/.cargo/git" "$H/Library/Caches" "$H/Library/Developer" /tmp; do
     w "$p"
   done
-  # Claude Code's lock files: its processes take them so only one refreshes an account's OAuth token at a time.
-  w "$H/.local/state/claude"
+  # Agent and build tool state, Claude Code's lock files among it (its processes take them so only one refreshes an
+  # account's OAuth token at a time).
+  for p in $DELETABLE_HOME; do w "$H/$p"; done
   # The login keychain, where Claude Code (through /usr/bin/security) stores a refreshed OAuth token; without it the
   # rotated token is lost. securityd rewrites the file atomically: a full copy as login.keychain-db.sb-<random> in the
   # same directory, then a rename over the original, so both names need writes. It is not SQLite (no -journal, -wal or
@@ -352,6 +358,9 @@ build_profile() {
   for p in ${SPLIT[@]+"${SPLIT[@]}"}; do
     if [ -n "$p" ]; then r "$p"; fi
   done
+  # A read grant is read-only, as the Linux template binds it: refused for writes before the write grants, so one of
+  # those under it stays writable.
+  if [ -n "$r_rules" ]; then ro_rules="(deny file-write*$r_rules)"; fi
 
   param DORI "$T"
   param SSH "$H/.ssh"
@@ -444,9 +453,11 @@ build_profile() {
     n=$((n + 1))
   done
 
-  # Later rules win over earlier ones in SBPL. Writes: the $HOME and Homebrew grant, then the HOST_RUN refusals, then
-  # the specific write grants (which re-open the lane's out dir, a cwd-less lane's cwd and the login
-  # keychain under them), then the credential and git hooks refusals over every grant. Reads: every read refusal comes
+  # Later rules win over earlier ones in SBPL. Writes: allowed by default, then the HOST_RUN, root, link-parent and read
+  # grant refusals, then the refusal of every delete and rename away (file-write-unlink, also checked on a rename's
+  # source), then the specific write grants, the DELETABLE set (which re-open the lane's out dir, a cwd-less lane's cwd
+  # and the login keychain under the refusals before them, deletes included), then the credential and git hooks
+  # refusals over every grant. Reads: every read refusal comes
   # after the read grants (LANE_SANDBOX_RO): a grant never re-opens a runner secret, ~/.ssh or a credential store. Only
   # the lane socket's dir and the lane's own token are re-opened after the runner refusal, and the root's
   # state/review-inputs after the credential refusal.
@@ -454,10 +465,10 @@ build_profile() {
   # ("Cannot run while sandboxed"). These two alone run outside the profile; they write nothing.
   PROFILE="(version 1)
 (allow default)
-(deny file-write*)
-(allow file-write* (subpath (param \"HOME_DIR\")) (subpath (param \"HOMEBREW\")))
 (deny file-write*$u_rules)
 (deny file-write*$l_rules)
+$ro_rules
+(deny file-write-unlink)
 (allow file-write*$w_rules)
 $g_rules
 (allow file-write* (literal (param \"KEYCHAIN\")) (regex (param \"KEYCHAIN_TMP\")))
@@ -485,14 +496,12 @@ $h_rules
 }
 
 # The --explain table of the profile build_profile made, in the profile's own order so a later line wins as a later rule
-# does: the read grants, $HOME and Homebrew, what the host runs, the writable paths, then the refusals that come after
-# them and what each re-opens. The HOST_RUN_PARENTS refusals guard one directory entry each, not a tree, and are left out.
+# does: the read grants, what the host runs, the writable (and deletable) paths, then the refusals that come after them
+# and what each re-opens. The HOST_RUN_PARENTS refusals guard one directory entry each, not a tree, and are left out.
 explain_profile() {
   local p q m
-  echo "# lane-sandbox --explain (seatbelt) for lane $key in $C: reads are allowed and writes refused outside these lines; a later line wins at and below its path"
+  echo "# lane-sandbox --explain (seatbelt) for lane $key in $C: outside these lines reads and writes are allowed but deletes and renames away are refused; rw lines allow deletes too, ro lines refuse writes, hide lines refuse reads and writes; a later line wins at and below its path"
   for p in ${XR[@]+"${XR[@]}"}; do echo "ro $p"; done
-  echo "rw $XHOME"
-  echo "rw $XHOMEBREW"
   for p in "${XRUN[@]}"; do echo "ro $p"; done
   for p in ${XW[@]+"${XW[@]}"}; do echo "rw $p"; done
   echo "rw $XKEYCHAIN"
