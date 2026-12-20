@@ -134,17 +134,15 @@ export const deliveryConfigError = (delivery: DeliveryConfig): string | undefine
   return undefined;
 };
 
-/** Lane drift signals (drift.ts): urgent LANE_DRIFT for a working lane that misses milestones or keeps failing CI. */
+/** Lane drift signals (drift.ts): urgent LANE_DRIFT for a working lane whose PR keeps failing CI. */
 export type DriftConfig = {
   /** Off: no LANE_DRIFT line is raised. */
   readonly enabled: boolean;
-  /** Minutes a working lane may go without a milestone report (since its last one, or its open) before milestone-overdue. */
-  readonly milestoneOverdueMin: number;
   /** Failing head SHAs in a row (no green between) of a lane PR before ci-failing. */
   readonly ciFailStreak: number;
 };
 
-export const DEFAULT_DRIFT: DriftConfig = { enabled: true, milestoneOverdueMin: 90, ciFailStreak: 3 };
+export const DEFAULT_DRIFT: DriftConfig = { enabled: true, ciFailStreak: 3 };
 
 /** The shortest pointer (kinds cut to `+N more`) fits in MIN_POINTER_CHARS; omo kept 800 typed chars in one input. */
 export const MIN_POINTER_CHARS = 140;
@@ -256,12 +254,6 @@ export type DoriConfig = {
    */
   readonly laneConversation: readonly string[];
   /**
-   * How a working lane silent past its nudge schedule is nudged (freshness.ts): `rpc` (the default) over omo's thread RPC
-   * only, never typed into its pane, and only through a runner of NUDGE_RPC_PROTO or later; `off` none. Its NO-PROGRESS
-   * to the lead does not depend on it. Applies live.
-   */
-  readonly nudgeWorking: NudgeWorking;
-  /**
    * The terms text to the owner must not hold (owner-post.ts toneProblems): each a literal term matched
    * case-insensitively, or `/pattern/flags` for a regular expression. Absent: DEFAULT_OWNER_BANNED_TERMS; a list
    * replaces it, and an empty one turns the check off.
@@ -277,9 +269,6 @@ export type ReviewConfig = { readonly repos?: readonly string[] };
 
 export const AUTO_REPORT_SCOPES = ["off", "autopilot", "all", "final"] as const;
 export type AutoReportScope = (typeof AUTO_REPORT_SCOPES)[number];
-
-export const NUDGE_WORKING_MODES = ["rpc", "off"] as const;
-export type NudgeWorking = (typeof NUDGE_WORKING_MODES)[number];
 
 /** Tools the lead never uses; with `leadDiet` they are excluded from its omo session (`--exclude-tools`). */
 export const LEAD_DIET_EXCLUDED_TOOLS: readonly string[] = [
@@ -336,7 +325,6 @@ export const defaultConfig = (home = homedir(), root: Pick<ToodoRoot, "state" | 
   autopilot: DEFAULT_AUTOPILOT,
   autoReport: "final",
   laneConversation: [],
-  nudgeWorking: "rpc",
   ownerBannedTerms: DEFAULT_OWNER_BANNED_TERMS,
   laneQuestionAckMs: 120_000,
   laneQuestionAnswerMs: 300_000,
@@ -379,14 +367,6 @@ const autoReport = (raw: unknown): AutoReportScope => {
   const value = typeof raw === "string" ? raw.trim() : raw;
   if (!AUTO_REPORT_SCOPES.some((scope) => scope === value)) throw new TypeError(`autoReport must be one of ${AUTO_REPORT_SCOPES.join("|")}, not ${JSON.stringify(raw)}`);
   return value as AutoReportScope;
-};
-
-/** The config's `nudgeWorking`, trimmed; absent is `rpc`. Throws TypeError unless it is one of NUDGE_WORKING_MODES. */
-const nudgeWorking = (raw: unknown): NudgeWorking => {
-  if (raw == null) return "rpc";
-  const value = typeof raw === "string" ? raw.trim() : raw;
-  if (!NUDGE_WORKING_MODES.some((mode) => mode === value)) throw new TypeError(`nudgeWorking must be one of ${NUDGE_WORKING_MODES.join("|")}, not ${JSON.stringify(raw)}`);
-  return value as NudgeWorking;
 };
 
 /** The config's `ownerBannedTerms`, trimmed; absent is DEFAULT_OWNER_BANNED_TERMS. Throws TypeError on a non-string, blank or uncompilable entry. */
@@ -570,12 +550,14 @@ const placement = (raw: unknown): PlacementConfig => {
 /**
  * The only top-level keys read from config.json: who the owner is and where things live on this machine. Every other
  * tunable is a built-in constant (BUILT_IN in tunables.ts), so a config written by any dori version loads on any other.
+ * A retired key (e.g. reportQuietLanes, or nudgeWorking since working lanes are no longer nudged) is simply absent here:
+ * loadConfig names it in CONFIG_KEYS_IGNORED and `dori setup` prunes it.
  */
 export const CONFIG_FILE_KEYS = [
   "stateDir", "leadCwd", "worktreeRoot", "agentCommand", "defaultModel", "leadModel", "leadThinking",
   "leadArgs", "githubIssueAuthors", "ownerLanguage", "displayTimeZone", "laneRules", "laneSandbox", "guardMachines",
   "runners", "secretCommands", "placement", "hooks", "ciMergeBase", "ignorePanes", "autopilot", "review",
-  "memoryLimits", "autoReport", "laneConversation", "laneQuestionAckMs", "laneQuestionAnswerMs", "nudgeWorking",
+  "memoryLimits", "autoReport", "laneConversation", "laneQuestionAckMs", "laneQuestionAnswerMs",
   "ownerBannedTerms",
 ] as const;
 
@@ -647,7 +629,6 @@ export const loadConfig = async (path = configPath(), home = homedir()): Promise
     review: reviewConfig(raw.review),
     autoReport: autoReport(raw.autoReport),
     laneConversation: laneKeyPatterns("laneConversation", raw.laneConversation),
-    nudgeWorking: nudgeWorking(raw.nudgeWorking),
     ownerBannedTerms: ownerBannedTerms(raw.ownerBannedTerms),
     laneQuestionAckMs: positiveMs("laneQuestionAckMs", raw.laneQuestionAckMs, base.laneQuestionAckMs),
     laneQuestionAnswerMs: positiveMs("laneQuestionAnswerMs", raw.laneQuestionAnswerMs, base.laneQuestionAnswerMs),

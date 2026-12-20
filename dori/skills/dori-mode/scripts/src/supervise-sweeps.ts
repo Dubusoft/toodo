@@ -144,11 +144,11 @@ export const supervisorSweeps = (
     // A lane that parked its goal on its own blocking ask gets it resumed once the answer reached it and its turn ended.
     ["decision-resume", async () => resumeAnsweredGoals(deps, view, admitted)],
     ["freshness", async () => (await freshnessTick(deps, view, laneReports(), admitted)).map(sweepActLine)],
-    // Urgent LANE_DRIFT for a working lane overdue on milestones or failing CI head after head; reads the last GitHub poll only.
+    // Urgent LANE_DRIFT for a working lane failing CI head after head; reads the last GitHub poll only.
     ["drift", async (emit) => {
       await driftTick({
-        stateDir: deps.config.stateDir, drift: deps.config.drift, now: deps.clock.now, openLanes: () => deps.registry.open(), owners: pullOwners(deps.ops),
-      }, laneReports(), openPulls(), emit);
+        stateDir: deps.config.stateDir, drift: deps.config.drift, openLanes: () => deps.registry.open(), owners: pullOwners(deps.ops),
+      }, openPulls(), emit);
       return [];
     }],
     // The size trigger runs every round in its own unit, so a failing daily check never costs its urgent line.

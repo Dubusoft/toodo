@@ -38,7 +38,7 @@ export type Tunables = {
   /** `--thinking` level for lanes; absent or blank keeps whatever `agentCommand` carries. The lead never reads it. */
   readonly laneThinking: string;
   readonly sessionsDir: string;
-  /** Minutes of silence before a lane's first freshness nudge (or a working lane's NO-PROGRESS). Must be positive. */
+  /** Minutes of silence before an idle lane's first freshness nudge; a working lane is never nudged. Must be positive. */
   readonly nudgeAfterMin: number;
   /**
    * Period of an idle silent lane's repeated nudges: after the first one at nudgeAfterMin, it is nudged again each time

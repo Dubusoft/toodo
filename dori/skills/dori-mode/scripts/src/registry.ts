@@ -129,7 +129,7 @@ export type Lane = {
   readonly lastNudgeAt?: number;
   /**
    * IDLE-ESCALATE events sent for the current silence; set to 0 by the silence's first idle nudge (later re-nudges leave
-   * it alone), unset by a NO-PROGRESS or when no idle nudge was sent for it.
+   * it alone), unset when no idle nudge was sent for it.
    */
   readonly idleEscalations?: number;
   /**

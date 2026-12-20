@@ -58,7 +58,7 @@ The config is written atomically (mode 600). `references/scripts.md` explains ev
 | Key | Label |
 |---|---|
 | `stateDir`, `leadCwd`, `worktreeRoot` | [optional], never asked (fixed: `--set` only) |
-| `defaultModel`, `agentCommand`, `leadModel`, `leadThinking`, `leadArgs`, `githubIssueAuthors`, `ownerLanguage`, `displayTimeZone`, `laneRules`, `laneSandbox`, `guardMachines`, `runners`, `placement`, `hooks`, `ciMergeBase`, `ignorePanes`, `autoReport`, `nudgeWorking`, `ownerBannedTerms`, `reportQuietLanes` | [optional] |
+| `defaultModel`, `agentCommand`, `leadModel`, `leadThinking`, `leadArgs`, `githubIssueAuthors`, `ownerLanguage`, `displayTimeZone`, `laneRules`, `laneSandbox`, `guardMachines`, `runners`, `placement`, `hooks`, `ciMergeBase`, `ignorePanes`, `autoReport`, `ownerBannedTerms`, `reportQuietLanes` | [optional] |
 
 `runner-config.json` keys:
 
@@ -105,7 +105,7 @@ Arm these as persistent monitors in your own session. Each filter matches only l
 | host guard | `dori guard --loop 1` | `^HOST_GUARD (ALERT\|CLEAR)` |
 | freshness | `dori freshness --loop 5 \| tee -a ~/.toodo/freshness.log` | `^WORKING-WHILE-PAUSED` |
 
-The done-flow filter keeps every `LANE_` line except the ready line. `LANE_WATCH_WARN` matters most there: it's the only sign that `dori watch` is failing and lanes aren't being closed. Freshness acts on its own (it nudges the lane), so only `WORKING-WHILE-PAUSED` needs you. The other freshness lines (`NUDGED`) go only to `~/.toodo/freshness.log`. Run `tail ~/.toodo/freshness.log` when you want recent nudges.
+The done-flow filter keeps every `LANE_` line except the ready line. `LANE_WATCH_WARN` matters most there: it's the only sign that `dori watch` is failing and lanes aren't being closed. Freshness acts on its own (it nudges an idle lane), so only `WORKING-WHILE-PAUSED` needs you. The other freshness lines (`NUDGED`) go only to `~/.toodo/freshness.log`. Run `tail ~/.toodo/freshness.log` when you want recent nudges.
 
 ### Supervised mode instead
 
