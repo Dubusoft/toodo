@@ -192,7 +192,8 @@ export const LANE_CONVERSATION_FIRST_READ_HOLD_MS = 2_000;
 /**
  * The limit of each command that resolves a lane's session (`hc get`, `ps`). They answer in well under a second, so a
  * stalled one must fail the read fast instead of holding it past the supervisor's held-query deadline: the worst case,
- * 4 commands x 5 s + LANE_CONVERSATION_FIRST_READ_HOLD_MS + OMO_READ_TIMEOUT_MS, stays under 35 s.
+ * 4 commands x 5 s + LANE_CONVERSATION_FIRST_READ_HOLD_MS + OMO_READ_TIMEOUT_MS (OMO_READ_FALLBACK_TIMEOUT_MS when the
+ * session's file can answer), stays under 35 s.
  */
 export const SESSION_RESOLUTION_TIMEOUT_MS = 5_000;
 

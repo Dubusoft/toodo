@@ -9,7 +9,7 @@ import {
 } from "../../../../../src/lib/lane-conversation.ts";
 import type { Ran, RunOptions } from "../src/run.ts";
 import {
-  CONVERSATION_MAX_BYTES, OMO_READ_MAX_BYTES, OMO_READ_TIMEOUT_MS, type OmoItem, omoThreadRead, readSessionTail, sanitizeConversation,
+  CONVERSATION_MAX_BYTES, OMO_READ_FALLBACK_TIMEOUT_MS, OMO_READ_MAX_BYTES, OMO_READ_TIMEOUT_MS, type OmoItem, omoThreadRead, readSessionTail, sanitizeConversation,
   sessionWindow,
 } from "../src/runner/omo-read.ts";
 import { isLaneLaunchPrompt, laneLaunchPrompt } from "../src/runner/lane-launch.ts";
@@ -403,9 +403,14 @@ test("a timed-out read is read from the session's file, and without the file the
   const stalled = fakeOmo(timedOut);
   const window = await omoThreadRead(stalled.run, { session: SESSION, cwd: "/repo", transcript: async () => whole(file(...lines)) });
   expect(stalled.calls.map((c) => c.argv)).toEqual([readArgv(false)]);
+  expect(stalled.calls[0]?.opts?.timeoutMs).toBe(OMO_READ_FALLBACK_TIMEOUT_MS);
   expect(said(window)).toEqual(["user:first", "assistant:a1"]);
   await expect(omoThreadRead(fakeOmo(timedOut).run, { session: SESSION, cwd: "/repo", transcript: async () => undefined }))
     .rejects.toThrow("omo thread read timed out after");
+  const bare = fakeOmo(timedOut);
+  await expect(omoThreadRead(bare.run, { session: SESSION, cwd: "/repo" }))
+    .rejects.toThrow(`omo thread read timed out after ${OMO_READ_TIMEOUT_MS} ms`);
+  expect(bare.calls[0]?.opts?.timeoutMs).toBe(OMO_READ_TIMEOUT_MS);
 });
 
 test("a window says where its oldest message starts, and the page before that offset holds the older entries whole", async () => {
@@ -527,7 +532,7 @@ test("q.lane.conversation reads the lane's own omo session in its cwd, and says 
   const lanes: Record<string, { pane?: string; cwd?: string }> = { "lane-a": { pane: "hc:t1", cwd: "/repo" }, "lane-b": { cwd: "/repo" } };
   const deps = { run, lane: (key: string) => lanes[key], sessionsDir: "/nonexistent-sessions" };
   expect((await queryLaneConversation(deps, { key: "lane-a" })).entries.map((e) => e.kind)).toEqual(["user", "assistant"]);
-  expect(omoCalls).toEqual([{ argv: readArgv(false), opts: { cwd: "/repo", timeoutMs: OMO_READ_TIMEOUT_MS } }]);
+  expect(omoCalls).toEqual([{ argv: readArgv(false), opts: { cwd: "/repo", timeoutMs: OMO_READ_FALLBACK_TIMEOUT_MS } }]);
   // Every command that resolves the session carries the short limit, while the omo read keeps its own.
   expect(resolutionCalls.some((c) => c.argv[0] === "ps")).toBe(true);
   expect(resolutionCalls.some((c) => c.argv[0] === "hc")).toBe(true);
@@ -730,7 +735,7 @@ test("q.lane.conversation reads a closed lane's newest non-empty session file at
     const closed = await queryLaneConversation(deps, { key: "lane-c", after: 4 });
     expect(closed).toMatchObject({ entries: [{ text: "brief" }, { text: "done" }], more: false });
     expect(closed.version).toBeUndefined();
-    expect(calls[0]).toEqual({ argv: readArgv(false), opts: { cwd: homedir(), timeoutMs: OMO_READ_TIMEOUT_MS } });
+    expect(calls[0]).toEqual({ argv: readArgv(false), opts: { cwd: homedir(), timeoutMs: OMO_READ_FALLBACK_TIMEOUT_MS } });
 
     // A record without a pane whose worktree is gone: read from home, titles still relative to the lane's cwd.
     const kept = await queryLaneConversation(deps, { key: "lane-d", toolTitle: true });
