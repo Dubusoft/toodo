@@ -134,13 +134,12 @@ function UpdateOffer({
       role="status"
       aria-label={region}
       data-update-offer
-      // A toast over the page. On a phone it sits below the header's menu button and under the drawer's z-30 backdrop.
-      // From md up it sits at the foot of the page column, beside the sidebar: clear of the page's title, edit button
-      // and filters along the top, below the floating chat (which stops 5rem above the foot), and short of the chat
-      // and sticky note buttons in the right corner.
+      // The toast sits at the top centre of the screen: on a phone below the header's menu button and under the
+      // drawer's z-30 backdrop; from md up 1rem below the top edge, over the page header and above the sidebar and
+      // the floating chat.
       className={cn(
-        "fixed inset-x-2 top-16 z-20 mx-auto flex max-w-xl flex-wrap items-center gap-x-3 gap-y-2 rounded-lg p-3 text-sm shadow-md print:hidden",
-        "md:inset-x-auto md:top-auto md:bottom-[calc(1rem+env(safe-area-inset-bottom))] md:left-[calc(var(--sidebar-width)+1rem)] md:z-50 md:w-[min(36rem,calc(100vw-var(--sidebar-width)-10rem))]",
+        "fixed inset-x-2 top-[calc(4rem+env(safe-area-inset-top))] z-20 mx-auto flex max-w-xl flex-wrap items-center gap-x-3 gap-y-2 rounded-lg p-3 text-sm shadow-md print:hidden",
+        "md:top-[calc(1rem+env(safe-area-inset-top))] md:z-50",
         tonePanel.info,
       )}
     >
