@@ -558,8 +558,12 @@ export const liveExecutorDeps = (
     repoFacts: (repo) => readRepoFacts(flow.run, repo, flow.config.autopilot.mergeBase),
     observeLaunch: async (input) => {
       const lane = await flow.registry.read(input.key);
-      const events = laneEventsAfter(flow.config.stateDir, 0).filter(({ label, frame }) =>
-        label === machineRunner(input.machine) && frame.type === "cmd.result" && frame.body.cmdId.startsWith(`lane-start:${input.key}:`));
+      const journaled = laneEventsAfter(flow.config.stateDir, 0).filter(({ label }) => label === machineRunner(input.machine));
+      // The runner's own lane.started, whose pane the open, confirmed lane holds, proves the start over a failed
+      // answer: a runner restarted mid-start can answer failed for a lane it did start (startFailure keeps it).
+      if (lane?.pane && !lane.closedAt && !lane.launchReservation && journaled.some(({ frame }) =>
+        frame.type === "lane.started" && frame.body.key === input.key && frame.body.pane === lane.pane)) return "done";
+      const events = journaled.filter(({ frame }) => frame.type === "cmd.result" && frame.body.cmdId.startsWith(`lane-start:${input.key}:`));
       for (const { frame } of events.reverse()) {
         if (frame.type !== "cmd.result") continue;
         if (frame.body.state === "failed" && !lane?.pane) return "not-done";

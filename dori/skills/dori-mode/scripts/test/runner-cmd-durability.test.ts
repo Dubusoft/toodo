@@ -50,7 +50,8 @@ test("a runner that crashed after lane.start's effect and before its result sett
   const published: unknown[] = [];
   const observeLane = async (key: string): Promise<LaneSighting> =>
     (Object.keys(lanes.records()).includes(key) && hc.opened().length ? { seen: "present", pane: started.result.pane, tab: "t1" } : { seen: "absent" });
-  const lines = await resolveInterrupted({ state: after, observeLane, publish: (body) => { published.push(body); } });
+  const recorded = (key: string) => lanes.records()[key];
+  const lines = await resolveInterrupted({ state: after, observeLane, recorded, publish: (body) => { published.push(body); } });
   expect(hc.opened()).toEqual(["t1"]);
   expect(after.command(START.cmdId)?.state).toBe("verified");
   expect(after.pendingIntents()).toEqual([]);
@@ -60,6 +61,42 @@ test("a runner that crashed after lane.start's effect and before its result sett
   expect(RESULT_GUARDS["lane.start"](result)).toBe(true);
   expect(lines).toHaveLength(1);
   after.close();
+});
+
+test("an interrupted lane.start whose lane lanes.json records is ambiguous, never failed, when the host shows it absent", async () => {
+  const dir = runnerDir();
+  const state = new RunnerState(dir, { now: () => 1_000 });
+  state.boot();
+  // The runner restarted after saving lane-a's record and publishing lane.started, before recording the result.
+  state.recordIntent({ cmdId: "lane-start:lane-a:1", cmdSeq: 1, type: "lane.start", epoch: 1, key: "lane-a" });
+  // lane-b's start never got as far as a record.
+  state.recordIntent({ cmdId: "lane-start:lane-b:1", cmdSeq: 2, type: "lane.start", epoch: 1, key: "lane-b" });
+  const records: Record<string, { pane: string; tab: string }> = { "lane-a": { pane: "hc:t45", tab: "" } };
+  const published: RunnerEventBodies["cmd.result"][] = [];
+  await resolveInterrupted({
+    state, observeLane: async () => ({ seen: "absent" }), recorded: (key) => records[key], publish: (body) => { published.push(body); },
+  });
+  const ambiguous = "interrupted lane.start; observed absent; lanes.json holds pane hc:t45";
+  expect(published).toEqual([
+    { cmdId: "lane-start:lane-a:1", cmdSeq: 1, state: "ambiguous", detail: ambiguous },
+    { cmdId: "lane-start:lane-b:1", cmdSeq: 2, state: "failed", detail: "interrupted lane.start; observed absent" },
+  ]);
+  expect(state.command("lane-start:lane-a:1")?.state).toBe("ambiguous");
+  expect(state.command("lane-start:lane-b:1")?.state).toBe("failed");
+  state.close();
+
+  // hc not answering with a record is ambiguous too, naming the record.
+  const again = new RunnerState(runnerDir(), { now: () => 1_000 });
+  again.boot();
+  again.recordIntent({ cmdId: "lane-start:lane-a:2", cmdSeq: 1, type: "lane.start", epoch: 1, key: "lane-a" });
+  const unknown: RunnerEventBodies["cmd.result"][] = [];
+  await resolveInterrupted({
+    state: again, observeLane: async () => { throw new Error("hc down"); }, recorded: (key) => records[key], publish: (body) => { unknown.push(body); },
+  });
+  expect(unknown).toEqual([
+    { cmdId: "lane-start:lane-a:2", cmdSeq: 1, state: "ambiguous", detail: "interrupted lane.start; observed unknown; lanes.json holds pane hc:t45" },
+  ]);
+  again.close();
 });
 
 test("a resent final cmdId is answered again with its stored structured result, also after a runner restart, and its effect runs once", async () => {

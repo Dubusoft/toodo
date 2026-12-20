@@ -450,7 +450,29 @@ const persistRecoveryProposal = async (deps: FlowDeps, input: LaunchInput, exist
   });
 };
 
-/** Maps a failed runner start to the error the launch throws; an ambiguous failure keeps the reservation, marked unconfirmed. */
+/**
+ * Confirms this launch's reservation once the runner's lane.started has given it a pane (lanes-hub.ts onStarted) and
+ * returns that pane: the lane works under the draft's status. A paneless reservation is marked launchUnconfirmed when
+ * `unconfirmed` (a late lane.started then confirms it), else left alone; one no longer this launch's is untouched.
+ */
+const confirmStarted = async (deps: FlowDeps, key: string, token: string, draft: Lane, unconfirmed: boolean): Promise<string | undefined> => {
+  let pane: string | undefined;
+  await deps.registry.update(key, (current) => {
+    if (!current || current.launchReservation !== token) return undefined;
+    if (current.pane) {
+      pane = current.pane;
+      return { ...current, status: current.status === "paused" ? draft.status : current.status, launchReservation: undefined, launchUnconfirmed: undefined };
+    }
+    return unconfirmed ? { ...current, launchUnconfirmed: true } : undefined;
+  });
+  return pane;
+};
+
+/**
+ * Maps a failed runner start to the error the launch throws; an ambiguous failure keeps the reservation, marked
+ * unconfirmed. A failure whose lane.started already landed (a runner restarted mid-start may answer failed for a lane
+ * it did start) keeps the lane too: its pane is the proof, so the reservation is confirmed rather than released.
+ */
 const startFailure = async (deps: FlowDeps, input: LaunchInput, error: unknown, token: string | undefined, draft: Lane, progress: LaunchProgress): Promise<never> => {
   const leaf = /(?:LANE_FILES_|LANE_REPORT_)[A-Z_]+ [^\r\n]*/.exec(error instanceof Error ? error.message : String(error))?.[0];
   if (leaf) throw new LaunchError(leaf);
@@ -459,17 +481,17 @@ const startFailure = async (deps: FlowDeps, input: LaunchInput, error: unknown, 
   // A sandbox refusal started nothing, whatever error shape carried it.
   const refusal = runnerSandboxRefusal(input.key, input.machine, error);
   if (refusal) throw refusal;
-  if (nothingStarted(error)) throw new LaunchError(`${input.key}: ${error instanceof Error ? error.message : String(error)}`);
-  progress.started = true; // a timeout or an ambiguous answer: the runner may have started the agent, so the reservation stays visible
-  if (token) {
-    // Marked unconfirmed, the runner's late lane.started confirms the reservation (lanes-hub.ts); one already in confirms it now.
-    await deps.registry.update(input.key, (current) => {
-      if (!current || current.launchReservation !== token) return undefined;
-      return current.pane
-        ? { ...current, status: current.status === "paused" ? draft.status : current.status, launchReservation: undefined }
-        : { ...current, launchUnconfirmed: true };
-    });
+  const message = error instanceof Error ? error.message : String(error);
+  if (nothingStarted(error)) {
+    const pane = token ? await confirmStarted(deps, input.key, token, draft, false) : undefined;
+    if (!pane) throw new LaunchError(`${input.key}: ${message}`);
+    progress.started = true;
+    throw new LaunchError(`${input.key}: the runner reported a failure (${message}) but its lane.started already recorded pane ${pane}; the lane is kept and working`);
   }
+  progress.started = true; // a timeout or an ambiguous answer: the runner may have started the agent, so the reservation stays visible
+  // Marked unconfirmed, the runner's late lane.started confirms the reservation (lanes-hub.ts); one already in
+  // confirms it now.
+  if (token) await confirmStarted(deps, input.key, token, draft, true);
   throw new LaunchError(`${input.key}: the start may have happened (${error instanceof Error ? error.message : String(error)}); the lane stays reserved and paused: check dori status, or cancel it with dori close ${input.key} --cancelled --reason TEXT`);
 };
 
@@ -598,7 +620,10 @@ export const launchLane = async (deps: FlowDeps, input: LaunchInput, existing?: 
       notes: linked ? [...notes, linked] : notes, startup: startupLine(input.key, result.pane, result.startup),
     };
   } catch (error) {
-    if (token && !progress.started) await deps.registry.releaseReservation(input.key, token);
+    // A lane.started that lands after startFailure looked is kept by the release and confirmed here instead.
+    if (token && !progress.started && await deps.registry.releaseReservation(input.key, token, { keepStarted: true })) {
+      await confirmStarted(deps, input.key, token, draft, false);
+    }
     if (existing && progress.proposalPersisted && !progress.started) await restoreFileProposal(deps, input.key, prepared.files.run.id, existing);
     throw error;
   }

@@ -372,13 +372,19 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
       { connect: tracked.connect, outbox, state, clock: realClock, inventory: currentInventory, workspaces, auth, log, onCommand: dispatch, onInvalidCommand: dispatch, onQuery },
     );
     // A command a crash left between its intent and its result is settled by looking at the host's panes, never run again.
+    // The host is observed as the inventory observes it, with this runner's own lane records: on Windows a lane's
+    // process carries no DORI_LANE_KEY, so only its record attributes its pane.
     const observeLane = async (key: string): Promise<LaneSighting> => {
       try {
-        const lane = (await observeHost({ run })).find((l) => l.key === key);
+        const lane = (await observedLanes()).lanes.find((l) => l.key === key);
         return lane ? { seen: "present", pane: lane.pane, tab: lane.tab } : { seen: "absent" };
       } catch { return { seen: "unknown" }; }
     };
-    for (const line of await resolveInterrupted({ state, observeLane, publish: (body) => { client?.publish("cmd.result", body); } })) log(line);
+    const recorded = (key: string) => {
+      const record = runnerLanes.records()[key];
+      return record ? { pane: record.pane, tab: record.tab } : undefined;
+    };
+    for (const line of await resolveInterrupted({ state, observeLane, recorded, publish: (body) => { client?.publish("cmd.result", body); } })) log(line);
     const pruneCommands = (): void => {
       const pruned = pruneCommandRecords(state, realClock.now());
       if (pruned > 0) log(`RUNNER_CMD_PRUNED ${pruned} command records past retention`);

@@ -23,8 +23,11 @@ import { recoveryFields } from "../launch.ts";
  * The supervisor side of runner-owned lanes (design 4.4, 4.5, 5.7).
  *
  * Ownership: `Lane.runner` names the runner that owns a lane. An event about a lane is taken only from the runner whose
- * authenticated connection carried it and that `Lane.runner` names; anything else - another runner's lane, a lane
- * the registry does not have - is dropped as `RUNNER_FORGED_EVENT runner=<label> key=<key>` (urgent). The hub still
+ * authenticated connection carried it and that `Lane.runner` names; anything else - another runner's lane - is
+ * dropped as `RUNNER_FORGED_EVENT runner=<label> key=<key>` (urgent). An event for a key the registry has no lane for at all is
+ * not a forgery: the authenticated runner reports a live lane the registry lost (a launch released while the runner
+ * kept the lane), so it is dropped as `LANE_ORPHAN <key> runner=<label>` under the id the hello inventory uses, raised
+ * once per runner and key. The hub still
  * acks it, so the runner does not resend it forever. The line's id is the forged identity (runner, key, event type, the
  * lane's owner and generation), not the frame: the same forgery repeated is journaled once, a new one is a new alert. One exception: an observation (`lane.state`, `lane.progress`)
  * from a runner about an open lane on its own machine that no runner owns yet (a legacy lane no runner has
@@ -240,13 +243,17 @@ const onStarted = async (deps: LaneHubDeps, label: string, frame: LaneEventFrame
   // A start journaled before the hello that asked for the recovery is not the recovery's.
   if (lr.recoveryPending && position !== undefined && lr.recoveryAfter !== undefined && position <= lr.recoveryAfter) return;
   if ((lane.fileRun || lane.pendingFileRun) && (!b.fileRun || ![lane.fileRun?.id, lane.pendingFileRun?.id].includes(b.fileRun.id))) return;
-  if (b.fileRun && (b.fileRun.requiredReport !== (b.fileRun.id === lane.pendingFileRun?.id ? lane.pendingFileRun : lane.fileRun)?.requiredReport)) return;
+  // A lane registered with no file run whose runner starts it in the pane it already holds, carrying one, was
+  // re-adopted (lanes.ts readopt: the runner kept a lane the supervisor lost): it takes the runner's run, so its done
+  // report counts.
+  const takesRun = (l: Lane): boolean => Boolean(b.fileRun && !l.fileRun && !l.pendingFileRun && l.pane === b.pane);
+  if (b.fileRun && !takesRun(lane) && (b.fileRun.requiredReport !== (b.fileRun.id === lane.pendingFileRun?.id ? lane.pendingFileRun : lane.fileRun)?.requiredReport)) return;
   // A start or a recovery: either way the lane runs again, so a pending recovery (reconcileInventory) is over.
   // A launch that gave up waiting (launchUnconfirmed) left its reservation paused: this start confirms it.
   const late = Boolean(lane.launchReservation && lane.launchUnconfirmed);
   await deps.registry.update(key, (current) => {
     if (!current || current.closedAt || current.runner !== label
-      || (b.fileRun && ![current.fileRun?.id, current.pendingFileRun?.id].includes(b.fileRun.id))) return undefined;
+      || (b.fileRun && !takesRun(current) && ![current.fileRun?.id, current.pendingFileRun?.id].includes(b.fileRun.id))) return undefined;
     return { ...current,
     asking: undefined,
     pane: b.pane, tab: b.tab, ...(b.session ? { session: b.session } : {}),
@@ -355,8 +362,13 @@ export const acceptLaneEvent = async (deps: LaneHubDeps, label: string, frame: A
   const key = (frame.body as { readonly key: string }).key;
   const lane = await deps.registry.read(key);
   if (lane && ownMachineObservation(label, frame, lane)) return;
-  if (!lane || lane.runner !== label) {
-    deps.emit(`runner-forged:${JSON.stringify([label, key, frame.type, lane?.runner ?? null, lane ? laneGeneration(lane) : null])}`, `RUNNER_FORGED_EVENT runner=${label} key=${key} type=${frame.type}${lane?.runner ? ` owner=${lane.runner}` : " (no such runner lane)"}`);
+  if (!lane) {
+    const pane = (frame.body as { readonly pane?: string }).pane;
+    deps.emit(`lane-orphan:${label}:${key}`, `LANE_ORPHAN ${key} runner=${label} sent ${frame.type} for it but the registry has no lane ${key}; adopt it${pane ? ` (dori adopt ${key} --machine ${label} --pane ${pane})` : ""} or stop it`);
+    return;
+  }
+  if (lane.runner !== label) {
+    deps.emit(`runner-forged:${JSON.stringify([label, key, frame.type, lane.runner ?? null, laneGeneration(lane)])}`, `RUNNER_FORGED_EVENT runner=${label} key=${key} type=${frame.type}${lane.runner ? ` owner=${lane.runner}` : " (no such runner lane)"}`);
     return;
   }
   switch (frame.type) {

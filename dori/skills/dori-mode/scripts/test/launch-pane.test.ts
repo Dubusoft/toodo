@@ -338,6 +338,36 @@ test("a start the runner refuses releases the reservation; one that may have hap
   expect(await base.registry.read("pane-lane")).toMatchObject({ status: "paused", launchReservation: expect.any(String) });
 });
 
+test("a failed start whose lane.started already gave the reservation a pane keeps the lane, confirmed and working", async () => {
+  const base = deps();
+  // As a runner restarted mid-start answers: its lane.started landed (onStarted wrote the pane), then it said failed.
+  const interrupted = { ...base.ops, start: async (s: StartInput): Promise<never> => {
+    await base.registry.update(s.key, (current) => (current ? { ...current, pane: "hc:t45", tab: "hc:t45" } : undefined));
+    throw new LaneOpsError("LANE_OP_FAILED", "local", "lane.start interrupted lane.start; observed absent");
+  } };
+  await expect(launchLane({ ...base, ops: interrupted }, input({ cwd: wt }))).rejects.toThrow("its lane.started already recorded pane hc:t45; the lane is kept and working");
+  const kept = await base.registry.read("pane-lane");
+  expect(kept).toMatchObject({ pane: "hc:t45" });
+  expect(kept?.launchReservation).toBeUndefined();
+  expect(kept?.launchUnconfirmed).toBeUndefined();
+  expect(kept?.status).not.toBe("paused");
+});
+
+test("releaseReservation with keepStarted keeps a reservation that has a pane and releases a paneless one", async () => {
+  const { registry } = deps();
+  const reserved = (pane?: string): Lane => ({ key: "pane-lane", title: "t", thread: "none", brief: "/b.md", done: "d", openedAt: "x", status: "paused", launchReservation: "tok", ...(pane ? { pane } : {}) });
+  await registry.update("pane-lane", () => reserved("hc:t45"));
+  expect(await registry.releaseReservation("pane-lane", "other", { keepStarted: true })).toBe(false);
+  expect(await registry.releaseReservation("pane-lane", "tok", { keepStarted: true })).toBe(true);
+  expect(await registry.read("pane-lane")).toMatchObject({ pane: "hc:t45", launchReservation: "tok" });
+  // An adoption's release takes no option: its draft carried the pane all along.
+  expect(await registry.releaseReservation("pane-lane", "tok")).toBe(false);
+  expect(await registry.read("pane-lane")).toBeNull();
+  await registry.update("pane-lane", () => reserved());
+  expect(await registry.releaseReservation("pane-lane", "tok", { keepStarted: true })).toBe(false);
+  expect(await registry.read("pane-lane")).toBeNull();
+});
+
 const footerLane = (patch: Partial<Lane> = {}): Lane => ({ key: "k-1", title: "t", thread: "th-9", brief: "/b.md", done: "closed acme/app#3", openedAt: "x", ...patch });
 
 test("footer puts the shared done rules first and every lane value after '### This lane'; no lane types into the lead pane", () => {

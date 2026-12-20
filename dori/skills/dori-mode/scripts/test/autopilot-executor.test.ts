@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -5,7 +6,7 @@ import { dirname, join } from "node:path";
 
 import { autopilotLaneKey, DEFAULT_AUTOPILOT, ledgerRows, type ToodoTask } from "../src/autopilot.ts";
 import {
-  type ExecutorDeps, type ExecutorResult, LAUNCH_READBACK_GRACE_MS, reconcileExecutions, runExecutor, SANDBOX_RETRY_DELAY_MS, SANDBOX_START_ATTEMPTS,
+  type ExecutorDeps, type ExecutorResult, LAUNCH_READBACK_GRACE_MS, liveExecutorDeps, reconcileExecutions, runExecutor, SANDBOX_RETRY_DELAY_MS, SANDBOX_START_ATTEMPTS,
 } from "../src/autopilot-executor.ts";
 import { holdAutopilot } from "../src/autopilot-cli.ts";
 import { REPO_MISMATCH_FIX } from "../src/autopilot-plan.ts";
@@ -17,7 +18,8 @@ import type { Lane } from "../src/registry.ts";
 import { type RepoFacts, repoBase } from "../src/repo-facts.ts";
 import { dequeueLaunch, enqueueLaunch, launchQueue } from "../src/routing.ts";
 import { ToodoClient, type ToodoFetch, type ToodoGuideline, type ToodoTaskRecord, ToodoUnreadable } from "../src/toodo-client.ts";
-import { storePath } from "./fakes.ts";
+import { HUB_FILE } from "../src/runner/hub.ts";
+import { depsFor, fakeClock, newWorld, storePath, taskInput } from "./fakes.ts";
 
 const T0 = Date.parse("2026-01-01T12:00:00.000Z");
 const KEY = "ap-12-1";
@@ -885,4 +887,26 @@ test("a failed execution the owner paused stays done; once a wait set after the 
   const again = harness(task({ pausedAt, waitSetAt: pausedAt }), 2);
   expect(await runExecutor(again.fresh(), [12])).toEqual([{ taskId: 12, laneKey: "ap-12-2", kind: "launched" }]);
   expect(ledgerRows(store).filter((op) => op.action === "autopilot-launch").map((op) => [op.target, op.state])).toEqual([["1", "failed"], ["2", "verified"]]);
+});
+
+test("the live launch read-back takes the runner's lane.started over a later failed lane.start answer when the lane holds its pane", async () => {
+  // The journal of a runner restarted mid-start: its lane.started landed, then it answered the start failed.
+  const hub = new Database(join(dir, HUB_FILE), { create: true });
+  hub.run("CREATE TABLE runner_events (position INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, line TEXT NOT NULL, at INTEGER NOT NULL)");
+  const journal = (seq: number, type: string, body: unknown) =>
+    hub.query("INSERT INTO runner_events (id, line, at) VALUES (?, ?, ?)").run(`e${seq}`, `RUNNER_EVENT runner=local seq=${seq} type=${type} ${JSON.stringify(body)}`, T0);
+  journal(1, "lane.started", { key: KEY, pane: "hc:t45", tab: "hc:t45", session: "s1" });
+  journal(2, "cmd.result", { cmdId: `lane-start:${KEY}:${T0}`, state: "failed", detail: "lane.start interrupted lane.start; observed absent" });
+  hub.close();
+  const flow = depsFor(newWorld(), fakeClock(T0), dir);
+  const observe = liveExecutorDeps(flow, store, () => {}, () => {}).observeLaunch;
+  const input = taskInput({ key: KEY, done: "closed owner/repo#12" });
+  const register = (lane: Partial<Lane>) => flow.registry.update(KEY, () => ({ key: KEY, title: "t", thread: "none", brief: "/b.md", done: input.done, openedAt: "x", runner: "local", ...lane }));
+  await register({ pane: "hc:t45" });
+  expect(await observe(input)).toBe("done");
+  // A reservation still waiting for its runner is not yet the launch's: the failed answer cannot be read either way.
+  await register({ pane: "hc:t45", status: "paused", launchReservation: "tok" });
+  expect(await observe(input)).toBe("unknown");
+  await register({});
+  expect(await observe(input)).toBe("not-done");
 });
