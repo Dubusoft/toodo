@@ -164,18 +164,25 @@ const SETTLING: ReadonlySet<string> = new Set(["done-claimed", "verified-done", 
  * false when nothing was set. The status line is written only on a server that advertises it; its failure throws.
  */
 export const setPublicStatus = async (
-  deps: Pick<FlowDeps, "tunables" | "registry" | "clock">, lane: Lane, text: string, kind: string, claimAt?: string | null,
+  deps: Pick<FlowDeps, "tunables" | "registry" | "clock">, lane: Lane, text: string,
+  source: string | { readonly kind: LaneStatusKind; readonly blockedEventId?: string; readonly resumeVersion?: number },
+  claimAt?: string | null,
   state?: NonNullable<Lane["publicStatus"]>["state"],
 ): Promise<boolean> => {
+  const kind = typeof source === "string" ? source : source.kind;
   let version = 0;
   const stored = await deps.registry.update(lane.key, (current) => {
     if (!current) return undefined;
     const held = current.publicStatus;
+    // A result post, another blocker or a pause can land between the activity snapshot and this lock.
+    if (typeof source !== "string" && source.resumeVersion !== undefined &&
+      (statusOf(current) !== "working" || held?.kind !== "blocked" || held.version !== source.resumeVersion)) return undefined;
     if (kind !== "result" && held?.kind === "result" && SETTLING.has(statusOf(current)) && (held.claimAt ?? null) === claimVersion(current.claim)) return undefined;
     const now = deps.clock.now();
     version = Math.max((held?.version ?? 0) + 1, now);
     const result = kind === "result" ? { claimAt: claimAt ?? null, ...(state ? { state } : {}) } : {};
-    return { ...current, publicStatus: { text, kind, at: now, version, ...result } };
+    const blocker = typeof source !== "string" && source.blockedEventId ? { blockedEventId: source.blockedEventId } : {};
+    return { ...current, publicStatus: { text, kind, at: now, version, ...result, ...blocker } };
   });
   if (!stored || stored.publicStatus?.version !== version || lane.task === undefined) return Boolean(stored && stored.publicStatus?.version === version);
   const chat = toodoChat(deps.tunables.toodoWriter);

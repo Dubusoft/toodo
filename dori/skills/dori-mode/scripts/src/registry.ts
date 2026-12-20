@@ -169,6 +169,8 @@ export type Lane = {
    */
   readonly publicStatus?: {
     readonly text: string; readonly kind: string; readonly at: number; readonly version: number; readonly claimAt?: string | null;
+    /** The event that set a blocked status, so resolving an earlier blocker cannot clear it. */
+    readonly blockedEventId?: string;
     /** For a `result` status: the stage and checks of the post that set it, so a reader can word it in its language. */
     readonly state?: { readonly stage: string; readonly checks?: string };
   };

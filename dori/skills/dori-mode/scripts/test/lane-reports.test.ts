@@ -6,6 +6,9 @@ import { Database } from "bun:sqlite";
 import { loadConfig } from "../src/config.ts";
 import { DEFAULT_EVENT_POLICY, eventClass } from "../src/event-policy.ts";
 import { routeReports } from "../src/lane-reports.ts";
+import { recordResolved } from "../src/decision-obligations.ts";
+import { Supervisor } from "../src/supervise.ts";
+import { setPublicStatus } from "../src/lane-toodo.ts";
 import { type LaneReportStore, putReportRows, readReportRows, SqliteLaneReports } from "../src/lane-report-store.ts";
 import { laneBriefPath, launchLane } from "../src/launch.ts";
 import { footer } from "../src/launch-footer.ts";
@@ -537,7 +540,8 @@ test.each([
   expect(hooked).toEqual([]);
   // The version only grows: the first status took the clock's time, this one is one past it.
   expect(toodo.statuses.at(-1)).toEqual({ id: 7, status_line: status, status_source: "local-lane", status_version: T0 + 1 });
-  expect((await deps.registry.read("local-lane"))?.publicStatus).toEqual({ text: status, kind, at: T0, version: T0 + 1 });
+  const blocker = kind === "blocked" ? { blockedEventId: `lane-report:${row.id}` } : {};
+  expect((await deps.registry.read("local-lane"))?.publicStatus).toEqual({ text: status, kind, at: T0, version: T0 + 1, ...blocker });
   expect(store.list().find((r) => r.id === row.id)?.consumedAt).toBe(T0);
   expect(journal).toEqual(line ? [[`lane-report:${row.id}`, line]] : []);
   if (line && cls) expect(eventClass(line, DEFAULT_EVENT_POLICY)).toBe(cls);
@@ -545,6 +549,82 @@ test.each([
   expect(notes).toEqual(kind === "milestone" ? [[12, "tests green", "progress"]] : []);
   if (kind === "done") expect((await deps.registry.read("local-lane"))?.claim?.text).toBe("tests green");
 });
+
+const blockedLane = async () => {
+  const dir = stateDir(), toodo = fakeToodo(dir);
+  const { deps } = conversationDeps(dir, toodo, "English");
+  const current = lane(dir, { task: 12 });
+  await deps.registry.write(current);
+  const store = new SqliteLaneReports(storePath(dir)); cleanups.push(() => store.close());
+  const supervisor = new Supervisor(deps); cleanups.push(() => supervisor.close());
+  const resolve = (id: string) => {
+    recordResolved(dir, id, T0);
+    supervisor.resolveTick();
+  };
+  const activity = new Map<string, { at: number }>();
+  const pass = () => routeReports(deps, store, supervisor.enqueue.bind(supervisor), "/home/test", undefined, undefined, {
+    resolved: (id) => supervisor.resolved(id), snapshot: () => activity,
+  });
+  const report = async (kind: "blocked" | "progress") => {
+    const row = store.append({ lane: current.key, generation: 0, kind, text: "CI", at: T0 });
+    await pass();
+    return `lane-report:${row.id}`;
+  };
+  const first = await report("blocked");
+  const status = async () => (await deps.registry.read(current.key))?.publicStatus;
+  return { deps, toodo, current, status, pass, report, first, resolve, activity };
+};
+
+test("only resolving the current blocker restores Working once on the lane and thread", async () => {
+  const { toodo, status, pass, report, first, resolve } = await blockedLane();
+  const second = await report("blocked");
+  resolve(first);
+  await pass();
+  expect((await status())?.kind).toBe("blocked");
+  resolve(second);
+  await pass();
+  await pass();
+  expect(await status()).toMatchObject({ kind: "progress", text: "Working", version: T0 + 2 });
+  expect(toodo.statuses.at(-1)).toEqual({ id: 7, status_line: "Working", status_source: "local-lane", status_version: T0 + 2 });
+  expect(toodo.statuses).toHaveLength(3);
+});
+
+test("a parked lane stays blocked through the grace period and resumes on later activity", async () => {
+  const { current, activity, pass, status } = await blockedLane();
+  await pass();
+  expect((await status())?.kind).toBe("blocked");
+  activity.set(current.key, { at: T0 + 180_000 });
+  await pass();
+  expect((await status())?.kind).toBe("blocked");
+  activity.set(current.key, { at: T0 + 180_001 });
+  await pass();
+  expect(await status()).toMatchObject({ kind: "progress", text: "Working" });
+});
+
+test("a later progress report restores Working without a resolution or activity", async () => {
+  const { report, status } = await blockedLane();
+  await report("progress");
+  expect(await status()).toMatchObject({ kind: "progress", text: "Working" });
+});
+
+test("resolution and activity leave a working lane's result intact", async () => {
+  const { deps, current, first, resolve, activity, pass, status } = await blockedLane();
+  await setPublicStatus(deps, current, "Checks passed", "result");
+  resolve(first);
+  activity.set(current.key, { at: T0 + 200_000 });
+  await pass();
+  expect(await status()).toMatchObject({ kind: "result", text: "Checks passed", version: T0 + 1 });
+});
+
+test.each(["paused", "not-done", "done-claimed", "verified-done", "closed"] as const)(
+  "resolving a blocker does not resume a %s lane", async (state) => {
+    const { deps, current, first, resolve, pass, toodo } = await blockedLane();
+    await deps.registry.patch(current.key, { status: state });
+    resolve(first);
+    await pass();
+    expect(toodo.statuses).toHaveLength(1);
+  },
+);
 
 test("a conversation lane's status line follows the owner's language", async () => {
   const dir = stateDir(), toodo = fakeToodo(dir);
