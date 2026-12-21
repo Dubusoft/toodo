@@ -1,7 +1,7 @@
 import { basename } from "node:path";
 import { oneLine } from "../line-text.ts";
 import { SECRET_NAME } from "../secret-name.ts";
-import { decodeFormValue, encodeFormValue, INTERVIEW_FORM_MIN_ITEMS, parseFormItems, type InterviewForm } from "./interview-form.ts";
+import { decodeFormValue, encodeFormValue, parseFormItems, type InterviewForm } from "./interview-form.ts";
 
 /**
  * The fixed text form of a lane question that asks the owner to choose (owner decision channel). The lane CLI checks
@@ -21,7 +21,7 @@ import { decodeFormValue, encodeFormValue, INTERVIEW_FORM_MIN_ITEMS, parseFormIt
  *
  * A question that names the document and item it decides (`--doc`, such as `plan.md §9 D3`) is sent as `DECISION v2`: the
  * same lines with `DOC: <doc>` after `Q:`. A question without one stays DECISION v1, so an older supervisor still reads it.
- * One item of a decision interview (runner/decision-doc.ts) adds, after `DOC:`, `STEP: <k>/<N>` (with ` REST <R>` when
+ * Older runners may send one item of a decision interview, adding after `DOC:` `STEP: <k>/<N>` (with ` REST <R>` when
  * its last option R closes every remaining item on its recommendation) and, when the document gives background, an
  * impact or a dependency on an earlier answer, `CONTEXT: <text>`.
  */
@@ -35,13 +35,13 @@ export const DECISION_OPTION_MAX = 200;
 export const DECISION_REASON_MAX = 300;
 export const DECISION_WAITING_MAX = 300;
 export const DECISION_DOC_MAX = 200;
-export const DECISION_CONTEXT_MAX = 500;
+const DECISION_CONTEXT_MAX = 500;
 export const INTERVIEW_TEXT_HEAD = "INTERVIEW v1";
 
 export type InterviewChoices = DecisionChoices & { readonly form: InterviewForm };
 
 /** Where a question stands in a decision interview: item `step` of `total`, `rest` the option that takes the recommendation for it and every remaining item. */
-export type InterviewStep = {
+type InterviewStep = {
   readonly step: number;
   readonly total: number;
   readonly rest?: number;
@@ -109,10 +109,6 @@ export const serializeDecisionText = (choices: DecisionChoices): string => [
   choices.doc === undefined ? DECISION_TEXT_HEAD : DECISION_DOC_TEXT_HEAD,
   `Q: ${oneLine(choices.question)}`,
   ...(choices.doc === undefined ? [] : [`DOC: ${oneLine(choices.doc)}`]),
-  ...(choices.interview === undefined ? [] : [
-    `STEP: ${choices.interview.step}/${choices.interview.total}${choices.interview.rest === undefined ? "" : ` REST ${choices.interview.rest}`}`,
-    ...(choices.interview.context === undefined ? [] : [`CONTEXT: ${oneLine(choices.interview.context)}`]),
-  ]),
   ...choices.options.map((option, i) => `${i + 1}) ${oneLine(option)}`),
   `REC ${choices.recommend}: ${oneLine(choices.reason)}`,
   `WAIT: ${oneLine(choices.waiting)}`,
@@ -170,7 +166,7 @@ export const parseInterviewText = (text: string): InterviewChoices | undefined =
   catch (e) { if (e instanceof SyntaxError) return undefined; throw e; }
   if (typeof path !== "string" || !path.trim() || /[\r\n\0]/.test(path)) return undefined;
   const items = parseFormItems(decodeFormValue(token));
-  if (!items || items.length < INTERVIEW_FORM_MIN_ITEMS || items.some((i) => !i.allowText)) return undefined;
+  if (!items || items.some((i) => !i.allowText)) return undefined;
   return interviewChoices({ path, items }, { question, waiting });
 };
 

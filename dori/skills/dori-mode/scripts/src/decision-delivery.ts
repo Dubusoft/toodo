@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 import {
-  type AnswerDelivery, type AnswerRevision, clickMessageId, DECISION_TEXT_MAX, type DecisionAnswerValue, type DecisionTarget,
+  type AnswerDelivery, type AnswerRevision, DECISION_TEXT_MAX, type DecisionAnswerValue, type DecisionTarget,
   type DecisionsFile, decisionTargetOf, type DeliveryState, hasAnswer, type OwnerDecision,
   OwnerDecisionError, readDecisions, sameTarget, type TargetLane, updateDecisions, updateDecisionsIn,
 } from "./decision-store.ts";
@@ -73,6 +73,7 @@ export const recordAnswerRevision = (stateDir: string, id: string, input: Answer
     const revision: AnswerRevision = {
       rev, channel: input.channel, message: input.message, edit: input.edit, hash, ...(input.choice !== undefined ? { choice: input.choice } : {}),
       ...(input.form !== undefined ? { form: input.form } : {}), ...(input.text !== undefined ? { text: input.text } : {}),
+      ...(input.submitted ? { submitted: true } : {}),
       target: d.target, at: now, delivery: { id: decisionMessageId(d.id, rev), state: "intended", updatedAt: now },
     };
     const older = revisions.map((r): AnswerRevision => (r.delivery.state === "intended" || r.delivery.state === "queued"
@@ -273,12 +274,9 @@ export const decisionNoticeText = (d: OwnerDecision, r: AnswerRevision): string 
   return `${d.id}: ${r.choice}번으로 ${r.rev > 1 ? "바꿔 " : ""}기록했습니다. 레인 ${r.target.lane}에 전달하는 중입니다.`;
 };
 
-/** ` via button` when revision `r` came from an answer button, else nothing. */
-export const viaButton = (r: Pick<AnswerRevision, "message">): string => (r.message.startsWith(clickMessageId("")) ? " via button" : "");
-
 /** The lead's digest line once the lane acked a direct answer and its decision closes. */
 export const ackedLine = (d: OwnerDecision, r: AnswerRevision): string =>
-  `DECISION_ANSWER_ACKED ${r.target.lane} ${d.id} r${r.rev} ${r.form ? "form" : r.text ? ownWordsLabel(r.text) : r.choice === undefined ? "choice=-" : choiceLabel(d, r.choice)} ${r.delivery.id}${viaButton(r)}: the lane confirmed it received the answer; the decision closes, nothing to do`;
+  `DECISION_ANSWER_ACKED ${r.target.lane} ${d.id} r${r.rev} ${r.form ? "form" : r.text ? ownWordsLabel(r.text) : r.choice === undefined ? "choice=-" : choiceLabel(d, r.choice)} ${r.delivery.id}${r.submitted ? " via form" : ""}: the lane confirmed it received the answer; the decision closes, nothing to do`;
 
 /** A decision with a direct answer that may settle. */
 const live = (d: OwnerDecision): boolean => d.state !== "closed" && d.state !== "posting" && !!d.revisions?.length;

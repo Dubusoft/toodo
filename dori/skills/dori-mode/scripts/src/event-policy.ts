@@ -88,7 +88,7 @@ const URGENT_KINDS = [
   // Owner decision answers, stuck posts, and missing threads require the lead to act or check state.
   "OWNER_DECISION_ANSWERED", "OWNER_DECISION_STUCK", "OWNER_DECISION_THREAD_GONE",
   // A lane's own question to the owner (owner-decisions.ts openedLine): the lead checks it before the owner answers and
-  // settles a technical choice itself, since a button answer goes straight to the lane.
+  // settles a technical choice itself, since an answer goes straight to the lane.
   "OWNER_DECISION_OPENED * lane-question",
   // A direct decision answer whose lane session is gone: the lead takes the answer over (owner-decisions.ts).
   "DECISION_ANSWER_UNDELIVERED",

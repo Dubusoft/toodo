@@ -480,7 +480,7 @@ test("three questions in the first window open one form and share one event", as
   })));
 });
 
-test("three questions in the first window on a server without forms open three cards at once", async () => {
+test("three questions with batching disabled open three independent forms at once", async () => {
   const w = await questionWorld(new Map(), false);
   w.ask(1);
   w.clock.at += 5000;
@@ -491,7 +491,8 @@ test("three questions in the first window on a server without forms open three c
   expect(w.posts).toHaveLength(3);
   expect(w.events).toEqual(["owner-decision-opened:d1", "owner-decision-opened:d2", "owner-decision-opened:d3"]);
   expect(w.rows().map((r) => [r.route, r.eventId])).toEqual(w.events.map((e) => ["decision", e]));
-  expect(w.decisions().map((d) => [d.question, d.form])).toEqual([1, 2, 3].map((i) => [`Question ${i}?`, undefined]));
+  expect(w.decisions().map((d) => [d.question, d.form?.items.map((item) => item.question)]))
+    .toEqual([1, 2, 3].map((i) => [`Question ${i}?`, [`Question ${i}?`]]));
 });
 
 test("overflow and later question windows open separate forms in the same thread", async () => {
@@ -507,7 +508,7 @@ test("overflow and later question windows open separate forms in the same thread
   expect(new Set(w.decisions().map((d) => d.thread)).size).toBe(1);
 });
 
-test("a lone question stays pending until the window ends and opens an ordinary card", async () => {
+test("a lone question stays pending until the window ends and opens a single-item form", async () => {
   const w = await questionWorld();
   const row = w.ask(1);
   w.clock.at += QUESTION_WINDOW_MS - 1;
@@ -517,7 +518,9 @@ test("a lone question stays pending until the window ends and opens an ordinary 
   expect(await w.pass()).toHaveLength(1);
   expect(w.posts).toHaveLength(1);
   expect(w.decisions()[0]).toMatchObject({ ...parseDecisionText(row.text), sourceRef: row.id });
-  expect(w.decisions()[0]?.form).toBeUndefined();
+  expect(w.decisions()[0]?.form?.items).toMatchObject([
+    { id: "D1", question: "Question 1?", options: ["Keep", "Replace"], recommend: 2, allowText: true },
+  ]);
 });
 
 test("restarting during collection and after posting does not duplicate a bundle", async () => {

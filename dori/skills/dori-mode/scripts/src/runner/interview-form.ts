@@ -1,7 +1,6 @@
 import type { ChatFormItem } from "../../../../../../src/lib/api.ts";
 import { isRecord } from "../guards.ts";
 
-export const INTERVIEW_FORM_MIN_ITEMS = 2;
 export const INTERVIEW_FORM_MAX_ITEMS = 30;
 
 export type QuestionForm = {

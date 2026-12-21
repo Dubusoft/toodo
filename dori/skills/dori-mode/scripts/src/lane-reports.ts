@@ -169,7 +169,7 @@ const questionBatches = (rows: readonly LaneReport[]): Map<string, QuestionBatch
   for (const { questions, until } of windows) {
     const items = [...questions.values()];
     for (let i = 0; i < items.length;) {
-      // Leave two for the last form rather than one stray card.
+      // Keep related answers together rather than splitting off a single question.
       const size = items.length - i === INTERVIEW_FORM_MAX_ITEMS + 1 ? INTERVIEW_FORM_MAX_ITEMS - 1 : INTERVIEW_FORM_MAX_ITEMS;
       const chunk = items.slice(i, i + size);
       const batch = { until, ids: chunk.flatMap((q) => q.ids), choices: chunk.map((q) => q.choice) };
@@ -243,8 +243,7 @@ const targetedReport = async (
  * row id being its sourceRef) one owner decision thread and becomes an `OWNER_DECISION_OPENED` event (urgent for a question, digest for a request) under
  * `owner-decision-opened:<decision id>` (route `decision`); a free-text question (undefined) is journaled as above, and
  * a throw is a failed routing pass like any other. Ordinary questions are held for QUESTION_WINDOW_MS per lane and
- * several open one form (questionBatches), unless `bundleQuestions` answers false (a server without chat forms): then
- * each opens its own card on its first pass, as before bundling. It is asked only while such a question is pending.
+ * open one form per batch (questionBatches), unless `bundleQuestions` answers false: then each opens its own form.
  * A row whose routing throws is logged and left pending (retried next pass); the rest are still routed. After
  * POISON_ALERT_AFTER failed passes in a row it raises one urgent `LANE_REPORT <key> blocked REPORT_STUCK ...` event
  * under `lane-report-stuck:<row id>`. Returns one log line per routed row.
@@ -294,7 +293,7 @@ export const routeReports = async (
         for (const id of batch.ids) grouped.add(id);
         if (report.id !== batch.ids[0] || deps.clock.now() < batch.until) continue;
       }
-      const ask = batch && batch.choices.length > 1 ? { ...report, questions: batch.choices } : report;
+      const ask = batch ? { ...report, questions: batch.choices } : report;
       const opened = !late && !deferred && report.kind === "question" && openDecision ? await openDecision(lane, ask) : undefined;
       if (batch && !opened) throw new Error("A structured question needs a decision");
       if (late || !lane) {

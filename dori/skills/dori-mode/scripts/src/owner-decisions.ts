@@ -5,7 +5,7 @@ import {
 } from "./decision-toodo.ts";
 import type { ToodoTask } from "./autopilot.ts";
 import {
-  askedThisSession, clickMessageId, DECISION_KEEP_CLOSED_MS, DECISION_RELAY_ATTEMPTS, type DecisionTarget, directAnswer, type OwnerDecision,
+  askedThisSession, DECISION_KEEP_CLOSED_MS, DECISION_RELAY_ATTEMPTS, type DecisionTarget, directAnswer, type OwnerDecision,
   OwnerDecisionError, patchOne, readDecisions, removeOne, type ReviewCapDecision, type TargetLane, decisionTargetOf, updateDecisions,
 } from "./decision-store.ts";
 import type { ToodoWriter } from "./toodo-client.ts";
@@ -73,14 +73,20 @@ export const openOwnerDecision = async (ctx: DecisionContext, spec: DecisionSpec
   const { stateDir } = ctx.config;
   const reserved = updateDecisions<OpenResult>(stateDir, (file) => {
     const known = spec.sourceRef ? file.decisions.find((d) => d.source === spec.source && d.sourceRef === spec.sourceRef) : undefined;
-    if (known) return { result: { decision: known } };
+    if (known) {
+      // An interrupted post from a previous version may still need its form. Already posted messages stay intact.
+      if (known.state !== "posting" || known.form || !known.options.length) return { result: { decision: known } };
+      const decision = { ...known, form: { items: [questionItem(known, "D1")] } };
+      return { file: { ...file, decisions: file.decisions.map((d) => d === known ? decision : d) }, result: { decision } };
+    }
     // Bundles have a generic heading: only a replay of their first report identifies them.
     if (spec.source === "lane" && spec.lane && (!spec.form || spec.form.path)) {
       const same = file.decisions.find((d) => d.state !== "closed" && d.lane === spec.lane && d.question === spec.question);
       if (same) return { result: { decision: same, duplicateOf: same.id } };
     }
     const decision: OwnerDecision = {
-      ...spec, id: `d${file.nextSeq}`, state: "posting", channel: TOODO_DECISION_CHANNEL, openedAt: ctx.now(),
+      ...spec, ...(!spec.form && spec.options.length ? { form: { items: [questionItem(spec, "D1")] } } : {}),
+      id: `d${file.nextSeq}`, state: "posting", channel: TOODO_DECISION_CHANNEL, openedAt: ctx.now(),
     };
     return { file: { ...file, nextSeq: file.nextSeq + 1, decisions: [...file.decisions, decision] }, result: { decision } };
   });
@@ -192,8 +198,8 @@ export const closeOwnerDecision = async (ctx: DecisionContext, id: string, optio
  */
 const answeredBy = (d: OwnerDecision, options: CloseOptions): string => {
   if (options.proceeded) return "no one: the work went ahead on the recommendation";
-  const owner = d.revisions?.at(-1) ?? d.answers?.[0];
-  if (owner) return `the owner via ${owner.form ? "form" : owner.message.startsWith(clickMessageId("")) ? "button" : "reply"}`;
+  const owner = d.answers?.findLast((a) => a.submitted || a.form) ?? d.revisions?.at(-1) ?? d.answers?.[0];
+  if (owner) return `the owner via ${owner.form || owner.submitted ? "form" : owner.message.startsWith("click:") ? "button" : "reply"}`;
   return options.from !== undefined || d.coveredAnswers?.length ? "the owner via reply" : "the lead";
 };
 
@@ -206,12 +212,12 @@ const decisionNote = (d: OwnerDecision, options: CloseOptions): string => {
   const rest = options.choice !== undefined && options.choice === d.interview?.rest;
   const picked = rest ? d.recommend : options.choice;
   // A close without a choice after a direct answer in the owner's own words notes those words instead.
-  const own = picked === undefined ? d.revisions?.at(-1)?.text : undefined;
+  const own = picked === undefined ? (d.answers?.findLast((a) => a.submitted) ?? d.revisions?.at(-1))?.text : undefined;
   const chosen = picked === undefined ? own ? `Owner's own answer: ${own}\n\n` : ""
     : `Chosen: ${picked}. ${d.options[picked - 1] ?? ""}${rest ? " (the owner took the recommendation for this and every remaining item)" : ""}\n\n`;
   const head = d.source === "lane" ? `Lane ${d.lane ?? "-"} question ${d.id} (answered by ${answeredBy(d, options)})` : `Owner decision ${d.id}`;
   const source = d.doc ? `Source: ${d.doc}${d.interview ? ` (interview ${d.interview.step}/${d.interview.total})` : ""}\n\n` : "";
-  if (d.form) {
+  if (d.form && !d.options.length) {
     const answer = d.answers?.findLast((a) => a.form)?.form ?? d.revisions?.at(-1)?.form;
     return `${head}: ${d.question}\n\n${source}${answer ? `${formAnswerLines(d.form, answer)}\n\n` : ""}${options.text}`;
   }
@@ -260,15 +266,15 @@ export const CLOSE_TEXT_STDIN = "--text - <<'EOF' (the text on the lines below, 
 export const answeredLine = (d: OwnerDecision): string => {
   const form = d.answers?.findLast((a) => a.form !== undefined)?.form;
   if (form) return `OWNER_DECISION_ANSWERED ${d.lane ?? "-"} ${d.id} ${d.blocking ? "blocking" : "nonblocking"} ${decisionRef(d)}: ${subject(d)}\n${interviewRecordingText(d, form, "lead")}`;
-  const answer = d.answers?.[0];
-  // A button press the lane could not take directly supplies the choice to the lead.
-  const button = answer?.choice;
+  const answer = d.answers?.findLast((a) => a.submitted) ?? d.answers?.[0];
+  const choice = answer?.choice;
   const value = d.kind === "request"
     ? `; ${d.secret ? `the owner says the value is stored as Dori secret ${d.secret}, used only through dori secret exec` : d.file ? `the owner says the value is in ${d.file}` : `the owner's reply is message ${answer?.channel ?? "?"}/${answer?.message ?? "?"}`} (never into a report, the repo or another thread)`
     : "";
-  const close = `dori decision close ${d.id}${button !== undefined ? ` --choice ${button}` : ""} ${CLOSE_TEXT_STDIN}`;
+  const close = `dori decision close ${d.id}${choice !== undefined ? ` --choice ${choice}` : ""} ${CLOSE_TEXT_STDIN}`;
   const head = `OWNER_DECISION_ANSWERED ${d.lane ?? "-"} ${d.id} ${d.blocking ? "blocking" : "nonblocking"} ${decisionRef(d)}: ${subject(d)}`
-    + (button !== undefined ? ` ${choiceLabel(d, button)} via button` : "");
+    + (choice !== undefined ? ` ${choiceLabel(d, choice)}` : answer?.text ? ` ${ownWordsLabel(answer.text)}` : "")
+    + (answer?.submitted ? " via form" : "");
   // One wording for decisions and requests: the close is the first call, and for a decision that relays to its lane it
   // also types --text into that lane (decision-relay.ts), so --text is what the lane needs to go on.
   const relay = relaysToLane(d)
@@ -283,17 +289,17 @@ export const relayFailedLine = (d: Pick<OwnerDecision, "id" | "relay">): string 
 
 /**
  * The event of an opened decision. A lane's own question (not a request) is marked `lane-question` in place of `lane`
- * and is urgent (event-policy.ts): its button answer goes straight to the lane, so the lead checks it first and settles a
+ * and is urgent (event-policy.ts): its answer goes straight to the lane, so the lead checks it first and settles a
  * technical choice itself. Every other decision (a request, the lead's, a review limit) is digest.
  */
 export const openedLine = (d: OwnerDecision, duplicateOf?: string): string => {
   const laneQuestion = d.source === "lane" && d.kind !== "request";
   const head = `OWNER_DECISION_OPENED ${d.id} ${laneQuestion ? "lane-question" : "lane"} ${d.lane ?? "-"} ${d.blocking ? "blocking" : "nonblocking"} ${decisionRef(d)} ${subject(d)}${duplicateOf ? ` (duplicate of ${duplicateOf})` : ""}`;
-  if (laneQuestion && d.form) {
+  if (laneQuestion && d.form && !d.options.length) {
     return `${head}; check that each item needs the owner. If not, cancel the form and settle technical choices before reopening the interview.`;
   }
   return laneQuestion
-    ? `${head}; before the owner answers, check it is an owner-only call (money, input only the owner has, product direction, a hard-to-undo change): a technical choice the code or inputs already settle is yours, run dori decision close ${d.id} --choice N ${CLOSE_TEXT_STDIN}; it closes the card and types the text into lane ${d.lane ?? "-"}. Else leave it to the owner`
+    ? `${head}; before the owner answers, check it is an owner-only call (money, input only the owner has, product direction, a hard-to-undo change): a technical choice the code or inputs already settle is yours, run dori decision close ${d.id} --choice N ${CLOSE_TEXT_STDIN}; it closes the form and types the text into lane ${d.lane ?? "-"}. Else leave it to the owner`
     : head;
 };
 
@@ -428,16 +434,19 @@ export const requestSpec = (request: {
   ...(request.file ? { file: request.file } : {}), ...(request.secret ? { secret: request.secret } : {}),
 });
 
+const questionItem = ({ question, options, recommend, reason, waiting, doc, interview }: DecisionChoices, id: string) => ({
+  id, question, options: [...options], recommend, allowText: true,
+  details: [
+    { label: "근거", text: reason }, { label: "대기", text: waiting },
+    ...(doc ? [{ label: "출처", text: doc }] : []),
+    ...(interview?.context ? [{ label: "배경", text: interview.context }] : []),
+  ],
+});
+
 const bundledQuestions = (questions: readonly DecisionChoices[]): DecisionChoices & Pick<DecisionSpec, "form"> => ({
   question: `결정 ${questions.length}개를 어떻게 정할까요?`, waiting: "인터뷰 응답", blocking: true,
   options: [], recommend: 0, reason: "",
-  form: { items: questions.map(({ question, options, recommend, reason, waiting, doc }, index) => ({
-    id: `Q${index + 1}`, question, options: [...options], recommend, allowText: true,
-    details: [
-      { label: "근거", text: reason }, { label: "대기", text: waiting },
-      ...(doc ? [{ label: "출처", text: doc }] : []),
-    ],
-  })) },
+  form: { items: questions.map((q, index) => questionItem(q, `Q${index + 1}`)) },
 });
 
 /**
@@ -450,7 +459,8 @@ export const openLaneDecision = async (
   report: { readonly id: string; readonly text: string; readonly questions?: readonly DecisionChoices[] },
 ): Promise<OpenResult | undefined> => {
   const request = parseRequestText(report.text);
-  const choices = request ? requestSpec(request) : report.questions ? bundledQuestions(report.questions)
+  const choices = request ? requestSpec(request) : report.questions?.length === 1 ? report.questions[0]
+    : report.questions ? bundledQuestions(report.questions)
     : parseInterviewText(report.text) ?? parseDecisionText(report.text);
   if (!choices) return undefined;
   const task = lane.task;

@@ -143,7 +143,7 @@ export const USAGE = `dori <command> [options]
                                        or merged PRs; exit 1 when action is needed, 2 when it cannot check
   report <key> <progress|question|blocked|milestone|done> --text T [--evidence E]
                                        inside a lane: its structured report (own key only), sent through its runner to the supervisor;
-                                       a question or request opens a [결정]/[요청] card on the Toodo chat in the lane's task thread
+                                       questions open a form even for one question; requests ask for a reply in the lane's task thread
   report ack <id>                      inside a lane: confirm a supervisor message to this lane by its ID (CI follow-up, done-claim notice, objection)
   inbox take [--max-bytes N] [--peek]  the lead's read path: delivered events past the take cursor as id<TAB>line, whole lines
                                        up to N bytes; the last line is INBOX_MORE <lines> <bytes> take-<hex> when more wait, INBOX_END take-<hex>
@@ -176,14 +176,14 @@ export const USAGE = `dori <command> [options]
                 --kind 2fa|cost|product|secret|irreversible [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin]
                 [--nonblocking [--follow-up]] [--from-event EVENT_ID]
                                        lead-only: ask the owner one question with 2-9 numbered options, a recommendation and its
-                                       reason as a Toodo card in the task's thread (else the asking Toodo thread, --thread or
+                                       reason as a Toodo form in the task's thread (else the asking Toodo thread, --thread or
                                        --lane's, else the Toodo chat's default room); with no task and neither --thread nor --lane
                                        it is refused (DECISION_REFUSED no origin) unless --no-origin says the question came from
                                        no thread;
                                        --task defaults to the lane's recorded task (the ap-<task>-<n> key number for older
                                        lanes); --nonblocking: work goes ahead on the recommendation; --follow-up (with
                                        --nonblocking): the exception: nothing goes ahead and no task is created until the
-                                       owner answers; the supervisor never closes the card as stale (its task or lane
+                                       owner answers; the supervisor never closes the form as stale (its task or lane
                                        ending); --from-event resolves that
                                        decision event (DECISION_SOURCE_RESOLVED);
                                        --relay-to KEY: --lane KEY, and the close types --text into that lane;
@@ -199,7 +199,7 @@ export const USAGE = `dori <command> [options]
                                        file; --file PATH is only for a non-secret file and cannot go with --secret
   decision close <id> --text TEXT [--choice N] [--from REF/MESSAGE] [--cancel] [--tasks N] [--owner-text TEXT]
                                        lead-only, the first call on the owner's answer: ack the answer messages, post the outcome
-                                       where the card was posted (the reply; no separate dori send there), resolve its
+                                       where the decision was posted (the reply; no separate dori send there), resolve its
                                        OWNER_DECISION_ANSWERED event and record each answer handled (DECISION_CLOSED);
                                        --tasks N: the answer asks for N tasks; --from names an answer given elsewhere;
                                        a closed one exits 2 DECISION_ALREADY_CLOSED; a lane's own question or request, or a
