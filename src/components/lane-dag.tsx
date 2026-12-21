@@ -93,6 +93,11 @@ const TEXT_SLACK = 1;
 const UNIT_WIDTH = 6.5;
 const WRAP_WASTE_UNITS = 3;
 const WAVE_GAP = 96;
+/**
+ * The fraction of a leg's width each control point of a forward curve sits from its own end (React Flow's and d3's
+ * `curveBumpX` default), so every forward curve in a gap has one shape and curves in the same order never cross.
+ */
+const CURVE_HANDLE = 0.5;
 const RUN_GAP = 40;
 const ROW_GAP = 12;
 /**
@@ -165,10 +170,15 @@ const doneEdgeStyle = { stroke: "var(--foreground)", strokeWidth: 2 };
 /**
  * A dependency as `routeEdges` lays it out at zoom 1: from the port `start` on its source's right side to the port
  * `end` on its target's left side, along the cubic curves of its `legs` and straight lines between them. A leg's
- * curve runs from `from` to `to`, on the card edges that bound its gap, with both control points at its channel `x`.
+ * curve runs from `from` to `to`, on the card edges that bound its gap, with its control points at the `x` of
+ * `bends`: each a `CURVE_HANDLE` of the leg's width from its own end, or both on a channel for a leg that folds back.
  */
 type RoutedEdge = Edge<
-  { start: XYPosition; end: XYPosition; legs: readonly { x: number; from: XYPosition; to: XYPosition }[] },
+  {
+    start: XYPosition;
+    end: XYPosition;
+    legs: readonly { from: XYPosition; to: XYPosition; bends: readonly [number, number] }[];
+  },
   "dependency"
 >;
 
@@ -851,8 +861,10 @@ type ChannelLeg = { from: number; to: number; x: number };
 
 /**
  * Lays each dependency's ports and curves out at zoom 1. An edge changes height only in the gaps between columns,
- * along one cubic curve per gap: the curve starts and ends level on the card edges that bound the gap, and both its
- * control points lie on the edge's own channel inside the gap, so that it never enters a card. Edges cross
+ * along one cubic curve per gap: the curve starts and ends level on the card edges that bound the gap, and its
+ * control points lie inside the gap, so that it never enters a card. A forward curve has its control points a
+ * `CURVE_HANDLE` of its width from its ends, as every other forward curve does; only a dependency listed out of wave
+ * order folds back, with both control points on its own channel, since its ends share an `x`. Edges cross
  * intermediate columns along a straight horizontal line, at a clear port height or in the space between or below
  * rows. An edge between adjacent columns is a single curve from port to port.
  */
@@ -929,10 +941,10 @@ function routeEdges(
     channels[gap].push(leg);
     return leg;
   };
-  const reserved = routes.map(({ source, target, start, end, travel }) => ({
+  const reserved = routes.map(({ source, target, start, end, travel }) => target.column > source.column ? {} : {
     departure: reserve(source.column + 1, start.y, travel),
     arrival: reserve(target.column, travel, end.y),
-  }));
+  });
   const first = steps.values().next().value?.node.position.x ?? 0;
   // The card edges that bound each gap. Before the first column and after the last, the gap is `RUN_INSET` wide.
   const sides = (gap: number) => {
@@ -957,15 +969,21 @@ function routeEdges(
     // A curve starts where the path is and ends where the path goes on from: a departure crosses its gap toward a
     // later column, or turns back to the side it left when a dependency listed out of wave order leads to an earlier
     // one, and an arrival comes in from either side to the target's port. An edge between adjacent columns is one
-    // curve from port to port, its control points halfway when the ports are level, which draws it straight.
+    // curve from port to port, which is straight when the ports are level. A forward curve bends by the shared
+    // handle; a fold-back curve, whose ends share an `x`, bends on the channel it reserved.
     const forward = target.column > source.column;
+    const leg = (from: XYPosition, to: XYPosition, channel?: ChannelLeg) => {
+      const handle = CURVE_HANDLE * (to.x - from.x);
+      const bends = channel ? [channel.x, channel.x] as const : [from.x + handle, to.x - handle] as const;
+      return { from, to, bends };
+    };
     const exit = { x: sides(source.column + 1)[forward ? "right" : "left"], y: travel };
     const entry = { x: sides(target.column)[forward ? "left" : "right"], y: travel };
     const legs = target.column === source.column + 1
-      ? [{ x: departure?.x ?? (start.x + end.x) / 2, from: start, to: end }]
+      ? [leg(start, end)]
       : [
-        ...(departure ? [{ x: departure.x, from: start, to: exit }] : []),
-        ...(arrival ? [{ x: arrival.x, from: entry, to: end }] : []),
+        ...(start.y !== travel ? [leg(start, exit, departure)] : []),
+        ...(travel !== end.y ? [leg(entry, end, arrival)] : []),
       ];
     const state = source.node.data.step.state;
     const running = state === "running";
@@ -984,7 +1002,7 @@ function routeEdges(
 
 /**
  * Draws a routed edge: a move to its start, then for each leg a straight line to where the leg starts and one cubic
- * curve with both control points at the leg's channel, then a straight line to its end. A line is left out where the
+ * curve with its control points at the leg's `bends`, then a straight line to its end. A line is left out where the
  * path is already at its point, so an edge between adjacent columns is a single curve. Each curve leaves and meets
  * the card edges level, so the edge enters its target horizontally.
  */
@@ -996,9 +1014,9 @@ function DependencyEdge({ id, data, style }: EdgeProps<RoutedEdge>) {
   const lineTo = ({ x, y }: XYPosition) => {
     if (x !== here.x || y !== here.y) path.push(`L ${x},${y}`);
   };
-  for (const { x, from, to } of legs) {
+  for (const { from, to, bends: [first, second] } of legs) {
     lineTo(from);
-    path.push(`C ${x},${from.y} ${x},${to.y} ${to.x},${to.y}`);
+    path.push(`C ${first},${from.y} ${second},${to.y} ${to.x},${to.y}`);
     here = to;
   }
   lineTo(end);
