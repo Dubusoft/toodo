@@ -1,13 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
 import { once } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer, type Socket } from "node:net";
+import { createServer, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { LANE_CONVERSATION_OUTPUT_MAX, LANE_CONVERSATION_TEXT_MAX } from "../../../../../src/lib/lane-conversation.ts";
 import type { Timers } from "../src/runner/call.ts";
-import { OmoWatch, sessionStatusOf } from "../src/runner/omo-watch.ts";
+import { OMO_MESSAGES_TIMEOUT_MS, OmoWatch, sessionStatusOf } from "../src/runner/omo-watch.ts";
 
 const id = "lane-session";
 const cleanups: (() => Promise<void>)[] = [];
@@ -88,6 +88,81 @@ const terminal = async (options: {
 const delta = (delta: string, type = "text_delta") => ({ type: "message_update", assistantMessageEvent: { type, delta } });
 const send = (peer: Socket, ...rows: object[]) =>
   peer.write(rows.map((row) => JSON.stringify({ sessionId: id, ...row }) + "\n").join(""));
+
+/** An unconnected socket records the wire bytes and lets the test deliver each reply or fire the deadline. */
+class FakePeer extends Socket {
+  readonly writes: unknown[] = [];
+  override write(chunk: unknown): boolean {
+    this.writes.push(chunk);
+    return true;
+  }
+  reply(request: string, data: object, success = true): void {
+    this.emit("data", JSON.stringify({ type: "response", id: request, success, data }) + "\n");
+  }
+}
+
+test("messages authenticate a separate read on the subscribed path and handle large replies, refusal and timeout", async () => {
+  const secret = Buffer.alloc(32, 0xff);
+  const alarms = new Map<unknown, number>();
+  const timers: Timers = { set: (fn, ms) => { alarms.set(fn, ms); return fn; }, clear: (key) => alarms.delete(key) };
+  const path = "/fake/rpc/tui/t.sock";
+  let next = Promise.withResolvers<FakePeer>();
+  const watch = new OmoWatch({
+    agentDir: "/fake", timers, list: async (dir) => dir.endsWith("/tui") ? ["t.sock"] : [],
+    read: async (file) => file === `${path}.secret` ? secret : Buffer.alloc(0),
+    connect: (target) => {
+      const peer = new FakePeer();
+      queueMicrotask(() => {
+        peer.emit("connect");
+        if (target !== path) next.reject(new Error("wrong endpoint"));
+        else next.resolve(peer);
+        next = Promise.withResolvers<FakePeer>();
+      });
+      return peer;
+    },
+  });
+  cleanups.push(async () => watch.close());
+  expect(await watch.messages(id)).toBeUndefined();
+  const initial = watch.wait(id);
+  const observer = await next.promise;
+  expect(await watch.messages(id)).toBeUndefined();
+  observer.reply("p", { mode: "tui", capabilities: ["tui_observer"] });
+  observer.reply("l", { sessions: [{ sessionId: id }] });
+  observer.reply("s", { snapshot: [{ sessionId: id }] });
+  (await next.promise).reply("st", {}, false);
+  expect(await initial).toBeDefined();
+
+  const read = watch.messages(id);
+  const peer = await next.promise;
+  expect(peer.writes).toEqual([secret, `${JSON.stringify({ id: "m", type: "get_messages", sessionId: id })}\n`]);
+  peer.reply("other", { messages: [] });
+  const messages = [{ role: "assistant", content: "x".repeat(3 * 1024 * 1024) }];
+  const line = JSON.stringify({ type: "response", id: "m", success: true, data: { messages } });
+  peer.emit("data", line);
+  peer.emit("data", "\n");
+  expect(await read).toEqual(messages);
+  expect(peer.destroyed).toBe(true);
+  expect([...alarms.values()]).not.toContain(OMO_MESSAGES_TIMEOUT_MS);
+
+  const refused = watch.messages(id);
+  (await next.promise).reply("m", { messages }, false);
+  expect(await refused).toBeUndefined();
+  const stalled = watch.messages(id);
+  const silent = await next.promise;
+  const deadline = [...alarms].find(([, ms]) => ms === OMO_MESSAGES_TIMEOUT_MS)?.[0];
+  if (typeof deadline !== "function") throw new Error("missing message deadline");
+  deadline();
+  expect(await stalled).toBeUndefined();
+  expect(silent.destroyed).toBe(true);
+  expect(observer.destroyed).toBe(false);
+
+  const outstanding = watch.messages(id);
+  const pending = await next.promise;
+  watch.close();
+  expect(await outstanding).toBeUndefined();
+  expect(pending.destroyed).toBe(true);
+  expect(alarms.size).toBe(0);
+});
 
 test("the lane line follows the newest item and retains the last reply without exposing technical text", async () => {
   const t = await terminal({ now: () => 42 });
