@@ -774,6 +774,26 @@ describe("LaneConversation", () => {
     );
   });
 
+  it("shows each call of the eval tool as its own row, as every call has its own title", async () => {
+    const entries: LaneConversationEntry[] = [1, 2, 3].map((n) => ({
+      kind: "tool" as const,
+      id: `e${n}`,
+      name: "eval",
+      title: `step ${n}`,
+      output: `Output ${n}`,
+    }));
+    serve(windowOf(brief, plan, ...entries));
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    await within(conversation).findByText("step 1");
+    expect(within(conversation).queryByRole("button", { name: new RegExp(t.toolCalls(3)) })).toBeNull();
+    expect(within(conversation).queryByRole("button", { name: new RegExp(t.toolCalls(2)) })).toBeNull();
+    for (const title of ["step 1", "step 2", "step 3"]) {
+      expect(within(conversation).getAllByText(title)).toHaveLength(1);
+    }
+    expect(conversation).toHaveTextContent(/step 1.*step 2.*step 3/);
+  });
+
   it("shows every thought in order when each call of one tool follows a thought, as a session writes them", async () => {
     const entries: LaneConversationEntry[] = [1, 2, 3].flatMap((n) => [
       { kind: "thinking" as const, id: `h${n}`, ms: n * 1_000 },
