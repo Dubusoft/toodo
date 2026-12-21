@@ -1527,10 +1527,12 @@ type OpenLane = {
  * agent's does, under a line that names it a decision or a request, with its choices quiet until one is chosen; a
  * form shows its content inline, and Dori's decision card the decision dialog's question (`DecisionPanel`); a choice
  * shows as one muted line, as a tool call does, and another answer in the muted bubble of the owner's messages.
- * Cards take answers in place, a decision one in the owner's own words too while it takes answers in the open lane;
- * a closed lane's decisions show their options read only. While the lane is open, a request the thread waits on takes
- * the owner's words under its card (`RequestAnswer`). A task number in a card's text opens that task (`ShowTask`), as
- * in the chat. Reports, follow-ups and links to messages open in `TaskThread` instead.
+ * Cards take answers in place, a decision one in the owner's own words too while it takes answers: while the lane is
+ * open or, in a closed lane, while its task's thread is still open (a follow-up card Dori opens after the done claim
+ * waits there for the owner). A closed lane's decisions otherwise show their options read only. While the lane is
+ * open, a request the thread waits on takes the owner's words under its card (`RequestAnswer`). A task number in a
+ * card's text opens that task (`ShowTask`), as in the chat. Reports, follow-ups and links to messages open in
+ * `TaskThread` instead.
  */
 export function LaneConversation(props: { laneKey: string; thread?: ChatThread } & (OpenLane | { closed: true })) {
   const { laneKey, thread } = props;
@@ -1652,6 +1654,8 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
   const threadId = thread?.id;
   const place = useMemo<ChatPlace | null>(() => (threadId === undefined ? null : { thread: threadId }), [threadId]);
   const chat = useChat(place);
+  // A card takes the owner's answer while the lane is open or its task's thread still takes messages.
+  const answerable = !closed || thread?.status === "open";
   const messages = useMemo(() => (chat.data === undefined ? [] : interactions(chatMessages(chat.data))), [chat.data]);
   const items = useMemo(() => interleave(entries, messages), [entries, messages]);
   const rows = useMemo(() => groupCalls(items), [items]);
@@ -1799,7 +1803,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
       const { card, answers } = row.interaction;
       const request = requestOf(card);
       // A request card takes words while the lane is open and the thread waits on that request; a decision card takes
-      // its answers itself (`DecisionPanel`), while the lane is open.
+      // its answers itself (`DecisionPanel`), while the lane is open or, in a closed lane, its task's thread still is.
       const waiting = lane !== null && request !== null && awaitsRequest(thread, request) ? request : null;
       // The field follows the card's answers, so that it never comes between a question and its answer.
       return (
@@ -1812,7 +1816,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
               highlighted={false}
               inLane
               place={place}
-              open={!closed}
+              open={answerable}
               onShowTask={showTask ?? undefined}
             />
           ))}
