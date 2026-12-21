@@ -858,81 +858,147 @@ function runTopOf(
 
 type StepPlacement = { node: StepNode; column: number };
 type ChannelLeg = { from: number; to: number; x: number };
+type GridCell = { column: number; row: number };
 
 /**
- * Lays each dependency's ports and curves out at zoom 1. An edge changes height only in the gaps between columns,
- * along one cubic curve per gap: the curve starts and ends level on the card edges that bound the gap, and its
- * control points lie inside the gap, so that it never enters a card. A forward curve has its control points a
- * `CURVE_HANDLE` of its width from its ends, as every other forward curve does; only a dependency listed out of wave
- * order folds back, with both control points on its own channel, since its ends share an `x`. Edges cross
- * intermediate columns along a straight horizontal line, at a clear port height or in the space between or below
- * rows. An edge between adjacent columns is a single curve from port to port.
+ * A dependency as `planEdges` lays it out on the grid of columns and rows, before any box is placed: its ports, each
+ * `offset` pixels down the side of the card it sits on, and where it crosses the columns between its ends, if it
+ * crosses any: level with one of its ports (`port`), or on the `track`th of the `tracks` it shares the gap below
+ * the `row` of those columns' boxes with.
  */
-function routeEdges(
-  steps: ReadonlyMap<string, StepPlacement>,
+type EdgePlan = {
+  id: string;
+  source: string;
+  target: string;
+  start: { cell: GridCell; offset: number };
+  end: { cell: GridCell; offset: number };
+  cross?: { port: "start" | "end" } | { row: number; track: number; tracks: number };
+};
+
+/**
+ * Plans each dependency of `run` on the grid of `cells` (its steps' columns and rows). Its ports are spread evenly
+ * down the sides of its cards, in the order of the rows at their other ends. An edge between columns that are not
+ * adjacent crosses the columns between them along a straight horizontal line: level with one of its ports when that
+ * port lies below every box of those columns, or else in the gap below one of their rows, the one nearest halfway
+ * between its ports, on a track of its own there. The gaps are widened to hold their tracks (`rowGaps`), so the
+ * planning goes by rows rather than by pixels.
+ */
+function planEdges(
+  cells: ReadonlyMap<string, GridCell>,
   run: SupervisorDagRun,
-  layout: { index: number; columnSizes: readonly number[]; top: number; height: number; stepHeight: number; still: boolean },
-): RoutedEdge[] {
-  const { index, columnSizes, top, height, stepHeight, still } = layout;
-  const routes = run.nodes.flatMap((step) => {
-    const target = steps.get(step.id);
+  layout: { index: number; columnSizes: readonly number[]; stepHeight: number },
+): EdgePlan[] {
+  const { index, columnSizes, stepHeight } = layout;
+  const plans = run.nodes.flatMap((step) => {
+    const target = cells.get(step.id);
     if (target === undefined) return [];
-    return step.dependsOn.flatMap((id) => {
-      const source = steps.get(id);
+    return step.dependsOn.flatMap((id): EdgePlan[] => {
+      const source = cells.get(id);
       if (source === undefined) return [];
-      const start = { x: source.node.position.x + STEP_WIDTH, y: source.node.position.y };
-      const end = { ...target.node.position };
-      return { id: `${index}:${id}->${step.id}`, source, target, start, end, travel: start.y };
+      return [{
+        id: `${index}:${id}->${step.id}`,
+        source: id,
+        target: step.id,
+        start: { cell: source, offset: 0 },
+        end: { cell: target, offset: 0 },
+      }];
     });
   });
-  for (const face of ["source", "target"] as const) {
-    const other = face === "source" ? "target" : "source";
-    const groups = new Map<StepPlacement, typeof routes>();
-    for (const route of routes) {
-      const card = route[face];
-      if (!groups.has(card)) groups.set(card, []);
-      groups.get(card)?.push(route);
+  for (const face of ["start", "end"] as const) {
+    const other = face === "start" ? "end" : "start";
+    const groups = new Map<GridCell, EdgePlan[]>();
+    for (const plan of plans) {
+      const { cell } = plan[face];
+      if (!groups.has(cell)) groups.set(cell, []);
+      groups.get(cell)?.push(plan);
     }
     for (const group of groups.values()) {
-      group.sort((a, b) => a[other].node.position.y - b[other].node.position.y);
-      group.forEach((route, i) => {
-        const port = face === "source" ? route.start : route.end;
-        port.y += stepHeight * (i + 1) / (group.length + 1);
+      group.sort((a, b) => a[other].cell.row - b[other].cell.row);
+      group.forEach((plan, i) => {
+        plan[face].offset = stepHeight * (i + 1) / (group.length + 1);
       });
     }
   }
 
+  // Halfway between the ports is measured as if every gap were `ROW_GAP`, from the top of the first row.
   const pitch = stepHeight + ROW_GAP;
-  const rowBottom = (row: number) => top + row * pitch + stepHeight;
-  const bandHeight = (row: number) => Math.min(ROW_GAP, height - rowBottom(row));
-  const bands = new Map<number, typeof routes>();
-  for (const route of routes) {
-    const { source, target, start, end } = route;
-    const distance = target.column - source.column;
-    route.travel = end.y;
+  const bands = new Map<number, EdgePlan[]>();
+  for (const plan of plans) {
+    const { start, end } = plan;
+    const distance = end.cell.column - start.cell.column;
     if (distance === 1) continue;
     // If a snapshot lists a dependency out of wave order, cross below or between the endpoint columns too.
     const crossed = distance > 1
-      ? columnSizes.slice(source.column + 1, target.column)
-      : columnSizes.slice(target.column, source.column + 1);
+      ? columnSizes.slice(start.cell.column + 1, end.cell.column)
+      : columnSizes.slice(end.cell.column, start.cell.column + 1);
     const count = Math.max(...crossed);
-    const clear = (y: number) => y >= rowBottom(count - 1) + 2;
-    if (distance > 1 && (clear(start.y) || clear(end.y))) {
-      route.travel = clear(start.y) ? start.y : end.y;
+    if (distance > 1 && (start.cell.row >= count || end.cell.row >= count)) {
+      plan.cross = { port: start.cell.row >= count ? "start" : "end" };
       continue;
     }
-    const middle = (start.y + end.y) / 2;
-    const row = Math.max(0, Math.min(count - 1, Math.round((middle - rowBottom(0) - ROW_GAP / 2) / pitch)));
+    const middle = ((start.cell.row + end.cell.row) * pitch + start.offset + end.offset) / 2;
+    const row = Math.max(0, Math.min(count - 1, Math.round((middle - stepHeight - ROW_GAP / 2) / pitch)));
     if (!bands.has(row)) bands.set(row, []);
-    bands.get(row)?.push(route);
+    bands.get(row)?.push(plan);
   }
   for (const [row, group] of bands) {
-    // Keep the tracks in the middle half of the band so even the widest stroke clears the boxes.
-    const room = bandHeight(row);
-    group.forEach((route, i) => {
-      route.travel = rowBottom(row) + room * (1 / 4 + (i + 1) / (2 * (group.length + 1)));
+    group.forEach((plan, track) => {
+      plan.cross = { row, track, tracks: group.length };
     });
   }
+  return plans;
+}
+
+/**
+ * The gap below each of the graph's `rows` of boxes: `ROW_GAP`, and a `ROW_GAP` more for each track the run with
+ * the most edges crossing a column there needs (`planEdges`), so that its tracks lie `ROW_GAP` apart and as far from
+ * the boxes above and below them. Every column of every run keeps these gaps, so that the rows line up.
+ */
+function rowGaps(rows: number, plans: readonly (readonly EdgePlan[])[]): number[] {
+  const gaps = Array.from({ length: rows }, () => ROW_GAP);
+  for (const plan of plans.flat()) {
+    const cross = plan.cross;
+    if (cross === undefined || "port" in cross) continue;
+    gaps[cross.row] = Math.max(gaps[cross.row], ROW_GAP * (cross.tracks + 1));
+  }
+  return gaps;
+}
+
+/**
+ * Lays each dependency `planEdges` planned out at zoom 1, by the boxes of its `steps`, `rowBottom` of each row,
+ * and the gap below it (`rowGaps`). An edge changes height only in the gaps between columns, along one cubic curve
+ * per gap: the curve starts and ends level on the card edges that bound the gap, and its control points lie inside the
+ * gap, so that it never enters a card. A forward curve has its control points a `CURVE_HANDLE` of its width from its
+ * ends, as every other forward curve does; only a dependency listed out of wave order folds back, with both control
+ * points on its own channel, since its ends share an `x`. Edges cross intermediate columns along a straight
+ * horizontal line, at the port height or on the track `planEdges` chose, the tracks of a gap spread evenly across
+ * it. An edge between adjacent columns is a single curve from port to port.
+ */
+function routeEdges(
+  plans: readonly EdgePlan[],
+  steps: ReadonlyMap<string, StepPlacement>,
+  layout: {
+    columnSizes: readonly number[];
+    rowBottom: (row: number) => number;
+    gaps: readonly number[];
+    still: boolean;
+  },
+): RoutedEdge[] {
+  const { columnSizes, rowBottom, gaps, still } = layout;
+  const routes = plans.flatMap((plan) => {
+    const source = steps.get(plan.source);
+    const target = steps.get(plan.target);
+    if (source === undefined || target === undefined) return [];
+    const start = { x: source.node.position.x + STEP_WIDTH, y: source.node.position.y + plan.start.offset };
+    const end = { x: target.node.position.x, y: target.node.position.y + plan.end.offset };
+    const { cross } = plan;
+    const travel = cross === undefined
+      ? end.y
+      : "port" in cross
+        ? cross.port === "start" ? start.y : end.y
+        : rowBottom(cross.row) + gaps[cross.row] * (cross.track + 1) / (cross.tracks + 1);
+    return [{ id: plan.id, source, target, start, end, travel }];
+  });
 
   const channels = Array.from({ length: columnSizes.length + 1 }, (): ChannelLeg[] => []);
   const reserve = (gap: number, from: number, to: number) => {
@@ -1028,7 +1094,8 @@ function DependencyEdge({ id, data, style }: EdgeProps<RoutedEdge>) {
  * status, and progress, and after them its subagents, `tasks`, in a box with a row at its top that says how many of
  * them run, out of how many: each row is wrapped to its box's width, and as tall in every box as the label with the
  * most lines needs (`runTopOf`). Inside its box a run is laid out left to right too: a column for each wave, in order,
- * then a column of the steps no wave names. A column is one box wide and stacks its steps `ROW_GAP` apart. After the
+ * then a column of the steps no wave names. A column is one box wide and stacks its steps `ROW_GAP` apart, or further
+ * where edges cross a column between its boxes (`rowGaps`), every column keeping the same rows. After the
  * first column, steps follow the mean row of their predecessors in earlier columns, with ties and steps without
  * such predecessors keeping their wave order and the latter coming last (`columnsOf`). Each column
  * starts `WAVE_GAP` after the one before it ends, and its first step right below the row of the waves' labels, so
@@ -1037,10 +1104,10 @@ function DependencyEdge({ id, data, style }: EdgeProps<RoutedEdge>) {
  * run is working on (`RunColumns`), and says the order of the waves: one thin arrow at each boundary between two waves
  * of a run, and none before the first (`WaveView`). An edge leads into each step from each step it depends on, from
  * evenly spaced ports along the one's right side to ports along the other's left. Edges curve in the gaps between
- * columns and cross any intervening column horizontally where there is room between or below its boxes. The edges
- * out of a completed step are solid and stand out, and those out of a running step are dashed and, unless the user
- * asks for less motion, move. What a step runs after is said in its box's title and the screen reader's list too.
- * Nothing joins the steps of a wave, which run side by side, nor two
+ * columns and cross any intervening column horizontally, below its boxes or on a track of their own between them.
+ * The edges out of a completed step are solid and stand out, and those out of a running step are dashed and, unless
+ * the user asks for less motion, move. What a step runs after is said in its box's title and the screen reader's list
+ * too. Nothing joins the steps of a wave, which run side by side, nor two
  * runs' boxes: omo reports no run as depending on another (`SupervisorDagRun`), and runs may go on side by side. A
  * wave whose steps have all settled is done: its label starts with a check, and while its run goes on its steps are
  * dimmed, so that the steps still running stand out. The column of the steps no wave names is no wave: it gets no
@@ -1103,7 +1170,17 @@ function layoutGraph(
   // keep that room when any run has a wave, so that the boxes line up.
   const framed = sorted.some(({ waves }) => waves > 0);
   const top = runTop + (framed ? WAVE_INSET + WAVE_LABEL_HEIGHT : 0);
-  const height = top + rows * (stepHeight + ROW_GAP) - ROW_GAP + (framed ? WAVE_INSET : 0) + RUN_INSET;
+  // Each run's edges, planned on the grid of its columns and rows, set how wide the gap below each row is, and so
+  // where each row starts: `rowTops` holds a row's top, and one more past the last row's gap.
+  const cells = sorted.map(({ columns }) => new Map(
+    columns.flatMap((column, x) => column.map((step, i): [string, GridCell] => [step.id, { column: x, row: i }])),
+  ));
+  const plans = sorted.map(({ columns }, r) => planEdges(cells[r], runs[r], {
+    index: r, columnSizes: columns.map((column) => column.length), stepHeight,
+  }));
+  const gaps = rowGaps(rows, plans);
+  const rowTops = gaps.reduce((tops, gap, row) => [...tops, tops[row] + stepHeight + gap], [top]);
+  const height = rowTops[rows] - ROW_GAP + (framed ? WAVE_INSET : 0) + RUN_INSET;
   const nodes: GraphLayout["nodes"] = [];
   const edges: RoutedEdge[] = [];
   const laid: RunLayout[] = [];
@@ -1169,7 +1246,7 @@ function layoutGraph(
         const node: StepNode = {
           id: stepNodeId(r, step.id),
           type: "step",
-          position: { x: inset + left(x), y: top + i * (stepHeight + ROW_GAP) },
+          position: { x: inset + left(x), y: rowTops[i] },
           data: stepData(step, byId, isLive(run) && done[x], outputRoom(lines[r][x][i], stepHeight), now, t),
           width: STEP_WIDTH,
           height: stepHeight,
@@ -1181,8 +1258,8 @@ function layoutGraph(
       }),
     );
     nodes.push(runBox, ...waveNodes, ...stepNodes);
-    edges.push(...routeEdges(steps, run, {
-      index: r, columnSizes: columns.map((column) => column.length), top, height, stepHeight, still,
+    edges.push(...routeEdges(plans[r], steps, {
+      columnSizes: columns.map((column) => column.length), rowBottom: (row) => rowTops[row] + stepHeight, gaps, still,
     }));
     laid.push({ run, name, steps: stepNodes.map((node) => node.data), waves, active });
     origin += width + RUN_GAP;
@@ -1207,7 +1284,7 @@ function layoutGraph(
         type: "subagent",
         position: {
           x: origin + RUN_INSET + Math.floor(i / rows) * (STEP_WIDTH + ROW_GAP),
-          y: top + (i % rows) * (stepHeight + ROW_GAP),
+          y: rowTops[i % rows],
         },
         data,
         width: STEP_WIDTH,
@@ -1226,7 +1303,7 @@ function layoutGraph(
     // waves' row of labels moves every box when the first wave comes or the last goes, and so do a box height that
     // grows or shrinks with the room a box's text needs and a row of labels that grows or shrinks with the lines a
     // label wraps to.
-    key: `${runTop}:${stepHeight}:${sorted
+    key: `${runTop}:${stepHeight}:${gaps.join(",")}:${sorted
       .map(({ columns, waves }) => [waves, ...columns.map((column) => column.map((step) => step.id).join(","))].join("|"))
       .join("/")}:${tasks.map((task) => task.id).join(",")}`,
     nodes,

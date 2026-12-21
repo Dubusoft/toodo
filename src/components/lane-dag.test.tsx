@@ -373,15 +373,20 @@ describe("LaneDag", () => {
       waves: [["scan"], ids("f", 5), ids("e", 11)],
     };
     render(<LaneDag dag={{ at: Date.now(), runs: [fanned] }} />);
-    /** Where the steps named `names` sit in their wave's column: the box column and row of each, from the first's. */
+    /** Where the steps named `names` sit in their wave's column: each one's box column and height below the first. */
     const cells = (names: string[]) => {
       const boxes = names.map((name) => placed(box(name)!));
-      return boxes.map(({ x, y }) => [(x - boxes[0].x) / (256 + 12), (y - boxes[0].y) / (76 + 12)]);
+      return boxes.map(({ x, y }) => [(x - boxes[0].x) / (256 + 12), y - boxes[0].y]);
     };
+    // A row is a box of 76 pixels and a gap of 12 below it, and 12 more for each edge from `scan` into the first five
+    // steps of wave 3 that crosses wave 2 there: three below its first row, and one below each of the next two.
+    const rowTops = [0, 76 + 48, 2 * 76 + 72, 3 * 76 + 96, 4 * 76 + 108];
+    const rowTop = (row: number) => rowTops[row] ?? rowTops[4] + (row - 4) * (76 + 12);
 
-    // Five steps take five rows of one column in the wave's order, and eleven take eleven.
-    expect(cells(ids("f", 5))).toEqual([[0, 0], [0, 1], [0, 2], [0, 3], [0, 4]]);
-    expect(cells(ids("e", 11))).toEqual(ids("e", 11).map((_, row) => [0, row]));
+    // Five steps take five rows of one column in the wave's order, and eleven take eleven, the rows of every column
+    // lined up.
+    expect(cells(ids("f", 5))).toEqual(ids("f", 5).map((_, row) => [0, rowTop(row)]));
+    expect(cells(ids("e", 11))).toEqual(ids("e", 11).map((_, row) => [0, rowTop(row)]));
     // Each wave's frame is one box wide and the room around it, however many steps it has, and each wave starts 96
     // pixels after the one before it ends, room for the edges between them.
     expect(["Wave 1 · 1/1", "Wave 2 · 0/5", "Wave 3 · 0/11"].map((label) => placed(screen.getByText(label)).width)).toEqual([
@@ -494,8 +499,9 @@ describe("LaneDag", () => {
     const crossing = segments.find(({ start, end }) => start.x <= upper.x && end.x >= upper.x + upper.width);
     expect(crossing).toBeDefined();
     expect(crossing?.start.y).toBe(crossing?.end.y);
-    expect(crossing?.start.y).toBeGreaterThan(upper.y + upper.height);
-    expect(crossing?.start.y).toBeLessThan(lower.y);
+    // The gap it crosses in widens to hold it a row's gap from either card, rather than squeeze it between them.
+    expect(crossing!.start.y - (upper.y + upper.height)).toBeGreaterThanOrEqual(12);
+    expect(lower.y - crossing!.start.y).toBeGreaterThanOrEqual(12);
     for (const { start, end } of segments) {
       for (const card of [upper, lower]) {
         const overlaps = Math.min(start.x, end.x) < card.x + card.width && Math.max(start.x, end.x) > card.x
