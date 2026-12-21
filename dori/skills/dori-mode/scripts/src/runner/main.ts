@@ -9,6 +9,7 @@ import { browserWindowCheck } from "./browser-window.ts";
 import { connectLaneSocket, LANE_SOCKET_DIR, laneSocketPath, type LaneSocketLanes, serveLaneSocket } from "./lane-socket.ts";
 import { laneRepoOf, maskStoreSecrets, ruleMatches, secretGranter } from "./secret-grant.ts";
 import { hostCommandRouter, remoteSecretGranter, remoteSecretRunner, remoteToodoReader } from "./remote-secrets.ts";
+import { supervisorGitHubOp } from "./github-op.ts";
 import { ToodoClient } from "../toodo-client.ts";
 import { laneToodoReader, registryTaskOf } from "../toodo-lane-read.ts";
 import { Registry } from "../registry.ts";
@@ -447,6 +448,9 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
     const audit = secretAuditFile(join(ensureRunnerSubdir(runnerDir, RUNNER_PATHS.logs), SECRET_AUDIT_FILE), { now: realClock.now, log });
     // The local runner hands out store secrets itself; a remote one asks the supervisor over the authenticated link.
     let laneSocketLanes: LaneSocketLanes = runnerLanes;
+    // A lane's dori pr and dori git-credential go to the supervisor on both runner modes (github.op over the link): the
+    // supervisor holds the GitHub App access and decides, so the local runner takes the same authorization path.
+    const githubOp = supervisorGitHubOp(() => client);
     if (remote) {
       const linked = client;
       const laneRepo = laneRepoOf(run, (key) => runnerLanes.cwdOf(key));
@@ -479,6 +483,7 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
         }),
         // A lane's Toodo read goes to the supervisor (toodo.read over the link), which holds the token and decides the scope.
         toodoRead: remoteToodoReader({ client: linked }),
+        githubOp,
         audit,
       };
     } else {
@@ -503,6 +508,7 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
           taskOf: async (key) => registryTaskOf(new Registry((await loadConfig()).stateDir))(key),
           log,
         }),
+        githubOp,
         audit,
       };
       // Store values are masked in this runner's output from the start, not only once a lane asked for them.

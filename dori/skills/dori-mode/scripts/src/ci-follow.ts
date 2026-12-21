@@ -50,10 +50,13 @@ import { parseSignal, splitDone } from "./signals.ts";
  * - an open lane PR the supervisor cannot merge for a reason only a person fixes (claimed at its head but no checks, a
  *   required review, a draft; or green and clean while its lane never claimed at that head) for `mergeStallMin`: urgent
  *   MERGE_STALLED once per head. Pending CI is no stall: the claim's own merge wait (done-flow.ts mergeWait) bounds it.
- * - an open lane PR whose follow-up throws (gh auth expired, a non-JSON answer, an unreadable store) CI_FOLLOW_STUCK_POLLS
- *   polls in a row: urgent CI_FOLLOW_STUCK once per head, since nothing above can happen for it until a person fixes that.
+ * - an open lane PR whose follow-up throws (GitHub access failed, a non-JSON answer, an unreadable store)
+ *   CI_FOLLOW_STUCK_POLLS polls in a row: urgent CI_FOLLOW_STUCK once per head, since nothing above can happen for it
+ *   until a person fixes that.
  * Each merge and launch is an operation (operations.ts), keyed by PR and head SHA, so a restart never repeats it. The
  * lanes keep waiting on their own CI; nothing here replaces that wait.
+ * With FlowDeps.github set, the PR reads, the merge and the issue read and close go through GitHub's REST API with the
+ * App's installation tokens; without it they run the gh CLI. Every gate, operation and read-back is the same for both.
  */
 
 export type CiEmit = (id: string, line: string) => void;
@@ -344,10 +347,20 @@ type PrView = {
 const PR_FIELDS = "state,baseRefName,headRefOid,isCrossRepository,isDraft,mergeable,mergeStateStatus,statusCheckRollup,mergeCommit";
 
 const viewPull = async (deps: FlowDeps, pull: Pick<OpenPull, "repo" | "number">, fields = PR_FIELDS): Promise<PrView> => {
+  if (deps.github) {
+    // The App path reads the whole PR; the head's checks only when the caller asked for the rollup.
+    const r = await deps.github.pull(pull.repo, pull.number, { checks: fields.split(",").includes("statusCheckRollup") });
+    if (!r.ok) throw new Error(`GitHub pull read ${pull.repo}#${pull.number}${githubFailure(r)}: ${r.error}`);
+    return r.value;
+  }
   const r = await ghJson<PrView>(deps.run, ["gh", "pr", "view", String(pull.number), "-R", pull.repo, "--json", fields], "object", { timeoutMs: 20_000 });
   if (!r.ok) throw new Error(`gh pr view ${pull.repo}#${pull.number}${r.code ? ` exit ${r.code}` : ""}: ${r.error}`);
   return r.value;
 };
+
+/** The HTTP status of a failed GitHub API call, else its transport code, for an error line. */
+const githubFailure = (r: { readonly code: number; readonly status?: number }): string =>
+  r.status !== undefined ? ` HTTP ${r.status}` : r.code ? ` code ${r.code}` : "";
 
 const CHECK_OK = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);
 
@@ -535,8 +548,9 @@ export class CiFollowUp {
 
   /**
    * Closes the GitHub issue of every planned `close-issue` operation whose PR the last poll saw merged, once a fresh
-   * `gh pr view` confirms it MERGED into `ciMergeBase`: `gh issue close --comment`, read back with `gh issue view`. An
-   * issue already closed is verified without a comment; a PR merged elsewhere leaves the row planned.
+   * read of the PR confirms it MERGED into `ciMergeBase`: closed with a comment, read back by the issue's state (the
+   * App's closeIssue and issueState, else `gh issue close --comment` and `gh issue view`). An issue already closed is
+   * verified without a comment; a PR merged elsewhere leaves the row planned.
    */
   private async closeIssues(merged: readonly MergedPull[], emit: CiEmit): Promise<void> {
     const deps = this.deps;
@@ -550,7 +564,9 @@ export class CiFollowUp {
       if (!issue || !pull || this.settled.has(row.id)) continue;
       try {
         const readBack: ReadBack = async () => {
-          const r = await ghJson<{ state?: string }>(deps.run, ["gh", "issue", "view", String(issue.number), "-R", issue.repo, "--json", "state"], "object", { timeoutMs: 20_000 });
+          const r = deps.github
+            ? await deps.github.issueState(issue.repo, issue.number)
+            : await ghJson<{ state?: string }>(deps.run, ["gh", "issue", "view", String(issue.number), "-R", issue.repo, "--json", "state"], "object", { timeoutMs: 20_000 });
           if (!r.ok) return "unknown";
           const state = r.value.state;
           return state === "CLOSED" ? "done" : state === "OPEN" ? "not-done" : "unknown";
@@ -571,6 +587,10 @@ export class CiFollowUp {
         const sha = view.mergeCommit?.oid ?? "unknown";
         const comment = `Closed by dori: ${pull.repo}#${pull.number} (lane ${row.lane}) is merged into ${base} as ${sha}. ${pull.url}`;
         const done = await perform(this.ops, deps.clock.now, spec, async () => {
+          if (deps.github) {
+            const closed = await deps.github.closeIssue(issue.repo, issue.number, comment);
+            return { ok: closed.ok, detail: closed.ok ? "" : `${githubFailure(closed).trim()} ${closed.error}`.trim() };
+          }
           const r = await deps.run(["gh", "issue", "close", String(issue.number), "-R", issue.repo, "--comment", comment], { timeoutMs: 30_000 });
           return { ok: r.code === 0, detail: r.code === 0 ? "" : (r.err || r.out).trim() };
         }, readBack);
@@ -700,10 +720,26 @@ export class CiFollowUp {
       }
       claimant = claimed;
       // pull.sha is the head the claim recorded (claimGate) and the fresh read saw (mergeGate): GitHub merges no other.
+      let headMoved = false;
       ({ op } = await perform(this.ops, deps.clock.now, spec, async () => {
+        if (deps.github) {
+          const r = await deps.github.mergePull(pull.repo, pull.number, pull.sha);
+          if (r.ok) return { ok: r.value.merged, detail: r.value.merged ? "" : r.value.message };
+          // 409: the head is no longer the claimed SHA. 405 and 422 are GitHub refusing the merge, like a failed gh
+          // merge.
+          headMoved = r.status === 409;
+          return { ok: false, detail: `${githubFailure(r).trim()} ${r.error}`.trim() };
+        }
         const r = await deps.run(["gh", "pr", "merge", String(pull.number), "-R", pull.repo, "--merge", "--match-head-commit", pull.sha], { timeoutMs: 60_000 });
         return { ok: r.code === 0, detail: r.code === 0 ? "" : (r.err || r.out).trim() };
       }, readBack));
+      if (headMoved && op.state === "failed") {
+        // Never retried at this head: the row counts as exhausted, so later polls and a restart only repeat this
+        // line's id.
+        op = { ...op, attempts: Math.max(op.attempts, MERGE_ATTEMPTS) };
+        this.ops.put(op);
+        emit(`ci-merge-failed:${op.id}`, `OPERATION_FAILED ${op.id} merge refused: the head moved past the claimed ${short(pull.sha)}; not retried: ${op.detail}; the lane claims again at its new head ${pull.url}`);
+      }
       if (op.state !== "verified") return;
     }
     const sha = merged?.mergeCommit?.oid ?? (await viewPull(deps, pull, "state,mergeCommit").catch(() => undefined))?.mergeCommit?.oid ?? "unknown";
@@ -769,7 +805,7 @@ export class CiFollowUp {
     seen.count++;
     if (seen.alerted || seen.count < CI_FOLLOW_STUCK_POLLS) return;
     seen.alerted = true;
-    emit(`ci-follow-stuck:${subject}`, `CI_FOLLOW_STUCK ${pull.repo}#${pull.number} lane=${lane.key} head=${short(pull.sha)} follow-up failed ${seen.count} polls in a row: ${why}; the supervisor cannot message, merge or unstick this PR until that is fixed (gh login, GitHub, the state store) ${pull.url}`);
+    emit(`ci-follow-stuck:${subject}`, `CI_FOLLOW_STUCK ${pull.repo}#${pull.number} lane=${lane.key} head=${short(pull.sha)} follow-up failed ${seen.count} polls in a row: ${why}; the supervisor cannot message, merge or unstick this PR until that is fixed (GitHub access failed, the state store) ${pull.url}`);
   }
 
   private async conflict(lane: Lane, pull: OpenPull, emit: CiEmit): Promise<void> {
@@ -828,7 +864,7 @@ export const mergeLaneBrief = (request: MergeLaneRequest, worktree: string): str
     `1. Your worktree ${worktree} is a detached checkout of origin/${pull.branch}. Run git fetch origin, merge origin/${base} into it and resolve every conflict, keeping the intent of both sides. Run the repo's tests.`,
     `2. Push to the PR branch: git push origin HEAD:${pull.branch}. Never force-push, never push to ${base} or main.`,
     "3. Wait for CI yourself with your own monitor; fix failures and push again.",
-    `4. When every check is green (at least one passed; all skipped or neutral is not green) and the PR is mergeable, claim done at the head you pushed: dori claim-done with that head SHA. Do not merge the PR yourself (never gh pr merge): the supervisor has it reviewed at that head and merges it. Push nothing after your claim.`,
+    `4. When every check is green (at least one passed; all skipped or neutral is not green) and the PR is mergeable, claim done at the head you pushed: dori claim-done with that head SHA. Never merge the PR yourself: the supervisor has it reviewed at that head and merges it. Push nothing after your claim.`,
     "5. If a conflict needs a product decision, report a question to the lead instead of guessing.",
     "",
     "## Done",

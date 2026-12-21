@@ -5,6 +5,46 @@ import { SECRET_NAME } from "../secret-name.ts";
 
 export const SECRET_NAMES_ENV = "DORI_SECRET_NAMES";
 
+/**
+ * `1` in a runner's or a lane's environment when the supervisor has GitHub App access (App mode: its `deps.github` is
+ * set). The supervisor sets it for its local runner child; a remote runner learns it from each sealed `secret.value`.
+ * In App mode no lane gets a GitHub token from the secret store: git push over https asks `dori git-credential` for a
+ * short-lived push token instead.
+ */
+export const GITHUB_APP_ENV = "DORI_GITHUB_APP";
+
+/** The variables gh and git read a GitHub token from; App mode keeps every one of them out of a lane. */
+export const GITHUB_TOKEN_NAMES = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"] as const;
+
+/** Whether `name` is one of GITHUB_TOKEN_NAMES, in any case. */
+export const isGitHubTokenName = (name: string): boolean => (GITHUB_TOKEN_NAMES as readonly string[]).includes(name.toUpperCase());
+
+/** Whether `env` says App mode (GITHUB_APP_ENV is `1`). */
+export const githubAppMode = (env: Readonly<Record<string, string | undefined>>): boolean => env[GITHUB_APP_ENV] === "1";
+
+/** `values` without the GitHub token names. */
+export const withoutGitHubTokens = (values: Readonly<Record<string, string>>): Record<string, string> =>
+  Object.fromEntries(Object.entries(values).filter(([name]) => !isGitHubTokenName(name)));
+
+/**
+ * The git configuration a lane gets in App mode, as `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_<n>` / `GIT_CONFIG_VALUE_<n>`
+ * pairs: an empty helper resets every inherited helper for https://github.com (gh's, which read GH_TOKEN), then
+ * `!<cli> git-credential` asks the supervisor for a push token on each use, with the repository path it needs. Scoped
+ * to https://github.com, so other hosts' helpers and SSH remotes are unaffected. `cli` is the lane's `dori`, already
+ * quoted for the shell git runs the helper with.
+ */
+export const laneGitConfigEnv = (cli: string): [string, string][] => {
+  const config: readonly (readonly [string, string])[] = [
+    ["credential.https://github.com.helper", ""],
+    ["credential.https://github.com.helper", `!${cli} git-credential`],
+    ["credential.https://github.com.useHttpPath", "true"],
+  ];
+  return [
+    ["GIT_CONFIG_COUNT", String(config.length)],
+    ...config.flatMap(([key, value], n): [string, string][] => [[`GIT_CONFIG_KEY_${n}`, key], [`GIT_CONFIG_VALUE_${n}`, value]]),
+  ];
+};
+
 export type ExecGrant = {
   readonly values: Readonly<Record<string, string>>;
   readonly revoked: readonly string[];
@@ -46,11 +86,17 @@ const forward = async (source: Readable, target: Writable, patterns: readonly Bu
   }
 };
 
-/** Runs directly in the lane's cwd, with the grant confined to the child's environment. */
+/**
+ * Runs directly in the lane's cwd, with the grant confined to the child's environment. In App mode (GITHUB_APP_ENV in
+ * the lane's environment) the child gets no GitHub token: none from the grant, and none inherited.
+ */
 export const laneSecretExec = async (
-  argv: readonly [string, ...string[]], inherited: Readonly<NodeJS.ProcessEnv>, grant: ExecGrant,
+  argv: readonly [string, ...string[]], inherited: Readonly<NodeJS.ProcessEnv>, given: ExecGrant,
 ): Promise<number> => {
   const env = { ...inherited };
+  const app = githubAppMode(inherited);
+  const grant: ExecGrant = app ? { ...given, values: withoutGitHubTokens(given.values) } : given;
+  if (app) for (const name of Object.keys(env)) if (isGitHubTokenName(name)) delete env[name];
   const masks = new Set(Object.values(grant.values));
   const known = new Set([...(env[SECRET_NAMES_ENV] ?? "").split(",").filter((name) => SECRET_NAME.test(name)), ...grant.revoked, ...Object.keys(grant.values)]);
   for (const name of known) {

@@ -362,7 +362,7 @@ test("footer: every lane is told to use dori report and never a pane; a remote l
   expect(on.brief).not.toContain("w:lead");
   expect(on.brief).not.toContain("[REPORT] cli-lane |");
   // Credentials come only through the broker, through the lane's own dori.
-  expect(on.brief).toContain("Only GH_TOKEN and GITHUB_TOKEN are in the lane environment");
+  expect(on.brief).toContain("no GitHub token is in the lane environment");
   expect(on.brief).toContain("`dori secret names`");
   expect(on.brief).toContain("`dori secret run <op>`");
   // A lane registered by an older dori (no reportVia) is told the same: no footer types into the lead's pane (D4).

@@ -812,6 +812,7 @@ export const supervise = async (
     const hub = runners = new SupervisorRunners({
       deps, home, operations: ops, boot, emit: (id, line) => { enqueueSweep(id, line); }, reports: () => reports, laneMessages: laneMessageStore,
       settleWait: (label, waitId) => { waits.settleRemote(label, waitId, enqueueWait); }, systemPost, spawnRunner, signal: AbortSignal.any([signal, stop.signal]),
+      ...(deps.githubTokens ? { githubTokens: deps.githubTokens } : {}),
     });
     await hub.tryOpen((name, work) => probe.step(name, work));
     const routeLaneReports = laneReportsPass({

@@ -45,9 +45,20 @@ test("the lane skill holds the private reporting contract and none of the public
   for (const old of ["may reach the owner as your report", "plain chat message", "rejects `reply`", "answer: <answer>", "reply --text"]) expect(text).not.toContain(old);
 });
 
-/** The footer without the no-change lines of a `pr` lane, the remote-effect rule, the input-text rule, the task-name rule and the summary rule, which the frozen legacy footer predates, without the owner-decision rule (reworded since, so both sides drop it), and with its first-progress wording turned back into the frozen one. */
+/** The wording the footer changed when lanes stopped using gh, turned back into the frozen footer's gh wording. */
+const frozenGhWording = (text: string): string => text
+  .replace("(no monitor, wait, sleep or polling loop on it)", "(no monitor, wait, sleep, polling loop or `gh pr checks --watch` on it)")
+  .replace(/- In GitHub App mode no GitHub token is in the lane environment: [^\n]*? Use every secret only through/, "- Only GH_TOKEN and GITHUB_TOKEN are in the lane environment. Use every other secret only through")
+  .replace("transcript. Production deploys", "transcript. GitHub access uses GH_TOKEN directly: gh and git push https://... read it. Production deploys")
+  .replace(/backup; ~\/\.npmrc \(in GitHub App mode[^)]*\)[^;]*; /, "backup; gh's hosts.yml login and ~/.npmrc (GitHub and registry tokens arrive in the lane environment at launch); ");
+
+/**
+ * The footer without the no-change lines of a `pr` lane, the remote-effect rule, the input-text rule, the task-name rule
+ * and the summary rule, which the frozen legacy footer predates, without the owner-decision rule (reworded since, so
+ * both sides drop it), and with its first-progress and gh wording turned back into the frozen one.
+ */
 const DECISION_RULE_START = "- Owner decisions go only through the dori report question";
-const withoutNoChange = (text: string): string => text.split("\n").filter((l) => !l.includes("Open the PR only when there is a change to ship.") && !l.startsWith("- The PR rules above apply only when the work changes the repo") && !l.startsWith("- Remote effects outlive your session only as receipts") && l !== INPUT_TEXT_RULE && l !== TASK_NAME_RULE && l !== `  ${SUMMARY_RULE.slice(2)}` && !l.startsWith(DECISION_RULE_START)).join("\n").replace("as soon as you have read your task and set the goal", "as soon as the brief is read and the goal set");
+const withoutNoChange = (text: string): string => text.split("\n").filter((l) => !l.includes("Open the PR only when there is a change to ship.") && !l.startsWith("- The PR rules above apply only when the work changes the repo") && !l.startsWith("- Remote effects outlive your session only as receipts") && l !== INPUT_TEXT_RULE && l !== TASK_NAME_RULE && l !== `  ${SUMMARY_RULE.slice(2)}` && !l.startsWith(DECISION_RULE_START)).join("\n").replace("as soon as you have read your task and set the goal", "as soon as the brief is read and the goal set").replace(/^[^]*$/, frozenGhWording);
 
 test("a legacy lane's footer is byte for byte the footer before the lane skill, for every variant and option", () => {
   const options: [string?, string[]?, string?, RepoFacts[]?, { here?: boolean; machines: string[] }?][] = [

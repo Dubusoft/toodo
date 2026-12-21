@@ -23,9 +23,10 @@ import { connectUnix } from "./runner/unix-transport.ts";
 import { StoreError } from "./store.ts";
 import { convertJsonState } from "./store-convert.ts";
 
-// The lane-mode gate runs before anything else (help, setup, runner *, loadConfig): inside a lane dori takes only
-// report, claim-done, report ack, lane status, heavy and secret env, all over the runner's lane socket, and opens no registry,
-// store, journal, inbox or state-dir file.
+// The lane-mode gate runs before anything else (help, setup, runner *, loadConfig): inside a lane dori takes only the
+// lane commands (runner/lane-cli.ts LANE_CLI_COMMANDS: report, claim-done, lane status, heavy, secret, host, toodo, pr
+// and git-credential), all over the runner's lane socket, and opens no registry, store, journal, inbox or state-dir
+// file.
 {
   if (resolveLaneContext(process.env) !== undefined) {
     process.exit(await laneCliMain(process.argv.slice(2), {

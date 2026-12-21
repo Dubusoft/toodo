@@ -356,6 +356,11 @@ if [ "$review" = 1 ]; then
   opts+=(--unsetenv GH_TOKEN --unsetenv GITHUB_TOKEN --unsetenv GH_ENTERPRISE_TOKEN --unsetenv GITHUB_ENTERPRISE_TOKEN)
   opts+=(--unsetenv SSH_AUTH_SOCK)
 fi
+# App mode (DORI_GITHUB_APP=1: the supervisor has GitHub App access): no lane carries a GitHub token, from the launch or
+# inherited; git push over https gets a short-lived one from dori git-credential, which the launch line configures.
+if [ "${DORI_GITHUB_APP:-}" = 1 ] && [ "$review" = 0 ]; then
+  opts+=(--unsetenv GH_TOKEN --unsetenv GITHUB_TOKEN --unsetenv GH_ENTERPRISE_TOKEN --unsetenv GITHUB_ENTERPRISE_TOKEN)
+fi
 
 # The real BrowserSkill home (daemon.json and its daemon.sock), read-only: a lane drives bsk directly. A unix socket
 # connect needs no write mount; a lane cannot rewrite daemon.json or bsk's state.

@@ -417,7 +417,7 @@ export class LeadLifecycle {
     const head = [
       `Dori mode. Before your first reply, read ${LEAD_SKILL} in full with the Read tool, not a printed eval output (eval output clamps long lines): when Read stops before the file's last line, read on with offset until you reach it (open a reference file only when it points you to one), ${memory}. SKILL.md's last line names a dori confirm command: run it once you have read the whole file; dori send and dori launch are refused until you do. Order: dori inbox take (it acks the owner messages it prints), read both files, then reply.`,
       "Supervised mode: do not start inbound pollers or sweeps.",
-      "Never run a foreground wait, watch, sleep or polling loop (gh pr checks --watch, gh run watch, sleep): register every follow-up with dori wait and end the turn, so owner messages reach you.",
+      "Never run a foreground wait, watch, sleep or polling loop (a CI or PR watch, sleep): register every follow-up with dori wait and end the turn, so owner messages reach you.",
     ];
     const replyFirst = "Owner messages come first: dori inbox take acknowledges them in the Toodo chat; read the two files above before your first reply, then reply with dori send before investigating or working.";
     const voice = "Follow the owner's instructions in human.md from your first reply on, and keep its speech rules, such as the honorific level, in every message: matching the owner's tone never lowers the honorific level (no casual speech when the polite form is the rule; with no rule recorded, use the polite form).";

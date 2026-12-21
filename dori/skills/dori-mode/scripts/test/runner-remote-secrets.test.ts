@@ -156,6 +156,24 @@ describe("remote runner secrets over the link", () => {
     expect([...logs, ...run.logs].join("\n")).not.toContain(VALUE);
   });
 
+  test("a grant saying githubApp loses every GitHub token name and records App mode; one without it clears App mode", async () => {
+    const { sup, run } = await connected();
+    let app = true;
+    sup.onSecret = (frame, session, reply) => {
+      const values = { API_TOKEN: VALUE, GH_TOKEN: "gh-1", GITHUB_TOKEN: "gh-2", GH_ENTERPRISE_TOKEN: "gh-3" };
+      reply("secret.value", { rid: frame.body.rid, ok: true, sealed: sealFor(session as Session, frame, JSON.stringify({ values, ...(app ? { githubApp: true } : {}) })) });
+    };
+    const masked: string[] = [];
+    const env: Record<string, string | undefined> = {};
+    const grant = remoteSecretGranter({ client: run.client, laneRepo: async () => undefined, log: () => {}, onGranted: (v) => { masked.push(...v); }, env });
+    expect(await drive(sup, grant("lane-a"))).toEqual({ ok: true, values: { API_TOKEN: VALUE } });
+    expect(masked).toEqual([VALUE]);
+    expect(env).toEqual({ DORI_GITHUB_APP: "1" });
+    app = false;
+    expect(await drive(sup, grant("lane-a"))).toEqual({ ok: true, values: { API_TOKEN: VALUE, GH_TOKEN: "gh-1", GITHUB_TOKEN: "gh-2", GH_ENTERPRISE_TOKEN: "gh-3" } });
+    expect(env).toEqual({});
+  });
+
   test("a refusal passes through with its code and detail, logged without values", async () => {
     const { sup, run } = await connected();
     sup.onSecret = (frame, _s, reply) => {

@@ -16,7 +16,7 @@ import {
   LANE_CONVERSATION_TOOL_STATUS_FEATURE, LANE_CONVERSATION_TOOL_TITLE_FEATURE, LANE_CONVERSATION_TOOL_PROGRESS_FEATURE,
   LANE_CONVERSATION_ENTRY_TIME_FEATURE, LANE_CONVERSATION_THINKING_TIME_FEATURE, LANE_CONVERSATION_STATUS_FEATURE,
   LANE_CONVERSATION_LIVE_THOUGHT_FEATURE, LANE_CONVERSATION_OLDER_FEATURE,
-  LANE_ACTIVITY_FEATURE, LANE_DIR_FEATURE, LANE_PROMPT_ANSWER_FEATURE,
+  GITHUB_OP_FEATURE, LANE_ACTIVITY_FEATURE, LANE_DIR_FEATURE, LANE_PROMPT_ANSWER_FEATURE,
   MAX_FRAME_BYTES, ProtocolError, supervisorCommand, supervisorControl,
   type AnyRunnerEvent, type AnySupervisorCommand, type ClosedLaneBody, type CommandResults, type Frame, type FrameHead, type InventoryLane, type JsonValue, type LaneStatus,
   type QueryBodies, type QueryType, type RejectCode, type RunnerControl, type RunnerEventBodies, type SupervisorCommandBodies,
@@ -159,6 +159,16 @@ export type SecretReplyContext = {
   reply<T extends "secret.value" | "secret.run.result" | "toodo.read.result">(type: T, body: SupervisorControlBodies[T]): void;
 };
 
+/** What `HubHooks.onGitHubOp` gets to answer a `github.op` on the connection it came in on. */
+export type GitHubOpReplyContext = {
+  /** The connection's auth session (to open the request and seal the answer), undefined on an unauthenticated link. */
+  readonly session: Session | undefined;
+  /** The envelope head of the answer (runner, gen, epoch); with type and rid it is the sealed answer's aad. */
+  readonly head: FrameHead;
+  /** Sends `github.op.result` on that connection (MAC'd like every frame); nothing when it closed. Seals nothing. */
+  reply(body: SupervisorControlBodies["github.op.result"]): void;
+};
+
 export type HubHooks = {
   /** An admitted hello (the runner's label and its hello body). */
   readonly onHello?: (label: string, body: RunnerControl<"hello">["body"]) => void;
@@ -175,6 +185,12 @@ export type HubHooks = {
    * `ok:false RUNNER_SECRET_UNSUPPORTED`.
    */
   readonly onSecret?: (label: string, frame: SecretFrame, ctx: SecretReplyContext) => void;
+  /**
+   * Every admitted, MAC-checked `github.op` (a lane's `dori pr` or `dori git-credential`, lane-pr.ts). Never journaled,
+   * its body never logged. Only when set does `hello.ok` say `githubOps` to a runner announcing GITHUB_OP_FEATURE;
+   * absent, a `github.op` is answered `ok:false RUNNER_GITHUB_OP_UNSUPPORTED`.
+   */
+  readonly onGitHubOp?: (label: string, frame: RunnerControl<"github.op">, ctx: GitHubOpReplyContext) => void;
   /** Every admitted `lanes.closed`: the label's closed lanes. Absent, or when it throws, the answer is `ok:false`. */
   readonly onClosedLanes?: (label: string) => Promise<readonly ClosedLaneBody[]>;
   /** The label's admitted connection closed (not called for a connection a newer one replaced). */
@@ -342,7 +358,9 @@ export const acceptRunners = (hub: RunnerHub, listeners: Listener | readonly Lis
       const live = current.get(hello.body.label);
       const outcome = hub.hello(hello, live?.transport.open ? live.gen : undefined);
       cancelDeadline();
-      reply(outcome.reply);
+      reply(outcome.ok && hooks.onGitHubOp && hello.body.features?.includes(GITHUB_OP_FEATURE)
+        ? { ...outcome.reply, body: { ...outcome.reply.body, githubOps: true } }
+        : outcome.reply);
       if (!outcome.ok) {
         hooks.log(`${outcome.reply.body.code} runner=${hello.body.label} ${outcome.reply.body.detail}`);
         phase = "done";
@@ -480,6 +498,16 @@ export const acceptRunners = (hub: RunnerHub, listeners: Listener | readonly Lis
           };
           if (hooks.onSecret) hooks.onSecret(label, secret, ctx);
           else ctx.reply(answer, { rid: secret.body.rid, ok: false, code: "RUNNER_SECRET_UNSUPPORTED", detail: "this supervisor does not serve secrets" });
+          return;
+        }
+        if (frame.type === "github.op") {
+          const op = frame as RunnerControl<"github.op">;
+          const ctx: GitHubOpReplyContext = {
+            session, head: head(label, frame.gen),
+            reply: (body) => { reply(supervisorControl(ctx.head, "github.op.result", body) as Frame); },
+          };
+          if (hooks.onGitHubOp) hooks.onGitHubOp(label, op, ctx);
+          else ctx.reply({ rid: op.body.rid, ok: false, code: "RUNNER_GITHUB_OP_UNSUPPORTED", detail: "this supervisor does not serve GitHub operations" });
           return;
         }
         if (frame.type === "lanes.closed") {
