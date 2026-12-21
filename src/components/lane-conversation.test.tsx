@@ -727,7 +727,7 @@ describe("LaneConversation", () => {
     expect(within(conversation).getByText("grep").closest("summary")).toHaveTextContent(`${t.tool} grep ${t.toolDone}`);
   });
 
-  it("shows consecutive calls of one tool as one row that counts them, and a thought ends the row", async () => {
+  it("shows consecutive calls of one tool as rows of their own, with a thought between them in its place", async () => {
     const read = (id: string, file: string): LaneConversationEntry => ({
       kind: "tool",
       id,
@@ -735,7 +735,7 @@ describe("LaneConversation", () => {
       title: `src/components/${file}`,
       output: `The contents of ${file}`,
     });
-    // How long the agent thought ends the run of reads: it shows in its place, and the calls around it do not group.
+    // How long the agent thought shows in its place between the calls.
     const glanced: LaneConversationEntry = { kind: "thinking", id: "h1", ms: 20 };
     serve(
       windowOf(
@@ -750,28 +750,22 @@ describe("LaneConversation", () => {
     );
     renderConversation();
     const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
-    const group = await within(conversation).findByRole("button", { name: new RegExp(t.toolCalls(2)) });
-    // One folded row for the two reads before the thought, with the newest one's title.
-    expect(group).toHaveAttribute("aria-expanded", "false");
-    expect(group).toHaveTextContent(`${t.tool} read ${t.toolCalls(2)} src/components/lane-dag.tsx ${t.toolDone}`);
-    expect(within(conversation).queryByText("src/components/lane-view.tsx")).toBeNull();
-    // The thought shows at the top level, then the read after it is a row of its own, then the grep call.
+    await within(conversation).findByText("src/components/lane-view.tsx");
+    // Each of the two reads before the thought is a row of its own, with its own title.
+    expect(within(conversation).queryByRole("button", { name: /\d+ calls/ })).toBeNull();
+    for (const file of ["lane-view.tsx", "lane-dag.tsx"]) {
+      expect(
+        within(conversation).getByText(`src/components/${file}`).closest("summary"),
+      ).toHaveTextContent(`${t.tool} read src/components/${file} ${t.toolDone}`);
+    }
+    // The thought shows in its place, then the read after it is a row of its own, then the grep call.
     expect(within(conversation).getByText(t.thought("20ms"))).toBeVisible();
-    expect(within(conversation).getAllByText("read")).toHaveLength(2);
+    expect(within(conversation).getAllByText("read")).toHaveLength(3);
     expect(
       within(conversation).getByText("src/components/lane-conversation.tsx").closest("summary"),
     ).toHaveTextContent(`${t.tool} read src/components/lane-conversation.tsx ${t.toolDone}`);
     expect(within(conversation).getByText("grep").closest("summary")).toHaveTextContent(`${t.tool} grep ${t.toolDone}`);
-    expect(conversation).toHaveTextContent(/lane-dag\.tsx.*Thought: 20ms.*lane-conversation\.tsx.*grep/);
-
-    fireEvent.click(group);
-    expect(group).toHaveAttribute("aria-expanded", "true");
-    const calls = document.getElementById(group.getAttribute("aria-controls")!)!;
-    expect(within(calls).getAllByText("read")).toHaveLength(2);
-    expect(calls).toHaveTextContent(/lane-view\.tsx.*lane-dag\.tsx/);
-    expect(within(calls).getByText("src/components/lane-view.tsx").closest("summary")).toHaveTextContent(
-      `${t.tool} read src/components/lane-view.tsx ${t.toolDone}`,
-    );
+    expect(conversation).toHaveTextContent(/lane-view\.tsx.*lane-dag\.tsx.*Thought: 20ms.*lane-conversation\.tsx.*grep/);
   });
 
   it("shows each call of the eval tool as its own row, as every call has its own title", async () => {
@@ -786,10 +780,12 @@ describe("LaneConversation", () => {
     renderConversation();
     const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
     await within(conversation).findByText("step 1");
-    expect(within(conversation).queryByRole("button", { name: new RegExp(t.toolCalls(3)) })).toBeNull();
-    expect(within(conversation).queryByRole("button", { name: new RegExp(t.toolCalls(2)) })).toBeNull();
+    expect(within(conversation).queryByRole("button", { name: /\d+ calls/ })).toBeNull();
     for (const title of ["step 1", "step 2", "step 3"]) {
       expect(within(conversation).getAllByText(title)).toHaveLength(1);
+      expect(within(conversation).getByText(title).closest("summary")).toHaveTextContent(
+        `${t.tool} eval ${title} ${t.toolDone}`,
+      );
     }
     expect(conversation).toHaveTextContent(/step 1.*step 2.*step 3/);
   });
@@ -806,14 +802,13 @@ describe("LaneConversation", () => {
     for (const seconds of ["1.0s", "2.0s", "3.0s"]) {
       expect(within(conversation).getByText(t.thought(seconds))).toBeVisible();
     }
-    // No call groups, as none has a neighbor of its own tool: each is a row with its thought before it.
-    expect(within(conversation).queryByRole("button", { name: new RegExp(t.toolCalls(2)) })).toBeNull();
+    // Each call is a row with its thought before it.
     expect(conversation).toHaveTextContent(
       /Thought: 1\.0s.*step 1.*Thought: 2\.0s.*step 2.*Thought: 3\.0s.*step 3/,
     );
   });
 
-  it("keeps a failed call of a folded group in view, and counts the calls that failed on the group's row", async () => {
+  it("shows consecutive calls of one tool as rows of their own, and tints the one that failed", async () => {
     const edits: LaneConversationEntry[] = [
       { kind: "tool", id: "t13", name: "edit", title: "src/a.ts", output: "Edited." },
       { kind: "tool", id: "t14", name: "edit", title: "src/b.ts", output: "No match for the text to replace.", failed: true },
@@ -822,16 +817,17 @@ describe("LaneConversation", () => {
     serve(windowOf(brief, plan, ...edits));
     renderConversation();
     const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
-    const group = await within(conversation).findByRole("button", { name: new RegExp(t.toolCalls(3)) });
-    expect(group).toHaveAttribute("aria-expanded", "false");
-    expect(group).toHaveTextContent(`${t.tool} edit ${t.toolCalls(3)} src/c.ts ${t.toolCallsFailed(1)}`);
-    expect(group).toHaveClass("bg-destructive/10");
-
-    // Folded, the group still shows its failed call, and none of the others.
+    await within(conversation).findByText("src/a.ts");
+    expect(within(conversation).queryByRole("button", { name: /\d+ calls/ })).toBeNull();
+    expect(within(conversation).getAllByText("edit")).toHaveLength(3);
+    for (const file of ["src/a.ts", "src/c.ts"]) {
+      const row = within(conversation).getByText(file).closest("summary")!;
+      expect(row).toHaveTextContent(`${t.tool} edit ${file} ${t.toolDone}`);
+      expect(row).not.toHaveClass("bg-destructive/10");
+    }
     const failed = within(conversation).getByText("src/b.ts").closest("summary")!;
     expect(failed).toHaveTextContent(`${t.tool} edit src/b.ts ${t.toolFailed}`);
-    expect(within(conversation).getAllByText("edit")).toHaveLength(2);
-    expect(within(conversation).queryByText("src/a.ts")).toBeNull();
+    expect(failed).toHaveClass("bg-destructive/10");
     const output = within(failed.closest("details")!).getByText("No match for the text to replace.");
     fireEvent.click(failed);
     expect(output).toBeVisible();
