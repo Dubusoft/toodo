@@ -1,10 +1,11 @@
 /**
  * The live-update endpoint of the mobile app, a Cloudflare Worker routed at `app.toodo.dev/mobile-updates/*`.
  *
- * The app's `@capgo/capacitor-updater` plugin POSTs its state to `/mobile-updates/check`. The Release job writes
- * each channel's newest bundle under `dist/mobile-updates/<channel>/` (served by the `ASSETS` binding) together with
- * a `manifest.json`; this Worker only compares the plugin's state with that manifest and answers with the plugin's
- * update shape. Requests for the bundle files themselves never reach the code: the assets binding serves them.
+ * The app's `@capgo/capacitor-updater` plugin POSTs its state to `/mobile-updates/check`. The Mobile bundle workflow
+ * writes each channel's newest bundle under `dist/mobile-updates/<channel>/` (served by the `ASSETS` binding)
+ * together with a `manifest.json`; this Worker only compares the plugin's state with that manifest and answers with
+ * the plugin's update shape. Requests for the bundle files themselves never reach the code: the assets binding
+ * serves them.
  */
 
 /** The only app the endpoint serves. */

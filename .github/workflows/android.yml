@@ -8,6 +8,11 @@ name: Android
 # Console). A push to dev no longer builds or uploads: each dev merge used to upload an AAB and hit Play's "Daily
 # save quota exceeded", so the mobile apps are released only from main. The signed AAB is always kept as a workflow
 # artifact. Nothing here reaches production.
+# Store releases still come from main. The one exception is a manual dispatch from dev with channel dev: it builds the
+# test app that takes the dev live-update channel's bundles (scripts/mobile-bundle.mjs) and uploads it to the internal
+# testing track only. Such a build carries the versionName "<version>-dev" and must never be promoted to production.
+# A later upload from main to the internal track replaces the test app for testers until the dev-channel build is
+# dispatched again.
 on:
   push:
     branches:
@@ -36,6 +41,16 @@ on:
       - "package-lock.json"
       - ".github/workflows/android.yml"
   workflow_dispatch:
+    inputs:
+      channel:
+        description: >-
+          Live-update channel of the app. dev builds the test app that takes the dev channel's live updates
+          (run it from dev; internal testing only, never promote it to production).
+        type: choice
+        options:
+          - production
+          - dev
+        default: production
 
 permissions:
   contents: read
@@ -48,8 +63,17 @@ jobs:
   build:
     name: Build and upload the AAB
     runs-on: ubuntu-latest
+    env:
+      CHANNEL: ${{ inputs.channel || 'production' }}
     steps:
       - uses: actions/checkout@v4
+
+      # The dev channel's bundles are built from dev, so its native build must come from dev too.
+      - name: Require dev for the dev channel
+        if: env.CHANNEL == 'dev' && github.ref != 'refs/heads/dev'
+        run: |
+          echo "::error::The dev channel app must be built from the dev branch, not $GITHUB_REF."
+          exit 1
 
       - uses: actions/setup-node@v4
         with:
@@ -67,6 +91,14 @@ jobs:
       # build:shell typechecks, then builds dist-web for the shell (VITE_TOODO_RELAY defaults to wss://relay.toodo.dev).
       - name: Build the web app for the shell
         run: npm --prefix mobile run build:web
+
+      # The dev app asks the Worker for the dev channel. The checkout is discarded, so the repository file is untouched.
+      - name: Select the dev live-update channel
+        if: env.CHANNEL == 'dev'
+        working-directory: mobile
+        run: |
+          jq '.plugins.CapacitorUpdater.defaultChannel = "dev"' capacitor.config.json > "$RUNNER_TEMP/capacitor.config.json"
+          mv "$RUNNER_TEMP/capacitor.config.json" capacitor.config.json
 
       - run: npx cap sync android
         working-directory: mobile
@@ -120,6 +152,7 @@ jobs:
           TOODO_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
           TOODO_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
           TOODO_ANDROID_VERSION_CODE: ${{ steps.version.outputs.code }}
+          TOODO_UPDATE_CHANNEL: ${{ env.CHANNEL }}
         run: ./gradlew bundleRelease
 
       - name: Verify the AAB is signed
@@ -130,7 +163,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: toodo-android-aab-${{ steps.version.outputs.code }}
+          name: toodo-android-aab-${{ steps.version.outputs.code }}-${{ env.CHANNEL }}
           path: mobile/android/app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
 

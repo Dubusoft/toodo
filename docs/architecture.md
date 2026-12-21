@@ -589,7 +589,11 @@ always the bundled build, which the live-update plugin `@capgo/capacitor-updater
 the background from Toodo's own endpoint (`https://app.toodo.dev/mobile-updates/check`, never
 Capgo's cloud; see `app/README.md`). The web app calls `platform.appReady()`
 (`CapacitorUpdater.notifyAppReady()`) once its UI has rendered; a new bundle that does not
-within `appReadyTimeout` is rolled back to the previous one and marked failed. In `mobile/`,
+within `appReadyTimeout` is rolled back to the previous one and marked failed. The store builds use the
+`production` channel, published from main. The test app (the Android workflow dispatched from dev with
+channel `dev`, `versionName` with a `-dev` suffix, Google Play internal testing only) uses the `dev` channel,
+published on every merge to dev. A store app never matches a dev bundle: both the channel and the native
+version differ. In `mobile/`,
 `npm run build:web+sync` runs `build:shell` and
 `cap sync`; `npx cap open ios` and `npx cap open android` open Xcode and Android Studio.
 The Android app is the App Link handler of `https://app.toodo.dev` and `https://dev.toodo.dev`
