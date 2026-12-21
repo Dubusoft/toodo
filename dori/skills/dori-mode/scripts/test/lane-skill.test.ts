@@ -34,7 +34,9 @@ test("the lane skill names no lane CLI path, lane key or footer section, and sta
 
 test("the lane skill holds the private reporting contract and none of the public-posting text", () => {
   const text = laneSkillText();
-  for (const kind of REPORT_KINDS) expect(text).toMatch(new RegExp(`<dori> report <key> (<[a-z|]*\\b${kind}\\b[a-z|]*>|${kind} )`));
+  for (const kind of REPORT_KINDS.filter((k) => k !== "question")) expect(text).toMatch(new RegExp(`<dori> report <key> (<[a-z|]*\\b${kind}\\b[a-z|]*>|${kind} )`));
+  expect(text).not.toMatch(/report (<key> )?question/);
+  expect(text).toContain("ask_user_question");
   expect(text).toContain("<dori> report <key> reply --to <id> --token <token> --text");
   expect(text).toContain("<dori> report <key> blocked --to <id> --token <token> --text");
   expect(text).toContain("<dori> report <key> done --text");
@@ -47,6 +49,9 @@ test("the lane skill holds the private reporting contract and none of the public
 
 /** The wording the footer changed when lanes stopped using gh, turned back into the frozen footer's gh wording. */
 const frozenGhWording = (text: string): string => text
+  .replace(/^[^]*$/, (all) => all.replace("ask the owner with ask_user_question to check the Chrome sign-in", `send \`${/`(\S+) heavy <label>/.exec(all)?.[1]} report <key> question\` asking the owner to check the Chrome sign-in`))
+  .replace("<milestone|progress|request|blocked>", "<milestone|progress|question|request|blocked>")
+  .replace("; request (owner input, see the owner-input rule above)", "; question (with --option choices, see the owner-decision rule above), request (owner input, see the owner-input rule above)")
   .replace("(no monitor, wait, sleep or polling loop on it)", "(no monitor, wait, sleep, polling loop or `gh pr checks --watch` on it)")
   .replace(/- In GitHub App mode no GitHub token is in the lane environment: [^\n]*? Use every secret only through/, "- Only GH_TOKEN and GITHUB_TOKEN are in the lane environment. Use every other secret only through")
   .replace("transcript. Production deploys", "transcript. GitHub access uses GH_TOKEN directly: gh and git push https://... read it. Production deploys")
@@ -57,7 +62,7 @@ const frozenGhWording = (text: string): string => text
  * and the summary rule, which the frozen legacy footer predates, without the owner-decision rule (reworded since, so
  * both sides drop it), and with its first-progress and gh wording turned back into the frozen one.
  */
-const DECISION_RULE_START = /^- Owner decisions go (?:only )?through the dori report question/;
+const DECISION_RULE_START = /^- Owner decisions go (?:only )?through (?:the dori report question|omo's question tool)/;
 const withoutNoChange = (text: string): string => text.split("\n").filter((l) => !l.includes("Open the PR only when there is a change to ship.") && !l.startsWith("- The PR rules above apply only when the work changes the repo") && !l.startsWith("- Remote effects outlive your session only as receipts") && l !== INPUT_TEXT_RULE && l !== TASK_NAME_RULE && l !== `  ${SUMMARY_RULE.slice(2)}` && !DECISION_RULE_START.test(l)).join("\n").replace("as soon as you have read your task and set the goal", "as soon as the brief is read and the goal set").replace(/^[^]*$/, frozenGhWording);
 
 test("a legacy lane's footer is byte for byte the footer before the lane skill, for every variant and option", () => {

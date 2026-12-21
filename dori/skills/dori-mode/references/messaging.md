@@ -81,12 +81,12 @@ lane cannot take it directly, or the lead opened the form, the lead receives `OW
 
 An answer goes straight to the lane only when all of these hold, checked when the message comes in and again right before the runner types it:
 
-- the decision was opened by that lane's own `dori report <key> question` (`source: "lane"`). A decision the lead opened with `dori decision open`, `--lane` or not, always goes to the lead; no flag delegates one. A `[요청]` request (a code, a value or a file) always goes to the lead;
+- the decision was opened by that lane's own question tool question (`ask_user_question`, `source: "lane"`). A decision the lead opened with `dori decision open`, `--lane` or not, always goes to the lead; no flag delegates one. A `[요청]` request (a code, a value or a file) always goes to the lead;
 - the decision is open: not closed, not cancelled;
 - the lane it names is still registered and not closed, on the same runner and the same session generation it had when it asked. A lane relaunched, replaced or moved to another machine since then is a different target;
 - the answer has the exact form below and picks one option in range.
 
-What the lane gets is the owner's choice (or answer in their own words) for that question and nothing more. It acts on it within its brief; a choice that would change its scope, its Done line or another lane's work is still raised with `dori report <key> question` or `blocked`, not assumed.
+What the lane gets is the owner's choice (or answer in their own words) for that question and nothing more. It acts on it within its brief; a choice that would change its scope, its Done line or another lane's work is still raised with the question tool `ask_user_question` or `blocked`, not assumed.
 
 ### Answer form
 

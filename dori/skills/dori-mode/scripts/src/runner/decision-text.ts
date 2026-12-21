@@ -39,7 +39,7 @@ const DECISION_CONTEXT_MAX = 500;
 export const INTERVIEW_TEXT_HEAD = "INTERVIEW v1";
 /**
  * The `DOC:` a question carries when the runner read it from the lane's omo question tool (`ask_user_question`) over
- * the omo socket rather than from `dori report question`. The owner's card shows it as the question's source, and the
+ * the omo socket rather than from a lane's `dori report`. The owner's card shows it as the question's source, and the
  * answer to such a decision is sent while the lane still shows that question: omo settles an open question with the
  * text steered into the session, which is how the answer reaches the waiting tool call.
  */
