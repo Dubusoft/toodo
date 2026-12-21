@@ -52,9 +52,6 @@ export const chat = {
   choiceChange: "{from} → {to}",
   form: {
     answered: (count: number, total: number) => `${count} of ${total} answered`,
-    submitted: "Submitted",
-    closed: "Closed",
-    open: "Open",
     questions: "Questions",
     /** An item's name in the form's tabs and review, by its place in the form rather than the id the agent gave it. */
     itemLabel: (position: number) => `Q${position}`,

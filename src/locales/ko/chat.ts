@@ -45,9 +45,6 @@ export const chat: Partial<Messages["chat"]> = {
   choiceChange: "{from} → {to}",
   form: {
     answered: (count, total) => `${total}개 중 ${count}개 답변`,
-    submitted: "제출함",
-    closed: "닫힘",
-    open: "열기",
     questions: "질문",
     itemLabel: (position) => `Q${position}`,
     review: "검토",

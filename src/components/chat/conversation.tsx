@@ -451,6 +451,8 @@ export function Conversation({
               <Messages
                 agent={agent}
                 messages={messages}
+                place={place}
+                open={open}
                 reply={reply}
                 growReply={growReply}
                 highlighted={highlighted}
