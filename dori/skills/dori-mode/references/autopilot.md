@@ -42,7 +42,8 @@ A marked task states how it runs through task refs, which toodo stores without i
 The task's repo is always its workspace's `repository`, when that free text names a GitHub repository (`owner/name`, or a github.com URL or remote); anything else there (empty, `slack:<channel>`, a path) means no repo. A task with no repo at all runs repo-less:
 
 - It makes no branch, commit or PR (`repo` and `branch` are null). Its brief says so and asks for the result, criterion by criterion, in `DORI_LANE_OUT/report.md`; its launch requires a report (the runner refuses a done claim without report files).
-- Its Done is `file "<research>/<laneKey>/report.md"`: the lead-host path where the claim installs that file (`lane-files.ts` `laneReportFile`, next to the state dir). Done checks of local and remote lanes both run on the lead host, so the signal is live once the claim is collected.
+- Its Done is `file "<research>/<laneKey>/report.md"`. Both local and remote checks run on the lead host and resolve the installed name from the receipt (`lane-files.ts` `laneReportFile`).
+- Collection merges `DORI_LANE_OUT` into the existing lane directory. Identical files stay in place. A conflicting lead file or edited output stays put; the lane copy gets `.lane` before its extension, then `.lane-2`, etc. (`LANE_REPORT_RENAMED`). A blocked directory gets a sibling directory by the same rule. Later revisions replace or remove only unchanged files Dori installed. The receipt lists the lane paths, installed paths and hashes; unrelated lead files neither affect verification nor become review attachments.
 - It is placed like any launch with no repo: its `machine:` ref, else its workspace's machine when that machine's runner is connected and declares the workspace's repository, else `placement.defaultMachine`, then the fallbacks. A local lane works in `<worktree root>/<laneKey>`.
 - When it closes, the supervisor completes its task with the report as evidence (see Ledger).
 
