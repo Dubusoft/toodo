@@ -20,7 +20,7 @@ import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button, IconButton } from "@/components/button";
 import type { MessageJump } from "@/components/chat/conversation";
-import { LaneConversation } from "@/components/lane-conversation";
+import { LaneConversation, useLaneSends } from "@/components/lane-conversation";
 import type { TerminalEnding } from "@/components/lane-xterm";
 import { age, STALE_AFTER_MS, useNow } from "@/components/supervisor-status-panel";
 import { MachineStateIcon, useMachineName } from "@/components/machine-state";
@@ -656,7 +656,8 @@ export function LaneWorkflow({ dag, fill = false }: { dag: SupervisorLaneDag; fi
  * waits on (`question`), or opens the terminal to answer one the status does not list (`asking`). While the
  * conversation shows, the terminal stays mounted, hidden, so that its watch and any control of it go on; the
  * conversation is mounted only while it shows here, so it is read just while someone looks at it, and what was typed
- * in its composer and not sent is kept here, so that it outlives a look at the terminal. While a narrow window's view
+ * in its composer and not sent, and the texts sent from it that the lane's copy has not replaced yet (`useLaneSends`),
+ * are kept here, so that they outlive a look at the terminal. While a narrow window's view
  * shows the workflow, this panel stays mounted, hidden, the conversation with it. Callers key it by lane.
  */
 function TerminalOrConversation({
@@ -681,6 +682,7 @@ function TerminalOrConversation({
   children: ReactNode;
 }) {
   const [draft, setDraft] = useState("");
+  const sends = useLaneSends(laneKey);
   return (
     <>
       <div hidden={!terminal} className="flex min-w-0 flex-1 flex-col">
@@ -696,6 +698,7 @@ function TerminalOrConversation({
           takeover={takeover}
           draft={draft}
           onDraftChange={setDraft}
+          sends={sends}
           onShowTerminal={() => onTerminalChange(true)}
         />
       )}

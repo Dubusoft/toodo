@@ -916,8 +916,11 @@ type Sent = {
   readonly text: string;
   /** The ids of the entries that showed as it was sent: the lane's copy of it is none of them, wherever it shows. */
   readonly seen: ReadonlySet<string>;
-  /** The lane did not confirm that it took the text. */
-  readonly unconfirmed: boolean;
+  /**
+   * How far it got: on its way to the lane (`sending`), taken by the lane (`delivered`, or `unconfirmed` when the lane
+   * did not confirm that it took it), or refused or failed, with why (`Refusal`).
+   */
+  readonly delivery: "sending" | "delivered" | "unconfirmed" | Refusal;
 };
 
 /** How much of a sent text's start finds where a copy of it that was cut short starts. */
@@ -934,18 +937,123 @@ function isCopyOf(entry: LaneConversationEntry, text: string): boolean {
   return start !== -1 && text.startsWith(entry.text.slice(start));
 }
 
+/** The texts the owner sent a lane from its conversation, and what sends and delivers them (`useLaneSends`). */
+export type LaneSends = {
+  readonly sent: readonly Sent[];
+  /** Shows `text` as sent at once and delivers it; `seen` are the ids of the entries shown as it was sent. */
+  readonly send: (text: string, seen: Iterable<string>) => void;
+  /** Delivers sent text `key` again, one that did not go. */
+  readonly retry: (key: number) => void;
+  /** Counts the entries `ids` as seen by every sent text: entries none of them can be a copy of. */
+  readonly see: (ids: readonly string[]) => void;
+  /** Drops the sent texts the lane's copies replaced, each key with its copy's id, counting the copies as seen. */
+  readonly replace: (copies: ReadonlyMap<number, string>) => void;
+};
+
+/**
+ * The texts the owner sent lane `laneKey` from its conversation whose copy has not replaced them yet, kept by whoever
+ * keeps the conversation's draft so that they outlive a look at the lane's terminal, where the conversation is not
+ * mounted. A text sent shows at once, before the lane takes it, and goes to the lane one at a time, in the order sent
+ * or retried, so that the lane takes them in that order; its bubble then says what became of it, and once the lane took
+ * it, the lane's copy is read at once.
+ */
+export function useLaneSends(laneKey: string): LaneSends {
+  const m = useMessages();
+  const queryClient = useQueryClient();
+  const [sent, setSent] = useState<{ laneKey: string; texts: readonly Sent[] }>({ laneKey, texts: [] });
+  // What was sent to another lane stays with it.
+  if (sent.laneKey !== laneKey) setSent({ laneKey, texts: [] });
+  const texts = sent.laneKey === laneKey ? sent.texts : [];
+  const update = (change: (texts: readonly Sent[]) => readonly Sent[]) =>
+    setSent((current) => (current.laneKey === laneKey ? { laneKey, texts: change(current.texts) } : current));
+  const keys = useRef(0);
+  const deliveries = useRef<Promise<void>>(Promise.resolve());
+  const deliver = (key: number, text: string) => {
+    deliveries.current = deliveries.current.then(async () => {
+      let delivery: Sent["delivery"];
+      try {
+        const reply = await sendLaneMessage(laneKey, text);
+        delivery = reply.ok
+          ? reply.delivery
+          : reply.code === "asking" || reply.code === "takeover"
+            ? { code: reply.code }
+            : { code: "failed", reason: reply.error };
+      } catch (error) {
+        delivery = { code: "failed", reason: errorMessage(error instanceof Error ? error : new Error(String(error)), m) };
+      }
+      update((current) => current.map((message) => (message.key === key ? { ...message, delivery } : message)));
+      if (typeof delivery !== "object") {
+        void queryClient.refetchQueries({ queryKey: ["lane-conversation", laneKey], exact: true, type: "active" });
+      }
+    });
+  };
+  return {
+    sent: texts,
+    send: (text, seen) => {
+      const key = ++keys.current;
+      update((current) => [...current, { key, text, delivery: "sending", seen: new Set(seen) }]);
+      deliver(key, text);
+    },
+    retry: (key) => {
+      const message = texts.find((candidate) => candidate.key === key);
+      if (message === undefined) return;
+      update((current) => current.map((other) => (other.key === key ? { ...other, delivery: "sending" } : other)));
+      deliver(key, message.text);
+    },
+    see: (ids) => update((current) => current.map((message) => ({ ...message, seen: new Set([...message.seen, ...ids]) }))),
+    replace: (copies) =>
+      update((current) =>
+        current
+          .filter((message) => !copies.has(message.key))
+          .map((message) => ({ ...message, seen: new Set([...message.seen, ...copies.values()]) })),
+      ),
+  };
+}
+
 /**
  * A text the owner sent, in the same muted bubble as the lane's copy of it that replaces it, so that it does not change
- * colour then. It says it is sending until the copy comes, and that it is not confirmed when the lane did not confirm
- * that it took it.
+ * colour then. It shows as soon as it is sent and says it is sending until the copy comes, and that it is not confirmed
+ * when the lane did not confirm that it took it. One the lane refused or that did not reach it says why, with a retry
+ * that sends it again (`onRetry`).
  */
-function SentMessage({ text, unconfirmed }: { text: string; unconfirmed: boolean }) {
-  const t = useMessages().details.lane.conversation;
+function SentMessage({ text, delivery, onRetry }: { text: string; delivery: Sent["delivery"]; onRetry: () => void }) {
+  const m = useMessages();
+  const t = m.details.lane.conversation;
+  const refusal = typeof delivery === "object" ? delivery : null;
   return (
     <ChatMessage sender="user">
       <ChatMessageBubble
         className="bg-muted"
-        metadata={<ChatMessageMetadata footer={unconfirmed ? t.notConfirmed : t.sending} />}
+        metadata={
+          <ChatMessageMetadata
+            status={refusal === null ? undefined : "error"}
+            footer={
+              refusal === null ? (
+                delivery === "unconfirmed" ? t.notConfirmed : t.sending
+              ) : (
+                <span role="alert" className="flex flex-wrap items-center gap-1">
+                  <span className="break-words-keep text-destructive">
+                    {breakAtHyphens(
+                      refusal.code === "failed"
+                        ? t.sendFailed(refusal.reason)
+                        : refusal.code === "takeover"
+                          ? t.sendTakeover
+                          : t.sendAsking,
+                    )}
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    label={m.common.retry}
+                    className="pointer-coarse:min-h-11"
+                    changesData
+                    onClick={onRetry}
+                  />
+                </span>
+              )
+            }
+          />
+        }
       >
         <span className="whitespace-pre-wrap break-words-keep">{breakAtHyphens(text)}</span>
       </ChatMessageBubble>
@@ -1309,70 +1417,51 @@ function RequestAnswer({ request, place }: { request: string; place: ChatPlace }
   );
 }
 
-/** Why the last send did not go: the lane shows a question prompt, the owner holds its terminal, or what failed. */
+/** Why a sent text did not go: the lane shows a question prompt, the owner holds its terminal, or what failed. */
 type Refusal = { readonly code: "asking" | "takeover" } | { readonly code: "failed"; readonly reason: string };
 
 /**
- * The composer under lane `laneKey`'s conversation sends only to the open lane (`sendLaneMessage`).
+ * The composer under lane `laneKey`'s conversation sends only to the open lane.
  * Enter or Send sends it and Shift+Enter starts a new line, though on a touch keyboard, as in the chat, Enter starts a
  * new line and only Send sends. Its text is `draft`, which its caller keeps. Nothing is sent while the text is empty,
- * while it is longer than a lane takes (LANE_SEND_TEXT_MAX, which it says), while a send is under way,
- * or while the server is unreachable. A text the lane took leaves the input for the conversation (`onSent`); one
- * refused or that did not go stays in the input, with why under it.
+ * while it is longer than a lane takes (LANE_SEND_TEXT_MAX, which it says), or while the server is unreachable. A sent
+ * text leaves the input for the conversation at once (`onSend`), which delivers it to the lane and says there what
+ * became of it, so the next one can be typed and sent meanwhile.
  * An `@` opens a menu just above the input box that completes the path of a file or folder in the lane's working
  * folder (`laneDirTrigger`); while it lists any, Enter or Tab picks the one highlighted.
  * While the lane waits on a question or approval prompt that the status lists (`question`), a card that answers it
  * takes the composer's place (`QuestionCard`). While it waits on one the status does not list (`asking` from an older
- * supervisor, or a send refused for one until the lane lists the prompt answered), a hint to answer it in the Terminal
+ * supervisor, or a send refused for one until the lane lists the prompt answered, `refusedAsking`), a hint to answer it
+ * in the Terminal
  * tab, with a button that opens the tab (`onShowTerminal`), takes that place instead. While the owner holds the lane's
  * terminal (`takeover`), a note says the lane takes no messages.
  */
 function Composer({
   laneKey,
   lane,
-  onSent,
+  refusedAsking,
+  onSend,
 }: {
   laneKey: string;
   lane: OpenLane;
-  onSent: (sent: Pick<Sent, "text" | "unconfirmed">) => void;
+  refusedAsking: boolean;
+  onSend: (text: string) => void;
 }) {
   const m = useMessages();
   const t = m.details.lane.conversation;
   const reach = useSyncExternalStore(subscribeReachability, reachability);
-  const [sending, setSending] = useState(false);
-  const [refusal, setRefusal] = useState<Refusal | null>(null);
   // The `@` menu opens above the input box, as the chat's `#` menu does, and keeps the folders it read while it lasts.
   const box = useRef<HTMLDivElement>(null);
   useTriggerMenuAboveComposer(box);
   const triggers = useMemo(() => [laneDirTrigger(laneKey, m, box)], [laneKey, m]);
   const { asking, question, draft, onDraftChange } = lane;
-  // A prompt the lane listed and lists no more was answered: a send refused for one may go through now.
-  const [listedAsking, setListedAsking] = useState(asking);
-  if (listedAsking !== asking) {
-    setListedAsking(asking);
-    if (!asking && refusal?.code === "asking") setRefusal(null);
-  }
   const text = draft.trim();
   const tooLong = text.length > LANE_SEND_TEXT_MAX;
-  const ready = text !== "" && !tooLong && !sending && reach !== "unreachable" && reach !== "retrying";
-  const send = async () => {
+  const ready = text !== "" && !tooLong && reach !== "unreachable" && reach !== "retrying";
+  const send = () => {
     if (!ready) return;
-    setSending(true);
-    setRefusal(null);
-    let refused: Refusal | null = null;
-    try {
-      const reply = await sendLaneMessage(laneKey, text);
-      if (reply.ok) onSent({ text, unconfirmed: reply.delivery === "unconfirmed" });
-      else
-        refused =
-          reply.code === "asking" || reply.code === "takeover" ? { code: reply.code } : { code: "failed", reason: reply.error };
-    } catch (error) {
-      refused = { code: "failed", reason: errorMessage(error instanceof Error ? error : new Error(String(error)), m) };
-    }
-    setSending(false);
-    setRefusal(refused);
-    // Enter empties the input as it sends: a text that did not go goes back in it.
-    onDraftChange(refused === null ? "" : text);
+    onSend(text);
+    onDraftChange("");
   };
 
   if (question !== undefined) {
@@ -1381,7 +1470,7 @@ function Composer({
       <QuestionCard key={question.key} laneKey={laneKey} question={question} onShowTerminal={lane.onShowTerminal} />
     );
   }
-  if (asking || refusal?.code === "asking") {
+  if (asking || refusedAsking) {
     return (
       <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-t px-3 py-2">
         <p role="status" className={cn("min-w-0 flex-1 basis-48 text-xs break-words-keep", toneText.attention)}>
@@ -1398,7 +1487,6 @@ function Composer({
       </div>
     );
   }
-  const problem = refusal === null ? null : refusal.code === "failed" ? t.sendFailed(refusal.reason) : t.sendTakeover;
   return (
     <div className="shrink-0 border-t p-2">
       <div
@@ -1417,10 +1505,9 @@ function Composer({
           maxRows={6}
           // The lane gets the text as typed: a long paste stays text rather than becoming a token.
           pasteAsToken={false}
-          isDisabled={sending}
           value={draft}
           onChange={onDraftChange}
-          onSubmit={() => void send()}
+          onSubmit={send}
           enterKeyHint={hasTouchKeyboard() ? "enter" : "send"}
           onKeyDown={(event) => {
             if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
@@ -1441,18 +1528,13 @@ function Composer({
           label={t.send}
           icon={<SendHorizontal />}
           changesData
-          isLoading={sending}
           isDisabled={text === "" || tooLong}
-          onClick={() => void send()}
+          onClick={send}
         />
       </div>
       {tooLong ? (
         <p role="status" className="px-1 pt-1 text-xs break-words-keep text-destructive">
           {t.tooLong(text.length, LANE_SEND_TEXT_MAX)}
-        </p>
-      ) : problem !== null ? (
-        <p role="alert" className="px-1 pt-1 text-xs break-words-keep text-destructive">
-          {breakAtHyphens(problem)}
         </p>
       ) : (
         lane.takeover && (
@@ -1480,6 +1562,8 @@ type OpenLane = {
   takeover: boolean;
   draft: string;
   onDraftChange: (draft: string) => void;
+  /** The texts sent from the composer, kept with `draft` (`useLaneSends`); the conversation keeps its own without. */
+  sends?: LaneSends;
   onShowTerminal: () => void;
 };
 
@@ -1617,11 +1701,36 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
   const { entries } = shown;
   // Whether the session holds entries before those shown: as a window or page says, or by the offset of them it gives.
   const hasEarlier = shown.more || shown.older !== undefined;
-  const [sent, setSent] = useState<readonly Sent[]>([]);
-  const arrived = (message: Sent) =>
-    entries.some((entry) => !message.seen.has(entry.id) && isCopyOf(entry, message.text));
-  if (sent.some(arrived)) setSent(sent.filter((message) => !arrived(message)));
-  const sentKeys = useRef(0);
+  // The texts sent from here: kept by whoever keeps the draft, or here when no one does.
+  const ownSends = useLaneSends(laneKey);
+  const sends = lane?.sends ?? ownSends;
+  // Each copy the lane shows replaces one sent text, the earliest it can be a copy of, so that two sends of the same
+  // text wait for a copy each. A text replaced no longer shows, and leaves the texts sent once this has rendered.
+  const copies = new Map<number, string>();
+  for (const message of sends.sent) {
+    const taken = [...copies.values()];
+    const copy = entries.find(
+      (entry) => !message.seen.has(entry.id) && !taken.includes(entry.id) && isCopyOf(entry, message.text),
+    );
+    if (copy !== undefined) copies.set(message.key, copy.id);
+  }
+  const sent = sends.sent.filter((message) => !copies.has(message.key));
+  const { replace } = sends;
+  useEffect(() => {
+    if (copies.size > 0) replace(copies);
+  });
+  // A send the lane refused for a question prompt the status does not list asks for the answer in the terminal in the
+  // composer's place (`Composer`) until the text is sent again, or until a prompt the lane listed is listed no more:
+  // answered, it may let a send through.
+  const [answered, setAnswered] = useState<ReadonlySet<number>>(new Set());
+  const refusedForAsking = (message: Sent) =>
+    typeof message.delivery === "object" && message.delivery.code === "asking" && !answered.has(message.key);
+  const refusedAsking = sent.some(refusedForAsking);
+  const [listedAsking, setListedAsking] = useState(asking);
+  if (listedAsking !== asking) {
+    setListedAsking(asking);
+    if (!asking) setAnswered(new Set([...answered, ...sent.filter(refusedForAsking).map((message) => message.key)]));
+  }
   // The session works as the runner last read it, or, when the runner did not say, as the lane does; a closed lane's
   // works no more, whatever omo last recorded of it.
   const works = !closed && (latest === null || latest.state === null ? working : latest.state === "running");
@@ -1748,7 +1857,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
       }));
       // Older than any text sent from here, the page holds no copy of one (`isCopyOf`).
       const ids = page.entries.map((entry) => entry.id);
-      setSent((current) => current.map((message) => ({ ...message, seen: new Set([...message.seen, ...ids]) })));
+      sends.see(ids);
       setEarlier(null);
     } catch (error) {
       setEarlier({ error: error instanceof Error ? error : new Error(String(error)) });
@@ -1789,12 +1898,13 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
     observer.observe(start);
     return () => observer.disconnect();
   }, [pageable, shown.older, listed]);
-  const showSent = (message: Pick<Sent, "text" | "unconfirmed">) => {
-    // It follows to the text the owner sent, as the chat does, and reads the lane's copy of it at once.
+  // A text the owner sent shows as theirs at once, and the view follows to it, as the chat's does.
+  const send = (text: string) => {
     atEnd.current = true;
-    const key = ++sentKeys.current;
-    setSent((current) => [...current, { ...message, key, seen: new Set(entries.map((entry) => entry.id)) }]);
-    void refetch();
+    sends.send(
+      text,
+      entries.map((entry) => entry.id),
+    );
   };
 
   // A closed lane's conversation only looks back: that it could not be read is no alarm.
@@ -1920,7 +2030,12 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
               <ChatMessageList density="compact">
                 {rows.map(renderRow)}
                 {sent.map((message) => (
-                  <SentMessage key={message.key} text={message.text} unconfirmed={message.unconfirmed} />
+                  <SentMessage
+                    key={message.key}
+                    text={message.text}
+                    delivery={message.delivery}
+                    onRetry={() => sends.retry(message.key)}
+                  />
                 ))}
                 {/* Its thinking shows where its thought will, before the message it writes, from its start on. */}
                 {thinking !== undefined ? (
@@ -1970,7 +2085,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
           onRetry={() => void (chat.isFetchNextPageError ? loadEarlier() : chat.refetch())}
         />
       )}
-      {lane !== null && <Composer laneKey={laneKey} lane={lane} onSent={showSent} />}
+      {lane !== null && <Composer laneKey={laneKey} lane={lane} refusedAsking={refusedAsking} onSend={send} />}
     </div>
   );
 }

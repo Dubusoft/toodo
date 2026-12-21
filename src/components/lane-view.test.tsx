@@ -1157,7 +1157,7 @@ describe("LaneView conversation", () => {
     expect(lane.queryByRole("combobox", { name: message })).toBeNull();
   });
 
-  it("keeps what was typed while the owner answers in the terminal the question prompt a send was refused for", async () => {
+  it("keeps a text refused for a question prompt in the conversation while the owner answers it in the terminal", async () => {
     const { sends } = serveLane();
     const lane = await showLane("ap-7-1");
     const input = await lane.findByRole("combobox", { name: message });
@@ -1168,7 +1168,10 @@ describe("LaneView conversation", () => {
     expect(lane.getByLabelText("Recent screen of ap-7-1")).toBeVisible();
 
     fireEvent.click(lane.getByRole("radio", { name: t.conversation.title }));
-    expect(await lane.findByRole("combobox", { name: message })).toHaveTextContent("Ship it");
+    // The text left the input as it was sent, and its bubble says why it did not go, with a retry.
+    expect(await lane.findByText("Ship it")).toBeVisible();
+    expect(lane.getByText(t.conversation.sendAsking)).toBeVisible();
+    expect(lane.getByRole("button", { name: en.common.retry })).toBeVisible();
   });
 
 });

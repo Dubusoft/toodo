@@ -260,6 +260,7 @@ export const details: Partial<Messages["details"]> = {
       sendFailed: (reason) => `메시지를 보내지 못했습니다: ${reason}`,
       takeoverNote: "이 레인의 터미널을 직접 조작하는 동안에는 여기서 보낸 메시지를 받지 않습니다. 보내려면 제어를 반납하세요.",
       sendTakeover: "보내지 못했습니다: 이 레인의 터미널을 직접 조작하고 있습니다. 제어를 반납한 뒤 다시 보내세요.",
+      sendAsking: "보내지 못했습니다: 레인이 질문이나 승인 요청에 대한 답을 기다리고 있습니다. 답한 뒤 다시 보내세요.",
       askingHint: "레인이 질문이나 승인 요청에 대한 답을 기다리고 있습니다. 터미널 탭에서 답해 주세요.",
       openTerminal: "터미널 열기",
       filesMenu: "파일",
