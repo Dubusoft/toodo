@@ -7,6 +7,7 @@ import { join } from "node:path";
 
 import { LANE_CONVERSATION_OUTPUT_MAX, LANE_CONVERSATION_TEXT_MAX } from "../../../../../src/lib/lane-conversation.ts";
 import type { Timers } from "../src/runner/call.ts";
+import { DECISION_OPTION_MAX, DECISION_QUESTION_MAX } from "../src/runner/decision-text.ts";
 import { OMO_MESSAGES_TIMEOUT_MS, OmoWatch, sessionStatusOf } from "../src/runner/omo-watch.ts";
 
 const id = "lane-session";
@@ -100,6 +101,87 @@ class FakePeer extends Socket {
     this.emit("data", JSON.stringify({ type: "response", id: request, success, data }) + "\n");
   }
 }
+
+test("the mirror exposes only sanitized questions omo waits on, until timeout, agent end or socket loss", async () => {
+  // The subscription is the first connection; each status read opens the next one.
+  const peers: FakePeer[] = [];
+  let arrived = Promise.withResolvers<void>();
+  const watch = new OmoWatch({
+    agentDir: "/fake", list: async (dir) => dir.endsWith("/tui") ? ["t.sock"] : [],
+    timers: { set: (fn) => fn, clear: () => {} }, read: async () => Buffer.alloc(32),
+    connect: () => {
+      const peer = new FakePeer();
+      peers.push(peer);
+      queueMicrotask(() => {
+        peer.emit("connect");
+        const done = arrived;
+        arrived = Promise.withResolvers<void>();
+        done.resolve();
+      });
+      return peer;
+    },
+  });
+  const peerAt = async (at: number): Promise<FakePeer> => {
+    while (peers.length <= at) await arrived.promise;
+    return peers[at] as FakePeer;
+  };
+  const settled = () => new Promise<void>((resolve) => setImmediate(resolve));
+  /** Answers status read `at` with omo waiting on the question calls `ids`. */
+  const waitingOn = async (at: number, ...ids: string[]) => {
+    (await peerAt(at)).reply("st", { sessionId: id, lifecycle: { state: "waiting_human", waitingOn: {
+      children: 0, background: [], human: ids.map((requestId) => ({ kind: "question", requestId })),
+    } } });
+    await settled();
+  };
+  cleanups.push(async () => watch.close());
+  watch.activity(id);
+  const calls = watch.questions(id);
+  const peer = await peerAt(0);
+  peer.reply("p", { mode: "tui", capabilities: ["tui_observer"] });
+  peer.reply("l", { sessions: [{ sessionId: id }] });
+  peer.reply("s", { snapshot: [{ sessionId: id }] });
+  const emit = (row: object) => peer.emit("data", JSON.stringify({ sessionId: id, ...row }) + "\n");
+  const start = {
+    type: "tool_execution_start", toolName: "ask_user_question", toolCallId: "one",
+    args: { waitForAnswer: true, questions: [
+      { header: "Region", question: "Use\npassword=1234", multiSelect: true,
+        options: [{ label: "East", description: "private" }, { label: "password=5678" }] },
+      { question: "a".repeat(400), options: Array.from({ length: 10 }, () => ({ label: "b".repeat(300) })) },
+      { question: "Notes?" }, null, { question: " " },
+    ] },
+  };
+  emit({ ...start, sessionId: "other" });
+  emit({ ...start, toolName: "read" });
+  expect(calls.size).toBe(0);
+  emit(start);
+  emit({ ...start, toolCallId: "two" });
+  emit(start);
+  // omo checks a call's arguments after it starts: nothing is exposed before a status read shows omo waiting on it.
+  expect(calls.size).toBe(0);
+  await waitingOn(1, "one", "two");
+  expect([...calls.keys()]).toEqual(["one", "two"]);
+  // A call omo refuses ends before any read shows it waiting, and never shows.
+  emit({ ...start, toolCallId: "three" });
+  emit({ type: "tool_execution_end", toolCallId: "three", isError: true, result: { content: [] } });
+  await waitingOn(2, "one", "two", "three");
+  expect([...calls.keys()]).toEqual(["one", "two"]);
+  expect(calls.get("one")).toEqual([
+    { question: "[Region] Use password=[REDACTED]", options: ["East", "password=[REDACTED]"], truncated: false },
+    { question: "a".repeat(DECISION_QUESTION_MAX), options: Array(9).fill("b".repeat(DECISION_OPTION_MAX)), truncated: true },
+    { question: "Notes?", options: [], truncated: false },
+  ]);
+  emit({ type: "tool_execution_end", toolCallId: "one", result: { timedOut: true } });
+  expect([...calls.keys()]).toEqual(["two"]);
+  emit({ type: "agent_end" });
+  expect(calls.size).toBe(0);
+  emit(start);
+  await waitingOn(3, "one");
+  expect(calls.size).toBe(1);
+  const closed = once(peer, "close");
+  peer.destroy();
+  await closed;
+  expect(calls.size).toBe(0);
+});
 
 test("messages authenticate a separate read on the subscribed path and handle large replies, refusal and timeout", async () => {
   const secret = Buffer.alloc(32, 0xff);

@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { askingLine } from "../ask-user.ts";
+import { askingLine, REPORTED_QUESTION } from "../ask-user.ts";
 import { ackLaneMessage, LaneMessageError, type LaneMessageStore } from "../lane-messages.ts";
 import { laneGeneration, type LaneReportStore } from "../lane-report-store.ts";
 import type { RecoveryLane } from "../recover.ts";
@@ -296,11 +296,16 @@ const setAsking = async (deps: LaneHubDeps, label: string, key: string, asking: 
 const answerHint = (key: string): string => `answer: dori lane answer ${key} --option N (from 1) or --text TEXT`;
 
 const onAsking = async (deps: LaneHubDeps, label: string, frame: LaneEventFrame<"lane.asking">, key: string): Promise<void> => {
+  if ("tracked" in frame.body && frame.body.tracked === true) await setAsking(deps, label, key, true);
+  // The question report owns delivery. Keep the wait, but never create a second LANE_ASKING obligation.
+  if (frame.body.text === REPORTED_QUESTION) {
+    deps.emit(`runner-lane-asking:${label}:${frame.seq}`, `LANE_QUESTION_REPORTED ${key} sent through question reports for owner decision routing`);
+    return;
+  }
   // The runner sends its own askingLine (lanes.ts); the line is rebuilt here around the owner-checked key. Its options
   // stay in the text the runner wrote, in order, so the lead picks one by its number with `dori lane answer`.
   const question = frame.body.text.replace(/^LANE_ASKING \S+ waits on an on-screen question, not dori report: /, "");
   deps.emit(`runner-lane-asking:${label}:${frame.seq}`, `${askingLine(key, { question, options: [], pending: 1 })} | ${answerHint(key)}`);
-  if ("tracked" in frame.body && frame.body.tracked === true) await setAsking(deps, label, key, true);
 };
 
 const onAck = async (deps: LaneHubDeps, label: string, frame: LaneEventFrame<"lane.ack">, key: string): Promise<void> => {

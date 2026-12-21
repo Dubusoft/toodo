@@ -8,6 +8,7 @@ import {
 import { type LaneMessage, type LaneMessageStore, queueLaneMessage, updateLaneMessage } from "./lane-messages.ts";
 import { RUNNER_LANE_CLI } from "./launch-footer.ts";
 import { choiceLabel, closeOwnerDecision, interviewRecordingText, ownWordsLabel, short, type TickDeps } from "./owner-decisions.ts";
+import { LANE_QUESTION_TOOL_DOC } from "./runner/decision-text.ts";
 import { LOCAL_RUNNER } from "./runner/serve.ts";
 import { errLine } from "./line-text.ts";
 
@@ -125,7 +126,10 @@ const withDelivery = (d: OwnerDecision, rev: number, patch: Omit<AnswerDelivery,
  * it. A withdrawal nothing reached is cancelled with no message. A closed decision supersedes the intent. The lane
  * message id is fixed per revision, so a repeat after a crash finds the queued message instead of adding one. Like a
  * lead steering message it is sent while the lane works (a lane that asked and kept working gets it mid-turn, so it
- * never waits for an idle pane and acks it by hand), but never while the lane shows a question prompt.
+ * never waits for an idle pane and acks it by hand), but never while the lane shows a question prompt. The exception is
+ * a decision that came from the lane's own question tool (doc LANE_QUESTION_TOOL_DOC): the prompt it would wait behind
+ * is that very question, and the answer is the text that settles it, so its message omits `refuseWhileAsking`. The
+ * reconcile path queues through this function, so a retry after a restart keeps the exception.
  */
 export const queueDecisionAnswer = (stateDir: string, store: LaneMessageStore, id: string, now: number): QueueOutcome => {
   const act = (file: DecisionsFile): { file?: DecisionsFile; result: QueueOutcome } => {
@@ -148,7 +152,8 @@ export const queueDecisionAnswer = (stateDir: string, store: LaneMessageStore, i
       return { file: save(withDelivery(d, r.rev, { state: "cancelled", updatedAt: now, reason })), result: { kind: "cancelled", reason } };
     }
     const message = queueLaneMessage(store, now, {
-      id: r.delivery.id, lane: r.target.lane, subject: `decision:${d.id}`, text: decisionAnswerText(d, r, replaces), whileWorking: true, refuseWhileAsking: true,
+      id: r.delivery.id, lane: r.target.lane, subject: `decision:${d.id}`, text: decisionAnswerText(d, r, replaces), whileWorking: true,
+      ...(d.doc === LANE_QUESTION_TOOL_DOC ? {} : { refuseWhileAsking: true }),
     });
     return { file: save(withDelivery(d, r.rev, { state: "queued", updatedAt: now })), result: { kind: "queued", message, ...(replaces !== undefined ? { replaces } : {}) } };
   };

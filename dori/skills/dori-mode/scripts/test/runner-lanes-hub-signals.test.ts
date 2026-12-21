@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { askingLine } from "../src/ask-user.ts";
+import { askingLine, REPORTED_QUESTION } from "../src/ask-user.ts";
 import { eventClass } from "../src/event-policy.ts";
 import { openLaneReports } from "../src/lane-report-store.ts";
 import type { RecoveryLane } from "../src/recover.ts";
@@ -65,8 +65,9 @@ test("only an opted-in connection gets changed lines and a paused lane releases 
     lanes: {
       records: () => ({ [key]: { ...record, notice: { status } } }),
       activitySessions: async () => new Map([[key, "session"]]),
+      sampleQuestions: () => {},
     },
-    watch: { activity: () => latest, release: (id) => { released.push(id); } },
+    watch: { activity: () => latest, questions: () => new Map(), release: (id) => { released.push(id); } },
   });
   await pass();
   await pass();
@@ -383,6 +384,15 @@ test.each([false, true])("journaled questions follow the admitted runner's clear
   if (!lane) throw new Error("missing lane");
   expect(lane.asking).toBe(supports ? true : undefined);
   expect(withStatus(lane, "closed", "finished", new Date(T0).toISOString()).asking).toBeUndefined();
+});
+
+test("a reported question tracks the wait without a second urgent lead obligation", async () => {
+  const t = await setup();
+  await acceptLaneEvent(t.hub, "worker-a", t.event("lane.asking", { key: "lane-a", text: REPORTED_QUESTION, tracked: true }));
+  expect((await t.read())?.asking).toBe(true);
+  expect(t.emitted.map(([, line]) => eventClass(line))).toEqual(["lead-digest"]);
+  await acceptLaneEvent(t.hub, "worker-a", t.event("lane.progress", { key: "lane-a", askingCleared: true, tracked: true }));
+  expect((await t.read())?.asking).toBeUndefined();
 });
 
 test("P2: the owner's lane.asking raises urgent LANE_ASKING, as a local lane's question does", async () => {

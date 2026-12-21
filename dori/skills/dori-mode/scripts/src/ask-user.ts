@@ -4,14 +4,16 @@ import { redactSecrets } from "./redact.ts";
 import type { PromptKey } from "./runtime/types.ts";
 
 /**
- * A lane should ask with `dori report <key> question`, which wakes the lead. A lane that asks only through its agent's
- * on-screen question UI (omo's ask-user) wakes nobody and sits there until someone looks at its pane. The lane's runner
+ * When the socket observer misses the start of a question, the screen is the fallback. The lane's runner
  * reads each lane's pane for such a prompt with `screenQuestion` and publishes one `lane.asking` per question
  * (runner/lanes.ts), which the supervisor raises as urgent `LANE_ASKING` (`askingLine`); the supervisor never reads
  * the screen itself (design D21). This module is the shared parser. Besides the question UI it reads omo's selection list,
  * which carries every other prompt that stops a lane: a permission prompt ("Permission required: <permission>") and an
  * extension's select or confirm, its own or one a subagent raised.
  */
+
+/** A tracked wait without a second lead obligation: the questions travel separately as lane reports. */
+export const REPORTED_QUESTION = "Question sent through the lane question tool as a question report.";
 
 /**
  * A question prompt on screen: the current question's header, text and options, and how many questions it holds; a
