@@ -54,6 +54,8 @@ export const settings = {
     ready: (version: string) => `Version ${version} of the app is ready to install`,
     update: "Update app",
     checkInStore: "Check for app updates in the store.",
+    /** The version of the web bundle the mobile app runs, which a live update replaces without a store release. */
+    webBundle: "Web bundle",
     /** Where the mobile app's updates come from: Google Play's testing track on Android, TestFlight on iOS. */
     storeHow: {
       android: "Open Google Play with the account you test Toodo with, then update Toodo under Manage apps & device if an update is listed.",
