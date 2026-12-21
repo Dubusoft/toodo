@@ -39,6 +39,16 @@ test("a valid edit applies live keys in place and reports restart-only keys with
   expect(f.events[1]?.[1]).toContain("stateDir changed");
 });
 
+test("a githubApp change is reported as restart-needed, names toodo restart, and is not applied live", async () => {
+  const f = await fixture();
+  write(f.path, { ignorePanes: ["100"], stateDir: state.dir, githubApp: true });
+  expect(await f.reload()).toEqual({ state: "applied", live: [], restart: ["githubApp"] });
+  expect(f.config.githubApp).toBe(false);
+  expect(f.events.map(([, line]) => line.split(" ")[0])).toEqual(["CONFIG_RELOAD_RESTART_NEEDED"]);
+  expect(f.events[0]?.[1]).toContain("githubApp changed");
+  expect(f.events[0]?.[1]).toEndWith("(toodo restart)");
+});
+
 test("an ownerLanguage change applies live and its reload line gives the lead the new language rule", async () => {
   const f = await fixture({ ownerLanguage: "Korean" });
   write(f.path, { ignorePanes: ["100"], stateDir: state.dir, ownerLanguage: "English" });
