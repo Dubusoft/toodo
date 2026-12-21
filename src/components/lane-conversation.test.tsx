@@ -179,10 +179,10 @@ function watchIntersections(): { see: () => void } {
 }
 
 /**
- * Answers the owner's messages to lane ap-7-1 with `replies` in turn, each with the status the core gives it, and
- * leaves every other request to the fetch stubbed before; returns the bodies sent.
+ * Answers the owner's messages to lane ap-7-1 with `replies` in turn, each once it settles and with the status the core
+ * gives it, and leaves every other request to the fetch stubbed before; returns the bodies sent.
  */
-function answerSends(...replies: LaneSendReply[]): unknown[] {
+function answerSends(...replies: (LaneSendReply | Promise<LaneSendReply>)[]): unknown[] {
   const sends: unknown[] = [];
   const other = globalThis.fetch;
   const refused = { asking: 409, takeover: 409, "not-found": 404, unavailable: 503, invalid: 400 } as const;
@@ -194,7 +194,7 @@ function answerSends(...replies: LaneSendReply[]): unknown[] {
       expect(new Headers(init?.headers).get("authorization")).toBe("Bearer secret");
       expect(new Headers(init?.headers).get("content-type")).toBe("application/json");
       sends.push(JSON.parse(String(init?.body)));
-      const reply = replies[sends.length - 1];
+      const reply = await replies[sends.length - 1];
       return Response.json(reply, { status: reply.ok ? 200 : refused[reply.code] });
     }),
   );
@@ -1288,7 +1288,7 @@ describe("LaneConversation", () => {
     fireEvent.input(input, { target: { textContent: "Ship it" } });
     expect(send).not.toHaveAttribute("aria-disabled", "true");
     fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => expect(reads).toHaveLength(2));
+    await vi.waitFor(() => expect(reads).toHaveLength(2));
     expect(sends).toEqual([{ text: "Ship it" }]);
     // The text left the input for a bubble of its own, which stays while the lane's copy of it has not come.
     expect(await within(conversation).findByText("Ship it")).toBeVisible();
@@ -1317,7 +1317,7 @@ describe("LaneConversation", () => {
 
     fireEvent.input(composerInput(), { target: { textContent: "Ship it" } });
     fireEvent.keyDown(composerInput(), { key: "Enter" });
-    await waitFor(() => expect(reads).toHaveLength(2));
+    await vi.waitFor(() => expect(reads).toHaveLength(2));
     expect(await within(conversation).findByText("Ship it")).toBeVisible();
 
     await act(() => queryClient.refetchQueries());
@@ -1342,11 +1342,48 @@ describe("LaneConversation", () => {
     expect(sends).toEqual([{ text: "Ship it" }]);
   });
 
-  it("keeps a text that did not go in the input, saying why under it, and how to send it again once taken over", async () => {
-    serve(windowOf(brief));
+  it("shows a sent text at once, before the lane took it, and takes the next one meanwhile", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const copy: LaneConversationEntry = { kind: "user", id: "u2", text: "Ship it" };
+    const reads = serve(windowOf(brief), windowOf(brief, copy));
+    let deliver = (_reply: LaneSendReply) => {};
+    const sends = answerSends(new Promise((resolve) => (deliver = resolve)), { ok: true, delivery: "delivered" });
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    await within(conversation).findByText(brief.text);
+    const input = composerInput();
+
+    fireEvent.input(input, { target: { textContent: "Ship it" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    // The bubble shows while the lane has not answered, and the input is free for the next text.
+    expect(within(conversation).getByText("Ship it")).toBeVisible();
+    expect(within(conversation).getByText(t.sending)).toBeVisible();
+    expect(input).toHaveTextContent("");
+    expect(screen.getByRole("button", { name: t.send })).toHaveAttribute("aria-disabled", "true");
+    fireEvent.input(input, { target: { textContent: "Then rebase" } });
+    expect(screen.getByRole("button", { name: t.send })).not.toHaveAttribute("aria-disabled", "true");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(within(conversation).getByText("Then rebase")).toBeVisible();
+    // The lane takes the texts in the order sent: the second waits for the first to be delivered.
+    await vi.waitFor(() => expect(sends).toEqual([{ text: "Ship it" }]));
+    expect(reads).toHaveLength(1);
+
+    await act(async () => deliver({ ok: true, delivery: "delivered" }));
+    await vi.waitFor(() => expect(sends).toEqual([{ text: "Ship it" }, { text: "Then rebase" }]));
+    // Once delivered, the lane's copy is read at once and takes the bubble's place.
+    await vi.waitFor(() => expect(reads.length).toBeGreaterThanOrEqual(2));
+    await waitFor(() => expect(within(conversation).getAllByText("Ship it")).toHaveLength(1));
+    expect(within(conversation).getByText("Then rebase")).toBeVisible();
+  });
+
+  it("says on a sent text's bubble why it did not go, with a retry that sends it again", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const copy: LaneConversationEntry = { kind: "user", id: "u2", text: "Ship it" };
+    const reads = serve(windowOf(brief), windowOf(brief, copy));
     const sends = answerSends(
       { ok: false, code: "unavailable", error: "the lane's runner is away" },
       { ok: false, code: "takeover", error: "the owner took over this lane in the web terminal" },
+      { ok: true, delivery: "delivered" },
     );
     renderConversation();
     const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
@@ -1355,14 +1392,48 @@ describe("LaneConversation", () => {
 
     fireEvent.input(input, { target: { textContent: "Ship it" } });
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(await screen.findByRole("alert")).toHaveTextContent(t.sendFailed("the lane's runner is away"));
-    expect(input).toHaveTextContent("Ship it");
+    expect(await within(conversation).findByRole("alert")).toHaveTextContent(t.sendFailed("the lane's runner is away"));
+    expect(input).toHaveTextContent("");
+    expect(within(conversation).getByText("Ship it")).toBeVisible();
+    expect(within(conversation).queryByText(t.sending)).toBeNull();
 
-    fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(t.sendTakeover));
-    expect(input).toHaveTextContent("Ship it");
-    expect(sends).toEqual([{ text: "Ship it" }, { text: "Ship it" }]);
-    expect(within(conversation).queryByText("Ship it")).toBeNull();
+    fireEvent.click(within(conversation).getByRole("button", { name: en.common.retry }));
+    await waitFor(() => expect(within(conversation).getByRole("alert")).toHaveTextContent(t.sendTakeover));
+    expect(reads).toHaveLength(1);
+
+    fireEvent.click(within(conversation).getByRole("button", { name: en.common.retry }));
+    await vi.waitFor(() => expect(reads).toHaveLength(2));
+    // Delivered at last, the bubble gives way to the lane's copy: the text shows once.
+    await waitFor(() => expect(within(conversation).queryByRole("alert")).toBeNull());
+    expect(within(conversation).getAllByText("Ship it")).toHaveLength(1);
+    expect(within(conversation).queryByText(t.sending)).toBeNull();
+    expect(sends).toEqual([{ text: "Ship it" }, { text: "Ship it" }, { text: "Ship it" }]);
+  });
+
+  it("keeps a bubble for each of two sends of the same text until a copy of each shows", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const first: LaneConversationEntry = { kind: "user", id: "u2", text: "Retry CI" };
+    const second: LaneConversationEntry = { kind: "user", id: "u3", text: "Retry CI" };
+    serve(windowOf(brief), windowOf(brief, first), windowOf(brief, first, second));
+    let deliverSecond = (_reply: LaneSendReply) => {};
+    answerSends({ ok: true, delivery: "delivered" }, new Promise((resolve) => (deliverSecond = resolve)));
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    await within(conversation).findByText(brief.text);
+
+    for (let i = 0; i < 2; i++) {
+      fireEvent.input(composerInput(), { target: { textContent: "Retry CI" } });
+      fireEvent.keyDown(composerInput(), { key: "Enter" });
+    }
+    expect(within(conversation).getAllByText("Retry CI")).toHaveLength(2);
+    expect(within(conversation).getAllByText(t.sending)).toHaveLength(2);
+    // The first copy replaces only the first bubble.
+    await waitFor(() => expect(within(conversation).getAllByText(t.sending)).toHaveLength(1));
+    expect(within(conversation).getAllByText("Retry CI")).toHaveLength(2);
+
+    await act(async () => deliverSecond({ ok: true, delivery: "delivered" }));
+    await waitFor(() => expect(within(conversation).queryByText(t.sending)).toBeNull());
+    expect(within(conversation).getAllByText("Retry CI")).toHaveLength(2);
   });
 
   it("sends nothing longer than a lane takes, saying so and keeping the text", async () => {
@@ -1406,7 +1477,9 @@ describe("LaneConversation", () => {
     expect(await screen.findByText(t.askingHint)).toBeVisible();
     expect(sends).toEqual([{ text: "Ship it" }]);
     expect(input).not.toBeInTheDocument();
-    expect(within(conversation).queryByText("Ship it")).toBeNull();
+    // The text stays in the conversation, saying why it did not go, until it is sent again.
+    expect(within(conversation).getByText("Ship it")).toBeVisible();
+    expect(within(conversation).getByRole("alert")).toHaveTextContent(t.sendAsking);
     fireEvent.click(screen.getByRole("button", { name: t.openTerminal }));
     expect(onShowTerminal).toHaveBeenCalledOnce();
   });
