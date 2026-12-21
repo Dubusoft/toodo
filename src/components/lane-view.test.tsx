@@ -2,9 +2,9 @@ import { useEffect, useState, type ReactElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render as renderBare, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
-import { MentionInChat, ShowTask } from "@/components/chat/conversation";
+import { OpenThreadInChat } from "@/components/chat/conversation";
 import { LaneWatch } from "@/components/lane-watch";
-import { LaneView, LoneLane, showTaskThread, TaskWithLane } from "@/components/lane-view";
+import { LaneView, LoneLane, showTaskWork, TaskWithLane } from "@/components/lane-view";
 import {
   commands,
   type ChatAttachment,
@@ -343,7 +343,7 @@ function laneScreenRequests(): LaneScreenRequest[] {
   return requests;
 }
 
-/** Lays the window out below `lg`, where a working lane shows in a tab of the task's details. */
+/** Lays the window out below `lg`. */
 function narrowWindow() {
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: query === belowLg,
@@ -1714,69 +1714,19 @@ describe("LoneLane with a saved workflow", () => {
 });
 
 describe("TaskWithLane of a task's thread", () => {
-  it("offers a task's reports and decisions beside a task no lane works on, where the owner writes", async () => {
+  it.each(["wide", "narrow"])("opens work in chat without a lane on a %s window", async (width) => {
     localStorage.setItem("toodo-server-token", "secret");
+    if (width === "narrow") narrowWindow();
     followStatusRecordingPaths();
     listedTasks = [chatTask(8)];
     taskChat.thread = chatThread(8);
-    taskChat.messages = [report(8, "Tests pass on the branch.")];
-    render(<Details task={8} />);
-
-    // From lg up a thread alone starts closed, as every task's work does.
-    fireEvent.click(await screen.findByRole("button", { name: "Open work" }));
-    const panel = within(await screen.findByRole("complementary", { name: "Reports & decisions of #8" }));
-    expect(await panel.findByText("Tests pass on the branch.")).toBeInTheDocument();
-    expect(await panel.findByRole("combobox", { name: "Message input" })).toBeInTheDocument();
-    expect(panel.queryByRole("radiogroup")).toBeNull();
-    expect(screen.getByText("task details")).toBeVisible();
-  });
-
-  it("opens the task a report names by its number, as a task link in the chat does", async () => {
-    localStorage.setItem("toodo-server-token", "secret");
-    followStatusRecordingPaths();
-    listedTasks = [chatTask(8), chatTask(12)];
-    taskChat.thread = chatThread(8);
-    taskChat.messages = [report(8, "Follows up on #12.")];
-    const showTask = vi.fn();
-    render(
-      <ShowTask value={showTask}>
-        <Details task={8} />
-      </ShowTask>,
-    );
-    fireEvent.click(await screen.findByRole("button", { name: "Open work" }));
-    const panel = within(await screen.findByRole("complementary", { name: "Reports & decisions of #8" }));
-    fireEvent.click(await panel.findByRole("button", { name: /^Open task #12/ }));
-    expect(showTask).toHaveBeenCalledWith(12);
-  });
-
-  it("keeps a done task's thread read only, following it up in a channel, unless it waits on an answer", async () => {
-    localStorage.setItem("toodo-server-token", "secret");
-    followStatusRecordingPaths();
-    listedTasks = [chatTask(8, { status: "done" })];
-    taskChat.thread = chatThread(8);
-    taskChat.messages = [report(8, "Merged.")];
-    const mention = vi.fn();
-    const { unmount } = render(
-      <MentionInChat value={mention}>
-        <Details task={8} />
-      </MentionInChat>,
-    );
-    fireEvent.click(await screen.findByRole("button", { name: "Open work" }));
-    const finished = within(await screen.findByRole("complementary", { name: "Reports & decisions of #8" }));
-    expect(await finished.findByText("Merged.")).toBeInTheDocument();
-    expect(finished.queryByRole("combobox", { name: "Message input" })).toBeNull();
-    fireEvent.click(await finished.findByRole("button", { name: "Mention in channel" }));
-    expect(mention).toHaveBeenCalledWith(8, 1);
-    unmount();
-
-    // Waiting on an answer, it still starts closed, and once opened takes the answer.
-    taskChat.thread = chatThread(8, { awaitingAt: 10, awaitingQuestion: "Which path?" });
-    render(<Details task={8} />);
-    const open = await screen.findByRole("button", { name: "Open work" });
+    const open = vi.fn();
+    render(<OpenThreadInChat value={open}><Details task={8} /></OpenThreadInChat>);
+    await openWork();
+    expect(open).toHaveBeenCalledWith(taskChat.thread, null);
     expect(screen.queryByRole("complementary")).toBeNull();
-    fireEvent.click(open);
-    const waiting = within(await screen.findByRole("complementary", { name: "Reports & decisions of #8" }));
-    expect(await waiting.findByRole("combobox", { name: "Message input" })).toBeInTheDocument();
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.getByText("task details")).toBeVisible();
   });
 
   it("moves to the lane's screen for a request to show the thread of a task a lane works on", async () => {
@@ -1791,7 +1741,7 @@ describe("TaskWithLane of a task's thread", () => {
     // Waiting on an answer moves nowhere by itself; a request to show the thread moves to the lane, once.
     await screen.findByRole("button", { name: "Open work" });
     expect(requests).toEqual([]);
-    act(() => showTaskThread(7 as TaskId, 1));
+    act(() => showTaskWork(7 as TaskId, 1));
     expect(requests).toEqual([{ laneKey: "ap-7-1", task: 7, start: false }]);
     expect(screen.queryByRole("complementary")).toBeNull();
     expect(screen.getByText("task details")).toBeVisible();
@@ -1811,34 +1761,16 @@ describe("TaskWithLane of a task's thread", () => {
     expect(screen.queryByText("Started on the view.")).toBeNull();
   });
 
-  it("opens a thread-only task's work on the requested report", async () => {
+  it("opens a pending message request once in chat when the task has no lane", async () => {
     localStorage.setItem("toodo-server-token", "secret");
     followStatusRecordingPaths();
     listedTasks = [chatTask(8)];
     taskChat.thread = chatThread(8);
-    taskChat.messages = [report(8, "Which path should the view take?")];
-    render(<Details task={8} />);
-    await screen.findByRole("button", { name: "Open work" });
-
-    act(() => showTaskThread(8 as TaskId, 1));
-    const panel = within(await screen.findByRole("complementary", { name: "Reports & decisions of #8" }));
-    const row = (await panel.findByText("Which path should the view take?")).closest("[data-message-id]");
-    expect(row).toHaveAttribute("data-message-id", "1");
-    await vi.waitFor(() => expect(row).toHaveAttribute("data-highlighted", "true"));
-  });
-
-  it.each([
-    { width: "wide", panel: '[data-lane-panel="view"]' },
-    { width: "narrow", panel: '[data-lane-panel="tab"]:not([hidden])' },
-  ])("opens a thread-only task's work area by itself for a request pending as the details open on a $width window", async ({ width, panel }) => {
-    localStorage.setItem("toodo-server-token", "secret");
-    if (width === "narrow") narrowWindow();
-    followStatusRecordingPaths();
-    listedTasks = [chatTask(8)];
-    taskChat.thread = chatThread(8);
-    showTaskThread(8 as TaskId);
-    render(<Details task={8} />);
-    await vi.waitFor(() => expect(document.querySelector(panel)).not.toBeNull());
+    const open = vi.fn();
+    showTaskWork(8 as TaskId, 1);
+    render(<OpenThreadInChat value={open}><Details task={8} /></OpenThreadInChat>);
+    await vi.waitFor(() => expect(open).toHaveBeenCalledWith(taskChat.thread, 1));
+    expect(open).toHaveBeenCalledOnce();
   });
 
   it("below lg moves to the lane's screen for a requested report, with no tabs", async () => {
@@ -1852,7 +1784,7 @@ describe("TaskWithLane of a task's thread", () => {
     render(<Details task={7} />);
     await screen.findByRole("button", { name: "Open work" });
 
-    act(() => showTaskThread(7 as TaskId, 1));
+    act(() => showTaskWork(7 as TaskId, 1));
     expect(requests).toEqual([{ laneKey: "ap-7-1", task: 7, start: false }]);
     expect(screen.queryByRole("tablist")).toBeNull();
   });
@@ -1872,7 +1804,7 @@ describe("LaneView with the task's thread", () => {
     const lane = await showLane("ap-7-1", { thread });
     const conversation = within(await lane.findByRole("region", { name: "Conversation of ap-7-1" }));
     expect(await conversation.findByText("Which path should the view take?")).toBeInTheDocument();
-    expect(lane.queryByRole("radio", { name: "Reports & decisions" })).toBeNull();
+    expect(lane.queryByRole("tablist")).toBeNull();
     expect(lane.getByRole("combobox", { name: t.message("ap-7-1") })).toBeVisible();
   });
 });
@@ -2273,7 +2205,7 @@ async function showLane(laneKey: string, props: { takeControl?: boolean; thread?
 function LiveLane({ laneKey }: { laneKey: string }) {
   const { snapshot, error } = useSupervisorStatus(true);
   return (
-    <li data-lane-panel="lone" className="flex min-h-0 flex-1 flex-col p-4">
+    <li className="flex min-h-0 flex-1 flex-col p-4">
       <LaneView laneKey={laneKey} snapshot={snapshot} error={error} />
     </li>
   );

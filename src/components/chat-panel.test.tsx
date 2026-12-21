@@ -115,34 +115,16 @@ describe("Chat", () => {
     expect(root.dataset.frontPanel).toBeUndefined();
   });
 
-  it("closes when a task's lane view and its details come in front of it, from lg up", async () => {
-    vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: false,
-      media: query,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-    }));
-    const root = document.documentElement;
-    const lane = document.createElement("aside");
-    lane.dataset.lanePanel = "view";
-    onTestFinished(() => {
-      vi.unstubAllGlobals();
-      lane.remove();
-      delete root.dataset.frontPanel;
-    });
+  it("keeps the chat open when details come to the front", async () => {
+    onTestFinished(() => bringToFront("chat"));
     serve([], [channel(1, "general")]);
     renderChat();
     fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
     await screen.findByRole("dialog", { name: "Chat" });
 
-    // The details in front without a lane view leave the chat open and visible beside them.
     act(() => bringToFront("details"));
     expect(screen.getByRole("dialog", { name: "Chat" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open chat" })).not.toBeInTheDocument();
-
-    document.body.append(lane);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Open chat" })).toBeInTheDocument());
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Chat" })).not.toBeInTheDocument());
   });
 
   it("badges every channel's unread messages and marks the shown one read", async () => {
@@ -1260,10 +1242,11 @@ describe("Chat", () => {
     expect(screen.queryByRole("button", { name: /thread/i })).not.toBeInTheDocument();
   });
 
-  it("opens a task's thread a notification or a search hit names where the app shows it, not in the chat", async () => {
+  it("opens a routed task thread directly but sends a search hit through task routing", async () => {
+    const highlighted = watchHighlights();
     const taskThread = thread(5, "#7 Ship", { taskId: 7 });
     const found = message(9, "agent", "Deployed to staging", { threadId: 5 });
-    serve([], undefined, [taskThread]);
+    serve([found], undefined, [taskThread]);
     mocked.searchChat.mockResolvedValue({ status: "ok", data: [{ message: found, channelName: "general", threadTitle: "#7 Ship" }] });
     const showThread = vi.fn();
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -1277,15 +1260,42 @@ describe("Chat", () => {
       </QueryClientProvider>,
     );
 
-    await waitFor(() => expect(showThread).toHaveBeenCalledWith(taskThread, 9));
-    expect(await screen.findByRole("heading", { name: "#general" })).toBeInTheDocument();
+    await waitFor(() => expect(highlighted).toEqual(["9"]));
+    expect(showThread).not.toHaveBeenCalled();
+    expect(mocked.listChat).toHaveBeenCalledWith({ thread: 5 }, null);
 
     fireEvent.click((await screen.findAllByRole("button", { name: "Search messages" }))[0]);
     fireEvent.change(await screen.findByRole("textbox", { name: "Search messages" }), { target: { value: "staging" } });
     fireEvent.click(within(await screen.findByRole("list", { name: "Search results" })).getByRole("button", { name: /Deployed to staging/ }));
-    await waitFor(() => expect(showThread).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(showThread).toHaveBeenCalledOnce());
     expect(showThread).toHaveBeenLastCalledWith(taskThread, 9);
-    expect(mocked.listChat).not.toHaveBeenCalledWith({ thread: 5 }, expect.anything());
+  });
+
+  it.each([null, 10])("keeps a done task read only unless it awaits an answer (awaitingAt: %s)", async (awaitingAt) => {
+    const actions = [{ key: "approve", label: "Approve" }];
+    serve([message(9, "agent", "Merge?", { threadId: 5, actions })], undefined, [thread(5, "Ship", { taskId: 7, awaitingAt })]);
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(7, "done")] });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <Chat open onOpenChange={() => {}} onShowTask={() => {}} target={{ channel: 1, thread: 5 }} />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("heading", { name: "#7 Task 7" });
+    if (awaitingAt === null) {
+      expect(screen.queryByRole("combobox")).toBeNull();
+      fireEvent.click(await screen.findByRole("button", { name: "Mention in channel" }));
+      expect(await screen.findByRole("heading", { name: "#general" })).toBeVisible();
+      expect(await screen.findByRole("combobox")).toHaveTextContent("#7");
+    } else {
+      expect(await screen.findByRole("combobox")).toBeVisible();
+      mocked.chooseChatAction.mockResolvedValue({
+        status: "ok",
+        data: message(10, "user", "Approve", { threadId: 5, choiceOf: { messageId: 9, key: "approve" } }),
+      });
+      fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+      await waitFor(() => expect(mocked.chooseChatAction).toHaveBeenCalledWith(9, "approve", expect.any(String)));
+    }
   });
 
   it("offers no close button on a thread waiting on an answer", async () => {

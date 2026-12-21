@@ -137,15 +137,14 @@ export const app = {
     viewTimeline: "View timeline",
     recentlyFinished: "Recently finished",
     noRecent: "No recently finished lanes.",
-    /** The phone header's button that opens what waits on an answer: tasks' reports and decisions, and threads. */
+    /** The phone header's button that opens what waits on an answer: decisions and requests. */
     needsAnswerButton: (count: number) => `Needs answer: ${count}`,
   },
   attention: {
     title: "Needs attention",
     waiting: "Waiting on your decision",
     openChat: "Open its chat",
-    /** A decision of a task opens in the task's details, on its reports and decisions. */
-    openReports: "Open its reports & decisions",
+    openWork: "Open work",
     stickyNotes: "Sticky notes Dori asks about",
     answerOnBoard: "Answer on the sticky notes board",
     tasks: "Tasks needing attention",

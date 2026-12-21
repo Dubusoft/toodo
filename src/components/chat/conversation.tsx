@@ -74,16 +74,12 @@ import type { MessageRef } from "@/lib/task-links";
 import { setVoiceAutoSend, useVoiceAutoSend, useVoiceInput } from "@/lib/voice";
 
 /**
- * Opens `thread` where it is shown: a task's thread (`taskId` set) in the task's details, on its reports and decisions,
- * any other thread in the chat. Null where the app provides neither.
+ * Routes a thread to its task's lane when available, otherwise to the chat.
  */
 export const ShowThread = createContext<((thread: ChatThread, message?: ChatMessageId | null) => void) | null>(null);
 
-/**
- * Opens the chat in channel `channel` with task `task` mentioned in its draft, to follow a finished task up there. Null
- * where the app provides no chat.
- */
-export const MentionInChat = createContext<((task: TaskId, channel: ChatChannelId) => void) | null>(null);
+/** Opens an already routed thread directly in the chat, without asking its task to route it again. */
+export const OpenThreadInChat = createContext<((thread: ChatThread, message: ChatMessageId | null) => void) | null>(null);
 
 /**
  * Opens the chat at the message a reference in text names. Null where the app provides no chat: references stay

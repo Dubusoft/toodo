@@ -150,12 +150,7 @@ export const details: Partial<Messages["details"]> = {
   },
   lane: {
     label: (key) => `레인 ${key}`,
-    close: "레인 닫기",
     openWork: "작업 열기",
-    taskTab: "태스크",
-    workTab: "작업",
-    reportsTab: "보고·결정",
-    reportsOf: (id) => `#${id} 보고·결정`,
     panelShown: "표시할 패널",
     machine: "작업용 컴퓨터",
     model: "모델",

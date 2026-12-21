@@ -13,9 +13,8 @@ import { cn } from "@/lib/utils";
  * longest waiting of the other threads waiting on an answer, the name of the shown channel or thread,
  * the search of every message (narrow, where the list hides with the search button of its header),
  * what can be done to the channel, and the chat's close button. The chat lists no threads, so the
- * decision mark is how one waiting on an answer is reached from the chat; a shown thread is one that
- * follows no task (a sticky note's question), named with its channel, and offers no actions: the
- * agent opens and closes it.
+ * decision mark opens a waiting non-task thread. A thread opened here, including a task's without a lane,
+ * is named with its channel and offers no actions: the agent opens and closes it.
  */
 export function PlaceHeader({
   channel,

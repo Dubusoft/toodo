@@ -114,25 +114,20 @@ for (const { name, width, height } of [
   });
 }
 
-/**
- * Opens a task's reports and decisions, its chat thread, in its details: from `lg` up the show button opens them beside
- * the details, below it the second tab holds them.
- */
-async function openReports(app: Page, taskId: number, narrow: boolean) {
+/** Open work sends a task without a lane to its chat thread at every width. */
+async function openWork(app: Page, taskId: number) {
   const details = app.getByRole("complementary", { name: "Task details" });
-  if (narrow) {
-    await details.getByRole("tab", { name: "Reports & decisions" }).click();
-    return details.getByRole("tabpanel", { name: "Reports & decisions" });
-  }
-  await details.getByRole("button", { name: "Show reports & decisions" }).click();
-  return app.getByRole("complementary", { name: `Reports & decisions of #${taskId}` });
+  await details.getByRole("button", { name: "Open work" }).click();
+  const chat = app.getByRole("dialog", { name: "Chat" });
+  await expect(chat.getByRole("heading", { name: new RegExp(`^#${taskId} `) })).toBeVisible();
+  return chat;
 }
 
-for (const { name, width, height, narrow } of [
-  { name: "desktop", width: 1440, height: 900, narrow: false },
-  { name: "mobile", width: 390, height: 844, narrow: true },
+for (const { name, width, height } of [
+  { name: "desktop", width: 1440, height: 900 },
+  { name: "mobile", width: 390, height: 844 },
 ]) {
-  test(`shows a finished task's thread read only in its details, never in the chat, on ${name}`, async ({ app, server }, testInfo) => {
+  test(`shows a finished task's thread read only in chat on ${name}`, async ({ app, server }, testInfo) => {
     await app.setViewportSize({ width, height });
     const task = await createTask(server, { workspaceId: 1, title: "Ship the mention button" });
     await server.mcp("start_task", { id: task.id, reason: "Working on it" });
@@ -151,12 +146,11 @@ for (const { name, width, height, narrow } of [
     await expect(chat.getByRole("heading", { name: new RegExp(`^#${task.id} `) })).toHaveCount(0);
     await chat.getByRole("button", { name: "Close chat" }).first().click();
 
-    // Its details show the thread, which takes no more messages.
     await app.goto(`${server.url}/?task=${task.id}`);
-    const reports = await openReports(app, task.id, narrow);
-    await expect(reports).toBeVisible();
-    await expect(reports.getByRole("combobox", { name: "Message input" })).toHaveCount(0);
-    await testInfo.attach(`finished thread in details on ${name}`, { body: await app.screenshot(), contentType: "image/png" });
+    const conversation = await openWork(app, task.id);
+    await expect(conversation.getByRole("button", { name: "Mention in channel" })).toBeVisible();
+    await expect(conversation.getByRole("combobox", { name: "Message input" })).toHaveCount(0);
+    await testInfo.attach(`finished thread in chat on ${name}`, { body: await app.screenshot(), contentType: "image/png" });
   });
 }
 
@@ -166,10 +160,9 @@ test("completes a task number in a task's thread", async ({ app, server }, testI
   const other = await createTask(server, { workspaceId: 1, title: "Referenced from the thread" });
   await server.mcp("start_task", { id: task.id, reason: "Working on it" });
   await server.rpc("create_chat_thread", { thread: { title: "Mention menu", taskId: task.id } });
-  // The thread shows in the task's details, on its reports and decisions, not in the chat.
   await app.goto(`${server.url}/?task=${task.id}`);
-  const reports = await openReports(app, task.id, false);
-  const input = reports.getByRole("combobox", { name: "Message input" });
+  const chat = await openWork(app, task.id);
+  const input = chat.getByRole("combobox", { name: "Message input" });
   const menu = app.getByRole("listbox", { name: "Tasks" });
 
   await input.click();
@@ -182,5 +175,5 @@ test("completes a task number in a task's thread", async ({ app, server }, testI
   await app.keyboard.press("Enter");
   await expect.poll(() => draft(input)).toBe(`See #${other.id} `);
   await app.keyboard.press("Enter");
-  await expect(reports.getByText(`See #${other.id}`, { exact: true })).toBeVisible();
+  await expect(chat.getByText(`See #${other.id}`, { exact: true })).toBeVisible();
 });

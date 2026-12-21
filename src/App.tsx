@@ -25,14 +25,14 @@ import { AccountMenu } from "@/components/account-menu";
 import { AgentStatus } from "@/components/agent-status";
 import { Chat, type ChatOpening } from "@/components/chat-panel";
 import { firstChannel } from "@/components/chat/storage";
-import { MentionInChat, ShowMessageInChat, ShowTask, ShowThread } from "@/components/chat/conversation";
+import { OpenThreadInChat, ShowMessageInChat, ShowTask, ShowThread } from "@/components/chat/conversation";
 import { CommandPalette, ShortcutsDialog, type PaletteCommand } from "@/components/command-palette";
 import { ResizeHandle } from "@/components/resize-handle";
 import { useDoriConnected } from "@/components/dori-config-panel";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { ExitOnBack } from "@/components/exit-on-back";
 import { InstallBanner } from "@/components/install-banner";
-import { showTaskThread } from "@/components/lane-view";
+import { showTaskWork } from "@/components/lane-view";
 import { NeedsAttention } from "@/components/needs-attention";
 import { usePushPromptAfterSignIn } from "@/components/notifications-panel";
 import { TaskList, loadTaskGraph, type TaskDraft, type ShownTask } from "@/components/task-list";
@@ -42,7 +42,7 @@ import { StickyNotes } from "@/components/sticky-notes";
 import { Button, IconButton } from "@/components/button";
 import type { Viewing } from "@/components/machine-tree";
 import { NewWorkspaceDialog, WorkspaceList, WorkspaceLoadError } from "@/components/workspace-list";
-import { commands, type ChatChannelId, type ChatMessageId, type ChatThread, type Task, type TaskId, type WorkspaceId } from "@/lib/bindings";
+import { commands, type ChatMessageId, type ChatThread, type Task, type TaskId, type WorkspaceId } from "@/lib/bindings";
 import type { SupervisorLane } from "@/lib/supervisor-status";
 import { useCloseOnBack } from "@/lib/close-on-back";
 import { keepFocusIn } from "@/lib/focus-trap";
@@ -197,7 +197,7 @@ export default function App() {
   const viewing: Viewing | null = viewedLane !== null ? { lane: viewedLane } : routeTask !== null ? { task: routeTask } : null;
   // The chat opens from its button, from a clicked chat notification, from a decision under Needs
   // attention, or at an address with `?chat`; the place named is shown until the chat takes it. A thread an
-  // address names opens where it is shown instead (`openChatTarget`, below), which may be a task's details.
+  // address names opens where it is shown instead (`openChatTarget`, below), which may be a task's lane.
   const [initialTarget] = useState(() => chatTargetAt(location.search));
   const [chatOpen, setChatOpenState] = useState(
     () => new URLSearchParams(location.search).has("chat") && (initialTarget === null || initialTarget.thread === null),
@@ -225,19 +225,18 @@ export default function App() {
     setChatTarget(target);
     setChatOpen(true);
   };
-  // A task's thread opens in the task's details, on its reports and decisions; a phone has no room for the chat too.
-  const openTaskThread = (task: TaskId, message: ChatMessageId | null) => {
+  // Task details resolve the lane before falling back to chat. On phones the chat gives way to a lane.
+  const openTaskWork = (task: TaskId, message: ChatMessageId | null) => {
     if (narrowNow.current) setChatOpen(false);
     showTask(task);
-    showTaskThread(task, message);
+    showTaskWork(task, message);
   };
-  // A sticky note's thread opens in the chat, over whatever is shown, and a task's thread in the task's details.
+  const openThreadInChat = (thread: ChatThread, message: ChatMessageId | null) =>
+    openChat({ channel: thread.channelId, thread: thread.id, message });
   const showThread = (thread: ChatThread, message: ChatMessageId | null = null) => {
-    if (thread.taskId !== null) openTaskThread(thread.taskId, message);
-    else openChat({ channel: thread.channelId, thread: thread.id, message });
+    if (thread.taskId !== null) openTaskWork(thread.taskId, message);
+    else openThreadInChat(thread, message);
   };
-  // A finished task's reports are read only: what follows it up is asked in a channel, with the task mentioned.
-  const mentionInChat = (task: TaskId, channel: ChatChannelId) => openChat({ mention: task, channel });
   // A place a notification, an address, or a link names opens where it is shown: a thread that names its task (a
   // notification or an address does) opens in the task's details at once; any other is looked up in the threads
   // listed, loaded first when they are not and anew when it is not among them, to tell a task's thread. One that
@@ -248,7 +247,7 @@ export default function App() {
       return;
     }
     if (target.task != null) {
-      openTaskThread(target.task, target.message ?? null);
+      openTaskWork(target.task, target.message ?? null);
       return;
     }
     const id = target.thread;
@@ -259,7 +258,7 @@ export default function App() {
       .then(async (threads) => find(threads) ?? find(await queryClient.fetchQuery(listed)))
       .then(
         (thread) => {
-          if (thread !== undefined && thread.taskId !== null) openTaskThread(thread.taskId, target.message ?? null);
+          if (thread !== undefined && thread.taskId !== null) openTaskWork(thread.taskId, target.message ?? null);
           else openChat(target);
         },
         (error: unknown) => {
@@ -444,7 +443,7 @@ export default function App() {
   };
 
   return (
-    <ShowThread value={showThread}><ShowMessageInChat value={showMessage}><MentionInChat value={mentionInChat}>
+    <ShowThread value={showThread}><ShowMessageInChat value={showMessage}><OpenThreadInChat value={openThreadInChat}>
     <ShowTask value={showTaskFromLink}>
       {/* The page reaches under the status bar, the home indicator and, held sideways, the notch (`viewport-fit=cover` in
           index.html); the padding keeps the app clear of them. Surfaces fixed over the screen's edges keep clear themselves. */}
@@ -731,6 +730,6 @@ export default function App() {
         {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
         <ExitOnBack />
       </div>
-    </ShowTask></MentionInChat></ShowMessageInChat></ShowThread>
+    </ShowTask></OpenThreadInChat></ShowMessageInChat></ShowThread>
   );
 }
