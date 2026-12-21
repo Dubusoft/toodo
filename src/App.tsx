@@ -61,7 +61,8 @@ import {
 import { useNarrow } from "@/lib/narrow";
 import { useRoute, type Route } from "@/lib/route";
 import { isPaletteKey, singleKeyShortcut } from "@/lib/shortcuts";
-import { awaitsAnswer } from "@/lib/task-chats";
+import { awaitsAnswer, laneOfThread } from "@/lib/task-chats";
+import { openLanes, useSupervisorStatus } from "@/web/supervisor-status";
 import type { MessageRef } from "@/lib/task-links";
 import { toneChip } from "@/lib/status-styles";
 import { setThemePreference } from "@/lib/theme";
@@ -233,8 +234,15 @@ export default function App() {
   };
   const openThreadInChat = (thread: ChatThread, message: ChatMessageId | null) =>
     openChat({ channel: thread.channelId, thread: thread.id, message });
+  // A waiting task thread opens the task's open lane directly; the status is not followed with `watch`, as the
+  // navigation's does not, so it adds no stream of its own.
+  const { snapshot: doriStatus } = useSupervisorStatus(true, { watch: false });
   const showThread = (thread: ChatThread, message: ChatMessageId | null = null) => {
-    if (thread.taskId !== null) openTaskWork(thread.taskId, message);
+    const lane = doriStatus === null ? undefined : laneOfThread(thread, openLanes(doriStatus));
+    if (lane !== undefined) {
+      if (narrowNow.current) setChatOpen(false);
+      showLane(lane);
+    } else if (thread.taskId !== null) openTaskWork(thread.taskId, message);
     else openThreadInChat(thread, message);
   };
   // A place a notification, an address, or a link names opens where it is shown: a thread that names its task (a

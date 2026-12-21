@@ -208,6 +208,7 @@ export const routeToodoOwnerMessage = async (routing: LaneThreadRouting, chat: (
         return routeLaneThreadMessage(routing, chat, m);
       }
       if (answer?.first) await routing.emit(answeredEventId(answer.decision.id), answeredLine(answer.decision));
+      if (answer?.added) await routing.leadQuestions?.answer(answer.decision, m.body);
     } catch (e) {
       routing.log(`DECISION_ERROR cannot record the owner's answer in ${place} (${toodoErrorText(e)})`);
     }

@@ -278,7 +278,7 @@ export type AutoReportScope = (typeof AUTO_REPORT_SCOPES)[number];
 
 /** Tools the lead never uses; with `leadDiet` they are excluded from its omo session (`--exclude-tools`). */
 export const LEAD_DIET_EXCLUDED_TOOLS: readonly string[] = [
-  "task", "task_output", "task_send", "task_cancel", "workpool", "show_html_page", "ask_user_question",
+  "task", "task_output", "task_send", "task_cancel", "workpool", "show_html_page",
   "create_goal", "get_goal", "update_goal",
   "codegraph_callers", "codegraph_callees", "codegraph_explore", "codegraph_files", "codegraph_impact", "codegraph_node", "codegraph_search", "codegraph_status",
   "lsp_diagnostics", "lsp_find_references", "lsp_goto_definition", "lsp_prepare_rename", "lsp_rename", "lsp_symbols",

@@ -522,6 +522,14 @@ test("Chat tools take, acknowledge, and answer messages and announce each step",
   expect(refused.structuredContent.error.code).toBe("rejected");
 });
 
+test("create_thread with lead_questions opens a task-less thread in the first channel", async () => {
+  const [storage] = storageWithTask();
+  const { served } = endpoint(storage);
+  const lead = await value(served, "create_thread", { title: "Questions", lead_questions: true });
+  expect([lead.status, lead.channelId, lead.taskId]).toEqual(["open", 1, null]);
+  expect((await call(served, "create_thread", { title: "Questions", lead_questions: false })).isError).toBe(true);
+});
+
 test("Thread tools open a task's thread in the first channel and close it, which keeps it listed", async () => {
   const [storage, task] = storageWithTask();
   const { served, chat } = endpoint(storage);
@@ -530,6 +538,7 @@ test("Thread tools open a task's thread in the first channel and close it, which
   // A thread follows a task and opens in the first channel; no channel is chosen for it.
   expect((await call(served, "create_thread", { title: "Deploy" })).isError).toBe(true);
   expect((await call(served, "create_thread", { channel_id: work.id, title: "Deploy", task_id: task.id })).isError).toBe(true);
+  expect((await call(served, "create_thread", { title: "Deploy", task_id: task.id, lead_questions: true })).isError).toBe(true);
   const thread = await value(served, "create_thread", { title: "Deploy", task_id: task.id });
   expect([thread.status, thread.channelId, thread.taskId]).toEqual(["open", 1, task.id]);
   const posted = await value(served, "reply_in_chat", { body: "Starting", thread_id: thread.id });

@@ -755,6 +755,7 @@ export const supervise = async (
     const enqueueToodo = registry.enqueueFor("toodo");
     // An owner message goes the decision's way first, then may go to its task-thread lane (decision-toodo-cards.ts).
     const toodoRouting: LaneThreadRouting = {
+      leadQuestions: supervisor.leadQuestions,
       stateDir: deps.config.stateDir, store: laneMessageStore, now: () => deps.clock.now(), log: (line) => { console.error(line); },
       lanes: async () => (await deps.registry.open()).filter((lane) => statusOf(lane) !== "closed"),
       emit: async (id, line) => { enqueueToodo(id, line); },
@@ -804,10 +805,10 @@ export const supervise = async (
     const reportStore = reports = probe.step("lane-reports", () => openLaneReports(deps.config));
     // A lane question with choices opens an owner decision on the Toodo chat (owner-approved exception to the supervisor
     // never talking to the owner), and the decision tick runs with the report checks.
-    const decisionCtx: DecisionContext = {
+    const decisionCtx = {
       config: deps.config, toodo: chat, now: deps.clock.now, home, taskNotes: new ToodoWriter(deps.tunables.toodoWriter),
       taskInfo: (task) => new ToodoClient(deps.tunables.toodoEvents).task(task),
-    };
+    } satisfies DecisionContext;
     const notices = ownerNotices({ deps, supervisor, decisions: decisionCtx, laneMessages: laneMessageStore });
     const hub = runners = new SupervisorRunners({
       deps, home, operations: ops, boot, emit: (id, line) => { enqueueSweep(id, line); }, reports: () => reports, laneMessages: laneMessageStore,
@@ -882,6 +883,7 @@ export const supervise = async (
       // The observer holds each pass for a change. Space retries even when there is no terminal to watch.
       task("lead-activity", 1_000, leadActivityPass({
         endpoint: deps.tunables.toodoWriter, now: deps.clock.now, session: () => supervisor.leadSessionId(),
+        onQuestions: (session, calls) => supervisor.leadQuestions.sample(decisionCtx, session, calls),
         watch: new OmoWatch(), signal: halted,
       })),
       task(STATUS_PANEL_TASK, STATUS_PANEL_PASS_MS, statusPanelPass({

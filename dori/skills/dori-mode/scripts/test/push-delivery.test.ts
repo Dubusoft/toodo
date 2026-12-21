@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { type DeliveryConfig, defaultConfig } from "../src/config.ts";
 import type { Ran, Runner } from "../src/run.ts";
 import { Supervisor } from "../src/supervise.ts";
+import { ToodoChat } from "../src/messenger/toodo-chat.ts";
+import { readDecisions } from "../src/decision-store.ts";
 import { inputState, OWNER_POINTER_TAIL, pointerText, POINTER_TAIL } from "../src/supervise-push.ts";
 import { sessionDirFor } from "../src/session-id.ts";
 import { take, takeOutput } from "../src/inbox.ts";
@@ -674,6 +676,52 @@ test("the pointer names the lanes its events concern (meta.lane, UNREPORTED), cu
 });
 
 const RPC_OK: Ran = { code: 0, out: JSON.stringify({ kind: "ok", delivery: { kind: "new_turn" } }), err: "" };
+
+const askingLead = async (f: ReturnType<typeof fixture>, session = "11111111-1111-4111-8111-111111111111") => {
+  const supervisor = new Supervisor(f.deps);
+  cleanups.unshift(() => supervisor.close());
+  const chat = new ToodoChat({
+    call: async (name) => {
+      switch (name) {
+        case "create_thread": return { id: 9 };
+        case "list_threads": return [{ id: 9, status: "open" }];
+        case "reply_in_chat": return { id: 42, channelId: 1, threadId: 9, author: "agent", body: "Card" };
+        case "update_thread": return {};
+        default: throw new Error(name);
+      }
+    },
+    uploadAttachment: async () => { throw new Error("unexpected upload"); },
+    attachment: async () => { throw new Error("unexpected attachment"); },
+  });
+  await supervisor.leadQuestions.sample({ config: f.deps.config, home: "", now: f.clock.now, toodo: () => chat },
+    session, new Map([["call", [{ question: "Ship?", options: ["Yes", "No"], truncated: false }]]]));
+  return supervisor;
+};
+
+test.each(["blocked", "working", "idle"])("an asking %s lead gets a non-answer pointer immediately by RPC only", async (status) => {
+  const f = fixture({ delivery: delivery({ push: { toWorking: false } }) });
+  f.pane.agent_status = status;
+  f.onRpc({ code: 1, out: "", err: "unavailable" });
+  const supervisor = await askingLead(f);
+  supervisor.enqueue("owner", "INBOUND owner");
+  await flush(supervisor);
+  expect(f.rpcCalls().map((args) => args[4])).toEqual([
+    "[dori] Not an answer to your open question; it stays open as decision d1 in the Dori chat and the owner's answer will arrive as a [dori] Owner answered line. "
+      + pointerText(1, true, ["INBOUND"], 200),
+  ]);
+  expect(f.enters()).toBe(0);
+});
+
+test.each([true, false])("a question answer uses only the watched session's RPC (same session: %s)", async (same) => {
+  const f = fixture();
+  f.onRpc(RPC_OK);
+  const supervisor = await askingLead(f, same ? undefined : "old");
+  const [card] = readDecisions(f.state.dir).decisions;
+  if (!card) throw new Error("missing decision");
+  await supervisor.leadQuestions.answer({ ...card, answers: [{ channel: "toodo:thread/9", message: "101", at: 1, choice: 2 }] });
+  expect(f.rpcCalls().map((args) => args[3])).toEqual(same ? ["11111111-1111-4111-8111-111111111111"] : []);
+  expect(f.enters()).toBe(0);
+});
 
 test("an omo lead gets the pointer over omo thread RPC, nothing typed, and the turn it starts is a wake", async () => {
   const f = fixture({ delivery: delivery() });

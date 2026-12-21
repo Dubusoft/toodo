@@ -1,4 +1,5 @@
 import type { LaneMessage, LaneMessageStore } from "./lane-messages.ts";
+import type { LeadQuestions } from "./lead-questions.ts";
 import { queueDecisionAnswer, type QueueOutcome, recordAnswerRevision } from "./decision-delivery.ts";
 import { answersIn, type AnswerRevision, DECISION_TEXT_MAX, type DecisionAnswerValue, type DecisionsFile, decisionTargetOf, directAnswer, hasAnswer, type OwnerDecision, readDecisions, sameTarget, type TargetLane, updateDecisions } from "./decision-store.ts";
 import { answeredLine, choiceLabel, CLOSE_TEXT_STDIN, interviewRecordingText, ownWordsLabel } from "./owner-decisions.ts";
@@ -23,6 +24,7 @@ export type RoutedMessage = {
 };
 
 export type DirectRouting = {
+  readonly leadQuestions?: Pick<LeadQuestions, "answer">;
   readonly stateDir: string;
   readonly store: () => LaneMessageStore;
   /** The lanes not closed, as the registry has them now. */
@@ -199,6 +201,7 @@ export const routeFormSubmission = async (
         + `the owner changed the answer the lead holds; settle it with dori decision close ${d.id}${single.choice === undefined ? "" : ` --choice ${single.choice}`} ${CLOSE_TEXT_STDIN}`
       : `DECISION_ANSWER_CORRECTED ${d.lane ?? "-"} ${d.id} form: the owner changed the answer the lead holds.\n${interviewRecordingText(d, answers, "lead")}`;
     await routing.emit(event, line);
+    await routing.leadQuestions?.answer(held.decision);
   }
   return { side: "lead" };
 };
@@ -228,7 +231,7 @@ export const answeredEventId = (id: string): string => `owner-decision-answered:
  * event id to raise. A closed decision records nothing. Undefined when `channel` is no decision's thread, or when a shared
  * thread's message names no one decision.
  */
-export const recordOwnerAnswer = (stateDir: string, channel: string, message: string, at: number, hint: AnswerHint = {}): { readonly decision: OwnerDecision; readonly first: boolean } | undefined => {
+export const recordOwnerAnswer = (stateDir: string, channel: string, message: string, at: number, hint: AnswerHint = {}) => {
   return recordAnswer(stateDir, (file) => answerTarget(file.decisions, channel, hint), channel, message, at);
 };
 

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { eventClass, eventKind } from "./event-policy.ts";
 import { completeLines, parseLogLine } from "./inbox.ts";
 import type { OutcomeTracking } from "./lane-outcomes.ts";
+import { LeadQuestions } from "./lead-questions.ts";
 import { dueDecisions, markDecisionsPushed } from "./decision-obligations.ts";
 import { type InputState, inputState as boxState, paneRow, type Pane, PASTE_PLACEHOLDER, readScreen, sendVerified, squash } from "./panes.ts";
 import { sessionRuntime } from "./runtime/index.ts";
@@ -65,6 +66,8 @@ export const pointerText = (total: number, urgent: boolean, kinds: readonly stri
 };
 
 export class PushDelivery {
+  readonly questions = new LeadQuestions(async (text, key, current) =>
+    (await this.sendRpc(undefined, text, key, current)).kind === "delivered");
   private scan?: { readonly from: number; scannedTo: number; readonly events: Untaken[] };
   private readonly logged = new Set<string>();
   /** Since when a working lead has had events due at this take cursor (in memory: a supervisor restart only delays it). */
@@ -152,7 +155,10 @@ export class PushDelivery {
     if (!pane) throw new TransientSuperviseError(`lead pane ${config.leadPane} does not exist`);
     if (!pane.agent) return false;
     const status = pane.agent_status;
-    const idle = status === "idle" || status === "done";
+    const asking = this.questions.asking;
+    // A fresh call needs its card id before a pointer can safely settle it. Never touch the question dialog.
+    if (asking && !this.questions.pending) return false;
+    const idle = !asking && (status === "idle" || status === "done");
     const batch = push?.batch ?? randomUUID().slice(0, 8);
     if (idle && push) {
       const reason = this.escalation(urgent, push.first, now, ageOf, due, decisions);
@@ -171,9 +177,9 @@ export class PushDelivery {
     // Blocked or unclassified: Enter could answer an approval dialog. A working lead gets the pointer only with toWorking,
     // once its due events waited ackSec at this take cursor (a lead about to finish its turn gets it idle), and only
     // into an empty input box (the input check below never types over other text).
-    const working = status === "working" && delivery.push.toWorking;
+    const working = !asking && status === "working" && delivery.push.toWorking;
     if (!working) this.working = undefined;
-    if (!idle && !working) return false;
+    if (!idle && !working && !asking) return false;
     if (working) {
       if (this.working?.offset !== inbox.takenOffset) this.working = { offset: inbox.takenOffset, since: now };
       if (now - this.working.since < delivery.push.ackSec * 1000) return false;
@@ -194,7 +200,8 @@ export class PushDelivery {
     const upto = this.core.logSize();
     this.outcomes.markPushed(due.map((outcome) => outcome.lane), now);
     markDecisionsPushed(this.core, decisions.map((item) => item.id), now);
-    const screen = await readScreen(run, config.leadPane);
+    const screen = asking ? "" : await readScreen(run, config.leadPane);
+    if (this.questions.asking !== asking) return false;
     const input = inputState(screen);
     const total = untaken.length + owed.length + open.length;
     const pressing = urgent.length || owed.length || open.length;
@@ -206,7 +213,7 @@ export class PushDelivery {
       ...owed.map((outcome) => outcome.lane)];
     const pointer = pointerText(total, urgent.length > 0 || owed.length > 0 || open.length > 0, kinds, delivery.push.maxChars, lanes);
     const next: InboxPush = { at: now, upto, attempts: attempts + 1, batch, first, ...(this.journal.inbox?.push?.untakenLogged ? { untakenLogged: true as const } : {}) };
-    if (input === "ours") {
+    if (!asking && input === "ours") {
       // Our own pointer still sits unsubmitted: one Enter submits it, nothing is typed again.
       this.savePush(next);
       await sessionRuntime(run).key(config.leadPane, "enter");
@@ -214,11 +221,15 @@ export class PushDelivery {
       return false;
     }
     // A TUI command, typed only into an empty input box.
-    if (input === "empty" && PAUSED.test(screen)) console.log(`LEAD_RESUMED ${config.leadPane} ${await sendVerified(run, clock, config.leadPane, "/resume")}`);
+    if (!asking && input === "empty" && PAUSED.test(screen)) console.log(`LEAD_RESUMED ${config.leadPane} ${await sendVerified(run, clock, config.leadPane, "/resume")}`);
     // Persisted before the send: a crash mid-send re-pushes at most once, and a take is idempotent.
     this.savePush(next);
     // RPC never touches the input box, so the owner's text there does not block it.
-    const rpc = await this.sendRpc(pane, pointer, `lead-push:${batch}:${next.attempts}`);
+    const decision = this.questions.pending;
+    const prefix = decision ? `[dori] Not an answer to your open question; it stays open as decision ${decision} `
+      + "in the Dori chat and the owner's answer will arrive as a [dori] Owner answered line. " : "";
+    const rpc = await this.sendRpc(pane, prefix + pointer, `lead-push:${batch}:${next.attempts}`,
+      (session) => this.questions.matches(session, decision));
     if (rpc.kind === "delivered") {
       console.log(`LEAD_PUSH ${batch} ${total} ${kinds.join(",")} rpc ${rpc.delivery}${rpc.deduplicated ? " deduplicated" : ""} attempt=${next.attempts}`);
       if (idle && !woke) this.core.wakes.recordKinds(this.lead.warmSession, kinds);
@@ -231,6 +242,7 @@ export class PushDelivery {
       return false;
     }
     this.once("rpc", `LEAD_PUSH_RPC_UNAVAILABLE ${batch} ${rpc.reason}`);
+    if (asking || this.questions.asking) return false;
     if (input === "busy") {
       // Not typed into (it may be the owner's text); the escalation clock still starts.
       this.once("busy", `LEAD_PUSH_INPUT_BUSY ${config.leadPane} ${batch}: its input line holds other text; not typing`);
@@ -248,7 +260,7 @@ export class PushDelivery {
     }
     await clock.sleep(delivery.push.pasteCheckMs);
     const after = inputState(await readScreen(run, config.leadPane));
-    if (after === "ours") {
+    if (after === "ours" && !this.questions.asking) {
       await sessionRuntime(run).key(config.leadPane, "enter");
       console.log(`LEAD_PUSH_ENTER_RETRY ${config.leadPane} ${batch}`);
     } else if (after === "busy") this.once("busy", `LEAD_PUSH_INPUT_BUSY ${config.leadPane} ${batch}: its input line holds other text after the push`);
@@ -256,16 +268,20 @@ export class PushDelivery {
   }
 
   /** `text` to the lead's omo session over omo thread RPC, keyed by `messageId`; unavailable when the lead runs no omo session. */
-  private async sendRpc(pane: Pane, text: string, messageId: string): Promise<OmoSendResult> {
+  private async sendRpc(
+    pane: Pane | undefined, text: string, messageId: string, current?: (session: string) => boolean,
+  ): Promise<OmoSendResult> {
     const { config, run, tunables } = this.core.deps;
-    const cwd = pane.cwd ?? config.leadCwd;
+    let cwd;
     let hit;
     try {
+      cwd = (pane ?? await paneRow(run, config.leadPane))?.cwd ?? config.leadCwd;
       hit = await resolveSession(config.leadPane, cwd, await procTable(run), { run, sessionsDir: tunables.sessionsDir });
     } catch (e) {
       return { kind: "unavailable", reason: `lead session not resolved: ${e instanceof Error ? e.message : String(e)}` };
     }
     if (!hit.id) return { kind: "unavailable", reason: "no omo session in the lead pane" };
+    if (current && !current(hit.id)) return { kind: "unavailable", reason: "lead question changed" };
     return omoThreadSend(run, { session: hit.id, cwd, text, key: omoSendKey("lead", text, messageId) });
   }
 
