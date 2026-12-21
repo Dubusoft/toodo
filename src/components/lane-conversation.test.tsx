@@ -3,7 +3,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { message as chatMessage, thread as chatThread } from "@/components/chat/test-fixtures";
-import { DECISION_TEXT_MAX, LaneConversation, suggestedEntries, thinkingDuration } from "@/components/lane-conversation";
+import { DECISION_TEXT_MAX } from "@/components/chat/decision-panel";
+import { LaneConversation, suggestedEntries, thinkingDuration } from "@/components/lane-conversation";
 import type { ChatFormAnswer, ChatMessage, ChatThread, ChatView, TaskId } from "@/lib/bindings";
 import {
   LANE_CONVERSATION_IDLE_POLL_MS,
@@ -1754,7 +1755,7 @@ describe("LaneConversation with the task's thread", () => {
     const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
     expect(await within(conversation).findByText("Toodo #7")).toBeVisible();
     // No card opens a dialog: the form's tabs are in the conversation, named by the items' places in it.
-    expect(within(conversation).queryByRole("button", { name: en.chat.form.open })).toBeNull();
+    expect(within(conversation).queryByRole("button", { name: "Open" })).toBeNull();
     // An item's tab is named by its place, then by the mark that says whether it is answered.
     const tabs = within(conversation).getAllByRole("tab");
     expect(tabs).toHaveLength(3);
