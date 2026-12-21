@@ -83,7 +83,7 @@ const fakeToodo = ({ keepsQuestion = true, decided = false } = {}) => {
     },
     uploadAttachment: async () => { throw new Error("unexpected upload"); },
     attachment: async () => { throw new Error("unexpected download"); },
-    capabilities: async () => ({ effectKey: false, statusLine: false, takeIds: false, decided }),
+    capabilities: async () => ({ effectKey: false, statusLine: false, takeIds: false, decided, form: false }),
   });
   return { chat, threads, posts, awaiting, receipts, events, fail, closed, closes, pending, effectKeys };
 };

@@ -506,6 +506,10 @@ const laneReportsPass = (p: LaneReportParts): (() => Promise<void>) => {
     const lines = await routeReports(deps, reports, enqueue, home, (lane, report) => openLaneDecision(decisions, lane, report), questions, {
       resolved: (id) => p.supervisor.resolved(id),
       snapshot: (open) => p.activities.snapshot(open),
+    }, async () => {
+      // A bundled form needs reply_in_chat's `form` and `effect_key`; an older server gets one card per question.
+      const can = await toodoChat(deps.tunables.toodoWriter).capabilities();
+      return can.form && can.effectKey;
     });
     // A result post a crash left without its report receipt gets it now (lane-toodo.ts settleOwnerPostReceipts).
     await settleOwnerPostReceipts(deps);
