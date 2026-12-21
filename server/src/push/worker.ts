@@ -13,22 +13,20 @@ import { Presence } from "./presence.ts";
 import type { Push } from "./push.ts";
 import { errorMessage } from "./transport.ts";
 
-/** How long a notification of `kind` waits for a device while the owner uses another
- * one, in milliseconds; `null` for one that never waits. A chat message that waits on the
- * people waits less than another one; a task's notification, which has nothing to read,
- * and the test notification never wait. */
-export function holdFor(kind: PushKind | null): number | null {
+/** Whether a notification of `kind` waits for a device while the owner uses another one,
+ * for as long as that lasts. A chat message waits; a task's notification, which has
+ * nothing to read, and the test notification never wait. */
+export function holds(kind: PushKind | null): boolean {
   switch (kind) {
     case "agent_message":
-      return 3 * 60_000;
     case "important_message":
     case "awaiting_answer":
-      return 60_000;
+      return true;
     case "completion":
     case "task_started":
     case "task_finished":
     case null:
-      return null;
+      return false;
   }
 }
 
@@ -42,8 +40,8 @@ type Change =
   /** Notifications that waited on `device` and are due there now. */
   | { readonly kind: "release"; readonly device: DeviceId; readonly alerts: readonly Alert[] };
 
-/** A notification waiting on a device, and when it goes out regardless, in milliseconds. */
-type Held = { readonly alert: Alert; readonly until: number };
+/** A notification waiting on a device until no other device is active. */
+type Held = { readonly alert: Alert };
 
 export type PushWorkerOptions = {
   readonly presence?: Presence;
@@ -95,7 +93,7 @@ export class PushWorker {
   }
 
   /** Sends the held notifications that are due: those of a device no other one is active
-   * beside, and those whose time is up. A message people read meanwhile is dropped. */
+   * beside. A message people read meanwhile is dropped. */
   release(): void {
     this.#release(false);
   }
@@ -160,11 +158,10 @@ export class PushWorker {
   #hold(target: PushTarget, alert: Alert): boolean {
     const now = this.#now();
     if (alert.chat !== null && this.presence.viewing(target.device, alert.chat, now)) return true;
-    const wait = holdFor(alert.kind);
-    if (wait === null) return false;
+    if (!holds(alert.kind)) return false;
     if (!this.presence.activeElsewhere(target.device, now)) return false;
     const held = (this.#held.get(target.device) ?? []).filter((waiting) => waiting.alert.tag !== alert.tag);
-    held.push({ alert, until: now + wait });
+    held.push({ alert });
     this.#held.set(target.device, held);
     this.#schedule();
     return true;
@@ -174,12 +171,9 @@ export class PushWorker {
     const now = this.#now();
     for (const [device, held] of this.#held) {
       const free = all || !this.presence.activeElsewhere(device, now);
-      const due = held.filter((waiting) => free || waiting.until <= now);
-      if (due.length === 0) continue;
-      const kept = held.filter((waiting) => !due.includes(waiting));
-      if (kept.length === 0) this.#held.delete(device);
-      else this.#held.set(device, kept);
-      const alerts = due.map((waiting) => waiting.alert).filter((alert) => !this.#read(alert));
+      if (!free) continue;
+      this.#held.delete(device);
+      const alerts = held.map((waiting) => waiting.alert).filter((alert) => !this.#read(alert));
       if (alerts.length > 0) this.#changed({ kind: "release", device, alerts });
     }
     this.#schedule();
@@ -201,15 +195,14 @@ export class PushWorker {
     }
   }
 
-  /** Wakes up when the next held notification's time is up or the clients holding one go
-   * quiet, whichever comes first. */
+  /** Wakes up when the clients holding a device's notifications go quiet, the first of
+   * them. */
   #schedule(): void {
     if (this.#timer !== null) clearTimeout(this.#timer);
     this.#timer = null;
     const now = this.#now();
     let next: number | null = null;
-    for (const [device, held] of this.#held) {
-      for (const waiting of held) next = next === null ? waiting.until : Math.min(next, waiting.until);
+    for (const device of this.#held.keys()) {
       const quiet = this.presence.quietAt(device, now);
       if (quiet !== null) next = next === null ? quiet : Math.min(next, quiet);
     }
