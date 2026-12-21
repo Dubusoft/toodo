@@ -238,7 +238,8 @@ export type AccountGitHubReply = {
  * - `pr-create`: open a pull request (pull requests: write).
  * - `merge`: merge a pull request at its expected head (contents: write, pull requests: write).
  * - `issue-close`: comment on and close an issue (issues: write).
- * - `push`: push a lane's branch over HTTPS (contents: write).
+ * - `push`: push a lane's branch over HTTPS (contents: write, workflows: write; contents only where the
+ *   installation has not granted workflows).
  */
 export const GITHUB_TOKEN_PURPOSES = ["observe", "pr-create", "merge", "issue-close", "push"] as const;
 export type GitHubTokenPurpose = (typeof GITHUB_TOKEN_PURPOSES)[number];

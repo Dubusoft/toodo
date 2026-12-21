@@ -17,8 +17,15 @@ export const PERMISSION_PROFILES = {
   "pr-create": { metadata: "read", pull_requests: "write" },
   merge: { metadata: "read", contents: "write", pull_requests: "write" },
   "issue-close": { metadata: "read", issues: "write" },
-  push: { metadata: "read", contents: "write" },
+  push: { metadata: "read", contents: "write", workflows: "write" },
 } as const satisfies Record<GitHubTokenPurpose, Permissions>;
+
+/**
+ * The push profile without workflows, for installations that have not accepted that permission yet: GitHub mints a
+ * token with exactly the permissions asked, so asking for one the installation lacks is refused, and such an
+ * installation keeps pushing branches that change no workflow file.
+ */
+const PUSH_WITHOUT_WORKFLOWS = { metadata: "read", contents: "write" } as const satisfies Permissions;
 
 /** How many tokens an account's server may mint for one repository per window, so a loop cannot run up GitHub. */
 const mintLimit = 120;
@@ -89,7 +96,10 @@ export async function issueInstallationToken(store: Store, request: Request, con
 
     const installationId = await repoInstallation(config, send, owner, name, now);
     if (installationId === null || !bound.results.some(row => row.installation_id === installationId)) throw notInstalled;
-    const minted = await scopedToken(config, send, installationId, name, PERMISSION_PROFILES[purpose], now);
+    let minted = await scopedToken(config, send, installationId, name, PERMISSION_PROFILES[purpose], now);
+    if (minted === "permissions" && purpose === "push") {
+      minted = await scopedToken(config, send, installationId, name, PUSH_WITHOUT_WORKFLOWS, now);
+    }
     if (minted === "not-installed") throw notInstalled;
     if (minted === "permissions") {
       throw new TokenFailure("permissions", "The GitHub App installation has not granted the permissions this needs.");
