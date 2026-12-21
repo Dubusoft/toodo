@@ -131,7 +131,7 @@ const interviewFixture = () => interviewChoices({
 test("a lane interview posts one titled MCP form without actions and names the form in the thread's waiting mark", async () => {
   const w = world();
   const fixture = interviewFixture();
-  await openLaneDecision({ ...w.ctx, taskTitle: async () => "Cache setup" },
+  await openLaneDecision({ ...w.ctx, taskInfo: async () => ({ title: "Cache setup", status: "in_progress" }) },
     { key: "ap-1731-1", task: 1731, thread: "toodo:thread/99" }, { id: "form", text: serializeInterviewText(fixture) });
   expect(w.toodo.posts).toHaveLength(1);
   expect(w.toodo.posts[0]).toMatchObject({ actions: [], changeable: false, form: { title: "[인터뷰] Cache setup", items: [
@@ -248,12 +248,16 @@ test("a card names its task by title in its head and a new task thread takes tha
   const titles = new Map([[1731, "Fix the\nlogin page"]]);
   const ctx: DecisionContext = {
     ...w.ctx,
-    taskTitle: async (task) => { const title = titles.get(task); if (title === undefined) throw new Error("toodo-server unreachable"); return title; },
+    taskInfo: async (task) => {
+      const title = titles.get(task);
+      if (title === undefined) throw new Error("toodo-server unreachable");
+      return { title, status: "in_progress" };
+    },
   };
   await openOwnerDecision(ctx, { ...choices, source: "lane", task: 1731, lane: "ap-1731-1" });
-  await openOwnerDecision(ctx, { ...choices, source: "lead", task: 1732 });
+  await openOwnerDecision(ctx, { ...choices, source: "lane", task: 1732, lane: "ap-1732-1" });
   expect(w.toodo.posts.map((p) => p.body.split("\n\n")[0])).toEqual([
-    "[결정 d1] Fix the login page · 레인 ap-1731-1", "[결정 d2] · Toodo #1732", "[결정] #1732 레인 대화에 답을 기다리는 결정이 있습니다: Which path?",
+    "[결정 d1] Fix the login page · 레인 ap-1731-1", "[결정 d2] · Toodo #1732 · 레인 ap-1732-1",
   ]);
   expect(w.toodo.threads.map((t) => [t.taskId, t.title])).toEqual([[1731, "Fix the\nlogin page"], [1732, "#1732"]]);
 });

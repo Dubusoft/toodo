@@ -1,7 +1,8 @@
 import type { DoriConfig } from "./config.ts";
 import {
   answerOutcomeLines, type AnswerOutcome, type AnswerRef, answerTargets, type CloseOptions, decisionCloseText, type DecisionReceipts,
-  cut, postToodoCard, recordAnswersHandled, refOf, relaysToLane, TOODO_DECISION_CHANNEL, toodoDecisionPlace, toodoPointerText, toodoWaitLine,
+  cut, inTaskThread, postToodoCard, recordAnswersHandled, refOf, relaysToLane, TOODO_DECISION_CHANNEL, toodoDecisionPlace, toodoPointerText,
+  toodoWaitLine,
 } from "./decision-toodo.ts";
 import type { ToodoTask } from "./autopilot.ts";
 import {
@@ -30,11 +31,32 @@ export type DecisionContext = {
   /** Where a closed decision is recorded on its task; absent, nothing is recorded. */
   readonly taskNotes?: Pick<ToodoWriter, "addProgressNote">;
   /**
-   * A task's title, for the head of its decision card and the title of a thread opened for it; absent, or when it fails,
-   * the card names the task `Toodo #N` and a new thread is titled `#N`.
+   * A task's title and status, read once per card: the title heads its decision card and titles a thread opened for it
+   * (without it the card names the task `Toodo #N` and a new thread is titled `#N`); the status refuses a lead decision
+   * on a task that has not started. Absent, neither is read and nothing is refused.
    */
-  readonly taskTitle?: (task: number) => Promise<string | undefined>;
+  readonly taskInfo?: (task: number) => Promise<Pick<ToodoTask, "title" | "status"> | undefined>;
   readonly toodo: () => Pick<ToodoChat, "taskThread" | "ensureOpen" | "awaiting" | "reply">;
+};
+
+/** A task as read through DecisionContext.taskInfo: its info (undefined when Toodo has no such task), or why the read failed. */
+export type TaskRead = { readonly info?: Pick<ToodoTask, "title" | "status">; readonly error?: string };
+
+/** Reads `task` once; undefined when there is no task or no lookup. */
+export const readTask = async (ctx: Pick<DecisionContext, "taskInfo">, task: number | undefined): Promise<TaskRead | undefined> =>
+  task === undefined || !ctx.taskInfo ? undefined : ctx.taskInfo(task).then((info) => ({ info }), (e: unknown) => ({ error: errLine(e) }));
+
+/**
+ * Why the lead cannot attach work to `task` as read: it could not be read, does not exist, or has not started. `instead`
+ * is the way that needs no task, `started` the next step for a task that has not started.
+ */
+export const unstartedTaskProblem = (
+  task: number, read: TaskRead, next: { readonly instead: string; readonly started: string },
+): string | undefined => {
+  if (read.error !== undefined) return `could not read task #${task} (${read.error}): retry once Toodo answers, or ${next.instead}`;
+  if (!read.info) return `task #${task} was not found in Toodo: pass the id of an existing task with --task, or ${next.instead}`;
+  if (read.info.status !== "planned") return undefined;
+  return `task #${task} has not started (status planned): a decision cannot be attached to a task before its work starts. ${next.started}`;
 };
 
 /** The thread id of a Toodo chat thread ref. */
@@ -71,6 +93,14 @@ export type DecisionSpec = DecisionChoices & {
 /** Reserves a decision id, posts the card in its chat place, and records the post. */
 export const openOwnerDecision = async (ctx: DecisionContext, spec: DecisionSpec): Promise<OpenResult> => {
   const { stateDir } = ctx.config;
+  // A lead decision reads its task before reserving anything: a task that has not started takes no decision.
+  const leadRead = spec.source === "lead" ? await readTask(ctx, spec.task) : undefined;
+  const problem = leadRead && spec.task !== undefined ? unstartedTaskProblem(spec.task, leadRead, {
+    instead: "drop --task and pass --thread <ref>",
+    started: "To ask the owner in the chat you are answering, drop --task and pass --thread <the INBOUND thread ref> "
+      + `(or --no-origin for the default room); to decide for this task, start it first (dori launch <key> --task ${spec.task}) and open the decision again`,
+  }) : undefined;
+  if (problem) throw new OwnerDecisionError("DECISION_REFUSED", `DECISION_REFUSED ${problem}`);
   const reserved = updateDecisions<OpenResult>(stateDir, (file) => {
     const known = spec.sourceRef ? file.decisions.find((d) => d.source === spec.source && d.sourceRef === spec.sourceRef) : undefined;
     if (known) {
@@ -95,7 +125,7 @@ export const openOwnerDecision = async (ctx: DecisionContext, spec: DecisionSpec
   try {
     const chat = ctx.toodo();
     // The title only names the task: a failed lookup falls back to its number rather than holding the card back.
-    const title = d.task === undefined || !ctx.taskTitle ? undefined : await ctx.taskTitle(d.task).catch(() => undefined);
+    const title = (leadRead ?? await readTask(ctx, d.task))?.info?.title;
     const place = d.thread ? parseToodoRef(d.thread) : await toodoDecisionPlace(chat, d, title);
     if (d.thread && place.kind === "thread") await chat.ensureOpen(place.id);
     const card = await postToodoCard(chat, place, d, ctx.home, title);
@@ -108,9 +138,11 @@ export const openOwnerDecision = async (ctx: DecisionContext, spec: DecisionSpec
     const posted = { state: "open", thread, message: String(card.id), toodo: { place: thread, message: card.id, ...(awaiting ? { awaiting } : {}) } } as const;
     const decision = patchOne(stateDir, d.id, (x) => ({ ...x, ...posted })) ?? { ...d, ...posted };
     // The owner's chat list shows no task thread: a blocking lead card there gets one line where the lead was asked.
-    if (d.source !== "lead" || !d.blocking || d.followUp || d.thread || d.task === undefined) return { decision };
+    // A card in the thread it was asked from needs none.
+    const asked = d.origin !== undefined && TOODO_THREAD_REF.test(d.origin) ? d.origin : undefined;
+    if (d.source !== "lead" || !d.blocking || d.followUp || d.thread || !inTaskThread(d) || asked === thread) return { decision };
     try {
-      const origin = d.origin !== undefined && TOODO_THREAD_REF.test(d.origin) && d.origin !== thread ? parseToodoRef(d.origin) : undefined;
+      const origin = asked === undefined ? undefined : parseToodoRef(asked);
       if (origin) await chat.ensureOpen(origin.id);
       await chat.reply(origin ?? TOODO_DEFAULT_ROOM, toodoPointerText(d, ctx.home, title));
       return { decision };

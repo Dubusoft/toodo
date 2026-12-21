@@ -14,11 +14,18 @@ const taskLabel = (text: string): string => {
 };
 
 /**
- * Where the owner answers `d`: a task's decision is posted in the task's thread, which the owner answers in the Conversation tab of the task's lane; any other in this
+ * Whether `d`'s card goes in its task's thread: a task's decision does, except a lead decision with no lane asked from a
+ * Toodo thread, which stays in that thread with the task as its metadata.
+ */
+export const inTaskThread = (d: Pick<OwnerDecision, "task" | "source" | "lane" | "origin">): boolean =>
+  d.task !== undefined && !(d.source === "lead" && !d.lane && d.origin !== undefined && TOODO_THREAD_REF.test(d.origin));
+
+/**
+ * Where the owner answers `d`: a card in its task's thread is answered in the Conversation tab of the task's lane; any other in this
  * chat.
  */
-export const decisionAnswerPlace = (d: Pick<OwnerDecision, "task">): string =>
-  d.task !== undefined ? `#${d.task} 레인 대화` : "이 대화";
+export const decisionAnswerPlace = (d: Pick<OwnerDecision, "task" | "source" | "lane" | "origin">): string =>
+  inTaskThread(d) ? `#${d.task} 레인 대화` : "이 대화";
 
 /** The lead may settle a technical choice before the owner answers. */
 export const LEAD_FIRST_LINE =
@@ -110,12 +117,13 @@ export const TOODO_DECISION_CHANNEL = TOODO_DEFAULT_ROOM_REF;
 
 /**
  * Where a decision goes on the Toodo chat, so the owner meets it where the work is: its task's thread (opened with
- * `title` when it has none), else the Toodo thread it was asked from (its `origin`), else the default room.
+ * `title` when it has none) unless inTaskThread keeps it out, else the Toodo thread it was asked from (its `origin`),
+ * else the default room.
  */
 export const toodoDecisionPlace = async (
-  chat: Pick<ToodoChat, "taskThread" | "ensureOpen">, d: { readonly task?: number; readonly origin?: string }, title = "",
+  chat: Pick<ToodoChat, "taskThread" | "ensureOpen">, d: Pick<OwnerDecision, "task" | "source" | "lane" | "origin">, title = "",
 ): Promise<ToodoPlace> => {
-  if (d.task !== undefined) return chat.taskThread(d.task, title);
+  if (d.task !== undefined && inTaskThread(d)) return chat.taskThread(d.task, title);
   if (d.origin === undefined || !TOODO_THREAD_REF.test(d.origin)) return TOODO_DEFAULT_ROOM;
   const origin = parseToodoRef(d.origin);
   await chat.ensureOpen(origin.id);

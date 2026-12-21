@@ -806,7 +806,7 @@ export const supervise = async (
     // never talking to the owner), and the decision tick runs with the report checks.
     const decisionCtx: DecisionContext = {
       config: deps.config, toodo: chat, now: deps.clock.now, home, taskNotes: new ToodoWriter(deps.tunables.toodoWriter),
-      taskTitle: async (task) => (await new ToodoClient(deps.tunables.toodoEvents).task(task))?.title,
+      taskInfo: (task) => new ToodoClient(deps.tunables.toodoEvents).task(task),
     };
     const notices = ownerNotices({ deps, supervisor, decisions: decisionCtx, laneMessages: laneMessageStore });
     const hub = runners = new SupervisorRunners({
