@@ -23,9 +23,9 @@ import { LineSplitter } from "./protocol.ts";
  * Only a change counter, the text deltas of the message being written, the ids of the tool calls whose result was an
  * error, the output each running call has written so far (its newest LANE_CONVERSATION_OUTPUT_MAX characters), when
  * the assistant started thinking while it thinks now and how long the message it works on thought so far, and the
- * text deltas of the newest message that ended until a read holds it (`Handoff`) are kept; the records, what it
- * thinks, tool call arguments and the secret never leave this module, and the ids leave the runner
- * only as the `failed` marks and `progress` of the entries they answer (omo-read.ts).
+ * text deltas of the newest message that ended until a read holds it (`Handoff`) are kept. Mirrored records and
+ * the secret never leave this module. Raw messages go to omo-read.ts for sanitization; call ids leave the runner
+ * only as the `failed` marks and `progress` of the entries they answer.
  * While it is subscribed it also reads the session's status line (`sessionStatusOf`) with a read-only `get_state` on a
  * connection of its own: every STATUS_POLL_MS, and at once after a record that may change it, as the mirrored stream
  * can stop delivering records while the endpoint still answers reads.
@@ -34,8 +34,8 @@ import { LineSplitter } from "./protocol.ts";
 /** The records that change what the tab shows at once; text deltas and tool progress are batched (`TEXT_BATCH_MS`). */
 const changes = ["agent_start", "message_end", "tool_execution_start", "tool_execution_end", "turn_end", "agent_end"];
 /**
- * How long text deltas and tool progress gather before held readers wake: each wake costs the runner an `omo thread
- * read`, so a message being written or a command's output is re-read about twice a second rather than per update.
+ * How long text deltas and tool progress gather before held readers wake: each wake reads the conversation again,
+ * so a message being written or a command's output is re-read about twice a second rather than per update.
  */
 const TEXT_BATCH_MS = 500;
 const mirror = ["message_update", "tool_execution_update", ...changes];
@@ -49,6 +49,8 @@ const HANDOFF_PULSES = 10;
 const PROGRESS_CALLS_MAX = 32;
 /** How often a subscribed session's status line is read again when no record asked for it sooner. */
 export const STATUS_POLL_MS = 3_000;
+/** How long to wait for the subscribed terminal's messages before leaving the read to the CLI. */
+export const OMO_MESSAGES_TIMEOUT_MS = 2_000;
 /** The records after which the status line is read at once: a reply's usage, or a change of the session's jobs. */
 const statusChanges = ["message_end", "turn_end", "agent_end", "session_lifecycle", "session_status"];
 /** The background sources omo names terminal monitors and an active goal by (`waitingOn.background[].source`). */
@@ -223,8 +225,10 @@ class Session {
   private pendingLine?: string;
   private pinned = false;
   private readonly running = new Map<string, ChatActivityDoing>();
-  /** The endpoint the subscription lives on, which the status line is read from. */
+  /** The endpoint the subscription lives on, which the status line and conversation are read from. */
   private path?: string;
+  /** Reads belong to this subscription and must not outlive its socket. */
+  private readonly pendingReads = new Set<() => void>();
   /** The status line as last read, and its JSON, which tells a changed one apart. */
   private status?: LaneSessionStatus;
   private statusJson = "";
@@ -275,6 +279,7 @@ class Session {
       this.resetAgent(false);
       this.letGo();
       this.path = undefined;
+      for (const cancel of this.pendingReads) cancel();
       this.timers.clear(this.statusTimer);
       this.statusTimer = undefined;
       this.version++;
@@ -372,6 +377,14 @@ class Session {
     if (!this.readers.size) this.expire();
   }
 
+  /** Only the terminal that accepted this subscription can answer, and only while it still owns it. */
+  async messages(): Promise<unknown[] | undefined> {
+    const socket = this.socket;
+    if (!socket || !this.path) return undefined;
+    const data = await request(this.deps, this.path, { id: "m", type: "get_messages", sessionId: this.id }, this.pendingReads);
+    return this.socket === socket && Array.isArray(data?.messages) ? data.messages : undefined;
+  }
+
   /**
    * Reads the status line from the subscribed endpoint, and wakes readers with a new version when it changed. One read
    * at a time: a read asked for meanwhile follows it at once. A failed read keeps the last line; the next comes
@@ -387,10 +400,10 @@ class Session {
     this.statusReading = true;
     this.timers.clear(this.statusTimer);
     this.statusTimer = undefined;
-    void readState(this.deps, path, this.id).then((data) => {
+    void request(this.deps, path, { id: "st", type: "get_state", observe: true }, this.pendingReads).then((data) => {
       this.statusReading = false;
       if (this.stopped || this.path !== path) return;
-      if (data !== undefined) {
+      if (data?.sessionId === this.id) {
         const status = sessionStatusOf(data, this.deps.home ?? homedir(), this.status?.goal);
         const json = JSON.stringify(status);
         if (json !== this.statusJson) {
@@ -551,6 +564,7 @@ class Session {
     this.timers.clear(this.idle);
     this.timers.clear(this.retry);
     this.timers.clear(this.statusTimer);
+    for (const cancel of this.pendingReads) cancel();
     this.letGo();
     this.socket?.destroy();
     this.socket = undefined;
@@ -578,6 +592,11 @@ export class OmoWatch {
 
   wait(id: string, after?: number, ms = LANE_CONVERSATION_WAIT_MS): Promise<Snapshot | undefined> {
     return this.session(id).wait(after, ms);
+  }
+
+  /** Read raw messages for omo-read.ts to sanitize, without starting discovery for an unwatched session. */
+  async messages(id: string): Promise<unknown[] | undefined> {
+    return this.sessions.get(id)?.messages();
   }
 
   activity(id: string): SupervisorLaneActivity | undefined {
@@ -633,38 +652,68 @@ const parse = (line: string): Record<string, unknown> | undefined => {
 };
 
 /**
- * The `get_state` answer of session `id` from the endpoint at `path`, read with `observe` so that it neither attaches to
- * the session nor counts as activity, on a connection of its own that closes once it answered; undefined when the
- * endpoint refused, answered for another session, or did not answer within the probe's deadline.
+ * A terminal's entire history can arrive on one line, larger than LineSplitter's partial frame limit.
+ * Join its chunks only at a newline so a long reply is copied once rather than on every chunk.
  */
-const readState = async (deps: OmoWatchDeps, path: string, id: string): Promise<Record<string, unknown> | undefined> => {
-  const secret = await (deps.read ?? readFile)(`${path}.secret`).catch(() => undefined);
-  if (secret?.length !== 32) return undefined;
-  const socket = (deps.connect ?? createConnection)(path);
-  const lines = new LineSplitter();
+class MessageLines {
+  private readonly chunks: string[] = [];
+  push(chunk: string): string[] {
+    const lines = chunk.split("\n");
+    const tail = lines.pop() ?? "";
+    if (lines.length && this.chunks.length) {
+      lines[0] = this.chunks.join("") + lines[0];
+      this.chunks.length = 0;
+    }
+    if (tail) this.chunks.push(tail);
+    return lines;
+  }
+}
+
+type RequestFrame = { id: "st"; type: "get_state"; observe: true } | { id: "m"; type: "get_messages"; sessionId: string };
+
+/** Authenticate a fresh connection for one read. A refusal or deadline leaves the subscription untouched. */
+const request = (
+  deps: OmoWatchDeps, path: string, frame: RequestFrame, pending: Set<() => void>,
+): Promise<Record<string, unknown> | undefined> => {
+  const timers = deps.timers ?? realTimers;
+  const lines = frame.id === "m" ? new MessageLines() : new LineSplitter();
   return new Promise((resolve) => {
-    let state: Record<string, unknown> | undefined;
-    const deadline = setTimeout(() => socket.destroy(), 1_500);
-    socket.on("error", () => socket.destroy());
-    socket.once("close", () => { clearTimeout(deadline); resolve(state); });
-    socket.once("connect", () => {
-      socket.write(secret);
-      socket.write(`${JSON.stringify({ id: "st", type: "get_state", observe: true })}\n`);
-    });
-    socket.setEncoding("utf8");
-    socket.on("data", (chunk: string) => {
-      try {
-        for (const line of lines.push(chunk)) {
-          const row = parse(line);
-          if (row?.type !== "response" || row.id !== "st") continue;
-          if (row.success === true && isRecord(row.data) && row.data.sessionId === id) state = row.data;
-          return socket.destroy();
+    let socket: Socket | undefined;
+    const finish = (data?: Record<string, unknown>) => {
+      if (!pending.delete(cancel)) return;
+      timers.clear(deadline);
+      socket?.destroy();
+      resolve(data);
+    };
+    const cancel = () => finish();
+    pending.add(cancel);
+    const deadline = timers.set(cancel, frame.id === "m" ? OMO_MESSAGES_TIMEOUT_MS : 1_500);
+    const start = async () => {
+      const secret = await (deps.read ?? readFile)(`${path}.secret`);
+      if (!pending.has(cancel) || secret.length !== 32) return finish();
+      const peer = (deps.connect ?? createConnection)(path);
+      socket = peer;
+      peer.on("error", cancel);
+      peer.once("close", cancel);
+      peer.once("connect", () => {
+        peer.write(secret);
+        peer.write(`${JSON.stringify(frame)}\n`);
+      });
+      peer.setEncoding("utf8");
+      peer.on("data", (chunk: string) => {
+        try {
+          for (const line of lines.push(chunk)) {
+            const row = parse(line);
+            if (row?.type !== "response" || row.id !== frame.id) continue;
+            return finish(row.success === true && isRecord(row.data) ? row.data : undefined);
+          }
+        } catch (error) {
+          if (!(error instanceof Error)) throw error;
+          finish();
         }
-      } catch (error) {
-        if (!(error instanceof Error)) throw error;
-        socket.destroy();
-      }
-    });
+      });
+    };
+    void start().catch(() => finish());
   });
 };
 

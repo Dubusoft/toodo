@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
-import { homedir, platform } from "node:os";
+import { platform } from "node:os";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 
 import {
@@ -50,7 +50,7 @@ export const SCREEN_MAX_LINES = 400;
 export type QueryLane = { readonly pane?: string; readonly cwd?: string; readonly webManual?: true; readonly gen?: number };
 
 export type QueryDeps = {
-  readonly omoWatch?: Pick<OmoWatch, "wait"> & Partial<Pick<OmoWatch, "ended" | "settle">>;
+  readonly omoWatch?: Pick<OmoWatch, "wait"> & Partial<Pick<OmoWatch, "ended" | "settle" | "messages">>;
   readonly files?: (key: string) => LaneOutputFiles | undefined;
   readonly currentPane?: (key: string, panes: readonly Pane[]) => Promise<Pane | undefined>;
   readonly run: Runner;
@@ -183,28 +183,26 @@ export const queryLaneDag = async (deps: Pick<QueryDeps, "home">, body: Body<"q.
 };
 
 /**
- * How long a lane conversation's first read (`after` 0) holds for the watch to subscribe. The first read answers at
- * once with what is there; the watch keeps subscribing in the background and the next read streams from it, so the tab
+ * How long a lane conversation's first read (`after` 0) holds for the watch to subscribe. After that the read uses
+ * what is available; the watch keeps subscribing in the background and the next read streams from it, so the tab
  * never waits the full LANE_CONVERSATION_WAIT_MS on a fresh session.
  */
 export const LANE_CONVERSATION_FIRST_READ_HOLD_MS = 2_000;
 
 /**
- * The limit of each command that resolves a lane's session (`hc get`, `ps`). They answer in well under a second, so a
- * stalled one must fail the read fast instead of holding it past the supervisor's held-query deadline: the worst case,
- * 4 commands x 5 s + LANE_CONVERSATION_FIRST_READ_HOLD_MS + OMO_READ_TIMEOUT_MS (OMO_READ_FALLBACK_TIMEOUT_MS when the
- * session's file can answer), stays under 35 s.
+ * The limit of each command that resolves a lane's session (`hc get`, `ps`). The first streaming read budgets up to
+ * 4 commands x 5 s, 2 s to subscribe, 2 s for messages and two CLI attempts at 2 s each (including a scope retry):
+ * 28 s before file I/O. Later polls can hold for 20 s instead of 2 s, so simultaneous stalls can exceed the
+ * supervisor's 35 s deadline.
  */
 export const SESSION_RESOLUTION_TIMEOUT_MS = 5_000;
 
 /**
  * `q.lane.conversation`: lane `key`'s own omo session, resolved from its pane and cwd as `lane.send` resolves it
- * (runner/lanes.ts `send`), read and sanitized with omo-read.ts `omoThreadRead`, with the delivered messages read from
- * the session's JSONL file (`readSession`, in its session directory: session-id.ts `sessionDirOf`). A closed lane (no record, no pane, or
- * no omo running in its pane) is read from its session file on disk (session-id.ts `findSessionFile`): in the sessions
- * directory, else in the `sessions-archive` beside it that the cleanup sweep moves old sessions to (cleanup.ts). omo
- * reads it in the lane's cwd when that still exists and else in the home directory, and the answer comes at once: a
- * closed session never changes, so there is nothing to wait on. With `olderPages` the window says where its oldest
+ * (runner/lanes.ts `send`). `omoThreadRead` tries the subscribed terminal before the CLI and adds deliveries from
+ * the session's JSONL file (`sessionDirOf`). A closed lane (no record, no pane or no omo running in its pane) reads
+ * only its file (`findSessionFile`), first in the sessions directory, then in the adjacent `sessions-archive` where
+ * cleanup moves old sessions. It never waits or runs omo. With `olderPages` the window says where its oldest
  * message starts in the session's file (`older`). A `before` read answers at once the page of entries before that byte
  * offset, read from the session's file alone (omo-read.ts `sessionWindow`), with no omo read and no wait. A bad key, a
  * `before` with `after` or below 0, a closed lane without a session file, or a failed read throws an error saying so.
@@ -229,10 +227,13 @@ export const queryLaneConversation = async (
   // Assistant messages give how long they thought only to one that asks (`thinkingTime`), closed lanes included.
   const thinking = body.thinkingTime === true ? { thinking: true } : {};
   const older = body.olderPages === true ? { older: true } : {};
-  /** The page before `before` of the session `session` whose file is in `dir`. */
-  const page = async (dir: string, session: string, before: number) => {
-    const slice = await readSession(dir, session, before);
-    if (slice === undefined) throw new Error(`RUNNER_LANE_CONVERSATION ${body.key} has no session file to read older entries from`);
+  /** Read up to `before`, or to the end of a closed session. */
+  const page = async (dir: string, session: string) => {
+    const slice = await readSession(dir, session, body.before).catch(() => undefined);
+    if (slice === undefined) {
+      const entries = body.before === undefined ? "entries" : "older entries";
+      throw new Error(`RUNNER_LANE_CONVERSATION ${body.key} has no session file to read ${entries} from`);
+    }
     return sessionWindow(slice, { cwd, ...titles, ...times, ...thinking, ...older });
   };
   if (!hit?.id) {
@@ -242,12 +243,7 @@ export const queryLaneConversation = async (
       throw new Error(`RUNNER_LANE_CONVERSATION ${body.key} ${
         !record ? "is not a lane this runner holds" : !record.pane ? "has no pane" : "runs no omo session in its pane"}`);
     }
-    if (body.before !== undefined) return page(dirname(closed.file), closed.id, body.before);
-    const runCwd = cwd !== "" && (deps.exists ?? existsSync)(cwd) ? cwd : homedir();
-    return omoThreadRead(deps.run, {
-      session: closed.id, cwd, runCwd, ...titles, ...times, ...thinking, ...older,
-      transcript: () => readSession(dirname(closed.file), closed.id),
-    });
+    return page(dirname(closed.file), closed.id);
   }
   // Only a supervisor that streams sends `after`, and only it accepts `version` and `live` in the answer: an older
   // one refuses keys it does not know. Take the cursor before reading so a change during the read still wakes the
@@ -257,13 +253,14 @@ export const queryLaneConversation = async (
   // thinking now, which only the watch knows, goes to one that asks (`thinkingTime`) as well, and so does the session's
   // status line, which only the watch reads (`sessionStatus`), and how long the message being written thought, to
   // one that asks for both thinking times and that (`liveThought`).
-  if (body.before !== undefined) return page(sessionDirOf(hit, sessionsDir, cwd), hit.id, body.before);
+  if (body.before !== undefined) return page(sessionDirOf(hit, sessionsDir, cwd), hit.id);
   const hold = body.after === 0 ? [LANE_CONVERSATION_FIRST_READ_HOLD_MS] : [];
   const snapshot = body.after === undefined ? undefined : await deps.omoWatch?.wait(hit.id, body.after, ...hold).catch(() => undefined);
   const failed = body.toolStatus === true ? snapshot?.failed : undefined;
   const progress = body.toolProgress === true ? snapshot?.progress : undefined;
   const conversation = await omoThreadRead(deps.run, {
     session: hit.id, cwd, ...(failed ? { failed } : {}), ...titles, ...times, ...thinking, ...older, ...(progress ? { progress } : {}),
+    messages: async () => deps.omoWatch?.messages?.(hit.id), busy: snapshot?.activity !== undefined,
     transcript: () => readSession(sessionDirOf(hit, sessionsDir, cwd), hit.id),
   });
   if (!snapshot) return conversation;

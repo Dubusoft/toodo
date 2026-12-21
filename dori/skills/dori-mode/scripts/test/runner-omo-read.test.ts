@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
@@ -241,6 +241,57 @@ test("an item keeps its id in two overlapping windows, and identical items in on
   expect(new Set(oks.map((e) => e.id)).size).toBe(2);
   for (const e of second.entries) expect(e.id).toMatch(/^[0-9a-f]{16}$/);
   expect(new Set(second.entries.map((e) => e.id)).size).toBe(second.entries.length);
+});
+
+test("terminal messages give the CLI's roles and error block ids without running omo", async () => {
+  const omo = fakeOmo();
+  const error = "x".repeat(500);
+  const messages = async () => [
+    { role: "user", content: "brief" },
+    { role: "assistant", content: [text("checking"), call("read")] },
+    { role: "tool", content: SECRET_SYSTEM },
+    { role: "toolResult", content: [text("output")] },
+    { role: "assistant", content: [text("partial")], stopReason: "error", errorMessage: `${error}extra` },
+    { role: "assistant", content: text("single"), stopReason: "error", errorMessage: "failed" },
+  ];
+  const read = await omoThreadRead(omo.run, { session: SESSION, cwd: "/repo", messages });
+  expect(read).toEqual(sanitizeConversation([
+    user("brief"), assistant(text("checking"), call("read")), tool("output"),
+    assistant(text("partial"), { type: "error", text: error }), assistant(text("single"), { type: "error", text: "failed" }),
+  ], false, null));
+  expect(omo.calls).toEqual([]);
+});
+
+test("terminal reads count UTF-8 bytes within the newest window and always keep its last message", async () => {
+  const omo = fakeOmo();
+  const read = (messages: unknown[]) => omoThreadRead(omo.run, {
+    session: SESSION, cwd: "/repo", messages: async () => messages,
+  });
+  const many = Array.from({ length: LANE_CONVERSATION_MAX_ENTRIES + 1 }, (_, i) => ({ role: "user", content: `m${i}` }));
+  const window = await read(many);
+  expect(said(window)).toEqual(many.slice(1).map((m) => `user:${m.content}`));
+  expect(window.more).toBe(false);
+  const last = { role: "assistant", content: "newest" };
+  const first = { role: "user", content: "first", metadata: "é" };
+  const padding = "a".repeat(OMO_READ_MAX_BYTES - Buffer.byteLength(JSON.stringify(first) + JSON.stringify(last)));
+  expect(said(await read([{ ...first, metadata: padding + "é" }, last]))).toEqual(["user:first", "assistant:newest"]);
+  const cut = await read([{ ...first, metadata: padding + "éa" }, last]);
+  expect(said(cut)).toEqual(["assistant:newest"]);
+  expect(cut.more).toBe(true);
+  const oversized = await read([{ ...last, metadata: "a".repeat(OMO_READ_MAX_BYTES) }]);
+  expect(said(oversized)).toEqual(["assistant:newest"]);
+  expect(oversized.more).toBe(false);
+  expect(await read([])).toEqual({ entries: [], more: false, state: null });
+  expect(omo.calls).toEqual([]);
+});
+
+test("an unavailable or throwing terminal falls back to the CLI including its state", async () => {
+  for (const messages of [async () => undefined, () => { throw new Error("disconnected"); }]) {
+    const omo = fakeOmo(ok([user("fallback")]));
+    const read = await omoThreadRead(omo.run, { session: SESSION, cwd: "/repo", messages, busy: true });
+    expect(read).toMatchObject({ state: "idle", entries: [{ text: "fallback" }] });
+    expect(omo.calls.map((c) => c.argv)).toEqual([readArgv(false)]);
+  }
 });
 
 test("a read runs omo thread read in the lane's cwd with the timeout, and retries once with --all-scope on not_found or scope_denied", async () => {
@@ -600,6 +651,16 @@ test("q.lane.conversation reads the lane's own omo session in its cwd, and says 
   expect(said(delivered)).toEqual(["user:brief", "user:how is it going", "assistant:on it"]);
   expect(sessionReads).toEqual([["/nonexistent-sessions/--repo--", SESSION]]);
 
+  const terminal = {
+    wait: async () => ({ ...await watching.wait(), activity: { doing: "working" as const, step: null } }),
+    messages: async (session: string) => session === SESSION
+      ? [{ role: "user", content: "brief" }, { role: "assistant", content: [text("on it")] }] : undefined,
+  };
+  const callsBefore = omoCalls.length;
+  const live = await queryLaneConversation({ ...deps, readSession, omoWatch: terminal }, { key: "lane-a", after: 2 });
+  expect(live).toEqual({ ...delivered, state: "running", version: 3 });
+  expect(omoCalls).toHaveLength(callsBefore);
+
   // Only one that asks for entry times gets them.
   const timedSession = async () => whole(file(
     stamped(fileLine(items[0]!), "2026-12-18T01:00:00.000Z"), stamped(fileLine(items[1]!), "2026-12-18T01:00:07.000Z"),
@@ -710,23 +771,21 @@ test("q.lane.conversation with before answers the page before that offset from t
   expect(omoCalls).toEqual([]);
 });
 
-test("q.lane.conversation reads a closed lane's newest non-empty session file at once, in its cwd or else at home", async () => {
+test("q.lane.conversation reads a closed lane's newest non-empty session file without running omo", async () => {
   const agentDir = mkdtempSync(join(tmpdir(), "omo-agent-"));
   const sessions = join(agentDir, "sessions");
   mkdirSync(sessions);
   try {
     const closedDir = join(sessions, "--Users-me-.toodo-worktree-toodo-lane-c--");
     mkdirSync(closedDir);
-    writeFileSync(join(closedDir, `2027-01-15T08-00-00-000Z_${SESSION}.jsonl`), "{}\n");
+    writeFileSync(join(closedDir, `2027-01-15T08-00-00-000Z_${SESSION}.jsonl`),
+      file(fileLine(user("brief")), fileLine(assistant(text("done")))));
     writeFileSync(join(closedDir, "2027-01-16T08-00-00-000Z_99999999-9999-4999-8999-999999999999.jsonl"), "");
     const keptDir = sessionDirFor(sessions, "/gone/lane-d");
     mkdirSync(keptDir);
-    writeFileSync(join(keptDir, `2027-01-15T08-00-00-000Z_${SESSION}.jsonl`), "{}\n");
-    const { run, calls } = fakeOmo(
-      ok([user("brief"), assistant(text("done"))]),
-      omoError("scope_denied"), ok([assistant({ type: "toolCall", id: "c", name: "read", arguments: { path: "/gone/lane-d/a.ts" } })]),
-      ok([user("here")]),
-    );
+    writeFileSync(join(keptDir, `2027-01-15T08-00-00-000Z_${SESSION}.jsonl`),
+      file(fileLine(assistant({ type: "toolCall", id: "c", name: "read", arguments: { path: "/gone/lane-d/a.ts" } }))));
+    const { run, calls } = fakeOmo();
     const lanes: Record<string, { pane?: string; cwd?: string }> = { "lane-d": { cwd: "/gone/lane-d" }, "lane-e": { cwd: sessions } };
     const unwatched = { wait: () => { throw new Error("a closed lane must not watch"); } };
     const deps = { run, lane: (key: string) => lanes[key], sessionsDir: sessions, omoWatch: unwatched };
@@ -735,20 +794,23 @@ test("q.lane.conversation reads a closed lane's newest non-empty session file at
     const closed = await queryLaneConversation(deps, { key: "lane-c", after: 4 });
     expect(closed).toMatchObject({ entries: [{ text: "brief" }, { text: "done" }], more: false });
     expect(closed.version).toBeUndefined();
-    expect(calls[0]).toEqual({ argv: readArgv(false), opts: { cwd: homedir(), timeoutMs: OMO_READ_FALLBACK_TIMEOUT_MS } });
+    expect(closed.state).toBeNull();
+    expect(calls).toEqual([]);
+    await expect(queryLaneConversation({ ...deps, readSession: async () => undefined }, { key: "lane-c" }))
+      .rejects.toThrow("RUNNER_LANE_CONVERSATION lane-c has no session file");
 
-    // A record without a pane whose worktree is gone: read from home, titles still relative to the lane's cwd.
+    // Even with the worktree gone, titles stay relative to the lane's cwd.
     const kept = await queryLaneConversation(deps, { key: "lane-d", toolTitle: true });
     expect(kept.entries[0]).toMatchObject({ name: "read", title: "a.ts" });
-    expect(calls.slice(1).map((c) => [c.argv, c.opts?.cwd])).toEqual([[readArgv(false), homedir()], [readArgv(true), homedir()]]);
+    expect(calls).toEqual([]);
 
-    // A cwd that still exists is where omo runs; a lane with no session file anywhere still says why.
+    // An existing cwd still needs a readable session file.
     await expect(queryLaneConversation(deps, { key: "lane-e" })).rejects.toThrow("RUNNER_LANE_CONVERSATION lane-e has no pane");
     const liveDir = sessionDirFor(sessions, sessions);
     mkdirSync(liveDir);
-    writeFileSync(join(liveDir, `2027-01-15T08-00-00-000Z_${SESSION}.jsonl`), "{}\n");
-    await queryLaneConversation(deps, { key: "lane-e" });
-    expect(calls[3]?.opts?.cwd).toBe(sessions);
+    writeFileSync(join(liveDir, `2027-01-15T08-00-00-000Z_${SESSION}.jsonl`), file(fileLine(user("here"))));
+    expect(said(await queryLaneConversation(deps, { key: "lane-e" }))).toEqual(["user:here"]);
+    expect(calls).toEqual([]);
     await expect(queryLaneConversation(deps, { key: "lane-z" })).rejects.toThrow("RUNNER_LANE_CONVERSATION lane-z is not a lane this runner holds");
   } finally {
     rmSync(agentDir, { recursive: true, force: true });
@@ -762,21 +824,21 @@ test("q.lane.conversation reads a closed lane's session from the archive the cle
   const archived = join(agentDir, "sessions-archive", "--Users-me-.toodo-worktree-toodo-lane-f--");
   mkdirSync(sessions);
   mkdirSync(archived, { recursive: true });
-  writeFileSync(join(archived, `2027-01-15T08-00-00-000Z_${ARCHIVED}.jsonl`), "{}\n");
+  writeFileSync(join(archived, `2027-01-15T08-00-00-000Z_${ARCHIVED}.jsonl`), file(fileLine(user("archived"))));
   const later = new Date(Date.now() + 3_600_000);
   utimesSync(join(archived, `2027-01-15T08-00-00-000Z_${ARCHIVED}.jsonl`), later, later);
   try {
-    const { run, calls } = fakeOmo(ok([user("archived")]), ok([user("live")]));
+    const { run, calls } = fakeOmo();
     const deps = { run, lane: () => undefined, sessionsDir: sessions };
     expect((await queryLaneConversation(deps, { key: "lane-f" })).entries).toMatchObject([{ text: "archived" }]);
-    expect(calls[0]?.argv[3]).toBe(ARCHIVED);
+    expect(calls).toEqual([]);
 
     // A session still in the live directory wins over a newer archived one.
     const live = join(sessions, "--Users-me-.toodo-worktree-toodo-lane-f--");
     mkdirSync(live);
-    writeFileSync(join(live, `2027-01-14T08-00-00-000Z_${SESSION}.jsonl`), "{}\n");
-    await queryLaneConversation(deps, { key: "lane-f" });
-    expect(calls[1]?.argv[3]).toBe(SESSION);
+    writeFileSync(join(live, `2027-01-14T08-00-00-000Z_${SESSION}.jsonl`), file(fileLine(user("live"))));
+    expect(said(await queryLaneConversation(deps, { key: "lane-f" }))).toEqual(["user:live"]);
+    expect(calls).toEqual([]);
   } finally {
     rmSync(agentDir, { recursive: true, force: true });
   }
