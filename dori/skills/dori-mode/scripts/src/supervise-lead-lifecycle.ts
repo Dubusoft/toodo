@@ -12,7 +12,7 @@ import type { Runner } from "./run.ts";
 import { readCarried, writeCarried } from "./inbox.ts";
 import { processPwd, procTable, resolveSession, sessionDirFor, sessionDirOf, type SessionHit } from "./session-id.ts";
 import { completeLeadRestart, type StoredLeadRestartRequest } from "./lead-restart.ts";
-import { awaitStartupEvidence, confirmLead, hasStartupEvidence, heldSession, killTargets, LEAD_STAYS, leadPermissionArgs, ownedTargets, plainShell, processInfo, stopHung, stopLead, supervisorLaunch, UNCONFIRMED_LIMIT } from "./lead-process.ts";
+import { awaitStartupEvidence, confirmLead, hasStartupEvidence, heldSession, killTargets, launchDrift, LEAD_STAYS, leadPermissionArgs, ownedTargets, plainShell, processInfo, stopHung, stopLead, supervisorLaunch, UNCONFIRMED_LIMIT } from "./lead-process.ts";
 import { softCommand, softEvidence, softLive, softSessionStarted, sessionModel } from "./lead-soft-restart.ts";
 import { sessionRuntime } from "./runtime/index.ts";
 import { powershellLaunchLine } from "./runner/lane-launch.ts";
@@ -40,6 +40,22 @@ const samePhysicalCwd = (physical: string, configured: string): boolean => {
   if (physical === configured) return true;
   try { return realpathSync(configured) === physical; }
   catch (e) { if (e instanceof Error && "code" in e) return false; throw e; }
+};
+
+/**
+ * The argv of a lead launch for `session` with the startup prompt at `promptPath`, `agent` coming from `leadConfig`.
+ * One builder for the launch itself and for beginSoft's check that the running lead was launched the same way.
+ */
+export const leadLaunchArgv = (deps: FlowDeps, leadConfig: FlowDeps["config"], session: string, promptPath: string): string[] => {
+  const agent = leadCommand(leadConfig, `@${promptPath}`);
+  const executable = agent[0];
+  if (!executable) throw new SuperviseError("agentCommand must name an executable");
+  return [
+    executable,
+    ...leadPermissionArgs([...deps.config.leadArgs, ...agent.slice(1)]), "--session-id", session,
+    "--session-dir", sessionDirFor(deps.tunables.sessionsDir, deps.config.leadCwd),
+    ...deps.config.leadArgs, ...(deps.tunables.leadDiet ? LEAD_DIET_ARGS : []), ...agent.slice(1),
+  ];
 };
 
 /** How much of the lead's session file is read from its end to find an open tool call. */
@@ -503,14 +519,15 @@ export class LeadLifecycle {
   /**
    * Starts a soft restart when the lead is idle: the reused lead gets /new instead of a process restart. Returns the
    * soft:<old session> restart and when it began, or the restart unchanged when the lead is busy, unidentified,
-   * or running in a different cwd.
+   * running in a different cwd, or launched with arguments the current lead launch no longer builds (/new keeps argv).
    */
   private async beginSoft(restart: Restart): Promise<{ readonly restart: Restart; readonly startedAt?: number }> {
     const { deps } = this;
     const idle = (pane: Pane | undefined): boolean => !!pane?.agent && (pane.agent_status === "idle" || pane.agent_status === "done");
     const pane = await paneRow(deps.run, deps.config.leadPane);
     if (!pane || !idle(pane)) return { restart };
-    const hit = await resolveSession(deps.config.leadPane, pane.cwd ?? deps.config.leadCwd, await procTable(deps.run), { run: deps.run, sessionsDir: deps.tunables.sessionsDir });
+    const table = await procTable(deps.run);
+    const hit = await resolveSession(deps.config.leadPane, pane.cwd ?? deps.config.leadCwd, table, { run: deps.run, sessionsDir: deps.tunables.sessionsDir });
     if (!hit.pid) return { restart };
     const pwd = await processPwd(deps.run, hit.pid);
     const latest = await paneRow(deps.run, deps.config.leadPane);
@@ -523,6 +540,12 @@ export class LeadLifecycle {
     const moved = pwd && pwd !== leadCwd ? pwd : physical && !samePhysicalCwd(physical, leadCwd) ? physical : undefined;
     if (moved) {
       console.log(`LEAD_CWD_MOVED ${leadPane} lead runs in ${moved}, leadCwd is ${leadCwd}; process restart instead of a soft restart`);
+      return { restart };
+    }
+    const cmd = table.find((p) => p.pid === hit.pid)?.cmd;
+    const drift = cmd ? launchDrift(cmd, leadLaunchArgv(deps, this.leadConfig(), restart.session, "prompt")) : [];
+    if (drift.length) {
+      console.log(`LEAD_ARGV_CHANGED ${leadPane} lead was launched with different arguments (${drift.join("; ")}); process restart instead of a soft restart`);
       return { restart };
     }
     const old = (await this.sessionFile(pane.cwd ?? deps.config.leadCwd)).id || hit.id;
@@ -666,17 +689,9 @@ export class LeadLifecycle {
     // burst of events or a full-length multibyte chat message.
     const fd = openSync(promptPath, "w", 0o600);
     try { writeFileSync(fd, prompt); fsyncSync(fd); } finally { closeSync(fd); }
-    const agent = leadCommand(this.leadConfig(), `@${promptPath}`);
-    const executable = agent[0];
-    if (!executable) throw new SuperviseError("agentCommand must name an executable");
+    const argv = leadLaunchArgv(deps, this.leadConfig(), submitted.session, promptPath);
     // omo's first-run telemetry question would stop a lead nobody watches, as it would a lane (runner/lanes.ts).
     const env = ["DORI_SUPERVISED=1", "DO_NOT_TRACK=1", ...(deps.tunables.leadDiet ? LEAD_DIET_ENV : [])];
-    const argv = [
-      executable,
-      ...leadPermissionArgs([...deps.config.leadArgs, ...agent.slice(1)]), "--session-id", submitted.session,
-      "--session-dir", sessionDirFor(deps.tunables.sessionsDir, deps.config.leadCwd),
-      ...deps.config.leadArgs, ...(deps.tunables.leadDiet ? LEAD_DIET_ARGS : []), ...agent.slice(1),
-    ];
     const launched = await sessionRuntime(deps.run).run(deps.config.leadPane, leadLaunchLine(process.platform, deps.config.leadCwd, env, argv));
     if (launched.code !== 0) throw new TransientSuperviseError(`lead launch admission unconfirmed: ${launched.err || launched.out}; pending session ${submitted.session}`);
     return submitted;

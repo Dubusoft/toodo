@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { Runner } from "../src/run.ts";
 import { sessionDirFor } from "../src/session-id.ts";
+import { leadLaunchArgv } from "../src/supervise-lead-lifecycle.ts";
 import { depsFor, fakeClock, leadTake, newWorld, withState, readJournal } from "./fakes.ts";
 import { takeCarriedReminders } from "../src/inbox.ts";
 
@@ -11,7 +12,7 @@ export const cleanups: (() => void)[] = [];
 
 afterEach(() => { for (const done of cleanups.splice(0)) done(); });
 
-export const fixture = (extra: Record<string, unknown> = {}, runningLead: { readonly paneCwd?: string; readonly pwd?: string; readonly cwd?: string } = {}) => {
+export const fixture = (extra: Record<string, unknown> = {}, runningLead: { readonly paneCwd?: string; readonly pwd?: string; readonly cwd?: string; readonly cmd?: (launch: readonly string[]) => string } = {}) => {
   const state = withState();
   cleanups.push(state.done);
   // The evidence deadline is measured on this clock, so a sleep must move it forward.
@@ -66,7 +67,12 @@ export const fixture = (extra: Record<string, unknown> = {}, runningLead: { read
     calls.push([...argv]);
     const ok = (out = "") => ({ code: 0, out, err: "" });
     if (argv[0] === "omo" && argv[1] === "auth") return { code: 1, out: auth[argv[argv.indexOf("--provider") + 1] ?? ""] ?? "", err: "" };
-    if (argv[0] === "ps" && argv[1] === "-A") return ok(pid ? `${pid} 10 /usr/bin/omo --session-id ${launchedId}\n102 ${pid} tail -F events\n103 1 tail -F orphan\n104 1 other-agent\n10 1 /bin/bash` : "");
+    // The lead's command line is the launch the code builds unless the test gives the one an older launch used.
+    const leadCmd = () => {
+      const launch = leadLaunchArgv(deps, deps.config, launchedId, join(state.dir, `lead-${launchedId}.md`));
+      return runningLead.cmd?.(launch) ?? launch.join(" ");
+    };
+    if (argv[0] === "ps" && argv[1] === "-A") return ok(pid ? `${pid} 10 ${leadCmd()}\n102 ${pid} tail -F events\n103 1 tail -F orphan\n104 1 other-agent\n10 1 /bin/bash` : "");
     if (argv[0] === "ps" && argv[1] === "eww") {
       if (argv.at(-1) === "101" && runningLead.pwd) return ok(`omo --session-id ${launchedId} PWD=${runningLead.pwd} SHELL=/bin/bash`);
       return ok(argv.at(-1) === "103" ? `tail -F orphan PI_SESSION_ID=${session}` : "PI_SESSION_ID=other");
