@@ -1949,6 +1949,25 @@ describe("LaneConversation with the task's thread", () => {
     expect(screen.queryByRole("button", { name: t.answer })).toBeNull();
   });
 
+  it("takes the answer to an open decision in a closed lane while its task's thread is open", async () => {
+    serve(windowOf(brief));
+    const sent = serveThread([decisionCard]);
+    renderClosedConversation(taskThread());
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(await within(conversation).findByText(decisionCard.body)).toBeVisible();
+    const redis = within(conversation).getByRole("radio", { name: /^2\. Redis$/ });
+    expect(redis).toBeEnabled();
+    const answer = within(conversation).getByRole("button", { name: t.answer });
+    fireEvent.click(redis);
+    fireEvent.click(answer);
+    await waitFor(() =>
+      expect(sent).toContainEqual({
+        name: "choose_chat_action",
+        args: { messageId: 2, key: "d17:2", clientId: expect.any(String) },
+      }),
+    );
+  });
+
   it("lists the owner's own words to a decision after its card, showing their words alone, and no other text of theirs", async () => {
     serve(windowOf({ ...brief, at: msAt(10) }, { ...plan, at: msAt(50) }));
     serveThread([
