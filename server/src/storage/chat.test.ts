@@ -575,6 +575,44 @@ describe("chat actions and attachments", () => {
     expect(failure(() => closeChatActions(db, first.id, 500)).kind).toBe("not_an_agents_message");
   });
 
+  test("closing actions records what the agent decided only on the first close", () => {
+    const db = openMemoryDatabase();
+    const asked = reply(db, { place: GENERAL, body: "Deploy now?", actions: yesNo() });
+    expect(asked.decided).toBeNull();
+    const closed = closeChatActions(db, asked.id, 400, { key: "no", note: "  Wait for the fix.  " });
+    expect([closed.actionsClosed, closed.decided]).toEqual([{ at: 400 }, { key: "no", note: "Wait for the fix." }]);
+    // Closing again keeps the first close and its decision.
+    const again = closeChatActions(db, asked.id, 500, { key: "yes", note: "Go" });
+    expect([again.actionsClosed, again.decided]).toEqual([{ at: 400 }, { key: "no", note: "Wait for the fix." }]);
+    expect(closeChatActions(db, asked.id, 600).decided).toEqual({ key: "no", note: "Wait for the fix." });
+
+    // Either may be given alone, and a plain close records none.
+    const keyOnly = reply(db, { place: GENERAL, body: "A?", actions: yesNo() });
+    expect(closeChatActions(db, keyOnly.id, 400, { key: "yes", note: null }).decided).toEqual({ key: "yes", note: null });
+    const noteOnly = reply(db, { place: GENERAL, body: "B?", actions: yesNo() });
+    expect(closeChatActions(db, noteOnly.id, 400, { key: null, note: "Mine" }).decided).toEqual({ key: null, note: "Mine" });
+    const plain = reply(db, { place: GENERAL, body: "C?", actions: yesNo() });
+    expect(closeChatActions(db, plain.id, 400).decided).toBeNull();
+  });
+
+  test("closing actions refuses a decision that does not fit the message", () => {
+    const db = openMemoryDatabase();
+    const asked = reply(db, { place: GENERAL, body: "Deploy now?", actions: yesNo() });
+    const refused = (key: string | null, note: string | null) =>
+      failure(() => closeChatActions(db, asked.id, 400, { key, note }));
+    expect(refused("maybe", null)).toEqual({
+      kind: "chat_decided_invalid",
+      message: asked.id,
+      problem: 'the message offers no action "maybe"',
+    });
+    expect(refused(null, "   ").kind).toBe("chat_decided_invalid");
+    expect(refused(null, "").kind).toBe("chat_decided_invalid");
+    expect(refused(null, "x".repeat(4001)).kind).toBe("chat_decided_invalid");
+    // A refused close leaves the actions open, so the next close is the first.
+    const closed = closeChatActions(db, asked.id, 450, { key: null, note: "x".repeat(4000) });
+    expect([closed.actionsClosed, closed.decided?.note?.length]).toEqual([{ at: 450 }, 4000]);
+  });
+
   test("a form keeps a draft and takes submissions until its actions are closed", () => {
     const db = openMemoryDatabase();
     const thread = createChatThread(db, { channel: FIRST_CHANNEL, title: "Plan", task: null }, 100);

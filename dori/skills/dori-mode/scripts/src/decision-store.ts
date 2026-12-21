@@ -71,6 +71,8 @@ export type OwnerDecision = DecisionChoices & {
   readonly choice?: number;
   readonly closeText?: string;
   readonly cancelled?: boolean;
+  /** Closed by the supervisor on the recommendation the work already went ahead on (CloseOptions.proceeded). */
+  readonly proceeded?: boolean;
   /** The answer messages (`<channel>/<message>`) the close covers with a handled --reply receipt, set when it closes. */
   readonly coveredAnswers?: readonly string[];
   /** The close's `--tasks` (the task count each covered message is recorded with). */

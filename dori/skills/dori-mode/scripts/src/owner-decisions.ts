@@ -158,6 +158,7 @@ export const closeOwnerDecision = async (ctx: DecisionContext, id: string, optio
   const closed = patchOne(stateDir, id, (x) => x.state === "closed" ? undefined : ({
     ...x, state: "closed", closedAt: at, closeText: options.text,
     ...(options.choice !== undefined ? { choice: options.choice } : {}), ...(options.cancel ? { cancelled: true } : {}),
+    ...(options.proceeded ? { proceeded: true } : {}),
     ...(receipts && targets.covered.length ? { coveredAnswers: targets.covered, closeTasks: tasks } : {}),
   })) ?? d;
   await recordDecisionNote(ctx, closed, options);

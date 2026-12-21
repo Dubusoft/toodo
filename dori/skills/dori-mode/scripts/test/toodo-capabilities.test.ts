@@ -18,9 +18,9 @@ afterEach(() => { rmSync(dir, { recursive: true, force: true }); resetToodoCapab
 const tool = (name: string, ...args: string[]) => ({ name, inputSchema: { type: "object", properties: Object.fromEntries(args.map((a) => [a, { type: "string" }])) } });
 const NEW_TOOLS = [
   tool("reply_in_chat", "body", "thread_id", "effect_key"), tool("update_thread", "id", "status_line", "status_source"),
-  tool("take_pending", "ids"), tool("take_deleted_chat", "ids"),
+  tool("take_pending", "ids"), tool("take_deleted_chat", "ids"), tool("close_chat_actions", "id", "decided_key", "decided_note"),
 ];
-const OLD_TOOLS = [tool("reply_in_chat", "body", "thread_id"), tool("update_thread", "id"), tool("take_pending"), tool("take_deleted_chat")];
+const OLD_TOOLS = [tool("reply_in_chat", "body", "thread_id"), tool("update_thread", "id"), tool("take_pending"), tool("take_deleted_chat"), tool("close_chat_actions", "id")];
 
 /** A fake MCP endpoint: `tools/list` answers `server.tools` (or fails), `tools/call` refuses `server.refuse` as an unknown field. */
 const fakeMcp = () => {
@@ -44,12 +44,12 @@ const fakeMcp = () => {
 test("tools/list is probed once per server URL and reports each capability", async () => {
   const f = fakeMcp();
   const mcp = new ToodoMcp({ url: "http://a:1", tokenFile }, { fetch: f.fetch });
-  expect(await mcp.capabilities()).toEqual({ effectKey: true, statusLine: true, takeIds: true });
+  expect(await mcp.capabilities()).toEqual({ effectKey: true, statusLine: true, takeIds: true, decided: true });
   // Another client of the same URL reuses the probe.
-  expect(await new ToodoMcp({ url: "http://a:1/", tokenFile }, { fetch: f.fetch }).capabilities()).toEqual({ effectKey: true, statusLine: true, takeIds: true });
+  expect(await new ToodoMcp({ url: "http://a:1/", tokenFile }, { fetch: f.fetch }).capabilities()).toEqual({ effectKey: true, statusLine: true, takeIds: true, decided: true });
   expect(f.methods).toEqual(["a:1 tools/list"]);
   f.server.tools = [tool("reply_in_chat", "effect_key"), tool("update_thread", "status_line"), tool("take_pending", "ids"), tool("take_deleted_chat")];
-  expect(await new ToodoMcp({ url: "http://b:2", tokenFile }, { fetch: f.fetch }).capabilities()).toEqual({ effectKey: true, statusLine: true, takeIds: false });
+  expect(await new ToodoMcp({ url: "http://b:2", tokenFile }, { fetch: f.fetch }).capabilities()).toEqual({ effectKey: true, statusLine: true, takeIds: false, decided: false });
 });
 
 test("a URL change, an unknown-field refusal and a failed probe each make the next use probe again", async () => {
@@ -66,15 +66,15 @@ test("a URL change, an unknown-field refusal and a failed probe each make the ne
   f.server.refuse = "effect_key";
   const refused = await a.call("reply_in_chat", { body: "x", thread_id: 1, effect_key: "k" }).catch((e: unknown) => e);
   expect(refused).toBeInstanceOf(ToodoWriteFailed);
-  expect(await a.capabilities()).toEqual({ effectKey: false, statusLine: false, takeIds: false });
+  expect(await a.capabilities()).toEqual({ effectKey: false, statusLine: false, takeIds: false, decided: false });
   expect(f.methods.slice(3)).toEqual(["a:1 tools/call reply_in_chat", "a:1 tools/list"]);
 
   // A failed probe answers nothing supported and is not kept.
   resetToodoCapabilities();
   f.server.fail = true;
-  expect(await a.capabilities()).toEqual({ effectKey: false, statusLine: false, takeIds: false });
+  expect(await a.capabilities()).toEqual({ effectKey: false, statusLine: false, takeIds: false, decided: false });
   f.server.fail = false;
   f.server.tools = NEW_TOOLS;
-  expect(await a.capabilities()).toEqual({ effectKey: true, statusLine: true, takeIds: true });
+  expect(await a.capabilities()).toEqual({ effectKey: true, statusLine: true, takeIds: true, decided: true });
   expect(f.methods.slice(5)).toEqual(["a:1 tools/list", "a:1 tools/list"]);
 });

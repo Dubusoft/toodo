@@ -615,6 +615,15 @@ export type ChatFormSubmission = {
 	answers: ChatFormAnswer[],
 };
 
+/**
+ *  What the agent decided on its own message when no person answered: the key of the action it
+ *  chose and the answer it sent, either of which may be unset.
+ */
+export type ChatDecided = {
+	key: string | null,
+	note: string | null,
+};
+
 /**  The agent's message and the key of the action a person's message chose. */
 export type ChatChoiceOf = {
 	messageId: ChatMessageId,
@@ -655,6 +664,11 @@ export type ChatMessage = {
 	changeable: boolean,
 	/**  When the agent closed the actions: the message takes no choice since. */
 	actionsClosed: { at: Timestamp } | null,
+	/**
+	 *  What the agent decided itself on its message when no person answered, recorded as it closed the
+	 *  actions. Optional for older servers; this server always sends it, `null` unless the agent decided.
+	 */
+	readonly decided?: ChatDecided | null,
 	/**  The form the agent asks on its message; it takes answers until the actions are closed. */
 	form: ChatFormState | null,
 	/**  On a person's message that submits a form: the agent's message and the answers. */

@@ -41,6 +41,8 @@ export const chat: Partial<Messages["chat"]> = {
   chose: "{choice} 선택함",
   chooseFailed: (error) => `선택을 보내지 못했습니다: ${error}`,
   choiceApplied: "이미 반영됨",
+  decidedByLead: "리드 판단",
+  leadAnswer: "리드가 레인에 보낸 답",
   choiceHistory: "변경 이력",
   choiceChange: "{from} → {to}",
   form: {

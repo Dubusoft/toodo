@@ -1,7 +1,9 @@
 import { decisionNoticeText } from "./decision-delivery.ts";
 import { answeredEventId, recordOwnerAnswer, routeDecisionClick, routeFormSubmission, routeOwnerMessage } from "./decision-inbound.ts";
 import { answersIn, directAnswer, type OwnerDecision, patchOne, readDecisions } from "./decision-store.ts";
-import { cut, TOODO_CHOICE_KEY, toodoCardActions, toodoWaitLine } from "./decision-toodo.ts";
+import {
+  cut, leadDecided, relaysToLane, TOODO_CHOICE_KEY, toodoCardActions, toodoChoiceKey, toodoWaitLine,
+} from "./decision-toodo.ts";
 import { wallHour } from "./display-time.ts";
 import { type LaneThreadRouting, routeLaneThreadMessage } from "./lane-thread-inbound.ts";
 import {
@@ -24,15 +26,33 @@ export type ToodoDecisionDeps = {
 /** Whether `d`'s card buttons are settled: the lane acked the newest direct answer, or the decision closed (or was cancelled). */
 const settled = (d: OwnerDecision): boolean => d.state === "closed" || d.revisions?.at(-1)?.delivery.state === "acked";
 
+/** The longest answer toodo-server records as a card's decided note (close_chat_actions `decided_note`). */
+const DECIDED_NOTE_MAX = 4000;
+
+/**
+ * What the lead settled on a lane's own question it closed before any owner answer: the option it chose and the answer
+ * it sent the lane, for the card's lock to record. Undefined for anything else (an owner's answer, a cancel, a close on
+ * the recommendation, a request, a form, a lead decision), whose card is locked as before.
+ */
+export const leadDecidedOnCard = (d: OwnerDecision): { readonly key?: string; readonly note?: string } | undefined => {
+  if (d.state !== "closed" || d.source !== "lane" || !relaysToLane(d) || d.kind === "request" || d.form) return undefined;
+  if (!leadDecided(d, { cancel: d.cancelled, proceeded: d.proceeded })) return undefined;
+  const note = d.closeText?.trim().slice(0, DECIDED_NOTE_MAX);
+  const decided = { ...(d.choice !== undefined ? { key: toodoChoiceKey(d.id, d.choice) } : {}), ...(note ? { note } : {}) };
+  return Object.keys(decided).length ? decided : undefined;
+};
+
 /**
  * Locks the buttons of each settled card once (close_chat_actions), so the owner can no longer change the choice and
- * the app shows it as applied; a failure is retried next round.
+ * the app shows it as applied; a failure is retried next round. A lane's own question the lead settled itself also
+ * records the lead's choice and answer on the card (leadDecidedOnCard), on a server that takes them.
  */
 const lockSettledCards = async (deps: ToodoDecisionDeps, chat: ToodoChat): Promise<void> => {
   for (const d of readDecisions(deps.stateDir).decisions) {
     if (!d.toodo || d.toodo.actionsClosed || !settled(d) || (!d.form && !toodoCardActions(d).length)) continue;
     try {
-      await chat.closeActions(d.toodo.message);
+      const decided = leadDecidedOnCard(d);
+      await chat.closeActions(d.toodo.message, decided && (await chat.capabilities()).decided ? decided : undefined);
       patchOne(deps.stateDir, d.id, (x) => (x.toodo ? { ...x, toodo: { ...x.toodo, actionsClosed: true } } : x));
       deps.log(`TOODO_DECISION_LOCKED ${d.id} ${d.toodo.place} ${d.toodo.message}`);
     } catch (e) { deps.log(`TOODO_DECISION_LOCK_FAILED ${d.id} ${d.toodo.place} ${d.toodo.message}: ${toodoErrorText(e)}; retried next round`); }

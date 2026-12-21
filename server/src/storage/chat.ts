@@ -12,6 +12,7 @@ import {
   type ChatAttachmentId,
   type ChatAuthor,
   type ChatChannelId,
+  type ChatDecided,
   type ChatForm,
   type ChatFormAnswer,
   type ChatMessage,
@@ -435,16 +436,49 @@ export function submitChatForm(db: Database, submission: FormSubmission, at: num
   })();
 }
 
+/** The longest answer, in UTF-16 code units, the agent may record as decided on its message. */
+export const DECIDED_NOTE_LIMIT = 4000;
+
 /**
  * Closes the actions of the agent's message `id`, so it takes no further choice and its form no further
- * answers; closing them again keeps the first time.
+ * answers; closing them again keeps the first time. `decided` records what the agent decided itself when no
+ * person answered: the key of one of the message's actions and the answer it sent (trimmed, at most
+ * `DECIDED_NOTE_LIMIT`), either of which may be unset. Only the close that first closes the actions stores
+ * it, so closing again keeps the first decision too.
  */
-export function closeChatActions(db: Database, id: ChatMessageId, at: number): ChatMessage {
+export function closeChatActions(
+  db: Database,
+  id: ChatMessageId,
+  at: number,
+  decided: ChatDecided | null = null,
+): ChatMessage {
   return db.transaction(() => {
-    agentMessage(db, id);
-    db.run("UPDATE chat_messages SET actions_closed_at = coalesce(actions_closed_at, ?2) WHERE id = ?1", [id, at]);
+    const offered = agentMessage(db, id);
+    const checked = decided === null ? null : checkDecided(offered, decided);
+    if (offered.actionsClosed === null) {
+      db.run("UPDATE chat_messages SET actions_closed_at = ?2, decided_key = ?3, decided_note = ?4 WHERE id = ?1", [
+        id,
+        at,
+        checked?.key ?? null,
+        checked?.note ?? null,
+      ]);
+    }
     return storedMessage(db, id);
   })();
+}
+
+/** `decided` as stored on the agent's message `offered`, refused unless its key is one of the message's actions
+ * and its note, trimmed, is 1 to `DECIDED_NOTE_LIMIT` code units long. */
+function checkDecided(offered: ChatMessage, decided: ChatDecided): ChatDecided {
+  const refuse = (problem: string) => new StorageError({ kind: "chat_decided_invalid", message: offered.id, problem });
+  if (decided.key !== null && !offered.actions.some((action) => action.key === decided.key)) {
+    throw refuse(`the message offers no action ${debugString(decided.key)}`);
+  }
+  const note = decided.note === null ? null : decided.note.trim();
+  if (note !== null && (note.length === 0 || note.length > DECIDED_NOTE_LIMIT)) {
+    throw refuse(`the note must be 1 to ${DECIDED_NOTE_LIMIT} characters, not ${note.length}`);
+  }
+  return { key: decided.key, note };
 }
 
 /**

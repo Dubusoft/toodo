@@ -428,10 +428,13 @@ export const toAttachment = (raw: unknown): ToodoAttachment | undefined =>
 /**
  * Which newer tool arguments toodo-server's MCP advertises (`tools/list`): `reply_in_chat` `effect_key`, `update_thread`
  * `status_line`, and `ids` on both `take_pending` and `take_deleted_chat`. A conversation lane needs all three.
+ * `decided` is `close_chat_actions` `decided_key`: the lock of a card the lead settled records its choice and answer.
  */
-export type ToodoCapabilities = { readonly effectKey: boolean; readonly statusLine: boolean; readonly takeIds: boolean };
+export type ToodoCapabilities = {
+  readonly effectKey: boolean; readonly statusLine: boolean; readonly takeIds: boolean; readonly decided: boolean;
+};
 
-const NO_CAPABILITIES: ToodoCapabilities = { effectKey: false, statusLine: false, takeIds: false };
+export const NO_CAPABILITIES: ToodoCapabilities = { effectKey: false, statusLine: false, takeIds: false, decided: false };
 
 /**
  * The last probe's answer per server URL, shared by every ToodoMcp of this process (callers build one per pass). A
@@ -564,6 +567,7 @@ export class ToodoMcp {
       effectKey: argumentsOf(tools, "reply_in_chat").includes("effect_key"),
       statusLine: argumentsOf(tools, "update_thread").includes("status_line"),
       takeIds: argumentsOf(tools, "take_pending").includes("ids") && argumentsOf(tools, "take_deleted_chat").includes("ids"),
+      decided: argumentsOf(tools, "close_chat_actions").includes("decided_key"),
     };
     capabilityCache.set(url, found);
     return found;

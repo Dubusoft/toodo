@@ -1,6 +1,6 @@
 import { Suspense, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Lock } from "lucide-react";
+import { Bot, Lock } from "lucide-react";
 import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button } from "@/components/button";
 import { ItemPanel } from "@/components/chat/form-dialog";
@@ -152,6 +152,32 @@ export function OwnWordsNote({ text, error }: { text: string; error: Error | nul
 }
 
 /**
+ * The mark of a decision the lead settled itself, no one having chosen on its card, and the answer the lead sent to
+ * the lane (`note`) as Markdown under its label, all muted as a closed card's lines are.
+ */
+function LeadDecision({ note }: { note: string | null }) {
+  const m = useMessages();
+  return (
+    <div className="flex flex-col gap-2 text-muted-foreground">
+      <p className="flex items-center gap-1 text-xs">
+        <Bot aria-hidden className="size-3 shrink-0" />
+        {m.chat.decidedByLead}
+      </p>
+      {note !== null && (
+        <dl className="flex flex-col gap-1">
+          <dt className="text-xs font-medium">{m.chat.leadAnswer}</dt>
+          <dd>
+            <Suspense fallback={<span className="whitespace-pre-wrap break-words-keep">{breakAtHyphens(note)}</span>}>
+              <Markdown source={note} />
+            </Suspense>
+          </dd>
+        </dl>
+      )}
+    </div>
+  );
+}
+
+/**
  * Dori's decision card `card`, which asks decision `decision` (`d17`), as the decision dialog asks one question
  * (`ItemPanel`): the card's text as Markdown in the question's place, left without its own list of the options since
  * they show below (`withoutOptionsList`), the labels of its buttons as the options with the one Dori recommends
@@ -159,7 +185,9 @@ export function OwnWordsNote({ text, error }: { text: string; error: Error | nul
  * button that answers with the option chosen, as the card's buttons do, or with the words, posted to `place`
  * (`useOwnWords`). The option chosen on the card shows chosen at first. Once the decision is closed, or where it takes
  * no answers, the options show read only with the one chosen on the card, and a closed decision says that its choice
- * was applied.
+ * was applied. A decision the lead settled itself while no one chose on the card (`decided`) shows the lead's option
+ * as the one chosen, marked as the lead's, with the answer the lead sent to the lane (`LeadDecision`); a choice on the
+ * card wins over the lead's.
  */
 export function DecisionPanel({
   card,
@@ -176,8 +204,10 @@ export function DecisionPanel({
   const t = m.details.lane.conversation;
   const choose = useChooseChatAction();
   const words = useOwnWords(decision, place);
-  // The option chosen on the card, by its number among the options; 0 while none is.
-  const chosen = card.actions.findIndex((action) => action.key === card.chosen?.key) + 1;
+  // What the lead decided itself on the card, shown only while no one chose on the card: the owner's choice wins.
+  const decided = card.chosen === null ? (card.decided ?? null) : null;
+  // The option chosen on the card, else the one the lead decided, by its number among the options; 0 while none is.
+  const chosen = card.actions.findIndex((action) => action.key === (card.chosen?.key ?? decided?.key)) + 1;
   const recorded: ChatFormAnswer | undefined =
     chosen === 0 ? undefined : { item: decision, choice: chosen, text: null };
   const [given, setGiven] = useState(recorded);
@@ -225,6 +255,7 @@ export function DecisionPanel({
         }
         onAnswer={(value) => setGiven(value ?? undefined)}
       />
+      {decided !== null && <LeadDecision note={decided.note} />}
       {!readOnly && (
         <div className="flex justify-end">
           <Button
