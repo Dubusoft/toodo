@@ -94,10 +94,11 @@ export const replaceInPlace = <T extends object>(target: T, next: T): void => {
 };
 
 /**
- * config.json keys the running supervisor cannot take without a restart: where its state lives. Every other config.json
- * key is read where it is used, so it applies live.
+ * config.json keys the running supervisor cannot take without a restart: where its state lives (`stateDir`), and
+ * `githubApp`, which the Worker reads once at start to build the App token broker and to set the local runner's
+ * environment (GITHUB_APP_ENV). Every other config.json key is read where it is used, so it applies live.
  */
-export const RESTART_CONFIG_KEYS: readonly string[] = ["stateDir"];
+export const RESTART_CONFIG_KEYS: readonly string[] = ["stateDir", "githubApp"];
 
 const strings = (v: unknown): boolean => Array.isArray(v) && v.every((s) => typeof s === "string");
 
@@ -173,7 +174,7 @@ export const configReloader = (deps: ConfigReloaderDeps) => async (): Promise<Co
     deps.enqueue(`config-reloaded:${tag}`, line);
   }
   if (restart.length) {
-    const line = `CONFIG_RELOAD_RESTART_NEEDED ${restart.join(", ")} changed in ${deps.path}; the running supervisor keeps the old values until it restarts (${process.platform === "win32" ? "toodo restart" : "systemctl --user restart dori-supervisor"})`;
+    const line = `CONFIG_RELOAD_RESTART_NEEDED ${restart.join(", ")} changed in ${deps.path}; the running supervisor keeps the old values until it restarts (toodo restart)`;
     deps.log(line);
     deps.enqueue(`config-reload-restart:${tag}`, line);
   }

@@ -36,7 +36,7 @@ export const DORI_CONFIG_KEYS: readonly KeySpec[] = [
   spec("placement", "json", "Which machine a launch runs on"),
   spec("hooks", "json", "Hook commands (threadReply, transcribe)"),
   spec("ciMergeBase", "string", "The only base branch the supervisor merges lane PRs into"),
-  spec("githubApp", "bool", "Merge, close issues and open lane PRs with the toodo.dev GitHub App instead of gh; lanes get no GitHub token (default false; set with --set once the App's write permissions are granted)"),
+  spec("githubApp", "bool", "Merge, close issues and open lane PRs with the toodo.dev GitHub App instead of gh; lanes get no GitHub token (default false; set with --set once the App's write permissions are granted; takes effect after a supervisor restart)"),
   spec("ignorePanes", "list", "Panes the sweeps ignore"),
   spec("autopilot", "json", "Autopilot (always on; dori autopilot pause stops it): tickSec, quota threshold, quota provider, merge base, executor (default false)"),
   spec("review", "json", "PR review gate: { repos: [\"owner/repo\", ...] } (case-insensitive); unlisted or empty: lane PRs merge without review"),
