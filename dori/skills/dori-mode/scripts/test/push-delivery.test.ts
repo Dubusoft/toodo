@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { type DeliveryConfig, defaultConfig } from "../src/config.ts";
-import type { Runner } from "../src/run.ts";
+import type { Ran, Runner } from "../src/run.ts";
 import { Supervisor } from "../src/supervise.ts";
 import { inputState, OWNER_POINTER_TAIL, pointerText, POINTER_TAIL } from "../src/supervise-push.ts";
 import { sessionDirFor } from "../src/session-id.ts";
@@ -53,10 +53,13 @@ const fixture = (extra: Record<string, unknown> = {}) => {
   let prompt: string | undefined;
   let onEnter: string | undefined;
   let onSend: (() => void) | undefined;
+  /** The answer to `omo thread send`; unset, the call throws as any unknown argv does. */
+  let rpc: Ran | undefined;
   const calls: string[][] = [];
   const run: Runner = async (argv) => {
     calls.push([...argv]);
     const ok = (out = "") => ({ code: 0, out, err: "" });
+    if (rpc && argv[0] === "omo" && argv[1] === "thread" && argv[2] === "send") return rpc;
     if (argv[0] === "ps" && argv[1] === "-A") return ok(pid ? `${pid} 10 /usr/bin/omo --session-id ${active}` : "");
     if (argv[0] === "ps" && argv[1] === "eww") return ok("PI_SESSION_ID=other");
     if (argv[0] === "kill") {
@@ -106,6 +109,8 @@ const fixture = (extra: Record<string, unknown> = {}) => {
     prompt: () => prompt,
     onEnter: (status: string | undefined) => { onEnter = status; },
     onSend: (hook: () => void) => { onSend = hook; },
+    onRpc: (answer: Ran) => { rpc = answer; },
+    rpcCalls: () => calls.filter((call) => call[0] === "omo" && call[1] === "thread" && call[2] === "send"),
   };
 };
 
@@ -666,4 +671,73 @@ test("the pointer names the lanes its events concern (meta.lane, UNREPORTED), cu
   expect(cut.length).toBeLessThanOrEqual(200);
   expect(cut).toContain("lanes: lane-number-0");
   expect(cut).toMatch(/\+\d+ more\)\. Not an owner message/);
+});
+
+const RPC_OK: Ran = { code: 0, out: JSON.stringify({ kind: "ok", delivery: { kind: "new_turn" } }), err: "" };
+
+test("an omo lead gets the pointer over omo thread RPC, nothing typed, and the turn it starts is a wake", async () => {
+  const f = fixture({ delivery: delivery() });
+  f.onRpc(RPC_OK);
+  const supervisor = new Supervisor(f.deps);
+  supervisor.enqueue("wait:1", "WAIT_DONE ci green");
+  const lines = await flush(supervisor);
+  expect(f.texts()).toEqual([]);
+  expect(f.enters()).toBe(0);
+  expect(f.rpcCalls()).toHaveLength(1);
+  expect(f.rpcCalls()[0]?.slice(3, 5)).toEqual(["11111111-1111-4111-8111-111111111111", pointerText(1, true, ["WAIT_DONE"], 200)]);
+  expect(lines.some((line) => /^LEAD_PUSH \w+ 1 WAIT_DONE rpc new_turn attempt=1$/.test(line))).toBe(true);
+  expect(readWakes(f.state.dir, 0)).toMatchObject([{ trigger: ["WAIT_DONE"], kinds: { WAIT_DONE: 1 } }]);
+});
+
+test("an omo error on the RPC falls back to typing the pointer exactly once", async () => {
+  const f = fixture({ delivery: delivery() });
+  f.onEnter("working");
+  f.onRpc({ code: 1, out: JSON.stringify({ kind: "error", error: { code: "host_unavailable" } }), err: "" });
+  const supervisor = new Supervisor(f.deps);
+  supervisor.enqueue("wait:1", "WAIT_DONE ci green");
+  const lines = await flush(supervisor);
+  expect(f.rpcCalls()).toHaveLength(1);
+  expect(f.texts()).toEqual([pointerText(1, true, ["WAIT_DONE"], 200)]);
+  expect(lines.some((line) => /^LEAD_PUSH_RPC_UNAVAILABLE \w+ omo host_unavailable$/.test(line))).toBe(true);
+  expect(lines.some((line) => /^LEAD_PUSH \w+ 1 WAIT_DONE delivered attempt=1$/.test(line))).toBe(true);
+});
+
+test("the owner's text in the input box does not block an RPC delivery, and nothing is typed", async () => {
+  const f = fixture({ delivery: delivery() });
+  f.onRpc(RPC_OK);
+  f.world.screen = omo("half-typed owner text");
+  const supervisor = new Supervisor(f.deps);
+  supervisor.enqueue("wait:1", "WAIT_DONE ci green");
+  const lines = await flush(supervisor);
+  expect(f.texts()).toEqual([]);
+  expect(f.enters()).toBe(0);
+  expect(lines.some((line) => /^LEAD_PUSH \w+ 1 WAIT_DONE rpc new_turn attempt=1$/.test(line))).toBe(true);
+  expect(lines.some((line) => line.startsWith("LEAD_PUSH_INPUT_BUSY"))).toBe(false);
+});
+
+test("a timed-out RPC may have arrived: the pointer is not typed, and the re-push ladder retries it", async () => {
+  const f = fixture({ delivery: delivery() });
+  f.onRpc({ code: 124, out: "", err: "", timedOut: true });
+  const supervisor = new Supervisor(f.deps);
+  supervisor.enqueue("wait:1", "WAIT_DONE ci green");
+  const lines = await flush(supervisor);
+  expect(f.texts()).toEqual([]);
+  expect(f.enters()).toBe(0);
+  expect(lines.some((line) => /^LEAD_PUSH_RPC_UNCERTAIN \w+ omo thread send timed out/.test(line))).toBe(true);
+  expect(readJournal(f.state.dir).inbox.push.attempts).toBe(1);
+});
+
+test("each push attempt carries its own idempotency key, one argv word without spaces", async () => {
+  const f = fixture({ delivery: delivery({ push: { escalateMin: 60 } }) });
+  f.onRpc(RPC_OK);
+  const supervisor = new Supervisor(f.deps);
+  supervisor.enqueue("wait:1", "WAIT_DONE ci green");
+  await flush(supervisor);
+  f.clock.at += 45_000;
+  await flush(supervisor);
+  const keys = f.rpcCalls().map((call) => call[call.indexOf("--idempotency-key") + 1] ?? "");
+  expect(keys).toHaveLength(2);
+  for (const key of keys) expect(key).toMatch(/^\S+$/);
+  expect(keys[0]).not.toBe(keys[1]);
+  expect(f.texts()).toEqual([]);
 });

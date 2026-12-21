@@ -6,13 +6,16 @@ import type { OutcomeTracking } from "./lane-outcomes.ts";
 import { dueDecisions, markDecisionsPushed } from "./decision-obligations.ts";
 import { type InputState, inputState as boxState, paneRow, type Pane, PASTE_PLACEHOLDER, readScreen, sendVerified, squash } from "./panes.ts";
 import { sessionRuntime } from "./runtime/index.ts";
+import { omoSendKey, type OmoSendResult, omoThreadSend } from "./runner/omo-send.ts";
+import { procTable, resolveSession } from "./session-id.ts";
 import { type Event, type InboxPush, type Journal, type JournalCore, type LaneOutcome, type Obligation, TransientSuperviseError } from "./supervise-journal.ts";
 import { type LeadLifecycle, PAUSED } from "./supervise-lead-lifecycle.ts";
 
 /**
  * Push delivery. Every delivery pass ends here: events appended to lead-events.log but
  * not yet taken by the lead (`dori inbox take` receipts) get one short
- * `[dori]` pointer typed into the lead pane. Untaken past push.ackSec it is pushed again, later with backoff; an idle lead
+ * `[dori]` pointer, sent to the lead's omo session over omo thread RPC and typed into the lead pane only when RPC
+ * surely did not deliver it (no omo session, or an omo error; a timed-out send may have arrived and is not typed). Untaken past push.ackSec it is pushed again, later with backoff; an idle lead
  * that keeps ignoring it is cold-restarted after push.escalateMin, within the restart cap. A finished lane not reported
  * to the owner (`dori reported`) past reportTimeoutMin and a decision event not resolved (`dori resolved`) past
  * resolveTimeoutMin, count like an untaken urgent event, taken or not. Event bodies are never typed: the lead reads them with `dori inbox take`.
@@ -201,12 +204,6 @@ export class PushDelivery {
     // The lanes the pointed-at events concern, so the lead knows whose results to read before it takes them.
     const lanes = [...(pressing ? urgent : overdue).flatMap((event) => event.meta?.lane ?? /^UNREPORTED (\S+)/.exec(event.line)?.[1] ?? []),
       ...owed.map((outcome) => outcome.lane)];
-    if (input === "busy") {
-      // Not typed into (it may be the owner's text); the escalation clock still starts.
-      this.once("busy", `LEAD_PUSH_INPUT_BUSY ${config.leadPane} ${batch}: its input line holds other text; not typing`);
-      this.savePush({ at: now, upto, attempts, batch, first, ...(this.journal.inbox?.push?.untakenLogged ? { untakenLogged: true as const } : {}) });
-      return false;
-    }
     const pointer = pointerText(total, urgent.length > 0 || owed.length > 0 || open.length > 0, kinds, delivery.push.maxChars, lanes);
     const next: InboxPush = { at: now, upto, attempts: attempts + 1, batch, first, ...(this.journal.inbox?.push?.untakenLogged ? { untakenLogged: true as const } : {}) };
     if (input === "ours") {
@@ -216,9 +213,30 @@ export class PushDelivery {
       console.log(`LEAD_PUSH_ENTER_RETRY ${config.leadPane} ${batch}`);
       return false;
     }
-    if (PAUSED.test(screen)) console.log(`LEAD_RESUMED ${config.leadPane} ${await sendVerified(run, clock, config.leadPane, "/resume")}`);
+    // A TUI command, typed only into an empty input box.
+    if (input === "empty" && PAUSED.test(screen)) console.log(`LEAD_RESUMED ${config.leadPane} ${await sendVerified(run, clock, config.leadPane, "/resume")}`);
     // Persisted before the send: a crash mid-send re-pushes at most once, and a take is idempotent.
     this.savePush(next);
+    // RPC never touches the input box, so the owner's text there does not block it.
+    const rpc = await this.sendRpc(pane, pointer, `lead-push:${batch}:${next.attempts}`);
+    if (rpc.kind === "delivered") {
+      console.log(`LEAD_PUSH ${batch} ${total} ${kinds.join(",")} rpc ${rpc.delivery}${rpc.deduplicated ? " deduplicated" : ""} attempt=${next.attempts}`);
+      if (idle && !woke) this.core.wakes.recordKinds(this.lead.warmSession, kinds);
+      await this.outcomes.tick(this.core.deps.registry, async () => "working");
+      return false;
+    }
+    if (rpc.reason.startsWith("omo thread send timed out")) {
+      // omo may have taken it: typing it too could deliver it twice; the re-push ladder retries.
+      console.log(`LEAD_PUSH_RPC_UNCERTAIN ${batch} ${rpc.reason}`);
+      return false;
+    }
+    this.once("rpc", `LEAD_PUSH_RPC_UNAVAILABLE ${batch} ${rpc.reason}`);
+    if (input === "busy") {
+      // Not typed into (it may be the owner's text); the escalation clock still starts.
+      this.once("busy", `LEAD_PUSH_INPUT_BUSY ${config.leadPane} ${batch}: its input line holds other text; not typing`);
+      this.savePush({ ...next, attempts });
+      return false;
+    }
     // The pointer's input line is read back below, after pasteCheckMs.
     const sent = await sendVerified(run, clock, config.leadPane, pointer, false);
     console.log(`LEAD_PUSH ${batch} ${total} ${kinds.join(",")} ${sent} attempt=${next.attempts}`);
@@ -235,6 +253,20 @@ export class PushDelivery {
       console.log(`LEAD_PUSH_ENTER_RETRY ${config.leadPane} ${batch}`);
     } else if (after === "busy") this.once("busy", `LEAD_PUSH_INPUT_BUSY ${config.leadPane} ${batch}: its input line holds other text after the push`);
     return false;
+  }
+
+  /** `text` to the lead's omo session over omo thread RPC, keyed by `messageId`; unavailable when the lead runs no omo session. */
+  private async sendRpc(pane: Pane, text: string, messageId: string): Promise<OmoSendResult> {
+    const { config, run, tunables } = this.core.deps;
+    const cwd = pane.cwd ?? config.leadCwd;
+    let hit;
+    try {
+      hit = await resolveSession(config.leadPane, cwd, await procTable(run), { run, sessionsDir: tunables.sessionsDir });
+    } catch (e) {
+      return { kind: "unavailable", reason: `lead session not resolved: ${e instanceof Error ? e.message : String(e)}` };
+    }
+    if (!hit.id) return { kind: "unavailable", reason: "no omo session in the lead pane" };
+    return omoThreadSend(run, { session: hit.id, cwd, text, key: omoSendKey("lead", text, messageId) });
   }
 
   /**
