@@ -42,7 +42,8 @@ const byParentOf = (table: readonly Proc[]): Map<number, Proc[]> => {
   return byParent;
 };
 
-const descendants = (table: readonly Proc[], root: number): Proc[] => {
+/** Every process below `root` in `table`, breadth first; `root` itself is not included. */
+export const descendants = (table: readonly Proc[], root: number): Proc[] => {
   const byParent = byParentOf(table);
   const out: Proc[] = [];
   const queue = [...(byParent.get(root) ?? [])];
