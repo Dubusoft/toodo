@@ -133,7 +133,7 @@ const grantLine = (grants: readonly string[]): string =>
   `- Path grants: ${grants.join(", ")} (its runner's runner-config.json grants table names the paths). Those paths are writable or readable inside the sandbox as the table says; the hide list still wins, and nothing else outside the lane sandbox opens.`;
 
 /** The kinds of a `dori report` footer and where each goes. */
-const REPORT_KINDS_TEXT = "milestone = what landed, standing vs Done, scope change; progress = 1-2 lines (updates the thread status; send the first one as soon as you have read your task and set the goal); question (with --option choices, see the owner-decision rule above), request (owner input, see the owner-input rule above) and blocked wake the lead.";
+const REPORT_KINDS_TEXT = "milestone = what landed, standing vs Done, scope change; progress = 1-2 lines (updates the thread status; send the first one as soon as you have read your task and set the goal); question (with --option choices, see the owner-decision rule above), request (owner input, see the owner-input rule above) and blocked wake the lead. blocked is also how you ask the lead a question or for guidance: it reaches only the lead (never an owner card), and the lead answers with a [LEAD] message.";
 
 /** What a lane's runner reports about driving a browser: `here` (undefined: never reported) and the machines that can. */
 export type BrowserSupport = { readonly here?: boolean; readonly machines: readonly string[] };

@@ -14,7 +14,7 @@ export const laneActRefusal = (caller: string | undefined, command: string, targ
 export const laneSendRefusal = (caller: string | undefined): string | undefined =>
   caller === undefined
     ? undefined
-    : `LANE_PERMISSION_DENIED lane ${caller} may not run send; it is lead-only. Ask the lead instead: dori report ${caller} question --text "..."`;
+    : `LANE_PERMISSION_DENIED lane ${caller} may not run send; it is lead-only. Ask the lead instead: dori report ${caller} blocked --text "<what you need from the lead>"; an owner decision goes through dori report ${caller} question --option ... --recommend N --reason ...`;
 
 /**
  * Why `caller` may not run `dori decision`, or undefined for the lead. Only the lead opens, closes and lists owner
