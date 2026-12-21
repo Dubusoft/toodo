@@ -512,7 +512,7 @@ function UserMessage({
     />
   );
   const text = copyText(message);
-  const deletable = message.choiceOf === null && message.formOf === null;
+  const deletable = message.choiceOf === null;
   return (
     <Message
       sender="user"
@@ -747,7 +747,8 @@ export function Messages({
 }) {
   // One object while the place stays the same, which the messages' memo compares.
   const shownPlace = useMemo(() => place, [place.channel, place.thread]);
-  return messages.map((message) => (
+  // The form's card shows it was answered; the stored message carries the answer to the agent.
+  return messages.filter((message) => message.formOf === null).map((message) => (
     <ConversationMessage
       key={message.id}
       message={message}

@@ -160,9 +160,9 @@ type Interaction = { readonly card: ThreadMessage; readonly answers: readonly Th
 
 /**
  * The decision and request cards across all loaded pages, oldest first, each with only the owner's answers to it: a
- * choice, a form's answers, or an answer in their own words to a decision or request card (`ownWordsOf`), as a copy
- * that holds those words alone, without the id before them. An answer in their own words goes to the newest card of
- * its decision or request. An answer to a card not loaded is left out.
+ * choice or an answer in their own words to a decision or request card (`ownWordsOf`), as a copy that holds those
+ * words alone, without the id before them. The form's card shows its submitted answers itself. An answer in their own
+ * words goes to the newest card of its decision or request. An answer to a card not loaded is left out.
  */
 function interactions(messages: readonly ThreadMessage[]): Interaction[] {
   const cards = messages.filter(
@@ -174,9 +174,9 @@ function interactions(messages: readonly ThreadMessage[]): Interaction[] {
     return decision === null ? [] : [[decision, card.id] as const];
   }));
   for (const message of messages) {
-    if (message.author !== "user") continue;
-    const own = message.choiceOf === null && message.formOf === null ? ownWordsOf(message) : null;
-    const card = message.choiceOf?.messageId ?? message.formOf?.messageId ?? (own === null ? undefined : byDecision.get(own.decision));
+    if (message.author !== "user" || message.formOf !== null) continue;
+    const own = message.choiceOf === null ? ownWordsOf(message) : null;
+    const card = message.choiceOf?.messageId ?? (own === null ? undefined : byDecision.get(own.decision));
     if (card !== undefined) answers.get(card)?.push(own === null ? message : { ...message, body: own.text });
   }
   return cards.map((card) => ({ card, answers: answers.get(card.id) ?? [] }));
