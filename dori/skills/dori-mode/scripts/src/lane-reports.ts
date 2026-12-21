@@ -8,7 +8,8 @@ import type { EventMeta } from "./supervise-journal.ts";
 import { REPORT_KINDS, type ReportKind } from "./runner/report-kinds.ts";
 import { LaneFileError } from "./lane-file-contract.ts";
 import { type OpenResult, openedLine } from "./owner-decisions.ts";
-import { parseRequestText } from "./runner/decision-text.ts";
+import { type DecisionChoices, parseDecisionText, parseRequestText } from "./runner/decision-text.ts";
+import { INTERVIEW_FORM_MAX_ITEMS } from "./runner/interview-form.ts";
 import { type LaneReport, type LaneReportStore, laneGeneration, reportOrder, type ReportRoute, UNFENCED_GENERATION } from "./lane-report-store.ts";
 import { oneLine } from "./line-text.ts";
 import { type LaneStatusKind, recordLaneMilestone, setPublicStatus } from "./lane-toodo.ts";
@@ -139,7 +140,45 @@ const writeStatuses = async (deps: FlowDeps, pending: Map<string, PendingStatus>
  * Opens the owner decision a lane question carries (owner-decisions.ts openLaneDecision); undefined for a free-text
  * question, which is routed to the journal as before.
  */
-export type DecisionOpener = (lane: Lane, report: LaneReport) => Promise<OpenResult | undefined>;
+export type DecisionOpener = (lane: Lane, report: LaneReport & { questions?: readonly DecisionChoices[] }) => Promise<OpenResult | undefined>;
+
+export const QUESTION_WINDOW_MS = 25_000;
+type QuestionBatch = { ids: string[]; choices: DecisionChoices[]; until: number };
+
+/** Fixed windows, not a debounce: even a continuous stream cannot postpone the first question. */
+const questionBatches = (rows: readonly LaneReport[]): Map<string, QuestionBatch> => {
+  type Window = { until: number; questions: Map<string, { choice: DecisionChoices; ids: string[] }> };
+  const latest = new Map<string, Window>();
+  const windows: Window[] = [];
+  for (const row of rows) {
+    if (row.kind !== "question") continue;
+    const q = parseDecisionText(row.text);
+    if (!q?.blocking || q.interview) continue;
+    const key = `${row.lane}:${row.generation}`;
+    let window = latest.get(key);
+    if (!window || row.at >= window.until) {
+      window = { questions: new Map(), until: row.at + QUESTION_WINDOW_MS };
+      latest.set(key, window);
+      windows.push(window);
+    }
+    const entry = window.questions.get(q.question) ?? { choice: q, ids: [] };
+    entry.ids.push(row.id);
+    window.questions.set(q.question, entry);
+  }
+  const batches = new Map<string, QuestionBatch>();
+  for (const { questions, until } of windows) {
+    const items = [...questions.values()];
+    for (let i = 0; i < items.length;) {
+      // Leave two for the last form rather than one stray card.
+      const size = items.length - i === INTERVIEW_FORM_MAX_ITEMS + 1 ? INTERVIEW_FORM_MAX_ITEMS - 1 : INTERVIEW_FORM_MAX_ITEMS;
+      const chunk = items.slice(i, i + size);
+      const batch = { until, ids: chunk.flatMap((q) => q.ids), choices: chunk.map((q) => q.choice) };
+      for (const id of batch.ids) batches.set(id, batch);
+      i += size;
+    }
+  }
+  return batches;
+};
 
 /** Journals one line under a stable id; the supervisor dedupes a repeat of the same id. */
 export type ReportEnqueue = (id: string, line: string, meta?: EventMeta) => unknown;
@@ -217,7 +256,11 @@ export const routeReports = async (
   failures.set(store, failed);
   const pendingStatuses = statuses.get(store) ?? new Map<string, PendingStatus>();
   statuses.set(store, pendingStatuses);
-  for (const report of store.pending()) {
+  const pending = store.pending();
+  const batches = openDecision ? questionBatches(pending) : undefined;
+  const grouped = new Set<string>();
+  for (const report of pending) {
+    if (grouped.has(report.id)) continue;
     try {
       const lane = await deps.registry.read(report.lane);
       let route: ReportRoute;
@@ -242,7 +285,14 @@ export const routeReports = async (
       // A nonblocking input request (the lane goes ahead without it) is news for the lead, never an owner thread.
       const request = !late && report.kind === "question" ? parseRequestText(report.text) : undefined;
       const deferred = request && !request.blocking ? request : undefined;
-      const opened = !late && !deferred && report.kind === "question" && openDecision ? await openDecision(lane, report) : undefined;
+      const batch = !late ? batches?.get(report.id) : undefined;
+      if (batch) {
+        for (const id of batch.ids) grouped.add(id);
+        if (report.id !== batch.ids[0] || deps.clock.now() < batch.until) continue;
+      }
+      const ask = batch && batch.choices.length > 1 ? { ...report, questions: batch.choices } : report;
+      const opened = !late && !deferred && report.kind === "question" && openDecision ? await openDecision(lane, ask) : undefined;
+      if (batch && !opened) throw new Error("A structured question needs a decision");
       if (late || !lane) {
         eventId = `lane-report-late:${report.id}`;
         const line = reportLine(report, saveReportBody(deps.config.stateDir, report), "LANE_REPORT_LATE");
@@ -286,9 +336,11 @@ export const routeReports = async (
       if (lane && route !== "late" && report.kind === "milestone" && !checkNote(report.text, { laneKeys: [lane.key] }).length) await recordLaneMilestone(deps, lane, report.text);
       // A routed report is the lane being heard, like a thread reply: it restarts freshness's nudge schedule.
       if (route !== "late") await deps.registry.patch(report.lane, { lastReplyAt: deps.clock.now() });
-      store.consume(report.id, deps.clock.now(), route, eventId);
-      failed.delete(report.id);
-      out.push(`LANE_REPORT_ROUTED ${report.id} ${report.kind} ${route}`);
+      store.consume(batch?.ids ?? report.id, deps.clock.now(), route, eventId);
+      for (const id of batch?.ids ?? [report.id]) {
+        failed.delete(id);
+        out.push(`LANE_REPORT_ROUTED ${id} ${report.kind} ${route}`);
+      }
     } catch (e) {
       if (e instanceof LaneFileError && !e.transient) {
         // A permanent file refusal never retries: a stale report is routed late, any other refusal journals its exact leaf line.

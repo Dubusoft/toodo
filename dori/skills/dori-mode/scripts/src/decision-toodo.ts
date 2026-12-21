@@ -67,7 +67,7 @@ export const toodoWaitLine = (d: Pick<OwnerDecision, "id" | "kind" | "question" 
  */
 export const toodoCardText = (d: OwnerDecision, home: string, title?: string): string => {
   if (d.form) return scrubForThread(
-    `[인터뷰] ${formTitle(d, title)} · ${d.doc} · 결정 ${d.form.items.length}개\n폼을 열어 모든 항목에 답한 뒤 제출해 주세요.`, home,
+    `[인터뷰] ${formTitle(d, title)}${d.doc ? ` · ${d.doc}` : ""} · 결정 ${d.form.items.length}개\n폼을 열어 모든 항목에 답한 뒤 제출해 주세요.`, home,
   );
   const where = decisionAnswerPlace(d);
   const named = d.task !== undefined && title?.trim();
@@ -125,7 +125,8 @@ export const postToodoCard = (
       options: i.options.map((o) => scrubForThread(o, home)),
       details: i.details.map((detail) => ({ ...detail, text: scrubForThread(detail.text, home) })),
     })),
-  });
+    // The server keeps effect keys forever, and a fresh state dir numbers decisions from d1 again.
+  }, d.form.path ? undefined : `lane-form:${d.id}:${d.openedAt}`);
   return chat.reply(place, toodoCardText(d, home, title), [], [], actions, actions.length > 0);
 };
 
