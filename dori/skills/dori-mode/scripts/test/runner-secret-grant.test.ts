@@ -11,6 +11,33 @@ test("every value is granted and registered for masking", async () => {
   expect(await grant("older-runner", ["API_KEY"])).toEqual({ ok: true, values: { API_KEY: "other" } });
 });
 
+test("in App mode no GitHub token name is granted, read from the store or named, and the rest is granted as before", async () => {
+  const values = new Map([["GH_TOKEN", "t1"], ["GITHUB_TOKEN", "t2"], ["GH_ENTERPRISE_TOKEN", "t3"], ["GITHUB_ENTERPRISE_TOKEN", "t4"], ["API_KEY", "other"]]);
+  const masked: string[] = [];
+  const reads: string[] = [];
+  const store = { readAll: async () => values, read: async (name: string) => { reads.push(name); return values.get(name) as string; } };
+  const grant = secretGranter({ store, onGranted: (v) => { masked.push(...v); }, githubApp: true });
+  expect(await grant("any-lane")).toEqual({ ok: true, values: { API_KEY: "other" } });
+  expect(masked).toEqual(["other"]);
+  expect(await grant("older-runner", ["GH_TOKEN", "gh_token", "API_KEY"])).toEqual({ ok: true, values: { API_KEY: "other" } });
+  expect(reads).toEqual(["API_KEY"]);
+});
+
+test("App mode defaults to the runner's environment, which the supervisor sets for its local runner", async () => {
+  const values = new Map([["GH_TOKEN", "t1"], ["API_KEY", "other"]]);
+  const grant = secretGranter({ store: { readAll: async () => values, read: async (name) => values.get(name) as string } });
+  const before = process.env.DORI_GITHUB_APP;
+  try {
+    process.env.DORI_GITHUB_APP = "1";
+    expect(await grant("lane")).toEqual({ ok: true, values: { API_KEY: "other" } });
+    delete process.env.DORI_GITHUB_APP;
+    expect(await grant("lane")).toEqual({ ok: true, values: { GH_TOKEN: "t1", API_KEY: "other" } });
+  } finally {
+    if (before === undefined) delete process.env.DORI_GITHUB_APP;
+    else process.env.DORI_GITHUB_APP = before;
+  }
+});
+
 test("missing legacy names and store failures refuse without values", async () => {
   const grant = secretGranter({ store: { readAll: async () => { throw new Error("unreadable"); }, read: async () => { throw new SecretStoreError("SECRET_MISSING", "missing"); } } });
   expect(await grant("lane")).toEqual({ ok: false, code: "RUNNER_SECRET_FAILED", detail: "unreadable" });

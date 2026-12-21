@@ -1,6 +1,6 @@
 # Secrets
 
-The secret store is a plain sharing channel from the supervisor host to every lane. It lives on the supervisor host at `~/.toodo/secrets`, and every lane can use every stored value. Only `GH_TOKEN` and `GITHUB_TOKEN` enter a lane's environment when it starts; every other value reaches a lane process only through `dori secret exec`. Nobody is asked.
+The secret store is a plain sharing channel from the supervisor host to every lane. It lives on the supervisor host at `~/.toodo/secrets`, and every lane can use every stored value. Only `GH_TOKEN` and `GITHUB_TOKEN` enter a lane's environment when it starts (none in GitHub App mode, see GitHub access in lanes below); every other value reaches a lane process only through `dori secret exec`. Nobody is asked.
 
 ## Storage
 
@@ -31,7 +31,7 @@ There's no `get` or `show`, and no host command prints a value.
 
 ## How lanes get values
 
-A lane's pane command exports its `DORI_LANE_*` variables, then runs `eval "$(<dori> secret env)"`, then the agent. `<dori>` is the lane CLI the footer points at: `dori` from PATH on the supervisor host, `~/.toodo/runner/bin/dori` on a remote runner. That call exports only the names in `LAUNCH_ENV_SECRETS`, `GH_TOKEN` and `GITHUB_TOKEN`, because gh and `git push` read them from the environment. It also sets `DORI_SECRET_NAMES` to the names it actually exported. Every other stored secret stays out of the lane's environment and reaches a process only through `dori secret exec -- <command>`, which hands it to that child alone and masks it in the output. A value that isn't in the shell's environment can't be printed by `env`, `printenv`, `echo` or `env | cut -d= -f1` (a multi-line value slips past `cut`), so it can't land in the session transcript.
+A lane's pane command exports its `DORI_LANE_*` variables, then runs `eval "$(<dori> secret env)"`, then the agent. `<dori>` is the lane CLI the footer points at: `dori` from PATH on the supervisor host, `~/.toodo/runner/bin/dori` on a remote runner. That call exports only the names in `LAUNCH_ENV_SECRETS`, `GH_TOKEN` and `GITHUB_TOKEN`, because `git push` over HTTPS reads them from the environment; in GitHub App mode it exports neither. It also sets `DORI_SECRET_NAMES` to the names it actually exported. Every other stored secret stays out of the lane's environment and reaches a process only through `dori secret exec -- <command>`, which hands it to that child alone and masks it in the output. A value that isn't in the shell's environment can't be printed by `env`, `printenv`, `echo` or `env | cut -d= -f1` (a multi-line value slips past `cut`), so it can't land in the session transcript.
 
 `dori secret names` prints every stored name, one per line, and never a value. It exits 0; extra arguments are a usage error (exit 2) and it doesn't contact the lane socket.
 
@@ -54,14 +54,14 @@ The PowerShell (Windows) launch path gets no secrets.
 
 ## GitHub access in lanes
 
-Store a token as `GH_TOKEN` (`dori secret add GH_TOKEN`). Both `gh` and gh's git credential helper read it from the environment, so a lane just runs:
+When the supervisor has GitHub App access, no lane gets a GitHub token (`GH_TOKEN`, `GITHUB_TOKEN` or the enterprise ones): the supervisor withholds them from every grant. `git push` over HTTPS asks the git credential helper `dori git-credential` for a short-lived, single-repository push token each time, and a lane opens and reads its PR with `dori pr create` and `dori pr status`:
 
 ```sh
-gh pr view 12
+dori pr status --repo <owner>/<repo> --head <branch>
 git push https://github.com/<owner>/<repo>.git HEAD:refs/heads/<branch>
 ```
 
-The push names the https URL: an ssh remote doesn't use `GH_TOKEN`. gh's `~/.config/gh/hosts.yml` and `~/.npmrc` stay hidden from lanes; a registry token goes in the store as `NPM_TOKEN` instead, and a lane runs npm with it as `dori secret exec -- npm ...`.
+The push names the https URL: an ssh remote doesn't use the helper. Without App access a stored `GH_TOKEN` (`dori secret add GH_TOKEN`) still reaches the lane's environment and `git push` reads it. `~/.npmrc` stays hidden from lanes; a registry token goes in the store as `NPM_TOKEN` instead, and a lane runs npm with it as `dori secret exec -- npm ...`.
 
 ## Proxy execution
 
@@ -111,7 +111,7 @@ Stored values are registered with dori's output masking. The supervisor loads al
 
 ## Lane sandbox hiding
 
-A lane reads everything the host user can but secrets. Both lane sandbox scripts hide the Toodo root's `secrets` (and its `env`, `state`, `data` and `backup`, the list `ROOT_DENY` in `scripts/src/lane-sandbox-install.ts`; in its runner dir the runner's `keys`, `relay`, sockets, `state.sqlite`, `outbox.sqlite`, `bodies` and every lane's token but the lane's own, the list `RUNNER_DENY` there; `~/.ssh` private keys, gh's `hosts.yml`, `~/.npmrc` and the shared credential list `CREDENTIAL_DENY` there). The rest of the root (other lanes' briefs and directories included) is read-only for a lane but its work dirs `research` and `heavy`. A lane gets values only through its environment. `lane-sandbox-hide` in the root (`~/.dori/lane-sandbox-hide` before the move) lists extra host paths to hide, one per line, globs allowed. `lane-sandbox --explain` prints the exact table.
+A lane reads everything the host user can but secrets. Both lane sandbox scripts hide the Toodo root's `secrets` (and its `env`, `state`, `data` and `backup`, the list `ROOT_DENY` in `scripts/src/lane-sandbox-install.ts`; in its runner dir the runner's `keys`, `relay`, sockets, `state.sqlite`, `outbox.sqlite`, `bodies` and every lane's token but the lane's own, the list `RUNNER_DENY` there; `~/.ssh` private keys, `~/.npmrc` and the shared credential list `CREDENTIAL_DENY` there). The rest of the root (other lanes' briefs and directories included) is read-only for a lane but its work dirs `research` and `heavy`. A lane gets values only through its environment. `lane-sandbox-hide` in the root (`~/.dori/lane-sandbox-hide` before the move) lists extra host paths to hide, one per line, globs allowed. `lane-sandbox --explain` prints the exact table.
 
 ## Error codes
 

@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { appJwt, installationAccount, redeliverFailed, type GitHubAppConfig, type Send } from "./github-app.ts";
+import { appJwt, installationAccount, redeliverFailed, repoInstallation, scopedToken, type GitHubAppConfig, type Send }
+  from "./github-app.ts";
 import { ApiError } from "./http.ts";
 
 type Call = { readonly url: string; readonly init: RequestInit };
@@ -153,6 +154,36 @@ describe("installationAccount", () => {
     await expect(installationAccount(config, failing.send, "c", 7)).rejects.toMatchObject({ code: "upstream" });
     const tokenless = fake(() => Response.json({ error: "incorrect_client_credentials" }));
     await expect(installationAccount(config, tokenless.send, "c", 7)).rejects.toMatchObject({ code: "upstream" });
+  });
+});
+
+describe("repoInstallation and scopedToken", () => {
+  const now = 1_800_000_000;
+  let appKey: string;
+  beforeAll(() => {
+    appKey = pem("PRIVATE KEY", pkcs8);
+  });
+
+  test("asks for the repository's installation as the App and reads its id, or null when there is none", async () => {
+    const found = fake(() => Response.json({ id: 31, account: { login: "acme" } }));
+    expect(await repoInstallation(appConfig(appKey), found.send, "acme", "site.v2", now)).toBe(31);
+    expect(found.calls[0]?.url).toBe("https://api.github.com/repos/acme/site.v2/installation");
+    expect(new Headers(found.calls[0]?.init.headers).get("Authorization")).toMatch(/^Bearer [\w-]+\.[\w-]+\.[\w-]+$/);
+    expect(found.calls[0]?.init.redirect).toBe("manual");
+    const missing = fake(() => Response.json({ message: "Not Found" }, { status: 404 }));
+    expect(await repoInstallation(appConfig(appKey), missing.send, "acme", "site", now)).toBeNull();
+    const odd = fake(() => Response.json({ id: "31" }));
+    await expect(repoInstallation(appConfig(appKey), odd.send, "acme", "site", now)).rejects.toMatchObject({ code: "upstream" });
+  });
+
+  test("accepts a reply no broader than asked and naming the repository in any case", async () => {
+    const { send, calls } = fake(() => Response.json({ token: "ghs_t", expires_at: "2027-01-15T09:00:00Z",
+      permissions: { metadata: "read", contents: "read" }, repositories: [{ name: "Site" }] }, { status: 201 }));
+    const permissions = { metadata: "read", contents: "write" } as const;
+    expect(await scopedToken(appConfig(appKey), send, 31, "site", permissions, now))
+      .toEqual({ token: "ghs_t", expiresAt: Date.parse("2027-01-15T09:00:00Z") });
+    expect(calls[0]?.url).toBe("https://api.github.com/app/installations/31/access_tokens");
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ repositories: ["site"], permissions });
   });
 });
 

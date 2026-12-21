@@ -127,6 +127,20 @@ test("autoReport defaults to final, takes off|autopilot|all|final trimmed, and r
   }
 });
 
+test("githubApp defaults to off, takes a boolean, and refuses anything else", async () => {
+  const path = join(state.dir, "github-app.json");
+  await Bun.write(path, JSON.stringify({}));
+  expect((await loadConfig(path, "/home/ana")).githubApp).toBe(false);
+  for (const value of [true, false]) {
+    await Bun.write(path, JSON.stringify({ githubApp: value }));
+    expect((await loadConfig(path, "/home/ana")).githubApp).toBe(value);
+  }
+  for (const bad of ["true", 1, {}]) {
+    await Bun.write(path, JSON.stringify({ githubApp: bad }));
+    await expect(loadConfig(path, "/home/ana")).rejects.toThrow("githubApp must be true or false");
+  }
+});
+
 test("ownerBannedTerms defaults to the built-in list, a list replaces it, and a bad entry is refused", async () => {
   const path = join(state.dir, "owner-banned-terms.json");
   await Bun.write(path, JSON.stringify({}));

@@ -68,7 +68,7 @@ const claimNotes = (lane: Lane): string[] => [
 /** The goal and claim rules of a lane the supervisor closes on its `Done =` signals. */
 const claimRules = (lane: Lane): string[] => [
   "- Set a goal restating the deliverable and its end condition (the `Done =` signals below decide the close), and work until it holds without asking leave for reversible steps the brief covers.",
-  "- Done: once every `Done =` signal is live and all work is pushed, run the done command below, then stop and stay idle. A lane ends at its green PR: never wait for the merge (no monitor, wait, sleep, polling loop or `gh pr checks --watch` on it). The supervisor merges the PR at the head your claim recorded and the watcher closes the lane after that merge (5 min after the claim when nothing is left to merge) unless the Dori objects; it refuses while a worktree has uncommitted or unpushed changes. On `[LEAD] not done: <reasons>`, fix them and claim again.",
+  "- Done: once every `Done =` signal is live and all work is pushed, run the done command below, then stop and stay idle. A lane ends at its green PR: never wait for the merge (no monitor, wait, sleep or polling loop on it). The supervisor merges the PR at the head your claim recorded and the watcher closes the lane after that merge (5 min after the claim when nothing is left to merge) unless the Dori objects; it refuses while a worktree has uncommitted or unpushed changes. On `[LEAD] not done: <reasons>`, fix them and claim again.",
   ...(hasMergedSignal(lane.done) ? [`  ${MERGED_NOTE}`] : []),
   ...(hasPrSignal(lane.done) ? [`  ${PR_NOTE}`, `  ${NO_CHANGE_NOTE}`] : []),
   // The owner post contract (owner-post.ts): a lane's words never reach the owner as written.
@@ -120,7 +120,7 @@ const sandboxLine = (lane: Pick<Lane, "sandbox">): string => lane.sandbox
     + "(the brief and briefs/<key>.files stay read-only); plus read grants. "
     + "On a Linux host without Landlock the delete rule is off and `lane-sandbox --explain` says so. "
     + "Hidden = the root's runner dir except the lane's own entries, and the root's env, secrets, state, lane-sandbox-hide, "
-    + "gateway-locks, data and backup; gh's hosts.yml login and ~/.npmrc (GitHub and registry tokens arrive in the lane environment at launch); "
+    + "gateway-locks, data and backup; ~/.npmrc (in GitHub App mode no GitHub token is in the lane environment: git push gets a short-lived token from the git credential helper and PRs go through `dori pr create|status`; other registry tokens arrive in the lane environment at launch); "
     + "the rest of ~/.ssh and ~/.config; credential stores (cloud, kube, gpg, keyrings, docker, git and registry logins, "
     + "browser and chat app profiles, shell history); docker sockets; herdr-core's (hc) control sockets and state dir; "
     + "and every path or glob in the root's lane-sandbox-hide. On Linux the hides apply after the cwd and grants. "

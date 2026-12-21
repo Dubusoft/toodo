@@ -33,11 +33,15 @@ export const isLaneLaunchPrompt = (text: string): boolean => LAUNCH_SENTENCE.tes
  * (`RUNNER_LANE_ARGV_UNSAFE`). The nested shell enters `cwd` before the agent starts: it loads the user's profile, and a
  * profile that changes directory would otherwise start the agent outside the lane's directory.
  */
-export const powershellLaunchLine = (env: readonly (readonly [string, string])[], argv: readonly string[], cwd: string): string => {
+export const powershellLaunchLine = (
+  env: readonly (readonly [string, string])[], argv: readonly string[], cwd: string, unset: readonly string[] = [],
+): string => {
   if (argv.some((arg) => arg.includes('"'))) {
     throw new Error("RUNNER_LANE_ARGV_UNSAFE Windows PowerShell 5.1 cannot pass an argument containing a double quote");
   }
   const script = [
+    // Inherited variables the lane must not have (App mode's GitHub tokens), removed before anything runs.
+    ...unset.map((name) => `Remove-Item -LiteralPath Env:${name} -ErrorAction SilentlyContinue`),
     ...env.map(([name, value]) => `$env:${name}=${psQuote(value)}`),
     "$env:PSExecutionPolicyPreference='Bypass'",
     `Set-Location -LiteralPath ${psQuote(cwd)}`,

@@ -195,6 +195,14 @@ test("herdr-core's (hc) runtime and state dirs and each socket HC_SOCKET or its 
   }
 });
 
+test("in App mode (DORI_GITHUB_APP=1) every GitHub token variable is unset for an ordinary lane; outside it none is", async () => {
+  const home = join(tempDir(), "home");
+  const names = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"];
+  const unset = (argv: string[]): string[] => argv.flatMap((a, i) => (a === "--unsetenv" && names.includes(argv[i + 1] ?? "") ? [argv[i + 1] as string] : []));
+  expect(unset(await sandboxArgv(home, { DORI_LANE_KEY: "lane-a", DORI_GITHUB_APP: "1", GH_TOKEN: "inherited" }))).toEqual(names);
+  expect(unset(await sandboxArgv(home, { DORI_LANE_KEY: "lane-a", GH_TOKEN: "inherited" }))).toEqual([]);
+});
+
 test("~/.config is no longer a hidden tree: it is bound read-write, an ssh agent socket in it stays reachable, and what the host runs stays read-only", async () => {
   const home = join(tempDir(), "home");
   const config = join(home, ".config");
@@ -1357,6 +1365,19 @@ test("macOS: herdr-core's (hc) state and runtime dirs and each socket HC_SOCKET 
   chmodSync(sbx, 0o755);
   expect((await runMacos(home, wt, ["true"], env, sbx)).code).toBe(0);
   expect(readFileSync(out, "utf8")).toBe("");
+});
+
+test("macOS: in App mode (DORI_GITHUB_APP=1) no GitHub token variable reaches the lane; outside it they pass as before", async () => {
+  const { root, home, wt } = macHome();
+  const out = join(root, "github-env");
+  const sbx = join(root, "env-sandbox-exec");
+  writeFileSync(sbx, `#!/bin/sh\nenv | grep -E '^(GH|GITHUB)_' | sort > "${out}"; exit 0\n`);
+  chmodSync(sbx, 0o755);
+  const tokens = { GH_TOKEN: "a", GITHUB_TOKEN: "b", GH_ENTERPRISE_TOKEN: "c", GITHUB_ENTERPRISE_TOKEN: "d", GH_CONFIG_DIR: join(root, "gh") };
+  expect((await runMacos(home, wt, ["true"], { DORI_LANE_KEY: "lane-a", DORI_GITHUB_APP: "1", ...tokens }, sbx)).code).toBe(0);
+  expect(readFileSync(out, "utf8")).toBe(`GH_CONFIG_DIR=${join(root, "gh")}\n`);
+  expect((await runMacos(home, wt, ["true"], { DORI_LANE_KEY: "lane-a", ...tokens }, sbx)).code).toBe(0);
+  expect(readFileSync(out, "utf8")).toBe(`GH_CONFIG_DIR=${join(root, "gh")}\nGH_ENTERPRISE_TOKEN=c\nGH_TOKEN=a\nGITHUB_ENTERPRISE_TOKEN=d\nGITHUB_TOKEN=b\n`);
 });
 
 test("macOS: --explain lists every path the profile names, each with the access the profile gives it", async () => {

@@ -1,3 +1,4 @@
+import type { GitHubTokenBroker } from "./github-token.ts";
 import type {
   LaneTerminalOutput, LaneTerminalReply, LaneTerminalRequest, ManualLaneDiscard, ManualLaneDiscardReply, ManualLaneEnd, ManualLaneEndReply, ManualLaneStage, ManualLaneStageReply,
   ServerUpdateStatus,
@@ -110,6 +111,7 @@ export type SupervisorEvent =
  */
 export class SupervisorHost {
   readonly #spawn: Spawn;
+  readonly #githubTokens: GitHubTokenBroker["tokens"];
   readonly #timers: Timers;
   readonly #tune: SupervisorTunables;
   readonly #listeners = new Set<(event: SupervisorEvent) => void>();
@@ -141,8 +143,13 @@ export class SupervisorHost {
     readonly attach: string | undefined;
   }>();
 
-  constructor(spawn: Spawn, options: { timers?: Timers; tunables?: Partial<SupervisorTunables> } = {}) {
+  constructor(spawn: Spawn, options: {
+    timers?: Timers; tunables?: Partial<SupervisorTunables>; githubTokens?: GitHubTokenBroker["tokens"];
+  } = {}) {
     this.#spawn = spawn;
+    this.#githubTokens = options.githubTokens ?? (async () => ({
+      ok: false, error: "unavailable", detail: "No GitHub token broker",
+    }));
     this.#timers = options.timers ?? realTimers;
     this.#tune = { ...DEFAULT_TUNABLES, ...options.tunables };
   }
@@ -338,6 +345,12 @@ export class SupervisorHost {
       this.#emit({ kind: "ready", start });
     } else if (message.type === "stopped" && this.#stopping) {
       this.#stopping.finish(false);
+    } else if (message.type === "github-token" && this.#state === "running") {
+      const { id, repo, purpose } = message;
+      void this.#githubTokens(repo, purpose).then((result) => {
+        // A replacement Worker may already have used the same id for a different operation.
+        if (this.#starts === start && this.#state === "running") this.#worker?.post({ type: "github-token", id, result });
+      });
     } else if (message.type === "schedules" || message.type === "machines" || message.type === "manual-start"
       || message.type === "manual-discard" || message.type === "manual-end" || message.type === "lane-terminal" || message.type === "lane-conversation"
       || message.type === "lane-dir" || message.type === "lane-send" || message.type === "lane-answer" || message.type === "server-update") {

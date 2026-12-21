@@ -51,7 +51,7 @@ const filesUnder = (dir: string): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? filesUnder(join(dir, e.name)) : e.isFile() ? [join(dir, e.name)] : []));
 
 /** Supervisor and enrolled remote-style runner over the control socket, plus the runner's lane socket. */
-const system = async (store: Record<string, string> = { API_TOKEN: VALUE, OTHER_TOKEN: VALUE }) => {
+const system = async (store: Record<string, string> = { API_TOKEN: VALUE, OTHER_TOKEN: VALUE }, opts: { readonly githubApp?: boolean } = {}) => {
   const supDir = join(tmp.dir, "sup");
   const toodoHome = join(tmp.dir, "t");
   const runnerDir = join(toodoHome, "runner");
@@ -70,7 +70,9 @@ const system = async (store: Record<string, string> = { API_TOKEN: VALUE, OTHER_
     runnerUnsandboxed: () => false,
     granter: supervisorGranter({
       store: { readAll: async () => new Map(Object.entries(store)), read: async (name) => { if (!Object.hasOwn(store, name)) throw new SecretStoreError("SECRET_MISSING", `SECRET_MISSING ${name}`); return store[name] as string; } },
+      ...(opts.githubApp ? { githubApp: true } : {}),
     }),
+    ...(opts.githubApp ? { githubApp: true } : {}),
     log,
   });
   const stopAccept = acceptRunners(hub, listener, { auth, log, onSecret: (label, frame, ctx) => { handled.push(handler(label, frame, ctx)); } });
@@ -91,11 +93,13 @@ const system = async (store: Record<string, string> = { API_TOKEN: VALUE, OTHER_
   const lanePath = laneSocketPath(runnerDir);
   const laneListener = listenUnix(lanePath);
   const masked: string[] = [];
+  /** The remote runner's own environment, where its granter records the supervisor's App mode. */
+  const runnerEnv: Record<string, string | undefined> = {};
   let profile = "default";
   const stopLane = serveLaneSocket(laneListener, {
     tokenFor: (key, token) => TOKENS[key] === token,
     secretLane: (key) => laneSecretIdentity({ key, tokenHash: key, profile, mode: "task", pane: "1", tab: "", cwd: tmp.dir, startedAt: 0, model: "", hcInstance: "test" }),
-    secrets: remoteSecretGranter({ client, laneRepo: async () => undefined, log, onGranted: (v) => { masked.push(...v); } }),
+    secrets: remoteSecretGranter({ client, laneRepo: async () => undefined, log, onGranted: (v) => { masked.push(...v); }, env: runnerEnv }),
   }, () => { throw new Error("nothing is published in this test"); }, log);
   cleanups.push(() => { stopLane(); laneListener.close(); });
 
@@ -139,7 +143,7 @@ const system = async (store: Record<string, string> = { API_TOKEN: VALUE, OTHER_
       }
     }
   };
-  return { lane, exec, review: () => { profile = "review"; }, leakCheck, wire, logs, masked, handled, runnerDir, supDir };
+  return { lane, exec, review: () => { profile = "review"; }, leakCheck, wire, logs, masked, handled, runnerDir, supDir, runnerEnv };
 };
 
 const secretFrames = (wire: readonly string[], type: string) => wire.map((l) => JSON.parse(l) as { type: string; body: Record<string, unknown> }).filter((f) => f.type === type);
@@ -156,6 +160,19 @@ describe("remote secrets end to end", () => {
     expect(secretFrames(s.wire, "secret.get")[0]?.body).toMatchObject({ key: "lane-a", names: [] });
     expect(secretFrames(s.wire, "secret.value")[0]?.body).toMatchObject({ ok: true, sealed: { n: expect.any(String), c: expect.any(String) } });
     expect(s.masked).toEqual([VALUE, VALUE]);
+    await s.leakCheck();
+  });
+
+  test("in App mode no GitHub token reaches the lane, its names or an exec child, and the runner learns App mode", async () => {
+    const s = await system({ GH_TOKEN: VALUE, GITHUB_TOKEN: VALUE, GH_ENTERPRISE_TOKEN: VALUE, OTHER_TOKEN: "other-throwaway" }, { githubApp: true });
+    const app = { DORI_GITHUB_APP: "1" };
+    const result = await s.lane("lane-a", TOKENS["lane-a"]!, app);
+    expect(result).toEqual({ code: 0, out: ["export DORI_SECRET_NAMES=''"], err: [] });
+    expect(s.runnerEnv).toEqual(app);
+    // Neither the grant the supervisor seals nor the runner's mask ever holds a GitHub token.
+    expect(s.masked).toEqual(["other-throwaway"]);
+    expect(await s.exec('test -z "${GH_TOKEN+x}${GITHUB_TOKEN+x}${GH_ENTERPRISE_TOKEN+x}${github_token+x}" || exit 99; printf "%s" "$OTHER_TOKEN"',
+      { ...app, GH_TOKEN: "inherited-gh", GITHUB_TOKEN: "inherited-github", github_token: "inherited-lower" })).toEqual({ code: 0, out: "***", err: "" });
     await s.leakCheck();
   });
 

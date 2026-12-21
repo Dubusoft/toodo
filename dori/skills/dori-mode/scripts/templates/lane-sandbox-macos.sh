@@ -596,6 +596,9 @@ build_profile
 export LANE_SANDBOX_ACTIVE=1 TMPDIR="$LT"
 # Nor does a lane learn where herdr-core's (hc) control socket is (the profile refuses its sockets above).
 unset HC_SOCKET HC_SESSION HC_TERMINAL_SOCKET HC_TERMINAL_ID HC_SCOPE
+# App mode (DORI_GITHUB_APP=1: the supervisor has GitHub App access): no lane carries a GitHub token, from the launch or
+# inherited; git push over https gets a short-lived one from dori git-credential, which the launch line configures.
+if [ "${DORI_GITHUB_APP:-}" = 1 ]; then unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN; fi
 # omo starts its engine with an empty OpenSSL bundle (SSL_CERT_FILE/SSL_CERT_DIR under ~/.omo/engine-trust/defaults)
 # and its agent shell inherits it, so curl, git and gh there fail every TLS verification. With SSL_CERT_FILE already
 # set omo keeps it and only adds its own roots for itself; the system bundle is what these tools read by default.

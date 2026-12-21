@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Ran } from "../src/run.ts";
@@ -75,6 +75,81 @@ test("a POSIX terminal unsets the withheld names the runner was given before its
     expect(line).toStartWith("unset DORI_EXAMPLE_TOKEN DORI_OTHER_TOKEN; export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a ");
     expect(line).toContain(` secret env)"; omo --extension ${withheld.bridge} --model m1 `);
   } finally { delete process.env[LANE_WITHHELD_ENV]; }
+});
+
+/** Runs `body` with process.env saying App mode (and `withheld` as LANE_WITHHELD_ENV), restoring both after. */
+const inAppMode = async (body: () => Promise<void>, withheld?: string): Promise<void> => {
+  expect(process.env.DORI_GITHUB_APP).toBeUndefined();
+  process.env.DORI_GITHUB_APP = "1";
+  if (withheld !== undefined) process.env[LANE_WITHHELD_ENV] = withheld;
+  try { await body(); } finally { delete process.env.DORI_GITHUB_APP; delete process.env[LANE_WITHHELD_ENV]; }
+};
+
+const GITHUB_UNSET = "GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN";
+
+test("in App mode a POSIX terminal unsets every GitHub token, withheld or not, and points git push at dori git-credential", async () => {
+  await inAppMode(async () => {
+    const t = setup();
+    await t.lanes.start(START);
+    const line = sentTo(t.calls).find((text) => text.startsWith("unset ")) ?? "";
+    expect(line).toStartWith(`unset DORI_EXAMPLE_TOKEN ${GITHUB_UNSET}; export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a `);
+    expect(line).toContain(" DORI_GITHUB_APP=1 GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=credential.https://github.com.helper GIT_CONFIG_VALUE_0='' "
+      + "GIT_CONFIG_KEY_1=credential.https://github.com.helper GIT_CONFIG_VALUE_1='!dori git-credential' "
+      + "GIT_CONFIG_KEY_2=credential.https://github.com.useHttpPath GIT_CONFIG_VALUE_2=true; eval \"$(DORI_SECRET_ENV_LOAD=1 dori secret env)\"; ");
+
+    // git itself, with those exports: an inherited helper for github.com is dropped, `dori git-credential get` is asked
+    // with the repository path, and its answer is the credential; another host never reaches it.
+    const dir = mkdtempSync(join(tmpdir(), "hc-launch-git-"));
+    dirs.push(dir);
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    // Made per run, so the repository holds nothing shaped like a credential.
+    const secret = `t-${crypto.randomUUID()}`;
+    writeFileSync(join(bin, "dori"), `#!/bin/sh\n{ echo "$*"; cat; } > "${join(dir, "asked")}"\nprintf 'username=x-access-token\\npassword=${secret}\\n'\n`);
+    chmodSync(join(bin, "dori"), 0o755);
+    // The owner's global config may name a helper for github.com (gh auth setup-git does); the lane must not use it.
+    writeFileSync(join(dir, ".gitconfig"), "[credential \"https://github.com\"]\n\thelper = !echo inherited-helper >&2\n");
+    const exports = line.slice(line.indexOf("export "), line.indexOf("; eval "));
+    const fill = async (host: string, lane = true) => {
+      const git = Bun.spawn(["sh", "-c", `${lane ? exports : "true"}; git credential fill`], {
+        env: { PATH: `${bin}:${process.env.PATH ?? ""}`, HOME: dir, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" },
+        stdin: new Blob([`protocol=https\nhost=${host}\npath=acme/app.git\n\n`]), stdout: "pipe", stderr: "pipe",
+      });
+      const [code, out, err] = await Promise.all([git.exited, new Response(git.stdout).text(), new Response(git.stderr).text()]);
+      return { code, out, err };
+    };
+    const filled = await fill("github.com");
+    expect(filled).toMatchObject({ code: 0, out: `protocol=https\nhost=github.com\npath=acme/app.git\nusername=x-access-token\npassword=${secret}\n` });
+    expect(filled.err).not.toContain("inherited-helper");
+    expect((await fill("github.com", false)).err).toContain("inherited-helper");
+    expect(readFileSync(join(dir, "asked"), "utf8")).toBe("git-credential get\nprotocol=https\nhost=github.com\npath=acme/app.git\n");
+    rmSync(join(dir, "asked"));
+    expect((await fill("gitlab.example")).code).not.toBe(0);
+    expect(existsSync(join(dir, "asked"))).toBe(false);
+  }, "DORI_EXAMPLE_TOKEN,GH_TOKEN,GITHUB_TOKEN");
+});
+
+test("in App mode a review lane gets the GitHub tokens unset and App mode, but no credential helper", async () => {
+  await inAppMode(async () => {
+    const t = setup();
+    await t.lanes.start({ ...START, agentProfile: "review" });
+    const line = sentTo(t.calls).find((text) => text.startsWith("unset ")) ?? "";
+    expect(line).toStartWith(`unset ${GITHUB_UNSET}; export DO_NOT_TRACK=1 `);
+    expect(line).toContain(" DORI_GITHUB_APP=1; eval ");
+    expect(line).not.toContain("GIT_CONFIG");
+  });
+});
+
+test("in App mode a Windows runner removes the inherited GitHub tokens and sets App mode and the credential helper", async () => {
+  await inAppMode(async () => {
+    const t = setup(undefined, "win32");
+    await t.lanes.start(START);
+    const script = decode(typed(t.calls));
+    expect(script).toStartWith(GITHUB_UNSET.split(" ").map((name) => `Remove-Item -LiteralPath Env:${name} -ErrorAction SilentlyContinue; `).join("") + "$env:DO_NOT_TRACK='1'; ");
+    expect(script).toContain("; $env:DORI_GITHUB_APP='1'; $env:GIT_CONFIG_COUNT='3'; $env:GIT_CONFIG_KEY_0='credential.https://github.com.helper'; $env:GIT_CONFIG_VALUE_0=''; "
+      + "$env:GIT_CONFIG_KEY_1='credential.https://github.com.helper'; $env:GIT_CONFIG_VALUE_1='!dori git-credential'; "
+      + "$env:GIT_CONFIG_KEY_2='credential.https://github.com.useHttpPath'; $env:GIT_CONFIG_VALUE_2='true'; $env:PSExecutionPolicyPreference='Bypass'; ");
+  });
 });
 
 const decode = (line: string): string => {
