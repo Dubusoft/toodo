@@ -6,20 +6,22 @@ import { resolveToodoHome } from "../../../../../../server/src/home/root.ts";
 import { acquireSlot, pidAlive } from "../heavy-slot.ts";
 import { watchSimulators } from "../heavy-simulators.ts";
 import { sampleLoad1 } from "../host-guard.ts";
-import { applyInterviewAnswer, interviewForm, interviewQuestion, interviewSummary, parseDecisionDoc, parseInterviewAnswer } from "./decision-doc.ts";
-import { decisionChoicesProblem, inputRequestProblem, serializeDecisionText, serializeInterviewText, serializeRequestText } from "./decision-text.ts";
+import { applyInterviewAnswer, interviewForm, interviewSummary, parseDecisionDoc, parseInterviewAnswer } from "./decision-doc.ts";
+import { inputRequestProblem, serializeInterviewText, serializeRequestText } from "./decision-text.ts";
 import { isReportKind } from "./report-kinds.ts";
 import { bannedTermsIn } from "../owner-post.ts";
-import { laneSecretExec, SECRET_NAMES_ENV, type ExecGrant } from "./lane-secret-exec.ts";
+import { githubAppMode, isGitHubTokenName, laneSecretExec, SECRET_NAMES_ENV, type ExecGrant } from "./lane-secret-exec.ts";
 import { realClock, run as realRun, type Clock, type Runner } from "../run.ts";
 import { SECRET_NAME } from "../secret-name.ts";
 import { realUnicode, shellQuote } from "../line-text.ts";
 import type { Connector, Transport } from "./transport.ts";
+import { GITHUB_OP_BODY_MAX, GITHUB_OP_UNAVAILABLE, parseGitHubOpRequest, parseGitHubOpResult } from "./github-op.ts";
 
 /**
  * The `dori` a lane runs on a worker machine (design 3.4): the runner bundle in lane mode, set by `DORI_LANE_KEY`. It
- * takes only `report` (and `report ack <id>`), `claim-done`, `lane status`, `heavy`, `secret names|env|exec|run` (run alias `host <op>`) and the read-only
- * `toodo get|search|guidelines`, and only for the lane's own
+ * takes only `report` (and `report ack <id>`), `claim-done`, `lane status`, `heavy`, `secret names|env|exec|run`
+ * (run alias `host <op>`), the read-only `toodo get|search|guidelines`, `pr create|status` and the git credential
+ * helper `git-credential`, and only for the lane's own
  * key; any other subcommand exits 2 with `DORI_CLI_LANE_ONLY <cmd>`. A report goes to the runner's lane socket with the lane's token, read from
  * the file `DORI_LANE_TOKEN_FILE` names (or, for a lane an older runner started, `DORI_LANE_TOKEN` itself), so the
  * runner accepts it only from the lane it started. `heavy` uses the host's `<root>/heavy/slot.N` directories (heavyDirOf),
@@ -29,12 +31,17 @@ import type { Connector, Transport } from "./transport.ts";
 /** The flags a lane's `dori report` and `dori claim-done` take. */
 export const LANE_REPORT_OPTIONS = {
   text: { type: "string" }, evidence: { type: "string" },
-  option: { type: "string", multiple: true }, recommend: { type: "string" }, reason: { type: "string" }, waiting: { type: "string" }, nonblocking: { type: "boolean" },
+  reason: { type: "string" }, waiting: { type: "string" }, nonblocking: { type: "boolean" },
   file: { type: "string" }, secret: { type: "string" }, doc: { type: "string" }, answer: { type: "string" },
   to: { type: "string" }, token: { type: "string" },
 } as const satisfies ParseArgsOptionsConfig;
 
-export const LANE_CLI_COMMANDS = ["report", "claim-done", "lane", "heavy", "secret", "host", "toodo"] as const;
+export const LANE_CLI_COMMANDS = ["report", "claim-done", "lane", "heavy", "secret", "host", "toodo", "pr", "git-credential"] as const;
+
+/** The flags of `dori pr create|status`. */
+export const LANE_PR_OPTIONS = {
+  repo: { type: "string" }, head: { type: "string" }, base: { type: "string" }, title: { type: "string" }, "body-file": { type: "string" },
+} as const satisfies ParseArgsOptionsConfig;
 
 /**
  * The variable only the launch line sets, as a prefix of its one `eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"` and
@@ -47,6 +54,7 @@ export const SECRET_ENV_LOAD = "DORI_SECRET_ENV_LOAD";
 /**
  * The only stored values the launch line puts into the agent's environment: gh and git push https://... read them there.
  * Every other secret reaches a process only through `secret exec`, so no shell command (env, printenv, echo) can print it.
+ * In App mode (lane-secret-exec.ts GITHUB_APP_ENV) not even these: git push gets its token from `dori git-credential`.
  */
 export const LAUNCH_ENV_SECRETS = ["GH_TOKEN", "GITHUB_TOKEN"] as const;
 
@@ -73,6 +81,8 @@ export type LaneCliDeps = {
   readonly runnerDir?: string;
   /** Defaults to `process.platform`. */
   readonly platform?: string;
+  /** Reads all of stdin (`git-credential get`'s attributes); default Bun.stdin. */
+  readonly readStdin?: () => Promise<string>;
   /** Runs the Windows load sampler; default the real runner. */
   readonly run?: Runner;
 };
@@ -172,30 +182,37 @@ const checkedGrant = async (deps: LaneCliDeps, key: string, exec: boolean, comma
   }
 };
 
-const LANE_ONLY_TEXT = "inside a lane dori takes only report, claim-done, report ack, lane status and heavy, plus secret names|env|exec|run (run alias host <op>) and toodo get|search|guidelines";
+const LANE_ONLY_TEXT = "inside a lane dori takes only report, claim-done, report ack, lane status and heavy, plus secret names|env|exec|run (run alias host <op>), toodo get|search|guidelines, pr create|status and git-credential";
 const SECRET_EXEC_USAGE = "usage: dori secret exec -- <command> [<arg> ...]";
 
 const TOODO_USAGE = "usage: dori toodo get [<task id>] | dori toodo search <query> | dori toodo guidelines (read-only: Toodo writes go through dori report)";
 
-const REPORT_USAGE = "usage: dori report <key> <progress|blocked|milestone|done> --text \"...\" [--evidence \"...\"] | dori report <key> reply --to <message id> --token <token> --text \"<answer>\" | dori report <key> blocked --to <message id> --token <token> --text \"<why the lead should answer>\" | dori report <key> question --text \"<question>\" --option \"<A>\" --option \"<B>\" --recommend N --reason \"<why>\" [--waiting \"<what is paused>\"] [--doc \"<document and item>\"] [--nonblocking] | dori report <key> request --text \"<what you need from the owner>\" --reason \"<why>\" [--secret NAME | --file <path>] [--waiting \"<what is paused>\"] [--nonblocking] | dori report <key> interview --doc <path> [--answer dN=K]";
+const REPORT_USAGE = "usage: dori report <key> <progress|blocked|milestone|done> --text \"...\" [--evidence \"...\"] | dori report <key> reply --to <message id> --token <token> --text \"<answer>\" | dori report <key> blocked --to <message id> --token <token> --text \"<why the lead should answer>\" | dori report <key> request --text \"<what you need from the owner>\" --reason \"<why>\" [--secret NAME | --file <path>] [--waiting \"<what is paused>\"] [--nonblocking] | dori report <key> interview --doc <path> [--answer dN=@TOKEN]";
+const PR_USAGE = "usage: dori pr create --repo <owner/repo> --head <branch> [--base <base>] --title \"<title>\" [--body-file <path>] | dori pr status --repo <owner/repo> --head <branch>";
 const CLAIM_DONE_USAGE = "usage: dori claim-done <key> --evidence \"<merge SHA, ...>\"";
+
+/**
+ * Why `dori report <key> question` is refused: lanes ask the owner with omo's question tool, which the runner reads
+ * from the session and publishes as the question report (omo-watch.ts), so the CLI kind is gone.
+ */
+const questionRemoved = (key: string): string =>
+  `REPORT_REFUSED the question kind was removed: ask the owner with omo's question tool ask_user_question (waitForAnswer true, 2-9 options, one decision per question); a lane without that tool asks the lead with: dori report ${key} blocked --text "<what you need decided>"`;
 
 /** What `--help` (or `-h`) prints for each lane command. */
 const LANE_HELP: Record<(typeof LANE_CLI_COMMANDS)[number], string> = {
   report: [
     REPORT_USAGE,
-    "  question needs 2-9 --option values, --recommend N (1-based, in range) and --reason; --waiting names what is paused",
-    "  (with --nonblocking: what goes ahead on the recommendation); --doc names the document and item it decides (such as",
-    "  plan.md §9 D3), shown on the card. An open-ended blocker without choices is: blocked --text ...",
+    "  An owner decision is asked with omo's question tool ask_user_question, not with a report; a lane without it asks",
+    "  the lead with: blocked --text ...",
     "  request asks the owner for input only they can give (a one-time code such as 2FA, login or device codes, a file or a value)",
     "  in its own thread; the owner replies there. A long-lived secret (password, API key, token) is never asked for in the chat",
     "  or a file: --secret NAME names it, the owner enters it in Toodo Settings > Dori > Details > Work secret keys under NAME,",
     "  and the lane uses it only through dori secret exec -- <command>; a request naming one without --secret is refused.",
     "  --file <path> is only for a non-secret file the owner gives, and cannot go with --secret",
-    "  interview asks the owner a document's decisions (2 or more items in its decision section: a heading",
+    "  interview asks the owner a document's decisions (one or more items in its decision section: a heading",
     "  naming 결정, then per item a heading `### D1. <question>` with numbered options, `추천: N`, `근거: ...` and optional",
-    "  `배경:`, `영향:`, `의존: D1`). It opens one form for 2 or more undecided items, or a card for exactly one.",
-    "  Record the reply with --answer dN=@TOKEN (form) or --answer dN=K (card). The last answer posts the summary.",
+    "  `배경:`, `영향:`, `의존: D1`). It opens one form for all undecided items, even just one.",
+    "  Record the submission with --answer dN=@TOKEN. Once all items are decided it posts the summary.",
     "usage: dori report ack <id>",
   ].join("\n"),
   "claim-done": CLAIM_DONE_USAGE,
@@ -210,6 +227,9 @@ const LANE_HELP: Record<(typeof LANE_CLI_COMMANDS)[number], string> = {
     "  never print them. Run anything needing another secret as dori secret exec -- <command>; dori secret names lists the",
     "  stored names, one per line, and prints no value",
     "  dori secret env lists the stored names on stderr and prints no value (values go only to the launch line)",
+    "  when the supervisor has GitHub App access, no GitHub token (GH_TOKEN, GITHUB_TOKEN or the enterprise ones) is given",
+    "  to the lane at all: git push over https gets a short-lived token from dori git-credential, and dori pr create|status",
+    "  open and read the PR",
     "  production deploys and host work use dori secret run <op> or dori host <op>",
   ].join("\n"),
   host: [
@@ -219,6 +239,21 @@ const LANE_HELP: Record<(typeof LANE_CLI_COMMANDS)[number], string> = {
     "  On a worker, an op in its runner-config hostCommands runs on that worker host instead.",
     "  A refused op lists the ops this lane may run.",
   ].join("\n"),
+  pr: [
+    PR_USAGE,
+    "  The supervisor opens or reads the PR with the GitHub App, so no token is needed in the lane. Only the repo and branch",
+    "  of the lane's Done signal pr <owner/repo> <branch> are allowed, and the base is always the configured merge base",
+    "  (--base, when given, must name it). create returns the open PR from that branch instead of opening a second one.",
+    `  --body-file holds the PR body (at most ${GITHUB_OP_BODY_MAX / 1024} KiB). Both print a JSON receipt: create`,
+    "  {repo, number, url, head, headSha, base}, status {repo, number, url, state, headSha, checks} with checks one of",
+    "  pending, passing, failing or none. unavailable means the supervisor has no GitHub App access: use gh instead.",
+  ].join("\n"),
+  "git-credential": [
+    "usage: dori git-credential get|store|erase (git runs it as a credential helper; it reads git's attributes on stdin)",
+    "  get answers https://github.com/<owner>/<repo> with a short-lived push token for the lane's own repository (the one",
+    "  its Done signal pr <owner/repo> <branch> names), asked from the supervisor on each use. git must send the path:",
+    "  credential.https://github.com.useHttpPath=true. Anything else prints nothing, so git tries its next helper.",
+  ].join("\n"),
   toodo: [
     TOODO_USAGE,
     "  get without an id shows this lane's own task (description, criteria, notes, refs) with its dependencies and related tasks",
@@ -226,6 +261,57 @@ const LANE_HELP: Record<(typeof LANE_CLI_COMMANDS)[number], string> = {
     "  guidelines lists that workspace's rules and memories",
     "  A lane reads its own task, the tasks it depends on or is related to, and its workspace; anything else is refused.",
   ].join("\n"),
+};
+
+/** git's credential attributes: `key=value` lines up to the first empty line (git-credential(1), its I/O format). */
+export const credentialAttributes = (input: string): Map<string, string> => {
+  const attributes = new Map<string, string>();
+  for (const line of input.split("\n")) {
+    const text = line.replace(/\r$/, "");
+    if (!text) break;
+    const at = text.indexOf("=");
+    if (at > 0) attributes.set(text.slice(0, at), text.slice(at + 1));
+  }
+  return attributes;
+};
+
+/** The `owner/repo` a credential `get` is for, when it is https://github.com with a repository path; else undefined. */
+export const credentialRepo = (attributes: ReadonlyMap<string, string>): string | undefined => {
+  if (attributes.get("protocol") !== "https" || attributes.get("host")?.toLowerCase() !== "github.com") return undefined;
+  const path = attributes.get("path")?.replace(/^\/+/, "").replace(/\/+$/, "").replace(/\.git$/, "");
+  return path && /^[^/]+\/[^/]+$/.test(path) ? path : undefined;
+};
+
+/**
+ * `dori git-credential <action>`, git's credential helper for a lane (git config credential.helper). `get` for
+ * https://github.com/<owner>/<repo> asks the supervisor for a short-lived `push` token of that repository, which it
+ * hands out only when it is the lane's own (its pr Done signal), and prints `username=x-access-token`, the password and
+ * its expiry. `store` and `erase`, any other request, and any refusal print nothing and exit 0, so git goes on to its
+ * next helper (the lane's legacy GH_TOKEN path while the supervisor has no App access). The token is never logged.
+ */
+const gitCredential = async (deps: LaneCliDeps, own: string, args: readonly string[], clock: Clock): Promise<number> => {
+  if (args[0] !== "get" || args.length !== 1) return 0;
+  const input = await (deps.readStdin ?? (() => Bun.stdin.text()))().catch(() => "");
+  const repo = credentialRepo(credentialAttributes(input));
+  const checked = repo === undefined ? undefined : parseGitHubOpRequest({ op: "push-credential", key: own, repo });
+  if (!checked?.ok) return 0;
+  const token = laneToken(deps, own);
+  if (!token) { deps.err("dori git-credential: RUNNER_LANE_AUTH_FAILED no lane token"); return 0; }
+  let reply: Reply;
+  try { reply = await request(deps.connect, { kind: "github", op: "push-credential", repo: checked.request.repo, key: own, token }, clock); } catch (error) {
+    deps.err(`dori git-credential: ${error instanceof Error ? error.message : String(error)}`);
+    return 0;
+  }
+  if (!reply.ok) {
+    if (reply.code !== GITHUB_OP_UNAVAILABLE) deps.err(`dori git-credential: ${`${reply.code ?? "RUNNER_LANE_REFUSED"} ${reply.detail ?? ""}`.trim()}`);
+    return 0;
+  }
+  const credential = parseGitHubOpResult("push-credential", reply.result);
+  if (!credential || !("token" in credential) || /[\r\n]/.test(credential.token)) return 0;
+  deps.out("username=x-access-token");
+  deps.out(`password=${credential.token}`);
+  deps.out(`password_expiry_utc=${Math.floor(credential.expiresAt / 1000)}`);
+  return 0;
 };
 
 /** `text` as one single-quoted POSIX shell word. */
@@ -270,6 +356,38 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
     if (result.truncated === true) deps.err(`dori: ${op} output was truncated at 64 KiB per stream`);
     return typeof result.exitCode === "number" && Number.isInteger(result.exitCode) ? result.exitCode : 1;
   }
+  if (sub === "pr") {
+    const parsed = (() => {
+      try { return parseArgs({ args: [...rest], allowPositionals: true, options: LANE_PR_OPTIONS }); } catch { return undefined; }
+    })();
+    if (!parsed) { deps.err(PR_USAGE); return 2; }
+    const [action, ...extra] = parsed.positionals;
+    const { repo, head, base, title, "body-file": bodyFile } = parsed.values;
+    const create = action === "create";
+    if ((!create && action !== "status") || extra.length || (!create && (base !== undefined || title !== undefined || bodyFile !== undefined))) {
+      deps.err(PR_USAGE);
+      return 2;
+    }
+    let body: string | undefined;
+    if (bodyFile !== undefined) {
+      try { body = (deps.readFile ?? ((p: string) => readFileSync(p, "utf8")))(bodyFile); } catch {
+        deps.err(`dori pr create: cannot read --body-file ${bodyFile}`);
+        return 2;
+      }
+      if (Buffer.byteLength(body, "utf8") > GITHUB_OP_BODY_MAX) {
+        deps.err(`dori pr create: --body-file ${bodyFile} is over ${GITHUB_OP_BODY_MAX / 1024} KiB; shorten the PR body`);
+        return 2;
+      }
+    }
+    const checked = parseGitHubOpRequest({
+      op: create ? "pr-create" : "pr-status", key: own, repo, head,
+      ...(base !== undefined ? { base } : {}), ...(title !== undefined ? { title } : {}), ...(body !== undefined ? { body } : {}),
+    });
+    if (!checked.ok) { deps.err(`${PR_USAGE}\n  ${checked.detail}`); return 2; }
+    const { key: _key, ...request } = checked.request;
+    return send({ kind: "github", ...request }, (reply) => { deps.out(JSON.stringify(reply.result)); });
+  }
+  if (sub === "git-credential") return gitCredential(deps, own, rest, clock);
   if (sub === "toodo") {
     const [op, ...args] = rest;
     const query = args.join(" ").trim();
@@ -297,27 +415,35 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
       catch { deps.err("RUNNER_SECRET_EXEC_FAILED"); return 1; }
     }
     const usage = "usage: dori secret names | dori secret env | dori secret exec -- <command> | dori secret run <op>";
+    // App mode: the runner withholds GitHub tokens already; the lane CLI never shows or exports one either.
+    const app = githubAppMode(deps.env);
+    const granted = (values: Readonly<Record<string, string>>): [string, string][] =>
+      Object.entries(values).filter(([name]) => !app || !isGitHubTokenName(name));
+    const inEnv = app
+      ? "no GitHub token is in this lane's environment (git push over https gets one from dori git-credential)"
+      : "GH_TOKEN and GITHUB_TOKEN are already in the lane environment";
     if (rest[0] === "names") {
       if (rest.length !== 1) { deps.err(usage); return 2; }
       const result = await checkedGrant(deps, own, false);
       if (!result.ok) { deps.err(result.message); return 1; }
-      for (const name of Object.keys(result.grant.values).sort()) deps.out(name);
+      for (const [name] of granted(result.grant.values).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) deps.out(name);
       return 0;
     }
     if (rest.length !== 1 || rest[0] !== "env") { deps.err(usage); return 2; }
     if (deps.stdoutIsTTY === true) {
-      deps.err("SECRET_ENV_TTY_REFUSED dori secret env prints secrets in plain text, so it refuses a terminal: GH_TOKEN and GITHUB_TOKEN are already in the lane environment, run anything needing another secret as dori secret exec -- <command>, and list the names with dori secret names");
+      deps.err(`SECRET_ENV_TTY_REFUSED dori secret env prints secrets in plain text, so it refuses a terminal: ${inEnv}, run anything needing another secret as dori secret exec -- <command>, and list the names with dori secret names`);
       return 2;
     }
     const result = await checkedGrant(deps, own, false);
     if (!result.ok) { deps.err(result.message); return 1; }
-    const { values } = result.grant;
-    const names = Object.keys(values);
+    const values = granted(result.grant.values);
+    const names = values.map(([name]) => name);
     if (deps.env[SECRET_ENV_LOAD] !== "1") {
-      deps.err(`SECRET_ENV_VALUES_WITHHELD dori secret env prints values only for the lane's launch line; only GH_TOKEN and GITHUB_TOKEN are in this environment (never print them); run anything needing another secret as dori secret exec -- <command>. Stored names: ${names.length ? names.join(", ") : "(none)"}`);
+      const only = app ? inEnv : "only GH_TOKEN and GITHUB_TOKEN are in this environment (never print them)";
+      deps.err(`SECRET_ENV_VALUES_WITHHELD dori secret env prints values only for the lane's launch line; ${only}; run anything needing another secret as dori secret exec -- <command>. Stored names: ${names.length ? names.join(", ") : "(none)"}`);
       return 2;
     }
-    const exported = Object.entries(values).filter(([name]) => (LAUNCH_ENV_SECRETS as readonly string[]).includes(name));
+    const exported = values.filter(([name]) => (LAUNCH_ENV_SECRETS as readonly string[]).includes(name));
     for (const [name, value] of exported) deps.out(`export ${name}=${shellQuote(value)}`);
     deps.out(`export ${SECRET_NAMES_ENV}=${shellQuote(exported.map(([name]) => name).join(","))}`);
     return 0;
@@ -353,7 +479,16 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
     if (!id || extra.length) { deps.err("usage: dori report ack <id>"); return 2; }
     return send({ kind: "ack", id }, () => { deps.out(`LANE_ACKED ${own} ${id}`); });
   }
-  const parsed = parseArgs({ args: [...rest], allowPositionals: true, options: LANE_REPORT_OPTIONS });
+  // The removed question kind is refused whatever flags it carries (its --option and --recommend no longer parse).
+  const [looseKey = "<key>", looseKind] = parseArgs({ args: [...rest], allowPositionals: true, strict: false, options: LANE_REPORT_OPTIONS }).positionals;
+  if (sub === "report" && looseKind === "question") { deps.err(questionRemoved(looseKey)); return 2; }
+  let parsed;
+  try { parsed = parseArgs({ args: [...rest], allowPositionals: true, options: LANE_REPORT_OPTIONS }); }
+  catch (e) {
+    deps.err(sub === "claim-done" ? CLAIM_DONE_USAGE : REPORT_USAGE);
+    deps.err(e instanceof Error ? e.message : String(e));
+    return 2;
+  }
   const [key, kindArg, ...extra] = parsed.positionals;
   // A request travels as a question report in the REQUEST v1 text form, so the runner protocol is unchanged.
   const isRequest = sub === "report" && kindArg === "request";
@@ -371,21 +506,20 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
   // \uXXXX; restore the letters here so the stored report, the task's notes and the chat read them. An interview's --doc
   // is a path and keeps its text.
   const { values } = parsed;
-  for (const name of ["text", "evidence", "reason", "waiting", ...(isInterview ? [] : ["doc"] as const)] as const) {
+  for (const name of ["text", "evidence", "reason", "waiting"] as const) {
     const value = values[name];
     if (value !== undefined) values[name] = realUnicode(value);
   }
-  if (values.option) values.option = values.option.map(realUnicode);
   if (isInterview) {
     const { doc, answer, ...others } = parsed.values;
-    if (!doc || Object.values(others).some((v) => v !== undefined)) { deps.err("usage: dori report <key> interview --doc <path> [--answer dN=K|dN=@TOKEN] (no other options)"); return 2; }
+    if (!doc || Object.values(others).some((v) => v !== undefined)) { deps.err("usage: dori report <key> interview --doc <path> [--answer dN=@TOKEN] (no other options)"); return 2; }
     // The interview's state is the document: its 결정 lines say which items are answered (decision-doc.ts).
     let text: string;
     try { text = (deps.readFile ?? ((p: string) => readFileSync(p, "utf8")))(doc); }
     catch (e) { deps.err(`INTERVIEW_REFUSED cannot read ${doc} (${e instanceof Error ? e.message : String(e)}); pass the document's path with --doc`); return 2; }
     if (answer !== undefined) {
       const parsedAnswer = parseInterviewAnswer(answer, (deps.clock ?? realClock).now());
-      if (!parsedAnswer) { deps.err("usage: --answer takes dN=K for a card or dN=@TOKEN for a form"); return 2; }
+      if (!parsedAnswer) { deps.err("usage: --answer takes dN=@TOKEN from the submitted form"); return 2; }
       const applied = applyInterviewAnswer(text, parsedAnswer);
       if ("problem" in applied) { deps.err(`INTERVIEW_REFUSED ${applied.problem}; nothing written to ${doc}`); return 2; }
       (deps.writeFile ?? ((p: string, t: string) => writeFileSync(p, t)))(doc, applied.text);
@@ -394,7 +528,7 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
     }
     const items = parseDecisionDoc(text);
     if (items.problems.length) {
-      deps.err(`INTERVIEW_REFUSED ${doc}: ${items.problems.join("; ")}. Fix the decision section (dori report --help shows its form), or ask a single decision with the question kind`);
+      deps.err(`INTERVIEW_REFUSED ${doc}: ${items.problems.join("; ")}. Fix the decision section (dori report --help shows its form)`);
       return 2;
     }
     const name = basename(doc);
@@ -403,15 +537,7 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
       if ("problem" in form) { deps.err(`INTERVIEW_REFUSED ${doc}: ${form.problem}`); return 2; }
       return send({ kind: "question", text: serializeInterviewText(form) }, () => {
         deps.out(`LANE_REPORTED ${key} question (through the runner)`);
-        deps.out(`INTERVIEW_ASKED ${key} form ${form.form.items.length} items: park on the answer, then run the recording command it gives you`);
-      });
-    }
-    const next = interviewQuestion(items, name);
-    if (next) {
-      const step = next.choices.interview;
-      return send({ kind: "question", text: serializeDecisionText(next.choices) }, () => {
-        deps.out(`LANE_REPORTED ${key} question (through the runner)`);
-        deps.out(`INTERVIEW_ASKED ${key} ${next.item.id} ${step?.step ?? 0}/${step?.total ?? 0}: park on the answer, then run dori report ${key} interview --doc ${shellQuote(doc)} --answer dN=K with the decision and option it names`);
+        deps.out(`INTERVIEW_ASKED ${key} form ${form.form.items.length} ${form.form.items.length === 1 ? "item" : "items"}: park on the answer, then run the recording command it gives you`);
       });
     }
     const summary = interviewSummary(items, name) ?? "";
@@ -422,12 +548,12 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
   }
   const text = parsed.values.text ?? (kind === "done" ? parsed.values.evidence ?? "" : "");
   if (!text) { deps.err("--text is required"); return 2; }
-  const { option, recommend, reason, waiting, nonblocking, file, doc } = parsed.values;
+  const { reason, waiting, nonblocking, file, doc } = parsed.values;
   const secret = parsed.values.secret?.trim();
   let sentText = text;
   if (file !== undefined && !isRequest) { deps.err("usage: --file goes only with the request kind"); return 2; }
   if (secret !== undefined && !isRequest) { deps.err("usage: --secret goes only with the request kind"); return 2; }
-  if (doc !== undefined && (kind !== "question" || isRequest)) { deps.err("usage: --doc goes only with the question and interview kinds"); return 2; }
+  if (doc !== undefined) { deps.err("usage: --doc goes only with the interview kind"); return 2; }
   if (parsed.values.answer !== undefined) { deps.err("usage: --answer goes only with the interview kind"); return 2; }
   // A reply answers one owner message: --to names it and --token is the question's token from the steering message. A
   // blocked report with them hands that question back to the lead.
@@ -441,7 +567,6 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
   }
   const answering = replyTo && replyToken ? { replyTo, replyToken } : {};
   if (isRequest) {
-    if (option !== undefined || recommend !== undefined) { deps.err("usage: a request takes no --option or --recommend; to ask the owner to choose use the question kind"); return 2; }
     const asked = { need: text, reason, waiting: waiting ?? `레인 ${key} 진행`, ...(file !== undefined ? { file } : {}), ...(secret !== undefined ? { secret } : {}) };
     const problem = inputRequestProblem(asked);
     if (problem) {
@@ -449,26 +574,15 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
       return 2;
     }
     sentText = serializeRequestText({ ...asked, reason: reason as string, blocking: !nonblocking });
-  } else if (kind !== "question") {
-    if (option !== undefined || recommend !== undefined || reason !== undefined || waiting !== undefined || nonblocking !== undefined) {
-      deps.err("usage: --option, --recommend, --reason, --waiting and --nonblocking go only with the question and request kinds");
-      return 2;
-    }
-  } else {
-    const choices = { question: text, options: option ?? [], recommend, reason, waiting: waiting ?? `레인 ${key} 진행`, ...(doc !== undefined ? { doc } : {}) };
-    const problem = decisionChoicesProblem(choices);
-    if (problem) {
-      deps.err(`REPORT_REFUSED question needs --option (2-9), --recommend N and --reason; a question without choices is not sent (${problem}). For an open-ended blocker use: dori report ${key} blocked --text ...`);
-      return 2;
-    }
-    sentText = serializeDecisionText({ ...choices, recommend: Number((recommend as string).trim()), reason: reason as string, blocking: !nonblocking });
+  } else if (reason !== undefined || waiting !== undefined || nonblocking !== undefined) {
+    deps.err("usage: --reason, --waiting and --nonblocking go only with the request kind");
+    return 2;
   }
   const label = isRequest ? "request" : kind;
   // A report reaches the owner, so it must not hold a built-in owner banned term (owner-post.ts; the runner has no
   // supervisor config). blocked stays open: it is the urgent channel to the lead.
   if (kind !== "blocked") {
-    const slots: [string, string | undefined][] = [["text", text], ["reason", reason], ...(option ?? []).map((o): [string, string] => ["option", o])];
-    for (const [slot, value] of slots) {
+    for (const [slot, value] of [["text", text], ["reason", reason]] as const) {
       const term = value === undefined ? undefined : bannedTermsIn(value)[0];
       if (term === undefined) continue;
       deps.err(`REPORT_REFUSED ${label} --${slot} holds "${term}", a term text to the owner must not hold (ownerBannedTerms); not sent. Rewrite without it: name the work as task #N (태스크 #N), address the owner without a title, and run the same dori report command again`);

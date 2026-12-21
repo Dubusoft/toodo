@@ -6,6 +6,9 @@ import { Database } from "bun:sqlite";
 import { loadConfig } from "../src/config.ts";
 import { DEFAULT_EVENT_POLICY, eventClass } from "../src/event-policy.ts";
 import { routeReports } from "../src/lane-reports.ts";
+import { recordResolved } from "../src/decision-obligations.ts";
+import { Supervisor } from "../src/supervise.ts";
+import { setPublicStatus } from "../src/lane-toodo.ts";
 import { type LaneReportStore, putReportRows, readReportRows, SqliteLaneReports } from "../src/lane-report-store.ts";
 import { laneBriefPath, launchLane } from "../src/launch.ts";
 import { footer } from "../src/launch-footer.ts";
@@ -16,10 +19,14 @@ import { SQLITE_FILE, SqliteStore } from "../src/store.ts";
 import { depsFor, fakeClock, newWorld, withState, storePath, taskInput } from "./fakes.ts";
 import { fakeLaneSocket } from "./fake-lane-socket.ts";
 import { BUILT_IN } from "../src/tunables.ts";
-import { type OwnerDecision, updateDecisions } from "../src/decision-store.ts";
-import { openedLine, type OpenResult } from "../src/owner-decisions.ts";
-import { parseDecisionText, serializeDecisionText, serializeRequestText } from "../src/runner/decision-text.ts";
-import { queueLaneMessage, SqliteLaneMessages } from "../src/lane-messages.ts";
+import { laneOwnerWait, type OwnerDecision, readDecisions, updateDecisions } from "../src/decision-store.ts";
+import { type DecisionContext, openedLine, openLaneDecision, type OpenResult } from "../src/owner-decisions.ts";
+import { routeFormSubmission } from "../src/decision-inbound.ts";
+import { decisionDeliveryTick } from "../src/decision-delivery.ts";
+import {
+  LANE_QUESTION_TOOL_DOC, parseDecisionText, serializeDecisionText, serializeQuestionsText, serializeRequestText, toolQuestionItems,
+} from "../src/runner/decision-text.ts";
+import { ackLaneMessage, queueLaneMessage, SqliteLaneMessages } from "../src/lane-messages.ts";
 import { OwnerQuestions, questionServer } from "../src/owner-questions.ts";
 
 // The CLI cases spawn `bun src/cli.ts`; a loaded full run on a small host needs more than bun's default 5 s per test.
@@ -351,17 +358,17 @@ test("footer: every lane is told to use dori report and never a pane; a remote l
   const dir = stateDir();
   const on = await launchLocal(dir);
   expect(on.lane.reportVia).toBe("cli");
-  expect(on.brief).toContain('dori report cli-lane <milestone|progress|question|request|blocked> --text "<what, with links>"');
+  expect(on.brief).toContain('dori report cli-lane <milestone|progress|request|blocked> --text "<what, with links>"');
   expect(on.brief).toContain('When done: dori report cli-lane done --text "<one line>" --evidence "<PR link and head SHA, closed issue, version>"');
   expect(on.brief).not.toContain("w:lead");
   expect(on.brief).not.toContain("[REPORT] cli-lane |");
   // Credentials come only through the broker, through the lane's own dori.
-  expect(on.brief).toContain("Only GH_TOKEN and GITHUB_TOKEN are in the lane environment");
+  expect(on.brief).toContain("no GitHub token is in the lane environment");
   expect(on.brief).toContain("`dori secret names`");
   expect(on.brief).toContain("`dori secret run <op>`");
   // A lane registered by an older dori (no reportVia) is told the same: no footer types into the lead's pane (D4).
   const old = footer({ ...on.lane, key: "old-lane", reportVia: undefined });
-  expect(old).toContain('dori report old-lane <milestone|progress|question|request|blocked> --text "<what, with links>"');
+  expect(old).toContain('dori report old-lane <milestone|progress|request|blocked> --text "<what, with links>"');
   expect(old).not.toContain("[REPORT] old-lane |");
   // A remote lane reports through its runner's own dori.
   const remote = footer({ ...on.lane, machine: "m1", reportVia: undefined });
@@ -413,6 +420,143 @@ test("routing: journal and late events carry the lane's meta (lane, thread, cwd)
     ["lane-report:local-lane:0:1", { lane: "local-lane", thread: "discord:1/2", cwd: "/repo/work" }],
     ["lane-report-late:nowhere:0:1", { lane: "nowhere" }],
   ]);
+});
+
+/** `keys`: effect keys already posted on a shared Toodo server, refused with other content as toodo-server does. */
+const questionWorld = async (keys = new Map<string, string>()) => {
+  const dir = stateDir();
+  const clock = fakeClock(T0);
+  const deps = depsFor(newWorld(), clock, dir);
+  const target = lane(dir, { task: 1 });
+  await deps.registry.write(target);
+  let store = new SqliteLaneReports(storePath(dir));
+  cleanups.push(() => store.close());
+  const posts: string[] = [];
+  const ctx: DecisionContext = {
+    config: deps.config, now: clock.now, home: "/home/test",
+    toodo: () => ({
+      taskThread: async () => ({ kind: "thread", id: 1 }), ensureOpen: async () => {}, awaiting: async () => {},
+      reply: async (place, body, _handles, _files, _actions, _changeable, form, effectKey) => {
+        const content = JSON.stringify([place, body, form]);
+        if (effectKey !== undefined && (keys.get(effectKey) ?? content) !== content) throw new Error(`effect_key ${effectKey} already posted with other content`);
+        if (effectKey !== undefined) keys.set(effectKey, content);
+        posts.push(body);
+        return { id: posts.length, place, author: "agent", body, attachments: [] };
+      },
+    }),
+  };
+  const events: string[] = [];
+  const pass = (enqueue = (id: string) => { events.push(id); }) =>
+    routeReports(deps, store, enqueue, ctx.home, (l, report) => openLaneDecision(ctx, l, report));
+  const ask = (i: number) => store.append({ lane: target.key, generation: 0, kind: "question", at: clock.now(),
+    text: serializeDecisionText({ question: `Question ${i}?`, options: ["Keep", "Replace"], recommend: 2,
+      reason: `Reason ${i}`, waiting: "Implementation", blocking: true }) });
+  /** One lane question tool call with these questions, as the runner reports it (one QUESTIONS v1 row). */
+  const askCall = (...questions: number[]) => {
+    const items = toolQuestionItems(questions.map((i) => ({ question: `Question ${i}?`, options: ["Keep", "Replace"], truncated: false })), "lane");
+    if (!items) throw new Error("expected a form");
+    return store.append({ lane: target.key, generation: 0, kind: "question", at: clock.now(),
+      text: serializeQuestionsText({ doc: LANE_QUESTION_TOOL_DOC, items }) });
+  };
+  return { dir, clock, target, ctx, posts, events, pass, ask, askCall, decisions: () => readDecisions(dir).decisions,
+    rows: () => store.list(), restart: () => { store.close(); store = new SqliteLaneReports(storePath(dir)); } };
+};
+
+test("each question report opens its own decision on the pass that routes it, never merged with another", async () => {
+  const w = await questionWorld();
+  w.ask(1);
+  w.clock.at += 5000;
+  w.ask(2);
+  w.ask(3);
+  expect(await w.pass()).toHaveLength(3);
+  expect(w.posts).toHaveLength(3);
+  expect(w.events).toEqual(["owner-decision-opened:d1", "owner-decision-opened:d2", "owner-decision-opened:d3"]);
+  expect(w.rows().map((r) => [r.route, r.eventId])).toEqual(w.events.map((e) => ["decision", e]));
+  // An ordinary question keeps the recommendation its asker gave.
+  expect(w.decisions().map((d) => d.form?.items)).toEqual([1, 2, 3].map((i) => [{
+    id: "D1", question: `Question ${i}?`, options: ["Keep", "Replace"], recommend: 2, allowText: true,
+    details: [expect.objectContaining({ text: `Reason ${i}` }), expect.objectContaining({ text: "Implementation" })],
+  }]));
+});
+
+test("a question tool call with several questions opens one decision with an item per question, as asked", async () => {
+  const w = await questionWorld();
+  const row = w.askCall(1, 2, 3);
+  expect(await w.pass()).toEqual([`LANE_REPORT_ROUTED ${row.id} question decision`]);
+  expect(w.posts).toHaveLength(1);
+  expect(w.posts[0]).not.toContain("undefined");
+  expect(w.events).toEqual(["owner-decision-opened:d1"]);
+  expect(w.decisions()).toHaveLength(1);
+  expect(w.decisions()[0]).toMatchObject({
+    question: "질문 3개에 답해 주세요", options: [], recommend: 0, doc: LANE_QUESTION_TOOL_DOC, blocking: true, sourceRef: row.id,
+  });
+  expect(w.decisions()[0]?.form?.path).toBeUndefined();
+  expect(w.decisions()[0]?.form?.items).toEqual([1, 2, 3].map((i) => ({
+    id: `Q${i}`, question: `Question ${i}?`, options: ["Keep", "Replace"], recommend: null, allowText: true,
+    details: [expect.objectContaining({ label: "근거" }), expect.objectContaining({ label: "대기" }),
+      { label: "출처", text: LANE_QUESTION_TOOL_DOC }],
+  })));
+});
+
+test("restarting after posting a question tool call's form does not post it again", async () => {
+  const w = await questionWorld();
+  const row = w.askCall(1, 2);
+  expect(await w.pass(() => { throw new Error("journal unavailable"); })).toEqual([]);
+  expect(w.posts).toHaveLength(1);
+  expect(w.rows().every((r) => r.consumedAt === undefined)).toBe(true);
+  w.restart();
+  expect(await w.pass()).toHaveLength(1);
+  expect(await w.pass()).toEqual([]);
+  expect(w.posts).toHaveLength(1);
+  expect(w.decisions()).toHaveLength(1);
+  expect(w.decisions()[0]?.sourceRef).toBe(row.id);
+  expect(w.events).toEqual(["owner-decision-opened:d1"]);
+});
+
+test("a reinstalled Dori's first question tool form posts on a server that holds the earlier install's", async () => {
+  const keys = new Map<string, string>();
+  const earlier = await questionWorld(keys);
+  earlier.askCall(1, 2);
+  await earlier.pass();
+  const later = await questionWorld(keys);
+  later.clock.at += 24 * 60 * 60_000;
+  later.askCall(3, 4);
+  expect(await later.pass()).toHaveLength(1);
+  expect([earlier.decisions()[0]?.id, later.decisions()[0]?.id]).toEqual(["d1", "d1"]);
+  expect(later.posts).toHaveLength(1);
+  expect(later.decisions()[0]?.form?.items.map((i) => i.question)).toEqual(["Question 3?", "Question 4?"]);
+});
+
+test("a question tool form's submission relays each answer in one message sent while the question shows, and closes on ack", async () => {
+  const w = await questionWorld();
+  w.askCall(1, 2);
+  await w.pass();
+  const wait = () => laneOwnerWait(w.decisions(), [w.target]).waiting.has(w.target.key);
+  expect(wait()).toBe(true);
+  const d = w.decisions()[0]!;
+  const store = new SqliteLaneMessages(storePath(w.dir));
+  cleanups.push(() => store.close());
+  const lanes = async () => [w.target];
+  const routing = { stateDir: w.dir, store: () => store, lanes, now: w.clock.now, emit: async () => {}, log: () => {} };
+  const result = await routeFormSubmission(routing, d.toodo!.place, { id: "submission", content: "Submitted", attachments: [] }, {
+    messageId: d.toodo!.message, answers: [{ item: "Q2", text: "A third way" }, { item: "Q1", choice: 2 }],
+  });
+  expect(result.side).toBe("direct");
+  expect(store.list()).toHaveLength(1);
+  const message = store.list()[0]!;
+  expect(message.text).toMatch(/Question 1\?: .*Replace/);
+  expect(message.text).toMatch(/Question 2\?: .*A third way/);
+  expect(message.text).toContain(`dori report ack ${message.id}`);
+  expect(message.text).not.toContain("--doc");
+  expect(message.text).not.toContain("--answer");
+  // The answer is what releases the waiting question, so it is not held back while that question shows.
+  expect(message.refuseWhileAsking).toBeUndefined();
+  expect(message.whileWorking).toBe(true);
+  expect(wait()).toBe(false);
+  ackLaneMessage(store, w.target.key, message.id, w.clock.now());
+  await decisionDeliveryTick({ ...w.ctx, enqueue: () => {}, log: () => {} }, store, lanes);
+  expect(w.decisions()[0]?.state).toBe("closed");
+  expect(w.decisions()[0]?.revisions?.[0]?.delivery.state).toBe("acked");
 });
 
 test("routing: a question with choices opens an owner decision through the opener and is consumed with route decision", async () => {
@@ -537,7 +681,8 @@ test.each([
   expect(hooked).toEqual([]);
   // The version only grows: the first status took the clock's time, this one is one past it.
   expect(toodo.statuses.at(-1)).toEqual({ id: 7, status_line: status, status_source: "local-lane", status_version: T0 + 1 });
-  expect((await deps.registry.read("local-lane"))?.publicStatus).toEqual({ text: status, kind, at: T0, version: T0 + 1 });
+  const blocker = kind === "blocked" ? { blockedEventId: `lane-report:${row.id}` } : {};
+  expect((await deps.registry.read("local-lane"))?.publicStatus).toEqual({ text: status, kind, at: T0, version: T0 + 1, ...blocker });
   expect(store.list().find((r) => r.id === row.id)?.consumedAt).toBe(T0);
   expect(journal).toEqual(line ? [[`lane-report:${row.id}`, line]] : []);
   if (line && cls) expect(eventClass(line, DEFAULT_EVENT_POLICY)).toBe(cls);
@@ -545,6 +690,82 @@ test.each([
   expect(notes).toEqual(kind === "milestone" ? [[12, "tests green", "progress"]] : []);
   if (kind === "done") expect((await deps.registry.read("local-lane"))?.claim?.text).toBe("tests green");
 });
+
+const blockedLane = async () => {
+  const dir = stateDir(), toodo = fakeToodo(dir);
+  const { deps } = conversationDeps(dir, toodo, "English");
+  const current = lane(dir, { task: 12 });
+  await deps.registry.write(current);
+  const store = new SqliteLaneReports(storePath(dir)); cleanups.push(() => store.close());
+  const supervisor = new Supervisor(deps); cleanups.push(() => supervisor.close());
+  const resolve = (id: string) => {
+    recordResolved(dir, id, T0);
+    supervisor.resolveTick();
+  };
+  const activity = new Map<string, { at: number }>();
+  const pass = () => routeReports(deps, store, supervisor.enqueue.bind(supervisor), "/home/test", undefined, undefined, {
+    resolved: (id) => supervisor.resolved(id), snapshot: () => activity,
+  });
+  const report = async (kind: "blocked" | "progress") => {
+    const row = store.append({ lane: current.key, generation: 0, kind, text: "CI", at: T0 });
+    await pass();
+    return `lane-report:${row.id}`;
+  };
+  const first = await report("blocked");
+  const status = async () => (await deps.registry.read(current.key))?.publicStatus;
+  return { deps, toodo, current, status, pass, report, first, resolve, activity };
+};
+
+test("only resolving the current blocker restores Working once on the lane and thread", async () => {
+  const { toodo, status, pass, report, first, resolve } = await blockedLane();
+  const second = await report("blocked");
+  resolve(first);
+  await pass();
+  expect((await status())?.kind).toBe("blocked");
+  resolve(second);
+  await pass();
+  await pass();
+  expect(await status()).toMatchObject({ kind: "progress", text: "Working", version: T0 + 2 });
+  expect(toodo.statuses.at(-1)).toEqual({ id: 7, status_line: "Working", status_source: "local-lane", status_version: T0 + 2 });
+  expect(toodo.statuses).toHaveLength(3);
+});
+
+test("a parked lane stays blocked through the grace period and resumes on later activity", async () => {
+  const { current, activity, pass, status } = await blockedLane();
+  await pass();
+  expect((await status())?.kind).toBe("blocked");
+  activity.set(current.key, { at: T0 + 180_000 });
+  await pass();
+  expect((await status())?.kind).toBe("blocked");
+  activity.set(current.key, { at: T0 + 180_001 });
+  await pass();
+  expect(await status()).toMatchObject({ kind: "progress", text: "Working" });
+});
+
+test("a later progress report restores Working without a resolution or activity", async () => {
+  const { report, status } = await blockedLane();
+  await report("progress");
+  expect(await status()).toMatchObject({ kind: "progress", text: "Working" });
+});
+
+test("resolution and activity leave a working lane's result intact", async () => {
+  const { deps, current, first, resolve, activity, pass, status } = await blockedLane();
+  await setPublicStatus(deps, current, "Checks passed", "result");
+  resolve(first);
+  activity.set(current.key, { at: T0 + 200_000 });
+  await pass();
+  expect(await status()).toMatchObject({ kind: "result", text: "Checks passed", version: T0 + 1 });
+});
+
+test.each(["paused", "not-done", "done-claimed", "verified-done", "closed"] as const)(
+  "resolving a blocker does not resume a %s lane", async (state) => {
+    const { deps, current, first, resolve, pass, toodo } = await blockedLane();
+    await deps.registry.patch(current.key, { status: state });
+    resolve(first);
+    await pass();
+    expect(toodo.statuses).toHaveLength(1);
+  },
+);
 
 test("a conversation lane's status line follows the owner's language", async () => {
   const dir = stateDir(), toodo = fakeToodo(dir);

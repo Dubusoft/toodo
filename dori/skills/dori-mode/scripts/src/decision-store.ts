@@ -4,7 +4,7 @@ import { Database } from "bun:sqlite";
 
 import { runnerOf } from "./lane-ops.ts";
 import { type DecisionChoices } from "./runner/decision-text.ts";
-import type { FormAnswer, InterviewForm } from "./runner/interview-form.ts";
+import type { FormAnswer, QuestionForm } from "./runner/interview-form.ts";
 import { immediate, openStateDb, openStoreReader, SQLITE_FILE } from "./store.ts";
 
 /**
@@ -23,12 +23,8 @@ export const DECISION_RELAY_RETRY_MS = 60_000;
 
 export type OwnerDecisionState = "posting" | "open" | "answered" | "closed";
 
-/**
- * An owner answer the lead holds: a message in the decision's thread or channel, or an answer-button click the lane could
- * not take directly (`message` `click:<interaction id>`, `choice` the button's option). `text` is an answer in the
- * owner's own words (`d<ID>: <text>`, decision-inbound.ts parseAnswerForm), at most DECISION_TEXT_MAX characters.
- */
-export type DecisionAnswerValue = { readonly choice?: number; readonly form?: readonly FormAnswer[]; readonly text?: string };
+/** A reply or a form answer. `submitted` distinguishes a normalized single submission from a typed reply for receipts. */
+export type DecisionAnswerValue = { readonly choice?: number; readonly form?: readonly FormAnswer[]; readonly text?: string; readonly submitted?: true };
 export const hasAnswer = (answer: DecisionAnswerValue | undefined): boolean =>
   answer?.choice !== undefined || answer?.form !== undefined || !!answer?.text;
 
@@ -37,11 +33,8 @@ export const DECISION_TEXT_MAX = 2000;
 
 export type OwnerAnswer = DecisionAnswerValue & { readonly channel: string; readonly message: string; readonly at: number };
 
-/** The owner "message" of an answer-button click (decision-inbound.ts routeDecisionClick): one per choice message. */
-export const clickMessageId = (interaction: string): string => `click:${interaction}`;
-
 export type OwnerDecision = DecisionChoices & {
-  readonly form?: InterviewForm;
+  readonly form?: QuestionForm;
   /** `d<n>`. */
   readonly id: string;
   /** Absent: a decision. `request`: owner input; `options` is empty and `question` names what is needed. */
@@ -56,7 +49,7 @@ export type OwnerDecision = DecisionChoices & {
   /** The thread ref the question came from (a lane's `thread`, or `--thread`). */
   readonly origin?: string;
   readonly source: "lead" | "lane";
-  /** The lane report row a lane decision came from; one decision per row. */
+  /** The lane report row a lane decision came from (the first row of a bundle). */
   readonly sourceRef?: string;
   readonly channel: string;
   readonly thread?: string;
@@ -71,6 +64,8 @@ export type OwnerDecision = DecisionChoices & {
   readonly choice?: number;
   readonly closeText?: string;
   readonly cancelled?: boolean;
+  /** Closed by the supervisor on the recommendation the work already went ahead on (CloseOptions.proceeded). */
+  readonly proceeded?: boolean;
   /** The answer messages (`<channel>/<message>`) the close covers with a handled --reply receipt, set when it closes. */
   readonly coveredAnswers?: readonly string[];
   /** The close's `--tasks` (the task count each covered message is recorded with). */

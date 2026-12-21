@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, renameSync, statSync, writeFileSync } from "node
 import { join } from "node:path";
 
 import {
-  type ToodoAttachment, type ToodoCapabilities, type ToodoClientConfig, type ToodoFetch, type ToodoFile, ToodoMcp, TOODO_TOOL_NOT_FOUND, ToodoWriteFailed, toAttachment,
+  NO_CAPABILITIES, type ToodoAttachment, type ToodoCapabilities, type ToodoClientConfig, type ToodoFetch, type ToodoFile, ToodoMcp, TOODO_TOOL_NOT_FOUND, ToodoWriteFailed, toAttachment,
 } from "../toodo-client.ts";
 import { isRecord } from "../guards.ts";
 import type { ChatForm, ChatFormState } from "../../../../../../src/lib/api.ts";
@@ -157,7 +157,7 @@ export class ToodoChat {
 
   /** What the server's chat tools take (ToodoMcp.capabilities); a connection without the probe has none of them. */
   async capabilities(): Promise<ToodoCapabilities> {
-    return this.mcp.capabilities ? this.mcp.capabilities() : { effectKey: false, statusLine: false, takeIds: false };
+    return this.mcp.capabilities ? this.mcp.capabilities() : NO_CAPABILITIES;
   }
 
   /**
@@ -207,9 +207,16 @@ export class ToodoChat {
     await this.mcp.call("update_thread", { id: thread, status_line: guardText(text).trim(), status_source: source, status_version: version });
   }
 
-  /** Locks the buttons of Dori's message `id`: no choice is taken after this, and the app shows the choice as applied. */
-  async closeActions(id: number): Promise<void> {
-    await this.mcp.call("close_chat_actions", { id });
+  /**
+   * Locks the buttons of Dori's message `id`: no choice is taken after this, and the app shows the choice as applied.
+   * `decided` (a server whose capabilities have `decided`) records what Dori itself settled when no person answered:
+   * the action `key` it chose and the answer `note` it sent. Only the first close keeps them.
+   */
+  async closeActions(id: number, decided?: { readonly key?: string; readonly note?: string }): Promise<void> {
+    await this.mcp.call("close_chat_actions", {
+      id, ...(decided?.key !== undefined ? { decided_key: decided.key } : {}),
+      ...(decided?.note !== undefined ? { decided_note: decided.note } : {}),
+    });
   }
 
   /** Uploads a file for Dori's next message; `reply` takes the returned id. */
@@ -265,6 +272,20 @@ export class ToodoChat {
 
   private async reopen(thread: number, status: unknown): Promise<void> {
     if (status !== "open") await this.mcp.call("update_thread", { id: thread, status: "open" });
+  }
+
+  /** The lead's questions share a thread in the first channel, never a task's thread. */
+  async leadQuestionThread(saved?: number): Promise<ToodoPlace> {
+    if (saved !== undefined) {
+      const threads = await this.mcp.call("list_threads", { channel_id: TOODO_DEFAULT_ROOM.id });
+      if (!Array.isArray(threads)) throw new ToodoChatError("toodo-server list_threads did not answer a thread list");
+      if (threads.some((t) => isRecord(t) && t.id === saved && t.taskId == null)) return { kind: "thread", id: saved };
+    }
+    const created = await this.mcp.call("create_thread", { lead_questions: true, title: "Dori 질문" });
+    if (!isRecord(created) || !isId(created.id) || created.taskId != null) {
+      throw new ToodoChatError("toodo-server create_thread returned no task-less thread");
+    }
+    return { kind: "thread", id: created.id };
   }
 
   /**

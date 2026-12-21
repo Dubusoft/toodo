@@ -5,7 +5,7 @@ import { depSatisfied } from "./autopilot.ts";
 import { fileSecretKind } from "./redact.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { isRecord } from "./guards.ts";
-import { LANE_SUMMARY_NAME, laneOutputDir } from "./lane-files.ts";
+import { installedLaneFile, installedLaneFiles, LANE_SUMMARY_NAME, laneOutputDir } from "./lane-files.ts";
 import { interviewRestNotes } from "./runner/decision-doc.ts";
 import { TOODO_FILES_MAX, toodoChat, toodoErrorText, toodoRef } from "./messenger/toodo-chat.ts";
 import { type ClaimedPull, claimVersion, type Lane, type LaneStatus, statusOf } from "./registry.ts";
@@ -164,18 +164,25 @@ const SETTLING: ReadonlySet<string> = new Set(["done-claimed", "verified-done", 
  * false when nothing was set. The status line is written only on a server that advertises it; its failure throws.
  */
 export const setPublicStatus = async (
-  deps: Pick<FlowDeps, "tunables" | "registry" | "clock">, lane: Lane, text: string, kind: string, claimAt?: string | null,
+  deps: Pick<FlowDeps, "tunables" | "registry" | "clock">, lane: Lane, text: string,
+  source: string | { readonly kind: LaneStatusKind; readonly blockedEventId?: string; readonly resumeVersion?: number },
+  claimAt?: string | null,
   state?: NonNullable<Lane["publicStatus"]>["state"],
 ): Promise<boolean> => {
+  const kind = typeof source === "string" ? source : source.kind;
   let version = 0;
   const stored = await deps.registry.update(lane.key, (current) => {
     if (!current) return undefined;
     const held = current.publicStatus;
+    // A result post, another blocker or a pause can land between the activity snapshot and this lock.
+    if (typeof source !== "string" && source.resumeVersion !== undefined &&
+      (statusOf(current) !== "working" || held?.kind !== "blocked" || held.version !== source.resumeVersion)) return undefined;
     if (kind !== "result" && held?.kind === "result" && SETTLING.has(statusOf(current)) && (held.claimAt ?? null) === claimVersion(current.claim)) return undefined;
     const now = deps.clock.now();
     version = Math.max((held?.version ?? 0) + 1, now);
     const result = kind === "result" ? { claimAt: claimAt ?? null, ...(state ? { state } : {}) } : {};
-    return { ...current, publicStatus: { text, kind, at: now, version, ...result } };
+    const blocker = typeof source !== "string" && source.blockedEventId ? { blockedEventId: source.blockedEventId } : {};
+    return { ...current, publicStatus: { text, kind, at: now, version, ...result, ...blocker } };
   });
   if (!stored || stored.publicStatus?.version !== version || lane.task === undefined) return Boolean(stored && stored.publicStatus?.version === version);
   const chat = toodoChat(deps.tunables.toodoWriter);
@@ -356,10 +363,12 @@ const REPORT_FILES = new Set(["report.md", "not-adopted.md"]);
 const outputFiles = (stateDir: string, key: string, keep: (path: string, contentType: string) => boolean): ToodoFile[] => {
   const dir = laneOutputDir(stateDir, key);
   if (!existsSync(dir)) return [];
-  return readdirSync(dir, { recursive: true, encoding: "utf8" }).sort()
-    .filter((path) => !path.split(/[\\/]/).some((part) => part.startsWith(".")) && keep(path, Bun.file(join(dir, path)).type)
-      && statSync(join(dir, path)).isFile())
-    .map((path) => ({ name: basename(path), data: new Uint8Array(readFileSync(join(dir, path))), contentType: Bun.file(join(dir, path)).type }));
+  const outputs = installedLaneFiles(dir, key) ?? readdirSync(dir, { recursive: true, encoding: "utf8" }).sort()
+    .map((path) => ({ path, installed: path }));
+  return outputs
+    .filter(({ path, installed }) => !path.split(/[\\/]/).some((part) => part.startsWith(".")) && keep(path, Bun.file(join(dir, installed)).type)
+      && statSync(join(dir, installed)).isFile())
+    .map(({ path, installed }) => ({ name: basename(path), data: new Uint8Array(readFileSync(join(dir, installed))), contentType: Bun.file(join(dir, installed)).type }));
 };
 
 /**
@@ -388,8 +397,8 @@ export const laneSummary = (stateDir: string, key: string, language: string | un
 
 /** The text of lane `key`'s summary.md, or undefined when it is missing (silently) or cannot be read (logged as `skipped`). */
 const readLaneSummaryText = (stateDir: string, key: string, skipped: string): string | undefined => {
-  const file = join(laneOutputDir(stateDir, key), LANE_SUMMARY_NAME);
   try {
+    const file = installedLaneFile(laneOutputDir(stateDir, key), key, LANE_SUMMARY_NAME);
     if (!existsSync(file)) return undefined;
     return readFileSync(file, "utf8");
   } catch (e) {

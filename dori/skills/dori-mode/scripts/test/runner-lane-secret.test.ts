@@ -282,6 +282,37 @@ test("env pulls a local store through the granter without publishing values", as
   } finally { state.done(); }
 });
 
+test("in App mode env exports no GitHub token and names lists none, even from a grant that still holds them", async () => {
+  const state = withState();
+  try {
+    const store = new SecretStore({ dir: state.dir + "/secrets" });
+    await store.add("LOCAL_TOKEN", "local throwaway");
+    await store.add("GH_TOKEN", "gh throwaway");
+    const app = { DORI_GITHUB_APP: "1" };
+    const masked: string[] = [];
+    const local = socket(secretGranter({ store, onGranted: (values) => { masked.push(...values); }, githubApp: true }));
+    const r = io();
+    expect(await laneCliMain(["secret", "env"], { env: { ...launch, ...app }, connect: local.connect, ...r.deps })).toBe(0);
+    expect(r.out).toEqual(["export DORI_SECRET_NAMES=''"]);
+    expect(masked).toEqual(["local throwaway"]);
+  } finally { state.done(); }
+
+  // A runner that still hands out GitHub tokens (an older one) gets them no further than the lane CLI.
+  const older = socket(async () => ({ ok: true, values: { GH_TOKEN: VALUE, GITHUB_TOKEN: VALUE, API_TOKEN: `${VALUE}-2` } }));
+  const env2 = io();
+  expect(await laneCliMain(["secret", "env"], { env: { ...launch, DORI_GITHUB_APP: "1" }, connect: older.connect, ...env2.deps })).toBe(0);
+  expect(env2.out).toEqual(["export DORI_SECRET_NAMES=''"]);
+  const names = io();
+  expect(await laneCliMain(["secret", "names"], { env: { ...env, DORI_GITHUB_APP: "1" }, connect: older.connect, ...names.deps })).toBe(0);
+  expect(names.out).toEqual(["API_TOKEN"]);
+  const withheld = io();
+  expect(await laneCliMain(["secret", "env"], { env: { ...env, DORI_GITHUB_APP: "1" }, connect: older.connect, ...withheld.deps })).toBe(2);
+  expect(withheld.err).toHaveLength(1);
+  expect(withheld.err[0]).toStartWith("SECRET_ENV_VALUES_WITHHELD ");
+  expect(withheld.err[0]).toEndWith("Stored names: API_TOKEN");
+  expect(withheld.err[0]).not.toContain(VALUE);
+});
+
 test("local secret exec refreshes the child only, redacts both streams, and passes through exit and signal", async () => {
   const state = withState("/tmp");
   const toodoHome = join(state.dir, "t");

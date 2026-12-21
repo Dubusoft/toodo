@@ -99,7 +99,7 @@ test("a lane no runner owns and a key the registry does not have are not taken f
   expect(t.store.list()).toEqual([]);
   expect(t.emitted.map(([, line]) => line)).toEqual([
     "RUNNER_FORGED_EVENT runner=worker-a key=legacy-c type=lane.report (no such runner lane)",
-    "RUNNER_FORGED_EVENT runner=worker-a key=ghost type=lane.report (no such runner lane)",
+    "LANE_ORPHAN ghost runner=worker-a sent lane.report for it but the registry has no lane ghost; adopt it or stop it",
   ]);
 });
 
@@ -114,7 +114,7 @@ test("a runner's lane.state and lane.progress about an open unowned lane on its 
   expect([d?.status, d?.pane, d?.runner]).toEqual(["paused", "pd", undefined]);
 });
 
-test("control events about an unowned lane, other runners' lanes, closed, unknown or other-machine lanes stay forged", async () => {
+test("control events about an unowned lane, other runners' lanes, closed or other-machine lanes stay forged; an unknown key is an orphan", async () => {
   const t = await setup();
   await acceptLaneEvent(t.hub, "local", done("local", 1, "local-d"));
   await acceptLaneEvent(t.hub, "local", event("local", 2, "lane.started", { key: "local-d", pane: "px", tab: "tx", session: "s" }));
@@ -128,7 +128,7 @@ test("control events about an unowned lane, other runners' lanes, closed, unknow
     "RUNNER_FORGED_EVENT runner=local key=local-d type=lane.started (no such runner lane)",
     "RUNNER_FORGED_EVENT runner=local key=local-d type=lane.asking (no such runner lane)",
     "RUNNER_FORGED_EVENT runner=worker-b key=lane-a type=lane.state owner=worker-a",
-    "RUNNER_FORGED_EVENT runner=local key=ghost type=lane.state (no such runner lane)",
+    "LANE_ORPHAN ghost runner=local sent lane.state for it but the registry has no lane ghost; adopt it or stop it",
     "RUNNER_FORGED_EVENT runner=local key=closed-e type=lane.state (no such runner lane)",
     "RUNNER_FORGED_EVENT runner=worker-b key=legacy-c type=lane.state (no such runner lane)",
   ]);

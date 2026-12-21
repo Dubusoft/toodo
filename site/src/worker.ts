@@ -12,6 +12,7 @@ import { accountGitHub, ackEvents, bindInstallation, expireGitHubEvents, pullEve
   from "./github.ts";
 import type { GitHubWebhookConfig } from "./github.ts";
 import { installationAccount, redeliverFailed } from "./github-app.ts";
+import { issueInstallationToken } from "./github-tokens.ts";
 import type { GitHubAppConfig, Send } from "./github-app.ts";
 import { adminView, assign, checkMachine, handleName, Handles, machineHandle, owned, ownedMachine } from "./handles.ts";
 import { ApiError, bearer, body, emptyBody, json, ok, origin, text } from "./http.ts";
@@ -77,7 +78,8 @@ async function openHost(store: Store, handles: Handles, request: Request, env: E
  * `GET /api/v1/github/setup`, the GitHub App's Setup URL: GitHub sends the browser here after an installation with an
  * OAuth `code`. The installation is bound to the signed-in account only when that user can see it on GitHub, so one
  * account cannot claim another's installation. A browser without a session signs in first; `setup_action=request`
- * (an organization still has to approve) binds nothing. Every outcome is a redirect to the account page.
+ * (an organization still has to approve) binds nothing, and neither does an installation another account bound. Every
+ * outcome is a redirect to the account page.
  */
 async function githubSetup(store: Store, request: Request, env: Env, send: Send): Promise<Response> {
   const query = new URL(request.url).searchParams;
@@ -102,8 +104,7 @@ async function githubSetup(store: Store, request: Request, env: Env, send: Send)
     if (!(error instanceof ApiError && error.code === "upstream")) throw error;
     login = null;
   }
-  if (login === null) return await back("error");
-  await bindInstallation(store, user.id, installation, login);
+  if (login === null || !await bindInstallation(store, user.id, installation, login)) return await back("error");
   return await back("connected");
 }
 
@@ -216,6 +217,8 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
             return await pullEvents(store, request);
           case "POST /github/events/ack":
             return await ackEvents(store, request);
+          case "POST /github/installation-token":
+            return await issueInstallationToken(store, request, env, send, now());
         }
 
         const auth = /^\/auth\/([^/]+)(\/callback)?$/.exec(route);

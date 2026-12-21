@@ -7,7 +7,7 @@ import { worker } from "./worker.ts";
 export const migrations = await Promise.all(["0001_remote_access.sql", "0002_social_sign_in.sql", "0003_machine_links.sql",
   "0004_relay_only.sql", "0005_unsuffixed_handles.sql", "0006_account_links.sql",
   "0007_machine_app.sql", "0008_drop_machines.sql", "0009_apple_refresh_token.sql",
-  "0010_oauth_next.sql", "0011_one_server.sql", "0012_github_events.sql"]
+  "0010_oauth_next.sql", "0011_one_server.sql", "0012_github_events.sql", "0013_signup_origin.sql"]
   .map(name => Bun.file(new URL(`../migrations/${name}`, import.meta.url)).text()));
 
 function binding(value: unknown): SQLQueryBindings {
@@ -117,6 +117,12 @@ function fakeProviders(now: () => number) {
   };
 }
 
+/** Gives a request the `cf` properties Cloudflare attaches to requests in Workers, which a plain `Request` lacks. */
+function withCf(request: Request, cf?: object): Request {
+  if (cf) Object.defineProperty(request, "cf", { value: cf });
+  return request;
+}
+
 function cookies(response: Response): Record<string, string> {
   return Object.fromEntries(response.headers.getSetCookie().map(line => {
     const [pair = ""] = line.split(";");
@@ -175,11 +181,11 @@ export function fixture() {
   }
 
   /** Posts a URL-encoded form, as a sign-in button or Apple's callback does. */
-  function form(path: string, fields: Record<string, string>, headers: Record<string, string> = {}) {
-    return service.fetch(new Request(`${origin}/api/v1${path}`, {
+  function form(path: string, fields: Record<string, string>, headers: Record<string, string> = {}, cf?: object) {
+    return service.fetch(withCf(new Request(`${origin}/api/v1${path}`, {
       method: "POST", body: new URLSearchParams(fields),
       headers: { Origin: origin, "CF-Connecting-IP": "192.0.2.1", "Content-Type": "application/x-www-form-urlencoded", ...headers },
-    }), env);
+    }), cf), env);
   }
 
   /** Starts a sign-in: the redirect to the provider, its query, and the cookie binding the state to the browser. */
@@ -190,9 +196,9 @@ export function fixture() {
   }
 
   /** Answers as the provider would: Google with a redirect to the callback, Apple with a form post to it. */
-  function callback(provider: "google" | "apple", fields: Record<string, string>, headers: Record<string, string> = {}) {
-    if (provider === "apple") return form("/auth/apple/callback", fields, { Origin: "https://appleid.apple.com", ...headers });
-    return service.fetch(new Request(`${origin}/api/v1/auth/google/callback?${new URLSearchParams(fields)}`, { headers }), env);
+  function callback(provider: "google" | "apple", fields: Record<string, string>, headers: Record<string, string> = {}, cf?: object) {
+    if (provider === "apple") return form("/auth/apple/callback", fields, { Origin: "https://appleid.apple.com", ...headers }, cf);
+    return service.fetch(withCf(new Request(`${origin}/api/v1/auth/google/callback?${new URLSearchParams(fields)}`, { headers }), cf), env);
   }
 
   /** Grants an authorization code the fake token endpoint trades for an ID token with these claims. */
@@ -208,6 +214,7 @@ export function fixture() {
    */
   async function signIn(person: Person = {}, options: {
     readonly cookie?: Record<string, string>; readonly fields?: Record<string, string>; readonly user?: string;
+    readonly cf?: object;
   } = {}) {
     const provider = person.provider ?? "google";
     const started = await begin(provider, options.fields, options.cookie);
@@ -222,7 +229,7 @@ export function fixture() {
     }, query.get("code_challenge"));
     const browser = `__Host-toodo_oauth=${state}${provider === "google" && options.cookie ? `; ${options.cookie["Cookie"]}` : ""}`;
     const response = await callback(provider, { state: query.get("state") ?? "", code, ...(options.user && { user: options.user }) },
-      { Cookie: browser });
+      { Cookie: browser }, options.cf);
     const session = cookies(response)["__Host-toodo_session"];
     return { response, location: response.headers.get("Location"), cookie: session ? { Cookie: `__Host-toodo_session=${session}` } : null };
   }

@@ -26,11 +26,11 @@ const URGENT_KINDS = [
   "STICKY_NOTE",
   // A lane waiting on its agent's on-screen question instead of dori report (ask-user.ts).
   "LANE_ASKING",
-  "DEAD_PANE", "UNRECOGNISED_PANE", "NO-PROGRESS",
+  "DEAD_PANE", "UNRECOGNISED_PANE",
   // An idle lane still silent idleEscalateMin after its first freshness nudge (freshness.ts), then after twice the
   // previous wait each time; the lane itself keeps getting its scheduled nudges meanwhile.
   "IDLE-ESCALATE",
-  // A working lane that drifted: milestones overdue or its PR failing CI again and again (drift.ts). No periodic summaries.
+  // A working lane that drifted: its PR failing CI again and again (drift.ts). No periodic summaries.
   "LANE_DRIFT",
   "HOST_GUARD ALERT", "HOST_GUARD CLEAR", "HOST_GUARD OFFLINE", "LAUNCH_READY", "WORKING-WHILE-PAUSED",
   // The supervisor killed or paused something because memory ran critically low; the lead relays it to the owner.
@@ -88,7 +88,7 @@ const URGENT_KINDS = [
   // Owner decision answers, stuck posts, and missing threads require the lead to act or check state.
   "OWNER_DECISION_ANSWERED", "OWNER_DECISION_STUCK", "OWNER_DECISION_THREAD_GONE",
   // A lane's own question to the owner (owner-decisions.ts openedLine): the lead checks it before the owner answers and
-  // settles a technical choice itself, since a button answer goes straight to the lane.
+  // settles a technical choice itself, since an answer goes straight to the lane.
   "OWNER_DECISION_OPENED * lane-question",
   // A direct decision answer whose lane session is gone: the lead takes the answer over (owner-decisions.ts).
   "DECISION_ANSWER_UNDELIVERED",

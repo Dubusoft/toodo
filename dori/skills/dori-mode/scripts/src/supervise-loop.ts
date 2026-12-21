@@ -476,6 +476,8 @@ const writeHeartbeat = (deps: FlowDeps): void => {
 
 type LaneReportParts = {
   readonly deps: FlowDeps;
+  readonly supervisor: Supervisor;
+  readonly activities: SupervisorRunners["activities"];
   readonly ops: OperationStore;
   readonly reports: LaneReportStore;
   readonly review: ReviewGate;
@@ -487,9 +489,8 @@ type LaneReportParts = {
 };
 
 /**
- * Routes lane reports, as the 5 s reports task's pass, so a question reaches the lead within one pass and one delivery
- * tick of being written, however long a GitHub poll takes. A lane question with choices opens an owner decision
- * thread; failures are logged, never thrown.
+ * Routes lane reports on the 5 s reports pass independently of GitHub polling. A question opens its card or form on
+ * the pass that routes it; failures are logged.
  */
 const laneReportsPass = (p: LaneReportParts): (() => Promise<void>) => {
   const { deps, reports, decisions, home, enqueue } = p;
@@ -502,7 +503,10 @@ const laneReportsPass = (p: LaneReportParts): (() => Promise<void>) => {
       nextHistoryPrune = now + 60 * 60_000;
     }
     const questions = p.questions();
-    const lines = await routeReports(deps, reports, enqueue, home, (lane, report) => openLaneDecision(decisions, lane, report), questions);
+    const lines = await routeReports(deps, reports, enqueue, home, (lane, report) => openLaneDecision(decisions, lane, report), questions, {
+      resolved: (id) => p.supervisor.resolved(id),
+      snapshot: (open) => p.activities.snapshot(open),
+    });
     // A result post a crash left without its report receipt gets it now (lane-toodo.ts settleOwnerPostReceipts).
     await settleOwnerPostReceipts(deps);
     // Owner messages the retired direct delivery left with a lane go to the lead (lane-thread-inbound.ts).
@@ -747,6 +751,7 @@ export const supervise = async (
     const enqueueToodo = registry.enqueueFor("toodo");
     // An owner message goes the decision's way first, then may go to its task-thread lane (decision-toodo-cards.ts).
     const toodoRouting: LaneThreadRouting = {
+      leadQuestions: supervisor.leadQuestions,
       stateDir: deps.config.stateDir, store: laneMessageStore, now: () => deps.clock.now(), log: (line) => { console.error(line); },
       lanes: async () => (await deps.registry.open()).filter((lane) => statusOf(lane) !== "closed"),
       emit: async (id, line) => { enqueueToodo(id, line); },
@@ -775,7 +780,7 @@ export const supervise = async (
       if (TOODO_CHAT_WAKE_EVENTS.has(event)) toodoChatInbound.wake();
       if (TOODO_STICKY_WAKE_EVENTS.has(event)) toodoStickyInbound.wake(event);
     });
-    const waits = probe.step("waits", () => new Waits(deps.config.stateDir, deps.tunables.waitMaxFailures, hubCall));
+    const waits = probe.step("waits", () => new Waits(deps.config.stateDir, deps.tunables.waitMaxFailures, hubCall, deps.github));
     const { github, review, follow, poll: pollGithub } = githubPolling(deps, probe, registry.enqueueFor("github"), githubSignals);
     ci = follow;
     const boot = randomUUID();
@@ -796,19 +801,21 @@ export const supervise = async (
     const reportStore = reports = probe.step("lane-reports", () => openLaneReports(deps.config));
     // A lane question with choices opens an owner decision on the Toodo chat (owner-approved exception to the supervisor
     // never talking to the owner), and the decision tick runs with the report checks.
-    const decisionCtx: DecisionContext = {
+    const decisionCtx = {
       config: deps.config, toodo: chat, now: deps.clock.now, home, taskNotes: new ToodoWriter(deps.tunables.toodoWriter),
-      taskTitle: async (task) => (await new ToodoClient(deps.tunables.toodoEvents).task(task))?.title,
-    };
-    const routeLaneReports = laneReportsPass({
-      deps, ops, reports: reportStore, review, decisions: decisionCtx, home, enqueue: enqueueSweep, watchdog, questions,
-    });
+      taskInfo: (task) => new ToodoClient(deps.tunables.toodoEvents).task(task),
+    } satisfies DecisionContext;
     const notices = ownerNotices({ deps, supervisor, decisions: decisionCtx, laneMessages: laneMessageStore });
     const hub = runners = new SupervisorRunners({
       deps, home, operations: ops, boot, emit: (id, line) => { enqueueSweep(id, line); }, reports: () => reports, laneMessages: laneMessageStore,
       settleWait: (label, waitId) => { waits.settleRemote(label, waitId, enqueueWait); }, systemPost, spawnRunner, signal: AbortSignal.any([signal, stop.signal]),
+      ...(deps.githubTokens ? { githubTokens: deps.githubTokens } : {}),
     });
     await hub.tryOpen((name, work) => probe.step(name, work));
+    const routeLaneReports = laneReportsPass({
+      deps, ops, reports: reportStore, review, decisions: decisionCtx, home, enqueue: enqueueSweep, watchdog, questions,
+      supervisor, activities: hub.activities,
+    });
     // config.json edits apply without a restart: the live keys are written into the config objects every part holds
     // (this loop's and the supervisor core's), so in-flight events, waits and lanes are untouched.
     const tellLanesLanguage = async (language: string | undefined): Promise<void> => {
@@ -872,6 +879,7 @@ export const supervise = async (
       // The observer holds each pass for a change. Space retries even when there is no terminal to watch.
       task("lead-activity", 1_000, leadActivityPass({
         endpoint: deps.tunables.toodoWriter, now: deps.clock.now, session: () => supervisor.leadSessionId(),
+        onQuestions: (session, calls) => supervisor.leadQuestions.sample(decisionCtx, session, calls),
         watch: new OmoWatch(), signal: halted,
       })),
       task(STATUS_PANEL_TASK, STATUS_PANEL_PASS_MS, statusPanelPass({

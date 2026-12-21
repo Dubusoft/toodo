@@ -1,13 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
 import { once } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer, type Socket } from "node:net";
+import { createServer, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { LANE_CONVERSATION_OUTPUT_MAX, LANE_CONVERSATION_TEXT_MAX } from "../../../../../src/lib/lane-conversation.ts";
 import type { Timers } from "../src/runner/call.ts";
-import { OmoWatch, sessionStatusOf } from "../src/runner/omo-watch.ts";
+import { DECISION_OPTION_MAX, DECISION_QUESTION_MAX } from "../src/runner/decision-text.ts";
+import { OMO_MESSAGES_TIMEOUT_MS, OmoWatch, sessionStatusOf } from "../src/runner/omo-watch.ts";
 
 const id = "lane-session";
 const cleanups: (() => Promise<void>)[] = [];
@@ -89,6 +90,162 @@ const delta = (delta: string, type = "text_delta") => ({ type: "message_update",
 const send = (peer: Socket, ...rows: object[]) =>
   peer.write(rows.map((row) => JSON.stringify({ sessionId: id, ...row }) + "\n").join(""));
 
+/** An unconnected socket records the wire bytes and lets the test deliver each reply or fire the deadline. */
+class FakePeer extends Socket {
+  readonly writes: unknown[] = [];
+  override write(chunk: unknown): boolean {
+    this.writes.push(chunk);
+    return true;
+  }
+  reply(request: string, data: object, success = true): void {
+    this.emit("data", JSON.stringify({ type: "response", id: request, success, data }) + "\n");
+  }
+}
+
+test("the mirror exposes only sanitized questions omo waits on, until timeout, agent end or socket loss", async () => {
+  // The subscription is the first connection; each status read opens the next one.
+  const peers: FakePeer[] = [];
+  let arrived = Promise.withResolvers<void>();
+  const watch = new OmoWatch({
+    agentDir: "/fake", list: async (dir) => dir.endsWith("/tui") ? ["t.sock"] : [],
+    timers: { set: (fn) => fn, clear: () => {} }, read: async () => Buffer.alloc(32),
+    connect: () => {
+      const peer = new FakePeer();
+      peers.push(peer);
+      queueMicrotask(() => {
+        peer.emit("connect");
+        const done = arrived;
+        arrived = Promise.withResolvers<void>();
+        done.resolve();
+      });
+      return peer;
+    },
+  });
+  const peerAt = async (at: number): Promise<FakePeer> => {
+    while (peers.length <= at) await arrived.promise;
+    return peers[at] as FakePeer;
+  };
+  const settled = () => new Promise<void>((resolve) => setImmediate(resolve));
+  /** Answers status read `at` with omo waiting on the question calls `ids`. */
+  const waitingOn = async (at: number, ...ids: string[]) => {
+    (await peerAt(at)).reply("st", { sessionId: id, lifecycle: { state: "waiting_human", waitingOn: {
+      children: 0, background: [], human: ids.map((requestId) => ({ kind: "question", requestId })),
+    } } });
+    await settled();
+  };
+  cleanups.push(async () => watch.close());
+  watch.activity(id);
+  const calls = watch.questions(id);
+  const peer = await peerAt(0);
+  peer.reply("p", { mode: "tui", capabilities: ["tui_observer"] });
+  peer.reply("l", { sessions: [{ sessionId: id }] });
+  peer.reply("s", { snapshot: [{ sessionId: id }] });
+  const emit = (row: object) => peer.emit("data", JSON.stringify({ sessionId: id, ...row }) + "\n");
+  const start = {
+    type: "tool_execution_start", toolName: "ask_user_question", toolCallId: "one",
+    args: { waitForAnswer: true, questions: [
+      { header: "Region", question: "Use\npassword=1234", multiSelect: true,
+        options: [{ label: "East", description: "private" }, { label: "password=5678" }] },
+      { question: "a".repeat(400), options: Array.from({ length: 10 }, () => ({ label: "b".repeat(300) })) },
+      { question: "Notes?" }, null, { question: " " },
+    ] },
+  };
+  emit({ ...start, sessionId: "other" });
+  emit({ ...start, toolName: "read" });
+  expect(calls.size).toBe(0);
+  emit(start);
+  emit({ ...start, toolCallId: "two" });
+  emit(start);
+  // omo checks a call's arguments after it starts: nothing is exposed before a status read shows omo waiting on it.
+  expect(calls.size).toBe(0);
+  await waitingOn(1, "one", "two");
+  expect([...calls.keys()]).toEqual(["one", "two"]);
+  // A call omo refuses ends before any read shows it waiting, and never shows.
+  emit({ ...start, toolCallId: "three" });
+  emit({ type: "tool_execution_end", toolCallId: "three", isError: true, result: { content: [] } });
+  await waitingOn(2, "one", "two", "three");
+  expect([...calls.keys()]).toEqual(["one", "two"]);
+  expect(calls.get("one")).toEqual([
+    { question: "[Region] Use password=[REDACTED]", options: ["East", "password=[REDACTED]"], truncated: false },
+    { question: "a".repeat(DECISION_QUESTION_MAX), options: Array(9).fill("b".repeat(DECISION_OPTION_MAX)), truncated: true },
+    { question: "Notes?", options: [], truncated: false },
+  ]);
+  emit({ type: "tool_execution_end", toolCallId: "one", result: { timedOut: true } });
+  expect([...calls.keys()]).toEqual(["two"]);
+  emit({ type: "agent_end" });
+  expect(calls.size).toBe(0);
+  emit(start);
+  await waitingOn(3, "one");
+  expect(calls.size).toBe(1);
+  const closed = once(peer, "close");
+  peer.destroy();
+  await closed;
+  expect(calls.size).toBe(0);
+});
+
+test("messages authenticate a separate read on the subscribed path and handle large replies, refusal and timeout", async () => {
+  const secret = Buffer.alloc(32, 0xff);
+  const alarms = new Map<unknown, number>();
+  const timers: Timers = { set: (fn, ms) => { alarms.set(fn, ms); return fn; }, clear: (key) => alarms.delete(key) };
+  const path = "/fake/rpc/tui/t.sock";
+  let next = Promise.withResolvers<FakePeer>();
+  const watch = new OmoWatch({
+    agentDir: "/fake", timers, list: async (dir) => dir.endsWith("/tui") ? ["t.sock"] : [],
+    read: async (file) => file === `${path}.secret` ? secret : Buffer.alloc(0),
+    connect: (target) => {
+      const peer = new FakePeer();
+      queueMicrotask(() => {
+        peer.emit("connect");
+        if (target !== path) next.reject(new Error("wrong endpoint"));
+        else next.resolve(peer);
+        next = Promise.withResolvers<FakePeer>();
+      });
+      return peer;
+    },
+  });
+  cleanups.push(async () => watch.close());
+  expect(await watch.messages(id)).toBeUndefined();
+  const initial = watch.wait(id);
+  const observer = await next.promise;
+  expect(await watch.messages(id)).toBeUndefined();
+  observer.reply("p", { mode: "tui", capabilities: ["tui_observer"] });
+  observer.reply("l", { sessions: [{ sessionId: id }] });
+  observer.reply("s", { snapshot: [{ sessionId: id }] });
+  (await next.promise).reply("st", {}, false);
+  expect(await initial).toBeDefined();
+
+  const read = watch.messages(id);
+  const peer = await next.promise;
+  expect(peer.writes).toEqual([secret, `${JSON.stringify({ id: "m", type: "get_messages", sessionId: id })}\n`]);
+  peer.reply("other", { messages: [] });
+  const messages = [{ role: "assistant", content: "x".repeat(3 * 1024 * 1024) }];
+  const line = JSON.stringify({ type: "response", id: "m", success: true, data: { messages } });
+  peer.emit("data", line);
+  peer.emit("data", "\n");
+  expect(await read).toEqual(messages);
+  expect(peer.destroyed).toBe(true);
+  expect([...alarms.values()]).not.toContain(OMO_MESSAGES_TIMEOUT_MS);
+
+  const refused = watch.messages(id);
+  (await next.promise).reply("m", { messages }, false);
+  expect(await refused).toBeUndefined();
+  const stalled = watch.messages(id);
+  const silent = await next.promise;
+  const deadline = [...alarms].find(([, ms]) => ms === OMO_MESSAGES_TIMEOUT_MS)?.[0];
+  if (typeof deadline !== "function") throw new Error("missing message deadline");
+  deadline();
+  expect(await stalled).toBeUndefined();
+  expect(silent.destroyed).toBe(true);
+  expect(observer.destroyed).toBe(false);
+
+  const outstanding = watch.messages(id);
+  const pending = await next.promise;
+  watch.close();
+  expect(await outstanding).toBeUndefined();
+  expect(pending.destroyed).toBe(true);
+  expect(alarms.size).toBe(0);
+});
+
 test("the lane line follows the newest item and retains the last reply without exposing technical text", async () => {
   const t = await terminal({ now: () => 42 });
   const initial = await t.watch.wait(id);
@@ -167,6 +324,41 @@ test("activity follows overlapping tools ahead of thinking and writing, with onl
   expect(await next({ type: "agent_start" })).toEqual({ doing: "working", step: null });
 });
 
+test("the lead's activity carries the current turn's newest item in its own words, under that item's kind", async () => {
+  let clock = 1_000;
+  const t = await terminal({ now: () => clock });
+  const initial = await t.watch.wait(id);
+  if (!initial) throw new Error("subscription failed");
+  const peer = await t.subscribed;
+  let version = initial.version;
+  const next = async (...rows: object[]) => {
+    clock += 1;
+    const held = t.watch.wait(id, version);
+    send(peer, ...rows);
+    const snapshot = await held;
+    if (!snapshot) throw new Error("subscription lost");
+    version = snapshot.version;
+    return snapshot.activity;
+  };
+  const start = (toolCallId: string, summary: string) => ({
+    type: "tool_execution_start", toolCallId, toolName: "eval", args: { summary, code: "private" },
+  });
+  const reply = (text: string) => ({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text }] } });
+  expect(await next({ type: "agent_start" })).toEqual({ doing: "working", step: null });
+  const review = { doing: "running" as const, step: null, text: "Review the results" };
+  expect(await next(start("a", "Review the results"))).toEqual(review);
+  // A finished tool's title keeps its own kind rather than the plain working the busy indicator falls back to.
+  expect(await next({ type: "tool_execution_end", toolCallId: "a", toolName: "eval" })).toEqual(review);
+  expect(await next(reply("First\nChecks passed."))).toEqual({ doing: "writing", step: null, text: "Checks passed." });
+  // A title naming a path or command has no words to show: today's line stays.
+  expect(await next(start("b", "Read /tmp/results"))).toEqual({ doing: "running", step: null });
+  expect(await next(reply("All done."))).toEqual({ doing: "writing", step: null, text: "All done." });
+  expect(await next({ type: "agent_end" })).toBeUndefined();
+  // The previous turn's reply is not the new turn's newest item.
+  expect(await next({ type: "agent_start" })).toEqual({ doing: "working", step: null });
+  expect(t.watch.activity(id)?.text).toBe("All done.");
+});
+
 test("a refused binary handshake leaves the reader without a version", async () => {
   const t = await terminal({ refuse: true });
   const result = t.watch.wait(id);
@@ -190,16 +382,18 @@ test("a mirrored burst wakes both readers together with only text and message_en
     activity: { doing: "thinking" as const, step: null },
   };
   expect(await Promise.all([first, second])).toEqual([thinking, thinking]);
-  // Text seen mid-turn says the agent works, though no agent_start was observed, and ends the thinking run.
+  // Text seen mid-turn says the agent works, though no agent_start was observed, and ends the thinking run; its line
+  // is the turn's newest item, as no agent_start says it began earlier.
   const next = {
     version: initial.version + 3, live: "hello", liveThought: 0, failed: new Set<string>(), progress: new Map(),
-    activity: { doing: "writing" as const, step: null },
+    activity: { doing: "writing" as const, step: null, text: "hello" },
   };
   expect(await t.watch.wait(id, thinking.version)).toEqual(next);
   const end = t.watch.wait(id, next.version);
   send(peer, { type: "message_end" });
   expect(await end).toEqual({
-    version: next.version + 1, failed: new Set(), progress: new Map(), activity: { doing: "working", step: null },
+    version: next.version + 1, failed: new Set(), progress: new Map(),
+    activity: { doing: "writing", step: null, text: "hello" },
   });
 });
 

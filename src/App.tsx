@@ -25,14 +25,14 @@ import { AccountMenu } from "@/components/account-menu";
 import { AgentStatus } from "@/components/agent-status";
 import { Chat, type ChatOpening } from "@/components/chat-panel";
 import { firstChannel } from "@/components/chat/storage";
-import { MentionInChat, ShowMessageInChat, ShowThread } from "@/components/chat/conversation";
+import { OpenThreadInChat, ShowMessageInChat, ShowTask, ShowThread } from "@/components/chat/conversation";
 import { CommandPalette, ShortcutsDialog, type PaletteCommand } from "@/components/command-palette";
 import { ResizeHandle } from "@/components/resize-handle";
 import { useDoriConnected } from "@/components/dori-config-panel";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { ExitOnBack } from "@/components/exit-on-back";
 import { InstallBanner } from "@/components/install-banner";
-import { showTaskThread } from "@/components/lane-view";
+import { showTaskWork } from "@/components/lane-view";
 import { NeedsAttention } from "@/components/needs-attention";
 import { usePushPromptAfterSignIn } from "@/components/notifications-panel";
 import { TaskList, loadTaskGraph, type TaskDraft, type ShownTask } from "@/components/task-list";
@@ -42,7 +42,7 @@ import { StickyNotes } from "@/components/sticky-notes";
 import { Button, IconButton } from "@/components/button";
 import type { Viewing } from "@/components/machine-tree";
 import { NewWorkspaceDialog, WorkspaceList, WorkspaceLoadError } from "@/components/workspace-list";
-import { commands, type ChatChannelId, type ChatMessageId, type ChatThread, type Task, type TaskId, type WorkspaceId } from "@/lib/bindings";
+import { commands, type ChatMessageId, type ChatThread, type Task, type TaskId, type WorkspaceId } from "@/lib/bindings";
 import type { SupervisorLane } from "@/lib/supervisor-status";
 import { useCloseOnBack } from "@/lib/close-on-back";
 import { keepFocusIn } from "@/lib/focus-trap";
@@ -61,12 +61,15 @@ import {
 import { useNarrow } from "@/lib/narrow";
 import { useRoute, type Route } from "@/lib/route";
 import { isPaletteKey, singleKeyShortcut } from "@/lib/shortcuts";
-import { awaitsAnswer } from "@/lib/task-chats";
+import { awaitsAnswer, laneOfThread } from "@/lib/task-chats";
+import { openLanes, useSupervisorStatus } from "@/web/supervisor-status";
 import type { MessageRef } from "@/lib/task-links";
 import { toneChip } from "@/lib/status-styles";
 import { setThemePreference } from "@/lib/theme";
 import type { TimelineScale } from "@/lib/task-graph";
+import type { ReviewView } from "@/components/review";
 import { cn } from "@/lib/utils";
+import { listenForLaneScreen } from "@/lib/lane-screen";
 import {
   chatTargetAt,
   listenForNativeOpen,
@@ -165,6 +168,9 @@ export default function App() {
   }, [menuOpen]);
   // Kept here so switching workspaces or views does not reset them.
   const [timelineScale, setTimelineScale] = useState<TimelineScale>("week");
+  // Opening a task from the review leaves the page, which unmounts it; keeping its period, filters, and open saved
+  // review here lets it come back as the owner left it.
+  const [reviewView, setReviewView] = useState<ReviewView | null>(null);
   const [drafts, setDrafts] = useState<ReadonlyMap<WorkspaceId, TaskDraft>>(new Map());
   const setDraft = (id: WorkspaceId, draft: TaskDraft) => setDrafts((current) => new Map(current).set(id, draft));
   const showTask = (id: TaskId) => {
@@ -173,9 +179,18 @@ export default function App() {
   };
   // A clicked notification opens its task.
   useEffect(() => listenForOpenTask(showTask), []);
-  // A lane from the navigation shows on the Agents page beside its list, as a card there picks it, whether it is open
-  // or closed and whether it works on a task or not.
+  // A lane from the navigation shows on the Agents page's lane screen, in its list's place, as a card there opens it,
+  // whether it is open or closed and whether it works on a task or not.
   const showLane = (lane: SupervisorLane) => openPage({ page: "agents", lane: lane.key, task: null });
+  // A task's details ask for its lane on the Agents page's lane screen (Open work, a Start from this app, a request to
+  // show its thread): the page shows it in place of its list. The listener is registered once, so it reads the latest
+  // `openPage`, whose navigation depends on the route and the window's width.
+  const openPageNow = useRef(openPage);
+  openPageNow.current = openPage;
+  useEffect(
+    () => listenForLaneScreen((request) => openPageNow.current({ page: "agents", lane: request.laneKey, task: null })),
+    [],
+  );
   const routeTask = "task" in route ? route.task : null;
   // What the navigation highlights: the lane the Agents page's address names, else the lane of the task whose details
   // are open.
@@ -183,7 +198,7 @@ export default function App() {
   const viewing: Viewing | null = viewedLane !== null ? { lane: viewedLane } : routeTask !== null ? { task: routeTask } : null;
   // The chat opens from its button, from a clicked chat notification, from a decision under Needs
   // attention, or at an address with `?chat`; the place named is shown until the chat takes it. A thread an
-  // address names opens where it is shown instead (`openChatTarget`, below), which may be a task's details.
+  // address names opens where it is shown instead (`openChatTarget`, below), which may be a task's lane.
   const [initialTarget] = useState(() => chatTargetAt(location.search));
   const [chatOpen, setChatOpenState] = useState(
     () => new URLSearchParams(location.search).has("chat") && (initialTarget === null || initialTarget.thread === null),
@@ -211,19 +226,25 @@ export default function App() {
     setChatTarget(target);
     setChatOpen(true);
   };
-  // A task's thread opens in the task's details, on its reports and decisions; a phone has no room for the chat too.
-  const openTaskThread = (task: TaskId, message: ChatMessageId | null) => {
+  // Task details resolve the lane before falling back to chat. On phones the chat gives way to a lane.
+  const openTaskWork = (task: TaskId, message: ChatMessageId | null) => {
     if (narrowNow.current) setChatOpen(false);
     showTask(task);
-    showTaskThread(task, message);
+    showTaskWork(task, message);
   };
-  // A sticky note's thread opens in the chat, over whatever is shown, and a task's thread in the task's details.
+  const openThreadInChat = (thread: ChatThread, message: ChatMessageId | null) =>
+    openChat({ channel: thread.channelId, thread: thread.id, message });
+  // A waiting task thread opens the task's open lane directly; the status is not followed with `watch`, as the
+  // navigation's does not, so it adds no stream of its own.
+  const { snapshot: doriStatus } = useSupervisorStatus(true, { watch: false });
   const showThread = (thread: ChatThread, message: ChatMessageId | null = null) => {
-    if (thread.taskId !== null) openTaskThread(thread.taskId, message);
-    else openChat({ channel: thread.channelId, thread: thread.id, message });
+    const lane = doriStatus === null ? undefined : laneOfThread(thread, openLanes(doriStatus));
+    if (lane !== undefined) {
+      if (narrowNow.current) setChatOpen(false);
+      showLane(lane);
+    } else if (thread.taskId !== null) openTaskWork(thread.taskId, message);
+    else openThreadInChat(thread, message);
   };
-  // A finished task's reports are read only: what follows it up is asked in a channel, with the task mentioned.
-  const mentionInChat = (task: TaskId, channel: ChatChannelId) => openChat({ mention: task, channel });
   // A place a notification, an address, or a link names opens where it is shown: a thread that names its task (a
   // notification or an address does) opens in the task's details at once; any other is looked up in the threads
   // listed, loaded first when they are not and anew when it is not among them, to tell a task's thread. One that
@@ -234,7 +255,7 @@ export default function App() {
       return;
     }
     if (target.task != null) {
-      openTaskThread(target.task, target.message ?? null);
+      openTaskWork(target.task, target.message ?? null);
       return;
     }
     const id = target.thread;
@@ -245,7 +266,7 @@ export default function App() {
       .then(async (threads) => find(threads) ?? find(await queryClient.fetchQuery(listed)))
       .then(
         (thread) => {
-          if (thread !== undefined && thread.taskId !== null) openTaskThread(thread.taskId, target.message ?? null);
+          if (thread !== undefined && thread.taskId !== null) openTaskWork(thread.taskId, target.message ?? null);
           else openChat(target);
         },
         (error: unknown) => {
@@ -422,8 +443,16 @@ export default function App() {
     return [...actions.filter((action) => action !== false), ...taskCommands];
   };
 
+  // A task link in the chat or in a thread shown beside a task opens the task. A phone has no room for both, so the
+  // chat gives way to the task's details.
+  const showTaskFromLink = (id: TaskId) => {
+    if (narrow) setChatOpen(false);
+    showTask(id);
+  };
+
   return (
-    <ShowThread value={showThread}><ShowMessageInChat value={showMessage}><MentionInChat value={mentionInChat}>
+    <ShowThread value={showThread}><ShowMessageInChat value={showMessage}><OpenThreadInChat value={openThreadInChat}>
+    <ShowTask value={showTaskFromLink}>
       {/* The page reaches under the status bar, the home indicator and, held sideways, the notch (`viewport-fit=cover` in
           index.html); the padding keeps the app clear of them. Surfaces fixed over the screen's edges keep clear themselves. */}
       <div className="flex h-dvh bg-background pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-foreground print:block print:h-auto">
@@ -440,15 +469,20 @@ export default function App() {
             // The title and the account row stay put and only the list between them scrolls; a short window scrolls it all.
             "flex min-h-0 w-(--sidebar-width) shrink-0 flex-col gap-4 overflow-hidden border-r md:relative bg-sidebar p-3 text-sidebar-foreground short:overflow-y-auto print:hidden",
             "max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:shadow-lg",
+            // A phone's drawer is up to 20rem wide, more than the sidebar's default, so a long machine name has room
+            // beside its row's buttons (`machine-tree.tsx`); 4.5rem of the backdrop stays beside it to tap it closed.
+            "max-md:w-[min(20rem,calc(100vw-4.5rem))]",
             // Fixed over the screen's edge, outside the root's padding, the drawer keeps clear of the status bar, the home
             // indicator and the notch itself.
             "max-md:pt-[calc(0.75rem+env(safe-area-inset-top))] max-md:pb-[calc(0.75rem+env(safe-area-inset-bottom))] max-md:pl-[calc(0.75rem+env(safe-area-inset-left))]",
             !menuOpen && "max-md:hidden",
-            // The offline banner floats over the drawer's foot, so the account row sits above it.
-            serverDown && "max-md:pb-40",
+            // The offline banner floats over the drawer's foot, above the home indicator, so the account row sits
+            // above both.
+            serverDown && "max-md:pb-[calc(10rem+env(safe-area-inset-bottom))]",
           )}
         >
-          <ResizeHandle label={m.app.resizeSidebar} width="sidebar-width" anchor="left" />
+          {/* Its range is the clamp of `--sidebar-width` in `src/index.css`, 12rem to 28rem. */}
+          <ResizeHandle label={m.app.resizeSidebar} width="sidebar-width" anchor="left" min={192} max={448} />
           <div className="flex items-center gap-2">
             <h1 className="flex items-center gap-2 px-1 text-lg font-semibold tracking-tight">
               <img src={appIcon} alt="" className="size-6" />
@@ -553,12 +587,17 @@ export default function App() {
               </Button>
             )}
           </header>
+          {/* The update offer's Later passes the focus to the page itself (`tabIndex`), which shows no ring. */}
           <main
+            tabIndex={-1}
             className={cn(
-              "relative flex min-w-0 flex-1 flex-col print:block print:overflow-visible print:p-0",
+              "relative flex min-w-0 flex-1 flex-col outline-none print:block print:overflow-visible print:p-0",
               // The Agents page fills it edge to edge, so the lane beside its list gets the most room, and its list and
               // lane scroll inside themselves.
               agentsRoute ? "overflow-hidden" : "overflow-y-auto px-4 pt-4 pb-20 md:px-8 md:pt-6",
+              // The offline banner floats over the page's foot (`offline-screen.tsx`), so the page keeps the room
+              // to scroll its end out from under it.
+              serverDown && "pb-40",
             )}
           >
             <div className="contents print:hidden">
@@ -581,7 +620,7 @@ export default function App() {
                 />
               ) : reviewing ? (
                 <Suspense fallback={<p className="text-sm text-muted-foreground">{m.app.loadingReview}</p>}>
-                  <Review onShowTask={showTask} />
+                  <Review onShowTask={showTask} view={reviewView} onViewChange={setReviewView} />
                 </Suspense>
               ) : route.page === "all" && workspaces.data?.length ? (
                 <TaskList
@@ -628,6 +667,7 @@ export default function App() {
                         <Button
                           ref={addFirstButton}
                           variant="primary"
+                          className="max-md:min-h-11"
                           label={m.app.workspace.add}
                           icon={<Plus />}
                           aria-haspopup="dialog"
@@ -675,11 +715,7 @@ export default function App() {
                 onOpenChange={setChatOpen}
                 target={chatTarget}
                 onTargetShown={() => setChatTarget(null)}
-                onShowTask={(id) => {
-                  // A phone has no room for both, so the chat gives way to the task's details.
-                  if (narrow) setChatOpen(false);
-                  showTask(id);
-                }}
+                onShowTask={showTaskFromLink}
               />
             </ErrorBoundary>
           )}
@@ -702,6 +738,6 @@ export default function App() {
         {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
         <ExitOnBack />
       </div>
-    </MentionInChat></ShowMessageInChat></ShowThread>
+    </ShowTask></OpenThreadInChat></ShowMessageInChat></ShowThread>
   );
 }

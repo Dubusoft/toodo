@@ -28,9 +28,8 @@
       <div class="card access-card" hidden id="chooser">
         <h2>Choose an account</h2>
         <p id="chooser-account"></p>
-        <div class="access-actions">
+        <div class="access-actions" id="choose-actions">
           <button class="btn btn--primary" id="choose-continue" type="button">Continue</button>
-          <button class="btn btn--ghost" id="choose-other" type="button">Use a different account</button>
         </div>
       </div>
       <div class="card access-card" hidden id="authentication">
@@ -99,7 +98,7 @@
       </div>
       <section class="card access-card" id="github" aria-labelledby="github-title" hidden>
         <h2 id="github-title">GitHub</h2>
-        <p>The Toodo GitHub App sends your Toodo server pull request, review, check, and issue events for the repositories you choose, and reads no code.</p>
+        <p>The Toodo GitHub App sends your Toodo server pull request, review, check, and issue events for the repositories you choose. Your server also gets short-lived tokens from it, each for one repository, so Dori can push a branch, open and merge its pull request, and close the issue it fixes. toodo.dev stores only event summaries, never code.</p>
         <div class="sign-in-methods" id="github-list" hidden>
           <ul id="github-installations" aria-label="Connected GitHub accounts"></ul>
         </div>

@@ -37,7 +37,7 @@ const world = (...lanes: Lane[]) => {
   const server = questionServer(deps.tunables.toodoWriter.url);
   const questions = new OwnerQuestions(store);
   const chat = new ToodoChat({
-    capabilities: async () => ({ effectKey: !fail.capability, takeIds: true, statusLine: true }),
+    capabilities: async () => ({ effectKey: !fail.capability, takeIds: true, statusLine: true, decided: false, form: false }),
     call: async (name, args = {}) => {
       chatCalls.push(name);
       if (name === "list_threads") {

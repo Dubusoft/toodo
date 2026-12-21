@@ -470,12 +470,15 @@ export type ChatActionStyle = "default" | "primary" | "danger";
 /**
  *  What the agent is doing while it works, as Dori's supervisor reads it from the agent's session: `doing`, the kind
  *  of work, which the app names in its own language, and `step`, the to-do the agent marked under way, in the words
- *  the agent wrote it in (Dori's language), when it has one that reads as plain words. Neither holds a command, a
- *  path, or an event name.
+ *  the agent wrote it in (Dori's language), when it has one that reads as plain words. `text` is the newest item of
+ *  the agent's current turn in its own words, as a working lane's line on the Agents page shows it: for a reply, its
+ *  newest non-empty line; for a tool call, its one-line title. None holds a command, a path, or an event name; `text`
+ *  is absent when the item has no such words and from an older supervisor.
  */
 export type ChatActivity = {
 	doing: ChatActivityDoing,
 	step: string | null,
+	text?: string,
 };
 
 /**  The agent's activity changed: unset once it stopped working or the supervisor stopped saying. */
@@ -612,6 +615,15 @@ export type ChatFormSubmission = {
 	answers: ChatFormAnswer[],
 };
 
+/**
+ *  What the agent decided on its own message when no person answered: the key of the action it
+ *  chose and the answer it sent, either of which may be unset.
+ */
+export type ChatDecided = {
+	key: string | null,
+	note: string | null,
+};
+
 /**  The agent's message and the key of the action a person's message chose. */
 export type ChatChoiceOf = {
 	messageId: ChatMessageId,
@@ -652,6 +664,11 @@ export type ChatMessage = {
 	changeable: boolean,
 	/**  When the agent closed the actions: the message takes no choice since. */
 	actionsClosed: { at: Timestamp } | null,
+	/**
+	 *  What the agent decided itself on its message when no person answered, recorded as it closed the
+	 *  actions. Optional for older servers; this server always sends it, `null` unless the agent decided.
+	 */
+	readonly decided?: ChatDecided | null,
 	/**  The form the agent asks on its message; it takes answers until the actions are closed. */
 	form: ChatFormState | null,
 	/**  On a person's message that submits a form: the agent's message and the answers. */

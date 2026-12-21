@@ -39,13 +39,26 @@ export function InstallBanner() {
       </div>
       <div className="flex gap-1 max-md:gap-2">
         {offer === "prompt" && (
-          <Button size="sm" variant="primary" label={copy.action} icon={<Download />} isDisabled={installing} onClick={run} />
+          <Button
+            size="sm"
+            variant="primary"
+            className="max-md:min-h-11"
+            label={copy.action}
+            icon={<Download />}
+            isDisabled={installing}
+            onClick={run}
+          />
         )}
         <Button
           size="sm"
           variant="secondary"
+          className="max-md:min-h-11"
           label={offer === "prompt" ? copy.notNow : copy.dismiss}
-          onClick={dismissInstall}
+          onClick={(event) => {
+            // The offer goes with the focused button, so the focus moves on to the page the offer sat in.
+            event.currentTarget.closest("main")?.focus();
+            dismissInstall();
+          }}
         />
       </div>
     </div>

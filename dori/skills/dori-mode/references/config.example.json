@@ -15,7 +15,7 @@
   "githubIssueAuthors": [
     "your-github-login"
   ],
-  "drift": { "enabled": true, "milestoneOverdueMin": 90, "ciFailStreak": 3 },
+  "drift": { "enabled": true, "ciFailStreak": 3 },
   "worktreeRoot": "/data/repos/worktrees",
   "ownerLanguage": "Korean",
   "displayTimeZone": "Asia/Seoul",
@@ -43,7 +43,6 @@
     "tickSec": 300
   },
   "autoReport": "final",
-  "nudgeWorking": "rpc",
   "guardMachines": {},
   "hooks": {
     "threadReply": [

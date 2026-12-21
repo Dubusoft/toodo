@@ -21,7 +21,7 @@ const fixture = async (claim?: Lane["claim"], effectKey = true) => {
   const lane = { key: "alpha", title: "Measure load time", thread: "none", task: 1, brief: "brief.md",
     done: "report report.md", openedAt: new Date(clock.now()).toISOString(), ...(claim ? { claim } : {}) } as const;
   await deps.registry.write(lane);
-  const capabilities = spyOn(ToodoChat.prototype, "capabilities").mockResolvedValue({ effectKey, statusLine: false, takeIds: false });
+  const capabilities = spyOn(ToodoChat.prototype, "capabilities").mockResolvedValue({ effectKey, statusLine: false, takeIds: false, decided: false, form: false });
   const taskThread = spyOn(ToodoChat.prototype, "taskThread").mockImplementation(async (taskId) => ({ kind: "thread", id: taskId }));
   const reply = spyOn(ToodoChat.prototype, "reply").mockImplementation(async (place, body) =>
     ({ place, body, id: place.id, author: "agent", attachments: [] }));
@@ -128,7 +128,7 @@ test("dori reported takes repeated --follow-up WHAT | WHY, or none alone, and re
   expect(String(f.reply.mock.calls[0]?.[1]).split("\n").slice(-3)).toEqual([
     "Here is follow-up work worth doing next.", "1. Measure the mobile page too. Phones load it slower.", "2. Cache the fonts. They block the first paint.",
   ]);
-  expect(posted.lines.at(-1)).toBe("FOLLOW_UPS_OFFERED alpha 2: open one card each with dori decision open --nonblocking --follow-up --kind product --task 1");
+  expect(posted.lines.at(-1)).toBe("FOLLOW_UPS_OFFERED alpha 2: open one form each with dori decision open --nonblocking --follow-up --kind product --task 1");
 });
 
 test("dori reported --follow-up none posts no suggestions even when the lane wrote some", async () => {

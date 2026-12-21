@@ -12,6 +12,7 @@ import { toneChip, toneText, type Tone } from "@/lib/status-styles";
 import { formatRemaining } from "@/lib/timeline";
 import { cn } from "@/lib/utils";
 import { reachability, subscribeReachability } from "@/web/connection";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 
 /** A dashed placeholder for a list with nothing in it yet. */
 export function EmptyState({
@@ -53,7 +54,7 @@ type MarkdownProps = ComponentProps<typeof import("@/components/markdown").defau
 
 // When the renderer cannot be loaded, the text shows as written instead of failing the view around it.
 function PlainMarkdown({ source }: MarkdownProps) {
-  return <p className="whitespace-pre-line break-words-keep">{source}</p>;
+  return <p className="whitespace-pre-line break-words-keep">{breakAtHyphens(source)}</p>;
 }
 
 const LazyMarkdown = lazy<ComponentType<MarkdownProps>>(() => loadMarkdown().catch(() => ({ default: PlainMarkdown })));
@@ -240,7 +241,7 @@ export function MissingPlanMark({ task, onEdit }: { task: Task; onEdit: (field: 
       title={m.tasks.missingPlanHint}
       data-missing-plan={missing.join(" ")}
       // On a phone the tap area reaches 44px through a pseudo-element, so the meta line it sits in keeps its height.
-      className="relative cursor-pointer rounded-sm underline decoration-dotted underline-offset-2 outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 max-md:before:absolute max-md:before:inset-x-0 max-md:before:-inset-y-3 max-md:before:content-['']"
+      className="relative cursor-pointer rounded-sm underline decoration-dotted underline-offset-2 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:before:absolute max-md:before:inset-x-0 max-md:before:-inset-y-3 max-md:before:content-['']"
       onClick={() => onEdit(missing[0])}
     >
       {label}

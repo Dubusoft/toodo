@@ -26,7 +26,7 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
   const [sub, ...subArgs] = rest;
   const chat = () => toodoChat(deps.tunables.toodoWriter);
   const context: import("./owner-decisions.ts").DecisionContext = { config, now: realClock.now, home: homedir(), toodo: chat, taskNotes: new ToodoWriter(deps.tunables.toodoWriter),
-    taskTitle: async (task) => (await new ToodoClient(deps.tunables.toodoEvents).task(task))?.title,
+    taskInfo: (task) => new ToodoClient(deps.tunables.toodoEvents).task(task),
   };
   if (sub === "open") {
     const usage = "usage: dori decision open --question TEXT --option TEXT --option TEXT [...] --recommend N --reason TEXT --waiting TEXT --kind 2fa|cost|product|secret|irreversible [--doc \"<document and item>\"] [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin] [--nonblocking [--follow-up]] [--remind-at WHEN] [--from-event EVENT_ID]\n       dori decision open --request --question \"<what is needed>\" --reason TEXT --waiting TEXT --kind 2fa|cost|product|secret|irreversible [--secret NAME | --file PATH] [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin] [--nonblocking] [--remind-at WHEN] [--from-event EVENT_ID]\n       --remind-at: no owner reminder before WHEN, an ISO-8601 date or date and time in displayTimeZone (2026-12-20, 2026-12-20T10:00) or with an offset (2026-12-20T10:00+09:00)";
@@ -57,7 +57,7 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
     if (!request && v.secret !== undefined) refuse("--secret goes only with --request");
     if (request && v.doc !== undefined) refuse("--doc goes only with a decision (--option), not with --request");
     if (v["follow-up"] === true && request) refuse("--follow-up goes only with a decision (--option), not with --request");
-    if (v["follow-up"] === true && v.nonblocking !== true) refuse("a --follow-up card is nonblocking: add --nonblocking");
+    if (v["follow-up"] === true && v.nonblocking !== true) refuse("a --follow-up form is nonblocking: add --nonblocking");
     const secret = v.secret?.trim();
     const problem = request
       ? inputRequestProblem({ need: v.question, reason: v.reason, waiting: v.waiting, ...(v.file !== undefined ? { file: v.file } : {}), ...(secret !== undefined ? { secret } : {}) })
@@ -85,7 +85,7 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
     if (laneKey !== undefined && !found) refuse(`unknown ${relayTo ? "--relay-to" : "--lane"} ${laneKey}: no registered lane has this key`);
     task ??= found?.task ?? found?.parentTask;
     const thread = v.thread?.trim();
-    // A Toodo thread origin puts the card in that thread when the decision has no task (decision-toodo.ts toodoDecisionPlace).
+    // A Toodo thread origin puts the card in that thread unless a lane takes it to its task's (decision-toodo.ts inTaskThread).
     if (thread !== undefined && !TOODO_THREAD_REF.test(thread)) refuse(`--thread ${thread} is not a thread ref such as toodo:thread/<id>`);
     const laneThread = found?.thread && TOODO_THREAD_REF.test(found.thread) ? found.thread : undefined;
     const noOrigin = v["no-origin"] === true;
@@ -108,6 +108,7 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
     });
     const d = opened.decision;
     console.log(`DECISION_OPENED ${d.id} ${od.decisionRef(d)}${d.kind === "request" ? " request" : ""}`);
+    if (opened.pointerError) console.error(`DECISION_POINTER_NOT_POSTED ${d.id} ${opened.pointerError}`);
     if (fromEvent !== undefined) {
       recordResolved(config.stateDir, fromEvent, realClock.now(), `decision ${d.id}`);
       console.log(`DECISION_SOURCE_RESOLVED ${d.id} ${fromEvent}`);
@@ -164,7 +165,7 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
     return 0;
   }
   if (sub === "interview") {
-    const usage = "usage: dori decision interview --doc PATH (--task N | --lane KEY) [--answer dN=K|dN=@TOKEN]";
+    const usage = "usage: dori decision interview --doc PATH (--task N | --lane KEY) [--answer dN=@TOKEN]";
     const parsed = (() => {
       try {
         return parseArgs({ args: subArgs, allowPositionals: false, strict: true, options: { doc: { type: "string" }, task: { type: "string" }, lane: { type: "string" }, answer: { type: "string" } } });
@@ -187,25 +188,24 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
     })();
     if (answer !== undefined) {
       const parsedAnswer = dd.parseInterviewAnswer(answer, realClock.now())
-        ?? die(`--answer takes dN=K for a card or dN=@TOKEN for a form\n${usage}`, 2);
-      const { decision: id, choice } = parsedAnswer;
+        ?? die(`--answer takes dN=@TOKEN from the submitted form\n${usage}`, 2);
+      const { decision: id } = parsedAnswer;
       const applied = dd.applyInterviewAnswer(text, parsedAnswer);
       if ("problem" in applied) return die(`INTERVIEW_REFUSED ${applied.problem}; nothing written to ${path}`, 2);
       // A form's document is written before closing its card, so a failed write cannot lock the owner's answers.
-      if (parsedAnswer.form) writeFileSync(path, applied.text);
+      writeFileSync(path, applied.text);
       if (ds.readDecisions(config.stateDir).decisions.some((d) => d.id === id && d.state !== "closed")) {
         const receipts = toodoAnswerReceipts(config.stateDir, chat);
         await od.closeOwnerDecision({ ...context, receipts: { ack: (_channel, message) => receipts.ack(message), handled: receipts.handled } }, id, {
-          text: `${basename(path)}에 기록하고 다음 항목으로 넘어갑니다.`, ...(choice === undefined ? {} : { choice }),
+          text: `${basename(path)}에 기록했습니다.`,
         }).catch((e: unknown) => { if (e instanceof ds.OwnerDecisionError) die(e.message, 1); throw e; });
         console.log(`DECISION_CLOSED ${id}`);
       }
-      if (!parsedAnswer.form) writeFileSync(path, applied.text);
       text = applied.text;
       console.log(`INTERVIEW_RECORDED ${id} ${applied.closed.map((i) => i.id).join(",")} in ${path}`);
     }
     const items = dd.parseDecisionDoc(text);
-    if (items.problems.length) die(`INTERVIEW_REFUSED ${path}: ${items.problems.join("; ")}. Fix the decision section (its form: references/scripts.md, dori report <key> interview), or ask a single decision with dori decision open --doc`, 2);
+    if (items.problems.length) die(`INTERVIEW_REFUSED ${path}: ${items.problems.join("; ")}. Fix the decision section (its form: references/scripts.md, dori report <key> interview)`, 2);
     const name = basename(path);
     const form = dd.interviewForm(items, path);
     if (form) {
@@ -213,25 +213,19 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
       const opened = await od.openOwnerDecision(context, { ...form, source: "lead", task, ...(laneKey ? { lane: laneKey } : {}) })
         .catch((e: unknown) => { if (e instanceof ds.OwnerDecisionError) die(e.message, 1); throw e; });
       console.log(`DECISION_OPENED ${opened.decision.id} ${od.decisionRef(opened.decision)}`);
-      console.log(`INTERVIEW_ASKED form ${form.form.items.length} items: once the owner submits, run the recording command in the answer`);
-      return 0;
-    }
-    const next = dd.interviewQuestion(items, name);
-    if (next) {
-      const opened = await od.openOwnerDecision(context, { ...next.choices, source: "lead", task, ...(laneKey ? { lane: laneKey } : {}) })
-        .catch((e: unknown) => { if (e instanceof ds.OwnerDecisionError) die(e.message, 1); throw e; });
-      const step = next.choices.interview;
-      console.log(`DECISION_OPENED ${opened.decision.id} ${od.decisionRef(opened.decision)}`);
-      console.log(`INTERVIEW_ASKED ${next.item.id} ${step?.step ?? 0}/${step?.total ?? 0}: once the owner answers, run dori decision interview --doc ${path} --task ${task} --answer ${opened.decision.id}=K`);
+      if (opened.pointerError) console.error(`DECISION_POINTER_NOT_POSTED ${opened.decision.id} ${opened.pointerError}`);
+      console.log(`INTERVIEW_ASKED form ${form.form.items.length} ${form.form.items.length === 1 ? "item" : "items"}: once the owner submits, run the recording command in the answer`);
       return 0;
     }
     const summary = dd.interviewSummary(items, name) ?? "";
-    const title = await context.taskTitle?.(task).catch(() => undefined);
-    const place = await chat().taskThread(task, title ?? "");
+    const read = await od.readTask(context, task);
+    const problem = read && od.unstartedTaskProblem(task, read, {
+      instead: "pass --lane KEY of a running lane",
+      started: `Start it first (dori launch <key> --task ${task}) and run the interview again, or pass --lane KEY of a running lane`,
+    });
+    if (problem) die(`INTERVIEW_REFUSED ${problem}`, 1);
+    const place = await chat().taskThread(task, read?.info?.title ?? "");
     await chat().reply(place, summary);
-    for (const note of dd.interviewRestNotes(summary)) {
-      await context.taskNotes?.addProgressNote(task, note, "decision").catch((e: unknown) => { console.error(`TOODO_TASK_NOTE_FAILED #${task} interview decision: ${e instanceof Error ? e.message : String(e)}`); });
-    }
     console.log(`INTERVIEW_DONE ${name} ${items.items.length} items: the summary is posted in task #${task}'s thread`);
     return 0;
   }

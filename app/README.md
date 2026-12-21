@@ -59,25 +59,30 @@ The app on `dev.toodo.dev` is built from `dev`, so it can be newer than a dev ho
 route outranks the `toodo-app` custom domain, so the web app on the rest of the host is untouched and is still
 deployed separately.
 
-The Release job writes each channel's newest bundle under `updates/dist/mobile-updates/<channel>/` (git-ignored): a
-`manifest.json` of `version`, `nativeVersion`, `file`, `checksum`, and `sessionKey`, and the encrypted
+The Mobile bundle workflow (`.github/workflows/mobile-bundle.yml`) writes each channel's newest bundle under
+`updates/dist/mobile-updates/<channel>/` (git-ignored): a `manifest.json` of `version`, `nativeVersion`, `file`,
+`checksum`, and `sessionKey`, and the encrypted
 `bundle-<sha>.zip`. The assets binding serves those files at `/mobile-updates/<channel>/...`. The Worker's code
 answers only `POST /mobile-updates/check`: the channel is the request's `defaultChannel` (default `production`,
 matching `^[a-z][a-z0-9-]{0,31}$`), `app_id` must be `com.dubusoft.toodo`, and it offers the channel's bundle
 (`version`, `url`, `checksum`, `session_key`) only when the app's `version_build` equals the manifest's
 `nativeVersion` and its `version_name` differs from the manifest's `version`. Every other case answers `200` with
-`kind: "up_to_date"`, which the plugin treats as "no update" rather than an error. Only the `production` channel is
-published, on pushes to `main`.
+`kind: "up_to_date"`, which the plugin treats as "no update" rather than an error. The `production` channel is
+published on pushes to `main` and the `dev` channel on pushes to `dev`. A `dev` bundle's `nativeVersion` is
+`mobile/package.json`'s version plus `-dev` (for example `1.0.1-dev`), and the test app built for the `dev` channel
+carries the same `-dev` suffix in its version name, so a store app on `production` never matches a `dev` bundle.
+The Worker's assets are replaced wholesale by each deploy, so the workflow downloads the other channel's published
+manifest and bundle (`--keep`) and deploys them again with its own.
 
 The bundle is signed: the Capgo CLI encrypts it with the private key of the `MOBILE_UPDATE_PRIVATE_KEY` repository
 secret, and the app only applies a bundle that the public key in `mobile/capacitor.config.json` (`publicKey`)
-verifies. Its `nativeVersion` is `mobile/package.json`'s version, which every store build that changes native code
-bumps, so an app on an older native build never receives a bundle built for a newer one.
+verifies. Its `nativeVersion` (for `production`) is `mobile/package.json`'s version, which every store build that
+changes native code bumps, so an app on an older native build never receives a bundle built for a newer one.
 
 The web app calls `notifyAppReady()` once it has rendered. A bundle that does not within `appReadyTimeout` (10
 seconds) is rolled back to the previous one and kept marked as failed (`autoDeleteFailed: false`): the Worker still
 offers that version, but the plugin does not download a version it has seen fail, so a broken bundle is not applied
 again on every launch. The next published version replaces it.
 
-The Release workflow deploys it on `main` after it writes the bundle (`wrangler deploy` in `app/updates/`). Test it with
+The Mobile bundle workflow deploys it after it writes the bundle (`wrangler deploy` in `app/updates/`). Test it with
 `bun test ./app/updates`.

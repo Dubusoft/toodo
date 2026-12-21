@@ -48,13 +48,14 @@ export const chat = {
   chose: "Chose {choice}",
   chooseFailed: (error: string) => `Your choice was not sent: ${error}`,
   choiceApplied: "Already applied",
+  /** The mark on a decision card the lead settled itself, no one having chosen on the card. */
+  decidedByLead: "Decided by the lead",
+  /** The label over the answer the lead sent to the lane when it settled a decision card itself. */
+  leadAnswer: "Lead's answer to the lane",
   choiceHistory: "Change history",
   choiceChange: "{from} → {to}",
   form: {
     answered: (count: number, total: number) => `${count} of ${total} answered`,
-    submitted: "Submitted",
-    closed: "Closed",
-    open: "Open",
     questions: "Questions",
     /** An item's name in the form's tabs and review, by its place in the form rather than the id the agent gave it. */
     itemLabel: (position: number) => `Q${position}`,

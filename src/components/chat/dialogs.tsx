@@ -1,13 +1,13 @@
 import { useState, type ReactNode } from "react";
 import { Bell, BellOff, Pencil, Trash2 } from "lucide-react";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
-import { InternationalizationProvider } from "@astryxdesign/core/i18n";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button, IconButton } from "@/components/button";
 import { firstChannel } from "@/components/chat/storage";
 import type { ChatChannel, ChatMessage } from "@/lib/bindings";
 import { errorMessage } from "@/lib/error-messages";
 import { useDeleteChatChannel, useDeleteChatMessage, useUpdateChatChannel } from "@/lib/queries";
-import { useI18n, useMessages } from "@/lib/i18n";
+import { AstryxI18n, useI18n, useMessages } from "@/lib/i18n";
 import { useCloseOnBack } from "@/lib/close-on-back";
 
 /**
@@ -32,19 +32,19 @@ function ConfirmDeleteDialog({
   onClose: () => void;
   children: ReactNode;
 }) {
-  const { locale, m } = useI18n();
+  const { m } = useI18n();
   useCloseOnBack(true, () => close());
   const close = () => {
     if (!pending) onClose();
   };
   const dialog = (
     <Dialog isOpen onOpenChange={(open) => !open && close()} width={420}>
-      <DialogHeader title={title} onOpenChange={(open) => !open && close()} />
+      <DialogHeader title={<span className="break-words-keep">{breakAtHyphens(title)}</span>} onOpenChange={(open) => !open && close()} />
       <div className="flex flex-col gap-2 py-3 text-sm break-words-keep">
         {children}
         {error !== null && (
           <p role="alert" className="text-xs break-words-keep text-destructive">
-            {errorMessage(error, m)}
+            {breakAtHyphens(errorMessage(error, m))}
           </p>
         )}
       </div>
@@ -62,9 +62,9 @@ function ConfirmDeleteDialog({
     </Dialog>
   );
   return (
-    <InternationalizationProvider locale={locale} overrides={{ [locale]: { "@astryx.dialog.close": m.common.close } }}>
+    <AstryxI18n overrides={{ "@astryx.dialog.close": m.common.close }}>
       {dialog}
-    </InternationalizationProvider>
+    </AstryxI18n>
   );
 }
 
@@ -101,7 +101,7 @@ export function DeleteMessageDialog({ message, onClose }: { message: ChatMessage
     >
       {message.body !== "" && (
         <blockquote className="line-clamp-3 border-l-2 pl-2 whitespace-pre-wrap break-words-keep text-muted-foreground">
-          {message.body}
+          {breakAtHyphens(message.body)}
         </blockquote>
       )}
       <p>{m.chat.deleteMessageExplanation}</p>
@@ -147,7 +147,7 @@ export function ChannelActions({
           role="alert"
           className="absolute right-2 top-full z-10 mt-1 max-w-[calc(100%-1rem)] rounded-md border bg-background px-2 py-1 text-xs break-words-keep text-destructive shadow"
         >
-          {m.chat.notificationsFailed(channel.name, updateChannel.error.message)}
+          {breakAtHyphens(m.chat.notificationsFailed(channel.name, updateChannel.error.message))}
         </p>
       )}
       {deleting && <DeleteChannelDialog channel={channel} onClose={() => setDeleting(false)} />}

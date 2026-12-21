@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Card } from "@astryxdesign/core/Card";
 import { fill, useI18n, useMessages } from "@/lib/i18n";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button } from "@/components/button";
 import { breakableUrl } from "@/components/agent-access-panel";
 import { formatFull, formatWhen } from "@/lib/timeline";
@@ -49,7 +50,7 @@ function PublicMcpUrl({ url }: { url: string | null }) {
           <li key={step}>{step}</li>
         ))}
       </ol>
-      <Button size="sm" variant="primary" className="self-start" label={t.copy} onClick={() => void copy(url)} />
+      <Button size="sm" variant="primary" className="self-start max-md:min-h-11" label={t.copy} onClick={() => void copy(url)} />
       {notice && <p role="status">{notice}</p>}
       <details>
         <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{m.settings.connections.details}</summary>
@@ -81,7 +82,7 @@ function AppRow({ app }: { app: ConnectedApp }) {
 
   return (
     <li aria-label={t.app(name)} className="flex flex-col gap-0.5">
-      <span className="break-words font-medium">{name}</span>
+      <span className="break-words font-medium">{breakAtHyphens(name)}</span>
       <span className="text-muted-foreground">{app.scopes.split(" ").includes("toodo.write") ? t.readWrite : t.read}</span>
       <span className="text-muted-foreground">
         <time dateTime={new Date(app.createdAt * 1000).toISOString()} title={formatFull(app.createdAt, locale)}>{t.connected(formatWhen(app.createdAt, undefined, locale, m))}</time>
@@ -96,33 +97,41 @@ function AppRow({ app }: { app: ConnectedApp }) {
           onKeyDown={escapeCloses(() => setConfirming(false), revoke.isPending)}
         >
           <p>{t.revokeExplanation}</p>
-          <div className="flex gap-1">
+          <div className="flex gap-1 max-md:gap-2">
             <Button
               changesData
               size="sm"
               variant="destructive"
+              className="max-md:min-h-11"
               label={t.revoke}
               isDisabled={revoke.isPending}
               onClick={() => revoke.mutate()}
             />
-            <Button size="sm" variant="ghost" label={t.keep} autoFocus onClick={() => setConfirming(false)} />
+            <Button
+              size="sm"
+              variant="ghost"
+              className="max-md:min-h-11"
+              label={t.keep}
+              autoFocus
+              onClick={() => setConfirming(false)}
+            />
           </div>
+          {revoke.error && (
+            <p role="alert" className="break-words text-destructive">
+              {breakAtHyphens(revoke.error.message)}
+            </p>
+          )}
         </div>
       ) : (
         <Button
           size="sm"
           variant="secondary"
-          className="self-start"
+          className="self-start max-md:min-h-11"
           label={t.revokeNamed(name)}
           onClick={() => setConfirming(true)}
         >
           {t.revoke}
         </Button>
-      )}
-      {revoke.error && (
-        <p role="alert" className="break-words text-destructive">
-          {revoke.error.message}
-        </p>
       )}
     </li>
   );
@@ -136,6 +145,7 @@ function AppRow({ app }: { app: ConnectedApp }) {
 export function ChatAppsCard() {
   const m = useMessages();
   const t = m.settings.connectedApps;
+  const listId = useId();
   const connected = useQuery({ queryKey: connectedAppsKey, queryFn: () => unwrap(commands.listConnectedApps()) });
   const unusable = connected.data?.publicMcpUrl === null && connected.data.apps.length === 0;
   if (connected.isPending || unusable) return null;
@@ -147,7 +157,7 @@ export function ChatAppsCard() {
         <p className="text-muted-foreground">{m.settings.connections.chatAppsIntro}</p>
         {connected.error && (
           <p role="alert" className="break-words text-destructive">
-            {connected.error.message}
+            {breakAtHyphens(connected.error.message)}
           </p>
         )}
         {connected.data && (
@@ -156,11 +166,14 @@ export function ChatAppsCard() {
             {connected.data.apps.length === 0 ? (
               <p className="text-muted-foreground">{t.empty}</p>
             ) : (
-              <ul aria-label={t.list} className="flex flex-col gap-2">
-                {connected.data.apps.map((app) => (
-                  <AppRow key={app.grantId} app={app} />
-                ))}
-              </ul>
+              <>
+                <h5 id={listId} className="pt-2 text-xs font-medium text-muted-foreground">{t.list}</h5>
+                <ul aria-labelledby={listId} className="flex flex-col gap-2">
+                  {connected.data.apps.map((app) => (
+                    <AppRow key={app.grantId} app={app} />
+                  ))}
+                </ul>
+              </>
             )}
           </>
         )}

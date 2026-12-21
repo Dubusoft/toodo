@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
 
 import {
-  type AnswerDelivery, type AnswerRevision, clickMessageId, DECISION_TEXT_MAX, type DecisionAnswerValue, type DecisionTarget,
+  type AnswerDelivery, type AnswerRevision, DECISION_TEXT_MAX, type DecisionAnswerValue, type DecisionTarget,
   type DecisionsFile, decisionTargetOf, type DeliveryState, hasAnswer, type OwnerDecision,
   OwnerDecisionError, readDecisions, sameTarget, type TargetLane, updateDecisions, updateDecisionsIn,
 } from "./decision-store.ts";
 import { type LaneMessage, type LaneMessageStore, queueLaneMessage, updateLaneMessage } from "./lane-messages.ts";
 import { RUNNER_LANE_CLI } from "./launch-footer.ts";
 import { choiceLabel, closeOwnerDecision, interviewRecordingText, ownWordsLabel, short, type TickDeps } from "./owner-decisions.ts";
+import { LANE_QUESTION_TOOL_DOC } from "./runner/decision-text.ts";
 import { LOCAL_RUNNER } from "./runner/serve.ts";
 import { errLine } from "./line-text.ts";
 
@@ -73,6 +74,7 @@ export const recordAnswerRevision = (stateDir: string, id: string, input: Answer
     const revision: AnswerRevision = {
       rev, channel: input.channel, message: input.message, edit: input.edit, hash, ...(input.choice !== undefined ? { choice: input.choice } : {}),
       ...(input.form !== undefined ? { form: input.form } : {}), ...(input.text !== undefined ? { text: input.text } : {}),
+      ...(input.submitted ? { submitted: true } : {}),
       target: d.target, at: now, delivery: { id: decisionMessageId(d.id, rev), state: "intended", updatedAt: now },
     };
     const older = revisions.map((r): AnswerRevision => (r.delivery.state === "intended" || r.delivery.state === "queued"
@@ -124,7 +126,10 @@ const withDelivery = (d: OwnerDecision, rev: number, patch: Omit<AnswerDelivery,
  * it. A withdrawal nothing reached is cancelled with no message. A closed decision supersedes the intent. The lane
  * message id is fixed per revision, so a repeat after a crash finds the queued message instead of adding one. Like a
  * lead steering message it is sent while the lane works (a lane that asked and kept working gets it mid-turn, so it
- * never waits for an idle pane and acks it by hand), but never while the lane shows a question prompt.
+ * never waits for an idle pane and acks it by hand), but never while the lane shows a question prompt. The exception is
+ * a decision that came from the lane's own question tool (doc LANE_QUESTION_TOOL_DOC): the prompt it would wait behind
+ * is that very question, and the answer is the text that settles it, so its message omits `refuseWhileAsking`. The
+ * reconcile path queues through this function, so a retry after a restart keeps the exception.
  */
 export const queueDecisionAnswer = (stateDir: string, store: LaneMessageStore, id: string, now: number): QueueOutcome => {
   const act = (file: DecisionsFile): { file?: DecisionsFile; result: QueueOutcome } => {
@@ -147,7 +152,8 @@ export const queueDecisionAnswer = (stateDir: string, store: LaneMessageStore, i
       return { file: save(withDelivery(d, r.rev, { state: "cancelled", updatedAt: now, reason })), result: { kind: "cancelled", reason } };
     }
     const message = queueLaneMessage(store, now, {
-      id: r.delivery.id, lane: r.target.lane, subject: `decision:${d.id}`, text: decisionAnswerText(d, r, replaces), whileWorking: true, refuseWhileAsking: true,
+      id: r.delivery.id, lane: r.target.lane, subject: `decision:${d.id}`, text: decisionAnswerText(d, r, replaces), whileWorking: true,
+      ...(d.doc === LANE_QUESTION_TOOL_DOC ? {} : { refuseWhileAsking: true }),
     });
     return { file: save(withDelivery(d, r.rev, { state: "queued", updatedAt: now })), result: { kind: "queued", message, ...(replaces !== undefined ? { replaces } : {}) } };
   };
@@ -273,12 +279,9 @@ export const decisionNoticeText = (d: OwnerDecision, r: AnswerRevision): string 
   return `${d.id}: ${r.choice}번으로 ${r.rev > 1 ? "바꿔 " : ""}기록했습니다. 레인 ${r.target.lane}에 전달하는 중입니다.`;
 };
 
-/** ` via button` when revision `r` came from an answer button, else nothing. */
-export const viaButton = (r: Pick<AnswerRevision, "message">): string => (r.message.startsWith(clickMessageId("")) ? " via button" : "");
-
 /** The lead's digest line once the lane acked a direct answer and its decision closes. */
 export const ackedLine = (d: OwnerDecision, r: AnswerRevision): string =>
-  `DECISION_ANSWER_ACKED ${r.target.lane} ${d.id} r${r.rev} ${r.form ? "form" : r.text ? ownWordsLabel(r.text) : r.choice === undefined ? "choice=-" : choiceLabel(d, r.choice)} ${r.delivery.id}${viaButton(r)}: the lane confirmed it received the answer; the decision closes, nothing to do`;
+  `DECISION_ANSWER_ACKED ${r.target.lane} ${d.id} r${r.rev} ${r.form ? "form" : r.text ? ownWordsLabel(r.text) : r.choice === undefined ? "choice=-" : choiceLabel(d, r.choice)} ${r.delivery.id}${r.submitted ? " via form" : ""}: the lane confirmed it received the answer; the decision closes, nothing to do`;
 
 /** A decision with a direct answer that may settle. */
 const live = (d: OwnerDecision): boolean => d.state !== "closed" && d.state !== "posting" && !!d.revisions?.length;

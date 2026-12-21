@@ -11,22 +11,30 @@ import { isLaneLaunchPrompt } from "./lane-launch.ts";
 import { MAX_FRAME_BYTES } from "./protocol.ts";
 
 /**
- * Reading a lane's omo session for the web app's Conversation tab (`q.lane.conversation`): `omo thread read` of the
- * newest window, sanitized here on the runner's host so only the user and assistant text and each tool call's name,
+ * Reading a lane's omo session for the web app's Conversation tab (`q.lane.conversation`): the subscribed terminal's
+ * messages or `omo thread read`, sanitized here so only the user and assistant text and each tool call's name,
  * output and, when asked, one-line title and how long each assistant message thought ever leave it. The title is read
  * from a few descriptive arguments only (TITLE_KEYS); what the assistant thought, every other tool call argument, and
- * system items are dropped before anything is answered. `omo thread read` leaves out the messages delivered to the
+ * system items are dropped before anything is answered. Live reads leave out the messages delivered to the
  * session (`omo thread send`: the owner's and the lead's), so they are read from the tail of the session's JSONL file
  * and put back at their place in the window (`withDeliveries`). A session too long for omo's live read window
- * (`message_too_large`) is read from that file alone (`sessionWindow`), and so are the pages of entries older than a
- * window, each ending at the byte offset where the newer one's oldest message starts (LaneConversation `older`).
+ * (`message_too_large`), read while the omo host is down (`host_unavailable`, as on an idle machine), or whose live
+ * read timed out (the host stalls: after OMO_READ_FALLBACK_TIMEOUT_MS when the file can answer) is read from that
+ * file alone (`sessionWindow`), as are closed lanes and pages of older entries, each page ending at the byte offset
+ * where the newer one's oldest message starts (LaneConversation `older`).
  */
 
-/** How long one `omo thread read` may take; like `omo thread send` (omo-send.ts OMO_SEND_TIMEOUT_MS). */
+/** How long each CLI attempt may take without a transcript, after any terminal read. */
 export const OMO_READ_TIMEOUT_MS = 10_000;
 /**
- * The most bytes of items omo is asked for: the largest `--max-bytes` omo takes (1 MiB; more is refused as
- * `invalid_arguments`), far wider than its default 64KB window. omo counts the items' full content against it (images
+ * The limit per CLI attempt when the session's file can answer instead (`transcript`): the file answers in
+ * milliseconds, while a stalled omo host would hold the tab for the full OMO_READ_TIMEOUT_MS. A read with no
+ * `transcript` keeps OMO_READ_TIMEOUT_MS, since nothing else can answer it.
+ */
+export const OMO_READ_FALLBACK_TIMEOUT_MS = 2_000;
+/**
+ * The byte budget for both live paths: the largest `--max-bytes` omo takes (1 MiB; more is refused as
+ * `invalid_arguments`). omo counts the full messages against it (images
  * and long tool results included), so a busy session's window holds a few dozen turns at this size and only a handful
  * at a fraction of it.
  */
@@ -46,8 +54,9 @@ export const SESSION_TAIL_MAX_BYTES = 8 * 1_048_576;
 /**
  * `failed`: the ids of the tool calls a live watch saw end in an error (omo-watch.ts), whose entries say so. `titles`:
  * whether tool entries carry their call's one-line title (`toolTitle`); without it they are as they were before titles.
- * `runCwd`: where omo runs when the lane's `cwd` is gone (a closed lane's removed worktree); titles stay relative to
- * `cwd`. `transcript`: the tail of the session's JSONL file (`readSessionTail`), or undefined when it cannot be read;
+ * `messages`: the subscribed terminal's raw messages, with `busy` when the watch saw work in progress.
+ * `runCwd`: an alternate CLI working directory; titles stay relative to the lane's `cwd`.
+ * `transcript`: the tail of the session's JSONL file (`readSessionTail`), or undefined when it cannot be read;
  * without it the window has no deliveries, and a session omo refuses as too large fails. `progress`: the output so far
  * of the calls a live watch sees running, by call
  * id (omo-watch.ts), which their entries carry while they wait for their result (`toolProgress`). `times`: whether
@@ -58,6 +67,7 @@ export const SESSION_TAIL_MAX_BYTES = 8 * 1_048_576;
  */
 export type OmoReadInput = {
   readonly session: string; readonly cwd: string; readonly runCwd?: string; readonly failed?: ReadonlySet<string>;
+  readonly messages?: () => Promise<unknown[] | undefined>; readonly busy?: boolean;
   readonly titles?: boolean; readonly transcript?: () => Promise<SessionSlice | undefined>;
   readonly progress?: ReadonlyMap<string, string>; readonly times?: boolean; readonly thinking?: boolean;
   readonly older?: boolean;
@@ -381,9 +391,10 @@ const earlierIn = (lines: readonly SessionLine[], from: number) => (offset: numb
  * the file's messages do not include, and its tool call blocks lack the file's bookkeeping properties
  * (`FILE_ONLY_BLOCK_PROPERTIES`). So only the non-system items are placed, compared without those properties; every
  * item, system ones included, stays in its order. A delivery after the window's last placed item is kept, one before
- * its first item is left out. When the window cannot be placed in the file the window is answered as it is. With
- * `times`, each placed item takes the `timestamp` of the file line it matched and each delivery that of its own line,
- * so an item left unplaced has none. Each placed item and delivery takes its line's `offset`.
+ * its first item is left out. When the window cannot be placed in the file the window itself is returned (the
+ * same array, which `omoThreadRead` tells it by) and nothing is added to it. With `times`, each placed item takes
+ * the `timestamp` of the file line it matched and each delivery that of its own line, so an item left unplaced has
+ * none. Each placed item and delivery takes its line's `offset`.
  */
 const withDeliveries = (items: readonly OmoItem[], lines: readonly SessionLine[], times = false): readonly OmoItem[] => {
   if (items.length === 0) return items;
@@ -424,8 +435,8 @@ const withDeliveries = (items: readonly OmoItem[], lines: readonly SessionLine[]
 };
 
 /**
- * The window of `slice`, read from the session's file alone, for a session too long for omo's live read and for a
- * page of older entries: its messages and deliveries become items at their place, each with its line's offset as
+ * The window of `slice`, read from the file alone for a closed lane, a failed live read or a page of older entries:
+ * its messages and deliveries become items at their place, each with its line's offset as
  * `line` (so their ids hash it) and, with `times`, its line's time, sanitized as an omo window is
  * (`sanitizeConversation`), with `more` when the file holds lines before the slice and `older` when `older` asks.
  * The state is unknown (`null`).
@@ -478,22 +489,60 @@ export const readSessionTail = async (dir: string, session: string, before?: num
 
 /**
  * One read's ok answer, or why it failed (`scoped` when omo did not find the thread in the caller's workspace,
- * `tooLarge` when the session does not fit omo's live read window at any limit).
+ * `fromFile` when omo cannot answer the live read: the session does not fit its window at any limit, its host is
+ * down, or the read timed out).
  */
-type Read = { readonly answer: Obj } | { readonly error: string; readonly scoped?: true; readonly tooLarge?: true };
+type Read = { readonly answer: Obj } | { readonly error: string; readonly scoped?: true; readonly fromFile?: true };
+
+/** Match omo's item content exactly: even an error block omitted from display contributes to the entry id. */
+const messageItem = (value: unknown, index: number) => {
+  const message = record(value);
+  const role = message?.role;
+  const content = message?.content;
+  const error = message?.stopReason === "error" ? message.errorMessage : undefined;
+  const blocks = content === undefined ? [] : Array.isArray(content) ? content : [content];
+  return {
+    seq: index + 1,
+    role: role === "user" || role === "assistant" ? role : role === "toolResult" ? "tool" : "system",
+    content: JSON.stringify(typeof error === "string" ? [...blocks, { type: "error", text: error.slice(0, 500) }]
+      : content ?? value),
+  };
+};
+
+/**
+ * Budget the original messages, newest first, always keeping the newest. Only omissions within the requested
+ * window count as truncation. A watch joining mid-turn may have missed the start, so silence does not prove idle.
+ */
+const terminalRead = async (input: OmoReadInput): Promise<Read | undefined> => {
+  const messages = await input.messages?.();
+  if (!Array.isArray(messages)) return undefined;
+  const floor = Math.max(0, messages.length - LANE_CONVERSATION_MAX_ENTRIES);
+  let start = messages.length;
+  let bytes = 0;
+  while (start > floor) {
+    bytes += Buffer.byteLength(JSON.stringify(messages[start - 1]), "utf8");
+    if (start < messages.length && bytes > OMO_READ_MAX_BYTES) break;
+    start--;
+  }
+  return { answer: {
+    kind: "ok", items: messages.slice(start).map(messageItem), truncated: start > floor,
+    state: input.busy ? "running" : null,
+  } };
+};
 
 const once = async (run: Runner, input: OmoReadInput, allScope: boolean): Promise<Read> => {
   const argv = [
     "omo", "thread", "read", input.session, "--limit", String(LANE_CONVERSATION_MAX_ENTRIES), "--max-bytes", String(OMO_READ_MAX_BYTES), "--json",
     ...(allScope ? ["--all-scope"] : []),
   ];
+  const timeoutMs = input.transcript !== undefined ? OMO_READ_FALLBACK_TIMEOUT_MS : OMO_READ_TIMEOUT_MS;
   let ran;
   try {
-    ran = await run(argv, { cwd: input.runCwd ?? input.cwd, timeoutMs: OMO_READ_TIMEOUT_MS });
+    ran = await run(argv, { cwd: input.runCwd ?? input.cwd, timeoutMs });
   } catch (e) {
     return { error: `omo not run: ${e instanceof Error ? e.message : String(e)}` };
   }
-  if (ran.timedOut) return { error: `omo thread read timed out after ${OMO_READ_TIMEOUT_MS} ms` };
+  if (ran.timedOut) return { error: `omo thread read timed out after ${timeoutMs} ms`, fromFile: true as const };
   let answer: Obj | undefined;
   try { answer = record(JSON.parse(ran.out)); } catch { answer = undefined; }
   const error = record(answer?.error);
@@ -502,7 +551,7 @@ const once = async (run: Runner, input: OmoReadInput, allScope: boolean): Promis
     const message = typeof error.message === "string" ? `: ${error.message.slice(0, 200)}` : "";
     return {
       error: `omo ${code}${message}`, ...(code === "not_found" || code === "scope_denied" ? { scoped: true as const } : {}),
-      ...(code === "message_too_large" ? { tooLarge: true as const } : {}),
+      ...(code === "message_too_large" || code === "host_unavailable" ? { fromFile: true as const } : {}),
     };
   }
   if (ran.code !== 0) return { error: `omo exit ${ran.code}${ran.err ? `: ${ran.err.slice(0, 160)}` : ""}` };
@@ -511,22 +560,29 @@ const once = async (run: Runner, input: OmoReadInput, allScope: boolean): Promis
 };
 
 /**
- * Reads omo session `session` with `omo thread read --limit --max-bytes --json` in the lane's `cwd` (omo resolves
+ * Reads the session from its subscribed terminal first, avoiding the CLI's discovery of unrelated endpoints.
+ * If unavailable, runs `omo thread read --limit --max-bytes --json` in the lane's `cwd` (omo resolves
  * threads in the caller's workspace), retrying once with `--all-scope` when omo finds no such thread there
- * (`not_found`) or finds it outside that workspace (`scope_denied`), puts the delivered messages of `transcript` back
+ * (`not_found`) or finds it outside that workspace (`scope_denied`). Both paths put deliveries from `transcript` back
  * into the window (`withDeliveries`; a missing or unreadable transcript only leaves them out), with the times the file
- * recorded when `times` asks, and sanitizes it (`sanitizeConversation`, marking the calls in `failed`, giving the
+ * recorded when `times` asks, and sanitize it (`sanitizeConversation`, marking the calls in `failed`, giving the
  * running ones their `progress`, and the thinking times when `thinking` asks). With `older`, the answer says where its
- * oldest message starts in the file when the window was placed there and older entries exist. A session omo refuses
- * as too large for its live read (`message_too_large`, at any limit) is answered from the transcript alone instead
- * (`sessionWindow`). Throws an error saying why on a missing binary, a non-zero exit, a timeout, unparsable output, or
- * an omo error (a too large session without a readable transcript too).
+ * oldest message starts in the file when the window was placed there and older entries exist. When `older` asks and
+ * the window cannot be placed in the file (its newest message is still being written, or a compaction made omo's view
+ * differ from the file), the file's own window is answered instead (`sessionWindow`, with the state omo answered)
+ * when it holds an entry, so the older entries can still be paged; without `older` the window is answered as it is.
+ * A session omo refuses as too large for its live read (`message_too_large`, at any limit), or cannot read because
+ * its host is down (`host_unavailable`), or whose read timed out (after OMO_READ_FALLBACK_TIMEOUT_MS when there is a
+ * transcript, else OMO_READ_TIMEOUT_MS), is answered from the transcript alone instead (`sessionWindow`). Throws an
+ * error saying why on a missing binary, a non-zero exit, a timeout, unparsable output, or an omo error (a timeout or
+ * one of those two is answered from the transcript when it is readable).
  */
 export const omoThreadRead = async (run: Runner, input: OmoReadInput): Promise<LaneConversation> => {
-  let read = await once(run, input, false);
+  const live = await terminalRead(input).catch(() => undefined);
+  let read = live ?? await once(run, input, false);
   if ("scoped" in read) read = await once(run, input, true);
   if ("error" in read) {
-    const slice = read.tooLarge === true ? await input.transcript?.().catch(() => undefined) : undefined;
+    const slice = read.fromFile === true ? await input.transcript?.().catch(() => undefined) : undefined;
     if (slice === undefined) throw new Error(read.error);
     return sessionWindow(slice, input);
   }
@@ -536,9 +592,14 @@ export const omoThreadRead = async (run: Runner, input: OmoReadInput): Promise<L
   });
   const slice = await input.transcript?.().catch(() => undefined);
   const lines = slice === undefined ? undefined : sessionLines(slice);
+  const state = typeof read.answer.state === "string" ? read.answer.state : null;
+  const window = lines === undefined ? items : withDeliveries(items, lines, input.times === true);
+  if (input.older === true && slice !== undefined && items.length > 0 && window === items) {
+    const fromFile = sessionWindow(slice, input);
+    if (fromFile.entries.length > 0) return { ...fromFile, state };
+  }
   return sanitizeConversation(
-    lines === undefined ? items : withDeliveries(items, lines, input.times === true), read.answer.truncated === true,
-    typeof read.answer.state === "string" ? read.answer.state : null, input.failed,
+    window, read.answer.truncated === true, state, input.failed,
     input.titles === true ? { cwd: input.cwd } : undefined, input.progress, input.thinking === true,
     input.older === true && slice !== undefined && lines !== undefined ? earlierIn(lines, slice.from) : undefined,
   );

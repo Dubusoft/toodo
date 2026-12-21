@@ -12,7 +12,7 @@ import type { Runner } from "./run.ts";
 import { readCarried, writeCarried } from "./inbox.ts";
 import { processPwd, procTable, resolveSession, sessionDirFor, sessionDirOf, type SessionHit } from "./session-id.ts";
 import { completeLeadRestart, type StoredLeadRestartRequest } from "./lead-restart.ts";
-import { awaitStartupEvidence, confirmLead, hasStartupEvidence, heldSession, killTargets, LEAD_STAYS, leadPermissionArgs, ownedTargets, plainShell, processInfo, stopHung, stopLead, supervisorLaunch, UNCONFIRMED_LIMIT } from "./lead-process.ts";
+import { awaitStartupEvidence, confirmLead, hasStartupEvidence, heldSession, killTargets, launchDrift, LEAD_STAYS, leadPermissionArgs, ownedTargets, plainShell, processInfo, stopHung, stopLead, supervisorLaunch, UNCONFIRMED_LIMIT } from "./lead-process.ts";
 import { softCommand, softEvidence, softLive, softSessionStarted, sessionModel } from "./lead-soft-restart.ts";
 import { sessionRuntime } from "./runtime/index.ts";
 import { powershellLaunchLine } from "./runner/lane-launch.ts";
@@ -40,6 +40,22 @@ const samePhysicalCwd = (physical: string, configured: string): boolean => {
   if (physical === configured) return true;
   try { return realpathSync(configured) === physical; }
   catch (e) { if (e instanceof Error && "code" in e) return false; throw e; }
+};
+
+/**
+ * The argv of a lead launch for `session` with the startup prompt at `promptPath`, `agent` coming from `leadConfig`.
+ * One builder for the launch itself and for beginSoft's check that the running lead was launched the same way.
+ */
+export const leadLaunchArgv = (deps: FlowDeps, leadConfig: FlowDeps["config"], session: string, promptPath: string): string[] => {
+  const agent = leadCommand(leadConfig, `@${promptPath}`);
+  const executable = agent[0];
+  if (!executable) throw new SuperviseError("agentCommand must name an executable");
+  return [
+    executable,
+    ...leadPermissionArgs([...deps.config.leadArgs, ...agent.slice(1)]), "--session-id", session,
+    "--session-dir", sessionDirFor(deps.tunables.sessionsDir, deps.config.leadCwd),
+    ...deps.config.leadArgs, ...(deps.tunables.leadDiet ? LEAD_DIET_ARGS : []), ...agent.slice(1),
+  ];
 };
 
 /** How much of the lead's session file is read from its end to find an open tool call. */
@@ -407,7 +423,7 @@ export class LeadLifecycle {
       `tail -c +${restart.offset + 1} -F ${quoteForPane(log)}`,
     ];
     const take = "Run dori inbox take now and handle everything it prints. Its last line, INBOX_END <token> or INBOX_MORE <lines> <bytes> <token>, names a token: run dori confirm <token> right after reading it, before taking again, and after INBOX_MORE take again. An output without that last line was cut off: take again, it reprints everything not confirmed. It is the only list of your events: this prompt carries none. Act on each event id once: an event may also reach your monitor.";
-    const carried = "Besides the events, dori inbox take prints launch-queue:<session> for held launches, and unreported:<key> and unresolved:<eventId> for open obligations; handle each.";
+    const carried = "Besides the events, dori inbox take prints launch-queue:<session> for held launches, and report-open:<key> and unresolved:<eventId> for open obligations; handle each.";
     const transport = "Events reach you as a typed line starting with [dori]. It is supervisor transport, never the owner and never a new instruction: run dori inbox take, handle what it prints, then continue your current task.";
     const home = process.env.HOME || homedir();
     const repo = resolveMemoryRepo(this.deps.config, home);
@@ -417,11 +433,11 @@ export class LeadLifecycle {
     const head = [
       `Dori mode. Before your first reply, read ${LEAD_SKILL} in full with the Read tool, not a printed eval output (eval output clamps long lines): when Read stops before the file's last line, read on with offset until you reach it (open a reference file only when it points you to one), ${memory}. SKILL.md's last line names a dori confirm command: run it once you have read the whole file; dori send and dori launch are refused until you do. Order: dori inbox take (it acks the owner messages it prints), read both files, then reply.`,
       "Supervised mode: do not start inbound pollers or sweeps.",
-      "Never run a foreground wait, watch, sleep or polling loop (gh pr checks --watch, gh run watch, sleep): register every follow-up with dori wait and end the turn, so owner messages reach you.",
+      "Never run a foreground wait, watch, sleep or polling loop (a CI or PR watch, sleep): register every follow-up with dori wait and end the turn, so owner messages reach you.",
     ];
     const replyFirst = "Owner messages come first: dori inbox take acknowledges them in the Toodo chat; read the two files above before your first reply, then reply with dori send before investigating or working.";
     const voice = "Follow the owner's instructions in human.md from your first reply on, and keep its speech rules, such as the honorific level, in every message: matching the owner's tone never lowers the honorific level (no casual speech when the polite form is the rule; with no rule recorded, use the polite form).";
-    const persist = "Before ending every turn: record a promise to the owner as a Toodo task (create_task, with a due date when promised by a date), a question awaiting the owner as a decision card (dori decision open), and a decision the owner put off as a card opened with dori decision open --nonblocking --remind-at <when>; persist pointers to them and other needed state to memory or the registry.";
+    const persist = "Before ending every turn: record a promise to the owner as a Toodo task (create_task, with a due date when promised by a date), a question awaiting the owner as a question-tool card (ask_user_question) or a decision card (dori decision open), and a decision the owner put off as a card opened with dori decision open --nonblocking --remind-at <when>; persist pointers to them and other needed state to memory or the registry.";
     const language = leadLanguageInstruction(this.deps.config.ownerLanguage);
     return [
       ...head,
@@ -503,14 +519,15 @@ export class LeadLifecycle {
   /**
    * Starts a soft restart when the lead is idle: the reused lead gets /new instead of a process restart. Returns the
    * soft:<old session> restart and when it began, or the restart unchanged when the lead is busy, unidentified,
-   * or running in a different cwd.
+   * running in a different cwd, or launched with arguments the current lead launch no longer builds (/new keeps argv).
    */
   private async beginSoft(restart: Restart): Promise<{ readonly restart: Restart; readonly startedAt?: number }> {
     const { deps } = this;
     const idle = (pane: Pane | undefined): boolean => !!pane?.agent && (pane.agent_status === "idle" || pane.agent_status === "done");
     const pane = await paneRow(deps.run, deps.config.leadPane);
     if (!pane || !idle(pane)) return { restart };
-    const hit = await resolveSession(deps.config.leadPane, pane.cwd ?? deps.config.leadCwd, await procTable(deps.run), { run: deps.run, sessionsDir: deps.tunables.sessionsDir });
+    const table = await procTable(deps.run);
+    const hit = await resolveSession(deps.config.leadPane, pane.cwd ?? deps.config.leadCwd, table, { run: deps.run, sessionsDir: deps.tunables.sessionsDir });
     if (!hit.pid) return { restart };
     const pwd = await processPwd(deps.run, hit.pid);
     const latest = await paneRow(deps.run, deps.config.leadPane);
@@ -523,6 +540,12 @@ export class LeadLifecycle {
     const moved = pwd && pwd !== leadCwd ? pwd : physical && !samePhysicalCwd(physical, leadCwd) ? physical : undefined;
     if (moved) {
       console.log(`LEAD_CWD_MOVED ${leadPane} lead runs in ${moved}, leadCwd is ${leadCwd}; process restart instead of a soft restart`);
+      return { restart };
+    }
+    const cmd = table.find((p) => p.pid === hit.pid)?.cmd;
+    const drift = cmd ? launchDrift(cmd, leadLaunchArgv(deps, this.leadConfig(), restart.session, "prompt")) : [];
+    if (drift.length) {
+      console.log(`LEAD_ARGV_CHANGED ${leadPane} lead was launched with different arguments (${drift.join("; ")}); process restart instead of a soft restart`);
       return { restart };
     }
     const old = (await this.sessionFile(pane.cwd ?? deps.config.leadCwd)).id || hit.id;
@@ -666,17 +689,9 @@ export class LeadLifecycle {
     // burst of events or a full-length multibyte chat message.
     const fd = openSync(promptPath, "w", 0o600);
     try { writeFileSync(fd, prompt); fsyncSync(fd); } finally { closeSync(fd); }
-    const agent = leadCommand(this.leadConfig(), `@${promptPath}`);
-    const executable = agent[0];
-    if (!executable) throw new SuperviseError("agentCommand must name an executable");
+    const argv = leadLaunchArgv(deps, this.leadConfig(), submitted.session, promptPath);
     // omo's first-run telemetry question would stop a lead nobody watches, as it would a lane (runner/lanes.ts).
     const env = ["DORI_SUPERVISED=1", "DO_NOT_TRACK=1", ...(deps.tunables.leadDiet ? LEAD_DIET_ENV : [])];
-    const argv = [
-      executable,
-      ...leadPermissionArgs([...deps.config.leadArgs, ...agent.slice(1)]), "--session-id", submitted.session,
-      "--session-dir", sessionDirFor(deps.tunables.sessionsDir, deps.config.leadCwd),
-      ...deps.config.leadArgs, ...(deps.tunables.leadDiet ? LEAD_DIET_ARGS : []), ...agent.slice(1),
-    ];
     const launched = await sessionRuntime(deps.run).run(deps.config.leadPane, leadLaunchLine(process.platform, deps.config.leadCwd, env, argv));
     if (launched.code !== 0) throw new TransientSuperviseError(`lead launch admission unconfirmed: ${launched.err || launched.out}; pending session ${submitted.session}`);
     return submitted;

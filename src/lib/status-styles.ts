@@ -78,14 +78,14 @@ export const toneMark: Record<Tone, string> = {
   progress: "border-blue-500",
   review: "border-violet-500",
   success: "border-emerald-500",
-  attention: "border-amber-500",
+  attention: "border-amber-700 dark:border-amber-500",
   danger: "border-rose-500 dark:border-rose-400",
 };
 
 /** Timeline bar styles by state; they are layered over the base bar. */
 export const barStyles = {
   /** Finished: tinted green; the phase strip still shows how the work went. */
-  done: "border-emerald-500 bg-emerald-100 dark:bg-emerald-950",
+  done: "border-emerald-600 bg-emerald-100 dark:border-emerald-500 dark:bg-emerald-950",
   /** Not started yet, with every prerequisite done: solid. */
   ready: "border-amber-700 shadow-none dark:border-amber-500",
   /** Not started yet and still blocked: dashed. */

@@ -397,6 +397,10 @@ export const MIGRATIONS: readonly string[] = [
   `ALTER TABLE sticky_notes ADD COLUMN question TEXT;
   ALTER TABLE sticky_notes ADD COLUMN answer TEXT;
   ALTER TABLE sticky_notes ADD COLUMN answered_at INTEGER;`,
+  // 82: what the agent decided itself on its message when no person answered, recorded by the close of its
+  // actions: the key of the action it chose (decided_key) and the answer it sent (decided_note).
+  `ALTER TABLE chat_messages ADD COLUMN decided_key TEXT;
+  ALTER TABLE chat_messages ADD COLUMN decided_note TEXT;`,
 ];
 
 /** The schema version this server reads and writes. */

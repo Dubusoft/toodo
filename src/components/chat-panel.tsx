@@ -32,22 +32,20 @@ import {
   type TaskId,
 } from "@/lib/bindings";
 import { useChatChannels, useChatThreads, useTasks } from "@/lib/queries";
-import { waitingThreads } from "@/lib/task-chats";
+import { finishedThread, waitingThreads } from "@/lib/task-chats";
 import { useMessages } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { useCloseOnBack } from "@/lib/close-on-back";
-import { belowLg, useNarrow } from "@/lib/narrow";
+import { useNarrow } from "@/lib/narrow";
 import { bringToFront } from "@/lib/front-panel";
 import { showChat } from "@/web/activity";
 
 /**
- * Where the chat opens from outside: a channel or thread, at the message `message` names there; a channel with a
- * finished task mentioned; the list of conversations; or the conversation shown, with a note that a message a
+ * Where the chat opens from outside: a channel or thread, at the message `message` names there; the list of conversations; or the conversation shown, with a note that a message a
  * reference named could not be found.
  */
 export type ChatOpening =
   | (Selection & { message?: ChatMessageId | null })
-  | { mention: TaskId; channel: ChatChannelId }
   | { list: true }
   | { missingMessage: ChatMessageId };
 
@@ -64,10 +62,7 @@ export function threadName(thread: Pick<ChatThread, "title" | "taskId">, tasks: 
   return task === undefined ? thread.title : taskName(task);
 }
 
-/**
- * The threads the chat lists and shows: those that follow no task. A task's thread is shown in its task's details,
- * on its reports and decisions, and never in the chat.
- */
+/** Only non-task threads count toward chat alerts. Task decisions are listed under Needs attention. */
 function chatThreads(threads: readonly ChatThread[]): ChatThread[] {
   return threads.filter((thread) => thread.taskId === null);
 }
@@ -79,8 +74,7 @@ function chatThreads(threads: readonly ChatThread[]): ChatThread[] {
  * From `md` up it is a popup above the floating button, and it stays open with a task's details,
  * floating over them like a sticky note with its own size and place (see `src/index.css`): it opens
  * on top, a pointer press or the focus inside the details brings them to the front, and one inside
- * the popup brings it back. From `lg` up, once a task's lane view covers the popup with the details
- * in front, `Chat` closes it instead. On a phone it fills the screen. Narrower than `@2xl` it shows either the
+ * the popup brings it back. On a phone it fills the screen. Narrower than `@2xl` it shows either the
  * channels or one conversation.
  */
 function ChatPanel({
@@ -100,9 +94,9 @@ function ChatPanel({
 }) {
   const m = useMessages();
   const channels = useChatChannels();
-  const [selection, setSelection] = useState<Selection>(() =>
-    target === null || "mention" in target || "list" in target || "missingMessage" in target
-      ? storedSelection()
+  const [selection, setSelection] = useState<Selection & { restored?: boolean }>(() =>
+    target === null || "list" in target || "missingMessage" in target
+      ? { ...storedSelection(), restored: true }
       : { channel: target.channel, thread: target.thread },
   );
   // The message a link or a search result asked the conversation shown to show.
@@ -110,7 +104,7 @@ function ChatPanel({
   const [searching, setSearching] = useState(false);
   useLayoutEffect(() => {
     if (open) bringToFront("chat");
-  }, [open]);
+  }, [open, target]);
   // Whether the conversation shown next focuses its composer, as after a mention of a finished task.
   const [composerFocused, setComposerFocused] = useState(false);
   // Each mention draws the default room's conversation anew, so it takes the draft even when already shown.
@@ -143,9 +137,11 @@ function ChatPanel({
   }, [listShown]);
   const channelList = channels.data ?? [];
   const channel = channelList.find((candidate) => candidate.id === selection.channel);
-  // A task's thread selected before (a stored selection) counts as gone: the chat no longer shows it.
-  const thread =
-    selection.thread === null ? undefined : listedThreads.find((candidate) => candidate.id === selection.thread);
+  // Only an explicit target may show a task thread: restoring it could bypass a lane opened since then.
+  const threads = selection.restored ? listedThreads : allThreads.data;
+  const thread = threads?.find((candidate) => candidate.id === selection.thread);
+  const task = tasks.data?.find((candidate) => candidate.id === thread?.taskId);
+  const finished = thread !== undefined && finishedThread(task, thread);
 
   // The conversation on screen is told to the server, which sends this device no notification of
   // its messages while the owner reads them here; a closed panel, the search, or the list alone shows none.
@@ -191,32 +187,26 @@ function ChatPanel({
     setMentions((count) => count + 1);
   };
 
-  // A place that turns out to be a task's thread opens in the task's details instead, where the app shows it.
-  const taskThreadAt = (found: Selection): ChatThread | undefined => {
-    const hit = found.thread === null ? undefined : allThreads.data?.find((candidate) => candidate.id === found.thread);
-    return hit !== undefined && hit.taskId !== null && showThread !== null ? hit : undefined;
-  };
-
-  // Shows `found` with `message` in view, or opens it in its task's details when it is a task's thread.
-  const showFound = (found: Selection, message: ChatMessageId | null) => {
-    const taskThread = taskThreadAt(found);
-    if (taskThread !== undefined) {
-      showThread?.(taskThread, message);
-      return;
-    }
+  const showPlace = (found: Selection, message: ChatMessageId | null) => {
     select(found);
     if (message !== null) setJump({ message, missing: false });
+  };
+
+  // Search results still need routing. External targets were already routed by the app.
+  const showFound = (found: Selection, message: ChatMessageId | null) => {
+    const hit = allThreads.data?.find((candidate) => candidate.id === found.thread);
+    if (hit !== undefined && hit.taskId !== null && showThread !== null) showThread(hit, message);
+    else showPlace(found, message);
   };
 
   // A clicked notification shows its channel or thread, and a link to a message that message, once.
   useEffect(() => {
     if (target === null) return;
-    if ("mention" in target) mention(target.mention, target.channel);
-    else if ("list" in target) setListShown(true);
+    if ("list" in target) setListShown(true);
     else if ("missingMessage" in target) {
       select(selection);
       setJump({ message: target.missingMessage, missing: true });
-    } else showFound({ channel: target.channel, thread: target.thread }, target.message ?? null);
+    } else showPlace({ channel: target.channel, thread: target.thread }, target.message ?? null);
     onTargetShown();
   }, [target]);
 
@@ -267,14 +257,24 @@ function ChatPanel({
 
   const place = placeOf(selection);
   const taskList = tasks.data ?? [];
-  const threadLabel = thread?.title ?? "";
+  const threadLabel = task === undefined ? (thread?.title ?? "") : taskName(task);
   const defaultRoom = channelList.find((candidate) => candidate.id === firstChannel)?.name ?? "general";
   const label = thread !== undefined ? threadLabel : `#${channel?.name ?? defaultRoom}`;
   const searchLabel = (id: ChatThreadId, title: string) => {
     const found = allThreads.data?.find((candidate) => candidate.id === id);
     return found === undefined ? title : threadName(found, taskList);
   };
-  const close = <IconButton variant="ghost" size="sm" label={m.chat.close} icon={<X />} onClick={onClose} />;
+  // On a phone it is a 44 px touch target at the top of the screen, so its focus ring is drawn inside it.
+  const close = (
+    <IconButton
+      variant="ghost"
+      size="sm"
+      className="max-md:min-h-11 max-md:min-w-11 max-md:[--focus-outline-offset:-3px]"
+      label={m.chat.close}
+      icon={<X />}
+      onClick={onClose}
+    />
+  );
 
   return (
     <section
@@ -381,7 +381,8 @@ function ChatPanel({
                   key={`${JSON.stringify(place)} ${mentions}`}
                   place={place}
                   label={label}
-                  open={thread === undefined || thread.status === "open"}
+                  open={thread === undefined || (thread.status === "open" && !finished)}
+                  onMention={finished && task !== undefined ? (channel) => mention(task.id, channel) : undefined}
                   focused={composerFocused}
                   jump={jump}
                   onShowTask={onShowTask}
@@ -401,10 +402,9 @@ function ChatPanel({
  * phone, where the chat fills the screen, the button is hidden then and the chat's own close button
  * closes it.
  * While threads that follow no task wait on the owner's decision it rings in amber and carries a flag with their
- * count, which stays until they are answered; the chat never opens by itself. From `lg` up it
- * closes when a task's lane view and its details are brought in front of it, which hide it entirely.
+ * count, which stays until they are answered; the chat never opens by itself.
  * The chat opens and closes with an animation. `open` is kept by the app so a clicked notification can open it too, at the channel
- * or thread in `target` (or the default room with a task mentioned), which `onTargetShown` reports the chat took.
+ * or thread in `target`, which `onTargetShown` reports the chat took.
  */
 export function Chat({
   open,
@@ -427,23 +427,6 @@ export function Chat({
   const button = useRef<HTMLButtonElement>(null);
   // On a phone the button is hidden while the chat is open, so closing the chat focuses it once it shows again.
   const refocus = useRef(false);
-  // From `lg` up a task's lane view and its details, in front, cover the whole popup, which would stay
-  // open but unseen: close it without moving the focus off the details just pressed.
-  const wide = !useNarrow(belowLg);
-  useEffect(() => {
-    if (!open || !wide) return;
-    const root = document.documentElement;
-    const closeIfCovered = () => {
-      if (root.dataset.frontPanel === "details" && document.querySelector('[data-lane-panel="view"]') !== null) {
-        onOpenChange(false);
-      }
-    };
-    closeIfCovered();
-    const observer = new MutationObserver(closeIfCovered);
-    observer.observe(root, { attributes: true, attributeFilter: ["data-front-panel"] });
-    observer.observe(document.body, { childList: true });
-    return () => observer.disconnect();
-  }, [open, wide, onOpenChange]);
   const close = () => {
     refocus.current = true;
     onOpenChange(false);
@@ -472,7 +455,7 @@ export function Chat({
           onTargetShown={onTargetShown}
         />
       )}
-      <div className={cn("fixed bottom-4 right-4 z-40 print:hidden max-md:lane-panel-shown:hidden", open && "max-md:hidden")}>
+      <div className={cn("fixed bottom-4 right-4 z-40 print:hidden", open && "max-md:hidden")}>
         <button
           ref={button}
           type="button"

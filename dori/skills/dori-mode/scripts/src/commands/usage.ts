@@ -127,7 +127,7 @@ export const USAGE = `dori <command> [options]
   secret env                          inside a lane: lists the stored names; only the launch line (DORI_SECRET_ENV_LOAD=1) gets values, and only GH_TOKEN/GITHUB_TOKEN, as POSIX export lines
   secret exec -- <command>            inside a lane: dori secret exec -- <command> runs it with fresh secrets in the child environment and redacts its output
   secret run <op> | host <op>          inside a lane: the supervisor host runs config secretCommands.<op> (a worker runs its runner-config hostCommands.<op> itself) and prints its redacted output
-  freshness [--loop MIN]               nudge silent lanes
+  freshness [--loop MIN]               nudge silent idle lanes
   dead-panes [--loop MIN]              print DEAD_PANE <id> for stopped agent panes
   guard [--loop MIN]                   host load, memory, disk and pane-count alerts
   heavy <label> -- <command ...>       run a heavy command when a slot is free and load is low
@@ -141,9 +141,10 @@ export const USAGE = `dori <command> [options]
                                        has room for a new lane, else print why and exit 4; --all checks local and every listed machine
   memory check                         read-only: the lead's human.md size and system/ tokens vs memoryLimits, and Open items naming closed lanes
                                        or merged PRs; exit 1 when action is needed, 2 when it cannot check
-  report <key> <progress|question|blocked|milestone|done> --text T [--evidence E]
+  report <key> <progress|blocked|milestone|done> --text T [--evidence E]
                                        inside a lane: its structured report (own key only), sent through its runner to the supervisor;
-                                       a question or request opens a [결정]/[요청] card on the Toodo chat in the lane's task thread
+                                       owner questions go through omo's question tool ask_user_question; requests ask for a reply in the
+                                       lane's task thread
   report ack <id>                      inside a lane: confirm a supervisor message to this lane by its ID (CI follow-up, done-claim notice, objection)
   inbox take [--max-bytes N] [--peek]  the lead's read path: delivered events past the take cursor as id<TAB>line, whole lines
                                        up to N bytes; the last line is INBOX_MORE <lines> <bytes> take-<hex> when more wait, INBOX_END take-<hex>
@@ -176,18 +177,19 @@ export const USAGE = `dori <command> [options]
                 --kind 2fa|cost|product|secret|irreversible [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin]
                 [--nonblocking [--follow-up]] [--from-event EVENT_ID]
                                        lead-only: ask the owner one question with 2-9 numbered options, a recommendation and its
-                                       reason as a Toodo card in the task's thread (else the asking Toodo thread, --thread or
+                                       reason as a Toodo form in the task's thread (else the asking Toodo thread, --thread or
                                        --lane's, else the Toodo chat's default room); with no task and neither --thread nor --lane
                                        it is refused (DECISION_REFUSED no origin) unless --no-origin says the question came from
                                        no thread;
                                        --task defaults to the lane's recorded task (the ap-<task>-<n> key number for older
-                                       lanes); --nonblocking: work goes ahead on the
-                                       recommendation; --follow-up (with --nonblocking): a follow-up suggestion card the
-                                       supervisor never closes as stale (its task or lane ending); --from-event resolves that
+                                       lanes); --nonblocking: work goes ahead on the recommendation; --follow-up (with
+                                       --nonblocking): the exception: nothing goes ahead and no task is created until the
+                                       owner answers; the supervisor never closes the form as stale (its task or lane
+                                       ending); --from-event resolves that
                                        decision event (DECISION_SOURCE_RESOLVED);
                                        --relay-to KEY: --lane KEY, and the close types --text into that lane;
                                        --kind is required; another kind, or a question asking the owner to log in (except 2fa),
-                                       retry or run QA exits 2 DECISION_REFUSED;
+                                       retry, run QA or change an account or console setting exits 2 DECISION_REFUSED;
                                        a bad or missing field exits 2 DECISION_REFUSED
   decision open --request --question "<what is needed>" --reason TEXT --waiting TEXT
                 --kind 2fa|cost|product|secret|irreversible [--secret NAME | --file PATH] [...]
@@ -198,7 +200,7 @@ export const USAGE = `dori <command> [options]
                                        file; --file PATH is only for a non-secret file and cannot go with --secret
   decision close <id> --text TEXT [--choice N] [--from REF/MESSAGE] [--cancel] [--tasks N] [--owner-text TEXT]
                                        lead-only, the first call on the owner's answer: ack the answer messages, post the outcome
-                                       where the card was posted (the reply; no separate dori send there), resolve its
+                                       where the decision was posted (the reply; no separate dori send there), resolve its
                                        OWNER_DECISION_ANSWERED event and record each answer handled (DECISION_CLOSED);
                                        --tasks N: the answer asks for N tasks; --from names an answer given elsewhere;
                                        a closed one exits 2 DECISION_ALREADY_CLOSED; a lane's own question or request, or a

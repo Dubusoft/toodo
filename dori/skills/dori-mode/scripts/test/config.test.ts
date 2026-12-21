@@ -127,6 +127,20 @@ test("autoReport defaults to final, takes off|autopilot|all|final trimmed, and r
   }
 });
 
+test("githubApp defaults to off, takes a boolean, and refuses anything else", async () => {
+  const path = join(state.dir, "github-app.json");
+  await Bun.write(path, JSON.stringify({}));
+  expect((await loadConfig(path, "/home/ana")).githubApp).toBe(false);
+  for (const value of [true, false]) {
+    await Bun.write(path, JSON.stringify({ githubApp: value }));
+    expect((await loadConfig(path, "/home/ana")).githubApp).toBe(value);
+  }
+  for (const bad of ["true", 1, {}]) {
+    await Bun.write(path, JSON.stringify({ githubApp: bad }));
+    await expect(loadConfig(path, "/home/ana")).rejects.toThrow("githubApp must be true or false");
+  }
+});
+
 test("ownerBannedTerms defaults to the built-in list, a list replaces it, and a bad entry is refused", async () => {
   const path = join(state.dir, "owner-banned-terms.json");
   await Bun.write(path, JSON.stringify({}));
@@ -143,15 +157,13 @@ test("ownerBannedTerms defaults to the built-in list, a list replaces it, and a 
   }
 });
 
-test("nudgeWorking defaults to rpc, takes rpc|off trimmed, and refuses anything else", async () => {
+test("a retired nudgeWorking, valid or not, loads without error and is not read", async () => {
   const path = join(state.dir, "nudge-working.json");
-  await Bun.write(path, JSON.stringify({}));
-  expect((await loadConfig(path, "/home/ana")).nudgeWorking).toBe("rpc");
-  await Bun.write(path, JSON.stringify({ nudgeWorking: " off " }));
-  expect((await loadConfig(path, "/home/ana")).nudgeWorking).toBe("off");
-  for (const bad of ["typed", false, ["rpc"]]) {
-    await Bun.write(path, JSON.stringify({ nudgeWorking: bad }));
-    await expect(loadConfig(path, "/home/ana")).rejects.toThrow("nudgeWorking must be one of rpc|off");
+  for (const value of ["off", "rpc", "typed", false]) {
+    await Bun.write(path, JSON.stringify({ nudgeWorking: value, defaultModel: "a/b" }));
+    const loaded = await loadConfig(path, "/home/ana");
+    expect(loaded.defaultModel).toBe("a/b");
+    expect("nudgeWorking" in loaded).toBe(false);
   }
 });
 
@@ -215,7 +227,7 @@ test("only user and environment keys are read: unknown, removed and malformed tu
   const path = join(state.dir, "mixed.json");
   await Bun.write(path, JSON.stringify({
     schemaVersion: 1, defaultModel: "m/lane", store: "sqlite", ciMergeBase: "release",
-    futureKey: { a: 1 }, operations: false, quotaGate: { pollMin: 5 }, toodo: { url: "x" }, laneFinishNotice: true,
+    futureKey: { a: 1 }, operations: false, quotaGate: { pollMin: 5 }, toodo: { url: "x" }, laneFinishNotice: true, nudgeWorking: "off",
     drift: "x", runners: { listen: "8.8.8.8:1", mode: { mini: "shadow" } }, eventPolicy: 7, resolveKinds: "x",
     delivery: { mode: "push", push: { ackSec: 1 } }, guard: { memFreeCritPct: 3 }, heavyKill: "qemu-system", closeAfterMin: 7,
     memoryCheck: { repo: "~/memory", maxKb: 9 }, hooks: { threadDone: ["x"], threadReply: ["reply", "{text}"] },
@@ -239,7 +251,7 @@ test("only user and environment keys are read: unknown, removed and malformed tu
     sandbox: { command: ["lane-sandbox"] }, runners: false, future: false,
     tunables: [], diskGuard: false,
   });
-  const ignored = "store, futureKey, operations, quotaGate, toodo, laneFinishNotice, drift, eventPolicy, resolveKinds, delivery, guard, heavyKill, closeAfterMin, memoryCheck, sessionsDir, diskGuardPath, laneThinking, toodoEvents, hooks.threadDone, laneSandbox.default, placement.workspaces, runners.listen, runners.mode";
+  const ignored = "store, futureKey, operations, quotaGate, toodo, laneFinishNotice, nudgeWorking, drift, eventPolicy, resolveKinds, delivery, guard, heavyKill, closeAfterMin, memoryCheck, sessionsDir, diskGuardPath, laneThinking, toodoEvents, hooks.threadDone, laneSandbox.default, placement.workspaces, runners.listen, runners.mode";
   expect(err.split("\n").filter((line) => line.startsWith("CONFIG_"))).toEqual([`CONFIG_KEYS_IGNORED ${ignored} in ${path}: these keys are no longer read from config.json; they can be deleted`]);
 });
 

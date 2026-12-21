@@ -86,6 +86,29 @@ describe("mobile update check", () => {
     expect(body.url).toBe("https://app.toodo.dev/mobile-updates/beta/bundle-efda64db0c1a.zip");
   });
 
+  test("keeps store apps and the dev test app on their own channel's bundle", async () => {
+    const dev = {
+      ...MANIFEST,
+      version: "2.0.4+0123456789ab",
+      nativeVersion: "1.0.1-dev",
+      file: "bundle-0123456789ab.zip",
+    };
+    const env = assets({
+      "/mobile-updates/production/manifest.json": JSON.stringify(MANIFEST),
+      "/mobile-updates/dev/manifest.json": JSON.stringify(dev),
+    });
+
+    const store = (await (await post({ ...device, defaultChannel: "production" }, env)).json()) as { version: string };
+    expect(store.version).toBe(MANIFEST.version);
+    // A store build's version name has no -dev suffix, so even naming the dev channel matches nothing.
+    await expectNoUpdate(await post({ ...device, defaultChannel: "dev" }, env));
+
+    const testApp = { ...device, version_build: "1.0.1-dev", defaultChannel: "dev" };
+    const offered = (await (await post(testApp, env)).json()) as { version: string; url: string };
+    expect(offered.version).toBe(dev.version);
+    expect(offered.url).toBe("https://app.toodo.dev/mobile-updates/dev/bundle-0123456789ab.zip");
+  });
+
   test("rejects other methods", async () => {
     const response = await worker.fetch(new Request("https://app.toodo.dev/mobile-updates/check"), published);
     expect(response.status).toBe(405);

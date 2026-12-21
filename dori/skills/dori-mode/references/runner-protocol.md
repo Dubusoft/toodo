@@ -40,7 +40,7 @@ Control frames, used in this release:
   `cmd.status.result {cmdId, state, detail?}`, `q.result {qid, ok, detail, result?}` (protocol 3, see [Queries](#queries)),
   `secret.get {rid, key, names, repo?}` and `secret.run {rid, key, op, repo?}` (protocol 6, see [Secrets](#secrets-over-the-link)),
   `toodo.read {rid, key, op, id?, query?}` (protocol 10, see [Toodo reads](#toodo-reads-over-the-link)).
-- Supervisor to runner: `enroll.ok`, `hello.challenge {nonce, dh, sig, keyFp}`, `hello.ok {proto, epoch, eventAck, trackAsking?, trackActivity?}`,
+- Supervisor to runner: `enroll.ok`, `hello.challenge {nonce, dh, sig, keyFp}`, `hello.ok {proto, epoch, eventAck, trackAsking?, trackActivity?, githubOps?, githubApp?}`,
   `hello.reject {code, detail}`, `rotate.ok`, `ack {eventAck}`, `cmd.status {cmdId}`, and the queries `q.panes`,
   `q.screen`, `q.process`, `q.stat`, `q.lane.inspect`, `q.machine.observe` (protocol 3), and `secret.value` and
   `secret.run.result {rid, ok, code?, detail?, sealed?: {n, c}}` (protocol 6), and `toodo.read.result` shaped like them
@@ -54,6 +54,12 @@ fencing rules in [Fencing](#fencing).
 A runner advertising `lane-asking-v1` gets `trackAsking: true` in `hello.ok` from a supporting supervisor.
 It sends `lane.asking` as usual and clears the prompt with `lane.progress` (`askingCleared: true`).
 Without that opt-in it omits the field, even on replay. Older runners need a watched screen for `asking`.
+
+A runner advertising `github-op-v1` gets `githubOps: true` in `hello.ok` from a supervisor that serves `github.op`,
+and with it `githubApp: true` when that supervisor has GitHub App access (App mode). A remote runner records the mode
+at each `hello.ok` (`DORI_GITHUB_APP`, read by the launch lines it builds next), so the first lane launched after a
+restart gets App-mode launch lines before any `secret.value` says `githubApp`: `githubOps` without `githubApp` clears
+it, and a `hello.ok` with neither (an older supervisor) leaves it as it was. Each grant still records it as well.
 
 A runner advertising `lane-activity-v1` in `hello.features` sends `lane.activity` only after receiving
 `trackActivity: true` in that connection's `hello.ok`. This is a live control frame, never queued or journaled.
@@ -277,8 +283,21 @@ A `lane.start` without `cwd` (`dori launch --machine M` with no `--cwd`) starts 
 `allowedRoots` check, creates it (0700) when the start runs, and the `lane.start` result reports it as `cwd`. The
 runner creates `<runnerDir>/lanes` at start and always admits it as an allowed root (unless a listed root already holds
 it); the runner-directory safety check audits each `lanes/<key>` directory itself but not what the lane puts in it.
-A key that cannot name a directory is refused `cwd-missing`. The lane sandbox (Linux and macOS) lets such a lane read
-and write its own directory; update the wrapper (`dori runner update`) on a host that still has an older one.
+A key that cannot name a directory is refused `cwd-missing`. The lane sandbox (Linux and macOS) lets such a lane read,
+write and delete in its own directory; update the wrapper (`dori runner update`) on a host that still has an older one.
+
+### Lane deletes
+
+A sandboxed lane reads (all but hidden paths), writes, and connects to sockets and the network freely, but deleting a
+file or directory and renaming one away from its directory are refused outside its deletable set: the cwd and its git
+common dir, the worktree root, each repo's `.git` (hooks stay read-only), `briefs/<key>.out`, the lane TMPDIR, `/tmp`,
+`~/.omo`, `~/.cache`, the package caches, the Toodo root's work dirs, `LANE_SANDBOX_RW`, and the agent and build tool
+state the wrappers' `DELETABLE_HOME` names under `$HOME`. Truncating a file in place is a write and stays allowed. The
+write refusals that keep a lane inside the sandbox, and the hidden set, are unchanged. On Linux bubblewrap keeps its
+mounts and a Landlock rule applied inside the sandbox, before the agent starts, refuses the deletes; without Landlock
+(an older kernel, or no `bun`) the lane starts without that rule, the wrapper warns on stderr and `--explain` says the
+guard is off. `--explain` marks a read-write path where deletes are refused `w`. On macOS Seatbelt refuses
+`file-write-unlink` everywhere but the deletable set.
 
 ### Review lane profile
 
@@ -296,8 +315,9 @@ on Linux only). `lane-sandbox --explain` names the profile in its header.
 
 The owner keeps a named table of narrow paths in runner-config.json `grants`; the lead picks names from it per lane
 (`dori launch --grant NAME`, repeatable) and never edits the table. A grant's `write` directories reach the lane
-sandbox as `LANE_SANDBOX_RW` (read-write) and its `read` directories as `LANE_SANDBOX_RO` (read-only, bound before every
-read-write path, so a cwd under one stays writable); the wrapper takes only these two lists. Both wrappers apply
+sandbox as `LANE_SANDBOX_RW` (read-write, deletes and renames away allowed too) and its `read` directories as
+`LANE_SANDBOX_RO` (read-only, bound before every read-write path, so a cwd under one stays writable); the wrapper takes
+only these two lists. Both wrappers apply
 `~/.toodo/lane-sandbox-hide` after every grant, so a hidden path stays hidden whatever a grant names. A lane without
 `--grant` gets neither list, as before.
 

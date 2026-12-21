@@ -1,4 +1,4 @@
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { skipToken, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { commands, type ChatAttachment, type ChatAttachmentId, type TaskId } from "@/lib/bindings";
 import { apiRequest } from "@/web/session";
 import { unwrap } from "./command";
@@ -14,9 +14,12 @@ export async function uploadChatAttachment(file: File): Promise<ChatAttachment> 
   return (await response.json()) as ChatAttachment;
 }
 
-/** The files attached to a task, in the order they were uploaded. */
-export function useTaskAttachments(task: TaskId) {
-  return useQuery({ queryKey: queryKeys.taskAttachments(task), queryFn: () => unwrap(commands.listTaskAttachments(task)) });
+/** The files attached to a task, in the order they were uploaded; none are read for no task (`null`). */
+export function useTaskAttachments(task: TaskId | null) {
+  return useQuery({
+    queryKey: queryKeys.taskAttachments(task),
+    queryFn: task === null ? skipToken : () => unwrap(commands.listTaskAttachments(task)),
+  });
 }
 
 /** Uploads files and attaches them to a task; the task's files are then those the server answers with. */

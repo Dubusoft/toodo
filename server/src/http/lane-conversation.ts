@@ -35,7 +35,7 @@ const NO_STORE = { "cache-control": "no-store" } as const;
 const failure = (status: 400 | 404 | 503, code: Extract<LaneConversationReply, { ok: false }>["code"], error: string): Response =>
   json(status, { ok: false, code, error } satisfies LaneConversationReply, NO_STORE);
 
-const STATUS = { "not-found": 404, unsupported: 503, unavailable: 503 } as const;
+const STATUS = { "not-found": 404, unsupported: 503, slow: 503, unavailable: 503 } as const;
 
 /**
  * Query parameter `name` (`after` or `before`): absent, or a non-negative safe integer written in decimal digits;

@@ -10,6 +10,7 @@ import type { Workspace } from "@/lib/bindings";
 import { useMessages } from "@/lib/i18n";
 import { errorMessage } from "@/lib/error-messages";
 import { useUpdateWorkspace } from "@/lib/queries";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 
 /** The link a repository reference points to: a URL as it is, `owner/repo` on GitHub; `null` for anything else. */
 export function repositoryUrl(repository: string): string | null {
@@ -72,6 +73,7 @@ export function WorkspaceDetails({ workspace }: { workspace: Workspace }) {
             // the edit form behind "Edit workspace".
             <Button
               size="sm"
+              className="max-md:min-h-11"
               variant="secondary"
               label={copy.setRepository}
               icon={<FolderGit2 />}
@@ -93,10 +95,17 @@ export function WorkspaceDetails({ workspace }: { workspace: Workspace }) {
                 {workspace.repository}
               </a>
           )}
-          <Button size="sm" variant="ghost" label={copy.edit} icon={<Pencil />} onClick={() => open("name")} />
+          <Button
+            size="sm"
+            className="max-md:min-h-11"
+            variant="ghost"
+            label={copy.edit}
+            icon={<Pencil />}
+            onClick={() => open("name")}
+          />
         </p>
         {workspace.description !== null && (
-          <Suspense fallback={<p className="whitespace-pre-wrap break-words-keep text-inherit">{workspace.description}</p>}>
+          <Suspense fallback={<p className="whitespace-pre-wrap break-words-keep text-inherit">{breakAtHyphens(workspace.description)}</p>}>
             <div aria-label={copy.workspaceDescription} className="text-sm break-words-keep">
               <Markdown source={workspace.description} className="[&_p]:text-inherit" />
             </div>
@@ -110,7 +119,7 @@ export function WorkspaceDetails({ workspace }: { workspace: Workspace }) {
     <form
       onSubmit={submit}
       aria-label={copy.details}
-      className="flex flex-col gap-1.5"
+      className="flex flex-col gap-1.5 break-words-keep"
       onKeyDown={guard.onKeyDown}
     >
       <TextInput size="sm" label={copy.name} value={name} onChange={setName} hasAutoFocus={editing === "name"} />
@@ -151,7 +160,7 @@ export function WorkspaceDetails({ workspace }: { workspace: Workspace }) {
       )}
       {updateWorkspace.isError && (
         <p role="alert" className="text-xs text-destructive">
-          {errorMessage(updateWorkspace.error, m)}
+          {breakAtHyphens(errorMessage(updateWorkspace.error, m))}
         </p>
       )}
     </form>

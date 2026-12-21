@@ -1,7 +1,8 @@
 import { basename } from "node:path";
+import type { ChatFormItem } from "../../../../../../src/lib/api.ts";
 import { oneLine } from "../line-text.ts";
 import { SECRET_NAME } from "../secret-name.ts";
-import { decodeFormValue, encodeFormValue, INTERVIEW_FORM_MIN_ITEMS, parseFormItems, type InterviewForm } from "./interview-form.ts";
+import { decodeFormValue, encodeFormValue, INTERVIEW_FORM_MAX_ITEMS, parseFormItems, type InterviewForm } from "./interview-form.ts";
 
 /**
  * The fixed text form of a lane question that asks the owner to choose (owner decision channel). The lane CLI checks
@@ -21,7 +22,7 @@ import { decodeFormValue, encodeFormValue, INTERVIEW_FORM_MIN_ITEMS, parseFormIt
  *
  * A question that names the document and item it decides (`--doc`, such as `plan.md §9 D3`) is sent as `DECISION v2`: the
  * same lines with `DOC: <doc>` after `Q:`. A question without one stays DECISION v1, so an older supervisor still reads it.
- * One item of a decision interview (runner/decision-doc.ts) adds, after `DOC:`, `STEP: <k>/<N>` (with ` REST <R>` when
+ * Older runners may send one item of a decision interview, adding after `DOC:` `STEP: <k>/<N>` (with ` REST <R>` when
  * its last option R closes every remaining item on its recommendation) and, when the document gives background, an
  * impact or a dependency on an earlier answer, `CONTEXT: <text>`.
  */
@@ -35,13 +36,21 @@ export const DECISION_OPTION_MAX = 200;
 export const DECISION_REASON_MAX = 300;
 export const DECISION_WAITING_MAX = 300;
 export const DECISION_DOC_MAX = 200;
-export const DECISION_CONTEXT_MAX = 500;
+const DECISION_CONTEXT_MAX = 500;
 export const INTERVIEW_TEXT_HEAD = "INTERVIEW v1";
+/**
+ * The `DOC:` a question carries when the runner read it from the lane's omo question tool (`ask_user_question`) over
+ * the omo socket rather than from a lane's `dori report`. The owner's card shows it as the question's source, and the
+ * answer to such a decision is sent while the lane still shows that question: omo settles an open question with the
+ * text steered into the session, which is how the answer reaches the waiting tool call.
+ */
+export const LANE_QUESTION_TOOL_DOC = "lane question tool";
+export const LEAD_QUESTION_TOOL_DOC = "lead question tool";
 
 export type InterviewChoices = DecisionChoices & { readonly form: InterviewForm };
 
 /** Where a question stands in a decision interview: item `step` of `total`, `rest` the option that takes the recommendation for it and every remaining item. */
-export type InterviewStep = {
+type InterviewStep = {
   readonly step: number;
   readonly total: number;
   readonly rest?: number;
@@ -109,10 +118,6 @@ export const serializeDecisionText = (choices: DecisionChoices): string => [
   choices.doc === undefined ? DECISION_TEXT_HEAD : DECISION_DOC_TEXT_HEAD,
   `Q: ${oneLine(choices.question)}`,
   ...(choices.doc === undefined ? [] : [`DOC: ${oneLine(choices.doc)}`]),
-  ...(choices.interview === undefined ? [] : [
-    `STEP: ${choices.interview.step}/${choices.interview.total}${choices.interview.rest === undefined ? "" : ` REST ${choices.interview.rest}`}`,
-    ...(choices.interview.context === undefined ? [] : [`CONTEXT: ${oneLine(choices.interview.context)}`]),
-  ]),
   ...choices.options.map((option, i) => `${i + 1}) ${oneLine(option)}`),
   `REC ${choices.recommend}: ${oneLine(choices.reason)}`,
   `WAIT: ${oneLine(choices.waiting)}`,
@@ -170,13 +175,93 @@ export const parseInterviewText = (text: string): InterviewChoices | undefined =
   catch (e) { if (e instanceof SyntaxError) return undefined; throw e; }
   if (typeof path !== "string" || !path.trim() || /[\r\n\0]/.test(path)) return undefined;
   const items = parseFormItems(decodeFormValue(token));
-  if (!items || items.length < INTERVIEW_FORM_MIN_ITEMS || items.some((i) => !i.allowText)) return undefined;
+  if (!items || items.some((i) => !i.allowText)) return undefined;
   return interviewChoices({ path, items }, { question, waiting });
 };
 
 export const interviewChoices = (
   form: InterviewForm, context: Pick<DecisionChoices, "question" | "waiting">,
 ): InterviewChoices => ({ ...context, form, doc: basename(form.path), options: [], recommend: 0, reason: "", blocking: true });
+
+/**
+ * The form item that asks `choices` under `id`, its reason, waiting text, source and background as details in the
+ * owner's card. `recommend` is the option the form marks as recommended, or null to mark none.
+ */
+export const questionFormItem = (
+  { question, options, reason, waiting, doc, interview }: Omit<DecisionChoices, "recommend" | "blocking">, id: string,
+  recommend: number | null,
+): ChatFormItem => ({
+  id, question, options: [...options], recommend, allowText: true,
+  details: [
+    { label: "근거", text: reason }, { label: "대기", text: waiting },
+    ...(doc ? [{ label: "출처", text: doc }] : []),
+    ...(interview?.context ? [{ label: "배경", text: interview.context }] : []),
+  ],
+});
+
+/** One question of an omo `ask_user_question` call, as the runner's omo watch reads it (omo-watch.ts OmoQuestion). */
+export type ToolQuestion = { readonly question: string; readonly options: readonly string[]; readonly truncated: boolean };
+
+/** Who asked a tool question: a lane's omo session or the lead's. */
+export type ToolAsker = "lane" | "lead";
+
+/**
+ * The decision a question from `asker`'s question tool becomes: blocking, its source doc the asker's tool doc, and a
+ * reason that says the asker gave no recommendation. `recommend` is 1 only because the DECISION text form needs one in
+ * range; the owner's form marks no option for a tool question (owner-decisions.ts questionItem).
+ */
+export const toolQuestionChoices = ({ question, options, truncated }: ToolQuestion, asker: ToolAsker): DecisionChoices => ({
+  question, options, recommend: 1, blocking: true, doc: asker === "lane" ? LANE_QUESTION_TOOL_DOC : LEAD_QUESTION_TOOL_DOC,
+  reason: `Asked in the ${asker}'s question tool; the ${asker} gave no recommendation.`
+    + (truncated ? ` Only the first ${options.length} options are shown.` : ""),
+  waiting: `The ${asker}'s question tool waits for this answer.`,
+});
+
+/**
+ * The form items of one question tool call with several questions, in the order asked: `Q1`..`Qn`, each with the
+ * question's options, no recommended option and free text allowed. Undefined when the call cannot be one form: fewer
+ * than 2 or more than INTERVIEW_FORM_MAX_ITEMS questions, or a question with fewer than DECISION_OPTIONS_MIN options or
+ * with options cut at DECISION_OPTIONS_MAX.
+ */
+export const toolQuestionItems = (questions: readonly ToolQuestion[], asker: ToolAsker): ChatFormItem[] | undefined =>
+  questions.length >= 2 && questions.length <= INTERVIEW_FORM_MAX_ITEMS
+  && questions.every((q) => !q.truncated && q.options.length >= DECISION_OPTIONS_MIN && q.options.length <= DECISION_OPTIONS_MAX)
+    ? questions.map((q, i) => questionFormItem(toolQuestionChoices(q, asker), `Q${i + 1}`, null))
+    : undefined;
+
+/**
+ * The fixed text form of one lane question tool call with several questions, carried over a single `question` report
+ * so the call stays one owner decision with one form item per question, as asked. `DOC` is the asker's tool doc
+ * (LANE_QUESTION_TOOL_DOC) and `ITEMS` the form items (toolQuestionItems) in the encoding INTERVIEW v1 uses. A call
+ * with one question is sent as DECISION v2 instead, so an older supervisor still reads it.
+ *
+ * ```
+ * QUESTIONS v1
+ * DOC: <doc>
+ * ITEMS: <encoded form items>
+ * MODE: blocking
+ * ```
+ */
+export const QUESTIONS_TEXT_HEAD = "QUESTIONS v1";
+
+export type ToolQuestions = { readonly doc: string; readonly items: readonly ChatFormItem[] };
+
+export const serializeQuestionsText = ({ doc, items }: ToolQuestions): string =>
+  [QUESTIONS_TEXT_HEAD, `DOC: ${oneLine(doc)}`, `ITEMS: ${encodeFormValue(items)}`, "MODE: blocking"].join("\n");
+
+/**
+ * The questions in `text` when it is in the QUESTIONS v1 form with a doc within DECISION_DOC_MAX and 2 or more valid
+ * items of DECISION_OPTIONS_MIN to DECISION_OPTIONS_MAX options each, else undefined.
+ */
+export const parseQuestionsText = (text: string): ToolQuestions | undefined => {
+  const match = /^QUESTIONS v1\r?\nDOC: ([^\r\n]+)\r?\nITEMS: ([\w-]+)\r?\nMODE: blocking$/.exec(text.trim());
+  if (!match) return undefined;
+  const [, doc = "", token = ""] = match;
+  if (!doc.trim() || doc.length > DECISION_DOC_MAX) return undefined;
+  const items = parseFormItems(decodeFormValue(token));
+  if (!items || items.length < 2 || items.some((i) => i.options.length < DECISION_OPTIONS_MIN)) return undefined;
+  return { doc, items };
+};
 
 /**
  * The fixed text form of a lane request for owner input (a one-time code, a file or value only the owner can give), carried
@@ -262,11 +347,21 @@ const AGENT_WORK_ASKS: readonly { readonly work: string; readonly pattern: RegEx
   { work: "retry", pattern: /\b(?:retry|re-?run|try\s+again)\b|재시도|다시\s*시도|다시\s*실행|다시\s*돌려/i },
   { work: "run QA", pattern: /\bQA\b|\btest\s+(?:it|this)\b|검수|테스트해/i },
   { work: "log in", pattern: /\b(?:log\s?in|sign\s?in)\b|로그인/i, exceptKind: "2fa" },
+  // Only an instruction to the owner (an imperative, or a Korean request ending), so a product question about
+  // permissions or settings ("Should we change the permission model?") still passes.
+  {
+    work: "change an account or console setting",
+    pattern: new RegExp([
+      String.raw`(?:^|\bplease\s+|\b(?:could|can|would)\s+you\s+)(?:raise|grant|change|update|approve|increase|edit|toggle)\b[^.?]{0,80}\b(?:permissions?|installations?|settings?)\b`,
+      String.raw`(?:권한|설치|설정)[^.?]{0,40}(?:올리|올려|변경|승인|부여|바꿔|바꾸|켜|꺼)[^.?]{0,10}(?:주세요|주십시오|주시|줘|바랍니다)`,
+    ].join("|"), "i"),
+  },
 ];
 
 /**
  * Why an owner card (decision or request) cannot be opened (one line), or undefined when it can: a `kind` from
- * OWNER_DECISION_KINDS, and a question that does not ask the owner to log in (except for a 2fa request), retry or run QA.
+ * OWNER_DECISION_KINDS, and a question that does not ask the owner to log in (except for a 2fa request), retry, run QA, or
+ * change an account or console setting (permissions, an installation's approval, a dashboard setting).
  */
 export const ownerDecisionKindProblem = ({ kind, question }: { kind?: string; question?: string }): string | undefined => {
   if (!kind) return `needs ${KIND_NEEDED}`;
@@ -274,7 +369,7 @@ export const ownerDecisionKindProblem = ({ kind, question }: { kind?: string; qu
   const text = oneLine(question ?? "");
   const ask = AGENT_WORK_ASKS.find((a) => a.exceptKind !== kind && a.pattern.test(text));
   return ask === undefined ? undefined
-    : `the question asks the owner to ${ask.work}: do that yourself (a lane signs in through the browser skill; only a code that reaches the owner's phone is a 2fa request) and open no card`;
+    : `the question asks the owner to ${ask.work}: do that yourself: a lane on a machine with a browser does it, signed in through the browser skill (launch it there with dori launch --machine <label> or the task's machine:<label> ref); only a code that reaches the owner's phone is a 2fa request; open no card`;
 };
 
 /** `request` (already checked with inputRequestProblem) in the fixed text form. */

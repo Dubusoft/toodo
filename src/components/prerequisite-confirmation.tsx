@@ -29,28 +29,31 @@ export function PrerequisiteConfirmation({
       className={cn("flex flex-wrap items-center gap-2 rounded-md px-2 py-1.5 text-xs", tonePanel.attention)}
       onKeyDown={escapeCloses(onCancel, pending)}
     >
-      {/* The buttons move below the hint before it gets too narrow to read. */}
+      {/* The buttons move below the hint before it gets too narrow to read, together and to the right. */}
       <span className="min-w-0 flex-1 basis-56 break-words-keep">
         {m.tasks.confirmPrerequisiteHint(taskId, prerequisite)}
       </span>
-      <Button
-        size="sm"
-        variant="primary"
-        icon={<Pause />}
-        label={pending ? m.tasks.pausing : m.tasks.pauseAndAdd}
-        isDisabled={pending}
-        onClick={onConfirm}
-        className="max-md:min-h-11"
-      />
-      <Button
-        size="sm"
-        variant="ghost"
-        label={m.tasks.back}
-        autoFocus
-        isDisabled={pending}
-        onClick={onCancel}
-        className="max-md:min-h-11"
-      />
+      <div className="ms-auto flex shrink-0 gap-2">
+        <Button
+          size="sm"
+          variant="primary"
+          icon={<Pause />}
+          label={m.tasks.pauseAndAdd}
+          isLoading={pending}
+          onClick={onConfirm}
+          className="max-md:min-h-11"
+        />
+        <Button
+          size="sm"
+          variant="ghost"
+          label={m.tasks.back}
+          autoFocus
+          // Back cannot stop a pause under way; busy rather than disabled, it keeps the focus it took on mount.
+          isLoading={pending}
+          onClick={onCancel}
+          className="max-md:min-h-11"
+        />
+      </div>
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useId, useState, useSyncExternalStore, type ReactNode } from "react";
-import { useI18n, useMessages } from "@/lib/i18n";
+import { fill, useI18n, useMessages } from "@/lib/i18n";
 import { formatFull } from "@/lib/timeline";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { TextInput } from "@astryxdesign/core/TextInput";
@@ -24,11 +24,17 @@ import {
 } from "@/web/devices";
 import { reachability, serverFetch, subscribeReachability } from "@/web/connection";
 import { accountGrant, relayHost } from "@/web/server";
-import { isSignedIn, setToken, subscribeToken } from "@/web/session";
+import { isSignedIn, setToken, subscribeToken, tokenWasRejected } from "@/web/session";
 import { setupState, type SetupState } from "@/web/setup";
 
 /** How often the sign-in screen asks whether its command ran. */
 const WAIT_INTERVAL_MS = 2000;
+
+/** The class of a link styled as the primary button, with Astryx's focus ring and a 44px target on phones. */
+const linkButton =
+  "self-start rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground " +
+  "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring " +
+  "max-md:flex max-md:min-h-11 max-md:items-center";
 
 /** The first-run setup, loaded only for a server that needs it. */
 const SetupWizard = lazy(() => import("@/components/setup-wizard").then((module) => ({ default: module.SetupWizard })));
@@ -105,11 +111,12 @@ function SignedOut() {
   );
 }
 
+/** The screen of a directly opened server that has not answered yet, with the relay's spinner. */
 function Checking() {
   const m = useMessages();
   return (
     <AccessCard title={m.settings.serverAccess.title}>
-      <p role="status" className="text-sm text-muted-foreground">{m.settings.setup.checking}</p>
+      <Progress>{m.settings.setup.checking}</Progress>
     </AccessCard>
   );
 }
@@ -143,10 +150,7 @@ function Unreachable({ error }: { error: string }) {
         {accountSignInInBrowser() ? (
           <BrowserAccountSignIn hostId={null} />
         ) : (
-          <a
-            href={accountSignInUrl(null)}
-            className="self-start rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground"
-          >
+          <a href={accountSignInUrl(null)} className={linkButton}>
             {t.account}
           </a>
         )}
@@ -180,6 +184,8 @@ function SignIn() {
   const [password, setPassword] = useState("");
   const [passwordSigningIn, setPasswordSigningIn] = useState(false);
   const [passwordError, setPasswordError] = useState<string | null>(null);
+  // Read once: why this screen shows, when the server rejected the token this browser held.
+  const [rejected] = useState(tokenWasRejected);
   const id = useId();
   const panelId = `${id}-command`;
   // A server opened directly offers the command and the password once it has answered; a linked one folds them under
@@ -288,7 +294,7 @@ function SignIn() {
           <p className="text-sm text-muted-foreground">{t.passwordNeedsHttps}</p>
         ) : (
           <div className="flex flex-col gap-2">
-            <p className="text-sm text-muted-foreground">{t.passwordIntro}</p>
+            <p className="text-sm text-muted-foreground">{fill(t.passwordIntro, { command: <code>toodo password</code> })}</p>
             <PasswordUnencrypted />
             <TextInput
               type="password"
@@ -370,6 +376,7 @@ function SignIn() {
 
   return (
     <AccessCard title={t.title} onSubmit={() => void start()}>
+      {rejected && <p role="status" className="text-sm">{m.app.connection.tokenRejected}</p>}
       {signInHost !== null && (
         <div className="flex flex-col gap-2">
           <p className="text-sm text-muted-foreground">{relayHost === null ? t.accountDirectIntro : t.accountIntro}</p>
@@ -378,10 +385,7 @@ function SignIn() {
           ) : accountSignInInBrowser() ? (
             <BrowserAccountSignIn hostId={signInHost} />
           ) : (
-            <a
-              href={accountSignInUrl(signInHost)}
-              className="self-start rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground"
-            >
+            <a href={accountSignInUrl(signInHost)} className={linkButton}>
               {t.account}
             </a>
           )}
@@ -389,7 +393,7 @@ function SignIn() {
         </div>
       )}
       {directHost === undefined ? (
-        <p role="status" className="text-sm text-muted-foreground">{m.settings.setup.checking}</p>
+        <Progress>{m.settings.setup.checking}</Progress>
       ) : folded ? (
         <details
           className="text-sm"

@@ -94,7 +94,12 @@ export function DecisionFlag({ className }: { className?: string }) {
 export function DecisionMark() {
   const m = useMessages();
   return (
-    <span className={cn("flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 text-xs font-semibold", decisionFill)}>
+    <span
+      className={cn(
+        "flex h-5 shrink-0 items-center gap-0.5 rounded-full px-1.5 text-(length:--text-xs) font-semibold",
+        decisionFill,
+      )}
+    >
       <DecisionFlag />
       {m.chat.decision}
       <span className="sr-only">{m.chat.decisionHint}</span>
@@ -233,7 +238,7 @@ function SectionHeading({
 /**
  * The chat's places: the channels alone, in the order people set by dragging them (or holding one on a touch
  * screen, or Alt with an arrow key). A topic gets a channel of its own, which people delete once it is over. The
- * chat lists no threads: a task's thread is shown in its task's details, and a thread that follows no task (a
+ * chat lists no threads: a task's thread opens in its lane or the chat, and a thread that follows no task (a
  * sticky note's question) opens from where it is asked about, such as the header's decision mark or the note.
  */
 export function PlaceList({

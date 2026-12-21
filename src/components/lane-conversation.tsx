@@ -4,7 +4,7 @@ import {
   type ReactNode,
   type RefObject,
   Suspense,
-  useCallback,
+  useContext,
   useEffect,
   useId,
   useLayoutEffect,
@@ -13,7 +13,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { type QueryState, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryState, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Brain,
   ChevronRight,
@@ -27,7 +27,6 @@ import {
   Folder,
   ListTodo,
   LoaderCircle,
-  Lock,
   MessageCircleQuestion,
   SendHorizontal,
   SquareTerminal,
@@ -41,29 +40,34 @@ import {
   ChatMessageList,
   ChatMessageMetadata,
 } from "@astryxdesign/core/Chat";
-import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { type SearchableItem, TypeaheadItem } from "@astryxdesign/core/Typeahead";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button, IconButton } from "@/components/button";
 import { hasTouchKeyboard, useTriggerMenuAboveComposer } from "@/components/chat/composer";
-import { earlierPrefetchMargin, LoadFailed, useLoadEarlier } from "@/components/chat/conversation";
-import { ItemPanel } from "@/components/chat/form-dialog";
+import { earlierPrefetchMargin, LoadFailed, ShowTask, useLoadEarlier } from "@/components/chat/conversation";
+import {
+  decisionOf,
+  DECISION_TEXT_MAX,
+  ownWordsOf,
+  OwnWordsNote,
+  REQUEST_TAG,
+  requestOf,
+  useOwnWords,
+} from "@/components/chat/decision-panel";
 import { ConversationMessage } from "@/components/chat/messages";
 import { Collapse, CollapseChevron } from "@/components/collapse";
 import { LaneSessionStatusLine } from "@/components/lane-session-status";
 import { Markdown } from "@/components/task-common";
 import {
-  commands,
-  type ChatFormAnswer,
-  type ChatFormItem,
   type ChatMessage as ThreadMessage,
   type ChatPlace,
   type ChatThread,
 } from "@/lib/bindings";
 import { errorMessage } from "@/lib/error-messages";
-import { useI18n, useMessages } from "@/lib/i18n";
+import { AstryxI18n, useI18n, useMessages } from "@/lib/i18n";
 import {
   isLaneDirPath,
   LANE_CONVERSATION_IDLE_POLL_MS,
@@ -76,8 +80,7 @@ import {
 } from "@/lib/lane-conversation";
 import { laneTodos, type LaneTodo, type LaneTodoPhase, type LaneTodoStatus } from "@/lib/lane-todos";
 import { useNarrow } from "@/lib/narrow";
-import { chatMessages, queryKeys, unwrap, useChat, useChooseChatAction } from "@/lib/queries";
-import { randomId } from "@/lib/random-id";
+import { chatMessages, useChat } from "@/lib/queries";
 import { toneText } from "@/lib/status-styles";
 import type { SupervisorLaneQuestion } from "@/lib/supervisor-status";
 import { cn } from "@/lib/utils";
@@ -146,110 +149,20 @@ function mergeEntries(
 }
 
 /**
- * The longest answer in the owner's own words a lane's decision takes, in UTF-16 code units: Dori's DECISION_TEXT_MAX
- * (decision-store.ts), which holds such an answer to it.
- */
-export const DECISION_TEXT_MAX = 2000;
-
-/** A lane decision card's button key, as Dori writes it (TOODO_CHOICE_KEY): `d17:2`, for option 2 of decision d17. */
-const DECISION_KEY = /^d(\d{1,9}):[1-9]$/;
-
-/** An answer in the owner's own words to a lane's decision, as Dori reads it (parseAnswerForm): `d17: <text>`. */
-const OWN_WORDS = /^d(\d{1,9}):\s*(\S[\s\S]*)$/i;
-
-/** The id of decision `digits` as Dori names it, by their number: `017` is `d17`. */
-const decisionId = (digits: string) => `d${Number(digits)}`;
-
-/** The decision a lane's decision card `message` asks, such as `d17`, named by its buttons' keys; else `null`. */
-function decisionOf(message: ThreadMessage): string | null {
-  for (const action of message.actions) {
-    const key = DECISION_KEY.exec(action.key);
-    if (key !== null) return decisionId(key[1]);
-  }
-  return null;
-}
-
-/**
- * The option a lane decision card's button offers, as the decision dialog lists it: Dori puts the option's number
- * before it (toodoCardActions, `N. <option>`), and the dialog numbers its options itself, so `2. Redis` is `Redis`.
- */
-const optionOf = (label: string, option: number) =>
-  label.startsWith(`${option}. `) ? label.slice(`${option}. `.length) : label;
-
-/** Dori's marker after the recommended option in a decision card's text (toodoCardText): ` \u2190 <recommended>`. */
-const RECOMMENDED_MARK = /\s*\u2190 \uCD94\uCC9C$/;
-
-const collapseSpace = (text: string) => text.replace(/\s+/g, " ").trim();
-
-/**
- * The text `body` of a decision card without the paragraph that is the card's own options list: Dori writes the options
- * into the text as a numbered list, one line per option (`N. <option>`, the recommended one marked), and the panel
- * shows the options from the card's buttons `actions`, whose labels are those lines with spaces collapsed and cut to
- * a length ending with an ellipsis. Only a paragraph whose lines match the labels one for one goes; a text with no
- * such list stays whole.
- */
-function withoutOptionsList(body: string, actions: ThreadMessage["actions"]): string {
-  const labels = actions.map((action) => action.label);
-  const isList = (paragraph: string) => {
-    const lines = paragraph.split("\n");
-    return (
-      lines.length === labels.length &&
-      lines.every((line, index) => {
-        const text = collapseSpace(line.replace(RECOMMENDED_MARK, ""));
-        const label = labels[index];
-        return label.endsWith("\u2026") ? text.startsWith(label.slice(0, -1)) : text === label;
-      })
-    );
-  };
-  const paragraphs = body.split(/\n\s*\n/);
-  const found = paragraphs.findIndex(isList);
-  return found === -1 || labels.length === 0 ? body : paragraphs.filter((_, index) => index !== found).join("\n\n");
-}
-
-/**
- * Dori's head of a request card, as it writes it (decision-toodo.ts, `tag` and `toodoCardText`): `[<tag> d17]`, where
- * the tag is the Korean word for request (\uC694\uCCAD), with the request's id as for a decision.
- */
-const REQUEST_TAG = "\uC694\uCCAD";
-const REQUEST_HEAD = new RegExp(`^\\[${REQUEST_TAG} d(\\d{1,9})\\]`);
-
-/**
- * The request a Dori request card `message` makes, such as `d17`: an agent message with no buttons and no form (a
- * request takes only words, so Dori gives its card none) whose first line starts with the request's head; else `null`.
- */
-function requestOf(message: ThreadMessage): string | null {
-  if (message.author !== "agent" || message.actions.length > 0 || message.form !== null) return null;
-  const head = REQUEST_HEAD.exec(message.body.split("\n", 1)[0]);
-  return head === null ? null : decisionId(head[1]);
-}
-
-/**
  * Whether the task's thread still waits on request `request` (`d17`): its awaiting question, which Dori writes as the
  * request's head and the question (decision-toodo.ts, `toodoWaitLine`), starts with that request's head.
  */
 const awaitsRequest = (thread: ChatThread | undefined, request: string) =>
   thread?.awaitingQuestion?.startsWith(`[${REQUEST_TAG} ${request}]`) === true;
 
-/**
- * The decision the owner's chat `message` answers in their own words, and those words, as Dori reads them
- * (parseAnswerForm): a message with no attachments whose whole trimmed body is `d17: <text>`, the text trimmed and at
- * most DECISION_TEXT_MAX characters; `null` for another.
- */
-function ownWordsOf(message: ThreadMessage): { readonly decision: string; readonly text: string } | null {
-  const match = message.attachments.length === 0 ? OWN_WORDS.exec(message.body.trim()) : null;
-  if (match === null) return null;
-  const text = match[2].trim();
-  return text.length <= DECISION_TEXT_MAX ? { decision: decisionId(match[1]), text } : null;
-}
-
 /** A decision or request card of the task's thread and the owner's answers to it, oldest first. */
 type Interaction = { readonly card: ThreadMessage; readonly answers: readonly ThreadMessage[] };
 
 /**
  * The decision and request cards across all loaded pages, oldest first, each with only the owner's answers to it: a
- * choice, a form's answers, or an answer in their own words to a decision or request card (`ownWordsOf`), as a copy
- * that holds those words alone, without the id before them. An answer in their own words goes to the newest card of
- * its decision or request. An answer to a card not loaded is left out.
+ * choice or an answer in their own words to a decision or request card (`ownWordsOf`), as a copy that holds those
+ * words alone, without the id before them. The form's card shows its submitted answers itself. An answer in their own
+ * words goes to the newest card of its decision or request. An answer to a card not loaded is left out.
  */
 function interactions(messages: readonly ThreadMessage[]): Interaction[] {
   const cards = messages.filter(
@@ -261,9 +174,9 @@ function interactions(messages: readonly ThreadMessage[]): Interaction[] {
     return decision === null ? [] : [[decision, card.id] as const];
   }));
   for (const message of messages) {
-    if (message.author !== "user") continue;
-    const own = message.choiceOf === null && message.formOf === null ? ownWordsOf(message) : null;
-    const card = message.choiceOf?.messageId ?? message.formOf?.messageId ?? (own === null ? undefined : byDecision.get(own.decision));
+    if (message.author !== "user" || message.formOf !== null) continue;
+    const own = message.choiceOf === null ? ownWordsOf(message) : null;
+    const card = message.choiceOf?.messageId ?? (own === null ? undefined : byDecision.get(own.decision));
     if (card !== undefined) answers.get(card)?.push(own === null ? message : { ...message, body: own.text });
   }
   return cards.map((card) => ({ card, answers: answers.get(card.id) ?? [] }));
@@ -301,60 +214,6 @@ function interleave(entries: readonly LaneConversationEntry[], interactions: rea
 }
 
 type ToolEntry = Extract<LaneConversationEntry, { kind: "tool" }>;
-
-/**
- * A member of a run of calls of one tool (`groupCalls`), at `index` among the entries: a call, or how long the agent
- * thought between two of them.
- */
-type GroupMember = {
-  readonly entry: ToolEntry | Extract<LaneConversationEntry, { kind: "thinking" }>;
-  readonly index: number;
-};
-
-/** What the conversation lists once consecutive calls of one tool are grouped: an item, or such a run (`ToolGroup`). */
-type Row = Item | { readonly kind: "group"; readonly members: readonly GroupMember[] };
-
-/**
- * `items` with each run of consecutive calls of one tool as one row (`ToolGroup`): a run starts and ends with a call
- * and holds at least two calls, all of the same tool, and nothing else than them and how long the agent thought
- * between two of them. Any other item, such as a message or a call of another tool, ends it, and a call of no such run
- * stays an item of its own.
- */
-function groupCalls(items: readonly Item[]): Row[] {
-  const rows: Row[] = [];
-  // The run being gathered: the calls of `tool` so far, with how long the agent thought between them; and how long it
-  // thought after the last of them, which joins the run only once another call of the tool follows.
-  let tool: string | undefined;
-  let run: GroupMember[] = [];
-  let after: GroupMember[] = [];
-  // Ends the run: two calls or more make a group, and a lone call stays an item of its own, as does what follows it.
-  const end = () => {
-    if (run.length > 1) rows.push({ kind: "group", members: run });
-    else rows.push(...run.map((member) => ({ kind: "entry" as const, ...member })));
-    rows.push(...after.map((member) => ({ kind: "entry" as const, ...member })));
-    tool = undefined;
-    run = [];
-    after = [];
-  };
-  for (const item of items) {
-    if (item.kind === "entry" && item.entry.kind === "tool" && item.entry.name === tool) {
-      run.push(...after, { entry: item.entry, index: item.index });
-      after = [];
-    } else if (item.kind === "entry" && item.entry.kind === "thinking" && tool !== undefined) {
-      after.push({ entry: item.entry, index: item.index });
-    } else {
-      end();
-      if (item.kind === "entry" && item.entry.kind === "tool") {
-        tool = item.entry.name;
-        run = [{ entry: item.entry, index: item.index }];
-      } else {
-        rows.push(item);
-      }
-    }
-  }
-  end();
-  return rows;
-}
 
 /**
  * What became of a tool call: its result came (`done`), or came as an error (`failed`); or it has none, and the session
@@ -403,8 +262,7 @@ const toolHeader = "-mx-2 flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1
  * fixed height, the same on a phone, with a scroll of its own that keeps the newest line in view as it comes; scrolled
  * up by the owner, the box stays where they put it until they scroll back to its end. Once the call ended, an opened
  * call's output runs at its full length, wrapped, in the conversation's own scroll; the runner caps a long one and
- * marks it cut. It is memoized like `Entry`, and the conversation decides its status. A call of a group of calls
- * (`ToolGroup`) shows indented under the group's name (`nested`), as its output shows under its own name.
+ * marks it cut. It is memoized like `Entry`, and the conversation decides its status.
  */
 const ToolCall = memo(function ToolCall({
   name,
@@ -413,7 +271,6 @@ const ToolCall = memo(function ToolCall({
   progress,
   truncated,
   status,
-  nested,
 }: {
   name: string;
   title: string | undefined;
@@ -421,7 +278,6 @@ const ToolCall = memo(function ToolCall({
   progress: string | undefined;
   truncated: boolean;
   status: ToolStatus;
-  nested?: boolean;
 }) {
   const t = useMessages().details.lane.conversation;
   // The owner's choice once they opened (`true`) or closed the call; until then it is open while the call runs.
@@ -483,10 +339,9 @@ const ToolCall = memo(function ToolCall({
   );
   // A failed call's row and output take the destructive tint, so that it stands out among the quiet calls.
   const failed = status === "failed";
-  // Ghost bubbles the message column wide line the agent's text and its tool calls up with the column's text; a call of
-  // a group starts under the group's name, past its icon.
+  // Ghost bubbles the message column wide line the agent's text and its tool calls up with the column's text.
   return (
-    <ChatMessage sender="assistant" className={nested ? "ms-5" : undefined}>
+    <ChatMessage sender="assistant">
       <ChatMessageBubble variant="ghost" width="100%">
         {foldable ? (
           <details
@@ -500,7 +355,7 @@ const ToolCall = memo(function ToolCall({
             <summary
               className={cn(
                 toolHeader,
-                "cursor-pointer list-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden",
+                "cursor-pointer list-none max-md:min-h-11 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden",
                 failed ? "bg-destructive/10 hover:bg-destructive/15" : "hover:bg-muted",
               )}
               // A click opens or closes the call through `open` rather than by itself, so that the two never disagree.
@@ -540,126 +395,10 @@ const ToolCall = memo(function ToolCall({
 });
 
 /**
- * A run of consecutive calls of one tool (`groupCalls`) as one row that folds them, laid out as a call's row
- * (`ToolCall`): an icon, the tool's name, how many calls it made, and the newest call's title as the row's main text,
- * cut to one line. Its icon says that a call runs, else that one failed, else that the calls are done, or that none
- * got a result; at its end it counts the calls that failed, else says that a call runs or that none got a result,
- * and a group whose calls are done says so only to a screen reader, as a call does. A group with a failed call takes
- * the destructive tint. It is folded at first, and still shows the calls that failed or run, so that a failure and a
- * running call's output show at a glance; unfolded, it shows every call, and how long the agent thought between
- * them, in order. Each shows as it does on its own, indented under the group's name, as a message of its own beside
- * the group's row rather than inside it. `awaited` says whether the session still works on the call at an index,
- * should it have no result (`toolStatus`). Keyed by its first call, a group stays folded or unfolded as further calls
- * join it.
- */
-function ToolGroup({ members, awaited }: { members: readonly GroupMember[]; awaited: (index: number) => boolean }) {
-  const t = useMessages().details.lane.conversation;
-  const [open, setOpen] = useState(false);
-  const membersId = useId();
-  const calls = members.flatMap(({ entry, index }) =>
-    entry.kind === "tool" ? [{ entry, status: toolStatus(entry, awaited(index)) }] : [],
-  );
-  // The calls are all of one tool, and the newest ends the run (`groupCalls`): its title is the row's.
-  const { name, title } = calls[calls.length - 1].entry;
-  const failed = calls.filter((call) => call.status === "failed").length;
-  const status: ToolStatus = calls.some((call) => call.status === "running")
-    ? "running"
-    : failed > 0
-      ? "failed"
-      : calls.every((call) => call.status === "no-result")
-        ? "no-result"
-        : "done";
-  const { icon: Icon, tone } = toolLooks[status];
-  // How many calls failed, while any did, else what became of the calls, as a call's row says it.
-  const outcome =
-    failed > 0
-      ? t.toolCallsFailed(failed)
-      : { running: t.toolRunning, done: t.toolDone, failed: t.toolFailed, "no-result": t.toolNoResult }[status];
-  return (
-    <>
-      <ChatMessage sender="assistant">
-        <ChatMessageBubble variant="ghost" width="100%">
-          <button
-            type="button"
-            aria-expanded={open}
-            aria-controls={membersId}
-            onClick={() => setOpen(!open)}
-            className={cn(
-              toolHeader,
-              // A button is only as wide as its content: as wide as the column, with its padding outside that width,
-              // it reaches past the column's edges as a call's row does.
-              "box-content w-full cursor-pointer text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-              failed > 0 ? "bg-destructive/10 hover:bg-destructive/15" : "hover:bg-muted",
-            )}
-          >
-            <Icon aria-hidden className={cn("size-3.5 shrink-0", tone, status === "running" && "motion-safe:animate-spin")} />
-            <span className="sr-only">{t.tool} </span>
-            {/* The name and the title share the room as a call's do (`ToolCall`), with the count between them. */}
-            <span
-              className={cn(
-                "grid min-w-0 items-center gap-1.5",
-                title
-                  ? "grid-cols-[minmax(0,max-content)_max-content_minmax(0,max-content)]"
-                  : "grid-cols-[minmax(0,max-content)_max-content]",
-              )}
-            >
-              <span title={name} className="min-w-0 truncate font-mono">
-                {name}
-              </span>{" "}
-              <span className="tabular-nums">{t.toolCalls(calls.length)}</span>
-              {title && (
-                <>
-                  {" "}
-                  <span title={title} className="min-w-0 truncate">
-                    {title}
-                  </span>
-                </>
-              )}
-            </span>
-            <ChevronRight
-              aria-hidden
-              className={cn("size-3 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}
-            />{" "}
-            {/* A group whose calls are done stays quiet, as such a call does: only a screen reader says so. */}
-            <span
-              className={status === "done" ? "sr-only" : cn("ms-auto shrink-0", failed > 0 ? "text-destructive" : tone)}
-            >
-              {outcome}
-            </span>
-          </button>
-        </ChatMessageBubble>
-      </ChatMessage>
-      {/* The calls show as messages of their own, laid out in the list beside the group's row rather than in a box. */}
-      <div id={membersId} className="contents">
-        {members.map(({ entry, index }) => {
-          if (entry.kind === "thinking") return open && <Thought key={entry.id} ms={entry.ms} nested />;
-          const callStatus = toolStatus(entry, awaited(index));
-          // Folded, the group still shows a call that failed or runs.
-          return (
-            (open || callStatus === "failed" || callStatus === "running") && (
-              <ToolCall
-                key={entry.id}
-                name={entry.name}
-                title={entry.title}
-                output={entry.output}
-                progress={entry.progress}
-                truncated={entry.truncated === true}
-                status={callStatus}
-                nested
-              />
-            )
-          );
-        })}
-      </div>
-    </>
-  );
-}
-
-/**
  * One message of the conversation: the owner's, in a bubble, or its agent's text, across the column without one. The
- * session calls the supervisor a user too, so what it types, marked `[LEAD]` or `[dori]`, folds into a muted system
- * line instead of an owner's bubble. It is memoized, so a read that left the message as it was neither renders it nor
- * parses its Markdown again.
+ * session calls the supervisor a user too, so what it types, marked `[LEAD]` or `[dori]`, or tagged with `<hc>` from
+ * another agent's terminal, folds into a muted system line instead of an owner's bubble. It is memoized, so a read that
+ * left the message as it was neither renders it nor parses its Markdown again.
  */
 const Entry = memo(function Entry({
   entry,
@@ -668,13 +407,13 @@ const Entry = memo(function Entry({
 }) {
   const t = useMessages().details.lane.conversation;
   const cut = entry.truncated === true ? <ChatMessageMetadata footer={t.truncated} /> : undefined;
-  const plain = <span className="whitespace-pre-wrap break-words-keep">{entry.text}</span>;
-  if (entry.kind === "user" && (entry.text.startsWith("[LEAD]") || entry.text.startsWith("[dori]"))) {
+  const plain = <span className="whitespace-pre-wrap break-words-keep">{breakAtHyphens(entry.text)}</span>;
+  if (entry.kind === "user" && isSupervisorInput(entry.text)) {
     return (
       <ChatMessage sender="assistant">
         <ChatMessageBubble variant="ghost" width="100%">
           <details className="-mx-2 px-2 py-1 text-xs text-muted-foreground">
-            <summary className="cursor-pointer">{t.systemMessage}</summary>
+            <summary className="cursor-pointer max-md:py-3">{t.systemMessage}</summary>
             {plain}
             {cut}
           </details>
@@ -701,9 +440,14 @@ const Entry = memo(function Entry({
   );
 });
 
+/** Whether a user entry came from Dori or another agent: `[LEAD]`, `[dori]`, or an hc tag such as `<hc from="t3">`. */
+function isSupervisorInput(text: string): boolean {
+  return text.startsWith("[LEAD]") || text.startsWith("[dori]") || /^\s*<hc(?:\s[^>]*)?>/.test(text);
+}
+
 /** The assistant message the lane's agent is writing now, as far as it came; replaced by its entry once it ends. */
 function LiveMessage({ text }: { text: string }) {
-  const plain = <span className="whitespace-pre-wrap break-words-keep">{text}</span>;
+  const plain = <span className="whitespace-pre-wrap break-words-keep">{breakAtHyphens(text)}</span>;
   return (
     <ChatMessage sender="assistant">
       <ChatMessageBubble variant="ghost" width="100%">
@@ -720,24 +464,21 @@ function LiveMessage({ text }: { text: string }) {
 /**
  * A muted line of small text after `icon` that says something of the lane's agent and is no message or call of its
  * own. It is laid out as a tool call's row is, in a ghost bubble the message column wide, so that its icon lines up
- * with those of the calls. `role` is that of a line that says what happens now. In a group of calls (`ToolGroup`),
- * it shows indented under the group's name as the group's calls do (`nested`).
+ * with those of the calls. `role` is that of a line that says what happens now.
  */
 function MutedLine({
   icon: Icon,
   iconClassName,
   role,
-  nested,
   children,
 }: {
   icon: LucideIcon;
   iconClassName?: string;
   role?: "status" | "timer";
-  nested?: boolean;
   children: ReactNode;
 }) {
   return (
-    <ChatMessage sender="assistant" className={nested ? "ms-5" : undefined}>
+    <ChatMessage sender="assistant">
       <ChatMessageBubble variant="ghost" width="100%">
         <p role={role} className={toolHeader}>
           <Icon aria-hidden className={cn("size-3.5 shrink-0", iconClassName)} />
@@ -773,13 +514,12 @@ export function thinkingDuration(ms: number): string {
 
 /**
  * How long the lane's agent thought before a message of its, `ms`, as the terminal says it: a muted line rather than a
- * message, as it holds nothing of what the agent thought, which the runner never sends. Between two calls of a group
- * (`ToolGroup`), it shows indented as they do (`nested`).
+ * message, as it holds nothing of what the agent thought, which the runner never sends.
  */
-function Thought({ ms, nested }: { ms: number; nested?: boolean }) {
+function Thought({ ms }: { ms: number }) {
   const t = useMessages().details.lane.conversation;
   return (
-    <MutedLine icon={Brain} nested={nested}>
+    <MutedLine icon={Brain}>
       {t.thought(thinkingDuration(ms))}
     </MutedLine>
   );
@@ -918,7 +658,7 @@ function TodoList({ phases, current }: { phases: readonly LaneTodoPhase[]; curre
       {phases.map((phase, number) => (
         <div key={number}>
           {named && (
-            <p className="snap-start pb-0.5 text-xs font-medium break-words-keep text-muted-foreground">{phase.name}</p>
+            <p className="snap-start pb-0.5 text-xs font-medium break-words-keep text-muted-foreground">{breakAtHyphens(phase.name)}</p>
           )}
           <ul className="flex flex-col gap-1">
             {phase.tasks.map((todo, index) => (
@@ -930,7 +670,7 @@ function TodoList({ phases, current }: { phases: readonly LaneTodoPhase[]; curre
               >
                 <TodoMark status={todo.status} className="mt-px" />
                 <span className={cn("min-w-0 break-words-keep", todoLooks[todo.status].text)}>
-                  {todo.content}
+                  {breakAtHyphens(todo.content)}
                 </span>
               </li>
             ))}
@@ -1017,8 +757,11 @@ type Sent = {
   readonly text: string;
   /** The ids of the entries that showed as it was sent: the lane's copy of it is none of them, wherever it shows. */
   readonly seen: ReadonlySet<string>;
-  /** The lane did not confirm that it took the text. */
-  readonly unconfirmed: boolean;
+  /**
+   * How far it got: on its way to the lane (`sending`), taken by the lane (`delivered`, or `unconfirmed` when the lane
+   * did not confirm that it took it), or refused or failed, with why (`Refusal`).
+   */
+  readonly delivery: "sending" | "delivered" | "unconfirmed" | Refusal;
 };
 
 /** How much of a sent text's start finds where a copy of it that was cut short starts. */
@@ -1035,20 +778,125 @@ function isCopyOf(entry: LaneConversationEntry, text: string): boolean {
   return start !== -1 && text.startsWith(entry.text.slice(start));
 }
 
+/** The texts the owner sent a lane from its conversation, and what sends and delivers them (`useLaneSends`). */
+export type LaneSends = {
+  readonly sent: readonly Sent[];
+  /** Shows `text` as sent at once and delivers it; `seen` are the ids of the entries shown as it was sent. */
+  readonly send: (text: string, seen: Iterable<string>) => void;
+  /** Delivers sent text `key` again, one that did not go. */
+  readonly retry: (key: number) => void;
+  /** Counts the entries `ids` as seen by every sent text: entries none of them can be a copy of. */
+  readonly see: (ids: readonly string[]) => void;
+  /** Drops the sent texts the lane's copies replaced, each key with its copy's id, counting the copies as seen. */
+  readonly replace: (copies: ReadonlyMap<number, string>) => void;
+};
+
+/**
+ * The texts the owner sent lane `laneKey` from its conversation whose copy has not replaced them yet, kept by whoever
+ * keeps the conversation's draft so that they outlive a look at the lane's terminal, where the conversation is not
+ * mounted. A text sent shows at once, before the lane takes it, and goes to the lane one at a time, in the order sent
+ * or retried, so that the lane takes them in that order; its bubble then says what became of it, and once the lane took
+ * it, the lane's copy is read at once.
+ */
+export function useLaneSends(laneKey: string): LaneSends {
+  const m = useMessages();
+  const queryClient = useQueryClient();
+  const [sent, setSent] = useState<{ laneKey: string; texts: readonly Sent[] }>({ laneKey, texts: [] });
+  // What was sent to another lane stays with it.
+  if (sent.laneKey !== laneKey) setSent({ laneKey, texts: [] });
+  const texts = sent.laneKey === laneKey ? sent.texts : [];
+  const update = (change: (texts: readonly Sent[]) => readonly Sent[]) =>
+    setSent((current) => (current.laneKey === laneKey ? { laneKey, texts: change(current.texts) } : current));
+  const keys = useRef(0);
+  const deliveries = useRef<Promise<void>>(Promise.resolve());
+  const deliver = (key: number, text: string) => {
+    deliveries.current = deliveries.current.then(async () => {
+      let delivery: Sent["delivery"];
+      try {
+        const reply = await sendLaneMessage(laneKey, text);
+        delivery = reply.ok
+          ? reply.delivery
+          : reply.code === "asking" || reply.code === "takeover"
+            ? { code: reply.code }
+            : { code: "failed", reason: reply.error };
+      } catch (error) {
+        delivery = { code: "failed", reason: errorMessage(error instanceof Error ? error : new Error(String(error)), m) };
+      }
+      update((current) => current.map((message) => (message.key === key ? { ...message, delivery } : message)));
+      if (typeof delivery !== "object") {
+        void queryClient.refetchQueries({ queryKey: ["lane-conversation", laneKey], exact: true, type: "active" });
+      }
+    });
+  };
+  return {
+    sent: texts,
+    send: (text, seen) => {
+      const key = ++keys.current;
+      update((current) => [...current, { key, text, delivery: "sending", seen: new Set(seen) }]);
+      deliver(key, text);
+    },
+    retry: (key) => {
+      const message = texts.find((candidate) => candidate.key === key);
+      if (message === undefined) return;
+      update((current) => current.map((other) => (other.key === key ? { ...other, delivery: "sending" } : other)));
+      deliver(key, message.text);
+    },
+    see: (ids) => update((current) => current.map((message) => ({ ...message, seen: new Set([...message.seen, ...ids]) }))),
+    replace: (copies) =>
+      update((current) =>
+        current
+          .filter((message) => !copies.has(message.key))
+          .map((message) => ({ ...message, seen: new Set([...message.seen, ...copies.values()]) })),
+      ),
+  };
+}
+
 /**
  * A text the owner sent, in the same muted bubble as the lane's copy of it that replaces it, so that it does not change
- * colour then. It says it is sending until the copy comes, and that it is not confirmed when the lane did not confirm
- * that it took it.
+ * colour then. It shows as soon as it is sent and says it is sending until the copy comes, and that it is not confirmed
+ * when the lane did not confirm that it took it. One the lane refused or that did not reach it says why, with a retry
+ * that sends it again (`onRetry`).
  */
-function SentMessage({ text, unconfirmed }: { text: string; unconfirmed: boolean }) {
-  const t = useMessages().details.lane.conversation;
+function SentMessage({ text, delivery, onRetry }: { text: string; delivery: Sent["delivery"]; onRetry: () => void }) {
+  const m = useMessages();
+  const t = m.details.lane.conversation;
+  const refusal = typeof delivery === "object" ? delivery : null;
   return (
     <ChatMessage sender="user">
       <ChatMessageBubble
         className="bg-muted"
-        metadata={<ChatMessageMetadata footer={unconfirmed ? t.notConfirmed : t.sending} />}
+        metadata={
+          <ChatMessageMetadata
+            status={refusal === null ? undefined : "error"}
+            footer={
+              refusal === null ? (
+                delivery === "unconfirmed" ? t.notConfirmed : t.sending
+              ) : (
+                <span role="alert" className="flex flex-wrap items-center gap-1">
+                  <span className="break-words-keep text-destructive">
+                    {breakAtHyphens(
+                      refusal.code === "failed"
+                        ? t.sendFailed(refusal.reason)
+                        : refusal.code === "takeover"
+                          ? t.sendTakeover
+                          : t.sendAsking,
+                    )}
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    label={m.common.retry}
+                    className="pointer-coarse:min-h-11"
+                    changesData
+                    onClick={onRetry}
+                  />
+                </span>
+              )
+            }
+          />
+        }
       >
-        <span className="whitespace-pre-wrap break-words-keep">{text}</span>
+        <span className="whitespace-pre-wrap break-words-keep">{breakAtHyphens(text)}</span>
       </ChatMessageBubble>
     </ChatMessage>
   );
@@ -1128,7 +976,7 @@ function QuestionCard({
         {/* The space keeps the header and the count apart where the line is read as one text. */}
         <p className={cn("flex min-w-0 flex-1 basis-48 flex-wrap items-center gap-x-1.5 text-xs", toneText.attention)}>
           <MessageCircleQuestion aria-hidden className="size-3.5 shrink-0" />
-          <span className="min-w-0 font-medium break-words-keep">{question.header ?? t.questionTitle}</span>
+          <span className="min-w-0 font-medium break-words-keep">{breakAtHyphens(question.header ?? t.questionTitle)}</span>
           {question.pending > 1 && (
             <>
               {" "}
@@ -1147,7 +995,7 @@ function QuestionCard({
       </div>
       {/* A long question scrolls in a box of its own, leaving the conversation its room. */}
       <p id={questionId} className="max-h-32 overflow-y-auto text-sm whitespace-pre-wrap break-words-keep">
-        {question.text}
+        {breakAtHyphens(question.text)}
       </p>
       {question.options.length > 0 && (
         <div role="group" aria-labelledby={questionId} className="flex flex-wrap gap-2">
@@ -1217,7 +1065,7 @@ function QuestionCard({
       )}
       {problem !== null && (
         <p role="alert" className="text-xs break-words-keep text-destructive">
-          {problem}
+          {breakAtHyphens(problem)}
         </p>
       )}
     </div>
@@ -1357,151 +1205,6 @@ function laneDirTrigger(laneKey: string, m: Messages, composer: RefObject<HTMLEl
 }
 
 /**
- * Posts the owner's answer in their own words to a lane's decision or request `decision` (`d17`) to the task's thread
- * (`place`), as the message Dori takes for that answer: `d17: <text>` (`ownWordsOf`). `post` takes the text trimmed,
- * and calls `onPosted` once the thread was read again, as the chat reads it after a send, so that the answer shows as
- * the card's pair by then. Posted again unchanged, an answer goes under the same client id, so the thread stores it
- * once should the first try have reached the server.
- */
-function useOwnWords(decision: string, place: ChatPlace) {
-  const queryClient = useQueryClient();
-  // The body last sent and its client id, which sending that body again reuses.
-  const sent = useRef<{ readonly body: string; readonly clientId: string } | null>(null);
-  const answer = useMutation({
-    mutationFn: (body: string) => {
-      const clientId = sent.current?.body === body ? sent.current.clientId : randomId();
-      sent.current = { body, clientId };
-      return unwrap(commands.sendChatMessage(place, body, clientId, []));
-    },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.chat }),
-  });
-  const post = (text: string, onPosted: () => void) =>
-    answer.mutate(`${decision}: ${text}`, {
-      onSuccess: () => {
-        sent.current = null;
-        onPosted();
-      },
-    });
-  return { post, sending: answer.isPending, error: answer.error };
-}
-
-/**
- * Under a field for the owner's own words, `text` as it would be posted: that it is longer than DECISION_TEXT_MAX
- * characters, which holds it back, else why the last post failed (`error`).
- */
-function OwnWordsNote({ text, error }: { text: string; error: Error | null }) {
-  const m = useMessages();
-  const t = m.details.lane.conversation;
-  if (text.length > DECISION_TEXT_MAX) {
-    return (
-      <p role="status" className="text-xs break-words-keep text-destructive">
-        {t.tooLong(text.length, DECISION_TEXT_MAX)}
-      </p>
-    );
-  }
-  return error === null ? null : (
-    <p role="alert" className="text-xs break-words-keep text-destructive">
-      {t.answerFailed(errorMessage(error, m))}
-    </p>
-  );
-}
-
-/**
- * Lane decision card `card`, which asks decision `decision` (`d17`), as the decision dialog asks one question
- * (`ItemPanel`): the card's text as Markdown in the question's place, left without its own list of the options since
- * they show below (`withoutOptionsList`), the labels of its buttons as the options with the one Dori recommends
- * marked, and, while the decision takes answers in the open lane (`open`), a field for the owner's own words and one
- * button that answers with the option chosen, as the card's buttons do, or with the words, posted to the task's
- * thread (`place`, `useOwnWords`). The option chosen on the card shows chosen at first. Once the
- * decision is closed, or in a closed lane, the options show read only with the one chosen on the card, and a closed
- * decision says that its choice was applied.
- */
-function DecisionPanel({
-  card,
-  decision,
-  place,
-  open,
-}: {
-  card: ThreadMessage;
-  decision: string;
-  place: ChatPlace;
-  open: boolean;
-}) {
-  const m = useMessages();
-  const t = m.details.lane.conversation;
-  const choose = useChooseChatAction();
-  const words = useOwnWords(decision, place);
-  // The option chosen on the card, by its number among the options; 0 while none is.
-  const chosen = card.actions.findIndex((action) => action.key === card.chosen?.key) + 1;
-  const recorded: ChatFormAnswer | undefined =
-    chosen === 0 ? undefined : { item: decision, choice: chosen, text: null };
-  const [given, setGiven] = useState(recorded);
-  // A closed decision takes no answer, nor does a card that takes no other choice once one is chosen.
-  const readOnly = !open || card.actionsClosed !== null || (chosen !== 0 && !card.changeable);
-  const answer = readOnly ? recorded : given;
-  const recommended = card.actions.findIndex((action) => action.style === "primary") + 1;
-  const question = withoutOptionsList(card.body, card.actions);
-  const item: ChatFormItem = {
-    id: decision,
-    // It names the options for a screen reader, as the chat names a card's buttons; the card's text shows in its place.
-    question: m.chat.choices,
-    details: [],
-    options: card.actions.map((action, index) => optionOf(action.label, index + 1)),
-    recommend: recommended === 0 ? null : recommended,
-    allowText: !readOnly,
-  };
-  const choice = answer?.choice ?? null;
-  const text = answer === undefined || choice !== null ? "" : (answer.text ?? "").trim();
-  const sending = choose.isPending || words.sending;
-  // An option other than the one chosen on the card, or words short enough to post.
-  const ready = choice === null ? text !== "" && text.length <= DECISION_TEXT_MAX : choice !== chosen;
-  return (
-    <form
-      className="flex flex-col gap-3"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (!ready || sending) return;
-        if (choice !== null) {
-          choose.mutate({ messageId: card.id, key: card.actions[choice - 1].key, clientId: randomId() });
-        } else {
-          // The field empties once the words went, unless the owner changed the answer meanwhile.
-          words.post(text, () => setGiven((current) => (current === answer ? undefined : current)));
-        }
-      }}
-    >
-      <ItemPanel
-        item={item}
-        answer={answer}
-        readOnly={readOnly}
-        question={
-          <Suspense fallback={<span className="whitespace-pre-wrap break-words-keep">{question}</span>}>
-            <Markdown source={question} className="text-inherit" />
-          </Suspense>
-        }
-        onAnswer={(value) => setGiven(value ?? undefined)}
-      />
-      {!readOnly && (
-        <div className="flex justify-end">
-          <Button type="submit" variant="primary" label={t.answer} isLoading={sending} isDisabled={!ready} />
-        </div>
-      )}
-      <OwnWordsNote text={text} error={words.error} />
-      {choose.isError && (
-        <p role="alert" className="text-xs break-words-keep text-destructive">
-          {m.chat.chooseFailed(choose.error.message)}
-        </p>
-      )}
-      {card.actionsClosed !== null && (
-        <p className="flex items-center gap-1 text-xs text-muted-foreground">
-          <Lock aria-hidden className="size-3 shrink-0" />
-          {m.chat.choiceApplied}
-        </p>
-      )}
-    </form>
-  );
-}
-
-/**
  * Under a lane's request card the thread still waits on, a field for the owner's answer to request `request` (`d17`)
  * in their own words, and a button that posts it to the task's thread (`place`, `useOwnWords`). Nothing is posted while
  * the text is empty or too long, which it says, or while a post is under way. The field empties once the answer is
@@ -1555,70 +1258,51 @@ function RequestAnswer({ request, place }: { request: string; place: ChatPlace }
   );
 }
 
-/** Why the last send did not go: the lane shows a question prompt, the owner holds its terminal, or what failed. */
+/** Why a sent text did not go: the lane shows a question prompt, the owner holds its terminal, or what failed. */
 type Refusal = { readonly code: "asking" | "takeover" } | { readonly code: "failed"; readonly reason: string };
 
 /**
- * The composer under lane `laneKey`'s conversation sends only to the open lane (`sendLaneMessage`).
+ * The composer under lane `laneKey`'s conversation sends only to the open lane.
  * Enter or Send sends it and Shift+Enter starts a new line, though on a touch keyboard, as in the chat, Enter starts a
  * new line and only Send sends. Its text is `draft`, which its caller keeps. Nothing is sent while the text is empty,
- * while it is longer than a lane takes (LANE_SEND_TEXT_MAX, which it says), while a send is under way,
- * or while the server is unreachable. A text the lane took leaves the input for the conversation (`onSent`); one
- * refused or that did not go stays in the input, with why under it.
+ * while it is longer than a lane takes (LANE_SEND_TEXT_MAX, which it says), or while the server is unreachable. A sent
+ * text leaves the input for the conversation at once (`onSend`), which delivers it to the lane and says there what
+ * became of it, so the next one can be typed and sent meanwhile.
  * An `@` opens a menu just above the input box that completes the path of a file or folder in the lane's working
  * folder (`laneDirTrigger`); while it lists any, Enter or Tab picks the one highlighted.
  * While the lane waits on a question or approval prompt that the status lists (`question`), a card that answers it
  * takes the composer's place (`QuestionCard`). While it waits on one the status does not list (`asking` from an older
- * supervisor, or a send refused for one until the lane lists the prompt answered), a hint to answer it in the Terminal
+ * supervisor, or a send refused for one until the lane lists the prompt answered, `refusedAsking`), a hint to answer it
+ * in the Terminal
  * tab, with a button that opens the tab (`onShowTerminal`), takes that place instead. While the owner holds the lane's
  * terminal (`takeover`), a note says the lane takes no messages.
  */
 function Composer({
   laneKey,
   lane,
-  onSent,
+  refusedAsking,
+  onSend,
 }: {
   laneKey: string;
   lane: OpenLane;
-  onSent: (sent: Pick<Sent, "text" | "unconfirmed">) => void;
+  refusedAsking: boolean;
+  onSend: (text: string) => void;
 }) {
   const m = useMessages();
   const t = m.details.lane.conversation;
   const reach = useSyncExternalStore(subscribeReachability, reachability);
-  const [sending, setSending] = useState(false);
-  const [refusal, setRefusal] = useState<Refusal | null>(null);
   // The `@` menu opens above the input box, as the chat's `#` menu does, and keeps the folders it read while it lasts.
   const box = useRef<HTMLDivElement>(null);
   useTriggerMenuAboveComposer(box);
   const triggers = useMemo(() => [laneDirTrigger(laneKey, m, box)], [laneKey, m]);
   const { asking, question, draft, onDraftChange } = lane;
-  // A prompt the lane listed and lists no more was answered: a send refused for one may go through now.
-  const [listedAsking, setListedAsking] = useState(asking);
-  if (listedAsking !== asking) {
-    setListedAsking(asking);
-    if (!asking && refusal?.code === "asking") setRefusal(null);
-  }
   const text = draft.trim();
   const tooLong = text.length > LANE_SEND_TEXT_MAX;
-  const ready = text !== "" && !tooLong && !sending && reach !== "unreachable" && reach !== "retrying";
-  const send = async () => {
+  const ready = text !== "" && !tooLong && reach !== "unreachable" && reach !== "retrying";
+  const send = () => {
     if (!ready) return;
-    setSending(true);
-    setRefusal(null);
-    let refused: Refusal | null = null;
-    try {
-      const reply = await sendLaneMessage(laneKey, text);
-      if (reply.ok) onSent({ text, unconfirmed: reply.delivery === "unconfirmed" });
-      else
-        refused =
-          reply.code === "asking" || reply.code === "takeover" ? { code: reply.code } : { code: "failed", reason: reply.error };
-    } catch (error) {
-      refused = { code: "failed", reason: errorMessage(error instanceof Error ? error : new Error(String(error)), m) };
-    }
-    setSending(false);
-    setRefusal(refused);
-    // Enter empties the input as it sends: a text that did not go goes back in it.
-    onDraftChange(refused === null ? "" : text);
+    onSend(text);
+    onDraftChange("");
   };
 
   if (question !== undefined) {
@@ -1627,7 +1311,7 @@ function Composer({
       <QuestionCard key={question.key} laneKey={laneKey} question={question} onShowTerminal={lane.onShowTerminal} />
     );
   }
-  if (asking || refusal?.code === "asking") {
+  if (asking || refusedAsking) {
     return (
       <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-t px-3 py-2">
         <p role="status" className={cn("min-w-0 flex-1 basis-48 text-xs break-words-keep", toneText.attention)}>
@@ -1644,7 +1328,6 @@ function Composer({
       </div>
     );
   }
-  const problem = refusal === null ? null : refusal.code === "failed" ? t.sendFailed(refusal.reason) : t.sendTakeover;
   return (
     <div className="shrink-0 border-t p-2">
       <div
@@ -1655,17 +1338,17 @@ function Composer({
           label={t.message(laneKey)}
           placeholder={t.placeholder}
           triggers={triggers}
-          // On a phone the input is a touch target of at least 44px: its lines are padded, and its placeholder moved
-          // down as far, so that one line sits at the button's middle whatever the phone's font size makes it. Hangul
-          // keeps whole words, as in the chat.
-          className="min-w-0 flex-1 self-center max-md:[&>[contenteditable]]:py-3 max-md:[&>[aria-hidden]]:top-3 break-words-keep [&>[contenteditable]]:[word-break:keep-all] [&>[contenteditable]]:[overflow-wrap:anywhere]"
+          // The composer is as tall on a phone as on a desktop. A phone's font size scales the input's text and line
+          // height but not Astryx's fixed 22px minimum height, which would leave one line at the top of the input,
+          // above the button's middle: there the input is as tall as its lines instead, so `self-center` centers it,
+          // as in the chat. Hangul keeps whole words, as in the chat.
+          className="min-w-0 flex-1 self-center max-md:min-h-0 max-md:[&>[contenteditable]]:min-h-lh break-words-keep [&>[contenteditable]]:[word-break:keep-all] [&>[contenteditable]]:[overflow-wrap:anywhere]"
           maxRows={6}
           // The lane gets the text as typed: a long paste stays text rather than becoming a token.
           pasteAsToken={false}
-          isDisabled={sending}
           value={draft}
           onChange={onDraftChange}
-          onSubmit={() => void send()}
+          onSubmit={send}
           enterKeyHint={hasTouchKeyboard() ? "enter" : "send"}
           onKeyDown={(event) => {
             if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
@@ -1682,22 +1365,17 @@ function Composer({
         <IconButton
           variant="primary"
           size="sm"
-          className="shrink-0 max-md:min-h-11 max-md:min-w-11"
+          className="shrink-0"
           label={t.send}
           icon={<SendHorizontal />}
           changesData
-          isLoading={sending}
           isDisabled={text === "" || tooLong}
-          onClick={() => void send()}
+          onClick={send}
         />
       </div>
       {tooLong ? (
         <p role="status" className="px-1 pt-1 text-xs break-words-keep text-destructive">
           {t.tooLong(text.length, LANE_SEND_TEXT_MAX)}
-        </p>
-      ) : problem !== null ? (
-        <p role="alert" className="px-1 pt-1 text-xs break-words-keep text-destructive">
-          {problem}
         </p>
       ) : (
         lane.takeover && (
@@ -1725,6 +1403,8 @@ type OpenLane = {
   takeover: boolean;
   draft: string;
   onDraftChange: (draft: string) => void;
+  /** The texts sent from the composer, kept with `draft` (`useLaneSends`); the conversation keeps its own without. */
+  sends?: LaneSends;
   onShowTerminal: () => void;
 };
 
@@ -1741,9 +1421,6 @@ type OpenLane = {
  * (`thinking`), a line after the entries counts how long it has thought so far (`ThinkingLine`). While the session
  * works and nothing else on screen says so (no call runs, no message is being written, its agent is not said to think,
  * and no prompt waits on the owner), a line after the entries says that it works, as the terminal does.
- * Consecutive calls of one tool show as one row that names the tool and counts the calls, folded at first; unfolded,
- * it shows each call and how long its agent thought between them, and folded, still the calls that failed or run
- * (`ToolGroup`).
  * Over the entries, the status line of the lane's session shows its working folder, model, context, cost, monitors,
  * background work and goal as a runner that watches the session live reads them from omo (`LaneSessionStatusLine`),
  * renewed with every read, never on a closed lane's conversation.
@@ -1779,10 +1456,11 @@ type OpenLane = {
  * agent's does, under a line that names it a decision or a request, with its choices quiet until one is chosen; a
  * form shows its content inline, and Dori's decision card the decision dialog's question (`DecisionPanel`); a choice
  * shows as one muted line, as a tool call does, and another answer in the muted bubble of the owner's messages.
- * Cards take answers in place, a decision one in the owner's own words too while it takes answers in the open lane;
- * a closed lane's decisions show their options read only. While the lane is open, a request the thread waits on takes
- * the owner's words under its card (`RequestAnswer`). Reports, follow-ups and links to messages open in `TaskThread`
- * instead.
+ * Cards take answers in place, a decision one in the owner's own words too while it takes answers: while the lane is
+ * open or, in a closed lane, while its task's thread is still open (a follow-up card Dori opens after the done claim
+ * waits there for the owner). A closed lane's decisions otherwise show their options read only. While the lane is
+ * open, a request the thread waits on takes the owner's words under its card (`RequestAnswer`). A task number in a
+ * card's text opens that task (`ShowTask`), as in the chat.
  */
 export function LaneConversation(props: { laneKey: string; thread?: ChatThread } & (OpenLane | { closed: true })) {
   const { laneKey, thread } = props;
@@ -1792,10 +1470,11 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
   const working = lane !== null && lane.working;
   const opening = lane !== null && lane.opening === true;
   const asking = lane !== null && lane.asking;
-  const { locale, m } = useI18n();
+  const { m } = useI18n();
   const t = m.details.lane.conversation;
   const visible = useSyncExternalStore(subscribeVisibility, pageVisible);
   const queryClient = useQueryClient();
+  const showTask = useContext(ShowTask);
   const read = useQuery({
     // Apart from the open lane's, whose reads follow its version.
     queryKey: closed ? ["lane-conversation", laneKey, "closed"] : ["lane-conversation", laneKey],
@@ -1859,11 +1538,36 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
   const { entries } = shown;
   // Whether the session holds entries before those shown: as a window or page says, or by the offset of them it gives.
   const hasEarlier = shown.more || shown.older !== undefined;
-  const [sent, setSent] = useState<readonly Sent[]>([]);
-  const arrived = (message: Sent) =>
-    entries.some((entry) => !message.seen.has(entry.id) && isCopyOf(entry, message.text));
-  if (sent.some(arrived)) setSent(sent.filter((message) => !arrived(message)));
-  const sentKeys = useRef(0);
+  // The texts sent from here: kept by whoever keeps the draft, or here when no one does.
+  const ownSends = useLaneSends(laneKey);
+  const sends = lane?.sends ?? ownSends;
+  // Each copy the lane shows replaces one sent text, the earliest it can be a copy of, so that two sends of the same
+  // text wait for a copy each. A text replaced no longer shows, and leaves the texts sent once this has rendered.
+  const copies = new Map<number, string>();
+  for (const message of sends.sent) {
+    const taken = [...copies.values()];
+    const copy = entries.find(
+      (entry) => !message.seen.has(entry.id) && !taken.includes(entry.id) && isCopyOf(entry, message.text),
+    );
+    if (copy !== undefined) copies.set(message.key, copy.id);
+  }
+  const sent = sends.sent.filter((message) => !copies.has(message.key));
+  const { replace } = sends;
+  useEffect(() => {
+    if (copies.size > 0) replace(copies);
+  });
+  // A send the lane refused for a question prompt the status does not list asks for the answer in the terminal in the
+  // composer's place (`Composer`) until the text is sent again, or until a prompt the lane listed is listed no more:
+  // answered, it may let a send through.
+  const [answered, setAnswered] = useState<ReadonlySet<number>>(new Set());
+  const refusedForAsking = (message: Sent) =>
+    typeof message.delivery === "object" && message.delivery.code === "asking" && !answered.has(message.key);
+  const refusedAsking = sent.some(refusedForAsking);
+  const [listedAsking, setListedAsking] = useState(asking);
+  if (listedAsking !== asking) {
+    setListedAsking(asking);
+    if (!asking) setAnswered(new Set([...answered, ...sent.filter(refusedForAsking).map((message) => message.key)]));
+  }
   // The session works as the runner last read it, or, when the runner did not say, as the lane does; a closed lane's
   // works no more, whatever omo last recorded of it.
   const works = !closed && (latest === null || latest.state === null ? working : latest.state === "running");
@@ -1884,38 +1588,29 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
   const refusal = read.data?.ok === false ? read.data : null;
   // The newest read decides: a failure after a refusal, or a refusal after a failure, replaces it.
   const unsupported = !read.isError && refusal?.code === "unsupported";
+  const slow = !read.isError && refusal?.code === "slow";
   const problem = read.isError
     ? t.failed(errorMessage(read.error, m))
     : refusal === null
       ? null
       : unsupported
         ? t.unsupported
-        : t.failed(refusal.error);
+        : slow
+          ? t.slow
+          : t.failed(refusal.error);
   // What a conversation with nothing in it says: a closed lane's gets no more; an open lane's says what the lane does,
   // as far as its status is known.
   const empty = closed ? t.emptyClosed : opening ? t.emptyOpening : working ? t.emptyWorking : t.empty;
 
   // Only the full thread marks reports read and suppresses notifications for them. The place stays the same while the
-  // thread does, and with it the decision cards' content (`decisionContent`), which the cards' memo compares.
+  // thread does, which the cards' memo compares.
   const threadId = thread?.id;
   const place = useMemo<ChatPlace | null>(() => (threadId === undefined ? null : { thread: threadId }), [threadId]);
   const chat = useChat(place);
-  // A decision card shows as the decision dialog's question, which takes the owner's answer while the lane is open.
-  const decisionContent = useCallback(
-    (card: ThreadMessage) => {
-      const decision = decisionOf(card);
-      return decision === null || place === null ? null : (
-        <DecisionPanel card={card} decision={decision} place={place} open={!closed} />
-      );
-    },
-    [place, closed],
-  );
+  // A card takes the owner's answer while the lane is open or its task's thread still takes messages.
+  const answerable = !closed || thread?.status === "open";
   const messages = useMemo(() => (chat.data === undefined ? [] : interactions(chatMessages(chat.data))), [chat.data]);
   const items = useMemo(() => interleave(entries, messages), [entries, messages]);
-  const rows = useMemo(() => groupCalls(items), [items]);
-  // A new object each render would renew the i18n context, and every message under it would render again.
-  const i18nOverrides = useMemo(() => ({ [locale]: m.chat.astryx }), [locale, m]);
-
   // A window with no entries of its own but earlier ones shows them loading, or why they cannot load here.
   const listed =
     hasEarlier || items.length > 0 || sent.length > 0 || live !== undefined || thinking !== undefined ||
@@ -1998,7 +1693,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
       }));
       // Older than any text sent from here, the page holds no copy of one (`isCopyOf`).
       const ids = page.entries.map((entry) => entry.id);
-      setSent((current) => current.map((message) => ({ ...message, seen: new Set([...message.seen, ...ids]) })));
+      sends.see(ids);
       setEarlier(null);
     } catch (error) {
       setEarlier({ error: error instanceof Error ? error : new Error(String(error)) });
@@ -2039,28 +1734,25 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
     observer.observe(start);
     return () => observer.disconnect();
   }, [pageable, shown.older, listed]);
-  const showSent = (message: Pick<Sent, "text" | "unconfirmed">) => {
-    // It follows to the text the owner sent, as the chat does, and reads the lane's copy of it at once.
+  // A text the owner sent shows as theirs at once, and the view follows to it, as the chat's does.
+  const send = (text: string) => {
     atEnd.current = true;
-    const key = ++sentKeys.current;
-    setSent((current) => [...current, { ...message, key, seen: new Set(entries.map((entry) => entry.id)) }]);
-    void refetch();
+    sends.send(
+      text,
+      entries.map((entry) => entry.id),
+    );
   };
 
   // A closed lane's conversation only looks back: that it could not be read is no alarm.
-  const alarming = !closed && problem !== null && !unsupported;
+  const alarming = !closed && problem !== null && !unsupported && !slow;
   // One row of the list: a thread's card with the owner's answers to it, drawn in the lane's tone (`inLane`), an entry
-  // of the lane's session, or a run of calls of one tool, keyed by its first call so that it stays folded or unfolded
-  // as further calls join it.
-  const renderRow = (row: Row) => {
-    if (row.kind === "group") {
-      return <ToolGroup key={row.members[0].entry.id} members={row.members} awaited={awaited} />;
-    }
+  // of the lane's session.
+  const renderRow = (row: Item) => {
     if (row.kind === "message") {
       const { card, answers } = row.interaction;
       const request = requestOf(card);
       // A request card takes words while the lane is open and the thread waits on that request; a decision card takes
-      // its answers itself (`decisionContent`).
+      // its answers itself (`DecisionPanel`), while the lane is open or, in a closed lane, its task's thread still is.
       const waiting = lane !== null && request !== null && awaitsRequest(thread, request) ? request : null;
       // The field follows the card's answers, so that it never comes between a question and its answer.
       return (
@@ -2072,7 +1764,9 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
               agent={null}
               highlighted={false}
               inLane
-              cardContent={decisionContent}
+              place={place}
+              open={answerable}
+              onShowTask={showTask ?? undefined}
             />
           ))}
           {waiting !== null && place !== null && <RequestAnswer request={waiting} place={place} />}
@@ -2150,7 +1844,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
                   // A closed lane's conversation only looks back: that a page of it could not be read is no alarm.
                   <div role={closed ? "status" : "alert"} className="flex flex-wrap items-center justify-center gap-2">
                     <p className={cn("text-center text-xs break-words-keep", closed ? "text-muted-foreground" : "text-destructive")}>
-                      {t.loadEarlierFailed(errorMessage(earlier.error, m))}
+                      {breakAtHyphens(t.loadEarlierFailed(errorMessage(earlier.error, m)))}
                     </p>
                     <Button
                       size="sm"
@@ -2164,11 +1858,16 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
               </div>
             )}
             {/* The thread's messages take the chat's words for the parts Astryx draws, as in the chat. */}
-            <InternationalizationProvider locale={locale} overrides={i18nOverrides}>
+            <AstryxI18n overrides={m.chat.astryx}>
               <ChatMessageList density="compact">
-                {rows.map(renderRow)}
+                {items.map(renderRow)}
                 {sent.map((message) => (
-                  <SentMessage key={message.key} text={message.text} unconfirmed={message.unconfirmed} />
+                  <SentMessage
+                    key={message.key}
+                    text={message.text}
+                    delivery={message.delivery}
+                    onRetry={() => sends.retry(message.key)}
+                  />
                 ))}
                 {/* Its thinking shows where its thought will, before the message it writes, from its start on. */}
                 {thinking !== undefined ? (
@@ -2179,7 +1878,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
                 {live !== undefined && <LiveMessage text={live} />}
                 {quiet && <WorkingLine />}
               </ChatMessageList>
-            </InternationalizationProvider>
+            </AstryxI18n>
           </div>
         ) : (
           <div className="m-auto flex max-w-64 flex-col items-center gap-2">
@@ -2187,12 +1886,13 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
               role={alarming ? "alert" : "status"}
               className={cn("text-center text-sm break-words-keep", alarming ? "text-destructive" : "text-muted-foreground")}
             >
-              {problem ?? (latest === null || (place !== null && chat.isPending) ? t.loading : empty)}
+              {breakAtHyphens(problem ?? (latest === null || (place !== null && chat.isPending) ? t.loading : empty))}
             </p>
-            {closed && problem !== null && (
+            {(closed || slow) && problem !== null && (
               <Button
                 size="sm"
                 variant="secondary"
+                className="max-md:min-h-11"
                 label={m.common.retry}
                 isLoading={read.isFetching}
                 onClick={() => void refetch()}
@@ -2207,7 +1907,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
           role={alarming ? "alert" : "status"}
           className={cn("shrink-0 border-t px-3 py-1.5 text-xs break-words-keep", alarming ? "text-destructive" : "text-muted-foreground")}
         >
-          {problem}
+          {breakAtHyphens(problem)}
         </p>
       )}
       {chat.isError && (
@@ -2217,7 +1917,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
           onRetry={() => void (chat.isFetchNextPageError ? loadEarlier() : chat.refetch())}
         />
       )}
-      {lane !== null && <Composer laneKey={laneKey} lane={lane} onSent={showSent} />}
+      {lane !== null && <Composer laneKey={laneKey} lane={lane} refusedAsking={refusedAsking} onSend={send} />}
     </div>
   );
 }

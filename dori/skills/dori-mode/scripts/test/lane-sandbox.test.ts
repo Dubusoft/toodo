@@ -1,5 +1,5 @@
-import { afterEach, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { afterAll, afterEach, expect, test } from "bun:test";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 
@@ -14,18 +14,42 @@ const tempDir = (): string => {
   return d;
 };
 
-/** Runs the shipped template with a recording `bwrap` first on PATH and returns the argv it would have run bwrap with. */
+/**
+ * The Linux template installed as a wrapper in a directory of its own: the wrapper writes its Landlock guard file
+ * beside its resolved path, which must land in neither the repository nor a test's fixture.
+ */
+const wrapperDir = realpathSync(mkdtempSync(join(tmpdir(), "lane-sandbox-wrapper-")));
+const LINUX_WRAPPER = join(wrapperDir, "lane-sandbox");
+const GUARD_FILE = join(wrapperDir, "lane-landlock.ts");
+copyFileSync(LANE_SANDBOX_TEMPLATE, LINUX_WRAPPER);
+afterAll(() => rmSync(wrapperDir, { recursive: true, force: true }));
+
+const guardWarning = "lane-sandbox: warning: deletion guard is off (requires Bun and Landlock ABI 2 or later)\n";
+
+/**
+ * Control the host probe independently of the kernel running these mount tests. The fake answers only the probe the
+ * lane's own command line uses, `bun <guard file> --probe` from /, and only when that file holds the guard, so a probe
+ * that drifts from the lane's command line fails.
+ */
+const fakeBun = (bin: string, available: boolean) => {
+  const probe = `[ "$#" = 2 ] && [ "$1" = "${GUARD_FILE}" ] && [ "$2" = --probe ] && [ "$PWD" = / ] || exit 2\n`
+    + `while IFS= read -r line; do case "$line" in *landlock_restrict_self*) exit ${available ? 0 : 1} ;; esac; done < "$1"\n`;
+  writeFileSync(join(bin, "bun"), `#!/bin/sh\n${probe}exit 2\n`, { mode: 0o755 });
+};
+
+/** Record the original mount-only argv with a recording bwrap and no Landlock, even on a recent Linux host. */
 const sandboxArgv = async (home: string, env: Record<string, string>, work = join(home, "work"), err = ""): Promise<string[]> => {
   const bin = join(home, "fake-bin");
   // Outside $HOME (--explain would list it) and outside the repo, in a dir of its own.
   const out = join(mkdtempSync(join(tmpdir(), "bwrap-argv-")), "argv");
   dirs.push(dirname(out));
   mkdirSync(bin, { recursive: true });
+  fakeBun(bin, false);
   writeFileSync(join(bin, "bwrap"), `#!/bin/sh\nprintf '%s\\n' "$@" > "${out}"\n`);
   chmodSync(join(bin, "bwrap"), 0o755);
   mkdirSync(work, { recursive: true });
-  const child = Bun.spawn(["bash", LANE_SANDBOX_TEMPLATE, "true"], { cwd: work, env: { PATH: `${bin}:${process.env.PATH ?? ""}`, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
-  expect({ code: await child.exited, err: await new Response(child.stderr).text() }).toEqual({ code: 0, err });
+  const child = Bun.spawn(["bash", LINUX_WRAPPER, "true"], { cwd: work, env: { PATH: `${bin}:${process.env.PATH ?? ""}`, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
+  expect({ code: await child.exited, err: await new Response(child.stderr).text() }).toEqual({ code: 0, err: err + guardWarning });
   return readFileSync(out, "utf8").split("\n");
 };
 
@@ -103,12 +127,13 @@ test("the install wrapper's optional input binds the missing input and output di
   // Like real bwrap, refuse a strict bind (--bind, --ro-bind) whose source is missing; the -try forms skip it.
   const bin = fakeBwrap(home, `printf '%s\\n' "$@" > "${argvFile}"; while [ "$#" -gt 0 ]; do case "$1" in --bind | --ro-bind) [ -e "$2" ] || exit 9 ;; esac; shift; done`);
   const run = async (input: string) => {
-    const child = Bun.spawn(["bash", LANE_SANDBOX_TEMPLATE, "true"], {
+    const child = Bun.spawn(["bash", LINUX_WRAPPER, "true"], {
       cwd: work, env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, DORI_LANE_KEY: "lane-a", LANE_SANDBOX_INPUT: input }, stdin: "ignore", stdout: "pipe", stderr: "pipe",
     });
     return { code: await child.exited, err: await new Response(child.stderr).text() };
   };
-  expect(await run("optional")).toEqual({ code: 0, err: "" });
+  fakeBun(bin, false);
+  expect(await run("optional")).toEqual({ code: 0, err: guardWarning });
   const argv = readFileSync(argvFile, "utf8").split("\n");
   expect(argv.flatMap((a, i) => (a.startsWith("--") && argv[i + 1]?.endsWith("/briefs/lane-a.files") && argv[i + 2] === argv[i + 1] ? [a] : []))).toEqual(["--ro-bind-try"]);
   expect(argv.flatMap((a, i) => (a.startsWith("--") && argv[i + 1]?.endsWith("/briefs/lane-a.out") && argv[i + 2] === argv[i + 1] ? [a] : []))).toEqual(["--bind-try"]);
@@ -161,13 +186,21 @@ test("herdr-core's (hc) runtime and state dirs and each socket HC_SOCKET or its 
     expect(argv.findIndex((a, i) => a === "--ro-bind" && argv[i + 1] === join(config, "herdr-core"))).toBeGreaterThan(argv.findIndex((a, i) => a === "--bind" && argv[i + 1] === config));
     for (const v of ["HC_SOCKET", "HC_SESSION", "HC_TERMINAL_SOCKET", "HC_TERMINAL_ID", "HC_SCOPE"]) expect(argv.findIndex((a, i) => a === "--unsetenv" && argv[i + 1] === v)).toBeGreaterThan(-1);
 
-    const child = Bun.spawn(["bash", LANE_SANDBOX_TEMPLATE, "--explain"], { cwd: join(home, "work"), env: { PATH: process.env.PATH ?? "", HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
+    const child = Bun.spawn(["bash", LINUX_WRAPPER, "--explain"], { cwd: join(home, "work"), env: { PATH: process.env.PATH ?? "", HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
     const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
     expect({ code, err }).toEqual({ code: 0, err: "" });
     for (const p of [state, join(run, "herdr-core"), ...named]) expect(explainRows(out)).toContain(`hide ${p}`);
   } finally {
     for (const s of servers) s.stop(true);
   }
+});
+
+test("in App mode (DORI_GITHUB_APP=1) every GitHub token variable is unset for an ordinary lane; outside it none is", async () => {
+  const home = join(tempDir(), "home");
+  const names = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"];
+  const unset = (argv: string[]): string[] => argv.flatMap((a, i) => (a === "--unsetenv" && names.includes(argv[i + 1] ?? "") ? [argv[i + 1] as string] : []));
+  expect(unset(await sandboxArgv(home, { DORI_LANE_KEY: "lane-a", DORI_GITHUB_APP: "1", GH_TOKEN: "inherited" }))).toEqual(names);
+  expect(unset(await sandboxArgv(home, { DORI_LANE_KEY: "lane-a", GH_TOKEN: "inherited" }))).toEqual([]);
 });
 
 test("~/.config is no longer a hidden tree: it is bound read-write, an ssh agent socket in it stays reachable, and what the host runs stays read-only", async () => {
@@ -344,7 +377,7 @@ test("a glob in the hide list or the shared credential list hides each existing 
   for (const p of [keys, root, home, join(keys, "c.txt"), join(keys, "sub", "d.pem"), join(research, "ap-1-1", "report.md")]) expect({ p, hidden: hides.includes(p) }).toEqual({ p, hidden: false });
   expect(argv.some((a) => a.includes("*"))).toBe(false);
 
-  const child = Bun.spawn(["bash", LANE_SANDBOX_TEMPLATE, "--explain"], { cwd: join(home, "work"), env: { PATH: `${join(home, "fake-bin")}:${process.env.PATH ?? ""}`, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn(["bash", LINUX_WRAPPER, "--explain"], { cwd: join(home, "work"), env: { PATH: `${join(home, "fake-bin")}:${process.env.PATH ?? ""}`, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
   const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   expect({ code, err }).toEqual({ code: 0, err: "" });
   for (const p of [join(keys, "a.pem"), join(keys, ".b.pem"), join(research, "secret-x"), join(home, ".zsh_history"), join(home, ".node_repl_history")]) expect(explainRows(out)).toContain(`hide ${p}`);
@@ -413,16 +446,31 @@ test("refreshLaneSandbox replaces an outdated install, keeps the old copy, and l
   mkdirSync(join(home, ".local", "bin"), { recursive: true });
   writeFileSync(installed, "#!/bin/sh\nold sandbox\n");
   expect(refreshLaneSandbox(home)).toStartWith(`LANE_SANDBOX_UPDATED ${installed}`);
-  expect(readFileSync(installed)).toEqual(readFileSync(LANE_SANDBOX_TEMPLATE));
+  const native = process.platform === "darwin" ? LANE_SANDBOX_MACOS_TEMPLATE : LANE_SANDBOX_TEMPLATE;
+  expect(readFileSync(installed)).toEqual(readFileSync(native));
   expect(statSync(installed).mode & 0o777).toBe(0o755);
   expect(readFileSync(`${installed}.bak`, "utf8")).toBe("#!/bin/sh\nold sandbox\n");
 
   expect(refreshLaneSandbox(home)).toBeUndefined();
+  if (process.platform === "darwin") {
+    expect(refreshLaneSandbox(home, undefined, "linux")).toStartWith(`LANE_SANDBOX_UPDATED ${installed}`);
+    expect(readFileSync(installed)).toEqual(readFileSync(LANE_SANDBOX_TEMPLATE));
+    expect(readFileSync(`${installed}.bak`)).toEqual(readFileSync(native));
+    expect(refreshLaneSandbox(home, undefined, "linux")).toBeUndefined();
+  }
 });
 
-/** Runs `lane-sandbox --check` with PATH limited to `bin` (plus the dirs bash needs) and DORI_LANE_KEY unset, like the lead. */
+/**
+ * Runs `lane-sandbox --check` with PATH limited to `bin` plus the tools the wrapper writes its guard file with, and
+ * DORI_LANE_KEY unset, like the lead.
+ */
 const check = async (bin: string) => {
-  const child = Bun.spawn([Bun.which("bash") ?? "bash", LANE_SANDBOX_TEMPLATE, "--check"], { env: { PATH: bin, HOME: bin }, stdout: "pipe", stderr: "pipe" });
+  const tools = join(dirname(bin), "tools");
+  mkdirSync(tools, { recursive: true });
+  for (const tool of ["readlink", "mv", "rm"]) {
+    if (!existsSync(join(tools, tool))) symlinkSync(Bun.which(tool) ?? `/bin/${tool}`, join(tools, tool));
+  }
+  const child = Bun.spawn([Bun.which("bash") ?? "bash", LINUX_WRAPPER, "--check"], { env: { PATH: `${bin}:${tools}`, HOME: bin }, stdout: "pipe", stderr: "pipe" });
   return { code: await child.exited, out: await new Response(child.stdout).text(), err: await new Response(child.stderr).text() };
 };
 const fakeBwrap = (dir: string, body: string): string => {
@@ -444,13 +492,15 @@ test("--check exits 3 with one stderr line when bwrap is not on PATH", async () 
 test("--check exits 0 when bwrap --ro-bind / / true succeeds, even without DORI_LANE_KEY", async () => {
   const dir = tempDir();
   const bin = fakeBwrap(dir, `[ "$*" = "--ro-bind / / true" ] || exit 9`);
-  expect(await check(bin)).toEqual({ code: 0, out: "DORI_LANE_FILES=1\n", err: "" });
+  expect(await check(bin)).toEqual({ code: 0, out: "DORI_LANE_FILES=1\nDORI_LANE_DELETE_GUARD=0\n", err: "" });
+  fakeBun(bin, true);
+  expect(await check(bin)).toEqual({ code: 0, out: "DORI_LANE_FILES=1\nDORI_LANE_DELETE_GUARD=1\n", err: "" });
 });
 
 test("without DORI_LANE_KEY a command is refused, never run unsandboxed", async () => {
   const dir = tempDir();
   const bin = fakeBwrap(dir, "exit 99");
-  const child = Bun.spawn([Bun.which("bash") ?? "bash", LANE_SANDBOX_TEMPLATE, "echo", "plain"], { cwd: dir, env: { PATH: `${bin}:${process.env.PATH ?? ""}`, HOME: dir }, stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn([Bun.which("bash") ?? "bash", LINUX_WRAPPER, "echo", "plain"], { cwd: dir, env: { PATH: `${bin}:${process.env.PATH ?? ""}`, HOME: dir }, stdout: "pipe", stderr: "pipe" });
   const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   expect({ code, out, err }).toEqual({ code: 2, out: "", err: "lane-sandbox: DORI_LANE_KEY is not set; refusing to run echo unsandboxed (set DORI_LANE_KEY=<key>, or use --explain or --check)\n" });
 });
@@ -519,10 +569,14 @@ const parseSbpl = (text: string): Sexp[] => {
 };
 
 /**
- * Whether the profile lets `op` reach `path`: the last matching rule wins. "network-outbound" is a connect to the unix
- * socket at `path` (Seatbelt checks it apart from file reads).
+ * Whether the profile lets `op` reach `path`: among the rules naming `op` itself the last match wins, and only when none
+ * matches do the wildcard rules ("file-write*", "default") decide, again last match first. That is Seatbelt's order as
+ * measured on macOS: an unconditional "(deny file-write-unlink)" refused deletes under a later
+ * "(allow file-write* ...)". "network-outbound" is a connect to the unix socket at `path` (Seatbelt checks it apart
+ * from file reads); "file-write-unlink" is deleting `path` or renaming it away, which a rule for "file-write*" covers
+ * too, as in SBPL.
  */
-const allows = (sb: Seatbelt, op: "file-read-data" | "file-write-data" | "network-outbound", path: string): boolean => {
+const allows = (sb: Seatbelt, op: "file-read-data" | "file-write-data" | "file-write-unlink" | "network-outbound", path: string): boolean => {
   const str = (x: Sexp): string => {
     if (Array.isArray(x) && x[0] === "param") return sb.params[(x[1] as { raw: string }).raw] ?? "\0unset";
     return (x as { raw: string }).raw;
@@ -535,24 +589,44 @@ const allows = (sb: Seatbelt, op: "file-read-data" | "file-write-data" | "networ
     if (kind === "subpath") return path === str(arg as Sexp) || path.startsWith(`${str(arg as Sexp)}/`);
     if (kind === "literal") return path === str(arg as Sexp);
     if (kind === "regex") return new RegExp(str(arg as Sexp)).test(path);
+    if (kind === "require-not") return !matches(arg as Sexp);
+    if (kind === "require-any") return filter.slice(1).some(matches);
     throw new Error(`unexpected filter ${String(kind)}`);
   };
-  let verdict: boolean | undefined;
+  let exact: boolean | undefined;
+  let wildcard: boolean | undefined;
   for (const rule of parseSbpl(sb.profile)) {
     if (!Array.isArray(rule) || (rule[0] !== "allow" && rule[0] !== "deny")) continue;
     const opName = rule[1] as string;
-    const hit = opName === "default" || opName === op || (opName.endsWith("*") && op.startsWith(opName.slice(0, -1)));
+    const isExact = opName === op;
+    const hit = isExact || opName === "default" || (opName.endsWith("*") && op.startsWith(opName.slice(0, -1)));
     if (!hit) continue;
     const filters = rule.slice(2);
-    if (filters.length === 0 || filters.some(matches)) verdict = rule[0] === "allow";
+    if (filters.length > 0 && !filters.some(matches)) continue;
+    if (isExact) exact = rule[0] === "allow";
+    else wildcard = rule[0] === "allow";
   }
+  const verdict = exact ?? wildcard;
   if (verdict === undefined) throw new Error("profile has no default rule");
   return verdict;
 };
 
+/**
+ * A temp dir outside /tmp and the per-user temp dirs under /var/folders, which the profile makes deletable: a fixture
+ * there would read as deletable throughout.
+ */
+const macTempDir = (): string => {
+  const base = realpathSync(process.env.TMPDIR ?? "/tmp");
+  const parent = /^(\/private)?\/(tmp|var\/folders)(\/|$)/.test(base) ? join(homedir(), ".cache") : base;
+  mkdirSync(parent, { recursive: true });
+  const d = mkdtempSync(join(parent, "dori-sandbox-"));
+  dirs.push(d);
+  return d;
+};
+
 /** A home with a runner dir, two lanes' briefs and tokens, the env file and ssh keys; a git worktree beside it. */
 const macHome = () => {
-  const root = realpathSync(tempDir());
+  const root = realpathSync(macTempDir());
   const home = join(root, "home");
   const runner = join(home, ".dori", "runner");
   mkdirSync(join(runner, "briefs"), { recursive: true });
@@ -574,7 +648,7 @@ test("macOS refuses review lanes before running a command or printing an explain
   }
 });
 
-test("macOS: a lane may write under $HOME but not what the host runs, and cannot read ~/.dori/env, ssh keys or another lane's token", async () => {
+test("macOS: a lane may write anywhere but what the host runs, delete only in its own work area, and cannot read ~/.dori/env, ssh keys or another lane's token", async () => {
   const { home, runner, wt, token } = macHome();
   mkdirSync(join(home, ".config", "gh"), { recursive: true });
   writeFileSync(join(home, ".config", "gh", "config.yml"), "aliases: {}\n");
@@ -602,10 +676,19 @@ test("macOS: a lane may write under $HOME but not what the host runs, and cannot
   expect(read(join(runner, "briefs/lane-b.files/input.bin"))).toBe(true);
   expect(write(join(runner, "briefs/lane-b.files/input.bin"))).toBe(false);
   expect(write(join(runner, "briefs/lane-b.out/report.md"))).toBe(false);
-  for (const ok of [join(wt, "src", "a.ts"), join(wt, ".git", "index"), join(lt, "x"), join(home, ".omo", "x"), join(home, ".cache", "x"), join(home, ".dori", "heavy", "x"), join(home, ".npm", "x"), "/tmp/x", "/dev/null", join(home, "probe"), join(home, "Documents", "x"), join(home, "work", "x"), "/opt/homebrew/x"]) {
+  for (const ok of [join(wt, "src", "a.ts"), join(wt, ".git", "index"), join(lt, "x"), join(home, ".omo", "x"), join(home, ".cache", "x"), join(home, ".dori", "heavy", "x"), join(home, ".npm", "x"), "/tmp/x", "/dev/null", join(home, "probe"), join(home, "Documents", "x"), join(home, "work", "x"), "/opt/homebrew/x", "/usr/local/x", "/etc/hosts"]) {
     expect({ ok, write: write(ok) }).toEqual({ ok, write: true });
   }
-  for (const no of [join(home, ".dori", "config.json"), join(home, ".dori", "env"), join(home, ".dori", "state", "x"), join(home, ".dori", "state", "runner-keys", "supervisor.key"), join(home, ".dori", "src", "x"), join(runner, "bin", "dori"), join(home, ".zshrc"), join(home, ".ssh", "authorized_keys"), join(home, "Library", "LaunchAgents", "x.plist"), join(home, "Library", "Keychains", "x"), join(home, ".local", "bin", "x"), join(home, ".bun", "bin", "x"), join(home, ".cargo", "bin", "x"), join(home, ".gitconfig"), join(home, ".config", "git", "config"), join(home, ".config", "gh", "config.yml"), join(wt, ".git", "hooks", "pre-commit"), "/etc/hosts"]) {
+  // Deletes and renames away only in the lane's own work area (the DELETABLE set), never elsewhere.
+  const unlink = (p: string) => allows(sb, "file-write-unlink", p);
+  const deletableHome = [".claude", ".codex", ".local/state/claude", ".gradle", ".android", ".swiftpm"].flatMap((d) => [join(home, d), join(home, d, "x")]);
+  for (const ok of [join(wt, "src", "a.ts"), join(wt, ".git", "index"), join(lt, "x"), join(realpathSync("/tmp"), "x"), join(home, ".omo", "x"), join(home, ".cache", "x"), join(home, ".npm", "x"), join(home, ".dori", "heavy", "x"), join(runner, "briefs", "lane-a.out", "x"), ...deletableHome]) {
+    expect({ ok, unlink: unlink(ok) }).toEqual({ ok, unlink: true });
+  }
+  for (const no of [join(home, "Documents", "x"), home, join(home, "probe"), join(home, "work", "x"), "/opt/homebrew/x", "/usr/local/x", join(wt, ".git", "hooks", "pre-commit"), join(home, ".gradle", "gradle.properties"), join(home, ".zshrc"), join(runner, "briefs", "lane-b.out", "x")]) {
+    expect({ no, unlink: unlink(no) }).toEqual({ no, unlink: false });
+  }
+  for (const no of [join(home, ".dori", "config.json"), join(home, ".dori", "env"), join(home, ".dori", "state", "x"), join(home, ".dori", "state", "runner-keys", "supervisor.key"), join(home, ".dori", "src", "x"), join(runner, "bin", "dori"), join(home, ".zshrc"), join(home, ".ssh", "authorized_keys"), join(home, "Library", "LaunchAgents", "x.plist"), join(home, "Library", "Keychains", "x"), join(home, ".local", "bin", "x"), join(home, ".bun", "bin", "x"), join(home, ".cargo", "bin", "x"), join(home, ".gitconfig"), join(home, ".config", "git", "config"), join(home, ".config", "gh", "config.yml"), join(wt, ".git", "hooks", "pre-commit"), join(home, ".aws", "credentials")]) {
     expect({ no, write: write(no) }).toEqual({ no, write: false });
   }
   for (const ok of [token, join(runner, "briefs", "lane-a.md"), join(runner, "briefs", "lane-b.md"), join(runner, "runner.json"), join(runner, "runner.log"), join(runner, "logs", "cleanup.json"), join(runner, "lanes", "lane-b", "x"), join(home, ".dori", "lane-sandbox-hide"), join(home, ".dori", "gateway-locks", "x"), join(runner, "bin", "dori"), join(runner, "sock", "lane.d", "lane"), join(home, ".dori", "config.json"), join(home, ".dori", "src", "cli.ts"), join(home, ".dori", "research", "ap-1-1", "report.md"), join(home, ".dori", "lead", "notes.md"), join(home, ".dori", "heavy", "x"), join(home, ".ssh", "id_ed25519.pub"), join(home, ".ssh", "known_hosts"), join(home, ".ssh", "config"), join(home, ".config", "herdr-core", "config.toml"), join(home, ".dori", "state", "review-inputs", "x"), "/etc/hosts", join(wt, "README.md")]) {
@@ -615,6 +698,34 @@ test("macOS: a lane may write under $HOME but not what the host runs, and cannot
     expect({ no, read: read(no) }).toEqual({ no, read: false });
   }
 }, 30_000);
+
+test("macOS: the unlink refusal names the deletable set it spares, since no later file-write* grant re-opens deletes", async () => {
+  const { home, wt, token } = macHome();
+  const sb = await seatbelt(home, wt, { DORI_LANE_KEY: "lane-a", DORI_LANE_TOKEN_FILE: token });
+  const lt = join(home, ".cache", "omo-tmp", "lane-sandbox", "lane-a");
+  // Balanced, outside strings and regexes, so sandbox-exec can parse the profile.
+  let depth = 0;
+  for (const t of sb.profile.match(/#"(?:[^"\\]|\\.)*"|"(?:[^"\\]|\\.)*"|[()]|[^\s()]+/g) ?? []) {
+    depth += t === "(" ? 1 : t === ")" ? -1 : 0;
+    expect(depth).toBeGreaterThanOrEqual(0);
+  }
+  expect(depth).toBe(0);
+  expect(sb.profile).not.toContain("(deny file-write-unlink)");
+  const refusals = parseSbpl(sb.profile).filter((r) => Array.isArray(r) && r[1] === "file-write-unlink");
+  expect(refusals.map((r) => (r as Sexp[]).slice(0, 2))).toEqual([["deny", "file-write-unlink"]]);
+  const spared = (((refusals[0] as Sexp[])[2] as Sexp[])[1] as Sexp[]).slice(1);
+  const sparedPaths = spared.flatMap((f) => (Array.isArray(f) && f[0] === "subpath" ? [sb.params[((f[1] as Sexp[])[1] as { raw: string }).raw]] : []));
+  expect(sparedPaths).toEqual(expect.arrayContaining([wt, join(home, ".omo"), join(home, ".cache"), lt]));
+  // The paths whose unlink the kernel refused under the unconditional refusal: omo's lock owners and leases, the
+  // lane's compile cache, its worktree's node_modules and npm's logs.
+  for (const ok of [join(home, ".omo", "agent", "trust.json.lock.owner"), join(home, ".omo", "engine-trust", "leases", "x"), join(lt, "node-compile-cache", "x"), join(wt, "node_modules", "x"), join(home, ".npm", "_logs", "x.log")]) {
+    expect({ ok, unlink: allows(sb, "file-write-unlink", ok) }).toEqual({ ok, unlink: true });
+  }
+  // The refusals after the grants still refuse deletes inside the set; outside it nothing re-opens them.
+  for (const no of [join(home, ".gradle", "gradle.properties"), join(wt, ".git", "hooks", "pre-commit"), join(home, ".dori", "secrets", "x"), join(home, "Documents", "x")]) {
+    expect({ no, unlink: allows(sb, "file-write-unlink", no) }).toEqual({ no, unlink: false });
+  }
+});
 
 test("macOS: a read grant never re-opens a runner secret, ~/.ssh or a credential store: their refusals come after every grant", async () => {
   const { home, runner, wt, token } = macHome();
@@ -747,22 +858,30 @@ test("macOS: ~/.dori/secrets is refused for reads, writes and socket connects wi
   }
 });
 
-test("macOS: a lane may rewrite its own login keychain and Claude Code's lock dir, but no other keychain file", async () => {
+test("macOS: a lane may rewrite and replace its own login keychain and Claude Code's lock dir, but no other file in its Keychains, and may delete no other keychain", async () => {
   const { root, home, wt } = macHome();
   const sb = await seatbelt(home, wt, { DORI_LANE_KEY: "lane-a" });
   const kc = join(home, "Library", "Keychains");
   const write = (p: string) => allows(sb, "file-write-data", p);
+  const unlink = (p: string) => allows(sb, "file-write-unlink", p);
 
-  for (const ok of [join(kc, "login.keychain-db"), join(kc, "login.keychain-db.sb-d1fd7dce-8dNHuB"), join(home, ".local", "state", "claude", "locks", "x.lock"), join(home, ".local", "state", "other")]) {
-    expect({ ok, write: write(ok) }).toEqual({ ok, write: true });
+  // securityd renames the temp copy over the original, so both may be written and renamed away.
+  for (const ok of [join(kc, "login.keychain-db"), join(kc, "login.keychain-db.sb-d1fd7dce-8dNHuB"), join(home, ".local", "state", "claude", "locks", "x.lock")]) {
+    expect({ ok, write: write(ok), unlink: unlink(ok) }).toEqual({ ok, write: true, unlink: true });
   }
-  for (const no of [join(kc, "login.keychain-db-journal"), join(kc, "login.keychain-db-wal"), join(kc, "login.keychain-db.sb-x", "y"), join(kc, "metadata.keychain-db"), join(kc, ".fl34AC2A0A"), join(kc, "78D2CB8D", "keychain-2.db"), join(root, "other", "Library", "Keychains", "login.keychain-db"), join(root, "other", "Library", "Keychains", "login.keychain-db.sb-x")]) {
-    expect({ no, write: write(no) }).toEqual({ no, write: false });
+  expect({ write: write(join(home, ".local", "state", "other")), unlink: unlink(join(home, ".local", "state", "other")) }).toEqual({ write: true, unlink: false });
+  for (const no of [join(kc, "login.keychain-db-journal"), join(kc, "login.keychain-db-wal"), join(kc, "login.keychain-db.sb-x", "y"), join(kc, "metadata.keychain-db"), join(kc, ".fl34AC2A0A"), join(kc, "78D2CB8D", "keychain-2.db")]) {
+    expect({ no, write: write(no), unlink: unlink(no) }).toEqual({ no, write: false, unlink: false });
+  }
+  // Another user's keychain is outside the profile's write refusals (the OS refuses it), but no lane deletes or
+  // replaces it.
+  for (const p of [join(root, "other", "Library", "Keychains", "login.keychain-db"), join(root, "other", "Library", "Keychains", "login.keychain-db.sb-x")]) {
+    expect({ p, unlink: unlink(p) }).toEqual({ p, unlink: false });
   }
   expect(sb.profile).not.toContain(root);
 });
 
-test("macOS: a cwd-less lane may write the worktree root and each repo's .git under the repos root, but no repo's hooks or working tree", async () => {
+test("macOS: a cwd-less lane may write and delete in the worktree root and each repo's .git under the repos root, but no repo's hooks, and may delete nothing in a repo's working tree", async () => {
   const { root, home, runner } = macHome();
   const cwd = join(runner, "lanes", "lane-a");
   mkdirSync(cwd, { recursive: true });
@@ -770,12 +889,18 @@ test("macOS: a cwd-less lane may write the worktree root and each repo's .git un
   mkdirSync(join(repos, "app", ".git"), { recursive: true });
   const sb = await seatbelt(home, cwd, { DORI_LANE_KEY: "lane-a", LANE_SANDBOX_REPOS: repos, LANE_SANDBOX_WORKTREES: worktrees });
   const write = (p: string) => allows(sb, "file-write-data", p);
+  const unlink = (p: string) => allows(sb, "file-write-unlink", p);
 
-  for (const ok of [join(worktrees, "app-lane-a", "src", "a.ts"), join(repos, "app", ".git"), join(repos, "app", ".git", "FETCH_HEAD"), join(repos, "app", ".git", "refs", "heads", "feat", "x"), join(repos, "app", ".git", "worktrees", "app-lane-a", "HEAD")]) {
-    expect({ ok, write: write(ok) }).toEqual({ ok, write: true });
+  for (const ok of [worktrees, join(worktrees, "app-lane-a", "src", "a.ts"), join(repos, "app", ".git"), join(repos, "app", ".git", "FETCH_HEAD"), join(repos, "app", ".git", "refs", "heads", "feat", "x"), join(repos, "app", ".git", "worktrees", "app-lane-a", "HEAD")]) {
+    expect({ ok, write: write(ok), unlink: unlink(ok) }).toEqual({ ok, write: true, unlink: true });
   }
-  for (const no of [join(repos, "app", "src", "a.ts"), join(repos, "app", ".git", "hooks"), join(repos, "app", ".git", "hooks", "pre-commit"), join(repos, "app", ".gitignore"), join(repos, "app", "vendor", ".git", "x"), join(repos, "probe"), join(`${repos}x`, "app", ".git", "x"), join(root, "workXrepos", "app", ".git", "x")]) {
-    expect({ no, write: write(no) }).toEqual({ no, write: false });
+  for (const no of [join(repos, "app", ".git", "hooks"), join(repos, "app", ".git", "hooks", "pre-commit")]) {
+    expect({ no, write: write(no), unlink: unlink(no) }).toEqual({ no, write: false, unlink: false });
+  }
+  // A repo's working tree and the repos root are written like any path outside the refusals, but nothing there is
+  // deleted.
+  for (const p of [join(repos, "app", "src", "a.ts"), join(repos, "app", ".gitignore"), join(repos, "app", "vendor", ".git", "x"), join(repos, "probe"), join(`${repos}x`, "app", ".git", "x"), join(root, "workXrepos", "app", ".git", "x")]) {
+    expect({ p, unlink: unlink(p) }).toEqual({ p, unlink: false });
   }
   expect(allows(sb, "file-read-data", join(home, ".dori", "env"))).toBe(false);
   expect(sb.profile).not.toContain(root);
@@ -825,11 +950,12 @@ test("Linux non-try input binding refuses a missing managed source", async () =>
   const home = tempDir(), work = join(home, "work");
   mkdirSync(work);
   const bin = fakeBwrap(home, 'while [ "$#" -gt 0 ]; do case "$1" in --ro-bind) case "$2" in *.files) [ -d "$2" ] || exit 9 ;; esac ;; esac; shift; done');
-  const child = Bun.spawn(["bash", LANE_SANDBOX_TEMPLATE, "true"], {
+  fakeBun(bin, false);
+  const child = Bun.spawn(["bash", LINUX_WRAPPER, "true"], {
     cwd: work, env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, DORI_LANE_KEY: "lane-a" }, stdin: "ignore", stdout: "pipe", stderr: "pipe",
   });
   expect(await child.exited).toBe(9);
-  expect(await new Response(child.stderr).text()).toBe("");
+  expect(await new Response(child.stderr).text()).toBe(guardWarning);
 });
 
 test("macOS: every path reaches the profile resolved (as /var does to /private/var), and only as a -D parameter", async () => {
@@ -840,11 +966,8 @@ test("macOS: every path reaches the profile resolved (as /var does to /private/v
   const extra = join(root, "extra");
   const sb = await seatbelt(join(root, "home-link"), join(root, "wt-link"), { DORI_LANE_KEY: "lane-a", LANE_SANDBOX_RW: `${join(root, "home-link", "rw")}:${extra}`, LANE_SANDBOX_VERIFY: join(root, "verify") });
 
-  expect(allows(sb, "file-write-data", join(wt, "a"))).toBe(true);
-  expect(allows(sb, "file-write-data", join(home, "rw", "a"))).toBe(true);
-  expect(allows(sb, "file-write-data", join(extra, "a"))).toBe(true);
-  expect(allows(sb, "file-write-data", join(root, "verify", "a"))).toBe(false);
-  expect(allows(sb, "file-write-data", join(root, "a"))).toBe(false);
+  for (const ok of [join(wt, "a"), join(home, "rw", "a"), join(extra, "a")]) expect({ ok, unlink: allows(sb, "file-write-unlink", ok) }).toEqual({ ok, unlink: true });
+  for (const no of [join(root, "verify", "a"), join(root, "a")]) expect({ no, unlink: allows(sb, "file-write-unlink", no) }).toEqual({ no, unlink: false });
   expect(allows(sb, "file-read-data", join(home, ".dori", "env"))).toBe(false);
   expect(Object.values(sb.params).filter((p) => p.includes("-link"))).toEqual([]);
   // No host path is written into the profile text itself.
@@ -857,6 +980,7 @@ test("macOS: a cwd as broad as $HOME gets no write grant of its own, so what the
   expect(sb.err).toBe(`lane-sandbox: warning: cwd ${home} is too broad; not making it writable\n`);
   expect(Object.entries(sb.params).filter(([k, v]) => /^W\d+$/.test(k) && v === home)).toEqual([]);
   for (const no of [".ssh/x", ".zshrc", ".dori/env", "Library/LaunchAgents/x.plist"]) expect({ no, write: allows(sb, "file-write-data", join(home, no)) }).toEqual({ no, write: false });
+  for (const no of [home, join(home, "x")]) expect({ no, unlink: allows(sb, "file-write-unlink", no) }).toEqual({ no, unlink: false });
 });
 
 test("macOS: without DORI_LANE_KEY the command is refused, never run unsandboxed, and --check names a missing or failing sandbox-exec", async () => {
@@ -883,7 +1007,7 @@ test("macOS: without DORI_LANE_KEY the command is refused, never run unsandboxed
   expect(await runMacos(home, wt, ["--check"], {}, passing)).toEqual({ code: 0, out: "DORI_LANE_FILES=1\n", err: "" });
   const argv = readFileSync(argvFile, "utf8").split("\0").slice(0, -1);
   expect(argv[0]).toBe("-p");
-  expect(argv[1]).toContain("(deny file-write*)");
+  expect(argv[1]).toContain("(deny file-write-unlink (require-not (require-any");
   expect(argv.at(-1)).toBe("/usr/bin/true");
 }, 30_000);
 
@@ -930,18 +1054,21 @@ test("the hide list wins over a lane's grants: a granted path under a hidden one
   expect(hide).toBeGreaterThan(argv.findIndex((a, i) => a === "--ro-bind-try" && argv[i + 1] === notes));
 });
 
-test("macOS: a granted lane may write its write grants and read its read grants; the hide list still wins, and an ungranted lane may not write there", async () => {
+test("macOS: a granted lane may write and delete in its write grants and read its read grants; the hide list still wins, and an ungranted lane may not delete there", async () => {
   const { root, home, wt } = macHome();
   const runs = join(root, "blog-writer", "runs"), notes = join(root, "notes");
   mkdirSync(runs, { recursive: true });
   mkdirSync(notes, { recursive: true });
   const granted = await seatbelt(home, wt, { DORI_LANE_KEY: "lane-a", LANE_SANDBOX_RW: runs, LANE_SANDBOX_RO: notes });
   expect(allows(granted, "file-write-data", join(runs, "topic.lock"))).toBe(true);
+  expect(allows(granted, "file-write-unlink", join(runs, "topic.lock"))).toBe(true);
   expect(allows(granted, "file-read-data", join(notes, "a.md"))).toBe(true);
   expect(allows(granted, "file-write-data", join(notes, "a.md"))).toBe(false);
+  expect(allows(granted, "file-write-unlink", join(notes, "a.md"))).toBe(false);
 
   const plain = await seatbelt(home, wt, { DORI_LANE_KEY: "lane-a" });
-  expect(allows(plain, "file-write-data", join(runs, "topic.lock"))).toBe(false);
+  expect(allows(plain, "file-write-data", join(runs, "topic.lock"))).toBe(true);
+  expect(allows(plain, "file-write-unlink", join(runs, "topic.lock"))).toBe(false);
 
   writeFileSync(join(home, ".dori", "lane-sandbox-hide"), `${join(root, "blog-writer")}\n${notes}\n`);
   const hidden = await seatbelt(home, wt, { DORI_LANE_KEY: "lane-a", LANE_SANDBOX_RW: runs, LANE_SANDBOX_RO: notes });
@@ -995,7 +1122,7 @@ test("--explain prints the mount table bwrap gets, grants, repos, hide list and 
   const env = { DORI_LANE_KEY: "lane-a", DORI_LANE_TOKEN_FILE: token, LANE_SANDBOX_RW: `${runs}:${underHidden}`, LANE_SANDBOX_RO: notes, LANE_SANDBOX_REPOS: repos, LANE_SANDBOX_WORKTREES: worktrees };
 
   const argv = await sandboxArgv(home, env);
-  const child = Bun.spawn(["bash", LANE_SANDBOX_TEMPLATE, "--explain"], { cwd: join(home, "work"), env: { PATH: `${join(home, "fake-bin")}:${process.env.PATH ?? ""}`, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn(["bash", LINUX_WRAPPER, "--explain"], { cwd: join(home, "work"), env: { PATH: `${join(home, "fake-bin")}:${process.env.PATH ?? ""}`, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
   const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   expect({ code, err }).toEqual({ code: 0, err: "" });
 
@@ -1009,13 +1136,128 @@ test("--explain prints the mount table bwrap gets, grants, repos, hide list and 
   expect(rows.some((r) => r.endsWith(` ${join(home, ".zshrc")}`))).toBe(false);
 });
 
-test("--explain regression: every credential store, ssh key and other lane's token is hidden, and the writable set is exactly the expected one", async () => {
+const outsideTmp = (): string => {
   // /tmp is bound read-write after $HOME, so a fake home under it would read as writable: keep it outside /tmp.
   const base = realpathSync(process.env.TMPDIR ?? "/tmp");
   const parent = base === "/tmp" || base.startsWith("/tmp/") ? join(homedir(), ".cache") : base;
   mkdirSync(parent, { recursive: true });
   const fixture = realpathSync(mkdtempSync(join(parent, "dori-explain-")));
   dirs.push(fixture);
+  return fixture;
+};
+
+test("Linux runs the Landlock guard file beside the wrapper, bound read-only at its own path, with exactly the deletion grants, and distinguishes w from rw", () => {
+  const base = outsideTmp(), home = join(base, "home"), cwd = join(home, "projects", "my app");
+  const repos = join(base, "repos"), worktrees = join(base, "worktrees"), grant = join(base, "write grant");
+  const root = join(home, ".toodo"), out = join(root, "runner", "briefs", "lane-a.out");
+  const state = [".claude", ".codex", ".local/state/claude", ".gradle", ".android", ".swiftpm",
+    ".omo", ".cache", ".npm", ".bun/install/cache", ".cargo/registry", ".cargo/git"].map(p => join(home, p));
+  const gitDirs = ["app", "lib"].map(p => join(repos, p, ".git"));
+  for (const dir of [cwd, worktrees, grant, out, ...state, ...gitDirs]) mkdirSync(dir, { recursive: true });
+  git("init", "-q", cwd);
+  const secret = join(home, ".gradle", "gradle.properties");
+  writeFileSync(secret, "hidden");
+  const bin = fakeBwrap(base, `printf '%s\\n' "$@"`);
+  fakeBun(bin, true);
+  const env = { PATH: `${bin}:${process.env.PATH}`, HOME: home, DORI_LANE_KEY: "lane-a",
+    LANE_SANDBOX_RW: `${grant}:${join(base, "missing")}`, LANE_SANDBOX_REPOS: repos, LANE_SANDBOX_WORKTREES: worktrees };
+  const run = (...args: string[]) => {
+    const child = Bun.spawnSync(["bash", LINUX_WRAPPER, ...args], { cwd, env });
+    expect([child.exitCode, child.stderr.toString()]).toEqual([0, ""]);
+    return child.stdout.toString().trimEnd().split("\n");
+  };
+  const command = ["echo", "two words", "--", "tail"];
+  const argv = run(...command);
+  const start = argv.indexOf("--") + 1, end = argv.indexOf("--", start + 2);
+  expect(argv.slice(start, start + 2)).toEqual([join(bin, "bun"), GUARD_FILE]);
+  expect(readFileSync(GUARD_FILE, "utf8")).toBe(`${guardSource()}\n`);
+  // The guard reaches the sandbox only as a read-only bind of the real file at its own path, never as a
+  // --ro-bind-data copy, which bwrap unlinks and Bun then cannot load.
+  const mounts = argv.slice(0, start);
+  expect(mounts.flatMap((a, i) => (mounts[i + 1] === GUARD_FILE && mounts[i + 2] === GUARD_FILE ? [a] : []))).toEqual(["--ro-bind"]);
+  expect(mounts.filter(a => a === GUARD_FILE)).toHaveLength(2);
+  expect(mounts.filter((a, i) => a === "--ro-bind-data" && mounts[i + 2]?.includes("landlock"))).toEqual([]);
+  expect(argv.slice(end + 1)).toEqual(command);
+  const expected = [cwd, join(cwd, ".git"), worktrees, ...gitDirs, out, join(home, ".lane-tmp"), "/tmp",
+    ...state, join(root, "research"), join(root, "heavy"), grant];
+  expect(argv.slice(start + 2, end).sort()).toEqual(expected.sort());
+  const rows = run("--explain");
+  expect(rows[0]).toContain("deletion guard is on; w allows writes but refuses deletes and renames away");
+  for (const path of expected) expect(rows).toContain(`rw ${path}`);
+  for (const name of ["projects", ".local", ".bun", ".cargo"]) expect(rows).toContain(`w ${join(home, name)}`);
+  expect(rows.filter(row => row.includes("landlock"))).toEqual([`ro ${GUARD_FILE}`]);
+  expect(rows.indexOf(`hide ${secret}`)).toBeGreaterThan(rows.indexOf(`rw ${join(home, ".gradle")}`));
+});
+
+/** The guard source the template embeds between its LANDLOCK heredoc markers. */
+const guardSource = (): string => {
+  const source = laneSandboxScript(LANE_SANDBOX_TEMPLATE).split("<<'LANDLOCK' || :\n")[1]?.split("\nLANDLOCK\n")[0];
+  if (!source) throw new Error("Missing embedded Landlock guard");
+  return source;
+};
+
+/** Check the kernel independently so a broken helper probe cannot silently skip the enforcement test. */
+const hasLandlock = () => {
+  if (process.platform !== "linux" || !["x64", "arm64"].includes(process.arch)) return false;
+  return Bun.spawnSync([process.execPath, "-e", `
+    import { dlopen } from "bun:ffi";
+    const { symbols } = dlopen("libc.so.6", { syscall: { args: ["i64", "ptr", "i64", "i64"], returns: "i64" } });
+    process.exit(symbols.syscall(444n, null, 0n, 1n) >= 2n ? 0 : 1);
+  `]).exitCode === 0;
+};
+
+test.skipIf(!hasLandlock())("Linux Landlock allows writes but confines unlink, rmdir and rename to the work area", () => {
+  const root = tempDir(), work = join(root, "work"), guard = join(tempDir(), "lane-landlock.ts");
+  writeFileSync(guard, `${guardSource()}\n`);
+  // Exactly the lane's command line: the guard file, then its arguments.
+  const invoke = (...args: string[]) => Bun.spawnSync([process.execPath, guard, ...args], { cwd: root });
+  expect(invoke("--probe").exitCode).toBe(0);
+  for (const dir of [root, work]) {
+    mkdirSync(join(dir, "empty"), { recursive: true });
+    for (const name of ["file", "source", "move", "write"]) writeFileSync(join(dir, name), "before");
+  }
+  const result = invoke(work, "--", "sh", "-ec", `
+    printf after > write
+    if unlink file; then exit 10; fi
+    if rmdir empty; then exit 11; fi
+    if mv source destination; then exit 12; fi
+    if mv move work/incoming; then exit 13; fi
+    cd work
+    unlink file
+    rmdir empty
+    mv source destination
+    mkdir sub
+    mv move sub/moved
+  `);
+  expect(result.exitCode, result.stderr.toString()).toBe(0);
+  expect(readFileSync(join(root, "write"), "utf8")).toBe("after");
+  for (const name of ["file", "empty", "source", "move"]) {
+    expect(existsSync(join(root, name))).toBe(true);
+    expect(existsSync(join(work, name))).toBe(false);
+  }
+  for (const name of ["destination", "sub/moved"]) expect(readFileSync(join(work, name), "utf8")).toBe("before");
+  const failed = invoke(work, "--", "./no-such-command");
+  expect(failed.exitCode).toBe(126);
+  expect(failed.stderr.toString()).toMatch(/^lane-sandbox: execvp failed \(errno 2\)\n$/);
+});
+
+test("Linux without Landlock warns once, runs the command directly and reports every writable bind as rw", async () => {
+  const home = realpathSync(tempDir()), cwd = join(home, "work"), bin = join(home, "fake-bin");
+  mkdirSync(join(home, "notes"));
+  const argv = await sandboxArgv(home, { DORI_LANE_KEY: "lane-a" });
+  expect(argv.slice(argv.indexOf("--") + 1)).toEqual(["true", ""]);
+  const child = Bun.spawnSync(["bash", LINUX_WRAPPER, "--explain"], {
+    cwd, env: { PATH: `${bin}:${process.env.PATH}`, HOME: home, DORI_LANE_KEY: "lane-a" },
+  });
+  expect([child.exitCode, child.stderr.toString()]).toEqual([0, ""]);
+  const text = child.stdout.toString();
+  expect(text.split("\n")[0]).toContain("deletion guard is off");
+  expect(explainRows(text)).toEqual(mountTable(argv));
+  expect(explainRows(text)).toContain(`rw ${join(home, "notes")}`);
+});
+
+test("--explain regression: every credential store, ssh key and other lane's token is hidden, and the writable set is exactly the expected one", async () => {
+  const fixture = outsideTmp();
   const home = join(fixture, "home");
   const root = join(home, ".dori");
   const R = join(root, "runner");
@@ -1047,7 +1289,7 @@ test("--explain regression: every credential store, ssh key and other lane's tok
   const env = { DORI_LANE_KEY: "lane-a", DORI_LANE_TOKEN_FILE: token, LANE_SANDBOX_RW: runs, LANE_SANDBOX_REPOS: repos, LANE_SANDBOX_WORKTREES: worktrees };
 
   const argv = await sandboxArgv(home, env);
-  const child = Bun.spawn(["bash", LANE_SANDBOX_TEMPLATE, "--explain"], { cwd: join(home, "work"), env: { PATH: `${join(home, "fake-bin")}:${process.env.PATH ?? ""}`, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn(["bash", LINUX_WRAPPER, "--explain"], { cwd: join(home, "work"), env: { PATH: `${join(home, "fake-bin")}:${process.env.PATH ?? ""}`, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
   const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   expect({ code, err }).toEqual({ code: 0, err: "" });
   const rows = explainRows(out);
@@ -1091,7 +1333,7 @@ test("the gh login file is hidden under the kept gh config bind, and --explain s
   expect(over(join(gh, "hosts.yml"))).toBeGreaterThan(lastReadWrite(argv, home));
   expect(argv).not.toContain(join(gh, "config.yml"));
 
-  const child = Bun.spawn(["bash", LANE_SANDBOX_TEMPLATE, "--explain"], { cwd: join(home, "work"), env: { PATH: `${join(home, "fake-bin")}:${process.env.PATH ?? ""}`, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn(["bash", LINUX_WRAPPER, "--explain"], { cwd: join(home, "work"), env: { PATH: `${join(home, "fake-bin")}:${process.env.PATH ?? ""}`, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
   const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   expect({ code, err }).toEqual({ code: 0, err: "" });
   const rows = explainRows(out);
@@ -1125,6 +1367,19 @@ test("macOS: herdr-core's (hc) state and runtime dirs and each socket HC_SOCKET 
   expect(readFileSync(out, "utf8")).toBe("");
 });
 
+test("macOS: in App mode (DORI_GITHUB_APP=1) no GitHub token variable reaches the lane; outside it they pass as before", async () => {
+  const { root, home, wt } = macHome();
+  const out = join(root, "github-env");
+  const sbx = join(root, "env-sandbox-exec");
+  writeFileSync(sbx, `#!/bin/sh\nenv | grep -E '^(GH|GITHUB)_' | sort > "${out}"; exit 0\n`);
+  chmodSync(sbx, 0o755);
+  const tokens = { GH_TOKEN: "a", GITHUB_TOKEN: "b", GH_ENTERPRISE_TOKEN: "c", GITHUB_ENTERPRISE_TOKEN: "d", GH_CONFIG_DIR: join(root, "gh") };
+  expect((await runMacos(home, wt, ["true"], { DORI_LANE_KEY: "lane-a", DORI_GITHUB_APP: "1", ...tokens }, sbx)).code).toBe(0);
+  expect(readFileSync(out, "utf8")).toBe(`GH_CONFIG_DIR=${join(root, "gh")}\n`);
+  expect((await runMacos(home, wt, ["true"], { DORI_LANE_KEY: "lane-a", ...tokens }, sbx)).code).toBe(0);
+  expect(readFileSync(out, "utf8")).toBe(`GH_CONFIG_DIR=${join(root, "gh")}\nGH_ENTERPRISE_TOKEN=c\nGH_TOKEN=a\nGITHUB_ENTERPRISE_TOKEN=d\nGITHUB_TOKEN=b\n`);
+});
+
 test("macOS: --explain lists every path the profile names, each with the access the profile gives it", async () => {
   const { root, home, wt, token } = macHome();
   const hidden = join(root, "private"), runs = join(root, "runs"), notes = join(root, "notes"), repos = join(root, "repos"), worktrees = join(root, "worktrees");
@@ -1138,11 +1393,13 @@ test("macOS: --explain lists every path the profile names, each with the access 
   const rows = explainRows(explained.out).map((l) => ({ mode: l.slice(0, l.indexOf(" ")), path: l.slice(l.indexOf(" ") + 1) }));
 
   // Every path parameter the profile's file rules use is a row (sockets, /dev and the keychain's temp copies are not paths).
-  const named = Object.entries(sb.params).filter(([k]) => /^(W|R|O|U|CRED|HIDE|HC)\d+$|^(HOME_DIR|HOMEBREW|DORI_RUNNER|DORI_SECRETS|REVIEW_INPUTS|HOOKS|KEYCHAIN|SSH|SSH_CONFIG|SSH_KNOWN_HOSTS)$/.test(k)).map(([, v]) => v);
+  const named = Object.entries(sb.params).filter(([k]) => /^(W|R|O|U|CRED|HIDE|HC)\d+$|^(DORI_RUNNER|DORI_SECRETS|REVIEW_INPUTS|HOOKS|KEYCHAIN|SSH|SSH_CONFIG|SSH_KNOWN_HOSTS)$/.test(k)).map(([, v]) => v);
   // A glob's parameter is its regex, which the row's pattern (as listed) matches.
   expect(named.filter((p) => !rows.some((r) => r.path === p || (p.startsWith("^") && new RegExp(p).test(r.path))))).toEqual([]);
   expect(sb.params.REPOS_GIT).toBeDefined();
   expect(rows).toContainEqual({ mode: "rw", path: `${repos}/*/.git` });
+  // Neither $HOME nor Homebrew is a deletable tree: outside the rows writes are allowed and deletes refused.
+  expect(rows.filter((r) => r.path === home || r.path.endsWith("/opt/homebrew"))).toEqual([]);
 
   // A row's path pattern, * standing for one component, covers the path itself and everything below it.
   const covers = (pattern: string, p: string) => new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]+")}(/|$)`).test(p);
@@ -1152,12 +1409,11 @@ test("macOS: --explain lists every path the profile names, each with the access 
     const at = row.path.replace(/\*/g, "app");
     // ~/.dori/runner itself may be listed (omo resolves a cwd-less lane's parents); the keychain and the readable ssh
     // files are single files.
-    // The home itself is refused for writes (its entries are not): only what is below it is probed.
-    const probes = row.path === sb.params.DORI_RUNNER || row.path === sb.params.HOME_DIR ? [join(at, "x")] : row.path === kc || row.path.startsWith(`${sb.params.SSH}/`) ? [at] : [at, join(at, "x")];
+    const probes = row.path === sb.params.DORI_RUNNER ? [join(at, "x")] : row.path === kc || row.path.startsWith(`${sb.params.SSH}/`) ? [at] : [at, join(at, "x")];
     for (const p of probes) {
       const mode = verdict(p);
-      const got = { p, read: allows(sb, "file-read-data", p), write: allows(sb, "file-write-data", p) };
-      expect(got).toEqual({ p, read: mode !== "hide", write: mode === "rw" });
+      const got = { p, read: allows(sb, "file-read-data", p), write: allows(sb, "file-write-data", p), unlink: allows(sb, "file-write-unlink", p) };
+      expect(got).toEqual({ p, read: mode !== "hide", write: mode === "rw", unlink: mode === "rw" });
     }
   }
 });
@@ -1175,7 +1431,7 @@ const plantRoot = (root: string): void => {
 
 /** The access a lane of the Linux template's --explain table has at each of `paths` under `root`, the last row at or above it winning. */
 const linuxVerdicts = async (home: string, cwd: string, env: Record<string, string>, root: string, paths: readonly string[]) => {
-  const child = Bun.spawn(["bash", LANE_SANDBOX_TEMPLATE, "--explain"], { cwd, env: { PATH: process.env.PATH ?? "", HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
+  const child = Bun.spawn(["bash", LINUX_WRAPPER, "--explain"], { cwd, env: { PATH: process.env.PATH ?? "", HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
   const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   expect({ code, err }).toEqual({ code: 0, err: "" });
   const table = explainRows(out).map((l) => ({ mode: l.slice(0, l.indexOf(" ")), path: l.slice(l.indexOf(" ") + 1) }));

@@ -5,10 +5,9 @@ import {
   useCommandPaletteContext,
 } from "@astryxdesign/core/CommandPalette";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
-import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import type { SearchableItem, SearchSource } from "@astryxdesign/core/Typeahead";
 import { useCloseOnBack } from "@/lib/close-on-back";
-import { useI18n, useMessages } from "@/lib/i18n";
+import { AstryxI18n, useI18n } from "@/lib/i18n";
 import { shortcuts } from "@/lib/shortcuts";
 
 /** An entry of the command palette: an action, or a task to jump to. */
@@ -82,7 +81,7 @@ function HighlightFirstMatch() {
  * the highlighted entry and closes it.
  */
 export function CommandPalette({ commands, onClose }: { commands: PaletteCommand[]; onClose: () => void }) {
-  const { locale, m } = useI18n();
+  const { m } = useI18n();
   useModal(onClose);
   const items = commands.map((command): PaletteItem => ({
     id: command.id,
@@ -107,7 +106,7 @@ export function CommandPalette({ commands, onClose }: { commands: PaletteCommand
 
   // The palette's own text, such as its keyboard hints, follows the app's language.
   return (
-    <InternationalizationProvider locale={locale} overrides={{ [locale]: m.app.palette.astryx }}>
+    <AstryxI18n overrides={m.app.palette.astryx}>
       <AstryxCommandPalette<PaletteItem>
         isOpen
         onOpenChange={(open) => !open && onClose()}
@@ -130,16 +129,23 @@ export function CommandPalette({ commands, onClose }: { commands: PaletteCommand
           </span>
         )}
       />
-    </InternationalizationProvider>
+    </AstryxI18n>
   );
 }
 
 /** The list of keyboard shortcuts, opened with `?` or from the command palette. */
 export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
-  const m = useMessages();
+  const { m } = useI18n();
   useModal(onClose);
-  return (
-    <Dialog isOpen onOpenChange={(open) => !open && onClose()} width={448}>
+  const dialog = (
+    // Its close button is big enough to tap on a phone. It bleeds 6px above and below, so the header keeps the
+    // height its title is centred in.
+    <Dialog
+      isOpen
+      onOpenChange={(open) => !open && onClose()}
+      width={448}
+      className="max-md:[&_.astryx-dialog-header-end-content_button]:-my-1.5 max-md:[&_.astryx-dialog-header-end-content_button]:min-h-11 max-md:[&_.astryx-dialog-header-end-content_button]:min-w-11"
+    >
       <DialogHeader title={m.app.shortcuts.title} onOpenChange={(open) => !open && onClose()} />
       <dl className="flex min-h-0 flex-col gap-2 overflow-y-auto py-4 text-sm">
         {shortcuts(m).map((shortcut) => (
@@ -157,5 +163,10 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
       </dl>
       <p className="break-words-keep border-t pt-2 text-xs text-muted-foreground">{m.app.shortcuts.typingHint}</p>
     </Dialog>
+  );
+  return (
+    <AstryxI18n overrides={{ "@astryx.dialog.close": m.common.close }}>
+      {dialog}
+    </AstryxI18n>
   );
 }

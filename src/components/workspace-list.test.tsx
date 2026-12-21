@@ -279,6 +279,28 @@ describe("Workspace list", () => {
     expect(within(row("b")).getByText("Paused")).toBeInTheDocument();
   });
 
+  it("shows the Agents card's answer line, not that it works, for a working lane that waits on an answer", () => {
+    workspaces = [{ id: 1, name: "toodo", description: null, repository: null, machine: "local", archivedAt: null }];
+    tasks = [{ id: 10, workspaceId: 1 }] as Task[];
+    snapshot = {
+      at: Date.now(),
+      status: [],
+      quota: null,
+      lanes: [
+        {
+          key: "a", status: "working", task: 10, machine: "local", model: null, ageMin: 1, progress: null, screen: null,
+          asking: true, report: { kind: "progress", text: "Working", at: 1 },
+        },
+      ],
+      machines: [{ label: "local", state: "connected", version: null, sample: null }],
+    };
+    render(<WorkspaceList selectedId={null} onSelect={() => {}} onShowLane={() => {}} />);
+
+    const row = screen.getByRole("button", { name: "Show lane a" });
+    expect(within(row).getByText("Waiting for your answer.")).toBeInTheDocument();
+    expect(within(row).queryByText("Working")).toBeNull();
+  });
+
   it("flags the lane of a task whose thread waits on an answer, not a closed earlier lane of it, until it is answered", () => {
     workspaces = [{ id: 1, name: "toodo", description: null, repository: null, machine: "local", archivedAt: null }];
     tasks = [{ id: 10, workspaceId: 1 }] as Task[];

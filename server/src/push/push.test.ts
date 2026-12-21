@@ -17,7 +17,7 @@ import { PushTestError, deliver, sendTest } from "./deliver.ts";
 import { RETRY_DELAYS_MS, TIME_TO_LIVE } from "./push.ts";
 import { PushInputError, parseSubscription } from "./subscription.ts";
 import { Http, type SendError, isTransient } from "./transport.ts";
-import { PushWorker, holdFor } from "./worker.ts";
+import { PushWorker } from "./worker.ts";
 import { ACTIVE_WINDOW_MS } from "./presence.ts";
 import { Browser, FakeGateway, FakeTransport, registered, subscribed, testGateway, testPush } from "./testing.ts";
 
@@ -472,18 +472,19 @@ describe("push worker while the owner uses a device", () => {
     expect(await received()).toEqual({ pc: ["chat-9", "task-1-completion"], phone: ["task-1-completion", "chat-9"] });
   });
 
-  test("a held notification goes out once its time is up, even while the other device stays active", async () => {
+  test("a held notification waits as long as the other device stays active", async () => {
     const { worker, clock, received } = await setup();
     worker.activity("pc-tab", PC, true);
     worker.alert(agentMessageAlert("Helper", general, 9, "Pick a region", true));
     expect(await received()).toEqual({ pc: ["chat-9"], phone: [] });
 
-    const wait = holdFor("important_message")!;
-    clock.now += wait - 10_000;
-    worker.activity("pc-tab", PC, true);
+    for (let step = 0; step < 10; step++) {
+      clock.now += 30_000;
+      worker.activity("pc-tab", PC, true);
+      worker.release();
+    }
     expect(await received()).toEqual({ pc: ["chat-9"], phone: [] });
-    clock.now += 10_000;
-    worker.release();
+    worker.activity("pc-tab", PC, false);
     expect(await received()).toEqual({ pc: ["chat-9"], phone: ["chat-9"] });
   });
 
@@ -636,7 +637,7 @@ describe("native push delivery", () => {
     worker.alert(agentMessageAlert("Agent", NOTICE, 7, "hi", false));
     await worker.idle();
     expect(fake.messages).toEqual([]);
-    now = holdFor("agent_message")!;
+    now = ACTIVE_WINDOW_MS;
     worker.release();
     await worker.idle();
     expect(fake.messages.length).toBe(1);

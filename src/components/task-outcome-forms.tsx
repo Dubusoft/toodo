@@ -60,7 +60,7 @@ export function ConcludeForm({
         {m.details.outcome.concludeDescription(task.id)}
       </p>
       <TextArea
-        rows={2}
+        rows={3}
         label={m.details.outcome.conclusion(task.id)}
         isLabelHidden
         placeholder={m.details.outcome.conclusionHint}
@@ -83,8 +83,9 @@ export function ConcludeForm({
             variant="destructive"
             className="max-md:min-h-11"
             icon={<CircleSlash />}
-            label={concludeTask.isPending ? m.details.outcome.concluding : m.details.outcome.concludeNotAdopted}
-            isDisabled={concludeTask.isPending || note.trim() === ""}
+            label={m.details.outcome.concludeNotAdopted}
+            isDisabled={note.trim() === ""}
+            isLoading={concludeTask.isPending}
           />
           {/* Work that shipped through another task is done, not concluded. */}
           <Button
@@ -145,7 +146,7 @@ export function ReopenForm({
         {m.details.outcome.reopenDescription(task.id)}
       </p>
       <TextArea
-        rows={2}
+        rows={3}
         label={m.details.outcome.reopenReason(task.id)}
         isLabelHidden
         placeholder={m.details.outcome.reopenHint}
@@ -169,8 +170,9 @@ export function ReopenForm({
             variant="primary"
             className="max-md:min-h-11"
             icon={<RotateCcw />}
-            label={reopenTask.isPending ? m.details.outcome.reopening : m.details.outcome.reopenSubmit}
-            isDisabled={reopenTask.isPending || reason.trim() === ""}
+            label={m.details.outcome.reopenSubmit}
+            isDisabled={reason.trim() === ""}
+            isLoading={reopenTask.isPending}
           />
           <Button
             type="button"
@@ -221,13 +223,16 @@ export function OutcomeForm({ task, onDone }: { task: Task; onDone: () => void }
       <Selector
         label={m.details.outcome.newOutcome(task.id)}
         isLabelHidden
+        // As tall as the form's buttons, on a phone too.
+        size="sm"
+        controlClassName="max-md:min-h-11"
         width={160}
         value={resolution}
         options={choices.map((choice) => ({ value: choice, label: m.details.resolution[choice] }))}
         onChange={(choice) => setResolution(choice as TaskResolution)}
       />
       <TextArea
-        rows={2}
+        rows={3}
         label={m.details.outcome.outcomeNote(task.id)}
         isLabelHidden
         placeholder={m.details.outcome.outcomeHint}
@@ -251,8 +256,9 @@ export function OutcomeForm({ task, onDone }: { task: Task; onDone: () => void }
             variant="primary"
             className="max-md:min-h-11"
             icon={<Flag />}
-            label={setOutcome.isPending ? m.details.actions.saving : m.details.outcome.changeOutcome}
-            isDisabled={setOutcome.isPending || note.trim() === ""}
+            label={m.details.outcome.changeOutcome}
+            isDisabled={note.trim() === ""}
+            isLoading={setOutcome.isPending}
           />
           <Button
             type="button"
@@ -327,6 +333,9 @@ export function ShippedByForm({
         ref={picker}
         label={m.details.outcome.shippedTask(task.id)}
         isLabelHidden
+        // As tall as the form's buttons, on a phone too.
+        size="sm"
+        controlClassName="max-md:min-h-11"
         placeholder={m.details.outcome.chooseTask}
         value={shipper}
         options={shippers.map((other) => ({
@@ -336,7 +345,7 @@ export function ShippedByForm({
         onChange={setShipper}
       />
       <TextArea
-        rows={2}
+        rows={3}
         label={m.details.outcome.shippedNote(task.id)}
         isLabelHidden
         placeholder={m.details.outcome.shippedHint}
@@ -359,8 +368,9 @@ export function ShippedByForm({
             variant="primary"
             className="max-md:min-h-11"
             icon={<GitMerge />}
-            label={concludeTask.isPending ? m.details.outcome.completing : m.details.outcome.submitShipped}
-            isDisabled={concludeTask.isPending || !ready}
+            label={m.details.outcome.submitShipped}
+            isDisabled={!ready}
+            isLoading={concludeTask.isPending}
           />
           <Button
             type="button"
@@ -393,6 +403,9 @@ export function CompletionNote({ task, adding, onAdded }: { task: Task; adding: 
   const saved = task.completionNote ?? "";
   const editing = editingNote || adding;
   const field = useRef<HTMLTextAreaElement>(null);
+  const pencil = useRef<HTMLButtonElement>(null);
+  // Set when the form closes, so the pencil that comes back takes the focus once.
+  const refocus = useRef(false);
 
   // The form opens with the caret after the note, so typing adds to it.
   useEffect(() => {
@@ -400,7 +413,15 @@ export function CompletionNote({ task, adding, onAdded }: { task: Task; adding: 
     if (editing && element) element.setSelectionRange(element.value.length, element.value.length);
   }, [editing]);
 
+  // The form's buttons go with it; the pencil keeps the keyboard's place.
+  useEffect(() => {
+    if (editing || !refocus.current) return;
+    refocus.current = false;
+    pencil.current?.focus();
+  }, [editing]);
+
   function close() {
+    refocus.current = true;
     setEditing(false);
     onAdded();
   }
@@ -431,9 +452,11 @@ export function CompletionNote({ task, adding, onAdded }: { task: Task; adding: 
           <Markdown source={task.completionNote} className="text-foreground" />
         </div>
         <IconButton
+          ref={pencil}
           size="sm"
           variant="ghost"
-          className="-my-0.5"
+          // 44px on a phone, pulled in so it stays centered on the first line and the note keeps its height.
+          className="-my-0.5 max-md:-my-3 max-md:min-h-11 max-md:min-w-11"
           label={m.details.outcome.editNote(task.id)}
           tooltip={m.details.outcome.editNoteTooltip}
           icon={<Pencil />}
@@ -450,7 +473,8 @@ export function CompletionNote({ task, adding, onAdded }: { task: Task; adding: 
       onKeyDown={guard.onKeyDown}
     >
       <TextArea
-        rows={2}
+        // About as tall as the note being edited, at some 70 characters a line: 3 rows, up to 8.
+        rows={Math.min(8, Math.max(3, saved.split("\n").length + Math.floor(saved.length / 70)))}
         label={m.details.outcome.noteField(task.id)}
         isLabelHidden
         placeholder={m.details.outcome.noteHint}
@@ -473,9 +497,10 @@ export function CompletionNote({ task, adding, onAdded }: { task: Task; adding: 
             size="sm"
             variant="primary"
             className="max-md:min-h-11"
-            label={setNote.isPending ? m.details.actions.saving : m.details.outcome.saveNote}
+            label={m.details.outcome.saveNote}
             // The conclusion of work that was not adopted cannot be cleared.
-            isDisabled={setNote.isPending || note.trim() === saved || (isNotAdopted(task) && note.trim() === "")}
+            isDisabled={note.trim() === saved || (isNotAdopted(task) && note.trim() === "")}
+            isLoading={setNote.isPending}
           />
           <Button
             type="button"

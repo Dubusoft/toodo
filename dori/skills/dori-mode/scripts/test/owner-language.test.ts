@@ -46,7 +46,7 @@ const nudgeText = async (ownerLanguage: string | undefined): Promise<string> => 
   const deps = depsFor(world, fakeClock(T0 + 16 * MIN), state.dir, ownerLanguage ? { ownerLanguage } : {});
   await deps.registry.write(lane());
   expect((await freshnessTick(deps)).map((a) => a.kind)).toEqual(["nudged"]);
-  const sent = sentTexts(world).find((c) => c.includes("[LEAD] your work thread has had no update"));
+  const sent = sentTexts(world).find((c) => c.includes("[LEAD] your session has been idle with no update"));
   expect(sent).toBeDefined();
   return sent ?? "";
 };

@@ -57,6 +57,7 @@ import { PlanView } from "@/components/plan-view";
 import { TimelineSkeleton } from "@/components/timeline-skeleton";
 import type { AllView } from "@/lib/route";
 import type { Messages } from "@/locales/en";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 
 // The timeline pulls in React Flow, so it loads only when it is first shown.
 export const loadTaskGraph = () => import("@/components/task-graph");
@@ -90,8 +91,7 @@ export function taskContext(tasks: readonly Task[] | undefined, workspaces: read
 }
 
 /**
- * The details sheet of `task`, with the lane working on it (on a phone, a page of its own with a
- * Task tab and a Lane tab); `onSelect` moves to another task, or with null closes it.
+ * The details sheet of `task`, with Open work for its lane or chat thread; `onSelect` moves to another task, or with null closes it.
  */
 export function TaskDetails({
   task,
@@ -293,6 +293,15 @@ export function TaskList({
   // From `lg` up an open details sheet narrows the view beside it, so the filters fold there too:
   // unfolded they would wrap onto more lines and push every row down, under the pointer.
   const folded = narrow || (detailsOpen && wide);
+  // Folding shortens the toolbar, which would pull every row below it up under the pointer that just opened the
+  // details. While only the open details fold the filters, the toolbar keeps the height it had unfolded; opening
+  // the folded filters lets their content set the height again.
+  const toolbar = useRef<HTMLDivElement>(null);
+  const unfoldedHeight = useRef(0);
+  useLayoutEffect(() => {
+    if (!folded && toolbar.current) unfoldedHeight.current = toolbar.current.getBoundingClientRect().height;
+  });
+  const heldHeight = !narrow && detailsOpen && wide && !filtersOpen ? unfoldedHeight.current : 0;
   // From `lg` up content keeps clear of an open details sheet, rather than going under it: the
   // padding is what the sheet covers past the main area's own 2rem padding, plus a 1rem gap. The
   // chat floats over the sheet, so it adds nothing.
@@ -379,8 +388,9 @@ export function TaskList({
   // further down, where older finished tasks load, except that ready tasks alone come in the order
   // of what finishing them frees, counted over every workspace, since a task waiting on one may be
   // in another, and finished tasks alone come by when each was completed, the latest first. Done
-  // tasks are folded away until asked for, or while a search or filter is narrowing the list.
-  const doneListed = doneShown ?? isFilterActive(activeFilter);
+  // tasks are folded away until asked for, or while a search or filter is narrowing the list. A list of finished
+  // tasks alone never folds them, since folding would leave it blank.
+  const doneListed = byCompletion || (doneShown ?? isFilterActive(activeFilter));
   const readyOnly = taskFilter.statuses.length === 1 && taskFilter.statuses[0] === "ready";
   const ordered = readyOnly
     ? unblocksOrder(filtered ?? [], graph.tasks)
@@ -405,19 +415,23 @@ export function TaskList({
       aria-labelledby="tasks-heading"
       className={cn(
         "flex flex-1 flex-col gap-4 max-md:gap-3",
-        // The list and its edit forms keep clear of the sheet. The timeline keeps its full width
+        // The list keeps clear of the sheet, its rows only from `xl` up (below). The timeline keeps its full width
         // under it, while its header and toolbar stay clear so the search and filters remain visible.
         !showTimeline && clearOfDetails,
       )}
     >
       <header className={cn("flex flex-col max-md:gap-2", showTimeline && clearOfDetails)}>
         <h2 id="tasks-heading" className="break-words-keep text-xl font-semibold tracking-tight">
-          {workspace?.name ?? m.tasks.allWorkspaces}
+          {workspace ? breakAtHyphens(workspace.name) : m.tasks.allWorkspaces}
         </h2>
         {workspace ? (
           <WorkspaceDetails key={workspace.id} workspace={workspace} />
         ) : (
-          <p className="text-sm text-muted-foreground max-md:hidden">{m.tasks.allWorkspacesHint}</p>
+          // The hint keeps to one line beside an open details sheet: wrapping in the narrowed view, it would push
+          // the row just opened down from under the pointer.
+          <p className="break-words-keep text-sm text-muted-foreground max-md:hidden lg:details-open:truncate">
+            {m.tasks.allWorkspacesHint}
+          </p>
         )}
       </header>
 
@@ -425,20 +439,32 @@ export function TaskList({
 
       {workspace && onDraftChange && <NewTaskForm workspace={workspace} draft={draft} onChange={onDraftChange} />}
 
-      {/* Stays mounted so screen readers hear loading start and finish, and how many tasks a search leaves. */}
-      <p role="status" className={cn("text-sm text-muted-foreground", !allTasks.isPending && "sr-only")}>
-        {allTasks.isPending
-          ? m.tasks.loadingTasks
-          : tasks && filtered
-            ? m.tasks.shownTasks(filtered.length + (numbered ? 1 : 0), tasks.length)
-            : ""}
-      </p>
+      {/* Stays mounted so screen readers hear loading start and finish, and how many tasks a search leaves. While
+          the first page loads, a spinner accompanies the text, as it does for older pages. */}
+      <div className={cn("flex items-start gap-2", !allTasks.isPending && "sr-only")}>
+        {allTasks.isPending && <Spinner aria-hidden className="shrink-0" />}
+        <p role="status" className="text-sm text-muted-foreground">
+          {allTasks.isPending
+            ? m.tasks.loadingTasks
+            : tasks && filtered
+              ? m.tasks.shownTasks(filtered.length + (numbered ? 1 : 0), tasks.length)
+              : ""}
+        </p>
+      </div>
       {allTasks.isError && (
         <div className="flex flex-wrap items-center gap-2">
-          <p role="alert" className="text-sm text-destructive">
-            {m.tasks.loadTasksError(errorMessage(allTasks.error, m))}
+          <p role="alert" className="break-words-keep text-sm text-destructive">
+            {breakAtHyphens(m.tasks.loadTasksError(errorMessage(allTasks.error, m)))}
           </p>
-          <Button size="sm" variant="secondary" label={m.app.retryNow} onClick={() => void allTasks.refetch()} />
+          {/* It spins while the list is asked for again, also when the cached list stays shown meanwhile. */}
+          <Button
+            size="sm"
+            variant="secondary"
+            className="max-md:min-h-11"
+            label={m.app.retryNow}
+            isLoading={allTasks.isFetching}
+            onClick={() => void allTasks.refetch()}
+          />
         </div>
       )}
       {tasks?.length === 0 && (
@@ -454,7 +480,11 @@ export function TaskList({
       {allTasks.data && tasks && filtered && tasks.length > 0 && (
         <>
           {/* From md up the view switcher lines up with the first row of filters, not the middle of both. */}
-          <div className={cn("flex flex-wrap items-center gap-2 md:items-start", showTimeline && clearOfDetails)}>
+          <div
+            ref={toolbar}
+            style={heldHeight > 0 ? { minHeight: heldHeight } : undefined}
+            className={cn("flex flex-wrap items-center gap-2 md:items-start", showTimeline && clearOfDetails)}
+          >
             {workspace === null && (
               <ToggleButtonGroup
                 label={m.tasks.taskView}
@@ -464,9 +494,9 @@ export function TaskList({
                 // Pressing the shown view again keeps it: one view is always shown.
                 onChange={(next) => typeof next === "string" && onViewChange?.(next as AllView)}
               >
-                <ToggleButton value="timeline" label={m.tasks.timeline} />
-                <ToggleButton value="list" label={m.tasks.list} />
-                {planOffered && <ToggleButton value="plan" label={m.tasks.plan} />}
+                <ToggleButton value="timeline" label={m.tasks.timeline} className="max-md:min-h-11" />
+                <ToggleButton value="list" label={m.tasks.list} className="max-md:min-h-11" />
+                {planOffered && <ToggleButton value="plan" label={m.tasks.plan} className="max-md:min-h-11" />}
               </ToggleButtonGroup>
             )}
             <Button
@@ -513,7 +543,7 @@ export function TaskList({
           {/* An open details sheet keeps its view mounted when completing the shown task leaves no match. */}
           {filtered.length === 0 && numbered === undefined && !detailsOpen ? (
             <EmptyState
-              icon={<Search />}
+              icon={search.searching ? <Spinner aria-hidden /> : <Search />}
               title={search.searching ? m.tasks.searchingOlder : m.tasks.noMatches}
               hint={search.searching ? undefined : m.tasks.noMatchesHint}
             />
@@ -522,13 +552,19 @@ export function TaskList({
             {showPlan ? (
               <>
                 {finishedShown && <OlderTasksLoader edge="top" />}
-                <PlanView tasks={timelineTasks} onShowTask={setDetailId} />
+                <PlanView tasks={timelineTasks} shownId={detailsOpen ? detailId : null} onShowTask={setDetailId} />
               </>
             ) : (
             // The bottom padding lets the last row scroll clear of the floating chat button. On a phone the
             // top margin leaves the touch areas of the filter row and the Done toggle their full 44px.
+            // Below `xl` the rows keep their width under an open details sheet, as they do below `lg`: kept clear,
+            // they would narrow to a few hundred pixels, wrap again, and move under the pointer that opened it.
             <ListTaskGraph.Provider value={graph}>
-            <div role="region" aria-label={m.tasks.region} className="flex flex-col gap-4 pb-14 max-md:mt-2">
+            <div
+              role="region"
+              aria-label={m.tasks.region}
+              className="flex flex-col gap-4 pb-14 max-md:mt-2 lg:max-xl:details-open:-mr-(--details-alone-width,var(--details-width))"
+            >
               {numbered && (
                 <section aria-label={m.tasks.numberMatch} className="flex flex-col gap-2">
                   <h3 className="text-sm font-medium text-muted-foreground">
@@ -542,24 +578,28 @@ export function TaskList({
                       doriConnected={doriConnected}
                       showWorkspace={workspace === null || numbered.workspaceId !== workspace.id}
                       onShowDetails={showDetails}
+                      selected={numbered.id === detailId}
                     />
                   </ul>
                 </section>
               )}
               {doneCount > 0 && (
                 <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="flex items-center gap-1.5 text-sm font-medium text-muted-foreground">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      label={m.tasks.doneCount(doneCount)}
-                      icon={<ChevronDown aria-hidden className={cn("transition-transform", !doneListed && "-rotate-90")} />}
-                      aria-expanded={doneListed}
-                      onClick={() => setDoneShown(!doneListed)}
-                    >
-                      {fill(m.tasks.doneCountStyled, { count: <span className="tabular-nums font-normal">{doneCount}</span> })}
-                    </Button>
-                  </h3>
+                  {/* A list of finished tasks alone has nothing to fold, so it keeps only the delete action. */}
+                  {!byCompletion && (
+                    <h3 className="flex items-center gap-1.5 text-sm font-medium text-muted-foreground">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        label={m.tasks.doneCount(doneCount)}
+                        icon={<ChevronDown aria-hidden className={cn("transition-transform", !doneListed && "-rotate-90")} />}
+                        aria-expanded={doneListed}
+                        onClick={() => setDoneShown(!doneListed)}
+                      >
+                        {fill(m.tasks.doneCountStyled, { count: <span className="tabular-nums font-normal">{doneCount}</span> })}
+                      </Button>
+                    </h3>
+                  )}
                   {/* Deleting acts on every done task of a workspace, so only a workspace's own list offers it. */}
                   {workspace && <DeleteDoneTasks workspace={workspace} />}
                 </div>
@@ -578,6 +618,7 @@ export function TaskList({
                       doriConnected={doriConnected}
                       showWorkspace={workspace === null}
                       onShowDetails={showDetails}
+                      selected={task.id === detailId}
                     />
                   ))}
                 </ul>
@@ -913,17 +954,20 @@ function DeleteDoneTasks({ workspace }: { workspace: Workspace }) {
                 ? m.tasks.countingDone
                 : m.tasks.deleteDoneDescription(counted)}
             </span>
-            <Button
-              changesData
-              size="sm"
-              variant="destructive"
-              label={deleteDone.isPending ? m.tasks.deleting : m.tasks.confirmDelete}
-              icon={<Trash2 />}
-              isDisabled={deleteDone.isPending || counted === undefined || count.isFetching}
-              onClick={() => deleteDone.mutate(workspace.id, { onSuccess: stopConfirming })}
-            />
-            {/* Focus lands on Back, so pressing Enter or Space again cannot delete. */}
-            <Button size="sm" variant="ghost" label={m.tasks.back} autoFocus onClick={stopConfirming} />
+            {/* The two buttons wrap as one unit, so Confirm never stays beside the text while Back drops. */}
+            <div className="flex shrink-0 items-center gap-1 max-md:gap-2">
+              <Button
+                changesData
+                size="sm"
+                variant="destructive"
+                label={deleteDone.isPending ? m.tasks.deleting : m.tasks.confirmDelete}
+                icon={<Trash2 />}
+                isDisabled={deleteDone.isPending || counted === undefined || count.isFetching}
+                onClick={() => deleteDone.mutate(workspace.id, { onSuccess: stopConfirming })}
+              />
+              {/* Focus lands on Back, so pressing Enter or Space again cannot delete. */}
+              <Button size="sm" variant="ghost" label={m.tasks.back} autoFocus onClick={stopConfirming} />
+            </div>
           </>
         ) : (
           <Button

@@ -1,12 +1,13 @@
 import { useEffect, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentStatus, agentLanes } from "@/components/agent-status";
 import { useDoriConnected } from "@/components/dori-config-panel";
 import type { ChatThread, Task, Workspace } from "@/lib/bindings";
+import { laneScreenRequest, settleLaneScreenRequest, showLaneScreen } from "@/lib/lane-screen";
 import { useChatThreads, useTasks, useWorkspaces } from "@/lib/queries";
-import type { SupervisorClosedLane, SupervisorLane, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
+import type { SupervisorClosedLane, SupervisorLane, SupervisorLaneDag, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 import { en } from "@/locales/en";
 import { useSupervisorStatus } from "@/web/supervisor-status";
 
@@ -35,8 +36,6 @@ vi.mock("@/components/lane-watch", () => ({
 vi.mock("@/components/task-row", () => ({
   TaskRow: ({ task }: { task: Task }) => <li>{task.title}</li>,
 }));
-
-const work = en.app.work;
 
 /** Lays the window out as a phone's, narrower than the md breakpoint (and so the xl one too). */
 function phoneWindow() {
@@ -75,11 +74,11 @@ function waitingThread(taskId: number): ChatThread {
 }
 
 const toodo = { id: 1, name: "toodo" } as Workspace;
-const task = (id: number, title: string) => ({ id, workspaceId: 1, title }) as Task;
+const task = (id: number, title: string) => ({ id, workspaceId: 1, title, status: "in_progress", dependsOn: [], wait: null }) as unknown as Task;
 
 /**
  * Shows the Agents page with the status `state`, the chat `threads`, and the lane `laneKey` the address names;
- * `showLane` shows it again with another lane named, as the address changing does.
+ * `showLane` shows it again with another lane named, as the address changing does, and `unmount` closes it.
  */
 function show(
   state: { snapshot: SupervisorStatusSnapshot | null; error?: string | null },
@@ -102,8 +101,8 @@ function show(
       <AgentStatus laneKey={key} selectedTask={null} {...handlers} />
     </QueryClientProvider>
   );
-  const { rerender } = render(page(laneKey));
-  return { ...handlers, showLane: (key: string | null) => rerender(page(key)) };
+  const { rerender, unmount } = render(page(laneKey));
+  return { ...handlers, showLane: (key: string | null) => rerender(page(key)), unmount };
 }
 
 /** The list column: the page's heading and what is listed under it, apart from the lane shown beside it. */
@@ -124,6 +123,16 @@ async function liveScreen(key: string) {
   return within(view).findByRole("group", { name: `Live screen of ${key}` });
 }
 
+/** The lane screen's line of its task, the button that unfolds the task's details. */
+function summary(): HTMLElement {
+  return within(screen.getByRole("heading", { level: 3 })).getByRole("button");
+}
+
+/** The task's details under the lane screen's top row, found while folded too. */
+function taskDetails(): HTMLElement {
+  return document.getElementById(summary().getAttribute("aria-controls")!)!;
+}
+
 beforeEach(() => {
   vi.mocked(useDoriConnected).mockReturnValue(true);
   vi.mocked(useWorkspaces).mockReturnValue({ data: [toodo] } as ReturnType<typeof useWorkspaces>);
@@ -132,6 +141,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  localStorage.clear();
 });
 
 describe("agentLanes", () => {
@@ -400,7 +410,7 @@ describe("AgentStatus", () => {
   });
 });
 
-describe("AgentStatus: the lane beside the list", () => {
+describe("AgentStatus: the lane screen", () => {
   const lanes = [
     lane("ap-7-1", { task: 7, screen: { text: "$ npm test" } }),
     lane("ap-8-1", { task: 8 }),
@@ -410,75 +420,166 @@ describe("AgentStatus: the lane beside the list", () => {
 
   beforeEach(() => {
     vi.mocked(useTasks).mockReturnValue({
-      data: [task(7, "Add the work page"), task(8, "Fix login"), task(9, "Old work")],
+      data: [task(6, "Start the work"), task(7, "Add the work page"), task(8, "Fix login"), task(9, "Old work")],
     } as ReturnType<typeof useTasks>);
   });
 
-  const details = () => screen.getByRole("complementary", { name: en.details.sheet.title });
-  const current = () =>
-    Array.from(listColumn().querySelectorAll('[aria-current="true"]')).map((card) => card.closest("li")!.getAttribute("data-lane"));
+  afterEach(() => {
+    for (const key of ["ap-6-1", "ap-6-2"]) settleLaneScreenRequest(key);
+  });
 
-  it("shows the first open lane live beside the list while none is named, with its task, watching the status", async () => {
+  it("shows the list alone on a wide window while no lane is named, without watching", () => {
     show({ snapshot: snapshot(lanes) });
 
-    expect(current()).toEqual(["ap-7-1"]);
-    expect(cardOf("ap-7-1")).toHaveClass("bg-primary/10");
-    expect(cardOf("ap-8-1")).not.toHaveAttribute("aria-current");
-    expect(screen.getByRole("heading", { level: 3, name: "#7 Add the work page" })).toBeInTheDocument();
-    expect(within(details()).getByText("Add the work page")).toBeInTheDocument();
-    expect(await liveScreen("ap-7-1")).toBeInTheDocument();
-    expect(useSupervisorStatus).toHaveBeenLastCalledWith(true, { watch: true });
-    // The list and the lane share the page: no back button, as on a phone.
     expect(listColumn()).toBeVisible();
+    expect(within(listColumn()).getAllByRole("listitem").map((card) => card.getAttribute("data-lane"))).toEqual([
+      "ap-7-1",
+      "ap-8-1",
+      "solo",
+      "ap-9-1",
+    ]);
+    expect(screen.queryByRole("region", { name: /^Lane / })).toBeNull();
     expect(screen.queryByRole("button", { name: en.app.agents.title })).toBeNull();
+    expect(useSupervisorStatus).toHaveBeenLastCalledWith(true, { watch: false });
   });
 
-  it("asks for the lane of the card clicked, and shows it in place of the other with no dialog", () => {
+  it("asks for the lane of the card clicked, and shows its screen in the list's place, watching the status", async () => {
     const { onSelectLane, showLane } = show({ snapshot: snapshot(lanes) });
 
-    fireEvent.click(cardOf("solo"));
-    expect(onSelectLane).toHaveBeenCalledWith("solo");
-    showLane("solo");
+    fireEvent.click(cardOf("ap-7-1"));
+    expect(onSelectLane).toHaveBeenLastCalledWith("ap-7-1");
+    showLane("ap-7-1");
+    expect(screen.queryByRole("heading", { level: 2, name: "Agents" })).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(current()).toEqual(["solo"]);
-    expect(screen.getByRole("region", { name: "Lane solo" })).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Lane ap-7-1" })).toBeNull();
-    expect(within(details()).getByText(work.noTask)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 3, name: /#7 Add the work page/ })).toBeInTheDocument();
+    expect(await liveScreen("ap-7-1")).toBeInTheDocument();
+    expect(useSupervisorStatus).toHaveBeenLastCalledWith(true, { watch: true });
   });
 
-  it("shows the named lane's task beside its terminal, following the lane the address names", () => {
+  it("goes back to the list from the lane screen, where the list was scrolled", () => {
+    const { onSelectLane, showLane } = show({ snapshot: snapshot(lanes) });
+    const scroller = listColumn().parentElement!;
+    scroller.scrollTop = 120;
+    fireEvent.click(cardOf("ap-8-1"));
+    showLane("ap-8-1");
+
+    const back = screen.getByRole("button", { name: en.app.agents.title });
+    expect(back).toHaveClass("min-h-11");
+    fireEvent.click(back);
+    expect(onSelectLane).toHaveBeenLastCalledWith(null);
+    showLane(null);
+    expect(listColumn()).toBeVisible();
+    expect(listColumn().parentElement).not.toBe(scroller);
+    expect(listColumn().parentElement!.scrollTop).toBe(120);
+    expect(useSupervisorStatus).toHaveBeenLastCalledWith(true, { watch: false });
+  });
+
+  it("heads the lane with its task in one line that unfolds the task's details and folds them again", () => {
+    show({ snapshot: snapshot(lanes) }, [], "ap-8-1");
+    const line = summary();
+    expect(line).toHaveTextContent("#8 Fix login");
+    expect(line).toHaveAttribute("aria-expanded", "false");
+    // Folded, the details stay mounted, so that an edit in progress survives folding them.
+    const details = within(taskDetails()).getByText("Fix login");
+    expect(details).not.toBeVisible();
+
+    fireEvent.click(line);
+    expect(line).toHaveAttribute("aria-expanded", "true");
+    expect(details).toBeVisible();
+
+    fireEvent.click(line);
+    expect(line).toHaveAttribute("aria-expanded", "false");
+    expect(within(taskDetails()).getByText("Fix login")).toBe(details);
+    expect(details).not.toBeVisible();
+  });
+
+  it("heads a lane with no task with its key, which unfolds nothing", () => {
+    show({ snapshot: snapshot(lanes) }, [], "solo");
+
+    const heading = screen.getByRole("heading", { level: 3, name: /solo/ });
+    expect(within(heading).queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("region", { name: en.details.sheet.title, hidden: true })).toBeNull();
+    expect(screen.getByRole("region", { name: "Lane solo" })).toBeInTheDocument();
+  });
+
+  it("follows the lane the address names", () => {
     const { showLane } = show({ snapshot: snapshot(lanes) }, [], "ap-8-1");
-    expect(current()).toEqual(["ap-8-1"]);
     expect(screen.getByRole("region", { name: "Lane ap-8-1" })).toBeInTheDocument();
-    expect(within(details()).getByText("Fix login")).toBeInTheDocument();
 
     showLane("ap-7-1");
     expect(screen.getByRole("region", { name: "Lane ap-7-1" })).toBeInTheDocument();
-    expect(within(details()).getByText("Add the work page")).toBeInTheDocument();
-    expect(within(details()).queryByText("Fix login")).toBeNull();
-
-    // A lane the list does not hold gives way to a listed one.
-    showLane("gone");
-    expect(current()).toEqual(["ap-7-1"]);
+    expect(screen.queryByRole("region", { name: "Lane ap-8-1" })).toBeNull();
+    expect(summary()).toHaveTextContent("#7 Add the work page");
+    expect(within(taskDetails()).queryByText("Fix login")).toBeNull();
   });
 
-  it("shows a finished lane read only, without its task's details or a live screen", () => {
+  it("shows a finished lane read only, with no composer or live screen, on a phone the same way", () => {
     const closedAt = Date.now() - 60_000;
-    const { showLane } = show({ snapshot: snapshot(lanes, [archived("ap-5-1", closedAt, { task: 9 })]) }, [], "ap-9-1");
+    const state = { snapshot: snapshot(lanes, [archived("ap-5-1", closedAt, { task: 9 })]) };
+    const { showLane, unmount } = show(state, [], "ap-9-1");
 
-    expect(current()).toEqual(["ap-9-1"]);
     const view = screen.getByRole("region", { name: "Lane ap-9-1" });
     expect(within(view).getByText(en.details.lane.closedConversationNote)).toBeInTheDocument();
     expect(within(view).queryByRole("radio", { name: en.details.lane.terminalDebug })).toBeNull();
-    expect(screen.queryByRole("complementary")).toBeNull();
-    expect(screen.queryByRole("button", { name: work.hideDetails })).toBeNull();
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(within(view).queryByRole("combobox")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Live screen of ap-9-1" })).toBeNull();
+    expect(summary()).toHaveTextContent("#9 Old work");
+    expect(useSupervisorStatus).toHaveBeenLastCalledWith(true, { watch: true });
 
     // An archived lane, listed only among the recently closed ones, opens the same way.
     showLane("ap-5-1");
-    expect(current()).toEqual(["ap-5-1"]);
     const archivedView = screen.getByRole("region", { name: "Lane ap-5-1" });
     expect(within(archivedView).getByText(en.details.lane.closedConversationNote)).toBeInTheDocument();
+
+    unmount();
+    phoneWindow();
+    show(state, [], "ap-9-1");
+    expect(screen.getByRole("button", { name: en.app.agents.title })).toBeInTheDocument();
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(within(screen.getByRole("region", { name: "Lane ap-9-1" })).getByText(en.details.lane.closedConversationNote)).toBeVisible();
+  });
+
+  it("shows a lane the status does not hold at all as a closed one, headed by its key", () => {
+    show({ snapshot: snapshot(lanes) }, [], "gone");
+
+    expect(screen.getByRole("heading", { level: 3, name: /gone/ })).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Lane gone" })).getByText(en.details.lane.closedConversationNote)).toBeInTheDocument();
+  });
+
+  it("heads a lane the status does not hold with the task a request to show it named", () => {
+    showLaneScreen({ laneKey: "ap-6-1", task: 6, start: false });
+    show({ snapshot: snapshot(lanes) }, [], "ap-6-1");
+
+    expect(vi.mocked(useTasks).mock.calls.some(([ids]) => ids?.includes(6))).toBe(true);
+    expect(summary()).toHaveTextContent("#6 Start the work");
+    expect(screen.getByRole("region", { name: "Lane ap-6-1" })).toBeInTheDocument();
+  });
+
+  it("says a lane a Start opened is starting until it works, then takes control of its terminal once", () => {
+    showLaneScreen({ laneKey: "ap-6-1", task: 6, start: true });
+    const { showLane } = show({ snapshot: snapshot(lanes) }, [], "ap-6-1");
+    expect(screen.getByText(en.details.lane.preparing)).toBeInTheDocument();
+    expect(summary()).toHaveTextContent("#6 Start the work");
+    expect(laneScreenRequest("ap-6-1")).toBeDefined();
+
+    vi.mocked(useSupervisorStatus).mockReturnValue({
+      snapshot: snapshot([...lanes, lane("ap-6-1", { task: 6, webManual: true })]),
+      error: null,
+    });
+    showLane("ap-6-1");
+    expect(screen.queryByText(en.details.lane.preparing)).toBeNull();
+    const view = screen.getByRole("region", { name: "Lane ap-6-1" });
+    expect(within(view).getByRole("radio", { name: en.details.lane.terminalDebug })).toBeChecked();
+    expect(laneScreenRequest("ap-6-1")).toBeUndefined();
+  });
+
+  it("settles a Start whose lane finished before it worked, and shows the lane finished", () => {
+    showLaneScreen({ laneKey: "ap-6-2", task: 6, start: true });
+    show({ snapshot: snapshot([...lanes, lane("ap-6-2", { task: 6, status: "closed" })]) }, [], "ap-6-2");
+
+    expect(screen.queryByText(en.details.lane.preparing)).toBeNull();
+    expect(within(screen.getByRole("region", { name: "Lane ap-6-2" })).getByText(en.details.lane.closedConversationNote)).toBeInTheDocument();
+    expect(laneScreenRequest("ap-6-2")).toBeUndefined();
   });
 
   it("keeps a lane claimed done live until it closes, then shows it read only", async () => {
@@ -493,113 +594,96 @@ describe("AgentStatus: the lane beside the list", () => {
       error: null,
     });
     showLane("ap-8-1");
-    expect(current()).toEqual(["ap-8-1"]);
     const closed = screen.getByRole("region", { name: "Lane ap-8-1" });
     expect(within(closed).getByText(en.details.lane.closedConversationNote)).toBeInTheDocument();
     expect(screen.queryByRole("group", { name: "Live screen of ap-8-1" })).toBeNull();
-  });
-
-  it("keeps the lane it picked while the list re-sorts as lanes report", () => {
-    const { showLane } = show({ snapshot: snapshot(lanes) });
-    expect(current()).toEqual(["ap-7-1"]);
-
-    // ap-8-1 now reports, which sorts it first among the working lanes.
-    vi.mocked(useSupervisorStatus).mockReturnValue({
-      snapshot: snapshot([lanes[0]!, { ...lanes[1]!, report: { kind: "progress", text: "", at: Date.now() } }, lanes[2]!]),
-      error: null,
-    });
-    showLane(null);
-    expect(within(listColumn()).getAllByRole("listitem")[0]).toHaveAttribute("data-lane", "ap-8-1");
-    expect(current()).toEqual(["ap-7-1"]);
-    expect(screen.getByRole("region", { name: "Lane ap-7-1" })).toBeInTheDocument();
-  });
-
-  it("folds the details away and brings them back, across lanes", () => {
-    const { showLane } = show({ snapshot: snapshot(lanes) }, [], "ap-7-1");
-    fireEvent.click(screen.getByRole("button", { name: work.hideDetails }));
-    expect(screen.queryByRole("complementary", { name: en.details.sheet.title })).toBeNull();
-    expect(screen.getByRole("region", { name: "Lane ap-7-1" })).toBeVisible();
-
-    showLane("ap-8-1");
-    expect(screen.queryByRole("complementary", { name: en.details.sheet.title })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: work.showDetails }));
-    expect(details()).toBeVisible();
-    expect(screen.queryByRole("button", { name: work.showDetails })).toBeNull();
-  });
-
-  it("below xl shows the terminal or the task in the lane's room, keeping the task mounted behind the terminal", async () => {
-    vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: query === "(max-width: 79.99rem)",
-      addEventListener: () => {},
-      removeEventListener: () => {},
-    }));
-    show({ snapshot: snapshot(lanes) }, [], "ap-7-1");
-    // The list still shows beside the lane.
-    expect(listColumn()).toBeVisible();
-    const terminalTab = screen.getByRole("tab", { name: en.details.lane.terminal });
-    expect(terminalTab).toHaveAttribute("aria-selected", "true");
-    expect(screen.queryByRole("complementary")).toBeNull();
-    const taskPanel = document.getElementById(screen.getByRole("tab", { name: en.details.lane.taskTab }).getAttribute("aria-controls")!)!;
-    const taskDetails = within(taskPanel).getByText("Add the work page");
-    expect(taskDetails).not.toBeVisible();
-    expect(await liveScreen("ap-7-1")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("tab", { name: en.details.lane.taskTab }));
-    expect(within(screen.getByRole("tabpanel", { name: en.details.lane.taskTab })).getByText("Add the work page")).toBe(taskDetails);
-    expect(taskDetails).toBeVisible();
-    // The terminal's watch closes while the task shows.
-    expect(screen.queryByRole("region", { name: "Lane ap-7-1" })).toBeNull();
-
-    fireEvent.click(terminalTab);
-    expect(await liveScreen("ap-7-1")).toBeInTheDocument();
-    expect(taskDetails).not.toBeVisible();
   });
 
   it("shows no lane while the first status is awaited, saying why it has not come", () => {
     show({ snapshot: null, error: "no connection" }, [], "ap-7-1");
     expect(screen.getByRole("alert")).toHaveTextContent("no connection");
     expect(screen.queryByRole("region", { name: "Lane ap-7-1" })).toBeNull();
-    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.getByRole("button", { name: en.app.agents.title })).toBeInTheDocument();
   });
 
-  it("says beside the list when no lane is listed at all, and shows a finished one while no lane works", () => {
-    const { showLane } = show({ snapshot: snapshot([]) });
-    expect(screen.getByText(en.app.agents.noLane)).toBeInTheDocument();
-    expect(screen.getByText(en.app.agents.noLaneHint)).toBeInTheDocument();
+  describe("with the lane's workflow", () => {
+    // React Flow loads with the first lane workflow shown; load it once here, outside any test's wait.
+    beforeAll(() => import("@/components/lane-dag"));
 
-    vi.mocked(useSupervisorStatus).mockReturnValue({ snapshot: snapshot([lanes[3]!]), error: null });
-    showLane(null);
-    expect(screen.queryByText(en.app.agents.noLane)).toBeNull();
-    expect(current()).toEqual(["ap-9-1"]);
-    expect(screen.getByRole("region", { name: "Lane ap-9-1" })).toBeInTheDocument();
-  });
+    /** A workflow run of one step under way, as a lane's omo reports it. */
+    const workflow: SupervisorLaneDag = {
+      at: Date.now(),
+      runs: [
+        {
+          runId: "dag_1",
+          name: "Ship it",
+          status: "running",
+          createdAt: "2026-12-08T01:06:13.112Z",
+          updatedAt: "2026-12-08T01:06:43.464Z",
+          counts: { total: 1, running: 1 },
+          nodes: [{ id: "build", state: "running", dependsOn: [], attempt: 1 }],
+          waves: [["build"]],
+        },
+      ],
+    };
+    const dagTitle = en.details.lane.dag.title;
 
-  it("on a phone shows the list or the lane named, with a way back to the list, watching only while the lane shows", async () => {
-    phoneWindow();
-    const { onSelectLane, showLane } = show({ snapshot: snapshot(lanes) });
-    expect(listColumn()).toBeVisible();
-    expect(screen.queryByRole("region", { name: "Lane ap-7-1" })).toBeNull();
-    expect(current()).toEqual([]);
-    expect(useSupervisorStatus).toHaveBeenLastCalledWith(true, { watch: false });
+    it("draws an open lane's workflow in the lane's view beside its conversation on a wide window", async () => {
+      show({ snapshot: snapshot([lane("ap-7-1", { task: 7, dag: workflow })]) }, [], "ap-7-1");
+      const view = screen.getByRole("region", { name: "Lane ap-7-1" });
+      expect(within(view).getByRole("radio", { name: en.details.lane.conversation.title })).toBeChecked();
+      expect(within(view).queryByRole("radio", { name: dagTitle })).toBeNull();
+      expect(await within(view).findByRole("heading", { name: dagTitle })).toBeVisible();
+      expect(screen.queryByRole("tab", { name: dagTitle })).toBeNull();
+    });
 
-    fireEvent.click(cardOf("ap-8-1"));
-    expect(onSelectLane).toHaveBeenLastCalledWith("ap-8-1");
-    showLane("ap-8-1");
-    expect(listColumn()).not.toBeVisible();
-    expect(screen.getByRole("region", { name: "Lane ap-8-1" })).toBeInTheDocument();
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(useSupervisorStatus).toHaveBeenLastCalledWith(true, { watch: true });
-    // Below xl too, the lane's terminal and its task take turns.
-    expect(screen.getByRole("tab", { name: en.details.lane.terminal })).toHaveAttribute("aria-selected", "true");
-    expect(await liveScreen("ap-8-1")).toBeInTheDocument();
+    it("draws a finished lane's workflow as the status reports it, else as the lane's task saved it for the lane", async () => {
+      // Signed in, so that the files of a lane's task are read: task 9 holds the workflow its lane ap-9-1 last
+      // reported, which the supervisor saved there as the lane closed.
+      localStorage.setItem("toodo-server-token", "secret");
+      const saved = { id: 5, name: "lane-dag-ap-9-1.json", contentType: "application/json", size: 1 };
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (path: string, init?: RequestInit) => {
+          if (path === "/api/rpc/list_task_attachments") {
+            const { taskId } = JSON.parse(String(init?.body)) as { taskId: number };
+            return Response.json(taskId === 9 ? [saved] : []);
+          }
+          if (path === "/api/chat/attachments/5") return Response.json(workflow);
+          // The lanes' conversations, as lanes with no messages have them.
+          if (/^\/api\/supervisor\/lanes\/[^/]+\/conversation/.test(path)) {
+            return Response.json({ ok: true, conversation: { entries: [], more: false, state: null } });
+          }
+          return new Response("Toodo API: not found.\n", { status: 404 });
+        }),
+      );
+      const closedAt = Date.now() - 60_000;
+      const { showLane } = show(
+        {
+          snapshot: snapshot(
+            [lane("ap-8-1", { status: "verified-done", task: 8, dag: workflow })],
+            [archived("ap-9-1", closedAt, { task: 9 }), archived("ap-9-0", closedAt - 60_000, { task: 9 })],
+          ),
+        },
+        [],
+        "ap-8-1",
+      );
 
-    const back = screen.getByRole("button", { name: en.app.agents.title });
-    expect(back).toHaveClass("min-h-11");
-    fireEvent.click(back);
-    expect(onSelectLane).toHaveBeenLastCalledWith(null);
-    showLane(null);
-    expect(listColumn()).toBeVisible();
-    expect(screen.queryByRole("region", { name: "Lane ap-8-1" })).toBeNull();
-    expect(useSupervisorStatus).toHaveBeenLastCalledWith(true, { watch: false });
+      // A finished lane the status still reports with its workflow draws it beside its conversation, with no switch.
+      const reported = screen.getByRole("region", { name: "Lane ap-8-1" });
+      expect(within(reported).getByText(en.details.lane.closedNote)).toBeInTheDocument();
+      expect(within(reported).queryByRole("radiogroup")).toBeNull();
+      expect(await within(reported).findByRole("heading", { name: dagTitle })).toBeVisible();
+
+      // An archived lane the status reports without it draws the one its task saved for it, beside its conversation.
+      showLane("ap-9-1");
+      expect(await within(screen.getByRole("region", { name: "Lane ap-9-1" })).findByRole("heading", { name: dagTitle })).toBeVisible();
+
+      // Another lane of that task draws none: the task's newest saved workflow is not its own.
+      showLane("ap-9-0");
+      const other = screen.getByRole("region", { name: "Lane ap-9-0" });
+      expect(within(other).getByText(en.details.lane.closedConversationNote)).toBeInTheDocument();
+      expect(within(other).queryByRole("heading", { name: dagTitle })).toBeNull();
+    });
   });
 });

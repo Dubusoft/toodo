@@ -276,10 +276,12 @@ export const unansweredOwnerMessages = (stateDir: string): string | undefined =>
  * `dori send --handles`'s Toodo read check: the SEND_TOODO_UNREAD warning when the lead session (`sessionFile`, its omo
  * session .jsonl) called no Toodo read tool since the handled owner messages at `ref` arrived, else undefined. They
  * arrived at the earliest ack time among them; when none was acked, at the first session record naming `<ref> <id>`
- * (the INBOUND line), else at the session's start. No session file, or one that cannot be read: no warning.
+ * (the INBOUND line), else at the session's start. No session file, or one that cannot be read: no warning. The check
+ * applies only to a reply `text` that names a task (#N), since only such a reply can state task status.
  */
-export const sendToodoUnread = (stateDir: string, ref: string, handled: readonly number[], sessionFile: string | undefined): string | undefined => {
-  if (!handled.length || !sessionFile) return undefined;
+const NAMES_TASK = /(?<![\w&])#\d+/;
+export const sendToodoUnread = (stateDir: string, ref: string, handled: readonly number[], text: string, sessionFile: string | undefined): string | undefined => {
+  if (!handled.length || !sessionFile || !NAMES_TASK.test(text)) return undefined;
   const acked = readAcked(stateDir);
   const ackTimes = handled.flatMap((id) => acked.get(toodoChatEventId(id)) ?? []);
   try {
@@ -430,7 +432,7 @@ export const pausedLaneNotices = (events: readonly { readonly line: string }[], 
 
 /**
  * The one-line checklist for a taken batch that mixes owner chat (INBOUND) with lane outcome obligations (an
- * outcome event, or an UNREPORTED reminder): `checklist:<first id>\tCHECKLIST this batch owes: ...`, in the same
+ * outcome event, a REPORT_OPEN listing, or an UNREPORTED warning): `checklist:<first id>\tCHECKLIST this batch owes: ...`, in the same
  * id<TAB>line shape as the other lines. `lines` are id<TAB>line texts (events plus reminders). Undefined unless both
  * kinds are present.
  */
@@ -445,7 +447,7 @@ export const checklistLine = (lines: readonly string[]): string | undefined => {
     const line = text.slice(tab + 1);
     firstId ??= id;
     if (OWNER_LINE.test(line)) owners.add(id);
-    const lane = outcomeLane(line) ?? (line.startsWith("UNREPORTED ") ? line.split(" ")[1] : undefined);
+    const lane = outcomeLane(line) ?? (line.startsWith("UNREPORTED ") || line.startsWith("REPORT_OPEN ") ? line.split(" ")[1] : undefined);
     if (lane && !lanes.includes(lane)) lanes.push(lane);
   }
   const owner = owners.size;

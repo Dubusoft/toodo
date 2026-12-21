@@ -146,19 +146,9 @@ export const details = {
   },
   lane: {
     label: (key: string) => `Lane ${key}`,
-    close: "Close lane",
     /** Opens the task's work: its lane, else its chat thread. */
     openWork: "Open work",
-    taskTab: "Task",
-    workTab: "Work",
-    /** The task's chat thread in its lane area: Dori's reports and the decisions and requests it waits on. */
-    reportsTab: "Reports & decisions",
-    reportsOf: (id: number) => `Reports & decisions of #${id}`,
     panelShown: "Panel to show",
-    maximizeWorkflow: "Maximize workflow",
-    maximizeSubagents: "Maximize subagents",
-    maximizeTerminal: "Maximize terminal",
-    restorePanels: "Restore panels",
     machine: "Machine",
     model: "Model",
     key: "Lane key",
@@ -202,6 +192,8 @@ export const details = {
     closedConversationNote: "This lane is closed. You can still read its conversation.",
     preparing: "Starting a lane for this task...",
     preparingHint: "Its terminal opens here once the lane is working.",
+    /** The hint in a task's details, which move to the lane's screen. */
+    preparingMoveHint: "Its screen opens under Agents once the lane starts, with its terminal.",
     startFailed: (reason: string) => `The lane did not start: ${reason}`,
     takeControl: "Type here",
     takeControlHint: "Its agent waits for you: choose Type here to type into its terminal from this page. Only one browser can type at a time.",
@@ -224,7 +216,6 @@ export const details = {
     // The terminal's tab beside the conversation, which an open lane's panel shows first.
     terminalDebug: "Terminal (debug)",
     terminalOf: (key: string) => `Terminal of ${key}`,
-    conversationOrTerminal: "Conversation or terminal",
     // The Conversation tab an open lane's panel opens on: the lane's omo session, and a composer to message the lane.
     conversation: {
       title: "Conversation",
@@ -239,6 +230,8 @@ export const details = {
       emptyClosed: "No messages.",
       unsupported: "This lane's runner cannot show conversations yet.",
       failed: (reason: string) => `Could not read the conversation: ${reason}`,
+      // The lane's runner could not read the session in time; trying again may succeed.
+      slow: "Reading the conversation took too long. Try again in a moment.",
       // Over the oldest entries shown, while the page of entries before them loads, or why it could not be loaded.
       loadingEarlier: "Loading earlier messages...",
       loadEarlierFailed: (reason: string) => `Earlier messages could not be loaded: ${reason}`,
@@ -254,8 +247,6 @@ export const details = {
       toolFailed: "Failed",
       toolNoResult: "No result",
       // The row that folds two or more consecutive calls of one tool: how many it made, and how many of them failed.
-      toolCalls: (count: number) => `${count} calls`,
-      toolCallsFailed: (count: number) => `${count} failed`,
       emptyOutput: "No output",
       outputTruncated: "Output truncated",
       // After the entries while the lane's session works with no call running and no message being written.
@@ -274,6 +265,7 @@ export const details = {
       sendFailed: (reason: string) => `Could not send the message: ${reason}`,
       takeoverNote: "You control this lane's terminal, so it takes no messages from here until you release control.",
       sendTakeover: "Not sent: you control this lane's terminal. Release control, then send the message again.",
+      sendAsking: "Not sent: the lane is waiting on a question or approval prompt. Answer it, then send the message again.",
       askingHint: "The lane is waiting on a question or approval prompt. Answer it in the Terminal tab.",
       openTerminal: "Open terminal",
       // The composer's `@` menu of the files and folders in the lane's working folder, one folder at a time.
@@ -482,18 +474,15 @@ export const details = {
     discardNote: (id: number) => `Discard note of #${id}`,
     discardNoteQuestion: (id: number) => `Discard your note for #${id}?`,
     conclusionHint: "What was tried, what was found, and why it is not adopted.",
-    concluding: "Concluding...",
     concludeNotAdopted: "Conclude as not adopted",
     pickShipped: "Complete as shipped by...",
     pickShippedHint: "The work shipped through another task: complete the task instead",
     reopenHint: "Why is the task not finished after all?",
-    reopening: "Reopening...",
     reopenSubmit: "Reopen",
     outcomeHint: "What happened, e.g. the change was reverted. This becomes the completion note.",
     changeOutcome: "Change outcome",
     chooseTask: "Choose a task...",
     shippedHint: "How the other task shipped this work. This becomes the completion note.",
-    completing: "Completing...",
     submitShipped: "Complete as shipped",
     editNoteTooltip: "Edit note",
     noteHint: "What did this achieve? Impact, decisions, follow-ups. Reviews include this note.",

@@ -114,7 +114,12 @@ export class LaneXterm {
     options: { readonly cursorBlink: boolean },
   ) {
     this.#element = element;
-    const { fontFamily, fontSize } = getComputedStyle(element);
+    const { fontFamily: stack, fontSize } = getComputedStyle(element);
+    // WebKit's canvas text, which xterm.js measures its cell and draws its glyphs with, will not use an installed
+    // MesloLGS NF (the `local()` sources of index.css), so the cell would take the body font's wide `W`. Menlo,
+    // which MesloLGS NF was cut from and every Apple system has, stands in for it there with the same advance, and
+    // as it lacks Hangul, Korean still falls back to the body stack.
+    const fontFamily = stack.replace(/^[^,]+/, "$&, Menlo");
     this.baseFontSize = parseFloat(fontSize);
     this.terminal = new Terminal({
       ...options,

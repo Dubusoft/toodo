@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 
 import { isRecord } from "./guards.ts";
-import { AUTO_REPORT_SCOPES, CONFIG_FILE_KEYS, NUDGE_WORKING_MODES, DEFAULT_LANE_SANDBOX, defaultConfig, HOOK_KEYS, LEGACY_RUNNER_KEYS } from "./config.ts";
+import { AUTO_REPORT_SCOPES, CONFIG_FILE_KEYS, DEFAULT_LANE_SANDBOX, defaultConfig, HOOK_KEYS, LEGACY_RUNNER_KEYS } from "./config.ts";
 import { DEFAULT_POLICY, effectiveBrowser, effectiveWorktreeRoot, GUARD_KEYS, RUNNER_POLICY_KEYS } from "./runner/policy.ts";
 import { writeFileAtomic } from "./durable-write.ts";
 
@@ -36,6 +36,7 @@ export const DORI_CONFIG_KEYS: readonly KeySpec[] = [
   spec("placement", "json", "Which machine a launch runs on"),
   spec("hooks", "json", "Hook commands (threadReply, transcribe)"),
   spec("ciMergeBase", "string", "The only base branch the supervisor merges lane PRs into"),
+  spec("githubApp", "bool", "Merge, close issues and open lane PRs with the toodo.dev GitHub App instead of gh; lanes get no GitHub token (default false; set with --set once the App's write permissions are granted; takes effect after a supervisor restart)"),
   spec("ignorePanes", "list", "Panes the sweeps ignore"),
   spec("autopilot", "json", "Autopilot (always on; dori autopilot pause stops it): tickSec, quota threshold, quota provider, merge base, executor (default false)"),
   spec("review", "json", "PR review gate: { repos: [\"owner/repo\", ...] } (case-insensitive); unlisted or empty: lane PRs merge without review"),
@@ -44,7 +45,6 @@ export const DORI_CONFIG_KEYS: readonly KeySpec[] = [
   spec("laneConversation", "list", "Lane key patterns (* wildcard) whose new lanes answer the owner in their task threads themselves, when the Toodo server and the lane's runner support it"),
   spec("laneQuestionAckMs", "json", "Milliseconds a conversation lane has to acknowledge an owner question before the lead takes it (default 120000)"),
   spec("laneQuestionAnswerMs", "json", "Milliseconds a conversation lane has, after acknowledging, to answer an owner question before the lead takes it (default 300000)"),
-  spec("nudgeWorking", "enum", "How a working lane silent past its nudge schedule is nudged: rpc over omo's thread RPC only, never typed (default), off none", { values: [...NUDGE_WORKING_MODES] }),
   spec("ownerBannedTerms", "list", "Terms text to the owner must not hold: a literal term (case-insensitive) or /pattern/flags; absent uses the built-in list, empty turns the check off"),
 ];
 

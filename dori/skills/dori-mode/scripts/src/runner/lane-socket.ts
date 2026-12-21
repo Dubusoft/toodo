@@ -11,6 +11,7 @@ import type { LaneOutputFiles } from "./protocol.ts";
 import type { SecretRunResult } from "./secret-run.ts";
 import type { SecretUse } from "./secret-audit.ts";
 import { laneToodoRequest, type LaneToodoReader } from "../toodo-lane-read.ts";
+import { GITHUB_OP_CODES, parseGitHubOpRequest, type GitHubOpReply, type GitHubOpRequest } from "./github-op.ts";
 
 /**
  * The lane socket `<runnerDir>/sock/lane.d/lane` (design 2.5): one JSON request line in, one JSON reply line out, many per
@@ -25,6 +26,9 @@ import { laneToodoRequest, type LaneToodoReader } from "../toodo-lane-read.ts";
  *   `{ok, exitCode, stdout, stderr, truncated}` or a refusal. The token is checked before `op`; the output is never logged.
  * - `{kind: "toodo", key, token, op, id?, query?}`: a read-only Toodo read for the lane (toodo-lane-read.ts: op `get`
  *   [id], `search` query or `guidelines`; nothing else, so no write); `{ok, text, truncated}` or a refusal.
+ * - `{kind: "github", key, token, op, repo, head?, base?, title?, body?}`: a GitHub operation the supervisor decides
+ *   and runs (github-op.ts, lane-pr.ts: `pr-create`, `pr-status`, `push-credential`); `{ok, result}` or a refusal.
+ *   Neither the request nor the answer (a push token) is ever logged.
  * Every verb needs the key's own token (`RUNNER_LANE_AUTH_FAILED`). A failure is `{ok:false, code, detail}`.
  * Every well-formed `secret` and `secret-run` request, allowed or refused, leaves one `audit` entry (secret-audit.ts):
  * lane, verb, target, outcome, refusal code and granted names, never a value.
@@ -72,6 +76,8 @@ export type LaneSocketLanes = {
   readonly toodoRead?: LaneToodoReader;
   /** Records each lane secret use, allowed or refused, without values. */
   readonly audit?: (use: SecretUse) => void;
+  /** Asks the supervisor for a lane's GitHub operation; absent on a runner that does not support them. */
+  readonly githubOp?: (request: GitHubOpRequest) => Promise<GitHubOpReply>;
 };
 
 /** A `secretCommands` op name. */
@@ -96,8 +102,26 @@ export const serveLaneSocket = (listener: Listener, lanes: LaneSocketLanes, publ
       let req: unknown;
       try { req = JSON.parse(line); } catch { bad("not JSON"); return; }
       if (!isRecord(req)) { bad("not a JSON object"); return; }
-      const known = req.kind === "status" || req.kind === "ack" || req.kind === "secret" || req.kind === "secret-run" || req.kind === "toodo" || isReportKind(req.kind);
-      if (!str(req.key) || !str(req.token) || !known) { bad("needs key, token, and a report kind, status, ack, secret, secret-run or toodo"); return; }
+      const known = req.kind === "status" || req.kind === "ack" || req.kind === "secret" || req.kind === "secret-run" || req.kind === "toodo"
+        || req.kind === "github" || isReportKind(req.kind);
+      if (!str(req.key) || !str(req.token) || !known) { bad("needs key, token, and a report kind, status, ack, secret, secret-run, toodo or github"); return; }
+      if (req.kind === "github") {
+        if (!lanes.tokenFor(req.key, req.token)) {
+          log(`RUNNER_LANE_AUTH_FAILED key=${req.key} verb=github`);
+          reply({ ok: false, code: "RUNNER_LANE_AUTH_FAILED", detail: `not ${req.key}'s lane token` });
+          return;
+        }
+        const { kind: _kind, token: _token, ...fields } = req;
+        const parsed = parseGitHubOpRequest(fields);
+        if (!parsed.ok) { reply({ ok: false, code: GITHUB_OP_CODES.bad, detail: parsed.detail }); return; }
+        if (!lanes.githubOp) { reply({ ok: false, code: GITHUB_OP_CODES.unsupported, detail: "this runner does not serve GitHub operations" }); return; }
+        const runOp = lanes.githubOp;
+        void Promise.resolve().then(() => runOp(parsed.request)).then(
+          (result) => { reply(result.ok ? { ok: true, result: result.result } : { ok: false, code: result.code, detail: result.detail }); },
+          (error: unknown) => { reply({ ok: false, code: GITHUB_OP_CODES.failed, detail: error instanceof Error ? error.message : String(error) }); },
+        );
+        return;
+      }
       if (req.kind === "toodo") {
         if (!lanes.tokenFor(req.key, req.token)) {
           log(`RUNNER_LANE_AUTH_FAILED key=${req.key} verb=toodo`);

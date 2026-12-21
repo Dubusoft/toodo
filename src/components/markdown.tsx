@@ -1,10 +1,11 @@
 import { openUrl } from "@/web/opener";
 import { Square, SquareCheck } from "lucide-react";
 import type { Parent, Root, RootContent } from "mdast";
-import { memo, useContext, type ReactNode } from "react";
+import { Children, memo, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { ShowMessageInChat } from "@/components/chat/conversation";
 import { MessageRefLink, TaskLinks, TaskNumberLink } from "@/components/task-links";
 import type { TaskId } from "@/lib/bindings";
@@ -48,6 +49,16 @@ const small = "text-(length:--font-size-sm)";
 const headingLook = "font-semibold text-foreground not-first:mt-1";
 const heading = cn(body, headingLook);
 
+// The text children of an element with a break opportunity after each "-", "/" and "\" (see `breakAtHyphens`), so a
+// long name wraps between its parts under `.break-words-keep`; elements among the children are kept as they are.
+const breakable = (children: ReactNode) =>
+  Children.map(children, (child) => (typeof child === "string" ? breakAtHyphens(child) : child));
+
+// A code block or table wider than the text scrolls sideways, and WebKit lets the keyboard reach such a box only
+// when the box takes the focus itself. The ring is drawn inside it: the viewer's body scrolls with no side padding
+// and would cut off a ring drawn outside.
+const scrollerFocus = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
+
 // Only these images are fetched, and only in a document (see `documentComponents`).
 const webImage = /^https?:/i;
 
@@ -56,12 +67,101 @@ function ImageLink({ src, alt }: { src?: unknown; alt?: string }) {
   return <Link href={href}>{alt || href}</Link>;
 }
 
+/**
+ * A document's web image. On an https page an http image is mixed content: the browser upgrades it and warns, and
+ * the image fails where the host has no https. So it is requested over https there, and if it still fails to load,
+ * it becomes a link to the original address.
+ */
+function DocumentImage({ src, alt }: { src: string; alt?: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <ImageLink src={src} alt={alt} />;
+  const shown = location.protocol === "https:" ? src.replace(/^http:/i, "https:") : src;
+  return (
+    <img
+      src={shown}
+      alt={alt ?? ""}
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+      className="inline max-w-full"
+    />
+  );
+}
+
 function Checkbox({ checked }: { checked?: boolean }) {
   const m = useMessages();
   return (
     <span role="img" aria-label={checked ? m.app.markdownDone : m.app.markdownNotDone} className="mr-1.5 inline-block align-middle">
       {checked ? <SquareCheck className="size-4 text-foreground" /> : <Square className="size-4" />}
     </span>
+  );
+}
+
+/**
+ * Marks the sides of a box that scrolls sideways where some of its content is hidden, `data-more-left` and
+ * `data-more-right`, for `hiddenSideShades` to shade. It marks them again when the box scrolls, when it or its
+ * content changes size (a table widens once its font loads), and after every render, which may bring longer or
+ * shorter lines.
+ */
+function useHiddenSides<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  useLayoutEffect(() => {
+    const box = ref.current;
+    if (box === null) return;
+    // A pixel of slack: the widths are whole pixels and the scroll offset need not be.
+    const mark = () => {
+      box.toggleAttribute("data-more-left", box.scrollLeft >= 1);
+      box.toggleAttribute("data-more-right", box.scrollWidth - box.clientWidth - box.scrollLeft >= 1);
+    };
+    mark();
+    box.addEventListener("scroll", mark);
+    const observer = new ResizeObserver(mark);
+    for (const part of [box, ...box.children]) observer.observe(part);
+    return () => {
+      box.removeEventListener("scroll", mark);
+      observer.disconnect();
+    };
+  });
+  return ref;
+}
+
+/**
+ * Shades the sides of a box that scrolls sideways where `useHiddenSides` finds content hidden: a phone shows no
+ * scrollbar until the box scrolls, so a long line or a wide table would look cut off. The shade is the text color at
+ * 20%: like the muted tint of a code block (`bg-muted`) it darkens the light theme and lightens the dark one, so it
+ * shows on any surface in either theme. It fades out behind the text within `--spacing-6`, leaving the text readable.
+ */
+const hiddenSideShades = cn(
+  "[--shade:color-mix(in_oklab,var(--foreground)_20%,transparent)]",
+  "[background-image:linear-gradient(to_right,var(--shade-left,transparent),transparent_var(--spacing-6)),linear-gradient(to_left,var(--shade-right,transparent),transparent_var(--spacing-6))]",
+  "data-more-left:[--shade-left:var(--shade)] data-more-right:[--shade-right:var(--shade)]",
+);
+
+function CodeBlock({ children }: { children: ReactNode }) {
+  const ref = useHiddenSides<HTMLPreElement>();
+  return (
+    // The block sets the size of its code, which would otherwise shrink again by the inline code's 0.85em.
+    <pre
+      ref={ref}
+      tabIndex={0}
+      className={cn(
+        "overflow-x-auto rounded-md bg-muted p-2 font-mono [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-[1em]",
+        scrollerFocus,
+        small,
+        hiddenSideShades,
+      )}
+    >
+      {children}
+    </pre>
+  );
+}
+
+function Table({ children }: { children: ReactNode }) {
+  const ref = useHiddenSides<HTMLDivElement>();
+  return (
+    <div ref={ref} tabIndex={0} className={cn("overflow-x-auto", scrollerFocus, hiddenSideShades)}>
+      <table className={cn("border-collapse", small)}>{children}</table>
+    </div>
   );
 }
 
@@ -74,35 +174,30 @@ const components: Components = {
   h4: ({ children }) => <h5 className={heading}>{children}</h5>,
   h5: ({ children }) => <h6 className={heading}>{children}</h6>,
   h6: ({ children }) => <h6 className={heading}>{children}</h6>,
-  a: ({ href, children }) => <Link href={href}>{children}</Link>,
+  p: ({ children }) => <p>{breakable(children)}</p>,
+  li: ({ className, children }) => <li className={className}>{breakable(children)}</li>,
+  a: ({ href, children }) => <Link href={href}>{breakable(children)}</Link>,
   img: ({ src, alt }) => <ImageLink src={src} alt={alt} />,
   ul: ({ className, children }) => (
     <ul className={cn("list-disc pl-5", className === "contains-task-list" && "list-none pl-0.5")}>{children}</ul>
   ),
   ol: ({ children }) => <ol className="list-decimal pl-5">{children}</ol>,
   input: ({ type, checked }) => type === "checkbox" ? <Checkbox checked={checked} /> : null,
-  blockquote: ({ children }) => <blockquote className="border-l-2 pl-3">{children}</blockquote>,
-  pre: ({ children }) => (
-    // The block sets the size of its code, which would otherwise shrink again by the inline code's 0.85em.
-    <pre
-      className={cn(
-        "overflow-x-auto rounded-md bg-muted p-2 font-mono focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-[1em]",
-        small,
-      )}
-    >
-      {children}
-    </pre>
+  blockquote: ({ children }) => (
+    // Its paragraphs take its muted color rather than the color the theme gives every paragraph.
+    <blockquote className="border-l-2 border-input pl-3 text-muted-foreground [&_p]:text-inherit">{children}</blockquote>
   ),
-  code: ({ children }) => <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.85em]">{children}</code>,
-  table: ({ children }) => (
-    <div className="overflow-x-auto">
-      <table className={cn("border-collapse", small)}>{children}</table>
-    </div>
+  pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
+  code: ({ children }) => (
+    <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.85em]">{breakable(children)}</code>
   ),
+  table: ({ children }) => <Table>{children}</Table>,
   // `break-word` rather than the container's `anywhere`: a cell keeps its words whole, so a wide
   // table scrolls sideways instead of squeezing its columns until words break mid-letter.
-  th: ({ children }) => <th className="border px-2 py-1 text-left font-medium [overflow-wrap:break-word]">{children}</th>,
-  td: ({ children }) => <td className="border px-2 py-1 [overflow-wrap:break-word]">{children}</td>,
+  th: ({ children }) => (
+    <th className="border px-2 py-1 text-left font-medium [overflow-wrap:break-word]">{breakable(children)}</th>
+  ),
+  td: ({ children }) => <td className="border px-2 py-1 [overflow-wrap:break-word]">{breakable(children)}</td>,
   hr: () => <hr className="border-border" />,
   // Only `remarkTaskNumbers` makes spans, each holding one task number or one chat message's token.
   span: ({ node, children }) => {
@@ -185,7 +280,7 @@ function remarkPathBackslashes() {
 
 // A Markdown file read on its own, under the title of the dialog that shows it: its top two heading
 // levels stand out as a document's, and its web images show, requested without the app's address
-// as the referrer. Raw HTML stays text here too.
+// as the referrer and, on an https page, over https (see `DocumentImage`). Raw HTML stays text here too.
 const documentComponents: Components = {
   ...components,
   h1: ({ children }) => (
@@ -196,7 +291,7 @@ const documentComponents: Components = {
   ),
   img: ({ src, alt }) =>
     typeof src === "string" && webImage.test(src) ? (
-      <img src={src} alt={alt ?? ""} loading="lazy" referrerPolicy="no-referrer" className="inline max-w-full" />
+      <DocumentImage src={src} alt={alt} />
     ) : (
       <ImageLink src={src} alt={alt} />
     ),

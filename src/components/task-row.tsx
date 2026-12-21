@@ -59,6 +59,7 @@ import { TaskEditForm } from "@/components/task-edit-form";
 import { ConcludeForm, ReopenForm, OutcomeForm, ShippedByForm, CompletionNote } from "@/components/task-outcome-forms";
 import { TaskIssue } from "@/components/task-issue";
 import { WaitForm, waitLabel } from "@/components/task-wait";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 
 // Sections only the details view shows load with it, apart from the task list.
 const taskDetails = () => import("@/components/task-details");
@@ -102,6 +103,8 @@ type TaskRowProps = TaskGraphProps & {
   readonly navigation?: SheetNavigation;
   /** Opens the named task's details, including when a manual lane starts. */
   readonly onShowDetails?: (id: TaskId) => void;
+  /** The task the details sheet shows, so its row in the list stands out beside the sheet. */
+  readonly selected?: boolean;
 };
 
 function sameTaskRow(a: TaskRowProps, b: TaskRowProps): boolean {
@@ -109,7 +112,7 @@ function sameTaskRow(a: TaskRowProps, b: TaskRowProps): boolean {
   if (
     task !== b.task || a.showWorkspace !== b.showWorkspace ||
     a.doriConnected !== b.doriConnected || a.detailed !== b.detailed ||
-    a.navigation !== b.navigation || a.onShowDetails !== b.onShowDetails
+    a.navigation !== b.navigation || a.onShowDetails !== b.onShowDetails || a.selected !== b.selected
   ) return false;
 
   if (a.context === b.context && a.tasks === b.tasks) return true;
@@ -149,6 +152,7 @@ export const TaskRow = memo(function TaskRow({
   detailed = false,
   navigation,
   onShowDetails,
+  selected = false,
 }: TaskRowProps) {
   const { m, locale } = useI18n();
   const startTask = useStartTask(task.id);
@@ -242,7 +246,8 @@ export const TaskRow = memo(function TaskRow({
           onSelect: () => {
             const resumeInPlace = paused && hasAutopilotLane(task);
             startTask.mutate({ resumeInPlace });
-            // A manual lane opens for the task: its details show the lane as it starts (`TaskWithLane`).
+            // A manual lane opens for the task: its details say it is starting, then move to the lane's screen on the
+            // Agents page (`TaskWithLane`).
             if (!resumeInPlace) showDetails?.();
           },
         }
@@ -419,6 +424,7 @@ export const TaskRow = memo(function TaskRow({
   return (
     <li
       data-task-row={detailed ? undefined : task.id}
+      aria-current={selected ? "true" : undefined}
       // A row off screen stays in the page, for find in page and j and k, but the browser skips its
       // layout and paint, keeping the size it last had (a typical row's until it was on screen).
       className={cn(
@@ -426,6 +432,8 @@ export const TaskRow = memo(function TaskRow({
         detailed
           ? "gap-3 p-4"
           : "gap-1.5 px-4 py-3 [contain-intrinsic-size:auto_96px] [content-visibility:auto] max-md:gap-2",
+        // The tint follows the list's rounded corners at either end, as the sidebar marks its open workspace.
+        selected && "bg-primary/10 first:rounded-t-xl last:rounded-b-xl",
       )}
     >
       {editing ? (
@@ -504,7 +512,7 @@ export const TaskRow = memo(function TaskRow({
                 data-task-title
                 onClick={showDetails}
               >
-                <span className="break-words-keep line-clamp-2">{task.title}</span>
+                <span className="break-words-keep line-clamp-2">{breakAtHyphens(task.title)}</span>
               </button>
             )}
             {blocker && (
@@ -519,30 +527,30 @@ export const TaskRow = memo(function TaskRow({
               </span>
             )}
           </div>
-          {detailed && <h3 className="break-words-keep text-base font-semibold leading-snug">{task.title}</h3>}
+          {detailed && <h3 className="break-words-keep text-base font-semibold leading-snug">{breakAtHyphens(task.title)}</h3>}
           {detailed && task.description.trim() && (
             <Suspense
-              fallback={<p className="whitespace-pre-line break-words-keep text-sm text-foreground">{task.description}</p>}
+              fallback={<p className="whitespace-pre-line break-words-keep text-sm text-foreground">{breakAtHyphens(task.description)}</p>}
             >
               <Markdown source={task.description} className="text-foreground" />
             </Suspense>
           )}
-          {preview && <p className="break-words-keep line-clamp-2 text-sm text-muted-foreground">{preview}</p>}
+          {preview && <p className="break-words-keep line-clamp-2 text-sm text-muted-foreground">{breakAtHyphens(preview)}</p>}
           {!detailed && (
             <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground empty:hidden">
               {notAdopted.length > 0 && (
-                <span role="note" aria-label={m.tasks.blockedPrerequisites(task.id)} className={toneText.attention}>
+                <span role="note" aria-label={m.tasks.blockedPrerequisites(task.id)} className={cn("break-words-keep", toneText.attention)}>
                   {m.tasks.prerequisitesNotAdopted(notAdopted.map((id) => taskRef(id, task.workspaceId, context)).join(", "))}
                 </span>
               )}
               {waitingOn.length > 0 && (
-                <span role="note" aria-label={m.tasks.waitingPrerequisites(task.id)} className={toneText.neutral}>
+                <span role="note" aria-label={m.tasks.waitingPrerequisites(task.id)} className={cn("break-words-keep", toneText.neutral)}>
                   {m.tasks.waitingOn(waitingOn.map((id) => taskRef(id, task.workspaceId, context)).join(", "))}
                 </span>
               )}
               {task.wait !== null && (
                 <span role="note" aria-label={m.tasks.taskWait(task.id)} className={cn("break-words-keep", toneText.neutral)}>
-                  {waitText}
+                  {waitText && breakAtHyphens(waitText)}
                 </span>
               )}
               {task.dueDate !== null && <DueDate task={task} />}
@@ -708,7 +716,7 @@ export const TaskRow = memo(function TaskRow({
         <p
           role="note"
           aria-label={m.tasks.blockedPrerequisites(task.id)}
-          className={cn("text-xs", toneText.attention)}
+          className={cn("break-words-keep text-xs", toneText.attention)}
         >
           {m.tasks.prerequisitesNotAdoptedHint(notAdopted.map((id) => taskRef(id, task.workspaceId, context)).join(", "), notAdopted.length)}
         </p>
@@ -717,13 +725,13 @@ export const TaskRow = memo(function TaskRow({
         <p
           role="note"
           aria-label={m.tasks.waitingPrerequisites(task.id)}
-          className={cn("text-xs", toneText.neutral)}
+          className={cn("break-words-keep text-xs", toneText.neutral)}
         >
           {m.tasks.waitingOn(waitingOn.map((id) => taskRef(id, task.workspaceId, context)).join(", "))}
         </p>
       )}
       {detailed && task.wait !== null && (
-        <p role="note" aria-label={m.tasks.taskWait(task.id)} className={cn("text-xs", toneText.neutral)}>
+        <p role="note" aria-label={m.tasks.taskWait(task.id)} className={cn("break-words-keep text-xs", toneText.neutral)}>
           {waitText}
         </p>
       )}

@@ -2,35 +2,35 @@ import { directAnswer, type OwnerDecision, patchOne } from "./decision-store.ts"
 import { scrubForThread } from "./freshness.ts";
 import { errLine } from "./line-text.ts";
 import { TOODO_DEFAULT_ROOM_REF } from "./config.ts";
-import { REST_LABEL } from "./runner/decision-doc.ts";
 import {
-  parseToodoRef, TOODO_DEFAULT_ROOM, TOODO_THREAD_REF, type ToodoAction, type ToodoChat, type ToodoChatMessage, type ToodoPlace,
+  parseToodoRef, TOODO_DEFAULT_ROOM, TOODO_THREAD_REF, type ToodoChat, type ToodoChatMessage, type ToodoPlace,
 } from "./messenger/toodo-chat.ts";
-
-/** A card button's action key: decision id and option number 1-9. */
-export const TOODO_CHOICE_KEY = /^(d\d{1,9}):([1-9])$/;
-
-export const toodoChoiceKey = (decision: string, choice: number): string => `${decision}:${choice}`;
 
 const LABEL_MAX = 80;
 
-const buttonLabel = (text: string): string => {
+const taskLabel = (text: string): string => {
   const chars = Array.from(text.replace(/\s+/g, " ").trim());
   return chars.length <= LABEL_MAX ? chars.join("") : `${chars.slice(0, LABEL_MAX - 1).join("").trimEnd()}…`;
 };
 
-/** The card's buttons: one per option labelled `N. <option>`, the recommended one primary; none for a request. */
-export const toodoCardActions = (d: Pick<OwnerDecision, "id" | "kind" | "options" | "recommend" | "form">): ToodoAction[] =>
-  d.kind !== "request" && !d.form && d.options.length > 0
-    ? d.options.map((option, i) => ({ key: toodoChoiceKey(d.id, i + 1), label: buttonLabel(`${i + 1}. ${option}`), style: i + 1 === d.recommend ? "primary" : "default" }))
-    : [];
+/**
+ * Whether `d`'s card goes in its task's thread: a task's decision does, except a lead decision with no lane asked from a
+ * Toodo thread, which stays in that thread with the task as its metadata.
+ */
+export const inTaskThread = (d: Pick<OwnerDecision, "task" | "source" | "lane" | "origin">): boolean =>
+  d.task !== undefined && !(d.source === "lead" && !d.lane && d.origin !== undefined && TOODO_THREAD_REF.test(d.origin));
 
 /**
- * Where the owner answers `d`: a task's decision is posted in the task's Reports & decisions area, any other in this
+ * Where the owner answers `d`: a card in its task's thread is answered in the Conversation tab of the task's lane; any other in this
  * chat.
  */
-export const decisionAnswerPlace = (d: Pick<OwnerDecision, "task">): string =>
-  d.task !== undefined ? `#${d.task} 보고·결정` : "이 대화";
+export const decisionAnswerPlace = (d: Pick<OwnerDecision, "task" | "source" | "lane" | "origin">): string =>
+  inTaskThread(d) ? `#${d.task} 레인 대화` : "이 대화";
+
+/** The lead may settle a technical choice before the owner answers. */
+export const LEAD_FIRST_LINE =
+  "리드 판단: 리드가 먼저 살펴보고, 기술적인 선택이면 대신 정해 레인에 답합니다. "
+  + "먼저 답하시면 오너 답이 우선합니다.";
 
 const tag = (d: Pick<OwnerDecision, "kind">): string => (d.kind === "request" ? "요청" : "결정");
 
@@ -41,33 +41,21 @@ const WAIT_LINE_MAX = 500;
  * What `d`'s thread waits on, as toodo-server keeps it (update_thread `question`, one line of whitespace collapsed),
  * so the app's Needs attention names the question whatever is posted after the card: `[결정 d1] <question>`.
  */
-export const toodoWaitLine = (d: Pick<OwnerDecision, "id" | "kind" | "question" | "interview" | "form">, home: string): string => {
-  const label = d.form ? `인터뷰 ${d.id}` : d.interview ? `인터뷰 ${d.interview.step}/${d.interview.total} ${d.id}` : `${tag(d)} ${d.id}`;
+export const toodoWaitLine = (d: Pick<OwnerDecision, "id" | "kind" | "question" | "options" | "form">, home: string): string => {
+  const label = d.form && !d.options.length ? `인터뷰 ${d.id}` : `${tag(d)} ${d.id}`;
   const line = scrubForThread(`[${label}] ${d.question}`, home).replace(/\s+/g, " ").trim();
   return line.length <= WAIT_LINE_MAX ? line : `${line.slice(0, WAIT_LINE_MAX - 3)}...`;
 };
 
-/**
- * The decision card's text. The
- * app renders it as Markdown, so its parts are paragraphs and the options one numbered list; the head stays plain, since
- * the chat list shows a thread's latest message as raw text. The head names the task by `title` when it is known (the
- * chat list and the push show only the message's start), else by its number. A question that names its document and item
- * (`doc`) shows it on a `출처:` line under the question. An interview item is headed `[인터뷰 k/N] <title> · <doc and item>`,
- * shows its context (labelled `배경:` and `영향:` by the document) under the question, and says how its rest option closes
- * the remaining items.
- */
-export const toodoCardText = (d: OwnerDecision, home: string, title?: string): string => {
-  if (d.form) return scrubForThread(
-    `[인터뷰] ${formTitle(d, title)} · ${d.doc} · 결정 ${d.form.items.length}개\n폼을 열어 모든 항목에 답한 뒤 제출해 주세요.`, home,
+/** The chat preview names the task and question. Options and recommendation details live in the form. */
+const toodoCardText = (d: OwnerDecision, home: string, title?: string): string => {
+  if (d.form && !d.options.length) return scrubForThread(
+    `[인터뷰] ${formTitle(d, title)}${d.doc ? ` · ${d.doc}` : ""} · 결정 ${d.form.items.length}개\n폼을 열어 모든 항목에 답한 뒤 제출해 주세요.`, home,
   );
   const where = decisionAnswerPlace(d);
   const named = d.task !== undefined && title?.trim();
-  const interview = d.kind !== "request" ? d.interview : undefined;
-  const head = interview ? [
-    `[인터뷰 ${interview.step}/${interview.total}] ${named ? buttonLabel(title ?? "") : d.task !== undefined ? `Toodo #${d.task}` : d.id}`,
-    d.doc,
-  ].filter(Boolean).join(" · ") : [
-    named ? `[${tag(d)} ${d.id}] ${buttonLabel(title ?? "")}` : `[${tag(d)} ${d.id}]`,
+  const head = [
+    named ? `[${tag(d)} ${d.id}] ${taskLabel(title ?? "")}` : `[${tag(d)} ${d.id}]`,
     d.task !== undefined && !named ? `Toodo #${d.task}` : undefined,
     d.lane ? `레인 ${d.lane}` : undefined,
   ].filter(Boolean).join(" · ");
@@ -85,34 +73,43 @@ export const toodoCardText = (d: OwnerDecision, home: string, title?: string): s
   return scrubForThread([
     head,
     `질문: ${d.question}`,
-    ...(interview ? (interview.context ? [interview.context] : []) : d.doc ? [`출처: ${d.doc}`] : []),
-    d.options.map((option, i) => `${i + 1}. ${option}${i + 1 === d.recommend ? " ← 추천" : ""}`).join("\n"),
-    `추천 이유: ${d.reason}`,
-    d.blocking ? `기다리는 동안 멈춘 것: ${d.waiting}` : `먼저 진행 중: 추천안(${d.recommend}번)으로 진행하고 있습니다(${d.waiting}). 다르게 정하시면 되돌립니다.`,
-    `버튼을 누르거나, ${where}에 번호나 문장으로 답해 주세요. 열린 질문이 여러이면 \`${d.id}=번호\`로 답해 주세요.${interview?.rest
-      ? ` ${interview.rest}번을 고르거나 "${REST_LABEL}"라고 답하시면 이 항목과 남은 항목을 모두 추천안으로 정합니다.` : ""}`,
+    ...(d.doc ? [`출처: ${d.doc}`] : []),
+    d.blocking
+      ? `기다리는 동안 멈춘 것: ${d.waiting}`
+      : d.followUp
+      ? "답을 기다리는 중: 고르시기 전에는 후속 태스크를 만들지 않습니다."
+      : `먼저 진행 중: 추천안(${d.recommend}번)으로 진행하고 있습니다(${d.waiting}). 다르게 정하시면 되돌립니다.`,
+    ...(d.source === "lane" ? [LEAD_FIRST_LINE] : []),
+    `폼을 열어 제출하거나, ${where}에 번호나 문장으로 답해 주세요. 열린 질문이 여러 개면 \`${d.id}=번호\` 또는 \`${d.id}: 답변\`으로 적어 주세요.`,
   ].join("\n\n"), home);
+};
+
+/**
+ * The one line that points the owner, where he asked the lead, at a blocking lead card posted in a task's thread, which
+ * his chat list does not show: `[요청] #7 <title> 레인 대화에 답을 기다리는 요청이 있습니다: <question>`.
+ */
+export const toodoPointerText = (d: Pick<OwnerDecision, "kind" | "task" | "question">, home: string, title?: string): string => {
+  const named = title?.trim() ? ` ${taskLabel(title)}` : "";
+  return scrubForThread(`[${tag(d)}] #${d.task ?? "-"}${named} 레인 대화에 답을 기다리는 ${tag(d)}이 있습니다: ${cut(d.question.replace(/\s+/g, " ").trim(), 120)}`, home);
 };
 
 const formTitle = (d: OwnerDecision, title?: string): string =>
   Array.from(title?.replace(/\s+/g, " ").trim() || (d.task !== undefined ? `Toodo #${d.task}` : d.id)).slice(0, 190).join("");
 
-/**
- * Posts `d`'s card at `place`: its text and buttons. The buttons stay changeable, so the owner may pick another option
- * until the supervisor locks the card (decision-toodo-cards.ts) once the lane acked the answer or the decision closed.
- */
+/** Post a decision form or a plain input request. */
 export const postToodoCard = (
   chat: Pick<ToodoChat, "reply">, place: ToodoPlace, d: OwnerDecision, home: string, title?: string,
 ): Promise<ToodoChatMessage> => {
-  const actions = toodoCardActions(d);
-  if (d.form) return chat.reply(place, toodoCardText(d, home, title), [], [], [], false, {
-    title: scrubForThread(`[인터뷰] ${formTitle(d, title)}`, home),
+  if (d.kind === "request") return chat.reply(place, toodoCardText(d, home, title));
+  if (!d.form) throw new Error(`Missing decision form for ${d.id}`);
+  return chat.reply(place, toodoCardText(d, home, title), [], [], [], false, {
+    title: scrubForThread(`[${d.options.length ? "결정" : "인터뷰"}] ${formTitle(d, title)}`, home),
     items: d.form.items.map((i) => ({ ...i, question: scrubForThread(i.question, home),
       options: i.options.map((o) => scrubForThread(o, home)),
       details: i.details.map((detail) => ({ ...detail, text: scrubForThread(detail.text, home) })),
     })),
-  });
-  return chat.reply(place, toodoCardText(d, home, title), [], [], actions, actions.length > 0);
+    // The server keeps effect keys forever, and a fresh state dir numbers decisions from d1 again.
+  }, d.form.path || d.options.length ? undefined : `lane-form:${d.id}:${d.openedAt}`);
 };
 
 /** The `channel` a decision on the Toodo chat is recorded with (its thread is the place's chat ref). */
@@ -120,12 +117,13 @@ export const TOODO_DECISION_CHANNEL = TOODO_DEFAULT_ROOM_REF;
 
 /**
  * Where a decision goes on the Toodo chat, so the owner meets it where the work is: its task's thread (opened with
- * `title` when it has none), else the Toodo thread it was asked from (its `origin`), else the default room.
+ * `title` when it has none) unless inTaskThread keeps it out, else the Toodo thread it was asked from (its `origin`),
+ * else the default room.
  */
 export const toodoDecisionPlace = async (
-  chat: Pick<ToodoChat, "taskThread" | "ensureOpen">, d: { readonly task?: number; readonly origin?: string }, title = "",
+  chat: Pick<ToodoChat, "taskThread" | "ensureOpen">, d: Pick<OwnerDecision, "task" | "source" | "lane" | "origin">, title = "",
 ): Promise<ToodoPlace> => {
-  if (d.task !== undefined) return chat.taskThread(d.task, title);
+  if (d.task !== undefined && inTaskThread(d)) return chat.taskThread(d.task, title);
   if (d.origin === undefined || !TOODO_THREAD_REF.test(d.origin)) return TOODO_DEFAULT_ROOM;
   const origin = parseToodoRef(d.origin);
   await chat.ensureOpen(origin.id);
@@ -158,17 +156,27 @@ export type CloseOptions = {
 export const relaysToLane = (d: Pick<OwnerDecision, "source" | "lane" | "relayTo">): boolean =>
   !!d.lane && (d.source === "lane" || d.relayTo === d.lane);
 
+/**
+ * Whether the lead settled `d` itself, before any owner answer: no answer recorded or delivered, no owner message the
+ * close covered (`from`), and not a cancel or a close on the recommendation the work went ahead on. The close
+ * confirmation says so (decisionCloseText) and the card's lock records the lead's choice and answer (lockSettledCards).
+ */
+export const leadDecided = (
+  d: Pick<OwnerDecision, "answeredAt" | "revisions" | "coveredAnswers">,
+  close: { readonly from?: string; readonly cancel?: boolean; readonly proceeded?: boolean },
+): boolean =>
+  d.answeredAt === undefined && !d.revisions?.length && !(close.from !== undefined && isAnswerRef(close.from))
+  && !d.coveredAnswers?.length && !close.cancel && !close.proceeded;
+
 export const cut = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max - 3)}...`);
 
 export const decisionCloseText = (d: OwnerDecision, options: CloseOptions, home: string): string => {
-  const from = options.from !== undefined && isAnswerRef(options.from);
   // Without a choice, a direct answer in the owner's own words that is on its way to the lane (or reached it) is shown.
   const own = options.choice === undefined && directAnswer(d) ? d.revisions?.at(-1)?.text : undefined;
   const picked = options.choice !== undefined ? ` ${options.choice}번(${cut(d.options[options.choice - 1] ?? "", 60)})`
     : own ? ` 직접 쓴 답("${cut(own.replace(/\s+/g, " ").trim(), 60)}")` : "";
   // An owner message the close covered (`--from`, kept as coveredAnswers for the Toodo close line) is the owner's answer.
-  const by = d.answeredAt === undefined && !d.revisions?.length && !from && !d.coveredAnswers?.length && !options.cancel && !options.proceeded
-    ? " (리드가 정함)" : "";
+  const by = leadDecided(d, options) ? " (리드가 정함)" : "";
   const note = (options.ownerText ?? (relaysToLane(d) ? `레인 ${d.lane}에 전달합니다` : options.text)).replace(/\s+/g, " ").trim();
   const outcome = options.cancel ? "취소" : d.kind === "request" ? "요청 처리" : options.proceeded ? `추천안으로 진행됨:${picked}` : `결정 반영:${picked}`;
   return scrubForThread(`${d.id} ${outcome}${d.kind === "request" ? "" : by}. ${note}${/[.!?。]$/.test(note) ? "" : "."}`, home);
@@ -206,10 +214,10 @@ export const refOf = (key: string): AnswerRef => {
  * A shared chat place's close covers the first recorded text answer and `--from`; later messages are only acked.
  */
 export const answerTargets = (d: OwnerDecision, from: string | undefined): { readonly covered: string[]; readonly left: string[] } => {
-  // A card choice gets its own status reply rather than close receipts.
-  const recorded = (d.answers ?? []).filter((a) => a.choice === undefined).map(refKey).filter(isAnswerRef);
+  // Real submission messages get receipts; legacy synthetic click ids fail isAnswerRef.
+  const recorded = (d.answers ?? []).map(refKey).filter(isAnswerRef);
   const fromKey = from && isAnswerRef(from) ? [from] : [];
-  const form = d.answers?.findLast((a) => a.form !== undefined);
+  const form = d.answers?.findLast((a) => a.form !== undefined || a.submitted);
   const covered = [...new Set([...(form ? [refKey(form)] : recorded.slice(0, 1)), ...fromKey])];
   return { covered, left: [...new Set(recorded)].filter((key) => !covered.includes(key)) };
 };

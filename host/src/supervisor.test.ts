@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 
 import type { LaneTerminalOutput } from "../../src/lib/api.ts";
 import { LANE_CONVERSATION_WAIT_MS } from "../../src/lib/lane-conversation.ts";
-import type { HostToWorker } from "./protocol.ts";
+import type { GitHubTokenBroker } from "./github-token.ts";
+import type { GitHubTokenResult, HostToWorker } from "./protocol.ts";
 import { type Spawn, type SupervisorEvent, SupervisorHost, type SupervisorTunables, type Timers, type WorkerEvents } from "./supervisor.ts";
 
 class FakeTimers implements Timers {
@@ -32,7 +33,7 @@ class FakeTimers implements Timers {
 
 type FakeWorker = { events: WorkerEvents; posted: HostToWorker[]; terminated: boolean };
 
-const setup = (tunables: Partial<SupervisorTunables> = {}) => {
+const setup = (tunables: Partial<SupervisorTunables> = {}, githubTokens?: GitHubTokenBroker["tokens"]) => {
   const timers = new FakeTimers();
   const workers: FakeWorker[] = [];
   const spawn: Spawn = (events) => {
@@ -41,6 +42,7 @@ const setup = (tunables: Partial<SupervisorTunables> = {}) => {
     return { post: (message) => { worker.posted.push(message); }, terminate: () => { worker.terminated = true; } };
   };
   const host = new SupervisorHost(spawn, {
+    githubTokens,
     timers,
     tunables: {
       heartbeatIntervalMs: 30_000, heartbeatTimeoutMs: 90_000, backoffBaseMs: 1_000, backoffMaxMs: 8_000,
@@ -87,6 +89,28 @@ describe("SupervisorHost", () => {
     expect(latest().posted).toEqual([{ type: "schedules", id: 1, request: { op: "pause", name: "gmail-digest" } }]);
     latest().events.message({ type: "schedules", id: 1, reply: { ok: true, jobs: [], timeZone: { name: "Asia/Seoul", label: "KST" } } });
     expect(await answer).toEqual({ ok: true, jobs: [], timeZone: { name: "Asia/Seoul", label: "KST" } });
+  });
+
+  test("a GitHub token answer goes only to the Worker generation that requested it", async () => {
+    const old = Promise.withResolvers<GitHubTokenResult>();
+    const current = Promise.withResolvers<GitHubTokenResult>();
+    const { host, timers, latest } = setup({}, (repo, purpose) =>
+      repo === "acme/app" && purpose === "merge" ? current.promise : old.promise);
+    host.start();
+    const first = latest();
+    first.events.message({ type: "ready" });
+    first.events.message({ type: "github-token", id: 7, repo: "acme/old", purpose: "observe" });
+    first.events.exit(1);
+    timers.advance(1_000);
+    latest().events.message({ type: "ready" });
+    latest().events.message({ type: "github-token", id: 7, repo: "acme/app", purpose: "merge" });
+    old.resolve({ ok: false, error: "sign-in", detail: "Old account" });
+    const result = { ok: true, repo: "acme/app", purpose: "merge", token: "new", expiresAt: 600_000,
+      installationId: 3, botLogin: "app[bot]" } as const;
+    current.resolve(result);
+    await current.promise;
+    expect(first.posted).toEqual([]);
+    expect(latest().posted).toEqual([{ type: "github-token", id: 7, result }]);
   });
 
   test("hands GitHub event pages to the Worker only while it runs", () => {

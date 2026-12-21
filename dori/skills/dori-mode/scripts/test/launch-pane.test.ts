@@ -97,7 +97,7 @@ const talkDeps = () => {
   const base = deps();
   const probes: string[] = [];
   return { probes, d: { ...base, config: { ...base.config, laneConversation: ["pane-*"] },
-    toodoCapabilities: async () => { probes.push("probe"); return { effectKey: true, statusLine: true, takeIds: true }; } } };
+    toodoCapabilities: async () => { probes.push("probe"); return { effectKey: true, statusLine: true, takeIds: true, decided: false, form: false }; } } };
 };
 
 test("a first launch is a conversation lane only when its key, the server and its runner's live feature agree, and records it", async () => {
@@ -115,12 +115,12 @@ test("a first launch is a conversation lane only when its key, the server and it
     const start = starts().at(-1)!;
     expect(start, key).not.toHaveProperty("conversation");
     expect(start.briefText, key).not.toContain(LANE_SKILL_PATH);
-    expect(start.briefText, key).toContain("- Owner decisions go only through the dori report question command below");
+    expect(start.briefText, key).toContain("- Owner decisions go through omo's question tool ask_user_question");
     expect(l.lane.conversation, key).toBeUndefined();
   };
   await legacy("other-lane", {});
   expect(probes).toHaveLength(1);
-  await legacy("pane-no-take", { toodoCapabilities: async () => ({ effectKey: true, statusLine: true, takeIds: false }) });
+  await legacy("pane-no-take", { toodoCapabilities: async () => ({ effectKey: true, statusLine: true, takeIds: false, decided: false, form: false }) });
   await legacy("pane-probe-fails", { toodoCapabilities: async () => { throw new Error("down"); } });
   world.laneAnswer = false;
   await legacy("pane-old-runner", {});
@@ -132,7 +132,7 @@ test("a runner that loses the feature before dispatch launches a first lane lega
   const r = await launchLane({ ...d, ops: { ...d.ops, laneAnswerSupported: async () => answers.shift() ?? false } }, input({ cwd: wt }));
   expect(starts()[0]).not.toHaveProperty("conversation");
   expect(starts()[0]?.briefText).not.toContain(LANE_SKILL_PATH);
-  expect(starts()[0]?.briefText).toContain("- Owner decisions go only through the dori report question command below");
+  expect(starts()[0]?.briefText).toContain("- Owner decisions go through omo's question tool ask_user_question");
   expect(r.lane.conversation).toBeUndefined();
   expect((await d.registry.read("pane-lane"))?.conversation).toBeUndefined();
 });
@@ -238,9 +238,9 @@ test("a remote lane is sandboxed by default; a machine opted in with runners.<la
   expect(r.lane.sandbox).toBeUndefined();
   expect(r.notes).toContain("SANDBOX_SKIPPED pane-lane-2: machine m2 is opted in with runners.m2.allowUnsandboxed; this lane runs WITHOUT a sandbox");
   // The footer tells each lane which permissions it got: the sandbox's table, or none.
-  expect(starts()[0]!.briefText).toContain("- Sandbox permissions: writable = ");
+  expect(starts()[0]!.briefText).toContain("- Sandbox permissions: reads ");
   expect(starts()[1]!.briefText).toContain("- Sandbox permissions: none.");
-  expect(starts()[1]!.briefText).not.toContain("- Sandbox permissions: writable = ");
+  expect(starts()[1]!.briefText).not.toContain("- Sandbox permissions: reads ");
 });
 
 test("a lane on a Windows runner runs without a sandbox and says so; a runner reporting another OS stays sandboxed", async () => {
@@ -338,6 +338,36 @@ test("a start the runner refuses releases the reservation; one that may have hap
   expect(await base.registry.read("pane-lane")).toMatchObject({ status: "paused", launchReservation: expect.any(String) });
 });
 
+test("a failed start whose lane.started already gave the reservation a pane keeps the lane, confirmed and working", async () => {
+  const base = deps();
+  // As a runner restarted mid-start answers: its lane.started landed (onStarted wrote the pane), then it said failed.
+  const interrupted = { ...base.ops, start: async (s: StartInput): Promise<never> => {
+    await base.registry.update(s.key, (current) => (current ? { ...current, pane: "hc:t45", tab: "hc:t45" } : undefined));
+    throw new LaneOpsError("LANE_OP_FAILED", "local", "lane.start interrupted lane.start; observed absent");
+  } };
+  await expect(launchLane({ ...base, ops: interrupted }, input({ cwd: wt }))).rejects.toThrow("its lane.started already recorded pane hc:t45; the lane is kept and working");
+  const kept = await base.registry.read("pane-lane");
+  expect(kept).toMatchObject({ pane: "hc:t45" });
+  expect(kept?.launchReservation).toBeUndefined();
+  expect(kept?.launchUnconfirmed).toBeUndefined();
+  expect(kept?.status).not.toBe("paused");
+});
+
+test("releaseReservation with keepStarted keeps a reservation that has a pane and releases a paneless one", async () => {
+  const { registry } = deps();
+  const reserved = (pane?: string): Lane => ({ key: "pane-lane", title: "t", thread: "none", brief: "/b.md", done: "d", openedAt: "x", status: "paused", launchReservation: "tok", ...(pane ? { pane } : {}) });
+  await registry.update("pane-lane", () => reserved("hc:t45"));
+  expect(await registry.releaseReservation("pane-lane", "other", { keepStarted: true })).toBe(false);
+  expect(await registry.releaseReservation("pane-lane", "tok", { keepStarted: true })).toBe(true);
+  expect(await registry.read("pane-lane")).toMatchObject({ pane: "hc:t45", launchReservation: "tok" });
+  // An adoption's release takes no option: its draft carried the pane all along.
+  expect(await registry.releaseReservation("pane-lane", "tok")).toBe(false);
+  expect(await registry.read("pane-lane")).toBeNull();
+  await registry.update("pane-lane", () => reserved());
+  expect(await registry.releaseReservation("pane-lane", "tok", { keepStarted: true })).toBe(false);
+  expect(await registry.read("pane-lane")).toBeNull();
+});
+
 const footerLane = (patch: Partial<Lane> = {}): Lane => ({ key: "k-1", title: "t", thread: "th-9", brief: "/b.md", done: "closed acme/app#3", openedAt: "x", ...patch });
 
 test("footer puts the shared done rules first and every lane value after '### This lane'; no lane types into the lead pane", () => {
@@ -364,8 +394,8 @@ test("footer puts the shared done rules first and every lane value after '### Th
     expect(rules, name).toMatch(/uncommitted or unpushed/);
     expect(rules, name).toMatch(/no owner quotes, chat ids, usage or cost numbers/);
     expect(rules, name).toMatch(/decision logs or chat records/);
-    expect(rules, name).toMatch(/Owner decisions go only through the dori report question command/);
-    expect(rules, name).toMatch(/on-screen prompts/);
+    expect(rules, name).toMatch(/Owner decisions go through omo's question tool ask_user_question/);
+    expect(rules, name).toMatch(/ask_user_question/);
     expect(rules, name).toContain(`When the deliverable is a review or gate review, run it through the omo gate reviewer subagent via the review-work skill`);
     expect(rules, name).toContain(`do not review by yourself instead: send \`${laneCli(lane)} report <key> blocked`);
     expect(rules, name).toContain(`do not copy or pull it here: send \`${laneCli(lane)} report <key> blocked`);

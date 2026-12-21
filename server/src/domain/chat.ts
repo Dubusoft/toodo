@@ -254,6 +254,13 @@ export function parseChatAuthor(stored: string): ChatAuthor | null {
   return CHAT_AUTHORS.find((author) => chatAuthorAsStr(author) === stored) ?? null;
 }
 
+/** What the agent decided on its own message: the key of the action it chose and the answer it sent, either
+ * of which may be unset. */
+export type ChatDecided = {
+  readonly key: string | null;
+  readonly note: string | null;
+};
+
 /** How long the agent has to acknowledge or handle a person's message before it is overdue,
  * in seconds. */
 export const ANSWER_WITHIN = 10 * 60;
@@ -289,6 +296,8 @@ export type ChatMessage = {
   readonly changeable: boolean;
   /** When the agent closed the actions; a closed message takes no choice. */
   readonly actionsClosed: { readonly at: number } | null;
+  /** What the agent decided itself on its message when no person answered, recorded as it closed the actions. */
+  readonly decided: ChatDecided | null;
   /** The form the agent asks on its message; it takes answers until the actions are closed. */
   readonly form: ChatFormState | null;
   /** On a person's message that submits a form: the agent's message and the answers. */

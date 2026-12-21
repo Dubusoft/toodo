@@ -125,6 +125,8 @@ export function MessageMenu({
           },
         ]),
   ];
+  // It keeps the compact size on a phone too: touch opens the menu with a long-press and taps pass through this
+  // button, so a 44px button would only make every message's metadata line taller.
   return (
     <MoreMenu
       label={m.chat.messageActions}
@@ -132,7 +134,7 @@ export function MessageMenu({
       variant="ghost"
       open={menu.open}
       onOpenChange={menu.setOpen}
-      className="opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100 aria-expanded:opacity-100 [@media(hover:none)]:pointer-events-none"
+      className="opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100 aria-expanded:opacity-100 max-md:min-h-0 max-md:min-w-0 [@media(hover:none)]:pointer-events-none"
     />
   );
 }

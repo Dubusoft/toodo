@@ -58,7 +58,7 @@ The config is written atomically (mode 600). `references/scripts.md` explains ev
 | Key | Label |
 |---|---|
 | `stateDir`, `leadCwd`, `worktreeRoot` | [optional], never asked (fixed: `--set` only) |
-| `defaultModel`, `agentCommand`, `leadModel`, `leadThinking`, `leadArgs`, `githubIssueAuthors`, `ownerLanguage`, `displayTimeZone`, `laneRules`, `laneSandbox`, `guardMachines`, `runners`, `placement`, `hooks`, `ciMergeBase`, `ignorePanes`, `autoReport`, `nudgeWorking`, `ownerBannedTerms`, `reportQuietLanes` | [optional] |
+| `defaultModel`, `agentCommand`, `leadModel`, `leadThinking`, `leadArgs`, `githubIssueAuthors`, `ownerLanguage`, `displayTimeZone`, `laneRules`, `laneSandbox`, `guardMachines`, `runners`, `placement`, `hooks`, `ciMergeBase`, `githubApp`, `ignorePanes`, `autoReport`, `ownerBannedTerms`, `reportQuietLanes` | [optional] |
 
 `runner-config.json` keys:
 
@@ -105,7 +105,7 @@ Arm these as persistent monitors in your own session. Each filter matches only l
 | host guard | `dori guard --loop 1` | `^HOST_GUARD (ALERT\|CLEAR)` |
 | freshness | `dori freshness --loop 5 \| tee -a ~/.toodo/freshness.log` | `^WORKING-WHILE-PAUSED` |
 
-The done-flow filter keeps every `LANE_` line except the ready line. `LANE_WATCH_WARN` matters most there: it's the only sign that `dori watch` is failing and lanes aren't being closed. Freshness acts on its own (it nudges the lane), so only `WORKING-WHILE-PAUSED` needs you. The other freshness lines (`NUDGED`) go only to `~/.toodo/freshness.log`. Run `tail ~/.toodo/freshness.log` when you want recent nudges.
+The done-flow filter keeps every `LANE_` line except the ready line. `LANE_WATCH_WARN` matters most there: it's the only sign that `dori watch` is failing and lanes aren't being closed. Freshness acts on its own (it nudges an idle lane), so only `WORKING-WHILE-PAUSED` needs you. The other freshness lines (`NUDGED`) go only to `~/.toodo/freshness.log`. Run `tail ~/.toodo/freshness.log` when you want recent nudges.
 
 ### Supervised mode instead
 
@@ -116,7 +116,7 @@ On a supervised start the lead:
 1. runs `dori inbox take`, confirms the token on its last line with `dori confirm <token>`, and handles everything it prints, straight away (the prompt itself lists no events);
 2. registers the one monitor from the prompt;
 3. starts no sweeps and no inbound pollers;
-4. before each turn ends, records a promise to the owner becomes a Toodo task (`create_task`, with a due date when it promised it by a date), a question awaiting the owner a decision card (`dori decision open`), and a decision the owner put off a card opened with `dori decision open --nonblocking --remind-at <when>`, and writes pointers to them and any other state it needs into memory or the registry, since the next turn may be a fresh session.
+4. before each turn ends, records a promise to the owner becomes a Toodo task (`create_task`, with a due date when it promised it by a date), a question awaiting the owner an open question-tool card (`ask_user_question`) or a decision form (`dori decision open`), and a decision the owner put off a form opened with `dori decision open --nonblocking --remind-at <when>`, and writes pointers to them and any other state it needs into memory or the registry, since the next turn may be a fresh session.
 
 Set `cacheTtlMin` in the config. The lead runs on `leadModel` if set, else `defaultModel`; `leadThinking` sets its `--thinking` level without touching lanes. `references/scripts.md` has the fields.
 

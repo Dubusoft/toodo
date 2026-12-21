@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, Download } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
 import type { ISODateString } from "@astryxdesign/core/Calendar";
@@ -6,8 +6,6 @@ import { DateInput } from "@astryxdesign/core/DateInput";
 import { DropdownMenu, type DropdownMenuOption } from "@astryxdesign/core/DropdownMenu";
 import { Selector } from "@astryxdesign/core/Selector";
 import { ToggleButton, ToggleButtonGroup } from "@astryxdesign/core/ToggleButton";
-import { InternationalizationProvider } from "@astryxdesign/core/i18n";
-import koKR from "@astryxdesign/core/locales/ko-KR.generated.js";
 import { TaskTypeBadge } from "@/components/task-type-badge";
 import { Button, IconButton } from "@/components/button";
 import { EmptyState, MissingPlanMark, TaskLabels } from "@/components/task-common";
@@ -74,6 +72,7 @@ import type { Messages } from "@/locales/en";
 import { activeSeconds, formatDate, formatFull, waitingSeconds, workSegments } from "@/lib/timeline";
 import { cn } from "@/lib/utils";
 import { platform } from "@/platform";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 
 const outcomeStyles: Record<ReviewOutcome, string> = {
   completed: toneText.success,
@@ -89,7 +88,6 @@ const allWorkspaces = "all";
 const anyLabel = "any";
 
 const periodKinds = ["week", "month", "quarter", "year", "custom"] as const satisfies readonly PeriodKind[];
-const controlMessages = { "ko-KR": koKR };
 
 const advancedKey = "toodo-review-advanced";
 
@@ -110,8 +108,8 @@ function saveAdvanced(advanced: boolean) {
 }
 
 /**
- * Report actions and the advanced details switch in one menu, so the controls fit a phone
- * in two rows. It stays enabled while the recap loads, so the switch always works.
+ * Report actions and the advanced details switch in one menu, so they take one button, which ends the period
+ * controls and wraps with them on a phone. It stays enabled while the recap loads, so the switch always works.
  */
 function ExportMenu({ items }: { items: DropdownMenuOption[] }) {
   const m = useMessages();
@@ -190,11 +188,25 @@ function TimeZoneControl() {
           <option key={zone} value={zone} />
         ))}
       </datalist>
-      <Button size="sm" variant="primary" type="submit" label={m.common.save} isDisabled={setTimeZone.isPending} />
+      {/* The buttons are as tall as the field beside them, which is taller on a phone. */}
+      <Button
+        size="sm"
+        variant="primary"
+        type="submit"
+        className="h-8 max-md:h-11"
+        label={m.common.save}
+        isDisabled={setTimeZone.isPending}
+      />
       {configured !== null && (
-        <Button size="sm" variant="secondary" label={m.review.useServerTimeZone} onClick={() => void save(null)} />
+        <Button
+          size="sm"
+          variant="secondary"
+          className="h-8 max-md:h-11"
+          label={m.review.useServerTimeZone}
+          onClick={() => void save(null)}
+        />
       )}
-      <Button size="sm" variant="ghost" label={m.common.cancel} onClick={() => setEditing(false)} />
+      <Button size="sm" variant="ghost" className="h-8 max-md:h-11" label={m.common.cancel} onClick={() => setEditing(false)} />
       {error && (
         <span role="alert" className="w-full text-xs text-destructive">
           {error}
@@ -216,15 +228,36 @@ interface Shown {
   now: Timestamp;
 }
 
-export function Review({ onShowTask }: { onShowTask?: (id: TaskId) => void }) {
+/** What the review shows that a caller can keep: the period, the filters, and the open saved review. */
+export interface ReviewView {
+  period: ReviewPeriod;
+  filter: ReviewFilter;
+  snapshotId: ReviewSnapshotId | null;
+}
+
+export function Review({
+  onShowTask,
+  view,
+  onViewChange,
+}: {
+  onShowTask?: (id: TaskId) => void;
+  /** The view to start from, as `onViewChange` last reported it; this week with no filter when null. */
+  view?: ReviewView | null;
+  onViewChange?: (view: ReviewView) => void;
+}) {
   const { m, locale } = useI18n();
-  const [period, setPeriod] = useState<ReviewPeriod>(() => periodContaining("week", formatDate(Date.now() / 1000)));
-  const [notice, setNotice] = useState<((messages: Messages["review"]) => string) | null>(null);
-  const [filter, setFilter] = useState<ReviewFilter>(noReviewFilter);
+  const [period, setPeriod] = useState<ReviewPeriod>(
+    () => view?.period ?? periodContaining("week", formatDate(Date.now() / 1000)),
+  );
+  const [notice, setNotice] = useState<((messages: Messages["review"]) => ReactNode) | null>(null);
+  const [filter, setFilter] = useState<ReviewFilter>(view?.filter ?? noReviewFilter);
   // The task whose edit form a missing-plan mark opened, and the field it focuses.
   const [editingPlan, setEditingPlan] = useState<{ id: TaskId; field: MissingPlanField } | null>(null);
   // The saved review on screen; null for the live review of `period`.
-  const [snapshotId, setSnapshotId] = useState<ReviewSnapshotId | null>(null);
+  const [snapshotId, setSnapshotId] = useState<ReviewSnapshotId | null>(view?.snapshotId ?? null);
+  useEffect(() => onViewChange?.({ period, filter, snapshotId }), [period, filter, snapshotId, onViewChange]);
+  // Whether Delete of the saved review on screen asks for confirmation, in place of its button.
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   // Engineering metrics, the time zone, and saved recaps are advanced details, off by default.
   const [advanced, setAdvanced] = useState(loadAdvanced);
   const live = useReview(period.from, period.to);
@@ -282,6 +315,7 @@ export function Review({ onShowTask }: { onShowTask?: (id: TaskId) => void }) {
   function openSnapshot(id: ReviewSnapshotId | null) {
     setNotice(null);
     setEditingPlan(null);
+    setConfirmingDelete(false);
     setSnapshotId(id);
   }
 
@@ -295,7 +329,7 @@ export function Review({ onShowTask }: { onShowTask?: (id: TaskId) => void }) {
         label: filter.label,
         title: null,
       });
-      setNotice(() => (messages: Messages["review"]) => messages.snapshotSaved(saved.title, saved.entryCount));
+      setNotice(() => (messages: Messages["review"]) => keepDatesWhole(messages.snapshotSaved(saved.title, saved.entryCount)));
     } catch (error) {
       setNotice(() => (messages: Messages["review"]) => messages.snapshotSaveFailed(error instanceof Error ? error.message : String(error)));
     }
@@ -376,10 +410,10 @@ export function Review({ onShowTask }: { onShowTask?: (id: TaskId) => void }) {
     <section aria-labelledby="review-heading" className="flex flex-col gap-4 pb-14 print:pb-0">
       <header className="flex flex-col gap-1">
         <h2 id="review-heading" className="text-xl font-semibold tracking-tight">
-          {viewing && snapshot.data ? snapshot.data.summary.title : m.review.periodTitles[shownPeriod.kind]}
+          {viewing && snapshot.data ? keepDatesWhole(snapshot.data.summary.title) : m.review.periodTitles[shownPeriod.kind]}
         </h2>
-        <p className="break-words-keep text-sm text-muted-foreground">
-          {m.review.workRecorded(formatReviewDay(shownPeriod.from, locale), formatReviewDay(shownPeriod.to, locale), scope)}{" "}
+        <p className="break-words-keep text-balance text-sm text-muted-foreground">
+          {breakAtHyphens(m.review.workRecorded(formatReviewDay(shownPeriod.from, locale), formatReviewDay(shownPeriod.to, locale), scope))}{" "}
           {viewing ? (
             snapshot.data && (
               <span>
@@ -402,7 +436,10 @@ export function Review({ onShowTask }: { onShowTask?: (id: TaskId) => void }) {
               { value: liveReview, label: m.review.liveReview },
               ...(snapshots.data ?? []).map((saved) => ({
                 value: String(saved.id),
-                label: m.review.savedOption(saved.title, formatReviewDay(formatDate(saved.savedAt), locale)),
+                label: saved.title,
+                // The save date tells saves of one period apart, so it takes a line of its own, which a phone
+                // does not cut off.
+                description: m.review.savedOn(formatReviewDay(formatDate(saved.savedAt), locale)),
               })),
             ]}
             value={snapshotId === null ? liveReview : String(snapshotId)}
@@ -411,13 +448,42 @@ export function Review({ onShowTask }: { onShowTask?: (id: TaskId) => void }) {
           {snapshotId !== null && (
             <>
               <Button size="sm" variant="secondary" label={m.review.backToLiveReview} onClick={() => openSnapshot(null)} />
-              <Button
-                size="sm"
-                variant="ghost"
-                label={m.review.deleteSavedReview}
-                isDisabled={deleteSnapshot.isPending}
-                onClick={() => void removeSnapshot(snapshotId)}
-              />
+              {confirmingDelete ? (
+                // A saved recap keeps its tasks as they were when saved, which nothing brings back, so Delete
+                // asks first.
+                <div
+                  role="group"
+                  aria-label={m.review.deleteSavedReview}
+                  className="flex flex-wrap items-center gap-2"
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape" && !deleteSnapshot.isPending) {
+                      event.preventDefault();
+                      setConfirmingDelete(false);
+                    }
+                  }}
+                >
+                  <p className="break-words-keep text-xs text-muted-foreground">{m.review.deleteSavedReviewQuestion}</p>
+                  <div className="flex gap-1">
+                    <Button
+                      changesData
+                      size="sm"
+                      variant="destructive"
+                      label={m.common.delete}
+                      isDisabled={deleteSnapshot.isPending}
+                      onClick={() => void removeSnapshot(snapshotId)}
+                    />
+                    <Button size="sm" variant="ghost" label={m.common.cancel} autoFocus onClick={() => setConfirmingDelete(false)} />
+                  </div>
+                </div>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  label={m.review.deleteSavedReview}
+                  isDisabled={deleteSnapshot.isPending}
+                  onClick={() => setConfirmingDelete(true)}
+                />
+              )}
             </>
           )}
         </div>
@@ -425,7 +491,7 @@ export function Review({ onShowTask }: { onShowTask?: (id: TaskId) => void }) {
 
       <div className="flex flex-wrap items-end gap-2 print:hidden">
         {!viewing && (
-          <InternationalizationProvider locale={locale === "ko" ? "ko-KR" : locale} messages={controlMessages}>
+          <>
             <ToggleButtonGroup
               label={m.review.period}
               size="sm"
@@ -496,7 +562,7 @@ export function Review({ onShowTask }: { onShowTask?: (id: TaskId) => void }) {
                 onClick={() => moveTo(periodContaining(period.kind, formatDate(Date.now() / 1000)))}
               />
             )}
-          </InternationalizationProvider>
+          </>
         )}
         {/* A flex box, so no line box adds descender space under the button. */}
         <div className="ml-auto flex">
@@ -560,9 +626,10 @@ export function Review({ onShowTask }: { onShowTask?: (id: TaskId) => void }) {
             : ""}
       </p>
       {review.isError && (
-        <p role="alert" className="text-sm text-destructive">
-          {m.review.loadFailed(review.error.message)}
-        </p>
+        <div role="alert" className="flex flex-wrap items-center gap-2">
+          <p className="text-sm text-destructive">{m.review.loadFailed(review.error.message)}</p>
+          <Button size="sm" variant="secondary" label={m.common.retry} onClick={() => void review.refetch()} />
+        </div>
       )}
       {entries?.length === 0 && (
         <EmptyState
@@ -607,7 +674,7 @@ export function Review({ onShowTask }: { onShowTask?: (id: TaskId) => void }) {
             <ul className="flex flex-col divide-y rounded-lg border">
               {group.entries.map(({ task, at, commits, archived, pullRequest }) => (
                 <li key={task.id} className="flex flex-col gap-1 px-3 py-2">
-                  <div className="flex min-w-0 items-center gap-2">
+                  <div className="flex min-w-0 items-center gap-2 max-md:flex-wrap">
                     <TaskTypeBadge type={task.taskType} />
                     <span className="shrink-0 text-xs text-muted-foreground">#{task.id}</span>
                     <button
@@ -615,10 +682,12 @@ export function Review({ onShowTask }: { onShowTask?: (id: TaskId) => void }) {
                       aria-label={m.review.openTask(task.id, task.title)}
                       title={task.title}
                       onClick={() => onShowTask?.(task.id)}
-                      // A phone shows two lines, since a touch cannot show the title tooltip.
-                      className="min-w-0 flex-1 text-left text-sm font-medium hover:underline md:truncate max-md:line-clamp-2 max-md:min-h-11 max-md:break-words-keep"
+                      // A phone gives the title a line of its own, after the badges, and shows two lines of it,
+                      // since a touch cannot show the title tooltip. The span clamps them: WebKit does not clamp the
+                      // lines of a button itself.
+                      className="min-w-0 flex-1 text-left text-sm font-medium hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:truncate max-md:order-last max-md:min-h-11 max-md:basis-full"
                     >
-                      {task.title}
+                      <span className="break-words-keep max-md:line-clamp-2">{breakAtHyphens(task.title)}</span>
                     </button>
                     {task.resolution === "not_adopted" && <Badge className="shrink-0" label={m.review.notAdopted} />}
                     {archived && <Badge className="shrink-0" label={m.review.archived} />}
@@ -642,13 +711,14 @@ export function Review({ onShowTask }: { onShowTask?: (id: TaskId) => void }) {
                       onDone={() => setEditingPlan(null)}
                     />
                   ) : (
-                    <p className="text-xs text-muted-foreground empty:hidden print:hidden">
+                    // On a phone the mark's tap area reaches 12px above it; the margin keeps that off the title.
+                    <p className="text-xs text-muted-foreground empty:hidden print:hidden max-md:mt-3">
                       <MissingPlanMark task={task} onEdit={(field) => setEditingPlan({ id: task.id, field })} />
                     </p>
                   )}
                   {task.completionNote && (
                     <p aria-label={m.review.completionNote(task.id)} className="whitespace-pre-line break-words-keep text-xs">
-                      {task.completionNote}
+                      {breakAtHyphens(task.completionNote)}
                     </p>
                   )}
                   {shown && <TaskTime task={task} shown={shown} />}
@@ -669,6 +739,17 @@ export function Review({ onShowTask }: { onShowTask?: (id: TaskId) => void }) {
         ))}
     </section>
   );
+}
+
+/**
+ * `text` with each ISO date in a no-wrap span, so a narrow screen breaks the line between words rather than at a
+ * date's hyphens.
+ */
+function keepDatesWhole(text: string): ReactNode {
+  // `split` with a capturing group puts each date at an odd index.
+  return text
+    .split(/(\d{4}-\d{2}-\d{2})/)
+    .map((part, index) => (index % 2 === 1 ? <span key={index} className="whitespace-nowrap">{part}</span> : part));
 }
 
 /** `formatDuration`, with no time at all as `0h` rather than `<1h`. */
@@ -699,10 +780,12 @@ function TaskTime({ task, shown }: { task: Task; shown: Shown }) {
         <ul aria-label={m.review.taskWaits(task.id)} className="flex flex-col gap-0.5">
           {waits.map((wait) => (
             <li key={wait.start} className="break-words-keep">
-              {(wait.end === null ? m.review.ongoingWait : m.review.endedWait)(
-                formatSpan(Math.max((wait.end ?? now) - wait.start, 0), m),
-                formatReviewDay(formatDate(wait.start), locale),
-                wait.reason ?? m.review.noWaitReason,
+              {breakAtHyphens(
+                (wait.end === null ? m.review.ongoingWait : m.review.endedWait)(
+                  formatSpan(Math.max((wait.end ?? now) - wait.start, 0), m),
+                  formatReviewDay(formatDate(wait.start), locale),
+                  wait.reason ?? m.review.noWaitReason,
+                ),
               )}
             </li>
           ))}
@@ -776,7 +859,11 @@ function YearInReviewPanel({ entries }: { entries: ReviewEntry[] }) {
                   <When className="ml-auto shrink-0 text-xs text-muted-foreground" at={at} />
                 </div>
                 <p aria-label={m.review.researchConclusion(task.id)} className="whitespace-pre-line break-words-keep text-xs">
-                  {task.completionNote ?? <span className="text-muted-foreground">{m.review.noConclusion}</span>}
+                  {task.completionNote === null ? (
+                    <span className="text-muted-foreground">{m.review.noConclusion}</span>
+                  ) : (
+                    breakAtHyphens(task.completionNote)
+                  )}
                 </p>
               </li>
             ))}

@@ -181,9 +181,9 @@ test("a lane registered on the old [REPORT] footer moves onto dori report when i
   const { lane: relaunched } = await launchLane(deps, { kind: "relaunch", key: "old-lane", title: "t", brief, done: old.done, thread: old.thread, cwd: join(dir, "nogit") }, old);
   expect(relaunched.reportVia).toBe("cli");
   const text = await Bun.file(brief).text();
-  expect(text).toContain("dori report old-lane <milestone|progress|question|request|blocked>");
+  expect(text).toContain("dori report old-lane <milestone|progress|request|blocked>");
   expect(text).not.toContain("sent to pane w:lead");
-  expect(text).toContain("Only GH_TOKEN and GITHUB_TOKEN are in the lane environment");
+  expect(text).toContain("no GitHub token is in the lane environment");
   expect(text).toStartWith("do the thing\n");
   expect(text.split("## Lane footer (written by dori launch)")).toHaveLength(2);
 });

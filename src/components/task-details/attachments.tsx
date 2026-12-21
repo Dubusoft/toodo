@@ -9,7 +9,9 @@ import { escapeCloses } from "@/components/workspace-list";
 import type { ChatAttachment, ChatAttachmentId, Task } from "@/lib/bindings";
 import { useAttachToTask, useRemoveTaskAttachment, useTaskAttachments } from "@/lib/queries";
 import { platform } from "@/platform";
+import { cn } from "@/lib/utils";
 import { apiRequest } from "@/web/session";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 
 /**
  * The type a file opens with in a tab of the app's own origin, or `null` for a file that is
@@ -98,7 +100,16 @@ export function TaskAttachments({ task }: { task: Task }) {
                 onClick={() => (isMarkdown(file) ? setViewing(file) : open(file))}
               >
                 <Paperclip aria-hidden className="size-3.5 shrink-0" />
-                <span className="break-words-keep line-clamp-2 min-w-0">{file.name}</span>
+                {/* A phone's row is narrower, so the name gets a third line there before it is cut. Asking to remove
+                    the file, the row shows the whole name: it says which file goes. */}
+                <span
+                  className={cn(
+                    "break-words-keep min-w-0",
+                    removing !== file.id && "line-clamp-2 max-md:line-clamp-3",
+                  )}
+                >
+                  {breakAtHyphens(file.name)}
+                </span>
               </button>
               <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">{formatSize(file.size)}</span>
               <span
@@ -165,14 +176,26 @@ export function TaskAttachments({ task }: { task: Task }) {
           label={attach.isPending ? m.details.attachments.uploading : m.details.attachments.add}
           icon={<Plus />}
           changesData
-          isDisabled={attach.isPending}
+          isLoading={attach.isPending}
           onClick={() => picker.current?.click()}
         />
       </div>
       {failure && (
-        <p role="alert" className="text-xs text-destructive">
-          {failure.message}
-        </p>
+        <div className="flex flex-col items-start gap-2">
+          <p role="alert" className="text-xs text-destructive">
+            {failure.message}
+          </p>
+          {files.error && (
+            <Button
+              size="sm"
+              variant="secondary"
+              className="max-md:min-h-11"
+              label={m.common.retry}
+              isLoading={files.isFetching}
+              onClick={() => void files.refetch()}
+            />
+          )}
+        </div>
       )}
       {viewing !== null && <MarkdownAttachmentViewer file={viewing} onClose={() => setViewing(null)} />}
     </DetailField>

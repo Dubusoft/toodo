@@ -3,7 +3,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { message as chatMessage, thread as chatThread } from "@/components/chat/test-fixtures";
-import { DECISION_TEXT_MAX, LaneConversation, suggestedEntries, thinkingDuration } from "@/components/lane-conversation";
+import { DECISION_TEXT_MAX } from "@/components/chat/decision-panel";
+import { LaneConversation, suggestedEntries, thinkingDuration } from "@/components/lane-conversation";
 import type { ChatFormAnswer, ChatMessage, ChatThread, ChatView, TaskId } from "@/lib/bindings";
 import {
   LANE_CONVERSATION_IDLE_POLL_MS,
@@ -178,10 +179,10 @@ function watchIntersections(): { see: () => void } {
 }
 
 /**
- * Answers the owner's messages to lane ap-7-1 with `replies` in turn, each with the status the core gives it, and
- * leaves every other request to the fetch stubbed before; returns the bodies sent.
+ * Answers the owner's messages to lane ap-7-1 with `replies` in turn, each once it settles and with the status the core
+ * gives it, and leaves every other request to the fetch stubbed before; returns the bodies sent.
  */
-function answerSends(...replies: LaneSendReply[]): unknown[] {
+function answerSends(...replies: (LaneSendReply | Promise<LaneSendReply>)[]): unknown[] {
   const sends: unknown[] = [];
   const other = globalThis.fetch;
   const refused = { asking: 409, takeover: 409, "not-found": 404, unavailable: 503, invalid: 400 } as const;
@@ -193,7 +194,7 @@ function answerSends(...replies: LaneSendReply[]): unknown[] {
       expect(new Headers(init?.headers).get("authorization")).toBe("Bearer secret");
       expect(new Headers(init?.headers).get("content-type")).toBe("application/json");
       sends.push(JSON.parse(String(init?.body)));
-      const reply = replies[sends.length - 1];
+      const reply = await replies[sends.length - 1];
       return Response.json(reply, { status: reply.ok ? 200 : refused[reply.code] });
     }),
   );
@@ -726,7 +727,7 @@ describe("LaneConversation", () => {
     expect(within(conversation).getByText("grep").closest("summary")).toHaveTextContent(`${t.tool} grep ${t.toolDone}`);
   });
 
-  it("shows consecutive calls of one tool as one row that counts them, and each of the calls once the row unfolds", async () => {
+  it("shows consecutive calls of one tool as rows of their own, with a thought between them in its place", async () => {
     const read = (id: string, file: string): LaneConversationEntry => ({
       kind: "tool",
       id,
@@ -734,7 +735,7 @@ describe("LaneConversation", () => {
       title: `src/components/${file}`,
       output: `The contents of ${file}`,
     });
-    // How long the agent thought between two of the calls stays in their run.
+    // How long the agent thought shows in its place between the calls.
     const glanced: LaneConversationEntry = { kind: "thinking", id: "h1", ms: 20 };
     serve(
       windowOf(
@@ -749,26 +750,65 @@ describe("LaneConversation", () => {
     );
     renderConversation();
     const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
-    const group = await within(conversation).findByRole("button", { name: new RegExp(t.toolCalls(3)) });
-    // One folded row for the three calls, with the newest call's title; the grep call after them is a row of its own.
-    expect(group).toHaveAttribute("aria-expanded", "false");
-    expect(group).toHaveTextContent(`${t.tool} read ${t.toolCalls(3)} src/components/lane-conversation.tsx ${t.toolDone}`);
-    expect(within(conversation).getAllByText("read")).toHaveLength(1);
-    expect(within(conversation).queryByText("src/components/lane-view.tsx")).toBeNull();
-    expect(within(conversation).queryByText(t.thought("20ms"))).toBeNull();
+    await within(conversation).findByText("src/components/lane-view.tsx");
+    // Each of the two reads before the thought is a row of its own, with its own title.
+    expect(within(conversation).queryByRole("button", { name: /\d+ calls/ })).toBeNull();
+    for (const file of ["lane-view.tsx", "lane-dag.tsx"]) {
+      expect(
+        within(conversation).getByText(`src/components/${file}`).closest("summary"),
+      ).toHaveTextContent(`${t.tool} read src/components/${file} ${t.toolDone}`);
+    }
+    // The thought shows in its place, then the read after it is a row of its own, then the grep call.
+    expect(within(conversation).getByText(t.thought("20ms"))).toBeVisible();
+    expect(within(conversation).getAllByText("read")).toHaveLength(3);
+    expect(
+      within(conversation).getByText("src/components/lane-conversation.tsx").closest("summary"),
+    ).toHaveTextContent(`${t.tool} read src/components/lane-conversation.tsx ${t.toolDone}`);
     expect(within(conversation).getByText("grep").closest("summary")).toHaveTextContent(`${t.tool} grep ${t.toolDone}`);
+    expect(conversation).toHaveTextContent(/lane-view\.tsx.*lane-dag\.tsx.*Thought: 20ms.*lane-conversation\.tsx.*grep/);
+  });
 
-    fireEvent.click(group);
-    expect(group).toHaveAttribute("aria-expanded", "true");
-    const calls = document.getElementById(group.getAttribute("aria-controls")!)!;
-    expect(within(calls).getAllByText("read")).toHaveLength(3);
-    expect(calls).toHaveTextContent(/lane-view\.tsx.*lane-dag\.tsx.*Thought: 20ms.*lane-conversation\.tsx/);
-    expect(within(calls).getByText("src/components/lane-view.tsx").closest("summary")).toHaveTextContent(
-      `${t.tool} read src/components/lane-view.tsx ${t.toolDone}`,
+  it("shows each call of the eval tool as its own row, as every call has its own title", async () => {
+    const entries: LaneConversationEntry[] = [1, 2, 3].map((n) => ({
+      kind: "tool" as const,
+      id: `e${n}`,
+      name: "eval",
+      title: `step ${n}`,
+      output: `Output ${n}`,
+    }));
+    serve(windowOf(brief, plan, ...entries));
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    await within(conversation).findByText("step 1");
+    expect(within(conversation).queryByRole("button", { name: /\d+ calls/ })).toBeNull();
+    for (const title of ["step 1", "step 2", "step 3"]) {
+      expect(within(conversation).getAllByText(title)).toHaveLength(1);
+      expect(within(conversation).getByText(title).closest("summary")).toHaveTextContent(
+        `${t.tool} eval ${title} ${t.toolDone}`,
+      );
+    }
+    expect(conversation).toHaveTextContent(/step 1.*step 2.*step 3/);
+  });
+
+  it("shows every thought in order when each call of one tool follows a thought, as a session writes them", async () => {
+    const entries: LaneConversationEntry[] = [1, 2, 3].flatMap((n) => [
+      { kind: "thinking" as const, id: `h${n}`, ms: n * 1_000 },
+      { kind: "tool" as const, id: `e${n}`, name: "eval", title: `step ${n}`, output: `Output ${n}` },
+    ]);
+    serve(windowOf(brief, plan, ...entries));
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    await within(conversation).findByText(t.thought("1.0s"));
+    for (const seconds of ["1.0s", "2.0s", "3.0s"]) {
+      expect(within(conversation).getByText(t.thought(seconds))).toBeVisible();
+    }
+    // Each call is a row with its thought before it.
+    expect(conversation).toHaveTextContent(
+      /Thought: 1\.0s.*step 1.*Thought: 2\.0s.*step 2.*Thought: 3\.0s.*step 3/,
     );
   });
 
-  it("keeps a failed call of a folded group in view, and counts the calls that failed on the group's row", async () => {
+  it("shows consecutive calls of one tool as rows of their own, and tints the one that failed", async () => {
     const edits: LaneConversationEntry[] = [
       { kind: "tool", id: "t13", name: "edit", title: "src/a.ts", output: "Edited." },
       { kind: "tool", id: "t14", name: "edit", title: "src/b.ts", output: "No match for the text to replace.", failed: true },
@@ -777,16 +817,17 @@ describe("LaneConversation", () => {
     serve(windowOf(brief, plan, ...edits));
     renderConversation();
     const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
-    const group = await within(conversation).findByRole("button", { name: new RegExp(t.toolCalls(3)) });
-    expect(group).toHaveAttribute("aria-expanded", "false");
-    expect(group).toHaveTextContent(`${t.tool} edit ${t.toolCalls(3)} src/c.ts ${t.toolCallsFailed(1)}`);
-    expect(group).toHaveClass("bg-destructive/10");
-
-    // Folded, the group still shows its failed call, and none of the others.
+    await within(conversation).findByText("src/a.ts");
+    expect(within(conversation).queryByRole("button", { name: /\d+ calls/ })).toBeNull();
+    expect(within(conversation).getAllByText("edit")).toHaveLength(3);
+    for (const file of ["src/a.ts", "src/c.ts"]) {
+      const row = within(conversation).getByText(file).closest("summary")!;
+      expect(row).toHaveTextContent(`${t.tool} edit ${file} ${t.toolDone}`);
+      expect(row).not.toHaveClass("bg-destructive/10");
+    }
     const failed = within(conversation).getByText("src/b.ts").closest("summary")!;
     expect(failed).toHaveTextContent(`${t.tool} edit src/b.ts ${t.toolFailed}`);
-    expect(within(conversation).getAllByText("edit")).toHaveLength(2);
-    expect(within(conversation).queryByText("src/a.ts")).toBeNull();
+    expect(failed).toHaveClass("bg-destructive/10");
     const output = within(failed.closest("details")!).getByText("No match for the text to replace.");
     fireEvent.click(failed);
     expect(output).toBeVisible();
@@ -1243,7 +1284,7 @@ describe("LaneConversation", () => {
     fireEvent.input(input, { target: { textContent: "Ship it" } });
     expect(send).not.toHaveAttribute("aria-disabled", "true");
     fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => expect(reads).toHaveLength(2));
+    await vi.waitFor(() => expect(reads).toHaveLength(2));
     expect(sends).toEqual([{ text: "Ship it" }]);
     // The text left the input for a bubble of its own, which stays while the lane's copy of it has not come.
     expect(await within(conversation).findByText("Ship it")).toBeVisible();
@@ -1272,7 +1313,7 @@ describe("LaneConversation", () => {
 
     fireEvent.input(composerInput(), { target: { textContent: "Ship it" } });
     fireEvent.keyDown(composerInput(), { key: "Enter" });
-    await waitFor(() => expect(reads).toHaveLength(2));
+    await vi.waitFor(() => expect(reads).toHaveLength(2));
     expect(await within(conversation).findByText("Ship it")).toBeVisible();
 
     await act(() => queryClient.refetchQueries());
@@ -1297,11 +1338,48 @@ describe("LaneConversation", () => {
     expect(sends).toEqual([{ text: "Ship it" }]);
   });
 
-  it("keeps a text that did not go in the input, saying why under it, and how to send it again once taken over", async () => {
-    serve(windowOf(brief));
+  it("shows a sent text at once, before the lane took it, and takes the next one meanwhile", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const copy: LaneConversationEntry = { kind: "user", id: "u2", text: "Ship it" };
+    const reads = serve(windowOf(brief), windowOf(brief, copy));
+    let deliver = (_reply: LaneSendReply) => {};
+    const sends = answerSends(new Promise((resolve) => (deliver = resolve)), { ok: true, delivery: "delivered" });
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    await within(conversation).findByText(brief.text);
+    const input = composerInput();
+
+    fireEvent.input(input, { target: { textContent: "Ship it" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    // The bubble shows while the lane has not answered, and the input is free for the next text.
+    expect(within(conversation).getByText("Ship it")).toBeVisible();
+    expect(within(conversation).getByText(t.sending)).toBeVisible();
+    expect(input).toHaveTextContent("");
+    expect(screen.getByRole("button", { name: t.send })).toHaveAttribute("aria-disabled", "true");
+    fireEvent.input(input, { target: { textContent: "Then rebase" } });
+    expect(screen.getByRole("button", { name: t.send })).not.toHaveAttribute("aria-disabled", "true");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(within(conversation).getByText("Then rebase")).toBeVisible();
+    // The lane takes the texts in the order sent: the second waits for the first to be delivered.
+    await vi.waitFor(() => expect(sends).toEqual([{ text: "Ship it" }]));
+    expect(reads).toHaveLength(1);
+
+    await act(async () => deliver({ ok: true, delivery: "delivered" }));
+    await vi.waitFor(() => expect(sends).toEqual([{ text: "Ship it" }, { text: "Then rebase" }]));
+    // Once delivered, the lane's copy is read at once and takes the bubble's place.
+    await vi.waitFor(() => expect(reads.length).toBeGreaterThanOrEqual(2));
+    await waitFor(() => expect(within(conversation).getAllByText("Ship it")).toHaveLength(1));
+    expect(within(conversation).getByText("Then rebase")).toBeVisible();
+  });
+
+  it("says on a sent text's bubble why it did not go, with a retry that sends it again", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const copy: LaneConversationEntry = { kind: "user", id: "u2", text: "Ship it" };
+    const reads = serve(windowOf(brief), windowOf(brief, copy));
     const sends = answerSends(
       { ok: false, code: "unavailable", error: "the lane's runner is away" },
       { ok: false, code: "takeover", error: "the owner took over this lane in the web terminal" },
+      { ok: true, delivery: "delivered" },
     );
     renderConversation();
     const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
@@ -1310,14 +1388,48 @@ describe("LaneConversation", () => {
 
     fireEvent.input(input, { target: { textContent: "Ship it" } });
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(await screen.findByRole("alert")).toHaveTextContent(t.sendFailed("the lane's runner is away"));
-    expect(input).toHaveTextContent("Ship it");
+    expect(await within(conversation).findByRole("alert")).toHaveTextContent(t.sendFailed("the lane's runner is away"));
+    expect(input).toHaveTextContent("");
+    expect(within(conversation).getByText("Ship it")).toBeVisible();
+    expect(within(conversation).queryByText(t.sending)).toBeNull();
 
-    fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(t.sendTakeover));
-    expect(input).toHaveTextContent("Ship it");
-    expect(sends).toEqual([{ text: "Ship it" }, { text: "Ship it" }]);
-    expect(within(conversation).queryByText("Ship it")).toBeNull();
+    fireEvent.click(within(conversation).getByRole("button", { name: en.common.retry }));
+    await waitFor(() => expect(within(conversation).getByRole("alert")).toHaveTextContent(t.sendTakeover));
+    expect(reads).toHaveLength(1);
+
+    fireEvent.click(within(conversation).getByRole("button", { name: en.common.retry }));
+    await vi.waitFor(() => expect(reads).toHaveLength(2));
+    // Delivered at last, the bubble gives way to the lane's copy: the text shows once.
+    await waitFor(() => expect(within(conversation).queryByRole("alert")).toBeNull());
+    expect(within(conversation).getAllByText("Ship it")).toHaveLength(1);
+    expect(within(conversation).queryByText(t.sending)).toBeNull();
+    expect(sends).toEqual([{ text: "Ship it" }, { text: "Ship it" }, { text: "Ship it" }]);
+  });
+
+  it("keeps a bubble for each of two sends of the same text until a copy of each shows", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const first: LaneConversationEntry = { kind: "user", id: "u2", text: "Retry CI" };
+    const second: LaneConversationEntry = { kind: "user", id: "u3", text: "Retry CI" };
+    serve(windowOf(brief), windowOf(brief, first), windowOf(brief, first, second));
+    let deliverSecond = (_reply: LaneSendReply) => {};
+    answerSends({ ok: true, delivery: "delivered" }, new Promise((resolve) => (deliverSecond = resolve)));
+    renderConversation();
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    await within(conversation).findByText(brief.text);
+
+    for (let i = 0; i < 2; i++) {
+      fireEvent.input(composerInput(), { target: { textContent: "Retry CI" } });
+      fireEvent.keyDown(composerInput(), { key: "Enter" });
+    }
+    expect(within(conversation).getAllByText("Retry CI")).toHaveLength(2);
+    expect(within(conversation).getAllByText(t.sending)).toHaveLength(2);
+    // The first copy replaces only the first bubble.
+    await waitFor(() => expect(within(conversation).getAllByText(t.sending)).toHaveLength(1));
+    expect(within(conversation).getAllByText("Retry CI")).toHaveLength(2);
+
+    await act(async () => deliverSecond({ ok: true, delivery: "delivered" }));
+    await waitFor(() => expect(within(conversation).queryByText(t.sending)).toBeNull());
+    expect(within(conversation).getAllByText("Retry CI")).toHaveLength(2);
   });
 
   it("sends nothing longer than a lane takes, saying so and keeping the text", async () => {
@@ -1361,7 +1473,9 @@ describe("LaneConversation", () => {
     expect(await screen.findByText(t.askingHint)).toBeVisible();
     expect(sends).toEqual([{ text: "Ship it" }]);
     expect(input).not.toBeInTheDocument();
-    expect(within(conversation).queryByText("Ship it")).toBeNull();
+    // The text stays in the conversation, saying why it did not go, until it is sent again.
+    expect(within(conversation).getByText("Ship it")).toBeVisible();
+    expect(within(conversation).getByRole("alert")).toHaveTextContent(t.sendAsking);
     fireEvent.click(screen.getByRole("button", { name: t.openTerminal }));
     expect(onShowTerminal).toHaveBeenCalledOnce();
   });
@@ -1554,22 +1668,49 @@ describe("LaneConversation", () => {
     expect(reads).toEqual([PATH, PATH]);
     expect(screen.queryByRole("button", { name: en.common.retry })).toBeNull();
   });
+
+  it("says muted that an open lane's conversation read timed out, and reads it again on Retry", async () => {
+    const raw = "LANE_OP_FAILED runner=box RUNNER_QUERY_FAILED q.lane.conversation omo thread read timed out after 10000 ms";
+    const reads = serve({ ok: false, code: "slow", error: raw }, windowOf(brief));
+    renderConversation();
+    const problem = await screen.findByText(t.slow);
+    expect(problem).toHaveAttribute("role", "status");
+    expect(screen.queryByText(raw)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(reads).toEqual([`${PATH}?after=0`]);
+
+    fireEvent.click(screen.getByRole("button", { name: en.common.retry }));
+    expect(await screen.findByText(brief.text)).toBeVisible();
+    expect(reads).toEqual([`${PATH}?after=0`, `${PATH}?after=0`]);
+  });
 });
 
 describe("LaneConversation with the task's thread", () => {
   it("folds supervisor instructions but leaves the owner's words visible", async () => {
     const lead = "[LEAD] Recheck the build.";
     const relay = "[dori] Owner answered.";
-    serve(windowOf({ ...brief, text: lead }, { ...brief, id: "u2", text: relay }, { ...brief, id: "u3" }));
+    const hcLead = '<hc from="analysis-server/t2z">Lead: Recheck the build.</hc>';
+    const hcReview = '<hc from="t3 lead" reach="hc send t3 when done or stuck">Review x.rs</hc>';
+    serve(windowOf(
+      { ...brief, text: lead },
+      { ...brief, id: "u2", text: relay },
+      { ...brief, id: "u3", text: hcLead },
+      { ...brief, id: "u4", text: hcReview },
+      { ...brief, id: "u5" },
+    ));
     renderConversation();
     expect(await screen.findByText(brief.text)).toBeVisible();
     const lines = screen.getAllByText(t.systemMessage);
-    expect(lines).toHaveLength(2);
+    expect(lines).toHaveLength(4);
     expect(screen.getByText(lead)).not.toBeVisible();
     expect(screen.getByText(relay)).not.toBeVisible();
+    expect(screen.getByText(hcLead)).not.toBeVisible();
+    expect(screen.getByText(hcReview)).not.toBeVisible();
     fireEvent.click(lines[0]);
     expect(screen.getByText(lead)).toBeVisible();
     expect(screen.getByText(relay)).not.toBeVisible();
+    expect(screen.getByText(hcLead)).not.toBeVisible();
+    expect(screen.getByText(hcReview)).not.toBeVisible();
   });
 
   it("orders cards and their answers among entries without listing reports, system notices or unrelated posts", async () => {
@@ -1684,7 +1825,7 @@ describe("LaneConversation with the task's thread", () => {
     expect(screen.queryByRole("combobox")).toBeNull();
   });
 
-  it("shows forms and their answers without marking hidden reports read", async () => {
+  it("shows forms without their answer summaries and without marking hidden reports read", async () => {
     serve(windowOf(brief));
     const item = { id: "A", question: "Where?", options: ["Here"], details: [], recommend: null, allowText: false };
     const answers = [{ item: "A", choice: 1, text: null }];
@@ -1703,7 +1844,7 @@ describe("LaneConversation with the task's thread", () => {
     expect(await screen.findByText("Destination")).toBeVisible();
     // The card says what it asks for, as the prompt a lane waits on does.
     expect(screen.getByText(en.chat.laneRequest)).toBeVisible();
-    expect(screen.getByText("Stay here")).toBeVisible();
+    expect(screen.queryByText("Stay here")).toBeNull();
     expect(screen.queryByText("Other answer")).toBeNull();
     expect(sent.map((call) => call.name)).not.toContain("mark_chat_read");
   });
@@ -1715,7 +1856,7 @@ describe("LaneConversation with the task's thread", () => {
     const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
     expect(await within(conversation).findByText("Toodo #7")).toBeVisible();
     // No card opens a dialog: the form's tabs are in the conversation, named by the items' places in it.
-    expect(within(conversation).queryByRole("button", { name: en.chat.form.open })).toBeNull();
+    expect(within(conversation).queryByRole("button", { name: "Open" })).toBeNull();
     // An item's tab is named by its place, then by the mark that says whether it is answered.
     const tabs = within(conversation).getAllByRole("tab");
     expect(tabs).toHaveLength(3);
@@ -1744,7 +1885,7 @@ describe("LaneConversation with the task's thread", () => {
         },
       }),
     );
-    // It stays at its review, which takes a correction now, and the answers follow the form as its pair.
+    // It stays at its review, which takes a correction now, and the form card shows its submitted answers.
     expect(await within(conversation).findByRole("button", { name: en.chat.form.submitChanges })).toHaveAttribute(
       "aria-disabled",
       "true",
@@ -1755,7 +1896,7 @@ describe("LaneConversation with the task's thread", () => {
       "true",
     );
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(conversation).toHaveTextContent(/Toodo #7.*Answers submitted/);
+    expect(conversation).toHaveTextContent(/Toodo #7.*Submitted/);
   });
 
   it("shows a decision card as its dialog's question and answers with the option chosen under its button's key", async () => {
@@ -1907,6 +2048,25 @@ describe("LaneConversation with the task's thread", () => {
     for (const radio of screen.getAllByRole("radio")) expect(radio).toBeDisabled();
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.queryByRole("button", { name: t.answer })).toBeNull();
+  });
+
+  it("takes the answer to an open decision in a closed lane while its task's thread is open", async () => {
+    serve(windowOf(brief));
+    const sent = serveThread([decisionCard]);
+    renderClosedConversation(taskThread());
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(await within(conversation).findByText(decisionCard.body)).toBeVisible();
+    const redis = within(conversation).getByRole("radio", { name: /^2\. Redis$/ });
+    expect(redis).toBeEnabled();
+    const answer = within(conversation).getByRole("button", { name: t.answer });
+    fireEvent.click(redis);
+    fireEvent.click(answer);
+    await waitFor(() =>
+      expect(sent).toContainEqual({
+        name: "choose_chat_action",
+        args: { messageId: 2, key: "d17:2", clientId: expect.any(String) },
+      }),
+    );
   });
 
   it("lists the owner's own words to a decision after its card, showing their words alone, and no other text of theirs", async () => {

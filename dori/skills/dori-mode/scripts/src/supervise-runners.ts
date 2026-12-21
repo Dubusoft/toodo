@@ -23,6 +23,8 @@ import { closedLanesOf } from "./runner/cleanup.ts";
 import type { Listener } from "./runner/transport.ts";
 import { listenUnix } from "./runner/unix-transport.ts";
 import type { FlowDeps } from "./done-flow.ts";
+import type { GitHubTokens } from "./github-types.ts";
+import { supervisorGitHubOpHandler } from "./lane-pr.ts";
 import { scrubForThread } from "./freshness.ts";
 import { listGuardMachines } from "./remote-guard.ts";
 import type { OperationStore } from "./operations.ts";
@@ -70,6 +72,12 @@ export type RunnersContext = {
   readonly systemPost: (channel: string, text: string, id?: string) => Promise<void>;
   /** Starts the local runner child (default Bun.spawn). */
   readonly spawnRunner?: LocalChildDeps["spawn"];
+  /**
+   * The App installation token provider behind `deps.github`, for a lane's `dori git-credential` push token
+   * (lane-pr.ts).
+   * Absent: a push credential answers `unavailable` and the lane pushes with its legacy GH_TOKEN.
+   */
+  readonly githubTokens?: GitHubTokens;
   readonly signal: AbortSignal;
 };
 
@@ -156,6 +164,11 @@ export class SupervisorRunners {
 
   private async open(step: <T>(name: string, work: () => T) => T): Promise<void> {
     const { deps, home, operations, boot, emit, reports, laneMessages, settleWait, systemPost, spawnRunner, signal } = this.ctx;
+    // App mode: with GitHub App access (`deps.github`, set only when the host's token broker exists) no lane gets a
+    // GitHub token from the store; lanes push with `dori git-credential` instead. The local runner learns it from its
+    // environment (local-child.ts), a remote one from its hello.ok (`githubApp`, serve.ts) and each sealed secret.value
+    // (secret-serve.ts).
+    const githubApp = deps.github !== undefined;
     try {
       const runnerDir = defaultRunnerDir(home || undefined);
       // Heartbeats and hellos feed the liveness monitor, built right after the hub because it needs the hub's epoch.
@@ -204,11 +217,21 @@ export class SupervisorRunners {
         },
         // A runner's cleanup sweep asks for its closed lanes (lanes.closed): local lanes carry no machine, a remote runner's carry its label.
         onClosedLanes: async (label) => closedLanesOf(await deps.registry.archived(), label === LOCAL_RUNNER ? undefined : label),
+        // A lane's dori pr and dori git-credential, from the local runner and remote ones alike (lane-pr.ts).
+        onGitHubOp: supervisorGitHubOpHandler({
+          ...(deps.github ? { github: deps.github } : {}),
+          ...(this.ctx.githubTokens ? { tokens: this.ctx.githubTokens } : {}),
+          openLanes: () => deps.registry.open(),
+          mergeBase: () => deps.config.ciMergeBase,
+          log: (line) => { console.log(line); },
+        }),
+        githubApp,
         // A remote runner's secret.get: decided here with the registry, config and this host's store (secret-serve.ts).
         onSecret: supervisorSecretHandler({
           laneOwner: async (key) => { const lane = (await deps.registry.open()).find((l) => l.key === key); return lane && runnerOf(lane); },
           runnerUnsandboxed: (label) => deps.config.runners?.[label]?.allowUnsandboxed === true,
-          granter: supervisorGranter({ store: new SecretStore(), onGranted: addKnownSecrets }),
+          granter: supervisorGranter({ store: new SecretStore(), onGranted: addKnownSecrets, githubApp }),
+          githubApp,
           // A remote runner's secret.run: the op runs here, outside any lane; only its redacted output goes back.
           commandRunner: supervisorCommandRunner({
             store: new SecretStore(), onGranted: addKnownSecrets,
@@ -250,12 +273,12 @@ export class SupervisorRunners {
       this.relayListener = listenUnix(cliSocketPath(runnerDir));
       this.stopRelay = serveCliRelay(this.relayListener, hub.calls, (line) => { console.error(line); });
       // The local runner: `dori runner serve` as this process's child, restarted with backoff, stopped with it. It
-      // gets none of the env file's entries this process loaded for the lead (but GH_TOKEN and GITHUB_TOKEN), so its
-      // lanes never inherit them.
+      // gets none of the env file's entries this process loaded for the lead (but GH_TOKEN and GITHUB_TOKEN outside App
+      // mode), so its lanes never inherit them.
       const child = this.localRunner = startLocalRunner({
         spawn: spawnRunner ?? spawnProcess, argv: localRunnerArgv(join(import.meta.dir, "cli.ts")),
         env: Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined)),
-        withheld: envFileNames(envFilePath(process.env.HOME || homedir())),
+        withheld: envFileNames(envFilePath(process.env.HOME || homedir())), githubApp,
         clock: deps.clock, log: (line) => { console.log(line); },
       }, signal);
       // Resume after successfully processed events; an upgrade with no cursor reads the retained journal once.

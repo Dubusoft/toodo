@@ -5,6 +5,7 @@ import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { TextArea } from "@astryxdesign/core/TextArea";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button, IconButton } from "@/components/button";
 import { DiscardConfirm, useDiscardGuard } from "@/components/discard-guard";
 import { Markdown, toneBadges } from "@/components/task-common";
@@ -85,7 +86,7 @@ export function StickyNotes({
   return (
     <>
       {open && <Board onClose={close} onShowThread={onShowThread} onShowTask={onShowTask} />}
-      <div className={cn("fixed bottom-4 right-20 z-40 print:hidden max-md:lane-panel-shown:hidden", (open || chatOpen) && "max-md:hidden")}>
+      <div className={cn("fixed bottom-4 right-20 z-40 print:hidden", (open || chatOpen) && "max-md:hidden")}>
         <button
           ref={button}
           type="button"
@@ -164,7 +165,14 @@ function Board({
         <h2 id={title} className="text-sm font-semibold">
           {t.title}
         </h2>
-        <IconButton variant="ghost" size="sm" className="ml-auto" label={t.close} icon={<X />} onClick={onClose} />
+        <IconButton
+          variant="ghost"
+          size="sm"
+          className="ml-auto max-md:min-h-11 max-md:min-w-11 max-md:[--focus-outline-offset:-3px]"
+          label={t.close}
+          icon={<X />}
+          onClick={onClose}
+        />
       </header>
       <div ref={scroller} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain p-3">
         <p className="text-xs text-muted-foreground">{t.intro}</p>
@@ -245,7 +253,7 @@ function NoteBody({
 /** Markdown on a note, whose task numbers link to their tasks; it shows as written while the renderer loads. */
 function NoteMarkdown({ source, onShowTask }: { source: string; onShowTask: (id: TaskId) => void }) {
   return (
-    <Suspense fallback={<p className="whitespace-pre-wrap break-words-keep text-sm">{source}</p>}>
+    <Suspense fallback={<p className="whitespace-pre-wrap break-words-keep text-sm">{breakAtHyphens(source)}</p>}>
       <Markdown source={source} className="text-foreground" onShowTask={onShowTask} />
     </Suspense>
   );
@@ -467,6 +475,7 @@ function OpenNote({
             changesData
             size="sm"
             variant="destructive"
+            className="max-md:min-h-11"
             label={m.common.delete}
             icon={<Trash2 />}
             isDisabled={removeNote.isPending}
@@ -474,7 +483,14 @@ function OpenNote({
           >
             {removeNote.isPending ? t.removing : m.common.delete}
           </Button>
-          <Button size="sm" variant="ghost" label={m.app.back} autoFocus onClick={stopConfirming} />
+          <Button
+            size="sm"
+            variant="ghost"
+            className="max-md:min-h-11"
+            label={m.app.back}
+            autoFocus
+            onClick={stopConfirming}
+          />
         </div>
       )}
       {removeNote.isError && (

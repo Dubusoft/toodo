@@ -129,7 +129,7 @@ export type Lane = {
   readonly lastNudgeAt?: number;
   /**
    * IDLE-ESCALATE events sent for the current silence; set to 0 by the silence's first idle nudge (later re-nudges leave
-   * it alone), unset by a NO-PROGRESS or when no idle nudge was sent for it.
+   * it alone), unset when no idle nudge was sent for it.
    */
   readonly idleEscalations?: number;
   /**
@@ -169,6 +169,8 @@ export type Lane = {
    */
   readonly publicStatus?: {
     readonly text: string; readonly kind: string; readonly at: number; readonly version: number; readonly claimAt?: string | null;
+    /** The event that set a blocked status, so resolving an earlier blocker cannot clear it. */
+    readonly blockedEventId?: string;
     /** For a `result` status: the stage and checks of the post that set it, so a reader can word it in its language. */
     readonly state?: { readonly stage: string; readonly checks?: string };
   };
@@ -383,13 +385,21 @@ export class Registry {
     return missing ? null : (stored as T | null);
   }
 
-  /** Remove only the caller's failed admission, never a lane that has since been replaced or launched. */
-  async releaseReservation(key: string, token: string): Promise<void> {
+  /**
+   * Remove only the caller's failed admission, never a lane that has since been replaced or launched. With
+   * `keepStarted` a reservation the runner's lane.started already gave a pane is launched too and stays: true says it
+   * was kept, for the caller to confirm. An adoption omits it, since its draft carries the pane before the runner
+   * takes it over.
+   */
+  async releaseReservation(key: string, token: string, options: { readonly keepStarted?: boolean } = {}): Promise<boolean> {
     const release = await this.lock(key);
     try {
-      if ((await this.read(key))?.launchReservation !== token) return;
+      const current = await this.read(key);
+      if (current?.launchReservation !== token) return false;
+      if (options.keepStarted && current.pane) return true;
       unlinkSync(this.path(key));
       syncDir(this.dir);
+      return false;
     } finally { release(); }
   }
 

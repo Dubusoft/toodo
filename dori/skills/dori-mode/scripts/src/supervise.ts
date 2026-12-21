@@ -63,6 +63,8 @@ export class Supervisor {
   /** The lead's current omo session for the chat activity observer. */
   leadSessionId(): Promise<string | undefined> { return this.lead.sessionId(); }
 
+  get leadQuestions() { return this.delivery.leadQuestions; }
+
   /** The config object the supervisor core reads now (a recreated lead pane replaces it with a copy). */
   get config(): FlowDeps["config"] { return this.core.deps.config; }
 
@@ -124,6 +126,11 @@ export class Supervisor {
 
   /** Consumes `dori resolved` receipts and enqueues UNRESOLVED for decision events the lead left open past resolveTimeoutMin. */
   resolveTick(): void { this.decisions.tick(); }
+
+  /** Only a recorded resolution counts. An event not yet tracked is not a closed obligation. */
+  resolved(id: string): boolean {
+    return this.core.journal.pending?.some((item) => item.id === id && item.resolvedAt !== undefined) ?? false;
+  }
 
   announcementsSettled(): Promise<void> { return this.outbox.settled(); }
 

@@ -7,8 +7,8 @@ import { entryState } from "@/lib/close-on-back";
  * browser's back and forward buttons all return to it:
  *
  * - `?view=review`: the review page.
- * - `?view=agents`: the Agents page, the phone's first screen: who is working on what, beside the lane picked from
- *   them; `lane=<key>` names the lane shown, else a wide window shows one of those listed and a phone the list alone.
+ * - `?view=agents`: the Agents page, the phone's first screen: the list of who is working on what; `lane=<key>`
+ *   names the lane whose screen shows in the list's place, at every window width.
  *   An old `?view=work` link, to the live screens the page took in, opens it too. It needs Dori: the app moves a
  *   server without it from there to the timeline.
  * - `?workspace=<id>`: a workspace's task list.

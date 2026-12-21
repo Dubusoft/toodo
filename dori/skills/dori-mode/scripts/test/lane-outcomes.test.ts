@@ -9,7 +9,7 @@ import { renderStatus, type Status } from "../src/status.ts";
 import { REPORTED_USAGE } from "../src/message-cli.ts";
 import { ownerPostKey } from "../src/lane-toodo.ts";
 import { renderOwnerPost } from "../src/owner-post.ts";
-import { depsFor, fakeClock, newWorld, readJournal, withState, writeJournal } from "./fakes.ts";
+import { depsFor, fakeClock, leadTake, newWorld, readJournal, withState, writeJournal } from "./fakes.ts";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const done of cleanups.splice(0)) done(); });
@@ -31,7 +31,8 @@ const lane = (key: string, extra: Partial<Lane> = {}): Lane => ({
   key, title: key, thread: "none", pane: undefined, brief: "/tmp/brief.md", done: "merged acme/app#1", openedAt: new Date(T0).toISOString(), ...extra,
 } as Lane);
 
-const deliveredOutcome = async () => {
+/** LANE_CLOSED alpha delivered to a working lead; `taken` (default) has the lead take it before any further observation. */
+const deliveredOutcome = async ({ taken = true } = {}) => {
   const f = fixture();
   const pane = { pane_id: "hc:t1", workspace_id: "test", agent: "omo", agent_status: "working" };
   f.world.panes.push(pane);
@@ -48,8 +49,36 @@ const deliveredOutcome = async () => {
   await supervisor.flush();
   expect(readJournal(f.state.dir).outcomes[0]).toMatchObject({ deliveredAt: T0 });
   expect(readJournal(f.state.dir).outcomes[0].deliveredWorking).toBeUndefined();
+  if (taken) expect(leadTake(f.state.dir, { maxBytes: 16_384, now: f.clock.now() })).toContain("closed:alpha\tLANE_CLOSED alpha x");
   return { ...f, pane, supervisor };
 };
+
+test("a turn that ends before the lead took the outcome sends no UNREPORTED; the turn after the take does", async () => {
+  // Given an outcome logged while the lead works on another turn, and not taken yet.
+  const f = await deliveredOutcome({ taken: false });
+  const upto = readJournal(f.state.dir).outcomes[0].deliveredUpto;
+  expect(upto).toBeGreaterThan(readJournal(f.state.dir).inbox.takenOffset);
+  f.clock.at += 1_000;
+  await f.supervisor.flush();
+  expect(readJournal(f.state.dir).outcomes[0].deliveredWorking).toBeUndefined();
+  // When that unrelated turn ends: nothing is owed yet.
+  f.pane.agent_status = "idle";
+  f.clock.at += 1_000;
+  await f.supervisor.flush();
+  expect(f.unreported()).toEqual([]);
+  // Then the lead takes past the outcome, works, and goes idle without reporting.
+  expect(leadTake(f.state.dir, { maxBytes: 16_384, now: f.clock.now() })).toContain("closed:alpha\tLANE_CLOSED alpha x");
+  f.pane.agent_status = "working";
+  f.clock.at += 1_000;
+  await f.supervisor.flush();
+  expect(readJournal(f.state.dir).inbox.takenOffset).toBeGreaterThanOrEqual(upto);
+  expect(readJournal(f.state.dir).outcomes[0].deliveredWorking).toBe(true);
+  expect(f.unreported()).toEqual([]);
+  f.pane.agent_status = "idle";
+  f.clock.at += 1_000;
+  await f.supervisor.flush();
+  expect(f.unreported().map((event) => event.id)).toEqual([`unreported:alpha:${T0}:1`]);
+});
 
 for (const ended of ["idle", "done"]) {
   test(`a delivered outcome gets its first UNREPORTED on working -> ${ended}, then keeps normal backoff`, async () => {
@@ -260,7 +289,7 @@ test("a final report released without a post opens the obligation from then: lis
   await supervisor.reportTick();
   const released = f.clock.now();
   expect(f.unreported()).toEqual([]);
-  expect(takeReminders(f.state.dir)).toEqual([expect.stringMatching(/^unreported:alpha\tUNREPORTED alpha since /)]);
+  expect(takeReminders(f.state.dir)).toEqual([expect.stringMatching(/^report-open:alpha\tREPORT_OPEN alpha since /)]);
   expect(readJournal(f.state.dir).outcomes[0]).toMatchObject({ since: released });
   expect(readJournal(f.state.dir).outcomes[0].final).toBeUndefined();
   f.clock.at += 5 * MIN;
@@ -275,7 +304,7 @@ test("a done claim opens the lane's obligation: listed for inbox take, UNREPORTE
   expect(readJournal(f.state.dir).outcomes).toEqual([{ lane: "alpha", since: T0, line: CLAIM, events: ["done-claim:alpha:1"], claim: true, claimed: true, woke: true }]);
   await supervisor.reportTick();
   expect(takeReminders(f.state.dir)).toEqual([
-    `unreported:alpha\tUNREPORTED alpha since ${new Date(T0).toISOString()}: run dori reported alpha --text SUBJECT --owner TEXT|none --next TEXT|none to post the outcome to the owner in its thread`,
+    `report-open:alpha\tREPORT_OPEN alpha since ${new Date(T0).toISOString()}: run dori reported alpha --text SUBJECT --owner TEXT|none --next TEXT|none to post the outcome to the owner in its thread`,
   ]);
   f.clock.at += 5 * MIN;
   await supervisor.reportTick();
@@ -501,7 +530,7 @@ test("open obligations are listed for inbox take until reported", async () => {
   supervisor.enqueue("lane-closed:alpha", "LANE_CLOSED alpha done");
   await supervisor.reportTick();
   expect(takeReminders(f.state.dir)).toEqual([
-    `unreported:alpha\tUNREPORTED alpha since ${new Date(T0).toISOString()}: run dori reported alpha --text SUBJECT --owner TEXT|none --next TEXT|none to post the outcome to the owner in its thread`,
+    `report-open:alpha\tREPORT_OPEN alpha since ${new Date(T0).toISOString()}: run dori reported alpha --text SUBJECT --owner TEXT|none --next TEXT|none to post the outcome to the owner in its thread`,
   ]);
   recordReported(f.state.dir, "alpha", f.clock.now());
   await supervisor.reportTick();

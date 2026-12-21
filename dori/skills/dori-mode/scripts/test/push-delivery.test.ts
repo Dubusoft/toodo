@@ -3,8 +3,10 @@ import { mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { type DeliveryConfig, defaultConfig } from "../src/config.ts";
-import type { Runner } from "../src/run.ts";
+import type { Ran, Runner } from "../src/run.ts";
 import { Supervisor } from "../src/supervise.ts";
+import { ToodoChat } from "../src/messenger/toodo-chat.ts";
+import { readDecisions } from "../src/decision-store.ts";
 import { inputState, OWNER_POINTER_TAIL, pointerText, POINTER_TAIL } from "../src/supervise-push.ts";
 import { sessionDirFor } from "../src/session-id.ts";
 import { take, takeOutput } from "../src/inbox.ts";
@@ -53,10 +55,13 @@ const fixture = (extra: Record<string, unknown> = {}) => {
   let prompt: string | undefined;
   let onEnter: string | undefined;
   let onSend: (() => void) | undefined;
+  /** The answer to `omo thread send`; unset, the call throws as any unknown argv does. */
+  let rpc: Ran | undefined;
   const calls: string[][] = [];
   const run: Runner = async (argv) => {
     calls.push([...argv]);
     const ok = (out = "") => ({ code: 0, out, err: "" });
+    if (rpc && argv[0] === "omo" && argv[1] === "thread" && argv[2] === "send") return rpc;
     if (argv[0] === "ps" && argv[1] === "-A") return ok(pid ? `${pid} 10 /usr/bin/omo --session-id ${active}` : "");
     if (argv[0] === "ps" && argv[1] === "eww") return ok("PI_SESSION_ID=other");
     if (argv[0] === "kill") {
@@ -106,6 +111,8 @@ const fixture = (extra: Record<string, unknown> = {}) => {
     prompt: () => prompt,
     onEnter: (status: string | undefined) => { onEnter = status; },
     onSend: (hook: () => void) => { onSend = hook; },
+    onRpc: (answer: Ran) => { rpc = answer; },
+    rpcCalls: () => calls.filter((call) => call[0] === "omo" && call[1] === "thread" && call[2] === "send"),
   };
 };
 
@@ -157,14 +164,18 @@ test("a taken outcome still ends its reporting turn and pushes UNREPORTED before
   supervisor.enqueue("closed:alpha", "LANE_CLOSED alpha x");
   await flush(supervisor);
   expect(readJournal(f.state.dir).outcomes[0].deliveredAt).toBe(f.clock.now());
-  expect(readJournal(f.state.dir).outcomes[0].deliveredWorking).toBe(true);
+  // Working before the take is not the reporting turn yet.
+  expect(readJournal(f.state.dir).outcomes[0].deliveredWorking).toBeUndefined();
   leadTake(f.state.dir, { maxBytes: 16_384, now: f.clock.now() });
+  f.clock.at += 1_000;
+  await flush(supervisor);
+  expect(readJournal(f.state.dir).outcomes[0].deliveredWorking).toBe(true);
   f.pane.agent_status = "idle";
   f.clock.at += 2_000;
   await flush(supervisor);
   const reminders = readJournal(f.state.dir).events.filter((event: { line: string }) => event.line.startsWith("UNREPORTED "));
   expect(reminders).toHaveLength(1);
-  expect(reminders[0].id).toBe(`unreported:alpha:${f.clock.now() - 2_000}:1`);
+  expect(reminders[0].id).toBe(`unreported:alpha:${f.clock.now() - 3_000}:1`);
   expect(f.texts()).toHaveLength(2);
   expect(f.texts()[1]).toStartWith("[dori] supervisor: 1 new event (urgent: UNREPORTED; lanes: alpha).");
 });
@@ -372,7 +383,7 @@ test("a finished lane taken but not reported keeps an idle lead pushed and escal
   expect(prompt).toContain("it did not take pushed events (1 finished lane(s) not reported to the owner for 5 min)");
   // The prompt carries no obligation line: the new lead's take prints it as a reminder.
   expect(prompt).not.toContain("UNREPORTED alpha");
-  expect(takeReminders(f.state.dir)).toEqual([expect.stringMatching(/^unreported:alpha\tUNREPORTED alpha since /)]);
+  expect(takeReminders(f.state.dir)).toEqual([expect.stringMatching(/^report-open:alpha\tREPORT_OPEN alpha since /)]);
   recordReported(f.state.dir, "alpha", f.clock.now());
   await supervisor.reportTick();
   const pushed = f.texts().length;
@@ -662,4 +673,119 @@ test("the pointer names the lanes its events concern (meta.lane, UNREPORTED), cu
   expect(cut.length).toBeLessThanOrEqual(200);
   expect(cut).toContain("lanes: lane-number-0");
   expect(cut).toMatch(/\+\d+ more\)\. Not an owner message/);
+});
+
+const RPC_OK: Ran = { code: 0, out: JSON.stringify({ kind: "ok", delivery: { kind: "new_turn" } }), err: "" };
+
+const askingLead = async (f: ReturnType<typeof fixture>, session = "11111111-1111-4111-8111-111111111111") => {
+  const supervisor = new Supervisor(f.deps);
+  cleanups.unshift(() => supervisor.close());
+  const chat = new ToodoChat({
+    call: async (name) => {
+      switch (name) {
+        case "create_thread": return { id: 9 };
+        case "list_threads": return [{ id: 9, status: "open" }];
+        case "reply_in_chat": return { id: 42, channelId: 1, threadId: 9, author: "agent", body: "Card" };
+        case "update_thread": return {};
+        default: throw new Error(name);
+      }
+    },
+    uploadAttachment: async () => { throw new Error("unexpected upload"); },
+    attachment: async () => { throw new Error("unexpected attachment"); },
+  });
+  await supervisor.leadQuestions.sample({ config: f.deps.config, home: "", now: f.clock.now, toodo: () => chat },
+    session, new Map([["call", [{ question: "Ship?", options: ["Yes", "No"], truncated: false }]]]));
+  return supervisor;
+};
+
+test.each(["blocked", "working", "idle"])("an asking %s lead gets a non-answer pointer immediately by RPC only", async (status) => {
+  const f = fixture({ delivery: delivery({ push: { toWorking: false } }) });
+  f.pane.agent_status = status;
+  f.onRpc({ code: 1, out: "", err: "unavailable" });
+  const supervisor = await askingLead(f);
+  supervisor.enqueue("owner", "INBOUND owner");
+  await flush(supervisor);
+  expect(f.rpcCalls().map((args) => args[4])).toEqual([
+    "[dori] Not an answer to your open question; it stays open as decision d1 in the Dori chat and the owner's answer will arrive as a [dori] Owner answered line. "
+      + pointerText(1, true, ["INBOUND"], 200),
+  ]);
+  expect(f.enters()).toBe(0);
+});
+
+test.each([true, false])("a question answer uses only the watched session's RPC (same session: %s)", async (same) => {
+  const f = fixture();
+  f.onRpc(RPC_OK);
+  const supervisor = await askingLead(f, same ? undefined : "old");
+  const [card] = readDecisions(f.state.dir).decisions;
+  if (!card) throw new Error("missing decision");
+  await supervisor.leadQuestions.answer({ ...card, answers: [{ channel: "toodo:thread/9", message: "101", at: 1, choice: 2 }] });
+  expect(f.rpcCalls().map((args) => args[3])).toEqual(same ? ["11111111-1111-4111-8111-111111111111"] : []);
+  expect(f.enters()).toBe(0);
+});
+
+test("an omo lead gets the pointer over omo thread RPC, nothing typed, and the turn it starts is a wake", async () => {
+  const f = fixture({ delivery: delivery() });
+  f.onRpc(RPC_OK);
+  const supervisor = new Supervisor(f.deps);
+  supervisor.enqueue("wait:1", "WAIT_DONE ci green");
+  const lines = await flush(supervisor);
+  expect(f.texts()).toEqual([]);
+  expect(f.enters()).toBe(0);
+  expect(f.rpcCalls()).toHaveLength(1);
+  expect(f.rpcCalls()[0]?.slice(3, 5)).toEqual(["11111111-1111-4111-8111-111111111111", pointerText(1, true, ["WAIT_DONE"], 200)]);
+  expect(lines.some((line) => /^LEAD_PUSH \w+ 1 WAIT_DONE rpc new_turn attempt=1$/.test(line))).toBe(true);
+  expect(readWakes(f.state.dir, 0)).toMatchObject([{ trigger: ["WAIT_DONE"], kinds: { WAIT_DONE: 1 } }]);
+});
+
+test("an omo error on the RPC falls back to typing the pointer exactly once", async () => {
+  const f = fixture({ delivery: delivery() });
+  f.onEnter("working");
+  f.onRpc({ code: 1, out: JSON.stringify({ kind: "error", error: { code: "host_unavailable" } }), err: "" });
+  const supervisor = new Supervisor(f.deps);
+  supervisor.enqueue("wait:1", "WAIT_DONE ci green");
+  const lines = await flush(supervisor);
+  expect(f.rpcCalls()).toHaveLength(1);
+  expect(f.texts()).toEqual([pointerText(1, true, ["WAIT_DONE"], 200)]);
+  expect(lines.some((line) => /^LEAD_PUSH_RPC_UNAVAILABLE \w+ omo host_unavailable$/.test(line))).toBe(true);
+  expect(lines.some((line) => /^LEAD_PUSH \w+ 1 WAIT_DONE delivered attempt=1$/.test(line))).toBe(true);
+});
+
+test("the owner's text in the input box does not block an RPC delivery, and nothing is typed", async () => {
+  const f = fixture({ delivery: delivery() });
+  f.onRpc(RPC_OK);
+  f.world.screen = omo("half-typed owner text");
+  const supervisor = new Supervisor(f.deps);
+  supervisor.enqueue("wait:1", "WAIT_DONE ci green");
+  const lines = await flush(supervisor);
+  expect(f.texts()).toEqual([]);
+  expect(f.enters()).toBe(0);
+  expect(lines.some((line) => /^LEAD_PUSH \w+ 1 WAIT_DONE rpc new_turn attempt=1$/.test(line))).toBe(true);
+  expect(lines.some((line) => line.startsWith("LEAD_PUSH_INPUT_BUSY"))).toBe(false);
+});
+
+test("a timed-out RPC may have arrived: the pointer is not typed, and the re-push ladder retries it", async () => {
+  const f = fixture({ delivery: delivery() });
+  f.onRpc({ code: 124, out: "", err: "", timedOut: true });
+  const supervisor = new Supervisor(f.deps);
+  supervisor.enqueue("wait:1", "WAIT_DONE ci green");
+  const lines = await flush(supervisor);
+  expect(f.texts()).toEqual([]);
+  expect(f.enters()).toBe(0);
+  expect(lines.some((line) => /^LEAD_PUSH_RPC_UNCERTAIN \w+ omo thread send timed out/.test(line))).toBe(true);
+  expect(readJournal(f.state.dir).inbox.push.attempts).toBe(1);
+});
+
+test("each push attempt carries its own idempotency key, one argv word without spaces", async () => {
+  const f = fixture({ delivery: delivery({ push: { escalateMin: 60 } }) });
+  f.onRpc(RPC_OK);
+  const supervisor = new Supervisor(f.deps);
+  supervisor.enqueue("wait:1", "WAIT_DONE ci green");
+  await flush(supervisor);
+  f.clock.at += 45_000;
+  await flush(supervisor);
+  const keys = f.rpcCalls().map((call) => call[call.indexOf("--idempotency-key") + 1] ?? "");
+  expect(keys).toHaveLength(2);
+  for (const key of keys) expect(key).toMatch(/^\S+$/);
+  expect(keys[0]).not.toBe(keys[1]);
+  expect(f.texts()).toEqual([]);
 });

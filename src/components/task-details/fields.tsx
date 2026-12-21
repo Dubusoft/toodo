@@ -2,7 +2,7 @@ import type { Messages } from "@/locales/en";
 import { useI18n, useMessages } from "@/lib/i18n";
 import { serverText } from "@/lib/server-text";
 import { Bot, X } from "lucide-react";
-import { Selector } from "@astryxdesign/core/Selector";
+import { Selector, type SelectorOptionData } from "@astryxdesign/core/Selector";
 import { Button, IconButton } from "@/components/button";
 import type { SheetNavigation } from "./navigation";
 import type { Task, TaskEvent } from "@/lib/bindings";
@@ -21,6 +21,7 @@ import { type TaskContext, DueDate, DetailField, LinkedTask, TaskLabels, useServ
 import { PullRequestLink } from "@/components/pull-request-link";
 import { openUrl } from "@/web/opener";
 import { useDoriConnected } from "@/components/dori-config-panel";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 
 /** What a status change with a reason did, e.g. `Started` or `Paused`. */
 function eventLabel(event: TaskEvent, m: Messages): string {
@@ -63,7 +64,7 @@ function TaskReasons({ id, events }: { id: number; events: TaskEvent[] }) {
         >
           <When className="shrink-0 text-muted-foreground" at={event.at} />
           <span className="shrink-0 font-medium">{eventLabel(event, m)}</span>
-          <span className="min-w-0 whitespace-pre-line break-words-keep max-md:basis-full">{serverText(event.reason ?? "", m, locale)}</span>
+          <span className="min-w-0 whitespace-pre-line break-words-keep max-md:basis-full">{breakAtHyphens(serverText(event.reason ?? "", m, locale))}</span>
         </li>
       ))}
     </ol>
@@ -174,6 +175,8 @@ export function TaskTimeline({ task, detailed }: { task: Task; detailed: boolean
     return null;
   }
   if (detailed) {
+    // The latest completion's reason, when it is still the completion note, shows in `CompletionNote` below instead.
+    const completion = task.timeline.filter((event) => event.status === "done").at(-1);
     return (
       <DetailField label={m.details.fields.timeline}>
         <dl aria-label={m.details.fields.timelineOf(task.id)} className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
@@ -186,7 +189,12 @@ export function TaskTimeline({ task, detailed }: { task: Task; detailed: boolean
             </div>
           ))}
         </dl>
-        <TaskReasons id={task.id} events={task.timeline.filter((event) => !isRunReason(event))} />
+        <TaskReasons
+          id={task.id}
+          events={task.timeline.filter(
+            (event) => !isRunReason(event) && !(event === completion && event.reason === task.completionNote),
+          )}
+        />
       </DetailField>
     );
   }
@@ -200,8 +208,21 @@ export function TaskTimeline({ task, detailed }: { task: Task; detailed: boolean
 }
 
 /**
+ * An option of a picker in the sheet with its label cut short: the list grows to its longest
+ * label, and a capped label keeps it inside the sheet, as in the prerequisites' picker.
+ */
+function cappedOption(option: SelectorOptionData) {
+  return (
+    <span className="block max-w-72 truncate" title={option.label}>
+      {option.label}
+    </span>
+  );
+}
+
+/**
  * Related tasks of the details sheet: earlier work an agent or the owner linked, in any
- * workspace. Links neither block nor wait. Without links only the add control shows.
+ * workspace. Links neither block nor wait. Without links only the add control shows. Until the
+ * links are read nothing shows, and a failed read shows its error in place of the add control.
  */
 export function RelatedTasks({
   task,
@@ -227,17 +248,20 @@ export function RelatedTasks({
     .filter((group) => group.tasks.length > 0);
   const serverDown = useServerDown();
   const busy = addRelation.isPending || removeRelation.isPending || serverDown;
-  const failure = addRelation.error ?? removeRelation.error;
-  if (related.length === 0 && groups.length === 0) {
+  const failure = addRelation.error ?? removeRelation.error ?? relations.error;
+  // Before the links are read, an empty group would claim there are none.
+  if (relations.isPending || (related.length === 0 && groups.length === 0)) {
     return null;
   }
-  const picker = groups.length > 0 && (
+  // Like the prerequisites' picker, it is offered only beside known links, so it never lists a task linked already.
+  const picker = relations.data !== undefined && groups.length > 0 && (
     <Selector
       label={m.details.fields.addRelated(task.id)}
       isLabelHidden
       size="sm"
       width={192}
       controlClassName="max-md:min-h-11"
+      renderOption={cappedOption}
       placeholder={m.details.fields.addRelatedHint}
       // Always shows the placeholder: picking a task adds it instead of keeping a value.
       value=""
@@ -342,7 +366,8 @@ export function AutopilotToggle({ task }: { task: Task }) {
         className="shrink-0 max-md:min-h-11"
       />
       {updateTask.error && (
-        <span role="alert" className="text-xs text-destructive">
+        // It renders in the row of chips: last and on a line of its own, it never splits them.
+        <span role="alert" className="order-last basis-full text-xs text-destructive">
           {updateTask.error.message}
         </span>
       )}
@@ -375,6 +400,7 @@ export function TaskWorkspace({ task }: { task: Task }) {
           size="sm"
           width={160}
           controlClassName="max-md:min-h-11"
+          renderOption={cappedOption}
           value={String(task.workspaceId)}
           isDisabled={moveTask.isPending || serverDown}
           options={live.map((workspace) => ({ value: String(workspace.id), label: workspace.name }))}
@@ -382,7 +408,8 @@ export function TaskWorkspace({ task }: { task: Task }) {
         />
       </span>
       {moveTask.error && (
-        <span role="alert" className="text-xs text-destructive">
+        // It renders in the row of chips: last and on a line of its own, it never splits them.
+        <span role="alert" className="order-last basis-full text-xs text-destructive">
           {moveTask.error.message}
         </span>
       )}

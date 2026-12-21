@@ -17,6 +17,7 @@ import { useCreateWorkspace, useDeleteWorkspace, useWorkspaces } from "@/lib/que
 import type { SupervisorLane } from "@/lib/supervisor-status";
 import { cn } from "@/lib/utils";
 import { unreachableCause } from "@/web/connection";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 
 export const inputClass =
   "h-8 w-full min-w-0 rounded-lg border border-input bg-background px-2.5 text-sm outline-none max-md:h-11 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50";
@@ -132,7 +133,9 @@ export function WorkspaceLoadError() {
     <div role="alert" className="flex flex-col items-start gap-2">
       {/* Coloured and sized on the <p>: the Astryx reset gives every <p> the body text's, over what it would inherit. */}
       <p className="break-words-keep text-sm text-destructive">
-        {copy.loadFailed(workspaces.error ? errorMessage(workspaces.error, m) : unreachableCause(m) || copy.noReply)}
+        {breakAtHyphens(
+          copy.loadFailed(workspaces.error ? errorMessage(workspaces.error, m) : unreachableCause(m) || copy.noReply),
+        )}
       </p>
       <Button
         size="sm"
@@ -161,13 +164,20 @@ type WorkspaceItemProps = {
  * the primary colour, so it reads apart from a hovered row. Its "More" button, holding Remove,
  * shows on the selected row, and on another row only while it is hovered or has the focus within
  * (or its menu is open); on a device without hover it always shows, so it never takes taps while
- * invisible. Remove asks for confirmation inline first.
+ * invisible. Remove asks for confirmation inline first; Escape or Back leaves the question and
+ * gives the focus back to the row.
  */
 function WorkspaceItem({ workspace, selected, working, onSelect, children }: WorkspaceItemProps) {
   const m = useMessages();
   const copy = m.app.workspace;
   const deleteWorkspace = useDeleteWorkspace();
   const [confirming, setConfirming] = useState(false);
+  // The question's Back button, which has the focus, goes away with it, so the row takes the focus at once.
+  const rowButton = useRef<HTMLButtonElement>(null);
+  const closeConfirm = () => {
+    setConfirming(false);
+    rowButton.current?.focus();
+  };
   const Icon = selected ? FolderOpen : Folder;
 
   return (
@@ -179,6 +189,7 @@ function WorkspaceItem({ workspace, selected, working, onSelect, children }: Wor
         )}
       >
         <button
+          ref={rowButton}
           type="button"
           aria-current={selected ? "true" : undefined}
           onClick={() => onSelect(workspace.id)}
@@ -205,7 +216,7 @@ function WorkspaceItem({ workspace, selected, working, onSelect, children }: Wor
             label={copy.more(workspace.name)}
             variant="ghost"
             className={cn(
-              "mr-1 shrink-0 group-hover:opacity-100 group-focus-within:opacity-100 aria-expanded:opacity-100 [@media(hover:none)]:opacity-100 max-md:min-h-11 max-md:min-w-11",
+              "mr-1 shrink-0 group-hover:opacity-100 group-focus-within:opacity-100 aria-expanded:opacity-100 [@media(hover:none)]:opacity-100",
               selected ? "opacity-100" : "opacity-0",
             )}
             actions={[
@@ -234,12 +245,12 @@ function WorkspaceItem({ workspace, selected, working, onSelect, children }: Wor
           onKeyDown={(event) => {
             if (event.key === "Escape" && !deleteWorkspace.isPending) {
               event.preventDefault();
-              setConfirming(false);
+              closeConfirm();
             }
           }}
         >
           <p className="break-words-keep text-xs text-muted-foreground">
-            {copy.removeQuestion(workspace.name)}
+            {breakAtHyphens(copy.removeQuestion(workspace.name))}
           </p>
           {deleteWorkspace.isError && (
             <p role="alert" className="text-xs text-destructive">
@@ -263,7 +274,7 @@ function WorkspaceItem({ workspace, selected, working, onSelect, children }: Wor
               className="max-md:min-h-11"
               label={m.app.back}
               autoFocus
-              onClick={() => setConfirming(false)}
+              onClick={closeConfirm}
             />
           </div>
         </div>

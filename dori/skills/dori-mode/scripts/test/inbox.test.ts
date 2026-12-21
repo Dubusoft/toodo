@@ -218,12 +218,17 @@ test("pausedLaneNotices: working, closed and other-thread lanes and channel chat
 
 test("checklistLine: owner-only and outcome-only batches get none", () => {
   expect(checklistLine(["e1\tINBOUND toodo 1 hi", "e2\tWAIT_DONE x"])).toBeUndefined();
-  expect(checklistLine(["e1\tLANE_CLOSED alpha", "unreported:beta\tUNREPORTED beta since now: run it"])).toBeUndefined();
+  expect(checklistLine(["e1\tLANE_CLOSED alpha", "report-open:beta\tREPORT_OPEN beta since now: run it"])).toBeUndefined();
   expect(checklistLine([])).toBeUndefined();
 });
 
-test("checklistLine: an UNREPORTED reminder plus owner chat gives the checklist", () => {
-  expect(checklistLine(["e9\tINBOUND toodo 2 yo", "unreported:gamma\tUNREPORTED gamma since 2026: run dori reported gamma --text SUBJECT --owner TEXT|none --next TEXT|none"]))
+test("checklistLine: a REPORT_OPEN listing plus owner chat names its lane in the checklist", () => {
+  expect(checklistLine(["e9\tINBOUND toodo 2 yo", "report-open:delta\tREPORT_OPEN delta since 2026: run dori reported delta --text SUBJECT --owner TEXT|none --next TEXT|none"]))
+    .toBe("checklist:e9\tCHECKLIST this batch owes: reply to 1 owner message(s); report lane delta (dori reported <key> --text SUBJECT --owner ... --next ...)");
+});
+
+test("checklistLine: an UNREPORTED warning plus owner chat gives the checklist", () => {
+  expect(checklistLine(["e9\tINBOUND toodo 2 yo", "unreported:gamma:1:1\tUNREPORTED gamma claimed done 5 min ago and the owner has not been told: run dori reported gamma --text SUBJECT --owner TEXT|none --next TEXT|none"]))
     .toBe("checklist:e9\tCHECKLIST this batch owes: reply to 1 owner message(s); report lane gamma (dori reported <key> --text SUBJECT --owner ... --next ...)");
 });
 

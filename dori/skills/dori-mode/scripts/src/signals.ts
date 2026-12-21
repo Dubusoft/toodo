@@ -3,7 +3,8 @@ import { isAbsolute, join } from "node:path";
 
 import { latestChecks, type RollupCheck } from "./check-rollup.ts";
 import { fetchHttp, type Http } from "./messenger/http.ts";
-import { ghJson } from "./gh-json.ts";
+import { ghJson, type GhJson } from "./gh-json.ts";
+import type { GitHubApi } from "./github-types.ts";
 import { readRepoHasCi } from "./repo-facts.ts";
 import type { Runner } from "./run.ts";
 
@@ -18,7 +19,11 @@ export type Signal =
   | { readonly kind: "file"; readonly path: string; readonly sha256?: string; readonly json?: { readonly path: readonly (string | number)[]; readonly value: unknown } }
   | { readonly kind: "url"; readonly url: string; readonly status: number; readonly body?: RegExp };
 
-export type SignalIo = { readonly http?: Http; readonly cwd?: string; readonly home?: string };
+/**
+ * `github` (the supervisor's GitHub App, FlowDeps.github) reads the merged/closed/pr signals instead of gh; lanes and
+ * the CLI have none and keep gh.
+ */
+export type SignalIo = { readonly http?: Http; readonly cwd?: string; readonly home?: string; readonly github?: GitHubApi };
 
 export const COMMAND_TIMEOUT_MS = 120_000;
 
@@ -202,24 +207,36 @@ export const checkSignal = async (signal: string, run: Runner, io: SignalIo = {}
   }
   switch (sig.kind) {
     case "merged": {
-      const r = await ghJson<{ state?: string; mergeCommit?: { oid?: string } | null }>(run, ["gh", "pr", "view", sig.n, "--repo", sig.repo, "--json", "state,mergeCommit"], "object");
+      const r: GhJson<{ state?: string; mergeCommit?: { oid?: string } | null }> = io.github
+        ? await io.github.pull(sig.repo, Number(sig.n))
+        : await ghJson(run, ["gh", "pr", "view", sig.n, "--repo", sig.repo, "--json", "state,mergeCommit"], "object");
       if (!r.ok) return failed(s, r.error);
       const j = r.value;
       const sha = j.mergeCommit?.oid ?? "";
       return { signal: s, ok: j.state === "MERGED" && sha.length > 0, detail: j.state ? `${j.state} ${sha.slice(0, 10)}`.trim() : "no answer" };
     }
     case "closed": {
-      const r = await ghJson<{ state?: string }>(run, ["gh", "issue", "view", sig.n, "--repo", sig.repo, "--json", "state"], "object");
+      const r: GhJson<{ state?: string }> = io.github
+        ? await io.github.issueState(sig.repo, Number(sig.n))
+        : await ghJson(run, ["gh", "issue", "view", sig.n, "--repo", sig.repo, "--json", "state"], "object");
       if (!r.ok) return failed(s, r.error);
       return { signal: s, ok: r.value.state === "CLOSED", detail: r.value.state ?? "no answer" };
     }
     case "pr": {
       // No cwd: the check reads GitHub only, so a deleted worktree cannot break it.
-      type Pr = { state?: string; isDraft?: boolean; isCrossRepository?: boolean; url?: string; createdAt?: string; statusCheckRollup?: RollupCheck[] | null };
-      const r = await ghJson<Pr[]>(run, ["gh", "pr", "list", "--repo", sig.repo, "--head", sig.branch, "--state", "all", "--json", "number,state,isDraft,statusCheckRollup,isCrossRepository,url,createdAt"], "array");
+      type Pr = { number?: number; state?: string; isDraft?: boolean; isCrossRepository?: boolean; url?: string; createdAt?: string; statusCheckRollup?: readonly RollupCheck[] | null };
+      const r: GhJson<readonly Pr[]> = io.github
+        ? await io.github.pullsByHead(sig.repo, sig.branch, "all")
+        : await ghJson(run, ["gh", "pr", "list", "--repo", sig.repo, "--head", sig.branch, "--state", "all", "--json", "number,state,isDraft,statusCheckRollup,isCrossRepository,url,createdAt"], "array");
       if (!r.ok) return failed(s, r.error);
       // The newest PR decides, so an older merged PR from a reused branch name never counts for new work.
-      const latest = [...r.value].sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""))[0];
+      let latest = [...r.value].sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""))[0];
+      // The App's list carries no checks: they are read for the one PR that decides, and only when they can decide it.
+      if (io.github && latest && latest.state === "OPEN" && !latest.isDraft && !latest.isCrossRepository && typeof latest.number === "number") {
+        const full = await io.github.pull(sig.repo, latest.number, { checks: true });
+        if (!full.ok) return failed(s, full.error);
+        latest = full.value;
+      }
       if (!latest) {
         const plain = { signal: s, ok: false, detail: `no PR from ${sig.branch}` };
         if (!io.cwd) return plain;
@@ -228,7 +245,9 @@ export const checkSignal = async (signal: string, run: Runner, io: SignalIo = {}
         const sha = head.out.trim();
         if (head.code !== 0 || !/^[0-9a-f]{40}$/.test(sha)) return plain;
         type Open = { url?: string; headRefName?: string; headRefOid?: string; isCrossRepository?: boolean };
-        const open = await ghJson<Open[]>(run, ["gh", "pr", "list", "--repo", sig.repo, "--state", "open", "--limit", "100", "--json", "number,url,headRefName,headRefOid,isCrossRepository"], "array");
+        const open: GhJson<readonly Open[]> = io.github
+          ? await io.github.openPulls(sig.repo)
+          : await ghJson(run, ["gh", "pr", "list", "--repo", sig.repo, "--state", "open", "--limit", "100", "--json", "number,url,headRefName,headRefOid,isCrossRepository"], "array");
         if (!open.ok) return plain;
         const same = open.value.filter((p) => !p.isCrossRepository && p.headRefOid === sha);
         if (!same.length) return plain;
@@ -245,7 +264,7 @@ export const checkSignal = async (signal: string, run: Runner, io: SignalIo = {}
       // A check that ran twice at this head is judged by its newest run, so a superseded CANCELLED run is not red.
       const checks = latestChecks(latest.statusCheckRollup ?? []);
       if (!checks.length) {
-        if (await readRepoHasCi(run, sig.repo) === false) return { signal: s, ok: true, detail: `OPEN, repo has no CI workflows ${url}` };
+        if (await readRepoHasCi(run, sig.repo, io.github) === false) return { signal: s, ok: true, detail: `OPEN, repo has no CI workflows ${url}` };
         return { signal: s, ok: false, detail: `OPEN with no checks yet ${url}` };
       }
       const notGreen = checks.filter((c) => !["SUCCESS", "SKIPPED", "NEUTRAL"].includes(c.conclusion || c.state || "")).length;

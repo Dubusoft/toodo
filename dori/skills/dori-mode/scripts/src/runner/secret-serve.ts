@@ -14,6 +14,12 @@ export type SupervisorSecretDeps = {
   readonly commandRunner?: (label: string, repo: string | undefined) => LaneCommandRunner;
   /** Answers a remote lane's `toodo.read` (toodo-lane-read.ts); absent: RUNNER_SECRET_UNSUPPORTED. */
   readonly toodoReader?: LaneToodoReader;
+  /**
+   * App mode (the supervisor has GitHub App access): every `secret.value` says `githubApp: true`, so the remote runner
+   * withholds GitHub tokens too and gives its next lanes the git credential helper (remote-secrets.ts). The granter
+   * leaves the GitHub token names out itself.
+   */
+  readonly githubApp?: boolean;
   readonly log: (line: string) => void;
 };
 
@@ -57,7 +63,7 @@ export const supervisorSecretHandler = (deps: SupervisorSecretDeps) => async (la
     }
     const grant = await deps.granter(label, frame.body.repo)(key, frame.body.names);
     if (!grant.ok) { refuse(grant.code, grant.detail); return; }
-    const plaintext = JSON.stringify({ values: grant.values });
+    const plaintext = JSON.stringify({ values: grant.values, ...(deps.githubApp ? { githubApp: true } : {}) });
     const sealed = session.sealSecret("s2r", { ...ctx.head, type, rid }, plaintext);
     ctx.reply(type, { rid, ok: true, sealed });
   } catch (e) {

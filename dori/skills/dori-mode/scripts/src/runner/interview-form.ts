@@ -1,13 +1,14 @@
 import type { ChatFormItem } from "../../../../../../src/lib/api.ts";
 import { isRecord } from "../guards.ts";
 
-export const INTERVIEW_FORM_MIN_ITEMS = 2;
 export const INTERVIEW_FORM_MAX_ITEMS = 30;
 
-export type InterviewForm = {
-  readonly path: string;
+export type QuestionForm = {
+  /** Only document interviews need a recording command. */
+  readonly path?: string;
   readonly items: readonly ChatFormItem[];
 };
+export type InterviewForm = QuestionForm & { readonly path: string };
 
 export type FormAnswer = { readonly item: string } & (
   | { readonly choice: number; readonly text?: never }
@@ -62,7 +63,7 @@ export const decodeFormValue = (token: string): unknown => {
 /** Markdown decision lines cannot contain line breaks. Preserve other whitespace in the answer. */
 export const formTextLine = (text: string): string => text.replace(/\r\n|[\r\n\u2028\u2029]/g, " ");
 
-export const formAnswerLines = (form: InterviewForm, answers: readonly FormAnswer[]): string =>
+export const formAnswerLines = (form: QuestionForm, answers: readonly FormAnswer[]): string =>
   form.items.flatMap((item) => {
     const answer = answers.find((a) => a.item === item.id);
     if (!answer) return [];

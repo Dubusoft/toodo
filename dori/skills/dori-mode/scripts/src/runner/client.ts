@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { SECRET_COMMAND_MAX_TIMEOUT_SEC } from "../config.ts";
 import type { Clock } from "../run.ts";
 import { BadMacTally, isRejectCode, type PendingRunnerHello, type RunnerAuth, type Session } from "./auth.ts";
+import { GITHUB_OP_CODES, type GitHubOpRequest } from "./github-op.ts";
 import { OutboxEventTooLarge, type Outbox } from "./outbox.ts";
 import {
   CLOSED_LANES_PROTO, MAX_FRAME_BYTES, PROTO, RUNNER_FEATURES, SECRET_PROTO, TOODO_READ_PROTO, decodeFrame, secretsSupported, encodeFrame, isQueryType, runnerControl, runnerEvent, ProtocolError,
@@ -59,9 +60,18 @@ export const SECRET_TIMEOUT_MS = 30_000;
  */
 export const SECRET_RUN_TIMEOUT_MS = SECRET_COMMAND_MAX_TIMEOUT_SEC * 1000 + 60_000;
 
+/**
+ * How long `githubOp` waits: the supervisor may wait up to 15 s for a token and make two GitHub requests of up to 30 s
+ * each (a status read follows its PR list with the checks), plus a margin for the hops.
+ */
+export const GITHUB_OP_TIMEOUT_MS = 120_000;
+
 /** The sealed frames a runner sends through `secretRequest`, and the answer type each one waits for. */
 export type SecretRequestType = "secret.get" | "secret.run" | "toodo.read";
-const SECRET_ANSWER = { "secret.get": "secret.value", "secret.run": "secret.run.result", "toodo.read": "toodo.read.result" } as const;
+type AskType = SecretRequestType | "github.op";
+const SECRET_ANSWER = {
+  "secret.get": "secret.value", "secret.run": "secret.run.result", "toodo.read": "toodo.read.result", "github.op": "github.op.result",
+} as const;
 
 /** The outcome of `secretRequest`: the opened box's plaintext (JSON, never logged), or a refusal with its code. */
 export type SecretReply =
@@ -115,6 +125,11 @@ export type ClientDeps = {
    * answers each with `control("q.result", ...)`; without it a query is ignored and the supervisor times out.
    */
   readonly onQuery?: (frame: AnySupervisorControl) => void;
+  /**
+   * The App mode a current supervisor's `hello.ok` reports: true with `githubApp`, false with `githubOps` alone (no App
+   * access). Not called for an older supervisor's `hello.ok`, which says neither.
+   */
+  readonly onGitHubApp?: (app: boolean) => void;
   /** Enables the signed handshake and frame MACs. */
   readonly auth?: RunnerAuth;
   /** Receives `RUNNER_AUTH_FAILED ...` and `RUNNER_KEY_ROTATED ...` lines. */
@@ -153,6 +168,8 @@ export class RunnerClient {
   /** The `proto` of the current connection's `hello.ok`; undefined before it and after a close. */
   private helloProto: number | undefined;
   private trackAsking = false;
+  /** Whether this connection's `hello.ok` said `githubOps` (GITHUB_OP_FEATURE): only then is `github.op` sent. */
+  private githubOps = false;
   private activitySender?: (body: RunnerControlBodies["lane.activity"]) => boolean;
 
   /** A new sender for each opted-in connection, so the first sample after reconnect is sent even if unchanged. */
@@ -355,7 +372,24 @@ export class RunnerClient {
     });
   }
 
-  private secretAsk<T extends SecretRequestType>(
+  /**
+   * Asks the supervisor for a lane's GitHub operation (`github.op`, github-op.ts): the request is sealed (r2s) with the
+   * frame's envelope, type and rid as aad, and the answer opens like a secret answer. `RUNNER_GITHUB_OP_OUTDATED` when
+   * the supervisor's `hello.ok` did not say `githubOps`; otherwise refusals as `secretRequest` gives them. Never logs.
+   */
+  githubOp(request: GitHubOpRequest): Promise<SecretReply> {
+    if (this.connected && this.session && !this.githubOps) {
+      return Promise.resolve({
+        ok: false, code: GITHUB_OP_CODES.outdated,
+        detail: "the supervisor is too old for dori pr and dori git-credential (no github.op support); update it with dori update",
+      });
+    }
+    return this.secretAsk("github.op", (rid, session, head) => ({
+      rid, sealed: session.sealSecret("r2s", { ...head, type: "github.op", rid }, JSON.stringify(request)),
+    }));
+  }
+
+  private secretAsk<T extends AskType>(
     type: T, build: (rid: string, session: Session, head: ReturnType<RunnerClient["head"]>) => RunnerControlBodies[T], needProto = SECRET_PROTO,
   ): Promise<SecretReply> {
     const transport = this.transport;
@@ -366,7 +400,7 @@ export class RunnerClient {
       return Promise.resolve({ ok: false, code: "RUNNER_SECRET_OUTDATED", detail: `supervisor speaks proto ${this.helloProto}; ${type} needs proto ${needProto}` });
     }
     const rid = randomBytes(16).toString("hex");
-    const timeoutMs = type === "secret.run" ? SECRET_RUN_TIMEOUT_MS : SECRET_TIMEOUT_MS;
+    const timeoutMs = type === "secret.run" ? SECRET_RUN_TIMEOUT_MS : type === "github.op" ? GITHUB_OP_TIMEOUT_MS : SECRET_TIMEOUT_MS;
     return new Promise<SecretReply>((resolve) => {
       let cancel: () => void = () => {};
       const settle = (reply: SecretReply): void => { cancel(); resolve(reply); };
@@ -387,7 +421,7 @@ export class RunnerClient {
   }
 
   /** Settles the open request an (already MAC-checked) secret answer answers; others are dropped. */
-  private secretAnswer(frame: AnySupervisorControl & { readonly type: "secret.value" | "secret.run.result" | "toodo.read.result" }): void {
+  private secretAnswer(frame: AnySupervisorControl & { readonly type: "secret.value" | "secret.run.result" | "toodo.read.result" | "github.op.result" }): void {
     const body = frame.body;
     const pending = this.secrets.get(body.rid);
     if (!pending || pending.answer !== frame.type || !this.session) return;
@@ -456,6 +490,8 @@ export class RunnerClient {
     switch (frame.type) {
       case "hello.ok": {
         this.trackAsking = frame.body.trackAsking === true;
+        this.githubOps = frame.body.githubOps === true;
+        if (frame.body.githubApp === true || this.githubOps) this.deps.onGitHubApp?.(frame.body.githubApp === true);
         this.activitySender = frame.body.trackActivity === true ? (body) => this.control("lane.activity", body) : undefined;
         this.deps.state.observeEpoch(frame.body.epoch);
         this.cursor = frame.body.eventAck;
@@ -493,6 +529,7 @@ export class RunnerClient {
       case "secret.value":
       case "secret.run.result":
       case "toodo.read.result":
+      case "github.op.result":
         this.secretAnswer(frame);
         return;
       case "lanes.closed.result": {

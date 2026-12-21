@@ -13,9 +13,8 @@ import { cn } from "@/lib/utils";
  * longest waiting of the other threads waiting on an answer, the name of the shown channel or thread,
  * the search of every message (narrow, where the list hides with the search button of its header),
  * what can be done to the channel, and the chat's close button. The chat lists no threads, so the
- * decision mark is how one waiting on an answer is reached from the chat; a shown thread is one that
- * follows no task (a sticky note's question), named with its channel, and offers no actions: the
- * agent opens and closes it.
+ * decision mark opens a waiting non-task thread. A thread opened here, including a task's without a lane,
+ * is named with its channel and offers no actions: the agent opens and closes it.
  */
 export function PlaceHeader({
   channel,
@@ -40,7 +39,18 @@ export function PlaceHeader({
   const m = useMessages();
   const rename = useUpdateChatChannel();
   const [renaming, setRenaming] = useState(false);
-  const close = <IconButton variant="ghost" size="sm" label={m.chat.close} icon={<X />} onClick={onClose} />;
+  // On a phone it is a 44 px touch target at the top of the screen, so its focus ring is drawn inside it. It overhangs
+  // the header by a pixel instead of growing it, so the header stays 44 px like the channel list's.
+  const close = (
+    <IconButton
+      variant="ghost"
+      size="sm"
+      className="max-md:-my-px max-md:min-h-11 max-md:min-w-11 max-md:[--focus-outline-offset:-3px]"
+      label={m.chat.close}
+      icon={<X />}
+      onClick={onClose}
+    />
+  );
   if (renaming && channel !== undefined && thread === undefined) {
     return (
       <div className="flex min-h-11 shrink-0 items-center gap-1 border-b px-1">
@@ -85,7 +95,7 @@ export function PlaceHeader({
         </button>
       )}
       {/* Narrow, the title and where the thread is stack in two lines; wide, they share the row and where the thread is takes at most part of it. */}
-      <div className="flex min-w-0 flex-1 flex-col justify-center px-1 @2xl:flex-row @2xl:items-center @2xl:gap-1.5">
+      <div className="flex min-w-0 flex-1 flex-col justify-center px-1 @2xl:flex-row @2xl:items-center @2xl:justify-start @2xl:gap-1.5">
         <div className="flex min-w-0 flex-col">
           <h3 className="flex min-w-0 items-center gap-1.5 text-sm font-semibold leading-tight">
             <span className="min-w-0 truncate">{thread !== undefined ? threadLabel : channel === undefined ? null : `#${channel.name}`}</span>

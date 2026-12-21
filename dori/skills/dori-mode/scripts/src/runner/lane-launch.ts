@@ -33,11 +33,15 @@ export const isLaneLaunchPrompt = (text: string): boolean => LAUNCH_SENTENCE.tes
  * (`RUNNER_LANE_ARGV_UNSAFE`). The nested shell enters `cwd` before the agent starts: it loads the user's profile, and a
  * profile that changes directory would otherwise start the agent outside the lane's directory.
  */
-export const powershellLaunchLine = (env: readonly (readonly [string, string])[], argv: readonly string[], cwd: string): string => {
+export const powershellLaunchLine = (
+  env: readonly (readonly [string, string])[], argv: readonly string[], cwd: string, unset: readonly string[] = [],
+): string => {
   if (argv.some((arg) => arg.includes('"'))) {
     throw new Error("RUNNER_LANE_ARGV_UNSAFE Windows PowerShell 5.1 cannot pass an argument containing a double quote");
   }
   const script = [
+    // Inherited variables the lane must not have (App mode's GitHub tokens), removed before anything runs.
+    ...unset.map((name) => `Remove-Item -LiteralPath Env:${name} -ErrorAction SilentlyContinue`),
     ...env.map(([name, value]) => `$env:${name}=${psQuote(value)}`),
     "$env:PSExecutionPolicyPreference='Bypass'",
     `Set-Location -LiteralPath ${psQuote(cwd)}`,
@@ -73,14 +77,6 @@ export const removeLegacyLaneMcp = async (cwd: string): Promise<boolean> => {
 export const LANE_PERMISSION_FLAGS: readonly string[] = ["--permission-preset", "full-access"];
 
 /**
- * Turns off omo's on-screen question tool for a lane. Nobody watches a lane's pane, so a lane asks with `dori report
- * question`; omo gives its subagents (task children, workflow nodes) no question tool, so the lane itself was the only
- * session that could open one. Written with its value: omo reads a bare unknown `--flag` followed by a plain argument as
- * that flag's value, so `--no-ask-user` right before the prompt would swallow the prompt.
- */
-export const LANE_NO_ASK_FLAG = "--no-ask-user=true";
-
-/**
  * Runs omo in fullscreen mode, which keeps the input editor fixed at the bottom while output streams. Its history lives
  * in omo's transcript scroll view, which a web watcher scrolls through the watch lease's scroll action; dori's
  * `web-terminal.ts` writes mouse wheel reports into the pane. `--tui-mode` overrides the setting at startup.
@@ -103,10 +99,10 @@ export const outsideDenyRules = (allowed: readonly string[], join: (dir: string,
 ].join(",");
 
 /**
- * `template` with LANE_PERMISSION_FLAGS (and `--permission <outsideRules>` when given), LANE_NO_ASK_FLAG and
- * LANE_TUI_MODE_FLAGS before its `{prompt}` slot. The permission flags are left out when it already names a preset, the
- * no-ask flag when it already has it, the tui-mode flags when it already names `--tui-mode`; a template without a slot
- * is unchanged.
+ * `template` with LANE_PERMISSION_FLAGS (and `--permission <outsideRules>` when given) and LANE_TUI_MODE_FLAGS before
+ * its `{prompt}` slot. The permission flags are left out when it already names a preset, the tui-mode flags when it
+ * already names `--tui-mode`; a template without a slot is unchanged. omo's question tool stays on, so a lane may open
+ * one; a template that names `--no-ask-user` itself keeps it, as its owner's choice.
  */
 export const lanePermissionArgv = (template: readonly string[], outsideRules?: string): readonly string[] => {
   const at = template.findIndex((part) => part.includes("{prompt}"));
@@ -114,7 +110,6 @@ export const lanePermissionArgv = (template: readonly string[], outsideRules?: s
   const preset = template.some((part) => /^--permission-preset(?:=|$)/.test(part));
   const flags = [
     ...(preset ? [] : [...LANE_PERMISSION_FLAGS, ...(outsideRules ? ["--permission", outsideRules] : [])]),
-    ...(template.some((part) => /^--no-ask-user(?:=|$)/.test(part)) ? [] : [LANE_NO_ASK_FLAG]),
     ...(namesTuiMode(template) ? [] : LANE_TUI_MODE_FLAGS),
   ];
   return [...template.slice(0, at), ...flags, ...template.slice(at)];
@@ -157,13 +152,16 @@ export const omoBridgeArgv = (argv: readonly string[], bridge: string): string[]
   return at < 0 ? [...argv] : [...argv.slice(0, at + 1), "--extension", bridge, ...argv.slice(at + 1)];
 };
 
-/** Template parts a web-manual lane refuses: an unattended permission preset, the no-ask flag, or a session resume. */
+/**
+ * Template parts a web-manual lane refuses: an unattended permission preset, the no-ask flag (the owner's own pane
+ * keeps its question tool), or a session resume.
+ */
 const UNATTENDED_PART = /^--(?:permission-preset|permission|no-ask-user|session|session-id|resume|continue|fork)(?:=|$)|^-[rc]$/;
 
 /**
  * The agent argv of a web-manual lane (`lane.start` `webManual`): `profile`'s template with its one standalone `{prompt}`
  * part replaced by LANE_TUI_MODE_FLAGS (unless the template names `--tui-mode`) and otherwise left out (not filled with
- * ""), `{model}` and `{brief}` filled in, and none of the lane permission or no-ask flags `lanePermissionArgv` adds, so the
+ * ""), `{model}` and `{brief}` filled in, and none of the lane permission flags `lanePermissionArgv` adds, so the
  * agent opens idle and waits for the owner at its keyboard. Throws
  * `RUNNER_LANE_MANUAL_TEMPLATE` for a template that cannot keep that contract: no standalone `{prompt}` part, `{prompt}`
  * inside another part or more than once, or a preset, no-ask or session flag of its own.

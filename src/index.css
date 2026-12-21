@@ -52,14 +52,6 @@
  * where they overlap the one used last lies on top. The chat does, unless the details took a
  * pointer press or the focus since (`data-front-panel="details"` on the root, set by
  * `src/lib/front-panel.ts`). `--details-width` is set by the open sheet.
- *
- * From `lg` up, once the task shown has its work opened (Open work), its view (`TaskWithLane` in
- * `lane-view.tsx`, `data-lane-panel="view"`) fills the window from the sidebar's edge (`--sidebar-width`) to the
- * details, top to bottom, covering the list or timeline. The details then float no more
- * (`lane-view-open`): they dock against the window's right edge at full height, keeping their
- * width and the left edge that resizes it. The view layers as part of the details: a press or the
- * focus in it brings the details to the front, so the two come in front of the chat together and,
- * covering it whole, close it (`Chat` in `chat-panel.tsx`).
  */
 :root {
     --sidebar-width: 16rem;
@@ -67,13 +59,6 @@
 @custom-variant chat-open (&:where(body:has([data-chat][data-state="open"]) *));
 @custom-variant details-open (&:where(body:has([data-details-sheet]) *));
 @custom-variant details-front (&:where([data-front-panel="details"] *));
-@custom-variant lane-view-open (&:where(body:has([data-lane-panel="view"]) *));
-/*
- * A lane's panel shows (a task's Work tab in the details, or a finished lane on the Agents page). On a phone it
- * fills the screen and the lane's composer sits at its bottom, so the floating chat and sticky-note buttons give
- * way to it.
- */
-@custom-variant lane-panel-shown (&:where(body:has([data-lane-panel]:not([hidden])) *));
 
 /*
  * A navigation machine row (`group/machine` in `machine-tree.tsx`) at rest: from `md` up with a
@@ -144,6 +129,7 @@
     --color-input: var(--input);
     --color-border: var(--border);
     --color-destructive: var(--destructive);
+    --color-destructive-surface: var(--destructive-surface);
     --color-warning: var(--warning);
     --color-accent-foreground: var(--accent-foreground);
     --color-accent: var(--accent);
@@ -243,6 +229,9 @@
     --accent: var(--color-overlay-hover);
     --accent-foreground: var(--color-text-primary);
     --destructive: var(--color-text-error);
+    /* A card tinted red, such as an overloaded plan period. It mixes in the saturated error hue rather than
+       the text red, which in the dark theme is a pale pink that only lightens the card. */
+    --destructive-surface: color-mix(in oklab, var(--color-error) 8%, var(--card));
     --warning: var(--color-text-warning);
     --border: var(--color-border);
     /* Field edges: at least 3:1 against the background and cards. */
@@ -267,8 +256,13 @@
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    /* Keep native focus outlines at the full app ring color. */
+    @apply border-border outline-ring;
     }
+  /* Native disclosure markers need the same clear focus outline as other controls. */
+  summary:focus-visible {
+    @apply outline-2 outline-offset-2 outline-ring;
+  }
   /*
    * The platform's own font smoothing, which the Astryx reset turns off on macOS; without it
    * Hangul strokes render thin.
@@ -298,14 +292,14 @@
 /*
  * On a phone, small print (meta lines, chips, notes) is read at 14px: in the main pane, in the
  * navigation drawer (the only `<aside>` a phone shows outside main; the others sit inside it or show
- * only from `lg` up) and in the update banner, the one status region fixed over the page
- * (`update-banner.tsx`, rendered outside main). The drawer's 11px print, a working lane's progress
+ * only from `lg` up) and in the update offer, the toast fixed over the page outside main
+ * (`update-banner.tsx`). The drawer's 11px print, a working lane's progress
  * line and the working-lane count in `machine-tree.tsx`, is read at 12px: a step below the 14px lane
  * names, and a size the count's pill still holds within its fixed 18px height. Timeline bars and axis
  * labels keep their size, since their layout is measured in pixels.
  */
 @media screen and (width < 48rem) {
-  :is(main, aside, [role="status"].fixed) .text-xs:not(.react-flow__renderer *) {
+  :is(main, aside, [data-update-offer]) .text-xs:not(.react-flow__renderer *) {
     font-size: var(--text-sm);
     line-height: var(--text-sm--line-height);
   }
@@ -348,6 +342,42 @@ dialog.exit-confirm:not(:modal) {
   visibility: hidden;
 }
 
+/* The exit confirm is answered by finger (the Android app's back key asks it), so its buttons are 44px tall. */
+dialog.exit-confirm button {
+  min-height: 2.75rem;
+}
+
+/*
+ * The chat's photo viewer (`Photos` in `src/components/chat/messages.tsx`, an Astryx Lightbox) starts below what lies
+ * across the top of the screen. Astryx puts the viewer's counter and close button 12px from the top of the viewport,
+ * over a backdrop the page shows through, so they landed on what sits there: the status bar and the notch, and on a
+ * phone, where the chat fills the screen (`chat-panel.tsx`), the chat's header row with its own back and close
+ * buttons. There the viewer starts below that row (`min-h-11` in `place-header.tsx`, under the safe area the chat
+ * keeps clear). From `md` up the chat floats 5rem above the window's bottom (`md:bottom-20`), as tall as the owner
+ * sized it or its default; once its top comes within the 3.25rem band the controls take, the viewer starts below its
+ * header row instead. The clamp is that step: zero while the chat's top lies below the band, the header row's bottom
+ * edge once it lies inside. The backdrop still dims the whole screen.
+ */
+.chat-photo-viewer {
+  --viewer-top: env(safe-area-inset-top);
+  top: var(--viewer-top);
+  height: calc(100dvh - var(--viewer-top));
+}
+@media (width < 48rem) {
+  .chat-photo-viewer {
+    --viewer-top: calc(env(safe-area-inset-top) + 2.75rem);
+  }
+}
+@media (width >= 48rem) {
+  .chat-photo-viewer {
+    --chat-top: calc(100dvh - 5rem - var(--chat-height, min(42rem, calc(100dvh - 7rem))));
+    --viewer-top: max(
+      env(safe-area-inset-top),
+      clamp(0px, (env(safe-area-inset-top) + 3.25rem - var(--chat-top)) * 1000, var(--chat-top) + 2.75rem)
+    );
+  }
+}
+
 /*
  * Dependency lines follow the theme instead of React Flow's defaults, which fade into the dark
  * background. `--xy-edge-stroke` is not set by React Flow itself, so its lazily loaded
@@ -356,6 +386,7 @@ dialog.exit-confirm:not(:modal) {
 .react-flow {
   --xy-edge-stroke: var(--dependency-line);
   --xy-edge-stroke-selected: var(--foreground);
+  --xy-connectionline-stroke: var(--foreground);
 }
 
 /*
@@ -387,6 +418,28 @@ dialog.exit-confirm:not(:modal) {
 .astryx-selector-option-row svg.lucide {
   width: 1rem;
   height: 1rem;
+}
+
+/*
+ * A checkbox stands level with the first line of its label, as a small mark beside a wrapping label does in Astryx's
+ * own rows (Item's `first-line` alignment, whose technique this is). Astryx's CheckboxInput centers its box on the
+ * label and description together, so beside a label that wraps or has a description, such as the chat's voice
+ * settings and Settings > Notifications, the box sat in the middle of the block. The row instead aligns the box's
+ * slot and the label on their first baselines, and the slot holds a zero-width line of label text, centered with the
+ * box, whose baseline is the one aligned: the box's center lands on the center of the label's first line, and a
+ * one-line label sits as before. The slot's `::after` is Astryx's press layer; its `::before` is free.
+ */
+.astryx-checkbox-input > div:first-child {
+  align-items: baseline;
+}
+.astryx-checkbox-input > div:first-child > div:first-child::before {
+  content: "\200B";
+  content: "\200B" / "";
+  inline-size: 0;
+  overflow: hidden;
+  font-family: var(--font-family-body);
+  font-size: var(--text-label-size);
+  line-height: var(--text-label-leading);
 }
 
 /*
@@ -492,4 +545,23 @@ dialog.exit-confirm:not(:modal) {
   main section[aria-label="Summary"] {
     break-inside: avoid;
   }
+}
+
+/*
+ * The chat's photo viewer (`Photos` in `chat/messages.tsx`, an Astryx Lightbox) draws its counter, Close, Previous
+ * and Next over the page, which its backdrop only dims. Astryx backs them only when zoom is on (`hasZoom`, which puts
+ * each button in a span of its own), so without it their white text and icons are lost over a light page: the sidebar
+ * on a wide screen, the chat header on a phone. They take that zoom backing here, a pill of the on-light color at 75%
+ * under on-dark text, the counter padded inline as Astryx pads it. A button's hover and press still paint over the
+ * pill (`background-image`), a disabled one keeps its half opacity, and its focus outline stays Astryx's. Unlayered,
+ * these rules win over Astryx's layered ones whatever their specificity.
+ */
+.astryx-lightbox [data-lightbox-chrome] > .astryx-button,
+.astryx-lightbox [data-lightbox-chrome] > .astryx-text {
+  border-radius: var(--radius-full);
+  background-color: color-mix(in srgb, var(--color-on-light) 75%, transparent);
+  color: var(--color-on-dark);
+}
+.astryx-lightbox [data-lightbox-chrome] > .astryx-text {
+  padding-inline: var(--spacing-2);
 }

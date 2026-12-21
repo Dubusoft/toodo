@@ -12,7 +12,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Plus, SendHorizontal, Settings2 } from "lucide-react";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { Popover } from "@astryxdesign/core/Popover";
-import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { Thumbnail } from "@astryxdesign/core/Thumbnail";
 import { Token } from "@astryxdesign/core/Token";
@@ -22,6 +21,7 @@ import {
   ChatMessageList,
   type ChatComposerInputHandle,
 } from "@astryxdesign/core/Chat";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button, IconButton } from "@/components/button";
 import {
   defaultAgent,
@@ -68,28 +68,30 @@ import {
   useTasks,
 } from "@/lib/queries";
 import { errorMessage } from "@/lib/error-messages";
-import { useI18n, useMessages } from "@/lib/i18n";
+import { AstryxI18n, useI18n, useMessages } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import type { MessageRef } from "@/lib/task-links";
 import { setVoiceAutoSend, useVoiceAutoSend, useVoiceInput } from "@/lib/voice";
 
 /**
- * Opens `thread` where it is shown: a task's thread (`taskId` set) in the task's details, on its reports and decisions,
- * any other thread in the chat. Null where the app provides neither.
+ * Routes a thread to its task's lane when available, otherwise to the chat.
  */
 export const ShowThread = createContext<((thread: ChatThread, message?: ChatMessageId | null) => void) | null>(null);
 
-/**
- * Opens the chat in channel `channel` with task `task` mentioned in its draft, to follow a finished task up there. Null
- * where the app provides no chat.
- */
-export const MentionInChat = createContext<((task: TaskId, channel: ChatChannelId) => void) | null>(null);
+/** Opens an already routed thread directly in the chat, without asking its task to route it again. */
+export const OpenThreadInChat = createContext<((thread: ChatThread, message: ChatMessageId | null) => void) | null>(null);
 
 /**
  * Opens the chat at the message a reference in text names. Null where the app provides no chat: references stay
  * text there.
  */
 export const ShowMessageInChat = createContext<((reference: MessageRef) => void) | null>(null);
+
+/**
+ * Opens task `id`'s details, as a task link in the chat does, for the task numbers in a thread shown outside the chat.
+ * Null where the app provides none: they stay text there.
+ */
+export const ShowTask = createContext<((id: TaskId) => void) | null>(null);
 
 /** How far above the top of a conversation's view its earlier messages start loading. */
 export const earlierPrefetchMargin = "400px 0px 0px 0px";
@@ -245,7 +247,7 @@ export function Conversation({
   jump?: MessageJump | null;
   onShowTask?: (id: TaskId) => void;
 }) {
-  const { locale, m } = useI18n();
+  const { m } = useI18n();
   const chat = useChat(place);
   const queryClient = useQueryClient();
   const refreshChat = () => queryClient.invalidateQueries({ queryKey: queryKeys.chat });
@@ -264,9 +266,6 @@ export function Conversation({
   const loadedTasks = useRef<readonly Task[]>([]);
   loadedTasks.current = tasks.data ?? [];
   const triggers = useMemo(() => [taskTrigger(() => loadedTasks.current, m.chat)], [m]);
-  // A new object each render would renew the i18n context, and every Astryx avatar in the list would update on each
-  // keystroke of the draft.
-  const i18nOverrides = useMemo(() => ({ [locale]: m.chat.astryx }), [locale, m]);
   const [uploads, setUploads] = useState<readonly Upload[]>([]);
   // The digests of the files held for the next message, kept outside state so a paste that lands while an
   // earlier one is still being read sees it.
@@ -376,6 +375,8 @@ export function Conversation({
   // As in other messengers, the microphone holds the send button's place until there is something to send,
   // and keeps it while it listens, so dictation can be stopped once its first phrase lands in the draft.
   const showsMicrophone = voice.speech.isSupported && (voice.speech.isListening || (draft.trim() === "" && uploads.length === 0));
+  // Under a finger the composer's buttons take the theme's md size, whose touch area clears 40px within their gaps.
+  const controlSize = hasTouchKeyboard() ? "md" : "sm";
   const sendDraft = (value: string) => {
     const body = value.trim();
     const attachments = uploads.flatMap((upload) => (upload.attachment === null ? [] : [upload.attachment]));
@@ -403,9 +404,13 @@ export function Conversation({
         }}
       >
         {chat.isError && !chat.isFetchNextPageError ? (
-          <LoadFailed message={m.chat.loadFailed(chat.error.message)} onRetry={() => void chat.refetch()} />
+          <LoadFailed
+            className="m-auto max-w-64 items-center text-center"
+            message={m.chat.loadFailed(chat.error.message)}
+            onRetry={() => void chat.refetch()}
+          />
         ) : messages.length === 0 && outgoing.length === 0 && !dots ? (
-          <p className="m-auto max-w-64 text-center text-sm text-muted-foreground">
+          <p className="m-auto max-w-64 text-balance break-words-keep text-center text-sm text-muted-foreground">
             {chat.isPending ? (
               m.chat.loading
             ) : (
@@ -431,7 +436,7 @@ export function Conversation({
                 {chat.isFetchNextPageError && (
                   <div role="alert" className="flex flex-wrap items-center justify-center gap-2 text-xs text-destructive">
                     <p className="break-words-keep text-xs text-destructive">
-                      {m.chat.loadEarlierFailed(errorMessage(chat.error, m))}
+                      {breakAtHyphens(m.chat.loadEarlierFailed(errorMessage(chat.error, m)))}
                     </p>
                     <Button size="sm" variant="secondary" label={m.app.retryNow} onClick={loadEarlier} />
                   </div>
@@ -442,6 +447,8 @@ export function Conversation({
               <Messages
                 agent={agent}
                 messages={messages}
+                place={place}
+                open={open}
                 reply={reply}
                 growReply={growReply}
                 highlighted={highlighted}
@@ -456,7 +463,7 @@ export function Conversation({
           </div>
         )}
       </div>
-      <div className="border-t p-2">
+      <div className="border-t p-2 break-words-keep">
         {missing !== null && (
           <p role="status" className="px-1 pb-1.5 text-xs text-muted-foreground">
             {m.chat.messageNotFound(missing)}
@@ -479,7 +486,7 @@ export function Conversation({
               <ul aria-label={m.chat.filesToSend} className="flex flex-wrap items-center gap-1.5 px-1 pb-2">
                 {uploads.map((upload) => (
                   <li key={upload.key}>
-                    {upload.preview !== null ? (
+                    {upload.preview !== null && upload.error === null ? (
                       <Thumbnail
                         src={upload.preview}
                         alt={upload.file.name}
@@ -519,7 +526,7 @@ export function Conversation({
             >
               <IconButton
                 variant="ghost"
-                size="sm"
+                size={controlSize}
                 label={m.chat.attachFiles}
                 icon={<Plus />}
                 changesData
@@ -581,16 +588,16 @@ export function Conversation({
                     </div>
                   }
                 >
-                  <IconButton variant="ghost" size="sm" label={m.chat.voiceSettings} icon={<Settings2 />} />
+                  <IconButton variant="ghost" size={controlSize} label={m.chat.voiceSettings} icon={<Settings2 />} />
                 </Popover>
               )}
               {showsMicrophone ? (
-                <ChatDictationButton dictation={voice.speech} size="sm" label={m.chat.voiceInput} />
+                <ChatDictationButton dictation={voice.speech} size={controlSize} label={m.chat.voiceInput} />
               ) : (
                 // Not paused while the server is unreachable: the outbox keeps the message until it answers.
                 <IconButton
                   variant="primary"
-                  size="sm"
+                  size={controlSize}
                   label={m.chat.send}
                   icon={<SendHorizontal />}
                   isDisabled={uploading || (draft.trim() === "" && uploads.every((upload) => upload.attachment === null))}
@@ -625,9 +632,9 @@ export function Conversation({
     </div>
   );
   return (
-    <InternationalizationProvider locale={locale} overrides={i18nOverrides}>
+    <AstryxI18n overrides={m.chat.astryx}>
       {content}
-    </InternationalizationProvider>
+    </AstryxI18n>
   );
 }
 
@@ -636,7 +643,7 @@ export function LoadFailed({ message, onRetry, className }: { message: string; o
   const m = useMessages();
   return (
     <div role="alert" className={cn("flex flex-col items-start gap-2 text-sm text-destructive", className)}>
-      <p className="break-words-keep text-destructive">{message}</p>
+      <p className="break-words-keep text-destructive">{breakAtHyphens(message)}</p>
       <Button variant="secondary" size="sm" label={m.common.retry} onClick={onRetry} />
     </div>
   );

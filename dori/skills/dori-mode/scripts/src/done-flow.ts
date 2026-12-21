@@ -3,10 +3,11 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 import type { ManualLaneEnd } from "../../../../../src/lib/api.ts";
+import type { GitHubApi, GitHubTokens } from "./github-types.ts";
 import type { DoriConfig } from "./config.ts";
 import { githubTargets } from "./github-events.ts";
 import { type Claim, type ClaimedPull, claimVersion, type Lane, ownerDriven, type Registry, statusOf, withStatus } from "./registry.ts";
-import { ghJson } from "./gh-json.ts";
+import { ghJson, type GhJson } from "./gh-json.ts";
 import { type Clock, iso, type Ran, type Runner } from "./run.ts";
 import { OPEN_STATES, openOperations, type Operation, operationId, type OperationStore, plan, type ReadBack, settleOperation } from "./operations.ts";
 import { acquireStateLock, StateLockError, tryStateLock } from "./state-lock.ts";
@@ -66,6 +67,13 @@ export type FlowDeps = {
   /** What the Toodo server's tools take (a launch decides a conversation lane on it); absent probes tunables.toodoWriter. */
   readonly toodoCapabilities?: () => Promise<ToodoCapabilities>;
   readonly signalIo?: SignalIo;
+  /**
+   * GitHub's REST API with the toodo.dev App's installation tokens (github-api.ts), which the supervisor Worker builds
+   * on the host's token broker. Absent (no host, `dori watch`), the call sites that moved to it keep using gh.
+   */
+  readonly github?: GitHubApi;
+  /** The installation token provider behind `github`, for a lane's `dori git-credential` push token (lane-pr.ts). */
+  readonly githubTokens?: GitHubTokens;
   /** The operation rows; absent opens the configured store per call. */
   readonly operations?: OperationStore;
   /**
@@ -175,23 +183,32 @@ const PR_ROW_FIELDS = "number,state,headRefOid,isCrossRepository";
  * head (ci-follow.ts claimGate). A fork PR is never recorded, whatever its number or branch; a read that fails records
  * nothing for that target, so that PR is not auto-merged on this claim.
  */
-export const claimBindings = async (run: Runner, ops: Pick<LaneOps, "inspect">, lane: Lane): Promise<ClaimedPull[]> => {
+export const claimBindings = async (run: Runner, ops: Pick<LaneOps, "inspect">, lane: Lane, github?: GitHubApi): Promise<ClaimedPull[]> => {
   const found = new Map<string, ClaimedPull>();
   const add = (repo: string, row: PrRow): void => {
     if (row.isCrossRepository !== false || row.state !== "OPEN" || typeof row.number !== "number" || typeof row.headRefOid !== "string" || !/^[0-9a-f]{40}$/.test(row.headRefOid)) return;
     found.set(`${repo}#${row.number}`, { repo, number: row.number, sha: row.headRefOid });
   };
-  const read = async (repo: string, argv: readonly string[], shape: "object" | "array"): Promise<void> => {
-    const r = await ghJson<PrRow | readonly PrRow[]>(run, argv, shape, { timeoutMs: 20_000 });
+  /** `what` names the read in the failure line: gh's command, or the App's call. */
+  const read = async (repo: string, what: string, answer: Promise<GhJson<PrRow | readonly PrRow[]>>): Promise<void> => {
+    const r = await answer;
     if (!r.ok) {
-      console.error(`CLAIM_PR_UNREAD ${lane.key} ${argv.slice(0, 4).join(" ")} ${repo}: ${r.code ? `exit ${r.code}: ` : ""}${r.error}`);
+      console.error(`CLAIM_PR_UNREAD ${lane.key} ${what} ${repo}: ${r.code ? `exit ${r.code}: ` : ""}${r.error}`);
       return;
     }
     for (const row of Array.isArray(r.value) ? r.value : [r.value]) if (row && typeof row === "object") add(repo, row);
   };
+  const gh = (repo: string, argv: readonly string[], shape: "object" | "array") =>
+    read(repo, argv.slice(0, 4).join(" "), ghJson<PrRow | readonly PrRow[]>(run, argv, shape, { timeoutMs: 20_000 }));
   for (const [repo, targets] of await githubTargets([lane], ops)) {
-    for (const n of targets.numbers) await read(repo, ["gh", "pr", "view", String(n), "-R", repo, "--json", PR_ROW_FIELDS], "object");
-    for (const branch of targets.branches) await read(repo, ["gh", "pr", "list", "-R", repo, "--state", "open", "--head", branch, "--json", PR_ROW_FIELDS], "array");
+    for (const n of targets.numbers) {
+      if (github) await read(repo, `github pull ${n}`, github.pull(repo, n));
+      else await gh(repo, ["gh", "pr", "view", String(n), "-R", repo, "--json", PR_ROW_FIELDS], "object");
+    }
+    for (const branch of targets.branches) {
+      if (github) await read(repo, `github pulls ${branch}`, github.pullsByHead(repo, branch, "open"));
+      else await gh(repo, ["gh", "pr", "list", "-R", repo, "--state", "open", "--head", branch, "--json", PR_ROW_FIELDS], "array");
+    }
   }
   return [...found.values()];
 };
@@ -235,7 +252,7 @@ export const claimDone = async (deps: FlowDeps, lane: Lane, evidence: string, fi
     if (lane.pane) await steerLane(deps, lane, "claim", `[LEAD] done claim not recorded: ${refused}`);
     return refused;
   }
-  const pulls = await claimBindings(deps.run, deps.ops, lane);
+  const pulls = await claimBindings(deps.run, deps.ops, lane, deps.github);
   const at = iso(deps.clock);
   let closed = false;
   const claimed = await deps.registry.update(lane.key, (current) => {
@@ -645,6 +662,7 @@ const closeSequence = async (
     candidate = await cwdWorktree(deps, lane, read, true);
     branches = await planBranchCleanup(deps.run, deps.ops, lane, present, store, deps.clock.now, {
       base: deps.config.ciMergeBase, candidates: candidate ? [candidate] : [], roots: [deps.config.leadCwd, root],
+      ...(deps.github ? { github: deps.github } : {}),
     });
   }
   cleanup.push(...(branches?.notes ?? []));
@@ -759,6 +777,19 @@ type WaitView = {
 /** The PR's failed checks, judged by each check's newest run (check-rollup.ts): a run a newer one replaced never counts. */
 const failedChecks = (view: WaitView) =>
   latestChecks(view.statusCheckRollup ?? []).filter((c) => c.__typename === "StatusContext" ? c.state === "FAILURE" || c.state === "ERROR" : c.status === "COMPLETED" && CHECK_FAILED.has(c.conclusion ?? ""));
+/** What the reads below take from a PR: gh's `--json` fields, or the same fields of the App's GitHubPull. */
+type PullView = WaitView & {
+  readonly baseRefName?: string; readonly url?: string; readonly mergeCommit?: { readonly oid?: string } | null;
+};
+
+/**
+ * PR `n` of `repo`, read with `gh pr view --json <fields>`, or through the App (`deps.github`) when set; the App reads
+ * the head commit's checks only when `fields` asks for statusCheckRollup.
+ */
+const viewPull = (deps: Pick<FlowDeps, "run" | "github">, repo: string, n: number, fields: string): Promise<GhJson<PullView>> => deps.github
+  ? deps.github.pull(repo, n, fields.split(",").includes("statusCheckRollup") ? { checks: true } : {})
+  : ghJson<PullView>(deps.run, ["gh", "pr", "view", String(n), "-R", repo, "--json", fields], "object", { timeoutMs: 20_000 });
+
 const conflicting = (view: WaitView): boolean => view.mergeable === "CONFLICTING" || view.mergeStateStatus === "DIRTY";
 
 /** The PR's checks in one word: a failed one wins, then one still running; a PR with no checks reads none, never green. */
@@ -773,10 +804,10 @@ const checksWord = (view: WaitView): string => {
 export type ClaimedPullRead = { readonly repo: string; readonly number: number; readonly state: string; readonly head: string; readonly checks: string };
 
 /** Each PR lane `lane`'s claim bound, read live (the read preverifyClaim makes); undefined for a PR that could not be read. */
-export const readClaimedPulls = async (deps: Pick<FlowDeps, "run">, lane: Lane): Promise<(ClaimedPullRead | undefined)[]> => {
+export const readClaimedPulls = async (deps: Pick<FlowDeps, "run" | "github">, lane: Lane): Promise<(ClaimedPullRead | undefined)[]> => {
   const out: (ClaimedPullRead | undefined)[] = [];
   for (const bound of lane.claim?.pulls ?? []) {
-    const r = await ghJson<WaitView>(deps.run, ["gh", "pr", "view", String(bound.number), "-R", bound.repo, "--json", WAIT_FIELDS], "object", { timeoutMs: 20_000 });
+    const r = await viewPull(deps, bound.repo, bound.number, WAIT_FIELDS);
     out.push(r.ok ? { repo: bound.repo, number: bound.number, state: r.value.state ?? "UNREAD", head: r.value.headRefOid ?? bound.sha, checks: checksWord(r.value) } : undefined);
   }
   return out;
@@ -801,7 +832,7 @@ const preverifyClaim = async (deps: FlowDeps, lane: Lane): Promise<{ readonly sn
   let clean = pulls.length <= SNAPSHOT_PRS;
   for (const bound of pulls.slice(0, SNAPSHOT_PRS)) {
     const ref = `${bound.repo}#${bound.number}`;
-    const r = await ghJson<WaitView>(deps.run, ["gh", "pr", "view", String(bound.number), "-R", bound.repo, "--json", WAIT_FIELDS], "object", { timeoutMs: 20_000 });
+    const r = await viewPull(deps, bound.repo, bound.number, WAIT_FIELDS);
     const view = r.ok ? r.value : undefined;
     if (!view) { parts.push(`pr=#${bound.number} head=${bound.sha.slice(0, 7)} checks=UNREAD conflict=UNREAD`); clean = false; continue; }
     const head = view.headRefOid ?? bound.sha;
@@ -897,7 +928,7 @@ const mergeWait = async (deps: FlowDeps, lane: Lane, failing: readonly Check[], 
     const ref = `${s.repo}#${s.n}`;
     const bound = (lane.claim?.pulls ?? []).find((p) => p.repo.toLowerCase() === s.repo.toLowerCase() && String(p.number) === s.n);
     if (!bound) { why.push(`${ref} was not open at a head the claim recorded, so it is not merged for this claim (push, then claim again)`); continue; }
-    const r = await ghJson<WaitView>(deps.run, ["gh", "pr", "view", s.n, "-R", s.repo, "--json", WAIT_FIELDS], "object", { timeoutMs: 20_000 });
+    const r = await viewPull(deps, s.repo, Number(s.n), WAIT_FIELDS);
     if (!r.ok) continue;
     const view = r.value;
     const failed = failedChecks(view);
@@ -927,7 +958,7 @@ const boundMergeWait = async (deps: FlowDeps, lane: Lane, start: number): Promis
   const why: string[] = [];
   let waiting = false;
   for (const bound of lane.claim?.pulls ?? []) {
-    const r = await ghJson<WaitView & { readonly baseRefName?: string }>(deps.run, ["gh", "pr", "view", String(bound.number), "-R", bound.repo, "--json", `${WAIT_FIELDS},baseRefName`], "object", { timeoutMs: 20_000 });
+    const r = await viewPull(deps, bound.repo, bound.number, `${WAIT_FIELDS},baseRefName`);
     if (!r.ok) { waiting ||= !waitOver; continue; }
     const view = r.value;
     if (view.state === "OPEN" && conflicting(view)) { why.push(`${bound.repo}#${bound.number} conflicts with its base`); continue; }
@@ -1179,8 +1210,7 @@ export const laneMerges = async (deps: FlowDeps, lane: Lane): Promise<LaneMergeR
   if (!pulls.size) return { why: "no PR of the lane is recorded (no claimed or supervisor-merged PR)" };
   const merges: LaneMerge[] = [];
   for (const { repo, number } of pulls.values()) {
-    type MergeView = { readonly state?: string; readonly url?: string; readonly baseRefName?: string; readonly mergeCommit?: { readonly oid?: string } | null };
-    const r = await ghJson<MergeView>(deps.run, ["gh", "pr", "view", String(number), "-R", repo, "--json", "state,url,baseRefName,mergeCommit"], "object", { timeoutMs: 20_000 });
+    const r = await viewPull(deps, repo, number, "state,url,baseRefName,mergeCommit");
     if (!r.ok) return { why: `${repo}#${number} could not be read: ${r.error}` };
     const view = r.value;
     const sha = view.mergeCommit?.oid;
@@ -1273,12 +1303,12 @@ export const finishClosedTask = async (deps: FlowDeps, lane: Lane): Promise<Task
 export const mergeConfirmed = async (deps: FlowDeps, lane: Lane): Promise<string | undefined> => {
   const op = await withOperations(deps, async (store) => store.list({ lane: lane.key }).find((o) => o.action === "merge" && o.state === "verified"));
   if (op) return `CI_MERGED ${op.target}`;
-  const signalled = (await readBindings(lane.done, deps.run)).find((b) => !("error" in b));
+  const signalled = (await readBindings(lane.done, deps.run, deps.github)).find((b) => !("error" in b));
   if (signalled) return `${signalled.repo}#${signalled.n} merged`;
   if (lane.machine) return undefined;
   const read = await readLane(deps, lane);
   const cwd = await cwdWorktree(deps, lane, read, false);
-  const { atHead } = await readBranchBindings(deps.run, [...(cwd ? [cwd] : []), ...read.worktrees], deps.config.ciMergeBase);
+  const { atHead } = await readBranchBindings(deps.run, [...(cwd ? [cwd] : []), ...read.worktrees], deps.config.ciMergeBase, deps.github);
   const pr = atHead[0];
   return pr ? `${pr.repo}#${pr.n} merged into ${pr.base} at ${pr.sha.slice(0, 10)}` : undefined;
 };

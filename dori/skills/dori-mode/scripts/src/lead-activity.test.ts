@@ -60,6 +60,8 @@ const fixture = () => {
   writeFileSync(tokenFile, "fixture\n");
   const controller = new AbortController();
   const logs: string[] = [];
+  const calls = new Map<string, []>();
+  const samples: [string | undefined, string[]][] = [];
   const requests: { url: string; init: RequestInit }[] = [];
   const state = {
     now: 0, id: "lead", available: true, status: 204, version: 0,
@@ -68,8 +70,10 @@ const fixture = () => {
   const pass = leadActivityPass({
     endpoint: { url: "http://localhost///", tokenFile }, signal: controller.signal,
     session: async () => state.id || undefined, now: () => state.now, log: (line) => logs.push(line),
+    onQuestions: async (id, live) => { samples.push([id, [...live.keys()]]); },
     watch: {
-      close: () => {},
+      close: () => { calls.clear(); },
+      questions: () => calls,
       wait: async (_id, after, ms) => {
         if (!state.available) return undefined;
         if (after === state.version) state.now += ms ?? 0;
@@ -89,8 +93,20 @@ const fixture = () => {
     await pass();
   };
   const bodies = () => requests.map(({ init }) => JSON.parse(String(init.body)));
-  return { pass, change, state, requests, bodies, logs, controller };
+  return { pass, change, state, requests, bodies, logs, controller, calls, samples };
 };
+
+test("a confirmed question and a replacement session are observed even with unchanged activity", async () => {
+  const { change, state, calls, samples, bodies } = fixture();
+  await change();
+  calls.set("call", []);
+  await change();
+  state.id = "next";
+  state.now += 10_000;
+  await change();
+  expect(samples).toEqual([["lead", []], ["lead", ["call"]], ["next", []]]);
+  expect(bodies()).toEqual([{ activity: null }]);
+});
 
 test("only changed activity crosses loopback, with a refresh during silence and one clear on idle", async () => {
   const { change, pass, state, requests, bodies } = fixture();
@@ -112,6 +128,18 @@ test("only changed activity crosses loopback, with a refresh during silence and 
   state.now += 90_000;
   await change();
   expect(bodies()).toEqual([reading, reading, step, null].map((activity) => ({ activity })));
+});
+
+test("a changed text alone is pushed, and the same text is not pushed again", async () => {
+  const { change, bodies } = fixture();
+  const review: ChatActivity = { doing: "running", step: null, text: "Review the results" };
+  await change(review);
+  await change({ ...review });
+  const layout = { ...review, text: "Check the layout" };
+  await change(layout);
+  const plain = { doing: "running" as const, step: null };
+  await change(plain);
+  expect(bodies()).toEqual([review, layout, plain].map((activity) => ({ activity })));
 });
 
 test("loss of the observer or lead clears activity, and shutdown stops pushes", async () => {

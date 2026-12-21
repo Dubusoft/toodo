@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { OWNER_DECISION_KINDS, ownerDecisionKindProblem } from "./decision-text.ts";
+import {
+  LANE_QUESTION_TOOL_DOC, OWNER_DECISION_KINDS, ownerDecisionKindProblem, parseDecisionText, parseQuestionsText, serializeDecisionText,
+  serializeQuestionsText, toolQuestionChoices, toolQuestionItems,
+} from "./decision-text.ts";
 
 const NEUTRAL = "Which pricing tier should the launch use?";
 
@@ -36,5 +39,70 @@ describe("ownerDecisionKindProblem", () => {
     expect(typeof ownerDecisionKindProblem({ kind: "cost", question: "Please log in to the dashboard" })).toBe("string");
     expect(typeof ownerDecisionKindProblem({ kind: "cost", question: "대시보드에 로그인 해주세요" })).toBe("string");
     expect(ownerDecisionKindProblem({ kind: "2fa", question: "Send the code for the login on the vendor dashboard" })).toBeUndefined();
+  });
+
+  test("refuses account and console setting changes for every kind", () => {
+    const asks = [
+      "GitHub App 설정에서 권한을 Pull requests·Contents 쓰기로 올리고, 조직 설치 화면에서 새 권한을 승인해 주세요.",
+      "Please raise the GitHub App permissions to write and approve them on the org installation",
+      "Change the webhook setting in the dashboard",
+    ];
+    for (const kind of OWNER_DECISION_KINDS) {
+      for (const question of asks) expect(ownerDecisionKindProblem({ kind, question })).toContain("change an account or console setting");
+    }
+  });
+
+  test("still accepts a cost, secret and 2fa question about accounts", () => {
+    expect(ownerDecisionKindProblem({ kind: "cost", question: "Is the subscription upgrade to the Team plan worth the monthly cost?" })).toBeUndefined();
+    expect(ownerDecisionKindProblem({ kind: "2fa", question: "Send the 2FA code that reaches your phone" })).toBeUndefined();
+    expect(ownerDecisionKindProblem({ kind: "secret", question: "Provide the NPM API token for publishing" })).toBeUndefined();
+  });
+
+  test("still accepts a product question about permissions or settings", () => {
+    expect(ownerDecisionKindProblem({ kind: "product", question: "Should we change the permission model for shared workspaces?" })).toBeUndefined();
+    expect(ownerDecisionKindProblem({ kind: "product", question: "앱 설정 화면에 권한 관리 기능을 추가할까요?" })).toBeUndefined();
+    expect(ownerDecisionKindProblem({ kind: "product", question: "새 사용자의 기본 설정을 어둡게 바꿀까요?" })).toBeUndefined();
+  });
+});
+
+describe("question tool calls", () => {
+  const where = { question: "[Region] Where?", options: ["East", "West"], truncated: false };
+  const which = { question: "Which?", options: ["A", "B", "C"], truncated: false };
+
+  test("a call with several questions round-trips through QUESTIONS v1 as one item per question, as asked", () => {
+    const items = toolQuestionItems([where, which], "lane");
+    if (!items) throw new Error("expected a form");
+    expect(items.map((i) => [i.id, i.question, i.options, i.recommend, i.allowText])).toEqual([
+      ["Q1", where.question, where.options, null, true], ["Q2", which.question, which.options, null, true],
+    ]);
+    const text = serializeQuestionsText({ doc: LANE_QUESTION_TOOL_DOC, items });
+    expect(text.split("\n").map((line) => line.split(" ")[0])).toEqual(["QUESTIONS", "DOC:", "ITEMS:", "MODE:"]);
+    expect(parseQuestionsText(text)).toEqual({ doc: LANE_QUESTION_TOOL_DOC, items });
+    expect(parseDecisionText(text)).toBeUndefined();
+  });
+
+  test("a call that cannot be one form has no items", () => {
+    expect(toolQuestionItems([where], "lane")).toBeUndefined();
+    expect(toolQuestionItems([where, { ...which, options: ["Only"] }], "lane")).toBeUndefined();
+    expect(toolQuestionItems([where, { ...which, truncated: true }], "lane")).toBeUndefined();
+    expect(toolQuestionItems(Array.from({ length: 31 }, () => where), "lane")).toBeUndefined();
+  });
+
+  test("QUESTIONS v1 text that is malformed, lacks a doc or holds fewer than 2 items is refused", () => {
+    const items = toolQuestionItems([where, which], "lane")!;
+    const text = serializeQuestionsText({ doc: LANE_QUESTION_TOOL_DOC, items });
+    expect(parseQuestionsText(text.replace("MODE: blocking", "MODE: nonblocking"))).toBeUndefined();
+    expect(parseQuestionsText(text.replace(`DOC: ${LANE_QUESTION_TOOL_DOC}`, "DOC: "))).toBeUndefined();
+    expect(parseQuestionsText(serializeQuestionsText({ doc: LANE_QUESTION_TOOL_DOC, items: items.slice(0, 1) }))).toBeUndefined();
+    expect(parseQuestionsText(serializeQuestionsText({ doc: LANE_QUESTION_TOOL_DOC, items: [items[0]!, { ...items[1]!, options: ["Only"] }] })))
+      .toBeUndefined();
+  });
+
+  test("a single tool question keeps its DECISION v2 text", () => {
+    expect(serializeDecisionText(toolQuestionChoices(where, "lane"))).toBe([
+      "DECISION v2", "Q: [Region] Where?", `DOC: ${LANE_QUESTION_TOOL_DOC}`, "1) East", "2) West",
+      "REC 1: Asked in the lane's question tool; the lane gave no recommendation.",
+      "WAIT: The lane's question tool waits for this answer.", "MODE: blocking",
+    ].join("\n"));
   });
 });

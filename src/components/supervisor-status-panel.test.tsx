@@ -103,7 +103,7 @@ describe("SupervisorStatusPanel", () => {
     const silent = () => new Response(new ReadableStream<Uint8Array>(), { status: 200, headers: { "content-type": "text/event-stream" } });
     vi.stubGlobal("fetch", async (path: string) => (path === "/api/host" ? host("off") : silent()));
     renderPanel(true);
-    expect(await screen.findByRole("alert")).toHaveTextContent(/^Dori is off on this server\.Advanced input.*TOODO_SUPERVISOR=off/);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^Dori is off on this server\.Details.*TOODO_SUPERVISOR=off/);
     expect(screen.queryByText("Waiting for Dori's first report...")).not.toBeInTheDocument();
   });
 });
@@ -134,7 +134,7 @@ describe("Quota", () => {
     expect(within(card).getByText("Resets in 3d (Dec 5, 02:00)")).toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "account-3" })).getByText("Resets now (Dec 2, 02:00)")).toBeInTheDocument();
     expect(within(card).getByText("Last good read 5 min ago")).toBeInTheDocument();
-    expect(within(screen.getByRole("region", { name: "account-2" })).getByText("No usage read (token-expired)")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "account-2" })).getByText("Its sign-in expired, so no usage was read. Sign in to this account again.")).toBeInTheDocument();
     expect(screen.queryByText("QUOTA | raw")).toBeNull();
   });
 });
@@ -207,7 +207,7 @@ function serveTerminal({ watches = [], controls = [] }: { watches?: Response[]; 
 function LiveLane({ laneKey }: { laneKey: string }) {
   const { snapshot, error } = useSupervisorStatus(true);
   return (
-    <li data-lane-panel="lone" className="flex min-h-0 flex-1 flex-col p-4">
+    <li className="flex min-h-0 flex-1 flex-col p-4">
       <LaneView laneKey={laneKey} snapshot={snapshot} error={error} />
     </li>
   );

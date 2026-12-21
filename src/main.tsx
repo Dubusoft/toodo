@@ -11,7 +11,7 @@ import { UpdateBanner } from "@/components/update-banner";
 import { toodoTheme } from "@/lib/astryx-theme";
 import { flushChatOutbox } from "@/lib/chat-outbox";
 import { useFieldHitAreas } from "@/lib/field-hit-areas";
-import { I18nProvider } from "@/lib/i18n";
+import { AstryxI18n, I18nProvider } from "@/lib/i18n";
 import { queryKeys } from "@/lib/queries";
 import { initPanelSizes } from "@/lib/panel-sizes";
 import { initTheme, useColorMode } from "@/lib/theme";
@@ -38,7 +38,7 @@ function ThemedApp({ children }: { children: ReactNode }) {
   useFieldHitAreas();
   return (
     <Theme theme={toodoTheme} mode={useColorMode()}>
-      {children}
+      <AstryxI18n>{children}</AstryxI18n>
     </Theme>
   );
 }
@@ -66,10 +66,15 @@ function render(app: ReactNode) {
         <I18nProvider>
           <ThemedApp>
             <AppReady />
-            {/* Outside the boundary: an earlier build that fails against a newer server still offers the reload. */}
+            {/* The one update offer, a toast over the app. Outside the boundary, so an earlier build that fails
+                against a newer server still offers the reload. */}
             <UpdateBanner />
             {demoMode && <DemoBanner />}
-            <ErrorBoundary label="Toodo" className="m-4">
+            {/* The whole app failed: its fallback stands alone, clear of the status bar, centred from `md` up. */}
+            <ErrorBoundary
+              label="Toodo"
+              className="mx-4 mt-[calc(1rem+env(safe-area-inset-top))] mb-4 md:mx-auto md:mt-16 md:max-w-xl"
+            >
               {app}
             </ErrorBoundary>
           </ThemedApp>

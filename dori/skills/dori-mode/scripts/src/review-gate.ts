@@ -10,7 +10,8 @@ import { type DoriConfig, laneModel } from "./config.ts";
 import { closeLane, type FlowDeps, objectDone } from "./done-flow.ts";
 import { ghJson } from "./gh-json.ts";
 import type { OpenPull } from "./github-events.ts";
-import { briefBody } from "./lane-files.ts";
+import type { GitHubResult } from "./github-types.ts";
+import { briefBody, installedLaneFile } from "./lane-files.ts";
 import { FILE_LIMITS } from "./lane-file-contract.ts";
 import { machineRunner } from "./lane-ops.ts";
 import { type Lane, LANE_KEY, statusOf } from "./registry.ts";
@@ -159,6 +160,13 @@ const ghText = async (deps: FlowDeps, argv: readonly string[]): Promise<string> 
   return r.out;
 };
 
+/** The value of a GitHubApi answer; a refusal throws like {@link ghText}. */
+const githubValue = async <T>(what: string, answer: Promise<GitHubResult<T>>): Promise<T> => {
+  const r = await answer;
+  if (!r.ok) throw new Error(`github ${what}: ${oneLine(r.error, 160)}`);
+  return r.value;
+};
+
 const readTextFile = (path: string): string | undefined => {
   try { return readFileSync(path, "utf8"); } catch { return undefined; }
 };
@@ -166,6 +174,10 @@ const readTextFile = (path: string): string | undefined => {
 /** The production io: gh api reads through deps.run, the review-snapshot helpers, launchReviewLane and closeLane. */
 export const defaultReviewGateIo = (deps: FlowDeps): ReviewGateIo => ({
   prInfo: async (repo, n) => {
+    if (deps.github) {
+      const p = await githubValue(`pr view ${n}`, deps.github.pull(repo, n, { checks: true }));
+      return { state: p.state, baseRef: p.baseRefName, headSha: p.headRefOid, title: p.title, body: p.body, checks: rollupOf(p.statusCheckRollup ?? []) };
+    }
     const argv = ["pr", "view", String(n), "-R", repo, "--json", "state,baseRefName,headRefOid,title,body,statusCheckRollup"];
     const r = await ghJson<{ state?: string; baseRefName?: string; headRefOid?: string; title?: string; body?: string; statusCheckRollup?: Rollup | null }>(
       deps.run, ["gh", ...argv], "object", { timeoutMs: 30_000 });
@@ -176,12 +188,21 @@ export const defaultReviewGateIo = (deps: FlowDeps): ReviewGateIo => ({
       checks: rollupOf(v.statusCheckRollup ?? []),
     };
   },
-  branchSha: async (repo, ref) => (await ghText(deps, ["api", `repos/${repo}/branches/${ref}`, "--jq", ".commit.sha"])).trim(),
-  mergeBase: async (repo, base, head) => (await ghText(deps, ["api", `repos/${repo}/compare/${base}...${head}`, "--jq", ".merge_base_commit.sha"])).trim(),
-  diff: (repo, mergeBase, head) => ghText(deps, ["api", "-H", "Accept: application/vnd.github.diff", `repos/${repo}/compare/${mergeBase}...${head}`]),
+  branchSha: async (repo, ref) =>
+    deps.github ? (await githubValue(`branch ${ref}`, deps.github.branchSha(repo, ref))).trim()
+      : (await ghText(deps, ["api", `repos/${repo}/branches/${ref}`, "--jq", ".commit.sha"])).trim(),
+  mergeBase: async (repo, base, head) =>
+    deps.github ? (await githubValue(`merge base ${base}...${head}`, deps.github.mergeBase(repo, base, head))).trim()
+      : (await ghText(deps, ["api", `repos/${repo}/compare/${base}...${head}`, "--jq", ".merge_base_commit.sha"])).trim(),
+  diff: (repo, mergeBase, head) =>
+    deps.github ? githubValue(`diff ${short(mergeBase)}...${short(head)}`, deps.github.compareDiff(repo, mergeBase, head))
+      : ghText(deps, ["api", "-H", "Accept: application/vnd.github.diff", `repos/${repo}/compare/${mergeBase}...${head}`]),
   fileAt: (repo, sha, path) =>
-    ghText(deps, ["api", "-H", "Accept: application/vnd.github.raw", `repos/${repo}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${sha}`]),
-  mergeParent: async (repo, mergeSha) => (await ghText(deps, ["api", `repos/${repo}/commits/${mergeSha}`, "--jq", ".parents[0].sha"])).trim(),
+    deps.github ? githubValue(`file ${path}`, deps.github.fileAt(repo, sha, path))
+      : ghText(deps, ["api", "-H", "Accept: application/vnd.github.raw", `repos/${repo}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${sha}`]),
+  mergeParent: async (repo, mergeSha) =>
+    deps.github ? (await githubValue(`commit ${short(mergeSha)}`, deps.github.commitParent(repo, mergeSha))).trim()
+      : (await ghText(deps, ["api", `repos/${repo}/commits/${mergeSha}`, "--jq", ".parents[0].sha"])).trim(),
   fetchHead: async (repoDir, sha) => {
     const r = await deps.run(["git", "-C", repoDir, "fetch", "--quiet", "origin", sha], { timeoutMs: 120_000 });
     if (r.code !== 0) throw new Error(`git fetch origin ${short(sha)} exit ${r.code}: ${oneLine(r.err || r.out, 160)}`);
@@ -740,7 +761,8 @@ export class ReviewGate {
       this.failed(next, emit);
       await this.closeReviewer(lane, next, `review ${id} rejected: ${code}`, false);
     };
-    const resultText = io.readText(join(dir, REVIEW_RESULT_FILE));
+    const output = (name: string) => installedLaneFile(dir, lane.key, name);
+    const resultText = io.readText(output(REVIEW_RESULT_FILE));
     if (resultText === undefined) return refuse("input_unavailable", `${REVIEW_RESULT_FILE} missing from the lane's reports`);
     let result: ResultFile;
     try { result = JSON.parse(resultText) as ResultFile; } catch { return refuse("invalid_output", `${REVIEW_RESULT_FILE} is not JSON`); }
@@ -750,7 +772,7 @@ export class ReviewGate {
     const str = (v: unknown): string => (typeof v === "string" ? v : "");
     const bodyName = str(result.body) || "review-body.json";
     if (basename(bodyName) !== bodyName) return refuse("invalid_output", "body must name a file in the lane's reports");
-    const bodyText = io.readText(join(dir, bodyName));
+    const bodyText = io.readText(output(bodyName));
     if (bodyText === undefined) return refuse("input_unavailable", `${bodyName} missing from the lane's reports`);
     const source: ReviewSource = result.source === "qa" ? "qa" : "reviewer";
     if (result.source !== "qa" && result.source !== "reviewer") return refuse("invalid_output", "source must be reviewer or qa");
@@ -766,7 +788,7 @@ export class ReviewGate {
       submission: {
         via: REVIEWER_CHANNEL, laneKey: lane.key, jobId: str(result.jobId), jobToken: str(result.jobToken), bodyText,
         ...(recordPath && recordText !== undefined ? { taskRecord: { path: recordPath, text: recordText } } : {}),
-        reportArtifact: resolve(join(dir, REVIEW_REPORT_FILE)), startedAt: str(result.startedAt), completedAt: str(result.completedAt), source,
+        reportArtifact: resolve(output(REVIEW_REPORT_FILE)), startedAt: str(result.startedAt), completedAt: str(result.completedAt), source,
       },
       trustedTaskRoots: [join(io.home, ".omo", "agent", "projects")], untrustedRoots,
     });

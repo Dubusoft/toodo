@@ -14,6 +14,7 @@ import { channelOf } from "../../server/src/commands/updates.ts";
 import { inCompiledBinary, VERSION } from "../../server/src/surface/version.ts";
 import { DEFAULT_REMOTE_SERVICE, RELAY_APPS } from "../../src/lib/remote-access.ts";
 import { GitHubFeed } from "./github-feed.ts";
+import { GitHubTokenBroker } from "./github-token.ts";
 import { RemoteAccess } from "./remote/remote-access.ts";
 import { DEFAULT_RELAY, loadRelayKey, RelayUplink, type RelayState, relayForward } from "./relay/uplink.ts";
 import { DirectListener, type DirectState } from "./relay/direct.ts";
@@ -65,6 +66,7 @@ export type HostOptions = {
   /** The supervisor Worker's entry, or `off` for safe mode: the core alone. */
   readonly supervisor: URL | string | "off";
   readonly tunables?: Partial<SupervisorTunables>;
+  readonly githubTokens?: GitHubTokenBroker["tokens"];
   readonly log?: (line: string) => void;
   /** The relay uplink's state, when the host keeps one. */
   readonly relay?: () => RelayState;
@@ -110,7 +112,9 @@ export const startHost = (options: HostOptions): Host => {
   const log = options.log ?? ((line: string) => { console.log(line); });
   const supervisor = options.supervisor === "off"
     ? undefined
-    : new SupervisorHost(workerSpawner(options.supervisor), options.tunables ? { tunables: options.tunables } : {});
+    : new SupervisorHost(workerSpawner(options.supervisor), {
+      tunables: options.tunables, githubTokens: options.githubTokens,
+    });
   supervisor?.on((event) => { log(eventLine(event)); });
   const status = (): HostStatus => ({
     supervisor: supervisor?.snapshot() ?? { state: "off" },
@@ -281,7 +285,9 @@ export const runHost = async (): Promise<void> => {
   const direct = relay === undefined || directListen === "off"
     ? undefined
     : new DirectListener({ listen: directListen, hostId: relay.state.hostId, identity: relay.identity, forward });
+  const broker = mode === "off" ? undefined : new GitHubTokenBroker({ service, remote });
   const host = startHost({
+    githubTokens: broker?.tokens,
     listen: config.listen,
     core: core.fetch,
     supervisor: mode === "off" ? "off" : SUPERVISOR_ENTRY,
@@ -308,6 +314,7 @@ export const runHost = async (): Promise<void> => {
     void health?.stop();
     relay?.stop();
     githubFeed?.stop();
+    broker?.stop();
     direct?.setOn(false);
     void Promise.all([host.stop(), remote.stop(), remotePort && stopServing(remotePort, "toodo remote port")]).then(() => core.close()).then(() => {
       console.log("HOST_STOPPED");

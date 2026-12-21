@@ -10,7 +10,7 @@ import type { RunnerEventType } from "../src/runner/protocol.ts";
 import type { Connector, Transport } from "../src/runner/transport.ts";
 import { memoryNetwork } from "./support/memory-transport.ts";
 import { connectUnix, listenUnix } from "../src/runner/unix-transport.ts";
-import { parseDecisionText, parseRequestText } from "../src/runner/decision-text.ts";
+import { parseRequestText } from "../src/runner/decision-text.ts";
 import { LaneFileError, treeDigest } from "../src/lane-file-contract.ts";
 import type { LaneOutputFiles } from "../src/runner/protocol.ts";
 
@@ -131,10 +131,10 @@ test("literal \\uXXXX escapes of non-ASCII letters in report text are sent as th
   expect(await laneCliMain(["claim-done", "lane-a", "--evidence", `PR ${escaped}`], { env, connect: sock.connect, ...io().deps })).toBe(0);
   expect(sock.published[1]).toEqual(["lane.report", { key: "lane-a", kind: "done", text: "PR 완료 🚀", evidence: "PR 완료 🚀" }]);
 
-  const question = ["report", "lane-a", "question", "--text", "\\uc5b4\\ub290 \\ucabd?", "--option", "\\uac00", "--option", "\\ub098", "--recommend", "1", "--reason", "\\uc774\\uc720"];
-  expect(await laneCliMain(question, { env, connect: sock.connect, ...io().deps })).toBe(0);
-  const asked = parseDecisionText(String(sock.requests.at(-1)?.text));
-  expect(asked).toMatchObject({ question: "어느 쪽?", options: ["가", "나"], reason: "이유" });
+  const request = ["report", "lane-a", "request", "--text", "\\uc5b4\\ub290 \\ucabd?", "--reason", "\\uc774\\uc720", "--waiting", "\\ubc30\\ud3ec"];
+  expect(await laneCliMain(request, { env, connect: sock.connect, ...io().deps })).toBe(0);
+  const asked = parseRequestText(String(sock.requests.at(-1)?.text));
+  expect(asked).toMatchObject({ need: "어느 쪽?", reason: "이유", waiting: "배포" });
 });
 
 test("over a real unix socket the lane socket answers a report and refuses a forged token", async () => {
@@ -174,7 +174,7 @@ test("--help prints each lane command's usage with exit 0 and sends nothing; aft
   for (const [args, first] of [
     [["report", "--help"], "usage: dori report <key>"],
     [["report", "lane-a", "-h"], "usage: dori report <key>"],
-    [["report", "lane-a", "question", "--help"], "usage: dori report <key>"],
+    [["report", "lane-a", "request", "--help"], "usage: dori report <key>"],
     [["claim-done", "--help"], "usage: dori claim-done <key>"],
     [["lane", "status", "--help"], "usage: dori lane status"],
     [["heavy", "--help"], "usage: dori heavy <label>"],
@@ -189,7 +189,8 @@ test("--help prints each lane command's usage with exit 0 and sends nothing; aft
   }
   const report = io();
   await laneCliMain(["report", "--help"], { env, connect: sock.connect, ...report.deps });
-  for (const flag of ["--option", "--recommend", "--reason", "--waiting", "--nonblocking"]) expect(report.out[0]).toContain(flag);
+  for (const flag of ["--reason", "--waiting", "--nonblocking", "--secret", "--doc"]) expect(report.out[0]).toContain(flag);
+  for (const flag of ["--option", "--recommend"]) expect(report.out[0]).not.toContain(flag);
   expect(sock.requests).toEqual([]);
   let ran: readonly string[] = [];
   const heavy = io();
@@ -329,11 +330,19 @@ test("dori heavy waits for ~/.dori/heavy/slot.1 that another live footer holds, 
   expect(existsSync(slot)).toBe(false);
 });
 
-test("a question without choices is refused with exit 2 and sends nothing", async () => {
+test("the removed question kind is refused with exit 2, points to the question tool and sends nothing", async () => {
   const sock = laneSocket();
-  const refused = io();
-  expect(await laneCliMain(["report", "lane-a", "question", "--text", "A or B?"], { env, connect: sock.connect, ...refused.deps })).toBe(2);
-  expect(refused.err[0]).toMatch(/^REPORT_REFUSED question needs --option/);
+  for (const args of [
+    ["report", "lane-a", "question", "--text", "A or B?"],
+    ["report", "lane-a", "question", "--text", "Which db?", "--option", "sqlite", "--option", "postgres", "--recommend", "2", "--reason", "scales"],
+  ]) {
+    const refused = io();
+    expect(await laneCliMain(args, { env, connect: sock.connect, ...refused.deps })).toBe(2);
+    expect(refused.err).toEqual([
+      "REPORT_REFUSED the question kind was removed: ask the owner with omo's question tool ask_user_question (waitForAnswer true, 2-9 options, one decision per question); a lane without that tool asks the lead with: dori report lane-a blocked --text \"<what you need decided>\"",
+    ]);
+    expect(refused.out).toEqual([]);
+  }
   expect(sock.requests).toEqual([]);
 });
 
@@ -346,11 +355,11 @@ test("a progress report holding a built-in owner banned term is refused with exi
   expect(sock.requests).toEqual([]);
 });
 
-test("a question whose option holds a banned term is refused", async () => {
+test("a request whose reason holds a banned term is refused", async () => {
   const sock = laneSocket();
   const refused = io();
-  expect(await laneCliMain(["report", "lane-a", "question", "--text", "A or B?", "--option", "A", "--option", "브리프 수정", "--recommend", "1", "--reason", "r"], { env, connect: sock.connect, ...refused.deps })).toBe(2);
-  expect(refused.err[0]).toMatch(/^REPORT_REFUSED question --option holds "브리프"/);
+  expect(await laneCliMain(["report", "lane-a", "request", "--text", "a login code", "--reason", "브리프 수정"], { env, connect: sock.connect, ...refused.deps })).toBe(2);
+  expect(refused.err[0]).toMatch(/^REPORT_REFUSED request --reason holds "브리프"/);
   expect(sock.requests).toEqual([]);
 });
 
@@ -365,39 +374,39 @@ test("a blocked report holding a banned term is still sent to the lead, and a cl
   expect(sock.requests.map((r) => [r.kind, r.text])).toEqual([["blocked", "브리프의 경로가 없습니다"], ["progress", "태스크 #12 테스트를 추가했습니다"]]);
 });
 
-test("choice options are refused for any kind but question", async () => {
+test("choice options are refused by every report kind; --reason, --waiting and --nonblocking go only with request", async () => {
   const sock = laneSocket();
-  const refused = io();
-  expect(await laneCliMain(["report", "lane-a", "blocked", "--text", "x", "--option", "a"], { env, connect: sock.connect, ...refused.deps })).toBe(2);
+  for (const args of [
+    ["report", "lane-a", "blocked", "--text", "x", "--option", "a"],
+    ["report", "lane-a", "request", "--text", "x", "--reason", "r", "--option", "a"],
+    ["report", "lane-a", "request", "--text", "x", "--reason", "r", "--recommend", "1"],
+    ["report", "lane-a", "progress", "--text", "x", "--reason", "r"],
+    ["report", "lane-a", "blocked", "--text", "x", "--nonblocking"],
+  ]) {
+    const refused = io();
+    expect(await laneCliMain(args, { env, connect: sock.connect, ...refused.deps })).toBe(2);
+    expect(refused.err[0]).toStartWith("usage:");
+  }
   expect(sock.requests).toEqual([]);
 });
 
-test("a valid question is sent in the fixed DECISION v1 text and round-trips", async () => {
+test("a request takes --nonblocking", async () => {
   const sock = laneSocket();
   const ok = io();
-  const args = ["report", "lane-a", "question", "--text", "Which db?", "--option", "sqlite", "--option", "postgres", "--recommend", "2", "--reason", "scales", "--nonblocking"];
-  expect(await laneCliMain(args, { env, connect: sock.connect, ...ok.deps })).toBe(0);
-  expect(ok.out).toEqual(["LANE_REPORTED lane-a question (through the runner)"]);
-  const sent = String(sock.requests[0]?.text);
-  expect(sent.startsWith("DECISION v1")).toBe(true);
-  expect(parseDecisionText(sent)).toEqual({ question: "Which db?", options: ["sqlite", "postgres"], recommend: 2, reason: "scales", waiting: "레인 lane-a 진행", blocking: false });
+  const request = ["report", "lane-a", "request", "--text", "a 2FA code", "--reason", "login", "--nonblocking"];
+  expect(await laneCliMain(request, { env, connect: sock.connect, ...ok.deps })).toBe(0);
+  expect(parseRequestText(String(sock.requests[0]?.text))?.blocking).toBe(false);
 });
 
-test("a question with --doc is sent as DECISION v2 carrying it; --doc goes with no other kind", async () => {
+test("--doc goes only with the interview kind", async () => {
   const sock = laneSocket();
-  const ok = io();
-  const args = ["report", "lane-a", "question", "--text", "Which db?", "--option", "sqlite", "--option", "postgres", "--recommend", "2", "--reason", "scales", "--doc", "plan.md §9 D3"];
-  expect(await laneCliMain(args, { env, connect: sock.connect, ...ok.deps })).toBe(0);
-  const sent = String(sock.requests[0]?.text);
-  expect(sent.startsWith("DECISION v2\n")).toBe(true);
-  expect(parseDecisionText(sent)).toEqual({ question: "Which db?", doc: "plan.md §9 D3", options: ["sqlite", "postgres"], recommend: 2, reason: "scales", waiting: "레인 lane-a 진행", blocking: true });
   for (const kind of ["blocked", "request"]) {
     const refused = io();
     const extra = kind === "request" ? ["--reason", "r"] : [];
     expect(await laneCliMain(["report", "lane-a", kind, "--text", "x", ...extra, "--doc", "plan.md"], { env, connect: sock.connect, ...refused.deps })).toBe(2);
-    expect(refused.err).toEqual(["usage: --doc goes only with the question and interview kinds"]);
+    expect(refused.err).toEqual(["usage: --doc goes only with the interview kind"]);
   }
-  expect(sock.requests).toHaveLength(1);
+  expect(sock.requests).toEqual([]);
 });
 
 const PLAN = [
@@ -408,33 +417,33 @@ const PLAN = [
   "## Next", "",
 ].join("\n");
 
-test("an interview keeps the card flow when correcting a legacy rest answer leaves exactly one item undecided", async () => {
+test("correcting a recorded answer with one item left opens a single-item form and records its submission", async () => {
   const dir = mkdtempSync(join(tmpdir(), "lane-interview-"));
   dirs.push(dir);
   const doc = join(dir, "plan.md");
   writeFileSync(doc, PLAN
     .replace("근거: no new service.", "근거: no new service.\n결정: 2번 (d7, 2026-12-15)")
-    .replace("의존: D1", "의존: D1\n결정: 1번 (d8, 2026-12-15)")
-    .replace("근거: fewer misses.", "근거: fewer misses.\n결정: 2번 (d8, 2026-12-15, 나머지는 추천대로)"));
+    .replace("의존: D1", "의존: D1\n결정: 1번 (d8, 2026-12-15, 나머지는 추천대로)"));
   const sock = laneSocket();
   const run = async (...extra: string[]) => {
     const o = io();
     const code = await laneCliMain(["report", "lane-a", "interview", "--doc", doc, ...extra], { env, connect: sock.connect, clock: { now: () => Date.UTC(2026, 11, 15, 3), sleep: async () => {} }, ...o.deps });
     return { code, ...o, sent: sock.requests.at(-1) };
   };
-  const first = await run("--answer", "d8=2");
+  const first = await run("--answer", `d8=@${encodeFormValue([{ item: "D2", choice: 2 }])}`);
   expect(first.code).toBe(0);
   expect(first.out[0]).toBe(`INTERVIEW_RECORDED lane-a d8 D2 in ${doc}`);
-  expect(first.out[2]).toStartWith("INTERVIEW_ASKED lane-a D3 3/3: ");
+  expect(first.out[2]).toStartWith("INTERVIEW_ASKED lane-a form 1 item: ");
   expect(first.sent?.kind).toBe("question");
-  const card = parseDecisionText(String(first.sent?.text));
-  expect(card).toMatchObject({
-    question: "How long should entries live?", doc: "plan.md D3", recommend: 2, blocking: true,
-    options: ["a day", "a week"],
+  const interview = parseInterviewText(String(first.sent?.text));
+  expect(interview).toMatchObject({
+    doc: "plan.md", blocking: true, form: { path: doc, items: [
+      { id: "D3", question: "How long should entries live?", recommend: 2, options: ["a day", "a week"], allowText: true },
+    ] },
   });
-  expect(card?.interview).toEqual({ step: 3, total: 3 });
+  expect(interview?.form.items).toHaveLength(1);
   expect(readFileSync(doc, "utf8")).not.toContain("나머지는 추천대로");
-  const last = await run("--answer", "d9=2");
+  const last = await run("--answer", `d9=@${encodeFormValue([{ item: "D3", choice: 2 }])}`);
   expect(last.out).toEqual([
     `INTERVIEW_RECORDED lane-a d9 D3 in ${doc}`, "LANE_REPORTED lane-a milestone (through the runner)",
     "INTERVIEW_DONE lane-a plan.md 3 items: the summary goes to the task thread; apply the decisions to the plan",
@@ -485,7 +494,7 @@ test("the lane opens one form for two undecided items and posts the mixed submis
   expect(sock.requests).toHaveLength(3);
 });
 
-test("an interview refuses a document with one decision or a malformed item, and an answer out of range, sending nothing", async () => {
+test("an interview rejects malformed items and invalid answers but accepts a document with a single decision", async () => {
   const dir = mkdtempSync(join(tmpdir(), "lane-interview-"));
   dirs.push(dir);
   const sock = laneSocket();
@@ -494,15 +503,17 @@ test("an interview refuses a document with one decision or a malformed item, and
     const o = io();
     return { code: await laneCliMain(["report", "lane-a", "interview", "--doc", join(dir, "plan.md"), ...extra], { env, connect: sock.connect, ...o.deps }), ...o };
   };
-  const single = await run(PLAN.split("### D2.")[0] ?? "");
-  expect(single.code).toBe(2);
-  expect(single.err[0]).toContain("the decision section has 1 item(s); an interview takes 2 or more");
   const noReason = await run(PLAN.replace("근거: fewer misses.\n", ""));
   expect(noReason.err[0]).toContain("D3: needs a line \"근거: <why the recommendation>\"");
-  const outOfRange = await run(PLAN, "--answer", "d7=4");
-  expect(outOfRange.err).toEqual([`INTERVIEW_REFUSED D1 takes 1-3, got 4; nothing written to ${join(dir, "plan.md")}`]);
+  const outOfRange = await run(PLAN, "--answer", `d7=@${encodeFormValue([{ item: "D1", choice: 4 }])}`);
+  expect(outOfRange.err).toEqual([`INTERVIEW_REFUSED answer for D1 does not fit an open item; nothing written to ${join(dir, "plan.md")}`]);
+  expect((await run(PLAN, "--answer", "d7=2")).code).toBe(2);
   expect(readFileSync(join(dir, "plan.md"), "utf8")).toBe(PLAN);
   expect(sock.requests).toHaveLength(0);
+  const single = await run(PLAN.split("### D2.")[0] ?? "");
+  expect(single.code).toBe(0);
+  expect(sock.requests).toHaveLength(1);
+  expect(parseInterviewText(String(sock.requests[0]?.text))?.form.items.map((item) => item.id)).toEqual(["D1"]);
 });
 
 test("a request is sent as a question in the fixed REQUEST v1 text; a long-lived secret goes only with --secret NAME", async () => {
@@ -537,4 +548,109 @@ test("a request is sent as a question in the fixed REQUEST v1 text; a long-lived
   expect(await laneCliMain(["report", "lane-a", "request", "--text", "The signed keystore", "--reason", "Release", "--file", "~/.config/release.jks"], { env, connect: sock.connect, ...nonSecretFile.deps })).toBe(0);
   expect(parseRequestText(String(sock.requests[2]?.text))?.file).toBe("~/.config/release.jks");
   expect(sock.requests).toHaveLength(3);
+});
+
+
+test("pr create and pr status send a github request for the lane's own key and print the receipt", async () => {
+  const receipt = { repo: "acme/app", number: 9, url: "https://github.com/acme/app/pull/9", head: "feat/x", headSha: "a".repeat(40), base: "dev" };
+  const requests: object[] = [];
+  const made = io();
+  expect(await laneCliMain(["pr", "create", "--repo", "acme/app", "--head", "feat/x", "--base", "dev", "--title", "Add x", "--body-file", "/b.md"], {
+    env, connect: scripted({ ok: true, result: receipt }, requests), ...made.deps,
+    readFile: (path) => { if (path === "/b.md") return "The body\n"; throw new Error("ENOENT"); },
+  })).toBe(0);
+  expect(requests).toEqual([{ kind: "github", op: "pr-create", repo: "acme/app", head: "feat/x", base: "dev", title: "Add x", body: "The body\n", key: "lane-a", token: "tok-a" }]);
+  expect(JSON.parse(made.out[0] as string)).toEqual(receipt);
+
+  const status = { repo: "acme/app", number: 9, url: receipt.url, state: "OPEN", headSha: "a".repeat(40), checks: "pending" };
+  const read = io();
+  expect(await laneCliMain(["pr", "status", "--repo", "acme/app", "--head", "feat/x"], { env, connect: scripted({ ok: true, result: status }, requests), ...read.deps })).toBe(0);
+  expect(requests.at(-1)).toEqual({ kind: "github", op: "pr-status", repo: "acme/app", head: "feat/x", key: "lane-a", token: "tok-a" });
+  expect(JSON.parse(read.out[0] as string)).toEqual(status);
+
+  const refused = io();
+  expect(await laneCliMain(["pr", "status", "--repo", "acme/app", "--head", "feat/x"], {
+    env, connect: scripted({ ok: false, code: "unavailable", detail: "the supervisor has no GitHub App access" }, requests), ...refused.deps,
+  })).toBe(1);
+  expect(refused.err).toEqual(["unavailable the supervisor has no GitHub App access"]);
+});
+
+test("a malformed pr command exits 2 with its usage and connects nowhere", async () => {
+  let connects = 0;
+  const counting: Connector = async () => { connects += 1; throw new Error("unused"); };
+  const big = "x".repeat(60 * 1024 + 1);
+  for (const args of [
+    ["pr"],
+    ["pr", "merge", "--repo", "acme/app", "--head", "feat/x"],
+    ["pr", "create", "--repo", "acme/app", "--head", "feat/x"],
+    ["pr", "create", "--repo", "acme", "--head", "feat/x", "--title", "t"],
+    ["pr", "status", "--repo", "acme/app"],
+    ["pr", "status", "--repo", "acme/app", "--head", "feat/x", "--title", "t"],
+    ["pr", "status", "--repo", "acme/app", "--head", "feat/x", "--draft"],
+    ["pr", "create", "--repo", "acme/app", "--head", "feat/x", "--title", "t", "--body-file", "/missing.md"],
+    ["pr", "create", "--repo", "acme/app", "--head", "feat/x", "--title", "t", "--body-file", "/big.md"],
+  ]) {
+    const r = io();
+    expect(await laneCliMain(args, {
+      env, connect: counting, ...r.deps, readFile: (path) => { if (path === "/big.md") return big; throw new Error("ENOENT"); },
+    })).toBe(2);
+    expect(r.err.join("\n")).toMatch(/usage: dori pr|--body-file/);
+  }
+  expect(connects).toBe(0);
+  const help = io();
+  expect(await laneCliMain(["pr", "--help"], { env, connect: counting, ...help.deps })).toBe(0);
+  expect(help.out[0]).toStartWith("usage: dori pr create");
+  const credentialHelp = io();
+  expect(await laneCliMain(["git-credential", "--help"], { env, connect: counting, ...credentialHelp.deps })).toBe(0);
+  expect(credentialHelp.out[0]).toStartWith("usage: dori git-credential");
+});
+
+test("git-credential get answers github.com https paths with the supervisor's push token in git's credential format", async () => {
+  const requests: object[] = [];
+  const got = io();
+  // Made per run, so the repository holds nothing shaped like a credential.
+  const token = `t-${crypto.randomUUID()}`;
+  expect(await laneCliMain(["git-credential", "get"], {
+    env, connect: scripted({ ok: true, result: { token, expiresAt: 1_900_000_000_500 } }, requests), ...got.deps,
+    readStdin: async () => "protocol=https\r\nhost=GitHub.com\r\npath=/acme/app.git\r\n\r\nignored=after-blank\n",
+  })).toBe(0);
+  expect(requests).toEqual([{ kind: "github", op: "push-credential", repo: "acme/app", key: "lane-a", token: "tok-a" }]);
+  expect(got.out).toEqual(["username=x-access-token", `password=${token}`, "password_expiry_utc=1900000000"]);
+  expect(got.err).toEqual([]);
+});
+
+test("git-credential prints nothing and exits 0 for store, erase, other hosts, no path and every refusal", async () => {
+  let connects = 0;
+  const counting: Connector = async () => { connects += 1; throw new Error("unused"); };
+  for (const [args, input] of [
+    [["git-credential", "store"], `protocol=https\nhost=github.com\npath=acme/app.git\nusername=x\npassword=${crypto.randomUUID()}\n`],
+    [["git-credential", "erase"], "protocol=https\nhost=github.com\npath=acme/app.git\n"],
+    [["git-credential", "fill"], ""],
+    [["git-credential", "get"], "protocol=https\nhost=gitlab.com\npath=acme/app.git\n"],
+    [["git-credential", "get"], "protocol=http\nhost=github.com\npath=acme/app.git\n"],
+    [["git-credential", "get"], "protocol=https\nhost=github.com\n"],
+    [["git-credential", "get"], "protocol=https\nhost=github.com\npath=acme/app/extra\n"],
+  ] as const) {
+    const r = io();
+    expect(await laneCliMain([...args], { env, connect: counting, ...r.deps, readStdin: async () => input })).toBe(0);
+    expect(r.out).toEqual([]);
+  }
+  expect(connects).toBe(0);
+  const input = async () => "protocol=https\nhost=github.com\npath=acme/app.git\n";
+  const unavailable = io();
+  expect(await laneCliMain(["git-credential", "get"], {
+    env, connect: scripted({ ok: false, code: "unavailable", detail: "no App access" }, []), ...unavailable.deps, readStdin: input,
+  })).toBe(0);
+  expect(unavailable).toMatchObject({ out: [], err: [] });
+  const denied = io();
+  expect(await laneCliMain(["git-credential", "get"], {
+    env, connect: scripted({ ok: false, code: "GITHUB_OP_DENIED", detail: "acme/app is not the repo" }, []), ...denied.deps, readStdin: input,
+  })).toBe(0);
+  expect(denied.out).toEqual([]);
+  expect(denied.err).toEqual(["dori git-credential: GITHUB_OP_DENIED acme/app is not the repo"]);
+  const malformed = io();
+  expect(await laneCliMain(["git-credential", "get"], {
+    env, connect: scripted({ ok: true, result: { token: "a\nb", expiresAt: 1 } }, []), ...malformed.deps, readStdin: input,
+  })).toBe(0);
+  expect(malformed.out).toEqual([]);
 });

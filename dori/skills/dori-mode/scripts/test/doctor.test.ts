@@ -268,10 +268,22 @@ test("doctor fails when a lane can connect to herdr-core's control socket or kee
   expect(find(await runDoctor({ ...f.deps, run: real }), "lane hc socket")).toMatchObject({ level: "OK", detail: "no herdr-core (hc) control socket on this host" });
 });
 
+test("doctor separates writable paths without deletion and tolerates unknown explain modes", async () => {
+  const f = fixture();
+  const home = f.deps.home;
+  const run = async (argv: readonly string[]): Promise<Ran> => argv.at(-1) === "--explain"
+    ? ok(`rw /tmp\nw ${home}/notes\nw ${home}/private\nhide ${home}/private\nfuture /other\n`)
+    : f.deps.run(argv, {});
+  const check = find(await runDoctor({ ...f.deps, run }), "lane permissions");
+  expect(check.detail.split("; each lane")[0]).toBe("writable: /tmp; writable, deletes refused: ~/notes; hidden: ~/private");
+});
+
 test("doctor shows what a lane may write and what it cannot see, read off the installed wrapper's --explain", async () => {
   const f = fixture();
   const home = f.deps.home;
   const wrapper = join(home, ".local", "bin", "lane-sandbox");
+  // Exercise the original mount-only table even on a host with Landlock.
+  writeFileSync(join(dirname(wrapper), "bun"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   const backups = join(home, "backups");
   mkdirSync(join(backups, "granted"), { recursive: true });
   writeFileSync(join(home, ".dori", "lane-sandbox-hide"), `${backups}\n`);
@@ -280,7 +292,7 @@ test("doctor shows what a lane may write and what it cannot see, read off the in
     if (argv[0] !== "env") return f.deps.run(argv, {});
     argvs.push([...argv]);
     // A runner grant under a hidden path: the table binds it, then hides it again.
-    const child = Bun.spawn([...argv], { cwd: opts?.cwd, env: { PATH: process.env.PATH, HOME: home, LANE_SANDBOX_RW: join(backups, "granted") }, stdout: "pipe", stderr: "pipe" });
+    const child = Bun.spawn([...argv], { cwd: opts?.cwd, env: { PATH: `${dirname(wrapper)}:${process.env.PATH}`, HOME: home, LANE_SANDBOX_RW: join(backups, "granted") }, stdout: "pipe", stderr: "pipe" });
     return { code: await child.exited, out: await new Response(child.stdout).text(), err: await new Response(child.stderr).text() };
   };
   const check = find(await runDoctor({ ...f.deps, run: real }), "lane permissions");
@@ -564,6 +576,25 @@ test("the Toodo chat is checked: reachable is OK with the owner messages waiting
   const f = fixture({ deps: { toodoChat: async () => 2 } });
   expect(find(await runDoctor(f.deps), "toodo chat")).toMatchObject({ level: "OK", detail: "reachable; 2 owner messages waiting" });
   expect(find(await runDoctor({ ...f.deps, toodoChat: async () => { throw new Error("connection refused"); } }), "toodo chat").level).toBe("FAIL");
+});
+
+test("App mode: gh missing or unauthenticated is WARN naming what still uses it, and a github app line is added", async () => {
+  const app = { config: { ...fixture().deps.config, githubApp: true } };
+  const missing = await runDoctor(fixture({ deps: app, run: { "gh --version": { code: 127, out: "", err: "" } } }).deps);
+  expect(find(missing, "gh")).toMatchObject({ level: "WARN", fix: expect.stringContaining("gh auth login") });
+  expect(find(missing, "gh").detail).toContain("dori done check");
+  const unauth = await runDoctor(fixture({ deps: app, run: { "gh auth status": no("", 1) } }).deps);
+  expect(find(unauth, "gh")).toMatchObject({ level: "WARN", fix: "gh auth login, to run those checks by hand" });
+  const healthy = await runDoctor(fixture({ deps: app }).deps);
+  expect(find(healthy, "gh")).toMatchObject({ level: "OK", detail: "installed, authenticated (App mode: optional)" });
+  expect(find(healthy, "github app").level).toBe("OK");
+  expect(find(healthy, "github app").detail).toContain("signed in to toodo.dev");
+});
+
+test("without App mode the gh check is unchanged and there is no github app line", async () => {
+  const checks = await runDoctor(fixture().deps);
+  expect(find(checks, "gh")).toMatchObject({ level: "OK", detail: "installed, authenticated" });
+  expect(checks.some((c) => c.id === "github app")).toBe(false);
 });
 
 test("tools and disk: missing git, gh auth, jq or bun are FAIL; free space under the guard is WARN", async () => {

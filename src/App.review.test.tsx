@@ -159,8 +159,13 @@ describe("App: review", () => {
     expect(await screen.findByRole("button", { name: "Change time zone" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Export & advanced" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Save as snapshot" }));
+    // The notice keeps each date of the title in a span of its own, so its text is matched as a whole.
     expect(
-      await screen.findByText('Saved "Week review 2026-10-12 to 2026-10-18" with 1 task; reopen it from Saved recaps with Show advanced details.'),
+      await screen.findByText(
+        (_, element) =>
+          element?.textContent ===
+          'Saved "Week review 2026-10-12 to 2026-10-18" with 1 task; reopen it from Saved recaps with Show advanced details.',
+      ),
     ).toBeInTheDocument();
     expect(mocked.saveReviewSnapshot).toHaveBeenCalledWith({
       period: "week",
@@ -171,7 +176,8 @@ describe("App: review", () => {
       title: null,
     });
 
-    chooseOption(await screen.findByRole("combobox", { name: "Saved recaps" }), /^Week review 2026-10-12 to 2026-10-18 \(saved/);
+    // The option shows the save date as its description, on a line of its own after the title.
+    chooseOption(await screen.findByRole("combobox", { name: "Saved recaps" }), /^Week review 2026-10-12 to 2026-10-18\s*Saved 2026-10-13$/);
     expect(await screen.findByRole("heading", { name: "Week review 2026-10-12 to 2026-10-18" })).toBeInTheDocument();
     expect(mocked.getReviewSnapshot).toHaveBeenCalledWith(7);
     expect(screen.getByText(/with days in Asia\/Seoul; it stays as it was when saved/)).toBeInTheDocument();
@@ -324,6 +330,38 @@ describe("App: review", () => {
     fireEvent.click(screen.getByRole("button", { name: /^toodo/ }));
     expect(await screen.findByRole("heading", { name: "toodo" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Year recap" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the chosen period and filter when a task is opened from the review and the review is reopened", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 9, 14, 10));
+    const at = new Date(2026, 9, 13, 15).getTime() / 1000;
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo, herdr] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [] });
+    mocked.reviewPeriod.mockImplementation(async (from, to) =>
+      reviewOf(from, to, [
+        { task: task(1, 1, "Add storage", { status: "done" }), outcome: "completed", at, commits: [], archived: false, pullRequest: null },
+      ]),
+    );
+    renderApp();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Recap" }));
+    expect(await screen.findByRole("heading", { name: "Week recap" })).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole("group", { name: "Recap period" })).getByRole("button", { name: "Year" }));
+    expect(await screen.findByRole("heading", { name: "Year recap" })).toBeInTheDocument();
+    chooseOption(screen.getByRole("combobox", { name: "Workspace" }), "toodo");
+    expect(screen.getByText(/to 2026-12-31 in toodo\./)).toBeInTheDocument();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Open #1 Add storage" }));
+    expect(screen.queryByRole("heading", { name: "Year recap" })).not.toBeInTheDocument();
+
+    mocked.reviewPeriod.mockClear();
+    fireEvent.click(await screen.findByRole("button", { name: "Recap" }));
+    expect(await screen.findByRole("heading", { name: "Year recap" })).toBeInTheDocument();
+    expect(screen.getByText(/to 2026-12-31 in toodo\./)).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Completed" })).toBeInTheDocument();
+    expect(mocked.reviewPeriod).toHaveBeenCalledWith("2026-01-01", "2026-12-31");
+    expect(mocked.reviewPeriod).not.toHaveBeenCalledWith("2026-10-12", "2026-10-18");
   });
 
   it("tells why the review could not be copied or exported in the server's words", async () => {

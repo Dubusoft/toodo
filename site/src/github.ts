@@ -196,14 +196,14 @@ export async function receiveWebhook(store: Store, request: Request, config: Git
 
 /**
  * The account whose server sent the request: only the primary machine of an active handle, which runs the account's
- * Toodo, reads its GitHub events, whether remote access is on or not. A runner is refused.
+ * Toodo, reads its GitHub events and gets its GitHub tokens, whether remote access is on or not. A runner is refused.
  */
-async function server(store: Store, request: Request): Promise<number> {
+export async function accountServer(store: Store, request: Request): Promise<number> {
   const { row, digest } = await machineHandle(store, bearer(request));
   if (row.status === "suspended") throw new ApiError("suspended", "Remote access for this handle is suspended.");
   if (row.user_id === null) throw new ApiError("unauthorized", "This machine's handle has no account.");
   const machine = await checkMachine(store, row.handle, digest);
-  if (!machine.primary) throw new ApiError("forbidden", "Only the account's server reads its GitHub events.");
+  if (!machine.primary) throw new ApiError("forbidden", "Only the account's server uses its GitHub access.");
   return row.user_id;
 }
 
@@ -226,7 +226,7 @@ type EventRow = {
  * and the cursor to read the next page from (the last id returned, or `after` when there is none).
  */
 export async function pullEvents(store: Store, request: Request): Promise<Response> {
-  const userId = await server(store, request);
+  const userId = await accountServer(store, request);
   const query = new URL(request.url).searchParams;
   const after = query.get("after") ?? "0";
   const limit = query.get("limit") ?? String(pageLimit);
@@ -248,18 +248,25 @@ export async function pullEvents(store: Store, request: Request): Promise<Respon
 
 /** `POST /api/v1/github/events/ack` `{ cursor }`: the server handled every event up to the cursor; they are dropped. */
 export async function ackEvents(store: Store, request: Request): Promise<Response> {
-  const userId = await server(store, request);
+  const userId = await accountServer(store, request);
   const cursor = cursorValue((await body(request))["cursor"], "cursor");
   await store.sql("DELETE FROM github_events WHERE user_id = ? AND id <= ?", userId, cursor).run();
   return json(ok);
 }
 
-/** Binds an installation to the account that proved it can see it; a binding another account held moves to this one. */
+/**
+ * Binds an installation to the account that proved it can see it, and returns whether it is that account's now. An
+ * installation another account bound stays with that account: its server mints tokens for the installation's
+ * repositories, so a second user who can see the installation on GitHub must not take it over silently. That account
+ * disconnects it first.
+ */
 export async function bindInstallation(store: Store, userId: number, installationId: number, accountLogin: string):
-  Promise<void> {
-  await store.sql(`INSERT INTO github_installations (installation_id, user_id, account_login, created_at) VALUES (?, ?, ?, ?)
-    ON CONFLICT (installation_id) DO UPDATE SET user_id = excluded.user_id, account_login = excluded.account_login,
-    created_at = excluded.created_at`, installationId, userId, accountLogin, store.now()).run();
+  Promise<boolean> {
+  const bound = await store.sql(`INSERT INTO github_installations (installation_id, user_id, account_login, created_at)
+    VALUES (?, ?, ?, ?) ON CONFLICT (installation_id) DO UPDATE SET account_login = excluded.account_login,
+    created_at = excluded.created_at WHERE github_installations.user_id = excluded.user_id RETURNING installation_id`,
+  installationId, userId, accountLogin, store.now()).first();
+  return bound !== null;
 }
 
 type InstallationRow = { readonly installation_id: number; readonly account_login: string; readonly created_at: number };

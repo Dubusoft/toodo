@@ -8,7 +8,8 @@ import { sendMessageId } from "./omo-send.ts";
 import { browserWindowCheck } from "./browser-window.ts";
 import { connectLaneSocket, LANE_SOCKET_DIR, laneSocketPath, type LaneSocketLanes, serveLaneSocket } from "./lane-socket.ts";
 import { laneRepoOf, maskStoreSecrets, ruleMatches, secretGranter } from "./secret-grant.ts";
-import { hostCommandRouter, remoteSecretGranter, remoteSecretRunner, remoteToodoReader } from "./remote-secrets.ts";
+import { hostCommandRouter, recordGitHubApp, remoteSecretGranter, remoteSecretRunner, remoteToodoReader } from "./remote-secrets.ts";
+import { supervisorGitHubOp } from "./github-op.ts";
 import { ToodoClient } from "../toodo-client.ts";
 import { laneToodoReader, registryTaskOf } from "../toodo-lane-read.ts";
 import { Registry } from "../registry.ts";
@@ -369,16 +370,24 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
     watchRepos();
     client = new RunnerClient(
       { label: identity.label, hostId: identity.hostId, ...(version ? { version } : {}) },
-      { connect: tracked.connect, outbox, state, clock: realClock, inventory: currentInventory, workspaces, auth, log, onCommand: dispatch, onInvalidCommand: dispatch, onQuery },
+      { connect: tracked.connect, outbox, state, clock: realClock, inventory: currentInventory, workspaces, auth, log, onCommand: dispatch, onInvalidCommand: dispatch, onQuery,
+        // A remote runner learns App mode from each hello.ok too, so a lane launched before any grant already has it.
+        ...(remote ? { onGitHubApp: recordGitHubApp() } : {}) },
     );
     // A command a crash left between its intent and its result is settled by looking at the host's panes, never run again.
+    // The host is observed as the inventory observes it, with this runner's own lane records: on Windows a lane's
+    // process carries no DORI_LANE_KEY, so only its record attributes its pane.
     const observeLane = async (key: string): Promise<LaneSighting> => {
       try {
-        const lane = (await observeHost({ run })).find((l) => l.key === key);
+        const lane = (await observedLanes()).lanes.find((l) => l.key === key);
         return lane ? { seen: "present", pane: lane.pane, tab: lane.tab } : { seen: "absent" };
       } catch { return { seen: "unknown" }; }
     };
-    for (const line of await resolveInterrupted({ state, observeLane, publish: (body) => { client?.publish("cmd.result", body); } })) log(line);
+    const recorded = (key: string) => {
+      const record = runnerLanes.records()[key];
+      return record ? { pane: record.pane, tab: record.tab } : undefined;
+    };
+    for (const line of await resolveInterrupted({ state, observeLane, recorded, publish: (body) => { client?.publish("cmd.result", body); } })) log(line);
     const pruneCommands = (): void => {
       const pruned = pruneCommandRecords(state, realClock.now());
       if (pruned > 0) log(`RUNNER_CMD_PRUNED ${pruned} command records past retention`);
@@ -441,6 +450,9 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
     const audit = secretAuditFile(join(ensureRunnerSubdir(runnerDir, RUNNER_PATHS.logs), SECRET_AUDIT_FILE), { now: realClock.now, log });
     // The local runner hands out store secrets itself; a remote one asks the supervisor over the authenticated link.
     let laneSocketLanes: LaneSocketLanes = runnerLanes;
+    // A lane's dori pr and dori git-credential go to the supervisor on both runner modes (github.op over the link): the
+    // supervisor holds the GitHub App access and decides, so the local runner takes the same authorization path.
+    const githubOp = supervisorGitHubOp(() => client);
     if (remote) {
       const linked = client;
       const laneRepo = laneRepoOf(run, (key) => runnerLanes.cwdOf(key));
@@ -473,6 +485,7 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
         }),
         // A lane's Toodo read goes to the supervisor (toodo.read over the link), which holds the token and decides the scope.
         toodoRead: remoteToodoReader({ client: linked }),
+        githubOp,
         audit,
       };
     } else {
@@ -497,6 +510,7 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
           taskOf: async (key) => registryTaskOf(new Registry((await loadConfig()).stateDir))(key),
           log,
         }),
+        githubOp,
         audit,
       };
       // Store values are masked in this runner's output from the start, not only once a lane asked for them.

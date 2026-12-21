@@ -48,6 +48,45 @@ export const leadPermissionArgs = (argv: readonly string[]): readonly string[] =
 export const supervisorLaunch = (p: ForegroundProcess): boolean => Array.isArray(p.argv) && p.argv.includes("--session-id");
 
 /**
+ * The parts of a launch a soft restart keeps: everything from the first flag (dropping the executable, however ps
+ * spells it, e.g. as an interpreter and script) up to the trailing @<prompt>, without the --session-id and
+ * --session-dir values or the --model and --thinking flags, which /new, /model and /thinking replace, and without the
+ * --senpi-* flags omo adds to its own process (such as --senpi-osc7577-token-fd=6), which no launch names. Words are
+ * split on whitespace, as ps joins argv, so a value with spaces is dropped up to the next flag.
+ */
+const softKept = (words: readonly string[]): string[] => {
+  const prompt = words.findLastIndex((word) => word.startsWith("@"));
+  const parts = words.slice(Math.max(0, words.findIndex((word) => word.startsWith("-"))), prompt < 0 ? undefined : prompt);
+  const kept: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i] ?? "";
+    if (/^--(?:model|thinking)=|^--senpi-/.test(part)) continue;
+    const valued = /^--(?:session-id|session-dir|model|thinking)$/.test(part);
+    if (valued) while (i + 1 < parts.length && !parts[i + 1]?.startsWith("-")) i++;
+    if (!valued || part.startsWith("--session-")) kept.push(part.replace(/^(--session-(?:id|dir))=.*$/, "$1"));
+  }
+  return kept;
+};
+
+/**
+ * How the running lead's command line (`cmd`, from ps) differs from the launch the current code builds (`expected`)
+ * in what a soft restart cannot change (softKept): each word only one side has, or the order when both have the same.
+ * Empty when they match or when `cmd` is not a supervisor launch (no `--session-id`).
+ */
+export const launchDrift = (cmd: string, expected: readonly string[]): readonly string[] => {
+  const words = cmd.trim().split(/\s+/);
+  if (!words.includes("--session-id")) return [];
+  const running = softKept(words);
+  const wanted = softKept(expected.join(" ").trim().split(/\s+/));
+  if (running.join(" ") === wanted.join(" ")) return [];
+  const drift = [
+    ...wanted.filter((word) => !running.includes(word)).map((word) => `missing ${word}`),
+    ...running.filter((word) => !wanted.includes(word)).map((word) => `extra ${word}`),
+  ];
+  return drift.length ? drift : ["argument order"];
+};
+
+/**
  * The part of a pane's screen written since the launch of `session`: the lines after the last one naming it. A reused
  * pane still shows what its old occupant printed above (the previous lead's own words, or the escape-sequence replies a
  * broken terminal typed), which says nothing about the new process. The whole screen when the launch line is not on it.

@@ -46,7 +46,7 @@ export function NewerNotice({ children }: { children: ReactNode }) {
 /**
  * The app's own version, apart from the server's: in a browser the build this tab runs, which Update app swaps for the
  * one the server serves once they differ; in the desktop app its release, which its updater checks and installs; in the
- * mobile app its release, which the store updates.
+ * mobile app its release, which the store updates, and the web bundle it runs, which a live update can replace.
  */
 export function AppVersion() {
   const appUpdate = platform.appUpdate;
@@ -69,7 +69,7 @@ function WebAppVersion() {
       {running !== null && served !== null && served !== running ? (
         <>
           <NewerNotice>{t.newBuild}</NewerNotice>
-          <Button size="sm" variant="secondary" className="self-start" label={reloading ? m.app.update.reloading : t.update} isDisabled={reloading} onClick={reload} />
+          <Button size="sm" variant="secondary" className="self-start max-md:min-h-11" label={reloading ? m.app.update.reloading : t.update} isDisabled={reloading} onClick={reload} />
         </>
       ) : (
         running !== null && <p className="text-muted-foreground">{served === running ? t.latestBuild : t.notChecked}</p>
@@ -103,7 +103,8 @@ export function useReadyAppUpdate(appUpdate: AppUpdate | undefined): string | nu
 /**
  * The desktop or mobile app's release. The desktop app's check tells of a newer one, and its button does what the
  * tray's update item does: it checks for a newer release and downloads it, and restarts into one that is ready. The
- * mobile app is updated by its store, which only the phone can check.
+ * mobile app is updated by its store, which only the phone can check; it also shows the version of the web bundle it
+ * runs, so the owner can tell whether a live update was applied (the desktop bundle always equals its release).
  */
 function NativeAppVersion({ appUpdate }: { appUpdate: AppUpdate }) {
   const m = useMessages();
@@ -129,6 +130,10 @@ function NativeAppVersion({ appUpdate }: { appUpdate: AppUpdate }) {
     <VersionRow label={m.settings.appVersion} version={status.data ? `v${status.data.version}` : status.isPending && m.settings.connecting}>
       {appUpdate.update === undefined ? (
         <>
+          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span>{t.webBundle}</span>
+            <code aria-label={t.webBundle}>{`v${__TOODO_VERSION__}`}</code>
+          </div>
           <p className="text-muted-foreground">{t.checkInStore}</p>
           <details>
             <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{m.settings.showHow}</summary>
@@ -149,7 +154,7 @@ function NativeAppVersion({ appUpdate }: { appUpdate: AppUpdate }) {
           <Button
             size="sm"
             variant="secondary"
-            className="self-start"
+            className="self-start max-md:min-h-11"
             label={
               ready === null
                 ? latest !== null

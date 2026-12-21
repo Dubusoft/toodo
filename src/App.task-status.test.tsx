@@ -1,7 +1,8 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { MANUAL_START_REQUEST_ID } from "@/lib/api";
 import type { ManualLaneStartReply, Task } from "@/lib/bindings";
+import { listenForLaneScreen, settleLaneScreenRequest, type LaneScreenRequest } from "@/lib/lane-screen";
 import { formatFull, formatWhen } from "@/lib/timeline";
 import {
   chooseAction,
@@ -44,6 +45,20 @@ function answerStarts(...answers: (Response | Error)[]) {
   return starts;
 }
 
+/**
+ * The requests to show a lane on the Agents page's lane screen (`showLaneScreen`) made while the test runs, each
+ * settled as the test ends.
+ */
+function laneScreenRequests(): LaneScreenRequest[] {
+  const requests: LaneScreenRequest[] = [];
+  const stop = listenForLaneScreen((request) => requests.push(request));
+  onTestFinished(() => {
+    stop();
+    for (const request of requests) settleLaneScreenRequest(request.laneKey);
+  });
+  return requests;
+}
+
 const lanePlanned = task(1, 1, "Add login");
 const laneStarted: Task = { ...lanePlanned, status: "in_progress", refs: ["lane:wm-1-0a1b2c3d4e"] };
 const startedReply = () => Response.json({ outcome: "started", task: laneStarted, laneKey: "wm-1-0a1b2c3d4e" } satisfies ManualLaneStartReply);
@@ -71,6 +86,7 @@ describe("App: task status and completion", () => {
   it("starts a task in a lane whose agent waits for the owner, then shows it in progress", async () => {
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [lanePlanned] });
+    const requests = laneScreenRequests();
     const starts = answerStarts(startedReply());
     await renderWorkspace();
 
@@ -79,15 +95,12 @@ describe("App: task status and completion", () => {
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [laneStarted] });
     fireEvent.click(start);
 
-    await waitFor(() => expect(within(row("Add login")).getByText("In progress")).toBeInTheDocument());
+    // Once the server names the lane, the app moves to its screen on the Agents page.
+    await waitFor(() => expect(requests).toEqual([{ laneKey: "wm-1-0a1b2c3d4e", task: 1, start: true }]));
     expect(starts).toEqual([
       { path: "/api/tasks/1/manual-start", authorization: "Bearer secret", requestId: expect.stringMatching(MANUAL_START_REQUEST_ID) },
     ]);
     expect(mocked.startTask).not.toHaveBeenCalled();
-    // The task's details open on its lane, which says it is starting until the status lists it.
-    expect(await screen.findByRole("complementary", { name: "Task details" })).toBeInTheDocument();
-    const lane = await screen.findByRole("complementary", { name: "Lane wm-1-0a1b2c3d4e" });
-    expect(within(lane).getByText("Starting a lane for this task...")).toBeInTheDocument();
   });
 
   it("shows why a task could not be started, and starts afresh the next time", async () => {
@@ -102,16 +115,17 @@ describe("App: task status and completion", () => {
     const start = await screen.findByRole("button", { name: "Start #1" });
     await waitFor(() => expect(isDisabled(start)).toBe(false));
     fireEvent.click(start);
-    // Said in the row, and in the lane's place beside the task's details.
+    // Said in the row, and above the task in its details.
     expect(await within(row("Add login")).findByRole("alert")).toHaveTextContent("workspace toodo runs on mac-mini, which is not connected.");
-    const lane = await screen.findByRole("complementary", { name: "Lane details" });
-    expect(within(lane).getByRole("alert")).toHaveTextContent("workspace toodo runs on mac-mini, which is not connected.");
+    const details = await screen.findByRole("complementary", { name: "Task details" });
+    const failed = () => within(details).getAllByRole("alert")[0];
+    await waitFor(() => expect(failed()).toHaveTextContent("workspace toodo runs on mac-mini, which is not connected."));
     expect(within(row("Add login")).getByText("Ready")).toBeInTheDocument();
 
     // No machine has room: nothing started and nothing was queued.
     fireEvent.click(within(row("Add login")).getByRole("button", { name: "Start #1" }));
     await waitFor(() => expect(within(row("Add login")).getByRole("alert")).toHaveTextContent("3 of 3 lanes busy"));
-    await waitFor(() => expect(within(lane).getByRole("alert")).toHaveTextContent("3 of 3 lanes busy"));
+    await waitFor(() => expect(failed()).toHaveTextContent("3 of 3 lanes busy"));
     expect(within(row("Add login")).getByText("Ready")).toBeInTheDocument();
     expect(starts).toHaveLength(2);
     expect(starts[1].requestId).not.toBe(starts[0].requestId);
@@ -120,6 +134,7 @@ describe("App: task status and completion", () => {
   it("asks for the same lane again after a start that got no answer", async () => {
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [lanePlanned] });
+    const requests = laneScreenRequests();
     const starts = answerStarts(new TypeError("Failed to fetch"), startedReply());
     await renderWorkspace();
 
@@ -134,7 +149,7 @@ describe("App: task status and completion", () => {
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [laneStarted] });
     fireEvent.click(again);
 
-    await waitFor(() => expect(within(row("Add login")).getByText("In progress")).toBeInTheDocument());
+    await waitFor(() => expect(requests).toEqual([{ laneKey: "wm-1-0a1b2c3d4e", task: 1, start: true }]));
     expect(starts.map((asked) => asked.requestId)).toEqual([starts[0].requestId, starts[0].requestId]);
   });
 
@@ -146,6 +161,7 @@ describe("App: task status and completion", () => {
   it("resumes a paused task without a lane ref through the manual lane start", async () => {
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [paused] });
+    const requests = laneScreenRequests();
     const starts = answerStarts(startedReply());
     await renderWorkspace();
 
@@ -154,7 +170,7 @@ describe("App: task status and completion", () => {
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [{ ...laneStarted, milestones: paused.milestones }] });
     fireEvent.click(resume);
 
-    await waitFor(() => expect(within(row("Add login")).getByText("In progress")).toBeInTheDocument());
+    await waitFor(() => expect(requests).toEqual([{ laneKey: "wm-1-0a1b2c3d4e", task: 1, start: true }]));
     expect(starts).toEqual([
       { path: "/api/tasks/1/manual-start", authorization: "Bearer secret", requestId: expect.stringMatching(MANUAL_START_REQUEST_ID) },
     ]);

@@ -34,17 +34,11 @@ const itemButton =
 /** A row's one tooltip: the full title and question the row truncates, over the action a press does. */
 function RowHint({ title, question, hint }: { title: string; question: string | null; hint: string }) {
   return (
-    <>
-      {title}
-      <br />
-      {question !== null && (
-        <>
-          {question}
-          <br />
-        </>
-      )}
-      {hint}
-    </>
+    <span className="flex flex-col gap-1">
+      <span className="font-medium">{title}</span>
+      {question !== null && <span>{question}</span>}
+      <span className="opacity-80">{hint}</span>
+    </span>
   );
 }
 
@@ -78,7 +72,7 @@ function AttentionRow({
 /**
  * What waits on the user, gathered at the top of the sidebar so an alert leads straight to it:
  * first the chat threads waiting on their decision, each with the question it waits on and
- * opening its thread where it is shown (a task's in the task's details, on its reports and decisions), then
+ * opening its thread where it is shown (in a lane or the chat), then
  * the sticky notes the lead asks about, each with its question and opening the sticky notes board, where it
  * is answered, then the tasks needing attention, each shown on the timeline. Hidden while nothing does.
  */
@@ -115,7 +109,7 @@ export function NeedsAttention({
         {/* The same badge as the reasons below, so the block uses one attention colour. */}
         <Badge variant={toneBadges.attention} label={count} className="ml-auto tabular-nums" />
       </h2>
-      <div className="flex max-h-60 flex-col gap-0.5 overflow-y-auto">
+      <div className="flex max-h-60 flex-col gap-0.5 overflow-y-auto max-md:max-h-none">
         {decisions.length > 0 && (
           <ul aria-label={copy.waiting} className="flex flex-col gap-0.5">
             {decisions.map((thread) => {
@@ -125,7 +119,7 @@ export function NeedsAttention({
                   key={thread.id}
                   title={task?.title ?? thread.title}
                   question={thread.awaitingQuestion}
-                  hint={thread.taskId === null ? copy.openChat : copy.openReports}
+                  hint={thread.taskId === null ? copy.openChat : copy.openWork}
                   onClick={() => onOpenThread(thread)}
                 >
                   <span className="flex min-w-0 items-center gap-1.5 text-xs">

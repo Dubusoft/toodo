@@ -3,6 +3,7 @@ import { fill, useI18n, useMessages } from "@/lib/i18n";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Heading } from "@astryxdesign/core/Heading";
 import { AccountSettings } from "@/components/account-settings";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button } from "@/components/button";
 import { formatFull, formatWhen } from "@/lib/timeline";
 import { escapeCloses } from "@/components/workspace-list";
@@ -47,7 +48,7 @@ function DeviceRow({
   return (
     <li aria-label={t.device(name)} data-revoked={revoked} className="flex flex-col gap-0.5">
       <span className="min-w-0 break-words">
-        <span className={revoked ? "text-muted-foreground line-through" : "font-medium"}>{name}</span>
+        <span className={revoked ? "text-muted-foreground line-through" : "font-medium"}>{breakAtHyphens(name)}</span>
         {device.current && (
           <span className="ml-1.5 whitespace-nowrap rounded bg-muted px-1.5 py-0.5 text-xs font-medium">{t.current}</span>
         )}
@@ -82,7 +83,7 @@ function DeviceRow({
               <>
                 <p>{t.revokeCurrent}</p>
                 <details>
-                  <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.signInAgainHelp}</summary>
+                  <summary className="cursor-pointer rounded-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:-my-3 pointer-coarse:py-3">{t.signInAgainHelp}</summary>
                   <p className="text-muted-foreground">{t.signInAgainCommand}</p>
                 </details>
               </>
@@ -106,7 +107,7 @@ function DeviceRow({
           <Button
             size="sm"
             variant="secondary"
-            className="self-start"
+            className="self-start max-md:min-h-11"
             label={t.revokeNamed(name)}
             onClick={() => setConfirming(true)}
           >
@@ -115,7 +116,7 @@ function DeviceRow({
         ))}
       {revoke.error && (
         <p role="alert" className="break-words text-destructive">
-          {revoke.error.message}
+          {breakAtHyphens(revoke.error.message)}
         </p>
       )}
       {children}
@@ -181,8 +182,8 @@ export function DevicesPanel({ active = false }: { active?: boolean }) {
   const row = (device: Device, earlier: Device[] = []) => (
     <DeviceRow key={device.id} device={device} canRevoke={current?.scope !== "read"} accountShown={accountShown}>
       {earlier.length > 0 && (
-        <details>
-          <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.earlier(earlier.length)}</summary>
+        <details className="pointer-coarse:mt-2.5 pointer-coarse:mb-1">
+          <summary className="cursor-pointer rounded-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:-my-3 pointer-coarse:py-3">{t.earlier(earlier.length)}</summary>
           <ul aria-label={t.earlierList(localizeDeviceLabel(device.label, m))} className="mt-2 flex flex-col gap-2 border-l-2 border-border pl-3">
             {earlier.map((other) => row(other))}
           </ul>
@@ -217,16 +218,16 @@ export function DevicesPanel({ active = false }: { active?: boolean }) {
           </ul>
         )}
         {signedOut.length > 0 && (
-          <details>
-            <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.signedOut(signedOut.length)}</summary>
+          <details className="pointer-coarse:mt-4">
+            <summary className="cursor-pointer rounded-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:-my-3 pointer-coarse:py-3">{t.signedOut(signedOut.length)}</summary>
             <ul aria-label={t.signedOutList} className="flex flex-col gap-2 pt-2">
               {signedOut.map((device) => row(device))}
             </ul>
           </details>
         )}
         {devices.data && (
-          <details>
-            <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.adminHelp}</summary>
+          <details className="pointer-coarse:mt-4">
+            <summary className="cursor-pointer rounded-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:-my-3 pointer-coarse:py-3">{t.adminHelp}</summary>
             <div className="flex flex-col gap-2 pt-2 text-muted-foreground">
               <p className="text-muted-foreground">{t.signInHelp}</p>
               {password.data !== undefined && (

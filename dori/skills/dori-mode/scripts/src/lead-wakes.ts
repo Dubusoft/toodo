@@ -35,7 +35,7 @@ export type WakeSource = "owner" | "lane" | "noise";
 export const WAKE_SOURCES: readonly WakeSource[] = ["owner", "lane", "noise"];
 const OWNER_EVENTS = new Set(["INBOUND", RESTART_TRIGGER]);
 const LANE_EVENTS = new Set([
-  "DEAD_PANE", "UNRECOGNISED_PANE", "NO-PROGRESS", "IDLE-ESCALATE", "NUDGED", "LAUNCH_READY", "WORKING-WHILE-PAUSED",
+  "DEAD_PANE", "UNRECOGNISED_PANE", "IDLE-ESCALATE", "NUDGED", "LAUNCH_READY", "WORKING-WHILE-PAUSED",
   "WAIT_DONE", "WAIT_DONE_DIGEST", "WAIT_TIMEOUT", "WAIT_FAILED", "UNREPORTED", "UNRESOLVED", "CI_MERGED", "CI_CONFLICT", "GH_PR",
   "MERGE_UNVERIFIED", "MERGE_STALLED", "MERGE_VERIFIED", "CI_FOLLOW_STUCK", "RUNNER_LANE_DEAD", "RUNNER_LAUNCH_FAILED", "RUNNER_RECOVER_FAILED",
   "AUTOPILOT_LANE_FAILED", "AUTOPILOT_LANE_DONE",
@@ -75,9 +75,9 @@ export const callsSince = (file: string, since: number): number => {
   return calls;
 };
 
-/** The Toodo MCP tools that read task state, as the lead calls them directly or as `tool.<name>(` inside an eval cell. */
+/** The Toodo MCP tools that read task state, as the lead calls them directly, as `tool.<name>(` inside an eval cell, or through its own raw helper, `mcp("<tool>", ...)`, in eval code. */
 const TOODO_READ_TOOLS = new Set(["mcp_toodo_get_task", "mcp_toodo_list_tasks", "mcp_toodo_search_tasks", "mcp_toodo_current_task"]);
-const TOODO_READ_IN_CODE = /\btool\.mcp_toodo_(?:get_task|list_tasks|search_tasks|current_task)\s*\(/;
+const TOODO_READ_IN_CODE = /\btool\.mcp_toodo_(?:get_task|list_tasks|search_tasks|current_task)\s*\(|\bmcp\(\s*(['"`])(?:get_task|list_tasks|search_tasks|current_task)\1/;
 
 const readsToodo = (item: unknown): boolean => {
   const call = item as { type?: unknown; name?: unknown; arguments?: { code?: unknown } } | null;
@@ -86,9 +86,9 @@ const readsToodo = (item: unknown): boolean => {
   return call.name === "eval" && typeof call.arguments?.code === "string" && TOODO_READ_IN_CODE.test(call.arguments.code);
 };
 
-/** Whether an assistant record of an omo session file at or after `since` calls a Toodo read tool (TOODO_READ_TOOLS). */
+/** Whether an assistant record of an omo session file at or after `since` calls a Toodo read tool (TOODO_READ_TOOLS), directly or through the raw `mcp("<tool>", ...)` helper in eval code. */
 export const toodoReadSince = (file: string, since: number): boolean => {
-  for (const { at, record } of sessionRecords(file, (line) => line.includes("mcp_toodo_"))) {
+  for (const { at, record } of sessionRecords(file, (line) => line.includes("mcp_toodo_") || line.includes("mcp("))) {
     if (!isAssistant(record) || !(at >= since)) continue;
     const content = record.message?.content;
     if (Array.isArray(content) && content.some(readsToodo)) return true;

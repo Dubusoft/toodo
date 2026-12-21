@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { closeSync, constants, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { bytes, checkLaneFilesBody, compare, FILE_LIMITS, hash, invalidFiles, LaneFileError, limit, MARKER, portableComponent, portablePath, treeDigest, validateFileKey, validateLaneTree } from "./lane-file-contract.ts";
 import type { Lane } from "./registry.ts";
 import { acquireStateLock, StateLockError } from "./state-lock.ts";
@@ -448,7 +448,8 @@ export type InstallOptions = {
   /** Injectable per-key lock acquisition (tests); defaults to the state lock. */
   readonly lock?: (path: string) => Promise<() => void>;
 };
-type Receipt = LaneFileReceipt & { readonly key: string };
+type Placement = { path: string; installed: string; sha256: string; owned: boolean };
+type Receipt = LaneFileReceipt & { readonly key: string; readonly files?: Placement[]; privateMarker?: boolean };
 type Identity = { readonly dev: number; readonly ino: number };
 type Intent = {
   readonly key: string; readonly target: string; readonly oldReceipt: Receipt | null; readonly newReceipt: Receipt;
@@ -461,11 +462,11 @@ export const laneOutputDir = (stateDir: string, key: string): string => join(dir
 /** The report file a repo-less autopilot lane writes in DORI_LANE_OUT (autopilot-plan.ts). */
 export const LANE_REPORT_NAME = "report.md";
 /** Where a lane's `report.md` lands on the lead host once its claim's files are installed: the Done of a repo-less lane. */
-export const laneReportFile = (stateDir: string, key: string): string => join(laneOutputDir(stateDir, key), LANE_REPORT_NAME);
+export const laneReportFile = (stateDir: string, key: string): string => installedLaneFile(laneOutputDir(stateDir, key), key, LANE_REPORT_NAME);
 /** The conclusion an autopilot lane writes in DORI_LANE_OUT when its investigation finds no change to make (autopilot-plan.ts). */
 export const LANE_NOT_ADOPTED_NAME = "not-adopted.md";
 /** Where a lane's `not-adopted.md` lands on the lead host: it closes the lane not adopted instead of on its PR (done-flow.ts). */
-export const laneNotAdoptedFile = (stateDir: string, key: string): string => join(laneOutputDir(stateDir, key), LANE_NOT_ADOPTED_NAME);
+export const laneNotAdoptedFile = (stateDir: string, key: string): string => installedLaneFile(laneOutputDir(stateDir, key), key, LANE_NOT_ADOPTED_NAME);
 /**
  * The three summary lines a lane writes in DORI_LANE_OUT for the owner (`what:`, `how:`, `result:`), shown in every
  * result post about it once they pass the owner post checks (lane-toodo.ts laneSummary).
@@ -502,15 +503,51 @@ const privateDirectory = (path: string, key: string): void => {
   if (!existed) protectLaneCollectionDirectory(path);
   if (!ownerSafe(path, lstatSync(path))) throw unsafeDestination(key, path);
 };
-const receiptAt = (path: string, key: string): Receipt | undefined => {
+const safeRelative = (path: string): boolean => typeof path === "string" && path.split("/").every(portableComponent)
+  && path.split("/")[0]!.toLowerCase() !== MARKER;
+const validReceipt = (r: Receipt | null, key: string): boolean => Boolean(r && r.key === key && runValid(r.run)
+  && Number.isSafeInteger(r.revision) && r.revision > 0 && /^[a-f0-9]{64}$/.test(r.sha256)
+  && (r.files === undefined || (Array.isArray(r.files) && r.files.length <= FILE_LIMITS.files && r.files.every((f) =>
+    f && safeRelative(f.path) && safeRelative(f.installed) && typeof f.owned === "boolean" && /^[a-f0-9]{64}$/.test(f.sha256)))));
+
+/** Never descend through a lead link, including when replaying an old placement or pruning a revision. */
+const safeParents = (root: string, rel: string): boolean => {
+  let dir = root;
+  for (const part of rel.split("/").slice(0, -1)) {
+    dir = join(dir, part);
+    const st = absent(dir);
+    if (!st?.isDirectory() || st.isSymbolicLink() || !ownerSafe(dir, st)) return false;
+  }
+  return true;
+};
+const fileHash = (path: string, st = absent(path)): string | undefined =>
+  st?.isFile() && st.size <= FILE_LIMITS.fileBytes && ownerSafe(path, st) ? hash(boundedRead(path, st.size)) : undefined;
+const matches = (root: string, f: Placement): boolean =>
+  safeParents(root, f.installed) && fileHash(join(root, f.installed)) === f.sha256;
+
+const readMarker = (marker: string, key: string): Receipt | undefined => {
+  const m = absent(marker);
+  if (!m?.isFile() || m.nlink !== 1 || m.size > FILE_LIMITS.wireBodyBytes || !ownerSafe(marker, m)) return undefined;
+  let receipt: Receipt;
+  try { receipt = JSON.parse(boundedRead(marker, m.size).toString("utf8")); } catch { return undefined; }
+  return validReceipt(receipt, key) ? receipt : undefined;
+};
+const receiptAt = (path: string, key: string, verify = true): Receipt | undefined => {
   const st = absent(path);
   if (!st) return undefined;
   if (!st.isDirectory() || st.isSymbolicLink() || !ownerSafe(path, st)) throw unsafeDestination(key, path);
-  const marker = join(path, MARKER), m = absent(marker);
-  if (!m || !m.isFile() || m.isSymbolicLink() || m.nlink !== 1 || m.size > FILE_LIMITS.wireBodyBytes || !ownerSafe(marker, m)) return undefined;
-  let receipt: Receipt;
-  try { receipt = JSON.parse(boundedRead(marker, m.size).toString("utf8")); } catch { return undefined; }
-  if (receipt.key !== key || !runValid(receipt.run) || !Number.isSafeInteger(receipt.revision) || receipt.revision < 1 || !/^[a-f0-9]{64}$/.test(receipt.sha256)) return undefined;
+  let receipt = readMarker(join(path, MARKER), key);
+  // A lead file occupying the reserved marker name stays put. Use the private journal in that case.
+  if (!receipt && basename(path) === key) {
+    const tx = join(dirname(path), ".dori-lane-files", key);
+    if (safeParents(dirname(path), `.dori-lane-files/${key}/complete.json`)) {
+      const saved = readMarker(join(tx, "complete.json"), key);
+      if (saved?.privateMarker) receipt = saved;
+    }
+  }
+  if (!receipt) return undefined;
+  if (receipt.files) return !verify || receipt.files.every((f) => matches(path, f)) ? receipt : undefined;
+  // Legacy snapshots have no per-file hashes. Only infer ownership from a fully verified old tree.
   const tree: { directories: string[]; files: LaneFile[] } = { directories: [], files: [] };
   let total = 0;
   const walk = (dir: string, prefix: string): void => {
@@ -535,8 +572,61 @@ const receiptAt = (path: string, key: string): Receipt | undefined => {
     walk(path, "");
     tree.directories.sort(compare); tree.files.sort((a, b) => compare(a.path, b.path));
     validateLaneTree(key, tree, true);
-    return treeDigest(tree) === receipt.sha256 ? receipt : undefined;
+    return treeDigest(tree) === receipt.sha256 ? { ...receipt, files: tree.files.map(({ path, sha256 }) => ({ path, installed: path, sha256, owned: true })) } : undefined;
   } catch (e) { if (e instanceof LaneFileError) return undefined; throw e; }
+};
+/** Undefined denotes a legacy output directory without a mapping. Never enumerate a merged directory. */
+export const installedLaneFiles = (root: string, key: string): readonly Placement[] | undefined =>
+  receiptAt(root, key, false)?.files?.filter((f) => matches(root, f));
+
+/** Callers probe the returned path for existence. A missing mapped file must not resolve to a lead file. */
+export const installedLaneFile = (root: string, key: string, path: string): string => {
+  const files = installedLaneFiles(root, key);
+  if (!files) return join(root, path);
+  const file = files.find((f) => f.path === path);
+  return file ? join(root, file.installed) : join(dirname(root), ".dori-lane-files", key, "missing", path);
+};
+
+const sibling = (path: string, n: number): string => {
+  const ext = extname(path);
+  return `${path.slice(0, path.length - ext.length)}.lane${n === 1 ? "" : `-${n}`}${ext}`;
+};
+const planMerge = (root: string, key: string, tree: LaneFileTree, previous: readonly Placement[]): Placement[] => {
+  privateDirectory(root, key);
+  const reserved = new Set([...tree.directories, ...tree.files.map((f) => f.path)]);
+  const parents = new Map<string, string>();
+  const underParent = (path: string): string => {
+    const parent = parents.get(dirname(path));
+    return parent ? `${parent}/${basename(path)}` : path;
+  };
+  // When a file blocks a parent, put its entire subtree under one sibling instead of following or moving it.
+  for (const dir of tree.directories) {
+    const base = underParent(dir);
+    for (let n = 0; ; n++) {
+      const rel = n ? sibling(base, n) : base;
+      if (n && reserved.has(rel)) continue;
+      const path = join(root, rel);
+      try { mkdirSync(path, { mode: 0o700 }); syncDir(dirname(path)); }
+      catch (e) { if (codeOf(e) !== "EEXIST") throw e; }
+      const st = lstatSync(path);
+      if (!st.isDirectory() || st.isSymbolicLink() || !ownerSafe(path, st)) continue;
+      parents.set(dir, rel); reserved.add(rel); break;
+    }
+  }
+  return tree.files.map(({ path, sha256 }) => {
+    const base = underParent(path);
+    for (let n = 0; ; n++) {
+      const installed = n ? sibling(base, n) : base;
+      if (n && reserved.has(installed)) continue;
+      const dest = join(root, installed), st = absent(dest);
+      const old = previous.find((f) => f.installed === installed && f.owned);
+      const digest = st && fileHash(dest, st);
+      const owned = !st || Boolean(old && old.sha256 === digest && st.nlink === 1);
+      if (!owned && (n || digest !== sha256)) continue;
+      reserved.add(installed);
+      return { path, installed, sha256, owned };
+    }
+  });
 };
 const removePrivate = (path: string, key: string): void => {
   const st = absent(path);
@@ -626,8 +716,7 @@ const collectLaneReports = async (stateDir: string, key: string, options: Instal
       const st = lstatSync(p.intent);
       if (!st.isFile() || st.isSymbolicLink() || !ownerSafe(p.intent, st)) throw unsafeDestination(key, p.target);
       const i: Intent = JSON.parse(readFileSync(p.intent, "utf8"));
-      const valid = (r: Receipt | null): boolean => Boolean(r && r.key === key && runValid(r.run) && Number.isSafeInteger(r.revision) && r.revision > 0 && /^[a-f0-9]{64}$/.test(r.sha256));
-      if (i.key !== key || i.target !== p.target || !valid(i.newReceipt) || (i.oldReceipt !== null && !valid(i.oldReceipt))
+      if (i.key !== key || i.target !== p.target || !validReceipt(i.newReceipt, key) || (i.oldReceipt !== null && !validReceipt(i.oldReceipt, key))
         || (i.migration && (!i.migration.backup.startsWith(`${p.target}.pre-dori-`) || dirname(i.migration.backup) !== dirname(p.target)))) throw unsafeDestination(key, p.target);
       return i;
     };
@@ -637,7 +726,70 @@ const collectLaneReports = async (stateDir: string, key: string, options: Instal
       removePrivate(p.next, key); removePrivate(p.previous, key);
       unlinkSync(p.intent); syncDir(p.tx);
     };
+    const merge = (i: Intent, placements: Placement[]): void => {
+      privateDirectory(p.target, key);
+      if (absent(p.next)) privateDirectory(p.next, key);
+      const previous = i.oldReceipt?.run.id === i.newReceipt.run.id ? i.oldReceipt.files ?? [] : [];
+      const persist = (): void => saveJsonFile(p.intent, i);
+      const remove = (old: Placement): void => {
+        if (!old.owned || !matches(p.target, old)) return;
+        const dest = join(p.target, old.installed);
+        if (lstatSync(dest).nlink !== 1) return;
+        unlinkSync(dest); syncDir(dirname(dest));
+      };
+      for (const old of previous) if (!placements.some((f) => f.installed === old.installed)) remove(old);
+      step("previous-renamed"); // Legacy hook: obsolete files are retired, never the directory.
+      step("before-snapshot-rename");
+      for (const f of placements) {
+        const source = join(p.next, f.path);
+        for (;;) {
+          if (!safeParents(p.target, f.installed)) throw unsafeDestination(key, p.target);
+          const dest = join(p.target, f.installed), st = absent(dest);
+          const old = previous.find((o) => o.installed === f.installed && o.owned);
+          if (st && fileHash(dest, st) === f.sha256) {
+            // A link to the staged inode is our own interrupted publication. Identical lead files stay unowned.
+            const staged = absent(source);
+            if (f.owned && old?.sha256 !== f.sha256 && staged && (st.dev !== staged.dev || st.ino !== staged.ino)) {
+              f.owned = false; persist();
+            }
+            break;
+          }
+          if (!safeParents(p.next, f.path) || fileHash(source) !== f.sha256) {
+            // A lost stage, or an edit through a still-linked output, needs the original runner payload.
+            stage(i.newReceipt);
+            if (fileHash(source) !== f.sha256) throw unsafeDestination(key, p.next);
+          }
+          if (st && old) remove(old);
+          if (!f.owned) { f.owned = true; persist(); }
+          try {
+            linkSync(source, dest);
+            syncDir(dirname(dest)); step("file-installed"); break;
+          } catch (e) {
+            if (codeOf(e) !== "EEXIST") throw e;
+            if (fileHash(dest) === f.sha256) continue;
+            // A writer won the race. Commit a new free name before publishing any bytes there.
+            const base = slashPath(join(dirname(f.installed), basename(f.path)));
+            let n = 1;
+            do { f.installed = sibling(base, n++); }
+            while (placements.some((other) => other !== f && other.installed === f.installed) || absent(join(p.target, f.installed)));
+            persist(); step("replanned");
+          }
+        }
+        if (f.installed !== f.path) recordNote({
+          id: `lane-report-renamed:${key}:${i.newReceipt.run.id}:${i.newReceipt.revision}:${f.path}`,
+          line: `LANE_REPORT_RENAMED ${key}: kept existing ${f.path}; installed the lane's file as ${f.installed}`,
+        });
+      }
+      if (!placements.every((f) => matches(p.target, f))) throw unsafeDestination(key, p.target);
+      const marker = join(p.target, MARKER);
+      if (!absent(marker) || readMarker(marker, key)) saveJsonFile(marker, i.newReceipt);
+      else i.newReceipt.privateMarker = true;
+      step("snapshot-renamed"); // The mapped receipt is now published.
+      complete(i);
+    };
     const resume = (i: Intent): void => {
+      if (i.newReceipt.files) { merge(i, i.newReceipt.files); return; }
+      // Only pre-merge journals can reach the legacy directory swap and migration recovery below.
       // A marker is never enough: every candidate receipt is checked against its actual bytes.
       const final = receiptAt(p.target, key), next = receiptAt(p.next, key), previous = receiptAt(p.previous, key);
       const migration = i.migration;
@@ -684,23 +836,20 @@ const collectLaneReports = async (stateDir: string, key: string, options: Instal
       return { run: installed.run, revision: installed.revision, sha256: installed.sha256 };
     }
     await revalidate(key, files.run, options);
-    const existing = receiptAt(p.target, key), proposed = receiptOf(key, files);
+    const existing = receiptAt(p.target, key, false), proposed = receiptOf(key, files);
     if (existing?.run.id === files.run.id) {
       if (existing.revision === files.revision && existing.sha256 !== files.sha256) throw invalidFiles(key, "digest");
-      if (existing.revision >= files.revision) { deliver(); return { run: existing.run, revision: existing.revision, sha256: existing.sha256 }; }
+      if (existing.revision > files.revision || (existing.revision === files.revision && receiptAt(p.target, key))) {
+        deliver(); return { run: existing.run, revision: existing.revision, sha256: existing.sha256 };
+      }
     }
     stage(proposed);
-    const old = absent(p.target);
-    if (old && (!old.isDirectory() || old.isSymbolicLink() || !ownerSafe(p.target, old))) throw unsafeDestination(key, p.target);
-    let migration: Intent["migration"];
-    if (old && !existing) {
-      let time = (options.now ?? Date.now)(), backup: string, timestamp: string;
-      do { timestamp = new Date(time).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z"); backup = `${p.target}.pre-dori-${timestamp}`; time += 1000; } while (absent(backup));
-      migration = { backup, identity: { dev: old.dev, ino: old.ino }, note: {
-        id: `lane-report-migrated:${key}:${timestamp}`, line: `LANE_REPORT_MIGRATED ${key}: moved unmanaged collection directory ${JSON.stringify(p.target)} to ${JSON.stringify(backup)}; preserved its contents and installing the report snapshot`,
-      } };
-    }
-    const nextIntent: Intent = { key, target: p.target, oldReceipt: existing ?? null, newReceipt: proposed, ...(migration ? { migration } : {}) };
+    // A target marker alone must not give us permission to remove a lead file.
+    const saved = readMarker(join(p.tx, "complete.json"), key);
+    const previous = existing && saved && sameReceipt(existing, saved) ? saved.files ?? existing.files : undefined;
+    const oldReceipt = existing && previous ? { ...existing, files: previous } : null;
+    const placements = planMerge(p.target, key, files.tree, oldReceipt?.run.id === files.run.id ? previous ?? [] : []);
+    const nextIntent: Intent = { key, target: p.target, oldReceipt, newReceipt: { ...proposed, files: placements } };
     saveJsonFile(p.intent, nextIntent); step("intent-written");
     resume(nextIntent);
     deliver();

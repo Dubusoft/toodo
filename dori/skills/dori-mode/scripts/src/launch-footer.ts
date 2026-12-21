@@ -68,7 +68,7 @@ const claimNotes = (lane: Lane): string[] => [
 /** The goal and claim rules of a lane the supervisor closes on its `Done =` signals. */
 const claimRules = (lane: Lane): string[] => [
   "- Set a goal restating the deliverable and its end condition (the `Done =` signals below decide the close), and work until it holds without asking leave for reversible steps the brief covers.",
-  "- Done: once every `Done =` signal is live and all work is pushed, run the done command below, then stop and stay idle. A lane ends at its green PR: never wait for the merge (no monitor, wait, sleep, polling loop or `gh pr checks --watch` on it). The supervisor merges the PR at the head your claim recorded and the watcher closes the lane after that merge (5 min after the claim when nothing is left to merge) unless the Dori objects; it refuses while a worktree has uncommitted or unpushed changes. On `[LEAD] not done: <reasons>`, fix them and claim again.",
+  "- Done: once every `Done =` signal is live and all work is pushed, run the done command below, then stop and stay idle. A lane ends at its green PR: never wait for the merge (no monitor, wait, sleep or polling loop on it). The supervisor merges the PR at the head your claim recorded and the watcher closes the lane after that merge (5 min after the claim when nothing is left to merge) unless the Dori objects; it refuses while a worktree has uncommitted or unpushed changes. On `[LEAD] not done: <reasons>`, fix them and claim again.",
   ...(hasMergedSignal(lane.done) ? [`  ${MERGED_NOTE}`] : []),
   ...(hasPrSignal(lane.done) ? [`  ${PR_NOTE}`, `  ${NO_CHANGE_NOTE}`] : []),
   // The owner post contract (owner-post.ts): a lane's words never reach the owner as written.
@@ -106,14 +106,21 @@ const worktreeLine = (root: string, key: string): string =>
  * host (templates/lane-sandbox.sh and lane-sandbox-macos.sh); a lane without a sandbox is told it has none.
  */
 const sandboxLine = (lane: Pick<Lane, "sandbox">): string => lane.sandbox
-  ? "- Sandbox permissions: writable = the cwd and its git dir, DORI_LANE_OUT, "
-    + "the runner's worktree root and each .git under its repos root (hooks stay read-only), TMPDIR, /tmp, ~/.omo, "
-    + "~/.cache and the package caches, the Toodo root's work dirs (research and heavy), plus write grants. "
-    + "Read-only = the system, the rest of $HOME, the Toodo root (TOODO_HOME if set, otherwise ~/.toodo or legacy ~/.dori) "
-    + "apart from writable or hidden exceptions, the brief and briefs/<key>.files, ~/.ssh known_hosts and config, "
-    + "~/.config/git and gh's config without its hosts.yml login, plus read grants. "
+  ? "- Sandbox permissions: reads (all but the hidden paths below), writes, and socket and network connects are open. "
+    + "Deleting and renaming away work only in the deletable set: the cwd and its git dir, DORI_LANE_OUT, "
+    + "the runner's worktree root and each .git under its repos root (not its hooks), TMPDIR, /tmp, ~/.omo, "
+    + "~/.cache and the package caches, the Toodo root's work dirs (research and heavy), write grants, and the agent "
+    + "and build tool state in ~/.claude, ~/.codex, ~/.local/state/claude, ~/.gradle, ~/.android and ~/.swiftpm. "
+    + "Anywhere else rm, rmdir, moving a file away and saving by rename over a file are refused, while plain writes "
+    + "and truncating a file in place (> file) still work. "
+    + "Read-only = the system as the OS allows; on Linux $HOME itself, so no new top-level entry there; what the host "
+    + "runs: shell startup files, ~/.gitconfig, ~/.config/git and gh, ~/.local/bin, ~/.bun/bin, ~/.cargo/bin, ~/.ssh, "
+    + "and on macOS ~/Library/LaunchAgents and ~/Library/Keychains; git hooks; the Toodo root (TOODO_HOME if set, "
+    + "otherwise ~/.toodo or legacy ~/.dori) apart from its work dirs and the lane's own writable entries "
+    + "(the brief and briefs/<key>.files stay read-only); plus read grants. "
+    + "On a Linux host without Landlock the delete rule is off and `lane-sandbox --explain` says so. "
     + "Hidden = the root's runner dir except the lane's own entries, and the root's env, secrets, state, lane-sandbox-hide, "
-    + "gateway-locks, data and backup; gh's hosts.yml login and ~/.npmrc (GitHub and registry tokens arrive in the lane environment at launch); "
+    + "gateway-locks, data and backup; ~/.npmrc (in GitHub App mode no GitHub token is in the lane environment: git push gets a short-lived token from the git credential helper and PRs go through `dori pr create|status`; other registry tokens arrive in the lane environment at launch); "
     + "the rest of ~/.ssh and ~/.config; credential stores (cloud, kube, gpg, keyrings, docker, git and registry logins, "
     + "browser and chat app profiles, shell history); docker sockets; herdr-core's (hc) control sockets and state dir; "
     + "and every path or glob in the root's lane-sandbox-hide. On Linux the hides apply after the cwd and grants. "
@@ -126,7 +133,7 @@ const grantLine = (grants: readonly string[]): string =>
   `- Path grants: ${grants.join(", ")} (its runner's runner-config.json grants table names the paths). Those paths are writable or readable inside the sandbox as the table says; the hide list still wins, and nothing else outside the lane sandbox opens.`;
 
 /** The kinds of a `dori report` footer and where each goes. */
-const REPORT_KINDS_TEXT = "milestone = what landed, standing vs Done, scope change; progress = 1-2 lines (updates the thread status; send the first one as soon as you have read your task and set the goal); question (with --option choices, see the owner-decision rule above), request (owner input, see the owner-input rule above) and blocked wake the lead.";
+const REPORT_KINDS_TEXT = "milestone = what landed, standing vs Done, scope change; progress = 1-2 lines (updates the thread status; send the first one as soon as you have read your task and set the goal); request (owner input, see the owner-input rule above) and blocked wake the lead. blocked is also how you ask the lead a question or for guidance: it reaches only the lead (never an owner card), and the lead answers with a [LEAD] message.";
 
 /** What a lane's runner reports about driving a browser: `here` (undefined: never reported) and the machines that can. */
 export type BrowserSupport = { readonly here?: boolean; readonly machines: readonly string[] };
@@ -164,7 +171,7 @@ const conversationFooter = (lane: Lane, ownerLanguage: string | undefined, laneR
     ...(lane.grants?.length ? [grantLine(lane.grants)] : []),
     ...(lane.fileRun?.requiredReport ? ["- This lane declares deliverable: report. Write at least one regular report file in DORI_LANE_OUT before claiming done."] : []),
     ...(lane.machine ? [`- Runs on machine ${lane.machine} under its runner.`] : []),
-    `- Report with: ${cli} report ${lane.key} <milestone|progress|question|request|blocked> --text "<what, with links>" (never type into a pane). Answer an owner message assigned to you only with: ${cli} report ${lane.key} reply --to <id> --token <token> --text "<answer>"; hand it over with: ${cli} report ${lane.key} blocked --to <id> --token <token> --text "<why>".`,
+    `- Report with: ${cli} report ${lane.key} <milestone|progress|request|blocked> --text "<what, with links>" (never type into a pane). Answer an owner message assigned to you only with: ${cli} report ${lane.key} reply --to <id> --token <token> --text "<answer>"; hand it over with: ${cli} report ${lane.key} blocked --to <id> --token <token> --text "<why>".`,
     ...(lane.webManual ? [] : [`- When done: ${cli} report ${lane.key} done --text "<one line>" --evidence "<PR link and head SHA, closed issue, version>".`]),
     ...(lane.webManual ? [WEB_MANUAL_DONE] : claimNotes(lane)),
     ...(languageInstruction(ownerLanguage) ? [`- ${languageInstruction(ownerLanguage)}`] : []),
@@ -198,11 +205,11 @@ export const footer = (lane: Lane, ownerLanguage?: string, laneRules?: readonly 
   ...(lane.fileRun?.requiredReport ? ["- This lane declares deliverable: report. Write at least one regular report file in DORI_LANE_OUT before claiming done."] : []),
   ...(lane.machine
     ? [
-      `- Runs on machine ${lane.machine} under its runner. Report only with: ${RUNNER_LANE_CLI} report ${lane.key} <milestone|progress|question|request|blocked> --text "<what, with links>" (never type into a pane). ${REPORT_KINDS_TEXT} That CLI takes only report, claim-done, report ack, lane status, heavy, secret names|env|exec|run (run alias host) and toodo get|search|guidelines, and only for this lane's key. A runner still on the legacy ~/.dori root uses ~/.dori/runner/bin/dori.`,
+      `- Runs on machine ${lane.machine} under its runner. Report only with: ${RUNNER_LANE_CLI} report ${lane.key} <milestone|progress|request|blocked> --text "<what, with links>" (never type into a pane). ${REPORT_KINDS_TEXT} That CLI takes only report, claim-done, report ack, lane status, heavy, secret names|env|exec|run (run alias host) and toodo get|search|guidelines, and only for this lane's key. A runner still on the legacy ~/.dori root uses ~/.dori/runner/bin/dori.`,
       ...(lane.webManual ? [] : [`- When done: ${RUNNER_LANE_CLI} report ${lane.key} done --text "<one line>" --evidence "<PR link and head SHA, closed issue, version>".`]),
     ]
     : [
-      `- Report only with: dori report ${lane.key} <milestone|progress|question|request|blocked> --text "<what, with links>" (never type into a pane). ${REPORT_KINDS_TEXT}`,
+      `- Report only with: dori report ${lane.key} <milestone|progress|request|blocked> --text "<what, with links>" (never type into a pane). ${REPORT_KINDS_TEXT}`,
       ...(lane.webManual ? [] : [`- When done: dori report ${lane.key} done --text "<one line>" --evidence "<PR link and head SHA, closed issue, version>".`]),
     ]),
   "",

@@ -240,12 +240,31 @@ function appleName(user: string | null): string | null {
   }
 }
 
+/** What Cloudflare reported about the request that created an account; a field it did not report is null. */
+type Origin = { readonly country: string | null; readonly asn: number | null; readonly asOrg: string | null };
+
+/**
+ * Reads the request's Cloudflare origin, keeping only values of the expected shape; `request.cf` is absent outside
+ * Workers.
+ */
+function originOf(request: Request): Origin {
+  const cf: unknown = request.cf;
+  const field = (name: string): unknown => isObject(cf) ? cf[name] : undefined;
+  const country = field("country");
+  const asn = field("asn");
+  return {
+    country: typeof country === "string" && /^[A-Z0-9]{2}$/.test(country) ? country : null,
+    asn: typeof asn === "number" && Number.isSafeInteger(asn) && asn >= 0 ? asn : null,
+    asOrg: text(field("asOrganization"), 200),
+  };
+}
+
 /**
  * The account the provider account signs in. An identity is found only by its provider and subject, never by email,
  * so a provider account cannot take over an account another provider signs in to; a new identity makes a new
  * account unless a signed-in account asked to connect it.
  */
-async function resolve(store: Store, state: StateRow, claims: Claims): Promise<number> {
+async function resolve(store: Store, state: StateRow, claims: Claims, origin: Origin): Promise<number> {
   const { subject, email, name, refreshToken } = claims;
   const known = await store.sql("SELECT user_id FROM identities WHERE provider = ? AND subject = ?", state.provider, subject)
     .first<{ readonly user_id: number }>();
@@ -264,7 +283,8 @@ async function resolve(store: Store, state: StateRow, claims: Claims): Promise<n
     return state.user_id;
   }
   const [created] = await store.db.batch<{ readonly id: number }>([
-    store.sql("INSERT INTO users DEFAULT VALUES RETURNING id"),
+    store.sql(`INSERT INTO users (created_at, signup_country, signup_asn, signup_as_org) VALUES (?, ?, ?, ?) RETURNING id`,
+      store.now(), origin.country, origin.asn, origin.asOrg),
     store.sql(`INSERT INTO identities (provider, subject, user_id, email, name, refresh_token)
       SELECT ?, ?, last_insert_rowid(), ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM identities WHERE provider = ? AND subject = ?)`,
     state.provider, subject, email, name, refreshToken, state.provider, subject),
@@ -318,7 +338,7 @@ export async function finish(handles: Handles, request: Request, config: OAuthCo
     const claims = await exchange(config, row, code, send, store.now());
     const userId = await resolve(store, row, provider === "apple" && !claims.name
       ? { ...claims, name: appleName(input.get("user")) }
-      : claims);
+      : claims, originOf(request));
     const cookies = [clearState()];
     let next = `${config.SERVICE_ORIGIN}${row.code ? `/connect/?code=${row.code}` : "/account/"}`;
     if (row.user_id === null) {

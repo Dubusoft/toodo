@@ -1,12 +1,14 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { autopilotLaneKey, DEFAULT_AUTOPILOT, ledgerRows, type ToodoTask } from "../src/autopilot.ts";
+import { autopilotLaneKey, DEFAULT_AUTOPILOT, ledgerRows, ledgerState, type ToodoTask } from "../src/autopilot.ts";
 import {
-  type ExecutorDeps, type ExecutorResult, LAUNCH_READBACK_GRACE_MS, reconcileExecutions, runExecutor, SANDBOX_RETRY_DELAY_MS, SANDBOX_START_ATTEMPTS,
+  type ExecutorDeps, type ExecutorResult, LAUNCH_READBACK_GRACE_MS, liveExecutorDeps, reconcileExecutions, runExecutor, SANDBOX_RETRY_DELAY_MS, SANDBOX_START_ATTEMPTS,
 } from "../src/autopilot-executor.ts";
+import { holdAutopilot } from "../src/autopilot-cli.ts";
 import { REPO_MISMATCH_FIX } from "../src/autopilot-plan.ts";
 import { AutopilotTick } from "../src/autopilot-tick.ts";
 import { type LaunchInput, launchBrief, SandboxRefusal } from "../src/launch.ts";
@@ -16,7 +18,8 @@ import type { Lane } from "../src/registry.ts";
 import { type RepoFacts, repoBase } from "../src/repo-facts.ts";
 import { dequeueLaunch, enqueueLaunch, launchQueue } from "../src/routing.ts";
 import { ToodoClient, type ToodoFetch, type ToodoGuideline, type ToodoTaskRecord, ToodoUnreadable } from "../src/toodo-client.ts";
-import { storePath } from "./fakes.ts";
+import { HUB_FILE } from "../src/runner/hub.ts";
+import { depsFor, fakeClock, newWorld, storePath, taskInput } from "./fakes.ts";
 
 const T0 = Date.parse("2026-01-01T12:00:00.000Z");
 const KEY = "ap-12-1";
@@ -437,6 +440,14 @@ test("pause stops new executions and prevents a held launch from draining", asyn
   expect(launchQueue(dir)[0]?.key).toBe(KEY);
 });
 
+test("a hold stops new executions like a pause, and starts nothing", async () => {
+  const h = harness();
+  holdAutopilot(dir, "runner upgrade", T0 + 60_000, T0);
+  expect((await runExecutor(h.fresh(), [12]))[0]?.kind).toBe("paused");
+  expect(store.list()).toEqual([]);
+  expect(h.calls).toEqual({ start: 0, admit: 0, launch: 0, blocker: 0, pause: 0, notify: 0, reserve: 0 });
+});
+
 test("a pause that lands while the launch is placed stops before admission, and the same key launches after resume", async () => {
   const h = harness();
   const deps = h.fresh();
@@ -481,6 +492,42 @@ test("a dependency re-read refuses an open prerequisite", async () => {
   expect(h.calls.start).toBe(0);
 });
 
+test("a prerequisite added while the worktree is made stops before admission and releases the attempt", async () => {
+  const h = harness();
+  const deps = h.fresh();
+  // The lead adds an unfinished prerequisite right after the start; toodo-server pauses the task back to planned.
+  const adding: ExecutorDeps = {
+    ...deps,
+    makeWorktree: async (...args) => {
+      h.task({ status: "planned", dependsOn: [3] });
+      h.dependencies([task({ id: 3, status: "in_progress" })]);
+      return deps.makeWorktree(...args);
+    },
+  };
+  expect((await runExecutor(adding, [12]))[0]).toMatchObject({ kind: "review", reasons: ["prerequisite-open:3"] });
+  expect([h.calls.start, h.calls.admit, h.calls.launch]).toEqual([1, 0, 0]);
+  expect(ledgerState(ledgerRows(store), 12, new Set())).toMatchObject({ attempts: 0, last: 1 });
+  expect((await runExecutor(h.fresh(), [12]))[0]).toMatchObject({ kind: "review", reasons: ["prerequisite-open:3"] });
+  expect(h.calls.admit).toBe(0);
+  // The prerequisite is done: the same task (as Toodo shows it now) launches as attempt 2 with no re-arm.
+  const again = harness(task({ dependsOn: [3], refs: [...task().refs, `lane:${KEY}`] }), 2);
+  again.dependencies([task({ id: 3, status: "done", resolution: "merged" })]);
+  expect(await runExecutor(again.fresh(), [12])).toEqual([{ taskId: 12, laneKey: autopilotLaneKey(12, 2), kind: "launched" }]);
+  expect([again.calls.admit, again.calls.launch]).toEqual([1, 1]);
+});
+
+test("a contract change during worktree creation stops before admission and keeps the attempt", async () => {
+  const h = harness();
+  const deps = h.fresh();
+  const changing: ExecutorDeps = {
+    ...deps,
+    makeWorktree: async (...args) => { h.task({ description: "A different feature" }); return deps.makeWorktree(...args); },
+  };
+  expect((await runExecutor(changing, [12]))[0]).toMatchObject({ kind: "review", reasons: ["contract-changed"] });
+  expect([h.calls.admit, h.calls.pause]).toEqual([0, 1]);
+  expect(ledgerState(ledgerRows(store), 12, new Set()).attempts).toBe(1);
+});
+
 /**
  * The harness's Toodo served over the real client's RPC: every request is counted, and `fail(n, status)` answers the
  * n-th one (1-based) with that status once.
@@ -509,10 +556,10 @@ const overRpc = (h: ReturnType<typeof harness>) => {
   return { deps, sent, fail: (n: number, status: number) => { failures.set(n, status); } };
 };
 
-// One launch reads the contract (get_task, list_tasks for prerequisites, list_guidelines, get_workspace) three times:
-// once to plan it and again before start-task and the launch. The reservation reads list_tasks twice and
-// start-task reads get_task back before and after its write. All of it runs under the launch lock.
-const LAUNCH_READS_MAX = 3 * 4 + 2 + 2;
+// One launch reads the contract (get_task, list_tasks for prerequisites, list_guidelines, get_workspace) four times:
+// once to plan it and again before start-task, before placement and before admission. The reservation reads
+// list_tasks twice and start-task reads get_task back before and after its write. All of it runs under the launch lock.
+const LAUNCH_READS_MAX = 4 * 4 + 2 + 2;
 
 test("one launch reads Toodo at most LAUNCH_READS_MAX times", async () => {
   const h = harness(task({ dependsOn: [3] }));
@@ -520,7 +567,7 @@ test("one launch reads Toodo at most LAUNCH_READS_MAX times", async () => {
   const rpc = overRpc(h);
   expect(await runExecutor(rpc.deps(), [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
   expect(rpc.sent.length).toBeLessThanOrEqual(LAUNCH_READS_MAX);
-  expect(rpc.sent.filter((c) => c === "list_guidelines")).toHaveLength(3);
+  expect(rpc.sent.filter((c) => c === "list_guidelines")).toHaveLength(4);
 });
 
 test("one 5xx from Toodo under the launch lock is read again and the launch goes on", async () => {
@@ -876,4 +923,26 @@ test("a failed execution the owner paused stays done; once a wait set after the 
   const again = harness(task({ pausedAt, waitSetAt: pausedAt }), 2);
   expect(await runExecutor(again.fresh(), [12])).toEqual([{ taskId: 12, laneKey: "ap-12-2", kind: "launched" }]);
   expect(ledgerRows(store).filter((op) => op.action === "autopilot-launch").map((op) => [op.target, op.state])).toEqual([["1", "failed"], ["2", "verified"]]);
+});
+
+test("the live launch read-back takes the runner's lane.started over a later failed lane.start answer when the lane holds its pane", async () => {
+  // The journal of a runner restarted mid-start: its lane.started landed, then it answered the start failed.
+  const hub = new Database(join(dir, HUB_FILE), { create: true });
+  hub.run("CREATE TABLE runner_events (position INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, line TEXT NOT NULL, at INTEGER NOT NULL)");
+  const journal = (seq: number, type: string, body: unknown) =>
+    hub.query("INSERT INTO runner_events (id, line, at) VALUES (?, ?, ?)").run(`e${seq}`, `RUNNER_EVENT runner=local seq=${seq} type=${type} ${JSON.stringify(body)}`, T0);
+  journal(1, "lane.started", { key: KEY, pane: "hc:t45", tab: "hc:t45", session: "s1" });
+  journal(2, "cmd.result", { cmdId: `lane-start:${KEY}:${T0}`, state: "failed", detail: "lane.start interrupted lane.start; observed absent" });
+  hub.close();
+  const flow = depsFor(newWorld(), fakeClock(T0), dir);
+  const observe = liveExecutorDeps(flow, store, () => {}, () => {}).observeLaunch;
+  const input = taskInput({ key: KEY, done: "closed owner/repo#12" });
+  const register = (lane: Partial<Lane>) => flow.registry.update(KEY, () => ({ key: KEY, title: "t", thread: "none", brief: "/b.md", done: input.done, openedAt: "x", runner: "local", ...lane }));
+  await register({ pane: "hc:t45" });
+  expect(await observe(input)).toBe("done");
+  // A reservation still waiting for its runner is not yet the launch's: the failed answer cannot be read either way.
+  await register({ pane: "hc:t45", status: "paused", launchReservation: "tok" });
+  expect(await observe(input)).toBe("unknown");
+  await register({});
+  expect(await observe(input)).toBe("not-done");
 });

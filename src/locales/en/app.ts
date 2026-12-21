@@ -27,7 +27,6 @@ export const app = {
     button: (name: string) => `Account: ${name}`,
     fallbackName: "Account",
     thisBrowser: (label: string) => `This browser: ${label}`,
-    language: "Language",
     usage: "Usage",
     signOut: "Log out",
     signOutTitle: "Log out of this browser?",
@@ -76,6 +75,12 @@ export const app = {
       "@astryx.commandPalette.footer.navigate": "Navigate",
       "@astryx.commandPalette.footer.select": "Select",
       "@astryx.commandPalette.footer.close": "Close",
+      "@astryx.commandPalette.list.label": "Commands",
+      "@astryx.commandPalette.loading": "Loading",
+      "@astryx.kbd.key.up": "Up arrow",
+      "@astryx.kbd.key.down": "Down arrow",
+      "@astryx.kbd.key.enter": "Enter",
+      "@astryx.kbd.key.escape": "Escape",
     },
   },
   shortcuts: {
@@ -113,7 +118,7 @@ export const app = {
     empty: "Nothing to preview",
     hint: "Markdown supported",
   },
-  /** The Agents page, shown while Dori is connected: who is working on what, beside the lane picked from them. */
+  /** The Agents page, shown while Dori is connected: who is working on what, and the lane screen of the one picked. */
   agents: {
     title: "Agents",
     checking: "Checking agents...",
@@ -124,30 +129,22 @@ export const app = {
     noReport: "No report yet",
     /** What a finished lane's card says when it has no final result report, by how the lane finished. */
     finishedLine: { closed: "Closed without a result report.", "verified-done": "Verified as done." },
+    /** What the card of a lane waiting on the owner's answer says for a progress report while no prompt is read. */
+    answerLine: "Waiting for your answer.",
     emptyTitle: "No agent is working right now.",
     emptyHint: "Give Dori work in the chat; its agents show here while they work on it.",
     giveWork: "Give Dori work in chat",
     viewTimeline: "View timeline",
     recentlyFinished: "Recently finished",
     noRecent: "No recently finished lanes.",
-    /** What the room beside the list says while no lane is listed to show there. */
-    noLane: "No lane to show.",
-    noLaneHint: "The lane you pick in the list shows here, live while it works.",
-    /** The phone header's button that opens what waits on an answer: tasks' reports and decisions, and threads. */
+    /** The phone header's button that opens what waits on an answer: decisions and requests. */
     needsAnswerButton: (count: number) => `Needs answer: ${count}`,
-  },
-  /** An open lane beside the Agents page's list: its live terminal beside the lane's task. */
-  work: {
-    hideDetails: "Hide task details",
-    showDetails: "Show task details",
-    noTask: "This lane works on no task.",
   },
   attention: {
     title: "Needs attention",
     waiting: "Waiting on your decision",
     openChat: "Open its chat",
-    /** A decision of a task opens in the task's details, on its reports and decisions. */
-    openReports: "Open its reports & decisions",
+    openWork: "Open work",
     stickyNotes: "Sticky notes Dori asks about",
     answerOnBoard: "Answer on the sticky notes board",
     tasks: "Tasks needing attention",
@@ -228,7 +225,7 @@ export const app = {
     pushNeedsDevice:
       "This browser is signed in without a device of its own, so it cannot receive notifications. Sign in again to register it as a device.",
     sourceCheckout: (version: string) =>
-      `Toodo ${version} runs from a source checkout, which toodo update updates from git; no release is built from it to compare it with`,
+      `Toodo ${version} runs from a source checkout, which toodo update updates from git; no release is built from it to compare it with.`,
   },
   workspace: {
     add: "Add workspace",
@@ -336,6 +333,8 @@ export const app = {
     local: "Local",
     server: "Server",
     states: { connected: "Connected", stale: "Slow to answer", offline: "Offline", lost: "Lost", revoked: "Revoked" },
+    /** The names of the operating systems a runner reports (Node's `process.platform`); another shows as reported. */
+    os: { darwin: "macOS", linux: "Linux", win32: "Windows" },
     load: (load: string) => `load ${load}`,
     memoryFree: (percent: number) => `${percent}% memory free`,
     diskFree: (gb: string) => `${gb} GB disk free`,

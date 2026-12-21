@@ -5,6 +5,7 @@ import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { Bot, Laptop, Monitor, Pencil, Plus, Server, Trash2 } from "lucide-react";
+import { breakAtHyphens } from "@/components/break-at-hyphens";
 import { Button, IconButton } from "@/components/button";
 import { DecisionFlag, decisionFill } from "@/components/chat/place-list";
 import { Collapse, CollapseChevron } from "@/components/collapse";
@@ -159,7 +160,8 @@ function MachineFacts({ machine }: { machine: SupervisorMachine | null }) {
     ...(!sample
       ? [t.noSample]
       : [
-          sample.os,
+          // Its operating system by name, or as the runner reported it when this app does not know it.
+          textOf(t.os, sample.os) ?? sample.os,
           sample.load1 === undefined ? undefined : t.load(sample.load1.toFixed(1)),
           sample.memFreePct === undefined ? undefined : t.memoryFree(sample.memFreePct),
           sample.diskFreeGb === undefined ? undefined : t.diskFree(sample.diskFreeGb.toFixed(0)),
@@ -209,18 +211,43 @@ export const laneLine = (lane: Pick<SupervisorLane, "progress" | "report">, t: L
 };
 
 /**
+ * The line an open lane shows in the app's language `m`: its latest report's line (`laneLine`), except for a lane that
+ * does not simply work while that report is a plain progress report, whose line says it is working and so contradicts
+ * its chip. That lane (`answer`: it waits on the owner's answer; or paused, objected to as not done, or claimed as
+ * done) shows the prompt it waits on, else that it waits on the owner's answer; the line Dori writes for a paused or
+ * claimed lane; and what the chip of any other lane means. The sidebar and the Agents card share it, so a lane reads
+ * the same in both.
+ */
+export const openLaneLine = (lane: SupervisorLane, answer: boolean, m: Messages): string | null => {
+  const status = laneStatus(lane);
+  if (lane.report?.kind !== "progress" || (!answer && status === "working")) {
+    return laneLine(lane, m.app.machines.laneReport);
+  }
+  if (answer) return lane.question?.text ?? m.app.agents.answerLine;
+  if (status === "paused") return m.app.machines.laneReport.stages.paused;
+  if (status === "done-claimed") return m.app.machines.laneReport.stages.claimed;
+  return m.app.machines.laneStatusHint[status];
+};
+
+/**
  * The line a working lane shows for the newest item of its conversation (`SupervisorLane.activity`), in the app's
  * language `m`, with the labels the chat gives the agent's activity: the item's own words as its runner kept them,
- * never translated, alone for a reply and after its kind's label for a tool call or thinking (`Reading files · ...`);
- * without words, the label with the to-do step the lane marked under way, as the chat's typing line shows it, or the
- * label alone. A kind this app does not know reads as working.
+ * never translated, alone for a reply or command run and after its kind's label for a tool call or thinking
+ * (`Reading files · ...`); without words, the label with the to-do step the lane marked under way, as the chat's typing
+ * line shows it, or the label alone. A kind this app does not know reads as working. The chat's typing line
+ * (`TypingMessage`) uses it too, for the lead's `ChatActivity`, whose `step` is null when it has none.
  */
-export const activityLine = (activity: SupervisorLaneActivity, m: Messages): string => {
+export const activityLine = (
+  activity: Omit<SupervisorLaneActivity, "step" | "at"> & { readonly step?: string | null; readonly at?: number },
+  m: Messages,
+): string => {
   const label = textOf(m.chat.activity, activity.doing) ?? m.chat.activity.working;
   if (activity.text !== undefined) {
-    return activity.doing === "writing" ? activity.text : m.chat.activityStep(label, activity.text);
+    return activity.doing === "writing" || activity.doing === "running"
+      ? activity.text
+      : m.chat.activityStep(label, activity.text);
   }
-  return activity.step === undefined ? label : m.chat.activityStep(label, activity.step);
+  return activity.step == null ? label : m.chat.activityStep(label, activity.step);
 };
 
 /**
@@ -229,7 +256,8 @@ export const activityLine = (activity: SupervisorLaneActivity, m: Messages): str
  * report's line, so it is the one thing in the list that moves while every other lane stays still. A lane that waits
  * on the owner's answer shows, in place of either, the chat's mark of a decision waiting on the owner, and its name as
  * strongly as a working lane; it keeps its report's line, as does a lane that reported a block, since that line says
- * so. Its tooltip shows the whole task title and the line.
+ * so. Its tooltip shows the whole task title and the line. A lane that waits on the answer, is paused, objected to as
+ * not done, or claimed as done shows the same line as its Agents card (`openLaneLine`), not that it is working.
  */
 function LaneItem({ lane, taskTitle, viewed, needsAnswer, onShowLane }: {
   lane: SupervisorLane;
@@ -244,10 +272,10 @@ function LaneItem({ lane, taskTitle, viewed, needsAnswer, onShowLane }: {
   const working = laneStatus(lane) === "working";
   const activity = working && !needsAnswer && lane.report?.kind !== "blocked" ? lane.activity : undefined;
   // A lane is named by its task; the lane key, also in the tooltip, names one without a task.
-  const line = activity === undefined ? laneLine(lane, t.laneReport) : activityLine(activity, m);
+  const line = activity === undefined ? openLaneLine(lane, needsAnswer, m) : activityLine(activity, m);
   const hint = (
     <>
-      {taskTitle !== undefined && <span className="block break-words-keep">{`#${lane.task} ${taskTitle}`}</span>}
+      {taskTitle !== undefined && <span className="block break-words-keep">{breakAtHyphens(`#${lane.task} ${taskTitle}`)}</span>}
       <span className="block">{line === null ? lane.key : `${lane.key}: ${line}`}</span>
     </>
   );
@@ -262,7 +290,9 @@ function LaneItem({ lane, taskTitle, viewed, needsAnswer, onShowLane }: {
         aria-current={viewed ? "true" : undefined}
         className={cn(
           "flex w-full min-w-0 flex-col justify-center rounded-md px-2 py-1 text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11",
-          viewed ? "bg-sidebar-primary/10 hover:bg-sidebar-primary/15" : "hover:bg-sidebar-accent",
+          viewed
+            ? "bg-sidebar-primary/10 hover:bg-sidebar-primary/15"
+            : "hover:bg-sidebar-accent",
         )}
         onClick={() => onShowLane(lane)}
       >
@@ -426,7 +456,7 @@ function CollapseButton({ label, name, collapsed, onToggle }: { label: string; n
         {/* The icon sits 4px after the chevron on every width, as `MACHINE_LIST` needs; a phone's name sits tighter to leave it room. */}
         <CollapseChevron open={!collapsed} className="size-3.5 text-muted-foreground max-md:mr-0.5" />
         <MachineIcon label={label} />
-        <span className="min-w-0 break-words-keep text-sm font-medium md:truncate max-md:line-clamp-2">{name}</span>
+        <span className="min-w-0 break-words-keep text-sm font-medium md:truncate max-md:line-clamp-2">{breakAtHyphens(name)}</span>
       </button>
     </Tooltip>
   );
@@ -548,7 +578,7 @@ function RemoveRefusedDialog({ name, lanes, onClose }: { name: string; lanes: nu
   return (
     <Dialog isOpen onOpenChange={(isOpen) => !isOpen && onClose()}>
       <DialogHeader title={t.removeName(shortName(name))} />
-      <p className="break-words-keep py-4 text-sm">{t.removeRefused(shortName(name), lanes)}</p>
+      <p className="break-words-keep py-4 text-sm">{breakAtHyphens(t.removeRefused(shortName(name), lanes))}</p>
       <div className="flex shrink-0 justify-end border-t pt-3">
         <Button variant="secondary" label={m.common.close} onClick={onClose} />
       </div>
@@ -593,7 +623,7 @@ function RenameMachineDialog({ label, name, custom, onClose }: { label: string; 
           />
           {rename.isError && (
             <p role="alert" className="text-xs break-words text-destructive">
-              {rename.error.message}
+              {breakAtHyphens(rename.error.message)}
             </p>
           )}
         </div>
@@ -704,7 +734,14 @@ export function MachineTree({
             <li key={node.label} aria-label={t.machine(name)} data-machine={node.label} className="flex flex-col gap-1">
               <div className="group/machine relative flex min-w-0 items-center gap-1.5 pl-1 max-md:gap-1 max-md:pl-0">
                 <CollapseButton label={node.label} name={name} collapsed={folded} onToggle={toggle} />
-                {node.machine && <MachineStateIcon state={node.machine.state} label={t.states[node.machine.state]} />}
+                {/* The name toggle sits right before it, so the icon keeps its 20px box rather than a phone's 44px one. */}
+                {node.machine && (
+                  <MachineStateIcon
+                    state={node.machine.state}
+                    label={t.states[node.machine.state]}
+                    className="pointer-coarse:m-0 pointer-coarse:size-5"
+                  />
+                )}
                 {/* On a phone the row's buttons always show, so the count sits tighter to leave the name room. */}
                 <WorkingCount
                   count={workingCount([...node.workspaces.flatMap(({ lanes }) => lanes), ...node.loose])}

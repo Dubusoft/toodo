@@ -27,17 +27,13 @@ for (const [name, screen, hooks] of [
   ["a pane without a Todo item", "thinking hard\n❯ ", true],
   ["no threadReply hook", WITH_TODO, false],
 ] as const) {
-  test(`a working silent lane (${name}) gets NO-PROGRESS and rpc-only nudges, never a thread post`, async () => {
+  test(`a working silent lane (${name}) gets no nudge, no act for the lead and no thread post, however long it is silent`, async () => {
     await deps(T0).registry.write(lane);
     world.panes = [{ pane_id: "w:p7", workspace_id: "w", agent: "omo", agent_status: "working" }];
     world.screen = screen;
-    expect(await freshnessTick(deps(T0 + 9 * MIN, hooks))).toEqual([]);
-    expect((await freshnessTick(deps(T0 + 10 * MIN, hooks))).map((a) => a.kind)).toEqual(["no-progress", "nudged"]);
-    expect(await freshnessTick(deps(T0 + 11 * MIN, hooks))).toEqual([]);
-    expect((await freshnessTick(deps(T0 + 20 * MIN, hooks))).map((a) => a.kind)).toEqual(["nudged"]);
-    expect((await freshnessTick(deps(T0 + 40 * MIN, hooks))).map((a) => a.kind)).toEqual(["nudged", "no-progress"]);
+    for (const min of [9, 10, 11, 20, 40, 60, 90, 300]) expect(await freshnessTick(deps(T0 + min * MIN, hooks))).toEqual([]);
+    expect(sent(world)).toEqual([]);
     expect(posts()).toEqual([]);
-    expect(world.ops.filter((e) => e.op === "send").map((e) => (e.args as { opts?: { rpcOnly?: boolean } }).opts?.rpcOnly)).toEqual([true, true, true]);
   });
 }
 
@@ -80,7 +76,7 @@ test("a registry row with the removed progress fields still loads and does not c
   await deps(T0).registry.write({ ...lane, lastProgressPost: "old todo", lastProgressAt: T0, lastProgressError: "HTTP 503" });
   world.panes = [{ pane_id: "w:p7", workspace_id: "w", agent: "omo", agent_status: "working" }];
   world.screen = WITH_TODO;
-  expect((await freshnessTick(deps(T0 + 16 * MIN))).map((a) => a.kind)).toEqual(["no-progress", "nudged"]);
+  expect(await freshnessTick(deps(T0 + 16 * MIN))).toEqual([]);
   expect(posts()).toEqual([]);
 });
 
@@ -98,8 +94,9 @@ for (const agent_status of ["idle", "working"] as const) {
     for (const min of [10, 20, 40, 50, 120, 300]) expect(await freshnessTick(deps(T0 + min * MIN))).toEqual([]);
     decisions(decision({ state: "closed", closedAt: T0 + 300 * MIN }));
     expect(await freshnessTick(deps(T0 + 309 * MIN))).toEqual([]);
-    expect((await freshnessTick(deps(T0 + 310 * MIN))).map((a) => a.kind)).toEqual(agent_status === "idle" ? ["nudged"] : ["no-progress", "nudged"]);
-    expect(sent(world)).toHaveLength(1);
+    // Once the wait ends, an idle lane is nudged on its schedule again; a working one is left alone as ever.
+    expect((await freshnessTick(deps(T0 + 310 * MIN))).map((a) => a.kind)).toEqual(agent_status === "idle" ? ["nudged"] : []);
+    expect(sent(world)).toHaveLength(agent_status === "idle" ? 1 : 0);
   });
 }
 

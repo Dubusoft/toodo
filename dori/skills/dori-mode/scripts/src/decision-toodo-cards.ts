@@ -1,7 +1,9 @@
 import { decisionNoticeText } from "./decision-delivery.ts";
-import { answeredEventId, recordOwnerAnswer, routeDecisionClick, routeFormSubmission, routeOwnerMessage } from "./decision-inbound.ts";
+import { answeredEventId, recordOwnerAnswer, routeFormSubmission, routeOwnerMessage } from "./decision-inbound.ts";
 import { answersIn, directAnswer, type OwnerDecision, patchOne, readDecisions } from "./decision-store.ts";
-import { cut, TOODO_CHOICE_KEY, toodoCardActions, toodoWaitLine } from "./decision-toodo.ts";
+import {
+  cut, leadDecided, relaysToLane, toodoWaitLine,
+} from "./decision-toodo.ts";
 import { wallHour } from "./display-time.ts";
 import { type LaneThreadRouting, routeLaneThreadMessage } from "./lane-thread-inbound.ts";
 import {
@@ -21,18 +23,36 @@ export type ToodoDecisionDeps = {
   readonly log: (line: string) => void;
 };
 
-/** Whether `d`'s card buttons are settled: the lane acked the newest direct answer, or the decision closed (or was cancelled). */
+/** A form or legacy card settles on lane ack or close. */
 const settled = (d: OwnerDecision): boolean => d.state === "closed" || d.revisions?.at(-1)?.delivery.state === "acked";
+
+/** The longest answer toodo-server records as a card's decided note (close_chat_actions `decided_note`). */
+const DECIDED_NOTE_MAX = 4000;
+
+/**
+ * What the lead settled on a lane's own question it closed before any owner answer: the option it chose and the answer
+ * it sent the lane, for the card's lock to record. Undefined for anything else (an owner's answer, a cancel, a close on
+ * the recommendation, a request, a form, a lead decision), whose card is locked as before.
+ */
+const leadDecidedOnCard = (d: OwnerDecision): { readonly key?: string; readonly note?: string } | undefined => {
+  if (d.state !== "closed" || d.source !== "lane" || !relaysToLane(d) || d.kind === "request" || d.form) return undefined;
+  if (!leadDecided(d, { cancel: d.cancelled, proceeded: d.proceeded })) return undefined;
+  const note = d.closeText?.trim().slice(0, DECIDED_NOTE_MAX);
+  const decided = { ...(d.choice !== undefined ? { key: `${d.id}:${d.choice}` } : {}), ...(note ? { note } : {}) };
+  return Object.keys(decided).length ? decided : undefined;
+};
 
 /**
  * Locks the buttons of each settled card once (close_chat_actions), so the owner can no longer change the choice and
- * the app shows it as applied; a failure is retried next round.
+ * the app shows it as applied; a failure is retried next round. A lane's own question the lead settled itself also
+ * records the lead's choice and answer on the card (leadDecidedOnCard), on a server that takes them.
  */
 const lockSettledCards = async (deps: ToodoDecisionDeps, chat: ToodoChat): Promise<void> => {
   for (const d of readDecisions(deps.stateDir).decisions) {
-    if (!d.toodo || d.toodo.actionsClosed || !settled(d) || (!d.form && !toodoCardActions(d).length)) continue;
+    if (!d.toodo || d.toodo.actionsClosed || !settled(d) || (!d.form && !d.options.length)) continue;
     try {
-      await chat.closeActions(d.toodo.message);
+      const decided = leadDecidedOnCard(d);
+      await chat.closeActions(d.toodo.message, decided && (await chat.capabilities()).decided ? decided : undefined);
       patchOne(deps.stateDir, d.id, (x) => (x.toodo ? { ...x, toodo: { ...x.toodo, actionsClosed: true } } : x));
       deps.log(`TOODO_DECISION_LOCKED ${d.id} ${d.toodo.place} ${d.toodo.message}`);
     } catch (e) { deps.log(`TOODO_DECISION_LOCK_FAILED ${d.id} ${d.toodo.place} ${d.toodo.message}: ${toodoErrorText(e)}; retried next round`); }
@@ -144,9 +164,6 @@ export const remindOwnerDecisions = async (deps: OwnerRemindDeps): Promise<void>
   }
 };
 
-/** The owner "message" a card button press is recorded under: one per choice message, using its chat message id. */
-const clickOf = (m: Pick<ToodoChatMessage, "id">): string => `toodo-${m.id}`;
-
 /** Whether the owner message `message` of `place` is already recorded on a decision (a revision or an answer). */
 const recorded = (stateDir: string, place: string, message: string): boolean =>
   readDecisions(stateDir).decisions.some((d) => d.revisions?.some((r) => r.channel === place && r.message === message)
@@ -172,16 +189,8 @@ export const routeToodoOwnerMessage = async (routing: LaneThreadRouting, chat: (
     if (notice) await chat().reply(m.place, notice, [m.id]);
     return result.side;
   }
-  if (m.choiceOf) {
-    const pick = TOODO_CHOICE_KEY.exec(m.choiceOf.key);
-    if (!pick) return "lead";
-    const interaction = clickOf(m);
-    if (recorded(routing.stateDir, place, `click:${interaction}`)) return "direct";
-    const reply = await routeDecisionClick(routing, { decision: pick[1] ?? "", choice: Number(pick[2]), channel: place, interaction });
-    const line = reply ?? directNotice(routing.stateDir, place, `click:${interaction}`);
-    if (line) await chat().reply(m.place, line, [m.id]);
-    return "direct";
-  }
+  // Never interpret an unrelated action's label as a typed answer.
+  if (m.choiceOf) return "lead";
   // A durable assignment wins over a decision opened after the original inbox pass.
   if (routing.questions && m.place.kind === "thread" && new OwnerQuestions(routing.store()).get(routing.questions.server, m.id))
     return routeLaneThreadMessage(routing, chat, m);
@@ -199,6 +208,7 @@ export const routeToodoOwnerMessage = async (routing: LaneThreadRouting, chat: (
         return routeLaneThreadMessage(routing, chat, m);
       }
       if (answer?.first) await routing.emit(answeredEventId(answer.decision.id), answeredLine(answer.decision));
+      if (answer?.added) await routing.leadQuestions?.answer(answer.decision, m.body);
     } catch (e) {
       routing.log(`DECISION_ERROR cannot record the owner's answer in ${place} (${toodoErrorText(e)})`);
     }

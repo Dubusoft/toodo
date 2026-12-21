@@ -36,9 +36,9 @@ export function JobConfirm({ label, pending, error, onRun, onBack, t, children }
       onKeyDown={escapeCloses(onBack, pending)}
     >
       <p>{children}</p>
-      <div className="flex gap-1">
-        <Button changesData size="sm" variant="primary" label={t.run} isDisabled={pending} onClick={onRun} />
-        <Button size="sm" variant="ghost" label={t.back} autoFocus onClick={onBack} />
+      <div className="flex gap-2">
+        <Button changesData size="sm" variant="primary" label={t.run} className="pointer-coarse:min-h-11" isDisabled={pending} onClick={onRun} />
+        <Button size="sm" variant="ghost" label={t.back} className="pointer-coarse:min-h-11" autoFocus onClick={onBack} />
       </div>
       {error && <p role="alert" className="break-words text-destructive">{error.message}</p>}
     </div>

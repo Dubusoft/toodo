@@ -59,8 +59,9 @@ export const ackOwnerMessages = async (
  *                                                        Refused with SEND_STALE (exit 3) while REF holds owner
  *                                                        messages the lead has not seen; --force skips that check.
  *                                                        With --handles, warns SEND_TOODO_UNREAD (stderr, still
- *                                                        posted) when the lead session read no Toodo task since
- *                                                        those messages arrived. A text that claims work landed or
+ *                                                        posted) when a reply naming a task (#N) went out and the
+ *                                                        lead session read no Toodo task since those messages
+ *                                                        arrived. A text that claims work landed or
  *                                                        was resolved without a task number or PR, or that holds a
  *                                                        banned term (config ownerBannedTerms) or puts off an approved
  *                                                        decision, is refused (SEND_REFUSED); a Korean sentence in
@@ -159,7 +160,7 @@ export const toodoChatMain = async (
         }
       }
       // The lead's own session file (inherited from omo) tells whether it read Toodo since the handled messages arrived.
-      const unread = sendToodoUnread(flow.config.stateDir, toodoRef(place), answered, process.env.PI_SESSION_FILE);
+      const unread = sendToodoUnread(flow.config.stateDir, toodoRef(place), answered, text, process.env.PI_SESSION_FILE);
       const attachments: number[] = [];
       for (const f of read) attachments.push((await chat.upload(f)).id);
       if (files.length && !answered.length && place.kind === "thread") {

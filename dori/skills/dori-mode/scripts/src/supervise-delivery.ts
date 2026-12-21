@@ -28,6 +28,8 @@ export class Delivery {
   private flushing?: Promise<void>;
   private readonly push: PushDelivery;
 
+  get leadQuestions() { return this.push.questions; }
+
   constructor(private readonly core: JournalCore, private readonly outbox: AnnouncementOutbox, private readonly lead: LeadLifecycle, private readonly outcomes: OutcomeTracking,
     private readonly promises: LaunchPromiseTracking) {
     this.push = new PushDelivery(core, lead, outcomes);
