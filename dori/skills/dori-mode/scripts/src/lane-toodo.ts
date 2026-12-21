@@ -5,7 +5,7 @@ import { depSatisfied } from "./autopilot.ts";
 import { fileSecretKind } from "./redact.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { isRecord } from "./guards.ts";
-import { LANE_SUMMARY_NAME, laneOutputDir } from "./lane-files.ts";
+import { installedLaneFile, installedLaneFiles, LANE_SUMMARY_NAME, laneOutputDir } from "./lane-files.ts";
 import { interviewRestNotes } from "./runner/decision-doc.ts";
 import { TOODO_FILES_MAX, toodoChat, toodoErrorText, toodoRef } from "./messenger/toodo-chat.ts";
 import { type ClaimedPull, claimVersion, type Lane, type LaneStatus, statusOf } from "./registry.ts";
@@ -363,10 +363,12 @@ const REPORT_FILES = new Set(["report.md", "not-adopted.md"]);
 const outputFiles = (stateDir: string, key: string, keep: (path: string, contentType: string) => boolean): ToodoFile[] => {
   const dir = laneOutputDir(stateDir, key);
   if (!existsSync(dir)) return [];
-  return readdirSync(dir, { recursive: true, encoding: "utf8" }).sort()
-    .filter((path) => !path.split(/[\\/]/).some((part) => part.startsWith(".")) && keep(path, Bun.file(join(dir, path)).type)
-      && statSync(join(dir, path)).isFile())
-    .map((path) => ({ name: basename(path), data: new Uint8Array(readFileSync(join(dir, path))), contentType: Bun.file(join(dir, path)).type }));
+  const outputs = installedLaneFiles(dir, key) ?? readdirSync(dir, { recursive: true, encoding: "utf8" }).sort()
+    .map((path) => ({ path, installed: path }));
+  return outputs
+    .filter(({ path, installed }) => !path.split(/[\\/]/).some((part) => part.startsWith(".")) && keep(path, Bun.file(join(dir, installed)).type)
+      && statSync(join(dir, installed)).isFile())
+    .map(({ path, installed }) => ({ name: basename(path), data: new Uint8Array(readFileSync(join(dir, installed))), contentType: Bun.file(join(dir, installed)).type }));
 };
 
 /**
@@ -395,8 +397,8 @@ export const laneSummary = (stateDir: string, key: string, language: string | un
 
 /** The text of lane `key`'s summary.md, or undefined when it is missing (silently) or cannot be read (logged as `skipped`). */
 const readLaneSummaryText = (stateDir: string, key: string, skipped: string): string | undefined => {
-  const file = join(laneOutputDir(stateDir, key), LANE_SUMMARY_NAME);
   try {
+    const file = installedLaneFile(laneOutputDir(stateDir, key), key, LANE_SUMMARY_NAME);
     if (!existsSync(file)) return undefined;
     return readFileSync(file, "utf8");
   } catch (e) {

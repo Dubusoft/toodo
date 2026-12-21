@@ -1,4 +1,6 @@
+import { join } from "node:path";
 import type { WorktreeFact } from "./branch-cleanup.ts";
+import { installedLaneFile, laneOutputDir, LANE_REPORT_NAME } from "./lane-files.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { openOperations, operationId, type OperationState, type OperationStore, perform, type ReadBack } from "./operations.ts";
 import { type Lane, laneCheckout } from "./registry.ts";
@@ -38,7 +40,13 @@ export const probeWorktree = async (deps: FlowDeps, lane: Lane, path: string): P
  * the runner cannot answer.
  */
 export const readLane = async (deps: FlowDeps, lane: Lane, want: { readonly done?: boolean } = {}): Promise<LaneRead> => {
-  const done = want.done ? { done: lane.done, doneCwd: deps.config.leadCwd } : {};
+  // Generated file signals predate collection, so their final collision-free name is only known now.
+  const root = laneOutputDir(deps.config.stateDir, lane.key);
+  const name = lane.review ? "review-result.json" : LANE_REPORT_NAME;
+  const plain = join(root, name);
+  const signal = want.done && (lane.done === `file ${plain}` || lane.done === `file ${JSON.stringify(plain)}`)
+    ? `file ${JSON.stringify(installedLaneFile(root, lane.key, name))}` : lane.done;
+  const done = want.done ? { done: signal, doneCwd: deps.config.leadCwd } : {};
   if (lane.machine) {
     const checks = want.done ? (await deps.ops.inspect(lane, done)).done?.checks : undefined;
     return { worktrees: [], ...(checks ? { checks } : {}), cwdGone: false, root: deps.config.leadCwd };

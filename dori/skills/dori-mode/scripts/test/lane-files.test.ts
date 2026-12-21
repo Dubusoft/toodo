@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import { existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { prepareLeadLaneBrief } from "../src/launch.ts";
+import { laneNotAdoptedFile, laneReportFile } from "../src/lane-files.ts";
+import { laneFollowUps, laneOutputFiles, laneTaskFiles } from "../src/lane-toodo.ts";
 import { checkLaneReportText, installLaneReports, LEAD_ATTACHMENT_ROOTS, missingLaneFiles, prepareLaneAttachment, prepareLaneBrief, protectLaneCollectionDirectory, scanBriefPaths, validateLaneOutput, verifyLaneFileReceipt, writeLaneAttachmentPin } from "../src/lane-files.ts";
 import { checkLaneFilesBody, FILE_LIMITS, LaneFileError, treeDigest, validateLaneTree } from "../src/lane-file-contract.ts";
 import { rewriteBrief, validateBriefFiles } from "../src/runner/lane-files.ts";
@@ -285,7 +287,7 @@ test("research destination derives from both custom and default state roots", ()
   expect(LEAD_ATTACHMENT_ROOTS("/data/dori/state")).toEqual(["/data/dori/research", "/data/dori/state/briefs"]);
 });
 
-test("installation preserves binary identity and replaces entire tree with monotonic same-run receipts", async () => {
+test("installation preserves binary identity and prunes prior outputs with monotonic same-run receipts", async () => {
   const f = fixture(), first = output([file("a", Buffer.from([0, 255])), file("b", "")]);
   const receipt = await installLaneReports(f.stateDir, f.lane.key, first, f.options);
   expect(readFileSync(join(f.target, "a"))).toEqual(Buffer.from([0, 255]));
@@ -301,37 +303,78 @@ test("installation preserves binary identity and replaces entire tree with monot
   await expect(verifyLaneFileReceipt(f.stateDir, f.lane.key, receipt, f.options)).rejects.toThrow("LANE_REPORT_RECEIPT_MISSING");
 });
 
-for (const kind of ["nonempty", "empty", "invalid receipt"]) test(`unmanaged ${kind} destination migrates once and preserves every byte`, async () => {
+test("merges into the existing directory, sharing subfolders without moving lead files or following links", async () => {
+  const f = fixture(), folder = join(f.target, "data");
+  mkdirSync(folder, { recursive: true });
+  const inode = lstatSync(f.target).ino;
+  writeFileSync(join(f.target, "prior"), "old");
+  writeFileSync(join(folder, "keep"), "original");
+  symlinkSync(f.stateDir, join(f.target, "link"));
+  const files = output([file("data/new"), file("link/new"), file("prior/new")], 1, ["data", "link", "prior"]);
+  await installLaneReports(f.stateDir, f.lane.key, files, f.options);
+  expect(lstatSync(f.target).ino).toBe(inode);
+  expect(readFileSync(join(f.target, "prior"), "utf8")).toBe("old");
+  expect(readFileSync(join(folder, "keep"), "utf8")).toBe("original");
+  expect(existsSync(join(f.stateDir, "new"))).toBe(false);
+  for (const dir of ["data", "link.lane", "prior.lane"]) expect(readFileSync(join(f.target, dir, "new"), "utf8")).toBe("report");
+  expect(f.notes.size).toBe(2);
+  expect(readdirSync(f.research).some((x) => x.includes(".pre-dori-"))).toBe(false);
+});
+
+test("a late lead write wins and occupied suffixes advance without overwriting", async () => {
   const f = fixture(); mkdirSync(f.target);
-  if (kind === "nonempty") { writeFileSync(join(f.target, "prior"), "old"); symlinkSync("/missing-target", join(f.target, "unfollowed")); }
-  if (kind === "invalid receipt") writeFileSync(join(f.target, ".dori-lane-files.json"), "invalid");
-  await installLaneReports(f.stateDir, f.lane.key, output(), f.options);
-  const backup = `${f.target}.pre-dori-20261109T055437Z`;
-  expect(existsSync(backup)).toBe(true);
-  if (kind === "nonempty") { expect(readFileSync(join(backup, "prior"), "utf8")).toBe("old"); expect(lstatSync(join(backup, "unfollowed")).isSymbolicLink()).toBe(true); }
-  expect([...f.notes]).toEqual([[`lane-report-migrated:lane-a:20261109T055437Z`, `LANE_REPORT_MIGRATED lane-a: moved unmanaged collection directory ${JSON.stringify(f.target)} to ${JSON.stringify(backup)}; preserved its contents and installing the report snapshot`]]);
-  await installLaneReports(f.stateDir, f.lane.key, output(), f.options);
-  expect(readdirSync(f.research).filter((x) => x.includes(".pre-dori-"))).toHaveLength(1);
-  expect(f.notes.size).toBe(1);
+  writeFileSync(join(f.target, "report.lane.md"), "prior");
+  await installLaneReports(f.stateDir, f.lane.key, output(), { ...f.options, step: (s) => {
+    if (s === "intent-written") writeFileSync(join(f.target, "report.md"), "late");
+  } });
+  expect(readFileSync(join(f.target, "report.md"), "utf8")).toBe("late");
+  expect(readFileSync(join(f.target, "report.lane.md"), "utf8")).toBe("prior");
+  expect(readFileSync(join(f.target, "report.lane-2.md"), "utf8")).toBe("report");
+  expect([...f.notes.values()]).toEqual(["LANE_REPORT_RENAMED lane-a: kept existing report.md; installed the lane's file as report.lane-2.md"]);
 });
 
-test("migration timestamp collisions advance the injected time without waiting", async () => {
-  const f = fixture(); mkdirSync(f.target); mkdirSync(`${f.target}.pre-dori-20261109T055437Z`);
-  writeFileSync(join(`${f.target}.pre-dori-20261109T055437Z`, "keep"), "keep");
+test("identical lead bytes are reused but never claimed for deletion, even with a conflicting marker", async () => {
+  const f = fixture(); mkdirSync(f.target);
+  const report = join(f.target, "report.md"), marker = join(f.target, ".dori-lane-files.json");
+  writeFileSync(marker, "lead"); writeFileSync(report, "report");
+  const inode = lstatSync(report).ino;
   await installLaneReports(f.stateDir, f.lane.key, output(), f.options);
-  expect(existsSync(`${f.target}.pre-dori-20261109T055438Z`)).toBe(true);
-  expect(readFileSync(join(`${f.target}.pre-dori-20261109T055437Z`, "keep"), "utf8")).toBe("keep");
+  await verifyLaneFileReceipt(f.stateDir, f.lane.key, output(), f.options);
+  await installLaneReports(f.stateDir, f.lane.key, output([], 2), f.options);
+  expect(lstatSync(report).ino).toBe(inode);
+  expect(readFileSync(marker, "utf8")).toBe("lead");
+  expect(f.notes.size).toBe(0);
 });
 
-for (const point of ["staged", "intent-written", "before-migration-rename", "migration-renamed", "note-persisted", "note-emitted", "note-delivered", "before-snapshot-rename", "snapshot-renamed", "completed"]) test(`migration resumes after ${point} without losing the backup`, async () => {
-  const f = fixture(); mkdirSync(f.target); writeFileSync(join(f.target, "prior"), "old");
+test("revisions replace and prune only unchanged outputs; unrelated lead files never invalidate receipts", async () => {
+  const f = fixture(), path = (name: string) => join(f.target, name);
+  const first = output(["changed", "edited", "gone", "keep"].map((name) => file(name)));
+  await installLaneReports(f.stateDir, f.lane.key, first, f.options);
+  writeFileSync(path("lead"), "unrelated");
+  await verifyLaneFileReceipt(f.stateDir, f.lane.key, first, f.options);
+  for (const name of ["edited", "keep"]) writeFileSync(path(name), "lead edit");
+  const next = output([file("changed", "new"), file("edited", "lane")], 2);
+  await installLaneReports(f.stateDir, f.lane.key, next, f.options);
+  expect(readFileSync(path("changed"), "utf8")).toBe("new");
+  expect(readFileSync(path("edited.lane"), "utf8")).toBe("lane");
+  expect(existsSync(path("gone"))).toBe(false);
+  for (const name of ["edited", "keep"]) expect(readFileSync(path(name), "utf8")).toBe("lead edit");
+  writeFileSync(path("edited"), "another lead edit");
+  await verifyLaneFileReceipt(f.stateDir, f.lane.key, next, f.options);
+  writeFileSync(path("edited.lane"), "tampered");
+  await expect(verifyLaneFileReceipt(f.stateDir, f.lane.key, next, f.options)).rejects.toThrow("LANE_REPORT_RECEIPT_MISSING");
+  await expect(installLaneReports(f.stateDir, f.lane.key, output([], 2), f.options)).rejects.toThrow("(digest)");
+});
+
+for (const point of ["staged", "intent-written", "file-installed", "note-persisted", "note-emitted", "note-delivered", "before-snapshot-rename", "snapshot-renamed", "completed"]) test(`collision resumes after ${point} without a second rename`, async () => {
+  const f = fixture(); mkdirSync(f.target); writeFileSync(join(f.target, "report.md"), "old");
   let failed = false;
   await expect(installLaneReports(f.stateDir, f.lane.key, output(), { ...f.options, step: (name) => { if (!failed && name === point) { failed = true; throw new Error("injected crash"); } } })).rejects.toThrow();
   expect(failed).toBe(true);
   await installLaneReports(f.stateDir, f.lane.key, output(), f.options);
-  expect(readFileSync(join(`${f.target}.pre-dori-20261109T055437Z`, "prior"), "utf8")).toBe("old");
-  expect(readFileSync(join(f.target, "report.md"), "utf8")).toBe("report");
-  expect(readdirSync(f.research).filter((x) => x.includes(".pre-dori-"))).toHaveLength(1);
+  expect(readFileSync(join(f.target, "report.md"), "utf8")).toBe("old");
+  expect(readFileSync(join(f.target, "report.lane.md"), "utf8")).toBe("report");
+  expect(readdirSync(f.target).sort()).toEqual([".dori-lane-files.json", "report.lane.md", "report.md"]);
   expect(f.notes.size).toBe(1);
 });
 
@@ -436,10 +479,10 @@ test("required report checks recorded requirements and counts zero-byte regular 
   validateLaneOutput("lane-a", { ...output([file("zero", "")]), run: required }, required);
 });
 
-for (const migration of [false, true]) for (const point of ["intent-written", "before-snapshot-rename", "snapshot-renamed", "completed"]) {
-  test(`receipt verification resumes ${migration ? "migration" : "replacement"} at ${point} and holds the lock through admission`, async () => {
+for (const merge of [false, true]) for (const point of ["intent-written", "before-snapshot-rename", "snapshot-renamed", "completed"]) {
+  test(`receipt verification resumes ${merge ? "merge" : "replacement"} at ${point} and holds the lock through admission`, async () => {
     const f = fixture();
-    if (migration) { mkdirSync(f.target); writeFileSync(join(f.target, "old"), "old"); }
+    if (merge) { mkdirSync(f.target); writeFileSync(join(f.target, "old"), "old"); }
     else await installLaneReports(f.stateDir, f.lane.key, output(), f.options);
     const next = output([file("new")], 2);
     await expect(installLaneReports(f.stateDir, f.lane.key, next, { ...f.options, step: (s) => { if (s === point) throw new Error("crash"); } })).rejects.toThrow();
@@ -453,8 +496,9 @@ for (const migration of [false, true]) for (const point of ["intent-written", "b
   });
 }
 
-test("migration records delivery separately and retries only an undelivered stable note", async () => {
+test("renaming records delivery separately and retries only an undelivered stable note", async () => {
   const f = fixture(); mkdirSync(f.target);
+  writeFileSync(join(f.target, "report.md"), "lead");
   const ids: string[] = [];
   const options = { ...f.options, emit: (id: string) => { ids.push(id); } };
   await expect(installLaneReports(f.stateDir, f.lane.key, output(), { ...options,
@@ -463,23 +507,55 @@ test("migration records delivery separately and retries only an undelivered stab
   expect(ids).toEqual([]);
   await installLaneReports(f.stateDir, f.lane.key, output(), options);
   await installLaneReports(f.stateDir, f.lane.key, output(), options);
-  expect(ids).toEqual(["lane-report-migrated:lane-a:20261109T055437Z"]);
+  expect(ids).toEqual([`lane-report-renamed:lane-a:${run.id}:1:report.md`]);
 });
 
-test("missing staged managed tree restores previous, and missing staged migration rebuilds without touching backup", async () => {
-  for (const migration of [false, true]) {
+test("a lost stage rebuilds from the matching payload without moving lead files", async () => {
+  for (const merge of [false, true]) {
     const f = fixture();
-    if (migration) { mkdirSync(f.target); writeFileSync(join(f.target, "old"), "preserved"); }
+    if (merge) { mkdirSync(f.target); writeFileSync(join(f.target, "old"), "preserved"); }
     else await installLaneReports(f.stateDir, f.lane.key, output(), f.options);
     const next = output([file("new")], 2);
     await expect(installLaneReports(f.stateDir, f.lane.key, next, { ...f.options, step: (s) => {
-      if (s === (migration ? "migration-renamed" : "previous-renamed")) throw new Error("crash");
+      if (s === "previous-renamed") throw new Error("crash");
     } })).rejects.toThrow();
     rmSync(join(f.research, ".dori-lane-files", f.lane.key, "next"), { recursive: true });
     await installLaneReports(f.stateDir, f.lane.key, next, f.options);
     expect(readFileSync(join(f.target, "new"), "utf8")).toBe("report");
-    if (migration) expect(readFileSync(join(`${f.target}.pre-dori-20261109T055437Z`, "old"), "utf8")).toBe("preserved");
+    if (merge) expect(readFileSync(join(f.target, "old"), "utf8")).toBe("preserved");
   }
+});
+
+test("a legacy migration journal still finishes its recorded directory swap", async () => {
+  const f = fixture(), key = f.lane.key, tx = join(f.research, ".dori-lane-files", key);
+  mkdirSync(f.target); writeFileSync(join(f.target, "old"), "preserved");
+  const { dev, ino } = lstatSync(f.target), backup = `${f.target}.pre-dori-20261109T055437Z`;
+  const newReceipt = { key, run, revision: 1, sha256: output().sha256 };
+  mkdirSync(join(tx, "next"), { recursive: true });
+  writeFileSync(join(tx, "next", "report.md"), "report");
+  writeFileSync(join(tx, "next", ".dori-lane-files.json"), JSON.stringify(newReceipt));
+  writeFileSync(join(tx, "intent.json"), JSON.stringify({ key, target: f.target, oldReceipt: null, newReceipt,
+    migration: { backup, identity: { dev, ino }, note: { id: "legacy", line: "legacy migration" } } }));
+  await verifyLaneFileReceipt(f.stateDir, key, newReceipt, f.options);
+  expect(readFileSync(join(backup, "old"), "utf8")).toBe("preserved");
+  expect(readFileSync(join(f.target, "report.md"), "utf8")).toBe("report");
+  expect(f.notes.get("legacy")).toBe("legacy migration");
+});
+
+test("readers use mapped lane bytes and exclude lead reports and media", async () => {
+  const f = fixture(), key = f.lane.key;
+  mkdirSync(f.target);
+  for (const name of ["lead.gif", "not-adopted.md", "report.md", "shot.png", "summary.md"]) writeFileSync(join(f.target, name), "lead");
+  await installLaneReports(f.stateDir, key, output([file("report.md"), file("shot.png", "image"),
+    file("summary.md", "follow-up: Add paging to the results | The list gets long")]), f.options);
+  expect(laneReportFile(f.stateDir, key)).toBe(join(f.target, "report.lane.md"));
+  expect(existsSync(laneNotAdoptedFile(f.stateDir, key))).toBe(false);
+  expect(laneFollowUps(f.stateDir, key, "English")).toEqual([{ what: "Add paging to the results", why: "The list gets long" }]);
+  expect(laneOutputFiles(f.stateDir, key).map((f) => Buffer.from(f.data).toString())).toEqual(["image"]);
+  expect(laneTaskFiles(f.stateDir, key).map((f) => f.name)).toEqual(["report.md", "shot.png"]);
+  await installLaneReports(f.stateDir, key, output([file("not-adopted.md")], 2), f.options);
+  expect(laneNotAdoptedFile(f.stateDir, key)).toBe(join(f.target, "not-adopted.lane.md"));
+  expect(existsSync(laneReportFile(f.stateDir, key))).toBe(false);
 });
 
 test("raw brief equality remains valid after footer regeneration and does not charge generated rules", async () => {

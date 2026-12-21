@@ -11,7 +11,7 @@ import { closeLane, type FlowDeps, objectDone } from "./done-flow.ts";
 import { ghJson } from "./gh-json.ts";
 import type { OpenPull } from "./github-events.ts";
 import type { GitHubResult } from "./github-types.ts";
-import { briefBody } from "./lane-files.ts";
+import { briefBody, installedLaneFile } from "./lane-files.ts";
 import { FILE_LIMITS } from "./lane-file-contract.ts";
 import { machineRunner } from "./lane-ops.ts";
 import { type Lane, LANE_KEY, statusOf } from "./registry.ts";
@@ -761,7 +761,8 @@ export class ReviewGate {
       this.failed(next, emit);
       await this.closeReviewer(lane, next, `review ${id} rejected: ${code}`, false);
     };
-    const resultText = io.readText(join(dir, REVIEW_RESULT_FILE));
+    const output = (name: string) => installedLaneFile(dir, lane.key, name);
+    const resultText = io.readText(output(REVIEW_RESULT_FILE));
     if (resultText === undefined) return refuse("input_unavailable", `${REVIEW_RESULT_FILE} missing from the lane's reports`);
     let result: ResultFile;
     try { result = JSON.parse(resultText) as ResultFile; } catch { return refuse("invalid_output", `${REVIEW_RESULT_FILE} is not JSON`); }
@@ -771,7 +772,7 @@ export class ReviewGate {
     const str = (v: unknown): string => (typeof v === "string" ? v : "");
     const bodyName = str(result.body) || "review-body.json";
     if (basename(bodyName) !== bodyName) return refuse("invalid_output", "body must name a file in the lane's reports");
-    const bodyText = io.readText(join(dir, bodyName));
+    const bodyText = io.readText(output(bodyName));
     if (bodyText === undefined) return refuse("input_unavailable", `${bodyName} missing from the lane's reports`);
     const source: ReviewSource = result.source === "qa" ? "qa" : "reviewer";
     if (result.source !== "qa" && result.source !== "reviewer") return refuse("invalid_output", "source must be reviewer or qa");
@@ -787,7 +788,7 @@ export class ReviewGate {
       submission: {
         via: REVIEWER_CHANNEL, laneKey: lane.key, jobId: str(result.jobId), jobToken: str(result.jobToken), bodyText,
         ...(recordPath && recordText !== undefined ? { taskRecord: { path: recordPath, text: recordText } } : {}),
-        reportArtifact: resolve(join(dir, REVIEW_REPORT_FILE)), startedAt: str(result.startedAt), completedAt: str(result.completedAt), source,
+        reportArtifact: resolve(output(REVIEW_REPORT_FILE)), startedAt: str(result.startedAt), completedAt: str(result.completedAt), source,
       },
       trustedTaskRoots: [join(io.home, ".omo", "agent", "projects")], untrustedRoots,
     });
