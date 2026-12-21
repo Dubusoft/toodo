@@ -7,7 +7,7 @@ import { acquireSlot, pidAlive } from "../heavy-slot.ts";
 import { watchSimulators } from "../heavy-simulators.ts";
 import { sampleLoad1 } from "../host-guard.ts";
 import { applyInterviewAnswer, interviewForm, interviewSummary, parseDecisionDoc, parseInterviewAnswer } from "./decision-doc.ts";
-import { decisionChoicesProblem, inputRequestProblem, serializeDecisionText, serializeInterviewText, serializeRequestText } from "./decision-text.ts";
+import { inputRequestProblem, serializeInterviewText, serializeRequestText } from "./decision-text.ts";
 import { isReportKind } from "./report-kinds.ts";
 import { bannedTermsIn } from "../owner-post.ts";
 import { githubAppMode, isGitHubTokenName, laneSecretExec, SECRET_NAMES_ENV, type ExecGrant } from "./lane-secret-exec.ts";
@@ -31,7 +31,7 @@ import { GITHUB_OP_BODY_MAX, GITHUB_OP_UNAVAILABLE, parseGitHubOpRequest, parseG
 /** The flags a lane's `dori report` and `dori claim-done` take. */
 export const LANE_REPORT_OPTIONS = {
   text: { type: "string" }, evidence: { type: "string" },
-  option: { type: "string", multiple: true }, recommend: { type: "string" }, reason: { type: "string" }, waiting: { type: "string" }, nonblocking: { type: "boolean" },
+  reason: { type: "string" }, waiting: { type: "string" }, nonblocking: { type: "boolean" },
   file: { type: "string" }, secret: { type: "string" }, doc: { type: "string" }, answer: { type: "string" },
   to: { type: "string" }, token: { type: "string" },
 } as const satisfies ParseArgsOptionsConfig;
@@ -187,17 +187,23 @@ const SECRET_EXEC_USAGE = "usage: dori secret exec -- <command> [<arg> ...]";
 
 const TOODO_USAGE = "usage: dori toodo get [<task id>] | dori toodo search <query> | dori toodo guidelines (read-only: Toodo writes go through dori report)";
 
-const REPORT_USAGE = "usage: dori report <key> <progress|blocked|milestone|done> --text \"...\" [--evidence \"...\"] | dori report <key> reply --to <message id> --token <token> --text \"<answer>\" | dori report <key> blocked --to <message id> --token <token> --text \"<why the lead should answer>\" | dori report <key> question --text \"<question>\" --option \"<A>\" --option \"<B>\" --recommend N --reason \"<why>\" [--waiting \"<what is paused>\"] [--doc \"<document and item>\"] | dori report <key> request --text \"<what you need from the owner>\" --reason \"<why>\" [--secret NAME | --file <path>] [--waiting \"<what is paused>\"] [--nonblocking] | dori report <key> interview --doc <path> [--answer dN=@TOKEN]";
+const REPORT_USAGE = "usage: dori report <key> <progress|blocked|milestone|done> --text \"...\" [--evidence \"...\"] | dori report <key> reply --to <message id> --token <token> --text \"<answer>\" | dori report <key> blocked --to <message id> --token <token> --text \"<why the lead should answer>\" | dori report <key> request --text \"<what you need from the owner>\" --reason \"<why>\" [--secret NAME | --file <path>] [--waiting \"<what is paused>\"] [--nonblocking] | dori report <key> interview --doc <path> [--answer dN=@TOKEN]";
 const PR_USAGE = "usage: dori pr create --repo <owner/repo> --head <branch> [--base <base>] --title \"<title>\" [--body-file <path>] | dori pr status --repo <owner/repo> --head <branch>";
 const CLAIM_DONE_USAGE = "usage: dori claim-done <key> --evidence \"<merge SHA, ...>\"";
+
+/**
+ * Why `dori report <key> question` is refused: lanes ask the owner with omo's question tool, which the runner reads
+ * from the session and publishes as the question report (omo-watch.ts), so the CLI kind is gone.
+ */
+const questionRemoved = (key: string): string =>
+  `REPORT_REFUSED the question kind was removed: ask the owner with omo's question tool ask_user_question (waitForAnswer true, 2-9 options, one decision per question); a lane without that tool asks the lead with: dori report ${key} blocked --text "<what you need decided>"`;
 
 /** What `--help` (or `-h`) prints for each lane command. */
 const LANE_HELP: Record<(typeof LANE_CLI_COMMANDS)[number], string> = {
   report: [
     REPORT_USAGE,
-    "  question needs 2-9 --option values, --recommend N (1-based, in range) and --reason; --waiting names what is paused",
-    "  (a question always waits for the owner's answer); --doc names the document and item it decides (such as",
-    "  plan.md §9 D3), shown in the form. An open-ended blocker without choices is: blocked --text ...",
+    "  An owner decision is asked with omo's question tool ask_user_question, not with a report; a lane without it asks",
+    "  the lead with: blocked --text ...",
     "  request asks the owner for input only they can give (a one-time code such as 2FA, login or device codes, a file or a value)",
     "  in its own thread; the owner replies there. A long-lived secret (password, API key, token) is never asked for in the chat",
     "  or a file: --secret NAME names it, the owner enters it in Toodo Settings > Dori > Details > Work secret keys under NAME,",
@@ -473,7 +479,16 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
     if (!id || extra.length) { deps.err("usage: dori report ack <id>"); return 2; }
     return send({ kind: "ack", id }, () => { deps.out(`LANE_ACKED ${own} ${id}`); });
   }
-  const parsed = parseArgs({ args: [...rest], allowPositionals: true, options: LANE_REPORT_OPTIONS });
+  // The removed question kind is refused whatever flags it carries (its --option and --recommend no longer parse).
+  const [looseKey = "<key>", looseKind] = parseArgs({ args: [...rest], allowPositionals: true, strict: false, options: LANE_REPORT_OPTIONS }).positionals;
+  if (sub === "report" && looseKind === "question") { deps.err(questionRemoved(looseKey)); return 2; }
+  let parsed;
+  try { parsed = parseArgs({ args: [...rest], allowPositionals: true, options: LANE_REPORT_OPTIONS }); }
+  catch (e) {
+    deps.err(sub === "claim-done" ? CLAIM_DONE_USAGE : REPORT_USAGE);
+    deps.err(e instanceof Error ? e.message : String(e));
+    return 2;
+  }
   const [key, kindArg, ...extra] = parsed.positionals;
   // A request travels as a question report in the REQUEST v1 text form, so the runner protocol is unchanged.
   const isRequest = sub === "report" && kindArg === "request";
@@ -491,11 +506,10 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
   // \uXXXX; restore the letters here so the stored report, the task's notes and the chat read them. An interview's --doc
   // is a path and keeps its text.
   const { values } = parsed;
-  for (const name of ["text", "evidence", "reason", "waiting", ...(isInterview ? [] : ["doc"] as const)] as const) {
+  for (const name of ["text", "evidence", "reason", "waiting"] as const) {
     const value = values[name];
     if (value !== undefined) values[name] = realUnicode(value);
   }
-  if (values.option) values.option = values.option.map(realUnicode);
   if (isInterview) {
     const { doc, answer, ...others } = parsed.values;
     if (!doc || Object.values(others).some((v) => v !== undefined)) { deps.err("usage: dori report <key> interview --doc <path> [--answer dN=@TOKEN] (no other options)"); return 2; }
@@ -534,12 +548,12 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
   }
   const text = parsed.values.text ?? (kind === "done" ? parsed.values.evidence ?? "" : "");
   if (!text) { deps.err("--text is required"); return 2; }
-  const { option, recommend, reason, waiting, nonblocking, file, doc } = parsed.values;
+  const { reason, waiting, nonblocking, file, doc } = parsed.values;
   const secret = parsed.values.secret?.trim();
   let sentText = text;
   if (file !== undefined && !isRequest) { deps.err("usage: --file goes only with the request kind"); return 2; }
   if (secret !== undefined && !isRequest) { deps.err("usage: --secret goes only with the request kind"); return 2; }
-  if (doc !== undefined && (kind !== "question" || isRequest)) { deps.err("usage: --doc goes only with the question and interview kinds"); return 2; }
+  if (doc !== undefined) { deps.err("usage: --doc goes only with the interview kind"); return 2; }
   if (parsed.values.answer !== undefined) { deps.err("usage: --answer goes only with the interview kind"); return 2; }
   // A reply answers one owner message: --to names it and --token is the question's token from the steering message. A
   // blocked report with them hands that question back to the lead.
@@ -553,7 +567,6 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
   }
   const answering = replyTo && replyToken ? { replyTo, replyToken } : {};
   if (isRequest) {
-    if (option !== undefined || recommend !== undefined) { deps.err("usage: a request takes no --option or --recommend; to ask the owner to choose use the question kind"); return 2; }
     const asked = { need: text, reason, waiting: waiting ?? `레인 ${key} 진행`, ...(file !== undefined ? { file } : {}), ...(secret !== undefined ? { secret } : {}) };
     const problem = inputRequestProblem(asked);
     if (problem) {
@@ -561,30 +574,15 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
       return 2;
     }
     sentText = serializeRequestText({ ...asked, reason: reason as string, blocking: !nonblocking });
-  } else if (kind !== "question") {
-    if (option !== undefined || recommend !== undefined || reason !== undefined || waiting !== undefined || nonblocking !== undefined) {
-      deps.err("usage: --option, --recommend, --reason, --waiting and --nonblocking go only with the question and request kinds");
-      return 2;
-    }
-  } else {
-    if (nonblocking !== undefined) {
-      deps.err("REPORT_REFUSED a lane question always waits for the owner's answer; drop --nonblocking and park on it (update_goal blocked), and go on only with work that does not depend on the answer");
-      return 2;
-    }
-    const choices = { question: text, options: option ?? [], recommend, reason, waiting: waiting ?? `레인 ${key} 진행`, ...(doc !== undefined ? { doc } : {}) };
-    const problem = decisionChoicesProblem(choices);
-    if (problem) {
-      deps.err(`REPORT_REFUSED question needs --option (2-9), --recommend N and --reason; a question without choices is not sent (${problem}). For an open-ended blocker use: dori report ${key} blocked --text ...`);
-      return 2;
-    }
-    sentText = serializeDecisionText({ ...choices, recommend: Number((recommend as string).trim()), reason: reason as string, blocking: true });
+  } else if (reason !== undefined || waiting !== undefined || nonblocking !== undefined) {
+    deps.err("usage: --reason, --waiting and --nonblocking go only with the request kind");
+    return 2;
   }
   const label = isRequest ? "request" : kind;
   // A report reaches the owner, so it must not hold a built-in owner banned term (owner-post.ts; the runner has no
   // supervisor config). blocked stays open: it is the urgent channel to the lead.
   if (kind !== "blocked") {
-    const slots: [string, string | undefined][] = [["text", text], ["reason", reason], ...(option ?? []).map((o): [string, string] => ["option", o])];
-    for (const [slot, value] of slots) {
+    for (const [slot, value] of [["text", text], ["reason", reason]] as const) {
       const term = value === undefined ? undefined : bannedTermsIn(value)[0];
       if (term === undefined) continue;
       deps.err(`REPORT_REFUSED ${label} --${slot} holds "${term}", a term text to the owner must not hold (ownerBannedTerms); not sent. Rewrite without it: name the work as task #N (태스크 #N), address the owner without a title, and run the same dori report command again`);

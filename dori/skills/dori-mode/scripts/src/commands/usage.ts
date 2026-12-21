@@ -141,9 +141,10 @@ export const USAGE = `dori <command> [options]
                                        has room for a new lane, else print why and exit 4; --all checks local and every listed machine
   memory check                         read-only: the lead's human.md size and system/ tokens vs memoryLimits, and Open items naming closed lanes
                                        or merged PRs; exit 1 when action is needed, 2 when it cannot check
-  report <key> <progress|question|blocked|milestone|done> --text T [--evidence E]
+  report <key> <progress|blocked|milestone|done> --text T [--evidence E]
                                        inside a lane: its structured report (own key only), sent through its runner to the supervisor;
-                                       questions open a form even for one question; requests ask for a reply in the lane's task thread
+                                       owner questions go through omo's question tool ask_user_question; requests ask for a reply in the
+                                       lane's task thread
   report ack <id>                      inside a lane: confirm a supervisor message to this lane by its ID (CI follow-up, done-claim notice, objection)
   inbox take [--max-bytes N] [--peek]  the lead's read path: delivered events past the take cursor as id<TAB>line, whole lines
                                        up to N bytes; the last line is INBOX_MORE <lines> <bytes> take-<hex> when more wait, INBOX_END take-<hex>

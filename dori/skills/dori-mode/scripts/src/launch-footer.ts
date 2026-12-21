@@ -133,7 +133,7 @@ const grantLine = (grants: readonly string[]): string =>
   `- Path grants: ${grants.join(", ")} (its runner's runner-config.json grants table names the paths). Those paths are writable or readable inside the sandbox as the table says; the hide list still wins, and nothing else outside the lane sandbox opens.`;
 
 /** The kinds of a `dori report` footer and where each goes. */
-const REPORT_KINDS_TEXT = "milestone = what landed, standing vs Done, scope change; progress = 1-2 lines (updates the thread status; send the first one as soon as you have read your task and set the goal); question (with --option choices, see the owner-decision rule above), request (owner input, see the owner-input rule above) and blocked wake the lead. blocked is also how you ask the lead a question or for guidance: it reaches only the lead (never an owner card), and the lead answers with a [LEAD] message.";
+const REPORT_KINDS_TEXT = "milestone = what landed, standing vs Done, scope change; progress = 1-2 lines (updates the thread status; send the first one as soon as you have read your task and set the goal); request (owner input, see the owner-input rule above) and blocked wake the lead. blocked is also how you ask the lead a question or for guidance: it reaches only the lead (never an owner card), and the lead answers with a [LEAD] message.";
 
 /** What a lane's runner reports about driving a browser: `here` (undefined: never reported) and the machines that can. */
 export type BrowserSupport = { readonly here?: boolean; readonly machines: readonly string[] };
@@ -171,7 +171,7 @@ const conversationFooter = (lane: Lane, ownerLanguage: string | undefined, laneR
     ...(lane.grants?.length ? [grantLine(lane.grants)] : []),
     ...(lane.fileRun?.requiredReport ? ["- This lane declares deliverable: report. Write at least one regular report file in DORI_LANE_OUT before claiming done."] : []),
     ...(lane.machine ? [`- Runs on machine ${lane.machine} under its runner.`] : []),
-    `- Report with: ${cli} report ${lane.key} <milestone|progress|question|request|blocked> --text "<what, with links>" (never type into a pane). Answer an owner message assigned to you only with: ${cli} report ${lane.key} reply --to <id> --token <token> --text "<answer>"; hand it over with: ${cli} report ${lane.key} blocked --to <id> --token <token> --text "<why>".`,
+    `- Report with: ${cli} report ${lane.key} <milestone|progress|request|blocked> --text "<what, with links>" (never type into a pane). Answer an owner message assigned to you only with: ${cli} report ${lane.key} reply --to <id> --token <token> --text "<answer>"; hand it over with: ${cli} report ${lane.key} blocked --to <id> --token <token> --text "<why>".`,
     ...(lane.webManual ? [] : [`- When done: ${cli} report ${lane.key} done --text "<one line>" --evidence "<PR link and head SHA, closed issue, version>".`]),
     ...(lane.webManual ? [WEB_MANUAL_DONE] : claimNotes(lane)),
     ...(languageInstruction(ownerLanguage) ? [`- ${languageInstruction(ownerLanguage)}`] : []),
@@ -205,11 +205,11 @@ export const footer = (lane: Lane, ownerLanguage?: string, laneRules?: readonly 
   ...(lane.fileRun?.requiredReport ? ["- This lane declares deliverable: report. Write at least one regular report file in DORI_LANE_OUT before claiming done."] : []),
   ...(lane.machine
     ? [
-      `- Runs on machine ${lane.machine} under its runner. Report only with: ${RUNNER_LANE_CLI} report ${lane.key} <milestone|progress|question|request|blocked> --text "<what, with links>" (never type into a pane). ${REPORT_KINDS_TEXT} That CLI takes only report, claim-done, report ack, lane status, heavy, secret names|env|exec|run (run alias host) and toodo get|search|guidelines, and only for this lane's key. A runner still on the legacy ~/.dori root uses ~/.dori/runner/bin/dori.`,
+      `- Runs on machine ${lane.machine} under its runner. Report only with: ${RUNNER_LANE_CLI} report ${lane.key} <milestone|progress|request|blocked> --text "<what, with links>" (never type into a pane). ${REPORT_KINDS_TEXT} That CLI takes only report, claim-done, report ack, lane status, heavy, secret names|env|exec|run (run alias host) and toodo get|search|guidelines, and only for this lane's key. A runner still on the legacy ~/.dori root uses ~/.dori/runner/bin/dori.`,
       ...(lane.webManual ? [] : [`- When done: ${RUNNER_LANE_CLI} report ${lane.key} done --text "<one line>" --evidence "<PR link and head SHA, closed issue, version>".`]),
     ]
     : [
-      `- Report only with: dori report ${lane.key} <milestone|progress|question|request|blocked> --text "<what, with links>" (never type into a pane). ${REPORT_KINDS_TEXT}`,
+      `- Report only with: dori report ${lane.key} <milestone|progress|request|blocked> --text "<what, with links>" (never type into a pane). ${REPORT_KINDS_TEXT}`,
       ...(lane.webManual ? [] : [`- When done: dori report ${lane.key} done --text "<one line>" --evidence "<PR link and head SHA, closed issue, version>".`]),
     ]),
   "",

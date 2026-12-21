@@ -865,7 +865,7 @@ export const mergeLaneBrief = (request: MergeLaneRequest, worktree: string): str
     `2. Push to the PR branch: git push origin HEAD:${pull.branch}. Never force-push, never push to ${base} or main.`,
     "3. Wait for CI yourself with your own monitor; fix failures and push again.",
     `4. When every check is green (at least one passed; all skipped or neutral is not green) and the PR is mergeable, claim done at the head you pushed: dori claim-done with that head SHA. Never merge the PR yourself: the supervisor has it reviewed at that head and merges it. Push nothing after your claim.`,
-    "5. If a conflict needs a product decision, report a question to the lead instead of guessing.",
+    "5. If a conflict needs a product decision, ask the owner with omo's question tool ask_user_question (without that tool, report blocked to the lead) instead of guessing.",
     "",
     "## Done",
     `PR #${pull.number} green and mergeable into ${base} at the head you pushed, and dori claim-done made at that head. The supervisor reviews and merges it.`,
