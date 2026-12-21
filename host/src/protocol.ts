@@ -9,7 +9,7 @@ import type {
   LaneSendReply, LaneSendRequest,
 } from "../../src/lib/lane-conversation.ts";
 import type { MachineJob, MachineReply, MachineRequest } from "../../src/lib/machines.ts";
-import type { GitHubEvent } from "../../src/lib/remote-access.ts";
+import type { GitHubEvent, GitHubTokenError, GitHubTokenReply, GitHubTokenRequest } from "../../src/lib/remote-access.ts";
 import type { ScheduleReply, ScheduleRequest } from "../../src/lib/supervisor-schedules.ts";
 
 /** How often the Worker reports that its event loop still runs. */
@@ -20,6 +20,11 @@ export const HEARTBEAT_INTERVAL_MS = 30_000;
  * only a signal: the supervisor reads GitHub itself before acting, so a lost or forged one only delays a reaction.
  */
 export type GitHubSignal = Pick<GitHubEvent, "event" | "repo" | "number" | "headSha" | "ref">;
+
+/** The Worker checks this against Dori's GitHubTokenResult without bringing Dori's imports into the host project. */
+export type GitHubTokenResult =
+  | ({ readonly ok: true } & GitHubTokenReply)
+  | { readonly ok: false; readonly error: GitHubTokenError | "unavailable"; readonly detail: string };
 
 /** The server's own update, read or started from the app: `status` reads it, `start` starts the supervisor's update now. */
 export type ServerUpdateRequest = { readonly op: "status" } | { readonly op: "start" };
@@ -36,6 +41,7 @@ export type ServerUpdateReply =
 export type HostToWorker =
   | { readonly type: "stop" }
   | { readonly type: "github-events"; readonly events: readonly GitHubSignal[] }
+  | { readonly type: "github-token"; readonly id: number; readonly result: GitHubTokenResult }
   | { readonly type: "schedules"; readonly id: number; readonly request: ScheduleRequest }
   | { readonly type: "machines"; readonly id: number; readonly request: MachineRequest }
   | { readonly type: "server-update"; readonly id: number; readonly request: ServerUpdateRequest }
@@ -61,6 +67,7 @@ export type ManualLaneEnded = ManualLaneEnd & { readonly type: "manual-lane-ende
 export type WorkerToHost =
   | { readonly type: "ready" }
   | { readonly type: "heartbeat" }
+  | ({ readonly type: "github-token"; readonly id: number } & GitHubTokenRequest)
   | { readonly type: "stopped" }
   | { readonly type: "schedules"; readonly id: number; readonly reply: ScheduleReply }
   | { readonly type: "machines"; readonly id: number; readonly reply: MachineReply }
