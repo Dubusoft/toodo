@@ -40,7 +40,8 @@ const setup = (over: Partial<RunnerLanesDeps> = {}) => {
   dirs.push(join(runnerDir, ".."));
   mkdirSync(runnerDir, { mode: 0o700 });
   const world = newHcWorld();
-  const control = { checkOut: "DORI_LANE_FILES=1\n", checkCode: 0, checkThrows: false, runThrows: false, beforeRun: () => {}, beforeRead: async () => {} };
+  const control = { checkOut: "DORI_LANE_FILES=1\n", checkCode: 0, checkThrows: false, runThrows: false, beforeRun: () => {}, beforeRead: async () => {},
+    ps: (): string => "", paneGoneOnKill: false };
   const calls: string[][] = [];
   const published: [RunnerEventType, unknown][] = [];
   let tokens = 0;
@@ -60,6 +61,8 @@ const setup = (over: Partial<RunnerLanesDeps> = {}) => {
         if (control.runThrows) throw new Error("lost run reply");
       }
       if (argv[0] === "hc" && argv[2] === "read") await control.beforeRead();
+      if (argv[0] === "ps") return { code: 0, out: control.ps(), err: "" } as Ran;
+      if (argv[0] === "hc" && argv[2] === "kill" && control.paneGoneOnKill) world.panes = [];
       return hcAnswer(world, argv) ?? ({ code: 0, out: "", err: "" } as Ran);
     },
   });
@@ -714,6 +717,26 @@ test("with RPC off, send respects question guards, guarded mode answers sent, an
   await t.lanes.start({ ...START, key: "lane-b" });
   t.world.panes = [];
   expect((await t.lanes.close("lane-b")).result).toEqual({ closed: "none", gone: true });
+});
+
+test("close stops the lane's leftover process tree once its pane is gone, and no other process", async () => {
+  const t = setup();
+  await t.lanes.start(START);
+  t.world.panes = [{ pane_id: "hc:t1", agent: "omo", agent_status: "idle", shellPid: 100 }];
+  t.control.paneGoneOnKill = true;
+  const signalled = (pid: number) => t.calls.some((a) => a[0] === "kill" && a[2] === String(pid));
+  const paneKilled = () => t.calls.some((a) => a[0] === "hc" && a[2] === "kill");
+  // Before the pane closes the TUI (200) holds the omo supervisor (300); afterwards the supervisor is reparented to
+  // pid 1 and exits on TERM. Another lane's supervisor (910) runs throughout.
+  t.control.ps = () => [
+    "100 1 -zsh", "910 900 omo --internal-rpc-host-supervisor --owner-fd 3",
+    ...(paneKilled() ? [] : ["200 100 omo --model m1"]),
+    ...(signalled(300) ? [] : [`300 ${paneKilled() ? 1 : 200} omo --internal-rpc-host-supervisor --owner-fd 3`]),
+  ].join("\n");
+  const closed = await t.lanes.close("lane-a");
+  expect(closed.result).toEqual({ closed: "pane", gone: true });
+  expect(closed.detail).toContain("reaped 1 leftover process");
+  expect(t.calls.filter((a) => a[0] === "kill")).toEqual([["kill", "-TERM", "300"]]);
 });
 
 test("close deletes only the closed lane's sandbox TMPDIR, and only once its pane is gone", async () => {

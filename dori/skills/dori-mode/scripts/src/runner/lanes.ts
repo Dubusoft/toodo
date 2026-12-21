@@ -19,7 +19,8 @@ import { LANE_WITHHELD_ENV } from "./local-child.ts";
 import { checkCwd, effectiveWorktreeRoot, laneCwd, laneRoot, rejectionText, resolveGrants, runnerPaths, runtimeDirOption, type RunnerPolicy } from "./policy.ts";
 import { infoOf, sessionRuntime } from "../runtime/index.ts";
 import { omoSessionsDir } from "../config.ts";
-import { procTable, resolveSession } from "../session-id.ts";
+import { procTable, resolveSession, type Proc as PsProc } from "../session-id.ts";
+import { laneTree, reapLaneTree } from "./lane-reap.ts";
 import type { OmoWatch } from "./omo-watch.ts";
 import type { RunnerClient } from "./client.ts";
 import { SESSION_RESOLUTION_TIMEOUT_MS } from "./queries.ts";
@@ -52,9 +53,11 @@ export { LANE_SOCKET, type LaneRequest, type LaneSocketLanes, serveLaneSocket } 
  *
  * `lane.adopt` takes an existing pane as a lane and issues it a token file; `lane.notify` stores the status the
  * supervisor holds for the lane (`notice`), which the lane reads with `dori lane status` over the lane socket
- * (lane-socket.ts). `lane.close` and `lane.stop` close the pane and, once the pane list no longer shows it,
- * delete the brief and the token file, forget the token, and delete the lane's sandbox TMPDIR
- * (`laneSandboxRoot/<key>`). `askTick` reads each owned lane's pane for an on-screen
+ * (lane-socket.ts). `lane.close` and `lane.stop` read the lane's process tree below the pane's shell, close the pane
+ * and, once the pane list no longer shows it, stop what is left of that tree (TERM, then KILL after a grace; omo's RPC
+ * host supervisor runs in its own process group and outlives the pane otherwise, lane-reap.ts), delete the brief and
+ * the token file, forget the token, and delete the lane's sandbox TMPDIR (`laneSandboxRoot/<key>`).
+ * `askTick` reads each owned lane's pane for an on-screen
  * question (the same `screenQuestion` the supervisor's ask-user sweep uses) and publishes one `lane.asking` per distinct question,
  * except that it answers a sandboxed lane's `external_directory` permission prompt itself (`sandboxOutsidePrompt`).
  *
@@ -743,6 +746,8 @@ export class RunnerLanes {
     const record = this.record(key);
     const current = await this.currentPane(record);
     const closed: "pane" | "none" = current ? "pane" : "none";
+    // The lane's process tree is only known by parentage while its TUI lives, so it is read before the pane closes.
+    const tree = current ? await laneTree(this.deps.run, record.pane).catch(() => []) : [];
     if (current) await sessionRuntime(this.deps.run).close(record.pane);
     let gone = !current;
     try {
@@ -756,9 +761,20 @@ export class RunnerLanes {
     this.forgetLaneFiles(key, record.gen, record.fileRun !== undefined);
     const { [key]: _gone, ...rest } = this.records();
     this.save(rest);
+    const reaped = await this.reap(tree);
     const sandbox = await this.removeSandbox(key);
-    const detail = current ? `closed pane=${record.pane}` : "closed none";
-    return { detail: sandbox ? `${detail}; ${sandbox}` : detail, result: { closed, gone } };
+    const detail = [current ? `closed pane=${record.pane}` : "closed none", reaped, sandbox].filter(Boolean).join("; ");
+    return { detail, result: { closed, gone } };
+  }
+
+  /** Stops what is left of a closed lane's process tree (lane-reap.ts); a failure is reported, never thrown. */
+  private async reap(tree: readonly PsProc[]): Promise<string | undefined> {
+    try {
+      const n = await reapLaneTree(this.deps.run, this.deps.clock, tree);
+      return n > 0 ? `reaped ${n} leftover process${n === 1 ? "" : "es"}` : undefined;
+    } catch (e) {
+      return `leftover processes not reaped: ${e instanceof Error ? e.message : String(e)}`;
+    }
   }
 
   /** Deletes the lane's sandbox TMPDIR; a failure is reported, never thrown. Only a plain single-segment key is touched. */
