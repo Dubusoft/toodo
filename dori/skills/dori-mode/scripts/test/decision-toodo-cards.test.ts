@@ -245,7 +245,9 @@ test("a card names its task by title in its head and a new task thread takes tha
   };
   await openOwnerDecision(ctx, { ...choices, source: "lane", task: 1731, lane: "ap-1731-1" });
   await openOwnerDecision(ctx, { ...choices, source: "lead", task: 1732 });
-  expect(w.toodo.posts.map((p) => p.body.split("\n\n")[0])).toEqual(["[결정 d1] Fix the login page · 레인 ap-1731-1", "[결정 d2] · Toodo #1732"]);
+  expect(w.toodo.posts.map((p) => p.body.split("\n\n")[0])).toEqual([
+    "[결정 d1] Fix the login page · 레인 ap-1731-1", "[결정 d2] · Toodo #1732", "[결정] #1732 보고·결정에 답을 기다리는 결정이 있습니다: Which path?",
+  ]);
   expect(w.toodo.threads.map((t) => [t.taskId, t.title])).toEqual([[1731, "Fix the\nlogin page"], [1732, "#1732"]]);
 });
 
@@ -426,7 +428,7 @@ test("closing a card clears its thread's waiting mark and the tick does not repo
   await closeOwnerDecision(w.ctx, decision.id, { text: "Go with the replacement.", choice: 2 });
   await w.tick();
   await w.tick();
-  expect(w.toodo.posts.map((p) => p.threadId)).toEqual([1, 1]);
+  expect(w.toodo.posts.map((p) => p.threadId)).toEqual([1, null, 1]);
   expect(w.toodo.awaiting.get(1)).toBe(false);
 });
 
@@ -571,7 +573,7 @@ test("closing or cancelling a decision locks its card once; a request card has n
   const { decision } = await openOwnerDecision(w.ctx, { ...choices, source: "lead", task: 7 });
   const cancelled = await w.ask("ap-1731-1", 1731);
   await w.ask("ap-1732-1", 1732, serializeRequestText({ need: "the 2FA code", reason: "login", waiting: "deploy", blocking: true }));
-  const [first, second] = w.toodo.posts;
+  const [first, , second] = w.toodo.posts;
   await closeOwnerDecision(w.ctx, decision.id, { text: "Go with the replacement.", choice: 2 });
   await closeOwnerDecision(w.ctx, cancelled.id, { text: "Not needed.", cancel: true });
   await closeOwnerDecision(w.ctx, "d3", { text: "Got it." });

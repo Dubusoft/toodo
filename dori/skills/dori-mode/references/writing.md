@@ -25,7 +25,8 @@ Each piece of work gets its own thread (or topic) with:
 When the work is done, leave the thread as it is: the lane's report and its follow-ups land there, and a new request in it is new work.
 
 Task threads aren't in the owner's chat list. The owner reads a task's reports, decision and request cards, and
-answers them, in the task details' Reports & decisions area (Korean UI `#<id> 보고·결정`). When you announce a task,
+answers them, in the task details' Reports & decisions area (Korean UI `#<id> 보고·결정`); a blocking card you open
+there also gets a one-line pointer where he asked you, else in the default room. When you announce a task,
 give its number only (`#<id>`), with no line about where its report, result or follow-ups will appear: the default
 room's finish notice links to the task. Name that area only when the owner needs to find an existing report or an
 open decision or request card, for example when he asks where it is. Then say `#<id> 보고·결정` in Korean, never

@@ -211,6 +211,48 @@ test("a failed Toodo card post drops its reservation", async () => {
   expect(readDecisions(dir).decisions).toEqual([]);
 });
 
+test("a blocking lead request in a task's thread points at it from the default room, or from the thread it was asked in", async () => {
+  const fake = fakeChat();
+  const ctx = { ...context(stateDir(), fake.chat), taskTitle: async () => "Fix the\nlogin page" };
+  const request = requestSpec({ need: "the 2FA code", reason: "login", waiting: "deploy", blocking: true });
+  await openOwnerDecision(ctx, { ...request, source: "lead", task: 77 });
+  await openOwnerDecision(ctx, { ...choices, source: "lead", task: 77, origin: "toodo:thread/5" });
+  await openOwnerDecision(ctx, { ...choices, source: "lead", task: 77, origin: "toodo:thread/42" });
+  expect(fake.posts.map((p) => p.place)).toEqual([
+    { kind: "thread", id: 42 }, { kind: "channel", id: 1 },
+    { kind: "thread", id: 42 }, { kind: "thread", id: 5 },
+    { kind: "thread", id: 42 }, { kind: "channel", id: 1 },
+  ]);
+  expect(fake.posts[1]?.body).toBe("[요청] #77 Fix the login page 보고·결정에 답을 기다리는 요청이 있습니다: the 2FA code");
+  expect(fake.posts[3]?.body).toBe("[결정] #77 Fix the login page 보고·결정에 답을 기다리는 결정이 있습니다: Which path should we take?");
+});
+
+test("a lane decision, a nonblocking or follow-up lead decision, and a lead decision without a task post no pointer", async () => {
+  const fake = fakeChat();
+  const ctx = context(stateDir(), fake.chat);
+  await openOwnerDecision(ctx, { ...choices, source: "lane", task: 77, lane: "ap-77-1" });
+  await open(ctx, { task: 77, blocking: false });
+  await open(ctx, { task: 77, blocking: false, followUp: true });
+  await open(ctx, { origin: "toodo:thread/5" });
+  expect(fake.posts.map((p) => p.place)).toEqual([
+    { kind: "thread", id: 42 }, { kind: "thread", id: 42 }, { kind: "thread", id: 42 }, { kind: "thread", id: 5 },
+  ]);
+});
+
+test("a failed pointer post leaves the card's decision open and says why", async () => {
+  const dir = stateDir();
+  const fake = fakeChat();
+  const chat = { ...fake.chat, reply: async (...args: Parameters<ToodoChat["reply"]>) => {
+    if (args[0].kind === "channel") throw new Error("room unavailable");
+    return fake.chat.reply(...args);
+  } };
+  const opened = await open(context(dir, chat), { task: 77 });
+  expect(opened.pointerError).toBe("room unavailable");
+  expect(opened.decision).toMatchObject({ state: "open", thread: "toodo:thread/42" });
+  expect(readDecisions(dir).decisions.map((d) => d.state)).toEqual(["open"]);
+  expect(fake.posts).toHaveLength(1);
+});
+
 test("the same source report opens just one Toodo card", async () => {
   const fake = fakeChat();
   const ctx = context(stateDir(), fake.chat);
@@ -228,14 +270,14 @@ test("closing an answered card confirms it in the same chat and resolves the ans
   recordOwnerAnswer(dir, "toodo:thread/42", "41", 1_800_000_000_100);
   const closed = await closeOwnerDecision(ctx, decision.id, { text: "Proceed with option one.", choice: 1 });
   expect(closed.decision.state).toBe("closed");
-  expect(fake.posts.slice(1)).toEqual([{
+  expect(fake.posts.slice(2)).toEqual([{
     place: { kind: "thread", id: 42 }, body: "d1 결정 반영: 1번(Use the existing API). Proceed with option one.", buttons: [],
   }]);
   const [receipt] = readdirSync(join(dir, "resolved"));
   if (!receipt) throw new Error("missing resolution receipt");
   expect(JSON.parse(readFileSync(join(dir, "resolved", receipt), "utf8"))).toMatchObject({ id: "owner-decision-answered:d1" });
   await expect(closeOwnerDecision(ctx, decision.id, { text: "Again" })).rejects.toMatchObject({ code: "DECISION_ALREADY_CLOSED" });
-  expect(fake.posts).toHaveLength(2);
+  expect(fake.posts).toHaveLength(3);
 });
 
 test("legacy records remain readable and closable without posting a card or sending receipts", async () => {
@@ -331,7 +373,7 @@ test("a task decision card tells the owner to answer in the task's Reports & dec
   const ctx = context(dir, fake.chat);
   await open(ctx, { task: 77 });
   await open(ctx);
-  const [bound, loose] = fake.posts.map((p) => p.body);
+  const [bound, , loose] = fake.posts.map((p) => p.body);
   expect(bound).toContain("#77 보고·결정에 번호나 문장으로 답해 주세요");
   expect(bound).not.toContain("이 대화");
   expect(loose).toContain("이 대화에 번호나 문장으로 답해 주세요");
