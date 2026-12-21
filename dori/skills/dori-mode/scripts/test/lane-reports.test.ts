@@ -421,8 +421,11 @@ test("routing: journal and late events carry the lane's meta (lane, thread, cwd)
   ]);
 });
 
-/** `keys`: effect keys already posted on a shared Toodo server, refused with other content as toodo-server does. */
-const questionWorld = async (keys = new Map<string, string>()) => {
+/**
+ * `keys`: effect keys already posted on a shared Toodo server, refused with other content as toodo-server does.
+ * `forms`: whether the server takes chat forms (routeReports' `bundleQuestions`); unset leaves bundling on.
+ */
+const questionWorld = async (keys = new Map<string, string>(), forms?: boolean) => {
   const dir = stateDir();
   const clock = fakeClock(T0);
   const deps = depsFor(newWorld(), clock, dir);
@@ -446,7 +449,8 @@ const questionWorld = async (keys = new Map<string, string>()) => {
   };
   const events: string[] = [];
   const pass = (enqueue = (id: string) => { events.push(id); }) =>
-    routeReports(deps, store, enqueue, ctx.home, (l, report) => openLaneDecision(ctx, l, report));
+    routeReports(deps, store, enqueue, ctx.home, (l, report) => openLaneDecision(ctx, l, report), undefined, undefined,
+      forms === undefined ? undefined : async () => forms);
   const ask = (i: number) => store.append({ lane: target.key, generation: 0, kind: "question", at: clock.now(),
     text: serializeDecisionText({ question: `Question ${i}?`, options: ["Keep", "Replace"], recommend: 2,
       reason: `Reason ${i}`, waiting: "Implementation", blocking: true }) });
@@ -474,6 +478,20 @@ test("three questions in the first window open one form and share one event", as
     id: `Q${i}`, question: `Question ${i}?`, options: ["Keep", "Replace"], recommend: 2, allowText: true,
     details: [expect.objectContaining({ text: `Reason ${i}` }), expect.objectContaining({ text: "Implementation" })],
   })));
+});
+
+test("three questions in the first window on a server without forms open three cards at once", async () => {
+  const w = await questionWorld(new Map(), false);
+  w.ask(1);
+  w.clock.at += 5000;
+  w.ask(2);
+  w.clock.at = T0 + QUESTION_WINDOW_MS - 1;
+  w.ask(3);
+  expect(await w.pass()).toHaveLength(3);
+  expect(w.posts).toHaveLength(3);
+  expect(w.events).toEqual(["owner-decision-opened:d1", "owner-decision-opened:d2", "owner-decision-opened:d3"]);
+  expect(w.rows().map((r) => [r.route, r.eventId])).toEqual(w.events.map((e) => ["decision", e]));
+  expect(w.decisions().map((d) => [d.question, d.form])).toEqual([1, 2, 3].map((i) => [`Question ${i}?`, undefined]));
 });
 
 test("overflow and later question windows open separate forms in the same thread", async () => {

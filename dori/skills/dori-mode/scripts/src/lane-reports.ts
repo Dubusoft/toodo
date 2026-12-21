@@ -242,7 +242,9 @@ const targetedReport = async (
  * With `openDecision`, a question of an open lane is first offered to it: a question with choices opens (or finds, the
  * row id being its sourceRef) one owner decision thread and becomes an `OWNER_DECISION_OPENED` event (urgent for a question, digest for a request) under
  * `owner-decision-opened:<decision id>` (route `decision`); a free-text question (undefined) is journaled as above, and
- * a throw is a failed routing pass like any other.
+ * a throw is a failed routing pass like any other. Ordinary questions are held for QUESTION_WINDOW_MS per lane and
+ * several open one form (questionBatches), unless `bundleQuestions` answers false (a server without chat forms): then
+ * each opens its own card on its first pass, as before bundling. It is asked only while such a question is pending.
  * A row whose routing throws is logged and left pending (retried next pass); the rest are still routed. After
  * POISON_ALERT_AFTER failed passes in a row it raises one urgent `LANE_REPORT <key> blocked REPORT_STUCK ...` event
  * under `lane-report-stuck:<row id>`. Returns one log line per routed row.
@@ -250,6 +252,7 @@ const targetedReport = async (
 export const routeReports = async (
   deps: FlowDeps, store: LaneReportStore, enqueue: ReportEnqueue, home = process.env.HOME ?? "",
   openDecision?: DecisionOpener, ownerQuestions?: OwnerQuestions, signals?: WorkSignals,
+  bundleQuestions?: () => Promise<boolean>,
 ): Promise<string[]> => {
   const out: string[] = [];
   const failed = failures.get(store) ?? new Map<string, number>();
@@ -257,7 +260,8 @@ export const routeReports = async (
   const pendingStatuses = statuses.get(store) ?? new Map<string, PendingStatus>();
   statuses.set(store, pendingStatuses);
   const pending = store.pending();
-  const batches = openDecision ? questionBatches(pending) : undefined;
+  const collected = openDecision ? questionBatches(pending) : undefined;
+  const batches = collected?.size && bundleQuestions && !(await bundleQuestions()) ? undefined : collected;
   const grouped = new Set<string>();
   for (const report of pending) {
     if (grouped.has(report.id)) continue;
