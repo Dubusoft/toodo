@@ -489,9 +489,8 @@ type LaneReportParts = {
 };
 
 /**
- * Routes lane reports, as the 5 s reports task's pass, so a question reaches the lead within one pass and one delivery
- * tick of being written, however long a GitHub poll takes. A lane question with choices opens an owner decision
- * thread; failures are logged, never thrown.
+ * Routes lane reports on the 5 s reports pass independently of GitHub polling. Ordinary questions
+ * open a card or form on the first pass after their collection window; failures are logged.
  */
 const laneReportsPass = (p: LaneReportParts): (() => Promise<void>) => {
   const { deps, reports, decisions, home, enqueue } = p;

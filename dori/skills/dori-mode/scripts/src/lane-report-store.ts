@@ -57,7 +57,7 @@ export interface LaneReportStore {
   /** Rows not yet routed, oldest first (by time, then lane and seq). */
   pending(): LaneReport[];
   list(filter?: { readonly lane?: string }): LaneReport[];
-  consume(id: string, at: number, route: ReportRoute, eventId?: string): void;
+  consume(id: string | readonly string[], at: number, route: ReportRoute, eventId?: string): void;
   /** Removes old consumed history, keeping each lane's latest row for status and its next sequence number. */
   prune(now: number): void;
   close(): void;
@@ -128,8 +128,11 @@ export class SqliteLaneReports implements LaneReportStore {
       : this.db.query("SELECT * FROM lane_reports WHERE lane = ? ORDER BY at, seq").all(filter.lane) as Row[];
     return rows.map(reportOf);
   }
-  consume(id: string, at: number, route: ReportRoute, eventId?: string): void {
-    this.db.query("UPDATE lane_reports SET consumed_at = ?, route = ?, event_id = ? WHERE id = ? AND consumed_at IS NULL").run(at, route, eventId ?? null, id);
+  consume(id: string | readonly string[], at: number, route: ReportRoute, eventId?: string): void {
+    const mark = this.db.query("UPDATE lane_reports SET consumed_at = ?, route = ?, event_id = ? WHERE id = ? AND consumed_at IS NULL");
+    if (typeof id === "string") mark.run(at, route, eventId ?? null, id);
+    // A restart sees either the whole bundle (including its sourceRef) or none of it.
+    else immediate(this.db, () => { for (const row of id) mark.run(at, route, eventId ?? null, row); });
   }
   prune(now: number): void {
     this.db.query(`DELETE FROM lane_reports WHERE consumed_at < ?

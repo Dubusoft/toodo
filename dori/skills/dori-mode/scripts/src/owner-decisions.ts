@@ -72,7 +72,8 @@ export const openOwnerDecision = async (ctx: DecisionContext, spec: DecisionSpec
   const reserved = updateDecisions<OpenResult>(stateDir, (file) => {
     const known = spec.sourceRef ? file.decisions.find((d) => d.source === spec.source && d.sourceRef === spec.sourceRef) : undefined;
     if (known) return { result: { decision: known } };
-    if (spec.source === "lane" && spec.lane) {
+    // Bundles have a generic heading: only a replay of their first report identifies them.
+    if (spec.source === "lane" && spec.lane && (!spec.form || spec.form.path)) {
       const same = file.decisions.find((d) => d.state !== "closed" && d.lane === spec.lane && d.question === spec.question);
       if (same) return { result: { decision: same, duplicateOf: same.id } };
     }
@@ -226,11 +227,12 @@ const decisionChatRef = (d: DecisionPlaceRecord): string | undefined =>
 
 export const decisionRef = (d: DecisionPlaceRecord): string => decisionChatRef(d) ?? "-";
 
-/** The answer and executable recording command for the recipient that has the interview document. */
+/** Bundled questions have no document. Only an explicit interview needs a recording command. */
 export const interviewRecordingText = (
   d: OwnerDecision, answers: readonly FormAnswer[], recipient: "lane" | "lead",
 ): string => {
   if (!d.form) return "";
+  if (!d.form.path) return formAnswerLines(d.form, answers);
   const cli = recipient === "lane" ? `dori report ${d.lane} interview` : "dori decision interview";
   const scope = recipient === "lane" ? "" : d.task !== undefined ? ` --task ${d.task}` : ` --lane ${d.lane}`;
   return `${formAnswerLines(d.form, answers)}\nRecord: ${cli} --doc ${shellQuote(d.form.path)}${scope} --answer ${d.id}=@${encodeFormValue(answers)}`;
@@ -414,16 +416,30 @@ export const requestSpec = (request: {
   ...(request.file ? { file: request.file } : {}), ...(request.secret ? { secret: request.secret } : {}),
 });
 
+const bundledQuestions = (questions: readonly DecisionChoices[]): DecisionChoices & Pick<DecisionSpec, "form"> => ({
+  question: `결정 ${questions.length}개를 어떻게 정할까요?`, waiting: "인터뷰 응답", blocking: true,
+  options: [], recommend: 0, reason: "",
+  form: { items: questions.map(({ question, options, recommend, reason, waiting, doc }, index) => ({
+    id: `Q${index + 1}`, question, options: [...options], recommend, allowText: true,
+    details: [
+      { label: "근거", text: reason }, { label: "대기", text: waiting },
+      ...(doc ? [{ label: "출처", text: doc }] : []),
+    ],
+  })) },
+});
+
 /**
  * Opens the decision or request a lane question carries (its text in a runner/decision-text.ts form: DECISION v1 or
  * REQUEST v1), once per report row; undefined when the text is a free-text question (routed as before). Throws like
  * openOwnerDecision.
  */
 export const openLaneDecision = async (
-  ctx: DecisionContext, lane: TargetLane & { readonly thread: string }, report: { readonly id: string; readonly text: string },
+  ctx: DecisionContext, lane: TargetLane & { readonly thread: string },
+  report: { readonly id: string; readonly text: string; readonly questions?: readonly DecisionChoices[] },
 ): Promise<OpenResult | undefined> => {
   const request = parseRequestText(report.text);
-  const choices = request ? requestSpec(request) : parseInterviewText(report.text) ?? parseDecisionText(report.text);
+  const choices = request ? requestSpec(request) : report.questions ? bundledQuestions(report.questions)
+    : parseInterviewText(report.text) ?? parseDecisionText(report.text);
   if (!choices) return undefined;
   const task = lane.task;
   return openOwnerDecision(ctx, {

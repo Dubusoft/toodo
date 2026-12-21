@@ -4,7 +4,7 @@ import { Database } from "bun:sqlite";
 
 import { runnerOf } from "./lane-ops.ts";
 import { type DecisionChoices } from "./runner/decision-text.ts";
-import type { FormAnswer, InterviewForm } from "./runner/interview-form.ts";
+import type { FormAnswer, QuestionForm } from "./runner/interview-form.ts";
 import { immediate, openStateDb, openStoreReader, SQLITE_FILE } from "./store.ts";
 
 /**
@@ -41,7 +41,7 @@ export type OwnerAnswer = DecisionAnswerValue & { readonly channel: string; read
 export const clickMessageId = (interaction: string): string => `click:${interaction}`;
 
 export type OwnerDecision = DecisionChoices & {
-  readonly form?: InterviewForm;
+  readonly form?: QuestionForm;
   /** `d<n>`. */
   readonly id: string;
   /** Absent: a decision. `request`: owner input; `options` is empty and `question` names what is needed. */
@@ -56,7 +56,7 @@ export type OwnerDecision = DecisionChoices & {
   /** The thread ref the question came from (a lane's `thread`, or `--thread`). */
   readonly origin?: string;
   readonly source: "lead" | "lane";
-  /** The lane report row a lane decision came from; one decision per row. */
+  /** The lane report row a lane decision came from (the first row of a bundle). */
   readonly sourceRef?: string;
   readonly channel: string;
   readonly thread?: string;
