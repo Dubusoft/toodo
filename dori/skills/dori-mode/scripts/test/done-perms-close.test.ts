@@ -163,7 +163,7 @@ test("a lane may act only on its own key and may not send at all; the lead may d
   expect(laneActRefusal("demo-lane", "close", "other-lane")).toStartWith("LANE_PERMISSION_DENIED lane demo-lane may not close lane other-lane");
   expect(laneSendRefusal(undefined)).toBeUndefined();
   // Even its own work thread: only the lead talks to the owner; the lane asks with a question report.
-  expect(laneSendRefusal("demo-lane")).toBe('LANE_PERMISSION_DENIED lane demo-lane may not run send; it is lead-only. Ask the lead instead: dori report demo-lane question --text "..."');
+  expect(laneSendRefusal("demo-lane")).toBe('LANE_PERMISSION_DENIED lane demo-lane may not run send; it is lead-only. Ask the lead instead: dori report demo-lane blocked --text "<what you need from the lead>"; an owner decision goes through dori report demo-lane question --option ... --recommend N --reason ...');
 });
 
 const cli = async (args: string[], env: Record<string, string>) => {
