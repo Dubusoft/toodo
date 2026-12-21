@@ -861,10 +861,15 @@ const QUERY_SCHEMAS = {
 } satisfies Readonly<Record<string, Shape>>;
 
 const SUPERVISOR_CONTROL_SCHEMAS = {
-  /** `eventAck` tells the runner where to resume its outbox replay. */
+  /**
+   * `eventAck` tells the runner where to resume its outbox replay. `githubOps` and `githubApp` go only to a runner
+   * announcing GITHUB_OP_FEATURE (an older runner never sees them): `githubApp` says the supervisor has GitHub App
+   * access (App mode), so a remote runner knows it from the handshake on, before any `secret.value` says so. A
+   * `hello.ok` with `githubOps` but no `githubApp` is a supervisor without App access.
+   */
   "hello.ok": {
     proto: req("int"), epoch: req("int"), eventAck: req("int"), trackAsking: opt("bool"), trackActivity: opt("bool"),
-    githubOps: opt("bool"),
+    githubOps: opt("bool"), githubApp: opt("bool"),
   },
   "hello.reject": {
     code: req({ enum: ["RUNNER_PROTO_MISMATCH", "RUNNER_CONFLICT", "RUNNER_REVOKED", "RUNNER_AUTH_FAILED", "RUNNER_ENROLL_REFUSED"] }),

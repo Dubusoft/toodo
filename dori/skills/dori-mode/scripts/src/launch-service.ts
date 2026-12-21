@@ -164,7 +164,7 @@ export const DEFAULT_WORKTREE_BASE = "origin/dev";
 export const defaultWorktreeBase = async (deps: FlowDeps, worktree: string, done: string): Promise<string> => {
   const name = worktree.toLowerCase();
   const repo = worktree.includes("/") ? name : doneRepos(done).find((r) => r.split("/").pop() === name);
-  const facts = repo ? await readRepoFacts(deps.run, repo, deps.config.ciMergeBase).catch(() => undefined) : undefined;
+  const facts = repo ? await readRepoFacts(deps.run, repo, deps.config.ciMergeBase, deps.github).catch(() => undefined) : undefined;
   return facts ? `origin/${repoBase(facts)}` : DEFAULT_WORKTREE_BASE;
 };
 

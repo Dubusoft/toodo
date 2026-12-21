@@ -3,7 +3,7 @@
 // its permissions need (reads `observe`, writes their own purpose), sends its requests to api.github.com only, and
 // answers in the `ghJson` shape (`ok`/`value`, or `error`/`code`/`status`) without ever throwing or echoing a token.
 import type {
-  GitHubApi, GitHubMergeResult, GitHubPull, GitHubResult, GitHubRollupItem, GitHubTokenPurpose, GitHubTokens,
+  GitHubApi, GitHubConditional, GitHubMergeResult, GitHubPull, GitHubResult, GitHubRollupItem, GitHubTokenPurpose, GitHubTokens,
 } from "./github-types.ts";
 import { errLine, oneLine } from "./line-text.ts";
 
@@ -18,8 +18,13 @@ const SHA = /^[0-9a-f]{40}$/i;
 const REF = /^[^\s\u0000-\u001f\u007f:]{1,255}$/;
 
 type Failure = { readonly ok: false; readonly error: string; readonly code: number; readonly status?: number };
-/** One HTTP answer read as JSON, with the `rel="next"` paging link when GitHub sent one. */
-type Answer = { readonly ok: true; readonly value: unknown; readonly next?: string } | Failure;
+/**
+ * One HTTP answer read as JSON (or as text when asked raw), with its status, ETag and the `rel="next"` paging link when
+ * GitHub sent them. A 304 to a conditional request has no value.
+ */
+type Answer = { readonly ok: true; readonly value: unknown; readonly status: number; readonly etag?: string; readonly next?: string } | Failure;
+/** How a request asks: another media type (`accept`), the body as text (`raw`), or only when changed (`etag`). */
+type Ask = { readonly accept?: string; readonly raw?: boolean; readonly etag?: string };
 type Json = Readonly<Record<string, unknown>>;
 
 const refuse = (error: string, code = 1, status?: number): Failure =>
@@ -38,7 +43,24 @@ const badRepo = (repo: string): Failure | undefined =>
 const badNumber = (n: number): Failure | undefined =>
   Number.isSafeInteger(n) && n > 0 ? undefined : refuse(`invalid number: ${n}`);
 const badSha = (sha: string): Failure | undefined => SHA.test(sha) ? undefined : refuse(`invalid commit sha: ${oneLine(sha, 80)}`);
-const badRef = (ref: string): Failure | undefined => REF.test(ref) ? undefined : refuse(`invalid branch: ${oneLine(ref, 80)}`);
+const dotSegment = (path: string): boolean => path.split("/").some((part) => part === "." || part === "..");
+const badRef = (ref: string): Failure | undefined =>
+  REF.test(ref) && !dotSegment(ref) ? undefined : refuse(`invalid branch: ${oneLine(ref, 80)}`);
+/** A ref or file path in a URL: each `/`-separated segment percent-encoded, the slashes kept. */
+const encodePath = (path: string): string => path.split("/").map(encodeURIComponent).join("/");
+
+/**
+ * The api.github.com URL of a relative `path` when it stays under `repos/{repo}` (any case) once the URL is normalised;
+ * GitHub's own paging links name the repository by id (`repositories/{id}/...`), and those are taken too.
+ */
+const repoUrl = (repo: string, path: string): URL | undefined => {
+  if (path.startsWith("/") || /[\s\\#\u0000-\u001f\u007f]/.test(path)) return undefined;
+  const url = URL.parse(`${ORIGIN}/${path}`);
+  if (!url || url.origin !== ORIGIN) return undefined;
+  const root = `/repos/${repo}`.toLowerCase();
+  const pathname = url.pathname.toLowerCase();
+  return pathname === root || pathname.startsWith(`${root}/`) || /^\/repositories\/\d+(\/|$)/.test(pathname) ? url : undefined;
+};
 
 /** GitHub's refusal as one line: its `message` (at most 160 characters) and the HTTP status. */
 const refusal = (text: string, status: number): string => {
@@ -132,15 +154,16 @@ export const makeGitHubApi = (deps: { readonly tokens: GitHubTokens; readonly fe
     };
     const scrub = (text: string): string => token ? text.split(token).join("[token]") : text;
 
-    const attempt = async (method: string, url: string, body: unknown): Promise<Answer> => {
+    const attempt = async (method: string, url: string, body: unknown, ask: Ask): Promise<Answer> => {
       const what = `github ${method} ${new URL(url).pathname}`;
       const headers: Record<string, string> = {
         Authorization: `Bearer ${token}`,
-        Accept: "application/vnd.github+json",
+        Accept: ask.accept ?? "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "Toodo-Dori",
       };
       if (body !== undefined) headers["Content-Type"] = "application/json";
+      if (ask.etag !== undefined) headers["If-None-Match"] = ask.etag;
       let res: Response;
       let text: string;
       try {
@@ -155,24 +178,27 @@ export const makeGitHubApi = (deps: { readonly tokens: GitHubTokens; readonly fe
         }
         return refuse(scrub(`${what} failed: ${errLine(e, 160)}`));
       }
+      if (ask.etag !== undefined && res.status === 304) return { ok: true, value: undefined, status: 304 };
       if (!res.ok) return refuse(scrub(refusal(text, res.status)), 1, res.status);
+      const meta = { status: res.status, etag: res.headers.get("etag") ?? undefined, next: nextLink(res.headers.get("link")) };
+      if (ask.raw) return { ok: true, value: text, ...meta };
       try {
-        return { ok: true, value: JSON.parse(text), next: nextLink(res.headers.get("link")) };
+        return { ok: true, value: JSON.parse(text), ...meta };
       } catch {
         return refuse(scrub(`${what} answered no JSON: ${oneLine(text, 160) || "(empty)"}`), 0, res.status);
       }
     };
 
-    return async (method: string, url: string, body?: unknown): Promise<Answer> => {
+    return async (method: string, url: string, body?: unknown, ask: Ask = {}): Promise<Answer> => {
       if (token === undefined) {
         const failed = await mint();
         if (failed) return failed;
       }
-      const first = await attempt(method, url, body);
+      const first = await attempt(method, url, body, ask);
       if (first.ok || first.status !== 401 || purpose !== "observe" || refreshed) return first;
       refreshed = true;
       const failed = await mint();
-      return failed ?? attempt(method, url, body);
+      return failed ?? attempt(method, url, body, ask);
     };
   };
   type Call = ReturnType<typeof session>;
@@ -209,6 +235,20 @@ export const makeGitHubApi = (deps: { readonly tokens: GitHubTokens; readonly fe
     return { ok: true, value: items };
   };
 
+  /** One observe-token GET of `path` under `repos/{repo}` read as JSON, or as text with `ask.raw`. */
+  const read = (repo: string, path: string, ask?: Ask): Promise<Answer> =>
+    session(repo, "observe")("GET", `${ORIGIN}/repos/${repo}/${path}`, undefined, ask);
+
+  /** The string at `pick(value)` of an answer, or a wrong-shape refusal naming `what`. */
+  const text = (r: Answer, what: string, pick: (value: unknown) => unknown = (v) => v): GitHubResult<string> => {
+    if (!r.ok) return r;
+    const value = pick(r.value);
+    return typeof value === "string" ? { ok: true, value } : wrongShape(what, r.value);
+  };
+
+  const compare = (repo: string, base: string, head: string, ask?: Ask): Promise<Answer> | Failure =>
+    badRepo(repo) ?? badRef(base) ?? badRef(head) ?? read(repo, `compare/${encodePath(base)}...${encodePath(head)}`, ask);
+
   const issueOf = (value: unknown): "OPEN" | "CLOSED" | undefined => {
     const state = obj(value)?.state;
     return state === "open" ? "OPEN" : state === "closed" ? "CLOSED" : undefined;
@@ -229,11 +269,14 @@ export const makeGitHubApi = (deps: { readonly tokens: GitHubTokens; readonly fe
       return checks.ok ? { ok: true, value: { ...pull, statusCheckRollup: checks.value } } : checks;
     },
 
-    pullsByHead: async (repo, head, state) => {
-      const bad = badRepo(repo) ?? badRef(head);
+    pullsByHead: async (repo, head, state, opts) => {
+      const perPage = opts?.perPage ?? 100;
+      const bad = badRepo(repo) ?? badRef(head) ?? (opts?.base === undefined ? undefined : badRef(opts.base))
+        ?? (Number.isSafeInteger(perPage) && perPage > 0 && perPage <= 100 ? undefined : refuse(`invalid page size: ${perPage}`));
       if (bad) return bad;
       const query = new URLSearchParams({
-        state, head: `${repo.split("/")[0]}:${head}`, sort: "created", direction: "desc", per_page: "100",
+        state, head: `${repo.split("/")[0]}:${head}`, ...opts?.base === undefined ? {} : { base: opts.base },
+        sort: "created", direction: "desc", per_page: String(perPage),
       });
       const r = await session(repo, "observe")("GET", `${ORIGIN}/repos/${repo}/pulls?${query}`);
       if (!r.ok) return r;
@@ -245,6 +288,99 @@ export const makeGitHubApi = (deps: { readonly tokens: GitHubTokens; readonly fe
         if (pull.headRefName === head && !pull.isCrossRepository) pulls.push(pull);
       }
       return { ok: true, value: pulls };
+    },
+
+    conditionalGet: async (repo, path, etag) => {
+      const bad = badRepo(repo);
+      if (bad) return bad;
+      const url = repoUrl(repo, path);
+      if (!url) return refuse(`invalid path for ${repo}: ${oneLine(path, 160)}`);
+      const r = await session(repo, "observe")("GET", url.href, undefined, etag === undefined ? {} : { etag });
+      if (!r.ok) return r;
+      if (r.status === 304) return { ok: true, value: { status: 304 } };
+      if (r.next !== undefined && !r.next.startsWith(`${ORIGIN}/`)) {
+        return refuse(`github paged ${url.pathname} off ${ORIGIN}: ${oneLine(r.next, 160)}`, 0);
+      }
+      const value: GitHubConditional = {
+        status: 200, body: r.value,
+        ...r.etag === undefined ? {} : { etag: r.etag },
+        ...r.next === undefined ? {} : { next: r.next.slice(ORIGIN.length + 1) },
+      };
+      return { ok: true, value };
+    },
+
+    branchSha: async (repo, ref) => {
+      const bad = badRepo(repo) ?? badRef(ref);
+      if (bad) return bad;
+      return text(await read(repo, `branches/${encodePath(ref)}`), "branch", (v) => obj(obj(v)?.commit)?.sha);
+    },
+
+    mergeBase: async (repo, base, head) =>
+      text(await compare(repo, base, head), "comparison", (v) => obj(obj(v)?.merge_base_commit)?.sha),
+
+    compareDiff: async (repo, base, head) =>
+      text(await compare(repo, base, head, { accept: "application/vnd.github.diff", raw: true }), "diff"),
+
+    fileAt: async (repo, sha, path) => {
+      const bad = badRepo(repo) ?? badSha(sha)
+        ?? (path !== "" && !path.startsWith("/") && !dotSegment(path) ? undefined : refuse(`invalid file path: ${oneLine(path, 160)}`));
+      if (bad) return bad;
+      return text(await read(repo, `contents/${encodePath(path)}?ref=${sha}`, { accept: "application/vnd.github.raw", raw: true }), "file");
+    },
+
+    commitParent: async (repo, sha) => {
+      const bad = badRepo(repo) ?? badSha(sha);
+      if (bad) return bad;
+      return text(await read(repo, `commits/${sha}`), "commit", (v) => {
+        const parents = obj(v)?.parents;
+        return Array.isArray(parents) ? obj(parents[0])?.sha : undefined;
+      });
+    },
+
+    openPulls: async (repo) => {
+      const bad = badRepo(repo);
+      if (bad) return bad;
+      const call = session(repo, "observe");
+      const pulls: GitHubPull[] = [];
+      let url: string | undefined = `${ORIGIN}/repos/${repo}/pulls?state=open&per_page=100`;
+      for (let page = 0; url !== undefined; page++) {
+        if (page === MAX_PAGES) return refuse(`github open pull requests of ${repo} span more than ${MAX_PAGES} pages`, 0);
+        const r = await call("GET", url);
+        if (!r.ok) return r;
+        if (!Array.isArray(r.value)) return wrongShape("pull request list", r.value);
+        for (const item of r.value) {
+          const pull = toPull(item);
+          if (!pull) return wrongShape("pull request", item);
+          pulls.push(pull);
+        }
+        if (r.next !== undefined && URL.parse(r.next)?.origin !== ORIGIN) {
+          return refuse(`github paged pull requests off ${ORIGIN}: ${oneLine(r.next, 160)}`, 0);
+        }
+        url = r.next;
+      }
+      return { ok: true, value: pulls };
+    },
+
+    defaultBranch: async (repo) =>
+      badRepo(repo) ?? text(await session(repo, "observe")("GET", `${ORIGIN}/repos/${repo}`), "repository", (v) => obj(v)?.default_branch),
+
+    hasActiveWorkflow: async (repo) => {
+      const bad = badRepo(repo);
+      if (bad) return bad;
+      const r = await read(repo, "actions/workflows?per_page=100");
+      if (!r.ok) return r;
+      const workflows = obj(r.value)?.workflows;
+      if (!Array.isArray(workflows)) return wrongShape("workflow list", r.value);
+      return { ok: true, value: workflows.some((w) => obj(w)?.state === "active") };
+    },
+
+    branchExists: async (repo, ref) => {
+      const bad = badRepo(repo) ?? badRef(ref);
+      if (bad) return bad;
+      const r = await read(repo, `git/matching-refs/heads/${encodePath(ref)}`);
+      if (!r.ok) return r;
+      if (!Array.isArray(r.value)) return wrongShape("ref list", r.value);
+      return { ok: true, value: r.value.some((item) => obj(item)?.ref === `refs/heads/${ref}`) };
     },
 
     createPull: async (repo, request) => {

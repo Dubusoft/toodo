@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 
 import type { GitHubApi, GitHubPull, GitHubRollupItem, GitHubTokens } from "../src/github-types.ts";
+import { fakeGitHubApi } from "./fake-github.ts";
 import { checksSummary, laneGitHubOp, type LanePrDeps } from "../src/lane-pr.ts";
 import type { GitHubOpRequest } from "../src/runner/github-op.ts";
 
@@ -19,7 +20,7 @@ const fakeGitHub = (answers: {
 } = {}) => {
   const calls: Call[] = [];
   let openReads = 0;
-  const github: GitHubApi = {
+  const github: GitHubApi = fakeGitHubApi({
     pull: async (...args) => {
       calls.push({ method: "pull", args });
       const found = (answers.all ?? []).find((p) => p.number === args[1]) ?? pull();
@@ -39,7 +40,7 @@ const fakeGitHub = (answers: {
     mergePull: async () => { throw new Error("a lane never merges"); },
     issueState: async () => { throw new Error("not used"); },
     closeIssue: async () => { throw new Error("not used"); },
-  };
+  });
   return { github, calls };
 };
 

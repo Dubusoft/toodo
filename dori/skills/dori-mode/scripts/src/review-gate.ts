@@ -10,6 +10,7 @@ import { type DoriConfig, laneModel } from "./config.ts";
 import { closeLane, type FlowDeps, objectDone } from "./done-flow.ts";
 import { ghJson } from "./gh-json.ts";
 import type { OpenPull } from "./github-events.ts";
+import type { GitHubResult } from "./github-types.ts";
 import { briefBody } from "./lane-files.ts";
 import { FILE_LIMITS } from "./lane-file-contract.ts";
 import { machineRunner } from "./lane-ops.ts";
@@ -159,6 +160,13 @@ const ghText = async (deps: FlowDeps, argv: readonly string[]): Promise<string> 
   return r.out;
 };
 
+/** The value of a GitHubApi answer; a refusal throws like {@link ghText}. */
+const githubValue = async <T>(what: string, answer: Promise<GitHubResult<T>>): Promise<T> => {
+  const r = await answer;
+  if (!r.ok) throw new Error(`github ${what}: ${oneLine(r.error, 160)}`);
+  return r.value;
+};
+
 const readTextFile = (path: string): string | undefined => {
   try { return readFileSync(path, "utf8"); } catch { return undefined; }
 };
@@ -166,6 +174,10 @@ const readTextFile = (path: string): string | undefined => {
 /** The production io: gh api reads through deps.run, the review-snapshot helpers, launchReviewLane and closeLane. */
 export const defaultReviewGateIo = (deps: FlowDeps): ReviewGateIo => ({
   prInfo: async (repo, n) => {
+    if (deps.github) {
+      const p = await githubValue(`pr view ${n}`, deps.github.pull(repo, n, { checks: true }));
+      return { state: p.state, baseRef: p.baseRefName, headSha: p.headRefOid, title: p.title, body: p.body, checks: rollupOf(p.statusCheckRollup ?? []) };
+    }
     const argv = ["pr", "view", String(n), "-R", repo, "--json", "state,baseRefName,headRefOid,title,body,statusCheckRollup"];
     const r = await ghJson<{ state?: string; baseRefName?: string; headRefOid?: string; title?: string; body?: string; statusCheckRollup?: Rollup | null }>(
       deps.run, ["gh", ...argv], "object", { timeoutMs: 30_000 });
@@ -176,12 +188,21 @@ export const defaultReviewGateIo = (deps: FlowDeps): ReviewGateIo => ({
       checks: rollupOf(v.statusCheckRollup ?? []),
     };
   },
-  branchSha: async (repo, ref) => (await ghText(deps, ["api", `repos/${repo}/branches/${ref}`, "--jq", ".commit.sha"])).trim(),
-  mergeBase: async (repo, base, head) => (await ghText(deps, ["api", `repos/${repo}/compare/${base}...${head}`, "--jq", ".merge_base_commit.sha"])).trim(),
-  diff: (repo, mergeBase, head) => ghText(deps, ["api", "-H", "Accept: application/vnd.github.diff", `repos/${repo}/compare/${mergeBase}...${head}`]),
+  branchSha: async (repo, ref) =>
+    deps.github ? (await githubValue(`branch ${ref}`, deps.github.branchSha(repo, ref))).trim()
+      : (await ghText(deps, ["api", `repos/${repo}/branches/${ref}`, "--jq", ".commit.sha"])).trim(),
+  mergeBase: async (repo, base, head) =>
+    deps.github ? (await githubValue(`merge base ${base}...${head}`, deps.github.mergeBase(repo, base, head))).trim()
+      : (await ghText(deps, ["api", `repos/${repo}/compare/${base}...${head}`, "--jq", ".merge_base_commit.sha"])).trim(),
+  diff: (repo, mergeBase, head) =>
+    deps.github ? githubValue(`diff ${short(mergeBase)}...${short(head)}`, deps.github.compareDiff(repo, mergeBase, head))
+      : ghText(deps, ["api", "-H", "Accept: application/vnd.github.diff", `repos/${repo}/compare/${mergeBase}...${head}`]),
   fileAt: (repo, sha, path) =>
-    ghText(deps, ["api", "-H", "Accept: application/vnd.github.raw", `repos/${repo}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${sha}`]),
-  mergeParent: async (repo, mergeSha) => (await ghText(deps, ["api", `repos/${repo}/commits/${mergeSha}`, "--jq", ".parents[0].sha"])).trim(),
+    deps.github ? githubValue(`file ${path}`, deps.github.fileAt(repo, sha, path))
+      : ghText(deps, ["api", "-H", "Accept: application/vnd.github.raw", `repos/${repo}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${sha}`]),
+  mergeParent: async (repo, mergeSha) =>
+    deps.github ? (await githubValue(`commit ${short(mergeSha)}`, deps.github.commitParent(repo, mergeSha))).trim()
+      : (await ghText(deps, ["api", `repos/${repo}/commits/${mergeSha}`, "--jq", ".parents[0].sha"])).trim(),
   fetchHead: async (repoDir, sha) => {
     const r = await deps.run(["git", "-C", repoDir, "fetch", "--quiet", "origin", sha], { timeoutMs: 120_000 });
     if (r.code !== 0) throw new Error(`git fetch origin ${short(sha)} exit ${r.code}: ${oneLine(r.err || r.out, 160)}`);

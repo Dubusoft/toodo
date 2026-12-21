@@ -11,6 +11,7 @@ import type { Lane } from "../src/registry.ts";
 import type { ReviewReceipt } from "../src/review-receipt.ts";
 import type { Runner } from "../src/run.ts";
 import { SQLITE_FILE, SqliteStore } from "../src/store.ts";
+import { fakeGitHubApi } from "./fake-github.ts";
 import { depsFor, fakeClock, fakeRunner, newWorld, withState, type World } from "./fakes.ts";
 
 // The supervisor's PR reads, merge and issue close through FlowDeps.github (the App's REST API) instead of gh.
@@ -43,7 +44,7 @@ type Fake = {
 /** A GitHubApi over `fake`: a successful merge flips the PR to MERGED, a close flips the issue to CLOSED. */
 const fakeApi = (fake: Fake): GitHubApi => {
   const refused = (error: string, status?: number) => ({ ok: false as const, error, code: 1, ...(status !== undefined ? { status } : {}) });
-  return {
+  return fakeGitHubApi({
     pull: async (repo, number, opts) => {
       fake.pulls.push({ repo, number, checks: opts?.checks === true });
       if (fake.pullError) return refused(fake.pullError.error, fake.pullError.status);
@@ -63,7 +64,7 @@ const fakeApi = (fake: Fake): GitHubApi => {
       fake.issue = "CLOSED";
       return { ok: true, value: { state: "CLOSED" } };
     },
-  };
+  });
 };
 
 const BASE = "b".repeat(40);

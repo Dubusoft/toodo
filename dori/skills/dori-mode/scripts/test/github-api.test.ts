@@ -245,6 +245,115 @@ test("no token means no request and a code 1 answer naming the provider's error"
   expect(sent).toHaveLength(0);
 });
 
+test("pullsByHead adds base and page size when asked", async () => {
+  const { gh, sent } = api(() => json([]));
+  expect(await gh.pullsByHead(REPO, "autopilot/1", "open", { base: "dev", perPage: 5 })).toEqual({ ok: true, value: [] });
+  expect(Object.fromEntries(new URL(sent[0]!.url).searchParams)).toEqual({
+    state: "open", head: "Dubusoft:autopilot/1", base: "dev", sort: "created", direction: "desc", per_page: "5",
+  });
+});
+
+test("conditionalGet answers the body, ETag and a relative next path, and 304 when the ETag still matches", async () => {
+  const { gh, sent, asked } = api((_, i) => i === 0
+    ? json([{ id: 1 }], 200, { etag: 'W/"e1"', link: `<${API}/pulls?state=all&page=2>; rel="next"` })
+    : new Response(null, { status: 304 }));
+  const first = await gh.conditionalGet(REPO, "repos/dubusoft/TOODO/pulls?state=all");
+  expect(first).toEqual({ ok: true, value: { status: 200, body: [{ id: 1 }], etag: 'W/"e1"', next: "repos/Dubusoft/toodo/pulls?state=all&page=2" } });
+  expect(sent[0]!.url).toBe("https://api.github.com/repos/dubusoft/TOODO/pulls?state=all");
+  expect(sent[0]!.headers["If-None-Match"]).toBeUndefined();
+  expect(await gh.conditionalGet(REPO, "repos/Dubusoft/toodo/pulls?state=all", 'W/"e1"')).toEqual({ ok: true, value: { status: 304 } });
+  expect(sent[1]!.headers["If-None-Match"]).toBe('W/"e1"');
+  expect(asked.map((a) => a.purpose)).toEqual(["observe", "observe"]);
+});
+
+test("conditionalGet refuses a path outside the repository and a next link off api.github.com", async () => {
+  const { gh, sent } = api(() => json([]));
+  const outside = await Promise.all([
+    "/repos/Dubusoft/toodo/pulls", "repos/Dubusoft/toodo-x/pulls", "repos/Dubusoft/toodo/../other/pulls",
+    "repos/Dubusoft/toodo/%2e%2e/other", "user/repos", "repos/Dubusoft/toodo/pulls #x",
+  ].map((path) => gh.conditionalGet(REPO, path)));
+  for (const r of outside) expect(r).toMatchObject({ ok: false, code: 1 });
+  expect(sent).toHaveLength(0);
+  expect(await gh.conditionalGet(REPO, "repos/Dubusoft/toodo")).toMatchObject({ ok: true, value: { status: 200 } });
+
+  const elsewhere = api(() => json([], 200, { link: `<https://evil.example/repos/Dubusoft/toodo/pulls?page=2>; rel="next"` }));
+  expect(await elsewhere.gh.conditionalGet(REPO, "repos/Dubusoft/toodo/pulls")).toMatchObject({ ok: false, code: 0 });
+});
+
+test("branchSha, mergeBase, commitParent and defaultBranch read one sha or name with an observe token", async () => {
+  const { gh, sent, asked } = api((req) => {
+    if (req.url === `${API}/branches/autopilot/1`) return json({ name: "autopilot/1", commit: { sha: SHA } });
+    if (req.url === `${API}/compare/dev...autopilot/1`) return json({ merge_base_commit: { sha: "b".repeat(40) } });
+    if (req.url === `${API}/commits/${SHA}`) return json({ sha: SHA, parents: [{ sha: "c".repeat(40) }, { sha: "d".repeat(40) }] });
+    if (req.url === API) return json({ default_branch: "main" });
+    return json({ message: "Not Found" }, 404);
+  });
+  expect(await gh.branchSha(REPO, "autopilot/1")).toEqual({ ok: true, value: SHA });
+  expect(await gh.mergeBase(REPO, "dev", "autopilot/1")).toEqual({ ok: true, value: "b".repeat(40) });
+  expect(await gh.commitParent(REPO, SHA)).toEqual({ ok: true, value: "c".repeat(40) });
+  expect(await gh.defaultBranch(REPO)).toEqual({ ok: true, value: "main" });
+  expect(await gh.branchSha(REPO, "gone")).toMatchObject({ ok: false, code: 1, status: 404 });
+  expect(asked.every((a) => a.purpose === "observe")).toBe(true);
+  expect(sent.every((s) => s.method === "GET" && s.headers.Accept === "application/vnd.github+json")).toBe(true);
+});
+
+test("commitParent refuses a root commit and a malformed answer with code 0", async () => {
+  expect(await api(() => json({ parents: [] })).gh.commitParent(REPO, SHA)).toMatchObject({ ok: false, code: 0 });
+  expect(await api(() => json({ commit: {} })).gh.branchSha(REPO, "dev")).toMatchObject({ ok: false, code: 0 });
+});
+
+test("compareDiff and fileAt ask for raw media types and answer the text as sent", async () => {
+  const diff = "diff --git a/x b/x\n+1\n";
+  const { gh, sent } = api((req) => req.url.includes("/compare/") ? new Response(diff) : new Response("not json {"));
+  expect(await gh.compareDiff(REPO, "dev", SHA)).toEqual({ ok: true, value: diff });
+  expect(sent[0]!.url).toBe(`${API}/compare/dev...${SHA}`);
+  expect(sent[0]!.headers.Accept).toBe("application/vnd.github.diff");
+  expect(await gh.fileAt(REPO, SHA, "docs/a b#c.md")).toEqual({ ok: true, value: "not json {" });
+  expect(sent[1]!.url).toBe(`${API}/contents/docs/a%20b%23c.md?ref=${SHA}`);
+  expect(sent[1]!.headers.Accept).toBe("application/vnd.github.raw");
+});
+
+test("a raw read refused by GitHub answers its status without the token", async () => {
+  const r = await api(() => json({ message: "Bad tok-1 here" }, 404)).gh.fileAt(REPO, SHA, "x.md");
+  if (r.ok) throw new Error("answered");
+  expect([r.code, r.status]).toEqual([1, 404]);
+  expect(r.error).not.toContain("tok-1");
+});
+
+test("openPulls follows pages and keeps every open pull request, forks included", async () => {
+  const fork = restPull({ number: 3, head: { ref: "patch", sha: SHA, repo: { full_name: "other/toodo" } } });
+  const page2 = `${API}/pulls?state=open&per_page=100&page=2`;
+  const { gh, sent } = api((req) => req.url === page2 ? json([fork]) : json([restPull()], 200, { link: `<${page2}>; rel="next"` }));
+  const r = await gh.openPulls(REPO);
+  expect(sent.map((s) => s.url)).toEqual([`${API}/pulls?state=open&per_page=100`, page2]);
+  if (!r.ok) throw new Error(r.error);
+  expect(r.value.map((p) => [p.number, p.isCrossRepository])).toEqual([[12, false], [3, true]]);
+});
+
+test("hasActiveWorkflow and branchExists read repository facts", async () => {
+  const facts = (workflows: unknown, refs: unknown) => api((req) => req.url.includes("/actions/workflows") ? json({ workflows }) : json(refs));
+  const yes = facts([{ state: "disabled_manually" }, { state: "active" }], [{ ref: "refs/heads/feature/x-2" }, { ref: "refs/heads/feature/x" }]);
+  expect(await yes.gh.hasActiveWorkflow(REPO)).toEqual({ ok: true, value: true });
+  expect(await yes.gh.branchExists(REPO, "feature/x")).toEqual({ ok: true, value: true });
+  expect(yes.sent.map((s) => s.url)).toEqual([`${API}/actions/workflows?per_page=100`, `${API}/git/matching-refs/heads/feature/x`]);
+  const no = facts([{ state: "disabled_inactivity" }], [{ ref: "refs/heads/feature/x-2" }]);
+  expect(await no.gh.hasActiveWorkflow(REPO)).toEqual({ ok: true, value: false });
+  expect(await no.gh.branchExists(REPO, "feature/x")).toEqual({ ok: true, value: false });
+  expect(await facts(null, {}).gh.branchExists(REPO, "x")).toMatchObject({ ok: false, code: 0 });
+});
+
+test("the new reads refuse a malformed repository, ref, sha or path before any token or request", async () => {
+  const { gh, sent, asked } = api(() => json({}));
+  const answers = await Promise.all([
+    gh.branchSha(REPO, "a/../b"), gh.mergeBase(REPO, "dev", "a b"), gh.compareDiff("x", "dev", "main"), gh.fileAt(REPO, "abc", "x"),
+    gh.fileAt(REPO, SHA, "../x"), gh.fileAt(REPO, SHA, ""), gh.commitParent(REPO, "main"), gh.openPulls("../x"),
+    gh.defaultBranch("x"), gh.hasActiveWorkflow("a/b/c"), gh.branchExists(REPO, "a:b"), gh.conditionalGet("x", "repos/x"),
+    gh.pullsByHead(REPO, "a", "open", { perPage: 0 }), gh.pullsByHead(REPO, "a", "open", { base: "" }),
+  ]);
+  for (const r of answers) expect(r).toMatchObject({ ok: false, code: 1 });
+  expect([sent.length, asked.length]).toEqual([0, 0]);
+});
+
 test("a malformed repository, number, sha or branch is refused before any token or request", async () => {
   const { gh, sent, asked } = api(() => json(restPull()));
   const answers = await Promise.all([

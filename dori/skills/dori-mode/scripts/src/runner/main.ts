@@ -8,7 +8,7 @@ import { sendMessageId } from "./omo-send.ts";
 import { browserWindowCheck } from "./browser-window.ts";
 import { connectLaneSocket, LANE_SOCKET_DIR, laneSocketPath, type LaneSocketLanes, serveLaneSocket } from "./lane-socket.ts";
 import { laneRepoOf, maskStoreSecrets, ruleMatches, secretGranter } from "./secret-grant.ts";
-import { hostCommandRouter, remoteSecretGranter, remoteSecretRunner, remoteToodoReader } from "./remote-secrets.ts";
+import { hostCommandRouter, recordGitHubApp, remoteSecretGranter, remoteSecretRunner, remoteToodoReader } from "./remote-secrets.ts";
 import { supervisorGitHubOp } from "./github-op.ts";
 import { ToodoClient } from "../toodo-client.ts";
 import { laneToodoReader, registryTaskOf } from "../toodo-lane-read.ts";
@@ -370,7 +370,9 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
     watchRepos();
     client = new RunnerClient(
       { label: identity.label, hostId: identity.hostId, ...(version ? { version } : {}) },
-      { connect: tracked.connect, outbox, state, clock: realClock, inventory: currentInventory, workspaces, auth, log, onCommand: dispatch, onInvalidCommand: dispatch, onQuery },
+      { connect: tracked.connect, outbox, state, clock: realClock, inventory: currentInventory, workspaces, auth, log, onCommand: dispatch, onInvalidCommand: dispatch, onQuery,
+        // A remote runner learns App mode from each hello.ok too, so a lane launched before any grant already has it.
+        ...(remote ? { onGitHubApp: recordGitHubApp() } : {}) },
     );
     // A command a crash left between its intent and its result is settled by looking at the host's panes, never run again.
     // The host is observed as the inventory observes it, with this runner's own lane records: on Windows a lane's

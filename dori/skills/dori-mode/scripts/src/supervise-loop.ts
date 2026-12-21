@@ -783,7 +783,7 @@ export const supervise = async (
       if (TOODO_CHAT_WAKE_EVENTS.has(event)) toodoChatInbound.wake();
       if (TOODO_STICKY_WAKE_EVENTS.has(event)) toodoStickyInbound.wake(event);
     });
-    const waits = probe.step("waits", () => new Waits(deps.config.stateDir, deps.tunables.waitMaxFailures, hubCall));
+    const waits = probe.step("waits", () => new Waits(deps.config.stateDir, deps.tunables.waitMaxFailures, hubCall, deps.github));
     const { github, review, follow, poll: pollGithub } = githubPolling(deps, probe, registry.enqueueFor("github"), githubSignals);
     ci = follow;
     const boot = randomUUID();
