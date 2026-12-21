@@ -227,8 +227,8 @@ async function loadGitHub() {
 }
 
 // The app's own sign-in (`choose=1`, which the Worker adds to its open link) while this browser is still signed in, as
-// after logging out of the app: instead of going on to `next` at once the page asks whether to continue as this account or to sign out
-// and sign in with another.
+// after logging out of the app: instead of going on to `next` at once the page asks whether to continue as this account
+// or to sign in with another one, with a button per enabled provider that signs out and starts that provider's sign-in.
 function showChooser() {
   for (const id of ["authentication", "account", "github", "setup", "delete"]) element(id).hidden = true;
   element("chooser").hidden = false;
@@ -239,7 +239,35 @@ function showChooser() {
     ? `Signed in with ${names[first.provider]}${first.email ? ` as ${first.email}` : ""}.`
     : "Signed in.";
   element("choose-continue").textContent = `Continue as ${first?.email ?? (first ? `your ${names[first.provider]} account` : "this account")}`;
+  const others = ["google", "apple"].filter(provider => providers.includes(provider)).map(provider => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn btn--ghost";
+    button.textContent = `Use a different ${names[provider]} account`;
+    button.addEventListener("click", () => void switchAccount(provider));
+    return button;
+  });
+  element("choose-actions").replaceChildren(element("choose-continue"), ...others);
   notice();
+}
+
+/**
+ * Signs this browser out and goes straight to `provider`'s sign-in with the same `next`, so the provider asks which
+ * account to use and the sign-in still ends in the app. The sign-in card stays visible as the fallback if the form's
+ * submission is stopped. A failed logout leaves the chooser with `run`'s notice.
+ */
+async function switchAccount(provider) {
+  let signedOut = false;
+  await run(async () => {
+    await api("/account/logout", "POST");
+    account = null;
+    signedOut = true;
+  });
+  if (!signedOut) return;
+  query.delete("choose");
+  history.replaceState(null, "", `${location.pathname}?${query}`);
+  show();
+  document.querySelector(`#authentication form[data-provider="${provider}"]`).requestSubmit();
 }
 
 function show() {
@@ -359,15 +387,6 @@ element("logout").addEventListener("click", () => void run(async () => {
   show();
 }));
 element("choose-continue").addEventListener("click", () => location.replace(query.get("next")));
-// Signs this browser out and shows the sign-in with the same `next`, so the provider asks which account to use and the
-// sign-in still ends in the app.
-element("choose-other").addEventListener("click", () => void run(async () => {
-  await api("/account/logout", "POST");
-  account = null;
-  query.delete("choose");
-  history.replaceState(null, "", `${location.pathname}?${query}`);
-  show();
-}));
 element("delete-account").addEventListener("click", () => {
   if (!confirm("Delete your Toodo account? Your sign-ins and handle are deleted and every linked machine is signed out. This cannot be undone.")) return;
   void run(async () => {
