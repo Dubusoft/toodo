@@ -41,7 +41,9 @@
 # cloud, kube, gpg, docker, git and registry logins, keyrings, browser profiles and cookie stores, shell history),
 # the last three refused for reads and writes alike; of the root's state only review-inputs is readable again. ~/.ssh is refused but for config, known_hosts and *.pub. ~/.config is readable but
 # for its credential stores, gh's hosts.yml login among them: a lane gets GH_TOKEN only through its environment at launch (dori secret env), and
-# gh runs with GH_CONFIG_DIR in the lane's TMPDIR, holding a copy of ~/.config/gh/config.yml. /bin/ps and /usr/bin/log
+# gh runs with GH_CONFIG_DIR in the lane's TMPDIR, holding a copy of ~/.config/gh/config.yml; a gh shim in
+# TMPDIR/bin, first on PATH, carries that dir and the token to omo's workflow nodes, whose shells lack the lane's
+# environment. /bin/ps and /usr/bin/log
 # refuse to run sandboxed and run outside the profile. A unix socket connect is not a file read to
 # Seatbelt, so sockets get their own rules: none under the root
 # but the lane socket (sock/lane.d/lane), none under ~/.config but the ssh agent's when SSH_AUTH_SOCK lives there. herdr-core's (hc)
@@ -577,6 +579,32 @@ if [ -z "${GH_CONFIG_DIR:-}" ]; then
   mkdir -m 700 "$LT/gh"
   if [ -f "$H/.config/gh/config.yml" ]; then cp "$H/.config/gh/config.yml" "$LT/gh/config.yml"; fi
   export GH_CONFIG_DIR="$LT/gh"
+fi
+# omo runs workflow nodes as sessions of its shared RPC host daemon, which keeps only allowlisted environment names (not
+# GH_CONFIG_DIR, GH_TOKEN or GITHUB_TOKEN) but does give node shells the lane's PATH and TMPDIR. So the token travels
+# under DORI_LANE_GH_API_KEY, a name the daemon keeps, and a gh shim in TMPDIR/bin, first on PATH, restores both for gh.
+# The bin dir is made fresh each start, before gh is looked up, so a stale shim is never taken for the real gh.
+if [ -n "${GH_TOKEN:-}" ]; then
+  export DORI_LANE_GH_API_KEY="$GH_TOKEN"
+elif [ -n "${GITHUB_TOKEN:-}" ]; then
+  export DORI_LANE_GH_API_KEY="$GITHUB_TOKEN"
+fi
+rm -rf "$LT/bin"
+mkdir -m 700 "$LT/bin"
+REAL_GH=$(command -v gh 2>/dev/null || true)
+case "$REAL_GH" in /*) ;; *) REAL_GH= ;; esac
+# A path with a single quote cannot be written into the shim safely: such a lane goes without one.
+case "$REAL_GH$GH_CONFIG_DIR" in *\'*) REAL_GH= ;; esac
+if [ -n "$REAL_GH" ]; then
+  printf '%s\n' '#!/bin/sh' \
+    "[ -n \"\${GH_CONFIG_DIR:-}\" ] || GH_CONFIG_DIR='$GH_CONFIG_DIR'" \
+    'export GH_CONFIG_DIR' \
+    'if [ -z "${GH_TOKEN:-}" ] && [ -z "${GITHUB_TOKEN:-}" ] && [ -n "${DORI_LANE_GH_API_KEY:-}" ]; then' \
+    '  GH_TOKEN=$DORI_LANE_GH_API_KEY; export GH_TOKEN' \
+    'fi' \
+    "exec '$REAL_GH' \"\$@\"" > "$LT/bin/gh"
+  chmod 700 "$LT/bin/gh"
+  export PATH="$LT/bin:$PATH"
 fi
 C=$(pwd -P)
 build_profile
