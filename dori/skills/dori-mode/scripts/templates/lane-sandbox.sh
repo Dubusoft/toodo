@@ -2,10 +2,9 @@
 # lane-sandbox: run a dori lane agent command inside a bubblewrap sandbox.
 # Usage: lane-sandbox <cmd> [args...] | lane-sandbox --check | lane-sandbox --explain
 # --explain prints the mount table a lane in the current directory would get (same environment, DORI_LANE_KEY defaulting
-# to "explain") instead of running anything. A later line wins at and below its path. Landlock limits deletes and
-# renames away to explicit writable work areas, caches and DELETABLE_HOME (rw). Other writable home entries (w)
-# allow writes, including truncation, but not deletion. Without Landlock every writable bind is rw and launch warns.
-# Other modes: ro, hide (an empty read-only tmpfs or empty read-only file, /dev/null over a socket) and empty (a tmpfs:
+# to "explain") instead of running anything: one "<mode> <path>" line per mount, in mount order, where a later line wins at
+# and below its path. Modes: rw, ro, hide (an empty read-only tmpfs or empty read-only file over the path, /dev/null over a
+# socket) and empty (a fresh tmpfs:
 # none of the host's entries there show). A -try bind whose source is missing is left out, as bwrap skips it.
 # A command runs only with DORI_LANE_KEY set (dori launch and the runner set it; the lead never runs behind this wrapper):
 # without it the command is refused (exit 2), never run unsandboxed.
@@ -74,86 +73,6 @@ RUNNER_CREDENTIALS="keys relay secrets browser sock bodies state.sqlite* outbox.
 LINK_PARENTS=("/data" "$HOME/work")
 # END ROOT
 
-DELETABLE_HOME=".claude .codex .local/state/claude .gradle .android .swiftpm"
-
-# The installer ships only this template. Probe the same source we give bwrap as read-only data, without leaving
-# a script in a directory another lane can change. Only a failed host probe permits starting without the guard.
-read -r -d '' guard_source <<'LANDLOCK' || :
-import { dlopen, ptr, read } from "bun:ffi";
-
-function fail(operation, errno) {
-  console.error(`lane-sandbox: ${operation} failed (errno ${errno})`);
-  process.exit(126);
-}
-
-try {
-  const args = process.argv.slice(2);
-  const probe = args.length === 1 && args[0] === "--probe";
-  if (process.platform !== "linux" || !["x64", "arm64"].includes(process.arch)) fail("Landlock platform", 38);
-  const { symbols: libc } = dlopen("libc.so.6", {
-    syscall: { args: ["i64", "i64", "i64", "i64", "i64"], returns: "i64" },
-    prctl: { args: ["i32", "u64", "u64", "u64", "u64"], returns: "i32" },
-    open: { args: ["ptr", "i32"], returns: "i32" },
-    close: { args: ["i32"], returns: "i32" },
-    execvp: { args: ["ptr", "ptr"], returns: "i32" },
-    __errno_location: { args: [], returns: "ptr" },
-  });
-  const errno = libc.__errno_location();
-  function checked(operation, result) {
-    if (result < 0) fail(operation, read.i32(errno));
-    return result;
-  }
-
-  // ABI 2 lets us grant REFER everywhere so cross-directory links are not accidentally disabled.
-  const abi = checked("Landlock ABI", libc.syscall(444n, 0n, 0n, 1n, 0n));
-  if (abi < 2n) fail("Landlock ABI 2", 95);
-  if (probe) process.exit(0);
-  const split = args.indexOf("--");
-  if (split < 0 || split + 1 === args.length) fail("guard arguments", 22);
-  const refer = 1n << 13n;
-  const access = refer | (1n << 4n) | (1n << 5n);
-  const ruleset = new BigUint64Array([access]);
-  const fd = checked("landlock_create_ruleset", libc.syscall(444n, BigInt(ptr(ruleset)), 8n, 0n, 0n));
-
-  // The UAPI packs the directory descriptor immediately after the 64-bit access mask, without trailing padding.
-  const rule = Buffer.alloc(12);
-  function allow(path, rights) {
-    // O_PATH | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW keeps a substituted link from granting its target.
-    const parent = libc.open(Buffer.from(path + "\0"), 0x200000 | 0x80000 | 0x10000 | 0x20000);
-    if (parent < 0 && path !== "/" && read.i32(errno) === 2) return;
-    checked("open Landlock directory", parent);
-    rule.writeBigUInt64LE(rights);
-    rule.writeInt32LE(parent, 8);
-    checked("landlock_add_rule", libc.syscall(445n, fd, 1n, BigInt(ptr(rule)), 0n));
-    checked("close Landlock directory", libc.close(parent));
-  }
-  allow("/", refer);
-  for (const path of args.slice(0, split)) allow(path, access);
-  checked("PR_SET_NO_NEW_PRIVS", libc.prctl(38, 1n, 0n, 0n, 0n));
-  checked("landlock_restrict_self", libc.syscall(446n, fd, 0n, 0n, 0n));
-
-  // Replace this very thread so the command inherits the domain. Keep the argument bytes alive through execvp.
-  const strings = Buffer.from(args.slice(split + 1).join("\0") + "\0");
-  const argv = new BigUint64Array(args.length - split);
-  let index = 0;
-  for (let i = 0; i < strings.length; i++) {
-    if (i === 0 || strings[i - 1] === 0) argv[index++] = BigInt(ptr(strings, i));
-  }
-  checked("execvp", libc.execvp(strings, argv));
-} catch {
-  fail("Landlock helper initialization", 22);
-}
-LANDLOCK
-
-probe_guard() {
-  guard=0
-  bun=$(command -v bun || :)
-  if [ -z "$bun" ]; then
-    for bun in "$R/bun/bun" "$HOME/.bun/bin/bun"; do [ ! -x "$bun" ] || break; done
-  fi
-  if [ -x "$bun" ] && (cd / && "$bun" - --probe <<<"$guard_source") >/dev/null 2>&1; then guard=1; fi
-}
-
 # --check: preflight for `dori doctor` and the runner. Runs before the usage and DORI_LANE_KEY refusal
 # below so it also answers on the lead; exit 3 (not 2) keeps "no sandbox here" apart from a usage error.
 if [ "${1:-}" = "--check" ]; then
@@ -165,9 +84,7 @@ if [ "${1:-}" = "--check" ]; then
     echo "lane-sandbox: bwrap cannot create a sandbox: ${err//$'\n'/ }" >&2
     exit 3
   fi
-  probe_guard
   echo "DORI_LANE_FILES=1"
-  echo "DORI_LANE_DELETE_GUARD=$guard"
   exit 0
 fi
 
@@ -214,7 +131,6 @@ if [ -z "${DORI_LANE_KEY:-}" ]; then
 fi
 
 H="${HOME:?}"
-probe_guard
 
 # Per-lane private TMPDIR. The host dir lives under ~/.cache (which may be
 # group-writable), so it is mounted inside at $H/.lane-tmp, whose ancestors are
@@ -311,22 +227,6 @@ shopt -u nullglob dotglob
 for p in "${host_run_files[@]}"; do opts+=(--ro-bind-try "$H/$p" "$H/$p"); done
 for p in "${host_run_dirs[@]}"; do opts+=(--ro-bind "$H/$p" "$H/$p"); done
 fi
-# Only explicit work binds, not the blanket home binds above, grant deletion. Record their destinations because
-# the rules are applied after mount setup. A review lane's private /tmp needs the same permission as a shared one.
-deletable=(/tmp)
-grant_delete() {
-  local dir=${1%/} existing
-  [ -d "$dir" ] && [ ! -L "$dir" ] || return 0
-  for existing in "${deletable[@]}"; do [ "$dir" != "$existing" ] || return 0; done
-  deletable+=("$dir")
-}
-work_bind() {
-  opts+=("$1" "$2" "$2")
-  grant_delete "$2"
-}
-if [ "$review" = 0 ]; then
-  for p in $DELETABLE_HOME; do grant_delete "$H/$p"; done
-fi
 # A review lane gets a private /tmp: the host's is shared with every other process.
 if [ "$review" = 1 ]; then opts+=(--tmpfs /tmp); else opts+=(--bind /tmp /tmp); fi
 opts+=(--setenv LANE_SANDBOX_ACTIVE 1)
@@ -363,24 +263,24 @@ fi
 if [ "$review" = 1 ]; then
   # A review lane keeps only omo's own state and caches writable: no package caches, no heavy dir, no grants.
   for p in "$H/.omo" "$H/.cache"; do
-    work_bind --bind-try "$p"
+    opts+=(--bind-try "$p" "$p")
   done
 else
   for p in "$H/.omo" "$H/.cache" "$H/.npm" "$H/.bun/install/cache" \
     "$H/.cargo/registry" "$H/.cargo/git"; do
-    work_bind --bind-try "$p"
+    opts+=(--bind-try "$p" "$p")
   done
 fi
 # The root read-only again after every read-write bind above that may hold it (a top-level entry of $HOME), then its
 # work dirs read-write; the grants, the cwd, the worktree root and each repo's .git come after it, so the ones inside
 # the root stay writable. A review lane writes none of them.
 opts+=(--ro-bind "$T" "$T")
-if [ "$review" = 0 ]; then for p in $ROOT_RW; do work_bind --bind "$T/$p"; done; fi
+if [ "$review" = 0 ]; then for p in $ROOT_RW; do opts+=(--bind "$T/$p" "$T/$p"); done; fi
 
 if [ "$review" = 0 ] && [ -n "${LANE_SANDBOX_RW:-}" ]; then
   IFS=: read -r -a extra <<<"$LANE_SANDBOX_RW"
   for p in "${extra[@]}"; do
-    [ -n "$p" ] && work_bind --bind-try "$p"
+    [ -n "$p" ] && opts+=(--bind-try "$p" "$p")
   done
 fi
 
@@ -454,10 +354,10 @@ case "$broad" in
         opts+=(--ro-bind "$gcd" "$gcd")
       fi
     else
-      [ "$runner_cwd" = 1 ] || work_bind --bind "$C"
+      [ "$runner_cwd" = 1 ] || opts+=(--bind "$C" "$C")
       if gcd=$(git -C "$C" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && [ -d "$gcd" ]; then
         if write_target_ok "$(readlink -f "$gcd")"; then
-          work_bind --bind "$gcd"
+          opts+=(--bind "$gcd" "$gcd")
           gits+=("$gcd")
         else
           echo "lane-sandbox: warning: the cwd's git dir $gcd is the Toodo root's or holds a protected directory; not binding it rw" >&2
@@ -476,7 +376,7 @@ if [ -n "${LANE_SANDBOX_WORKTREES:-}" ]; then
   if [ "$review" = 1 ]; then
     opts+=(--ro-bind-try "$LANE_SANDBOX_WORKTREES" "$LANE_SANDBOX_WORKTREES")
   else
-    work_bind --bind-try "$LANE_SANDBOX_WORKTREES"
+    opts+=(--bind-try "$LANE_SANDBOX_WORKTREES" "$LANE_SANDBOX_WORKTREES")
   fi
 fi
 if [ -n "${LANE_SANDBOX_REPOS:-}" ]; then
@@ -485,7 +385,7 @@ if [ -n "${LANE_SANDBOX_REPOS:-}" ]; then
     if [ -d "$g" ] && [ "$review" = 1 ]; then
       opts+=(--ro-bind "$g" "$g")
     elif [ -d "$g" ]; then
-      work_bind --bind "$g"
+      opts+=(--bind "$g" "$g")
       gits+=("$g")
     fi
   done
@@ -503,10 +403,7 @@ trees=()
 kept=()
 # keep <bind option> <path>: binds <path> back at itself and records it (unless bwrap skips it), for hide_path below.
 keep() {
-  case "$1" in
-    --bind | --bind-try) work_bind "$1" "$2" ;;
-    *) opts+=("$1" "$2" "$2") ;;
-  esac
+  opts+=("$1" "$2" "$2")
   case "$1" in *-try) [ -e "$2" ] || return 0 ;; esac
   kept+=("$(readlink -m "$2")")
 }
@@ -685,22 +582,12 @@ fi
 
 # Private TMPDIR last, so the broad ~/.cache rw bind cannot shadow it
 opts+=(--bind "$LT" "$H/.lane-tmp" --setenv TMPDIR "$H/.lane-tmp")
-grant_delete "$H/.lane-tmp"
-if [ "$guard" = 1 ]; then
-  helper=/.lane-landlock.ts
-  exec {fd}<<<"$guard_source"
-  opts+=(--ro-bind-data "$fd" "$helper")
-elif [ "$explain" = 0 ]; then
-  echo "lane-sandbox: warning: deletion guard is off (requires Bun and Landlock ABI 2 or later)" >&2
-fi
 # Keep the root tmpfs read-only like the old --ro-bind / / (after all mountpoints exist)
 opts+=(--remount-ro /)
 
 # --explain: the table is read off the very argv bwrap would get, so it cannot drift from the mounts.
 if [ "$explain" = 1 ]; then
-  policy="deletion guard is off; rw allows writes and deletes"
-  if [ "$guard" = 1 ]; then policy="deletion guard is on; w allows writes but refuses deletes and renames away; rw allows both"; fi
-  echo "# lane-sandbox --explain (bwrap) for lane $key in $C${profile:+ (profile $profile)}: a later line wins at and below its path; $policy"
+  echo "# lane-sandbox --explain (bwrap) for lane $key in $C${profile:+ (profile $profile)}: a later line wins at and below its path"
   i=0
   while [ "$i" -lt "${#opts[@]}" ]; do
     o=${opts[$i]}
@@ -711,22 +598,7 @@ if [ "$explain" = 1 ]; then
         i=$((i + 3))
         case "$o" in --bind-try | --ro-bind-try) [ -e "$a" ] || continue ;; esac
         case "$o" in
-          --bind | --bind-try)
-            m=rw
-            if [ "$guard" = 1 ]; then
-              m=w
-              for p in "${deletable[@]}"; do
-                case "$b/" in "$p"/*) m=rw; break ;; esac
-              done
-            fi
-            echo "$m $b"
-            # Nested home exceptions have no bind of their own. Show them before any later read-only or hidden rows.
-            if [ "$m" = w ] && [ "$b" = "$H/.local" ]; then
-              for p in "${deletable[@]}"; do
-                if [ "$p" = "$H/.local/state/claude" ]; then echo "rw $p"; fi
-              done
-            fi
-            ;;
+          --bind | --bind-try) echo "rw $b" ;;
           --ro-bind | --ro-bind-try) if [ "$a" = /dev/null ]; then echo "hide $b"; else echo "ro $b"; fi ;;
           --ro-bind-data)
             m=ro
@@ -756,5 +628,4 @@ if [ "$explain" = 1 ]; then
   exit 0
 fi
 
-if [ "$guard" = 1 ]; then set -- "$bun" "$helper" "${deletable[@]}" -- "$@"; fi
 exec bwrap "${opts[@]}" -- "$@"

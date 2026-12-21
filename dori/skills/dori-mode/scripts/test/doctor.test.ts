@@ -268,22 +268,10 @@ test("doctor fails when a lane can connect to herdr-core's control socket or kee
   expect(find(await runDoctor({ ...f.deps, run: real }), "lane hc socket")).toMatchObject({ level: "OK", detail: "no herdr-core (hc) control socket on this host" });
 });
 
-test("doctor separates writable paths without deletion and tolerates unknown explain modes", async () => {
-  const f = fixture();
-  const home = f.deps.home;
-  const run = async (argv: readonly string[]): Promise<Ran> => argv.at(-1) === "--explain"
-    ? ok(`rw /tmp\nw ${home}/notes\nw ${home}/private\nhide ${home}/private\nfuture /other\n`)
-    : f.deps.run(argv, {});
-  const check = find(await runDoctor({ ...f.deps, run }), "lane permissions");
-  expect(check.detail.split("; each lane")[0]).toBe("writable: /tmp; writable, deletes refused: ~/notes; hidden: ~/private");
-});
-
 test("doctor shows what a lane may write and what it cannot see, read off the installed wrapper's --explain", async () => {
   const f = fixture();
   const home = f.deps.home;
   const wrapper = join(home, ".local", "bin", "lane-sandbox");
-  // Exercise the original mount-only table even on a host with Landlock.
-  writeFileSync(join(dirname(wrapper), "bun"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   const backups = join(home, "backups");
   mkdirSync(join(backups, "granted"), { recursive: true });
   writeFileSync(join(home, ".dori", "lane-sandbox-hide"), `${backups}\n`);
@@ -292,7 +280,7 @@ test("doctor shows what a lane may write and what it cannot see, read off the in
     if (argv[0] !== "env") return f.deps.run(argv, {});
     argvs.push([...argv]);
     // A runner grant under a hidden path: the table binds it, then hides it again.
-    const child = Bun.spawn([...argv], { cwd: opts?.cwd, env: { PATH: `${dirname(wrapper)}:${process.env.PATH}`, HOME: home, LANE_SANDBOX_RW: join(backups, "granted") }, stdout: "pipe", stderr: "pipe" });
+    const child = Bun.spawn([...argv], { cwd: opts?.cwd, env: { PATH: process.env.PATH, HOME: home, LANE_SANDBOX_RW: join(backups, "granted") }, stdout: "pipe", stderr: "pipe" });
     return { code: await child.exited, out: await new Response(child.stdout).text(), err: await new Response(child.stderr).text() };
   };
   const check = find(await runDoctor({ ...f.deps, run: real }), "lane permissions");
