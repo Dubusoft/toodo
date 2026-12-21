@@ -181,9 +181,10 @@ export const USAGE = `dori <command> [options]
                                        it is refused (DECISION_REFUSED no origin) unless --no-origin says the question came from
                                        no thread;
                                        --task defaults to the lane's recorded task (the ap-<task>-<n> key number for older
-                                       lanes); --nonblocking: work goes ahead on the
-                                       recommendation; --follow-up (with --nonblocking): a follow-up suggestion card the
-                                       supervisor never closes as stale (its task or lane ending); --from-event resolves that
+                                       lanes); --nonblocking: work goes ahead on the recommendation; --follow-up (with
+                                       --nonblocking): the exception: nothing goes ahead and no task is created until the
+                                       owner answers; the supervisor never closes the card as stale (its task or lane
+                                       ending); --from-event resolves that
                                        decision event (DECISION_SOURCE_RESOLVED);
                                        --relay-to KEY: --lane KEY, and the close types --text into that lane;
                                        --kind is required; another kind, or a question asking the owner to log in (except 2fa),

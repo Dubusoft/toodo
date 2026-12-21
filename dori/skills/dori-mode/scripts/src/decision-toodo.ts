@@ -54,7 +54,7 @@ export const toodoWaitLine = (d: Pick<OwnerDecision, "id" | "kind" | "question" 
  * chat list and the push show only the message's start), else by its number. A question that names its document and item
  * (`doc`) shows it on a `출처:` line under the question. An interview item is headed `[인터뷰 k/N] <title> · <doc and item>`,
  * shows its context (labelled `배경:` and `영향:` by the document) under the question, and says how its rest option closes
- * the remaining items.
+ * the remaining items. A follow-up card says nothing is created before the owner answers.
  */
 export const toodoCardText = (d: OwnerDecision, home: string, title?: string): string => {
   if (d.form) return scrubForThread(
@@ -88,7 +88,11 @@ export const toodoCardText = (d: OwnerDecision, home: string, title?: string): s
     ...(interview ? (interview.context ? [interview.context] : []) : d.doc ? [`출처: ${d.doc}`] : []),
     d.options.map((option, i) => `${i + 1}. ${option}${i + 1 === d.recommend ? " ← 추천" : ""}`).join("\n"),
     `추천 이유: ${d.reason}`,
-    d.blocking ? `기다리는 동안 멈춘 것: ${d.waiting}` : `먼저 진행 중: 추천안(${d.recommend}번)으로 진행하고 있습니다(${d.waiting}). 다르게 정하시면 되돌립니다.`,
+    d.blocking
+      ? `기다리는 동안 멈춘 것: ${d.waiting}`
+      : d.followUp
+      ? "답을 기다리는 중: 고르시기 전에는 후속 태스크를 만들지 않습니다."
+      : `먼저 진행 중: 추천안(${d.recommend}번)으로 진행하고 있습니다(${d.waiting}). 다르게 정하시면 되돌립니다.`,
     `버튼을 누르거나, ${where}에 번호나 문장으로 답해 주세요. 열린 질문이 여러이면 \`${d.id}=번호\`로 답해 주세요.${interview?.rest
       ? ` ${interview.rest}번을 고르거나 "${REST_LABEL}"라고 답하시면 이 항목과 남은 항목을 모두 추천안으로 정합니다.` : ""}`,
   ].join("\n\n"), home);
