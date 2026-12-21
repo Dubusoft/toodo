@@ -204,6 +204,18 @@ test("setup refuses an installation the signed-in user cannot see on GitHub", as
   expect(installations(f)).toEqual([]);
 });
 
+test("setup does not move an installation another account bound", async () => {
+  using f = fixture();
+  visible(f, [installationId]);
+  await f.signUp("first");
+  const { id: firstId } = f.db.query("SELECT id FROM users").get() as { readonly id: number };
+  expect(await bindInstallation(f.store, firstId, installationId, "workshop-org")).toBe(true);
+  const cookie = await f.signUp("second");
+  const response = await setup(f, `code=abc&installation_id=${installationId}&setup_action=install`, cookie);
+  expect(response.headers.get("Location")).toBe(`${origin}/account/?github=error`);
+  expect(installations(f).map(row => row["user_id"])).toEqual([firstId]);
+});
+
 test("setup without a session goes to sign-in and binds nothing", async () => {
   using f = fixture();
   visible(f, [installationId]);
@@ -246,8 +258,10 @@ function app(f: Fixture, known: Record<number, number | {
       return Response.json({ id: Number(id), account: { login: installation.login, type: installation.type },
         repository_selection: installation.selection });
     });
+    // Listing an installation's repositories mints a token with metadata read only.
     f.github.set(`https://api.github.com/app/installations/${id}/access_tokens`, init => init.method === "POST"
-      ? Response.json({ token: `ghs_${id}` }, { status: 201 }) : new Response(null, { status: 405 }));
+      && init.body === JSON.stringify({ permissions: { metadata: "read" } })
+      ? Response.json({ token: `ghs_${id}` }, { status: 201 }) : new Response(null, { status: 422 }));
   }
   f.github.set("https://api.github.com/installation/repositories?per_page=100", init => {
     const id = new Headers(init.headers).get("Authorization")?.replace("Bearer ghs_", "");

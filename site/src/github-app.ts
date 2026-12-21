@@ -193,7 +193,12 @@ export async function installationDetails(config: GitHubAppConfig, send: Send, i
   if (typeof login !== "string" || !login) throw new ApiError("upstream", "GitHub did not name the installation's account.");
   const selection = installation["repository_selection"];
 
-  const issued = await send(`${apiOrigin}/app/installations/${installationId}/access_tokens`, { method: "POST", headers });
+  // Listing the installation's repositories needs no more than metadata, so the token gets nothing else.
+  const issued = await send(`${apiOrigin}/app/installations/${installationId}/access_tokens`, {
+    method: "POST",
+    headers: { ...headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ permissions: { metadata: "read" } }),
+  });
   if (!issued.ok) throw new ApiError("upstream", `GitHub answered ${issued.status}.`);
   const token = (await objectOf(issued))["token"];
   if (typeof token !== "string" || !token) throw new ApiError("upstream", "GitHub did not return an installation token.");
@@ -214,6 +219,79 @@ export async function installationDetails(config: GitHubAppConfig, send: Send, i
     repositoryCount: typeof total === "number" ? total : names.length,
     manageUrl: manageUrl(installationId, isObject(account) && account["type"] === "Organization" ? login : null),
   };
+}
+
+/** A permission an installation token is minted with, as GitHub names them (`pull_requests`, `contents`, ...). */
+export type Permissions = Readonly<Record<string, "read" | "write">>;
+
+/**
+ * The installation of the App that reaches one repository (`owner`, `name`), asked as the App; null when the App is
+ * not installed there. `now` is in Unix seconds.
+ */
+export async function repoInstallation(config: GitHubAppConfig, send: Send, owner: string, name: string, now: number):
+  Promise<number | null> {
+  const headers = { ...apiHeaders, Authorization: `Bearer ${await appJwt(config, now)}` };
+  const found = await send(`${apiOrigin}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/installation`,
+    { method: "GET", headers, redirect: "manual" });
+  if (found.status === 404) return null;
+  if (!found.ok) throw new ApiError("upstream", `GitHub answered ${found.status}.`);
+  const id = (await objectOf(found))["id"];
+  if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) {
+    throw new ApiError("upstream", "GitHub did not name the repository's installation.");
+  }
+  return id;
+}
+
+/** A minted installation token and when it expires, in Unix milliseconds as GitHub reported it. */
+export type ScopedToken = { readonly token: string; readonly expiresAt: number };
+
+const levels = { read: 1, write: 2 } as const;
+
+/** Whether GitHub granted no permission beyond `wanted`: no other permission, and none at a higher level. */
+function within(granted: unknown, wanted: Permissions): boolean {
+  if (!isObject(granted)) return false;
+  return Object.entries(granted).every(([permission, level]) => {
+    const allowed = wanted[permission];
+    return allowed !== undefined && (level === "read" || level === "write") && levels[level] <= levels[allowed];
+  });
+}
+
+/**
+ * Mints an installation token for one repository (`name`, without its owner) with exactly `permissions`. GitHub's
+ * reply is checked before the token is handed on: a token, an expiry in the future, permissions no broader than asked,
+ * and, when it lists them, that one repository only. `not-installed` when GitHub no longer knows the installation,
+ * `permissions` when it refuses the permissions or the repository (the installation was not granted them). `now` is
+ * in Unix seconds.
+ */
+export async function scopedToken(config: GitHubAppConfig, send: Send, installationId: number, name: string,
+  permissions: Permissions, now: number): Promise<ScopedToken | "not-installed" | "permissions"> {
+  const issued = await send(`${apiOrigin}/app/installations/${installationId}/access_tokens`, {
+    method: "POST",
+    headers: { ...apiHeaders, Authorization: `Bearer ${await appJwt(config, now)}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ repositories: [name], permissions }),
+    redirect: "manual",
+  });
+  if (issued.status === 404) return "not-installed";
+  if (issued.status === 422) return "permissions";
+  if (!issued.ok) throw new ApiError("upstream", `GitHub answered ${issued.status}.`);
+  const reply = await objectOf(issued);
+  const token = reply["token"];
+  if (typeof token !== "string" || !token) throw new ApiError("upstream", "GitHub did not return an installation token.");
+  const expires = reply["expires_at"];
+  const expiresAt = typeof expires === "string" ? Date.parse(expires) : Number.NaN;
+  if (Number.isNaN(expiresAt) || expiresAt <= now * 1000) {
+    throw new ApiError("upstream", "GitHub returned an installation token without a future expiry.");
+  }
+  if (!within(reply["permissions"], permissions)) {
+    throw new ApiError("upstream", "GitHub returned an installation token with permissions beyond those requested.");
+  }
+  const repositories = reply["repositories"];
+  if (repositories !== undefined && !(Array.isArray(repositories) && repositories.length === 1
+    && isObject(repositories[0]) && typeof repositories[0]["name"] === "string"
+    && repositories[0]["name"].toLowerCase() === name.toLowerCase())) {
+    throw new ApiError("upstream", "GitHub returned an installation token for other repositories.");
+  }
+  return { token, expiresAt };
 }
 
 type Delivery = { readonly id: number; readonly guid: string; readonly at: number; readonly status: number };
