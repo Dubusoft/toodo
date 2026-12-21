@@ -96,7 +96,7 @@ test("each purpose mints exactly its permission profile", async () => {
     "pr-create": { metadata: "read", pull_requests: "write" },
     merge: { metadata: "read", contents: "write", pull_requests: "write" },
     "issue-close": { metadata: "read", issues: "write" },
-    push: { metadata: "read", contents: "write" },
+    push: { metadata: "read", contents: "write", workflows: "write" },
   };
   for (const [purpose, permissions] of Object.entries(expected)) {
     const response = await issue(f, auth, { repo: "workshop/toodo", purpose });
@@ -175,12 +175,35 @@ test("an account without a bound installation is not-installed without asking Gi
 test("GitHub refusing the permissions is permissions; an installation gone meanwhile is not-installed", async () => {
   using f = fixture();
   const { auth } = await server(f);
-  github(f, { reply: () => Response.json({ message: "The permissions requested are not granted" }, { status: 422 }) });
+  const mints = github(f, { reply: () => Response.json({ message: "The permissions requested are not granted" }, { status: 422 }) });
   const refused = await issue(f, auth, { repo: "workshop/toodo", purpose: "merge" });
   expect([refused.status, await error(refused)]).toEqual([403, "permissions"]);
+  expect(mints).toHaveLength(1);
   github(f, { reply: () => Response.json({ message: "Not Found" }, { status: 404 }) });
   const gone = await issue(f, auth);
   expect([gone.status, await error(gone)]).toEqual([404, "not-installed"]);
+});
+
+test("a push token falls back to contents only when the installation has not granted workflows", async () => {
+  using f = fixture();
+  const { auth } = await server(f);
+  const mints = github(f, {
+    reply: body => {
+      const permissions = body["permissions"] as Record<string, string>;
+      return "workflows" in permissions
+        ? Response.json({ message: "The permissions requested are not granted" }, { status: 422 }) : Response.json({
+          token: "ghs_narrow", expires_at: new Date((f.now() + 3600) * 1000).toISOString(), permissions,
+          repository_selection: "selected", repositories: [{ name: "toodo", full_name: "workshop/toodo" }],
+        }, { status: 201 });
+    },
+  });
+  const response = await issue(f, auth, { repo: "workshop/toodo", purpose: "push" });
+  expect(response.status).toBe(200);
+  expect((await response.json<GitHubTokenReply>()).token).toBe("ghs_narrow");
+  expect(mints.map(mint => mint.body)).toEqual([
+    { repositories: ["toodo"], permissions: { metadata: "read", contents: "write", workflows: "write" } },
+    { repositories: ["toodo"], permissions: { metadata: "read", contents: "write" } },
+  ]);
 });
 
 test("a token GitHub mints without a token, a future expiry, or within the profile is not handed on", async () => {
