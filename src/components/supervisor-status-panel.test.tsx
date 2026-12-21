@@ -207,7 +207,7 @@ function serveTerminal({ watches = [], controls = [] }: { watches?: Response[]; 
 function LiveLane({ laneKey }: { laneKey: string }) {
   const { snapshot, error } = useSupervisorStatus(true);
   return (
-    <li data-lane-panel="lone" className="flex min-h-0 flex-1 flex-col p-4">
+    <li className="flex min-h-0 flex-1 flex-col p-4">
       <LaneView laneKey={laneKey} snapshot={snapshot} error={error} />
     </li>
   );

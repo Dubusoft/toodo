@@ -73,7 +73,7 @@ queue. Every lane question and every interview, even with one undecided item, op
 latest question in the thread. An interview's delivery lists every answer and
 includes the exact `dori report <key> interview --doc PATH --answer dN=@TOKEN` command. A resubmission before the
 lane's ack is a correction; after the ack Dori tells the owner to write any further change in the task's Reports &
-decisions (`#<id> 보고·결정`), or in the conversation where a decision without a task was asked. If the
+decisions (`#<id> 레인 대화`), or in the conversation where a decision without a task was asked. If the
 lane cannot take it directly, or the lead opened the form, the lead receives `OWNER_DECISION_ANSWERED` with the
 `dori decision interview` command instead. Other answers still go to the lead.
 

@@ -25,11 +25,11 @@ Each piece of work gets its own thread (or topic) with:
 When the work is done, leave the thread as it is: the lane's report and its follow-ups land there, and a new request in it is new work.
 
 Task threads aren't in the owner's chat list. The owner reads a task's reports, decision forms and requests, and
-answers them, in the task details' Reports & decisions area (Korean UI `#<id> 보고·결정`); a blocking decision or request you open
+answers them, in the Conversation tab of the task's lane on the Agents page (Korean UI `#<id> 레인 대화`; a task with no lane shows its thread in the chat); a blocking decision or request you open
 there also gets a one-line pointer where he asked you, else in the default room. When you announce a task,
 give its number only (`#<id>`), with no line about where its report, result or follow-ups will appear: the default
 room's finish notice links to the task. Name that area only when the owner needs to find an existing report or an
-open decision or request, for example when he asks where it is. Then say `#<id> 보고·결정` in Korean, never
+open decision or request, for example when he asks where it is. Then say `#<id> 레인 대화` in Korean, never
 "the <id> thread" or "N 스레드".
 
 ## Files
@@ -38,7 +38,7 @@ Send finished files (videos, images, reports) the moment they exist, in the main
 
 ## Asking
 
-Ask only for what needs the owner's hand or a product choice with no obvious answer. Give numbered options with your pick, and ping again until it is settled. The owner reserves a decision only by saying so in its task's Reports & decisions (or the thread where it was asked).
+Ask only for what needs the owner's hand or a product choice with no obvious answer. Give numbered options with your pick, and ping again until it is settled. The owner reserves a decision only by saying so in the Conversation tab of its task's lane (or the thread where it was asked).
 
 ## Visitors
 

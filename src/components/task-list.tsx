@@ -91,8 +91,7 @@ export function taskContext(tasks: readonly Task[] | undefined, workspaces: read
 }
 
 /**
- * The details sheet of `task`, with the lane working on it (on a phone, a page of its own with a
- * Task tab and a Lane tab); `onSelect` moves to another task, or with null closes it.
+ * The details sheet of `task`, with Open work for its lane or chat thread; `onSelect` moves to another task, or with null closes it.
  */
 export function TaskDetails({
   task,

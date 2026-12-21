@@ -121,7 +121,7 @@ export const app: Partial<Messages["app"]> = {
     title: "확인 필요",
     waiting: "답변 필요",
     openChat: "관련 채팅 열기",
-    openReports: "보고·결정 열기",
+    openWork: "작업 열기",
     stickyNotes: "Dori가 질문한 스티커 메모",
     answerOnBoard: "스티커 메모에서 답하기",
     tasks: "확인이 필요한 태스크",

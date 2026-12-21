@@ -2,38 +2,35 @@ import {
   lazy,
   Suspense,
   useEffect,
-  useId,
+  useContext,
   useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { createPortal } from "react-dom";
 import { useMutationState, useQueries, type MutationState } from "@tanstack/react-query";
-import { ChevronDown, Keyboard, MessagesSquare, Power, RefreshCw, SquareTerminal, XIcon } from "lucide-react";
+import { ChevronDown, Keyboard, MessagesSquare, Power, RefreshCw, SquareTerminal } from "lucide-react";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Popover } from "@astryxdesign/core/Popover";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
-import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { breakAtHyphens } from "@/components/break-at-hyphens";
-import { Button, IconButton } from "@/components/button";
-import type { MessageJump } from "@/components/chat/conversation";
+import { Button } from "@/components/button";
+import { OpenThreadInChat } from "@/components/chat/conversation";
 import { LaneConversation, useLaneSends } from "@/components/lane-conversation";
 import type { TerminalEnding } from "@/components/lane-xterm";
 import { age, STALE_AFTER_MS, useNow } from "@/components/supervisor-status-panel";
 import { MachineStateIcon, useMachineName } from "@/components/machine-state";
 import { Progress } from "@/components/progress";
-import { StatusBadge, toneBadges } from "@/components/task-common";
+import { toneBadges } from "@/components/task-common";
 import { TerminalScreen } from "@/components/terminal-screen";
 import type { LaneTerminalCloseReason, ManualLaneEndReply } from "@/lib/api";
-import type { ChatAttachment, ChatAttachmentId, ChatMessageId, ChatThread, Task, TaskId } from "@/lib/bindings";
+import type { ChatAttachment, ChatAttachmentId, ChatMessageId, ChatThread, TaskId } from "@/lib/bindings";
 import { errorMessage } from "@/lib/error-messages";
 import { showLaneScreen } from "@/lib/lane-screen";
-import { bringToFront } from "@/lib/front-panel";
 import { useMessages } from "@/lib/i18n";
-import { belowLg, useNarrow } from "@/lib/narrow";
+import { useNarrow } from "@/lib/narrow";
 import {
   queryKeys,
   startTaskKey,
@@ -61,9 +58,6 @@ const LaneWatch = lazy(() => import("@/components/lane-watch").then((module) => 
 const ManualTerminal = lazy(() => import("@/components/manual-terminal").then((module) => ({ default: module.ManualTerminal })));
 // React Flow loads with the first lane workflow shown: its workflow runs, or the subagents its omo spawned outside them.
 const LaneDag = lazy(() => import("@/components/lane-dag").then((module) => ({ default: module.LaneDag })));
-// A task's reports and decisions load with the task details' sections, which hold the chat's conversation.
-const TaskThread = lazy(() => import("@/components/task-details").then((module) => ({ default: module.TaskThread })));
-
 /** The room a live terminal fits itself to: all its window (`ScreenSection`) has left under the title bar. */
 function LiveTerminalBox({ className, children }: { className?: string; children: ReactNode }) {
   return <div className={cn("min-h-0 flex-1 basis-0 overflow-hidden px-2 py-1.5", className)}>{children}</div>;
@@ -1050,47 +1044,6 @@ export function LoneLane({
 }
 
 /**
- * The head of a task's thread area (`TaskWithLane`): the task's status, number, and title, so that they read right
- * above its reports and decisions rather than only in the details beside them, under `label` when given. While the
- * task loads, the label alone, else the lane's. On a wide window it also holds the button that closes the area
- * (`onClose`).
- */
-function LaneTaskHeading({ task, label, onClose }: { task: Task | undefined; label?: string; onClose?: () => void }) {
-  const m = useMessages();
-  // Its prerequisites, which decide whether a planned or paused task shows as ready.
-  const byId = new Map(useTasks(task?.dependsOn ?? []).data?.map((shown) => [shown.id, shown]));
-  return (
-    <div className="flex shrink-0 items-center gap-2 border-b px-4 py-2">
-      <div className="min-w-0 flex-1">
-        {(label !== undefined || task === undefined) && (
-          <p className="text-xs font-medium text-muted-foreground">{label ?? m.details.sheet.laneTitle}</p>
-        )}
-        {task !== undefined && (
-          <div className="flex min-w-0 items-start gap-2">
-            <StatusBadge task={task} byId={byId} />
-            {/* On a phone one line, so that the lane's conversation keeps the room: the Task tab holds the title
-                whole. */}
-            <h2 className="min-w-0 text-sm font-semibold break-words-keep max-md:truncate">
-              <span className="font-normal text-muted-foreground">#{task.id}</span> {task.title}
-            </h2>
-          </div>
-        )}
-      </div>
-      {onClose !== undefined && (
-        <IconButton
-          size="sm"
-          variant="ghost"
-          label={m.details.lane.close}
-          tooltip={m.details.lane.close}
-          icon={<XIcon />}
-          onClick={onClose}
-        />
-      )}
-    </div>
-  );
-}
-
-/**
  * What a task's details did with one Start of the task (its mutation), however often they remount: whether they handled
  * it once it settled, moving to the lane it opened (`TaskWithLane`).
  */
@@ -1104,7 +1057,7 @@ function seenOf(start: object): StartSeen {
 }
 
 /**
- * The tasks whose work was asked to show (`showTaskThread`), with the thread message to show, if any: each stays until
+ * The tasks whose work was asked to show (`showTaskWork`), with the thread message to show, if any: each stays until
  * the details of its task take it, now or once opened.
  */
 const threadRequests = new Map<TaskId, { message: ChatMessageId | null }>();
@@ -1117,10 +1070,10 @@ function subscribeThreadRequests(listener: () => void): () => void {
 
 /**
  * Asks to show task `task`'s work: its lane on the Agents page's lane screen when it has one, else its thread in the
- * task's details, at `message` when given. The task's details take the request as they show (`TaskWithLane`), so it
+ * chat, at `message` when given. The task's details take the request as they show (`TaskWithLane`), so it
  * may come just before they open, as when a notification or a link opens the task.
  */
-export function showTaskThread(task: TaskId, message: ChatMessageId | null = null): void {
+export function showTaskWork(task: TaskId, message: ChatMessageId | null = null): void {
   threadRequests.set(task, { message });
   for (const listener of threadRequestListeners) listener();
 }
@@ -1317,30 +1270,16 @@ function useLastLane(task: TaskId): string | null {
  * the task. Only a Start this view drives, one it opened or sees pending, does so: a settled one an earlier view
  * handled, which the mutation cache still keeps, does not move details opened later.
  *
- * A request to show the task's thread (`showTaskThread`), from a notification, a link, or Needs attention, moves to the
+ * A request to show the task's thread (`showTaskWork`), from a notification, a link, or Needs attention, moves to the
  * lane's screen when the task has a lane, whose conversation holds the thread's decision and request cards; whether it
- * has one is known once the task and the Dori status are read, and until then the request waits.
- *
- * A task with a chat thread and no lane has a work area of its own instead: its reports and decisions (`TaskThread`),
- * where Dori posts and the owner answers. From `lg` up it is a view of its own that fills the window from the
- * navigation sidebar's edge to the details sheet, top to bottom, covering the list or timeline, while the details dock
- * against the window's right edge at full height (`lane-view-open` in `src/index.css`). It takes the details' place in
- * the sticky-note layering, so a pointer press or the focus in it brings both above the chat, which they cover whole,
- * so the chat closes. It starts closed, so that opening a task shows its details alone: Open work opens it, its close
- * button closes it again, and a request to show the thread opens it at the message the request names. Below `lg` the
- * details get a Task tab and a Work tab instead; they open on the Task tab, and the task stays mounted behind the Work
- * tab, so an edit in progress survives a look at the thread. The area opens on the task's status, number, and title
- * (`LaneTaskHeading`). Callers key it by task, so another task opens on the Task tab, its view closed.
+ * has one is known once the task and the Dori status are read. Without a lane, both a request and Open work
+ * open the task's thread directly in the chat.
  */
 export function TaskWithLane({ task, children }: { task: TaskId; children: ReactNode }) {
   const m = useMessages();
   const t = m.details.lane;
-  const id = useId();
-  const narrow = useNarrow(belowLg);
+  const openThread = useContext(OpenThreadInChat);
   const request = useSyncExternalStore(subscribeThreadRequests, () => threadRequests.get(task));
-  // Whether the thread's area is open, for a task with a thread and no lane: the view from `lg` up, the Work tab below.
-  const [open, setOpen] = useState(false);
-  const [jump, setJump] = useState<MessageJump | null>(null);
   // A task has one thread, which Dori opens with the task's first lane.
   const thread = useChatThreads({ taskId: task }).data?.[0];
   const shownTask = useTasks([task]).data?.find((candidate) => candidate.id === task);
@@ -1378,16 +1317,15 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
     if (startedKey !== null) showLaneScreen({ laneKey: startedKey, task, start: true });
   }, [seen, settled, startedKey]);
   useLayoutEffect(() => {
-    if (request === undefined) return;
+    if (request === undefined || threadRequests.get(task) !== request) return;
     if (laneKey !== null) {
       threadRequests.delete(task);
       showLaneScreen({ laneKey, task, start: false });
-    } else if (lanesKnown) {
+    } else if (lanesKnown && thread !== undefined) {
       threadRequests.delete(task);
-      setOpen(true);
-      setJump(request.message === null ? null : { message: request.message, missing: false });
+      openThread?.(thread, request.message);
     }
-  }, [request, laneKey, lanesKnown]);
+  }, [task, request, laneKey, lanesKnown, thread, openThread]);
   const startNote = starting ? (
     <li className="px-4 pt-2">
       <LaneStarting laneKey={null} />
@@ -1399,86 +1337,24 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
       </li>
     )
   );
-  const openWork = (onPress: () => void) => (
-    <li className="flex justify-end px-4 pt-2">
-      <Button size="sm" variant="secondary" icon={<MessagesSquare />} label={t.openWork} onClick={onPress} />
-    </li>
-  );
-  if (laneKey !== null || thread === undefined) {
-    return (
-      <>
-        {startNote}
-        {laneKey !== null && openWork(() => showLaneScreen({ laneKey, task, start: false }))}
-        {children}
-      </>
-    );
-  }
-  const reports = (
-    <Suspense fallback={null}>
-      <TaskThread task={task} thread={thread} jump={jump} />
-    </Suspense>
-  );
-  if (narrow) {
-    const taskPanel = `${id}-task`;
-    const lanePanel = `${id}-lane`;
-    return (
-      <li className="flex min-h-0 flex-1 flex-col">
-        {/* The tabs stay in view while the details scroll under them. */}
-        <div className="sticky top-0 z-10 bg-card px-4 pt-2">
-          <TabList
-            role="tablist"
-            size="sm"
-            className="max-md:[&_[role=tab]]:min-h-11"
-            hasDivider
-            value={open ? "lane" : "task"}
-            onChange={(value) => setOpen(value === "lane")}
-          >
-            <Tab value="task" label={t.taskTab} panelId={taskPanel} />
-            <Tab value="lane" label={t.workTab} panelId={lanePanel} />
-          </TabList>
-        </div>
-        <div id={taskPanel} role="tabpanel" aria-label={t.taskTab} hidden={open}>
-          <ul>
-            {startNote}
-            {children}
-          </ul>
-        </div>
-        <div id={lanePanel} role="tabpanel" aria-label={t.workTab} data-lane-panel="tab" hidden={!open} className="flex min-h-0 flex-1 flex-col">
-          {open && (
-            <>
-              <LaneTaskHeading task={shownTask} />
-              <div className="flex min-h-0 flex-1 flex-col p-4 max-md:py-2">{reports}</div>
-            </>
-          )}
-        </div>
-      </li>
-    );
-  }
   return (
     <>
       {startNote}
-      {!open && openWork(() => setOpen(true))}
+      {(laneKey !== null || thread !== undefined) && (
+        <li className="flex justify-end px-4 pt-2">
+          <Button
+            size="sm"
+            variant="secondary"
+            icon={<MessagesSquare />}
+            label={t.openWork}
+            onClick={() => {
+              if (laneKey !== null) showLaneScreen({ laneKey, task, start: false });
+              else if (thread !== undefined) openThread?.(thread, null);
+            }}
+          />
+        </li>
+      )}
       {children}
-      {open &&
-        createPortal(
-          <aside
-            aria-label={t.reportsOf(task)}
-            data-lane-panel="view"
-            onPointerDown={() => bringToFront("details")}
-            onFocus={() => bringToFront("details")}
-            className={cn(
-              "fixed z-40 flex flex-col overflow-hidden bg-card max-lg:hidden",
-              // From the sidebar's edge to the details sheet, which docks against the window's right edge beside it, top to
-              // bottom, keeping clear of the status bar and the home indicator.
-              "lg:inset-y-0 lg:left-(--sidebar-width) lg:right-(--details-alone-width,var(--details-width)) lg:pt-[env(safe-area-inset-top)] lg:pb-[env(safe-area-inset-bottom)]",
-            )}
-          >
-            <LaneTaskHeading task={shownTask} label={t.reportsTab} onClose={() => setOpen(false)} />
-            {/* A column that does not scroll: the thread fills it. */}
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-4">{reports}</div>
-          </aside>,
-          document.body,
-        )}
     </>
   );
 }

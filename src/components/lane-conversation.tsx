@@ -1455,8 +1455,7 @@ type OpenLane = {
  * open or, in a closed lane, while its task's thread is still open (a follow-up card Dori opens after the done claim
  * waits there for the owner). A closed lane's decisions otherwise show their options read only. While the lane is
  * open, a request the thread waits on takes the owner's words under its card (`RequestAnswer`). A task number in a
- * card's text opens that task (`ShowTask`), as in the chat. Reports, follow-ups and links to messages open in
- * `TaskThread` instead.
+ * card's text opens that task (`ShowTask`), as in the chat.
  */
 export function LaneConversation(props: { laneKey: string; thread?: ChatThread } & (OpenLane | { closed: true })) {
   const { laneKey, thread } = props;

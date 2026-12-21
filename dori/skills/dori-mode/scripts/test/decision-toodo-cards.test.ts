@@ -253,7 +253,7 @@ test("a card names its task by title in its head and a new task thread takes tha
   await openOwnerDecision(ctx, { ...choices, source: "lane", task: 1731, lane: "ap-1731-1" });
   await openOwnerDecision(ctx, { ...choices, source: "lead", task: 1732 });
   expect(w.toodo.posts.map((p) => p.body.split("\n\n")[0])).toEqual([
-    "[결정 d1] Fix the login page · 레인 ap-1731-1", "[결정 d2] · Toodo #1732", "[결정] #1732 보고·결정에 답을 기다리는 결정이 있습니다: Which path?",
+    "[결정 d1] Fix the login page · 레인 ap-1731-1", "[결정 d2] · Toodo #1732", "[결정] #1732 레인 대화에 답을 기다리는 결정이 있습니다: Which path?",
   ]);
   expect(w.toodo.threads.map((t) => [t.taskId, t.title])).toEqual([[1731, "Fix the\nlogin page"], [1732, "#1732"]]);
 });
