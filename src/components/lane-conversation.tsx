@@ -222,10 +222,16 @@ type GroupMember = { readonly entry: ToolEntry; readonly index: number };
 type Row = Item | { readonly kind: "group"; readonly members: readonly GroupMember[] };
 
 /**
+ * The tools whose calls never group. Each call of one carries its own description as its title, so a group would show
+ * only the newest call's title and hide the others behind it.
+ */
+const UNGROUPED_TOOLS: ReadonlySet<string> = new Set(["eval"]);
+
+/**
  * `items` with each run of consecutive calls of one tool as one row (`ToolGroup`): a run holds at least two calls, all
  * of the same tool, with nothing between them. Any other item, such as a message, how long the agent thought, or a call
  * of another tool, ends it, so that every thought shows in its place, and a call of no such run stays an item of its
- * own.
+ * own. A call of a tool in `UNGROUPED_TOOLS` neither starts nor extends a run: it is always an item of its own.
  */
 function groupCalls(items: readonly Item[]): Row[] {
   const rows: Row[] = [];
@@ -244,7 +250,7 @@ function groupCalls(items: readonly Item[]): Row[] {
       run.push({ entry: item.entry, index: item.index });
     } else {
       end();
-      if (item.kind === "entry" && item.entry.kind === "tool") {
+      if (item.kind === "entry" && item.entry.kind === "tool" && !UNGROUPED_TOOLS.has(item.entry.name)) {
         tool = item.entry.name;
         run = [{ entry: item.entry, index: item.index }];
       } else {
