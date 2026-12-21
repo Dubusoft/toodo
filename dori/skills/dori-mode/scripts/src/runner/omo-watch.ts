@@ -10,6 +10,9 @@ import {
   LANE_STATUS_NAMES_MAX, LANE_STATUS_TEXT_MAX, type LaneSessionJobs, type LaneSessionStatus,
 } from "../../../../../../src/lib/lane-conversation.ts";
 import { isRecord } from "../guards.ts";
+import { oneLine } from "../line-text.ts";
+import { redactSecrets } from "../redact.ts";
+import { DECISION_OPTION_MAX, DECISION_OPTIONS_MAX, DECISION_QUESTION_MAX } from "./decision-text.ts";
 import { activityStep, laneLineText, toolDoing } from "../lead-activity.ts";
 import { textOf, titleOf } from "./omo-read.ts";
 import { realTimers, type Timers } from "./call.ts";
@@ -23,7 +26,8 @@ import { LineSplitter } from "./protocol.ts";
  * Only a change counter, the text deltas of the message being written, the ids of the tool calls whose result was an
  * error, the output each running call has written so far (its newest LANE_CONVERSATION_OUTPUT_MAX characters), when
  * the assistant started thinking while it thinks now and how long the message it works on thought so far, and the
- * text deltas of the newest message that ended until a read holds it (`Handoff`) are kept. Mirrored records and
+ * text deltas of the newest message that ended until a read holds it (`Handoff`), and open questions are kept.
+ * Mirrored records and
  * the secret never leave this module. Raw messages go to omo-read.ts for sanitization; call ids leave the runner
  * only as the `failed` marks and `progress` of the entries they answer.
  * While it is subscribed it also reads the session's status line (`sessionStatusOf`) with a read-only `get_state` on a
@@ -89,6 +93,36 @@ type Snapshot = {
  * it neither goes nor moves before its entries replace it. `seq` tells one message's handoff from the next.
  */
 export type Handoff = { readonly seq: number; readonly text: string; readonly thought?: number };
+
+/** Only the fields a decision can carry leave the observer, never descriptions or raw arguments. */
+export type OmoQuestion = {
+  readonly question: string;
+  readonly options: readonly string[];
+  readonly truncated: boolean;
+};
+
+/** Mask before clipping so the cut cannot turn a credential into an unrecognizable fragment. */
+const questionText = (text: string, max: number): string =>
+  oneLine(redactSecrets(text), max).replace(/[\uD800-\uDBFF]$/, "").trimEnd();
+
+const questionsOf = (args: unknown): OmoQuestion[] => {
+  if (!isRecord(args) || !Array.isArray(args.questions)) return [];
+  const questions: OmoQuestion[] = [];
+  for (const item of args.questions) {
+    if (!isRecord(item) || typeof item.question !== "string" || !item.question.trim()) continue;
+    const header = typeof item.header === "string" ? item.header.trim() : "";
+    const question = questionText(header ? `[${header}] ${item.question}` : item.question, DECISION_QUESTION_MAX);
+    const options: string[] = [];
+    let truncated = false;
+    for (const option of Array.isArray(item.options) ? item.options : []) {
+      if (!isRecord(option) || typeof option.label !== "string" || !option.label.trim()) continue;
+      if (options.length === DECISION_OPTIONS_MAX) { truncated = true; break; }
+      options.push(questionText(option.label, DECISION_OPTION_MAX));
+    }
+    questions.push({ question, options, truncated });
+  }
+  return questions;
+};
 
 /** `text` cut to LANE_STATUS_TEXT_MAX characters without splitting a surrogate pair; undefined for no text. */
 const statusText = (text: unknown): string | undefined => {
@@ -225,6 +259,13 @@ class Session {
   private pendingLine?: string;
   private pinned = false;
   private readonly running = new Map<string, ChatActivityDoing>();
+  /**
+   * Question calls seen starting, by call id, until a status read confirms omo waits on them (`questions`): omo checks
+   * the call's arguments only after it starts, so a call it refuses must never reach the owner.
+   */
+  private readonly asked = new Map<string, readonly OmoQuestion[]>();
+  /** Question calls omo waits on (its `waitingOn.human` names the call id), until the call or the agent ends. */
+  readonly questions = new Map<string, readonly OmoQuestion[]>();
   /** The endpoint the subscription lives on, which the status line and conversation are read from. */
   private path?: string;
   /** Reads belong to this subscription and must not outlive its socket. */
@@ -300,6 +341,8 @@ class Session {
     this.laneStep = undefined;
     this.line = "";
     this.running.clear();
+    this.asked.clear();
+    this.questions.clear();
     this.text = "";
     this.progress.clear();
     this.thinkingSince = undefined;
@@ -404,6 +447,7 @@ class Session {
       this.statusReading = false;
       if (this.stopped || this.path !== path) return;
       if (data?.sessionId === this.id) {
+        this.confirmQuestions(data);
         const status = sessionStatusOf(data, this.deps.home ?? homedir(), this.status?.goal);
         const json = JSON.stringify(status);
         if (json !== this.statusJson) {
@@ -420,6 +464,20 @@ class Session {
         this.statusTimer = this.timers.set(() => this.readStatus(), STATUS_POLL_MS);
       }
     });
+  }
+
+  /** Moves each asked call that the `get_state` answer `data` shows omo waiting on into `questions`. */
+  private confirmQuestions(data: Record<string, unknown>): void {
+    if (!this.asked.size) return;
+    const lifecycle = isRecord(data.lifecycle) ? data.lifecycle : {};
+    const waiting = isRecord(lifecycle.waitingOn) ? lifecycle.waitingOn : {};
+    for (const entry of Array.isArray(waiting.human) ? waiting.human : []) {
+      if (!isRecord(entry) || entry.kind !== "question" || typeof entry.requestId !== "string") continue;
+      const questions = this.asked.get(entry.requestId);
+      if (!questions) continue;
+      this.asked.delete(entry.requestId);
+      this.questions.set(entry.requestId, questions);
+    }
   }
 
   private record(row: Record<string, unknown>): void {
@@ -486,6 +544,13 @@ class Session {
       } else if (row.type === "tool_execution_start" && typeof row.toolCallId === "string"
         && typeof row.toolName === "string") {
         this.busy = true;
+        if (row.toolName === "ask_user_question" && row.toolCallId) {
+          const questions = questionsOf(row.args);
+          if (questions.length) {
+            this.asked.set(row.toolCallId, questions);
+            this.readStatus();
+          }
+        }
         const doing = toolDoing(row.toolName, row.args);
         if (doing) {
           this.running.set(row.toolCallId, doing);
@@ -496,6 +561,8 @@ class Session {
       } else if (row.type === "tool_execution_end" && typeof row.toolCallId === "string") {
         this.progress.delete(row.toolCallId);
         this.running.delete(row.toolCallId);
+        this.asked.delete(row.toolCallId);
+        this.questions.delete(row.toolCallId);
         if (row.toolName === "todo" && row.isError === false) {
           // Only the marked line of the final list matters here, not the full phase tree the lane tab renders.
           const output = resultText(row.result);
@@ -561,6 +628,8 @@ class Session {
 
   close(): void {
     this.stopped = true;
+    this.asked.clear();
+    this.questions.clear();
     this.timers.clear(this.idle);
     this.timers.clear(this.retry);
     this.timers.clear(this.statusTimer);
@@ -601,6 +670,11 @@ export class OmoWatch {
 
   activity(id: string): SupervisorLaneActivity | undefined {
     return this.session(id).activity();
+  }
+
+  /** A live view for a pinned lane, so a steer need not wait for the next activity sample. */
+  questions(id: string): ReadonlyMap<string, readonly OmoQuestion[]> {
+    return this.session(id).questions;
   }
 
   release(id: string): void {
@@ -736,9 +810,10 @@ const probe = async (deps: OmoWatchDeps, path: string, observer: Observer): Prom
   let phase = "p";
   const matches = (row: unknown) => isRecord(row) && row.sessionId === observer.id;
   return new Promise<void>((resolve) => {
-    const deadline = setTimeout(() => socket.destroy(), 1_500);
+    const timers = deps.timers ?? realTimers;
+    const deadline = timers.set(() => socket.destroy(), 1_500);
     socket.on("error", () => socket.destroy());
-    socket.once("close", () => { clearTimeout(deadline); resolve(); });
+    socket.once("close", () => { timers.clear(deadline); resolve(); });
     socket.once("connect", () => {
       socket.write(secret);
       send("p", "get_protocol_info");
@@ -778,7 +853,7 @@ const probe = async (deps: OmoWatchDeps, path: string, observer: Observer): Prom
               return socket.destroy();
             }
             phase = "live";
-            clearTimeout(deadline);
+            timers.clear(deadline);
             resolve();
           }
         }

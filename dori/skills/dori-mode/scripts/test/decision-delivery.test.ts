@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { decisionAnswerText, decisionDeliveryTick, queueDecisionAnswer, reconcileDecisionDeliveries, reconcileDecisionsAtStart, recordAnswerRevision } from "../src/decision-delivery.ts";
 import { DECISION_TEXT_MAX, decisionTargetOf, readDecisions } from "../src/decision-store.ts";
 import { closeOwnerDecision, type DecisionContext, openLaneDecision, openOwnerDecision } from "../src/owner-decisions.ts";
-import { serializeDecisionText, type DecisionChoices } from "../src/runner/decision-text.ts";
+import { LANE_QUESTION_TOOL_DOC, serializeDecisionText, type DecisionChoices } from "../src/runner/decision-text.ts";
 import { ackLaneMessage, SqliteLaneMessages, updateLaneMessage } from "../src/lane-messages.ts";
 import type { ToodoChat, ToodoPlace } from "../src/messenger/toodo-chat.ts";
 import { storePath } from "./fakes.ts";
@@ -111,6 +111,23 @@ test("queueing an answer writes decision-d<ID>-r<n> once, replaces a queued olde
   const q4 = queueDecisionAnswer(dir, store, id, 51);
   expect(q4.kind === "queued" && q4.message.text).toStartWith("[dori] Owner withdrew the answer to d1 (Which path should we take?). Revision r4 replaces r2:");
   expect(store.get("decision-d1-r3")?.state).toBe("superseded");
+});
+
+test("an ordinary decision's answer is refused while the lane shows a question, but the lane question tool's own is not", async () => {
+  const dir = stateDir();
+  const store = new SqliteLaneMessages(storePath(dir));
+  const ctx = context(dir);
+  const ordinary = await openLane(ctx, "ap-955-1");
+  const asked = await openLaneDecision(ctx, laneOf("ap-955-2"), { id: "row-ap-955-2", text: serializeDecisionText({ ...choices, doc: LANE_QUESTION_TOOL_DOC }) });
+  if (!asked) throw new Error("expected a decision card");
+  expect(readDecisions(dir).decisions.find((d) => d.id === asked.decision.id)?.doc).toBe(LANE_QUESTION_TOOL_DOC);
+  recordAnswerRevision(dir, ordinary, answer("ap-955-1", 1), 10);
+  recordAnswerRevision(dir, asked.decision.id, answer("ap-955-2", 1), 10);
+  const q1 = queueDecisionAnswer(dir, store, ordinary, 20);
+  const q2 = queueDecisionAnswer(dir, store, asked.decision.id, 20);
+  expect(q1.kind === "queued" && q1.message.refuseWhileAsking).toBe(true);
+  expect(q2.kind === "queued" && q2.message.refuseWhileAsking).toBeUndefined();
+  expect(q2.kind === "queued" && q2.message.whileWorking).toBe(true);
 });
 
 /** An answer to d1 in the owner's own words, as decision-inbound.ts records a `d1: <text>` message. */
