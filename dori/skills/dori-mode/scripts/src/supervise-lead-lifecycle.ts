@@ -421,7 +421,7 @@ export class LeadLifecycle {
     ];
     const replyFirst = "Owner messages come first: dori inbox take acknowledges them in the Toodo chat; read the two files above before your first reply, then reply with dori send before investigating or working.";
     const voice = "Follow the owner's instructions in human.md from your first reply on, and keep its speech rules, such as the honorific level, in every message: matching the owner's tone never lowers the honorific level (no casual speech when the polite form is the rule; with no rule recorded, use the polite form).";
-    const persist = "Before ending every turn: record a promise to the owner as a Toodo task (create_task, with a due date when promised by a date), a question awaiting the owner as a decision card (dori decision open), and a decision the owner put off as a card opened with dori decision open --nonblocking --remind-at <when>; persist pointers to them and other needed state to memory or the registry.";
+    const persist = "Before ending every turn: record a promise to the owner as a Toodo task (create_task, with a due date when promised by a date), a question awaiting the owner as a question-tool card (ask_user_question) or a decision card (dori decision open), and a decision the owner put off as a card opened with dori decision open --nonblocking --remind-at <when>; persist pointers to them and other needed state to memory or the registry.";
     const language = leadLanguageInstruction(this.deps.config.ownerLanguage);
     return [
       ...head,

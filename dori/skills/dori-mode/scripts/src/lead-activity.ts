@@ -55,7 +55,8 @@ type LeadActivityDeps = {
   readonly endpoint: ToodoClientConfig;
   readonly now: () => number;
   readonly session: () => Promise<string | undefined>;
-  readonly watch: Pick<OmoWatch, "wait" | "close">;
+  readonly watch: Pick<OmoWatch, "wait" | "close" | "questions">;
+  readonly onQuestions: (session: string | undefined, calls: ReturnType<OmoWatch["questions"]>) => Promise<void>;
   readonly signal: AbortSignal;
   readonly fetch?: ToodoFetch;
   readonly log?: (line: string) => void;
@@ -96,6 +97,11 @@ export const leadActivityPass = (deps: LeadActivityDeps): (() => Promise<void>) 
       : undefined;
     if (deps.signal.aborted) return;
     after = snapshot?.version;
+    try {
+      await deps.onQuestions(id, id && snapshot ? deps.watch.questions(id) : new Map());
+    } catch (error) {
+      log(`LEAD_QUESTION_FAILED ${error instanceof Error ? error.message : "unknown error"}`);
+    }
     const activity = snapshot?.activity ?? null;
     const now = deps.now();
     if (!failing && pushed !== undefined && pushed?.doing === activity?.doing && pushed?.step === activity?.step

@@ -378,11 +378,24 @@ export const listThreads = struct("ListThreads", {
   task_id: optional(i64),
 });
 
-/** A title and the task whose thread it is. */
-export const createThread = struct("CreateThread", {
+const threadRequest = struct("CreateThread", {
   title: required(string),
-  task_id: required(i64),
+  task_id: optional(i64),
+  lead_questions: optional(bool),
 });
+
+/** A title and exactly one of `task_id`, the task whose thread it is, and `lead_questions: true`, the
+ * task-less thread of the lead's questions to the owner; `task_id` is null for the latter. */
+export const createThread: Decoder<{ title: string; task_id: number | null }> = (value) => {
+  const read = threadRequest(value);
+  const leadQuestions = read.lead_questions === true;
+  if ((read.task_id === null) === !leadQuestions) {
+    throw new ArgumentError(
+      `send exactly one of task_id and lead_questions: create_thread {"task_id": 5, "title": "..."} opens the thread of task 5, and create_thread {"lead_questions": true, "title": "..."} the thread of the lead's questions to the owner`,
+    );
+  }
+  return { title: read.title, task_id: read.task_id };
+};
 
 export const listStickyNotes = struct("ListStickyNotes", {
   open: defaulted(bool, () => true),

@@ -14,7 +14,7 @@ import { recordResolved } from "./decision-obligations.ts";
 import { type Lane, statusOf } from "./registry.ts";
 import { errLine } from "./line-text.ts";
 import { parseToodoRef, TOODO_DEFAULT_ROOM, TOODO_THREAD_REF, type ToodoChat, toodoRef } from "./messenger/toodo-chat.ts";
-import { type DecisionChoices, parseDecisionText, parseInterviewText, parseRequestText } from "./runner/decision-text.ts";
+import { type DecisionChoices, LEAD_QUESTION_TOOL_DOC, parseDecisionText, parseInterviewText, parseRequestText } from "./runner/decision-text.ts";
 import { encodeFormValue, formAnswerLines, type FormAnswer } from "./runner/interview-form.ts";
 import { shellQuote } from "./line-text.ts";
 import { recordReviewDecision, REVIEW_DECISION_OUTCOMES, type ReviewDecisionOutcome, ReviewJobs } from "./review-jobs.ts";
@@ -78,6 +78,8 @@ export type DecisionSpec = DecisionChoices & {
   readonly task?: number;
   readonly lane?: string;
   readonly origin?: string;
+  /** A lead tool question goes straight to its own thread, without a pointer in the default room. */
+  readonly thread?: string;
   readonly source: "lead" | "lane";
   readonly sourceRef?: string;
   readonly target?: DecisionTarget;
@@ -108,6 +110,11 @@ export const openOwnerDecision = async (ctx: DecisionContext, spec: DecisionSpec
       if (known.state !== "posting" || known.form || !known.options.length) return { result: { decision: known } };
       const decision = { ...known, form: { items: [questionItem(known, "D1")] } };
       return { file: { ...file, decisions: file.decisions.map((d) => d === known ? decision : d) }, result: { decision } };
+    }
+    if (spec.source === "lead" && spec.doc === LEAD_QUESTION_TOOL_DOC && spec.sourceRef) {
+      const same = file.decisions.find((d) => d.source === "lead" && d.doc === LEAD_QUESTION_TOOL_DOC
+        && d.state === "open" && d.question === spec.question);
+      if (same) return { result: { decision: same, duplicateOf: same.id } };
     }
     // Bundles have a generic heading: only a replay of their first report identifies them.
     if (spec.source === "lane" && spec.lane && (!spec.form || spec.form.path)) {

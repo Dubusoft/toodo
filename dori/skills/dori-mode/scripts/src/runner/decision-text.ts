@@ -44,6 +44,7 @@ export const INTERVIEW_TEXT_HEAD = "INTERVIEW v1";
  * text steered into the session, which is how the answer reaches the waiting tool call.
  */
 export const LANE_QUESTION_TOOL_DOC = "lane question tool";
+export const LEAD_QUESTION_TOOL_DOC = "lead question tool";
 
 export type InterviewChoices = DecisionChoices & { readonly form: InterviewForm };
 

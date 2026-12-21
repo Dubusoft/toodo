@@ -28,6 +28,16 @@ export function lanesAwaitingAnswer(threads: readonly ChatThread[]): (lane: Pick
   return (lane) => lane.asking === true || (lane.task !== null && waiting.has(lane.task));
 }
 
+/**
+ * The open lane of `thread`'s task among the `open` lanes, a working one first (the choice of a task's details), or
+ * `undefined` for a thread without a task or a task with no open lane.
+ */
+export function laneOfThread(thread: Pick<ChatThread, "taskId">, open: readonly SupervisorLane[]): SupervisorLane | undefined {
+  if (thread.taskId === null) return undefined;
+  const lanes = open.filter((lane) => lane.task === thread.taskId);
+  return lanes.find((lane) => (lane.status ?? "working") === "working") ?? lanes[0];
+}
+
 /** The lane a task is worked on in, from its `lane:<key>` ref. */
 export function laneOf(task: Task): string | null {
   const ref = task.refs.find((candidate) => candidate.startsWith("lane:") && candidate.length > "lane:".length);

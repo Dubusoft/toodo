@@ -477,6 +477,8 @@ class Session {
       if (!questions) continue;
       this.asked.delete(entry.requestId);
       this.questions.set(entry.requestId, questions);
+      this.version++;
+      this.notify();
     }
   }
 

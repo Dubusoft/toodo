@@ -246,12 +246,13 @@ export function listThreads(storage: Storage, request: ReturnType<typeof R.listT
   return threads.listChatThreads(storage.db, filter).map(thread);
 }
 
-/** Opens the thread of a task in the first channel. The lead asks about a sticky note on the
- * board with `askStickyNote` instead, without a thread. */
-export function createThread(storage: Storage, task: number, title: string): B.ChatThread {
+/** Opens the thread of a task in the first channel, or with a null task the one task-less thread of the
+ * lead's questions to the owner. The lead asks about a sticky note on the board with `askStickyNote` instead, without a
+ * thread. */
+export function createThread(storage: Storage, task: number | null, title: string): B.ChatThread {
   const created = threads.createChatThread(
     storage.db,
-    { channel: FIRST_CHANNEL, title: threadTitle(title), task: taskId(task) },
+    { channel: FIRST_CHANNEL, title: threadTitle(title), task: task === null ? null : taskId(task) },
     storage.now(),
   );
   return thread(created);

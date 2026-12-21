@@ -63,6 +63,8 @@ export class Supervisor {
   /** The lead's current omo session for the chat activity observer. */
   leadSessionId(): Promise<string | undefined> { return this.lead.sessionId(); }
 
+  get leadQuestions() { return this.delivery.leadQuestions; }
+
   /** The config object the supervisor core reads now (a recreated lead pane replaces it with a copy). */
   get config(): FlowDeps["config"] { return this.core.deps.config; }
 
