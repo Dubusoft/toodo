@@ -22,6 +22,9 @@ import { QUOTA_PROVIDER_IDS } from "./quota-providers.ts";
  *   closes, settleLaneOutcome adds `outcome` to the data: `done` (state verified) or `failed` (state failed), with
  *   `followUp: "due"` (the unfinished-task reminder may still name it; markFollowedUp sets `sent` once it did). After the
  *   close the supervisor's Toodo follow-up adds `toodo` (markLaneToodo): what it recorded on the task, written once.
+ *   An attempt the executor stopped before launching only because a prerequisite was open is settled failed with
+ *   `released: "prerequisite-open"` (releaseAttempt): it counts as no attempt, so the task launches again once its
+ *   prerequisites are done.
  * - re-arm (written by `dori autopilot rearm` on the owner's word): lane `toodo:<taskId>`, action `autopilot-rearm`,
  *   target `<the highest attempt number it covers>`, state verified, data `{ note? }`. Attempts it covers no longer refuse
  *   the task, so its next launch is attempt n+1.
@@ -289,6 +292,25 @@ export const fingerprintOf = (op: Operation): string | undefined => {
   } catch { return undefined; }
 };
 
+/**
+ * Whether the executor released this launch attempt (`data.released`): it stopped before any lane launched only because a
+ * prerequisite of the task was still open, so the attempt counts as no attempt (ledgerState) and the task launches again
+ * by itself once its prerequisites are done.
+ */
+export const attemptReleased = (op: Operation): boolean => {
+  try {
+    const data = JSON.parse(op.data ?? "") as unknown;
+    return isRecord(data) && data.released === "prerequisite-open";
+  } catch { return false; }
+};
+
+/** The data of launch attempt `op` marked released (attemptReleased), keeping the rest of it. */
+export const releaseAttempt = (op: Operation): string => {
+  let data: unknown;
+  try { data = JSON.parse(op.data ?? ""); } catch { data = undefined; }
+  return JSON.stringify({ ...(isRecord(data) ? data : {}), released: "prerequisite-open" });
+};
+
 /** The machine a launch attempt was reserved on (`data.machine`), else undefined (a row written before it was recorded). */
 export const reservedMachineOf = (op: Operation): string | undefined => {
   try {
@@ -483,7 +505,9 @@ export const waitedTaskIds = (waits: readonly Pick<Wait, "key" | "note" | "outco
  * pause of a cancelled lane's task), or when a pause and an ended wait followed it (ownerSignal).
  */
 export const ledgerState = (rows: readonly Operation[], taskId: number, openLanes: ReadonlySet<string>, task?: ToodoTask): LedgerState => {
-  const mine = rowsOf(rows, taskId);
+  const all = rowsOf(rows, taskId);
+  // A released attempt (attemptReleased) launched nothing: it is not counted or judged, but its number stays taken.
+  const mine = all.filter((op) => !attemptReleased(op));
   const rearmed = rearmedThrough(rows, taskId);
   const latest = mine.filter((op) => Number(op.target) > rearmed).sort((a, b) => Number(b.target) - Number(a.target))[0];
   const fingerprint = task && latest?.state === "failed" ? fingerprintOf(latest) : undefined;
@@ -494,7 +518,7 @@ export const ledgerState = (rows: readonly Operation[], taskId: number, openLane
   const through = released || signal === "released" ? Number(latest!.target) : rearmed;
   const counted = mine.filter((op) => Number(op.target) > through);
   return {
-    attempts: counted.length, last: Math.max(through, ...mine.map((op) => Number(op.target))), through,
+    attempts: counted.length, last: Math.max(through, ...all.map((op) => Number(op.target))), through,
     ambiguous: counted.some((op) => op.state === "ambiguous"), live: mine.some((op) => rowLive(op, openLanes)),
     ...(signal ? { signal } : {}), ...(released ? { changed: true } : {}), ...(retryLimit ? { retryLimit: true } : {}),
   };
