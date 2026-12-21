@@ -10,7 +10,12 @@ android {
         // CI sets the versionCode (.github/workflows/android.yml): Play needs an increasing one for every upload.
         versionCode Integer.parseInt(System.getenv("TOODO_ANDROID_VERSION_CODE") ?: "1")
         // The app version both stores show is mobile/package.json's, shared with iOS (mobile/ios/scripts/testflight.sh).
-        versionName new groovy.json.JsonSlurper().parse(file("../../package.json")).version
+        // The dev live-update channel's app gets a "-dev" suffix: the plugin compares versionName with the bundle's
+        // nativeVersion, which scripts/mobile-bundle.mjs sets to "<version>-dev" for dev bundles. Unset or empty means
+        // production.
+        def updateChannel = System.getenv("TOODO_UPDATE_CHANNEL") ?: "production"
+        def baseVersion = new groovy.json.JsonSlurper().parse(file("../../package.json")).version
+        versionName updateChannel == "production" ? baseVersion : "${baseVersion}-${updateChannel}"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

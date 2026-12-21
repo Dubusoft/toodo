@@ -8,7 +8,15 @@
 // @capgo/capacitor-updater installed in mobile/ (so mobile/node_modules must exist).
 // The private key comes from MOBILE_UPDATE_PRIVATE_KEY and is never printed. Run it from the
 // repository root.
+// The manifest's nativeVersion is mobile/package.json's version for the production channel and
+// "<version>-<channel>" for every other one: an app built for another channel carries that suffix in
+// its versionName, so a store app (production, no suffix) never matches another channel's bundle.
+// The Worker's assets are replaced wholesale by each wrangler deploy, so a deploy must carry every
+// channel: --keep <channel> (repeatable) downloads that channel's published manifest and bundle from
+// --from into <out>/<channel>/. A channel that is not published yet (404) is skipped; any other failure
+// fails the script, so a deploy never wipes a published channel.
 // Usage: node scripts/mobile-bundle.mjs [--channel production] [--out app/updates/dist/mobile-updates]
+//        [--keep <channel>]... [--from https://app.toodo.dev/mobile-updates]
 //        [--cli <path to the Capgo CLI's index.js>, run with node instead of npx]
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -16,7 +24,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 const USAGE =
-  'Usage: node scripts/mobile-bundle.mjs [--channel <name>] [--out <dir>] [--cli <Capgo CLI index.js>]';
+  'Usage: node scripts/mobile-bundle.mjs [--channel <name>] [--out <dir>] [--keep <channel>]... [--from <base URL>] ' +
+  '[--cli <Capgo CLI index.js>]';
+const DEFAULT_FROM = 'https://app.toodo.dev/mobile-updates';
+const BUNDLE_FILE_PATTERN = /^bundle-[0-9a-f]{12}\.zip$/;
 const APP_ID = 'com.dubusoft.toodo';
 const CAPGO_CLI = '@capgo/cli@8.129.6';
 const CHANNEL_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
@@ -28,16 +39,22 @@ function fail(message) {
 }
 
 function parseArgs(argv) {
-  const args = { channel: 'production', out: 'app/updates/dist/mobile-updates', cli: null };
+  const args = { channel: 'production', out: 'app/updates/dist/mobile-updates', cli: null, keep: [], from: DEFAULT_FROM };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const value = argv[i + 1];
     if (arg === '--channel' && value !== undefined) args.channel = argv[++i];
     else if (arg === '--out' && value !== undefined) args.out = argv[++i];
     else if (arg === '--cli' && value !== undefined) args.cli = argv[++i];
+    else if (arg === '--keep' && value !== undefined) args.keep.push(argv[++i]);
+    else if (arg === '--from' && value !== undefined) args.from = argv[++i].replace(/\/+$/, '');
     else fail(`unexpected argument "${arg}". ${USAGE}`);
   }
   if (!CHANNEL_PATTERN.test(args.channel)) fail(`channel "${args.channel}" must match ${CHANNEL_PATTERN}`);
+  for (const kept of args.keep) {
+    if (!CHANNEL_PATTERN.test(kept)) fail(`kept channel "${kept}" must match ${CHANNEL_PATTERN}`);
+    if (kept === args.channel) fail(`kept channel "${kept}" must differ from --channel`);
+  }
   return args;
 }
 
@@ -83,7 +100,48 @@ function requireString(result, key, name) {
   return value;
 }
 
-function main() {
+// Downloads a published channel's manifest and bundle into <out>/<channel>/ so a deploy carries it.
+async function keepChannel(from, out, channel) {
+  const manifestUrl = `${from}/${channel}/manifest.json`;
+  const response = await fetchOrFail(manifestUrl);
+  if (response.status === 404) {
+    console.log(`mobile-bundle: channel ${channel} is not published yet; nothing to keep`);
+    return;
+  }
+  if (!response.ok) fail(`${manifestUrl} answered ${response.status}`);
+  const text = await response.text();
+  let manifest;
+  try {
+    manifest = JSON.parse(text);
+  } catch {
+    return fail(`${manifestUrl} is not JSON`);
+  }
+  for (const field of ['version', 'nativeVersion', 'file', 'checksum', 'sessionKey']) {
+    if (typeof manifest?.[field] !== 'string' || manifest[field] === '') {
+      fail(`${manifestUrl} has no "${field}"`);
+    }
+  }
+  if (!BUNDLE_FILE_PATTERN.test(manifest.file)) fail(`${manifestUrl} names an unexpected file "${manifest.file}"`);
+
+  const bundleUrl = `${from}/${channel}/${manifest.file}`;
+  const bundle = await fetchOrFail(bundleUrl);
+  if (!bundle.ok) fail(`${bundleUrl} answered ${bundle.status}`);
+  const dir = path.join(out, channel);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, manifest.file), Buffer.from(await bundle.arrayBuffer()));
+  writeFileSync(path.join(dir, 'manifest.json'), text);
+  console.log(`mobile-bundle: kept channel ${channel}: ${manifest.file} (version ${manifest.version}, native ${manifest.nativeVersion})`);
+}
+
+async function fetchOrFail(url) {
+  try {
+    return await fetch(url);
+  } catch (error) {
+    return fail(`fetching ${url} failed: ${error.message}`);
+  }
+}
+
+async function main() {
   const args = parseArgs(process.argv.slice(2));
   const key = process.env.MOBILE_UPDATE_PRIVATE_KEY;
   if (!key) fail('MOBILE_UPDATE_PRIVATE_KEY is not set');
@@ -91,7 +149,8 @@ function main() {
   const sha = commitSha();
   const short = sha.slice(0, 12);
   const version = `${readVersion('package.json')}+${short}`;
-  const nativeVersion = readVersion('mobile/package.json');
+  const appVersion = readVersion('mobile/package.json');
+  const nativeVersion = args.channel === 'production' ? appVersion : `${appVersion}-${args.channel}`;
   const file = `bundle-${short}.zip`;
 
   const scratch = mkdtempSync(path.join(tmpdir(), 'mobile-bundle-'));
@@ -124,10 +183,12 @@ function main() {
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
+
+  for (const channel of args.keep) await keepChannel(args.from, args.out, channel);
 }
 
 try {
-  main();
+  await main();
 } catch (error) {
   if (!(error instanceof BundleError)) throw error;
   console.error(`mobile-bundle: ${error.message}`);

@@ -1,0 +1,80 @@
+name: Mobile bundle
+
+# A push to main or dev that changes the web app or the mobile app builds the mobile app's live update
+# (the web app, signed with MOBILE_UPDATE_PRIVATE_KEY) and deploys it with the toodo-app-updates Worker
+# (app/updates), which the mobile apps check for updates. Main publishes the production channel (every store
+# app) and dev publishes the dev channel, which only the test app built by the Android workflow with channel
+# dev takes: its version name carries the -dev suffix that the dev bundle's nativeVersion has, so a store app
+# never matches it.
+#
+# Each wrangler deploy replaces all of the Worker's assets, so the job downloads the other channel's published
+# bundle (--keep) and deploys it again with its own; a channel is never dropped by the other one's publish.
+# Publishing the same commit again gives the same bundle version, which the apps already have.
+on:
+  push:
+    branches:
+      - main
+      - dev
+    paths:
+      - src/**
+      - public/**
+      - index.html
+      - vite.config.ts
+      - vite-pwa.ts
+      - package.json
+      - package-lock.json
+      - mobile/**
+      - scripts/mobile-bundle.mjs
+      - app/updates/**
+      - .github/workflows/mobile-bundle.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mobile-bundle:
+    name: Publish the mobile app's live update
+    runs-on: ubuntu-latest
+    concurrency:
+      group: mobile-bundle-${{ github.ref == 'refs/heads/main' && 'production' || 'dev' }}
+      cancel-in-progress: false
+    steps:
+      - name: Pick the channel
+        run: |
+          case "$GITHUB_REF" in
+            refs/heads/main) echo "CHANNEL=production" >>"$GITHUB_ENV"; echo "OTHER=dev" >>"$GITHUB_ENV" ;;
+            refs/heads/dev) echo "CHANNEL=dev" >>"$GITHUB_ENV"; echo "OTHER=production" >>"$GITHUB_ENV" ;;
+            *) echo "::error::Only main and dev publish a mobile live update, not $GITHUB_REF"; exit 1 ;;
+          esac
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            mobile/package-lock.json
+
+      - run: npm ci
+
+      # The Capgo CLI reads the installed @capgo/capacitor-updater version from mobile/node_modules.
+      - run: npm --prefix mobile ci
+
+      - run: npm --prefix mobile run build:web
+
+      - name: Build, sign, and deploy the bundle
+        env:
+          MOBILE_UPDATE_PRIVATE_KEY: ${{ secrets.MOBILE_UPDATE_PRIVATE_KEY }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$MOBILE_UPDATE_PRIVATE_KEY" ]; then
+            echo "::warning::MOBILE_UPDATE_PRIVATE_KEY is empty; skipping the mobile live update"
+            exit 0
+          fi
+          node scripts/mobile-bundle.mjs --channel "$CHANNEL" --keep "$OTHER"
+          cd app/updates
+          npx --yes wrangler@4 deploy
