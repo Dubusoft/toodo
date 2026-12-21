@@ -28,7 +28,8 @@ import { ATTACHMENT_COLUMNS, type AttachmentRow, storedAttachment } from "./chat
 import { StorageError } from "./errors.ts";
 
 const COLUMNS = `id, author, body, at, delivered_at, acked_at, handled_at,
-  handled_reply_id, handled_task_id, due_at, channel_id, thread_id, client_id, changeable, actions_closed_at`;
+  handled_reply_id, handled_task_id, due_at, channel_id, thread_id, client_id, changeable, actions_closed_at,
+  decided_key, decided_note`;
 
 /** The most messages one page of the chat holds. */
 export const CHAT_PAGE_LIMIT = 200;
@@ -49,6 +50,8 @@ interface MessageRow {
   thread_id: number | null;
   changeable: number;
   actions_closed_at: number | null;
+  decided_key: string | null;
+  decided_note: string | null;
 }
 
 function message(row: MessageRow): ChatMessage {
@@ -75,6 +78,9 @@ function message(row: MessageRow): ChatMessage {
     choices: [],
     changeable: row.changeable === 1,
     actionsClosed: row.actions_closed_at === null ? null : { at: row.actions_closed_at },
+    decided: row.decided_key === null && row.decided_note === null
+      ? null
+      : { key: row.decided_key, note: row.decided_note },
     form: null,
     formOf: null,
     choiceOf: null,

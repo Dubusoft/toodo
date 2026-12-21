@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import { REQUEST_TAG } from "@/components/chat/decision-panel";
 import { receipt } from "@/components/chat/messages";
 import { message, mocked, renderChat, serve, setupChatTests } from "@/components/chat/test-fixtures";
+import type { ChatMessage } from "@/lib/bindings";
+import { en } from "@/locales/en";
 
 vi.mock("@/lib/bindings", () => ({
   commands: {
@@ -129,5 +131,91 @@ describe("Dori's cards in the chat", () => {
     expect(within(card).getByRole("tablist", { name: "Questions" })).toBeInTheDocument();
     expect(within(card).getByRole("tabpanel", { name: "Q1" })).toHaveTextContent("When should it ship?");
     expect(within(card).queryByRole("button", { name: "Message actions" })).not.toBeInTheDocument();
+  });
+});
+
+/** Dori's closed decision card `id`, which asks decision `d<id>` which cache `what` should use. */
+function closedDecision(id: number, what: string, overrides: Partial<ChatMessage> = {}): ChatMessage {
+  return message(id, "agent", `Which cache should ${what} use?\n\n1. Redis\n2. Memcached`, {
+    actions: [
+      { key: `d${id}:1`, label: "1. Redis", style: "primary" },
+      { key: `d${id}:2`, label: "2. Memcached" },
+    ],
+    actionsClosed: { at: 1700000040 + id },
+    ...overrides,
+  });
+}
+
+describe("a decision the lead settled itself", () => {
+  async function showChat() {
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+    await screen.findByText("Which cache should the server use?");
+  }
+
+  it("shows the lead's option chosen read only, marked as the lead's, with its answer to the lane", async () => {
+    serve([
+      closedDecision(1, "the server", {
+        decided: { key: "d1:2", note: "Use **Memcached**: the server already runs it." },
+      }),
+      // An answer in words alone chooses no option.
+      closedDecision(2, "the worker", { decided: { key: null, note: "Neither: the worker keeps no cache." } }),
+    ]);
+    await showChat();
+
+    const chose = row(1);
+    expect(within(chose).getByRole("radio", { name: /Memcached/ })).toBeChecked();
+    expect(within(chose).getByRole("radio", { name: /Redis/ })).not.toBeChecked();
+    for (const radio of within(chose).getAllByRole("radio")) expect(radio).toBeDisabled();
+    expect(within(chose).queryByRole("button", { name: "Answer" })).not.toBeInTheDocument();
+    expect(within(chose).getByText(en.chat.decidedByLead)).toBeInTheDocument();
+    expect(within(chose).getByRole("term")).toHaveTextContent(en.chat.leadAnswer);
+    // The answer shows as Markdown, as the card's text does.
+    expect(within(chose).getByRole("definition")).toHaveTextContent("Use Memcached: the server already runs it.");
+    expect(within(chose).getByText("Memcached", { selector: "strong" })).toBeInTheDocument();
+
+    const wrote = row(2);
+    for (const radio of within(wrote).getAllByRole("radio")) expect(radio).not.toBeChecked();
+    expect(within(wrote).getByText(en.chat.decidedByLead)).toBeInTheDocument();
+    expect(within(wrote).getByRole("definition")).toHaveTextContent("Neither: the worker keeps no cache.");
+  });
+
+  it("shows the owner's choice and nothing of the lead's when the owner chose first", async () => {
+    const choice = { key: "d1:1", at: 1700000030, choiceId: 3 };
+    serve([
+      closedDecision(1, "the server", {
+        chosen: choice,
+        choices: [choice],
+        decided: { key: "d1:2", note: "Use Memcached." },
+      }),
+    ]);
+    await showChat();
+
+    const card = row(1);
+    expect(within(card).getByRole("radio", { name: /Redis/ })).toBeChecked();
+    expect(within(card).getByRole("radio", { name: /Memcached/ })).not.toBeChecked();
+    expect(within(card).queryByText(en.chat.decidedByLead)).not.toBeInTheDocument();
+    expect(within(card).queryByText(en.chat.leadAnswer)).not.toBeInTheDocument();
+    expect(within(card).queryByText("Use Memcached.")).not.toBeInTheDocument();
+    expect(within(card).getByText(en.chat.choiceApplied)).toBeInTheDocument();
+  });
+
+  it("shows a closed card the lead did not settle as before, from this server or an older one", async () => {
+    serve([
+      closedDecision(1, "the server", { decided: null }),
+      // An older server sends no `decided` at all.
+      closedDecision(2, "the worker"),
+    ]);
+    await showChat();
+
+    for (const card of [row(1), row(2)]) {
+      for (const radio of within(card).getAllByRole("radio")) {
+        expect(radio).not.toBeChecked();
+        expect(radio).toBeDisabled();
+      }
+      expect(within(card).queryByText(en.chat.decidedByLead)).not.toBeInTheDocument();
+      expect(within(card).queryByText(en.chat.leadAnswer)).not.toBeInTheDocument();
+      expect(within(card).getByText(en.chat.choiceApplied)).toBeInTheDocument();
+    }
   });
 });

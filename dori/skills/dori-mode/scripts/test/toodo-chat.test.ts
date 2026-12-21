@@ -80,7 +80,7 @@ test("against a server that takes ids, a pass takes exactly the peeked ids and a
       if (name === "take_deleted_chat") return deleted.splice(0).filter((d) => (args.ids as number[]).includes(d.id));
       throw new Error(`unexpected tool ${name}`);
     }),
-    capabilities: async () => ({ effectKey: true, statusLine: true, takeIds: true }),
+    capabilities: async () => ({ effectKey: true, statusLine: true, takeIds: true, decided: false }),
   });
   let now = 0;
   const inbound = supervisorToodoChat({ chat: () => chat, enqueue: (id) => { journal.push(id); }, attachmentDir: dir(), now: () => now, pollMs: 1, log: () => {} });
@@ -110,7 +110,7 @@ test("a keyed reply sends effect_key and reports a replay; statusLine writes onl
   await chat.statusLine(9, " reading the brief ", "lane:blog-1", 3);
   expect(calls.at(-1)).toEqual(["update_thread", { id: 9, status_line: "reading the brief", status_source: "lane:blog-1", status_version: 3 }]);
   // A connection without the probe reports no capability.
-  expect(await chat.capabilities()).toEqual({ effectKey: false, statusLine: false, takeIds: false });
+  expect(await chat.capabilities()).toEqual({ effectKey: false, statusLine: false, takeIds: false, decided: false });
 });
 
 test("the typing dots are set at the place the reply goes", async () => {

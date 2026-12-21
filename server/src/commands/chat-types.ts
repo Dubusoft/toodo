@@ -305,6 +305,7 @@ export function message(m: ChatMessage, now: number): B.ChatMessage {
     choices: m.choices.map((c) => ({ key: c.key, at: c.at, choiceId: c.choiceId })),
     changeable: m.changeable,
     actionsClosed: m.actionsClosed === null ? null : { at: m.actionsClosed.at },
+    decided: m.decided === null ? null : { key: m.decided.key, note: m.decided.note },
     form: m.form === null ? null : {
       form: {
         title: m.form.form.title,

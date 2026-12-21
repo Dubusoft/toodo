@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { laneConversationMode } from "../src/lane-conversation.ts";
 
 const config = { laneConversation: ["blog-*"] };
-const all = { effectKey: true, statusLine: true, takeIds: true };
+const all = { effectKey: true, statusLine: true, takeIds: true, decided: false };
 
 test("a lane is launched in conversation mode only when its key matches, the server has every capability and its runner announced the feature", () => {
   expect(laneConversationMode(config, "blog-1", all, true)).toBe("c");

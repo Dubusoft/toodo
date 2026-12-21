@@ -12,6 +12,7 @@ import { decodeFormValue } from "../src/runner/interview-form.ts";
 import {
   OWNER_REMIND_MAX_WAIT_MS, ownerRemindDueAt, remindOwnerDecisions, routeToodoOwnerMessage, toodoAnswerReceipts, toodoDecisionTick,
 } from "../src/decision-toodo-cards.ts";
+import { LEAD_FIRST_LINE } from "../src/decision-toodo.ts";
 import { storePath, withState } from "./fakes.ts";
 
 const cleanups: (() => void)[] = [];
@@ -23,14 +24,16 @@ type Posted = { id: number; threadId: number | null; body: string; actions: { ke
 
 /**
  * toodo-server's chat tools as Dori calls them, in memory: task threads, posts, the waiting marks with their questions,
- * receipts. `keepsQuestion: false` is a server older than the question, which lists none and refuses one.
+ * receipts. `keepsQuestion: false` is a server older than the question, which lists none and refuses one; `decided`
+ * is a server whose close_chat_actions takes what the lead decided on a card.
  */
-const fakeToodo = ({ keepsQuestion = true } = {}) => {
+const fakeToodo = ({ keepsQuestion = true, decided = false } = {}) => {
   const threads: { id: number; taskId: number; status: string; awaitingAt: number | null; title?: string; awaitingQuestion?: string | null }[] = [];
   const events: string[] = [];
   const fail = { mark: false, close: false, reply: false };
   const effectKeys: string[] = [];
   const closed: number[] = [];
+  const closes: Record<string, unknown>[] = [];
   const posts: Posted[] = [];
   const awaiting = new Map<number, boolean>();
   const receipts: string[] = [];
@@ -72,7 +75,7 @@ const fakeToodo = ({ keepsQuestion = true } = {}) => {
           }
           return {};
         }
-        case "close_chat_actions": if (fail.close) throw new Error("close failed"); closed.push(args.id as number); return {};
+        case "close_chat_actions": if (fail.close) throw new Error("close failed"); closed.push(args.id as number); closes.push(args); return {};
         case "ack_chat": receipts.push(`ack ${String(args.ids)}`); return [];
         case "mark_chat_handled": receipts.push(`handled ${String(args.id)} reply ${String(args.reply_id)}`); return {};
         default: throw new Error(`unexpected tool ${name}`);
@@ -80,12 +83,13 @@ const fakeToodo = ({ keepsQuestion = true } = {}) => {
     },
     uploadAttachment: async () => { throw new Error("unexpected upload"); },
     attachment: async () => { throw new Error("unexpected download"); },
+    capabilities: async () => ({ effectKey: false, statusLine: false, takeIds: false, decided }),
   });
-  return { chat, threads, posts, awaiting, receipts, events, fail, closed, pending, effectKeys };
+  return { chat, threads, posts, awaiting, receipts, events, fail, closed, closes, pending, effectKeys };
 };
 
 /** Lane decisions opened as the supervisor opens them. */
-const world = (server: { keepsQuestion?: boolean } = {}) => {
+const world = (server: { keepsQuestion?: boolean; decided?: boolean } = {}) => {
   const state = withState();
   cleanups.push(state.done);
   const toodo = fakeToodo(server);
@@ -604,6 +608,64 @@ test("a waiting card of a lane that closed is closed by the supervisor: its butt
   expect(w.decision(d.id)?.state).toBe("closed");
   expect(w.toodo.closed).toEqual([w.toodo.posts[0]?.id ?? 0]);
   expect(w.toodo.awaiting.get(1)).toBe(false);
+});
+
+test("a lane question the lead settled before any owner answer locks with the lead's choice and answer", async () => {
+  const w = world({ decided: true });
+  const d = await w.ask("ap-1731-1", 1731);
+  await closeOwnerDecision(w.ctx, d.id, { text: `  Go with the replacement. ${"x".repeat(5000)}  `, choice: 2 });
+  await w.tick();
+  await w.tick();
+  const close = w.toodo.closes[0]!;
+  expect(w.toodo.closes).toHaveLength(1);
+  expect(close).toMatchObject({ id: w.toodo.posts[0]!.id, decided_key: `${d.id}:2` });
+  expect(close.decided_note).toBe(`Go with the replacement. ${"x".repeat(5000)}`.slice(0, 4000));
+});
+
+test("a lead's lane answer without a choice records only its answer", async () => {
+  const w = world({ decided: true });
+  const d = await w.ask("ap-1731-1", 1731);
+  await closeOwnerDecision(w.ctx, d.id, { text: "Keep both for now." });
+  await w.tick();
+  expect(w.toodo.closes).toEqual([{ id: w.toodo.posts[0]!.id, decided_note: "Keep both for now." }]);
+});
+
+test("no decided values for an owner's answer, a cancel, a lead decision, or the recommendation the work went on", async () => {
+  const w = world({ decided: true });
+  const answered = await w.ask("ap-1731-1", 1731);
+  const cancelled = await w.ask("ap-1732-1", 1732);
+  const { decision: own } = await openOwnerDecision(w.ctx, { ...choices, source: "lead", task: 7 });
+  const stale = await w.ask("ap-1733-1", 1733);
+  await w.route(w.say(1, "2. Replace", { message: w.toodo.posts[0]!.id, key: `${answered.id}:2` }));
+  await closeOwnerDecision(w.ctx, answered.id, { text: "Go with the replacement.", choice: 2 });
+  await closeOwnerDecision(w.ctx, cancelled.id, { text: "Not needed.", cancel: true });
+  await closeOwnerDecision(w.ctx, own.id, { text: "Go with the replacement.", choice: 2 });
+  // As closeStaleDecisions closes a nonblocking question whose lane ended: on the recommendation the work went on.
+  await closeOwnerDecision(w.ctx, stale.id, { text: "The lane ended.", choice: 2, proceeded: true });
+  expect(w.decision(stale.id)?.proceeded).toBe(true);
+  await w.tick();
+  expect(w.toodo.closes).toHaveLength(4);
+  for (const close of w.toodo.closes) expect(Object.keys(close)).toEqual(["id"]);
+});
+
+test("a server without decided gets the lead's lane answer locked with the id only", async () => {
+  const w = world();
+  const d = await w.ask("ap-1731-1", 1731);
+  await closeOwnerDecision(w.ctx, d.id, { text: "Go with the replacement.", choice: 2 });
+  await w.tick();
+  expect(w.toodo.closes).toEqual([{ id: w.toodo.posts[0]!.id }]);
+});
+
+test("only a lane's own question card says the lead looks at it first, just before the answer line", async () => {
+  const w = world();
+  await w.ask("ap-1731-1", 1731);
+  await openOwnerDecision(w.ctx, { ...choices, source: "lead", task: 7 });
+  const [lane, lead] = w.toodo.posts;
+  const paragraphs = lane!.body.split("\n\n");
+  const at = paragraphs.indexOf(LEAD_FIRST_LINE);
+  expect(at).toBeGreaterThan(0);
+  expect(paragraphs[at + 1]).toStartWith("버튼을 누르거나");
+  expect(lead!.body).not.toContain("리드 판단:");
 });
 
 const HOUR = 60 * 60_000;

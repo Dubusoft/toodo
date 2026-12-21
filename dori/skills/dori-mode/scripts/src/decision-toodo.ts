@@ -32,6 +32,14 @@ export const toodoCardActions = (d: Pick<OwnerDecision, "id" | "kind" | "options
 export const decisionAnswerPlace = (d: Pick<OwnerDecision, "task">): string =>
   d.task !== undefined ? `#${d.task} 보고·결정` : "이 대화";
 
+/**
+ * A lane's own question's card says the lead looks at it first and may settle a technical choice itself, and that the
+ * lead's choice and answer stay on the card (lockSettledCards), while an owner answer given first wins.
+ */
+export const LEAD_FIRST_LINE =
+  "리드 판단: 리드가 먼저 살펴보고, 기술적인 선택이면 대신 정해 레인에 답합니다. 그때 고른 번호와 레인에 보낸 답이 이 카드에 남습니다. "
+  + "먼저 답하시면 오너 답이 우선합니다.";
+
 const tag = (d: Pick<OwnerDecision, "kind">): string => (d.kind === "request" ? "요청" : "결정");
 
 /** The longest line toodo-server keeps for what a thread waits on (update_thread `question`). */
@@ -54,7 +62,8 @@ export const toodoWaitLine = (d: Pick<OwnerDecision, "id" | "kind" | "question" 
  * chat list and the push show only the message's start), else by its number. A question that names its document and item
  * (`doc`) shows it on a `출처:` line under the question. An interview item is headed `[인터뷰 k/N] <title> · <doc and item>`,
  * shows its context (labelled `배경:` and `영향:` by the document) under the question, and says how its rest option closes
- * the remaining items. A follow-up card says nothing is created before the owner answers.
+ * the remaining items. A follow-up card says nothing is created before the owner answers, and a lane's own question
+ * says the lead looks at it first (LEAD_FIRST_LINE).
  */
 export const toodoCardText = (d: OwnerDecision, home: string, title?: string): string => {
   if (d.form) return scrubForThread(
@@ -93,6 +102,7 @@ export const toodoCardText = (d: OwnerDecision, home: string, title?: string): s
       : d.followUp
       ? "답을 기다리는 중: 고르시기 전에는 후속 태스크를 만들지 않습니다."
       : `먼저 진행 중: 추천안(${d.recommend}번)으로 진행하고 있습니다(${d.waiting}). 다르게 정하시면 되돌립니다.`,
+    ...(d.source === "lane" && !interview ? [LEAD_FIRST_LINE] : []),
     `버튼을 누르거나, ${where}에 번호나 문장으로 답해 주세요. 열린 질문이 여러이면 \`${d.id}=번호\`로 답해 주세요.${interview?.rest
       ? ` ${interview.rest}번을 고르거나 "${REST_LABEL}"라고 답하시면 이 항목과 남은 항목을 모두 추천안으로 정합니다.` : ""}`,
   ].join("\n\n"), home);
@@ -162,17 +172,27 @@ export type CloseOptions = {
 export const relaysToLane = (d: Pick<OwnerDecision, "source" | "lane" | "relayTo">): boolean =>
   !!d.lane && (d.source === "lane" || d.relayTo === d.lane);
 
+/**
+ * Whether the lead settled `d` itself, before any owner answer: no answer recorded or delivered, no owner message the
+ * close covered (`from`), and not a cancel or a close on the recommendation the work went ahead on. The close
+ * confirmation says so (decisionCloseText) and the card's lock records the lead's choice and answer (lockSettledCards).
+ */
+export const leadDecided = (
+  d: Pick<OwnerDecision, "answeredAt" | "revisions" | "coveredAnswers">,
+  close: { readonly from?: string; readonly cancel?: boolean; readonly proceeded?: boolean },
+): boolean =>
+  d.answeredAt === undefined && !d.revisions?.length && !(close.from !== undefined && isAnswerRef(close.from))
+  && !d.coveredAnswers?.length && !close.cancel && !close.proceeded;
+
 export const cut = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max - 3)}...`);
 
 export const decisionCloseText = (d: OwnerDecision, options: CloseOptions, home: string): string => {
-  const from = options.from !== undefined && isAnswerRef(options.from);
   // Without a choice, a direct answer in the owner's own words that is on its way to the lane (or reached it) is shown.
   const own = options.choice === undefined && directAnswer(d) ? d.revisions?.at(-1)?.text : undefined;
   const picked = options.choice !== undefined ? ` ${options.choice}번(${cut(d.options[options.choice - 1] ?? "", 60)})`
     : own ? ` 직접 쓴 답("${cut(own.replace(/\s+/g, " ").trim(), 60)}")` : "";
   // An owner message the close covered (`--from`, kept as coveredAnswers for the Toodo close line) is the owner's answer.
-  const by = d.answeredAt === undefined && !d.revisions?.length && !from && !d.coveredAnswers?.length && !options.cancel && !options.proceeded
-    ? " (리드가 정함)" : "";
+  const by = leadDecided(d, options) ? " (리드가 정함)" : "";
   const note = (options.ownerText ?? (relaysToLane(d) ? `레인 ${d.lane}에 전달합니다` : options.text)).replace(/\s+/g, " ").trim();
   const outcome = options.cancel ? "취소" : d.kind === "request" ? "요청 처리" : options.proceeded ? `추천안으로 진행됨:${picked}` : `결정 반영:${picked}`;
   return scrubForThread(`${d.id} ${outcome}${d.kind === "request" ? "" : by}. ${note}${/[.!?。]$/.test(note) ? "" : "."}`, home);

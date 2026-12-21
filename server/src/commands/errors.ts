@@ -157,6 +157,7 @@ function storageCode(failure: StorageFailure): CommandErrorCode {
     case "self_relation":
     case "plan_link_out_of_range":
     case "chat_form_answers_invalid":
+    case "chat_decided_invalid":
     case "chat_effect_conflict":
     case "invalid_backup":
       return "invalidInput";

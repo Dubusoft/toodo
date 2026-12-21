@@ -332,7 +332,11 @@ export const replyInChat = struct("ReplyInChat", {
 /** `take_pending` and `take_deleted_chat`: the messages to take, or every pending one without `ids`. */
 export const takeChat = struct("TakeChat", { ids: optional(vec(i64)) });
 
-export const closeChatActions = struct("CloseChatActions", { id: required(i64) });
+export const closeChatActions = struct("CloseChatActions", {
+  id: required(i64),
+  decided_key: optional(string),
+  decided_note: optional(string),
+});
 
 export const attachToTask = struct("AttachToTask", {
   task_id: required(i64),

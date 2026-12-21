@@ -408,6 +408,24 @@ test("The agent offers a changeable choice and closes its actions", async () => 
   expect(missing.isError).toBe(true);
 });
 
+test("The agent records what it decided itself as it closes its actions", async () => {
+  const storage = memoryStorage();
+  const { served } = endpoint(storage);
+  const actions = [{ key: "d1:1", label: "Ship" }, { key: "d1:2", label: "Hold" }];
+  const asked = await value(served, "reply_in_chat", { body: "Ship it?", actions });
+  expect(asked.decided).toBeNull();
+  expect((await call(served, "close_chat_actions", { id: asked.id, decided_key: "d1:3" })).isError).toBe(true);
+  expect((await call(served, "close_chat_actions", { id: asked.id, decided_note: " " })).isError).toBe(true);
+  const closed = await value(served, "close_chat_actions", { id: asked.id, decided_key: "d1:2", decided_note: " Hold it. " });
+  expect([closed.actionsClosed, closed.decided]).toEqual([{ at: storage.now() }, { key: "d1:2", note: "Hold it." }]);
+  // Closing again keeps the first decision, and reading the chat returns it.
+  const again = await value(served, "close_chat_actions", { id: asked.id, decided_key: "d1:1" });
+  expect(again.decided).toEqual({ key: "d1:2", note: "Hold it." });
+  const listed = await value(served, "list_chat");
+  const card = listed.find((m: { id: number }) => m.id === asked.id);
+  expect(card.decided).toEqual({ key: "d1:2", note: "Hold it." });
+});
+
 test("The agent asks a form, receives its answers, and closes it", async () => {
   const storage = memoryStorage();
   const { served } = endpoint(storage);

@@ -388,11 +388,27 @@
   },
   {
     "name": "close_chat_actions",
-    "description": "Close the actions of your chat message by ID once you acted on the choice, so people can no longer choose or change it, nor answer its form; the app shows the choice as applied. Closing again keeps the first time. Returns the message with actionsClosed {at}.",
+    "description": "Close the actions of your chat message by ID once you acted on the choice, so people can no longer choose or change it, nor answer its form; the app shows the choice as applied. When no person answered and you decided yourself, pass decided_key (the action you chose) and decided_note (the answer you sent), either alone, so the app shows your decision on the message. Closing again keeps the first time and its decision. Returns the message with actionsClosed {at} and decided {key, note} or null.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
+        "decided_key": {
+          "default": null,
+          "description": "The key of the message's action you chose yourself because no person answered; it must be one of the message's action keys.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "decided_note": {
+          "default": null,
+          "description": "The answer you sent yourself because no person answered, 1 to 4000 characters after trimming.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "id": {
           "description": "The ID of your message that offers the actions, e.g. from reply_in_chat.",
           "pattern": "^[0-9]+$",
