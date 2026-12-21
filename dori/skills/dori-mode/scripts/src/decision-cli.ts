@@ -26,7 +26,7 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
   const [sub, ...subArgs] = rest;
   const chat = () => toodoChat(deps.tunables.toodoWriter);
   const context: import("./owner-decisions.ts").DecisionContext = { config, now: realClock.now, home: homedir(), toodo: chat, taskNotes: new ToodoWriter(deps.tunables.toodoWriter),
-    taskTitle: async (task) => (await new ToodoClient(deps.tunables.toodoEvents).task(task))?.title,
+    taskInfo: (task) => new ToodoClient(deps.tunables.toodoEvents).task(task),
   };
   if (sub === "open") {
     const usage = "usage: dori decision open --question TEXT --option TEXT --option TEXT [...] --recommend N --reason TEXT --waiting TEXT --kind 2fa|cost|product|secret|irreversible [--doc \"<document and item>\"] [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin] [--nonblocking [--follow-up]] [--remind-at WHEN] [--from-event EVENT_ID]\n       dori decision open --request --question \"<what is needed>\" --reason TEXT --waiting TEXT --kind 2fa|cost|product|secret|irreversible [--secret NAME | --file PATH] [--task N] [--lane KEY | --relay-to KEY] [--thread REF | --no-origin] [--nonblocking] [--remind-at WHEN] [--from-event EVENT_ID]\n       --remind-at: no owner reminder before WHEN, an ISO-8601 date or date and time in displayTimeZone (2026-12-20, 2026-12-20T10:00) or with an offset (2026-12-20T10:00+09:00)";
@@ -85,7 +85,7 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
     if (laneKey !== undefined && !found) refuse(`unknown ${relayTo ? "--relay-to" : "--lane"} ${laneKey}: no registered lane has this key`);
     task ??= found?.task ?? found?.parentTask;
     const thread = v.thread?.trim();
-    // A Toodo thread origin puts the card in that thread when the decision has no task (decision-toodo.ts toodoDecisionPlace).
+    // A Toodo thread origin puts the card in that thread unless a lane takes it to its task's (decision-toodo.ts inTaskThread).
     if (thread !== undefined && !TOODO_THREAD_REF.test(thread)) refuse(`--thread ${thread} is not a thread ref such as toodo:thread/<id>`);
     const laneThread = found?.thread && TOODO_THREAD_REF.test(found.thread) ? found.thread : undefined;
     const noOrigin = v["no-origin"] === true;
@@ -218,8 +218,13 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
       return 0;
     }
     const summary = dd.interviewSummary(items, name) ?? "";
-    const title = await context.taskTitle?.(task).catch(() => undefined);
-    const place = await chat().taskThread(task, title ?? "");
+    const read = await od.readTask(context, task);
+    const problem = read && od.unstartedTaskProblem(task, read, {
+      instead: "pass --lane KEY of a running lane",
+      started: `Start it first (dori launch <key> --task ${task}) and run the interview again, or pass --lane KEY of a running lane`,
+    });
+    if (problem) die(`INTERVIEW_REFUSED ${problem}`, 1);
+    const place = await chat().taskThread(task, read?.info?.title ?? "");
     await chat().reply(place, summary);
     console.log(`INTERVIEW_DONE ${name} ${items.items.length} items: the summary is posted in task #${task}'s thread`);
     return 0;

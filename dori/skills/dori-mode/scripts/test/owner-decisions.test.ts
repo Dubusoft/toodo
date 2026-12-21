@@ -114,8 +114,8 @@ test("the lead interview CLI opens a form for two items, records it, and posts t
   writeFileSync(path, ["## Decisions", ...["D1", "D2"].flatMap((id) => [
     `### ${id}. Question ${id}?`, "1. Keep", "2. Replace", "Recommend: 1", "Reason: Less work",
   ])].join("\n"));
-  const notes: { kind: string; body: string }[] = [];
-  const task = { id: 77, title: "Cache", workspaceId: 7, status: "in_progress", refs: [], criteria: [], notes };
+  const notes: { kind: string; body: string; at: number }[] = [];
+  const task = { id: 77, title: "Cache", description: "", workspaceId: 7, status: "in_progress", refs: [], criteria: [], notes };
   const posts: { body: string; thread: unknown }[] = [];
   using server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
     if (new URL(req.url).pathname === "/api/rpc/get_task") return Response.json(task);
@@ -126,7 +126,7 @@ test("the lead interview CLI opens a form for two items, records it, and posts t
       case "list_threads": payload = [{ id: 42, status: "open", taskId: 77, awaitingAt: null }]; break;
       case "update_thread": payload = {}; break;
       case "get_task": payload = task; break;
-      case "add_progress_note": notes.push({ kind: String(args.kind), body: String(args.note) }); payload = task; break;
+      case "add_progress_note": notes.push({ kind: String(args.kind), body: String(args.note), at: 0 }); payload = task; break;
       case "reply_in_chat": {
         const body = String(args.body);
         posts.push({ body, thread: args.thread_id });
@@ -213,20 +213,55 @@ test("a failed Toodo card post drops its reservation", async () => {
   expect(readDecisions(dir).decisions).toEqual([]);
 });
 
-test("a blocking lead request in a task's thread points at it from the default room, or from the thread it was asked in", async () => {
+test("a blocking lead request in a task's thread points at it from the default room, or from its lane's thread unless that is the card's", async () => {
   const fake = fakeChat();
-  const ctx = { ...context(stateDir(), fake.chat), taskTitle: async () => "Fix the\nlogin page" };
+  const ctx = { ...context(stateDir(), fake.chat), taskInfo: async () => ({ title: "Fix the\nlogin page", status: "in_progress" as const }) };
   const request = requestSpec({ need: "the 2FA code", reason: "login", waiting: "deploy", blocking: true });
   await openOwnerDecision(ctx, { ...request, source: "lead", task: 77 });
-  await openOwnerDecision(ctx, { ...choices, source: "lead", task: 77, origin: "toodo:thread/5" });
-  await openOwnerDecision(ctx, { ...choices, source: "lead", task: 77, origin: "toodo:thread/42" });
+  await openOwnerDecision(ctx, { ...choices, source: "lead", task: 77, lane: "ap-77-1", origin: "toodo:thread/5" });
+  await openOwnerDecision(ctx, { ...choices, source: "lead", task: 77, lane: "ap-77-1", origin: "toodo:thread/42" });
   expect(fake.posts.map((p) => p.place)).toEqual([
     { kind: "thread", id: 42 }, { kind: "channel", id: 1 },
     { kind: "thread", id: 42 }, { kind: "thread", id: 5 },
-    { kind: "thread", id: 42 }, { kind: "channel", id: 1 },
+    { kind: "thread", id: 42 },
   ]);
   expect(fake.posts[1]?.body).toBe("[요청] #77 Fix the login page 레인 대화에 답을 기다리는 요청이 있습니다: the 2FA code");
   expect(fake.posts[3]?.body).toBe("[결정] #77 Fix the login page 레인 대화에 답을 기다리는 결정이 있습니다: Which path should we take?");
+});
+
+test("a lead decision on a task that has not started, does not exist, or cannot be read is refused before anything is reserved or posted", async () => {
+  const dir = stateDir();
+  const fake = fakeChat();
+  const ctx: DecisionContext = { ...context(dir, fake.chat), taskInfo: async (task) => {
+    if (task === 79) throw new Error("toodo-server unreachable");
+    return task === 77 ? { title: "Cache", status: "planned" } : undefined;
+  } };
+  await expect(open(ctx, { task: 77, origin: "toodo:thread/5" })).rejects.toMatchObject({ code: "DECISION_REFUSED",
+    message: "DECISION_REFUSED task #77 has not started (status planned): a decision cannot be attached to a task before its work starts. "
+      + "To ask the owner in the chat you are answering, drop --task and pass --thread <the INBOUND thread ref> (or --no-origin for the default room); "
+      + "to decide for this task, start it first (dori launch <key> --task 77) and open the decision again" });
+  await expect(open(ctx, { task: 78 })).rejects.toMatchObject({ code: "DECISION_REFUSED",
+    message: "DECISION_REFUSED task #78 was not found in Toodo: pass the id of an existing task with --task, or drop --task and pass --thread <ref>" });
+  await expect(open(ctx, { task: 79 })).rejects.toMatchObject({ code: "DECISION_REFUSED",
+    message: "DECISION_REFUSED could not read task #79 (toodo-server unreachable): retry once Toodo answers, or drop --task and pass --thread <ref>" });
+  expect(fake.posts).toEqual([]);
+  expect(readDecisions(dir).decisions).toEqual([]);
+  expect((await open(ctx, { origin: "toodo:thread/5" })).decision.id).toBe("d1");
+});
+
+test("a lead decision asked from a thread posts there with its started task as metadata; one without an origin, or a lane's, goes to the task's thread", async () => {
+  const fake = fakeChat();
+  const status = new Map<number, "in_progress" | "done" | "planned">([[77, "in_progress"], [78, "done"], [79, "planned"]]);
+  const ctx: DecisionContext = { ...context(stateDir(), fake.chat), taskInfo: async (task) => ({ title: "Cache", status: status.get(task) ?? "planned" }) };
+  const asked = (await open(ctx, { task: 77, origin: "toodo:thread/5" })).decision;
+  expect(asked).toMatchObject({ task: 77, thread: "toodo:thread/5" });
+  expect(fake.posts).toHaveLength(1);
+  expect(fake.posts[0]?.body).toContain("이 대화에 번호나 문장으로 답해 주세요");
+  expect(fake.posts[0]?.body).not.toContain("레인 대화");
+  await open(ctx, { task: 78, blocking: false, followUp: true });
+  await openOwnerDecision(ctx, { ...choices, source: "lane", task: 79, lane: "ap-79-1", origin: "toodo:thread/5" });
+  expect(fake.posts.slice(1).map((p) => p.place)).toEqual([{ kind: "thread", id: 1 }, { kind: "thread", id: 1 }]);
+  expect(fake.posts[2]?.body).toContain("#79 레인 대화에 번호나 문장으로");
 });
 
 test("a lane decision, a nonblocking or follow-up lead decision, and a lead decision without a task post no pointer", async () => {
