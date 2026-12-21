@@ -573,7 +573,7 @@ export const liveExecutorDeps = (
     now: flow.clock.now, out: log, err: log, notify,
     lock: () => acquireStateLock(autopilotLaunchLockPath(flow.config.stateDir)),
     readLane: (key) => flow.registry.read(key),
-    repoFacts: (repo) => readRepoFacts(flow.run, repo, flow.config.autopilot.mergeBase),
+    repoFacts: (repo) => readRepoFacts(flow.run, repo, flow.config.autopilot.mergeBase, flow.github),
     observeLaunch: async (input) => {
       const lane = await flow.registry.read(input.key);
       const journaled = laneEventsAfter(flow.config.stateDir, 0).filter(({ label }) => label === machineRunner(input.machine));

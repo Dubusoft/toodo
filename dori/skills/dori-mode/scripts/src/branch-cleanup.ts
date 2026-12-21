@@ -1,6 +1,7 @@
 import type { LaneOps, LaneRef } from "./lane-ops.ts";
 import type { Lane } from "./registry.ts";
-import { ghJson } from "./gh-json.ts";
+import { ghJson, type GhJson } from "./gh-json.ts";
+import type { GitHubApi } from "./github-types.ts";
 import type { Ran, Runner } from "./run.ts";
 import type { Operation, OperationState, OperationStore, ReadBack } from "./operations.ts";
 import { parseSignal, splitDone } from "./signals.ts";
@@ -50,16 +51,20 @@ export type BranchAct = (action: string, target: string, effect: (cmdId: string)
 const short = (sha: string): string => sha.slice(0, 10);
 const SHA = /^[0-9a-f]{40}$/;
 
-/** Reads every merged signal's PR from GitHub. A PR that is not merged, from a fork or unreadable is Unbound. */
-export const readBindings = async (done: string, run: Runner): Promise<(Binding | Unbound)[]> => {
+/**
+ * Reads every merged signal's PR from GitHub, through `github` (the App) when given, else gh. A PR that is not merged,
+ * from a fork or unreadable is Unbound.
+ */
+export const readBindings = async (done: string, run: Runner, github?: GitHubApi): Promise<(Binding | Unbound)[]> => {
   const out: (Binding | Unbound)[] = [];
   for (const part of splitDone(done)) {
     let parsed;
     try { parsed = parseSignal(part); } catch { continue; }
     if (parsed.kind !== "merged") continue;
     const sig = parsed;
-    const r = await ghJson<{ state?: string; headRefName?: string; headRefOid?: string; baseRefName?: string; isCrossRepository?: boolean }>(
-      run, ["gh", "pr", "view", sig.n, "--repo", sig.repo, "--json", "state,headRefName,headRefOid,baseRefName,isCrossRepository"], "object");
+    const r: GhJson<{ state?: string; headRefName?: string; headRefOid?: string; baseRefName?: string; isCrossRepository?: boolean }> = github
+      ? await github.pull(sig.repo, Number(sig.n))
+      : await ghJson(run, ["gh", "pr", "view", sig.n, "--repo", sig.repo, "--json", "state,headRefName,headRefOid,baseRefName,isCrossRepository"], "object");
     const unbound = (error: string): Unbound => ({ repo: sig.repo, n: sig.n, error: error.replace(/\s+/g, " ").slice(0, 160) });
     if (!r.ok) { out.push(unbound(r.error)); continue; }
     const j = r.value;
@@ -83,10 +88,10 @@ type MergedPull = { number?: number; headRefName?: string; headRefOid?: string; 
  * Binds each worktree's branch to the PR merged from it into `base` (no Done signal needed): the merged PR whose head is
  * the worktree's HEAD, else the newest one (whose head then differs, so the worktree and branch are kept). A branch with
  * no merged PR, a protected branch or a detached HEAD gives nothing; a lookup that fails is one receipt note. The
- * worktrees' branch, HEAD and origin come from the lane's runner; only `gh` runs here.
+ * worktrees' branch, HEAD and origin come from the lane's runner; only `gh` (or `github`, the App, when given) runs here.
  */
 export const readBranchBindings = async (
-  run: Runner, worktrees: readonly WorktreeFact[], base: string,
+  run: Runner, worktrees: readonly WorktreeFact[], base: string, github?: GitHubApi,
 ): Promise<{ readonly bindings: Binding[]; readonly notes: string[]; readonly atHead: Binding[] }> => {
   const bindings: Binding[] = [];
   /** Bindings whose merged head is exactly the worktree's HEAD: the worktree's work is what was merged. */
@@ -99,8 +104,11 @@ export const readBranchBindings = async (
     const repo = wt.origin ? repoFromRemote(wt.origin) : undefined;
     if (!repo) continue;
     if (bindings.some((b) => b.repo.toLowerCase() === repo.toLowerCase() && b.branch === branch)) continue;
-    const r = await ghJson<MergedPull[]>(run, ["gh", "pr", "list", "--repo", repo, "--state", "merged", "--base", base, "--head", branch,
-      "--json", "number,headRefName,headRefOid,baseRefName,isCrossRepository", "--limit", "20"], "array");
+    // The App lists closed PRs (newest first): the merged ones among them are gh's `--state merged`, kept to gh's 20.
+    const r: GhJson<readonly MergedPull[]> = github
+      ? await github.pullsByHead(repo, branch, "closed", { base }).then((l) => (l.ok ? { ok: true, value: l.value.filter((p) => p.state === "MERGED").slice(0, 20) } : l))
+      : await ghJson(run, ["gh", "pr", "list", "--repo", repo, "--state", "merged", "--base", base, "--head", branch,
+        "--json", "number,headRefName,headRefOid,baseRefName,isCrossRepository", "--limit", "20"], "array");
     const note = (why: string) => notes.push(`branch cleanup skipped for ${repo} branch ${branch}: ${why.replace(/\s+/g, " ").slice(0, 160)}`);
     if (!r.ok) { note(r.error); continue; }
     const ours = r.value.filter((p) => !p.isCrossRepository && p.headRefName === branch && p.baseRefName === base && typeof p.number === "number" && SHA.test(p.headRefOid ?? ""));
@@ -135,6 +143,8 @@ export type BranchPlanOptions = {
   readonly candidates?: readonly WorktreeFact[];
   /** Checkouts on the lane's host, in order of preference, where a branch delete may run (leadCwd, the lane's cwd). */
   readonly roots?: readonly string[];
+  /** The supervisor's GitHub App (FlowDeps.github): reads the PRs instead of gh. */
+  readonly github?: GitHubApi;
 };
 
 const targetKey = (t: Pick<Binding, "repo" | "n" | "sha">): string => `${t.repo}#${t.n}@${t.sha}`;
@@ -152,16 +162,16 @@ const recordedTarget = (data: string | undefined): BranchTarget | undefined => {
  * Before any worktree is removed: binds the lane's merged PRs, decides which worktrees stay, and finds the checkout to
  * delete each local branch from (one that is not about to be removed). Each target is recorded (planned, with its root)
  * in `store`, so a close resumed after its worktree is gone still knows where the branch lives. Git facts come from the
- * lane's runner (`ops.inspect`); `gh` runs here.
+ * lane's runner (`ops.inspect`); `gh` runs here, or `opts.github` (the App) when given.
  */
 export const planBranchCleanup = async (
   run: Runner, ops: Pick<LaneOps, "inspect">, lane: Lane, worktrees: readonly WorktreeFact[], store: OperationStore | undefined, now: () => number,
   opts: BranchPlanOptions = {},
 ): Promise<BranchPlan> => {
-  const signalled = await readBindings(lane.done, run);
+  const signalled = await readBindings(lane.done, run, opts.github);
   const candidates = (opts.candidates ?? []).filter((c) => c.exists && !worktrees.some((w) => w.path === c.path));
   const all = [...worktrees.filter((w) => w.exists), ...candidates];
-  const fromBranches = opts.base ? await readBranchBindings(run, all, opts.base) : { bindings: [], notes: [], atHead: [] };
+  const fromBranches = opts.base ? await readBranchBindings(run, all, opts.base, opts.github) : { bindings: [], notes: [], atHead: [] };
   const bindings: (Binding | Unbound)[] = [...signalled, ...fromBranches.bindings.filter((b) => !signalled.some((s) => !isUnbound(s) && targetKey(s) === targetKey(b)))];
   const holds = new Map<string, string>();
   const adopted: string[] = [];

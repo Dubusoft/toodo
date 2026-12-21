@@ -578,6 +578,25 @@ test("the Toodo chat is checked: reachable is OK with the owner messages waiting
   expect(find(await runDoctor({ ...f.deps, toodoChat: async () => { throw new Error("connection refused"); } }), "toodo chat").level).toBe("FAIL");
 });
 
+test("App mode: gh missing or unauthenticated is WARN naming what still uses it, and a github app line is added", async () => {
+  const app = { config: { ...fixture().deps.config, githubApp: true } };
+  const missing = await runDoctor(fixture({ deps: app, run: { "gh --version": { code: 127, out: "", err: "" } } }).deps);
+  expect(find(missing, "gh")).toMatchObject({ level: "WARN", fix: expect.stringContaining("gh auth login") });
+  expect(find(missing, "gh").detail).toContain("dori done check");
+  const unauth = await runDoctor(fixture({ deps: app, run: { "gh auth status": no("", 1) } }).deps);
+  expect(find(unauth, "gh")).toMatchObject({ level: "WARN", fix: "gh auth login, to run those checks by hand" });
+  const healthy = await runDoctor(fixture({ deps: app }).deps);
+  expect(find(healthy, "gh")).toMatchObject({ level: "OK", detail: "installed, authenticated (App mode: optional)" });
+  expect(find(healthy, "github app").level).toBe("OK");
+  expect(find(healthy, "github app").detail).toContain("signed in to toodo.dev");
+});
+
+test("without App mode the gh check is unchanged and there is no github app line", async () => {
+  const checks = await runDoctor(fixture().deps);
+  expect(find(checks, "gh")).toMatchObject({ level: "OK", detail: "installed, authenticated" });
+  expect(checks.some((c) => c.id === "github app")).toBe(false);
+});
+
 test("tools and disk: missing git, gh auth, jq or bun are FAIL; free space under the guard is WARN", async () => {
   const f = fixture({ run: { "git --version": { code: 127, out: "", err: "" }, "gh auth status": no("", 1), "jq --version": { code: 127, out: "", err: "" }, "bun --version": { code: 127, out: "", err: "" } } });
   const checks = await runDoctor(f.deps);

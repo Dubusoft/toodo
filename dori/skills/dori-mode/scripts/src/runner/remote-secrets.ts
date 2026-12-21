@@ -16,6 +16,15 @@ export type RemoteSecretDeps = {
 };
 
 /**
+ * Records the App mode the supervisor reported (a grant or a `hello.ok`) in GITHUB_APP_ENV of `env`, where this
+ * runner's next launch lines read it (lanes.ts).
+ */
+export const recordGitHubApp = (env: Record<string, string | undefined> = process.env) => (app: boolean): void => {
+  if (app) env[GITHUB_APP_ENV] = "1";
+  else delete env[GITHUB_APP_ENV];
+};
+
+/**
  * Pull every value over the authenticated, sealed supervisor link. A grant saying `githubApp: true` (App mode,
  * secret-serve.ts) loses any GitHub token name the supervisor still sent, and each grant records whether it said so in
  * GITHUB_APP_ENV, where this runner's next launch lines read it (lanes.ts): a supervisor that gains or loses App access
@@ -30,9 +39,7 @@ export const remoteSecretGranter = (deps: RemoteSecretDeps) => async (key: strin
       return { ok: false, code: "RUNNER_SECRET_FAILED", detail: "the supervisor's grant is not a map of secret names to values" };
     }
     const app = parsed.githubApp === true;
-    const env = deps.env ?? process.env;
-    if (app) env[GITHUB_APP_ENV] = "1";
-    else delete env[GITHUB_APP_ENV];
+    recordGitHubApp(deps.env)(app);
     const values = app ? withoutGitHubTokens(parsed.values as Record<string, string>) : parsed.values as Record<string, string>;
     deps.onGranted?.(Object.values(values));
     return { ok: true, values };

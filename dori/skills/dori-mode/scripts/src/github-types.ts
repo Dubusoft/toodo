@@ -66,8 +66,37 @@ export type GitHubMergeResult = { readonly merged: boolean; readonly sha: string
 export type GitHubApi = {
   /** GET /repos/{repo}/pulls/{n}; with `checks`, the head commit's check runs and statuses are read too. */
   readonly pull: (repo: string, number: number, opts?: { readonly checks?: boolean }) => Promise<GitHubResult<GitHubPull & { readonly statusCheckRollup?: readonly GitHubRollupItem[] }>>;
-  /** Open (or `state`) pull requests from `head` (a branch of `repo` itself), newest first. */
-  readonly pullsByHead: (repo: string, head: string, state: "open" | "closed" | "all") => Promise<GitHubResult<readonly GitHubPull[]>>;
+  /**
+   * Open (or `state`) pull requests from `head` (a branch of `repo` itself), newest first; `opts.base` also filters by
+   * base branch and `opts.perPage` sets the page size (default 100).
+   */
+  readonly pullsByHead: (
+    repo: string, head: string, state: "open" | "closed" | "all", opts?: { readonly base?: string; readonly perPage?: number },
+  ) => Promise<GitHubResult<readonly GitHubPull[]>>;
+  /**
+   * GET https://api.github.com/{path}, `path` relative (no leading slash) and under `repos/{repo}`. With `etag`, sends
+   * If-None-Match and answers `{ status: 304 }` when nothing changed; a 200 carries the parsed body, its ETag, and the
+   * `rel="next"` link as a path relative to api.github.com.
+   */
+  readonly conditionalGet: (repo: string, path: string, etag?: string) => Promise<GitHubResult<GitHubConditional>>;
+  /** GET /repos/{repo}/branches/{ref}: the branch's head commit sha. */
+  readonly branchSha: (repo: string, ref: string) => Promise<GitHubResult<string>>;
+  /** GET /repos/{repo}/compare/{base}...{head}: the merge base commit sha. */
+  readonly mergeBase: (repo: string, base: string, head: string) => Promise<GitHubResult<string>>;
+  /** GET /repos/{repo}/compare/{base}...{head} as a unified diff. */
+  readonly compareDiff: (repo: string, base: string, head: string) => Promise<GitHubResult<string>>;
+  /** GET /repos/{repo}/contents/{path}?ref={sha}: the file's raw text at that commit. */
+  readonly fileAt: (repo: string, sha: string, path: string) => Promise<GitHubResult<string>>;
+  /** GET /repos/{repo}/commits/{sha}: the commit's first parent sha. */
+  readonly commitParent: (repo: string, sha: string) => Promise<GitHubResult<string>>;
+  /** Every open pull request of `repo` (forks included), following pages of 100. */
+  readonly openPulls: (repo: string) => Promise<GitHubResult<readonly GitHubPull[]>>;
+  /** GET /repos/{repo}: its default branch. */
+  readonly defaultBranch: (repo: string) => Promise<GitHubResult<string>>;
+  /** GET /repos/{repo}/actions/workflows: whether any workflow is active. */
+  readonly hasActiveWorkflow: (repo: string) => Promise<GitHubResult<boolean>>;
+  /** GET /repos/{repo}/git/matching-refs/heads/{ref}: whether exactly that branch exists. */
+  readonly branchExists: (repo: string, ref: string) => Promise<GitHubResult<boolean>>;
   /** POST /repos/{repo}/pulls. */
   readonly createPull: (repo: string, request: { readonly head: string; readonly base: string; readonly title: string; readonly body: string }) => Promise<GitHubResult<GitHubPull>>;
   /** PUT /repos/{repo}/pulls/{n}/merge with merge_method "merge" and `sha` as the expected head (409 when it moved). */
@@ -77,6 +106,9 @@ export type GitHubApi = {
   /** POST /repos/{repo}/issues/{n}/comments, then PATCH the issue closed (state_reason completed). */
   readonly closeIssue: (repo: string, number: number, comment: string) => Promise<GitHubResult<{ readonly state: "CLOSED" }>>;
 };
+
+/** A conditional read: 304 carries nothing; 200 the JSON body, its ETag, and the next page as a relative path. */
+export type GitHubConditional = { readonly status: 200 | 304; readonly body?: unknown; readonly etag?: string; readonly next?: string };
 
 /** A `GhJson` answer that also carries GitHub's HTTP status when there was one. */
 export type GitHubResult<T> = Extract<GhJson<T>, { readonly ok: true }> | { readonly ok: false; readonly error: string; readonly code: number; readonly status?: number };

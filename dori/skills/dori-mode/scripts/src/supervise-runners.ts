@@ -166,7 +166,8 @@ export class SupervisorRunners {
     const { deps, home, operations, boot, emit, reports, laneMessages, settleWait, systemPost, spawnRunner, signal } = this.ctx;
     // App mode: with GitHub App access (`deps.github`, set only when the host's token broker exists) no lane gets a
     // GitHub token from the store; lanes push with `dori git-credential` instead. The local runner learns it from its
-    // environment (local-child.ts), a remote one from each sealed secret.value (secret-serve.ts).
+    // environment (local-child.ts), a remote one from its hello.ok (`githubApp`, serve.ts) and each sealed secret.value
+    // (secret-serve.ts).
     const githubApp = deps.github !== undefined;
     try {
       const runnerDir = defaultRunnerDir(home || undefined);
@@ -224,6 +225,7 @@ export class SupervisorRunners {
           mergeBase: () => deps.config.ciMergeBase,
           log: (line) => { console.log(line); },
         }),
+        githubApp,
         // A remote runner's secret.get: decided here with the registry, config and this host's store (secret-serve.ts).
         onSecret: supervisorSecretHandler({
           laneOwner: async (key) => { const lane = (await deps.registry.open()).find((l) => l.key === key); return lane && runnerOf(lane); },

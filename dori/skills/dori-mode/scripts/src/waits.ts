@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import type { Database } from "bun:sqlite";
 
 import { fetchHttp } from "./messenger/http.ts";
+import type { GitHubApi } from "./github-types.ts";
 import type { Runner } from "./run.ts";
 import type { EventMeta } from "./supervise-journal.ts";
 import { checkSignal, parseSignal, type Check } from "./signals.ts";
@@ -129,8 +130,14 @@ export const readWaitRows = (db: Database): Wait[] =>
 
 /** CLI mutations and sweep commits serialize on one IMMEDIATE transaction; checks never hold it. */
 export class Waits {
-  /** `remote` checks the waits that name a machine; without it such a check fails as RUNNER_UNAVAILABLE. */
-  constructor(private readonly stateDir: string, private readonly maxFailures = WAIT_MAX_FAILURES, private readonly remote?: RunnerCall) {}
+  /**
+   * `remote` checks the waits that name a machine; without it such a check fails as RUNNER_UNAVAILABLE. `github` (the
+   * supervisor's GitHub App) reads the local checks' GitHub signals instead of gh.
+   */
+  constructor(
+    private readonly stateDir: string, private readonly maxFailures = WAIT_MAX_FAILURES, private readonly remote?: RunnerCall,
+    private readonly github?: GitHubApi,
+  ) {}
 
   private locked<T>(act: (waits: Wait[], save: (waits: readonly Wait[]) => void, db: Database) => T): T {
     const db = openStateDb(this.stateDir);
@@ -225,7 +232,7 @@ export class Waits {
     emit: (id: string, line: string, meta?: EventMeta) => void,
     check: (wait: Wait, signal: AbortSignal) => Promise<Check> = (wait, signal) =>
       checkSignal(wait.until, (argv, opts) => run(argv, { ...opts, cwd: wait.cwd, timeoutMs: WAIT_CHECK_MS }), {
-        cwd: wait.cwd, http: (req) => fetchHttp({ ...req, signal }),
+        cwd: wait.cwd, http: (req) => fetchHttp({ ...req, signal }), ...(this.github ? { github: this.github } : {}),
       }),
   ): Promise<void> {
     this.reportCorruptWaits(emit);

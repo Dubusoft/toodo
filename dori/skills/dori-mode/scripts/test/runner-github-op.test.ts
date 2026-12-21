@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import type { GitHubApi, GitHubPull, GitHubTokens } from "../src/github-types.ts";
 import { supervisorGitHubOpHandler } from "../src/lane-pr.ts";
+import { fakeGitHubApi } from "./fake-github.ts";
 import { enrollRunner, RunnerAuth, SupervisorAuth } from "../src/runner/auth.ts";
 import { RunnerClient } from "../src/runner/client.ts";
 import { parseGitHubOpRequest, supervisorGitHubOp } from "../src/runner/github-op.ts";
@@ -49,7 +50,7 @@ describe("github.op frames", () => {
   });
 
   test("hello.ok carries githubOps", () => {
-    const ok = supervisorControl(HEAD, "hello.ok", { proto: PROTO, epoch: 1, eventAck: 0, githubOps: true });
+    const ok = supervisorControl(HEAD, "hello.ok", { proto: PROTO, epoch: 1, eventAck: 0, githubOps: true, githubApp: true });
     expect(decodeFrame(encodeFrame(ok), "supervisor")).toEqual(ok);
   });
 
@@ -109,14 +110,14 @@ const system = async (serveGitHub: boolean) => {
   const log = (line: string): void => { logs.push(line); };
   const wire: string[] = [];
   const created: unknown[] = [];
-  const github: GitHubApi = {
+  const github: GitHubApi = fakeGitHubApi({
     pull: async () => ({ ok: true, value: { ...pull(), statusCheckRollup: [{ __typename: "StatusContext", context: "ci", state: "FAILURE" }] } }),
     pullsByHead: async (_repo, _head, state) => ({ ok: true, value: state === "all" ? [pull()] : [] }),
     createPull: async (repo, request) => { created.push([repo, request]); return { ok: true, value: pull({ number: 13, url: "https://github.com/acme/app/pull/13" }) }; },
     mergePull: async () => { throw new Error("a lane never merges"); },
     issueState: async () => { throw new Error("not used"); },
     closeIssue: async () => { throw new Error("not used"); },
-  };
+  });
   const tokens: GitHubTokens = async (repo, purpose) => ({ ok: true, token: TOKEN, expiresAt: 1_900_000_000_000, installationId: 1, repo, purpose, botLogin: "toodo[bot]" });
 
   const auth = new SupervisorAuth(supDir, { now: realClock.now });
@@ -209,12 +210,12 @@ describe("routing through the runner and the supervisor", () => {
 
 describe("hello negotiation", () => {
   /** The `hello.ok` body an unauthenticated supervisor answers to a hello with `features`. */
-  const helloOk = async (features: string[] | undefined, onGitHubOp: boolean): Promise<Record<string, unknown>> => {
-    const supDir = join(tmp.dir, `neg-${String(features?.length ?? "none")}-${String(onGitHubOp)}`);
+  const helloOk = async (features: string[] | undefined, onGitHubOp: boolean, githubApp = false): Promise<Record<string, unknown>> => {
+    const supDir = join(tmp.dir, `neg-${String(features?.length ?? "none")}-${String(onGitHubOp)}-${String(githubApp)}`);
     mkdirSync(supDir, { recursive: true, mode: 0o700 });
     const hub = new RunnerHub({ stateDir: supDir, now: realClock.now, monotonic: () => performance.now(), epoch: 2, commit: () => true });
     const listener = listenUnix(join(supDir, "control"));
-    const stop = acceptRunners(hub, listener, { log: () => {}, ...(onGitHubOp ? { onGitHubOp: () => {} } : {}) });
+    const stop = acceptRunners(hub, listener, { log: () => {}, ...(onGitHubOp ? { onGitHubOp: () => {} } : {}), githubApp });
     cleanups.push(() => { stop(); listener.close(); hub.close(); });
     const link = await connectUnix(join(supDir, "control"))();
     cleanups.push(() => { link.close("done"); });
@@ -233,5 +234,12 @@ describe("hello negotiation", () => {
     expect(await helloOk(undefined, true)).not.toHaveProperty("githubOps");
     expect(await helloOk(["lane-answer-v1"], true)).not.toHaveProperty("githubOps");
     expect(await helloOk([GITHUB_OP_FEATURE], false)).not.toHaveProperty("githubOps");
+  });
+
+  test("a supervisor with App access says githubApp beside githubOps, and only to a runner it says githubOps to", async () => {
+    expect(await helloOk([GITHUB_OP_FEATURE], true, true)).toMatchObject({ githubOps: true, githubApp: true });
+    expect(await helloOk([GITHUB_OP_FEATURE], true)).not.toHaveProperty("githubApp");
+    expect(await helloOk(undefined, true, true)).not.toHaveProperty("githubApp");
+    expect(await helloOk([GITHUB_OP_FEATURE], false, true)).not.toHaveProperty("githubApp");
   });
 });
