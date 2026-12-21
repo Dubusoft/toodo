@@ -95,6 +95,61 @@ test("the saved thread reopens before posting and is replaced only when missing"
   expect(w.posts).toEqual([41, 41, 42]);
 });
 
+const twoQuestions = () => new Map([["call", [
+  { question: "Which region?", options: ["East", "West"], truncated: false },
+  { question: "Which tier?", options: ["Free", "Pro", "Team"], truncated: false },
+]]]);
+
+test("a call with two questions opens one decision with one form and steers one answer", async () => {
+  const w = fixture();
+  await w.lead.sample(w.ctx, "lead", twoQuestions());
+  const [card, ...rest] = w.cards();
+  expect(rest).toEqual([]);
+  expect(card).toMatchObject({ id: "d1", source: "lead", doc: "lead question tool", blocking: true,
+    thread: "toodo:thread/41", options: [] });
+  expect(card?.form?.items).toMatchObject([
+    { id: "Q1", question: "Which region?", recommend: null, options: ["East", "West"] },
+    { id: "Q2", question: "Which tier?", recommend: null, options: ["Free", "Pro", "Team"] },
+  ]);
+  expect(w.posts).toEqual([41]);
+  const submission = { ...reply, formOf: { messageId: 1, answers: [{ item: "Q1", choice: 2 }, { item: "Q2", choice: 3 }] } };
+  expect(await w.route(submission)).toBe("lead");
+  await w.route(submission);
+  expect(w.steers.map((s) => s.key)).toEqual(["decision-d1-r1"]);
+  expect(w.steers[0]?.text).toStartWith("[dori] Owner answered OWNER_DECISION_ANSWERED - d1 ");
+  expect(w.steers[0]?.text).toContain("West");
+  expect(w.steers[0]?.text).toContain("Team");
+});
+
+test("a replayed call with two questions does not open a second decision", async () => {
+  const w = fixture();
+  await w.lead.sample(w.ctx, "lead", twoQuestions());
+  const restarted = new LeadQuestions(async () => false);
+  await restarted.sample(w.ctx, "lead", twoQuestions());
+  expect(w.cards().map((d) => d.id)).toEqual(["d1"]);
+  expect(w.posts).toEqual([41]);
+});
+
+test("two open calls with the same number of questions each open their own form", async () => {
+  const w = fixture();
+  const [questions] = twoQuestions().values();
+  await w.lead.sample(w.ctx, "lead", new Map([["first", questions!], ["second", questions!]]));
+  expect(w.cards().map((d) => d.id)).toEqual(["d1", "d2"]);
+});
+
+test("a call with a question lacking options is refused whole, without a partial form", async () => {
+  const w = fixture();
+  const mixed = new Map([["call", [
+    { question: "Which region?", options: ["East", "West"], truncated: false },
+    { question: "What now?", options: ["Wait"], truncated: false },
+  ]]]);
+  await w.lead.sample(w.ctx, "lead", mixed);
+  await w.lead.sample(w.ctx, "lead", mixed);
+  expect(w.created).toEqual([]);
+  expect(w.cards()).toEqual([]);
+  expect(w.steers).toHaveLength(1);
+});
+
 test("too few options steer a refusal once without creating a thread or decision", async () => {
   const w = fixture();
   const live = calls("What now?", ["Wait"]);

@@ -4,9 +4,9 @@ import { sha256 } from "./hash.ts";
 import { parseToodoRef, TOODO_THREAD_REF, type ToodoChat, toodoRef } from "./messenger/toodo-chat.ts";
 import type { OwnerDecision } from "./decision-store.ts";
 import { parseAnswerForm } from "./decision-inbound.ts";
-import { answeredLine, type DecisionContext, openOwnerDecision } from "./owner-decisions.ts";
+import { answeredLine, type DecisionContext, openOwnerDecision, toolQuestionsSpec } from "./owner-decisions.ts";
 import { redactSecrets } from "./redact.ts";
-import { DECISION_OPTIONS_MIN, LEAD_QUESTION_TOOL_DOC } from "./runner/decision-text.ts";
+import { DECISION_OPTIONS_MIN, LEAD_QUESTION_TOOL_DOC, toolQuestionChoices, toolQuestionItems } from "./runner/decision-text.ts";
 import type { OmoWatch } from "./runner/omo-watch.ts";
 
 type Calls = ReturnType<OmoWatch["questions"]>;
@@ -23,11 +23,16 @@ const questionThread = async (dir: string, chat: ToodoChat): Promise<string> => 
   return ref;
 };
 
-/** Keep the watch's live view: a tool end invalidates a steer even during session lookup. The card outlives the call. */
+/**
+ * Keep the watch's live view: a tool end invalidates a steer even during session lookup. The card outlives the call.
+ * One question tool call is one decision: one question is a single-item card, several questions are one form with an
+ * item per question, and a call that cannot be shown whole is refused whole.
+ */
 export class LeadQuestions {
   private session?: string;
   private calls: Calls = new Map();
-  private readonly decisions = new Map<string, (string | null)[]>();
+  /** The decision each call opened, or null once the call was refused. */
+  private readonly decisions = new Map<string, string | null>();
 
   constructor(private readonly steer: Steer) {}
 
@@ -40,7 +45,7 @@ export class LeadQuestions {
 
   get pending(): string | undefined {
     for (const call of this.calls.keys()) {
-      const id = this.decisions.get(call)?.find((entry) => entry !== null);
+      const id = this.decisions.get(call);
       if (id) return id;
     }
     return undefined;
@@ -50,10 +55,17 @@ export class LeadQuestions {
   async answer(d: OwnerDecision, typed?: string): Promise<void> {
     if (d.source !== "lead" || d.doc !== LEAD_QUESTION_TOOL_DOC || !d.answers) return;
     const session = this.session;
-    const call = [...this.calls.keys()].find((key) => this.decisions.get(key)?.includes(d.id));
+    const call = [...this.calls.keys()].find((key) => this.decisions.get(key) === d.id);
     if (!session || !call) return;
     const current = (id: string) => id === session && id === this.session && this.calls.has(call)
-      && this.decisions.get(call)?.includes(d.id) === true;
+      && this.decisions.get(call) === d.id;
+    // A form decision (a call with several questions) answers every item at once; its answer text lists them all.
+    if (d.options.length === 0) {
+      if (!d.answers.some((a) => a.form !== undefined)) return;
+      const text = `[dori] Owner answered ${redactSecrets(answeredLine(d))}`;
+      await this.steer(text, `decision-${d.id}-r${d.answers.length}`, current);
+      return;
+    }
     // A typed reply is stored by reference only. Include its value in this steer without persisting its body.
     const last = d.answers.at(-1);
     if (!last) return;
@@ -72,27 +84,26 @@ export class LeadQuestions {
     for (const call of this.decisions.keys()) if (!calls.has(call)) this.decisions.delete(call);
     if (!session) return;
     for (const [call, questions] of calls) {
-      const ids = this.decisions.get(call) ?? [];
-      this.decisions.set(call, ids);
-      for (const [index, { question, options, truncated }] of questions.entries()) {
-        if (ids[index] !== undefined) continue;
-        const sourceRef = sha256(JSON.stringify([session, call, index]));
-        if (options.length < DECISION_OPTIONS_MIN || truncated) {
-          const delivered = await this.steer(
-            "[dori] Not sent to the owner: a question needs 2-9 options. Ask again with options, or use dori decision open.",
-            `lead-question:${sourceRef}`, (id) => id === session && id === this.session && this.calls.has(call),
-          );
-          if (delivered) ids[index] = null;
-          continue;
-        }
-        const thread = await questionThread(ctx.config.stateDir, ctx.toodo());
-        const { decision } = await openOwnerDecision(ctx, {
-          question, options, source: "lead", sourceRef, thread, doc: LEAD_QUESTION_TOOL_DOC,
-          blocking: true, recommend: 1, reason: "Asked in the lead's question tool; the lead gave no recommendation.",
-          waiting: "The lead's question tool waits for this answer.",
-        });
-        ids[index] = decision.id;
+      if (this.decisions.has(call)) continue;
+      const [only] = questions;
+      const whole = questions.length > 1;
+      // A single question keeps its per-index source ref, so a decision an older supervisor opened is still found.
+      const sourceRef = sha256(JSON.stringify(whole ? [session, call] : [session, call, 0]));
+      const items = whole ? toolQuestionItems(questions, "lead") : undefined;
+      const spec = whole
+        ? items && toolQuestionsSpec({ doc: LEAD_QUESTION_TOOL_DOC, items })
+        : only && !only.truncated && only.options.length >= DECISION_OPTIONS_MIN ? toolQuestionChoices(only, "lead") : undefined;
+      if (!spec) {
+        const delivered = await this.steer(
+          "[dori] Not sent to the owner: a question needs 2-9 options. Ask again with options, or use dori decision open.",
+          `lead-question:${sourceRef}`, (id) => id === session && id === this.session && this.calls.has(call),
+        );
+        if (delivered) this.decisions.set(call, null);
+        continue;
       }
+      const thread = await questionThread(ctx.config.stateDir, ctx.toodo());
+      const { decision } = await openOwnerDecision(ctx, { ...spec, source: "lead", sourceRef, thread });
+      this.decisions.set(call, decision.id);
     }
   }
 }

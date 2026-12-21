@@ -5,8 +5,7 @@ import { Database } from "bun:sqlite";
 
 import { loadConfig } from "../src/config.ts";
 import { DEFAULT_EVENT_POLICY, eventClass } from "../src/event-policy.ts";
-import { QUESTION_WINDOW_MS, routeReports } from "../src/lane-reports.ts";
-import { INTERVIEW_FORM_MAX_ITEMS } from "../src/runner/interview-form.ts";
+import { routeReports } from "../src/lane-reports.ts";
 import { recordResolved } from "../src/decision-obligations.ts";
 import { Supervisor } from "../src/supervise.ts";
 import { setPublicStatus } from "../src/lane-toodo.ts";
@@ -24,7 +23,9 @@ import { laneOwnerWait, type OwnerDecision, readDecisions, updateDecisions } fro
 import { type DecisionContext, openedLine, openLaneDecision, type OpenResult } from "../src/owner-decisions.ts";
 import { routeFormSubmission } from "../src/decision-inbound.ts";
 import { decisionDeliveryTick } from "../src/decision-delivery.ts";
-import { parseDecisionText, serializeDecisionText, serializeRequestText } from "../src/runner/decision-text.ts";
+import {
+  LANE_QUESTION_TOOL_DOC, parseDecisionText, serializeDecisionText, serializeQuestionsText, serializeRequestText, toolQuestionItems,
+} from "../src/runner/decision-text.ts";
 import { ackLaneMessage, queueLaneMessage, SqliteLaneMessages } from "../src/lane-messages.ts";
 import { OwnerQuestions, questionServer } from "../src/owner-questions.ts";
 
@@ -421,11 +422,8 @@ test("routing: journal and late events carry the lane's meta (lane, thread, cwd)
   ]);
 });
 
-/**
- * `keys`: effect keys already posted on a shared Toodo server, refused with other content as toodo-server does.
- * `forms`: whether the server takes chat forms (routeReports' `bundleQuestions`); unset leaves bundling on.
- */
-const questionWorld = async (keys = new Map<string, string>(), forms?: boolean) => {
+/** `keys`: effect keys already posted on a shared Toodo server, refused with other content as toodo-server does. */
+const questionWorld = async (keys = new Map<string, string>()) => {
   const dir = stateDir();
   const clock = fakeClock(T0);
   const deps = depsFor(newWorld(), clock, dir);
@@ -449,123 +447,89 @@ const questionWorld = async (keys = new Map<string, string>(), forms?: boolean) 
   };
   const events: string[] = [];
   const pass = (enqueue = (id: string) => { events.push(id); }) =>
-    routeReports(deps, store, enqueue, ctx.home, (l, report) => openLaneDecision(ctx, l, report), undefined, undefined,
-      forms === undefined ? undefined : async () => forms);
+    routeReports(deps, store, enqueue, ctx.home, (l, report) => openLaneDecision(ctx, l, report));
   const ask = (i: number) => store.append({ lane: target.key, generation: 0, kind: "question", at: clock.now(),
     text: serializeDecisionText({ question: `Question ${i}?`, options: ["Keep", "Replace"], recommend: 2,
       reason: `Reason ${i}`, waiting: "Implementation", blocking: true }) });
-  return { dir, clock, target, ctx, posts, events, pass, ask, decisions: () => readDecisions(dir).decisions,
+  /** One lane question tool call with these questions, as the runner reports it (one QUESTIONS v1 row). */
+  const askCall = (...questions: number[]) => {
+    const items = toolQuestionItems(questions.map((i) => ({ question: `Question ${i}?`, options: ["Keep", "Replace"], truncated: false })), "lane");
+    if (!items) throw new Error("expected a form");
+    return store.append({ lane: target.key, generation: 0, kind: "question", at: clock.now(),
+      text: serializeQuestionsText({ doc: LANE_QUESTION_TOOL_DOC, items }) });
+  };
+  return { dir, clock, target, ctx, posts, events, pass, ask, askCall, decisions: () => readDecisions(dir).decisions,
     rows: () => store.list(), restart: () => { store.close(); store = new SqliteLaneReports(storePath(dir)); } };
 };
 
-test("three questions in the first window open one form and share one event", async () => {
+test("each question report opens its own decision on the pass that routes it, never merged with another", async () => {
   const w = await questionWorld();
   w.ask(1);
   w.clock.at += 5000;
   w.ask(2);
-  w.clock.at = T0 + QUESTION_WINDOW_MS - 1;
-  w.ask(3);
-  expect(await w.pass()).toEqual([]);
-  expect(w.posts).toEqual([]);
-  w.clock.at++;
-  expect(await w.pass()).toHaveLength(3);
-  expect(w.posts).toHaveLength(1);
-  expect(w.posts[0]).not.toContain("undefined");
-  expect(w.events).toEqual(["owner-decision-opened:d1"]);
-  expect(w.rows().map((r) => [r.route, r.eventId])).toEqual(Array(3).fill(["decision", w.events[0]]));
-  expect(w.decisions()).toHaveLength(1);
-  expect(w.decisions()[0]?.form?.items).toEqual([1, 2, 3].map((i) => ({
-    id: `Q${i}`, question: `Question ${i}?`, options: ["Keep", "Replace"], recommend: 2, allowText: true,
-    details: [expect.objectContaining({ text: `Reason ${i}` }), expect.objectContaining({ text: "Implementation" })],
-  })));
-});
-
-test("three questions with batching disabled open three independent forms at once", async () => {
-  const w = await questionWorld(new Map(), false);
-  w.ask(1);
-  w.clock.at += 5000;
-  w.ask(2);
-  w.clock.at = T0 + QUESTION_WINDOW_MS - 1;
   w.ask(3);
   expect(await w.pass()).toHaveLength(3);
   expect(w.posts).toHaveLength(3);
   expect(w.events).toEqual(["owner-decision-opened:d1", "owner-decision-opened:d2", "owner-decision-opened:d3"]);
   expect(w.rows().map((r) => [r.route, r.eventId])).toEqual(w.events.map((e) => ["decision", e]));
-  expect(w.decisions().map((d) => [d.question, d.form?.items.map((item) => item.question)]))
-    .toEqual([1, 2, 3].map((i) => [`Question ${i}?`, [`Question ${i}?`]]));
+  // An ordinary question keeps the recommendation its asker gave.
+  expect(w.decisions().map((d) => d.form?.items)).toEqual([1, 2, 3].map((i) => [{
+    id: "D1", question: `Question ${i}?`, options: ["Keep", "Replace"], recommend: 2, allowText: true,
+    details: [expect.objectContaining({ text: `Reason ${i}` }), expect.objectContaining({ text: "Implementation" })],
+  }]));
 });
 
-test("overflow and later question windows open separate forms in the same thread", async () => {
+test("a question tool call with several questions opens one decision with an item per question, as asked", async () => {
   const w = await questionWorld();
-  for (let i = 0; i <= INTERVIEW_FORM_MAX_ITEMS; i++) w.ask(i);
-  w.clock.at += QUESTION_WINDOW_MS;
-  w.ask(101);
-  w.ask(102);
-  expect(await w.pass()).toHaveLength(INTERVIEW_FORM_MAX_ITEMS + 1);
-  w.clock.at += QUESTION_WINDOW_MS;
-  expect(await w.pass()).toHaveLength(2);
-  expect(w.decisions().map((d) => d.form?.items.length)).toEqual([INTERVIEW_FORM_MAX_ITEMS - 1, 2, 2]);
-  expect(new Set(w.decisions().map((d) => d.thread)).size).toBe(1);
-});
-
-test("a lone question stays pending until the window ends and opens a single-item form", async () => {
-  const w = await questionWorld();
-  const row = w.ask(1);
-  w.clock.at += QUESTION_WINDOW_MS - 1;
-  expect(await w.pass()).toEqual([]);
-  expect(w.decisions()).toEqual([]);
-  w.clock.at++;
-  expect(await w.pass()).toHaveLength(1);
+  const row = w.askCall(1, 2, 3);
+  expect(await w.pass()).toEqual([`LANE_REPORT_ROUTED ${row.id} question decision`]);
   expect(w.posts).toHaveLength(1);
-  expect(w.decisions()[0]).toMatchObject({ ...parseDecisionText(row.text), sourceRef: row.id });
-  expect(w.decisions()[0]?.form?.items).toMatchObject([
-    { id: "D1", question: "Question 1?", options: ["Keep", "Replace"], recommend: 2, allowText: true },
-  ]);
+  expect(w.posts[0]).not.toContain("undefined");
+  expect(w.events).toEqual(["owner-decision-opened:d1"]);
+  expect(w.decisions()).toHaveLength(1);
+  expect(w.decisions()[0]).toMatchObject({
+    question: "질문 3개에 답해 주세요", options: [], recommend: 0, doc: LANE_QUESTION_TOOL_DOC, blocking: true, sourceRef: row.id,
+  });
+  expect(w.decisions()[0]?.form?.path).toBeUndefined();
+  expect(w.decisions()[0]?.form?.items).toEqual([1, 2, 3].map((i) => ({
+    id: `Q${i}`, question: `Question ${i}?`, options: ["Keep", "Replace"], recommend: null, allowText: true,
+    details: [expect.objectContaining({ label: "근거" }), expect.objectContaining({ label: "대기" }),
+      { label: "출처", text: LANE_QUESTION_TOOL_DOC }],
+  })));
 });
 
-test("restarting during collection and after posting does not duplicate a bundle", async () => {
+test("restarting after posting a question tool call's form does not post it again", async () => {
   const w = await questionWorld();
-  const first = w.ask(1);
-  expect(await w.pass()).toEqual([]);
-  w.restart();
-  w.clock.at += 5000;
-  w.ask(2);
-  w.clock.at = T0 + QUESTION_WINDOW_MS;
+  const row = w.askCall(1, 2);
   expect(await w.pass(() => { throw new Error("journal unavailable"); })).toEqual([]);
   expect(w.posts).toHaveLength(1);
   expect(w.rows().every((r) => r.consumedAt === undefined)).toBe(true);
   w.restart();
-  expect(await w.pass()).toHaveLength(2);
+  expect(await w.pass()).toHaveLength(1);
   expect(await w.pass()).toEqual([]);
   expect(w.posts).toHaveLength(1);
   expect(w.decisions()).toHaveLength(1);
-  expect(w.decisions()[0]?.sourceRef).toBe(first.id);
+  expect(w.decisions()[0]?.sourceRef).toBe(row.id);
   expect(w.events).toEqual(["owner-decision-opened:d1"]);
 });
 
-test("a reinstalled Dori's first bundle posts on a server that holds the earlier install's", async () => {
+test("a reinstalled Dori's first question tool form posts on a server that holds the earlier install's", async () => {
   const keys = new Map<string, string>();
   const earlier = await questionWorld(keys);
-  earlier.ask(1);
-  earlier.ask(2);
-  earlier.clock.at += QUESTION_WINDOW_MS;
+  earlier.askCall(1, 2);
   await earlier.pass();
   const later = await questionWorld(keys);
   later.clock.at += 24 * 60 * 60_000;
-  later.ask(3);
-  later.ask(4);
-  later.clock.at += QUESTION_WINDOW_MS;
-  expect(await later.pass()).toHaveLength(2);
+  later.askCall(3, 4);
+  expect(await later.pass()).toHaveLength(1);
   expect([earlier.decisions()[0]?.id, later.decisions()[0]?.id]).toEqual(["d1", "d1"]);
   expect(later.posts).toHaveLength(1);
   expect(later.decisions()[0]?.form?.items.map((i) => i.question)).toEqual(["Question 3?", "Question 4?"]);
 });
 
-test("a bundled submission relays each answer in one message and closes on ack", async () => {
+test("a question tool form's submission relays each answer in one message sent while the question shows, and closes on ack", async () => {
   const w = await questionWorld();
-  w.ask(1);
-  w.ask(2);
-  w.clock.at += QUESTION_WINDOW_MS;
+  w.askCall(1, 2);
   await w.pass();
   const wait = () => laneOwnerWait(w.decisions(), [w.target]).waiting.has(w.target.key);
   expect(wait()).toBe(true);
@@ -585,6 +549,9 @@ test("a bundled submission relays each answer in one message and closes on ack",
   expect(message.text).toContain(`dori report ack ${message.id}`);
   expect(message.text).not.toContain("--doc");
   expect(message.text).not.toContain("--answer");
+  // The answer is what releases the waiting question, so it is not held back while that question shows.
+  expect(message.refuseWhileAsking).toBeUndefined();
+  expect(message.whileWorking).toBe(true);
   expect(wait()).toBe(false);
   ackLaneMessage(store, w.target.key, message.id, w.clock.now());
   await decisionDeliveryTick({ ...w.ctx, enqueue: () => {}, log: () => {} }, store, lanes);
@@ -594,7 +561,7 @@ test("a bundled submission relays each answer in one message and closes on ack",
 
 test("routing: a question with choices opens an owner decision through the opener and is consumed with route decision", async () => {
   const dir = stateDir();
-  const deps = depsFor(newWorld(), fakeClock(T0 + QUESTION_WINDOW_MS), dir);
+  const deps = depsFor(newWorld(), fakeClock(T0), dir);
   await deps.registry.write(lane(dir));
   const store = new SqliteLaneReports(storePath(dir));
   const choices = { question: "which base?", options: ["main", "develop"], recommend: 1, reason: "main is current", waiting: "the PR", blocking: true };

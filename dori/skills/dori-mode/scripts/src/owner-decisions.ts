@@ -14,7 +14,10 @@ import { recordResolved } from "./decision-obligations.ts";
 import { type Lane, statusOf } from "./registry.ts";
 import { errLine } from "./line-text.ts";
 import { parseToodoRef, TOODO_DEFAULT_ROOM, TOODO_THREAD_REF, type ToodoChat, toodoRef } from "./messenger/toodo-chat.ts";
-import { type DecisionChoices, LEAD_QUESTION_TOOL_DOC, parseDecisionText, parseInterviewText, parseRequestText } from "./runner/decision-text.ts";
+import {
+  type DecisionChoices, LANE_QUESTION_TOOL_DOC, LEAD_QUESTION_TOOL_DOC, parseDecisionText, parseInterviewText, parseQuestionsText, parseRequestText,
+  questionFormItem, type ToolQuestions,
+} from "./runner/decision-text.ts";
 import { encodeFormValue, formAnswerLines, type FormAnswer } from "./runner/interview-form.ts";
 import { shellQuote } from "./line-text.ts";
 import { recordReviewDecision, REVIEW_DECISION_OUTCOMES, type ReviewDecisionOutcome, ReviewJobs } from "./review-jobs.ts";
@@ -111,12 +114,13 @@ export const openOwnerDecision = async (ctx: DecisionContext, spec: DecisionSpec
       const decision = { ...known, form: { items: [questionItem(known, "D1")] } };
       return { file: { ...file, decisions: file.decisions.map((d) => d === known ? decision : d) }, result: { decision } };
     }
-    if (spec.source === "lead" && spec.doc === LEAD_QUESTION_TOOL_DOC && spec.sourceRef) {
+    // A multi-question form has a generic heading: only a replay of its call identifies it.
+    if (spec.source === "lead" && spec.doc === LEAD_QUESTION_TOOL_DOC && spec.sourceRef && !spec.form) {
       const same = file.decisions.find((d) => d.source === "lead" && d.doc === LEAD_QUESTION_TOOL_DOC
         && d.state === "open" && d.question === spec.question);
       if (same) return { result: { decision: same, duplicateOf: same.id } };
     }
-    // Bundles have a generic heading: only a replay of their first report identifies them.
+    // A multi-question form has a generic heading: only a replay of its report identifies it.
     if (spec.source === "lane" && spec.lane && (!spec.form || spec.form.path)) {
       const same = file.decisions.find((d) => d.state !== "closed" && d.lane === spec.lane && d.question === spec.question);
       if (same) return { result: { decision: same, duplicateOf: same.id } };
@@ -284,7 +288,7 @@ const decisionChatRef = (d: DecisionPlaceRecord): string | undefined =>
 
 export const decisionRef = (d: DecisionPlaceRecord): string => decisionChatRef(d) ?? "-";
 
-/** Bundled questions have no document. Only an explicit interview needs a recording command. */
+/** A question tool's form has no document. Only an explicit interview needs a recording command. */
 export const interviewRecordingText = (
   d: OwnerDecision, answers: readonly FormAnswer[], recipient: "lane" | "lead",
 ): string => {
@@ -473,33 +477,34 @@ export const requestSpec = (request: {
   ...(request.file ? { file: request.file } : {}), ...(request.secret ? { secret: request.secret } : {}),
 });
 
-const questionItem = ({ question, options, recommend, reason, waiting, doc, interview }: DecisionChoices, id: string) => ({
-  id, question, options: [...options], recommend, allowText: true,
-  details: [
-    { label: "근거", text: reason }, { label: "대기", text: waiting },
-    ...(doc ? [{ label: "출처", text: doc }] : []),
-    ...(interview?.context ? [{ label: "배경", text: interview.context }] : []),
-  ],
-});
+/**
+ * The form item of a single-question decision. A question from a question tool (lane or lead) marks no option as
+ * recommended: the asker gave none, and its decision's `recommend` of 1 only satisfies the DECISION text form.
+ */
+const questionItem = (choices: DecisionChoices, id: string) => questionFormItem(choices, id,
+  choices.doc === LANE_QUESTION_TOOL_DOC || choices.doc === LEAD_QUESTION_TOOL_DOC ? null : choices.recommend);
 
-const bundledQuestions = (questions: readonly DecisionChoices[]): DecisionChoices & Pick<DecisionSpec, "form"> => ({
-  question: `결정 ${questions.length}개를 어떻게 정할까요?`, waiting: "인터뷰 응답", blocking: true,
-  options: [], recommend: 0, reason: "",
-  form: { items: questions.map((q, index) => questionItem(q, `Q${index + 1}`)) },
+/**
+ * The decision of one question tool call with several questions: one form holding an item per question as asked, its
+ * heading naming the count, and the tool's doc kept so the answer is sent while that question is shown
+ * (decision-delivery.ts queueDecisionAnswer).
+ */
+export const toolQuestionsSpec = ({ doc, items }: ToolQuestions): DecisionChoices & Pick<DecisionSpec, "form"> => ({
+  question: `질문 ${items.length}개에 답해 주세요`, waiting: "The question tool waits for these answers.", blocking: true,
+  options: [], recommend: 0, reason: "", doc, form: { items },
 });
 
 /**
- * Opens the decision or request a lane question carries (its text in a runner/decision-text.ts form: DECISION v1 or
- * REQUEST v1), once per report row; undefined when the text is a free-text question (routed as before). Throws like
- * openOwnerDecision.
+ * Opens the decision or request a lane question carries (its text in a runner/decision-text.ts form: DECISION v1/v2,
+ * QUESTIONS v1, INTERVIEW v1 or REQUEST v1), once per report row; undefined when the text is a free-text question
+ * (routed as before). Throws like openOwnerDecision.
  */
 export const openLaneDecision = async (
-  ctx: DecisionContext, lane: TargetLane & { readonly thread: string },
-  report: { readonly id: string; readonly text: string; readonly questions?: readonly DecisionChoices[] },
+  ctx: DecisionContext, lane: TargetLane & { readonly thread: string }, report: { readonly id: string; readonly text: string },
 ): Promise<OpenResult | undefined> => {
   const request = parseRequestText(report.text);
-  const choices = request ? requestSpec(request) : report.questions?.length === 1 ? report.questions[0]
-    : report.questions ? bundledQuestions(report.questions)
+  const asked = request ? undefined : parseQuestionsText(report.text);
+  const choices = request ? requestSpec(request) : asked ? toolQuestionsSpec(asked)
     : parseInterviewText(report.text) ?? parseDecisionText(report.text);
   if (!choices) return undefined;
   const task = lane.task;

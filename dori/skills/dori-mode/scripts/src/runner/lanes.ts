@@ -23,7 +23,9 @@ import { omoSessionsDir } from "../config.ts";
 import { procTable, resolveSession, type Proc as PsProc } from "../session-id.ts";
 import { laneTree, reapLaneTree } from "./lane-reap.ts";
 import type { OmoQuestion, OmoWatch } from "./omo-watch.ts";
-import { DECISION_OPTIONS_MIN, LANE_QUESTION_TOOL_DOC, serializeDecisionText } from "./decision-text.ts";
+import {
+  DECISION_OPTIONS_MIN, LANE_QUESTION_TOOL_DOC, serializeDecisionText, serializeQuestionsText, toolQuestionChoices, toolQuestionItems,
+} from "./decision-text.ts";
 import type { RunnerClient } from "./client.ts";
 import { SESSION_RESOLUTION_TIMEOUT_MS } from "./queries.ts";
 import { omoSendKey, omoThreadSend } from "./omo-send.ts";
@@ -218,13 +220,18 @@ const webManualRefusal = (key: string, what: string): string => `RUNNER_WEB_MANU
 /** `model`: the model the agent argv names (a profile may pin its own over the requested one). */
 type Launched = { readonly pane: string; readonly resumed: boolean; readonly startup: StartupVerdict; readonly cwd: string; readonly model?: string };
 
-const questionReport = ({ question, options, truncated }: OmoQuestion): string =>
-  options.length < DECISION_OPTIONS_MIN ? question : serializeDecisionText({
-    question, options, recommend: 1, blocking: true, doc: LANE_QUESTION_TOOL_DOC,
-    reason: "Asked in the lane's question tool; the lane gave no recommendation."
-      + (truncated ? ` Only the first ${options.length} options are shown.` : ""),
-    waiting: "The lane's question tool waits for this answer.",
-  });
+/** One question's report: DECISION v2 from the lane question tool, or the bare question when it has too few options. */
+const questionReport = (question: OmoQuestion): string =>
+  question.options.length < DECISION_OPTIONS_MIN ? question.question : serializeDecisionText(toolQuestionChoices(question, "lane"));
+
+/**
+ * The one report of a question tool call with several questions (QUESTIONS v1), or undefined when the call has one
+ * question or cannot be one form (toolQuestionItems): then each question is reported on its own.
+ */
+const callReport = (questions: readonly OmoQuestion[]): string | undefined => {
+  const items = toolQuestionItems(questions, "lane");
+  return items && serializeQuestionsText({ doc: LANE_QUESTION_TOOL_DOC, items });
+};
 
 /** Pin working sessions for questions even without an activity subscriber. Only sending lines needs hub opt-in. */
 export const laneActivityPass = (deps: {
@@ -315,13 +322,22 @@ export class RunnerLanes {
     const { record, calls, id } = sample;
     if (!calls.size || record.webManual) return;
     const reported = new Set(record.reportedQuestions);
+    const publish = (text: string, fingerprints: readonly string[]) => {
+      this.deps.publish("lane.report", { key, kind: "question", text });
+      for (const fingerprint of fingerprints) reported.add(fingerprint);
+      this.update(key, (r) => ({ ...r, reportedQuestions: [...reported] }));
+    };
     for (const [call, questions] of calls) {
+      // Fingerprints stay per question, so a call an older runner reported question by question is not reported again.
+      const fingerprints = questions.map((_, index) => hash(JSON.stringify([id, call, index])));
+      const whole = callReport(questions);
+      if (whole !== undefined) {
+        if (!fingerprints.some((f) => reported.has(f))) publish(whole, fingerprints);
+        continue;
+      }
       for (const [index, question] of questions.entries()) {
-        const fingerprint = hash(JSON.stringify([id, call, index]));
-        if (reported.has(fingerprint)) continue;
-        this.deps.publish("lane.report", { key, kind: "question", text: questionReport(question) });
-        reported.add(fingerprint);
-        this.update(key, (r) => ({ ...r, reportedQuestions: [...reported] }));
+        const fingerprint = fingerprints[index] as string;
+        if (!reported.has(fingerprint)) publish(questionReport(question), [fingerprint]);
       }
     }
     if (!record.lastAsk) this.markToolAsk(key);
