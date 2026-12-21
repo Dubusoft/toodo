@@ -634,9 +634,8 @@ tells the server (`PUT /api/push/activity`) whether it is shown, focused, and us
 last three minutes, and repeats it every 30 seconds while it is. Meanwhile a chat
 notification goes only to the device in use, and waits on the others. It goes to them once
 no other device is in use (the app stops being used, is hidden, or stops reporting for 75
-seconds) or it has waited long enough, three minutes for a message and one minute for one
-that waits on you, unless you read the message in the meantime. Task notifications never
-wait. A browser signed in without a device of its own counts as another device for every
+seconds), however long that takes, unless you read the message in the meantime. Task
+notifications never wait. A browser signed in without a device of its own counts as another device for every
 device. The server keeps this in memory: after a restart every device gets its
 notifications until the apps report again, and stopping the server sends what still waits.
 

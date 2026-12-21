@@ -1,9 +1,9 @@
 /**
  * Tells the server whether the owner is using Toodo in this page: shown, focused, and touched
  * within `idleMs`. While a page of one device is in use, the server holds chat notifications
- * for the owner's other devices and sends them once it is not, or after a while if the
- * message is still unread (see `server/src/push/presence.ts`). An active page reports again
- * every `reportMs`, so a page that closes without saying so stops counting soon. It also tells
+ * for the owner's other devices and sends them once it is not (see `server/src/push/presence.ts`).
+ * An active page reports again every `reportMs`, so a page that closes without saying so stops
+ * counting soon. It also tells
  * which chat channel or thread it shows (see `showChat`): while it is in use, the server sends
  * this device no notification of a message there, which the owner is reading already.
  */

@@ -22,10 +22,10 @@
 // subscription; the gateway's 404 and 410 drop it as a push service's do.
 //
 // While the owner uses Toodo on one device (see `presence.ts`), a chat notification waits
-// on their other devices: it is sent there once no other device is active or its
-// `holdFor` time has passed, unless people read the message in the meantime. A device whose
-// app shows the very channel or thread of a chat notification while in use gets none of it:
-// the owner is reading that chat there already.
+// on their other devices: it is sent there once no other device is active, unless people
+// read the message in the meantime. A device whose app shows the very channel or thread of
+// a chat notification while in use gets none of it: the owner is reading that chat there
+// already.
 //
 // This module holds the push identity and sending (`Push`); posting and send errors are in
 // `transport.ts`, delivery to every device and the test notification in `deliver.ts`, the
