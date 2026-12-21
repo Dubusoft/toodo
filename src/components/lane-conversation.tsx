@@ -396,9 +396,9 @@ const ToolCall = memo(function ToolCall({
 
 /**
  * One message of the conversation: the owner's, in a bubble, or its agent's text, across the column without one. The
- * session calls the supervisor a user too, so what it types, marked `[LEAD]` or `[dori]`, folds into a muted system
- * line instead of an owner's bubble. It is memoized, so a read that left the message as it was neither renders it nor
- * parses its Markdown again.
+ * session calls the supervisor a user too, so what it types, marked `[LEAD]` or `[dori]`, or tagged with `<hc>` from
+ * another agent's terminal, folds into a muted system line instead of an owner's bubble. It is memoized, so a read that
+ * left the message as it was neither renders it nor parses its Markdown again.
  */
 const Entry = memo(function Entry({
   entry,
@@ -408,7 +408,7 @@ const Entry = memo(function Entry({
   const t = useMessages().details.lane.conversation;
   const cut = entry.truncated === true ? <ChatMessageMetadata footer={t.truncated} /> : undefined;
   const plain = <span className="whitespace-pre-wrap break-words-keep">{breakAtHyphens(entry.text)}</span>;
-  if (entry.kind === "user" && (entry.text.startsWith("[LEAD]") || entry.text.startsWith("[dori]"))) {
+  if (entry.kind === "user" && isSupervisorInput(entry.text)) {
     return (
       <ChatMessage sender="assistant">
         <ChatMessageBubble variant="ghost" width="100%">
@@ -439,6 +439,11 @@ const Entry = memo(function Entry({
     </ChatMessage>
   );
 });
+
+/** Whether a user entry came from Dori or another agent: `[LEAD]`, `[dori]`, or an hc tag such as `<hc from="t3">`. */
+function isSupervisorInput(text: string): boolean {
+  return text.startsWith("[LEAD]") || text.startsWith("[dori]") || /^\s*<hc(?:\s[^>]*)?>/.test(text);
+}
 
 /** The assistant message the lane's agent is writing now, as far as it came; replaced by its entry once it ends. */
 function LiveMessage({ text }: { text: string }) {
