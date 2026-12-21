@@ -121,6 +121,8 @@ test("an ordinary decision's answer is refused while the lane shows a question, 
   const asked = await openLaneDecision(ctx, laneOf("ap-955-2"), { id: "row-ap-955-2", text: serializeDecisionText({ ...choices, doc: LANE_QUESTION_TOOL_DOC }) });
   if (!asked) throw new Error("expected a decision card");
   expect(readDecisions(dir).decisions.find((d) => d.id === asked.decision.id)?.doc).toBe(LANE_QUESTION_TOOL_DOC);
+  // The lane gave no recommendation: its form marks none, while an ordinary decision's form keeps its own.
+  expect(readDecisions(dir).decisions.map((d) => [d.id, d.form?.items[0]?.recommend])).toEqual([[ordinary, 1], [asked.decision.id, null]]);
   recordAnswerRevision(dir, ordinary, answer("ap-955-1", 1), 10);
   recordAnswerRevision(dir, asked.decision.id, answer("ap-955-2", 1), 10);
   const q1 = queueDecisionAnswer(dir, store, ordinary, 20);

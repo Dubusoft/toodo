@@ -489,8 +489,8 @@ type LaneReportParts = {
 };
 
 /**
- * Routes lane reports on the 5 s reports pass independently of GitHub polling. Ordinary questions
- * open a card or form on the first pass after their collection window; failures are logged.
+ * Routes lane reports on the 5 s reports pass independently of GitHub polling. A question opens its card or form on
+ * the pass that routes it; failures are logged.
  */
 const laneReportsPass = (p: LaneReportParts): (() => Promise<void>) => {
   const { deps, reports, decisions, home, enqueue } = p;
@@ -506,10 +506,6 @@ const laneReportsPass = (p: LaneReportParts): (() => Promise<void>) => {
     const lines = await routeReports(deps, reports, enqueue, home, (lane, report) => openLaneDecision(decisions, lane, report), questions, {
       resolved: (id) => p.supervisor.resolved(id),
       snapshot: (open) => p.activities.snapshot(open),
-    }, async () => {
-      // Bundle only where a retried batch can use an effect key.
-      const can = await toodoChat(deps.tunables.toodoWriter).capabilities();
-      return can.form && can.effectKey;
     });
     // A result post a crash left without its report receipt gets it now (lane-toodo.ts settleOwnerPostReceipts).
     await settleOwnerPostReceipts(deps);

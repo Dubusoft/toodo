@@ -6,7 +6,7 @@ import { SqliteLaneMessages } from "./lane-messages.ts";
 import type { ToodoChat } from "./messenger/toodo-chat.ts";
 import { closeOwnerDecision, type DecisionContext, openLaneDecision, openOwnerDecision } from "./owner-decisions.ts";
 import { applyInterviewAnswer, interviewForm, parseDecisionDoc, parseInterviewAnswer } from "./runner/decision-doc.ts";
-import { serializeDecisionText, serializeInterviewText } from "./runner/decision-text.ts";
+import { LEAD_QUESTION_TOOL_DOC, serializeDecisionText, serializeInterviewText } from "./runner/decision-text.ts";
 import type { FormAnswer } from "./runner/interview-form.ts";
 
 const cleanup: (() => void)[] = [];
@@ -64,9 +64,16 @@ test("one lead decision posts a form and a numbered submission supplies the clos
   expect(handled).toEqual(["50"]);
 });
 
+test("a lead question tool decision posts a form item with no recommended option", async () => {
+  const w = setup();
+  await openOwnerDecision(w.ctx, { ...choices, doc: LEAD_QUESTION_TOOL_DOC, source: "lead", origin: lane.thread });
+  expect(w.item()).toMatchObject({ id: "D1", options: choices.options, recommend: null, allowText: true });
+  expect(w.decision()?.recommend).toBe(1);
+});
+
 test("one lane question posts a form and delivers the same revisions as numbered and own-words replies", async () => {
   const w = setup();
-  await openLaneDecision(w.ctx, lane, { id: "row", text: serializeDecisionText(choices), questions: [choices] });
+  await openLaneDecision(w.ctx, lane, { id: "row", text: serializeDecisionText(choices) });
   expect(w.item()).toMatchObject({ id: "D1", options: choices.options, allowText: true });
   expect((await w.submit({ item: "D1", choice: 2 })).side).toBe("direct");
   expect(w.store.get("decision-d1-r1")?.text).toStartWith("[dori] Owner answered d1 (Which path?): 2. Replace. Revision r1.");

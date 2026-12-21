@@ -34,8 +34,9 @@ A question whose answer the code decides (a path, coordinate frame, format or se
 
 To ask the owner, use only omo's question tool `ask_user_question` (`dori report <key> question` was removed and is refused). The runner raises each call as a question report that opens a decision thread for the owner; while a blocking decision of your lane is still open, a new question joins that decision's thread instead of opening another. A question without choices is refused: report an open-ended blocker with `blocked`. The owner's answer comes back through the Dori. A question always waits for the owner's answer: do no work that depends on it and never go ahead on your recommendation. Park instead of waiting: finish only work that does not depend on the answer, set your goal blocked (`waiting on owner answer <id>`) and end your turn, with no wait tool, monitor, sleep or polling loop. While it waits the supervisor sends you no nudge and the lead gets no `IDLE-ESCALATE` for you. The answer is typed into your session: ack it as it says first, then act on it. You cannot make the goal active again yourself (update_goal sets only complete or blocked), so once that turn ends the supervisor types `/goal resume` into your session and goal continuation carries the work on. A blocking request parks the same way.
 
-Send independent questions back to back. Dori collects them for 25 seconds and opens one form in the same thread for the batch,
-whether it holds one question or several. Ack the answer list once per form; there is no document to update.
+Put related questions in one `ask_user_question` call. Each call becomes one form in your lane's thread, one item per
+question as you asked it, with no recommendation added; calls are never merged. The answers come back as one
+`[dori] Owner answered ...` line to that call. Ack it once per form; there is no document to update.
 
 When a plan or design leaves decisions for the owner, even a single one, write its decision section as shown by
 `dori report --help` and run `dori report <key> interview --doc PATH`. The undecided items open one blocking

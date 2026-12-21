@@ -1,7 +1,8 @@
 import { basename } from "node:path";
+import type { ChatFormItem } from "../../../../../../src/lib/api.ts";
 import { oneLine } from "../line-text.ts";
 import { SECRET_NAME } from "../secret-name.ts";
-import { decodeFormValue, encodeFormValue, parseFormItems, type InterviewForm } from "./interview-form.ts";
+import { decodeFormValue, encodeFormValue, INTERVIEW_FORM_MAX_ITEMS, parseFormItems, type InterviewForm } from "./interview-form.ts";
 
 /**
  * The fixed text form of a lane question that asks the owner to choose (owner decision channel). The lane CLI checks
@@ -181,6 +182,86 @@ export const parseInterviewText = (text: string): InterviewChoices | undefined =
 export const interviewChoices = (
   form: InterviewForm, context: Pick<DecisionChoices, "question" | "waiting">,
 ): InterviewChoices => ({ ...context, form, doc: basename(form.path), options: [], recommend: 0, reason: "", blocking: true });
+
+/**
+ * The form item that asks `choices` under `id`, its reason, waiting text, source and background as details in the
+ * owner's card. `recommend` is the option the form marks as recommended, or null to mark none.
+ */
+export const questionFormItem = (
+  { question, options, reason, waiting, doc, interview }: Omit<DecisionChoices, "recommend" | "blocking">, id: string,
+  recommend: number | null,
+): ChatFormItem => ({
+  id, question, options: [...options], recommend, allowText: true,
+  details: [
+    { label: "근거", text: reason }, { label: "대기", text: waiting },
+    ...(doc ? [{ label: "출처", text: doc }] : []),
+    ...(interview?.context ? [{ label: "배경", text: interview.context }] : []),
+  ],
+});
+
+/** One question of an omo `ask_user_question` call, as the runner's omo watch reads it (omo-watch.ts OmoQuestion). */
+export type ToolQuestion = { readonly question: string; readonly options: readonly string[]; readonly truncated: boolean };
+
+/** Who asked a tool question: a lane's omo session or the lead's. */
+export type ToolAsker = "lane" | "lead";
+
+/**
+ * The decision a question from `asker`'s question tool becomes: blocking, its source doc the asker's tool doc, and a
+ * reason that says the asker gave no recommendation. `recommend` is 1 only because the DECISION text form needs one in
+ * range; the owner's form marks no option for a tool question (owner-decisions.ts questionItem).
+ */
+export const toolQuestionChoices = ({ question, options, truncated }: ToolQuestion, asker: ToolAsker): DecisionChoices => ({
+  question, options, recommend: 1, blocking: true, doc: asker === "lane" ? LANE_QUESTION_TOOL_DOC : LEAD_QUESTION_TOOL_DOC,
+  reason: `Asked in the ${asker}'s question tool; the ${asker} gave no recommendation.`
+    + (truncated ? ` Only the first ${options.length} options are shown.` : ""),
+  waiting: `The ${asker}'s question tool waits for this answer.`,
+});
+
+/**
+ * The form items of one question tool call with several questions, in the order asked: `Q1`..`Qn`, each with the
+ * question's options, no recommended option and free text allowed. Undefined when the call cannot be one form: fewer
+ * than 2 or more than INTERVIEW_FORM_MAX_ITEMS questions, or a question with fewer than DECISION_OPTIONS_MIN options or
+ * with options cut at DECISION_OPTIONS_MAX.
+ */
+export const toolQuestionItems = (questions: readonly ToolQuestion[], asker: ToolAsker): ChatFormItem[] | undefined =>
+  questions.length >= 2 && questions.length <= INTERVIEW_FORM_MAX_ITEMS
+  && questions.every((q) => !q.truncated && q.options.length >= DECISION_OPTIONS_MIN && q.options.length <= DECISION_OPTIONS_MAX)
+    ? questions.map((q, i) => questionFormItem(toolQuestionChoices(q, asker), `Q${i + 1}`, null))
+    : undefined;
+
+/**
+ * The fixed text form of one lane question tool call with several questions, carried over a single `question` report
+ * so the call stays one owner decision with one form item per question, as asked. `DOC` is the asker's tool doc
+ * (LANE_QUESTION_TOOL_DOC) and `ITEMS` the form items (toolQuestionItems) in the encoding INTERVIEW v1 uses. A call
+ * with one question is sent as DECISION v2 instead, so an older supervisor still reads it.
+ *
+ * ```
+ * QUESTIONS v1
+ * DOC: <doc>
+ * ITEMS: <encoded form items>
+ * MODE: blocking
+ * ```
+ */
+export const QUESTIONS_TEXT_HEAD = "QUESTIONS v1";
+
+export type ToolQuestions = { readonly doc: string; readonly items: readonly ChatFormItem[] };
+
+export const serializeQuestionsText = ({ doc, items }: ToolQuestions): string =>
+  [QUESTIONS_TEXT_HEAD, `DOC: ${oneLine(doc)}`, `ITEMS: ${encodeFormValue(items)}`, "MODE: blocking"].join("\n");
+
+/**
+ * The questions in `text` when it is in the QUESTIONS v1 form with a doc within DECISION_DOC_MAX and 2 or more valid
+ * items of DECISION_OPTIONS_MIN to DECISION_OPTIONS_MAX options each, else undefined.
+ */
+export const parseQuestionsText = (text: string): ToolQuestions | undefined => {
+  const match = /^QUESTIONS v1\r?\nDOC: ([^\r\n]+)\r?\nITEMS: ([\w-]+)\r?\nMODE: blocking$/.exec(text.trim());
+  if (!match) return undefined;
+  const [, doc = "", token = ""] = match;
+  if (!doc.trim() || doc.length > DECISION_DOC_MAX) return undefined;
+  const items = parseFormItems(decodeFormValue(token));
+  if (!items || items.length < 2 || items.some((i) => i.options.length < DECISION_OPTIONS_MIN)) return undefined;
+  return { doc, items };
+};
 
 /**
  * The fixed text form of a lane request for owner input (a one-time code, a file or value only the owner can give), carried

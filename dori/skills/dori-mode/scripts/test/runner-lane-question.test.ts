@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { REPORTED_QUESTION } from "../src/ask-user.ts";
-import { LANE_QUESTION_TOOL_DOC, parseDecisionText } from "../src/runner/decision-text.ts";
+import { LANE_QUESTION_TOOL_DOC, parseDecisionText, parseQuestionsText } from "../src/runner/decision-text.ts";
 import { laneActivityPass, RunnerLanes } from "../src/runner/lanes.ts";
 import type { OmoQuestion } from "../src/runner/omo-watch.ts";
 import { STARTUP_GRACE_MS } from "../src/runner/serve.ts";
@@ -73,6 +73,32 @@ test("without an activity subscriber each item is queued once, including across 
   expect(decisions).toMatchObject([
     { question: question.question, options: question.options, doc: LANE_QUESTION_TOOL_DOC, recommend: 1, blocking: true },
     { question: "Which?", options, reason: expect.stringContaining("9") },
+  ]);
+});
+
+test("a call with several questions is one report holding every question as asked, queued once across a restart", async () => {
+  const t = await setup();
+  const second = { question: "Which?", options: ["A", "B", "C"], truncated: false };
+  t.calls.set("call", [question, second]);
+  await t.pass();
+  await t.make().pass();
+  const reports = t.events.filter(([type]) => type === "lane.report");
+  expect(reports).toEqual([["lane.report", { key, kind: "question", text: expect.stringMatching(/^QUESTIONS v1\n/) }]]);
+  const body = reports[0]?.[1] as { text: string };
+  expect(parseQuestionsText(body.text)).toEqual({ doc: LANE_QUESTION_TOOL_DOC, items: [
+    expect.objectContaining({ id: "Q1", question: question.question, options: question.options, recommend: null, allowText: true }),
+    expect.objectContaining({ id: "Q2", question: second.question, options: second.options, recommend: null, allowText: true }),
+  ] });
+});
+
+test("a call with a question already reported on its own is not reported again as a whole", async () => {
+  const t = await setup();
+  t.calls.set("call", [question]);
+  await t.pass();
+  t.calls.set("call", [question, { question: "Which?", options: ["A", "B"], truncated: false }]);
+  await t.pass();
+  expect(t.events.filter(([type]) => type === "lane.report")).toEqual([
+    ["lane.report", { key, kind: "question", text: expect.stringMatching(/^DECISION v2\n/) }],
   ]);
 });
 
