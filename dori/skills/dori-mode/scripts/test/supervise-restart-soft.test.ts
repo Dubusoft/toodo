@@ -10,6 +10,7 @@ import { withState, writeJournal } from "./fakes.ts";
 import { readWakes, SQLITE_FILE, SqliteStore } from "../src/store.ts";
 import { POINTER_PREFIX } from "../src/supervise-push.ts";
 import { TransientSuperviseError } from "../src/supervise-journal.ts";
+import { launchDrift } from "../src/lead-process.ts";
 import { cleanups, fixture, isLaunch, isTyped, restartStarts, TAKE_FIRST, taken, restartSession, quiet } from "./supervise-fixture.ts";
 
 test.each(["idle", "done"])("an %s cold lead switches session, model and thinking without relaunching omo", async (status) => {
@@ -85,6 +86,60 @@ test.each(["renamed alias", "retargeted alias", "unchanged alias"])("lead restar
   expect(restartStarts(f).map((call) => isLaunch(call) ? call[5]?.split(" && ")[0] : call[5])).toEqual([moved ? `cd ${leadCwd}` : "/new"]);
   expect(lines.filter((line) => line.startsWith("LEAD_CWD_MOVED "))).toHaveLength(moved ? 1 : 0);
   expect(lines).toContain(`LEAD_RESTARTED hc:t1 ${f.session()}`);
+});
+
+/** `launch` with the word after `flag` replaced, when it has that flag. */
+const withValue = (launch: readonly string[], flag: string, value: string): string[] => launch.map((word, i) => launch[i - 1] === flag ? value : word);
+
+test("an idle lead launched with other --exclude-tools gets a process restart", async () => {
+  // Given a lead launched by an older build that still excluded ask_user_question.
+  const f = fixture({}, {
+    cmd: (launch) => {
+      const at = launch.indexOf("--exclude-tools");
+      if (at >= 0) return withValue(launch, "--exclude-tools", `${launch[at + 1]},ask_user_question`).join(" ");
+      const prompt = launch.findLastIndex((word) => word.startsWith("@"));
+      return [...launch.slice(0, prompt), "--exclude-tools", "ask_user_question", ...launch.slice(prompt)].join(" ");
+    },
+  });
+  const supervisor = new Supervisor(f.deps);
+  requestLeadRestart(f.deps.config, f.clock.now());
+  const lines = await quiet(() => supervisor.flush());
+  // Then /new, which keeps argv, is not used: the process is relaunched.
+  expect(restartStarts(f).map((call) => isLaunch(call) ? call[5]?.split(" && ")[0] : call[5])).toEqual(["cd /repo"]);
+  expect(lines.filter((line) => line.startsWith("LEAD_ARGV_CHANGED "))).toEqual([
+    expect.stringMatching(/^LEAD_ARGV_CHANGED hc:t1 lead was launched with different arguments \(.*ask_user_question.*\); process restart instead of a soft restart$/),
+  ]);
+  expect(lines).toContain(`LEAD_RESTARTED hc:t1 ${f.session()}`);
+});
+
+test("an idle lead differing only in model, thinking and prompt still gets a soft restart", async () => {
+  // The session id and directory are what identify the running lead, so they stay; launchDrift's own test covers them.
+  const f = fixture({ leadModel: { model: "test/other", thinking: "high" } }, {
+    cmd: (launch) => {
+      let running = withValue(launch, "--model", "old/model");
+      running = withValue(running, "--thinking", "low");
+      return running.map((word) => word.startsWith("@") ? "@/tmp/old prompt.md" : word).join(" ");
+    },
+  });
+  const supervisor = new Supervisor(f.deps);
+  requestLeadRestart(f.deps.config, f.clock.now());
+  const lines = await quiet(() => supervisor.flush());
+  expect(restartStarts(f).map((call) => call[5])).toEqual(["/new"]);
+  expect(lines.some((line) => line.startsWith("LEAD_ARGV_CHANGED "))).toBe(false);
+  expect(lines).toContain(`LEAD_SOFT_RESTARTED hc:t1 ${f.session()}`);
+});
+
+test("launchDrift compares only what a soft restart keeps", () => {
+  const expected = ["omo", "--permission-preset", "full-access", "--session-id", "new", "--session-dir", "/s/new dir", "--no-skills", "--exclude-tools", "a,b", "--model", "x/y", "--thinking", "high", "@/tmp/new prompt.md"];
+  const same = "bun /opt/senpi/dist/bundle/cli.js --permission-preset full-access --session-id old --session-dir /s/old --no-skills --exclude-tools a,b --model=p/q @/tmp/p.md";
+  expect(launchDrift(same, expected)).toEqual([]);
+  // omo adds its own --senpi-* flags to the process it runs.
+  expect(launchDrift(same.replace(" --permission-preset", " --senpi-osc7577-token-fd=6 --permission-preset"), expected)).toEqual([]);
+  expect(launchDrift(same.replace("a,b", "a,b,ask_user_question"), expected)).toEqual(["missing a,b", "extra a,b,ask_user_question"]);
+  expect(launchDrift(same.replace(" --no-skills", ""), expected)).toEqual(["missing --no-skills"]);
+  expect(launchDrift(same.replace("--no-skills --exclude-tools a,b", "--exclude-tools a,b --no-skills"), expected)).toEqual(["argument order"]);
+  // A command the supervisor did not launch is never compared.
+  expect(launchDrift("omo --resume", expected)).toEqual([]);
 });
 
 test("a soft restart without a new session file falls back to a process launch", async () => {
