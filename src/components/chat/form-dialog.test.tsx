@@ -142,10 +142,8 @@ describe("a form on the agent's message", () => {
       expect(within(row(id)).queryByRole("button", { name: "Message actions" })).not.toBeInTheDocument();
     }
 
-    // The person's submission reads as its text and, like a choice, cannot be deleted.
-    fireEvent.contextMenu(within(row(3)).getByText(/D1 → 1\. SQLite/));
-    const menu = await screen.findByRole("menu");
-    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Copy", "Copy link"]);
+    // The stored answer has no bubble; its form card shows the submission.
+    expect(screen.queryByText(/D1 → 1\. SQLite/)).not.toBeInTheDocument();
   });
 
   it("saves the answers as the draft once they rest for a moment, and the rest when it goes", async () => {

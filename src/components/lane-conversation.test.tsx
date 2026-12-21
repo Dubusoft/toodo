@@ -1825,7 +1825,7 @@ describe("LaneConversation with the task's thread", () => {
     expect(screen.queryByRole("combobox")).toBeNull();
   });
 
-  it("shows forms and their answers without marking hidden reports read", async () => {
+  it("shows forms without their answer summaries and without marking hidden reports read", async () => {
     serve(windowOf(brief));
     const item = { id: "A", question: "Where?", options: ["Here"], details: [], recommend: null, allowText: false };
     const answers = [{ item: "A", choice: 1, text: null }];
@@ -1844,7 +1844,7 @@ describe("LaneConversation with the task's thread", () => {
     expect(await screen.findByText("Destination")).toBeVisible();
     // The card says what it asks for, as the prompt a lane waits on does.
     expect(screen.getByText(en.chat.laneRequest)).toBeVisible();
-    expect(screen.getByText("Stay here")).toBeVisible();
+    expect(screen.queryByText("Stay here")).toBeNull();
     expect(screen.queryByText("Other answer")).toBeNull();
     expect(sent.map((call) => call.name)).not.toContain("mark_chat_read");
   });
@@ -1885,7 +1885,7 @@ describe("LaneConversation with the task's thread", () => {
         },
       }),
     );
-    // It stays at its review, which takes a correction now, and the answers follow the form as its pair.
+    // It stays at its review, which takes a correction now, and the form card shows its submitted answers.
     expect(await within(conversation).findByRole("button", { name: en.chat.form.submitChanges })).toHaveAttribute(
       "aria-disabled",
       "true",
@@ -1896,7 +1896,7 @@ describe("LaneConversation with the task's thread", () => {
       "true",
     );
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(conversation).toHaveTextContent(/Toodo #7.*Answers submitted/);
+    expect(conversation).toHaveTextContent(/Toodo #7.*Submitted/);
   });
 
   it("shows a decision card as its dialog's question and answers with the option chosen under its button's key", async () => {
