@@ -2,8 +2,8 @@ import { mkdirSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 import {
-  autopilotLaneKey, depSatisfied, laneKeyOf, LAUNCH_ACTION, ledgerRows, ledgerState, OWNER_REF, OWNER_REF_UNVERIFIED_FIX, ownerRefFailureText,
-  ownerWordUnverified, rearmedThrough,
+  attemptReleased, autopilotLaneKey, depSatisfied, laneKeyOf, LAUNCH_ACTION, ledgerRows, ledgerState, OWNER_REF, OWNER_REF_UNVERIFIED_FIX,
+  ownerRefFailureText, ownerWordUnverified, rearmedThrough, releaseAttempt,
 } from "./autopilot.ts";
 import { isRecord } from "./guards.ts";
 import { blogCheck } from "./autopilot-blog.ts";
@@ -205,9 +205,14 @@ const prepare = async (deps: ExecutorDeps, taskId: number, attempt: number) => {
   return reasons.length ? { kind: "review" as const, reasons } : { ...planned, task };
 };
 
+/** Whether review `reasons` name only open prerequisites (`prerequisite-open:<id>`, prepare). */
+const prerequisiteOnly = (reasons: readonly string[] | undefined): boolean =>
+  reasons !== undefined && reasons.length > 0 && reasons.every((r) => r.startsWith("prerequisite-open:"));
+
 /**
  * Finish the ledger and its follow-up before closing the sequence; a crash resumes any unfinished follow-up. A failed or review
- * execution that started the task pauses it back to planned (Toodo pause), so a later re-arm can relaunch it.
+ * execution that started the task pauses it back to planned (Toodo pause), so a later re-arm can relaunch it; one stopped
+ * only by an open prerequisite releases its attempt instead, so the task relaunches by itself once that is done.
  */
 const finish = async (deps: ExecutorDeps, row: Operation): Promise<ExecutorResult> => {
   const data = dataOf(deps.store.get(row.id)!);
@@ -215,8 +220,13 @@ const finish = async (deps: ExecutorDeps, row: Operation): Promise<ExecutorResul
   const state = outcome === "launched" ? "verified" : outcome === "ambiguous" ? "ambiguous" : "failed";
   const reservationId = `${row.lane}/${LAUNCH_ACTION}/${row.target}`;
   const detail = data.reasons?.join(", ") ?? outcome;
+  const released = outcome === "review" && prerequisiteOnly(data.reasons);
   const settled = await perform(deps.store, deps.now, step(row, "settle", { laneKey: data.laneKey, reservationId, state, base: data.contract.base }),
     async () => {
+      // Stopped only because a prerequisite is open, nothing launched: the attempt is released (ledgerState), so the
+      // task launches again by itself once its prerequisites are done.
+      const reservation = deps.store.get(reservationId);
+      if (released && reservation) deps.store.put({ ...reservation, data: releaseAttempt(reservation), updatedAt: deps.now() });
       settleOperation(deps.store, deps.now(), reservationId, state, detail);
       return { ok: true, detail };
     },
@@ -405,6 +415,10 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
   }
   // Placement and validation wait on the runner: a pause that landed meanwhile still stops the launch.
   if (readLaunchStop(deps.pauseFile, deps.now())) return resultOf(data, "paused");
+  // The worktree and validation can take a while: a prerequisite or contract change that landed meanwhile (the lead
+  // adding a dependency right after creating a marked task) still stops the launch rather than running the lane.
+  const beforeAdmission = await guard(deps, row);
+  if (beforeAdmission) return beforeAdmission;
   if (!placed.plan.check.verdict.ok) {
     const held = await perform(deps.store, deps.now, step(row, "hold", { input: launch, placed, base: data.contract.base }),
       async () => ({ ok: (await deps.admit(launch, placed)).kind === "held", detail: "queued" }),
@@ -469,7 +483,11 @@ export const runExecutor = async (deps: ExecutorDeps, taskIds: readonly number[]
       const rearmed = ledgerState(ledger, taskId, new Set());
       const task = rearmed.attempts > 0 ? await deps.toodo().task(taskId) : undefined;
       const state = task ? ledgerState(ledger, taskId, new Set(), task) : rearmed;
-      const effectFree = (op: Operation) => op.state === "failed" && dataOf(op).outcome === "review" && !deps.store.get(`${op.lane}/${LAUNCH_ACTION}/${op.target}`);
+      const effectFree = (op: Operation) => {
+        if (op.state !== "failed" || dataOf(op).outcome !== "review") return false;
+        const reservation = deps.store.get(`${op.lane}/${LAUNCH_ACTION}/${op.target}`);
+        return !reservation || attemptReleased(reservation);
+      };
       const existing = executions.find((op) => Number(op.target) > state.through && !effectFree(op));
       if (existing) { results.push(resultOf(dataOf(existing), dataOf(existing).outcome!)); continue; }
       if (readLaunchStop(deps.pauseFile, deps.now())) { results.push({ taskId, kind: "paused" }); continue; }
