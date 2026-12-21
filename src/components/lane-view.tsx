@@ -370,9 +370,9 @@ function storeWorkflowShown(shown: boolean): void {
 
 /**
  * The switch above a lane's view's panels that shows one of them at a time, `panels`, in the order given: on a
- * narrow window it fills its own line, with touch-sized choices; on a wide one it hugs its choices at the start of
- * the row that ends with the lane's facts, above the panel it shows, which takes the view's left half beside the
- * workflow when the lane has one (`splitView`).
+ * narrow window it fills its own line; on a wide one it hugs its choices at the start of the row that ends with the
+ * lane's facts, above the panel it shows, which takes the view's left half beside the workflow when the lane has one
+ * (`splitView`). It is as tall at every width, the desktop's height.
  */
 function PanelSwitch({
   narrow,
@@ -391,7 +391,7 @@ function PanelSwitch({
       label={t.panelShown}
       size="sm"
       layout={narrow ? "fill" : "hug"}
-      className={cn("shrink-0", narrow ? "max-md:[&_[role=radio]]:min-h-11" : "[&_[role=radio]]:min-h-6")}
+      className="shrink-0 [&_[role=radio]]:min-h-6"
       value={value}
       onChange={(chosen) => onChange(chosen as LanePanel)}
     >

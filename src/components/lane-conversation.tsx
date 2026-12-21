@@ -1409,10 +1409,11 @@ function Composer({
           label={t.message(laneKey)}
           placeholder={t.placeholder}
           triggers={triggers}
-          // On a phone the input is a touch target of at least 44px: its lines are padded, and its placeholder moved
-          // down as far, so that one line sits at the button's middle whatever the phone's font size makes it. Hangul
-          // keeps whole words, as in the chat.
-          className="min-w-0 flex-1 self-center max-md:[&>[contenteditable]]:py-3 max-md:[&>[aria-hidden]]:top-3 break-words-keep [&>[contenteditable]]:[word-break:keep-all] [&>[contenteditable]]:[overflow-wrap:anywhere]"
+          // The composer is as tall on a phone as on a desktop. A phone's font size scales the input's text and line
+          // height but not Astryx's fixed 22px minimum height, which would leave one line at the top of the input,
+          // above the button's middle: there the input is as tall as its lines instead, so `self-center` centers it,
+          // as in the chat. Hangul keeps whole words, as in the chat.
+          className="min-w-0 flex-1 self-center max-md:min-h-0 max-md:[&>[contenteditable]]:min-h-lh break-words-keep [&>[contenteditable]]:[word-break:keep-all] [&>[contenteditable]]:[overflow-wrap:anywhere]"
           maxRows={6}
           // The lane gets the text as typed: a long paste stays text rather than becoming a token.
           pasteAsToken={false}
@@ -1436,7 +1437,7 @@ function Composer({
         <IconButton
           variant="primary"
           size="sm"
-          className="shrink-0 max-md:min-h-11 max-md:min-w-11"
+          className="shrink-0"
           label={t.send}
           icon={<SendHorizontal />}
           changesData
