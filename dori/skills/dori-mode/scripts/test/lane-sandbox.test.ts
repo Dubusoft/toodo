@@ -498,7 +498,7 @@ const runMacos = async (home: string, cwd: string, args: string[], env: Record<s
 const seatbelt = async (home: string, cwd: string, env: Record<string, string>): Promise<Seatbelt> => {
   const out = join(home, "..", "sbx-argv");
   const sbx = join(home, "..", "fake-sandbox-exec");
-  writeFileSync(sbx, `#!/bin/sh\nprintf '%s\\0' "$@" > "${out}"\nprintf 'TMPDIR=%s\\0LANE_SANDBOX_ACTIVE=%s\\0SSL_CERT_FILE=%s\\0OMO_PROFILE=%s\\0GH_CONFIG_DIR=%s\\0' "$TMPDIR" "$LANE_SANDBOX_ACTIVE" "$SSL_CERT_FILE" "$OMO_PROFILE" "$GH_CONFIG_DIR" > "${out}.env"\n`);
+  writeFileSync(sbx, `#!/bin/sh\nprintf '%s\\0' "$@" > "${out}"\nprintf 'TMPDIR=%s\\0LANE_SANDBOX_ACTIVE=%s\\0SSL_CERT_FILE=%s\\0OMO_PROFILE=%s\\0GH_CONFIG_DIR=%s\\0PATH=%s\\0DORI_LANE_GH_API_KEY=%s\\0' "$TMPDIR" "$LANE_SANDBOX_ACTIVE" "$SSL_CERT_FILE" "$OMO_PROFILE" "$GH_CONFIG_DIR" "$PATH" "\${DORI_LANE_GH_API_KEY:+set}" > "${out}.env"\n`);
   chmodSync(sbx, 0o755);
   const r = await runMacos(home, cwd, ["omo", "--model", "m"], env, sbx);
   expect(r.code).toBe(0);
@@ -606,16 +606,36 @@ test("macOS refuses review lanes before running a command or printing an explain
   }
 });
 
+test("macOS: a gh shim first on PATH gives workflow nodes the lane's gh config dir and token without its environment", async () => {
+  const { home, wt } = macHome();
+  const real = join(home, "..", "real-bin");
+  mkdirSync(real, { recursive: true });
+  writeFileSync(join(real, "gh"), `#!/bin/sh\nprintf 'GH_CONFIG_DIR=%s\\nGH_TOKEN=%s\\nARGS=%s\\n' "$GH_CONFIG_DIR" "$GH_TOKEN" "$*"\n`);
+  chmodSync(join(real, "gh"), 0o755);
+  const sb = await seatbelt(home, wt, { DORI_LANE_KEY: "lane-a", GH_TOKEN: "tok", PATH: `${real}:/usr/bin:/bin` });
+  const lt = join(home, ".cache", "omo-tmp", "lane-sandbox", "lane-a");
+  const shim = join(lt, "bin", "gh");
+
+  expect(existsSync(shim)).toBe(true);
+  expect(sb.env.PATH).toBe(`${join(lt, "bin")}:${real}:/usr/bin:/bin`);
+  expect(sb.env.DORI_LANE_GH_API_KEY).toBe("set");
+  // A node shell gets only the daemon's allowlisted names: the lane's PATH and TMPDIR and the token's carrier.
+  const node = (extra: Record<string, string>) =>
+    Bun.spawnSync([shim, "api", "x"], { env: { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: lt, DORI_LANE_GH_API_KEY: "tok", ...extra } }).stdout.toString();
+  expect(node({})).toBe(`GH_CONFIG_DIR=${join(lt, "gh")}\nGH_TOKEN=tok\nARGS=api x\n`);
+  expect(node({ GH_TOKEN: "mine" })).toBe(`GH_CONFIG_DIR=${join(lt, "gh")}\nGH_TOKEN=mine\nARGS=api x\n`);
+});
+
 test("macOS: a lane may write anywhere but what the host runs, delete only in its own work area, and cannot read ~/.dori/env, ssh keys or another lane's token", async () => {
   const { home, runner, wt, token } = macHome();
   mkdirSync(join(home, ".config", "gh"), { recursive: true });
   writeFileSync(join(home, ".config", "gh", "config.yml"), "aliases: {}\n");
   writeFileSync(join(home, ".config", "gh", "hosts.yml"), "oauth_token: x\n");
-  const sb = await seatbelt(home, wt, { DORI_LANE_KEY: "lane-a", DORI_LANE_TOKEN_FILE: token });
+  const sb = await seatbelt(home, wt, { DORI_LANE_KEY: "lane-a", DORI_LANE_TOKEN_FILE: token, PATH: "/usr/bin:/bin" });
   const lt = join(home, ".cache", "omo-tmp", "lane-sandbox", "lane-a");
 
   expect(sb.command).toEqual(["omo", "--model", "m"]);
-  expect(sb.env).toEqual({ TMPDIR: lt, LANE_SANDBOX_ACTIVE: "1", SSL_CERT_FILE: "", OMO_PROFILE: "dori-lane", GH_CONFIG_DIR: join(lt, "gh") });
+  expect(sb.env).toEqual({ TMPDIR: lt, LANE_SANDBOX_ACTIVE: "1", SSL_CERT_FILE: "", OMO_PROFILE: "dori-lane", GH_CONFIG_DIR: join(lt, "gh"), PATH: "/usr/bin:/bin", DORI_LANE_GH_API_KEY: "" });
   expect(statSync(lt).mode & 0o700).toBe(0o700);
   expect(sb.err).toBe("");
   // gh gets a config dir of its own: config.yml copied, the hosts.yml login left behind; one already set is kept.
