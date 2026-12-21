@@ -108,6 +108,15 @@ export const toodoCardText = (d: OwnerDecision, home: string, title?: string): s
   ].join("\n\n"), home);
 };
 
+/**
+ * The one line that points the owner, where he asked the lead, at a blocking lead card posted in a task's thread, which
+ * his chat list does not show: `[요청] #7 <title> 보고·결정에 답을 기다리는 요청이 있습니다: <question>`.
+ */
+export const toodoPointerText = (d: Pick<OwnerDecision, "kind" | "task" | "question">, home: string, title?: string): string => {
+  const named = title?.trim() ? ` ${buttonLabel(title)}` : "";
+  return scrubForThread(`[${tag(d)}] #${d.task ?? "-"}${named} 보고·결정에 답을 기다리는 ${tag(d)}이 있습니다: ${cut(d.question.replace(/\s+/g, " ").trim(), 120)}`, home);
+};
+
 const formTitle = (d: OwnerDecision, title?: string): string =>
   Array.from(title?.replace(/\s+/g, " ").trim() || (d.task !== undefined ? `Toodo #${d.task}` : d.id)).slice(0, 190).join("");
 

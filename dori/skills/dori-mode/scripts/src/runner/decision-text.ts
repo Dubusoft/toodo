@@ -262,11 +262,21 @@ const AGENT_WORK_ASKS: readonly { readonly work: string; readonly pattern: RegEx
   { work: "retry", pattern: /\b(?:retry|re-?run|try\s+again)\b|재시도|다시\s*시도|다시\s*실행|다시\s*돌려/i },
   { work: "run QA", pattern: /\bQA\b|\btest\s+(?:it|this)\b|검수|테스트해/i },
   { work: "log in", pattern: /\b(?:log\s?in|sign\s?in)\b|로그인/i, exceptKind: "2fa" },
+  // Only an instruction to the owner (an imperative, or a Korean request ending), so a product question about
+  // permissions or settings ("Should we change the permission model?") still passes.
+  {
+    work: "change an account or console setting",
+    pattern: new RegExp([
+      String.raw`(?:^|\bplease\s+|\b(?:could|can|would)\s+you\s+)(?:raise|grant|change|update|approve|increase|edit|toggle)\b[^.?]{0,80}\b(?:permissions?|installations?|settings?)\b`,
+      String.raw`(?:권한|설치|설정)[^.?]{0,40}(?:올리|올려|변경|승인|부여|바꿔|바꾸|켜|꺼)[^.?]{0,10}(?:주세요|주십시오|주시|줘|바랍니다)`,
+    ].join("|"), "i"),
+  },
 ];
 
 /**
  * Why an owner card (decision or request) cannot be opened (one line), or undefined when it can: a `kind` from
- * OWNER_DECISION_KINDS, and a question that does not ask the owner to log in (except for a 2fa request), retry or run QA.
+ * OWNER_DECISION_KINDS, and a question that does not ask the owner to log in (except for a 2fa request), retry, run QA, or
+ * change an account or console setting (permissions, an installation's approval, a dashboard setting).
  */
 export const ownerDecisionKindProblem = ({ kind, question }: { kind?: string; question?: string }): string | undefined => {
   if (!kind) return `needs ${KIND_NEEDED}`;
@@ -274,7 +284,7 @@ export const ownerDecisionKindProblem = ({ kind, question }: { kind?: string; qu
   const text = oneLine(question ?? "");
   const ask = AGENT_WORK_ASKS.find((a) => a.exceptKind !== kind && a.pattern.test(text));
   return ask === undefined ? undefined
-    : `the question asks the owner to ${ask.work}: do that yourself (a lane signs in through the browser skill; only a code that reaches the owner's phone is a 2fa request) and open no card`;
+    : `the question asks the owner to ${ask.work}: do that yourself: a lane on a machine with a browser does it, signed in through the browser skill (launch it there with dori launch --machine <label> or the task's machine:<label> ref); only a code that reaches the owner's phone is a 2fa request; open no card`;
 };
 
 /** `request` (already checked with inputRequestProblem) in the fixed text form. */

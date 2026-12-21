@@ -188,7 +188,7 @@ export const USAGE = `dori <command> [options]
                                        decision event (DECISION_SOURCE_RESOLVED);
                                        --relay-to KEY: --lane KEY, and the close types --text into that lane;
                                        --kind is required; another kind, or a question asking the owner to log in (except 2fa),
-                                       retry or run QA exits 2 DECISION_REFUSED;
+                                       retry, run QA or change an account or console setting exits 2 DECISION_REFUSED;
                                        a bad or missing field exits 2 DECISION_REFUSED
   decision open --request --question "<what is needed>" --reason TEXT --waiting TEXT
                 --kind 2fa|cost|product|secret|irreversible [--secret NAME | --file PATH] [...]

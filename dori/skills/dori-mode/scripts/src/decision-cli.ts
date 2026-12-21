@@ -108,6 +108,7 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
     });
     const d = opened.decision;
     console.log(`DECISION_OPENED ${d.id} ${od.decisionRef(d)}${d.kind === "request" ? " request" : ""}`);
+    if (opened.pointerError) console.error(`DECISION_POINTER_NOT_POSTED ${d.id} ${opened.pointerError}`);
     if (fromEvent !== undefined) {
       recordResolved(config.stateDir, fromEvent, realClock.now(), `decision ${d.id}`);
       console.log(`DECISION_SOURCE_RESOLVED ${d.id} ${fromEvent}`);
@@ -213,6 +214,7 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
       const opened = await od.openOwnerDecision(context, { ...form, source: "lead", task, ...(laneKey ? { lane: laneKey } : {}) })
         .catch((e: unknown) => { if (e instanceof ds.OwnerDecisionError) die(e.message, 1); throw e; });
       console.log(`DECISION_OPENED ${opened.decision.id} ${od.decisionRef(opened.decision)}`);
+      if (opened.pointerError) console.error(`DECISION_POINTER_NOT_POSTED ${opened.decision.id} ${opened.pointerError}`);
       console.log(`INTERVIEW_ASKED form ${form.form.items.length} items: once the owner submits, run the recording command in the answer`);
       return 0;
     }
@@ -222,6 +224,7 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
         .catch((e: unknown) => { if (e instanceof ds.OwnerDecisionError) die(e.message, 1); throw e; });
       const step = next.choices.interview;
       console.log(`DECISION_OPENED ${opened.decision.id} ${od.decisionRef(opened.decision)}`);
+      if (opened.pointerError) console.error(`DECISION_POINTER_NOT_POSTED ${opened.decision.id} ${opened.pointerError}`);
       console.log(`INTERVIEW_ASKED ${next.item.id} ${step?.step ?? 0}/${step?.total ?? 0}: once the owner answers, run dori decision interview --doc ${path} --task ${task} --answer ${opened.decision.id}=K`);
       return 0;
     }

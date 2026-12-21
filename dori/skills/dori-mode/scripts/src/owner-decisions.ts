@@ -1,7 +1,7 @@
 import type { DoriConfig } from "./config.ts";
 import {
   answerOutcomeLines, type AnswerOutcome, type AnswerRef, answerTargets, type CloseOptions, decisionCloseText, type DecisionReceipts,
-  cut, postToodoCard, recordAnswersHandled, refOf, relaysToLane, TOODO_DECISION_CHANNEL, toodoDecisionPlace, toodoWaitLine,
+  cut, postToodoCard, recordAnswersHandled, refOf, relaysToLane, TOODO_DECISION_CHANNEL, toodoDecisionPlace, toodoPointerText, toodoWaitLine,
 } from "./decision-toodo.ts";
 import type { ToodoTask } from "./autopilot.ts";
 import {
@@ -12,7 +12,7 @@ import type { ToodoWriter } from "./toodo-client.ts";
 import { recordResolved } from "./decision-obligations.ts";
 import { type Lane, statusOf } from "./registry.ts";
 import { errLine } from "./line-text.ts";
-import { parseToodoRef, TOODO_THREAD_REF, type ToodoChat, toodoRef } from "./messenger/toodo-chat.ts";
+import { parseToodoRef, TOODO_DEFAULT_ROOM, TOODO_THREAD_REF, type ToodoChat, toodoRef } from "./messenger/toodo-chat.ts";
 import { type DecisionChoices, parseDecisionText, parseInterviewText, parseRequestText } from "./runner/decision-text.ts";
 import { encodeFormValue, formAnswerLines, type FormAnswer } from "./runner/interview-form.ts";
 import { shellQuote } from "./line-text.ts";
@@ -44,6 +44,8 @@ export const refIds = (ref: string | undefined): { readonly thread: string } | u
 export type OpenResult = {
   readonly decision: OwnerDecision;
   readonly duplicateOf?: string;
+  /** Why the pointer to a blocking lead card in a task's thread was not posted where the lead was asked; the card stays open. */
+  readonly pointerError?: string;
 };
 
 export type DecisionSpec = DecisionChoices & {
@@ -98,7 +100,17 @@ export const openOwnerDecision = async (ctx: DecisionContext, spec: DecisionSpec
       ? await chat.awaiting(place.id, true, toodoWaitLine(d, ctx.home)).then(() => true, () => false)
       : false;
     const posted = { state: "open", thread, message: String(card.id), toodo: { place: thread, message: card.id, ...(awaiting ? { awaiting } : {}) } } as const;
-    return { decision: patchOne(stateDir, d.id, (x) => ({ ...x, ...posted })) ?? { ...d, ...posted } };
+    const decision = patchOne(stateDir, d.id, (x) => ({ ...x, ...posted })) ?? { ...d, ...posted };
+    // The owner's chat list shows no task thread: a blocking lead card there gets one line where the lead was asked.
+    if (d.source !== "lead" || !d.blocking || d.followUp || d.thread || d.task === undefined) return { decision };
+    try {
+      const origin = d.origin !== undefined && TOODO_THREAD_REF.test(d.origin) && d.origin !== thread ? parseToodoRef(d.origin) : undefined;
+      if (origin) await chat.ensureOpen(origin.id);
+      await chat.reply(origin ?? TOODO_DEFAULT_ROOM, toodoPointerText(d, ctx.home, title));
+      return { decision };
+    } catch (e) {
+      return { decision, pointerError: errLine(e) };
+    }
   } catch (e) {
     removeOne(stateDir, d.id);
     throw new OwnerDecisionError("DECISION_NOT_POSTED", `DECISION_NOT_POSTED ${errLine(e)}`);

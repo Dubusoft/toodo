@@ -37,4 +37,27 @@ describe("ownerDecisionKindProblem", () => {
     expect(typeof ownerDecisionKindProblem({ kind: "cost", question: "대시보드에 로그인 해주세요" })).toBe("string");
     expect(ownerDecisionKindProblem({ kind: "2fa", question: "Send the code for the login on the vendor dashboard" })).toBeUndefined();
   });
+
+  test("refuses account and console setting changes for every kind", () => {
+    const asks = [
+      "GitHub App 설정에서 권한을 Pull requests·Contents 쓰기로 올리고, 조직 설치 화면에서 새 권한을 승인해 주세요.",
+      "Please raise the GitHub App permissions to write and approve them on the org installation",
+      "Change the webhook setting in the dashboard",
+    ];
+    for (const kind of OWNER_DECISION_KINDS) {
+      for (const question of asks) expect(ownerDecisionKindProblem({ kind, question })).toContain("change an account or console setting");
+    }
+  });
+
+  test("still accepts a cost, secret and 2fa question about accounts", () => {
+    expect(ownerDecisionKindProblem({ kind: "cost", question: "Is the subscription upgrade to the Team plan worth the monthly cost?" })).toBeUndefined();
+    expect(ownerDecisionKindProblem({ kind: "2fa", question: "Send the 2FA code that reaches your phone" })).toBeUndefined();
+    expect(ownerDecisionKindProblem({ kind: "secret", question: "Provide the NPM API token for publishing" })).toBeUndefined();
+  });
+
+  test("still accepts a product question about permissions or settings", () => {
+    expect(ownerDecisionKindProblem({ kind: "product", question: "Should we change the permission model for shared workspaces?" })).toBeUndefined();
+    expect(ownerDecisionKindProblem({ kind: "product", question: "앱 설정 화면에 권한 관리 기능을 추가할까요?" })).toBeUndefined();
+    expect(ownerDecisionKindProblem({ kind: "product", question: "새 사용자의 기본 설정을 어둡게 바꿀까요?" })).toBeUndefined();
+  });
 });
