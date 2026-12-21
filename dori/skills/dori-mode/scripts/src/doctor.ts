@@ -367,7 +367,10 @@ const permissions = async (d: Pick<DoctorDeps, "home" | "run">, installed: strin
   const covers = (pattern: string, p: string) => new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]+")}(/|$)`).test(p);
   const home = (p: string) => (p === d.home ? "~" : p.startsWith(`${d.home}/`) ? `~/${p.slice(d.home.length + 1)}` : p);
   const list = (mode: string) => [...new Set(rows.filter((r) => r.mode === mode && r.path !== "/" && rows.findLast((o) => covers(o.path, r.path))?.mode === mode).map((r) => home(r.path)))];
-  const parts = [["writable", list("rw")], ["hidden", list("hide")], ["empty (only the paths bound into it show)", list("empty")]] as const;
+  const parts = [
+    ["writable", list("rw")], ["writable, deletes refused", list("w")],
+    ["hidden", list("hide")], ["empty (only the paths bound into it show)", list("empty")],
+  ] as const;
   const shown = parts.filter(([, paths]) => paths.length).map(([label, paths]) => `${label}: ${paths.join(", ")}`).join("; ");
   return ok("lane permissions", `${shown}; each lane adds its cwd, its runner's worktree and repos roots and its grants (the full table: DORI_LANE_KEY=<key> ${installed} --explain)`);
 };
