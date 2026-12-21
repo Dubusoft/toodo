@@ -63,6 +63,11 @@ jobs:
       # The Capgo CLI reads the installed @capgo/capacitor-updater version from mobile/node_modules.
       - run: npm --prefix mobile ci
 
+      # The web app is built with the bundle's version, so Settings shows which live update runs instead of the
+      # package version the store build shows too. scripts/mobile-bundle.mjs checks that it matches the manifest.
+      - name: Set the bundle's version
+        run: echo "TOODO_VERSION=$(jq -r .version package.json)+${GITHUB_SHA:0:12}" >>"$GITHUB_ENV"
+
       - run: npm --prefix mobile run build:web
 
       - name: Build, sign, and deploy the bundle

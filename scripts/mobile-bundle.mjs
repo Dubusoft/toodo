@@ -8,6 +8,8 @@
 // @capgo/capacitor-updater installed in mobile/ (so mobile/node_modules must exist).
 // The private key comes from MOBILE_UPDATE_PRIVATE_KEY and is never printed. Run it from the
 // repository root.
+// The web app must be built with TOODO_VERSION set to the bundle's version (Settings shows it); when
+// TOODO_VERSION is set and differs from the version computed here, the script fails.
 // The manifest's nativeVersion is mobile/package.json's version for the production channel and
 // "<version>-<channel>" for every other one: an app built for another channel carries that suffix in
 // its versionName, so a store app (production, no suffix) never matches another channel's bundle.
@@ -149,6 +151,13 @@ async function main() {
   const sha = commitSha();
   const short = sha.slice(0, 12);
   const version = `${readVersion('package.json')}+${short}`;
+  const builtVersion = process.env.TOODO_VERSION;
+  if (builtVersion && builtVersion !== version) {
+    fail(
+      `TOODO_VERSION is "${builtVersion}" but the bundle's version is "${version}": ` +
+        'dist-web would report a different version than the manifest',
+    );
+  }
   const appVersion = readVersion('mobile/package.json');
   const nativeVersion = args.channel === 'production' ? appVersion : `${appVersion}-${args.channel}`;
   const file = `bundle-${short}.zip`;
