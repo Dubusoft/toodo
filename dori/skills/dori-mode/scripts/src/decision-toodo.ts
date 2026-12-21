@@ -14,11 +14,11 @@ const taskLabel = (text: string): string => {
 };
 
 /**
- * Where the owner answers `d`: a task's decision is posted in the task's Reports & decisions area, any other in this
+ * Where the owner answers `d`: a task's decision is posted in the task's thread, which the owner answers in the Conversation tab of the task's lane; any other in this
  * chat.
  */
 export const decisionAnswerPlace = (d: Pick<OwnerDecision, "task">): string =>
-  d.task !== undefined ? `#${d.task} 보고·결정` : "이 대화";
+  d.task !== undefined ? `#${d.task} 레인 대화` : "이 대화";
 
 /** The lead may settle a technical choice before the owner answers. */
 export const LEAD_FIRST_LINE =
@@ -79,11 +79,11 @@ const toodoCardText = (d: OwnerDecision, home: string, title?: string): string =
 
 /**
  * The one line that points the owner, where he asked the lead, at a blocking lead card posted in a task's thread, which
- * his chat list does not show: `[요청] #7 <title> 보고·결정에 답을 기다리는 요청이 있습니다: <question>`.
+ * his chat list does not show: `[요청] #7 <title> 레인 대화에 답을 기다리는 요청이 있습니다: <question>`.
  */
 export const toodoPointerText = (d: Pick<OwnerDecision, "kind" | "task" | "question">, home: string, title?: string): string => {
   const named = title?.trim() ? ` ${taskLabel(title)}` : "";
-  return scrubForThread(`[${tag(d)}] #${d.task ?? "-"}${named} 보고·결정에 답을 기다리는 ${tag(d)}이 있습니다: ${cut(d.question.replace(/\s+/g, " ").trim(), 120)}`, home);
+  return scrubForThread(`[${tag(d)}] #${d.task ?? "-"}${named} 레인 대화에 답을 기다리는 ${tag(d)}이 있습니다: ${cut(d.question.replace(/\s+/g, " ").trim(), 120)}`, home);
 };
 
 const formTitle = (d: OwnerDecision, title?: string): string =>

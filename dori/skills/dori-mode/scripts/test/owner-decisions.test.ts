@@ -225,8 +225,8 @@ test("a blocking lead request in a task's thread points at it from the default r
     { kind: "thread", id: 42 }, { kind: "thread", id: 5 },
     { kind: "thread", id: 42 }, { kind: "channel", id: 1 },
   ]);
-  expect(fake.posts[1]?.body).toBe("[요청] #77 Fix the login page 보고·결정에 답을 기다리는 요청이 있습니다: the 2FA code");
-  expect(fake.posts[3]?.body).toBe("[결정] #77 Fix the login page 보고·결정에 답을 기다리는 결정이 있습니다: Which path should we take?");
+  expect(fake.posts[1]?.body).toBe("[요청] #77 Fix the login page 레인 대화에 답을 기다리는 요청이 있습니다: the 2FA code");
+  expect(fake.posts[3]?.body).toBe("[결정] #77 Fix the login page 레인 대화에 답을 기다리는 결정이 있습니다: Which path should we take?");
 });
 
 test("a lane decision, a nonblocking or follow-up lead decision, and a lead decision without a task post no pointer", async () => {
@@ -369,19 +369,19 @@ test("a thread request card sends long-lived secrets to Toodo Settings, and a fi
   expect(file).toBe("보내는 곳: 파일 '~/.config/dori/release.jks'에 넣어 주세요. 넣은 뒤 이 대화에 \"완료\"라고만 답해 주세요.");
 });
 
-test("a task decision card tells the owner to answer in the task's Reports & decisions area, a task-less one in this chat", async () => {
+test("a task decision card tells the owner to answer in the task's lane Conversation tab, a task-less one in this chat", async () => {
   const dir = stateDir();
   const fake = fakeChat();
   const ctx = context(dir, fake.chat);
   await open(ctx, { task: 77 });
   await open(ctx);
   const [bound, , loose] = fake.posts.map((p) => p.body);
-  expect(bound).toContain("#77 보고·결정에 번호나 문장으로 답해 주세요");
+  expect(bound).toContain("#77 레인 대화에 번호나 문장으로 답해 주세요");
   expect(bound).not.toContain("이 대화");
   expect(loose).toContain("이 대화에 번호나 문장으로 답해 주세요");
 });
 
-test("a task request card names the Reports & decisions area for a plain, file, and secret request", async () => {
+test("a task request card names the lane Conversation tab for a plain, file, and secret request", async () => {
   const dir = stateDir();
   const fake = fakeChat();
   const ctx = context(dir, fake.chat);
@@ -392,7 +392,7 @@ test("a task request card names the Reports & decisions area for a plain, file, 
   }
   expect(fake.posts).toHaveLength(3);
   for (const post of fake.posts) {
-    expect(post.body).toContain("#77 보고·결정에");
+    expect(post.body).toContain("#77 레인 대화에");
     expect(post.body).not.toContain("이 대화");
   }
 });
@@ -411,7 +411,7 @@ test("a submission after lane ack says where else to answer: the task's area or 
   const submit = (d: OwnerDecision | undefined) =>
     routeFormSubmission(routing, d?.toodo?.place ?? "", { id: "990", content: "Replace", attachments: [] },
       { messageId: d?.toodo?.message ?? 0, answers: [{ item: "D1", choice: 2 }] });
-  expect(await submit(bound)).toEqual({ side: "direct", notice: "레인이 이미 d1의 답변을 받았습니다. 다른 답은 #77 보고·결정에 적어 주세요." });
+  expect(await submit(bound)).toEqual({ side: "direct", notice: "레인이 이미 d1의 답변을 받았습니다. 다른 답은 #77 레인 대화에 적어 주세요." });
   expect(await submit(loose)).toEqual({ side: "direct", notice: "레인이 이미 d2의 답변을 받았습니다. 다른 답은 이 대화에 적어 주세요." });
 });
 
