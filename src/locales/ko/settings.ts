@@ -48,6 +48,7 @@ export const settings: Partial<Messages["settings"]> = {
     ready: (version: string) => `앱 ${version} 업데이트를 설치할 준비가 되었습니다`,
     update: "앱 업데이트",
     checkInStore: "앱 업데이트는 스토어에서 확인하세요.",
+    webBundle: "웹 번들",
     storeHow: {
       android: "Toodo를 테스트하는 계정으로 Google Play를 열고, 앱 및 기기 관리에 Toodo 업데이트가 있으면 업데이트하세요.",
       ios: "Toodo를 테스트하는 계정으로 TestFlight를 열고, Toodo의 새 빌드가 있으면 설치하세요.",
