@@ -1206,7 +1206,9 @@ describe("LaneView workflow and subagents", () => {
     };
     serveStatus(reporting(dag));
     const lane = await showLane("ap-7-1");
-    fireEvent.click(await lane.findByRole("radio", { name: "Subagents" }));
+    // A wide window shows the graph beside the conversation, with no choice of it in the switch.
+    expect(lane.getByRole("radio", { name: en.details.lane.conversation.title })).toBeChecked();
+    expect(lane.queryByRole("radio", { name: "Subagents" })).toBeNull();
 
     expect(await lane.findByRole("heading", { name: "Subagents" })).toBeInTheDocument();
     expect(lane.queryByRole("button", { name: "Subagents" })).toBeNull();
@@ -1242,14 +1244,15 @@ describe("LaneView workflow and subagents", () => {
     };
     serveStatus(claimed);
     const lane = await showLane("ap-7-1");
-    fireEvent.click(await lane.findByRole("radio", { name: "Workflow" }));
-
+    // A wide window shows it beside the conversation, with no choice of it in the switch.
+    expect(lane.queryByRole("radio", { name: "Workflow" })).toBeNull();
     expect(await lane.findByRole("heading", { name: "Workflow" })).toBeInTheDocument();
   });
 
-  it("opens on the workflow this browser chose last, and on a lane's conversation once another panel was chosen", async () => {
+  it("on a phone opens on the workflow this browser chose last, and on a lane's conversation once another panel was chosen", async () => {
     localStorage.setItem("toodo-server-token", "secret");
     localStorage.setItem("toodo-lane-narrow-panel", "workflow");
+    phoneWindow();
     serveStatus(reporting(lastWorkflow));
     const lane = await showLane("ap-7-1");
     const panels = within(await lane.findByRole("radiogroup", { name: en.details.lane.panelShown }));
@@ -1263,7 +1266,41 @@ describe("LaneView workflow and subagents", () => {
     expect(localStorage.getItem("toodo-lane-narrow-panel")).toBeNull();
   });
 
-  it("opens on the terminal when it takes control of the lane, though the workflow was chosen last", async () => {
+  it("on a wide window opens on the conversation beside the workflow, though this browser chose the workflow last", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    localStorage.setItem("toodo-lane-narrow-panel", "workflow");
+    serveStatus(reporting(lastWorkflow));
+    const lane = await showLane("ap-7-1");
+    const panels = within(await lane.findByRole("radiogroup", { name: en.details.lane.panelShown }));
+    expect(panels.getByRole("radio", { name: "Conversation" })).toBeChecked();
+    expect(panels.queryByRole("radio", { name: "Workflow" })).toBeNull();
+    expect(await lane.findByRole("region", { name: "Conversation of ap-7-1" })).toBeVisible();
+    expect(await lane.findByRole("heading", { name: "Workflow" })).toBeVisible();
+    expect(lane.getByLabelText("Recent screen of ap-7-1")).not.toBeVisible();
+
+    // A panel chosen on a wide window is the one chosen last too, so a narrow window no longer opens on the workflow.
+    fireEvent.click(panels.getByRole("radio", { name: en.details.lane.terminalDebug }));
+    expect(lane.getByLabelText("Recent screen of ap-7-1")).toBeVisible();
+    expect(lane.getByRole("heading", { name: "Workflow" })).toBeVisible();
+    expect(localStorage.getItem("toodo-lane-narrow-panel")).toBeNull();
+  });
+
+  it("on a phone opens on the terminal when it takes control of the lane, though the workflow was chosen last", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    localStorage.setItem("toodo-lane-narrow-panel", "workflow");
+    phoneWindow();
+    const shown = reporting(lastWorkflow);
+    serveStatus({
+      ...shown,
+      lanes: shown.lanes.map((lane) => (lane.key === "ap-7-1" ? { ...lane, webManual: true } : lane)),
+    });
+    const lane = await showLane("ap-7-1", { takeControl: true });
+    expect(await lane.findByRole("radio", { name: en.details.lane.terminalDebug })).toBeChecked();
+    expect(lane.getByLabelText("Recent screen of ap-7-1")).toBeVisible();
+    expect(lane.queryByRole("heading", { name: "Workflow" })).toBeNull();
+  });
+
+  it("on a wide window opens on the terminal when it takes control of the lane, with the workflow beside it", async () => {
     localStorage.setItem("toodo-server-token", "secret");
     localStorage.setItem("toodo-lane-narrow-panel", "workflow");
     const shown = reporting(lastWorkflow);
@@ -1274,7 +1311,7 @@ describe("LaneView workflow and subagents", () => {
     const lane = await showLane("ap-7-1", { takeControl: true });
     expect(await lane.findByRole("radio", { name: en.details.lane.terminalDebug })).toBeChecked();
     expect(lane.getByLabelText("Recent screen of ap-7-1")).toBeVisible();
-    expect(lane.queryByRole("heading", { name: "Workflow" })).toBeNull();
+    expect(await lane.findByRole("heading", { name: "Workflow" })).toBeVisible();
   });
 
   it("on a phone shows the conversation or, once chosen, the workflow, one at a time", async () => {
@@ -1367,47 +1404,52 @@ describe("LaneView workflow and subagents", () => {
     expect(facts.getByText(en.details.lane.model)).toBeVisible();
   });
 
-  it("on a wide window offers the conversation, workflow and terminal in one switch, showing one at a time", async () => {
+  it("on a wide window shows the workflow on the right half, and the conversation or the terminal on the left under a switch of the two", async () => {
     localStorage.setItem("toodo-server-token", "secret");
     serveStatus(reporting(lastWorkflow));
     const lane = await showLane("ap-7-1");
     const panels = await lane.findByRole("radiogroup", { name: en.details.lane.panelShown });
     expect(lane.getAllByRole("radiogroup")).toHaveLength(1);
     const radios = within(panels).getAllByRole("radio");
-    expect(radios).toHaveLength(3);
-    const [conversation, workflow, terminal] = radios;
+    expect(radios).toHaveLength(2);
+    const [conversation, terminal] = radios;
     expect(conversation).toHaveAccessibleName(en.details.lane.conversation.title);
-    expect(workflow).toHaveAccessibleName(en.details.lane.dag.title);
     expect(terminal).toHaveAccessibleName(en.details.lane.terminalDebug);
     expect(conversation).toBeChecked();
     const talk = await lane.findByRole("region", { name: "Conversation of ap-7-1" });
     const recent = lane.getByLabelText("Recent screen of ap-7-1");
     expect(talk).toBeVisible();
     expect(recent).not.toBeVisible();
-    expect(lane.queryByRole("heading", { name: "Workflow" })).toBeNull();
-
-    fireEvent.click(workflow);
-    expect(workflow).toBeChecked();
     const heading = await lane.findByRole("heading", { name: "Workflow" });
     expect(heading).toBeVisible();
-    // The graph's panel, the first child of the body that follows the Workflow heading's line, fills the view's room
-    // rather than being sized by its width; the view's panel that holds the workflow's window takes that room.
+    // The view splits into two halves of equal width under the row of the switch and the lane's facts, which spans
+    // both: the panel the switch shows on the left, and the workflow's window on the right, whose graph's panel, the
+    // first child of the body that follows the Workflow heading's line, fills the room rather than being sized by its
+    // width.
+    const view = screen.getByRole("region", { name: "Lane ap-7-1" });
+    expect(view).toHaveClass("grid-cols-2");
+    expect(panels.parentElement).toHaveClass("col-span-2");
+    expect(panels.parentElement).toContainElement(lane.getByRole("button", { name: /^Details/ }));
+    const workflow = heading.parentElement!.parentElement!.parentElement!.parentElement!;
+    expect(workflow.parentElement).toBe(view);
+    expect(workflow.previousElementSibling).toContainElement(talk);
     const graph = heading.parentElement!.parentElement!.nextElementSibling!.firstElementChild as HTMLElement;
     expect(graph.style.height).toBe("");
-    expect(heading.parentElement!.parentElement!.parentElement!.parentElement!).toHaveClass("flex-1");
-    // Kept mounted behind the workflow: the conversation, with any draft in it, and the terminal's watch.
-    expect(talk).toBeInTheDocument();
-    expect(talk).not.toBeVisible();
-    expect(recent).toBeInTheDocument();
-    expect(recent).not.toBeVisible();
-    expect(localStorage.getItem("toodo-lane-narrow-panel")).toBe("workflow");
 
+    // The switch shows the terminal in the conversation's place, beside the same workflow.
     fireEvent.click(terminal);
     expect(terminal).toBeChecked();
     expect(recent).toBeVisible();
-    expect(lane.queryByRole("heading", { name: "Workflow" })).toBeNull();
     expect(lane.queryByRole("region", { name: "Conversation of ap-7-1" })).toBeNull();
+    expect(lane.getByRole("heading", { name: "Workflow" })).toBe(heading);
     expect(localStorage.getItem("toodo-lane-narrow-panel")).toBeNull();
+
+    // Back on the conversation, the terminal stays mounted behind it.
+    fireEvent.click(conversation);
+    expect(await lane.findByRole("region", { name: "Conversation of ap-7-1" })).toBeVisible();
+    expect(lane.getByLabelText("Recent screen of ap-7-1")).toBe(recent);
+    expect(recent).not.toBeVisible();
+    expect(lane.getByRole("heading", { name: "Workflow" })).toBe(heading);
   });
 
   it("on a phone fills the view with the workflow once chosen, the other panels hidden behind it", async () => {
@@ -1597,7 +1639,6 @@ describe("LoneLane with a saved workflow", () => {
     const reads = serveLeftConversation();
     const lane = showClosedLane();
     expect(lane.getByText(en.details.lane.closedNote)).toBeInTheDocument();
-    fireEvent.click(lane.getByRole("radio", { name: "Workflow" }));
     expect(await lane.findByRole("heading", { name: "Workflow" })).toBeInTheDocument();
     expect(within(lane.getByRole("list", { name: "Subagents of this lane" })).getByRole("listitem")).toHaveTextContent(
       "Survey the code: Completed, explore, Read lane-view.tsx",
@@ -1607,30 +1648,42 @@ describe("LoneLane with a saved workflow", () => {
     await vi.waitFor(() => expect(reads).toEqual(["/api/supervisor/lanes/ap-9-1/conversation"]));
   });
 
-  it("on a wide window shows the closed lane's conversation or its saved workflow under a switch, read once and read only", async () => {
+  it("on a wide window shows the closed lane's conversation and its saved workflow side by side, read once and read only", async () => {
     const reads = serveLeftConversation();
     const lane = showClosedLane();
-    expect(lane.getByText(en.details.lane.closedNote)).toBeInTheDocument();
-    const panels = lane.getByRole("radiogroup", { name: en.details.lane.panelShown });
-    const [conversationChoice, workflowChoice] = within(panels).getAllByRole("radio");
-    expect(within(panels).getAllByRole("radio")).toHaveLength(2);
-    expect(conversationChoice).toHaveAccessibleName(en.details.lane.conversation.title);
-    expect(workflowChoice).toHaveAccessibleName(en.details.lane.dag.title);
-    expect(conversationChoice).toBeChecked();
+    const note = lane.getByText(en.details.lane.closedNote);
+    expect(note).toBeInTheDocument();
+    // Both show at once, so no switch offers either.
+    expect(lane.queryByRole("radiogroup")).toBeNull();
     const conversation = await lane.findByRole("region", { name: "Conversation of ap-9-1" });
-    expect(lane.queryByRole("heading", { name: "Workflow" })).toBeNull();
     // Read as the lane left it, once, with no version to follow, and with no composer to message the closed lane.
     expect(await within(conversation).findByText("The tab is in.")).toBeVisible();
     expect(within(conversation).getByText("Add the Conversation tab.")).toBeVisible();
     expect(reads).toEqual(["/api/supervisor/lanes/ap-9-1/conversation"]);
     expect(lane.queryByRole("combobox")).toBeNull();
 
-    fireEvent.click(workflowChoice);
     const heading = await lane.findByRole("heading", { name: "Workflow" });
-    // The view's panel that holds the workflow's window takes the view's room alone.
-    expect(heading.parentElement!.parentElement!.parentElement!.parentElement!).toHaveClass("flex-1");
-    expect(conversation).not.toBeVisible();
+    expect(heading).toBeVisible();
+    expect(conversation).toBeVisible();
+    // The view splits into two halves of equal width under the lane's key and note, which span both: the
+    // conversation on the left and the workflow's window on the right.
+    const view = screen.getByRole("region", { name: "Lane ap-9-1" });
+    expect(view).toHaveClass("grid-cols-2");
+    expect(note.parentElement).toHaveClass("col-span-2");
+    const workflow = heading.parentElement!.parentElement!.parentElement!.parentElement!;
+    expect(workflow.parentElement).toBe(view);
+    expect(workflow.previousElementSibling).toContainElement(conversation);
     expect(reads).toEqual(["/api/supervisor/lanes/ap-9-1/conversation"]);
+  });
+
+  it("on a wide window shows the closed lane's conversation beside its saved workflow, though the workflow was chosen last", async () => {
+    localStorage.setItem("toodo-lane-narrow-panel", "workflow");
+    serveLeftConversation();
+    const lane = showClosedLane();
+    const conversation = await lane.findByRole("region", { name: "Conversation of ap-9-1" });
+    expect(await within(conversation).findByText("The tab is in.")).toBeVisible();
+    expect(await lane.findByRole("heading", { name: "Workflow" })).toBeVisible();
+    expect(lane.queryByRole("radiogroup")).toBeNull();
   });
 
   it("on a phone shows the closed lane's conversation or its saved workflow under a switch, the conversation first", async () => {

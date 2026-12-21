@@ -1842,8 +1842,9 @@ function LaneGraph({ layout, fill }: { layout: GraphLayout; fill: boolean }) {
  * in the app. Given less height than the graph needs,
  * the window keeps its title bar and its bottom edge in view, and the graph's panel takes at most the room the title
  * bar leaves and scrolls the graph itself, as the terminal's window scrolls its screen.
- * Filling (`fill`), as the lane's view has it while its switch shows the workflow (`LaneView`), it takes the height
- * it is given, and the graph's panel takes all of it the heading leaves.
+ * Filling (`fill`), as the lane's view has it on the right half of a wide window, or on a narrow one while its switch
+ * shows the workflow (`LaneView`), it takes the height it is given, and the graph's panel takes all of it the heading
+ * leaves.
  */
 export function LaneDag({ dag, fill = false }: { dag: SupervisorLaneDag; fill?: boolean }) {
   const m = useMessages();
