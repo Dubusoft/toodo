@@ -6,7 +6,7 @@ import { resolveToodoHome } from "../../../../../../server/src/home/root.ts";
 import { acquireSlot, pidAlive } from "../heavy-slot.ts";
 import { watchSimulators } from "../heavy-simulators.ts";
 import { sampleLoad1 } from "../host-guard.ts";
-import { applyInterviewAnswer, interviewForm, interviewQuestion, interviewSummary, parseDecisionDoc, parseInterviewAnswer } from "./decision-doc.ts";
+import { applyInterviewAnswer, interviewForm, interviewSummary, parseDecisionDoc, parseInterviewAnswer } from "./decision-doc.ts";
 import { decisionChoicesProblem, inputRequestProblem, serializeDecisionText, serializeInterviewText, serializeRequestText } from "./decision-text.ts";
 import { isReportKind } from "./report-kinds.ts";
 import { bannedTermsIn } from "../owner-post.ts";
@@ -187,7 +187,7 @@ const SECRET_EXEC_USAGE = "usage: dori secret exec -- <command> [<arg> ...]";
 
 const TOODO_USAGE = "usage: dori toodo get [<task id>] | dori toodo search <query> | dori toodo guidelines (read-only: Toodo writes go through dori report)";
 
-const REPORT_USAGE = "usage: dori report <key> <progress|blocked|milestone|done> --text \"...\" [--evidence \"...\"] | dori report <key> reply --to <message id> --token <token> --text \"<answer>\" | dori report <key> blocked --to <message id> --token <token> --text \"<why the lead should answer>\" | dori report <key> question --text \"<question>\" --option \"<A>\" --option \"<B>\" --recommend N --reason \"<why>\" [--waiting \"<what is paused>\"] [--doc \"<document and item>\"] | dori report <key> request --text \"<what you need from the owner>\" --reason \"<why>\" [--secret NAME | --file <path>] [--waiting \"<what is paused>\"] [--nonblocking] | dori report <key> interview --doc <path> [--answer dN=K]";
+const REPORT_USAGE = "usage: dori report <key> <progress|blocked|milestone|done> --text \"...\" [--evidence \"...\"] | dori report <key> reply --to <message id> --token <token> --text \"<answer>\" | dori report <key> blocked --to <message id> --token <token> --text \"<why the lead should answer>\" | dori report <key> question --text \"<question>\" --option \"<A>\" --option \"<B>\" --recommend N --reason \"<why>\" [--waiting \"<what is paused>\"] [--doc \"<document and item>\"] | dori report <key> request --text \"<what you need from the owner>\" --reason \"<why>\" [--secret NAME | --file <path>] [--waiting \"<what is paused>\"] [--nonblocking] | dori report <key> interview --doc <path> [--answer dN=@TOKEN]";
 const PR_USAGE = "usage: dori pr create --repo <owner/repo> --head <branch> [--base <base>] --title \"<title>\" [--body-file <path>] | dori pr status --repo <owner/repo> --head <branch>";
 const CLAIM_DONE_USAGE = "usage: dori claim-done <key> --evidence \"<merge SHA, ...>\"";
 
@@ -197,16 +197,16 @@ const LANE_HELP: Record<(typeof LANE_CLI_COMMANDS)[number], string> = {
     REPORT_USAGE,
     "  question needs 2-9 --option values, --recommend N (1-based, in range) and --reason; --waiting names what is paused",
     "  (a question always waits for the owner's answer); --doc names the document and item it decides (such as",
-    "  plan.md §9 D3), shown on the card. An open-ended blocker without choices is: blocked --text ...",
+    "  plan.md §9 D3), shown in the form. An open-ended blocker without choices is: blocked --text ...",
     "  request asks the owner for input only they can give (a one-time code such as 2FA, login or device codes, a file or a value)",
     "  in its own thread; the owner replies there. A long-lived secret (password, API key, token) is never asked for in the chat",
     "  or a file: --secret NAME names it, the owner enters it in Toodo Settings > Dori > Details > Work secret keys under NAME,",
     "  and the lane uses it only through dori secret exec -- <command>; a request naming one without --secret is refused.",
     "  --file <path> is only for a non-secret file the owner gives, and cannot go with --secret",
-    "  interview asks the owner a document's decisions (2 or more items in its decision section: a heading",
+    "  interview asks the owner a document's decisions (one or more items in its decision section: a heading",
     "  naming 결정, then per item a heading `### D1. <question>` with numbered options, `추천: N`, `근거: ...` and optional",
-    "  `배경:`, `영향:`, `의존: D1`). It opens one form for 2 or more undecided items, or a card for exactly one.",
-    "  Record the reply with --answer dN=@TOKEN (form) or --answer dN=K (card). The last answer posts the summary.",
+    "  `배경:`, `영향:`, `의존: D1`). It opens one form for all undecided items, even just one.",
+    "  Record the submission with --answer dN=@TOKEN. Once all items are decided it posts the summary.",
     "usage: dori report ack <id>",
   ].join("\n"),
   "claim-done": CLAIM_DONE_USAGE,
@@ -498,14 +498,14 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
   if (values.option) values.option = values.option.map(realUnicode);
   if (isInterview) {
     const { doc, answer, ...others } = parsed.values;
-    if (!doc || Object.values(others).some((v) => v !== undefined)) { deps.err("usage: dori report <key> interview --doc <path> [--answer dN=K|dN=@TOKEN] (no other options)"); return 2; }
+    if (!doc || Object.values(others).some((v) => v !== undefined)) { deps.err("usage: dori report <key> interview --doc <path> [--answer dN=@TOKEN] (no other options)"); return 2; }
     // The interview's state is the document: its 결정 lines say which items are answered (decision-doc.ts).
     let text: string;
     try { text = (deps.readFile ?? ((p: string) => readFileSync(p, "utf8")))(doc); }
     catch (e) { deps.err(`INTERVIEW_REFUSED cannot read ${doc} (${e instanceof Error ? e.message : String(e)}); pass the document's path with --doc`); return 2; }
     if (answer !== undefined) {
       const parsedAnswer = parseInterviewAnswer(answer, (deps.clock ?? realClock).now());
-      if (!parsedAnswer) { deps.err("usage: --answer takes dN=K for a card or dN=@TOKEN for a form"); return 2; }
+      if (!parsedAnswer) { deps.err("usage: --answer takes dN=@TOKEN from the submitted form"); return 2; }
       const applied = applyInterviewAnswer(text, parsedAnswer);
       if ("problem" in applied) { deps.err(`INTERVIEW_REFUSED ${applied.problem}; nothing written to ${doc}`); return 2; }
       (deps.writeFile ?? ((p: string, t: string) => writeFileSync(p, t)))(doc, applied.text);
@@ -514,7 +514,7 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
     }
     const items = parseDecisionDoc(text);
     if (items.problems.length) {
-      deps.err(`INTERVIEW_REFUSED ${doc}: ${items.problems.join("; ")}. Fix the decision section (dori report --help shows its form), or ask a single decision with the question kind`);
+      deps.err(`INTERVIEW_REFUSED ${doc}: ${items.problems.join("; ")}. Fix the decision section (dori report --help shows its form)`);
       return 2;
     }
     const name = basename(doc);
@@ -523,15 +523,7 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
       if ("problem" in form) { deps.err(`INTERVIEW_REFUSED ${doc}: ${form.problem}`); return 2; }
       return send({ kind: "question", text: serializeInterviewText(form) }, () => {
         deps.out(`LANE_REPORTED ${key} question (through the runner)`);
-        deps.out(`INTERVIEW_ASKED ${key} form ${form.form.items.length} items: park on the answer, then run the recording command it gives you`);
-      });
-    }
-    const next = interviewQuestion(items, name);
-    if (next) {
-      const step = next.choices.interview;
-      return send({ kind: "question", text: serializeDecisionText(next.choices) }, () => {
-        deps.out(`LANE_REPORTED ${key} question (through the runner)`);
-        deps.out(`INTERVIEW_ASKED ${key} ${next.item.id} ${step?.step ?? 0}/${step?.total ?? 0}: park on the answer, then run dori report ${key} interview --doc ${shellQuote(doc)} --answer dN=K with the decision and option it names`);
+        deps.out(`INTERVIEW_ASKED ${key} form ${form.form.items.length} ${form.form.items.length === 1 ? "item" : "items"}: park on the answer, then run the recording command it gives you`);
       });
     }
     const summary = interviewSummary(items, name) ?? "";

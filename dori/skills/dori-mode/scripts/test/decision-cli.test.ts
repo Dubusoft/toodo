@@ -205,7 +205,7 @@ test("decision open refuses --follow-up with --request or without --nonblocking"
   expect(request.err).toStartWith("DECISION_REFUSED --follow-up goes only with a decision (--option), not with --request");
   const blocking = await cli([...base, "--option", "a", "--option", "b", "--recommend", "1"]);
   expect(blocking.code).toBe(2);
-  expect(blocking.err).toStartWith("DECISION_REFUSED a --follow-up card is nonblocking: add --nonblocking");
+  expect(blocking.err).toStartWith("DECISION_REFUSED a --follow-up form is nonblocking: add --nonblocking");
 });
 
 test("decision list shows a card's remind-at and its last owner reminder", async () => {

@@ -111,12 +111,15 @@ const world = (server: { keepsQuestion?: boolean; decided?: boolean } = {}) => {
   const emitted: string[] = [];
   const routing: LaneThreadRouting = { stateDir: state.dir, store: () => store, lanes: async () => lanes, now: () => 2_000, emit: async (_id, line) => { emitted.push(line); }, log: () => {} };
   let owner = 500;
-  const say = (thread: number, body: string, choiceOf?: ToodoChatMessage["choiceOf"]): ToodoChatMessage =>
-    ({ id: ++owner, place: { kind: "thread", id: thread }, author: "user", body, attachments: [], ...(choiceOf ? { choiceOf } : {}) });
+  const say = (thread: number, body: string): ToodoChatMessage =>
+    ({ id: ++owner, place: { kind: "thread", id: thread }, author: "user", body, attachments: [] });
+  const submit = (post: Posted, choice: number): ToodoChatMessage => ({
+    ...say(post.threadId ?? 0, "Form submitted"), formOf: { messageId: post.id, answers: [{ item: "D1", choice }] },
+  });
   const route = (m: ToodoChatMessage) => routeToodoOwnerMessage(routing, () => toodo.chat, m);
   const decision = (id: string) => readDecisions(state.dir).decisions.find((d) => d.id === id);
   const deliveryTick = () => decisionDeliveryTick({ ...ctx, enqueue: () => {}, log: () => {} }, store, async () => lanes);
-  return { ctx, toodo, ask, tick, deliveryTick, logs, store, emitted, say, route, decision, lanes, dir: state.dir };
+  return { ctx, toodo, ask, tick, deliveryTick, logs, store, emitted, say, submit, route, decision, lanes, dir: state.dir };
 };
 
 const interviewFixture = () => interviewChoices({
@@ -195,7 +198,7 @@ test("a formOf message goes to the lead when the lane's session cannot take it",
   expect(w.emitted[0]).toContain("dori decision interview --doc 'notes/cache plan.md' --task 1731 --answer d1=@");
 });
 
-test("each open decision gets one card in its task's thread: a question's numbered buttons, a request's none; the thread is marked waiting", async () => {
+test("a question posts a single form in its task thread and a request takes a reply; both mark the thread waiting", async () => {
   const w = world();
   const question = await w.ask("ap-1731-1", 1731);
   await w.ask("ap-1732-1", 1732, serializeRequestText({ need: "the 2FA code", reason: "login", waiting: "deploy", blocking: true }));
@@ -205,11 +208,15 @@ test("each open decision gets one card in its task's thread: a question's number
   const [card, request] = w.toodo.posts;
   expect(w.toodo.posts).toHaveLength(2);
   expect(card?.threadId).toBe(1);
-  expect(card?.actions).toEqual([
-    { key: "d1:1", label: "1. Keep", style: "default" }, { key: "d1:2", label: "2. Replace", style: "primary" }, { key: "d1:3", label: "3. Drop", style: "default" },
-  ]);
-  expect(card?.body.split("\n\n").slice(0, 3)).toEqual(["[결정 d1] · Toodo #1731 · 레인 ap-1731-1", "질문: Which path?", "1. Keep\n2. Replace ← 추천\n3. Drop"]);
-  expect(card?.changeable).toBe(true);
+  expect(card?.actions).toEqual([]);
+  expect(card?.form).toEqual({ title: "[결정] Toodo #1731", items: [
+    { id: "D1", question: choices.question, options: choices.options, recommend: 2, allow_text: true,
+      details: [{ label: "근거", text: choices.reason }, { label: "대기", text: choices.waiting }] },
+  ] });
+  expect(card?.body.split("\n\n").slice(0, 2)).toEqual(["[결정 d1] · Toodo #1731 · 레인 ap-1731-1", "질문: Which path?"]);
+  expect(card?.body).not.toContain("1. Keep");
+  expect(card?.changeable).toBe(false);
+  expect(request?.form).toBeUndefined();
   expect(request?.actions).toEqual([]);
   expect(request?.changeable).toBe(false);
   expect(request?.body.split("\n\n")[1]).toBe("필요한 것: the 2FA code");
@@ -217,20 +224,20 @@ test("each open decision gets one card in its task's thread: a question's number
   expect([...w.toodo.awaiting]).toEqual([[1, true], [2, true]]);
 });
 
-test("an interview item's card is headed [인터뷰 k/N] with its document and item, and \"나머지는 추천대로\" answers it with the rest option", async () => {
+test("an older runner's STEP report retains its source, context and options in a single form", async () => {
   const w = world();
-  const d = await w.ask("ap-1731-1", 1731, serializeDecisionText({
-    ...choices, options: [...choices.options, "나머지는 추천대로 (이 항목 포함 남은 2개)"], doc: "plan.md D1",
-    interview: { step: 1, total: 2, rest: 4, context: "배경: the old path is slow." },
-  }));
-  const body = w.toodo.posts[0]?.body.split("\n\n") ?? [];
-  expect(body.slice(0, 3)).toEqual(["[인터뷰 1/2] Toodo #1731 · plan.md D1", "질문: Which path?", "배경: the old path is slow."]);
-  expect(body.at(-1)).toEndWith(" 4번을 고르거나 \"나머지는 추천대로\"라고 답하시면 이 항목과 남은 항목을 모두 추천안으로 정합니다.");
-  expect(w.toodo.threads[0]?.awaitingQuestion).toBe("[인터뷰 1/2 d1] Which path?");
-  expect(await w.route(w.say(1, "나머지는 모두 추천대로 해 주세요"))).toBe("direct");
+  const d = await w.ask("ap-1731-1", 1731, [
+    "DECISION v2", "Q: Which path?", "DOC: plan.md D1", "STEP: 1/2 REST 4", "CONTEXT: The old path is slow.",
+    "1) Keep", "2) Replace", "3) Drop", "4) Take remaining recommendations", "REC 2: smaller", "WAIT: the choice", "MODE: blocking",
+  ].join("\n"));
+  const post = w.toodo.posts[0]!;
+  expect(post.actions).toEqual([]);
+  expect(post.form).toMatchObject({ items: [{ options: [...choices.options, "Take remaining recommendations"],
+    details: expect.arrayContaining([expect.objectContaining({ text: "plan.md D1" }), expect.objectContaining({ text: "The old path is slow." })]) }] });
+  expect(w.toodo.threads[0]?.awaitingQuestion).toBe("[결정 d1] Which path?");
+  expect(await w.route(w.submit(post, 4))).toBe("direct");
   expect(w.decision(d.id)?.revisions?.at(-1)?.choice).toBe(4);
-  expect(w.store.get("decision-d1-r1")?.text).toStartWith("[dori] Owner answered d1 (Which path?): 4. 나머지는 추천대로");
-  // Without an interview item waiting, the same words are an ordinary message for the lead.
+  expect(w.store.get("decision-d1-r1")?.text).toStartWith("[dori] Owner answered d1 (Which path?): 4. Take remaining recommendations");
   const plain = world();
   await plain.ask("ap-1732-1", 1732);
   expect(await plain.route(plain.say(1, "나머지는 추천대로"))).toBe("lead");
@@ -276,25 +283,25 @@ test("a decision without a task gets its card in the Toodo thread it was asked f
   expect(w.toodo.awaiting.get(7)).toBe(true);
 });
 
-test("pressing button 2 on the card sends the answer straight to the lane and takes the waiting mark off", async () => {
+test("submitting option 2 sends the answer straight to the lane and takes the waiting mark off", async () => {
   const w = world();
   const d = await w.ask("ap-1731-1", 1731);
   await w.tick();
   const card = w.toodo.posts[0]!;
-  const press = w.say(1, "2. Replace", { message: card.id, key: "d1:2" });
-  expect(await w.route(press)).toBe("direct");
+  const submission = w.submit(card, 2);
+  expect(await w.route(submission)).toBe("direct");
   expect(w.store.get("decision-d1-r1")?.text).toBe("[dori] Owner answered d1 (Which path?): 2. Replace. Revision r1. Confirm with: ~/.toodo/runner/bin/dori report ack decision-d1-r1");
-  expect(w.emitted).toEqual([`DECISION_ANSWER_DIRECT ap-1731-1 d1 r1 choice=2 "Replace" decision-d1-r1 from toodo:thread/1/click:toodo-${press.id} via button: queued for the lane, nothing to do`]);
-  expect(w.toodo.posts.at(-1)).toMatchObject({ threadId: 1, body: "d1: 2번으로 기록했습니다. 레인 ap-1731-1에 전달하는 중입니다.", handles: [press.id] });
-  // The same press seen again (a restart before the take) adds nothing.
-  expect(await w.route(press)).toBe("direct");
+  expect(w.emitted).toEqual([`DECISION_ANSWER_DIRECT ap-1731-1 d1 r1 choice=2 "Replace" decision-d1-r1 from toodo:thread/1/${submission.id} via form: queued for the lane, nothing to do`]);
+  expect(w.toodo.posts.at(-1)).toMatchObject({ threadId: 1, body: "d1: 2번으로 기록했습니다. 레인 ap-1731-1에 전달하는 중입니다.", handles: [submission.id] });
+  // A restart before the take must not record the submission twice.
+  expect(await w.route(submission)).toBe("direct");
   expect(w.toodo.posts).toHaveLength(2);
   await w.tick();
   expect(w.toodo.awaiting.get(1)).toBe(false);
   expect(w.decision(d.id)?.revisions?.map((r) => `r${r.rev}:${r.choice}`)).toEqual(["r1:2"]);
 });
 
-test("with two cards in one thread, a bare number answers the one still waiting on the owner once the other was answered by its button", async () => {
+test("with two questions in one thread, a bare number answers the one still waiting after the other form was submitted", async () => {
   const w = world();
   await w.ask("ap-1731-1", 1731);
   await w.ask("ap-1731-1", 1731, serializeDecisionText({ ...choices, question: "Which name?" }));
@@ -309,7 +316,7 @@ test("with two cards in one thread, a bare number answers the one still waiting 
   await v.ask("ap-1731-1", 1731, serializeDecisionText({ ...choices, question: "Which name?" }));
   await v.tick();
   const card = v.toodo.posts[0]!;
-  expect(await v.route(v.say(1, "2. Replace", { message: card.id, key: "d1:2" }))).toBe("direct");
+  expect(await v.route(v.submit(card, 2))).toBe("direct");
   expect(await v.route(v.say(1, "1"))).toBe("direct");
   expect(v.store.get("decision-d2-r1")?.text).toStartWith("[dori] Owner answered d2 (Which name?): 1. Keep. Revision r1.");
   expect(v.decision("d1")?.revisions?.map((r) => `r${r.rev}:${r.choice}`)).toEqual(["r1:2"]);
@@ -372,11 +379,11 @@ test("`d<ID>: <text>` on an interview form, a request, or an unknown decision go
   expect(unknown.decision("d1")?.revisions).toBeUndefined();
 });
 
-test("an answer in the owner's own words corrects an earlier button answer the lane may have", async () => {
+test("an answer in the owner's own words corrects an earlier form answer the lane may have", async () => {
   const w = world();
   const d = await w.ask("ap-1731-1", 1731);
   const card = w.toodo.posts[0]!;
-  await w.route(w.say(1, "2. Replace", { message: card.id, key: `${d.id}:2` }));
+  await w.route(w.submit(card, 2));
   updateLaneMessage(w.store, w.store.get("decision-d1-r1")!, { state: "delivered" }, 2_001);
   const reply = w.say(1, "d1: Keep both for now");
   expect(await w.route(reply)).toBe("direct");
@@ -432,30 +439,29 @@ test("closing a card clears its thread's waiting mark and the tick does not repo
   expect(w.toodo.awaiting.get(1)).toBe(false);
 });
 
-test("a second Toodo card choice supersedes the queued answer until the lane acknowledges", async () => {
+test("a second form submission supersedes the queued answer until the lane acknowledges", async () => {
   const w = world();
-  const d = await w.ask("ap-1731-1", 1731);
+  await w.ask("ap-1731-1", 1731);
   const card = w.toodo.posts[0];
   if (!card) throw new Error("missing decision card");
-  await w.route(w.say(1, "2. Replace", { message: card.id, key: `${d.id}:2` }));
-
-  await w.route(w.say(1, "3. Drop", { message: card.id, key: `${d.id}:3` }));
+  await w.route(w.submit(card, 2));
+  await w.route(w.submit(card, 3));
 
   expect(w.store.get("decision-d1-r1")?.state).toBe("superseded");
   expect(w.store.get("decision-d1-r2")?.text).toContain("3. Drop. Revision r2.");
 });
 
-test("a Toodo card choice on a lead decision raises the answer without queueing a lane message", async () => {
+test("a form choice on a lead decision raises the answer without queueing a lane message", async () => {
   const w = world();
   const { decision } = await openOwnerDecision(w.ctx, { ...choices, source: "lead", task: 7 });
   const card = w.toodo.posts[0];
   if (!card) throw new Error("missing decision card");
 
-  await w.route(w.say(1, "2. Replace", { message: card.id, key: `${decision.id}:2` }));
+  expect(await w.route(w.submit(card, 2))).toBe("lead");
 
   expect(w.store.list()).toEqual([]);
   expect(w.emitted).toHaveLength(1);
-  expect(w.emitted[0]).toContain('choice=2 "Replace" via button');
+  expect(w.emitted[0]).toContain('choice=2 "Replace" via form');
   expect(w.emitted[0]).toContain(`dori decision close ${decision.id} --choice 2`);
 });
 
@@ -506,10 +512,10 @@ test("the tick reopens a waiting thread that was closed", async () => {
 
 test("the tick clears a server mark when no decision in the thread waits any more", async () => {
   const w = world();
-  const d = await w.ask("ap-1731-1", 1731);
+  await w.ask("ap-1731-1", 1731);
   const card = w.toodo.posts[0];
   if (!card) throw new Error("missing decision card");
-  await w.route(w.say(1, "2. Replace", { message: card.id, key: `${d.id}:2` }));
+  await w.route(w.submit(card, 2));
   const thread = w.toodo.threads[0];
   if (!thread) throw new Error("missing thread");
   // The cache already says off after one tick; a mark set again on the server is still cleared.
@@ -554,11 +560,11 @@ const ackNewest = (dir: string, id: string) => patchOne(dir, id, (x) => ({
   ...x, revisions: x.revisions?.map((r, i, all) => (i === all.length - 1 ? { ...r, delivery: { ...r.delivery, state: "acked" as const } } : r)),
 }));
 
-test("a card stays changeable until the lane acks the answer, then the tick locks it once", async () => {
+test("a form stays open until the lane acks the answer, then the tick locks it once", async () => {
   const w = world();
   const d = await w.ask("ap-1731-1", 1731);
   const card = w.toodo.posts[0]!;
-  await w.route(w.say(1, "2. Replace", { message: card.id, key: `${d.id}:2` }));
+  await w.route(w.submit(card, 2));
   await w.tick();
   expect(w.toodo.closed).toEqual([]);
   ackNewest(w.dir, d.id);
@@ -597,7 +603,7 @@ test("a failed lock is logged and retried next round", async () => {
   expect(w.decision(decision.id)?.toodo?.actionsClosed).toBe(true);
 });
 
-test("a waiting card of a lane that closed is closed by the supervisor: its buttons lock and its thread stops waiting", async () => {
+test("the supervisor locks a closed lane's waiting form and its thread stops waiting", async () => {
   const w = world();
   const d = await w.ask("ap-1731-1", 1731, serializeDecisionText({ ...choices, blocking: false }));
   await w.tick();
@@ -612,9 +618,10 @@ test("a waiting card of a lane that closed is closed by the supervisor: its butt
   expect(w.toodo.awaiting.get(1)).toBe(false);
 });
 
-test("a lane question the lead settled before any owner answer locks with the lead's choice and answer", async () => {
+test("a stored legacy card the lead settled before any owner answer locks with the lead's choice and answer", async () => {
   const w = world({ decided: true });
   const d = await w.ask("ap-1731-1", 1731);
+  patchOne(w.dir, d.id, (x) => ({ ...x, form: undefined }));
   await closeOwnerDecision(w.ctx, d.id, { text: `  Go with the replacement. ${"x".repeat(5000)}  `, choice: 2 });
   await w.tick();
   await w.tick();
@@ -624,9 +631,10 @@ test("a lane question the lead settled before any owner answer locks with the le
   expect(close.decided_note).toBe(`Go with the replacement. ${"x".repeat(5000)}`.slice(0, 4000));
 });
 
-test("a lead's lane answer without a choice records only its answer", async () => {
+test("a lead's lane answer without a choice records only its answer on a legacy card", async () => {
   const w = world({ decided: true });
   const d = await w.ask("ap-1731-1", 1731);
+  patchOne(w.dir, d.id, (x) => ({ ...x, form: undefined }));
   await closeOwnerDecision(w.ctx, d.id, { text: "Keep both for now." });
   await w.tick();
   expect(w.toodo.closes).toEqual([{ id: w.toodo.posts[0]!.id, decided_note: "Keep both for now." }]);
@@ -638,7 +646,7 @@ test("no decided values for an owner's answer, a cancel, a lead decision, or the
   const cancelled = await w.ask("ap-1732-1", 1732);
   const { decision: own } = await openOwnerDecision(w.ctx, { ...choices, source: "lead", task: 7 });
   const stale = await w.ask("ap-1733-1", 1733);
-  await w.route(w.say(1, "2. Replace", { message: w.toodo.posts[0]!.id, key: `${answered.id}:2` }));
+  await w.route(w.submit(w.toodo.posts[0]!, 2));
   await closeOwnerDecision(w.ctx, answered.id, { text: "Go with the replacement.", choice: 2 });
   await closeOwnerDecision(w.ctx, cancelled.id, { text: "Not needed.", cancel: true });
   await closeOwnerDecision(w.ctx, own.id, { text: "Go with the replacement.", choice: 2 });
@@ -666,7 +674,7 @@ test("only a lane's own question card says the lead looks at it first, just befo
   const paragraphs = lane!.body.split("\n\n");
   const at = paragraphs.indexOf(LEAD_FIRST_LINE);
   expect(at).toBeGreaterThan(0);
-  expect(paragraphs[at + 1]).toStartWith("버튼을 누르거나");
+  expect(paragraphs[at + 1]).toStartWith("폼을 열어 제출하거나");
   expect(lead!.body).not.toContain("리드 판단:");
 });
 

@@ -507,7 +507,7 @@ const laneReportsPass = (p: LaneReportParts): (() => Promise<void>) => {
       resolved: (id) => p.supervisor.resolved(id),
       snapshot: (open) => p.activities.snapshot(open),
     }, async () => {
-      // A bundled form needs reply_in_chat's `form` and `effect_key`; an older server gets one card per question.
+      // Bundle only where a retried batch can use an effect key.
       const can = await toodoChat(deps.tunables.toodoWriter).capabilities();
       return can.form && can.effectKey;
     });

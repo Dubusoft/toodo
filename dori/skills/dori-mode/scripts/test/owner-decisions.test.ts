@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { decisionMain } from "../src/decision-cli.ts";
-import { recordOwnerAnswer, routeDecisionClick, routeFormSubmission } from "../src/decision-inbound.ts";
+import { recordOwnerAnswer, routeFormSubmission } from "../src/decision-inbound.ts";
 import { type OwnerDecision, readDecisions, updateDecisions } from "../src/decision-store.ts";
 import {
   answeredLine,
@@ -178,7 +178,9 @@ test("a question with a doc travels as DECISION v2 and shows its source on the c
   const [sourced, plain] = fake.posts.map((p) => p.body.split("\n\n"));
   expect(sourced?.slice(1, 3)).toEqual(["질문: Which path should we take?", "출처: plan.md §9 D3"]);
   expect(readDecisions(dir).decisions[0]).toMatchObject({ doc: "plan.md §9 D3" });
-  expect(plain?.slice(1, 3)).toEqual(["질문: Which name?", "1. Use the existing API ← 추천\n2. Build a replacement"]);
+  expect(plain?.[1]).toBe("질문: Which name?");
+  expect(plain?.join("\n")).not.toContain("1. Use the existing API");
+  expect(readDecisions(dir).decisions[1]?.form?.items).toMatchObject([{ options: choices.options, recommend: 1 }]);
   expect(readDecisions(dir).decisions[1]?.doc).toBeUndefined();
 });
 
@@ -395,7 +397,7 @@ test("a task request card names the Reports & decisions area for a plain, file, 
   }
 });
 
-test("a click on a decision the lane already acked says where else to answer: the task's area or this chat", async () => {
+test("a submission after lane ack says where else to answer: the task's area or this chat", async () => {
   const dir = stateDir();
   const fake = fakeChat();
   const ctx = context(dir, fake.chat);
@@ -406,10 +408,11 @@ test("a click on a decision the lane already acked says where else to answer: th
   const routing = { stateDir: dir, store: () => { throw new Error("not a lane"); }, lanes: async () => [],
     now: ctx.now, emit: async () => {}, log: () => {} };
   const [bound, loose] = readDecisions(dir).decisions;
-  const click = (d: OwnerDecision | undefined) =>
-    routeDecisionClick(routing, { decision: d?.id ?? "", choice: 2, channel: d?.toodo?.place ?? "", interaction: "toodo-1" });
-  expect(await click(bound)).toBe("레인이 이미 d1의 1번을 받았습니다. 다른 답은 #77 보고·결정에 적어 주세요.");
-  expect(await click(loose)).toBe("레인이 이미 d2의 1번을 받았습니다. 다른 답은 이 대화에 적어 주세요.");
+  const submit = (d: OwnerDecision | undefined) =>
+    routeFormSubmission(routing, d?.toodo?.place ?? "", { id: "990", content: "Replace", attachments: [] },
+      { messageId: d?.toodo?.message ?? 0, answers: [{ item: "D1", choice: 2 }] });
+  expect(await submit(bound)).toEqual({ side: "direct", notice: "레인이 이미 d1의 답변을 받았습니다. 다른 답은 #77 보고·결정에 적어 주세요." });
+  expect(await submit(loose)).toEqual({ side: "direct", notice: "레인이 이미 d2의 답변을 받았습니다. 다른 답은 이 대화에 적어 주세요." });
 });
 
 test("a lead decision opened with relayTo keeps it: its answer tells the lead the close types --text into the lane, and the owner sees no lane text", async () => {
@@ -473,23 +476,24 @@ test("a cancelled close, a request close, and a decision without a task record n
   expect(notes.notes).toEqual([]);
 });
 
-test("a lane question's note names its lane and who answered it: the lead, the owner's button, or the owner's reply", async () => {
+test("a lane question's note names its lane and who answered it: the lead, the owner's form, or the owner's reply", async () => {
   const dir = stateDir();
   const notes = fakeNotes();
   const ctx = { ...context(dir), taskNotes: notes.writer };
   const ask = (row: string) => openLaneDecision(ctx, { key: "ap-77-1", task: 77, thread: "none" }, { id: row, text: serializeDecisionText(choices) });
   await ask("row-1");
   await closeOwnerDecision(ctx, "d1", { text: "The existing code already uses it.", choice: 1 });
-  await ask("row-2");
-  updateDecisions(dir, (f) => ({ file: { ...f, decisions: f.decisions.map((d) => d.id === "d2"
-    ? { ...d, state: "answered" as const, answers: [{ channel: "toodo:thread/42", message: "click:toodo-5", at: 1, choice: 2 }] } : d) }, result: undefined }));
+  const second = await ask("row-2");
+  await routeFormSubmission({ stateDir: dir, store: () => { throw new Error("not delegated"); }, lanes: async () => [],
+    now: ctx.now, emit: async () => {}, log: () => {} }, "toodo:thread/42", { id: "60", content: "Replace", attachments: [] },
+    { messageId: second?.decision.toodo?.message ?? 0, answers: [{ item: "D1", choice: 2 }] });
   await closeOwnerDecision(ctx, "d2", { text: "Go", choice: 2 });
   await ask("row-3");
   recordOwnerAnswer(dir, "toodo:thread/42", "61", 1_800_000_000_100);
   await closeOwnerDecision(ctx, "d3", { text: "Go", choice: 1 });
   expect(notes.notes.map((n) => [n.task, n.note.split(":", 1)[0]])).toEqual([
     [77, "Lane ap-77-1 question d1 (answered by the lead)"],
-    [77, "Lane ap-77-1 question d2 (answered by the owner via button)"],
+    [77, "Lane ap-77-1 question d2 (answered by the owner via form)"],
     [77, "Lane ap-77-1 question d3 (answered by the owner via reply)"],
   ]);
   expect(notes.notes[0]?.note).toBe("Lane ap-77-1 question d1 (answered by the lead): Which path should we take?\n\nOptions:\n1. Use the existing API\n2. Build a replacement\n\nChosen: 1. Use the existing API\n\nThe existing code already uses it.");
@@ -502,7 +506,7 @@ test("a lane question opens as urgent lane-question with the lead's close comman
   const line = openedLine(lane);
   expect(line).toStartWith("OWNER_DECISION_OPENED d1 lane-question ap-77-1 blocking ");
   expect(line).toContain("dori decision close d1 --choice N --text - <<'EOF'");
-  expect(line).toContain("it closes the card and types the text into lane ap-77-1");
+  expect(line).toContain("it closes the form and types the text into lane ap-77-1");
   expect(eventClass(line)).toBe("lead-urgent");
   const lead = (await open(ctx, { lane: "ap-77-1" })).decision;
   expect(openedLine(lead)).toStartWith("OWNER_DECISION_OPENED d2 lane ap-77-1 ");

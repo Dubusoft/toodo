@@ -23,12 +23,8 @@ export const DECISION_RELAY_RETRY_MS = 60_000;
 
 export type OwnerDecisionState = "posting" | "open" | "answered" | "closed";
 
-/**
- * An owner answer the lead holds: a message in the decision's thread or channel, or an answer-button click the lane could
- * not take directly (`message` `click:<interaction id>`, `choice` the button's option). `text` is an answer in the
- * owner's own words (`d<ID>: <text>`, decision-inbound.ts parseAnswerForm), at most DECISION_TEXT_MAX characters.
- */
-export type DecisionAnswerValue = { readonly choice?: number; readonly form?: readonly FormAnswer[]; readonly text?: string };
+/** A reply or a form answer. `submitted` distinguishes a normalized single submission from a typed reply for receipts. */
+export type DecisionAnswerValue = { readonly choice?: number; readonly form?: readonly FormAnswer[]; readonly text?: string; readonly submitted?: true };
 export const hasAnswer = (answer: DecisionAnswerValue | undefined): boolean =>
   answer?.choice !== undefined || answer?.form !== undefined || !!answer?.text;
 
@@ -36,9 +32,6 @@ export const hasAnswer = (answer: DecisionAnswerValue | undefined): boolean =>
 export const DECISION_TEXT_MAX = 2000;
 
 export type OwnerAnswer = DecisionAnswerValue & { readonly channel: string; readonly message: string; readonly at: number };
-
-/** The owner "message" of an answer-button click (decision-inbound.ts routeDecisionClick): one per choice message. */
-export const clickMessageId = (interaction: string): string => `click:${interaction}`;
 
 export type OwnerDecision = DecisionChoices & {
   readonly form?: QuestionForm;
