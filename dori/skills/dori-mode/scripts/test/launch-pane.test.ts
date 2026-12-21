@@ -115,7 +115,7 @@ test("a first launch is a conversation lane only when its key, the server and it
     const start = starts().at(-1)!;
     expect(start, key).not.toHaveProperty("conversation");
     expect(start.briefText, key).not.toContain(LANE_SKILL_PATH);
-    expect(start.briefText, key).toContain("- Owner decisions go only through the dori report question command below");
+    expect(start.briefText, key).toContain("- Owner decisions go only through the dori report question or interview command below");
     expect(l.lane.conversation, key).toBeUndefined();
   };
   await legacy("other-lane", {});
@@ -132,7 +132,7 @@ test("a runner that loses the feature before dispatch launches a first lane lega
   const r = await launchLane({ ...d, ops: { ...d.ops, laneAnswerSupported: async () => answers.shift() ?? false } }, input({ cwd: wt }));
   expect(starts()[0]).not.toHaveProperty("conversation");
   expect(starts()[0]?.briefText).not.toContain(LANE_SKILL_PATH);
-  expect(starts()[0]?.briefText).toContain("- Owner decisions go only through the dori report question command below");
+  expect(starts()[0]?.briefText).toContain("- Owner decisions go only through the dori report question or interview command below");
   expect(r.lane.conversation).toBeUndefined();
   expect((await d.registry.read("pane-lane"))?.conversation).toBeUndefined();
 });
@@ -394,7 +394,7 @@ test("footer puts the shared done rules first and every lane value after '### Th
     expect(rules, name).toMatch(/uncommitted or unpushed/);
     expect(rules, name).toMatch(/no owner quotes, chat ids, usage or cost numbers/);
     expect(rules, name).toMatch(/decision logs or chat records/);
-    expect(rules, name).toMatch(/Owner decisions go only through the dori report question command/);
+    expect(rules, name).toMatch(/Owner decisions go only through the dori report question or interview command/);
     expect(rules, name).toMatch(/on-screen prompts/);
     expect(rules, name).toContain(`When the deliverable is a review or gate review, run it through the omo gate reviewer subagent via the review-work skill`);
     expect(rules, name).toContain(`do not review by yourself instead: send \`${laneCli(lane)} report <key> blocked`);
