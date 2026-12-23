@@ -15,16 +15,22 @@ export type FormAnswer = { readonly item: string } & (
   | { readonly text: string; readonly choice?: never }
 );
 
+/**
+ * The longest question, option or option description a form item carries: toodo-server's chat form limits
+ * (server/src/commands/chat-types.ts), which equal its 8000-character message limit.
+ */
+export const FORM_TEXT_MAX = 8000;
+
 const bounded = (value: unknown, max: number): value is string =>
   typeof value === "string" && !!value.trim() && Array.from(value).length <= max;
 const itemId = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_-]{1,16}$/.test(value);
 const isItem = (value: unknown): value is ChatFormItem =>
-  isRecord(value) && itemId(value.id) && bounded(value.question, 300) && typeof value.allowText === "boolean"
+  isRecord(value) && itemId(value.id) && bounded(value.question, FORM_TEXT_MAX) && typeof value.allowText === "boolean"
   && Array.isArray(value.options) && value.options.length >= 1 && value.options.length <= 9
-  && value.options.every((o) => bounded(o, 200))
+  && value.options.every((o) => bounded(o, FORM_TEXT_MAX))
   && (value.optionDescriptions === undefined || (Array.isArray(value.optionDescriptions)
     && value.optionDescriptions.length === value.options.length
-    && value.optionDescriptions.every((d) => d === null || bounded(d, 500))))
+    && value.optionDescriptions.every((d) => d === null || bounded(d, FORM_TEXT_MAX))))
   && (value.recommend === null || (typeof value.recommend === "number" && Number.isInteger(value.recommend)
     && value.recommend >= 1 && value.recommend <= value.options.length))
   && Array.isArray(value.details) && value.details.length <= 6

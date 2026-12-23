@@ -33,6 +33,12 @@ const tag = (d: Pick<OwnerDecision, "kind">): string => (d.kind === "request" ? 
 const WAIT_LINE_MAX = 500;
 
 /**
+ * The longest question a decision card's chat body quotes. The form carries the whole question (up to 8000 characters),
+ * and the server refuses a message body over 8000, so the body keeps only a preview of it.
+ */
+const CARD_QUESTION_MAX = 1000;
+
+/**
  * What `d`'s thread waits on, as toodo-server keeps it (update_thread `question`, one line of whitespace collapsed),
  * so the app's Needs attention names the question whatever is posted after the card: `[결정 d1] <question>`.
  */
@@ -68,7 +74,7 @@ const toodoCardText = (d: OwnerDecision, home: string, title?: string): string =
   ].join("\n\n"), home);
   return scrubForThread([
     head,
-    `질문: ${d.question}`,
+    `질문: ${cut(d.question, CARD_QUESTION_MAX)}`,
     ...(d.doc ? [`출처: ${d.doc}`] : []),
     d.blocking
       ? `기다리는 동안 멈춘 것: ${d.waiting}`
