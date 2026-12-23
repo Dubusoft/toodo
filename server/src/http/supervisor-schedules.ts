@@ -11,12 +11,10 @@ import {
   type ScheduleTiming,
 } from "../../../src/lib/supervisor-schedules.ts";
 import { json } from "../surface/auth.ts";
+import { REQUEST_LIMIT } from "./machines.ts";
 
 /** Hands a request to the supervisor and resolves with its answer; rejects when it cannot. */
 export type ScheduleBridge = (request: ScheduleRequest) => Promise<ScheduleReply>;
-
-/** The largest request body, in bytes: a job's fields are short. */
-export const REQUEST_LIMIT = 16 * 1024;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);

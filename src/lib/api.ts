@@ -5,6 +5,10 @@
 // types, so `npm run typecheck` fails when the two drift apart. It imports nothing: the web
 // app passes in how it invokes commands and listens to events (`bindings.ts`).
 
+/** The shortest server password accepted, in characters; length rather than character classes keeps it out of reach
+ * because it is guessed online only behind the attempt limits. */
+export const MIN_PASSWORD_LENGTH = 12;
+
 /** Runs a command on the server and resolves with its reply, or rejects with its error. */
 export type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 
