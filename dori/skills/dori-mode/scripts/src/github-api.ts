@@ -62,15 +62,30 @@ const repoUrl = (repo: string, path: string): URL | undefined => {
   return pathname === root || pathname.startsWith(`${root}/`) || /^\/repositories\/\d+(\/|$)/.test(pathname) ? url : undefined;
 };
 
-/** GitHub's refusal as one line: its `message` (at most 160 characters) and the HTTP status. */
+/**
+ * GitHub's refusal as one line: its `message` and the details of its `errors` array (a string item as is, an object
+ * item by its `message`, else its `code` and `field`), together at most 160 characters, and the HTTP status.
+ */
 const refusal = (text: string, status: number): string => {
   let message: string | undefined;
+  let details: string[] = [];
   try {
-    message = str(obj(JSON.parse(text))?.message);
+    const body = obj(JSON.parse(text));
+    message = str(body?.message);
+    details = (Array.isArray(body?.errors) ? body.errors as unknown[] : []).map((item) => {
+      const e = obj(item);
+      if (!e) return str(item) ?? "";
+      const note = str(e.message);
+      if (note) return note;
+      const code = str(e.code);
+      const field = str(e.field);
+      return code && field ? `${code} (${field})` : code ?? field ?? "";
+    }).filter((detail) => detail.trim() !== "");
   } catch {
     message = undefined;
   }
-  const line = oneLine(message ?? "", 160);
+  const head = message ?? "";
+  const line = oneLine(details.length ? `${head}${head ? ": " : ""}${details.join("; ")}` : head, 160);
   return line ? `${line} (HTTP ${status})` : `github answered HTTP ${status}`;
 };
 
