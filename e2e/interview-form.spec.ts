@@ -1,7 +1,9 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
+import type { LaneConversationReply } from "../src/lib/lane-conversation";
+import { SUPERVISOR_STATUS_EVENT, type SupervisorStatusSnapshot } from "../src/lib/supervisor-status";
 import type { ScratchServer } from "./server";
 
 /**
@@ -54,7 +56,7 @@ const form = {
   ],
 };
 
-type Message = { id: number; formOf?: { messageId: number; answers: unknown[] } | null };
+type Message = { id: number; formOf?: { messageId: number; answers: unknown[]; note: string | null } | null };
 type FormMessage = { id: number; form: { draft: { item: string; choice: number | null; text: string | null }[] } };
 
 /** A task with a thread, and the agent's message in it carrying the form. */
@@ -73,27 +75,65 @@ async function askForm(server: ScratchServer) {
     body: `[Interview] ${title} - 3 decisions`,
     form,
   });
-  return { task, thread, asked };
+  return { task, asked };
 }
 
 /**
- * Shows the app as on a host with Dori set up, where the chat is offered (the scratch server has no Dori config),
- * and opens the chat on `thread` after a reload.
+ * Shows the app as on a host with Dori set up, where the chat and the Agents page are offered: the scratch server
+ * runs without the host, so it has no Dori config to answer with.
  */
-async function openThread(app: Page, thread: { id: number; channelId: number }) {
+async function withDori(app: Page) {
   await app.route("**/api/dori/config", (route) =>
     route.fulfill({ json: { path: "/home/a/.dori/config.json", present: true, error: null, entries: [] } }),
   );
-  await app.evaluate(
-    (place) => localStorage.setItem("toodo-chat-place", JSON.stringify(place)),
-    { channel: thread.channelId, thread: thread.id },
-  );
-  await app.reload();
-  await app.getByRole("button", { name: /^Open chat/ }).click();
+}
+
+/**
+ * Opens task `taskId`'s details from a link and its work with Open work: for a task without a lane, its thread in the
+ * chat, the one place the chat shows a task's thread.
+ */
+async function openWork(app: Page, server: ScratchServer, taskId: number) {
+  await app.goto(`${server.url}/?task=${taskId}`);
+  await app.getByRole("complementary", { name: "Task details" }).getByRole("button", { name: "Open work" }).click();
   const chat = app.getByRole("dialog", { name: "Chat" });
-  await expect(chat).toBeVisible();
+  await expect(chat.getByRole("heading", { name: new RegExp(`^#${taskId} `) })).toBeVisible();
   await settle(app);
   return chat;
+}
+
+/**
+ * Gives task `taskId` an open, working lane `laneKey` as the Dori status would, with an empty conversation: the
+ * scratch server runs no supervisor, so the status stream sends this one snapshot (the app follows it again when it
+ * ends) and the lane's runner, which reads the conversation, is answered for.
+ */
+async function withLane(app: Page, taskId: number, laneKey: string) {
+  const snapshot: SupervisorStatusSnapshot = {
+    at: Date.now(),
+    status: [],
+    quota: null,
+    lanes: [
+      {
+        key: laneKey,
+        status: "working",
+        task: taskId,
+        machine: "local",
+        model: null,
+        ageMin: 5,
+        progress: null,
+        screen: null,
+      },
+    ],
+  };
+  await app.route(/\/api\/supervisor\/status(\?|$)/, (route) =>
+    route.fulfill({
+      headers: { "content-type": "text/event-stream" },
+      body: `event: ${SUPERVISOR_STATUS_EVENT}\ndata: ${JSON.stringify(snapshot)}\n\n`,
+    }),
+  );
+  const conversation: LaneConversationReply = { ok: true, conversation: { entries: [], more: false, state: "idle" } };
+  await app.route(new RegExp(`/api/supervisor/lanes/${laneKey}/conversation(\\?|$)`), (route) =>
+    route.fulfill({ json: conversation }),
+  );
 }
 
 /** Waits until no animation runs, so what is measured or captured is at rest. */
@@ -101,44 +141,50 @@ async function settle(app: Page) {
   await expect.poll(() => app.locator("body").evaluate((body) => body.ownerDocument.getAnimations().length)).toBe(0);
 }
 
-function formDialog(app: Page) {
-  return app.getByRole("dialog", { name: title });
+/**
+ * The card of the agent's message that carries the form, in `scope` (the chat or a lane's conversation), which shows
+ * the form inline: its tabs, the item or review the tab shows, and the buttons under it.
+ */
+function formCard(scope: Locator) {
+  return scope.getByRole("article").filter({ has: scope.page().getByRole("tablist", { name: "Questions" }) });
 }
 
-test("answers an interview form in one dialog, keeps its draft, and submits every answer", async ({ app, server }) => {
+/** The answers the server took from the form's submission, as the agent reads them. */
+async function submittedAnswers(server: ScratchServer) {
+  const taken = await server.mcp<Message[] | { messages: Message[] }>("take_pending");
+  const pending = Array.isArray(taken) ? taken : taken.messages;
+  return pending.flatMap((message) => (message.formOf ? [message.formOf] : []));
+}
+
+test("answers an interview form in one card, keeps its draft, and submits every answer", async ({ app, server }) => {
   await app.setViewportSize({ width: 1280, height: 800 });
-  const { thread, asked } = await askForm(server);
-  const chat = await openThread(app, thread);
+  await withDori(app);
+  const { task, asked } = await askForm(server);
+  const chat = await openWork(app, server, task.id);
 
-  // One entry card for the whole form, no card per item.
+  // One card for the whole form, no card per item.
   await expect(chat.getByText("0 of 3 answered", { exact: true })).toHaveCount(1);
-  await expect(chat.getByRole("button", { name: "Open", exact: true })).toHaveCount(1);
-  await expect(chat.getByText(form.items[0].question)).toHaveCount(0);
-  await expect(chat.getByRole("button", { name: form.items[0].options[0] })).toHaveCount(0);
-
-  await chat.getByRole("button", { name: "Open", exact: true }).click();
-  const dialog = formDialog(app);
-  await expect(dialog).toBeVisible();
-  const tabs = dialog.getByRole("tab");
+  await expect(chat.getByRole("tablist", { name: "Questions" })).toHaveCount(1);
+  const card = formCard(chat);
+  await expect(card).toHaveCount(1);
+  const tabs = card.getByRole("tab");
   await expect(tabs).toHaveCount(4);
   for (const [index, name] of ["Q1", "Q2", "Q3", "Review"].entries()) {
     await expect(tabs.nth(index)).toContainText(name);
   }
   // It opens on the first item not yet answered.
-  await expect(dialog.getByRole("tab", { name: /^Q1/ })).toHaveAttribute("aria-selected", "true");
-  await expect(dialog.getByRole("heading", { name: form.items[0].question })).toBeVisible();
-  for (const detail of form.items[0].details) await expect(dialog.getByText(detail.label, { exact: true })).toBeVisible();
-  await expect(dialog.getByText("Recommended", { exact: true })).toHaveCount(1);
+  await expect(card.getByRole("tab", { name: /^Q1/ })).toHaveAttribute("aria-selected", "true");
+  await expect(card.getByRole("heading", { name: form.items[0].question })).toBeVisible();
+  for (const detail of form.items[0].details) await expect(card.getByText(detail.label, { exact: true })).toBeVisible();
+  await expect(card.getByText("Recommended", { exact: true })).toHaveCount(1);
 
   // Q1: an option that is not the recommended one; Q2: a text of the owner's own.
-  await dialog.getByRole("radio", { name: /Postgres on the shared host/ }).check();
-  await dialog.getByRole("tab", { name: /^Q2/ }).click();
-  await dialog.getByRole("textbox", { name: "Write your own" }).fill("Every six hours");
-  await expect(dialog.getByRole("radio", { checked: true })).toHaveCount(0);
-  await dialog.getByRole("button", { name: "Close" }).click();
-  await expect(dialog).toBeHidden();
+  await card.getByRole("radio", { name: /Postgres on the shared host/ }).check();
+  await card.getByRole("tab", { name: /^Q2/ }).click();
+  await card.getByRole("textbox", { name: "Write your own" }).fill("Every six hours");
+  await expect(card.getByRole("radio", { checked: true })).toHaveCount(0);
 
-  // Closing saves the draft on the server.
+  // Answers that rest are saved as the form's draft on the server.
   await expect
     .poll(async () => (await server.rpc<FormMessage>("get_chat_message", { id: asked.id })).form.draft, { timeout: 10_000 })
     .toEqual([
@@ -146,11 +192,11 @@ test("answers an interview form in one dialog, keeps its draft, and submits ever
       { item: "D2", choice: null, text: "Every six hours" },
     ]);
 
-  // A reload reopens the form with the draft.
-  const again = await openThread(app, thread);
+  // A reload shows the form with the draft.
+  await app.reload();
+  const again = await openWork(app, server, task.id);
   await expect(again.getByText("2 of 3 answered", { exact: true })).toHaveCount(1);
-  await again.getByRole("button", { name: "Open", exact: true }).click();
-  const reopened = formDialog(app);
+  const reopened = formCard(again);
   // The first unanswered item opens first.
   await expect(reopened.getByRole("tab", { name: /^Q3/ })).toHaveAttribute("aria-selected", "true");
   await reopened.getByRole("tab", { name: /^Q1/ }).click();
@@ -165,22 +211,62 @@ test("answers an interview form in one dialog, keeps its draft, and submits ever
   await expect(submit).toBeDisabled();
   await reopened.getByRole("button", { name: "Rest as recommended" }).click();
   await expect(reopened.getByText("Every question is answered.")).toBeVisible();
+  await reopened.getByRole("textbox", { name: "Add a note" }).fill("  Keep the backups encrypted.  ");
   await submit.click();
-  await expect(reopened).toBeHidden();
+  // The review then says when the answers were submitted, and takes a change to correct them.
+  await expect(reopened.getByText(/^Submitted\b/)).toBeVisible();
+  await expect(reopened.getByRole("button", { name: "Submit changes", exact: true })).toBeDisabled();
 
-  const taken = await server.mcp<Message[] | { messages: Message[] }>("take_pending");
-  const pending = Array.isArray(taken) ? taken : taken.messages;
-  const submitted = pending.filter((message) => message.formOf);
-  expect(submitted).toHaveLength(1);
-  expect(submitted[0].formOf).toEqual({
-    messageId: asked.id,
-    answers: [
-      { item: "D1", choice: 2, text: null },
-      { item: "D2", choice: null, text: "Every six hours" },
-      { item: "D3", choice: 2, text: null },
-    ],
-  });
-  await expect(chat.getByText("Submitted", { exact: true })).toBeVisible();
+  expect(await submittedAnswers(server)).toEqual([
+    {
+      messageId: asked.id,
+      answers: [
+        { item: "D1", choice: 2, text: null },
+        { item: "D2", choice: null, text: "Every six hours" },
+        { item: "D3", choice: 2, text: null },
+      ],
+      note: "Keep the backups encrypted.",
+    },
+  ]);
+});
+
+test("answers an interview form in the conversation of its task's lane", async ({ app, server }) => {
+  await app.setViewportSize({ width: 1280, height: 800 });
+  await withDori(app);
+  const { task, asked } = await askForm(server);
+  const laneKey = `ap-${task.id}-1`;
+  await withLane(app, task.id, laneKey);
+
+  // A task with a lane opens its work on the Agents page's lane screen, whose conversation holds the thread's form.
+  await app.goto(`${server.url}/?task=${task.id}`);
+  await app.getByRole("complementary", { name: "Task details" }).getByRole("button", { name: "Open work" }).click();
+  const lane = app.getByRole("region", { name: `Lane ${laneKey}` });
+  await expect(lane.getByRole("radio", { name: "Conversation" })).toBeChecked();
+  const conversation = lane.getByRole("region", { name: `Conversation of ${laneKey}` });
+  await expect(app.getByRole("dialog", { name: "Chat" })).toHaveCount(0);
+  await expect(conversation.getByText("0 of 3 answered", { exact: true })).toHaveCount(1);
+
+  const card = formCard(conversation);
+  await expect(card.getByRole("tab", { name: /^Q1/ })).toHaveAttribute("aria-selected", "true");
+  await card.getByRole("radio", { name: /Postgres on the shared host/ }).check();
+  await card.getByRole("tab", { name: "Review" }).click();
+  await expect(card.getByText("2 not answered yet")).toBeVisible();
+  await card.getByRole("button", { name: "Rest as recommended" }).click();
+  await expect(card.getByText("Every question is answered.")).toBeVisible();
+  await card.getByRole("button", { name: "Submit", exact: true }).click();
+  await expect(card.getByText(/^Submitted\b/)).toBeVisible();
+
+  expect(await submittedAnswers(server)).toEqual([
+    {
+      messageId: asked.id,
+      answers: [
+        { item: "D1", choice: 2, text: null },
+        { item: "D2", choice: 1, text: null },
+        { item: "D3", choice: 2, text: null },
+      ],
+      note: null,
+    },
+  ]);
 });
 
 for (const { width, height } of [
@@ -196,23 +282,23 @@ for (const { width, height } of [
       await app.setViewportSize({ width, height });
       // The app follows the system's color scheme until a theme is chosen in Settings.
       await app.emulateMedia({ colorScheme: scheme });
-      const { thread } = await askForm(server);
-      const chat = await openThread(app, thread);
+      await withDori(app);
+      const { task } = await askForm(server);
+      const chat = await openWork(app, server, task.id);
       await expect(app.locator("html")).toHaveClass(scheme === "dark" ? /\bdark\b/ : /^(?!.*\bdark\b)/);
-      await expect(chat.getByText("0 of 3 answered", { exact: true })).toBeVisible();
+      const card = formCard(chat);
+      await expect(card.getByText("0 of 3 answered", { exact: true })).toBeVisible();
       await shot(1);
 
-      await chat.getByRole("button", { name: "Open", exact: true }).click();
-      const dialog = formDialog(app);
-      await expect(dialog.getByText("Recommended", { exact: true })).toBeVisible();
-      await dialog.getByRole("textbox", { name: "Write your own" }).scrollIntoViewIfNeeded();
-      await expect(dialog.getByRole("textbox", { name: "Write your own" })).toBeInViewport();
+      await expect(card.getByText("Recommended", { exact: true })).toBeVisible();
+      await card.getByRole("textbox", { name: "Write your own" }).scrollIntoViewIfNeeded();
+      await expect(card.getByRole("textbox", { name: "Write your own" })).toBeInViewport();
       await settle(app);
       await shot(2);
 
-      await dialog.getByRole("radio", { name: /Postgres on the shared host/ }).check();
-      await dialog.getByRole("tab", { name: "Review" }).click();
-      await expect(dialog.getByText("2 not answered yet")).toBeVisible();
+      await card.getByRole("radio", { name: /Postgres on the shared host/ }).check();
+      await card.getByRole("tab", { name: "Review" }).click();
+      await expect(card.getByText("2 not answered yet")).toBeVisible();
       await settle(app);
       await shot(3);
     });
