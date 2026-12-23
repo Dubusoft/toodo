@@ -682,18 +682,20 @@ function TodoList({ phases, current }: { phases: readonly LaneTodoPhase[]; curre
 }
 
 /**
- * The lane's to-do list, as its agent's omo `todo` tool last showed it among `entries` (`laneTodos`), pinned between
- * the conversation and its composer so that it shows however far the conversation scrolls, as the terminal pins its
- * todo panel. Its header counts the to-dos done, the dropped ones with them as omo counts them. Under it each to-do
- * shows with its status, under its phase's name when the list has more than one phase (`TodoList`): a list that fits
- * under its cap shows whole, and a longer one scrolls in a box of its own rather than taking the conversation's room,
- * showing only whole rows, from the row above the to-do under way (else the next one) as that to-do comes. On a phone
- * the header folds and unfolds the list, folded at first, and names that to-do while it is folded; from `md` up the
- * list always shows, without a toggle. Nothing shows while the list holds no to-do.
+ * The lane's to-do list, `phases`, as its agent's omo `todo` tool last showed it in the newest read of the conversation
+ * (`laneTodos`), pinned between the conversation and its composer so that it shows however far the conversation
+ * scrolls, as the terminal pins its todo panel. It follows the newest read, not the entries merged over the reads,
+ * where the copy of an earlier read that came under other ids (a file read) can come after the newer answer.
+ * `null` while no list is known. Its header counts the to-dos done, the dropped ones with them as omo counts them.
+ * Under it each to-do shows with its status, under its phase's name when the list has more than one phase
+ * (`TodoList`): a list that fits under its cap shows whole, and a longer one scrolls in a box of its own rather than
+ * taking the conversation's room, showing only whole rows, from the row above the to-do under way (else the next one)
+ * as that to-do comes. On a phone the header folds and unfolds the list, folded at first, and names that to-do while it
+ * is folded; from `md` up the list always shows, without a toggle. Nothing shows while the list holds no to-do.
  */
-function LaneTodos({ entries }: { entries: readonly LaneConversationEntry[] }) {
+function LaneTodos({ phases: list }: { phases: readonly LaneTodoPhase[] | null }) {
   const t = useMessages().details.lane.conversation;
-  const phases = useMemo(() => (laneTodos(entries) ?? []).filter((phase) => phase.tasks.length > 0), [entries]);
+  const phases = useMemo(() => (list ?? []).filter((phase) => phase.tasks.length > 0), [list]);
   const narrow = useNarrow();
   const [expanded, setExpanded] = useState(false);
   const listId = useId();
@@ -1441,7 +1443,8 @@ type OpenLane = {
  * place. A window that holds more than it shows but gives no such offset says over its entries why the earlier ones
  * cannot be loaded here, and on an open lane offers its terminal instead.
  * A runner that cannot read conversations, or a read that failed, says so in place of the entries, or under the
- * entries already shown. The lane's to-do list, as its agent last showed it, stays pinned under them (`LaneTodos`).
+ * entries already shown. The lane's to-do list, as its agent showed it in the newest read, stays pinned under them
+ * (`LaneTodos`).
  * With nothing in it, an open lane's conversation says what the lane does, as far as its status is known: that it
  * opens while its status is not known yet (`opening`), that it works (`working`), or else that it has no messages yet.
  * A text the owner sent shows as theirs after the entries until the lane's copy of it shows among the entries that were
@@ -1526,13 +1529,23 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
   type Shown = {
     from: ConversationWindow | null;
     entries: readonly LaneConversationEntry[];
+    // The to-do list the newest read that showed one gave, `null` while none did; left out of a `Shown` the query
+    // client kept before it was, where the list is read from `entries`.
+    todos?: readonly LaneTodoPhase[] | null;
     more: boolean;
     older: number | undefined;
     pages: number;
   };
   const [shown, setShown] = useState<Shown>(
     () =>
-      queryClient.getQueryData<Shown>(shownKey) ?? { from: null, entries: [], more: false, older: undefined, pages: 0 },
+      queryClient.getQueryData<Shown>(shownKey) ?? {
+        from: null,
+        entries: [],
+        todos: null,
+        more: false,
+        older: undefined,
+        pages: 0,
+      },
   );
   // `shownKey` follows `closed` and `laneKey`, which a mounted tab never changes.
   useEffect(() => {
@@ -1543,11 +1556,14 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
       ...shown,
       from: latest,
       entries: mergeEntries(shown.entries, latest.entries),
+      // The merged entries can hold an older list after a newer one (`LaneTodos`), so the list is the window's own.
+      todos: laneTodos(latest.entries) ?? shown.todos,
       // A newer window holds entries after those shown, never before them.
       ...(shown.from === null ? { more: latest.more, older: latest.older } : {}),
     });
   }
   const { entries } = shown;
+  const todos = shown.todos === undefined ? laneTodos(entries) : shown.todos;
   // Whether the session holds entries before those shown: as a window or page says, or by the offset of them it gives.
   const hasEarlier = shown.more || shown.older !== undefined;
   // The texts sent from here: kept by whoever keeps the draft, or here when no one does.
@@ -1695,14 +1711,19 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
       const page = reply.conversation;
       const element = scroller.current;
       if (element !== null) earlierFromEnd.current = element.scrollHeight - element.scrollTop;
-      setShown((current) => ({
-        ...current,
-        entries: mergeEntries(page.entries, current.entries),
-        more: page.more,
-        // An offset that leads no further back ends the paging, so that no page is read over and over.
-        older: page.older !== undefined && page.older < before ? page.older : undefined,
-        pages: current.pages + 1,
-      }));
+      setShown((current) => {
+        const entries = mergeEntries(page.entries, current.entries);
+        return {
+          ...current,
+          entries,
+          // A page can hold the first list the lane showed, when no window did.
+          todos: current.todos ?? laneTodos(entries),
+          more: page.more,
+          // An offset that leads no further back ends the paging, so that no page is read over and over.
+          older: page.older !== undefined && page.older < before ? page.older : undefined,
+          pages: current.pages + 1,
+        };
+      });
       // Older than any text sent from here, the page holds no copy of one (`isCopyOf`).
       const ids = page.entries.map((entry) => entry.id);
       sends.see(ids);
@@ -1913,7 +1934,7 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
           </div>
         )}
       </div>
-      <LaneTodos entries={entries} />
+      <LaneTodos phases={todos} />
       {listed && problem !== null && (
         <p
           role={alarming ? "alert" : "status"}
