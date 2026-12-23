@@ -34,7 +34,7 @@ The CLI is a thin layer over typed modules you can import in your own scripts:
 | `src/repos.ts` | `Repos(stateDir)`: synchronous `list`, `add`, `remove`, `replace`; atomic machine-local GitHub watched list |
 | `src/registry.ts`, `src/store.ts` | the lane registry and its store |
 | `src/launch.ts`, `src/done-flow.ts` | launching lanes and the done flow |
-| `src/lane-finish.ts` | `postOwnerLine`, which posts the supervisor's lead-status announcements |
+| `src/supervise-owner-tracking.ts` | `AnnouncementOutbox`: journals owner announcements before posting and retries failures |
 | `src/freshness.ts`, `src/host-guard.ts`, `src/dead-panes.ts` | the sweeps behind `freshness`, `guard` and `dead-panes` |
 | `src/remote-guard.ts` | the machine list, ssh and shell-kind helpers, machine guard state and events, and the guard agent cleanup on `update` |
 | `src/pause.ts` | `pause` and `resume` |
