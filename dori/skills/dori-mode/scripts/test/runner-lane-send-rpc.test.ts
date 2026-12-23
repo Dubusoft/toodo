@@ -7,6 +7,7 @@ import { RESUME_TEXT } from "../src/runner/lane-control.ts";
 import { laneSendRpc, RunnerLanes, type RunnerLanesDeps } from "../src/runner/lanes.ts";
 import { runnerEffects } from "../src/runner/main.ts";
 import { omoSendKey, sendMessageId } from "../src/runner/omo-send.ts";
+import type { OmoAnswer, OmoResponse } from "../src/runner/omo-watch.ts";
 import { fakeClock } from "./fakes.ts";
 import { hcAnswer, newHcWorld, sentTo } from "./runner-hc-world.ts";
 
@@ -204,6 +205,56 @@ test("the runner hands a lane.send's rpcOnly to its lanes", async () => {
     await effects!["lane.send"]!({ type: "lane.send", body: { cmdId: "c", key: "lane-a", text: "hi", verify: true, ...(rpcOnly ? { rpcOnly } : {}) } } as never);
   }
   expect(seen).toEqual([true, undefined]);
+});
+
+const WHERE = { question: "Where?", options: ["East", "West"], truncated: false };
+const ANSWER = { questions: ["Where?"], answers: { q1: { selected: ["West"] } } };
+
+/** A lane whose open question call `call-1` asks `questions`, with omo's answer to `respond` scripted. */
+const asking = async (questions: readonly (typeof WHERE)[], response: OmoResponse) => {
+  const responses: { session: string; call: string; answer: OmoAnswer }[] = [];
+  const logs: string[] = [];
+  const t = await setup(() => ({ code: 0, out: OK, err: "" }), {
+    respond: async (session, call, answer) => { responses.push({ session, call, answer }); return response; },
+    log: (line) => { logs.push(line); },
+  });
+  const record = t.lanes.records()["lane-a"];
+  if (!record) throw new Error("missing lane");
+  t.lanes.sampleQuestions("lane-a", { id: SESSION, record, calls: new Map([["call-1", questions]]) });
+  return { ...t, responses, logs };
+};
+
+test("an answer to the lane's open question call closes it in omo, with the text as the comment, and steers nothing", async () => {
+  const t = await asking([WHERE], { ok: true });
+  const sent = await t.lanes.send("lane-a", "[dori] Owner answered d1", true, { answer: ANSWER, messageId: "op:m1" });
+  expect(sent).toEqual({ detail: "answered in omo", result: { delivery: "delivered" } });
+  expect(t.responses).toEqual([{ session: SESSION, call: "call-1", answer: { answers: ANSWER.answers, comment: "[dori] Owner answered d1" } }]);
+  expect(t.omoCalls).toHaveLength(0);
+  expect(t.logs).toEqual(["LANE_QUESTION_ANSWERED lane-a call-1: closed in omo"]);
+});
+
+test("an answer omo refuses, or one no open call asks, is steered as before", async () => {
+  const refused = await asking([WHERE], { ok: false, reason: "unknown_request" });
+  expect(await refused.lanes.send("lane-a", "answer", true, { answer: ANSWER })).toEqual({ detail: "sent rpc steered", result: { delivery: "delivered" } });
+  expect([refused.responses.length, refused.omoCalls.length]).toEqual([1, 1]);
+  expect(refused.logs).toEqual(["LANE_QUESTION_ANSWER_STEERED lane-a call-1: omo answer failed (unknown_request)"]);
+  // Another question, or the same one in a call that asks more, is not the call the decision answers.
+  for (const questions of [[{ ...WHERE, question: "Where now?" }], [WHERE, { ...WHERE, question: "When?" }]]) {
+    const other = await asking(questions, { ok: true });
+    expect((await other.lanes.send("lane-a", "answer", true, { answer: ANSWER })).detail).toBe("sent rpc steered");
+    expect([other.responses.length, other.omoCalls.length]).toEqual([0, 1]);
+    expect(other.logs).toEqual(["LANE_QUESTION_ANSWER_STEERED lane-a -: no open question call matches"]);
+  }
+});
+
+test("the runner hands a lane.send's answer to its lanes as labels per question id", async () => {
+  const seen: unknown[] = [];
+  const lanes = { send: async (_k: string, _t: string, _v: boolean, opts: { answer?: unknown }) => { seen.push(opts.answer); return { detail: "", result: { delivery: "delivered" } }; } };
+  const effects = runnerEffects({ lanes: lanes as unknown as RunnerLanes, guard: { killLanes: async () => [] }, run: async () => ({ code: 0, out: "", err: "" }) });
+  const answer = { questions: ["Where?", "When?"], answers: [{ id: "q1", selected: ["West"] }, { id: "q2", selected: ["Now"] }] };
+  await effects!["lane.send"]!({ type: "lane.send", body: { cmdId: "c", key: "lane-a", text: "hi", verify: true, answer } } as never);
+  await effects!["lane.send"]!({ type: "lane.send", body: { cmdId: "c", key: "lane-a", text: "hi", verify: true } } as never);
+  expect(seen).toEqual([{ questions: ["Where?", "When?"], answers: { q1: { selected: ["West"] }, q2: { selected: ["Now"] } } }, undefined]);
 });
 
 test("every attempt of one lane message carries the same idempotency key", async () => {

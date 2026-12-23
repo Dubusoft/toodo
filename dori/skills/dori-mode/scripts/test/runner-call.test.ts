@@ -16,7 +16,7 @@ const fakeTimers = () => {
 const setup = (over: {
   connected?: boolean; proto?: number; lowRefusal?: Error; attemptFailure?: Error; conversation?: boolean; stream?: boolean; toolStatus?: boolean; toolTitle?: boolean;
   toolProgress?: boolean; entryTime?: boolean; thinkingTime?: boolean; sessionStatus?: boolean; liveThought?: boolean;
-  older?: boolean; promptAnswer?: boolean;
+  older?: boolean; promptAnswer?: boolean; questionResponse?: boolean;
 } = {}) => {
   const sent: { label: string; type: string; body: Record<string, unknown> }[] = [];
   const controls: { label: string; type: string; body: Record<string, unknown> }[] = [];
@@ -40,6 +40,7 @@ const setup = (over: {
       laneConversationLiveThoughtSupported: () => over.liveThought ?? false,
       laneConversationOlderSupported: () => over.older ?? false,
       lanePromptAnswerSupported: () => over.promptAnswer ?? false,
+      laneQuestionResponseSupported: () => over.questionResponse ?? false,
     },
     proto: () => "proto" in over ? over.proto : MIN_PROTO,
     now: () => 1000,
@@ -333,6 +334,16 @@ test("an rpc-only lane.send is refused as outdated before a send or timer for a 
   const current = setup({ proto: NUDGE_RPC_PROTO });
   void current.calls.call("box", "lane.send", { key: "a", text: "n", verify: true, rpcOnly: true });
   expect(current.sent.map((c) => c.body.rpcOnly)).toEqual([true]);
+});
+
+test("a lane.send's answer reaches only a runner that announced lane-question-response-v1; any other gets the text alone", async () => {
+  const answer = { questions: ["Where?"], answers: [{ id: "q1", selected: ["West"] }] };
+  const old = setup();
+  void old.calls.call("box", "lane.send", { key: "a", text: "n", verify: true, answer });
+  expect(old.sent.map((c) => c.body)).toEqual([{ key: "a", text: "n", verify: true, cmdId: expect.any(String) }]);
+  const current = setup({ questionResponse: true });
+  void current.calls.call("box", "lane.send", { key: "a", text: "n", verify: true, answer });
+  expect(current.sent.map((c) => c.body.answer)).toEqual([answer]);
 });
 
 test("an unknown proto still sends commands and ordinary queries", async () => {

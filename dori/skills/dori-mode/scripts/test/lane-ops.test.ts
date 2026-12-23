@@ -558,6 +558,15 @@ describe("laneOps failures", () => {
     expect(why).toBe("RUNNER_OUTDATED runner=local outdated: no admitted connection");
   });
 
+  test("a send with a question answer carries it as labels per question id, the text alone as its comment", async () => {
+    const call = recording({ calls: { "lane.send": verified({ delivery: "delivered" }) } });
+    const answer = { questions: ["Where?", "When?"], answers: { q1: { selected: ["West"] } } };
+    expect(await laneOps(call, clock()).send(local, "n", { answer })).toBe("delivered");
+    expect(call.seen.map((s) => s.body)).toEqual([
+      { key: "demo", text: "n", verify: true, answer: { questions: ["Where?", "When?"], answers: [{ id: "q1", selected: ["West"] }] } },
+    ]);
+  });
+
   test("send: a failed result is failed, an ambiguous one unconfirmed, a refusal failed", async () => {
     const one = async (answer: () => CallResult<unknown>) => laneOps(recording({ calls: { "lane.send": answer } }), clock()).send(local, "x");
     expect(await one(failed("RUNNER_LANE_PANE_MISSING"))).toBe("failed");

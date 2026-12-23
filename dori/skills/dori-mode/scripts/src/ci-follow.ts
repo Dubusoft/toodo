@@ -16,7 +16,7 @@ import {
 import {
   FINAL_STATES, type Observed, type Operation, operationId, type OperationSpec, type OperationStore, openOperations, perform, plan, type ReadBack, reconcile, settleOperation,
 } from "./operations.ts";
-import { decisionDeliveryRefusal } from "./decision-delivery.ts";
+import { decisionDeliveryRefusal, decisionQuestionAnswer } from "./decision-delivery.ts";
 import { OwnerQuestions, questionServer, steeringQuestionId } from "./owner-questions.ts";
 import { agentRefusal } from "./pane-state.ts";
 import type { Pane } from "./panes.ts";
@@ -298,9 +298,11 @@ const deliver = async (
     // The runner answers a repeated cmdId with its first result, so each attempt has its own id (done-flow.ts act):
     // a retry after a definitive failure reaches the effect again, while a replay of one attempt keeps its id.
     const id = operationId(spec);
+    // An answer to the lane's own question tool closes its open call in omo; the text is steered only as a fallback.
+    const answer = decisionQuestionAnswer(deps.config.stateDir, messages, message);
     const delivery = await deps.ops.send(lane, message.text, {
       mode: "verified", inputCheck: true, cmdId: `op:${id}:${ops.get(id)?.attempts ?? 0}`, onFailed: (detail) => { refused = detail; },
-      ...(message.refuseWhileAsking ? { refuseWhileAsking: true } : {}),
+      ...(message.refuseWhileAsking ? { refuseWhileAsking: true } : {}), ...(answer ? { answer } : {}),
     });
     if (delivery === "failed") {
       typedHere = "not-done";

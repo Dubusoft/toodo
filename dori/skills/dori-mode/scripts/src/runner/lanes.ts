@@ -22,7 +22,7 @@ import { infoOf, sessionRuntime } from "../runtime/index.ts";
 import { omoSessionsDir } from "../config.ts";
 import { procTable, resolveSession, type Proc as PsProc } from "../session-id.ts";
 import { laneTree, reapLaneTree } from "./lane-reap.ts";
-import type { OmoQuestion, OmoWatch } from "./omo-watch.ts";
+import type { OmoAnswer, OmoQuestion, OmoResponse, OmoWatch } from "./omo-watch.ts";
 import {
   DECISION_OPTIONS_MIN, LANE_QUESTION_TOOL_DOC, serializeDecisionText, serializeQuestionsText, toolQuestionChoices, toolQuestionItems,
 } from "./decision-text.ts";
@@ -159,7 +159,19 @@ export type RunnerLanesDeps = {
   readonly sendRpc?: boolean;
   /** omo's sessions directory, where `send` finds a lane's session by its start time (default `omoSessionsDir()`). */
   readonly sessionsDir?: string;
+  /**
+   * Answers open question call `call` of omo session `session` (the OmoWatch the activity pass samples); without it a
+   * `send` with an answer steers the text.
+   */
+  readonly respond?: (session: string, call: string, answer: OmoAnswer) => Promise<OmoResponse>;
+  /** Where `send` logs how it delivered an answer (default `console.log`). */
+  readonly log?: (line: string) => void;
 };
+
+/**
+ * The owner's answer to a lane's question tool call that a `lane.send` carries: the call's questions and the labels.
+ */
+export type LaneQuestionAnswer = { readonly questions: readonly string[]; readonly answers: OmoAnswer["answers"] };
 
 /** Whether omo lane sends use thread RPC: on unless `DORI_LANE_SEND_RPC` is `off`. */
 export const laneSendRpc = (env: Readonly<Record<string, string | undefined>>): boolean => env.DORI_LANE_SEND_RPC !== "off";
@@ -905,11 +917,15 @@ export class RunnerLanes {
   /**
    * Omo lanes use thread RPC only: a missing session or failed RPC returns RUNNER_LANE_RPC_ONLY so queued
    * messages can retry with the same key. Only other agents or `sendRpc` off allow guarded or verified typing.
-   * `rpcOnly` forbids even those exceptions. `refuseWhileAsking` blocks both paths during a question.
+   * `rpcOnly` forbids even those exceptions. `refuseWhileAsking` blocks both paths during a question. An `answer` first
+   * closes the lane's open question call in omo (answerQuestion); only when that fails does the text go either path.
    */
   async send(
     key: string, text: string, verify: boolean,
-    opts: { readonly mode?: "verified" | "guarded"; readonly refuseWhileAsking?: boolean; readonly rpcOnly?: boolean; readonly messageId?: string } = {},
+    opts: {
+      readonly mode?: "verified" | "guarded"; readonly refuseWhileAsking?: boolean; readonly rpcOnly?: boolean; readonly messageId?: string;
+      readonly answer?: LaneQuestionAnswer;
+    } = {},
   ): Promise<Effect<"lane.send">> {
     const record = this.record(key);
     if (record.webManual) return { detail: "refused web-manual", result: { delivery: "failed", refusal: webManualRefusal(key, "typing") } };
@@ -917,6 +933,9 @@ export class RunnerLanes {
       detail: "refused asking", result: { delivery: "failed", refusal: `RUNNER_LANE_ASKING ${key} shows a question prompt; not typed` },
     });
     if (opts.refuseWhileAsking && (record.lastAsk || this.toolAsking(record))) return asking();
+    if (opts.answer && await this.answerQuestion(record, text, opts.answer)) {
+      return { detail: "answered in omo", result: { delivery: "delivered" } };
+    }
     await this.requirePane(record);
     if (opts.rpcOnly || this.requiresRpc(record)) {
       const sent = this.deps.sendRpc === false ? undefined : await this.sendRpc(record, text, opts.messageId, opts.refuseWhileAsking);
@@ -933,6 +952,28 @@ export class RunnerLanes {
       : await sendVerified(this.deps.run, this.deps.clock, record.pane, text, verify, (why) => { refusal = why; });
     if (delivery === "failed") throw new Error(`RUNNER_LANE_SEND_FAILED ${key}${refusal ? `: ${refusal}` : ""}`);
     return { detail: `sent ${delivery}`, result: { delivery } };
+  }
+
+  /**
+   * Closes the lane's open question call that asks exactly `answer.questions` (same texts, same order) in the session
+   * the activity pass last sampled for this launch, with the chosen labels and `text` as the comment. False, logged,
+   * when no call matches, there is no omo watch, or omo refused the answer or could not be reached: the caller steers.
+   */
+  private async answerQuestion(record: LaneRecord, text: string, answer: LaneQuestionAnswer): Promise<boolean> {
+    const log = this.deps.log ?? console.log;
+    const sample = this.questionSamples.get(record.key);
+    const asks = (questions: readonly OmoQuestion[]) => questions.length === answer.questions.length
+      && questions.every((q, i) => q.question === answer.questions[i]);
+    const call = sample?.record.tokenHash === record.tokenHash
+      ? [...sample.calls].find(([, questions]) => asks(questions))?.[0] : undefined;
+    if (!sample || call === undefined || !this.deps.respond) {
+      log(`LANE_QUESTION_ANSWER_STEERED ${record.key} -: ${this.deps.respond ? "no open question call matches" : "no omo watch"}`);
+      return false;
+    }
+    const result = await this.deps.respond(sample.id, call, { answers: answer.answers, comment: text });
+    if (result.ok) log(`LANE_QUESTION_ANSWERED ${record.key} ${call}: closed in omo`);
+    else log(`LANE_QUESTION_ANSWER_STEERED ${record.key} ${call}: omo answer failed (${result.reason})`);
+    return result.ok;
   }
 
   /** `lane.pause` on the lane's pane (lane-control.ts `pause`). */

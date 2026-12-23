@@ -144,6 +144,8 @@ Under the decision's lock the supervisor records the delivery intent, then queue
 [dori] Owner answered d17 (<question>): 2. <option text>. Revision r1. Confirm with: dori report ack decision-d17-r1
 ```
 
+For an answer to the lane's own `ask_user_question` call, a runner that announces `lane-question-response-v1` first closes the lane's open question call in omo with the chosen labels and this text as the comment, so a question asked without waiting does not stay open. Only when no open call asks the same questions, or omo refuses the answer or cannot be reached, is the text steered as above. A correction or a withdrawal is always steered.
+
 A lane on a worker machine is told to ack with the runner's own CLI, `~/.toodo/runner/bin/dori report ack ...`, since only that one is installed there. The lane checks that the revision is the newest it has for that decision and that the choice is within its brief, then runs the ack command. The ack means the lane received the answer, not that the work is done. On the ack the supervisor closes the decision as `dori decision close` would (choice recorded, answer messages acked and recorded handled, confirmation posted, link line in the origin thread updated, thread archived), and every step can be replayed after a crash. A lane that receives a newer revision follows it and acks it; an older one it already acked is superseded.
 
 ### Owner-facing notices
