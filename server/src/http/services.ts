@@ -200,9 +200,4 @@ export class Services implements Notifier {
     this.chat.setActivity(activity, this.storage.now());
     this.emit(EVENT_NAMES.chatActivity, { activity } satisfies B.ChatActivityChanged);
   }
-
-  actionChosen(chosen: B.ChatActionChosen): void {
-    this.emit(EVENT_NAMES.chatActionChosen, chosen);
-    this.chatChanged();
-  }
 }

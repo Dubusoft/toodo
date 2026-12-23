@@ -9,7 +9,6 @@ import type { ChatNotice } from "../storage/chat-channels.ts";
 
 export type {
   AppLanguageChanged,
-  ChatActionChosen,
   ChatActivityChanged,
   ChatChanged,
   ChatTyping,
@@ -31,7 +30,6 @@ export const EVENT_NAMES = {
   chatChanged: "chat-changed",
   chatTyping: "chat-typing",
   chatActivity: "chat-activity",
-  chatActionChosen: "chat-action-chosen",
   appLanguageChanged: "app-language-changed",
   stickyNotesChanged: "sticky-notes-changed",
 } as const satisfies Record<keyof Events, string>;
@@ -51,8 +49,6 @@ export interface Notifier {
   agentAwaiting(notice: ChatNotice, latest: LatestMessage | null): void;
   /** The agent started or stopped writing in `at`. */
   agentTyping(at: B.ChatPlace, typing: boolean): void;
-  /** A person chose an action on the agent's message; the chat changed with it. */
-  actionChosen(chosen: B.ChatActionChosen): void;
   /** A sticky note was posted, changed, taken, answered, or closed; `change` names an answer. */
   stickyNotesChanged(change?: B.StickyNoteEventChange): void;
   /** The lead asked the owner about `note` on the board: announced with the change `ask`, and

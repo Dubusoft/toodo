@@ -46,7 +46,6 @@ function endpoint(storage: Storage, publicUrl: string | null = null) {
     agentPosted: (message: B.ChatMessage, notice) => chat.push(`posted ${message.body} in ${notice?.channel ?? "quiet"}`),
     agentAwaiting: (notice, latest) => chat.push(`awaiting in ${notice.thread} after ${latest?.body ?? "nothing"}`),
     agentTyping: (at, typing) => chat.push(`typing ${typing} in ${JSON.stringify(at)}`),
-    actionChosen: (chosen) => chat.push(`chose ${chosen.key}`),
     stickyNotesChanged: () => stickyNotes++,
     stickyNoteAsked: (note) => asked.push([note.id, note.question]),
     onChange: (listener) => {

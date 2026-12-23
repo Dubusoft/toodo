@@ -374,7 +374,6 @@ export function makeEvents(listen: Listen) {
 		chatChanged: makeEvent<ChatChanged>("chat-changed"),
 		chatTyping: makeEvent<ChatTyping>("chat-typing"),
 		chatActivity: makeEvent<ChatActivityChanged>("chat-activity"),
-		chatActionChosen: makeEvent<ChatActionChosen>("chat-action-chosen"),
 		appLanguageChanged: makeEvent<AppLanguageChanged>("app-language-changed"),
 		stickyNotesChanged: makeEvent<StickyNotesChanged>("sticky-notes-changed"),
 	};
@@ -444,21 +443,6 @@ export type ChatAction = {
 	/**  What the button says. */
 	label: string,
 	style?: ChatActionStyle,
-};
-
-/**
- *  A person chose an action on the agent's message `messageId`: the action's `key` and
- *  `label`, and `choiceId`, the person's message that records it, which `take_pending` hands
- *  the agent too.
- */
-export type ChatActionChosen = {
-	messageId: ChatMessageId,
-	key: string,
-	label: string,
-	choiceId: ChatMessageId,
-	channelId: ChatChannelId,
-	threadId: ChatThreadId | null,
-	at: Timestamp,
 };
 
 /**
