@@ -99,8 +99,8 @@ export type BackupSettings = {
   readonly directory: string | null;
 };
 
-export const MAX_INTERVAL_HOURS = 24 * 30;
-export const MAX_KEEP = 100;
+const MAX_INTERVAL_HOURS = 24 * 30;
+const MAX_KEEP = 100;
 
 export const DEFAULT_BACKUP_SETTINGS: BackupSettings = {
   enabled: true,
@@ -152,7 +152,7 @@ export function validateBackupSettings(settings: BackupSettings): BackupSettings
 export type CivilDate = { readonly year: number; readonly month: number; readonly day: number };
 
 /** Proleptic Gregorian date of a day counted from 1970-01-01 (Howard Hinnant's algorithm). */
-export function civilFromDays(days: number): CivilDate {
+function civilFromDays(days: number): CivilDate {
   const z = days + 719_468;
   const era = divEuclid(z, 146_097);
   const doe = remEuclid(z, 146_097);

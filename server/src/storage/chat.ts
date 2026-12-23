@@ -437,7 +437,7 @@ export function submitChatForm(db: Database, submission: FormSubmission, at: num
 }
 
 /** The longest answer, in UTF-16 code units, the agent may record as decided on its message. */
-export const DECIDED_NOTE_LIMIT = 4000;
+const DECIDED_NOTE_LIMIT = 4000;
 
 /**
  * Closes the actions of the agent's message `id`, so it takes no further choice and its form no further

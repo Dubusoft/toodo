@@ -141,7 +141,7 @@ function stickyNotesChanged<T>(s: Services, result: T, change?: B.StickyNoteEven
   return result;
 }
 
-export function appInfo(): B.AppInfo {
+function appInfo(): B.AppInfo {
   return { name: "toodo", version: VERSION };
 }
 
@@ -527,7 +527,7 @@ export function badArguments(message: string): Response {
 }
 
 /** Runs `command` with the JSON `args`, answering with its result or its error. */
-export async function dispatch(s: Services, command: string, args: unknown): Promise<Response> {
+async function dispatch(s: Services, command: string, args: unknown): Promise<Response> {
   const entry = COMMANDS.get(command);
   if (entry === undefined) {
     return json(

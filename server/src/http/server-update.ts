@@ -18,7 +18,7 @@ export type ServerUpdateBridge = {
 export const START_BODY_LIMIT = 1024;
 
 /** The status of a server without the supervisor. */
-export const UNSUPPORTED: ServerUpdateStatus = {
+const UNSUPPORTED: ServerUpdateStatus = {
   supported: false, state: "idle", trigger: null, startedAt: null, endedAt: null, exitCode: null, log: "",
 };
 

@@ -13,7 +13,7 @@ import { StorageError, type StorageFailure } from "../storage/errors.ts";
 
 export type { CommandErrorCode, CommandErrorKind };
 
-export function codeKind(code: CommandErrorCode): CommandErrorKind {
+function codeKind(code: CommandErrorCode): CommandErrorKind {
   switch (code) {
     case "invalidInput":
     case "invalidArguments":

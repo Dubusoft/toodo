@@ -16,7 +16,7 @@ export function local(year: number, month: number, day: number, hour: number): n
   return Date.UTC(year, month - 1, day, hour) / 1000;
 }
 
-export function now(): number {
+function now(): number {
   return local(2026, 12, 31, 0);
 }
 

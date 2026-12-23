@@ -22,7 +22,7 @@ const SHARED: ReadonlyArray<readonly [string, string]> = [
 
 /** `template` with every `{{name}}` replaced by the shared fragment `name`, without its
  * trailing whitespace. */
-export function render(template: string): string {
+function render(template: string): string {
   return SHARED.reduce((text, [name, fragment]) => text.split(`{{${name}}}`).join(fragment.trimEnd()), template);
 }
 

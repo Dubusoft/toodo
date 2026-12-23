@@ -87,7 +87,7 @@ function isWithin(ancestor: string, path: string): boolean {
  * (sandbox-rw.ts, `/tmp`, `$TMPDIR`). A read-write path that itself contains the home directory (a test's HOME under
  * the temp dir) refuses only roots outside the home directory. Paths are compared with symlinks resolved.
  */
-export function rootRefusal(root: string, home: string, tmpdir?: string): string | null {
+function rootRefusal(root: string, home: string, tmpdir?: string): string | null {
   const real = canonicalPath(root);
   const realHome = canonicalPath(home);
   if (isWithin(real, realHome)) return `overlaps ${home}`;
@@ -170,7 +170,7 @@ export function toodoDataDir(home: string, variable: Variable = processVariable)
 }
 
 /** Names under the lead's directory a runner grant may never open. */
-export const GRANT_DENY_UNDER_LEAD: readonly string[] = ["private", "business", ".omo", ".git"];
+const GRANT_DENY_UNDER_LEAD: readonly string[] = ["private", "business", ".omo", ".git"];
 
 export type SubtreeVerdict = { verdict: "outside" } | { verdict: "allow" } | { verdict: "refuse"; reason: string };
 

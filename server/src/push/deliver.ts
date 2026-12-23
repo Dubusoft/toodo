@@ -21,7 +21,7 @@ import type { Push } from "./push.ts";
 import { type SendError, describeSendError, errorMessage, isTransient } from "./transport.ts";
 
 /** How many subscriptions get their messages at the same time. */
-export const CONCURRENT_DELIVERIES = 8;
+const CONCURRENT_DELIVERIES = 8;
 
 /** Keeps the outcome of the latest message to `target`: a failure is shown to the device
  * until a message reaches it again. */
