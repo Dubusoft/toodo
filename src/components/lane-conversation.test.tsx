@@ -1010,6 +1010,36 @@ describe("LaneConversation", () => {
     expect(within(todos).queryByText("Survey")).toBeNull();
   });
 
+  it("pins the to-do list of the newest read when an earlier read's entries came back under other ids", async () => {
+    const todoList = (done: boolean) =>
+      [
+        `Overall: ${done ? 1 : 0}/2 done, ${done ? 1 : 2} open.`,
+        'Active phase 1/1 "Survey" (0/2).',
+        "  Survey:",
+        `    - [${done ? "X" : " "}] Read lane-view.tsx${done ? "" : " (in progress)"}`,
+        `    - [ ] Add the Conversation tab${done ? " (in progress)" : ""}`,
+      ].join("\n");
+    const older: LaneConversationEntry = { kind: "tool", id: "t8", name: "todo", output: todoList(false) };
+    const newer: LaneConversationEntry = { kind: "tool", id: "t9", name: "todo", output: todoList(true) };
+    // The runner ids the entries of a file read by their offset, not by occurrence as in a live read: the same entries
+    // come back under other ids, and merged they follow the live copies, behind the entries the third read adds.
+    const fromFile = [brief, plan, older].map((entry) => ({ ...entry, id: `${entry.id}-file` }));
+    const reads = serve(windowOf(brief, plan, older), windowOf(...fromFile), windowOf(brief, plan, older, newer));
+    const { queryClient } = renderConversation();
+    const first = await screen.findByRole("region", { name: t.todosLabel });
+    expect(await within(first).findByText(t.todosCount(0, 2))).toBeVisible();
+
+    await act(() => queryClient.refetchQueries());
+    await waitFor(() => expect(reads).toHaveLength(2));
+    expect(within(screen.getByRole("region", { name: t.todosLabel })).getByText(t.todosCount(0, 2))).toBeVisible();
+
+    await act(() => queryClient.refetchQueries());
+    await waitFor(() => expect(reads).toHaveLength(3));
+    const todos = screen.getByRole("region", { name: t.todosLabel });
+    expect(await within(todos).findByText(t.todosCount(1, 2))).toBeVisible();
+    expect(within(todos).queryByText(t.todosCount(0, 2))).toBeNull();
+  });
+
   it("says that the session works after the entries while no call of it runs and no message is being written", async () => {
     // The agent thinks after its search: the session works, and nothing else on screen says so.
     serve(windowOf(brief, plan, search), windowOf(brief, plan, search, build));
