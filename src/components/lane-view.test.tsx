@@ -4,7 +4,8 @@ import { act, fireEvent, render as renderBare, screen, within } from "@testing-l
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { OpenThreadInChat } from "@/components/chat/conversation";
 import { LaneWatch } from "@/components/lane-watch";
-import { LaneView, LoneLane, showTaskWork, TaskWithLane } from "@/components/lane-view";
+import { LaneView, LoneLane } from "@/components/lane-view";
+import { showTaskWork, TaskWithLane } from "@/components/task-with-lane";
 import {
   commands,
   type ChatAttachment,

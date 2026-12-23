@@ -6,20 +6,14 @@ import { Button } from "@/components/button";
 import { DecisionFlag, decisionFill } from "@/components/chat/place-list";
 import { useDoriConnected } from "@/components/dori-config-panel";
 import { ErrorBoundary } from "@/components/error-boundary";
-import {
-  laneStatus,
-  LaneStatusBadge,
-  LaneStarting,
-  LaneView,
-  laneWorkflow,
-  LoneLane,
-  useSavedLaneDag,
-} from "@/components/lane-view";
+import { laneStatus, LaneStatusBadge } from "@/components/lane-status";
+import { LaneView, laneWorkflow, LoneLane } from "@/components/lane-view";
 import { MachineStateIcon, useMachineName } from "@/components/machine-state";
 import { activityLine, laneLine, openLaneLine } from "@/components/machine-tree";
 import { STALE_AFTER_MS, useNow } from "@/components/supervisor-status-panel";
 import { EmptyState, StatusBadge, toneBadges, type TaskContext } from "@/components/task-common";
 import { TaskDetails, taskContext } from "@/components/task-list";
+import { LaneStarting, useSavedLaneDag } from "@/components/task-with-lane";
 import { TaskRow } from "@/components/task-row";
 import type { ChatThread, Task, TaskId } from "@/lib/bindings";
 import { useI18n, useMessages } from "@/lib/i18n";
