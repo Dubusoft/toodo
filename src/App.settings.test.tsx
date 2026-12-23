@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { describe, expect, it, vi, onTestFinished } from "vitest";
 import type { Guideline } from "@/lib/bindings";
 import { formatFull, formatWhen } from "@/lib/timeline";
+import { fetchDoriConfig } from "@/web/dori-config";
 import {
   findAlert,
   herdr,
@@ -19,12 +20,13 @@ import {
   toodo,
 } from "@/test/app";
 
-// The server runs without Dori: it answers /api/dori/config with 404.
+// By default the server runs without Dori: it answers /api/dori/config with 404. The default
+// implementation survives vi.resetAllMocks, so a test that needs Dori overrides it for itself.
 vi.mock("@/web/dori-config", async (original) => {
   const { ApiFailure } = await import("@/web/session");
   return {
     ...(await original<typeof import("@/web/dori-config")>()),
-    fetchDoriConfig: () => Promise.reject(new ApiFailure(404, "404 Not Found", null)),
+    fetchDoriConfig: vi.fn(() => Promise.reject(new ApiFailure(404, "404 Not Found", null))),
   };
 });
 
@@ -416,6 +418,8 @@ describe("App: workspaces and settings", () => {
   });
 
   it("keeps the chat open while the settings are open, and Escape in them closes only them", async () => {
+    // The chat only stays mounted on a server with Dori, so this test needs one.
+    vi.mocked(fetchDoriConfig).mockResolvedValue({ path: "/home/a/.dori/config.json", present: true, error: null, entries: [] });
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [] });
     renderApp();
     fireEvent.click(await screen.findByRole("button", { name: /^Open chat/ }));
