@@ -34,7 +34,7 @@ const preformatted = `${monospace} overflow-x-auto whitespace-pre`;
 const wrapped = `${monospace} whitespace-pre-wrap wrap-anywhere`;
 
 /** A window used this much or more is close to its limit and drawn as such. */
-export const HIGH_USAGE_PCT = 90;
+const HIGH_USAGE_PCT = 90;
 
 /** Whole days, hours, and minutes until `ms` has passed, rounded down, for the reset and backoff texts. */
 function until(ms: number): { days: number; hours: number; minutes: number } {

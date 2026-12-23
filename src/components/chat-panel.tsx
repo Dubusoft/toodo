@@ -57,7 +57,7 @@ function placeOf(selection: Selection): ChatPlace {
  * How the chat names a thread: a task's thread by its task, whatever title the agent gave it
  * (which may carry the agent's own names, such as a lane key), and any other by its title.
  */
-export function threadName(thread: Pick<ChatThread, "title" | "taskId">, tasks: readonly Task[]): string {
+function threadName(thread: Pick<ChatThread, "title" | "taskId">, tasks: readonly Task[]): string {
   const task = thread.taskId === null ? undefined : tasks.find((candidate) => candidate.id === thread.taskId);
   return task === undefined ? thread.title : taskName(task);
 }

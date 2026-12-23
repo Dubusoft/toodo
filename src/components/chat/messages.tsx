@@ -66,7 +66,7 @@ function Time({ at }: { at: Timestamp }) {
  * What a message the outbox holds says under it once sending it failed: that it waits for the
  * server, or why the server refused it, with a retry, and for a refused one a way to drop it.
  */
-export function OutboxNote({ message, refresh }: { message: OutboxMessage; refresh: () => Promise<unknown> }) {
+function OutboxNote({ message, refresh }: { message: OutboxMessage; refresh: () => Promise<unknown> }) {
   const m = useMessages();
   return (
     <span className="flex flex-wrap items-center gap-1">

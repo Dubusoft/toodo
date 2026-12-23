@@ -12,7 +12,7 @@ import { serverFetch } from "@/web/connection";
 import { credentials } from "@/web/session";
 
 /** The host's states (host/src/supervisor.ts), `off` for safe mode, and `absent` without a host. */
-export type HostSupervisor =
+type HostSupervisor =
   | { readonly state: "absent" }
   | { readonly state: string; readonly nextStartAt: number | null };
 
@@ -38,7 +38,7 @@ async function hostSupervisor(): Promise<HostSupervisor> {
 export type SupervisorNotice = { readonly message: string; readonly advanced: string };
 
 /** Why Dori cannot answer and what to do about it, or `null` while it runs or starts. */
-export function supervisorNotice(
+function supervisorNotice(
   supervisor: HostSupervisor | undefined,
   now: number,
   t: Messages["settings"]["supervisorPanel"],

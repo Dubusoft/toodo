@@ -205,13 +205,13 @@ export const pixelsPerDay: Record<TimelineScale, number> = { hour: 960, day: 48,
  * Width of the bar of a task that has not started and has no estimate: it has no duration yet,
  * only a place in line. An estimated one is as long as its estimate, but never narrower.
  */
-export const timelinePendingWidth = 28;
+const timelinePendingWidth = 28;
 /** Room kept at the right end of the axis for the label of a narrow bar, which spills past it. */
 const timelineLabelRoom = 120;
 /** Narrowest bar drawn for a task that has started, so a short task stays visible. */
-export const timelineBarMinWidth = 4;
+const timelineBarMinWidth = 4;
 /** Horizontal space kept between a prerequisite's bar and a waiting dependent's bar. */
-export const timelineBarGap = 16;
+const timelineBarGap = 16;
 /** Length of the straight runs where a dependency line leaves a bar and enters the next one. */
 export const timelineEdgeStub = 8;
 
@@ -265,7 +265,7 @@ export type Period = { start: Timestamp; end: Timestamp };
 export type TimelinePhase = "in_progress" | "in_review";
 
 /** Narrowest pause, in pixels, that cuts a bar in two; a shorter one stays inside its block. */
-export const timelinePauseMinWidth = 6;
+const timelinePauseMinWidth = 6;
 
 /** A horizontal stretch of a bar, relative to the bar's `x`. */
 export type TimelineSpan = { x: number; width: number };
@@ -310,10 +310,10 @@ export type TimelineLead = {
   readyX: number | null;
 };
 
-export type TimelineTick = { at: Timestamp; x: number; label: string };
+type TimelineTick = { at: Timestamp; x: number; label: string };
 
 /** A coarse tick and the right end of the unit it labels. */
-export type TimelineMajorTick = TimelineTick & { right: number };
+type TimelineMajorTick = TimelineTick & { right: number };
 
 export type TimelineLayout = {
   bars: TimelineBar[];
@@ -338,7 +338,7 @@ const day = 24 * 60 * 60;
  * `startedAt` to `now`; a done or paused task ends at `completedAt` or `pausedAt`. Null when
  * a started task lacks the milestones to place it.
  */
-export function taskInterval(task: Task, now: Timestamp): Period | null {
+function taskInterval(task: Task, now: Timestamp): Period | null {
   const { plannedAt, startedAt, reviewAt, completedAt, pausedAt } = task.milestones;
   if (isPending(task)) {
     const at = Math.max(task.wait?.until ?? now, now);

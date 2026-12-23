@@ -15,7 +15,7 @@ export const COLLAPSE_EASING = "cubic-bezier(0.2, 0, 0, 1)";
 const chevronMotion: CSSProperties = { transitionDuration: `${COLLAPSE_MS}ms`, transitionTimingFunction: COLLAPSE_EASING };
 
 /** Whether a fold may move: the browser animates elements and reduced motion is not asked for. */
-export function collapseAnimates(): boolean {
+function collapseAnimates(): boolean {
   return typeof Element.prototype.animate === "function" && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 }
 

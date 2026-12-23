@@ -122,7 +122,7 @@ function isLinkRef(value: string): boolean {
 }
 
 /** The references of a task that open in the browser, in the order they were added. */
-export function TaskRefs({ task }: { task: Task }) {
+function TaskRefs({ task }: { task: Task }) {
   const m = useMessages();
   const links = task.refs.filter(isLinkRef);
   if (links.length === 0) {

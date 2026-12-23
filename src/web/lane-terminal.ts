@@ -89,7 +89,7 @@ export async function streamLaneTerminal(
   });
 }
 
-export async function sendLaneTerminalAction(key: string, lease: string, action: LaneTerminalAction): Promise<void> {
+async function sendLaneTerminalAction(key: string, lease: string, action: LaneTerminalAction): Promise<void> {
   await post(`${terminalPath(key)}/${encodeURIComponent(lease)}/actions`, action);
 }
 

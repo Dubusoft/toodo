@@ -23,13 +23,13 @@ export const attentionReasons = ["blocker_note", "stalled"] as const;
 
 export type AttentionReason = (typeof attentionReasons)[number];
 
-export type AttentionItem = {
+type AttentionItem = {
   task: Task;
   reasons: AttentionReason[];
 };
 
 /** How long an `in_progress` task may go without a status change or note before it counts as stalled. */
-export const stalledAfterSeconds = 7 * 24 * 60 * 60;
+const stalledAfterSeconds = 7 * 24 * 60 * 60;
 
 /** When `task` last started, changed status, or got a note; `null` when none was recorded. */
 function lastActivity(task: Task): Timestamp | null {

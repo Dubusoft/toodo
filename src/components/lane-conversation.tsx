@@ -59,7 +59,7 @@ import { chatMessages, useChat } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { readLaneConversation } from "@/web/lane-conversation";
 
-export { type LaneSends, useLaneSends } from "@/components/lane-conversation/sends";
+export { useLaneSends } from "@/components/lane-conversation/sends";
 export { suggestedEntries } from "@/components/lane-conversation/mention";
 
 function subscribeVisibility(onChange: () => void): () => void {

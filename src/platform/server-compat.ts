@@ -15,7 +15,7 @@ export const MIN_SERVER_VERSION = "2.0.0";
  * The features a server has, by the first version that has them. The server reports no feature list, so a client
  * infers them from the version it reports. Keep it to features a client must gate on.
  */
-export const FEATURE_SINCE: Readonly<Record<string, string>> = {
+const FEATURE_SINCE: Readonly<Record<string, string>> = {
   /** The device list and per-device tokens (`/api/devices/...`). */
   devices: "2.0.0",
   /** Web Push subscriptions (`/api/push/...`). */
@@ -24,9 +24,9 @@ export const FEATURE_SINCE: Readonly<Record<string, string>> = {
   relay: "2.0.0",
 };
 
-export type ServerStatus = "compatible" | "too-old" | "unreachable" | "not-toodo";
+type ServerStatus = "compatible" | "too-old" | "unreachable" | "not-toodo";
 
-export interface ServerCheck {
+interface ServerCheck {
   readonly status: ServerStatus;
   /** The version the server reported, null when it did not answer as a toodo server. */
   readonly version: string | null;

@@ -138,7 +138,7 @@ export function useLoadEarlier(scroller: RefObject<HTMLDivElement | null>, chat:
  * to its start when it is taller, and it is `highlighted` for HIGHLIGHT_MS. One no earlier page can hold any more, or
  * `missing` already, is `missing`, for a note instead.
  */
-export function useMessageJump(
+function useMessageJump(
   jump: MessageJump | null,
   {
     scroller,
@@ -206,7 +206,7 @@ export function useMessageJump(
  * unread count at once, before its messages load to mark them read, and the newest message shown, `newest`, is marked
  * read as it changes, though a stale page shown during a refresh of `chat` waits for the refresh.
  */
-export function useShownRead(place: ChatPlace | null, chat: ChatQuery, newest: ChatMessageId | undefined): void {
+function useShownRead(place: ChatPlace | null, chat: ChatQuery, newest: ChatMessageId | undefined): void {
   const queryClient = useQueryClient();
   const markRead = useMarkChatRead();
   const marked = useRef<number | null>(null);

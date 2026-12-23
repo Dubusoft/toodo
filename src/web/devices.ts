@@ -73,7 +73,7 @@ export async function startSignIn(label: string, access: DeviceAccess = DEFAULT_
   return (await response.json()) as PendingSignIn;
 }
 
-export type SignInState = { kind: "waiting" } | { kind: "signedIn"; token: string } | { kind: "over" };
+type SignInState = { kind: "waiting" } | { kind: "signedIn"; token: string } | { kind: "over" };
 
 /** Where the sign-in `request` stands: still waiting, signed in with this browser's own device
  * token (handed out once), or over because it expired or was used. */
@@ -179,7 +179,7 @@ export function openAccountSignIn(hostId: string | null): Promise<void> {
 }
 
 /** Signs this browser out of its toodo.dev account, so that toodo.dev no longer opens a host for it with a new grant. */
-export async function signOutOfAccount(): Promise<void> {
+async function signOutOfAccount(): Promise<void> {
   const response = await fetch(`${DEFAULT_REMOTE_SERVICE}${ACCOUNT_LOGOUT_PATH}`, { method: "POST", credentials: "include" });
   if (!response.ok) throw new Error(await failureMessage(response));
 }

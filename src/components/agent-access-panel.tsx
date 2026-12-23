@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import type { Messages } from "@/locales/en";
 import { serverFetch } from "@/web/connection";
 
-export function mcpConfig(info: McpServerInfo): string {
+function mcpConfig(info: McpServerInfo): string {
   const server = {
     type: "http",
     url: info.url,
@@ -19,12 +19,12 @@ export function mcpConfig(info: McpServerInfo): string {
 }
 
 /** The command that adds Toodo to Claude Code for every project, as `toodo init` prints it. */
-export function claudeCommand(info: McpServerInfo): string {
+function claudeCommand(info: McpServerInfo): string {
   return `claude mcp add --scope user --transport http toodo ${info.url} --header "Authorization: Bearer ${info.token ?? ""}"`;
 }
 
 /** The commands that add Toodo to Codex, which reads the token from `TOODO_MCP_TOKEN`. */
-export function codexCommand(info: McpServerInfo): string {
+function codexCommand(info: McpServerInfo): string {
   return `codex mcp add toodo --url ${info.url} --bearer-token-env-var TOODO_MCP_TOKEN\nexport TOODO_MCP_TOKEN=${info.token ?? ""}`;
 }
 
@@ -37,7 +37,7 @@ const TEST_TIMEOUT_MS = 10_000;
  * Sends the MCP `initialize` an agent sends, with the token shown, to this server's `/mcp`, and tells whether the server
  * accepted it and is the instance shown; a 401 gives the server's reason in the app's language.
  */
-export async function testMcpConnection(info: McpServerInfo, t: Messages["settings"]["agentAccess"]): Promise<ConnectionTest> {
+async function testMcpConnection(info: McpServerInfo, t: Messages["settings"]["agentAccess"]): Promise<ConnectionTest> {
   const headers = {
     Authorization: `Bearer ${info.token ?? ""}`,
     "Content-Type": "application/json",

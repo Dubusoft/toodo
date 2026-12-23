@@ -30,12 +30,12 @@ import { queryKeys } from "./keys";
 import { invalidateTasks, useArchiveMutation } from "./archive";
 
 /** How many finished tasks a page of the task list loads, newest first. */
-export const finishedTasksPage = 100;
+const finishedTasksPage = 100;
 
 const openStatuses: TaskStatus[] = ["planned", "in_progress", "in_review"];
 
 /** Loaded tasks, and the ID to load older finished tasks below; null when there are none. */
-export type TasksPage = { tasks: Task[]; olderBefore: TaskId | null };
+type TasksPage = { tasks: Task[]; olderBefore: TaskId | null };
 
 export function listTasks(filter: TaskListFilter): Promise<Task[]> {
   return unwrap(commands.listTasks(filter));
@@ -72,7 +72,7 @@ async function loadTasksPage(before: TaskId | null): Promise<TasksPage> {
 }
 
 /** Every task the pages loaded, once each, ordered by ID: a page may repeat a task another holds. */
-export function loadedTasks(data: InfiniteData<TasksPage, TaskId | null>): Task[] {
+function loadedTasks(data: InfiniteData<TasksPage, TaskId | null>): Task[] {
   const byId = new Map<TaskId, Task>();
   for (const page of data.pages) {
     for (const task of page.tasks) byId.set(task.id, task);
@@ -164,7 +164,7 @@ export function useTasks(wanted: readonly (TaskId | null | undefined)[] = []) {
 }
 
 /** How far back `useRecentlyCompleted` reaches: a week, in seconds. */
-export const recentlyCompletedWindow = 7 * 24 * 60 * 60;
+const recentlyCompletedWindow = 7 * 24 * 60 * 60;
 
 /**
  * The tasks of every workspace completed within `recentlyCompletedWindow` of when the caller

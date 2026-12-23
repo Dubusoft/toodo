@@ -378,7 +378,7 @@ function DoriEntryRow({ entry, models }: { entry: DoriConfigEntry; models: Model
  * The keys other settings show in plain words: the language in the account menu, the time zone in
  * General, how Dori works in the Dori section. The Dori config panel leaves them out.
  */
-export const DORI_KEYS_SHOWN_ELSEWHERE: readonly string[] = [DORI_LANGUAGE_KEY, DORI_TIME_ZONE_KEY, "autoReport"];
+const DORI_KEYS_SHOWN_ELSEWHERE: readonly string[] = [DORI_LANGUAGE_KEY, DORI_TIME_ZONE_KEY, "autoReport"];
 
 /** The headed groups of the panel, each with its keys in the order shown. A key no group names goes last in the last one. */
 const GROUPS = {

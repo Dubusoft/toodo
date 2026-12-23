@@ -583,7 +583,7 @@ export function laneWorkflow(lane: SupervisorLane): SupervisorLaneDag | null {
  * (`fill`), it takes the height it is given, as a lane's view has it on the right half of a wide window, or on a
  * narrow one while its switch shows the workflow.
  */
-export function LaneWorkflow({ dag, fill = false }: { dag: SupervisorLaneDag; fill?: boolean }) {
+function LaneWorkflow({ dag, fill = false }: { dag: SupervisorLaneDag; fill?: boolean }) {
   return (
     <Suspense fallback={null}>
       <LaneDag dag={dag} fill={fill} />
