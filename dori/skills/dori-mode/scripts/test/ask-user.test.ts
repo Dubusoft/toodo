@@ -121,9 +121,9 @@ test("a question left in scrollback, or only quoted by the transcript, is no pro
 
 test("the LANE_ASKING line the supervisor raises for a runner's lane.asking is urgent and a decision, with text and options", () => {
   const line = askingLine("ask-lane", screenQuestion(DIALOG) ?? { question: "", options: [], pending: 0 });
-  expect(line).toBe("LANE_ASKING ask-lane waits on an on-screen question, not dori report: [Deploy] QA442 which target should I deploy to? | options: staging / production");
+  expect(line).toBe("LANE_ASKING ask-lane waits on an on-screen question (the owner sees it in the lane panel; do not dismiss or re-ask it): [Deploy] QA442 which target should I deploy to? | options: staging / production");
   expect(eventClass(line)).toBe("lead-urgent");
   expect(isDecision(line, DEFAULT_RESOLVE_KINDS)).toBe(true);
-  expect(askingLine("ask-lane", screenQuestion(WIDGET) ?? { question: "", options: [], pending: 0 })).toBe("LANE_ASKING ask-lane waits on an on-screen question, not dori report: [Region] QA442B which region? | options: seoul / tokyo | 2 questions pending");
-  expect(askingLine("ask-lane", screenQuestion(PERMISSION) ?? { question: "", options: [], pending: 0 })).toBe("LANE_ASKING ask-lane waits on an on-screen question, not dori report: Permission required: eval Tool: eval Patterns: - * | options: Allow once / Allow always / Deny / Deny with feedback");
+  expect(askingLine("ask-lane", screenQuestion(WIDGET) ?? { question: "", options: [], pending: 0 })).toBe("LANE_ASKING ask-lane waits on an on-screen question (the owner sees it in the lane panel; do not dismiss or re-ask it): [Region] QA442B which region? | options: seoul / tokyo | 2 questions pending");
+  expect(askingLine("ask-lane", screenQuestion(PERMISSION) ?? { question: "", options: [], pending: 0 })).toBe("LANE_ASKING ask-lane waits on an on-screen question (the owner sees it in the lane panel; do not dismiss or re-ask it): Permission required: eval Tool: eval Patterns: - * | options: Allow once / Allow always / Deny / Deny with feedback");
 });

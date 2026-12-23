@@ -98,7 +98,7 @@ Before you type into a pane, run the pre-send check in [messaging.md](messaging.
 
 ## Watching
 
-- Sessions that turn blocked or stop on an on-screen prompt (`LANE_ASKING`): answer them or bring them to the owner. A lane's own question form is the owner's and the lane's, not yours.
+- Sessions that turn blocked or stop on an on-screen prompt (`LANE_ASKING`): answer with `dori lane answer` only a permission prompt or a select/confirm the lane's own work raised; a lane's own `ask_user_question` prompt (the `Ask user` dialog or the `Question pending` widget) is the owner's, who sees it in the lane panel and usually also gets a form (`OWNER_DECISION_OPENED` / `LANE_QUESTION_REPORTED`): never dismiss it, tell the lane to use `dori report question` (removed) or to ask again, or post it in chat. A lane's own question form is the owner's and the lane's, not yours.
 - Sessions that report a bug: reproduce it before it counts, then give it its own thread.
 - `dori dead-panes` reports agent panes that stopped; restart the session in place (`<agent> --session <id>`) unless its work is finished.
 

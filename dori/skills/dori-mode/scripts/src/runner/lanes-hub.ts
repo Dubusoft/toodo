@@ -306,7 +306,11 @@ const onAsking = async (deps: LaneHubDeps, label: string, frame: LaneEventFrame<
   }
   // The runner sends its own askingLine (lanes.ts); the line is rebuilt here around the owner-checked key. Its options
   // stay in the text the runner wrote, in order, so the lead picks one by its number with `dori lane answer`.
-  const question = frame.body.text.replace(/^LANE_ASKING \S+ waits on an on-screen question, not dori report: /, "");
+  // A runner on an older dori still sends the old prefix (", not dori report"), so both forms are stripped.
+  const question = frame.body.text.replace(
+    /^LANE_ASKING \S+ waits on an on-screen question(?: \(the owner sees it in the lane panel; do not dismiss or re-ask it\)|, not dori report): /,
+    "",
+  );
   deps.emit(`runner-lane-asking:${label}:${frame.seq}`, `${askingLine(key, { question, options: [], pending: 1 })} | ${answerHint(key)}`);
 };
 
