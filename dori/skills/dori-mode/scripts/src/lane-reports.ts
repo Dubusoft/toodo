@@ -8,7 +8,7 @@ import type { EventMeta } from "./supervise-journal.ts";
 import { REPORT_KINDS, type ReportKind } from "./runner/report-kinds.ts";
 import { LaneFileError } from "./lane-file-contract.ts";
 import { type OpenResult, openedLine } from "./owner-decisions.ts";
-import { parseRequestText } from "./runner/decision-text.ts";
+import { LANE_QUESTION_TOOL_DOC, parseDecisionText, parseRequestText } from "./runner/decision-text.ts";
 import { type LaneReport, type LaneReportStore, laneGeneration, reportOrder, type ReportRoute, UNFENCED_GENERATION } from "./lane-report-store.ts";
 import { oneLine } from "./line-text.ts";
 import { type LaneStatusKind, recordLaneMilestone, setPublicStatus } from "./lane-toodo.ts";
@@ -205,7 +205,10 @@ const targetedReport = async (
  * `owner-decision-opened:<decision id>` (route `decision`); a free-text question (undefined) is journaled as above, and
  * a throw is a failed routing pass like any other. Each question row opens its own decision on the pass that routes it:
  * one question tool call is one row (a call with several questions travels as one QUESTIONS v1 row), so one call is one
- * owner form, never merged with another call's questions.
+ * owner form, never merged with another call's questions. A question in DECISION v1/v2 text whose doc is not
+ * LANE_QUESTION_TOOL_DOC (an older runner or lane CLI's `dori report <key> question`) is never offered to the opener: it
+ * becomes urgent `LANE_QUESTION_NOT_POSTED <key> <question>: ...` under `lane-question-not-posted:<row id>` (route
+ * `journal`), naming the runner upgrade and the lane's own question tool as the next step.
  * A row whose routing throws is logged and left pending (retried next pass); the rest are still routed. After
  * POISON_ALERT_AFTER failed passes in a row it raises one urgent `LANE_REPORT <key> blocked REPORT_STUCK ...` event
  * under `lane-report-stuck:<row id>`. Returns one log line per routed row.
@@ -244,7 +247,11 @@ export const routeReports = async (
       // A nonblocking input request (the lane goes ahead without it) is news for the lead, never an owner thread.
       const request = !late && report.kind === "question" ? parseRequestText(report.text) : undefined;
       const deferred = request && !request.blocking ? request : undefined;
-      const opened = !late && !deferred && report.kind === "question" && openDecision ? await openDecision(lane, report) : undefined;
+      // A DECISION text not from the lane's question tool came from an older runner or lane CLI (the removed
+      // `dori report <key> question`): it is not posted to the owner, the lane asks again with its question tool.
+      const decision = !late && !request && report.kind === "question" ? parseDecisionText(report.text) : undefined;
+      const legacy = decision && decision.doc !== LANE_QUESTION_TOOL_DOC ? decision : undefined;
+      const opened = !late && !deferred && !legacy && report.kind === "question" && openDecision ? await openDecision(lane, report) : undefined;
       if (late || !lane) {
         eventId = `lane-report-late:${report.id}`;
         const line = reportLine(report, saveReportBody(deps.config.stateDir, report), "LANE_REPORT_LATE");
@@ -253,6 +260,10 @@ export const routeReports = async (
       } else if (deferred) {
         eventId = `lane-request:${report.id}`;
         await enqueue(eventId, `LANE_REQUEST_NONBLOCKING ${lane.key} ${summary(deferred.need)} (why: ${summary(deferred.reason)}; going ahead: ${summary(deferred.waiting)}${deferred.secret ? `; secret ${deferred.secret}` : deferred.file ? `; file ${deferred.file}` : ""}): not posted to the owner; ask the owner yourself with dori decision open --request only when it is really needed`, laneMeta(lane));
+        route = "journal";
+      } else if (legacy) {
+        eventId = `lane-question-not-posted:${report.id}`;
+        await enqueue(eventId, `LANE_QUESTION_NOT_POSTED ${lane.key} ${summary(legacy.question)}: not posted to the owner; it came from a dori older than the question tool path (dori report question). Next: update the runner of machine ${lane.runner ?? "local"} with dori runner upgrade, then tell the lane with dori lane send ${lane.key} to ask again with ask_user_question; if that lane cannot use the question tool, ask the owner yourself with ask_user_question`, laneMeta(lane));
         route = "journal";
       } else if (opened) {
         eventId = `owner-decision-opened:${opened.decision.id}`;

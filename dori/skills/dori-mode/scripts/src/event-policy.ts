@@ -90,6 +90,9 @@ const URGENT_KINDS = [
   // A lane's own question to the owner (owner-decisions.ts openedLine): the lead checks it before the owner answers and
   // settles a technical choice itself, since an answer goes straight to the lane.
   "OWNER_DECISION_OPENED * lane-question",
+  // A lane question from an older runner or lane CLI that was not posted to the owner (lane-reports.ts): the lane waits
+  // until the lead has it ask again with its question tool.
+  "LANE_QUESTION_NOT_POSTED",
   // A direct decision answer whose lane session is gone: the lead takes the answer over (owner-decisions.ts).
   "DECISION_ANSWER_UNDELIVERED",
   // A direct answer changed or withdrawn after an older revision may have reached the lane, or a different answer button

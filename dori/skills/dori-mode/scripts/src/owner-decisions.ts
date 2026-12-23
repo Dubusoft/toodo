@@ -497,7 +497,8 @@ export const toolQuestionsSpec = ({ doc, items }: ToolQuestions): DecisionChoice
 /**
  * Opens the decision or request a lane question carries (its text in a runner/decision-text.ts form: DECISION v1/v2,
  * QUESTIONS v1, INTERVIEW v1 or REQUEST v1), once per report row; undefined when the text is a free-text question
- * (routed as before). Throws like openOwnerDecision.
+ * (routed as before). Throws like openOwnerDecision. Supervision never hands it a DECISION text without the lane question
+ * tool's doc: lane-reports.ts routeReports journals that one as LANE_QUESTION_NOT_POSTED instead.
  */
 export const openLaneDecision = async (
   ctx: DecisionContext, lane: TargetLane & { readonly thread: string }, report: { readonly id: string; readonly text: string },
