@@ -9,7 +9,7 @@ import {
 } from "../ask-user.ts";
 import { listPanes, paneAlive, readScreen, sendGuarded, sendVerified, type Pane } from "../panes.ts";
 import type { Clock, Runner } from "../run.ts";
-import { agentArgv, argvModel, laneLaunchPrompt, manualAgentArgv, omoBridgeArgv, omoCommandIndex, outsideDenyRules, powershellLaunchLine, quote, removeLegacyLaneMcp } from "./lane-launch.ts";
+import { agentArgv, argvModel, laneLaunchPrompt, manualAgentArgv, omoBridgeArgv, omoCommandIndex, laneSecretPaths, powershellLaunchLine, quote, removeLegacyLaneMcp, unsandboxedRules } from "./lane-launch.ts";
 import { LANE_DAG_ENV, laneDagFile } from "../lane-dag.ts";
 import { installOmoDagBridge } from "../omo-dag-bridge.ts";
 import { ensureRunnerSubdir, RUNNER_PATHS, writeRunnerFile } from "./fs-safety.ts";
@@ -354,15 +354,21 @@ export class RunnerLanes {
   }
 
   /**
-   * `outsideDenyRules` for this host: what a sandboxed lane may also reach, its own `cwd` (named, not left to omo's
-   * working directory), the runner directory (its brief, attachments, output and the lane-mode dori), the repos and
-   * worktree roots, the temp directory and omo's own ~/.omo.
+   * `unsandboxedRules` for this host, spelled with its path module: an unsandboxed lane gets the sandbox's read scope,
+   * everything but the secrets the sandbox hides (`laneSecretPaths` under the home, each name of the Toodo root and the
+   * runner dir). omo cannot tell writes from reads outside the cwd, and nothing else bounds an unsandboxed lane's
+   * processes anyway. Like the sandbox, it denies secrets that exist at launch (globs are always kept), which keeps the
+   * Windows launch line short. The fallback, for a secret that cannot be written as a rule, is what a sandboxed lane
+   * may also write: its own `cwd` (named, not left to omo's working directory), the runner directory (its brief,
+   * attachments, output and the lane-mode dori), the repos and worktree roots, the temp directory and omo's own ~/.omo.
    */
   private outsideRules(cwd: string): string {
     const paths = runnerPaths();
-    const { policy } = this.deps;
-    const dirs = [cwd, this.deps.runnerDir, policy.reposRoot ?? policy.sandboxReposRoot, effectiveWorktreeRoot(policy), tmpdir(), paths.join(homedir(), ".omo")];
-    return outsideDenyRules(dirs.filter((dir): dir is string => dir !== undefined), paths.join);
+    const { policy, runnerDir } = this.deps;
+    const secrets = laneSecretPaths({ home: homedir(), roots: laneRoot().names, runnerDir }, paths.join)
+      .filter((path) => /[*?]/.test(path) || existsSync(path));
+    const dirs = [cwd, runnerDir, policy.reposRoot ?? policy.sandboxReposRoot, effectiveWorktreeRoot(policy), tmpdir(), paths.join(homedir(), ".omo")];
+    return unsandboxedRules(secrets, dirs.filter((dir): dir is string => dir !== undefined), paths.join);
   }
 
   /** The running hc server's identity (stored in a record's `hcInstance`). */

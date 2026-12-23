@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { CREDENTIAL_DENY, ROOT_DENY, RUNNER_DENY } from "../lane-sandbox-install.ts";
 import { resumeArgv } from "./lane-control.ts";
 import type { RunnerPolicy } from "./policy.ts";
 
@@ -70,7 +71,8 @@ export const removeLegacyLaneMcp = async (cwd: string): Promise<boolean> => {
 /**
  * omo's permission preset for every lane. A lane's pane has no one to answer omo's interactive permission prompt, and a
  * host whose omo settings pick a stricter preset (`workspace`, `ask`) would stop the lane on it. Under `full-access` omo
- * does not prompt: a configured `deny` rule still refuses, and the lane sandbox, not omo, bounds what the lane can reach.
+ * does not prompt: a configured `deny` rule still refuses, and the lane sandbox, not omo, bounds what the lane can
+ * reach (an unsandboxed lane also gets `unsandboxedRules`, which deny what the sandbox would hide).
  * The one prompt left is `external_directory` for a path the sandbox hides from metadata reads, which no preset or rule
  * changes; the runner answers it (lanes.ts `askTick`).
  */
@@ -86,17 +88,43 @@ export const LANE_TUI_MODE_FLAGS: readonly string[] = ["--tui-mode", "fullscreen
 /** Whether `template` already names omo's `--tui-mode`, which its owner then keeps. */
 const namesTuiMode = (template: readonly string[]): boolean => template.some((part) => /^--tui-mode(?:=|$)/.test(part));
 
+/** A path module's `join` (the host's: `path.win32` on Windows), so rules are spelled with the host's separator. */
+type JoinPath = (...parts: string[]) => string;
+
+/** Where an unsandboxed lane's secrets live: the user's home, every name of the Toodo root, and the runner dir. */
+export type LaneSecretDirs = { readonly home: string; readonly roots: readonly string[]; readonly runnerDir: string };
+
 /**
- * The omo `--permission` value for a lane whose machine opted in to run unsandboxed, where
- * full-access alone would leave nothing in place: every path outside the lane's cwd is refused without a prompt, except
- * each `allowed` directory and everything under it. A directory whose path holds `,` or `=` cannot be written as an omo
- * rule, so it stays refused.
+ * The absolute paths the lane sandbox templates hide, joined with `join`: CREDENTIAL_DENY and the ~/.ssh private keys
+ * (`id_*`) under the home, ROOT_DENY under each root name and RUNNER_DENY under the runner dir. The lists' `/`
+ * separators become the host's, and their globs are kept as omo wildcards.
  */
-export const outsideDenyRules = (allowed: readonly string[], join: (dir: string, name: string) => string): string => [
-  "external_directory=deny",
-  ...[...new Set(allowed)].filter((dir) => dir !== "" && !/[,=]/.test(dir))
-    .flatMap((dir) => [`external_directory:${dir}=allow`, `external_directory:${join(dir, "*")}=allow`]),
-].join(",");
+export const laneSecretPaths = (dirs: LaneSecretDirs, join: JoinPath): string[] => {
+  const under = (dir: string, entry: string): string => join(dir, ...entry.split("/"));
+  return [
+    ...[...CREDENTIAL_DENY, ".ssh/id_*"].map((entry) => under(dirs.home, entry)),
+    ...dirs.roots.flatMap((root) => ROOT_DENY.map((entry) => under(root, entry))),
+    ...RUNNER_DENY.map((entry) => under(dirs.runnerDir, entry)),
+  ];
+};
+
+/**
+ * The omo `--permission` value for a lane whose machine opted in to run unsandboxed, where full-access alone would
+ * leave nothing in place. It gives the lane the sandbox's read scope: every path outside the lane's cwd is allowed
+ * without a prompt except each of `secrets` (absolute, globs as omo wildcards) and everything under it; omo's last
+ * matching rule wins, so the denials follow the allow. A secret whose path holds `,` or `=` cannot be written as an omo
+ * rule, so allowing everything would expose it: the value then fails closed to refusing every outside path except each
+ * of `fallback`'s directories and everything under them (a directory holding `,` or `=` stays refused).
+ */
+export const unsandboxedRules = (secrets: readonly string[], fallback: readonly string[], join: JoinPath): string => {
+  const writable = (path: string): boolean => path !== "" && !/[,=]/.test(path);
+  const rules = (decision: "allow" | "deny", paths: readonly string[]): string[] => [...new Set(paths)].filter(writable)
+    .flatMap((path) => [`external_directory:${path}=${decision}`, `external_directory:${join(path, "*")}=${decision}`]);
+  const parts = secrets.every((path) => !/[,=]/.test(path))
+    ? ["external_directory=allow", ...rules("deny", secrets)]
+    : ["external_directory=deny", ...rules("allow", fallback)];
+  return parts.join(",");
+};
 
 /**
  * `template` with LANE_PERMISSION_FLAGS (and `--permission <outsideRules>` when given) and LANE_TUI_MODE_FLAGS before
@@ -123,7 +151,8 @@ export const argvModel = (argv: readonly string[]): string | undefined => {
 
 /**
  * The agent argv of `profile`, each `{prompt}`, `{model}` and `{brief}` filled in, with the lane permission flags
- * (`lanePermissionArgv`, `outsideRules` for an unsandboxed lane); `session` resumes it when the profile allows (`resumeArgv`).
+ * (`lanePermissionArgv`, `outsideRules` for an unsandboxed lane: `unsandboxedRules`); `session` resumes it when the
+ * profile allows (`resumeArgv`).
  */
 export const agentArgv = (
   policy: RunnerPolicy, profile: string, values: { readonly prompt: string; readonly model: string; readonly brief: string }, session?: string,

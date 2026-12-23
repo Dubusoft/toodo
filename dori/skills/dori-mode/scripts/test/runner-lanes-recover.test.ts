@@ -7,10 +7,10 @@ import { join, win32 } from "node:path";
 import type { Ran } from "../src/run.ts";
 import { laneCliMain } from "../src/runner/lane-cli.ts";
 import { laneDagFile } from "../src/lane-dag.ts";
-import { agentArgv, outsideDenyRules } from "../src/runner/lane-launch.ts";
+import { agentArgv, laneSecretPaths, unsandboxedRules } from "../src/runner/lane-launch.ts";
 import { RunnerLanes, type RunnerLanesDeps, serveLaneSocket } from "../src/runner/lanes.ts";
 import { questionKey, screenQuestion } from "../src/ask-user.ts";
-import type { RunnerPolicy } from "../src/runner/policy.ts";
+import { laneRoot, type RunnerPolicy } from "../src/runner/policy.ts";
 import { acceptLaneEvent, type LaneHubDeps, reconcileInventory } from "../src/runner/lanes-hub.ts";
 import { RunnerClient } from "../src/runner/client.ts";
 import { Outbox } from "../src/runner/outbox.ts";
@@ -589,20 +589,59 @@ test("agentArgv runs every lane under omo's full-access preset unless its profil
   expect(agentArgv(policy(["omo", "--no-ask-user=true", "{prompt}"]), "p", values)).toEqual(["omo", "--no-ask-user=true", "--permission-preset", "full-access", "--tui-mode", "fullscreen", "go"]);
   expect(agentArgv(policy(["omo", "--tui-mode", "fullscreen", "{prompt}"]), "p", values)).toEqual(["omo", "--tui-mode", "fullscreen", "--permission-preset", "full-access", "go"]);
   expect(agentArgv(policy(["omo", "--model", "{model}"]), "p", values)).toEqual(["omo", "--model", "m1"]);
-  // A lane without a sandbox also gets the rules that refuse every outside path but the allowed ones.
+  // A lane without a sandbox also gets the rules that refuse what the sandbox would hide.
   expect(agentArgv(policy(["omo", "{prompt}"]), "p", values, undefined, "external_directory=deny")).toEqual(["omo", "--permission-preset", "full-access", "--permission", "external_directory=deny", "--tui-mode", "fullscreen", "go"]);
-  expect(outsideDenyRules(["C:\\Users\\u\\.dori\\runner", "C:\\a,b", "C:\\x=y", "", "C:\\Users\\u\\.dori\\runner"], win32.join))
+  // A secret that cannot be written as a rule fails closed: every outside path is refused but the fallback dirs.
+  expect(unsandboxedRules(["C:\\Users\\u\\a,b"], ["C:\\Users\\u\\.dori\\runner", "C:\\a,b", "C:\\x=y", "", "C:\\Users\\u\\.dori\\runner"], win32.join))
     .toBe("external_directory=deny,external_directory:C:\\Users\\u\\.dori\\runner=allow,external_directory:C:\\Users\\u\\.dori\\runner\\*=allow");
+  expect(unsandboxedRules(["C:\\Users\\u\\.aws", "", "C:\\Users\\u\\.aws"], ["C:\\Users\\u\\.dori\\runner"], win32.join))
+    .toBe("external_directory=allow,external_directory:C:\\Users\\u\\.aws=deny,external_directory:C:\\Users\\u\\.aws\\*=deny");
 });
 
-test("a lane.start without a sandbox refuses outside paths but its cwd, the runner dir, repos and worktree roots, temp and ~/.omo; a sandboxed one gets no rules", async () => {
+const WIN_SECRETS = laneSecretPaths({ home: "C:\\Users\\u", roots: ["C:\\Users\\u\\.toodo"], runnerDir: "C:\\Users\\u\\.toodo\\runner" }, win32.join);
+const WIN_RULES = unsandboxedRules(WIN_SECRETS, ["C:\\repo\\wt", "C:\\Users\\u\\.toodo\\runner"], win32.join);
+
+/** omo's `external_directory` decision for `path`: the last matching rule wins, `*` spans any characters. */
+const omoDecision = (rules: string, path: string): string | undefined => {
+  let decision: string | undefined;
+  for (const entry of rules.split(",")) {
+    const [, permission, pattern = "*", action] = /^([^:=]+)(?::([^=]+))?=(.+)$/.exec(entry) ?? [];
+    if (permission !== "external_directory") continue;
+    const literal = pattern.split("*").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    if (new RegExp(`^${literal.join(".*")}$`, "i").test(path)) decision = action;
+  }
+  return decision;
+};
+
+test("an unsandboxed Windows lane may reach every outside path but the secrets the sandbox hides, spelled with backslashes", () => {
+  expect(WIN_RULES.startsWith("external_directory=allow,")).toBe(true);
+  expect(WIN_RULES).not.toContain("/");
+  for (const secret of [
+    "C:\\Users\\u\\.toodo\\secrets", "C:\\Users\\u\\.toodo\\runner\\keys", "C:\\Users\\u\\.toodo\\runner\\briefs\\*.token",
+    "C:\\Users\\u\\.ssh\\id_*", "C:\\Users\\u\\.aws", "C:\\Users\\u\\.config\\gh\\hosts.yml",
+  ]) expect(WIN_RULES.split(",")).toContain(`external_directory:${secret}=deny`);
+  for (const allowed of [
+    "C:\\Users\\u\\.toodo\\runner\\bin\\dori.ps1", "C:\\Users\\u\\.toodo\\runner\\briefs\\k.md", "C:\\Users\\u\\.toodo\\runner\\briefs\\k.files\\a.png",
+    "C:\\Users\\u\\.toodo\\runner\\briefs\\k.out\\report.md", "C:\\Users\\u\\.agents\\skills\\x\\SKILL.md", "D:\\src\\other\\README.md",
+  ]) expect([allowed, omoDecision(WIN_RULES, allowed)]).toEqual([allowed, "allow"]);
+  for (const denied of [
+    "C:\\Users\\u\\.toodo\\secrets\\gh", "C:\\Users\\u\\.toodo\\runner\\keys\\id", "C:\\Users\\u\\.toodo\\runner\\briefs\\k.1.token",
+    "C:\\Users\\u\\.ssh\\id_ed25519",
+  ]) expect([denied, omoDecision(WIN_RULES, denied)]).toEqual([denied, "deny"]);
+});
+
+test("a lane.start without a sandbox may reach every outside path but the secrets the sandbox hides; a sandboxed one gets no rules", async () => {
   const policy = { agents: { omo: ["omo", "{prompt}"] }, allowedRoots: ["/repo"], sandbox: "optional", jobs: "allow", reposRoot: "/srv/repos", sandboxCheck: ["lane-sandbox", "--check"] } as const;
   const bare = setup({ policy });
   await bare.lanes.start({ ...START, sandbox: false });
   const line = launchLines(bare.calls)[0] ?? "";
-  const rules = [START.cwd, bare.runnerDir, "/srv/repos", "/srv/repos/worktrees", tmpdir(), join(homedir(), ".omo")]
-    .flatMap((dir) => [`external_directory:${dir}=allow`, `external_directory:${dir}/*=allow`]);
-  expect(line).toContain(` omo --extension ${bridgeOf(bare.runnerDir)} --permission-preset full-access --permission '${["external_directory=deny", ...rules].join(",")}' --tui-mode fullscreen 'ulw`);
+  const secrets = laneSecretPaths({ home: homedir(), roots: laneRoot().names, runnerDir: bare.runnerDir }, join)
+    .filter((path) => /[*?]/.test(path) || existsSync(path));
+  const rules = ["external_directory=allow", ...[...new Set(secrets)]
+    .flatMap((path) => [`external_directory:${path}=deny`, `external_directory:${path}/*=deny`])];
+  expect(rules).toContain(`external_directory:${join(homedir(), ".ssh", "id_*")}=deny`);
+  expect(rules).toContain(`external_directory:${join(bare.runnerDir, "briefs", "*.token")}=deny`);
+  expect(line).toContain(` omo --extension ${bridgeOf(bare.runnerDir)} --permission-preset full-access --permission '${rules.join(",")}' --tui-mode fullscreen 'ulw`);
   const boxed = setup({ policy });
   await boxed.lanes.start(START);
   expect(launchLines(boxed.calls)[0]).toContain(` omo --extension ${bridgeOf(boxed.runnerDir)} --permission-preset full-access --tui-mode fullscreen 'ulw`);
