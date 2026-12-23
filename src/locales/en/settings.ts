@@ -142,7 +142,6 @@ export const settings = {
       },
       leadArgs: { label: "Lead's extra arguments", description: "Arguments added to the agent command for the lead session only." },
       githubIssueAuthors: { label: "GitHub issue authors", description: "GitHub accounts whose new or reopened issues wake the lead." },
-      ownerLanguage: { label: "Dori's language", description: "The language Dori and its lanes write to you in." },
       laneRules: { label: "Lane rules", description: "Your rules that every new lane is given, one per item." },
       laneSandbox: { label: "Lane sandbox", description: "The command that wraps the agent command of every new local lane." },
       guardMachines: { label: "Guarded machines", description: "The machines the remote guard watches, each with the ssh target that reaches it." },
@@ -168,10 +167,6 @@ export const settings = {
         description: "How large the lead's memory may grow: humanMaxKb (15), systemMaxTokens (30000), and triggerPct (80; past it the lead is woken at once).",
       },
       autoReport: { label: "Result reports", description: "Who tells you when a lane finishes." },
-      reportQuietLanes: {
-        label: "Lanes that report themselves",
-        description: "Lane name patterns (* matches anything) whose lanes post their own results: their finished work is recorded as reported, with no post and no report from the lead.",
-      },
       laneConversation: {
         label: "Lanes that answer in their threads",
         description: "Lane name patterns (* matches anything) whose new lanes answer you in their task threads themselves, when the server and the lane's runner support it.",

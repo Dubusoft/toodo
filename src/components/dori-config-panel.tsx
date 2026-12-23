@@ -385,7 +385,6 @@ const GROUPS = {
   models: ["defaultModel", "leadModel", "leadThinking", "agentCommand", "leadArgs"],
   lanes: [
     "laneRules",
-    "reportQuietLanes",
     "laneConversation",
     "laneQuestionAckMs",
     "laneQuestionAnswerMs",

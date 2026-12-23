@@ -56,7 +56,6 @@
 :root {
     --sidebar-width: 16rem;
 }
-@custom-variant chat-open (&:where(body:has([data-chat][data-state="open"]) *));
 @custom-variant details-open (&:where(body:has([data-details-sheet]) *));
 @custom-variant details-front (&:where([data-front-panel="details"] *));
 

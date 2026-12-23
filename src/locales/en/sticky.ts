@@ -48,8 +48,6 @@ export const sticky = {
   removing: "Removing...",
   discardEditLabel: "Discard the changes to this note?",
   discardEditQuestion: "Discard your changes?",
-  discardNewLabel: "Discard this note?",
-  discardNewQuestion: "Discard the note you wrote?",
   past: "Past notes",
   removedByOwner: "Removed by the owner.",
   replacedBy: (id: number) => `Replaced by sticky note #${id}.`,
