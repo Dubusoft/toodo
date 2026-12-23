@@ -852,6 +852,8 @@ export const supervise = async (
     petting = setInterval(() => { void watchdog.pet(); }, WATCHDOG_PET_MS);
     const halted = AbortSignal.any([signal, stop.signal]);
     const task = taskRunner(probe, watchdog, wait, halted);
+    // The lead's questions are seen and answered on the same watch.
+    const leadWatch = new OmoWatch();
     tasks = Promise.all([
       // A long-lived stream, not a pass: it reconnects on its own and is not tracked by the watchdog.
       autopilot.events.run(halted),
@@ -879,8 +881,8 @@ export const supervise = async (
       // The observer holds each pass for a change. Space retries even when there is no terminal to watch.
       task("lead-activity", 1_000, leadActivityPass({
         endpoint: deps.tunables.toodoWriter, now: deps.clock.now, session: () => supervisor.leadSessionId(),
-        onQuestions: (session, calls) => supervisor.leadQuestions.sample(decisionCtx, session, calls),
-        watch: new OmoWatch(), signal: halted,
+        onQuestions: (session, calls) => supervisor.leadQuestions.sample(decisionCtx, session, calls, leadWatch),
+        watch: leadWatch, signal: halted,
       })),
       task(STATUS_PANEL_TASK, STATUS_PANEL_PASS_MS, statusPanelPass({
         endpoint: deps.tunables.toodoWriter, now: deps.clock.now, timeZone: deps.config.displayTimeZone, language: () => deps.config.ownerLanguage,
