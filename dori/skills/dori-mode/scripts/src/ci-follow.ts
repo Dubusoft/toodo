@@ -317,21 +317,25 @@ const deliver = async (
     return updateLaneMessage(messages, current, { state: "acked", ackedAt: at, deliveredAt: at, blocked: undefined }, at);
   }
   if (op.state === "verified") {
-    return updateLaneMessage(messages, current, { state: "delivered", deliveredAt: deps.clock.now(), blocked: undefined, ...(unconfirmed ? { unconfirmed } : {}) }, deps.clock.now());
+    return updateLaneMessage(messages, current, { state: "delivered", deliveredAt: deps.clock.now(), blocked: undefined, failingSince: undefined, ...(unconfirmed ? { unconfirmed } : {}) }, deps.clock.now());
   }
   const panes = await panesOf(lane);
   const status = panes instanceof Error ? "status unreadable" : (panes.find((p) => p.pane_id === lane.pane)?.agent_status ?? "not listed");
   const where = `pane ${lane.pane ?? "-"} ${status}`;
-  const blocked = op.state === "ambiguous"
+  const ambiguous = op.state === "ambiguous";
+  const blocked = ambiguous
     ? "an interrupted delivery may or may not have been typed; not retyped"
     : `send failed (${where}): ${(refused ?? op.detail).replace(/\s+/g, " ").slice(0, 240)}`;
+  // A definite send failure starts (or continues) the message's run of failures, which decision answers hand over on.
+  const failing = (m: LaneMessage): Partial<LaneMessage> =>
+    (ambiguous || m.failingSince !== undefined ? { blocked } : { blocked, failingSince: deps.clock.now() });
   if (questions) {
     const latest = messages.get(message.id) ?? current;
     if (latest.state !== "queued") return latest;
     const lost = questionRefusal();
     if (lost) return updateLaneMessage(messages, latest, { state: "superseded", blocked: lost }, deps.clock.now());
   }
-  return updateLaneMessage(messages, current, { blocked }, deps.clock.now());
+  return updateLaneMessage(messages, current, failing(current), deps.clock.now());
 };
 
 type PrView = {

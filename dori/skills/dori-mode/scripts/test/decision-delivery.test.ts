@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { decisionAnswerText, decisionDeliveryTick, decisionQuestionAnswer, queueDecisionAnswer, reconcileDecisionDeliveries, reconcileDecisionsAtStart, recordAnswerRevision } from "../src/decision-delivery.ts";
+import { DECISION_DELIVERY_HANDOVER_MS, decisionAnswerText, decisionDeliveryTick, decisionQuestionAnswer, queueDecisionAnswer, reconcileDecisionDeliveries, reconcileDecisionsAtStart, recordAnswerRevision } from "../src/decision-delivery.ts";
 import { DECISION_TEXT_MAX, decisionTargetOf, readDecisions } from "../src/decision-store.ts";
 import { closeOwnerDecision, type DecisionContext, openLaneDecision, openOwnerDecision } from "../src/owner-decisions.ts";
 import {
@@ -342,4 +342,50 @@ test("an answer whose lane was relaunched is never delivered: the lead is woken 
   expect(store.get("decision-d1-r1")?.state).toBe("superseded");
   expect(readDecisions(dir).decisions[0]).toMatchObject({ state: "open", revisions: [{ delivery: { state: "undelivered" } }] });
   expect(events).toEqual([["decision-undelivered:d1:r1", "DECISION_ANSWER_UNDELIVERED ap-957-1 d1 r1 decision-d1-r1: lane ap-957-1 was relaunched, replaced or moved; take the answer over with dori decision close d1"]]);
+});
+
+/** A queued answer to d1 on lane ap-957-1 whose message the delivery pass last left blocked by `patch`. */
+const blockedAnswer = async (patch: { blocked: string; failingSince?: number }) => {
+  const dir = stateDir();
+  const store = new SqliteLaneMessages(storePath(dir));
+  const { events, deps } = tickOf(dir, fakeChat().chat);
+  const id = await openLane(deps, "ap-957-1");
+  recordAnswerRevision(dir, id, answer("ap-957-1", 2), 10);
+  queueDecisionAnswer(dir, store, id, 11);
+  updateLaneMessage(store, store.get("decision-d1-r1")!, patch, 12);
+  const tick = () => decisionDeliveryTick(deps, store, async () => [laneOf("ap-957-1")]);
+  return { dir, store, events, tick };
+};
+
+const sendFailed = "send failed (pane %1 idle): omo refused the question answer and the text steer";
+
+test("an answer whose sends kept failing for ten minutes is handed over to the lead once", async () => {
+  const now = 1_800_000_000_000;
+  const failingSince = now - DECISION_DELIVERY_HANDOVER_MS;
+  const { dir, store, events, tick } = await blockedAnswer({ blocked: sendFailed, failingSince });
+  await tick();
+  await tick();
+  const reason = `delivery kept failing for 10 min: ${sendFailed}`;
+  expect(store.get("decision-d1-r1")).toMatchObject({ state: "superseded", blocked: reason });
+  expect(readDecisions(dir).decisions[0]).toMatchObject({ state: "open", revisions: [{ delivery: { state: "undelivered", reason } }] });
+  expect(events).toEqual([["decision-undelivered:d1:r1", `DECISION_ANSWER_UNDELIVERED ap-957-1 d1 r1 decision-d1-r1: ${reason}; take the answer over with dori decision close d1`]]);
+});
+
+test("an answer failing for less than ten minutes stays queued and its revision shows why", async () => {
+  const now = 1_800_000_000_000;
+  const failingSince = now - DECISION_DELIVERY_HANDOVER_MS + 1;
+  const { dir, store, events, tick } = await blockedAnswer({ blocked: sendFailed, failingSince });
+  await tick();
+  expect(store.get("decision-d1-r1")?.state).toBe("queued");
+  expect(readDecisions(dir).decisions[0]?.revisions?.[0]?.delivery).toMatchObject({ state: "queued", reason: sendFailed });
+  expect(events).toEqual([]);
+});
+
+test("an answer held only by a paused lane is never handed over, however long it waits", async () => {
+  const { dir, store, events, tick } = await blockedAnswer({ blocked: "lane paused" });
+  await tick();
+  await tick();
+  expect(store.get("decision-d1-r1")?.state).toBe("queued");
+  expect(readDecisions(dir).decisions[0]?.revisions?.[0]?.delivery).toMatchObject({ state: "queued", reason: "lane paused" });
+  expect(events).toEqual([]);
 });

@@ -6,7 +6,7 @@ import {
 } from "./decision-toodo.ts";
 import type { ToodoTask } from "./autopilot.ts";
 import {
-  askedThisSession, DECISION_KEEP_CLOSED_MS, DECISION_RELAY_ATTEMPTS, type DecisionTarget, directAnswer, type OwnerDecision,
+  type AnswerRevision, askedThisSession, DECISION_KEEP_CLOSED_MS, DECISION_RELAY_ATTEMPTS, type DecisionTarget, directAnswer, type OwnerDecision,
   OwnerDecisionError, patchOne, readDecisions, removeOne, type ReviewCapDecision, type TargetLane, decisionTargetOf, updateDecisions,
 } from "./decision-store.ts";
 import type { ToodoWriter } from "./toodo-client.ts";
@@ -270,6 +270,11 @@ const recordDecisionNote = async (ctx: DecisionContext, d: OwnerDecision, option
 };
 
 export const short = (text: string, max = 80): string => cut(text.replace(/\s+/g, " ").trim(), max);
+/** An answer revision's delivery state, with a short reason when its delivery is blocked: ` delivery=queued blocked="..."`. */
+const deliveryPart = (r: AnswerRevision): string => {
+  const reason = r.delivery.reason;
+  return ` delivery=${r.delivery.state}${reason ? ` blocked="${short(reason, 160).replace(/"/g, "'")}"` : ""}`;
+};
 /** How the lead's lines name a choice: its number and option text, `choice=2 "Replace"`. */
 export const choiceLabel = (d: Pick<OwnerDecision, "options">, choice: number): string => `choice=${choice} "${short(d.options[choice - 1] ?? "", 80)}"`;
 /** How the lead's lines name an answer in the owner's own words: `text "Use the existing store"`, shortened. */
@@ -344,10 +349,10 @@ const age = (ms: number): string => {
   return min >= 2880 ? `${Math.floor(min / 1440)}d` : min >= 60 ? `${Math.floor(min / 60)}h` : `${min}m`;
 };
 
-/** `dori decision list`'s line for one decision. */
+/** `dori decision list`'s line for one decision, including the newest answer's delivery state and blocked reason. */
 export const decisionListLine = (d: OwnerDecision, now: number): string => {
   const last = d.revisions?.at(-1);
-  const answer = last ? ` answer=r${last.rev}:${last.form ? "form" : last.text ? "text" : last.choice ?? "withdrawn"} delivery=${last.delivery.state}` : "";
+  const answer = last ? ` answer=r${last.rev}:${last.form ? "form" : last.text ? "text" : last.choice ?? "withdrawn"}${deliveryPart(last)}` : "";
   const remind = `${d.remindAt !== undefined ? ` remind-at=${new Date(d.remindAt).toISOString()}` : ""}${d.remindedAt !== undefined ? ` reminded=${d.reminders ?? 1}x last=${age(now - d.remindedAt)}` : ""}`;
   return `${d.id} ${d.state} ${d.blocking ? "blocking" : "nonblocking"}${d.task !== undefined ? ` task=#${d.task}` : ""}${d.lane ? ` lane=${d.lane}` : ""}${answer} age=${age(now - d.openedAt)}${remind} thread=${decisionRef(d)} ${subject(d)}`;
 };
@@ -358,11 +363,17 @@ export const openOwnerDecisions = (stateDir: string): OwnerDecision[] =>
 
 /**
  * `dori inbox take`'s informational lines (not checklist items: the owner has not answered yet, or the answer is already
- * an UNRESOLVED reminder): one per decision not closed.
+ * an UNRESOLVED reminder): one per decision not closed, including its newest answer's delivery state when present.
  */
 export const takeOwnerDecisionLines = (stateDir: string, now: number): string[] =>
   openOwnerDecisions(stateDir).map((d) =>
-    `decision:${d.id}\tDECISION_${d.state === "answered" ? "ANSWERED" : "WAITING"} ${d.id} ${d.blocking ? "blocking" : "nonblocking"}${d.task !== undefined ? ` task=#${d.task}` : ""}${d.lane ? ` lane=${d.lane}` : ""} open ${age(now - d.openedAt)}: ${subject(d)}`);
+    `decision:${d.id}\tDECISION_${d.state === "answered" ? "ANSWERED" : "WAITING"} ${d.id} ${d.blocking ? "blocking" : "nonblocking"}${d.task !== undefined ? ` task=#${d.task}` : ""}${d.lane ? ` lane=${d.lane}` : ""}${answerOf(d)} open ${age(now - d.openedAt)}: ${subject(d)}`);
+
+/** The take line's part for the newest answer revision, ` answer=r<n> delivery=<state> [blocked="..."]`, or none. */
+const answerOf = (d: OwnerDecision): string => {
+  const last = d.revisions?.at(-1);
+  return last ? ` answer=r${last.rev}${deliveryPart(last)}` : "";
+};
 
 export type TickDeps = DecisionContext & {
   /** Journals one event under a stable id (the supervisor dedupes ids). */

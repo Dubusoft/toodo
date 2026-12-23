@@ -1,7 +1,10 @@
 import type {
   AnyRunnerEvent, CommandResults, CommandStatusState, DurableCommandType, QueryBodies, QueryResults, QueryType, RunnerControl, SupervisorCommandBodies,
 } from "./protocol.ts";
-import { LANE_DAG_PROTO, NUDGE_RPC_PROTO, STYLED_SCREEN_PROTO, WEB_MANUAL_PROTO } from "./protocol.ts";
+import {
+  LANE_DAG_PROTO, LANE_QUESTION_DISMISS_FEATURE, LANE_QUESTION_RESPONSE_FEATURE, NUDGE_RPC_PROTO,
+  STYLED_SCREEN_PROTO, WEB_MANUAL_PROTO,
+} from "./protocol.ts";
 import { LANE_CONVERSATION_WAIT_MS } from "../../../../../../src/lib/lane-conversation.ts";
 import type { RunnerAccept } from "./serve.ts";
 import { checkLaneFilesBody } from "../lane-file-contract.ts";
@@ -279,6 +282,8 @@ export class RunnerCalls implements RunnerCall {
     // A dismissal is dropped for a runner that cannot dismiss: its steered text then settles the question.
     const takes = send.answer?.cancelled === true ? this.deps.accept.laneQuestionDismissSupported : this.deps.accept.laneQuestionResponseSupported;
     if (type === "lane.send" && send.answer !== undefined && !(takes?.(label) ?? false)) {
+      const feature = send.answer.cancelled === true ? LANE_QUESTION_DISMISS_FEATURE : LANE_QUESTION_RESPONSE_FEATURE;
+      this.deps.log(`RUNNER_ANSWER_DROPPED runner=${label} lane=${send.key ?? "-"} feature=${feature}: the runner did not announce it; the text is steered instead`);
       const { answer: _dropped, ...rest } = send;
       body = rest as unknown as typeof body;
     }

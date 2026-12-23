@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { LANE_CONVERSATION_HELD_TIMEOUT_MS, QUERY_TIMEOUT_MS, RunnerCalls, RunnerUnavailable, QueryFailed } from "../src/runner/call.ts";
 import type { RunnerCallsDeps, Timers } from "../src/runner/call.ts";
-import { LANE_DAG_PROTO, MIN_PROTO, NUDGE_RPC_PROTO, STYLED_SCREEN_PROTO, type AnyRunnerEvent, type RunnerControl } from "../src/runner/protocol.ts";
+import {
+  LANE_DAG_PROTO, LANE_QUESTION_RESPONSE_FEATURE, MIN_PROTO, NUDGE_RPC_PROTO, STYLED_SCREEN_PROTO,
+  type AnyRunnerEvent, type RunnerControl,
+} from "../src/runner/protocol.ts";
 
 type Timer = { fn: () => void; ms: number; live: boolean };
 const fakeTimers = () => {
@@ -342,9 +345,13 @@ test("a lane.send's answer reaches only a runner that announced lane-question-re
   const old = setup();
   void old.calls.call("box", "lane.send", { key: "a", text: "n", verify: true, answer });
   expect(old.sent.map((c) => c.body)).toEqual([{ key: "a", text: "n", verify: true, cmdId: expect.any(String) }]);
+  expect(old.logs).toEqual([
+    `RUNNER_ANSWER_DROPPED runner=box lane=a feature=${LANE_QUESTION_RESPONSE_FEATURE}: the runner did not announce it; the text is steered instead`,
+  ]);
   const current = setup({ questionResponse: true });
   void current.calls.call("box", "lane.send", { key: "a", text: "n", verify: true, answer });
   expect(current.sent.map((c) => c.body.answer)).toEqual([answer]);
+  expect(current.logs).toEqual([]);
 });
 
 test("a lane.send's dismissal reaches only a runner that announced lane-question-dismiss-v1; any other gets the text alone", async () => {

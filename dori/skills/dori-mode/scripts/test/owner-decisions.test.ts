@@ -16,6 +16,7 @@ import {
   openOwnerDecision,
   ownerDecisionTick,
   requestSpec,
+  takeOwnerDecisionLines,
   type DecisionContext,
   type DecisionReceipts,
 } from "../src/owner-decisions.ts";
@@ -423,6 +424,26 @@ test("a task decision card tells the owner to answer in the task's lane Conversa
   expect(bound).toContain("#77 레인 대화에 번호나 문장으로 답해 주세요");
   expect(bound).not.toContain("이 대화");
   expect(loose).toContain("이 대화에 번호나 문장으로 답해 주세요");
+});
+
+test("inbox decision lines show a queued answer's blocked delivery reason", async () => {
+  const dir = stateDir();
+  const ctx = context(dir);
+  await openLaneDecision(ctx, { key: "ap-7-1", thread: "none" }, { id: "row-1", text: serializeDecisionText(choices) });
+  updateDecisions(dir, (file) => ({
+    file: { ...file, decisions: file.decisions.map((d) => ({
+      ...d,
+      revisions: [{ rev: 1, text: "Use the existing API", channel: "toodo:channel/1", message: "1", edit: 0,
+        hash: "test", target: { lane: "ap-7-1", runner: "test", generation: 1 }, at: 1_800_000_000_000, delivery: {
+        id: "decision-d1-r1", state: "queued", updatedAt: 1_800_000_000_000,
+        reason: "send failed (pane %1 idle): unsupported",
+      } }] as OwnerDecision["revisions"],
+    })) },
+    result: undefined,
+  }));
+  expect(takeOwnerDecisionLines(dir, 1_800_000_000_000)).toEqual([
+    'decision:d1\tDECISION_WAITING d1 blocking lane=ap-7-1 answer=r1 delivery=queued blocked="send failed (pane %1 idle): unsupported" open 0m: Which path should we take?',
+  ]);
 });
 
 test("a task request card names the lane Conversation tab for a plain, file, and secret request", async () => {
