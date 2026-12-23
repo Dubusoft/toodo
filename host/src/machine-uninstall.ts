@@ -17,14 +17,12 @@
 import { existsSync, readFileSync, readlinkSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
+import { RUNNER_LAUNCHD_LABEL, RUNNER_UNIT } from "../../dori/skills/dori-mode/scripts/src/runner/unit-names.ts";
 import { resolveToodoHome, RUNNER_DIR_PS1, RUNNER_DIR_SH, type Variable } from "../../server/src/home/root.ts";
 import { STATE_FILE as REMOTE_STATE_FILE } from "./remote/remote-access.ts";
 import type { Deps } from "./install/lifecycle.ts";
 import { errorMessage } from "./util.ts";
 
-/** The worker runner's systemd user unit and launchd label (runner/service.ts RUNNER_UNIT, runner/install.ts RUNNER_LAUNCHD_LABEL). */
-export const RUNNER_UNIT = "dori-runner.service";
-export const RUNNER_LAUNCHD_LABEL = "com.dori.runner";
 /** The one-shot launchd job of Dori's automatic update on macOS (auto-update.ts AUTO_UPDATE_UNIT); it stays loaded once run. */
 const AUTO_UPDATE_JOB = "dori-auto-update";
 /** Its Windows counterpart, a one-shot scheduled task (auto-update.ts AUTO_UPDATE_TASK); it deletes itself once it ran. */

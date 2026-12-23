@@ -6,11 +6,12 @@ import { encodedPowerShell, machineKind, sshArgv, type GuardMachine, type KindRe
 import { RUN_TIMEOUT_CODE, type Ran, type Runner } from "../run.ts";
 import { hcRuntime } from "../runtime/hc.ts";
 import { HC_PANE_PREFIX } from "../runtime/types.ts";
-import { HC_RUNNER_TERMINAL, hcDetail, RUNNER_LAUNCHD_LABEL } from "./install.ts";
+import { HC_RUNNER_TERMINAL, hcDetail } from "./install.ts";
 import { readRunnerEndpoints } from "./endpoints.ts";
 import { HUB_FILE, readRunnerRows } from "./hub.ts";
 import { readRunnerMachines } from "./machines.ts";
-import { RUNNER_UNIT, WIN_KILL_RUNNER, WIN_TASK_NAME, WIN_TASK_PATH } from "./service.ts";
+import { WIN_KILL_RUNNER, WIN_TASK_NAME, WIN_TASK_PATH } from "./service.ts";
+import { RUNNER_LAUNCHD_LABEL, RUNNER_UNIT } from "./unit-names.ts";
 import { stepper, type Progress } from "./steps.ts";
 
 /**
