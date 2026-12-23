@@ -128,7 +128,7 @@ export const decisionMain = async (rest: string[], { flow: deps, die }: Decision
     text = applied.text;
     console.log(`INTERVIEW_RECORDED ${id} ${applied.closed.map((i) => i.id).join(",")} in ${path}`);
     const items = dd.parseDecisionDoc(text);
-    if (items.problems.length) die(`INTERVIEW_REFUSED ${path}: ${items.problems.join("; ")}. Fix the decision section (its form: references/scripts.md, dori report <key> interview)`, 2);
+    if (items.problems.length) die(`INTERVIEW_REFUSED ${path}: ${items.problems.join("; ")}. Fix the decision section and run the same --answer command again`, 2);
     const name = basename(path);
     if (dd.interviewForm(items, path)) {
       console.log(`INTERVIEW_RECORDED_ONLY ${path} still has unanswered items: ask the owner for them in a plain chat message with dori send`);

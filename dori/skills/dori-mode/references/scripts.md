@@ -262,18 +262,13 @@ need a server with chat forms; there is no button fallback. A later call uses th
 decision waits. The answers come back together as one `[dori] Owner answered ...` line to the call that asked, and
 the lane acks once, with no recording command.
 
-A lane opens a document interview with `dori report <key> interview --doc PATH`. The document's decision section has a heading
-naming Decisions, then one or more deeper item headings (`### D1. <question>`). Each item has 2–9 numbered options,
-`Recommend: N`, `Reason: ...`, and optional `Background:`, `Impact:` and `Depends: D1, D2` (the equivalent Korean
-keys work too). Dori parses the section and reports invalid documents as `INTERVIEW_REFUSED` (exit 2). It asks in
-document order after dependencies. With 1–30 undecided items it sends one blocking `INTERVIEW v1` question report whose
-message carries a form. Older runners' `DECISION v1`/`v2` texts stay readable.
-Record the submitted form with `--answer dN=@TOKEN`. The token is base64url JSON
-with one answer per form item. Dori writes a decision line under each answered item; free text is written on a single
-line. Reusing the same decision ID replaces the lines it wrote. With no undecided items, Dori posts the summary as a
-milestone.
-The form's thread waits on the whole interview; its owner can choose an option or enter text for each item and submit
-all answers together.
+A plan's decisions are asked like any other, with `ask_user_question`: opening a document interview
+(`dori report <key> interview --doc PATH` without `--answer`) is refused (`INTERVIEW_REFUSED`, exit 2). An interview
+opened before that still takes its submission: its answer relays `dori report <key> interview --doc PATH --answer
+dN=@TOKEN`, which writes a decision line under each answered item of the document (free text on a single line;
+reusing the same decision ID replaces the lines it wrote). With no undecided item left it posts the summary as a
+milestone; otherwise it prints `INTERVIEW_RECORDED_ONLY` and the lane asks the rest with `ask_user_question`.
+Older runners' `INTERVIEW v1` and `DECISION v1`/`v2` texts stay readable.
 A lane's structured report. Inside a lane only its own key is accepted (`LANE_PERMISSION_DENIED` otherwise); the lead may report for any lane. The text and evidence keep their newlines (surrounding whitespace is trimmed; secrets are still redacted). Each row carries the lane's current generation. It prints `LANE_REPORTED <id> <kind>` once the row is durable; routing is the supervisor's (see Lane reports under Always-on behavior). A routed row counts as hearing from the lane (`lastReplyAt`), like a thread reply. A report longer than 200 characters or 3 lines reaches the lead as a summary plus `(full report: <stateDir>/reports/<id>.txt)`. A row stuck for 3 passes raises urgent `LANE_REPORT <key> blocked REPORT_STUCK <id> ...`. A row from a replaced session (older than the lane's `lastRecoveryAt`) arrives as `LANE_REPORT_LATE ... (from a replaced session)`. `lane_reports` gains an `event_id` column (added automatically).
 
 ### `dori resolved <eventId> [<eventId> ...] [--note TEXT]`
@@ -283,7 +278,7 @@ The lead's receipt that it decided a decision event (see `resolveKinds`). Each i
 Refused for the lead (`DECISION_REFUSED`): the lead opens no forms or requests. Ask the owner in a plain chat message with `dori send` and take the answer from the `INBOUND` reply (`references/messaging.md`, Lead decision mechanics). Forms and requests opened before this change are still listed and closed with `dori decision list` and `dori decision close`.
 
 ### `dori decision interview --doc PATH (--task N | --lane KEY) [--answer dN=@TOKEN]`
-The lead's call that opens an interview (no `--answer`) is refused (`INTERVIEW_REFUSED`, exit 2): ask plan or design decisions in a chat message. `--answer dN=@TOKEN` still records the answers of an interview already open: Dori closes the decision, acks the answer, writes the document, posts the summary in the task thread when done and prints `INTERVIEW_DONE`. A lane's own interview (`dori report <key> interview`) is unchanged.
+The lead's call that opens an interview (no `--answer`) is refused (`INTERVIEW_REFUSED`, exit 2): ask plan or design decisions in a chat message. `--answer dN=@TOKEN` still records the answers of an interview already open: Dori closes the decision, acks the answer, writes the document, posts the summary in the task thread when done and prints `INTERVIEW_DONE`. A lane's own `dori report <key> interview` likewise only records an open interview's answer.
 
 ### `dori decision close <id> --text T [--owner-text T] [--choice N] [--from REF/MESSAGE] [--cancel] [--tasks N]`
 The lead's first call on a decision's or request's answer. In order: (1) checks the decision and `--choice`; (2) acks the answer messages (every recorded answer plus `--from`) on the Toodo chat; (3) posts the confirmation where the decision or request was posted (it is the reply: send nothing else there): `<id> <outcome>.` plus `--owner-text` if given, else `--text`, except on a lane's own question or request, whose `--text` is for the lane and never shown to the owner: there the line is `레인 <key>에 전달합니다`; and resolves the `OWNER_DECISION_ANSWERED` obligation (no separate `dori resolved`); then (4) records each covered answer handled by that reply. `--tasks N` says the answer asks for N tasks. `--choice` names the option taken, `--from` an answer the owner gave elsewhere, `--cancel` withdraws the question. Prints `DECISION_CLOSED <id>`, plus `DECISION_REVIEW_RECORDED ...` for a review decision and `DECISION_RESOLVED_EVENT <id> <eventId>` for the obligation it resolved. Last, a lane's own question or request (asked with `dori report`), or a decision opened before their removal with `--relay-to`, has its `--text` typed into that lane, local or remote, as a lead message it acks (`decision-close-<id>`, `decision-relay.ts`): `DECISION_RELAYED <lane> <id> <message>`; `DECISION_RELAY_SKIPPED <lane> <id>: <why>` when the owner's bare number already reached the lane directly or the lane is closed (and for an older decision the lead opened with `--lane` but no `--relay-to`: relay that one yourself); `DECISION_RELAY_RETRYING <lane> <id>: <why>` when the pane did not take it. The supervisor tries again a minute apart under the same lane message and delivery operation, so a text that was typed (or may have been) is never typed twice, up to 3 attempts in all; only after the last one fails does it raise urgent `DECISION_RELAY_FAILED <lane> <id>: <why>` once, and the lead hands the answer over itself. Errors: `DECISION_UNKNOWN`, `DECISION_ALREADY_CLOSED` (exit 2), `DECISION_BAD_CHOICE`, `DECISION_NOT_CLOSED` (nothing closed; run it again).

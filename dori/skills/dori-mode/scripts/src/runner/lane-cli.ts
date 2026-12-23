@@ -7,7 +7,7 @@ import { acquireSlot, pidAlive } from "../heavy-slot.ts";
 import { watchSimulators } from "../heavy-simulators.ts";
 import { sampleLoad1 } from "../host-guard.ts";
 import { applyInterviewAnswer, interviewForm, interviewSummary, parseDecisionDoc, parseInterviewAnswer } from "./decision-doc.ts";
-import { inputRequestProblem, serializeInterviewText, serializeRequestText } from "./decision-text.ts";
+import { inputRequestProblem, serializeRequestText } from "./decision-text.ts";
 import { isReportKind } from "./report-kinds.ts";
 import { bannedTermsIn } from "../owner-post.ts";
 import { githubAppMode, isGitHubTokenName, laneSecretExec, SECRET_NAMES_ENV, type ExecGrant } from "./lane-secret-exec.ts";
@@ -75,7 +75,7 @@ export type LaneCliDeps = {
   readonly clock?: Clock;
   readonly spawn?: (argv: readonly string[]) => Promise<number>;
   readonly readFile?: (path: string) => string;
-  /** Writes an interview document back (`report <key> interview --answer`); default writeFileSync. */
+  /** Writes an open interview's document back (`report <key> interview --answer`); default writeFileSync. */
   readonly writeFile?: (path: string, text: string) => void;
   /** The runner directory holding `briefs/<key>.token`; default the Toodo root's `runner/`. */
   readonly runnerDir?: string;
@@ -187,7 +187,7 @@ const SECRET_EXEC_USAGE = "usage: dori secret exec -- <command> [<arg> ...]";
 
 const TOODO_USAGE = "usage: dori toodo get [<task id>] | dori toodo search <query> | dori toodo guidelines (read-only: Toodo writes go through dori report)";
 
-const REPORT_USAGE = "usage: dori report <key> <progress|blocked|milestone|done> --text \"...\" [--evidence \"...\"] | dori report <key> reply --to <message id> --token <token> --text \"<answer>\" | dori report <key> blocked --to <message id> --token <token> --text \"<why the lead should answer>\" | dori report <key> request --text \"<what you need from the owner>\" --reason \"<why>\" [--file <path>] [--waiting \"<what is paused>\"] [--nonblocking] | dori report <key> interview --doc <path> [--answer dN=@TOKEN]";
+const REPORT_USAGE = "usage: dori report <key> <progress|blocked|milestone|done> --text \"...\" [--evidence \"...\"] | dori report <key> reply --to <message id> --token <token> --text \"<answer>\" | dori report <key> blocked --to <message id> --token <token> --text \"<why the lead should answer>\" | dori report <key> request --text \"<what you need from the owner>\" --reason \"<why>\" [--file <path>] [--waiting \"<what is paused>\"] [--nonblocking]";
 const PR_USAGE = "usage: dori pr create --repo <owner/repo> --head <branch> [--base <base>] --title \"<title>\" [--body-file <path>] | dori pr status --repo <owner/repo> --head <branch>";
 const CLAIM_DONE_USAGE = "usage: dori claim-done <key> --evidence \"<merge SHA, ...>\"";
 
@@ -197,6 +197,13 @@ const CLAIM_DONE_USAGE = "usage: dori claim-done <key> --evidence \"<merge SHA, 
  */
 const questionRemoved = (key: string): string =>
   `REPORT_REFUSED the question kind was removed: ask the owner with omo's question tool ask_user_question (waitForAnswer true, 2-9 options, one decision per question); a lane without that tool asks the lead with: dori report ${key} blocked --text "<what you need decided>"`;
+
+/**
+ * Why opening a document interview is refused: a plan's decisions are asked with the question tool like any other.
+ * `--answer` still records the submission of an interview opened before, with the command its answer relays.
+ */
+const interviewRemoved = (key: string): string =>
+  `INTERVIEW_REFUSED opening a document interview was removed: ask each decision of the plan with omo's question tool ask_user_question (waitForAnswer true, 2-9 options, one decision per question, related questions in one call); a lane without that tool asks the lead with: dori report ${key} blocked --text "<what you need decided>"`;
 
 /**
  * Why `--secret` is refused: no request asks the owner for a secret. Lanes use only the secrets the owner stored
@@ -215,10 +222,6 @@ const LANE_HELP: Record<(typeof LANE_CLI_COMMANDS)[number], string> = {
     "  in its own thread; the owner replies there. A long-lived secret (password, API key, token) is never requested: use",
     "  the stored ones (dori secret names) through dori secret exec -- <command>, and when the one you need is not stored,",
     "  report blocked naming it; a request naming one is refused. --file <path> is only for a non-secret file the owner gives",
-    "  interview asks the owner a document's decisions (one or more items in its decision section: a heading",
-    "  naming 결정, then per item a heading `### D1. <question>` with numbered options, `추천: N`, `근거: ...` and optional",
-    "  `배경:`, `영향:`, `의존: D1`). It opens one form for all undecided items, even just one.",
-    "  Record the submission with --answer dN=@TOKEN. Once all items are decided it posts the summary.",
     "usage: dori report ack <id>",
   ].join("\n"),
   "claim-done": CLAIM_DONE_USAGE,
@@ -509,8 +512,8 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
     return 1;
   }
   // A lane that shell-quotes its text with a JSON encoder (Python's json.dumps) passes each non-ASCII letter as a literal
-  // \uXXXX; restore the letters here so the stored report, the task's notes and the chat read them. An interview's --doc
-  // is a path and keeps its text.
+  // \uXXXX; restore the letters here so the stored report, the task's notes and the chat read them. An open interview's
+  // --doc is a path and keeps its text.
   const { values } = parsed;
   for (const name of ["text", "evidence", "reason", "waiting"] as const) {
     const value = values[name];
@@ -518,33 +521,28 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
   }
   if (isInterview) {
     const { doc, answer, ...others } = parsed.values;
-    if (!doc || Object.values(others).some((v) => v !== undefined)) { deps.err("usage: dori report <key> interview --doc <path> [--answer dN=@TOKEN] (no other options)"); return 2; }
+    if (answer === undefined) { deps.err(interviewRemoved(key)); return 2; }
+    if (!doc || Object.values(others).some((v) => v !== undefined)) { deps.err("usage: dori report <key> interview --doc <path> --answer dN=@TOKEN (records an open interview's answer as relayed; no other options)"); return 2; }
     // The interview's state is the document: its 결정 lines say which items are answered (decision-doc.ts).
     let text: string;
     try { text = (deps.readFile ?? ((p: string) => readFileSync(p, "utf8")))(doc); }
     catch (e) { deps.err(`INTERVIEW_REFUSED cannot read ${doc} (${e instanceof Error ? e.message : String(e)}); pass the document's path with --doc`); return 2; }
-    if (answer !== undefined) {
-      const parsedAnswer = parseInterviewAnswer(answer, (deps.clock ?? realClock).now());
-      if (!parsedAnswer) { deps.err("usage: --answer takes dN=@TOKEN from the submitted form"); return 2; }
-      const applied = applyInterviewAnswer(text, parsedAnswer);
-      if ("problem" in applied) { deps.err(`INTERVIEW_REFUSED ${applied.problem}; nothing written to ${doc}`); return 2; }
-      (deps.writeFile ?? ((p: string, t: string) => writeFileSync(p, t)))(doc, applied.text);
-      text = applied.text;
-      deps.out(`INTERVIEW_RECORDED ${key} ${parsedAnswer.decision} ${applied.closed.map((i) => i.id).join(",")} in ${doc}`);
-    }
+    const parsedAnswer = parseInterviewAnswer(answer, (deps.clock ?? realClock).now());
+    if (!parsedAnswer) { deps.err("usage: --answer takes dN=@TOKEN from the submitted form"); return 2; }
+    const applied = applyInterviewAnswer(text, parsedAnswer);
+    if ("problem" in applied) { deps.err(`INTERVIEW_REFUSED ${applied.problem}; nothing written to ${doc}`); return 2; }
+    (deps.writeFile ?? ((p: string, t: string) => writeFileSync(p, t)))(doc, applied.text);
+    text = applied.text;
+    deps.out(`INTERVIEW_RECORDED ${key} ${parsedAnswer.decision} ${applied.closed.map((i) => i.id).join(",")} in ${doc}`);
     const items = parseDecisionDoc(text);
     if (items.problems.length) {
-      deps.err(`INTERVIEW_REFUSED ${doc}: ${items.problems.join("; ")}. Fix the decision section (dori report --help shows its form)`);
+      deps.err(`INTERVIEW_REFUSED ${doc}: ${items.problems.join("; ")}. Fix the decision section and run the same --answer command again`);
       return 2;
     }
     const name = basename(doc);
-    const form = interviewForm(items, doc);
-    if (form) {
-      if ("problem" in form) { deps.err(`INTERVIEW_REFUSED ${doc}: ${form.problem}`); return 2; }
-      return send({ kind: "question", text: serializeInterviewText(form) }, () => {
-        deps.out(`LANE_REPORTED ${key} question (through the runner)`);
-        deps.out(`INTERVIEW_ASKED ${key} form ${form.form.items.length} ${form.form.items.length === 1 ? "item" : "items"}: park on the answer, then run the recording command it gives you`);
-      });
+    if (interviewForm(items, doc)) {
+      deps.out(`INTERVIEW_RECORDED_ONLY ${key} ${doc} still has undecided items: ask the owner for them with omo's question tool ask_user_question`);
+      return 0;
     }
     const summary = interviewSummary(items, name) ?? "";
     return send({ kind: "milestone", text: summary }, () => {
@@ -558,7 +556,7 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
   let sentText = text;
   if (parsed.values.secret !== undefined) { deps.err(secretRemoved(key)); return 2; }
   if (file !== undefined && !isRequest) { deps.err("usage: --file goes only with the request kind"); return 2; }
-  if (doc !== undefined) { deps.err("usage: --doc goes only with the interview kind"); return 2; }
+  if (doc !== undefined) { deps.err("usage: --doc goes only with an open interview's --answer"); return 2; }
   if (parsed.values.answer !== undefined) { deps.err("usage: --answer goes only with the interview kind"); return 2; }
   // A reply answers one owner message: --to names it and --token is the question's token from the steering message. A
   // blocked report with them hands that question back to the lead.

@@ -1,6 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
 import { encodeFormValue } from "../src/runner/interview-form.ts";
-import { parseInterviewText } from "../src/runner/decision-text.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -189,7 +188,8 @@ test("--help prints each lane command's usage with exit 0 and sends nothing; aft
   }
   const report = io();
   await laneCliMain(["report", "--help"], { env, connect: sock.connect, ...report.deps });
-  for (const flag of ["--reason", "--waiting", "--nonblocking", "--file", "--doc"]) expect(report.out[0]).toContain(flag);
+  for (const flag of ["--reason", "--waiting", "--nonblocking", "--file"]) expect(report.out[0]).toContain(flag);
+  expect(report.out[0]).not.toContain("interview");
   for (const flag of ["--option", "--recommend", "--secret"]) expect(report.out[0]).not.toContain(flag);
   expect(sock.requests).toEqual([]);
   let ran: readonly string[] = [];
@@ -398,13 +398,13 @@ test("a request takes --nonblocking", async () => {
   expect(parseRequestText(String(sock.requests[0]?.text))?.blocking).toBe(false);
 });
 
-test("--doc goes only with the interview kind", async () => {
+test("--doc goes only with an open interview's --answer", async () => {
   const sock = laneSocket();
   for (const kind of ["blocked", "request"]) {
     const refused = io();
     const extra = kind === "request" ? ["--reason", "r"] : [];
     expect(await laneCliMain(["report", "lane-a", kind, "--text", "x", ...extra, "--doc", "plan.md"], { env, connect: sock.connect, ...refused.deps })).toBe(2);
-    expect(refused.err).toEqual(["usage: --doc goes only with the interview kind"]);
+    expect(refused.err).toEqual(["usage: --doc goes only with an open interview's --answer"]);
   }
   expect(sock.requests).toEqual([]);
 });
@@ -417,7 +417,7 @@ const PLAN = [
   "## Next", "",
 ].join("\n");
 
-test("correcting a recorded answer with one item left opens a single-item form and records its submission", async () => {
+test("recording an open interview's answer with an item left asks for it with the question tool, and the last answer posts the summary", async () => {
   const dir = mkdtempSync(join(tmpdir(), "lane-interview-"));
   dirs.push(dir);
   const doc = join(dir, "plan.md");
@@ -432,16 +432,11 @@ test("correcting a recorded answer with one item left opens a single-item form a
   };
   const first = await run("--answer", `d8=@${encodeFormValue([{ item: "D2", choice: 2 }])}`);
   expect(first.code).toBe(0);
-  expect(first.out[0]).toBe(`INTERVIEW_RECORDED lane-a d8 D2 in ${doc}`);
-  expect(first.out[2]).toStartWith("INTERVIEW_ASKED lane-a form 1 item: ");
-  expect(first.sent?.kind).toBe("question");
-  const interview = parseInterviewText(String(first.sent?.text));
-  expect(interview).toMatchObject({
-    doc: "plan.md", blocking: true, form: { path: doc, items: [
-      { id: "D3", question: "How long should entries live?", recommend: 2, options: ["a day", "a week"], allowText: true },
-    ] },
-  });
-  expect(interview?.form.items).toHaveLength(1);
+  expect(first.out).toEqual([
+    `INTERVIEW_RECORDED lane-a d8 D2 in ${doc}`,
+    `INTERVIEW_RECORDED_ONLY lane-a ${doc} still has undecided items: ask the owner for them with omo's question tool ask_user_question`,
+  ]);
+  expect(sock.requests).toEqual([]);
   expect(readFileSync(doc, "utf8")).not.toContain("나머지는 추천대로");
   const last = await run("--answer", `d9=@${encodeFormValue([{ item: "D3", choice: 2 }])}`);
   expect(last.out).toEqual([
@@ -456,10 +451,10 @@ test("correcting a recorded answer with one item left opens a single-item form a
     "- D2 Where should the cache live?: 2번 in tmp (d8) · 추천 1번과 다름",
     "- D3 How long should entries live?: 2번 a week (d9)",
   ].join("\n") });
-  expect(sock.requests).toHaveLength(2);
+  expect(sock.requests).toHaveLength(1);
 });
 
-test("the lane opens one form for two undecided items and posts the mixed submission and its correction as summaries", async () => {
+test("opening an interview is refused, and an open one's mixed submission and its correction post summaries", async () => {
   const dir = mkdtempSync(join(tmpdir(), "lane-interview-form-"));
   dirs.push(dir);
   const doc = join(dir, "cache plan.md");
@@ -468,33 +463,29 @@ test("the lane opens one form for two undecided items and posts the mixed submis
   const run = (...extra: string[]) => laneCliMain(["report", "lane-a", "interview", "--doc", doc, ...extra], {
     env, connect: sock.connect, clock: { now: () => Date.UTC(2026, 11, 15, 12), sleep: async () => {} }, ...io().deps,
   });
-  expect(await run()).toBe(0);
-  expect(sock.requests.map((r) => r.kind)).toEqual(["question"]);
-  const form = parseInterviewText(String(sock.requests[0]?.text))?.form;
-  expect(form?.items.map((i) => i.id)).toEqual(["D1", "D3"]);
-  expect(form).toMatchObject({
-    path: doc, items: [
-      { id: "D1", allowText: true, details: [{ label: "배경", text: "reads are slow." }, { label: "근거", text: "no new service." }] },
-      { id: "D3", allowText: true, recommend: 2 },
-    ],
-  });
+  const opened = io();
+  expect(await laneCliMain(["report", "lane-a", "interview", "--doc", doc], { env, connect: sock.connect, ...opened.deps })).toBe(2);
+  expect(opened.err).toEqual([
+    'INTERVIEW_REFUSED opening a document interview was removed: ask each decision of the plan with omo\'s question tool ask_user_question (waitForAnswer true, 2-9 options, one decision per question, related questions in one call); a lane without that tool asks the lead with: dori report lane-a blocked --text "<what you need decided>"',
+  ]);
+  expect(sock.requests).toEqual([]);
   const choice = [{ item: "D1", choice: 2 }];
   expect(await run("--answer", `d9=@${encodeFormValue([...choice, { item: "D3", text: "three days" }])}`)).toBe(0);
   expect(readFileSync(doc, "utf8").match(/^결정: .+$/gm)).toEqual([
     "결정: 2번 (d9, 2026-12-15)", "결정: 1번 (d8, 2026-12-15)", "결정: 직접 입력 (d9, 2026-12-15): three days",
   ]);
-  expect(sock.requests[1]).toMatchObject({ kind: "milestone" });
-  expect(sock.requests[1]?.text).toContain('- D3 How long should entries live?: 직접 입력 "three days" (d9) · 추천 2번과 다름');
+  expect(sock.requests[0]).toMatchObject({ kind: "milestone" });
+  expect(sock.requests[0]?.text).toContain('- D3 How long should entries live?: 직접 입력 "three days" (d9) · 추천 2번과 다름');
   expect(await run("--answer", `d9=@${encodeFormValue([...choice, { item: "D3", choice: 2 }])}`)).toBe(0);
   expect(readFileSync(doc, "utf8").match(/^결정: .+$/gm)).toEqual([
     "결정: 2번 (d9, 2026-12-15)", "결정: 1번 (d8, 2026-12-15)", "결정: 2번 (d9, 2026-12-15)",
   ]);
-  expect(sock.requests[2]).toMatchObject({ kind: "milestone" });
-  expect(sock.requests[2]?.text).toContain("- D3 How long should entries live?: 2번 a week (d9)");
-  expect(sock.requests).toHaveLength(3);
+  expect(sock.requests[1]).toMatchObject({ kind: "milestone" });
+  expect(sock.requests[1]?.text).toContain("- D3 How long should entries live?: 2번 a week (d9)");
+  expect(sock.requests).toHaveLength(2);
 });
 
-test("an interview rejects malformed items and invalid answers but accepts a document with a single decision", async () => {
+test("recording an open interview's answer rejects malformed items and invalid answers but takes a document with a single decision", async () => {
   const dir = mkdtempSync(join(tmpdir(), "lane-interview-"));
   dirs.push(dir);
   const sock = laneSocket();
@@ -503,17 +494,17 @@ test("an interview rejects malformed items and invalid answers but accepts a doc
     const o = io();
     return { code: await laneCliMain(["report", "lane-a", "interview", "--doc", join(dir, "plan.md"), ...extra], { env, connect: sock.connect, ...o.deps }), ...o };
   };
-  const noReason = await run(PLAN.replace("근거: fewer misses.\n", ""));
+  const noReason = await run(PLAN.replace("근거: fewer misses.\n", ""), "--answer", `d7=@${encodeFormValue([{ item: "D1", choice: 1 }])}`);
   expect(noReason.err[0]).toContain("D3: needs a line \"근거: <why the recommendation>\"");
   const outOfRange = await run(PLAN, "--answer", `d7=@${encodeFormValue([{ item: "D1", choice: 4 }])}`);
   expect(outOfRange.err).toEqual([`INTERVIEW_REFUSED answer for D1 does not fit an open item; nothing written to ${join(dir, "plan.md")}`]);
   expect((await run(PLAN, "--answer", "d7=2")).code).toBe(2);
   expect(readFileSync(join(dir, "plan.md"), "utf8")).toBe(PLAN);
   expect(sock.requests).toHaveLength(0);
-  const single = await run(PLAN.split("### D2.")[0] ?? "");
+  const single = await run(PLAN.split("### D2.")[0] ?? "", "--answer", `d7=@${encodeFormValue([{ item: "D1", choice: 1 }])}`);
   expect(single.code).toBe(0);
-  expect(sock.requests).toHaveLength(1);
-  expect(parseInterviewText(String(sock.requests[0]?.text))?.form.items.map((item) => item.id)).toEqual(["D1"]);
+  expect(sock.requests.map((r) => r.kind)).toEqual(["milestone"]);
+  expect(sock.requests[0]?.text).toContain("- D1 Which store should the cache use?: 1번 sqlite (d7)");
 });
 
 test("a request is sent as a question in the fixed REQUEST v1 text; a long-lived secret and --secret are refused", async () => {

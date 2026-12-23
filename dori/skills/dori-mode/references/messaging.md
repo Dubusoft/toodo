@@ -69,8 +69,8 @@ or hands it back with `dori report <key> blocked --to <messageId> --token <token
 Status: built. The supervisor records a lane decision's target when it opens, stores answer revisions with their delivery intent (`owner-decisions.ts`), and routes each owner message to one side as below, edits and deletes included (`decision-inbound.ts`): a direct answer is queued for the lane and the lead gets `DECISION_ANSWER_DIRECT` (digest) or `DECISION_ANSWER_CORRECTED` (urgent) instead of `INBOUND`. The delivery round checks the target again right before typing (`ci-follow.ts`), and every supervisor round (`decisionDeliveryTick`) reconciles intents with the queue, keeps the owner's status line current, closes a decision on its lane's ack (`DECISION_ANSWER_ACKED`, digest), and hands an answer whose lane session went away to the lead once (`DECISION_ANSWER_UNDELIVERED`). This section is what the routing has to do, and the one place it is defined.
 
 A numbered choice or a submitted form can go directly to the lane that asked, through the lane message
-queue. Every lane question and every interview, even with one undecided item, opens a form. A form submission names its form, not the
-latest question in the thread. An interview's delivery lists every answer and
+queue. Every lane question opens a form. A form submission names its form, not the
+latest question in the thread. The delivery of an interview opened before lanes stopped opening them lists every answer and
 includes the exact `dori report <key> interview --doc PATH --answer dN=@TOKEN` command. A resubmission before the
 lane's ack is a correction; after the ack Dori tells the owner to write any further change in the task's Reports &
 decisions (`#<id> 레인 대화`), or in the conversation where a decision without a task was asked. If the

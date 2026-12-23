@@ -10,9 +10,9 @@ import {
 import { basename } from "node:path";
 
 /*
- * A decision interview (`dori report <key> interview --doc <path>`, the lead's `dori decision interview`): the owner
- * decisions a plan or design document lists are read from its decision section by parsing, never by a model's summary,
- * and asked as one form. The document itself holds the interview's state: an answered item
+ * A decision interview: the owner decisions a plan or design document lists, read from its decision section by
+ * parsing, never by a model's summary, and asked as one form. Nothing opens one any more; `dori report <key> interview
+ * --answer` and the lead's `dori decision interview --answer` record the answers of one opened before. The document itself holds the interview's state: an answered item
  * carries a `결정:` line naming the decision that answered it.
  *
  * ```
