@@ -254,7 +254,7 @@ function shownRun(run: SupervisorDagRun): SupervisorDagRun {
 const lessMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
 /**
- * A step with its name (label or id), its state line, how long it has run, ran, or waited (`stepDuration`), what runs
+ * A step with its name (label or id), its state line, how long it has run, ran, or waited (`phaseDuration`), what runs
  * it (`stepRunner`), how far it has got (`stepMeta`), its look, the names of the steps it runs after, and whether it is
  * dimmed, as a step of a wave its run has passed is while the run goes on. `outputLines` is the most lines of its box
  * its output may take: at most `OUTPUT_LINES`, and no more than the room the box has left below its other lines
@@ -368,22 +368,51 @@ const stateLine = (detail: string, duration: string | null) => (duration === nul
 const afterText = (after: readonly string[], t: DagMessages) => (after.length > 0 ? t.after(after.join(", ")) : null);
 
 /**
- * How long `step` has run, ran, or waited at `now`: a running step since it started, a step that ran (completed,
- * failed, or cancelled) from its start to its end, and a step yet to start (pending, blocked, or scheduled) since omo
- * created it, said as a wait. Null for a step in any other state, or without those times.
+ * Where a step or a subagent is in its life, as its time is said: on its way (running), over (settled), or not begun
+ * (waiting).
  */
-function stepDuration(step: SupervisorDagNode, now: number, t: DagMessages): string | null {
-  switch (step.state) {
+type Phase = "running" | "settled" | "waiting";
+
+/**
+ * The phase of a step in `state`: running, settled once completed, failed, or cancelled, and waiting while yet to
+ * start.
+ */
+function stepPhase(state: SupervisorDagNode["state"]): Phase | null {
+  switch (state) {
     case "running":
-      return span(step.startedAt, now, t);
+      return "running";
     case "completed":
     case "failed":
     case "cancelled":
-      return step.completedAt === undefined ? null : span(step.startedAt, Date.parse(step.completedAt), t);
+      return "settled";
     case "pending":
     case "blocked":
-    case "scheduled": {
-      const waited = span(step.createdAt, now, t);
+    case "scheduled":
+      return "waiting";
+    default:
+      return null;
+  }
+}
+
+/**
+ * How long an item, a step or a subagent in `phase`, has run, ran, or waited at `now`: a running one since it
+ * started, a settled one from `settledFrom` to the last time it changed, and one yet to start since omo created it,
+ * said as a wait. Null for an item in no phase, or without those times.
+ */
+function phaseDuration(
+  phase: Phase | null,
+  times: { readonly createdAt?: string; readonly startedAt?: string; readonly completedAt?: string },
+  settledFrom: string | undefined,
+  now: number,
+  t: DagMessages,
+): string | null {
+  switch (phase) {
+    case "running":
+      return span(times.startedAt, now, t);
+    case "settled":
+      return times.completedAt === undefined ? null : span(settledFrom, Date.parse(times.completedAt), t);
+    case "waiting": {
+      const waited = span(times.createdAt, now, t);
       return waited === null ? null : t.waiting(waited);
     }
     default:
@@ -657,7 +686,7 @@ function stepData(
     ]
       .filter((part) => part !== null)
       .join(" · "),
-    duration: stepDuration(step, now, t),
+    duration: phaseDuration(stepPhase(step.state), step, step.startedAt, now, t),
     runner: stepRunner(step, t),
     meta: stepMeta(step, t),
     look: own(stepLooks, step.state) ? stepLooks[step.state] : unknownLook,
@@ -694,28 +723,23 @@ const taskLooks: Record<TaskState, StepLook> = {
 };
 
 /**
- * How long subagent `task` has run, ran, or waited at `now`, as a step's time is said (`stepDuration`): a running task
- * since it started, and a paused one too, which has not settled; a task that settled (completed, failed, cancelled,
- * interrupted, or lost) from its start, or from its creation when it has none, to the last time it changed; and a
- * pending task since omo created it, said as a wait. Null for a task in any other state, or without those times.
+ * The phase of subagent `state`, as a step's is (`stepPhase`): a running task is on its way, and a paused one too,
+ * which has not settled; one that completed, failed, was cancelled, interrupted, or lost is settled; a pending one
+ * waits.
  */
-function taskDuration(task: SupervisorLaneTask, now: number, t: DagMessages): string | null {
-  switch (task.state) {
+function taskPhase(state: SupervisorLaneTask["state"]): Phase | null {
+  switch (state) {
     case "running":
     case "paused":
-      return span(task.startedAt, now, t);
+      return "running";
     case "completed":
     case "error":
     case "cancelled":
     case "interrupted":
     case "lost":
-      // A task that settled before the bridge saw it running has no start: its creation is the latest time known to come
-      // before its run, so its time counts from there, its wait to start included, rather than not at all.
-      return task.completedAt === undefined ? null : span(task.startedAt ?? task.createdAt, Date.parse(task.completedAt), t);
-    case "pending": {
-      const waited = span(task.createdAt, now, t);
-      return waited === null ? null : t.waiting(waited);
-    }
+      return "settled";
+    case "pending":
+      return "waiting";
     default:
       return null;
   }
@@ -759,7 +783,9 @@ function subagentData(
     task,
     name: subagentName(task),
     detail: own(s.state, task.state) ? s.state[task.state] : task.state,
-    duration: taskDuration(task, now, t),
+    // A task that settled before the bridge saw it running has no start: its creation is the latest time known to come
+    // before its run, so its time counts from there, its wait to start included, rather than not at all.
+    duration: phaseDuration(taskPhase(task.state), task, task.startedAt ?? task.createdAt, now, t),
     runner: stepRunner(task, t),
     meta: stepMeta(task, t),
     look,
