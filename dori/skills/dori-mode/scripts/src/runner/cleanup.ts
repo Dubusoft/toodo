@@ -71,7 +71,7 @@ export type CleanupTarget = (typeof CLEANUP_TARGETS)[number];
 export type CleanupMode = "on" | "report" | "off";
 const CLEANUP_MODES: readonly CleanupMode[] = ["on", "report", "off"];
 /** A target missing from `DORI_CLEANUP_TARGETS` runs in this mode. A new target starts at `report`. */
-export const CLEANUP_DEFAULT_MODES: Readonly<Record<CleanupTarget, CleanupMode>> = {
+const CLEANUP_DEFAULT_MODES: Readonly<Record<CleanupTarget, CleanupMode>> = {
   sandbox: "on", omoTmp: "on", bunChrome: "on", temp: "on", varTmp: "on", sessionsArchived: "on", emptyArtifactDirs: "on",
   memoryAgents: "on", worktreePrune: "on", closedNodeModules: "report",
   closedAndroidBuild: "report", closedExpo: "report", closedPods: "report", closedCargoTarget: "report", metroCache: "report",
@@ -105,13 +105,13 @@ export const cleanupSettings = (env: Readonly<Record<string, string | undefined>
 };
 
 /** The mode `target` runs in: its setting or default, and `report` instead of `on` in a dry run. */
-export const cleanupMode = (settings: CleanupSettings | undefined, target: CleanupTarget): CleanupMode => {
+const cleanupMode = (settings: CleanupSettings | undefined, target: CleanupTarget): CleanupMode => {
   const mode = settings?.modes[target] ?? CLEANUP_DEFAULT_MODES[target];
   return mode === "on" && settings?.dryRun ? "report" : mode;
 };
 
 /** The sweep runs once a day; the runner checks hourly whether the last one (its status file) is that old. */
-export const CLEANUP_EVERY_MS = DAY_MS;
+const CLEANUP_EVERY_MS = DAY_MS;
 export const CLEANUP_CHECK_MS = HOUR_MS;
 /** The first check waits this long after the runner starts, so a restart does not sweep while the host is busy coming up. */
 export const CLEANUP_FIRST_DELAY_MS = 10 * 60_000;
@@ -134,10 +134,10 @@ export const TEMP_EXCLUDES: readonly string[] = [
 const globRegex = (glob: string): RegExp =>
   new RegExp(`^${glob.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`);
 const TEMP_EXCLUDE_RES = TEMP_EXCLUDES.map(globRegex);
-export const tempExcluded = (name: string): boolean => TEMP_EXCLUDE_RES.some((re) => re.test(name));
+const tempExcluded = (name: string): boolean => TEMP_EXCLUDE_RES.some((re) => re.test(name));
 /** A lock file anywhere in a swept tree is kept (tmpfiles' `x /tmp/*\/*.lock`). */
 const lockName = (name: string): boolean => name.endsWith(".lock") || name === "lock" || name === "LOCK";
-export const BUN_CHROME = /^\..+\.bun-chrome$/;
+const BUN_CHROME = /^\..+\.bun-chrome$/;
 
 export type CleanupPaths = {
   readonly os: string;
@@ -784,7 +784,7 @@ export const cleanupLine = (report: CleanupReport): string => {
   ].join(" ");
 };
 
-export type CleanupSchedule = {
+type CleanupSchedule = {
   readonly statusFile: string;
   readonly now: () => number;
   readonly every: (ms: number, tick: () => void) => () => void;

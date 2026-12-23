@@ -37,7 +37,7 @@ import type { HcWatch } from "../runtime/hc-events.ts";
 /** The local runner's default label. */
 export const LOCAL_RUNNER = "local";
 /** How often a runner reads its host's lanes while no hc event subscription is live (serveRunner's default observe period). */
-export const OBSERVE_MS = 30_000;
+const OBSERVE_MS = 30_000;
 /**
  * While the hc event subscription is live, how old the last read may get before the timer reads again anyway: the backup
  * for a change hc has no event for (a question drawn on a screen whose agent kept its status).
@@ -62,7 +62,7 @@ export const RUNNER_JOURNAL_RETENTION_MS = 7 * 24 * 60 * 60_000;
 // Runner identity
 // ---------------------------------------------------------------------------------------------------------------
 
-export type RunnerIdentity = { readonly id: string; readonly label: string; readonly hostId: string };
+type RunnerIdentity = { readonly id: string; readonly label: string; readonly hostId: string };
 
 /**
  * Reads `<runnerDir>/runner.json`, or creates it (0600, atomic) with a new id, `label` and `hostId` on first start. A
@@ -645,9 +645,9 @@ export const acceptRunners = (hub: RunnerHub, listeners: Listener | readonly Lis
 // Operator requests to the live hub (`dori runner revoke|rotate`)
 // ---------------------------------------------------------------------------------------------------------------
 
-export type RunnerAdminOp = "revoke" | "rotate" | "lane.start";
+type RunnerAdminOp = "revoke" | "rotate" | "lane.start";
 /** A queued request the supervisor has not taken within this long is answered `expired`. */
-export const RUNNER_ADMIN_TTL_MS = 2 * 60_000;
+const RUNNER_ADMIN_TTL_MS = 2 * 60_000;
 
 const adminTable = (db: Database): void => {
   db.run("CREATE TABLE IF NOT EXISTS runner_admin (id INTEGER PRIMARY KEY AUTOINCREMENT, op TEXT NOT NULL, label TEXT NOT NULL, at INTEGER NOT NULL, doneAt INTEGER, result TEXT, body TEXT)");
@@ -740,7 +740,7 @@ export const realEvery: Every = (ms, tick) => {
   return () => { clearInterval(timer); };
 };
 
-export type ServeDeps = {
+type ServeDeps = {
   readonly client: RunnerClient;
   /** The client's newest connection (`trackedConnector(...).latest`), so the loop can wait for its close. */
   readonly latest: () => Transport | undefined;

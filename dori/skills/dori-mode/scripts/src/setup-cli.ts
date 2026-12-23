@@ -11,7 +11,7 @@ import { run } from "./run.ts";
 import { ReposError } from "./repos.ts";
 import { type Prompter, runSetup, SetupError, type SetupInput } from "./setup.ts";
 
-export const SETUP_USAGE = `dori setup [options]
+const SETUP_USAGE = `dori setup [options]
 
   Interactive by default: every question shows the current value in [brackets] (none shown: the default applies),
   Enter keeps it and - clears an optional key.

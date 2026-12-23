@@ -28,7 +28,7 @@ import { sha256 } from "../hash.ts";
  */
 
 export const OUTBOX_FILE = "outbox.sqlite";
-export const OUTBOX_BODIES_DIR = "bodies";
+const OUTBOX_BODIES_DIR = "bodies";
 export const OUTBOX_INLINE_MAX = 8 * 1024;
 export const OUTBOX_BODY_CAP = 256 * 1024;
 export const TRUNCATION_MARKER = "\n[truncated by the runner outbox]";
@@ -36,7 +36,7 @@ export const OUTBOX_ACKED_RETENTION_MS = 7 * 24 * HOUR_MS;
 export const OUTBOX_LARGE_ROWS = 100_000;
 export const OUTBOX_LARGE_AGE_MS = 24 * HOUR_MS;
 /** Room a frame keeps for its envelope, the session MAC and a body reference. */
-export const FRAME_HEADROOM = 64 * 1024;
+const FRAME_HEADROOM = 64 * 1024;
 /** The largest JSON size of an event body, as read back. */
 export const OUTBOX_EVENT_MAX = MAX_FRAME_BYTES - FRAME_HEADROOM;
 /** The text a row whose body file is gone or unreadable is read back with. */
@@ -50,7 +50,7 @@ export class OutboxEventTooLarge extends Error {
 }
 
 /** A stored event, rehydrated: a moved text is read back from its body file, and `bodyRef` describes it. */
-export type OutboxRow<T extends RunnerEventType = RunnerEventType> = {
+type OutboxRow<T extends RunnerEventType = RunnerEventType> = {
   readonly seq: number;
   readonly type: T;
   readonly body: RunnerEventBodies[T];
@@ -59,13 +59,13 @@ export type OutboxRow<T extends RunnerEventType = RunnerEventType> = {
   readonly ackedAt?: number;
 };
 
-export type OutboxStats = { readonly unacked: number; readonly oldestUnackedAt?: number; readonly lastSeq: number };
+type OutboxStats = { readonly unacked: number; readonly oldestUnackedAt?: number; readonly lastSeq: number };
 
 /** Why the outbox is large: more than `OUTBOX_LARGE_ROWS` unacked rows, or the oldest older than `OUTBOX_LARGE_AGE_MS`. */
-export type OutboxLarge = { readonly unacked: number; readonly oldestAgeMs: number };
+type OutboxLarge = { readonly unacked: number; readonly oldestAgeMs: number };
 
 /** `largeRows` and `largeAgeMs` override the `RUNNER_OUTBOX_LARGE` thresholds (tests keep them small). */
-export type OutboxOptions = {
+type OutboxOptions = {
   readonly now: () => number;
   readonly largeRows?: number;
   readonly largeAgeMs?: number;
@@ -105,7 +105,7 @@ const sliceChars = (text: string, chars: number): string => {
  * `body` with its longest strings cut (each ending with `TRUNCATION_MARKER`) until its JSON is at most `max` bytes;
  * `cut` says whether anything was cut. Undefined when cutting every string is not enough.
  */
-export const fitEventBody = <B>(body: B, max: number = OUTBOX_EVENT_MAX): { readonly body: B; readonly cut: boolean } | undefined => {
+const fitEventBody = <B>(body: B, max: number = OUTBOX_EVENT_MAX): { readonly body: B; readonly cut: boolean } | undefined => {
   let size = encodedBytes(body);
   if (size <= max) return { body, cut: false };
   const copy = JSON.parse(JSON.stringify(body)) as unknown;

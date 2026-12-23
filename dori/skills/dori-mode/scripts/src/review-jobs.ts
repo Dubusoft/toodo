@@ -70,7 +70,7 @@ export type ReviewCap = {
 };
 
 /** Whether a cap was lifted by the owner (continue or rereview); a held or undecided cap still stops automatic review. */
-export const capLifted = (cap: ReviewCap | undefined): boolean =>
+const capLifted = (cap: ReviewCap | undefined): boolean =>
   cap?.ownerDecision?.outcome === "continue" || cap?.ownerDecision?.outcome === "rereview";
 
 /** The PR's cap that still stops automatic review: reached and not lifted by the owner (undecided or held). */
@@ -106,7 +106,7 @@ export type ReviewBaseRace = {
 };
 
 /** The fields {@link annotate} may set; identity, execution and receipt are never patched. */
-export type ReviewJobAnnotation = Partial<Pick<ReviewJobRecord, "snapshotPath" | "snapshotStartedAt" | "repoDir" | "snapshotReleased" | "reviewerClosed" | "baseRace" | "authorNotified" | "capReached">>;
+type ReviewJobAnnotation = Partial<Pick<ReviewJobRecord, "snapshotPath" | "snapshotStartedAt" | "repoDir" | "snapshotReleased" | "reviewerClosed" | "baseRace" | "authorNotified" | "capReached">>;
 
 export type ReviewJobErrorCode = "unknown_job" | "duplicate_job_id" | "bad_state" | "key_running" | "receipt_mismatch";
 
@@ -125,7 +125,7 @@ export const REVIEW_JOBS_FILE = "review-jobs.json";
 /** States in which a job holds its snapshot: a new job for the same key is not started. */
 const LIVE_STATES: ReadonlySet<ReviewExecutionState> = new Set(["queued", "running", "completed"]);
 
-export type ReviewJobFilter = {
+type ReviewJobFilter = {
   readonly repo?: string;
   readonly prNumber?: number;
   readonly states?: readonly ReviewExecutionState[];

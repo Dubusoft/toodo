@@ -248,7 +248,7 @@ export const resumeBlocked = async (
   return { lines: [...lines, ...others], code: failed ? 3 : acted === 0 ? 2 : 0 };
 };
 
-export type PausedCheck = { readonly lane: Lane; readonly outcome: "working-while-paused"; readonly stopped: boolean } | null;
+type PausedCheck = { readonly lane: Lane; readonly outcome: "working-while-paused"; readonly stopped: boolean } | null;
 
 /**
  * Resume is explicit only: `dori resume`, on the owner's word. Activity never ends a pause, because a paused

@@ -12,11 +12,11 @@ import { assignConfig, CONFIG_FILE_KEYS, type DoriConfig, leadLanguageInstructio
  */
 
 /** Edits closer together than this are one reload (an editor's write-and-rename, a burst of saves). */
-export const CONFIG_DEBOUNCE_MS = 500;
+const CONFIG_DEBOUNCE_MS = 500;
 /** The fallback check: a changed mtime, size or inode is noticed within this long even when no watch event arrives. */
-export const CONFIG_POLL_MS = 30_000;
+const CONFIG_POLL_MS = 30_000;
 
-export type ConfigWatchOptions = {
+type ConfigWatchOptions = {
   readonly debounceMs?: number;
   readonly pollMs?: number;
   readonly log?: (line: string) => void;
@@ -123,7 +123,7 @@ export type ConfigReload =
   | { readonly state: "invalid"; readonly detail: string }
   | { readonly state: "applied"; readonly live: readonly string[]; readonly restart: readonly string[] };
 
-export type ConfigReloaderDeps = {
+type ConfigReloaderDeps = {
   readonly path: string;
   /** The config in use now (one of the objects `apply` updates). */
   readonly current: () => DoriConfig;

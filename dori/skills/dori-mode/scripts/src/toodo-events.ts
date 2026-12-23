@@ -18,11 +18,11 @@ import { replaceFileDurable } from "./durable-write.ts";
  * stops sending is retried with backoff (TOODO_RETRY_MIN_MS doubling to TOODO_RETRY_MAX_MS) and never blocks a pass.
  */
 
-export const TOODO_CURSOR_FILE = "toodo-events.json";
-export const TOODO_RETRY_MIN_MS = 1_000;
-export const TOODO_RETRY_MAX_MS = 60_000;
+const TOODO_CURSOR_FILE = "toodo-events.json";
+const TOODO_RETRY_MIN_MS = 1_000;
+const TOODO_RETRY_MAX_MS = 60_000;
 /** toodo-server sends a keep-alive comment every 15 s; a stream silent this long is dead and is reopened. */
-export const TOODO_IDLE_MS = 45_000;
+const TOODO_IDLE_MS = 45_000;
 
 export type ToodoEventsConfig = {
   /** Base URL of toodo-server; the stream is `<url>/api/events`. */
@@ -32,7 +32,7 @@ export type ToodoEventsConfig = {
   readonly enabled: boolean;
 };
 
-export type ToodoEventsDeps = {
+type ToodoEventsDeps = {
   readonly config: ToodoEventsConfig;
   readonly stateDir: string;
   readonly enqueue: SourceEnqueue;
@@ -74,7 +74,7 @@ const field = (data: Record<string, unknown>, name: string): string => {
 };
 
 /** The journal line of one stream event, or undefined for the names the lead does not hear (web app refreshes, `ready`). */
-export const toodoLine = (event: string, data: string): string | undefined => {
+const toodoLine = (event: string, data: string): string | undefined => {
   if (event === "resync") return "TOODO_TASK_RESYNC toodo-server events were missed (it restarted or more went by than it keeps); read the current state with list_tasks";
   if (event !== "task-status-changed" && event !== "task-ready") return undefined;
   let parsed: unknown;

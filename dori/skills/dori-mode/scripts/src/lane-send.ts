@@ -30,7 +30,7 @@ export type LaneSendResult = {
 };
 
 /** Who wrote the text: the lead (`dori lane send`) or the owner (the web app's lane panel). */
-export type LaneSendFrom = "lead" | "owner";
+type LaneSendFrom = "lead" | "owner";
 
 export const laneSendId = (key: string, now: number): string => `lane-send-${key}-${now}`;
 

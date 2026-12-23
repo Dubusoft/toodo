@@ -803,7 +803,7 @@ export const renderDoctor = (checks: readonly Check[]): string => {
 export const doctorSupervisorUnit = async (run: Runner, sourceRoot: string, exists = existsSync): Promise<string> =>
   basename(sourceRoot) === "dori-src" && ["toodo", "toodo.exe"].some((exe) => exists(join(sourceRoot, "..", "bin", exe))) ? HOST_UNIT : supervisorUnit(run);
 
-export const realDoctorDeps = async (): Promise<DoctorDeps> => {
+const realDoctorDeps = async (): Promise<DoctorDeps> => {
   const path = configPath();
   let cfg = defaultConfig();
   let configError: string | undefined;

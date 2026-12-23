@@ -20,9 +20,9 @@ import { omoUserConfig } from "./runner/omo-profile.ts";
 import type { Ran, Runner } from "./run.ts";
 
 /** The name of the copy of the previous text a change keeps beside omo.jsonc. */
-export const OMO_CONFIG_BACKUP = "omo.jsonc.bak.dori-settings";
+const OMO_CONFIG_BACKUP = "omo.jsonc.bak.dori-settings";
 /** A model id: `provider/model`, no whitespace. */
-export const OMO_MODEL_PATTERN = /^[^\s/]+\/\S+$/;
+const OMO_MODEL_PATTERN = /^[^\s/]+\/\S+$/;
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -353,7 +353,7 @@ export const localOmoConfigIO = (home: string): OmoConfigIO => {
 };
 
 /** The line a remote read prints instead of the file when omo.jsonc is missing. */
-export const OMO_REMOTE_ABSENT = "DORI_OMO_CONFIG_ABSENT";
+const OMO_REMOTE_ABSENT = "DORI_OMO_CONFIG_ABSENT";
 const OMO_REMOTE_TAG = "DORI_OMO_CONFIG";
 const REMOTE_TIMEOUT_MS = 30_000;
 /** How long a remote `omo` call of the model listing may take. */
@@ -368,14 +368,14 @@ const POSIX_FILE = [
 ];
 
 /** POSIX sh: `DORI_OMO_CONFIG <base64>` (the text exactly, final newline or not), or the absent sentinel. */
-export const posixOmoReadScript = (): string => [
+const posixOmoReadScript = (): string => [
   ...POSIX_FILE,
   `if [ -f "$f" ]; then printf '${OMO_REMOTE_TAG} '; base64 < "$f" | tr -d '\\n'; echo; else echo ${OMO_REMOTE_ABSENT}; fi`,
   "",
 ].join("\n");
 
 /** POSIX sh: keeps the old file as the backup, then writes `text` through a tmp file with the old mode (new: 0644) and mv. */
-export const posixOmoWriteScript = (text: string): string => [
+const posixOmoWriteScript = (text: string): string => [
   "set -e",
   ...POSIX_FILE,
   'd=$(dirname "$f")',
@@ -394,14 +394,14 @@ export const posixOmoWriteScript = (text: string): string => [
 const WIN_FILE = "$f = Join-Path $HOME '.omo\\omo.jsonc'";
 
 /** PowerShell: `DORI_OMO_CONFIG <base64>`, or the absent sentinel. */
-export const windowsOmoReadScript = (): string => [
+const windowsOmoReadScript = (): string => [
   "$ErrorActionPreference = 'Stop'",
   WIN_FILE,
   `if (Test-Path -LiteralPath $f) { Write-Output ('${OMO_REMOTE_TAG} ' + [Convert]::ToBase64String([IO.File]::ReadAllBytes($f))) } else { Write-Output '${OMO_REMOTE_ABSENT}' }`,
 ].join("\n");
 
 /** PowerShell: keeps the old file as the backup, then writes `text` through a tmp file and Move-Item. */
-export const windowsOmoWriteScript = (text: string): string => [
+const windowsOmoWriteScript = (text: string): string => [
   "$ErrorActionPreference = 'Stop'",
   WIN_FILE,
   "$d = Split-Path -Parent $f",

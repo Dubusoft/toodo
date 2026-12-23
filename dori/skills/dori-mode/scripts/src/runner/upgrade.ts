@@ -69,7 +69,7 @@ export const waitForStarts = async (
   }
 };
 
-export type UpgradeDeps = {
+type UpgradeDeps = {
   readonly labels: readonly string[];
   /** Holds autopilot launches (renewing the hold) and returns once a launch already under way has finished. */
   readonly hold: (label: string) => Promise<void>;
@@ -91,7 +91,7 @@ export type UpgradeDeps = {
 export const staleRunnerLabels = (rows: readonly { readonly label: string; readonly version?: string }[], local: string, want: string | undefined): string[] =>
   rows.filter((r) => r.label !== local && (want === undefined || r.version !== want)).map((r) => r.label);
 
-export type PolicyCheckDeps = {
+type PolicyCheckDeps = {
   readonly labels: readonly string[];
   /** `dori runner setup --new` on that runner: 0 ok, 2 runner-config.json or a required key missing, else failed. */
   readonly check: (label: string) => Promise<number>;

@@ -58,7 +58,7 @@ export const runnerCallsOf = (hub: () => RunnerHubHandle | undefined): RunnerCal
 });
 
 /** What the supervisor's runner side reads and reports through. */
-export type RunnersContext = {
+type RunnersContext = {
   readonly deps: FlowDeps;
   readonly home: string;
   readonly operations: OperationStore;

@@ -15,7 +15,7 @@ import { descriptionSection } from "./autopilot-oracle.ts";
  * The description is not read: tasks about blog policy mention blog posts there without writing one.
  */
 
-export type BlogCheck = { readonly applies: boolean; readonly reason: string; readonly recorded: boolean };
+type BlogCheck = { readonly applies: boolean; readonly reason: string; readonly recorded: boolean };
 
 /** Title wording that asks for a blog post. */
 const BLOG_ASK = /블로그\s*(?:글|포스트|게시글|게시물|원고|초안)|blog\s*(?:posts?|articles?|drafts?)/i;

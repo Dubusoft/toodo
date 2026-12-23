@@ -78,12 +78,12 @@ export const checkLaneReportText = (key: string, text: string, evidence?: string
 };
 
 /** `home`: the reference was written `~/...`; `path` is its expansion against the lead's home, the range covers the `~/` text. */
-export type BriefPath = { readonly start: number; readonly end: number; readonly path: string; readonly home?: true };
+type BriefPath = { readonly start: number; readonly end: number; readonly path: string; readonly home?: true };
 export const briefBody = (text: string): string => text.split(FILE_FOOTER_HEADING, 1)[0]!;
 const globComponent = (component: string): boolean => /[*?]|\[[^\]]+\]/.test(component);
 const slashPath = (path: string): string => sep === "\\" ? path.replaceAll("\\", "/") : path;
 /** A glob names optional lane inputs rather than a required literal path. */
-export const isGlobPath = (path: string): boolean => slashPath(path).split("/").some(globComponent);
+const isGlobPath = (path: string): boolean => slashPath(path).split("/").some(globComponent);
 /**
  * Ranges are UTF-16 indices, deliberately independent of Markdown rendering. A `~/` path is the lead's home as a lead
  * writes it (`~/.dori/research/<key>/report.md`), so it is expanded here; on a remote lane it would name another machine.
@@ -439,8 +439,8 @@ export const prepareLaneAttachment = (input: {
   return { tree: prepared.files.tree, targets };
 };
 
-export type CollectionNote = { readonly id: string; readonly line: string };
-export type InstallOptions = {
+type CollectionNote = { readonly id: string; readonly line: string };
+type InstallOptions = {
   readonly now?: () => number;
   readonly emit?: (id: string, line: string) => void;
   readonly checkCurrent: () => Promise<Lane | null | undefined>;

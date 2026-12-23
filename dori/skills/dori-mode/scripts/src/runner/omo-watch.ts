@@ -57,7 +57,7 @@ const PROGRESS_CALLS_MAX = 32;
 /** The most closed question calls kept until a sample takes them; past it the oldest is dropped. */
 const CLOSED_CALLS_MAX = 16;
 /** How often a subscribed session's status line is read again when no record asked for it sooner. */
-export const STATUS_POLL_MS = 3_000;
+const STATUS_POLL_MS = 3_000;
 /** How long to wait for the subscribed terminal's messages before leaving the read to the CLI. */
 export const OMO_MESSAGES_TIMEOUT_MS = 2_000;
 /** The records after which the status line is read at once: a reply's usage, or a change of the session's jobs. */
@@ -67,7 +67,7 @@ const MONITORS_SOURCE = "terminal-monitors";
 const GOAL_SOURCE = "goal-monitor";
 
 /** What the watch reaches outside itself, injected by tests: the agent dir, its files, sockets, timers and clock. */
-export type OmoWatchDeps = {
+type OmoWatchDeps = {
   readonly timers?: Timers;
   /** The time in milliseconds a thinking run is measured by; `Date.now` by default. */
   readonly now?: () => number;

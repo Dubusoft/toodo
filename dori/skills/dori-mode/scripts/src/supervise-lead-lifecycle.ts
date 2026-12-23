@@ -24,8 +24,8 @@ import { type Journal, type JournalCore, type Restart, SuperviseError, Transient
 import type { AnnouncementOutbox, SupervisorHooks } from "./supervise-owner-tracking.ts";
 
 /** The lead's hc terminal: its name, and the label that marks it as the lead's (never a lane's `dori.lane`). */
-export const LEAD_TERMINAL = "dori-lead";
-export const LEAD_TERMINAL_LABEL = "dori.lead=1";
+const LEAD_TERMINAL = "dori-lead";
+const LEAD_TERMINAL_LABEL = "dori.lead=1";
 
 /** config.json keys that decide the lead's model and thinking (leadModels). */
 const LEAD_MODEL_KEYS: readonly string[] = ["leadModel", "leadThinking", "defaultModel"];
@@ -91,9 +91,9 @@ const CHILD_SOURCES: ReadonlySet<string> = new Set(["senpi-task", "senpi-codemod
  * omo still waits on (`waitingOn.human`; closing the session would cancel them, and typed text would answer them), and
  * since when it has been waiting.
  */
-export type ChildWork = { readonly children: number; readonly background: number; readonly questions: number; readonly since: number };
+type ChildWork = { readonly children: number; readonly background: number; readonly questions: number; readonly since: number };
 
-export const childWorkText = (work: ChildWork): string =>
+const childWorkText = (work: ChildWork): string =>
   [work.children ? `${work.children} child task(s)` : "", work.background ? `${work.background} background job(s)` : "",
     work.questions ? `${work.questions} open owner question(s)` : ""].filter(Boolean).join(" and ");
 
@@ -126,7 +126,7 @@ export const childWork = (file: string): ChildWork | undefined => {
 };
 
 /** Why an idle lead is cold-started for a delivery instead of taking it in place. */
-export type ColdReason = { readonly kind: "context-cap" | "stale"; readonly detail: string; readonly tokens: number };
+type ColdReason = { readonly kind: "context-cap" | "stale"; readonly detail: string; readonly tokens: number };
 
 /** omo's footer on a session paused by Esc ("Paused · N updates held · type to continue, /resume to resume"). */
 export const PAUSED = /\bPaused\b.*\/resume\b/;

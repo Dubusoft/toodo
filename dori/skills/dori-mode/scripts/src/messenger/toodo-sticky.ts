@@ -16,7 +16,7 @@ import { ToodoChatError, toodoErrorText } from "./toodo-chat.ts";
  * counts as on). `question` is what the lead asked on the board, `answer` the owner's reply and `answeredAt` its unix
  * seconds (a server that does not send them counts as null).
  */
-export type ToodoStickyNote = {
+type ToodoStickyNote = {
   readonly id: number;
   readonly workspaceId: number | null;
   readonly autopilot: boolean;
@@ -57,7 +57,7 @@ export const pendingStickyNotes = async (mcp: Pick<ToodoMcp, "call">, take: bool
  * The journal id of a sticky note's STICKY_NOTE event, which `dori resolved` takes: `toodo-sticky:<id>`, and for an
  * answered note `toodo-sticky:<id>:answer-<answeredAt>`, so each answer is a new event.
  */
-export const toodoStickyEventId = (note: number, answeredAt: number | null = null): string =>
+const toodoStickyEventId = (note: number, answeredAt: number | null = null): string =>
   answeredAt === null ? `toodo-sticky:${note}` : `toodo-sticky:${note}:answer-${answeredAt}`;
 
 const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
@@ -83,7 +83,7 @@ const RETRY_EVENTS: ReadonlySet<string> = new Set(["ready", "resync"]);
 /** toodo-server's answer to a tool it does not have: one older than its sticky note tools. */
 const isUnknownTool = (e: unknown): boolean => e instanceof ToodoWriteFailed && /: tool not found$/.test(e.message);
 
-export type ToodoStickyInboundDeps = {
+type ToodoStickyInboundDeps = {
   readonly mcp: () => Pick<ToodoMcp, "call">;
   /** The source registry's enqueue: durable when it returns, and an id already journaled is dropped. */
   readonly enqueue: (id: string, line: string) => void;

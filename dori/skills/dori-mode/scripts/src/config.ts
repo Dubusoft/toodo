@@ -111,7 +111,7 @@ export type DeliveryConfig = {
 };
 
 /** The supervisor's delivery tick: the push step runs at most once per tick. */
-export const DELIVERY_TICK_SEC = 5;
+const DELIVERY_TICK_SEC = 5;
 
 /** Why `delivery` cannot run, or undefined when it can. */
 export const deliveryConfigError = (delivery: DeliveryConfig): string | undefined => {
@@ -145,8 +145,8 @@ export type DriftConfig = {
 export const DEFAULT_DRIFT: DriftConfig = { enabled: true, ciFailStreak: 3 };
 
 /** The shortest pointer (kinds cut to `+N more`) fits in MIN_POINTER_CHARS; omo kept 800 typed chars in one input. */
-export const MIN_POINTER_CHARS = 140;
-export const MAX_POINTER_CHARS = 800;
+const MIN_POINTER_CHARS = 140;
+const MAX_POINTER_CHARS = 800;
 
 /** Where `dori launch` starts a lane (placement.ts): "local" is this host, anything else a machine label. */
 export type PlacementConfig = {
@@ -589,7 +589,7 @@ export const TOODO_DEFAULT_ROOM_REF = "toodo";
 export const HOOK_KEYS = ["threadReply", "transcribe"] as const;
 
 /** `leadCwd`'s former name: still read while a file has no `leadCwd`, until `dori setup` renames it. */
-export const LEGACY_LEAD_CWD_KEY = "defaultCwd";
+const LEGACY_LEAD_CWD_KEY = "defaultCwd";
 
 const warned = new Set<string>();
 const warnOnce = (id: string, line: string): void => {

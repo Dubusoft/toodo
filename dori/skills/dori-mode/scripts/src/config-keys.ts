@@ -278,7 +278,7 @@ export type ConfigureOptions = {
   readonly log: (line: string) => void;
 };
 
-export type Configured = { readonly next: Json; readonly shown: readonly string[]; readonly missingRequired: readonly string[] };
+type Configured = { readonly next: Json; readonly shown: readonly string[]; readonly missingRequired: readonly string[] };
 
 /** False for undefined, null, "", and an empty array or object. */
 const hasValue = (v: unknown): boolean =>

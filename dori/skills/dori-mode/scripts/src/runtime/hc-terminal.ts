@@ -16,7 +16,7 @@ type Identity = { readonly terminalId: string; readonly laneKey: string };
 
 // SGR mouse wheel reports at the pane's first cell; fullscreen agents scroll their transcript a line per report.
 const WHEEL = { up: "\x1b[<64;1;1M", down: "\x1b[<65;1;1M" } as const;
-export type WheelDirection = keyof typeof WHEEL;
+type WheelDirection = keyof typeof WHEEL;
 
 type HcWheel = {
   // Writes `count` wheel reports toward older (`up`) or newer (`down`) output.

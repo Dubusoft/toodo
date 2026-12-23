@@ -31,8 +31,8 @@ import { decodeFormValue, encodeFormValue, FORM_TEXT_MAX, INTERVIEW_FORM_MAX_ITE
  * no description has no NOTE line, so its text is the same as an older runner's.
  */
 
-export const DECISION_TEXT_HEAD = "DECISION v1";
-export const DECISION_DOC_TEXT_HEAD = "DECISION v2";
+const DECISION_TEXT_HEAD = "DECISION v1";
+const DECISION_DOC_TEXT_HEAD = "DECISION v2";
 export const DECISION_OPTIONS_MIN = 2;
 export const DECISION_OPTIONS_MAX = 9;
 /**
@@ -45,10 +45,10 @@ export const DECISION_OPTION_DESCRIPTION_MAX = FORM_TEXT_MAX;
 /** A request has no form: its "what is needed" is shown in the card's chat body, so it stays short. */
 export const REQUEST_NEED_MAX = 300;
 export const DECISION_REASON_MAX = 300;
-export const DECISION_WAITING_MAX = 300;
-export const DECISION_DOC_MAX = 200;
+const DECISION_WAITING_MAX = 300;
+const DECISION_DOC_MAX = 200;
 const DECISION_CONTEXT_MAX = 500;
-export const INTERVIEW_TEXT_HEAD = "INTERVIEW v1";
+const INTERVIEW_TEXT_HEAD = "INTERVIEW v1";
 /**
  * The `DOC:` a question carries when the runner read it from the lane's omo question tool (`ask_user_question`) over
  * the omo socket rather than from a lane's `dori report`. The owner's card shows it as the question's source, and the
@@ -235,7 +235,7 @@ export const questionFormItem = (
 });
 
 /** One question of an omo `ask_user_question` call, as the runner's omo watch reads it (omo-watch.ts OmoQuestion). */
-export type ToolQuestion = {
+type ToolQuestion = {
   readonly question: string; readonly options: readonly string[]; readonly truncated: boolean;
   /** Entry i describes option i, or null; absent when no option has a description. */
   readonly optionDescriptions?: readonly (string | null)[];
@@ -278,7 +278,7 @@ export const toolQuestionItems = (questions: readonly ToolQuestion[]): ChatFormI
  * MODE: blocking
  * ```
  */
-export const QUESTIONS_TEXT_HEAD = "QUESTIONS v1";
+const QUESTIONS_TEXT_HEAD = "QUESTIONS v1";
 
 export type ToolQuestions = { readonly doc: string; readonly items: readonly ChatFormItem[] };
 
@@ -314,10 +314,10 @@ export const parseQuestionsText = (text: string): ToolQuestions | undefined => {
  * MODE: blocking|nonblocking
  * ```
  */
-export const REQUEST_TEXT_HEAD = "REQUEST v1";
-export const REQUEST_FILE_MAX = 300;
+const REQUEST_TEXT_HEAD = "REQUEST v1";
+const REQUEST_FILE_MAX = 300;
 
-export type InputRequest = {
+type InputRequest = {
   readonly need: string;
   readonly reason: string;
   /** Where the owner puts the value instead of replying in the thread; undefined: reply in the thread. */
@@ -330,7 +330,7 @@ export type InputRequest = {
  * Long-lived secrets: never requested from the owner, in chat, in a file or by name. A request naming one is refused;
  * short one-time codes (2FA, login or device codes) may come back in the thread.
  */
-export const LONG_LIVED_SECRET = /pass(?:word|phrase|wd)|api[\s_-]?key|secret|token|private[\s_-]?key|credential|비밀번호|패스워드|암호|토큰|시크릿|API\s?키|개인\s?키/i;
+const LONG_LIVED_SECRET = /pass(?:word|phrase|wd)|api[\s_-]?key|secret|token|private[\s_-]?key|credential|비밀번호|패스워드|암호|토큰|시크릿|API\s?키|개인\s?키/i;
 
 /** A file path the owner can write to: absolute (`/...`, `C:\...`) or under the home directory (`~/...`). */
 const isOwnerPath = (path: string): boolean => /^(?:\/|~\/|[A-Za-z]:[\\/])\S/.test(path);
@@ -339,7 +339,7 @@ const isOwnerPath = (path: string): boolean => /^(?:\/|~\/|[A-Za-z]:[\\/])\S/.te
  * Why a request naming a long-lived secret is refused: secrets are only the ones the owner stored himself (Toodo
  * Settings > Dori > Details > Work secret keys, or `dori secret add`), used through `dori secret exec`.
  */
-export const SECRET_NOT_REQUESTED = "a long-lived secret (password, API key, token) is never requested from the owner: use the stored ones (listed by dori secret names) through dori secret exec -- <command>; when the one you need is not stored, report blocked to the lead naming it";
+const SECRET_NOT_REQUESTED = "a long-lived secret (password, API key, token) is never requested from the owner: use the stored ones (listed by dori secret names) through dori secret exec -- <command>; when the one you need is not stored, report blocked to the lead naming it";
 
 /**
  * Why `request` cannot be sent (one line), or undefined when it can: a need, reason and waiting text within their lengths,

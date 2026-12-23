@@ -17,10 +17,10 @@ import type { CommandResults, LaneGitOp, LaneInspection, SupervisorCommandBodies
 /** `lane.git` output (`out`, `err`) is capped at this many bytes each. */
 export const GIT_OUTPUT_CAP = 4096;
 /** A single git read; a `push` (remote delete) gets `GIT_PUSH_TIMEOUT_MS`. */
-export const GIT_TIMEOUT_MS = 30_000;
-export const GIT_PUSH_TIMEOUT_MS = 60_000;
+const GIT_TIMEOUT_MS = 30_000;
+const GIT_PUSH_TIMEOUT_MS = 60_000;
 /** The `git fetch` that refreshes a worktree's stale remote-tracking refs. */
-export const GIT_FETCH_TIMEOUT_MS = 120_000;
+const GIT_FETCH_TIMEOUT_MS = 120_000;
 
 /** `text` cut to at most `GIT_OUTPUT_CAP` UTF-8 bytes (never inside a character). */
 export const capOutput = (text: string): string => {
@@ -29,7 +29,7 @@ export const capOutput = (text: string): string => {
   return new TextDecoder("utf-8", { fatal: false }).decode(bytes.subarray(0, GIT_OUTPUT_CAP)).replace(/\uFFFD+$/, "");
 };
 
-export type ListedWorktree = { readonly path: string; readonly branch?: string; readonly head?: string };
+type ListedWorktree = { readonly path: string; readonly branch?: string; readonly head?: string };
 
 /** `git worktree list --porcelain` of `root`, or undefined when git cannot read it. */
 export const listWorktrees = async (run: Runner, root: string): Promise<ListedWorktree[] | undefined> => {
@@ -108,7 +108,7 @@ export const omoNoise = async (run: Runner, path: string): Promise<{ readonly co
   return { config, backups: untracked };
 };
 
-export type WorktreeFacts = LaneInspection extends { readonly git?: infer G } ? G extends { readonly worktrees: readonly (infer W)[] } ? W : never : never;
+type WorktreeFacts = LaneInspection extends { readonly git?: infer G } ? G extends { readonly worktrees: readonly (infer W)[] } ? W : never : never;
 
 /**
  * One worktree's state: `dirty` (tracked changes or untracked files, gitignored ones excluded: a close would delete
@@ -166,7 +166,7 @@ export const branchPresence = async (run: Runner, cwd: string, branches: readonl
   return out;
 };
 
-export type GitFactsInput = {
+type GitFactsInput = {
   readonly key: string;
   /** The lane's cwd when it exists on this host; its toplevel/origin/branch are read there and it is the first root. */
   readonly cwd?: string;
@@ -348,7 +348,7 @@ export const laneGit = async (run: Runner, body: GitBody, worktreeRoot?: string)
 };
 
 /** The omo memory name of a repository with origin `url`: `<owner>-<repo>`, lowercased; undefined for a local path. */
-export const memoryNameOf = (url: string): string | undefined => repoFromRemoteUrl(url)?.replace("/", "-").toLowerCase();
+const memoryNameOf = (url: string): string | undefined => repoFromRemoteUrl(url)?.replace("/", "-").toLowerCase();
 
 /** What `writeMemoryName` puts in `info/exclude`: the config and omo's migration backups of it, at the worktree top. */
 const MEMORY_EXCLUDES = [`/${OMO_CONFIG}`, `/${OMO_CONFIG}.bak.*`];

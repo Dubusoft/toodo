@@ -24,9 +24,9 @@ export { REPORT_KINDS, isReportKind, type ReportKind } from "./runner/report-kin
  */
 /** Longest text or evidence an event carries inline; a longer one, or one of more than INLINE_REPORT_LINES lines, is saved to a file the event points at. */
 export const INLINE_REPORT_MAX = 200;
-export const INLINE_REPORT_LINES = 3;
+const INLINE_REPORT_LINES = 3;
 /** Where full report bodies are saved, under the state directory. */
-export const REPORT_BODIES_DIR = "reports";
+const REPORT_BODIES_DIR = "reports";
 /** Report kinds that set the lane's public status (its task thread's status line and the status panel) to a fixed text. */
 const STATUS_KINDS: ReadonlySet<ReportKind> = new Set<ReportKind>(["progress", "milestone", "blocked", "done"]);
 /** Report kinds of a conversation lane whose event is engine-only (event-policy.ts `LANE_REPORT * <kind> (c)`). */
@@ -55,7 +55,7 @@ const inline = (text: string): boolean => text.trim().split("\n").length <= INLI
  * Saves a row whose text or evidence is long or has many lines to `<stateDir>/reports/<row id>.txt`, as written (already
  * redacted), and returns that path; a short one-line row saves nothing and returns undefined. Rewriting is harmless.
  */
-export const saveReportBody = (stateDir: string, report: LaneReport, always = false): string | undefined => {
+const saveReportBody = (stateDir: string, report: LaneReport, always = false): string | undefined => {
   if (!always && inline(report.text) && (!report.evidence || inline(report.evidence))) return undefined;
   const dir = join(stateDir, REPORT_BODIES_DIR);
   mkdirSync(dir, { recursive: true });
@@ -139,10 +139,10 @@ const writeStatuses = async (deps: FlowDeps, pending: Map<string, PendingStatus>
  * Opens the owner decision a lane question carries (owner-decisions.ts openLaneDecision); undefined for a free-text
  * question, which is routed to the journal as before.
  */
-export type DecisionOpener = (lane: Lane, report: LaneReport) => Promise<OpenResult | undefined>;
+type DecisionOpener = (lane: Lane, report: LaneReport) => Promise<OpenResult | undefined>;
 
 /** Journals one line under a stable id; the supervisor dedupes a repeat of the same id. */
-export type ReportEnqueue = (id: string, line: string, meta?: EventMeta) => unknown;
+type ReportEnqueue = (id: string, line: string, meta?: EventMeta) => unknown;
 
 const targetedReport = async (
   deps: FlowDeps, report: LaneReport, lane: Lane | undefined, stale: boolean | undefined, enqueue: ReportEnqueue, questions: OwnerQuestions,

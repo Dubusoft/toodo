@@ -49,7 +49,7 @@ export type SecretRunnerDeps = SecretSource & {
 /** The byte cap on each of stdout and stderr. */
 export const SECRET_RUN_OUTPUT_CAP = 64 * 1024;
 /** The exit code of a command killed at its `timeoutSec`. */
-export const SECRET_RUN_TIMEOUT_EXIT = 124;
+const SECRET_RUN_TIMEOUT_EXIT = 124;
 /** XDG_RUNTIME_DIR lets a host command reach the user's systemd manager (`systemctl --user daemon-reload`). */
 const HOST_ENV = ["PATH", "HOME", "LANG", "TMPDIR", "XDG_RUNTIME_DIR"] as const;
 

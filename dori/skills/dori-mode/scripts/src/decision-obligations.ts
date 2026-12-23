@@ -20,12 +20,12 @@ export const RESOLVED_DIR = "resolved";
 /** The open obligations as the supervisor last saw them, for readers without its store (`dori inbox take`, `dori resolved`). */
 export const UNRESOLVED_FILE = "unresolved.json";
 /** Reminders after the first wait resolveTimeoutMin, then twice as long each time, up to this. */
-export const RESOLVE_REPEAT_MAX_MS = 60 * 60_000;
+const RESOLVE_REPEAT_MAX_MS = 60 * 60_000;
 /** A resolved obligation is kept this long, so its event (or a late one, after an early receipt) opens nothing again. */
-export const RESOLVED_KEEP_MS = 7 * 24 * 60 * 60_000;
+const RESOLVED_KEEP_MS = 7 * 24 * 60 * 60_000;
 /** The original line carried by an obligation, and the cut of it its UNRESOLVED reminder shows. */
-export const OBLIGATION_LINE_MAX = 300;
-export const UNRESOLVED_LINE_MAX = 160;
+const OBLIGATION_LINE_MAX = 300;
+const UNRESOLVED_LINE_MAX = 160;
 
 export const DEFAULT_RESOLVE_KINDS: readonly string[] = [
   "LANE_REPORT * question", "LANE_REPORT * blocked", "LANE_ASKING",
@@ -40,7 +40,7 @@ export const DEFAULT_RESOLVE_KINDS: readonly string[] = [
 const EVENT_ID = /^[^\s\p{Cc}]{1,300}$/u;
 export const validEventId = (id: string): boolean => EVENT_ID.test(id);
 
-export class ResolvedError extends Error {}
+class ResolvedError extends Error {}
 
 /** `kinds` as a policy whose only class is lead-urgent, so it matches exactly like eventPolicy (event-policy.ts). */
 const tables = new WeakMap<readonly string[], EventPolicy>();
@@ -66,7 +66,7 @@ export const recordResolved = (stateDir: string, id: string, at: number, note?: 
   return publishReceipt(stateDir, RESOLVED_DIR, at, { id, at, ...(note ? { note } : {}) });
 };
 
-export type ResolvedReceipt = { readonly path: string; readonly id: string; readonly at: number; readonly note?: string };
+type ResolvedReceipt = { readonly path: string; readonly id: string; readonly at: number; readonly note?: string };
 
 /** Receipts waiting for the supervisor; unreadable or malformed files are skipped (and never dropped). */
 export const pendingResolved = (stateDir: string): ResolvedReceipt[] => {
@@ -84,7 +84,7 @@ export const pendingResolved = (stateDir: string): ResolvedReceipt[] => {
 
 export const unresolved = (journal: Journal): Obligation[] => (journal.pending ?? []).filter((item) => item.resolvedAt === undefined);
 
-export const resolveRule = (id: string): string => `decide and act on it, then run dori resolved ${id}`;
+const resolveRule = (id: string): string => `decide and act on it, then run dori resolved ${id}`;
 
 const windowMs = (core: JournalCore): number => core.deps.tunables.resolveTimeoutMin * 60_000;
 

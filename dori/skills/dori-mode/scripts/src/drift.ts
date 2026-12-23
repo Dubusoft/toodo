@@ -17,7 +17,7 @@ import type { LaneOps } from "./lane-ops.ts";
  */
 /** Per PR (`repo#n`, repo lowercased): failing head SHAs in a row, the last one counted, and whether this streak alerted. */
 type CiState = { readonly lane: string; readonly streak: number; readonly sha: string; readonly fired: boolean };
-export type DriftState = { readonly pulls: Readonly<Record<string, CiState>> };
+type DriftState = { readonly pulls: Readonly<Record<string, CiState>> };
 
 export const DRIFT_STATE_FILE = "drift-state.json";
 const EMPTY: DriftState = { pulls: {} };
@@ -38,7 +38,7 @@ export const loadDriftState = (stateDir: string): DriftState => {
   }
 };
 
-export const saveDriftState = (stateDir: string, state: DriftState): void => {
+const saveDriftState = (stateDir: string, state: DriftState): void => {
   const path = join(stateDir, DRIFT_STATE_FILE);
   replaceFileDurable(path, JSON.stringify(state), 0o600, `${path}.${process.pid}.tmp`);
 };

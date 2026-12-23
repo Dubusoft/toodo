@@ -180,7 +180,7 @@ export type RunnerView = {
 };
 
 /** The local runner child's state from its health file in `runnerDir`. */
-export const localChildState = (runnerDir: string, now: number): NonNullable<RunnerView["child"]> => {
+const localChildState = (runnerDir: string, now: number): NonNullable<RunnerView["child"]> => {
   const p = probeRunner({ runnerDir, now: () => now });
   return {
     verdict: p.verdict,
@@ -242,7 +242,7 @@ const machineView = ({ at, ...rest }: RunnerMachine, now: number): NonNullable<R
   ({ ...rest, sampledAt: new Date(at).toISOString(), ageSec: Math.max(0, Math.floor((now - at) / 1000)) });
 
 /** The scheduled jobs in sources.json with their next run; none when it does not read (dori status shows that error). */
-export const scheduleRows = (stateDir: string, now: number): ScheduleRow[] => {
+const scheduleRows = (stateDir: string, now: number): ScheduleRow[] => {
   let specs: ScheduleSpec[] = [];
   try { specs = new SourceSpecs(stateDir).list().filter((spec): spec is ScheduleSpec => spec.type === "schedule"); } catch { return []; }
   const status = readSourceStatus(stateDir)?.sources ?? {};
@@ -250,7 +250,7 @@ export const scheduleRows = (stateDir: string, now: number): ScheduleRow[] => {
 };
 
 /** Per event kind over the last `hours`: events journaled, lead wakes it triggered and the model calls of those wakes. */
-export type KindStats = {
+type KindStats = {
   readonly kind: string;
   /** Absent for a trigger with no event line, such as "(restart)". */
   readonly cls?: EventClass;
@@ -271,7 +271,7 @@ export type EventStats = {
   readonly kinds: readonly KindStats[];
 };
 
-export const STATS_HOURS = 24;
+const STATS_HOURS = 24;
 
 const eventStats = (config: DoriConfig, policy: EventPolicy, now: number): EventStats => {
   const since = now - STATS_HOURS * 3_600_000;

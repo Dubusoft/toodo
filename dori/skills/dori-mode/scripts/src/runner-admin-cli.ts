@@ -147,7 +147,7 @@ const upgradeRunnersNow = async (cfg: Awaited<ReturnType<typeof loadConfig>>): P
   }
 };
 
-export type RunnerAdminDeps = { readonly die: (message: string, code?: number) => never };
+type RunnerAdminDeps = { readonly die: (message: string, code?: number) => never };
 
 /**
  * `dori runner <sub>` on the supervisor host (every sub-command but serve and probe), read from process.argv. Each

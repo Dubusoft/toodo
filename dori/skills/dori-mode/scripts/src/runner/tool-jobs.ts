@@ -16,7 +16,7 @@ import type { CommandResults, ToolJobView } from "./protocol.ts";
  */
 
 /** As much output as the supervisor keeps of a job (src/lib/machines.ts MACHINE_JOB_LOG_LIMIT; not imported, to keep the web app's types out of the runner bundle). */
-export const TOOL_JOB_LOG_LIMIT = 32 * 1024;
+const TOOL_JOB_LOG_LIMIT = 32 * 1024;
 const KEPT_JOBS = 10;
 
 type Held = {

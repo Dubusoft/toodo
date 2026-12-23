@@ -52,7 +52,7 @@ export const processCommands = async (os: string, run: Runner): Promise<readonly
 };
 
 /** Processes that write into each target: one of them running anywhere keeps that target for the day. */
-export const TOOL_PROCESSES = {
+const TOOL_PROCESSES = {
   gradle: /GradleDaemon|GradleWrapperMain|gradle-launcher|(^|[/\s])gradlew?(\s|$)/,
   metro: /\bmetro\b|@expo\/cli|(^|[/\s])expo(\.js)?\s+(start|run|export)|react-native(\.js)?\s+(start|run-)/i,
   xcode: /Xcode\.app|xcodebuild|Simulator\.app|(^|[/\s])pod(\s|$)/,
@@ -78,7 +78,7 @@ const subdirs = async (dir: string): Promise<string[]> => {
   } catch { return []; }
 };
 
-export const ARTIFACT_KINDS: readonly ArtifactKind[] = [
+const ARTIFACT_KINDS: readonly ArtifactKind[] = [
   {
     target: "closedAndroidBuild", tool: TOOL_PROCESSES.gradle,
     dirs: async (project) => [
@@ -90,7 +90,7 @@ export const ARTIFACT_KINDS: readonly ArtifactKind[] = [
   { target: "closedPods", tool: TOOL_PROCESSES.xcode, dirs: async () => [join("ios", "Pods")] },
   { target: "closedCargoTarget", tool: TOOL_PROCESSES.cargo, dirs: async () => ["target"], marker: "CACHEDIR.TAG", newestFile: true },
 ];
-export const METRO_ENTRY = /^metro-/;
+const METRO_ENTRY = /^metro-/;
 
 /** Whether anything under `dir` (or `dir` itself) changed at or after `since`; stops at the first one. */
 const changedSince = async (dir: string, since: number, depth = 0): Promise<boolean> => {
@@ -107,7 +107,7 @@ const changedSince = async (dir: string, since: number, depth = 0): Promise<bool
   return false;
 };
 
-export type ArtifactSweep = {
+type ArtifactSweep = {
   readonly deps: CleanupDeps;
   /** cleanup.ts's target gate: the count when the target runs, undefined (reason recorded) when off or the in-use list failed. */
   readonly runs: (name: CleanupTarget, needsInUse: boolean) => TargetCount | undefined;

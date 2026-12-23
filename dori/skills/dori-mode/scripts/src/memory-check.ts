@@ -24,13 +24,13 @@ export const MEMORY_CHECK_EVERY_MS = 24 * 60 * 60_000;
 export const MEMORY_CHECK_GROWTH_BYTES = 1024;
 
 /** The system memory omo projects into every prompt, sized the way omo sizes it. */
-export type SystemMemory = { readonly bytes: number; readonly tokens: number; readonly files: number };
+type SystemMemory = { readonly bytes: number; readonly tokens: number; readonly files: number };
 
-export type OpenItem = { readonly index: number; readonly label: string; readonly text: string };
-export type StaleItem = { readonly item: OpenItem; readonly refs: readonly string[] };
+type OpenItem = { readonly index: number; readonly label: string; readonly text: string };
+type StaleItem = { readonly item: OpenItem; readonly refs: readonly string[] };
 /** A memory line telling the lead to pass `flags` to `dori <command>`, which does not take them. */
-export type StaleFlag = { readonly file: string; readonly line: number; readonly command: string; readonly flags: readonly string[] };
-export type MemoryReport = {
+type StaleFlag = { readonly file: string; readonly line: number; readonly command: string; readonly flags: readonly string[] };
+type MemoryReport = {
   readonly file: string;
   readonly bytes: number;
   readonly limitBytes: number;
@@ -140,7 +140,7 @@ const T = { timeoutMs: 20_000 };
  * omo's own estimate (its memory status check): every committed system/**\/*.md blob at HEAD, UTF-8 bytes summed,
  * divided by 4 and floored. Read from git, not the working tree, so the number is the one omo warns with.
  */
-export const systemMemory = async (run: Runner, repo: string): Promise<SystemMemory> => {
+const systemMemory = async (run: Runner, repo: string): Promise<SystemMemory> => {
   const r = await run(["git", "-C", repo, "ls-tree", "-r", "-l", "-z", "HEAD", "--", "system"], T);
   if (r.code !== 0) throw new MemoryCheckError(`git ls-tree HEAD in ${repo}: ${(r.err || r.out).trim().split("\n")[0]?.slice(0, 120) || `exit ${r.code}`}`);
   let bytes = 0;
@@ -229,7 +229,7 @@ const kb = (bytes: number): string => `${(bytes / 1024).toFixed(1)}KB`;
 const flagMention = (s: StaleFlag): string => `dori ${s.command} ${s.flags.map((f) => `--${f}`).join(" ")}`;
 
 /** One line for the lead's event log; empty when nothing needs doing. */
-export const memoryEvent = (r: MemoryReport): string => {
+const memoryEvent = (r: MemoryReport): string => {
   if (!needsAction(r)) return "";
   const parts = [
     ...(r.bytes > r.limitBytes ? [`human.md is ${kb(r.bytes)}, over the ${kb(r.limitBytes)} limit`] : []),

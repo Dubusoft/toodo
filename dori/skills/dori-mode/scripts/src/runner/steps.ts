@@ -7,7 +7,7 @@ export type Progress = (line: string) => void;
 
 export type StepState = "start" | "done" | "failed" | "skipped";
 
-export const stepLine = (label: string, step: string, state: StepState, detail?: string): string =>
+const stepLine = (label: string, step: string, state: StepState, detail?: string): string =>
   `RUNNER_STEP runner=${label} ${step} ${state}${detail ? `: ${detail}` : ""}`;
 
 /** A printer bound to one runner label; a no-op without `progress`. */

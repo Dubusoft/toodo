@@ -11,7 +11,7 @@ import { spawnArgv } from "./hc.ts";
 import { HC_PANE_PREFIX } from "./types.ts";
 
 /** How long a paint may take to arrive before the viewer is stopped with what it has. */
-export const OBSERVE_LIMIT_MS = 3_000;
+const OBSERVE_LIMIT_MS = 3_000;
 
 const ESC = "\x1b";
 /** A CSI sequence at the start of the string: parameters, intermediates, final byte. */
@@ -22,7 +22,7 @@ const OSC = /^\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/;
 const ALT_SCREEN = /^\?(?:1049|1047|47)$/;
 
 /** The rows a paint has given so far, and whether it ended. Each row starts with the SGR state its first cell has. */
-export type Paint = { readonly rows: readonly string[]; readonly complete: boolean };
+type Paint = { readonly rows: readonly string[]; readonly complete: boolean };
 
 /** Whether an SGR sequence's parameters start by resetting every attribute (`ESC[m`, `ESC[0m`, `ESC[0;1m`). */
 const resets = (params: string): boolean => params === "" || /^0*(?:[;:]|$)/.test(params);
@@ -103,7 +103,7 @@ export const lastRows = (rows: readonly string[], lines: number): string[] => {
 export type ObserveStream = { readonly stdout: ReadableStream<Uint8Array>; readonly kill: () => void };
 export type ObserveSpawn = (argv: readonly string[]) => ObserveStream;
 
-export const observeArgv = (pane: string, history: number): string[] =>
+const observeArgv = (pane: string, history: number): string[] =>
   ["hc", "attach", "--observe", "--history", String(history), pane.slice(HC_PANE_PREFIX.length)];
 
 export const spawnObserve: ObserveSpawn = (argv) => {

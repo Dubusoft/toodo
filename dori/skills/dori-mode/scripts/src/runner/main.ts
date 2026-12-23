@@ -71,7 +71,7 @@ import { DEFAULT_REMOTE_SERVICE } from "../../../../../../src/lib/remote-access.
  * the CLI. Returns the process exit code.
  */
 
-export const RUNNER_HOST_USAGE = "usage: runner serve [--label LABEL] [--enroll | --enroll-only] [--listen HOST:PORT] [--relay WSS_ORIGIN] | runner relay-link [--label LABEL] [--service URL] [--relay WSS_ORIGIN] [--link-code-stdin] | runner probe [--json] | runner omo-profile | runner normalize-config";
+const RUNNER_HOST_USAGE = "usage: runner serve [--label LABEL] [--enroll | --enroll-only] [--listen HOST:PORT] [--relay WSS_ORIGIN] | runner relay-link [--label LABEL] [--service URL] [--relay WSS_ORIGIN] [--link-code-stdin] | runner probe [--json] | runner omo-profile | runner normalize-config";
 
 export const laneSecretIdentity = (record: LaneRecord | undefined): ReturnType<NonNullable<LaneSocketLanes["secretLane"]>> =>
   record && { tokenHash: record.tokenHash, execAllowed: !record.adopted && record.profile !== REVIEW_PROFILE && record.mode !== "review" };

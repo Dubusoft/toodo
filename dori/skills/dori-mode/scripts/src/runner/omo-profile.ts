@@ -9,7 +9,7 @@ import { replaceFileAtomic } from "../durable-write.ts";
  * ("sandbox_apply: Operation not permitted"), so every reflection a lane started failed. This profile turns that inner
  * sandbox off; the reflection child still runs inside the lane's sandbox.
  */
-export const OMO_LANE_PROFILE = "dori-lane";
+const OMO_LANE_PROFILE = "dori-lane";
 
 export const omoUserConfig = (home: string): string => join(home, ".omo", "omo.jsonc");
 
@@ -20,7 +20,7 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
  * "off", every other key kept; undefined when it is "off" already. Throws when the text is not a JSONC object or a key
  * on that path holds something other than an object.
  */
-export const withLaneProfile = (text: string | undefined): string | undefined => {
+const withLaneProfile = (text: string | undefined): string | undefined => {
   const parsed: unknown = text === undefined || text.trim() === "" ? {} : Bun.JSONC.parse(text);
   if (!isObject(parsed)) throw new Error("not a JSONC object");
   let node = parsed;

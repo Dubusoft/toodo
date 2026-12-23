@@ -12,14 +12,14 @@ import type { AnyRunnerEvent } from "./protocol.ts";
  * steps still run.
  */
 
-export type EvacuateDeps = {
+type EvacuateDeps = {
   readonly hub: LaneHubDeps;
   readonly exportOutbox: (label: string) => Promise<readonly AnyRunnerEvent[]>;
   readonly tellLane: (lane: Lane, text: string) => Promise<boolean>;
   readonly stopRunner: (label: string) => Promise<{ readonly ok: boolean; readonly detail: string }>;
 };
 
-export const evacuateNoticeText = (lane: Lane, label: string): string =>
+const evacuateNoticeText = (lane: Lane, label: string): string =>
   `[LEAD] the runner on ${label} is being stopped. Until it is back, dori report, claim-done and lane status for ${lane.key} fail; keep working, and send your report again once dori report succeeds.`;
 
 export const evacuate = async (deps: EvacuateDeps, label: string): Promise<string[]> => {

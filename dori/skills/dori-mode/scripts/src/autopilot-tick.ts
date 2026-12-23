@@ -48,7 +48,7 @@ export const AUTOPILOT_KICK_MAX_MS = 60_000;
 /** The toodo-server stream events that bring the next tick forward (tasks-changed covers a mark set or cleared). */
 export const AUTOPILOT_KICK_EVENTS: ReadonlySet<string> = new Set(["task-ready", "task-status-changed", "resync", "tasks-changed"]);
 
-export type AutopilotTickDeps = {
+type AutopilotTickDeps = {
   /** Read every pass, so a config reload applies live. */
   readonly tickMs: () => number;
   /** judgeCandidates over the live reads; throws when toodo cannot be read. */
@@ -76,7 +76,7 @@ export type AutopilotTickDeps = {
 };
 
 /** The urgent line for a LAUNCH set: `AUTOPILOT_READY #12,#15 slots=1`, `again` on a reminder. */
-export const readyLine = (ids: readonly number[], slots: number | null, again: boolean): string =>
+const readyLine = (ids: readonly number[], slots: number | null, again: boolean): string =>
   `AUTOPILOT_READY ${ids.map((id) => `#${id}`).join(",")} slots=${slots ?? "unlimited"}${again ? " again" : ""}`;
 
 /** The refusals the lead fixes by adding to the task (the owner's ref, the criteria, the oracle slot, the experience record). */
@@ -87,7 +87,7 @@ const CONTRACT_REASONS: readonly Reason[] = [...MISSING_REASONS, "owner-ref-unve
 const NOT_CANDIDATE: readonly Reason[] = ["not-flagged", "task-missing", "not-planned"];
 
 /** The missing contract reasons of a marked planned task's verdict; empty when nothing is missing or it is no candidate. */
-export const contractGaps = (v: Verdict): Reason[] =>
+const contractGaps = (v: Verdict): Reason[] =>
   v.reasons.some((r) => NOT_CANDIDATE.includes(r)) ? [] : v.reasons.filter((r) => CONTRACT_REASONS.includes(r));
 
 /** The fix the lead makes for each kind of finding, named in this order when the findings include that kind. */
@@ -122,7 +122,7 @@ export const contractLine = (taskId: number, findings: readonly string[]): strin
 const QUOTA_HOLD_REASONS = ["quota-unreadable", "quota-over-threshold"] as const satisfies readonly Reason[];
 
 /** The urgent line for tasks held on quota: `AUTOPILOT_QUOTA_HOLD #12,#15 quota-over-threshold: every account is spent (default); ...`. */
-export const quotaHoldLine = (ids: readonly number[], reason: (typeof QUOTA_HOLD_REASONS)[number], accounts: readonly string[]): string => {
+const quotaHoldLine = (ids: readonly number[], reason: (typeof QUOTA_HOLD_REASONS)[number], accounts: readonly string[]): string => {
   const list = accounts.length ? ` (${accounts.join(", ")})` : "";
   const why = reason === "quota-over-threshold" ? "every account is spent" : "no account has a usable quota read";
   return `AUTOPILOT_QUOTA_HOLD ${ids.map((id) => `#${id}`).join(",")} ${reason}: ${why}${list}; launches resume on their own once an account has room - tell the owner`;

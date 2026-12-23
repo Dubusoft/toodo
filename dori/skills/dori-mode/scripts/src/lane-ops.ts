@@ -88,7 +88,7 @@ export type LaneNotice = { readonly status: string; readonly objection?: Objecti
  * `RUNNER_CONVERSATION_UNSUPPORTED`: the lane's runner is not connected or lacks LANE_CONVERSATION_FEATURE;
  * `RUNNER_DIR_UNSUPPORTED` likewise for LANE_DIR_FEATURE.
  */
-export type LaneOpsErrorCode =
+type LaneOpsErrorCode =
   | "RUNNER_UNAVAILABLE" | "RUNNER_OUTDATED" | "RUNNER_CONVERSATION_UNSUPPORTED" | "RUNNER_DIR_UNSUPPORTED" | "LANE_OP_FAILED" | "LANE_OP_AMBIGUOUS";
 
 export class LaneOpsError extends Error {

@@ -33,12 +33,12 @@ export type DecisionQuestionAnswer = {
 };
 
 /** The lane message id of revision `rev` of decision `id`: `decision-d17-r1`. */
-export const decisionMessageId = (id: string, rev: number): string => `decision-${id}-r${rev}`;
+const decisionMessageId = (id: string, rev: number): string => `decision-${id}-r${rev}`;
 
 /** The hash an answer revision keeps of the owner's text (whitespace-trimmed), so the same text seen twice is one revision. */
 export const answerContentHash = (content: string): string => createHash("sha256").update(content.trim()).digest("hex").slice(0, 16);
 
-export type AnswerInput = DecisionAnswerValue & {
+type AnswerInput = DecisionAnswerValue & {
   readonly channel: string;
   readonly message: string;
   /** The owner message's edit revision: 0 as first posted, then one more per edit (a delete is its last revision). */
@@ -49,7 +49,7 @@ export type AnswerInput = DecisionAnswerValue & {
   readonly target: DecisionTarget;
 };
 
-export type RevisionResult =
+type RevisionResult =
   | { readonly kind: "recorded"; readonly decision: OwnerDecision; readonly revision: AnswerRevision; readonly replaced?: AnswerRevision }
   | { readonly kind: "duplicate"; readonly decision: OwnerDecision; readonly revision: AnswerRevision }
   | { readonly kind: "refused"; readonly reason: string };
@@ -173,7 +173,7 @@ export const queueDecisionAnswer = (stateDir: string, store: LaneMessageStore, i
   return store.database ? updateDecisionsIn(store.database, act) : updateDecisions(stateDir, act);
 };
 
-export type ReconcileAction = {
+type ReconcileAction = {
   readonly decision: string;
   readonly rev: number;
   /** What was repaired: queued (an intent without its message), recorded (the message existed), acked, closed, undelivered, queue-superseded. */
@@ -184,11 +184,11 @@ export type ReconcileAction = {
 };
 
 /** The log line of one reconcile action. */
-export const reconcileLine = (a: ReconcileAction): string =>
+const reconcileLine = (a: ReconcileAction): string =>
   `DECISION_DELIVERY_RECONCILED ${a.decision} r${a.rev} ${a.action} ${a.message} lane=${a.lane}${a.reason ? `: ${a.reason}` : ""}`;
 
 /** The lead's event for an answer whose lane session is gone: the lead takes it over (messaging.md, Failures). */
-export const undeliveredLine = (a: ReconcileAction): string =>
+const undeliveredLine = (a: ReconcileAction): string =>
   `DECISION_ANSWER_UNDELIVERED ${a.lane} ${a.decision} r${a.rev} ${a.message}: ${a.reason ?? "not delivered"}; take the answer over with dori decision close ${a.decision}`;
 
 /**
@@ -326,7 +326,7 @@ export const decisionQuestionAnswer = (
 };
 
 /** The lead's digest line once the lane acked a direct answer and its decision closes. */
-export const ackedLine = (d: OwnerDecision, r: AnswerRevision): string =>
+const ackedLine = (d: OwnerDecision, r: AnswerRevision): string =>
   `DECISION_ANSWER_ACKED ${r.target.lane} ${d.id} r${r.rev} ${r.form ? "form" : r.text ? ownWordsLabel(r.text) : r.choice === undefined ? "choice=-" : choiceLabel(d, r.choice)} ${r.delivery.id}${r.submitted ? " via form" : ""}: the lane confirmed it received the answer; the decision closes, nothing to do`;
 
 /** A decision with a direct answer that may settle. */

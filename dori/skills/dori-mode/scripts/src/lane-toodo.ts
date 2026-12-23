@@ -48,7 +48,7 @@ export const startLaneTask = async (deps: LaneToodoDeps, lane: Lane, task: numbe
 export type LaneTaskWriter = Pick<ToodoWriter, "review" | "pause" | "resume" | "backToInProgress" | "addProgressNote">;
 
 /** A lane status change its task records, committed to the registry already. */
-export type LaneTransition =
+type LaneTransition =
   | { readonly kind: "done-claimed"; readonly pulls: readonly ClaimedPull[] }
   | { readonly kind: "paused"; readonly note: string }
   | { readonly kind: "resumed" }
@@ -91,7 +91,7 @@ export const recordLaneTransition = async (
 };
 
 /** The lane statuses of a lane at work: not paused by dori and with no done claim pending (`not-done` is a lane back at work after an objection). */
-export const LIVE_LANE_STATUSES: ReadonlySet<LaneStatus> = new Set(["working", "not-done"]);
+const LIVE_LANE_STATUSES: ReadonlySet<LaneStatus> = new Set(["working", "not-done"]);
 
 /** The reason toodo-server records when it pauses an in-progress task that gains an unfinished prerequisite (task-dependencies.ts). */
 const DEPENDENCY_PAUSE = "Waiting on ";
@@ -203,7 +203,7 @@ export type Published =
   | { readonly kind: "duplicate"; readonly existing?: number }
   | { readonly kind: "unkeyed" };
 
-export type PublishOptions = {
+type PublishOptions = {
   /** What makes this fact one fact (claim time, merge commits, ...): part of its effect key. */
   readonly anchor: string;
   /** Review files attached to the post (uploaded once, kept for retries). */

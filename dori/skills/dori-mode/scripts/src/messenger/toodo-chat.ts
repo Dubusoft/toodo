@@ -65,7 +65,7 @@ export type ToodoChatMessage = {
 export const TOODO_FILES_MAX = 10;
 
 /** A button under Dori's message (toodo-server's chat action): `key` comes back in the choice, `label` is shown. */
-export type ToodoAction = { readonly key: string; readonly label: string; readonly style?: "default" | "primary" | "danger" };
+type ToodoAction = { readonly key: string; readonly label: string; readonly style?: "default" | "primary" | "danger" };
 
 const isId = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0;
 
@@ -116,7 +116,7 @@ const toMessages = (raw: unknown, tool: string): ToodoChatMessage[] => {
 };
 
 /** A chat message the owner deleted: the place it was in and its id. */
-export type ToodoChatDeletion = { readonly id: number; readonly place: ToodoPlace };
+type ToodoChatDeletion = { readonly id: number; readonly place: ToodoPlace };
 
 const toDeletions = (raw: unknown, tool: string): ToodoChatDeletion[] => {
   if (!Array.isArray(raw)) throw new ToodoChatError(`toodo-server ${tool} did not answer a deletion list`);
@@ -141,7 +141,7 @@ export type ToodoThreadState = { readonly id: number; readonly status: string; r
 export type ToodoTaskLink = { readonly id: number; readonly status: string; readonly resolution: string | null };
 
 /** A task with the tasks that carry its work on: those that depend on it and those related to it, without duplicates. */
-export type ToodoTaskLinks = ToodoTaskLink & { readonly followUps: readonly ToodoTaskLink[] };
+type ToodoTaskLinks = ToodoTaskLink & { readonly followUps: readonly ToodoTaskLink[] };
 
 const toTaskLink = (raw: unknown): ToodoTaskLink | undefined =>
   isRecord(raw) && isId(raw.id) && typeof raw.status === "string"
@@ -149,7 +149,7 @@ const toTaskLink = (raw: unknown): ToodoTaskLink | undefined =>
     : undefined;
 
 /** Dori's posted message; `replayed` when the server answered a keyed post with the message that key posted before. */
-export type ToodoChatReply = ToodoChatMessage & { readonly replayed?: true };
+type ToodoChatReply = ToodoChatMessage & { readonly replayed?: true };
 
 /** The chat tools Dori calls, over one MCP connection; tests give the connection a fake fetch. */
 export class ToodoChat {
@@ -311,7 +311,7 @@ export const toodoErrorText = (e: unknown): string =>
   (e instanceof ToodoChatError || e instanceof ToodoWriteFailed || e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").slice(0, 200);
 
 /** An owner's attached file as the lead gets it: saved at `path` on this host, or `error` when it could not be saved. */
-export type ToodoSavedFile = { readonly attachment: ToodoAttachment } & ({ readonly path: string } | { readonly error: string });
+type ToodoSavedFile = { readonly attachment: ToodoAttachment } & ({ readonly path: string } | { readonly error: string });
 
 /**
  * A file name safe as one path segment that the INBOUND line can carry as `path=<path>`: no separators, control
@@ -327,7 +327,7 @@ const safeFileName = (name: string): string => {
  * by path (the server serves them only with the MCP token). A file already saved with its size is not fetched again; a
  * failed one is reported with its error instead of failing the message.
  */
-export const saveToodoAttachments = async (chat: Pick<ToodoChat, "download">, m: ToodoChatMessage, dir: string): Promise<ToodoSavedFile[]> => {
+const saveToodoAttachments = async (chat: Pick<ToodoChat, "download">, m: ToodoChatMessage, dir: string): Promise<ToodoSavedFile[]> => {
   const saved: ToodoSavedFile[] = [];
   for (const attachment of m.attachments) {
     const folder = join(dir, String(m.id));
@@ -369,7 +369,7 @@ export const toodoInbound = (m: ToodoChatMessage, files: readonly ToodoSavedFile
 };
 
 /** The journal id of a chat message's INBOUND_DELETE event. */
-export const toodoDeleteEventId = (message: number): string => `${toodoChatEventId(message)}:delete`;
+const toodoDeleteEventId = (message: number): string => `${toodoChatEventId(message)}:delete`;
 
 /** The journal event of an owner's deleted chat message: `INBOUND_DELETE <ref> <id> owner`. */
 export const toodoDelete = (d: ToodoChatDeletion): { readonly id: string; readonly line: string } =>
@@ -380,7 +380,7 @@ export const TOODO_CHAT_POLL_MS = 60_000;
 /** Event stream events that start a pass: a chat change, and a (re)connect or resync after which changes may be unseen. */
 export const TOODO_CHAT_WAKE_EVENTS: ReadonlySet<string> = new Set(["chat-changed", "ready", "resync"]);
 
-export type ToodoChatInboundDeps = {
+type ToodoChatInboundDeps = {
   readonly chat: () => ToodoChat;
   /** The source registry's enqueue: durable when it returns, and an id already journaled is dropped. */
   readonly enqueue: (id: string, line: string) => void;

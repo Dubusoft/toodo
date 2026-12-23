@@ -20,12 +20,12 @@ import { readConfigObject, saveConfig } from "./setup.ts";
  * Keys only the host changes: commands the host runs (a web session must not become a way to run one), where dori
  * keeps its state, and the machines it reaches over ssh.
  */
-export const HOST_ONLY_KEYS: ReadonlySet<string> = new Set([
+const HOST_ONLY_KEYS: ReadonlySet<string> = new Set([
   "stateDir", "agentCommand", "leadArgs", "laneSandbox", "guardMachines", "runners", "hooks", "secretCommands",
 ]);
 
 /** Keys shown by their entry names alone: each secret operation names the secrets it gets. */
-export const MASKED_KEYS: ReadonlySet<string> = new Set(["secretCommands"]);
+const MASKED_KEYS: ReadonlySet<string> = new Set(["secretCommands"]);
 
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -60,7 +60,7 @@ const refusal = async (next: Json): Promise<string | undefined> => {
   }
 };
 
-export type ModelDeps = { readonly run?: CommandRunner; readonly now?: () => number };
+type ModelDeps = { readonly run?: CommandRunner; readonly now?: () => number };
 
 const COMMAND_TIMEOUT_MS = 15_000;
 
@@ -68,7 +68,7 @@ const COMMAND_TIMEOUT_MS = 15_000;
  * The production runner. Variables binding a process to the omo session it runs in are dropped: an omo started with a
  * parent session's (the lead's, when it runs dori) tries that session's RPC host and fails.
  */
-export const runCommand: CommandRunner = async (argv) => {
+const runCommand: CommandRunner = async (argv) => {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("SENPI_RPC_")));
   try {
     const proc = Bun.spawn([...argv], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: COMMAND_TIMEOUT_MS });

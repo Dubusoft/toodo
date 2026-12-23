@@ -28,13 +28,13 @@ import { stepper, type Progress } from "./steps.ts";
  * best-effort (its terminals keep running on the host).
  */
 
-export const REMOVE_TIMEOUT_MS = 60_000;
+const REMOVE_TIMEOUT_MS = 60_000;
 
-export type RemoveFailure = "RUNNER_REMOVE_UNREACHABLE" | "RUNNER_REMOVE_UNSUPPORTED" | "RUNNER_REMOVE_FAILED";
+type RemoveFailure = "RUNNER_REMOVE_UNREACHABLE" | "RUNNER_REMOVE_UNSUPPORTED" | "RUNNER_REMOVE_FAILED";
 /** `linkKept`: the toodo.dev service that did not sign the runner's link out; the machine stays on that account page. */
-export type RemoveResult = { readonly ok: true; readonly linkKept?: string } | { readonly ok: false; readonly code: RemoveFailure; readonly detail: string };
+type RemoveResult = { readonly ok: true; readonly linkKept?: string } | { readonly ok: false; readonly code: RemoveFailure; readonly detail: string };
 
-export type RemoveDeps = {
+type RemoveDeps = {
   readonly run: Runner;
   /** How the machine runs commands; defaults to `machineKind`. */
   readonly kind?: (run: Runner, machine: GuardMachine) => Promise<KindResult>;
@@ -43,7 +43,7 @@ export type RemoveDeps = {
 };
 
 /** `hcMachine`: this host's hc knows `label` as a machine. */
-export type RemoveRequest = { readonly machine: GuardMachine; readonly label: string; readonly transport?: "ssh" | "hc"; readonly hcMachine?: boolean };
+type RemoveRequest = { readonly machine: GuardMachine; readonly label: string; readonly transport?: "ssh" | "hc"; readonly hcMachine?: boolean };
 
 /** The first line the script prints over hc, which tells its own exit code from hc's. */
 const HC_REMOVE_START = "DORI_REMOVE_START";
@@ -122,7 +122,7 @@ const removeResult = (r: Ran): RemoveResult => {
 };
 
 /** How `dori runner remove` proceeds: uninstall over ssh or hc, clean up local state only, or fail as unknown. */
-export type RemovePlan =
+type RemovePlan =
   | { readonly kind: "remote"; readonly machine: GuardMachine; readonly transport: "ssh" | "hc" }
   | { readonly kind: "local" }
   | { readonly kind: "unknown" };

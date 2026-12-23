@@ -8,7 +8,7 @@ import { LANE_REPORT_OPTIONS } from "./runner/lane-cli.ts";
  * refuses it. Read-only; nothing here runs a command.
  */
 
-export type StaleFlags = { readonly line: number; readonly command: string; readonly flags: readonly string[] };
+type StaleFlags = { readonly line: number; readonly command: string; readonly flags: readonly string[] };
 
 const withHelp = (names: Iterable<string>): ReadonlySet<string> => new Set([...names, "help"]);
 

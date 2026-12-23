@@ -14,7 +14,7 @@ import { oneLine } from "./line-text.ts";
 export const MAX_REVIEW_ROUNDS = 2;
 
 /** The author's answer to one finding. `fixed` means pushed to a new head; `disputed` means the finding is wrong. */
-export type FindingResponse = {
+type FindingResponse = {
   readonly id: string;
   readonly status: "fixed" | "disputed";
   readonly note: string;
@@ -22,7 +22,7 @@ export type FindingResponse = {
 };
 
 /** The author's answers to every finding of one findings job. */
-export type ReviewResponse = {
+type ReviewResponse = {
   readonly jobId: string;
   readonly responses: readonly FindingResponse[];
 };

@@ -478,7 +478,7 @@ export type WebTerminalAttestation = { readonly gen: number; readonly pane: stri
 /** The supervisor journal id of a runner event: `runner:<label>:<seq>`. */
 export const journalId = (label: string, seq: number): string => `runner:${label}:${seq}`;
 
-export type ProtoCheck =
+type ProtoCheck =
   | { readonly ok: true }
   | { readonly ok: false; readonly code: "RUNNER_PROTO_MISMATCH"; readonly detail: string };
 

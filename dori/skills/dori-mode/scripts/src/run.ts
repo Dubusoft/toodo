@@ -32,7 +32,7 @@ export type RunChild = {
   readonly pid: number; readonly exited: Promise<number>;
   readonly stdout?: ReadableStream<Uint8Array> | number | undefined; readonly stderr?: ReadableStream<Uint8Array> | number | undefined;
 };
-export type RunDeps = { readonly os: string; readonly spawn: (argv: string[], options: RunSpawnOptions) => RunChild };
+type RunDeps = { readonly os: string; readonly spawn: (argv: string[], options: RunSpawnOptions) => RunChild };
 
 /**
  * Runs argv and collects its output. A descendant (a daemon, or one that left the group with setsid) can hold the
@@ -108,7 +108,7 @@ export const makeRunner = (deps: RunDeps): Runner => async (argv, opts = {}) => 
  * common git dir of its worktrees), so a host-side git in that repo would otherwise run the lane's hooks
  * (`core.hooksPath`), fsmonitor command (`core.fsmonitor`) or ssh wrapper (`core.sshCommand`) outside the sandbox.
  */
-export const HOST_GIT_CONFIG: readonly (readonly [key: string, value: string])[] = [
+const HOST_GIT_CONFIG: readonly (readonly [key: string, value: string])[] = [
   ["core.hooksPath", "/dev/null"],
   ["core.fsmonitor", "false"],
   ["core.sshCommand", "ssh"],

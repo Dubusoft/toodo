@@ -15,7 +15,7 @@ import type { Check } from "./signals.ts";
 /** A remote call waits this much longer than the work itself: the round trip to the runner and back. */
 export const REMOTE_MARGIN_MS = 20_000;
 /** How much longer than the command's own timeout a `job.run` call waits for its `cmd.result`. */
-export const REMOTE_JOB_MARGIN_MS = 30_000;
+const REMOTE_JOB_MARGIN_MS = 30_000;
 
 /**
  * The runner label a wait or source names, undefined for the supervisor host (absent or `local`); throws `invalid`

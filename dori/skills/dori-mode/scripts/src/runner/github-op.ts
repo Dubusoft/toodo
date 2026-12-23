@@ -9,13 +9,13 @@ import { isRecord } from "../guards.ts";
  * sealed (`github.op.result`, direction s2r). Neither frame is queued or journaled, and no body is ever logged.
  */
 
-export const GITHUB_OPS = ["pr-create", "pr-status", "push-credential"] as const;
+const GITHUB_OPS = ["pr-create", "pr-status", "push-credential"] as const;
 export type GitHubOp = (typeof GITHUB_OPS)[number];
 
 /** The longest PR body `dori pr create --body-file` sends, in UTF-8 bytes. */
 export const GITHUB_OP_BODY_MAX = 60 * 1024;
 /** The longest PR title, in characters (GitHub's own limit is 256). */
-export const GITHUB_OP_TITLE_MAX = 256;
+const GITHUB_OP_TITLE_MAX = 256;
 
 /**
  * The fixed answer when the supervisor has no GitHub App access (no `deps.github`, or no token provider for a push
@@ -59,7 +59,7 @@ export type GitHubPrStatus = {
   readonly headSha: string; readonly checks: "pending" | "passing" | "failing" | "none";
 };
 /** A `push` installation token for exactly the requested repository, valid until `expiresAt` (Unix milliseconds). */
-export type GitHubPushCredential = { readonly token: string; readonly expiresAt: number };
+type GitHubPushCredential = { readonly token: string; readonly expiresAt: number };
 
 /** `pr-create` answers the shared GitHubPullReceipt (github-types.ts), the created or the already open PR. */
 export type GitHubOpResult = GitHubPullReceipt | GitHubPrStatus | GitHubPushCredential;
@@ -128,7 +128,7 @@ export const parseGitHubOpResult = (op: GitHubOp, raw: unknown): GitHubOpResult 
 };
 
 /** What the runner needs of its supervisor link (client.ts `githubOp`). */
-export type GitHubOpLink = {
+type GitHubOpLink = {
   readonly githubOp: (request: GitHubOpRequest) => Promise<{ readonly ok: true; readonly plaintext: string } | { readonly ok: false; readonly code: string; readonly detail: string }>;
 };
 

@@ -42,7 +42,7 @@ export const WARN_REPEAT_MS = 60 * 60_000;
  * How often the watcher also walks every closed lane in the archive (their kept-worktree cleanup). A lane whose close
  * queued cleanup is swept on every pass in between (closed-cleanup.ts PendingCleanup).
  */
-export const ARCHIVE_SWEEP_MS = 10 * 60_000;
+const ARCHIVE_SWEEP_MS = 10 * 60_000;
 
 /**
  * The supervisor's sweeps over one long-lived state (guard transitions, dead-pane memory, pane read cache). The first

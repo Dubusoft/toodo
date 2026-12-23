@@ -4,7 +4,7 @@ import type { SecretGrant } from "./lane-socket.ts";
 import { isGitHubTokenName } from "./lane-secret-exec.ts";
 
 /** Match the lanes or repositories allowed to run a host operation. */
-export const laneMatches = (patterns: readonly string[], key: string): boolean =>
+const laneMatches = (patterns: readonly string[], key: string): boolean =>
   patterns.some((p) => (p.endsWith("*") ? key.startsWith(p.slice(0, -1)) : p === key));
 
 /** Whether lane `key` (repo from `laneRepo`, read only when `repos` is non-empty) matches a rule's `lanes` or `repos`. */

@@ -27,12 +27,12 @@ export type LaneToodoResult =
 export type LaneToodoReader = (key: string, request: LaneToodoRequest) => Promise<LaneToodoResult>;
 
 /** What the reader needs of ToodoClient: one read command's raw reply, undefined on 404. */
-export type ToodoRawReader = { raw(command: ToodoReadCommand, args: unknown): Promise<unknown> };
+type ToodoRawReader = { raw(command: ToodoReadCommand, args: unknown): Promise<unknown> };
 
-export const LANE_TOODO_QUERY_MAX = 200;
+const LANE_TOODO_QUERY_MAX = 200;
 /** The byte cap on an answer; a sealed answer stays far under the frame limit (MAX_FRAME_BYTES). */
-export const LANE_TOODO_OUTPUT_CAP = 256 * 1024;
-export const LANE_TOODO_SEARCH_LIMIT = 50;
+const LANE_TOODO_OUTPUT_CAP = 256 * 1024;
+const LANE_TOODO_SEARCH_LIMIT = 50;
 /** list_tasks pages (500 tasks each) a search reads of the workspace, newest first. */
 const SEARCH_PAGES = 10;
 const PAGE = 500;

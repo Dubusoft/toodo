@@ -116,7 +116,7 @@ const winCreatedMs = (pid: number): number | undefined => {
   }
 };
 
-export type AliveOptions = {
+type AliveOptions = {
   readonly platform?: string;
   readonly createdMs?: (pid: number) => number | undefined;
 };

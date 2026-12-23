@@ -41,7 +41,7 @@ import type { Connector } from "./transport.ts";
  * without `mac`), keys sorted at every level so both sides hash the same bytes.
  */
 
-export const ENROLL_CODE_BYTES = 32;
+const ENROLL_CODE_BYTES = 32;
 export const ENROLL_CODE_TTL_MS = 10 * 60_000;
 export const NONCE_BYTES = 32;
 /**
@@ -81,13 +81,13 @@ export class BadMacTally {
  */
 export const ENROLL_CODE_FINISH_MS = 30 * 60_000;
 /** Used codes are kept this long after they expire, so a reuse is refused as used rather than unknown. */
-export const ENROLL_CODE_RETENTION_MS = 24 * 60 * 60_000;
+const ENROLL_CODE_RETENTION_MS = 24 * 60 * 60_000;
 
 /** Files under `<runnerDir>/keys`. */
 export const RUNNER_KEY_FILES = { key: "runner.key", next: "runner.next.key", supervisor: "supervisor.pub" } as const;
 /** The supervisor's key directory under its stateDir, and the key file in it. */
-export const SUPERVISOR_KEY_DIR = "runner-keys";
-export const SUPERVISOR_KEY_FILE = "supervisor.key";
+const SUPERVISOR_KEY_DIR = "runner-keys";
+const SUPERVISOR_KEY_FILE = "supervisor.key";
 
 const HANDSHAKE_TAG = "dori-runner-handshake-1";
 const SESSION_INFO = "dori-runner-session-1";
@@ -118,7 +118,7 @@ const importPublic = (b64: string, prefix: Buffer): KeyObject | undefined => {
 };
 
 /** Whether `b64` is a well-formed Ed25519 public key. */
-export const isPublicKey = (b64: string): boolean => importPublic(b64, ED25519_SPKI) !== undefined;
+const isPublicKey = (b64: string): boolean => importPublic(b64, ED25519_SPKI) !== undefined;
 
 const pairOf = (privateKey: KeyObject): KeyPair => {
   if (privateKey.asymmetricKeyType !== "ed25519") throw new Error(`RUNNER_KEY_INVALID not an Ed25519 key`);
@@ -129,16 +129,16 @@ const pairOf = (privateKey: KeyObject): KeyPair => {
 export const generateKeyPair = (): KeyPair => pairOf(generateKeyPairSync("ed25519").privateKey);
 
 /** The key pair stored at `path`, or undefined when there is no file. */
-export const readKeyPair = (path: string): KeyPair | undefined =>
+const readKeyPair = (path: string): KeyPair | undefined =>
   existsSync(path) ? pairOf(createPrivateKey(readFileSync(path, "utf8"))) : undefined;
 
 /** Writes the private key (PKCS#8 PEM) atomically with mode 0600. */
-export const writeKeyPair = (path: string, pair: KeyPair): void => {
+const writeKeyPair = (path: string, pair: KeyPair): void => {
   writeRunnerFile(path, pair.privateKey.export({ type: "pkcs8", format: "pem" }) as string);
 };
 
 /** Loads the key pair at `path`, creating and storing a new one when the file is absent. */
-export const loadOrCreateKeyPair = (path: string): KeyPair => {
+const loadOrCreateKeyPair = (path: string): KeyPair => {
   const existing = readKeyPair(path);
   if (existing) return existing;
   const pair = generateKeyPair();
@@ -220,7 +220,7 @@ export const frameMac = (key: Buffer, frame: Frame): string => {
 };
 
 /** Direction of a secret box: supervisor to runner or runner to supervisor. */
-export type SecretDirection = "s2r" | "r2s";
+type SecretDirection = "s2r" | "r2s";
 
 /** An AES-256-GCM box: base64 nonce and base64 ciphertext with the 16-byte tag appended. */
 export type SealedBox = { readonly n: string; readonly c: string };
@@ -296,14 +296,14 @@ const decodeCode = (code: string): Buffer | undefined => {
 
 const enrollProof = (code: Buffer, fields: Record<string, string>): Buffer => hmac(code, canonicalJson({ tag: ENROLL_TAG, ...fields }));
 
-export type AuthRefusal = { readonly ok: false; readonly code: RejectCode; readonly detail: string };
+type AuthRefusal = { readonly ok: false; readonly code: RejectCode; readonly detail: string };
 const refusal = (code: RejectCode, detail: string): AuthRefusal => ({ ok: false, code, detail });
 
 // ---------------------------------------------------------------------------------------------------------------
 // Supervisor side
 // ---------------------------------------------------------------------------------------------------------------
 
-export type SupervisorAuthOptions = {
+type SupervisorAuthOptions = {
   /** Wall clock for code expiry and the stored times. */
   readonly now: () => number;
   /** Random bytes for codes and nonces (default `crypto.randomBytes`). */
@@ -311,7 +311,7 @@ export type SupervisorAuthOptions = {
 };
 
 /** A stored runner key row; `pubKey` is absent once revoked. */
-export type RunnerKeyRow = {
+type RunnerKeyRow = {
   readonly label: string; readonly hostId: string; readonly pubKey?: string;
   readonly enrolledAt: number; readonly rotatedAt?: number; readonly revokedAt?: number;
 };
@@ -482,7 +482,7 @@ export class SupervisorAuth {
 /** The runner's half of an open hello. */
 export type PendingRunnerHello = { readonly nonce: string; readonly dh: string; readonly dhKey: KeyObject };
 
-export type ChallengeAnswer =
+type ChallengeAnswer =
   | { readonly ok: true; readonly session: Session; readonly sig: string }
   | { readonly ok: false; readonly detail: string };
 
@@ -593,11 +593,11 @@ export class RunnerAuth {
   }
 }
 
-export type EnrollOutcome =
+type EnrollOutcome =
   | { readonly ok: true; readonly supervisorFingerprint: string }
   | { readonly ok: false; readonly code: RejectCode | "RUNNER_UNREACHABLE" | "RUNNER_CLOSED"; readonly detail: string };
 
-export type EnrollParams = {
+type EnrollParams = {
   readonly auth: RunnerAuth;
   readonly connect: Connector;
   /** The one-time code, handed to the runner out of band (ssh stdin). */

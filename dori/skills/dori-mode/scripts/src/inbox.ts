@@ -18,7 +18,7 @@ import { type Lane, statusOf } from "./registry.ts";
  */
 
 export const EVENT_LOG = "lead-events.log";
-export const CURSOR_FILE = "inbox-cursor.json";
+const CURSOR_FILE = "inbox-cursor.json";
 
 const TAKES_DIR = "takes";
 export const takesDir = (stateDir: string): string => join(stateDir, TAKES_DIR);
@@ -26,7 +26,7 @@ const cursorPath = (stateDir: string): string => join(stateDir, CURSOR_FILE);
 
 export class InboxError extends Error {}
 
-export type TakeReceipt = { readonly path: string; readonly offset: number; readonly at: number };
+type TakeReceipt = { readonly path: string; readonly offset: number; readonly at: number };
 
 const offsetOk = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
@@ -64,7 +64,7 @@ export const takeCursor = (stateDir: string): number | undefined => {
   return Math.max(cursor, ...pendingTakes(stateDir).map((receipt) => receipt.offset));
 };
 
-export type LogLine = { readonly text: string; readonly end: number };
+type LogLine = { readonly text: string; readonly end: number };
 
 /** The complete lines (ending in a newline) of `path` from byte `from`; a partial last line is left out. */
 export const completeLines = (path: string, from: number): LogLine[] => {
@@ -90,7 +90,7 @@ export const completeLines = (path: string, from: number): LogLine[] => {
   return lines;
 };
 
-export type TakenEvent = { readonly id: string; readonly line: string; readonly meta?: { readonly lane?: string; readonly thread?: string; readonly cwd?: string } };
+type TakenEvent = { readonly id: string; readonly line: string; readonly meta?: { readonly lane?: string; readonly thread?: string; readonly cwd?: string } };
 
 /** The string lane/thread/cwd of a log line's `meta` field; undefined when it has none (or only malformed parts). */
 const metaOf = (value: unknown): TakenEvent["meta"] => {
@@ -127,7 +127,7 @@ export type Take = {
 };
 
 /** Takes printed but not confirmed yet: `<stateDir>/take-pending/<token>.json`, the receipt payload as written. */
-export const TAKE_PENDING_DIR = "take-pending";
+const TAKE_PENDING_DIR = "take-pending";
 export const TAKE_TOKEN = /^take-[0-9a-f]{8}$/;
 const PENDING_MAX_AGE_MS = 24 * 60 * 60_000;
 const pendingDir = (stateDir: string): string => join(stateDir, TAKE_PENDING_DIR);
@@ -193,7 +193,7 @@ export const take = (stateDir: string, options: { readonly maxBytes: number; rea
 };
 
 /** Event ids the lead has seen without taking them (acked, or printed by SEND_STALE); the newest SEEN_MAX are kept. */
-export const SEEN_FILE = "seen-owner.json";
+const SEEN_FILE = "seen-owner.json";
 const SEEN_MAX = 500;
 const readSeen = (stateDir: string): string[] => {
   try {
@@ -208,7 +208,7 @@ export const recordSeen = (stateDir: string, ids: readonly string[]): void => {
 };
 
 /** When `dori ack` acked each owner message (event id -> ms), the time it reached the lead; the newest SEEN_MAX are kept. */
-export const ACKED_FILE = "acked-owner.json";
+const ACKED_FILE = "acked-owner.json";
 const readAcked = (stateDir: string): Map<string, number> => {
   try {
     const acked: unknown = JSON.parse(readFileSync(join(stateDir, ACKED_FILE), "utf8"));
@@ -228,8 +228,8 @@ export const recordAcked = (stateDir: string, ids: readonly string[], at: number
  * Owner messages `dori ack` acked that no reply has answered yet (event id -> {ref, at}), the newest SEEN_MAX kept.
  * `dori launch` refuses while any is here; `dori send` and `dori handled` clear them.
  */
-export const AWAITING_REPLY_FILE = "awaiting-reply.json";
-export type AwaitingReply = { readonly id: string; readonly ref: string; readonly at: number };
+const AWAITING_REPLY_FILE = "awaiting-reply.json";
+type AwaitingReply = { readonly id: string; readonly ref: string; readonly at: number };
 export const readAwaitingReply = (stateDir: string): AwaitingReply[] => {
   try {
     const entries: unknown = JSON.parse(readFileSync(join(stateDir, AWAITING_REPLY_FILE), "utf8"));
@@ -296,7 +296,7 @@ export const sendToodoUnread = (stateDir: string, ref: string, handled: readonly
 };
 
 /** How many unseen owner messages SEND_STALE prints, and how much of each it shows. */
-export const STALE_PREVIEW_MAX = 5;
+const STALE_PREVIEW_MAX = 5;
 const STALE_PREVIEW_CHARS = 160;
 const OWNER_INBOUND = /^INBOUND (toodo:(?:channel|thread)\/\d+) (\d+) owner(?: (.*))?$/s;
 
@@ -342,8 +342,8 @@ export const staleOwnerMessages = (
 };
 
 /** Held launches carried across a cold start, printed until the launch queue clears. */
-export const CARRIED_FILE = "carried.json";
-export type Carried = { readonly kind: "held"; readonly id: string; readonly line: string };
+const CARRIED_FILE = "carried.json";
+type Carried = { readonly kind: "held"; readonly id: string; readonly line: string };
 
 export const readCarried = (stateDir: string): Carried[] => {
   let list: unknown;

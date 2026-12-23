@@ -28,7 +28,7 @@ const FEATURE_OPS = ["lane-answer", "lane-conversation", "lane-conversation-stre
 type FeatureOp = typeof FEATURE_OPS[number];
 const isFeatureOp = (op: unknown): op is FeatureOp => FEATURE_OPS.some((feature) => feature === op);
 
-export type RelayRequest = {
+type RelayRequest = {
   readonly id: string;
   readonly op: "call" | "query" | "connected" | FeatureOp;
   readonly label: string;
@@ -36,7 +36,7 @@ export type RelayRequest = {
   readonly body?: Record<string, unknown>;
   readonly opts?: { readonly cmdId?: string; readonly timeoutMs?: number };
 };
-export type RelayReply =
+type RelayReply =
   | { readonly id: string; readonly ok: true; readonly value: unknown }
   | { readonly id: string; readonly ok: false; readonly code: "RUNNER_UNAVAILABLE" | "LANE_OP_FAILED"; readonly label: string; readonly why?: CallWhy; readonly detail: string };
 

@@ -22,7 +22,7 @@ export const PRECHECK_PROBE = [
   "",
 ].join("\n");
 
-export type PrecheckDeps = {
+type PrecheckDeps = {
   readonly run: Runner;
   readonly stateDir: string;
   readonly guardMachines: Readonly<Record<string, string>>;

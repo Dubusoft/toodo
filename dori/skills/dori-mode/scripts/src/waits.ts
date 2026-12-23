@@ -38,7 +38,7 @@ const OUTCOMES: readonly unknown[] = ["WAIT_DONE", "WAIT_TIMEOUT", "WAIT_FAILED"
  * `digest`: `WAIT_DONE_DIGEST`, delivered with the next urgent wake and never a decision. `silent`: `WAIT_DONE_SILENT`,
  * journaled for the engine only. A timeout or a failure always wakes the lead.
  */
-export const ON_SUCCESS = ["wake", "digest", "silent"] as const;
+const ON_SUCCESS = ["wake", "digest", "silent"] as const;
 export type OnSuccess = (typeof ON_SUCCESS)[number];
 const SUCCESS_KIND: Readonly<Record<OnSuccess, string>> = { wake: "WAIT_DONE", digest: "WAIT_DONE_DIGEST", silent: "WAIT_DONE_SILENT" };
 const isOnSuccess = (value: unknown): value is OnSuccess => (ON_SUCCESS as readonly unknown[]).includes(value);

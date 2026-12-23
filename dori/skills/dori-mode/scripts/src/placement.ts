@@ -49,7 +49,7 @@ export type Placement = {
 };
 
 /** One runner declaring the placed repo: its machine, the checkout it declared, and whether it is connected. */
-export type PlacementCandidate = { readonly machine: string; readonly cwd: string; readonly online: boolean };
+type PlacementCandidate = { readonly machine: string; readonly cwd: string; readonly online: boolean };
 
 /** What one runner reported about its repos (hub `workspaces` column) and whether it is connected now. */
 export type RunnerPlacement = {

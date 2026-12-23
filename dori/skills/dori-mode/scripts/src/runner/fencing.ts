@@ -3,7 +3,7 @@
  * callers persist the inputs and act on the returned decision.
  */
 
-export type EffectEpochDecision =
+type EffectEpochDecision =
   | { readonly ok: true }
   | { readonly ok: false; readonly code: "RUNNER_CMD_REJECTED"; readonly rule: "stale-epoch"; readonly detail: string };
 
@@ -25,9 +25,9 @@ export function checkEffectEpoch(cmdEpoch: number, maxEpoch: number): EffectEpoc
 /** What the supervisor has stored for a label. Both fields are absent before the first accepted hello. */
 export type StoredRunner = { readonly hostId?: string; readonly maxGen?: number };
 
-export type HelloIdentity = { readonly label: string; readonly hostId: string; readonly gen: number };
+type HelloIdentity = { readonly label: string; readonly hostId: string; readonly gen: number };
 
-export type HelloDecision =
+type HelloDecision =
   /** No conflicting history: register the connection and store hostId and gen. */
   | { readonly action: "accept" }
   /** Same host, higher gen: the runner restarted. Close the previous connection (if any), then register this one. */

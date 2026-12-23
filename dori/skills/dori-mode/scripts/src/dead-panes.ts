@@ -12,12 +12,12 @@ import { BUILT_IN } from "./tunables.ts";
 export const UNRECOGNISED_ALERT_AFTER = 3;
 
 /** Terminal title of the DAG viewer a mass-ulw lane opens next to its agent pane. It runs no agent, so hc reports no status. */
-export const DAG_VIEWER_TITLE = "OmO DAG";
+const DAG_VIEWER_TITLE = "OmO DAG";
 /** Label prefix the DAG extension gives the pane it splits off, set before its viewer runs (and kept when it never does). */
-export const DAG_PANE_LABEL = "DAG · ";
+const DAG_PANE_LABEL = "DAG · ";
 
 /** Per-pane memory across ticks: the CLI keeps one of these for the life of the loop. */
-export type DeadPaneState = {
+type DeadPaneState = {
   readonly unknown: Map<string, number>;
   readonly lastTail: Map<string, string>;
   /** The owning lane's activity stamp (laneActivity) when the pane's unrecognised count was last checked. */

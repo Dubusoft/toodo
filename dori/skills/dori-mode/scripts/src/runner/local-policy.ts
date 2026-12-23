@@ -26,7 +26,7 @@ import { BUILT_IN } from "../tunables.ts";
  */
 
 /** `laneThinking` absent: BUILT_IN.laneThinking. */
-export type LocalPolicyConfig = Pick<DoriConfig, "agentCommand" | "laneSandbox" | "leadCwd" | "worktreeRoot"> & { readonly laneThinking?: string };
+type LocalPolicyConfig = Pick<DoriConfig, "agentCommand" | "laneSandbox" | "leadCwd" | "worktreeRoot"> & { readonly laneThinking?: string };
 
 export const localPolicy = (cfg: LocalPolicyConfig, env: { readonly home?: string; readonly tmp?: string } = {}): RunnerPolicy => {
   const template = cfg.agentCommand;
@@ -70,7 +70,7 @@ export const runnerPolicy = (runnerDir: string, remote: boolean, cfg: LocalPolic
 export const PLACEMENT_ONLY_KEYS: readonly string[] = ["workspaces", "detectWorkspaces", "reposRoot", "worktreeRoot", "browser"];
 
 /** Keys layered onto the derived local policy like PLACEMENT_ONLY_KEYS: the named path grants. */
-export const LAYERED_KEYS: readonly string[] = ["grants"];
+const LAYERED_KEYS: readonly string[] = ["grants"];
 
 /**
  * The local runner's policy when `<runnerDir>/runner-config.json` exists: a file that sets only PLACEMENT_ONLY_KEYS

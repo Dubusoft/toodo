@@ -9,9 +9,9 @@ import type { AnySupervisorCommand, CommandResults, RunnerEventBodies, RunnerEve
  */
 
 /** One wait check is bounded the same way a local check is (src/waits.ts WAIT_CHECK_MS); not imported, to keep supervisor state out of the runner bundle. */
-export const RUNNER_WAIT_CHECK_MS = 10_000;
-export const JOB_OUTPUT_CAP_BYTES = 65_536;
-export const JOB_ERR_CAP_BYTES = 4_096;
+const RUNNER_WAIT_CHECK_MS = 10_000;
+const JOB_OUTPUT_CAP_BYTES = 65_536;
+const JOB_ERR_CAP_BYTES = 4_096;
 const DETAIL_CAP = 500;
 
 type Publish = <T extends RunnerEventType>(type: T, body: RunnerEventBodies[T]) => void;

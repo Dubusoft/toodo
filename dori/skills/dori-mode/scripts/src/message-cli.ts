@@ -4,7 +4,7 @@ import { reportRule } from "./lane-outcomes.ts";
 import { type LaneStatus, statusOf } from "./registry.ts";
 import { isToodoRef, ToodoChatError } from "./messenger/toodo-chat.ts";
 
-export type MessageCliDeps = {
+type MessageCliDeps = {
   readonly flow: FlowDeps;
   readonly die: (message: string, code?: number) => never;
   /** The CLI's shared flags (parsed from the arguments after the command), with its opt/need readers and first positional. */
@@ -89,7 +89,7 @@ export const REPORTED_OPTIONS: readonly string[] = ["text", "append", "note", "o
  * always come from the lane's summary.md. So do the follow-up suggestions, unless --follow-up gives them or `none`.
  */
 export const REPORTED_USAGE = "usage: dori reported <key> --text SUBJECT --owner TEXT|none --next TEXT|none [--next-by lead|lane|auto] [--reason TEXT] [--follow-up \"WHAT | WHY\"]...|none [--link URL]... [--title] [--note TEXT]";
-export const REPORTED_EXAMPLE = (key: string): string => `dori reported ${key} --text "로그인 화면의 오류 문구를 고쳤습니다" --owner none --next "병합 후 실제 화면에서 확인합니다"`;
+const REPORTED_EXAMPLE = (key: string): string => `dori reported ${key} --text "로그인 화면의 오류 문구를 고쳤습니다" --owner none --next "병합 후 실제 화면에서 확인합니다"`;
 
 /**
  * The public slots of a person's post from the shared flags (`none` is nothing to do); dies on a bad --next-by and on

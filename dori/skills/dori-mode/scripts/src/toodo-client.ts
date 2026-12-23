@@ -18,14 +18,14 @@ import { OWNER_REF_INVALID, ownerMessageWhy, type OwnerRefMessage, ownerRefTarge
 
 export const TOODO_TIMEOUT_MS = 10_000;
 /** A chat attachment's upload or download: files run to toodo-server's 25 MB limit, so they get longer than a tool call. */
-export const TOODO_FILE_TIMEOUT_MS = 120_000;
+const TOODO_FILE_TIMEOUT_MS = 120_000;
 /** Kept small: the autopilot executor reads under the launch lock, so every retry holds it longer. */
-export const TOODO_READ_ATTEMPTS = 2;
-export const TOODO_RETRY_DELAY_MS = 500;
+const TOODO_READ_ATTEMPTS = 2;
+const TOODO_RETRY_DELAY_MS = 500;
 /** The GitHub App check of `dori repos add` waits this long for the server. */
-export const GITHUB_VIEW_TIMEOUT_MS = 5_000;
+const GITHUB_VIEW_TIMEOUT_MS = 5_000;
 /** list_tasks takes at most this many ids per call. */
-export const TOODO_MAX_IDS = 500;
+const TOODO_MAX_IDS = 500;
 /** list_tasks returns at most this many tasks per page (its `limit`, highest ids first). */
 export const TOODO_PAGE_SIZE = 500;
 

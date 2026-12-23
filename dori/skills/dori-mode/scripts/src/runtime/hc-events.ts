@@ -19,15 +19,15 @@
 import { spawnArgv } from "./hc.ts";
 
 export const HC_EVENTS_ARGV: readonly string[] = ["hc", "events", "--json"];
-export const STATE_EVENTS: ReadonlySet<string> = new Set(["created", "lost", "restarted", "finished", "removed", "status", "turn", "foreground"]);
+const STATE_EVENTS: ReadonlySet<string> = new Set(["created", "lost", "restarted", "finished", "removed", "status", "turn", "foreground"]);
 /** Three of hc's 15 s heartbeats. */
 export const HC_EVENTS_SILENT_MS = 45_000;
 export const HC_EVENTS_RETRY_MIN_MS = 2_000;
-export const HC_EVENTS_RETRY_MAX_MS = 60_000;
+const HC_EVENTS_RETRY_MAX_MS = 60_000;
 
 export type EventStream = { readonly lines: AsyncIterable<string>; readonly exited: Promise<number>; readonly kill: () => void };
 
-export type HcEventsDeps = {
+type HcEventsDeps = {
   readonly spawn: (argv: readonly string[]) => EventStream;
   readonly now: () => number;
   readonly sleep: (ms: number) => Promise<void>;
