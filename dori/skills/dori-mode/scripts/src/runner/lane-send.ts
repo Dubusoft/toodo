@@ -1,0 +1,190 @@
+import { answerSteps, ASK_SCREEN_LINES, questionKey, reviewShown, screenQuestion, type ScreenAnswer } from "../ask-user.ts";
+import { omoSessionsDir } from "../config.ts";
+import { readScreen, sendGuarded, sendVerified } from "../panes.ts";
+import type { Runner } from "../run.ts";
+import { sessionRuntime } from "../runtime/index.ts";
+import { procTable, resolvePaneSession, type Proc as PsProc } from "../session-id.ts";
+import { omoCommandIndex } from "./lane-launch.ts";
+import { markToolAsk, toolAsking, type LaneQuestionContext } from "./lane-question-report.ts";
+import type { Effect, LaneRecord, RunnerLanesDeps } from "./lanes.ts";
+import { omoSendKey, omoThreadSend } from "./omo-send.ts";
+import type { OmoAnswer, OmoQuestion } from "./omo-watch.ts";
+
+/**
+ * How a runner delivers text to its lanes (runner/lanes.ts `RunnerLanes`): `lane.send` over omo thread RPC or typed
+ * into the lane's pane, an owner's answer closed in omo's question call, and `lane.answer`'s keys for the prompt the
+ * lane's screen shows. The lane records and the question samples stay the lanes' own state, read and written only
+ * through the context `RunnerLanes` passes in.
+ */
+
+/**
+ * The owner's answer to a lane's question tool call that a `lane.send` carries: the call's questions and the labels.
+ */
+export type LaneQuestionAnswer = { readonly questions: readonly string[]; readonly answers: OmoAnswer["answers"] };
+
+/** Whether omo lane sends use thread RPC: on unless `DORI_LANE_SEND_RPC` is `off`. */
+export const laneSendRpc = (env: Readonly<Record<string, string | undefined>>): boolean => env.DORI_LANE_SEND_RPC !== "off";
+
+/**
+ * The waits of `answer`: before each step after the first (omo drew what a key opened within 200 ms in every measured
+ * case), and before each read-back of the screen until the prompt is gone; about four seconds in all.
+ */
+const ANSWER_STEP_MS = 250;
+const ANSWER_CHECK_MS = [250, 250, 500, 1000, 2000] as const;
+
+/** `RUNNER_WEB_MANUAL <key> ...`: what the runner answers an automated `send`, `pause` or `resume` of a web-manual lane. */
+export const webManualRefusal = (key: string, what: string): string => `RUNNER_WEB_MANUAL ${key} is driven by its owner from the web app; ${what} refused`;
+
+/**
+ * What delivery reads and writes of the lanes: the runner's deps, the question context (samples, records and their
+ * write-back), the lane record by key (throwing `RUNNER_LANE_UNKNOWN`) and the pane check (throwing
+ * `RUNNER_LANE_ABSENT`).
+ */
+export type LaneSendContext = LaneQuestionContext & {
+  readonly deps: Pick<RunnerLanesDeps, "run" | "clock" | "policy" | "publish" | "sendRpc" | "sessionsDir" | "platform" | "respond" | "log">;
+  readonly record: (key: string) => LaneRecord;
+  readonly requirePane: (record: LaneRecord) => Promise<void>;
+};
+
+/** The options of `RunnerLanes.send`. */
+export type LaneSendOptions = {
+  readonly mode?: "verified" | "guarded"; readonly refuseWhileAsking?: boolean; readonly rpcOnly?: boolean; readonly messageId?: string;
+  readonly answer?: LaneQuestionAnswer;
+};
+
+export function requiresRpc(deps: Pick<RunnerLanesDeps, "policy" | "sendRpc">, record: LaneRecord): boolean {
+  const argv = deps.policy.agents[record.profile];
+  // An adopted lane or a removed profile cannot prove that typing is safe.
+  return deps.sendRpc !== false && (!argv?.length || omoCommandIndex(argv) >= 0);
+}
+
+/**
+ * The omo session of a lane whose pane is current: the agent's below the pane's shell, or on Windows, which has no
+ * `ps` to list that tree, the session file written since this launch (session-id.ts resolvePaneSession). "" when
+ * none is found.
+ */
+export async function laneSession(
+  deps: Pick<RunnerLanesDeps, "sessionsDir" | "platform">, record: LaneRecord, run: Runner, table: readonly PsProc[],
+): Promise<string> {
+  const paneDeps = { run, sessionsDir: deps.sessionsDir ?? omoSessionsDir(), platform: deps.platform ?? process.platform };
+  return (await resolvePaneSession(record.pane, record.cwd, table, paneDeps, record.startedAt)).id;
+}
+
+export async function sendRpc(ctx: LaneSendContext, record: LaneRecord, text: string, messageId?: string, refuseWhileAsking?: boolean) {
+  const { run } = ctx.deps;
+  const session = await laneSession(ctx.deps, record, run, await procTable(run));
+  // A question can start while the process table and session files are being read.
+  if (refuseWhileAsking && toolAsking(ctx.samples, record)) return { kind: "asking" as const };
+  return session
+    ? omoThreadSend(run, { session, cwd: record.cwd, text, key: omoSendKey(record.key, text, messageId) })
+    : { kind: "unavailable" as const, reason: "no omo session" };
+}
+
+/** The body of `RunnerLanes.send` (its doc comment says how a message is delivered). */
+export async function send(ctx: LaneSendContext, key: string, text: string, verify: boolean, opts: LaneSendOptions): Promise<Effect<"lane.send">> {
+  const record = ctx.record(key);
+  if (record.webManual) return { detail: "refused web-manual", result: { delivery: "failed", refusal: webManualRefusal(key, "typing") } };
+  const asking = (): Effect<"lane.send"> => ({
+    detail: "refused asking", result: { delivery: "failed", refusal: `RUNNER_LANE_ASKING ${key} shows a question prompt; not typed` },
+  });
+  if (opts.refuseWhileAsking && (record.lastAsk || toolAsking(ctx.samples, record))) return asking();
+  if (opts.answer && await answerQuestion(ctx, record, text, opts.answer)) {
+    return { detail: "answered in omo", result: { delivery: "delivered" } };
+  }
+  await ctx.requirePane(record);
+  if (opts.rpcOnly || requiresRpc(ctx.deps, record)) {
+    const sent = ctx.deps.sendRpc === false ? undefined : await sendRpc(ctx, record, text, opts.messageId, opts.refuseWhileAsking);
+    if (sent?.kind === "asking") return asking();
+    if (sent?.kind === "delivered") return { detail: `sent rpc ${sent.delivery}${sent.deduplicated ? " deduplicated" : ""}`, result: { delivery: "delivered" } };
+    const why = sent ? `rpc unavailable: ${sent.reason}` : "rpc off on this runner";
+    const next = sent ? "check the lane's omo session and retry over RPC" : "enable DORI_LANE_SEND_RPC on the runner and retry";
+    return { detail: `refused rpc-only; ${why}`, result: { delivery: "failed", refusal: `RUNNER_LANE_RPC_ONLY ${key} not typed: ${why}; ${next}` } };
+  }
+  if (opts.refuseWhileAsking && toolAsking(ctx.samples, record)) return asking();
+  let refusal: string | undefined;
+  const delivery = opts.mode === "guarded"
+    ? await sendGuarded(ctx.deps.run, record.pane, text)
+    : await sendVerified(ctx.deps.run, ctx.deps.clock, record.pane, text, verify, (why) => { refusal = why; });
+  if (delivery === "failed") throw new Error(`RUNNER_LANE_SEND_FAILED ${key}${refusal ? `: ${refusal}` : ""}`);
+  return { detail: `sent ${delivery}`, result: { delivery } };
+}
+
+/**
+ * Closes the lane's open question call that asks exactly `answer.questions` (same texts, same order) in the session
+ * the activity pass last sampled for this launch, with the chosen labels and `text` as the comment. False, logged,
+ * when no call matches, there is no omo watch, or omo refused the answer or could not be reached: the caller steers.
+ */
+async function answerQuestion(ctx: LaneSendContext, record: LaneRecord, text: string, answer: LaneQuestionAnswer): Promise<boolean> {
+  const log = ctx.deps.log ?? console.log;
+  const sample = ctx.samples.get(record.key);
+  const asks = (questions: readonly OmoQuestion[]) => questions.length === answer.questions.length
+    && questions.every((q, i) => q.question === answer.questions[i]);
+  const call = sample?.record.tokenHash === record.tokenHash
+    ? [...sample.calls].find(([, questions]) => asks(questions))?.[0] : undefined;
+  if (!sample || call === undefined || !ctx.deps.respond) {
+    log(`LANE_QUESTION_ANSWER_STEERED ${record.key} -: ${ctx.deps.respond ? "no open question call matches" : "no omo watch"}`);
+    return false;
+  }
+  const result = await ctx.deps.respond(sample.id, call, { answers: answer.answers, comment: text });
+  if (result.ok) log(`LANE_QUESTION_ANSWERED ${record.key} ${call}: closed in omo`);
+  else log(`LANE_QUESTION_ANSWER_STEERED ${record.key} ${call}: omo answer failed (${result.reason})`);
+  return result.ok;
+}
+
+/** The body of `RunnerLanes.answer` (its doc comment says how a prompt is answered). */
+export async function answer(
+  ctx: LaneSendContext, key: string, body: { readonly question?: string; readonly option?: number; readonly text?: string },
+): Promise<Effect<"lane.answer">> {
+  const record = ctx.record(key);
+  const refuse = (outcome: "stale" | "invalid" | "failed", detail: string): Effect<"lane.answer"> =>
+    ({ detail: `answer ${outcome}: ${detail}`, result: { outcome, detail } });
+  if (record.webManual) return refuse("invalid", webManualRefusal(key, "answering"));
+  if ((body.option === undefined) === (body.text === undefined)) return refuse("invalid", "give exactly one of an option and a text");
+  // A text is typed into the prompt's one-line field, where a line break would submit it early.
+  const text = body.text?.replace(/\s+/g, " ").trim();
+  if (text === "") return refuse("invalid", "the text is empty");
+  const answer: ScreenAnswer = text === undefined ? { option: body.option ?? 0 } : { text };
+  await ctx.requirePane(record);
+  const { run, clock } = ctx.deps;
+  const read = () => readScreen(run, record.pane, ASK_SCREEN_LINES).catch(() => "");
+  const q = screenQuestion(await read());
+  if (!q) return refuse("stale", "the lane's screen shows no prompt");
+  const asked = questionKey(q);
+  if (body.question !== undefined && body.question !== asked) return refuse("stale", "the lane's screen shows another prompt");
+  const steps = answerSteps(q, answer);
+  if (typeof steps === "string") return refuse("invalid", steps);
+  const runtime = sessionRuntime(run);
+  for (const [i, step] of steps.entries()) {
+    if (i > 0) await clock.sleep(ANSWER_STEP_MS);
+    if ("keys" in step) {
+      const [first, ...more] = step.keys;
+      if (first !== undefined && !(await runtime.key(record.pane, first, ...more))) return refuse("failed", `the pane refused the keys ${step.keys.join(" ")}`);
+    } else if (!(await runtime.sendText(record.pane, step.text, { force: true }))) {
+      // hc refuses a plain send while the terminal is blocked on the prompt; `force` types into its own-answer field.
+      return refuse("failed", "the pane refused the text");
+    }
+  }
+  let submitted = false;
+  for (const wait of ANSWER_CHECK_MS) {
+    await clock.sleep(wait);
+    const screen = await read();
+    if (!screen.trim()) continue;
+    // A batch's last answer and an own answer stop on the review page, which Enter submits; pressed once only.
+    if (reviewShown(screen)) {
+      if (!submitted && await runtime.key(record.pane, "enter")) submitted = true;
+      continue;
+    }
+    const now = screenQuestion(screen);
+    if (now && questionKey(now) === asked) continue;
+    // As askTick forgets a prompt that left the screen: a published one is cleared for the supervisor too.
+    if (toolAsking(ctx.samples, record)) {
+      markToolAsk(ctx, key);
+      return { detail: "answered prompt", result: { outcome: "answered" } };
+    }
+    const lastAsk = ctx.record(key).lastAsk;
+    if (lastAsk && !lastAsk.startsWith("auto:")) ctx.deps.publish("lane.progress", { key, askingCleared: true });
+    ctx.update(key, ({ lastAsk: _was, ...rest }) => rest);
+    return { detail: `answered ${"option" in answer ? `option ${answer.option + 1}` : "with text"}`, result: { outcome: "answered" } };
+  }
+  return refuse("failed", "the prompt still shows after the keys");
+}
