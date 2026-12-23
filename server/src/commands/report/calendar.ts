@@ -11,14 +11,14 @@ export type Day = Temporal.PlainDate;
 export type TimeZone = string;
 
 /** `jiff::Timestamp::MIN` and `MAX`, in seconds. */
-export const TIMESTAMP_MIN = -377_705_023_201;
-export const TIMESTAMP_MAX = 253_402_207_200;
+const TIMESTAMP_MIN = -377_705_023_201;
+const TIMESTAMP_MAX = 253_402_207_200;
 
 const FIRST_DAY = Temporal.PlainDate.from("-009999-01-01");
 const LAST_DAY = Temporal.PlainDate.from("9999-12-31");
 
 /** Days jiff represents. */
-export function inRange(day: Day): boolean {
+function inRange(day: Day): boolean {
   return Temporal.PlainDate.compare(day, FIRST_DAY) >= 0 && Temporal.PlainDate.compare(day, LAST_DAY) <= 0;
 }
 

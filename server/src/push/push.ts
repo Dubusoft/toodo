@@ -69,7 +69,7 @@ export const RETRY_DELAYS_MS: readonly number[] = [1000, 2000, 4000];
 
 /** How long one subscription's messages of a change may take, retries included; a push
  * service that has not taken them by then counts as unreachable. */
-export const DELIVERY_DEADLINE_MS = 30_000;
+const DELIVERY_DEADLINE_MS = 30_000;
 
 export type PushOptions = {
   /** The push gateway of native devices; none turns native notifications off. */

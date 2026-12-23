@@ -17,7 +17,7 @@ import { json, text } from "../surface/auth.ts";
 import { EventLog } from "./event-log.ts";
 
 /** The largest snapshot a push may carry, in bytes: lane screens are the bulk of it. */
-export const SNAPSHOT_LIMIT = 2 * 1024 * 1024;
+const SNAPSHOT_LIMIT = 2 * 1024 * 1024;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -180,7 +180,7 @@ const isClosedLane = (value: unknown): boolean =>
   !Number.isNaN(new Date(value.closedAt).getTime());
 
 /** Whether a pushed body is a snapshot the panel can show. */
-export function isSnapshot(value: unknown): value is SupervisorStatusSnapshot {
+function isSnapshot(value: unknown): value is SupervisorStatusSnapshot {
   return (
     isObject(value) &&
     Number.isFinite(value.at) &&

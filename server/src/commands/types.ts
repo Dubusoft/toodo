@@ -245,7 +245,7 @@ export function parseCriterionOver(input: B.CriterionInput, known: Criterion): N
 }
 
 /** The criteria of a new task, which cannot refer to existing ones. */
-export function newCriteria(inputs: readonly B.CriterionInput[]): NewCriterion[] {
+function newCriteria(inputs: readonly B.CriterionInput[]): NewCriterion[] {
   return inputs.map((input) => {
     if (input.id !== undefined && input.id !== null) {
       throw invalidInput(`criterion ${input.id} cannot be given by id when creating a task`);

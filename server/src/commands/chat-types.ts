@@ -35,13 +35,13 @@ export const ACTION_LIMIT = 10;
 const ACTION_KEY_LIMIT = 100;
 const ACTION_LABEL_LIMIT = 80;
 /** The most files one message carries. */
-export const ATTACHMENT_LIMIT = 10;
+const ATTACHMENT_LIMIT = 10;
 const FILE_NAME_LIMIT = 200;
 /** The most messages one search returns. */
 export const SEARCH_LIMIT = 100;
 const FORM_TITLE_LIMIT = 200;
 /** The most items one form asks. */
-export const FORM_ITEM_LIMIT = 30;
+const FORM_ITEM_LIMIT = 30;
 const FORM_ITEM_ID = /^[A-Za-z0-9_-]{1,16}$/;
 const FORM_QUESTION_LIMIT = 300;
 const FORM_DETAIL_LIMIT = 6;

@@ -17,10 +17,10 @@ import type { StatusCursor } from "../storage/task-events.ts";
 import type { EventLog } from "./event-log.ts";
 
 /** The largest database file `POST /api/backups/restore` accepts, in bytes. */
-export const RESTORE_LIMIT = 256 * 1024 * 1024;
+const RESTORE_LIMIT = 256 * 1024 * 1024;
 
 /** The largest file a chat attachment upload accepts, in bytes. */
-export const ATTACHMENT_LIMIT = 25 * 1024 * 1024;
+const ATTACHMENT_LIMIT = 25 * 1024 * 1024;
 
 export type ServicesInit = {
   storage: Storage;

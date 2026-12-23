@@ -16,7 +16,7 @@ import { errorMessage } from "./transport.ts";
 /** Whether a notification of `kind` waits for a device while the owner uses another one,
  * for as long as that lasts. A chat message waits; a task's notification, which has
  * nothing to read, and the test notification never wait. */
-export function holds(kind: PushKind | null): boolean {
+function holds(kind: PushKind | null): boolean {
   switch (kind) {
     case "agent_message":
     case "important_message":

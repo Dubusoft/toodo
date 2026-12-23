@@ -11,10 +11,10 @@ import { command, invalidInput } from "./errors.ts";
 import type { Command } from "./types.ts";
 
 /** The most characters a note may have, after trimming. */
-export const STICKY_NOTE_BODY_LIMIT = 4000;
+const STICKY_NOTE_BODY_LIMIT = 4000;
 
 /** A note's body, trimmed: non-empty and at most `STICKY_NOTE_BODY_LIMIT` characters. */
-export function stickyNoteBody(body: string): string {
+function stickyNoteBody(body: string): string {
   return stickyNoteText(body, "sticky note body");
 }
 

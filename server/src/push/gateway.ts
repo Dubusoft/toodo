@@ -30,7 +30,7 @@ import {
 export const GATEWAY_KEY_FILE = "push-gateway-key";
 
 /** How long one request to the gateway may take. */
-export const GATEWAY_TIMEOUT_MS = 30_000;
+const GATEWAY_TIMEOUT_MS = 30_000;
 
 /** How much of a refusal's body is kept, in characters. */
 const MAX_REFUSAL_BODY = 1024;

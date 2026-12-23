@@ -189,7 +189,7 @@ export function struct<F extends Fields>(name: string, fields: F, deny = true): 
 }
 
 /** The pattern ID schemas give the digit strings they take. */
-export const ID_DIGITS = "^[0-9]+$";
+const ID_DIGITS = "^[0-9]+$";
 
 type Schema = Record<string, unknown>;
 
