@@ -292,6 +292,13 @@ export function makeCommands(invoke: Invoke) {
 		 */
 		submitChatForm: (messageId: ChatMessageId, answers: ChatFormAnswer[], clientId: string) => typedError<ChatMessage, CommandError>(invoke("submit_chat_form", { messageId, answers, clientId })),
 		/**
+		 *  Closes the form on the agent's message `message_id` without answering it: the agent gets
+		 *  a person's message with `formOf` and no answers, and the message's actions close, so the
+		 *  form takes no further answers. `client_id` names the closing, so sending it again stores
+		 *  it once. Returns the person's message.
+		 */
+		dismissChatForm: (messageId: ChatMessageId, clientId: string) => typedError<ChatMessage, CommandError>(invoke("dismiss_chat_form", { messageId, clientId })),
+		/**
 		 *  The messages matching `query` (every word, as a case-insensitive substring), best match
 		 *  first; `place` keeps to a channel with its threads, or one thread.
 		 */

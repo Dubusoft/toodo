@@ -16,7 +16,7 @@ const fakeTimers = () => {
 const setup = (over: {
   connected?: boolean; proto?: number; lowRefusal?: Error; attemptFailure?: Error; conversation?: boolean; stream?: boolean; toolStatus?: boolean; toolTitle?: boolean;
   toolProgress?: boolean; entryTime?: boolean; thinkingTime?: boolean; sessionStatus?: boolean; liveThought?: boolean;
-  older?: boolean; promptAnswer?: boolean; questionResponse?: boolean;
+  older?: boolean; promptAnswer?: boolean; questionResponse?: boolean; questionDismiss?: boolean;
 } = {}) => {
   const sent: { label: string; type: string; body: Record<string, unknown> }[] = [];
   const controls: { label: string; type: string; body: Record<string, unknown> }[] = [];
@@ -41,6 +41,7 @@ const setup = (over: {
       laneConversationOlderSupported: () => over.older ?? false,
       lanePromptAnswerSupported: () => over.promptAnswer ?? false,
       laneQuestionResponseSupported: () => over.questionResponse ?? false,
+      laneQuestionDismissSupported: () => over.questionDismiss ?? false,
     },
     proto: () => "proto" in over ? over.proto : MIN_PROTO,
     now: () => 1000,
@@ -344,6 +345,16 @@ test("a lane.send's answer reaches only a runner that announced lane-question-re
   const current = setup({ questionResponse: true });
   void current.calls.call("box", "lane.send", { key: "a", text: "n", verify: true, answer });
   expect(current.sent.map((c) => c.body.answer)).toEqual([answer]);
+});
+
+test("a lane.send's dismissal reaches only a runner that announced lane-question-dismiss-v1; any other gets the text alone", async () => {
+  const answer = { questions: ["Where?"], answers: [], cancelled: true };
+  const responding = setup({ questionResponse: true });
+  void responding.calls.call("box", "lane.send", { key: "a", text: "n", verify: true, answer });
+  expect(responding.sent.map((c) => c.body.answer)).toEqual([undefined]);
+  const dismissing = setup({ questionResponse: true, questionDismiss: true });
+  void dismissing.calls.call("box", "lane.send", { key: "a", text: "n", verify: true, answer });
+  expect(dismissing.sent.map((c) => c.body.answer)).toEqual([answer]);
 });
 
 test("an unknown proto still sends commands and ordinary queries", async () => {

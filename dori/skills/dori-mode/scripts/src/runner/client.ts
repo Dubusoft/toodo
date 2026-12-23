@@ -163,6 +163,8 @@ export class RunnerClient {
   /** The `proto` of the current connection's `hello.ok`; undefined before it and after a close. */
   private helloProto: number | undefined;
   private trackAsking = false;
+  /** Whether this connection's `hello.ok` said `questionClosed` (LANE_QUESTION_CLOSED_FEATURE): only then is it sent. */
+  private questionClosed = false;
   /** Whether this connection's `hello.ok` said `githubOps` (GITHUB_OP_FEATURE): only then is `github.op` sent. */
   private githubOps = false;
   private activitySender?: (body: RunnerControlBodies["lane.activity"]) => boolean;
@@ -186,6 +188,10 @@ export class RunnerClient {
     // Negotiate again on replay: an older supervisor still needs the sequence number, not the clear signal.
     if (!this.trackAsking && frame.type === "lane.progress" && frame.body.askingCleared !== undefined) {
       const { askingCleared: _, ...body } = frame.body;
+      frame = { ...frame, body };
+    }
+    if (!this.questionClosed && frame.type === "lane.progress" && frame.body.questionClosed !== undefined) {
+      const { questionClosed: _, ...body } = frame.body;
       frame = { ...frame, body };
     }
     const line = encodeFrame(this.session ? this.session.seal(frame) : frame);
@@ -485,6 +491,7 @@ export class RunnerClient {
     switch (frame.type) {
       case "hello.ok": {
         this.trackAsking = frame.body.trackAsking === true;
+        this.questionClosed = frame.body.questionClosed === true;
         this.githubOps = frame.body.githubOps === true;
         this.activitySender = frame.body.trackActivity === true ? (body) => this.control("lane.activity", body) : undefined;
         this.deps.state.observeEpoch(frame.body.epoch);

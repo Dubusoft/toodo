@@ -253,6 +253,8 @@ const ENTRIES: readonly Entry[] = [
     chatChanged(s, chat.saveChatFormDraft(s.storage, message, answers))),
   def("submitChatForm", ["messageId:int", "answers:objects:ChatFormAnswer", "clientId:string"], (s, message, answers, client) =>
     chatChanged(s, chat.submitChatForm(s.storage, message, answers, client))),
+  def("dismissChatForm", ["messageId:int", "clientId:string"], (s, message, client) =>
+    chatChanged(s, chat.dismissChatForm(s.storage, message, client))),
   def("deleteChatMessage", ["id:int"], (s, id) => {
     removeAttachmentFiles(s, chat.deleteChatMessage(s.storage, id));
     return chatChanged(s, null);

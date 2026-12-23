@@ -2074,7 +2074,7 @@
             }
           ],
           "default": null,
-          "description": "Questions to ask together: the app shows one card that opens a dialog with a tab per item, saves people's drafts, and submits every answer at once. You receive a submission from take_pending as their message with formOf {messageId, answers: [{item, choice, text}]} (choice numbered from 1, or text); a later submission corrects it. Close the form with close_chat_actions once you acted on the answers."
+          "description": "Questions to ask together: the app shows one card that opens a dialog with a tab per item, saves people's drafts, and submits every answer at once. You receive a submission from take_pending as their message with formOf {messageId, answers: [{item, choice, text}]} (choice numbered from 1, or text); a later submission corrects it. A submission with no answers means the person closed the form without answering; it is closed then. Close the form with close_chat_actions once you acted on the answers."
         },
         "handles": {
           "default": [],

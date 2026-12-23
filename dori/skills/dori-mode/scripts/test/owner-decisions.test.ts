@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { decisionMain } from "../src/decision-cli.ts";
 import { recordOwnerAnswer, routeFormSubmission } from "../src/decision-inbound.ts";
-import { type OwnerDecision, readDecisions, updateDecisions } from "../src/decision-store.ts";
+import { markClosedInLane, type OwnerDecision, readDecisions, updateDecisions } from "../src/decision-store.ts";
 import {
   answeredLine,
   answerOutcomeLines,
@@ -23,6 +23,7 @@ import {
   decisionChoicesProblem,
   inputRequestProblem,
   interviewChoices,
+  LANE_QUESTION_TOOL_DOC,
   parseDecisionText,
   parseRequestText,
   retiredSecretRequestName,
@@ -615,6 +616,31 @@ test("a lane question asked by an earlier session of a relaunched open lane is c
   expect(current?.state).toBe("open");
   expect(lead?.state).toBe("open");
   expect(logs).toEqual(["DECISION_AUTO_CLOSED d1 lane ap-5-1 relaunched cancelled"]);
+});
+
+test("a lane question tool form whose call closed in omo is marked once and closes cancelled unrelayed; another question's stays open", async () => {
+  const dir = stateDir();
+  const fake = fakeChat();
+  const ctx = context(dir, fake.chat);
+  const lane = { key: "ap-5-1", thread: "none" };
+  const tool = { ...choices, doc: LANE_QUESTION_TOOL_DOC };
+  await openLaneDecision(ctx, lane, { id: "row-1", text: serializeDecisionText(tool) });
+  await openLaneDecision(ctx, lane, { id: "row-2", text: serializeDecisionText({ ...tool, question: "Which name?" }) });
+  expect(markClosedInLane(dir, { ...lane, key: "ap-6-1" }, [choices.question], LANE_QUESTION_TOOL_DOC, 5)).toEqual([]);
+  expect(markClosedInLane(dir, lane, [choices.question], LANE_QUESTION_TOOL_DOC, 5)).toEqual(["d1"]);
+  expect(markClosedInLane(dir, lane, [choices.question], LANE_QUESTION_TOOL_DOC, 6)).toEqual([]);
+  const logs: string[] = [];
+  await closeStaleDecisions({
+    ...ctx, log: (line) => { logs.push(line); }, lanes: async () => [lane], tasks: async () => { throw new Error("unexpected task read"); },
+  });
+  const [closed, other] = readDecisions(dir).decisions;
+  expect(closed).toMatchObject({
+    state: "closed", cancelled: true, closedInLane: 5, closeText: "레인에서 질문이 닫혀 이 폼도 닫습니다.",
+    relay: { state: "skipped", lane: "ap-5-1", reason: "the lane's question closed in omo" },
+  });
+  expect(other?.state).toBe("open");
+  expect(fake.posts.at(-1)?.body).toBe("d1 취소. 레인에서 질문이 닫혀 이 폼도 닫습니다.");
+  expect(logs).toEqual(["DECISION_AUTO_CLOSED d1 question closed in lane ap-5-1 cancelled"]);
 });
 
 test("a lane question whose text says nonblocking is opened blocking, a lane request keeps its own mode", async () => {

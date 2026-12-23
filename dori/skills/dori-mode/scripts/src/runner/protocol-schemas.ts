@@ -100,8 +100,14 @@ export const EVENT_SCHEMAS = {
     files: opt({ object: LANE_OUTPUT_FILES }),
   },
   "lane.asking": { key: req("string"), text: req("string") },
-  /** No runner sends `reportHash` any more (a pane is never read for a report); kept so an older runner's frame still validates. */
-  "lane.progress": { key: req("string"), reportHash: opt("string"), text: opt("string"), askingCleared: opt("bool") },
+  /**
+   * No runner sends `reportHash` any more (a pane is never read for a report); kept so an older runner's frame still
+   * validates. `questionClosed`, only to a supervisor whose `hello.ok` said `questionClosed`: the question texts of a
+   * question tool call the lane reported that closed in omo (dismissed, or answered there).
+   */
+  "lane.progress": {
+    key: req("string"), reportHash: opt("string"), text: opt("string"), askingCleared: opt("bool"), questionClosed: opt("string[]"),
+  },
   /** The lane confirmed the supervisor's lane message `id` (`dori report ack <id>`, since proto 3). */
   "lane.ack": { key: req("string"), id: req("string") },
   /**
@@ -184,12 +190,16 @@ export const COMMAND_SCHEMAS = {
    * question tool call, its `questions` the call's question texts in order and `answers` the labels chosen per question
    * id (`q1`, ...; a list, since a field spec has no record). When the lane's open call asks exactly those questions,
    * the runner closes it in omo with `answers` and `text` as the comment; otherwise, or when omo refuses or cannot be
-   * reached, it sends `text` as without `answer`.
+   * reached, it sends `text` as without `answer`. `cancelled` only to a runner that announced
+   * LANE_QUESTION_DISMISS_FEATURE: the owner closed the question unanswered, so the runner dismisses the call, then
+   * sends `text` as without `answer`.
    */
   "lane.send": cmd({
     key: req("string"), text: req("string"), verify: req("bool"), mode: opt({ enum: ["verified", "guarded"] }), refuseWhileAsking: opt("bool"),
     rpcOnly: opt("bool"),
-    answer: opt({ object: { questions: req("string[]"), answers: req({ list: { id: req("string"), selected: req("string[]") } }) } }),
+    answer: opt({ object: {
+      questions: req("string[]"), answers: req({ list: { id: req("string"), selected: req("string[]") } }), cancelled: opt("bool"),
+    } }),
   }),
   /**
    * Only to a runner whose live hello announced LANE_PROMPT_ANSWER_FEATURE: answer the prompt lane `key`'s screen shows
@@ -362,10 +372,12 @@ export const SUPERVISOR_CONTROL_SCHEMAS = {
    * announcing GITHUB_OP_FEATURE (an older runner never sees them), always together: `githubOps` says the supervisor
    * serves `github.op`; `githubApp` is kept for runners from before the GitHub App became the only integration, which
    * read it to withhold GitHub tokens from their lanes. A current runner ignores `githubApp` and always withholds them.
+   * `questionClosed` goes only to a runner announcing LANE_QUESTION_CLOSED_FEATURE: the supervisor takes
+   * `lane.progress` `questionClosed`.
    */
   "hello.ok": {
     proto: req("int"), epoch: req("int"), eventAck: req("int"), trackAsking: opt("bool"), trackActivity: opt("bool"),
-    githubOps: opt("bool"), githubApp: opt("bool"),
+    githubOps: opt("bool"), githubApp: opt("bool"), questionClosed: opt("bool"),
   },
   "hello.reject": {
     code: req({ enum: ["RUNNER_PROTO_MISMATCH", "RUNNER_CONFLICT", "RUNNER_REVOKED", "RUNNER_AUTH_FAILED", "RUNNER_ENROLL_REFUSED"] }),

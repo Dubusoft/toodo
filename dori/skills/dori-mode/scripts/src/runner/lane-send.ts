@@ -18,9 +18,12 @@ import type { OmoAnswer, OmoQuestion } from "./omo-watch.ts";
  */
 
 /**
- * The owner's answer to a lane's question tool call that a `lane.send` carries: the call's questions and the labels.
+ * The owner's answer to a lane's question tool call that a `lane.send` carries: the call's questions and the labels,
+ * or with `cancelled` the owner's dismissal of the call, which settles it unanswered as Esc does in the terminal.
  */
-export type LaneQuestionAnswer = { readonly questions: readonly string[]; readonly answers: OmoAnswer["answers"] };
+export type LaneQuestionAnswer = {
+  readonly questions: readonly string[]; readonly answers: OmoAnswer["answers"]; readonly cancelled?: true;
+};
 
 /** Whether omo lane sends use thread RPC: on unless `DORI_LANE_SEND_RPC` is `off`. */
 export const laneSendRpc = (env: Readonly<Record<string, string | undefined>>): boolean => env.DORI_LANE_SEND_RPC !== "off";
@@ -88,7 +91,9 @@ export async function send(ctx: LaneSendContext, key: string, text: string, veri
     detail: "refused asking", result: { delivery: "failed", refusal: `RUNNER_LANE_ASKING ${key} shows a question prompt; not typed` },
   });
   if (opts.refuseWhileAsking && (record.lastAsk || toolAsking(ctx.samples, record))) return asking();
-  if (opts.answer && await answerQuestion(ctx, record, text, opts.answer)) {
+  // A dismissal settles the call unanswered and carries no words, so the text still follows it: the lane learns why the
+  // question closed and confirms it.
+  if (opts.answer && await answerQuestion(ctx, record, text, opts.answer) && !opts.answer.cancelled) {
     return { detail: "answered in omo", result: { delivery: "delivered" } };
   }
   await ctx.requirePane(record);
@@ -111,7 +116,8 @@ export async function send(ctx: LaneSendContext, key: string, text: string, veri
 
 /**
  * Closes the lane's open question call that asks exactly `answer.questions` (same texts, same order) in the session
- * the activity pass last sampled for this launch, with the chosen labels and `text` as the comment. False, logged,
+ * the activity pass last sampled for this launch, with the chosen labels and `text` as the comment, or dismisses it
+ * for an answer that is `cancelled`. False, logged,
  * when no call matches, there is no omo watch, or omo refused the answer or could not be reached: the caller steers.
  */
 async function answerQuestion(ctx: LaneSendContext, record: LaneRecord, text: string, answer: LaneQuestionAnswer): Promise<boolean> {
@@ -125,8 +131,8 @@ async function answerQuestion(ctx: LaneSendContext, record: LaneRecord, text: st
     log(`LANE_QUESTION_ANSWER_STEERED ${record.key} -: ${ctx.deps.respond ? "no open question call matches" : "no omo watch"}`);
     return false;
   }
-  const result = await ctx.deps.respond(sample.id, call, { answers: answer.answers, comment: text });
-  if (result.ok) log(`LANE_QUESTION_ANSWERED ${record.key} ${call}: closed in omo`);
+  const result = await ctx.deps.respond(sample.id, call, answer.cancelled ? { cancelled: true as const } : { answers: answer.answers, comment: text });
+  if (result.ok) log(`LANE_QUESTION_ANSWERED ${record.key} ${call}: ${answer.cancelled ? "dismissed" : "closed"} in omo`);
   else log(`LANE_QUESTION_ANSWER_STEERED ${record.key} ${call}: omo answer failed (${result.reason})`);
   return result.ok;
 }

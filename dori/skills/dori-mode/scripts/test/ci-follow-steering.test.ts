@@ -11,12 +11,13 @@ import { openOperations, operationId, plan, settleOperation } from "../src/opera
 import { decisionTargetOf, type OwnerDecision, readDecisions, updateDecisions } from "../src/decision-store.ts";
 import { queueDecisionAnswer } from "../src/decision-delivery.ts";
 import { routeOwnerMessage } from "../src/decision-inbound.ts";
-import { relayDecisionClose, relayLine, relayText, retryDecisionRelays } from "../src/decision-relay.ts";
+import { closeDismissedDecisions, relayDecisionClose, relayLine, relayText, retryDecisionRelays } from "../src/decision-relay.ts";
 import { laneSendText, sendToLane } from "../src/lane-send.ts";
 import { answeredLine, ownerDecisionTick, type TickDeps } from "../src/owner-decisions.ts";
 import { sendVerified } from "../src/panes.ts";
 import { type Lane, takeoverReleased } from "../src/registry.ts";
 import type { RunnerCall } from "../src/runner/call.ts";
+import { LANE_QUESTION_TOOL_DOC } from "../src/runner/decision-text.ts";
 import { DEFAULT_POLICY } from "../src/runner/policy.ts";
 import type { RunnerEventBodies } from "../src/runner/protocol.ts";
 import { commandDispatcher } from "../src/runner/serve.ts";
@@ -72,6 +73,7 @@ const setup = async () => {
   await base.registry.update(lane.key, () => lane);
   const control: { pane: Pane } = { pane: "refuse" };
   const typed: string[] = [];
+  const answers: unknown[] = [];
   const cmdIds: string[] = [];
   const labels: string[] = [];
   const waiting = new Map<string, (body: RunnerEventBodies["cmd.result"]) => void>();
@@ -86,6 +88,7 @@ const setup = async () => {
           return { detail: "refused asking", result: { delivery: "failed", refusal: `RUNNER_LANE_ASKING ${command.body.key} shows a question prompt; not typed` } };
         }
         typed.push(command.body.text);
+        if (command.body.answer) answers.push(command.body.answer);
         return { detail: "typed", result: { delivery: control.pane === "unconfirmed" ? "unconfirmed" : "delivered" } };
       },
     },
@@ -110,7 +113,7 @@ const setup = async () => {
   cleanups.push(() => { ops.close(); messages.close(); });
   const events: string[] = [];
   const pass = (): Promise<void> => deliverLaneMessages(deps, ops, messages, (_id, line) => { events.push(line); });
-  return { world, clock, deps, ops, messages, control, typed, cmdIds, labels, events, pass };
+  return { world, clock, deps, ops, messages, control, typed, answers, cmdIds, labels, events, pass };
 };
 
 test("a steering message refused while the lane's input line is busy stays queued and is typed once it clears; the ack closes it", async () => {
@@ -248,6 +251,31 @@ test("closing a lane's decision types the close text into that lane once and pri
   expect(t.labels).toEqual(["local"]);
   expect(relayLine(d)).toStartWith("DECISION_RELAYED demo-lane d1 decision-close-d1");
   expect(await relayDecisionClose(t.deps, d)).toBe(d);
+  expect(t.typed).toHaveLength(1);
+});
+
+test("a lane question the owner dismissed closes cancelled once, and its close dismisses the lane's question call and says why", async () => {
+  const t = await setup();
+  t.control.pane = "take";
+  seedDecision(t.deps.config.stateDir, {
+    id: "d1", state: "open", source: "lane", lane: lane.key, channel: "555", thread: "1000", question: "Which store?", options: ["sqlite", "json"],
+    recommend: 1, reason: "r", waiting: "w", blocking: true, openedAt: T0, target: decisionTargetOf(lane), doc: LANE_QUESTION_TOOL_DOC,
+    toodo: { place: "toodo:thread/7", message: 5 }, dismissed: { channel: "toodo:thread/7", message: "60", at: T0 },
+  });
+  const posts: string[] = [];
+  const ctx = {
+    config: t.deps.config, now: t.clock.now, home: "/home/x",
+    toodo: () => ({ reply: async (_place: unknown, body: string) => { posts.push(body); return { id: 6 }; } }) as never,
+  };
+  const logs: string[] = [];
+  const [d] = await closeDismissedDecisions(t.deps, ctx, (line) => { logs.push(line); });
+  expect(d).toMatchObject({ state: "closed", cancelled: true, relay: { state: "relayed", message: "decision-close-d1" } });
+  expect(posts).toEqual(["d1 취소. 오너가 답하지 않고 질문을 닫았습니다."]);
+  expect(t.typed).toEqual(["[LEAD] Your question d1 (Which store?) was cancelled. The owner closed it without answering; go on with your own judgment. "
+    + "Confirm you got this message: dori report ack decision-close-d1"]);
+  expect(t.answers).toEqual([{ questions: ["Which store?"], answers: [], cancelled: true }]);
+  expect(logs).toEqual(["DECISION_CLOSED_DISMISSED d1 lane=demo-lane"]);
+  expect(await closeDismissedDecisions(t.deps, ctx, () => {})).toEqual([]);
   expect(t.typed).toHaveLength(1);
 });
 

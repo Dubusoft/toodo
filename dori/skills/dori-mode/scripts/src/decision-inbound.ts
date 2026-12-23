@@ -1,6 +1,6 @@
 import type { LaneMessage, LaneMessageStore } from "./lane-messages.ts";
 import { queueDecisionAnswer, type QueueOutcome, recordAnswerRevision } from "./decision-delivery.ts";
-import { answersIn, type AnswerRevision, DECISION_TEXT_MAX, type DecisionAnswerValue, type DecisionsFile, decisionTargetOf, directAnswer, hasAnswer, type OwnerDecision, readDecisions, sameTarget, type TargetLane, updateDecisions } from "./decision-store.ts";
+import { answersIn, type AnswerRevision, DECISION_TEXT_MAX, type DecisionAnswerValue, type DecisionsFile, decisionTargetOf, directAnswer, hasAnswer, type OwnerDecision, patchOne, readDecisions, sameTarget, type TargetLane, updateDecisions } from "./decision-store.ts";
 import { answeredLine, choiceLabel, CLOSE_TEXT_STDIN, interviewRecordingText, ownWordsLabel } from "./owner-decisions.ts";
 import { decisionAnswerPlace } from "./decision-toodo.ts";
 import { formAnswerFits, type FormAnswer } from "./runner/interview-form.ts";
@@ -164,14 +164,18 @@ export const routeOwnerMessage = async (routing: DirectRouting, channel: string,
   }
 };
 
-/** Routes only submissions that name the form's actual card and answer all of its items. */
+/**
+ * Routes only submissions that name the form's actual card and answer all of its items, and the owner's close of a
+ * lane's own question form without answering (a submission with no answers): that one is recorded on the decision
+ * (`dismissed`), which the supervisor then closes as cancelled and relays to the lane (closeDismissedDecisions).
+ */
 export const routeFormSubmission = async (
   routing: DirectRouting, channel: string, message: RoutedMessage,
   submission: { readonly messageId: number; readonly answers: readonly FormAnswer[] },
 ): Promise<{ readonly side: InboundSide; readonly notice?: string }> => {
   const d = readDecisions(routing.stateDir).decisions.find((x) => x.form && x.toodo?.place === channel && x.toodo.message === submission.messageId);
   if (!d?.form) return { side: "lead" };
-  if (d.revisions?.some((r) => r.message === message.id)) return { side: "direct" };
+  if (d.revisions?.some((r) => r.message === message.id) || d.dismissed?.message === message.id) return { side: "direct" };
   if (d.answers?.some((a) => a.message === message.id)) return { side: "lead" };
   const newest = d.revisions?.at(-1);
   if (newest && (newest.delivery.state === "acked" || routing.store().get(newest.delivery.id)?.state === "acked")) {
@@ -179,6 +183,15 @@ export const routeFormSubmission = async (
   }
   if (!waiting(d)) return { side: "direct", notice: `${d.id}은 이미 닫힌 질문입니다.` };
   const { answers } = submission;
+  if (!answers.length) {
+    // Only a lane's own question is the lane's to settle; the lead reads a dismissal of any other form.
+    if (!delegated(d, await routing.lanes())) return { side: "lead" };
+    const at = routing.now();
+    patchOne(routing.stateDir, d.id, (x) => (x.state === "closed" || x.dismissed ? undefined : { ...x, dismissed: { channel, message: message.id, at } }));
+    routing.log(`DECISION_DISMISSED ${d.id} lane=${d.lane ?? "-"} from ${channel}/${message.id}`);
+    // The close's confirmation in the card's thread tells the owner, in the next decision round.
+    return { side: "direct" };
+  }
   const byId = new Map(answers.map((a) => [a.item, a]));
   const items = d.form.items;
   if (answers.length !== items.length || items.some((i) => {

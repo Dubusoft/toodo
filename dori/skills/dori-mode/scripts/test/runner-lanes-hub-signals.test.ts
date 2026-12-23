@@ -13,7 +13,9 @@ import { collectStatus } from "../src/status.ts";
 import { queueLaneMessage, openLaneMessages } from "../src/lane-messages.ts";
 import { acceptLaneEvent, LaneActivities, type LaneHubDeps, reconcileInventory } from "../src/runner/lanes-hub.ts";
 import { laneActivityPass } from "../src/runner/lanes.ts";
-import { LANE_ACTIVITY_FEATURE, type RunnerControlBodies } from "../src/runner/protocol.ts";
+import { LANE_ACTIVITY_FEATURE, LANE_QUESTION_CLOSED_FEATURE, type RunnerControlBodies } from "../src/runner/protocol.ts";
+import { decisionTargetOf, type OwnerDecision, readDecisions, updateDecisions } from "../src/decision-store.ts";
+import { LANE_QUESTION_TOOL_DOC } from "../src/runner/decision-text.ts";
 import { statusPanelPass } from "../src/status-panel.ts";
 import { type AnyRunnerEvent, LANE_ASKING_FEATURE, PROTO, runnerControl, type RunnerEventType } from "../src/runner/protocol.ts";
 import { RunnerUnavailable } from "../src/runner/call.ts";
@@ -67,7 +69,7 @@ test("only an opted-in connection gets changed lines and a paused lane releases 
       activitySessions: async () => new Map([[key, "session"]]),
       sampleQuestions: () => {},
     },
-    watch: { activity: () => latest, questions: () => new Map(), release: (id) => { released.push(id); } },
+    watch: { activity: () => latest, questions: () => new Map(), takeClosed: () => new Map(), release: (id) => { released.push(id); } },
   });
   await pass();
   await pass();
@@ -360,9 +362,11 @@ test.each([false, true])("journaled questions follow the admitted runner's clear
   const drain = laneEventReader(stateDir, t.hub);
   const head = { runner: "worker-a", gen: 1, epoch: 1 };
   const hello = hub.hello(runnerControl(head, "hello", {
-    label: head.runner, gen: 1, proto: PROTO, hostId: "host", cmdAck: 0, features: supports ? [LANE_ASKING_FEATURE, LANE_ACTIVITY_FEATURE] : [],
+    label: head.runner, gen: 1, proto: PROTO, hostId: "host", cmdAck: 0,
+    features: supports ? [LANE_ASKING_FEATURE, LANE_ACTIVITY_FEATURE, LANE_QUESTION_CLOSED_FEATURE] : [],
   }));
   expect(hello.ok && hello.reply.body.trackAsking).toBe(supports ? true : undefined);
+  expect(hello.ok && hello.reply.body.questionClosed).toBe(supports ? true : undefined);
   expect(hello.ok && hello.reply.body.trackActivity).toBe(supports ? true : undefined);
   hub.heartbeat(runnerControl(head, "heartbeat", {}));
   const ask = () => hub.receive(t.event("lane.asking", { key: "lane-a", text: "Proceed?" }));
@@ -393,6 +397,22 @@ test("a reported question tracks the wait without a second urgent lead obligatio
   expect(t.emitted.map(([, line]) => eventClass(line))).toEqual(["lead-digest"]);
   await acceptLaneEvent(t.hub, "worker-a", t.event("lane.progress", { key: "lane-a", askingCleared: true, tracked: true }));
   expect((await t.read())?.asking).toBeUndefined();
+});
+
+test("a question closed in the lane marks its waiting form for closing, and nothing for another question", async () => {
+  const t = await setup();
+  const lane = await t.read();
+  if (!lane) throw new Error("missing lane");
+  const decision = {
+    id: "d1", state: "open", source: "lane", lane: "lane-a", channel: "toodo", question: "Where?", options: ["East", "West"], recommend: 1,
+    reason: "", waiting: "w", blocking: true, openedAt: T0, target: decisionTargetOf(lane), doc: LANE_QUESTION_TOOL_DOC,
+  } as unknown as OwnerDecision;
+  updateDecisions(t.hub.stateDir, () => ({ file: { nextSeq: 2, decisions: [decision] }, result: undefined }));
+  await acceptLaneEvent(t.hub, "worker-a", t.event("lane.progress", { key: "lane-a", questionClosed: ["When?"] }));
+  expect(readDecisions(t.hub.stateDir).decisions[0]?.closedInLane).toBeUndefined();
+  await acceptLaneEvent(t.hub, "worker-a", t.event("lane.progress", { key: "lane-a", questionClosed: ["Where?"] }));
+  expect(readDecisions(t.hub.stateDir).decisions[0]?.closedInLane).toBe(T0);
+  expect(t.emitted).toEqual([]);
 });
 
 test("P2: the owner's lane.asking raises urgent LANE_ASKING, as a local lane's question does", async () => {

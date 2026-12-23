@@ -5,6 +5,7 @@ import {
   ANSWER_WITHIN,
   type ChatAction,
   type ChatPlace,
+  DISMISSED_FORM_BODY,
   FIRST_CHANNEL,
   chatAttachmentId,
   chatChannelId,
@@ -38,6 +39,7 @@ import {
   chooseChatAction,
   closeChatActions,
   deleteUserMessage,
+  dismissChatForm,
   markChatHandled,
   pendingChatDeletions,
   pendingChatMessages,
@@ -680,6 +682,51 @@ describe("chat actions and attachments", () => {
       at: 400,
     });
     expect(failure(() => submit(answers, "c5", 500)).kind).toBe("chat_actions_closed");
+  });
+
+  test("a form closed without answering records a message with no answers and closes its actions", () => {
+    const db = openMemoryDatabase();
+    const form = {
+      title: "Plan",
+      items: [{ id: "D1", question: "Which?", details: [], options: ["A", "B"], recommend: 1, allowText: false }],
+    };
+    const asked = reply(db, { place: GENERAL, body: "Questions", form });
+    const answers = [{ item: "D1", choice: 2, text: null }];
+    const submitted = submitChatForm(db, { message: asked.id, answers, clientId: "c1" }, 200).answer;
+
+    // The closing reaches the agent where the form is, as a submission without answers that replaces the earlier one.
+    const { answer, offered } = dismissChatForm(db, { message: asked.id, clientId: "c2" }, 300);
+    expect([answer.author, answer.body, answer.channelId]).toEqual(["user", DISMISSED_FORM_BODY, FIRST_CHANNEL]);
+    expect(answer.formOf).toEqual({ messageId: asked.id, answers: [] });
+    expect(offered.form?.submitted).toEqual({ at: 300, answerId: answer.id, answers: [] });
+    expect([offered.actionsClosed, offered.decided]).toEqual([{ at: 300 }, null]);
+    expect(pendingChatMessages(db, true, 300).map((m) => [m.id, m.formOf])).toEqual([
+      [submitted.id, { messageId: asked.id, answers }],
+      [answer.id, answer.formOf],
+    ]);
+
+    // Sending it again returns it though the form is closed now; a new closing or submission is refused.
+    expect(dismissChatForm(db, { message: asked.id, clientId: "c2" }, 400).answer.id).toBe(answer.id);
+    expect(failure(() => dismissChatForm(db, { message: asked.id, clientId: "c3" }, 400))).toEqual({
+      kind: "chat_actions_closed",
+      message: asked.id,
+      at: 300,
+    });
+    expect(failure(() => submitChatForm(db, { message: asked.id, answers, clientId: "c4" }, 400)).kind).toBe(
+      "chat_actions_closed",
+    );
+    const plain = reply(db, { place: GENERAL, body: "Deploy now?", actions: yesNo() });
+    expect(failure(() => dismissChatForm(db, { message: plain.id, clientId: "c5" }, 400))).toEqual({
+      kind: "chat_form_not_found",
+      message: plain.id,
+    });
+    // Neither the resent closing nor a refused one stores a message, and a refused one leaves the actions open.
+    expect(allMessages(db).map((m) => [m.id, m.actionsClosed])).toEqual([
+      [asked.id, { at: 300 }],
+      [submitted.id, null],
+      [answer.id, null],
+      [plain.id, null],
+    ]);
   });
 
   test("uploads go once on a message of their own side and stale ones are dropped", () => {

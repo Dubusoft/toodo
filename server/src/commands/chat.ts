@@ -184,6 +184,18 @@ export const submitChatForm: Command<"submitChatForm"> = command((storage, messa
   return message(answer, storage.now());
 });
 
+/** Closes the form on the agent's message `messageId` without answering it: the agent gets a person's message with
+ * `formOf` and no answers, and the message's actions close, so the form takes no further answers. `clientId` names
+ * the closing, so sending it again stores it once. Returns the person's message. */
+export const dismissChatForm: Command<"dismissChatForm"> = command((storage, messageId, client) => {
+  const { answer } = posts.dismissChatForm(
+    storage.db,
+    { message: chatMessageId(messageId), clientId: clientId(client) },
+    storage.now(),
+  );
+  return message(answer, storage.now());
+});
+
 /** Deletes a person's own message for good with its attachments; the agent learns of it
  * from `take_deleted_chat`. Returns the keys of the deleted attachments' bytes, which the
  * caller removes. */

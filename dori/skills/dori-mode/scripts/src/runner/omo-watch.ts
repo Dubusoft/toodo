@@ -54,6 +54,8 @@ const HANDOFF_PULSE_MS = 1_000;
 const HANDOFF_PULSES = 10;
 /** The most running calls whose progress is kept; past it the oldest updated is dropped. */
 const PROGRESS_CALLS_MAX = 32;
+/** The most closed question calls kept until a sample takes them; past it the oldest is dropped. */
+const CLOSED_CALLS_MAX = 16;
 /** How often a subscribed session's status line is read again when no record asked for it sooner. */
 export const STATUS_POLL_MS = 3_000;
 /** How long to wait for the subscribed terminal's messages before leaving the read to the CLI. */
@@ -119,6 +121,8 @@ export type OmoAnswer = {
   readonly answers: Readonly<Record<string, { readonly selected: readonly string[] }>>;
   readonly comment?: string;
 };
+/** A dismissal of an open question call, as Esc dismisses it in the terminal: omo settles it unanswered. */
+export type OmoDismissal = { readonly cancelled: true };
 export type OmoResponse = { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
 /** Mask before clipping so the cut cannot turn a credential into an unrecognizable fragment. */
@@ -315,6 +319,8 @@ class Session {
    * ended long ago, the read that saw omo waiting on it.
    */
   private readonly unwaited = new Map<string, number | undefined>();
+  /** Question calls omo waited on that closed, by call id, until a sample takes them (`takeClosed`). */
+  private readonly closed = new Map<string, readonly OmoQuestion[]>();
   /** Status reads issued so far, which tells a read issued after a call's end from one in flight before it. */
   private reads = 0;
   /** The endpoint the subscription lives on, which the status line and conversation are read from. */
@@ -368,7 +374,7 @@ class Session {
     socket.once("close", () => {
       if (this.stopped) return;
       this.socket = undefined;
-      this.resetAgent(false);
+      this.resetAgent(false, false);
       this.letGo();
       this.path = undefined;
       for (const cancel of this.pendingReads) cancel();
@@ -383,8 +389,11 @@ class Session {
     return true;
   }
 
-  /** No work survives the agent or the connection that observed it, but an unwaited question omo keeps open. */
-  private resetAgent(busy: boolean): void {
+  /**
+   * No work survives the agent or the connection that observed it, but an unwaited question omo keeps open. Only an
+   * agent boundary (`agentEnded`) closes the calls omo waited on: when the connection ends, omo may still wait on them.
+   */
+  private resetAgent(busy: boolean, agentEnded = true): void {
     this.finishLine();
     this.turnStart = this.now();
     this.busy = busy;
@@ -394,8 +403,9 @@ class Session {
     this.running.clear();
     this.resets++;
     for (const calls of [this.asked, this.questions]) {
-      for (const call of calls.keys()) {
+      for (const [call, questions] of calls) {
         if (this.unwaited.get(call) !== undefined) continue;
+        if (agentEnded && calls === this.questions) this.closeCall(call, questions);
         calls.delete(call);
         this.gone.set(call, this.reads);
       }
@@ -486,8 +496,28 @@ class Session {
     return this.socket === socket && Array.isArray(data?.messages) ? data.messages : undefined;
   }
 
-  /** Answers open question `call` on the subscribed endpoint; without one nothing is sent. */
-  async respond(call: string, response: OmoAnswer): Promise<OmoResponse> {
+  /**
+   * Keeps question call `call`, which omo waited on, as closed until a sample takes it (`takeClosed`): it ended, was
+   * answered, or its agent ended, whoever settled it. A connection that ends closes nothing: omo may still wait on it.
+   */
+  private closeCall(call: string, questions: readonly OmoQuestion[]): void {
+    this.closed.delete(call);
+    this.closed.set(call, questions);
+    for (const old of this.closed.keys()) {
+      if (this.closed.size <= CLOSED_CALLS_MAX) break;
+      this.closed.delete(old);
+    }
+  }
+
+  /** The question calls closed since the last take, by call id, which this take forgets. */
+  takeClosed(): ReadonlyMap<string, readonly OmoQuestion[]> {
+    const taken = new Map(this.closed);
+    this.closed.clear();
+    return taken;
+  }
+
+  /** Answers or dismisses open question `call` on the subscribed endpoint; without one nothing is sent. */
+  async respond(call: string, response: OmoAnswer | OmoDismissal): Promise<OmoResponse> {
     if (!this.path) return { ok: false, reason: "no endpoint" };
     const frame = { id: "a", type: "extension_ui_response", uiRequestId: call, ...response } as const;
     const row = await request(this.deps, this.path, frame, this.pendingReads);
@@ -570,7 +600,10 @@ class Session {
       if (ended === undefined || read <= ended || waiting.has(call)) continue;
       this.unwaited.delete(call);
       this.asked.delete(call);
-      if (!this.questions.delete(call)) continue;
+      const questions = this.questions.get(call);
+      if (!questions) continue;
+      this.questions.delete(call);
+      this.closeCall(call, questions);
       this.version++;
       this.notify();
     }
@@ -712,6 +745,8 @@ class Session {
         } else {
           this.unwaited.delete(row.toolCallId);
           const known = this.asked.delete(row.toolCallId);
+          const open = this.questions.get(row.toolCallId);
+          if (open) this.closeCall(row.toolCallId, open);
           if (this.questions.delete(row.toolCallId) || known || row.toolName === "ask_user_question") {
             this.gone.set(row.toolCallId, this.reads);
           }
@@ -831,9 +866,16 @@ export class OmoWatch {
   /**
    * Answers open question call `call` of watched session `id` with one `extension_ui_response` on its endpoint: `ok`
    * once omo applied it, else omo's error code, `no endpoint` or `unreachable` (refused connection or no reply in time).
+   * A dismissal (`cancelled`) settles the call unanswered, as Esc does in the terminal; omo's terminal endpoint refuses
+   * it for a question it waits on (`unknown_request`), and takes it for one asked without waiting.
    */
-  async respond(id: string, call: string, response: OmoAnswer): Promise<OmoResponse> {
+  async respond(id: string, call: string, response: OmoAnswer | OmoDismissal): Promise<OmoResponse> {
     return this.sessions.get(id)?.respond(call, response) ?? { ok: false, reason: "no endpoint" };
+  }
+
+  /** The question calls of watched session `id` that closed since the last take (`Session.takeClosed`). */
+  takeClosed(id: string): ReadonlyMap<string, readonly OmoQuestion[]> {
+    return this.sessions.get(id)?.takeClosed() ?? new Map();
   }
 
   /** A live view for a pinned lane, so a steer need not wait for the next activity sample. */
@@ -924,7 +966,7 @@ class MessageLines {
 }
 
 type RequestFrame = { id: "st"; type: "get_state"; observe: true } | { id: "m"; type: "get_messages"; sessionId: string }
-  | ({ id: "a"; type: "extension_ui_response"; uiRequestId: string } & OmoAnswer);
+  | ({ id: "a"; type: "extension_ui_response"; uiRequestId: string } & (OmoAnswer | OmoDismissal));
 
 const dataOf = (row: Record<string, unknown> | undefined): Record<string, unknown> | undefined =>
   row?.success === true && isRecord(row.data) ? row.data : undefined;

@@ -41,7 +41,8 @@ export type SendOptions = {
   /**
    * The owner's answer to the lane's open question tool call, which the runner gives omo instead of steering the text
    * (the text becomes the answer's comment). runner/call.ts drops it for a runner that did not announce
-   * LANE_QUESTION_RESPONSE_FEATURE, which then steers the text as before.
+   * LANE_QUESTION_RESPONSE_FEATURE, which then steers the text as before; a dismissal (`cancelled`) for one that did
+   * not announce LANE_QUESTION_DISMISS_FEATURE.
    */
   readonly answer?: DecisionQuestionAnswer;
   /** Hears why a "failed" send failed: the runner's refusal (input line busy, no prompt, ...) or why the runner could not be reached. */
@@ -576,6 +577,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
             answer: {
               questions: [...opts.answer.questions],
               answers: Object.entries(opts.answer.answers).map(([id, { selected }]) => ({ id, selected: [...selected] })),
+              ...(opts.answer.cancelled ? { cancelled: true } : {}),
             },
           } : {}),
         }, opts.cmdId ? { cmdId: opts.cmdId } : undefined);

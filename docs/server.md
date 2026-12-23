@@ -901,7 +901,9 @@ the same place, one line per item as its body and `formOf: { messageId, answers 
 answer `{ item, choice, text }`; the agent's message shows it in `form.submitted`. Both
 commands announce `chat-changed`. A later submission with other answers is a new message
 that replaces it, until the agent calls `close_chat_actions` on the message, which closes
-the form as it closes actions.
+the form as it closes actions. A person may also close the form without answering
+(`dismiss_chat_form`): that reaches the agent as a person's message whose `formOf` has no
+answers, and it closes the form's actions at once.
 
 **Attachments.** People attach files in the app and the agent with
 `POST /mcp/attachments?name=<file name>` (the file as the body, its `Content-Type`, and the

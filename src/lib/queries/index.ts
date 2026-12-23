@@ -17,6 +17,7 @@ export {
   useChooseChatAction,
   useSaveChatFormDraft,
   useSubmitChatForm,
+  useDismissChatForm,
   useSearchChat,
 } from "./chat";
 export {

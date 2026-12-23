@@ -405,8 +405,9 @@ type Stale = { readonly why: string; readonly note: string; readonly skipRelay?:
 /**
  * Closes the decisions nobody will answer any more: open and waiting on the owner (waitsOnOwner), and either their
  * lane is closed (closed or archived), or a lane's own question (source "lane") whose open lane was relaunched since it
- * was asked (askedThisSession: nobody answers it any more, and an answer would not be delivered), or, for one without a
- * lane, its task is done; a lead-opened decision on a relaunched lane stays open, and a follow-up card (followUp) is never
+ * was asked (askedThisSession: nobody answers it any more, and an answer would not be delivered), or whose question
+ * tool call closed in omo (`closedInLane`: dismissed with Esc or answered there, so the lane moved on), or, for one
+ * without a lane, its task is done; a lead-opened decision on a relaunched lane stays open, and a follow-up card (followUp) is never
  * closed here: it waits for the owner's answer or the lead's close. Left open, a nonblocking one stays
  * "waiting" forever, keeping its thread marked waiting and its buttons live. Each closes through closeOwnerDecision, so
  * its card's thread gets the confirmation and toodoDecisionTick then locks the buttons and clears the waiting mark: a
@@ -426,7 +427,9 @@ export const closeStaleDecisions = async (deps: StaleCloseDeps): Promise<void> =
       for (const d of waiting) {
         const lane = d.lane === undefined ? undefined : lanes.get(d.lane);
         if (d.lane === undefined || !lane) continue;
-        if (statusOf(lane) === "closed") {
+        if (d.closedInLane !== undefined && statusOf(lane) !== "closed") {
+          stale.set(d.id, { why: `question closed in lane ${d.lane}`, note: "레인에서 질문이 닫혀 이 폼도 닫습니다.", skipRelay: { lane: d.lane, reason: "the lane's question closed in omo" } });
+        } else if (statusOf(lane) === "closed") {
           stale.set(d.id, { why: `lane ${d.lane} closed`, note: `레인 ${d.lane}이 끝나 닫습니다.`, skipRelay: { lane: d.lane, reason: `lane ${d.lane} is closed` } });
         } else if (d.source === "lane" && !askedThisSession(d, lane)) {
           stale.set(d.id, { why: `lane ${d.lane} relaunched`, note: `레인 ${d.lane}이 다시 시작되어 이 질문은 닫습니다.`, skipRelay: { lane: d.lane, reason: `lane ${d.lane} was relaunched` } });

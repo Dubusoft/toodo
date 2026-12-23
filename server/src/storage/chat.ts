@@ -19,6 +19,7 @@ import {
   type ChatMessageId,
   type ChatPlace,
   type ChatThreadId,
+  DISMISSED_FORM_BODY,
   FIRST_CHANNEL,
   chatAuthorAsStr,
   chatChannelId,
@@ -415,25 +416,67 @@ export function submitChatForm(db: Database, submission: FormSubmission, at: num
         return { answer: storedMessage(db, submitted.answerId), offered };
       }
       const body = formSummary(offered.form.form, answers);
-      answerId = insert(db, openPlace(db, messagePlace(offered)), "user", body, at);
-      setClientId(db, answerId, submission.clientId);
-      db.run("INSERT INTO chat_form_answers (answer_id, message_id, answers, at) VALUES (?1, ?2, ?3, ?4)", [
-        answerId,
-        submission.message,
-        stored,
-        at,
-      ]);
+      answerId = recordFormResponse(db, offered, { body, answers, clientId: submission.clientId }, at);
       db.run("UPDATE chat_forms SET draft = ?2, draft_at = ?3 WHERE message_id = ?1", [submission.message, stored, at]);
     }
-    const answer = storedMessage(db, answerId);
-    if (answer.formOf === null) {
-      throw new StorageError({
-        kind: "invalid_data",
-        reason: `client id ${debugString(submission.clientId)} names a message, not a form's answers`,
-      });
-    }
-    return { answer, offered: storedMessage(db, answer.formOf.messageId) };
+    return storedFormResponse(db, answerId, submission.clientId);
   })();
+}
+
+/**
+ * Closes the form on the agent's message without answering it: records a person's message in the same place
+ * whose body says so (`DISMISSED_FORM_BODY`) and whose answers are none, so the agent receives it like a
+ * submission, which it replaces, and closes the message's actions as the agent does (`closeChatActions`), with
+ * nothing decided, so the form takes no further answers. Refused, as a submission is, once the actions are
+ * closed. `dismissal.clientId` names the closing, so sending it again returns the stored one.
+ */
+export function dismissChatForm(
+  db: Database,
+  dismissal: Pick<FormSubmission, "message" | "clientId">,
+  at: number,
+): SubmittedForm {
+  return db.transaction(() => {
+    let answerId = messageWithClientId(db, dismissal.clientId);
+    if (answerId === null) {
+      const offered = openForm(db, dismissal.message);
+      const response = { body: DISMISSED_FORM_BODY, answers: [], clientId: dismissal.clientId };
+      answerId = recordFormResponse(db, offered, response, at);
+      closeActions(db, dismissal.message, at, null);
+    }
+    return storedFormResponse(db, answerId, dismissal.clientId);
+  })();
+}
+
+/** Records `response` to the form on the agent's message `offered` as a person's message in the same place, with
+ * its body and the answers it gives, named by its client id, so the agent receives it like any other message. */
+function recordFormResponse(
+  db: Database,
+  offered: ChatMessage,
+  response: { body: string; answers: readonly ChatFormAnswer[]; clientId: string },
+  at: number,
+): ChatMessageId {
+  const answerId = insert(db, openPlace(db, messagePlace(offered)), "user", response.body, at);
+  setClientId(db, answerId, response.clientId);
+  db.run("INSERT INTO chat_form_answers (answer_id, message_id, answers, at) VALUES (?1, ?2, ?3, ?4)", [
+    answerId,
+    offered.id,
+    JSON.stringify(response.answers),
+    at,
+  ]);
+  return answerId;
+}
+
+/** The person's message `answerId` that `clientId` names, with the agent's message whose form it answers; refused
+ * when it answers no form. */
+function storedFormResponse(db: Database, answerId: ChatMessageId, clientId: string): SubmittedForm {
+  const answer = storedMessage(db, answerId);
+  if (answer.formOf === null) {
+    throw new StorageError({
+      kind: "invalid_data",
+      reason: `client id ${debugString(clientId)} names a message, not a form's answers`,
+    });
+  }
+  return { answer, offered: storedMessage(db, answer.formOf.messageId) };
 }
 
 /** The longest answer, in UTF-16 code units, the agent may record as decided on its message. */
@@ -456,15 +499,20 @@ export function closeChatActions(
     const offered = agentMessage(db, id);
     const checked = decided === null ? null : checkDecided(offered, decided);
     if (offered.actionsClosed === null) {
-      db.run("UPDATE chat_messages SET actions_closed_at = ?2, decided_key = ?3, decided_note = ?4 WHERE id = ?1", [
-        id,
-        at,
-        checked?.key ?? null,
-        checked?.note ?? null,
-      ]);
+      closeActions(db, id, at, checked);
     }
     return storedMessage(db, id);
   })();
+}
+
+/** Closes the actions of the agent's message `id`, still open, at `at`, recording what the agent `decided`. */
+function closeActions(db: Database, id: ChatMessageId, at: number, decided: ChatDecided | null): void {
+  db.run("UPDATE chat_messages SET actions_closed_at = ?2, decided_key = ?3, decided_note = ?4 WHERE id = ?1", [
+    id,
+    at,
+    decided?.key ?? null,
+    decided?.note ?? null,
+  ]);
 }
 
 /** `decided` as stored on the agent's message `offered`, refused unless its key is one of the message's actions

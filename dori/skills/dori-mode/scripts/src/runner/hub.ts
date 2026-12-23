@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { EventMeta } from "../supervise-journal.ts";
 import { decideHello, recordHello, resetGen, type StoredRunner } from "./fencing.ts";
 import {
-  LANE_ACTIVITY_FEATURE, LANE_ASKING_FEATURE, PROTO, checkProto, journalId, supervisorControl,
+  LANE_ACTIVITY_FEATURE, LANE_ASKING_FEATURE, LANE_QUESTION_CLOSED_FEATURE, PROTO, checkProto, journalId, supervisorControl,
   type AnyRunnerEvent, type RunnerControl, type RunnerEventBodies, type RunnerFrame, type SupervisorControl, type SupervisorFrame,
   type WorkspaceEntry,
 } from "./protocol.ts";
@@ -346,6 +346,7 @@ export class RunnerHub {
       reply: supervisorControl(this.head(label, body.gen), "hello.ok", {
         proto: supervisorProto, epoch: this.deps.epoch, eventAck: row.eventAck, ...(trackAsking ? { trackAsking } : {}),
         ...(body.features?.includes(LANE_ACTIVITY_FEATURE) ? { trackActivity: true } : {}),
+        ...(body.features?.includes(LANE_QUESTION_CLOSED_FEATURE) ? { questionClosed: true } : {}),
       }),
     };
   }

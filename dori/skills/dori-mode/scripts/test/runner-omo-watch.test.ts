@@ -103,7 +103,7 @@ class FakePeer extends Socket {
   }
 }
 
-test("the mirror exposes only sanitized questions omo waits on, until timeout, agent end or socket loss", async () => {
+test("the mirror exposes only sanitized questions omo waits on, until timeout, agent end or socket loss, keeping each call it waited on that closed until taken", async () => {
   // The subscription is the first connection; each status read opens the next one.
   const peers: FakePeer[] = [];
   let arrived = Promise.withResolvers<void>();
@@ -166,6 +166,7 @@ test("the mirror exposes only sanitized questions omo waits on, until timeout, a
   emit({ type: "tool_execution_end", toolCallId: "three", isError: true, result: { content: [] } });
   await waitingOn(2, "one", "two", "three");
   expect([...calls.keys()]).toEqual(["one", "two"]);
+  expect(watch.takeClosed(id).size).toBe(0);
   expect(calls.get("one")).toEqual([
     { question: "[Region] Use password=[REDACTED]", options: ["East", "password=[REDACTED]"],
       optionDescriptions: ["Near password=[REDACTED]", null], truncated: false },
@@ -175,8 +176,11 @@ test("the mirror exposes only sanitized questions omo waits on, until timeout, a
   ]);
   emit({ type: "tool_execution_end", toolCallId: "one", result: { timedOut: true } });
   expect([...calls.keys()]).toEqual(["two"]);
+  expect([...watch.takeClosed(id).keys()]).toEqual(["one"]);
+  expect(watch.takeClosed(id).size).toBe(0);
   emit({ type: "agent_end" });
   expect(calls.size).toBe(0);
+  expect([...watch.takeClosed(id).keys()]).toEqual(["two"]);
   emit(start);
   await waitingOn(3, "one");
   expect(calls.size).toBe(1);
@@ -184,6 +188,8 @@ test("the mirror exposes only sanitized questions omo waits on, until timeout, a
   peer.destroy();
   await closed;
   expect(calls.size).toBe(0);
+  // omo may still wait on a call when the connection ends: it is not closed.
+  expect(watch.takeClosed(id).size).toBe(0);
 });
 
 test("on Windows the watch finds an endpoint by its secret file and connects to omo's named pipe", async () => {
@@ -471,6 +477,12 @@ test("respond answers an open question on the subscribed path and tells success 
   })}\n`);
   expect(await late).toEqual({ ok: false, reason: "unknown_request" });
   expect(observer.destroyed).toBe(false);
+
+  const dismissed = watch.respond(id, "call", { cancelled: true });
+  const dismissal = await next.promise;
+  expect(dismissal.writes).toEqual([secret, `${JSON.stringify({ id: "a", type: "extension_ui_response", uiRequestId: "call", cancelled: true })}\n`]);
+  dismissal.emit("data", `${JSON.stringify({ id: "a", type: "response", command: "extension_ui_response", success: true, disposition: "applied" })}\n`);
+  expect(await dismissed).toEqual({ ok: true });
 });
 
 test("the lane line follows the newest item and retains the last reply without exposing technical text", async () => {
