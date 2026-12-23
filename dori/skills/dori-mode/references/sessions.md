@@ -98,7 +98,7 @@ Before you type into a pane, run the pre-send check in [messaging.md](messaging.
 
 ## Watching
 
-- Sessions that turn blocked or ask a question: answer them or bring them to the owner.
+- Sessions that turn blocked or stop on an on-screen prompt (`LANE_ASKING`): answer them or bring them to the owner. A lane's own question form is the owner's and the lane's, not yours.
 - Sessions that report a bug: reproduce it before it counts, then give it its own thread.
 - `dori dead-panes` reports agent panes that stopped; restart the session in place (`<agent> --session <id>`) unless its work is finished.
 

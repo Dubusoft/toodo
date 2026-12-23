@@ -94,7 +94,7 @@ test("owner decision answers and failures are urgent; a lane's question opening 
     expect(eventClass(`${kind} d3 lane ap-1-1 details`)).toBe("lead-urgent");
   }
   expect(eventClass("OWNER_DECISION_OPENED d3 lane ap-1-1 question")).toBe("lead-digest");
-  expect(eventClass("OWNER_DECISION_OPENED d3 lane-question ap-1-1 blocking - question; before the owner answers")).toBe("lead-urgent");
+  expect(eventClass("OWNER_DECISION_OPENED d3 lane-question ap-1-1 blocking - question; the form is in the lane's thread")).toBe("lead-digest");
 });
 
 test("a worker machine going OFFLINE wakes the lead; ONLINE is digest; the retired agent kinds have no entry", () => {

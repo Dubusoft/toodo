@@ -542,15 +542,15 @@ test("a lane question's note names its lane and who answered it: the lead, the o
   expect(notes.notes[0]?.note).toBe("Lane ap-77-1 question d1 (answered by the lead): Which path should we take?\n\nOptions:\n1. Use the existing API\n2. Build a replacement\n\nChosen: 1. Use the existing API\n\nThe existing code already uses it.");
 });
 
-test("a lane question opens as urgent lane-question with the lead's close command; a lead decision and a lane request stay digest", async () => {
+test("a lane question opens as a digest lane-question that leaves the answer to the lane thread; a lead decision and a lane request stay digest", async () => {
   const ctx = context(stateDir());
   const lane = (await openLaneDecision(ctx, { key: "ap-77-1", thread: "none" }, { id: "row-1", text: serializeDecisionText(choices) }))?.decision;
   if (!lane) throw new Error("expected a lane decision");
   const line = openedLine(lane);
   expect(line).toStartWith("OWNER_DECISION_OPENED d1 lane-question ap-77-1 blocking ");
-  expect(line).toContain("dori decision close d1 --choice N --text - <<'EOF'");
-  expect(line).toContain("it closes the form and types the text into lane ap-77-1");
-  expect(eventClass(line)).toBe("lead-urgent");
+  expect(line).not.toContain("dori decision close");
+  expect(line).not.toContain("\n");
+  expect(eventClass(line)).toBe("lead-digest");
   const lead = (await open(ctx, { lane: "ap-77-1" })).decision;
   expect(openedLine(lead)).toStartWith("OWNER_DECISION_OPENED d2 lane ap-77-1 ");
   expect(eventClass(openedLine(lead))).toBe("lead-digest");

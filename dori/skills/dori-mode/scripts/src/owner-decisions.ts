@@ -327,17 +327,14 @@ export const relayFailedLine = (d: Pick<OwnerDecision, "id" | "relay">): string 
 
 /**
  * The event of an opened decision. A lane's own question (not a request) is marked `lane-question` in place of `lane`
- * and is urgent (event-policy.ts): its answer goes straight to the lane, so the lead checks it first and settles a
- * technical choice itself. Every other decision (a request, the lead's, a review limit) is digest.
+ * and is digest like every other decision (event-policy.ts): the form is in the lane's thread, the owner answers it
+ * there and the answer goes straight to the lane, so the lead neither answers nor relays nor re-posts it.
  */
 export const openedLine = (d: OwnerDecision, duplicateOf?: string): string => {
   const laneQuestion = d.source === "lane" && d.kind !== "request";
   const head = `OWNER_DECISION_OPENED ${d.id} ${laneQuestion ? "lane-question" : "lane"} ${d.lane ?? "-"} ${d.blocking ? "blocking" : "nonblocking"} ${decisionRef(d)} ${subject(d)}${duplicateOf ? ` (duplicate of ${duplicateOf})` : ""}`;
-  if (laneQuestion && d.form && !d.options.length) {
-    return `${head}; check that each item needs the owner. If not, cancel the form and settle technical choices before reopening the interview.`;
-  }
   return laneQuestion
-    ? `${head}; before the owner answers, check it is an owner-only call (money, input only the owner has, product direction, a hard-to-undo change): a technical choice the code or inputs already settle is yours, run dori decision close ${d.id} --choice N ${CLOSE_TEXT_STDIN}; it closes the form and types the text into lane ${d.lane ?? "-"}. Else leave it to the owner`
+    ? `${head}; the form is in the lane's thread and the owner answers it there, the answer goes straight to the lane: do not answer, relay or re-post it, act only on a later OWNER_DECISION_ANSWERED, DECISION_ANSWER_UNDELIVERED or DECISION_RELAY_FAILED`
     : head;
 };
 
