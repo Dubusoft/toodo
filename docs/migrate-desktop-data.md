@@ -1,9 +1,10 @@
 # Move Desktop App Data to a Server
 
 Earlier releases of Toodo shipped a Windows desktop app with its own database. Toodo is
-now `toodo-server` with its web app (see [server.md](server.md)), and
-`toodo-server import` adds the desktop app's data to a server. The import never changes
-the file it reads, and the server's existing data stays.
+now `toodo-server` and the web app it serves (see [server.md](server.md)), which the
+desktop and mobile shells also load (see [desktop.md](desktop.md)). `toodo-server import`
+adds the old Windows app's data to a server. The import never changes the file it reads,
+and the server's existing data stays.
 
 ## Steps
 

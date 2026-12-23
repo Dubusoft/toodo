@@ -35,9 +35,9 @@ export default defineConfig(({ mode }) => ({
     outDir: "dist-web",
   },
   server: {
-    // `ws` passes the pane view's WebSocket through; the Host header stays the dev server's,
+    // Forwards /api and /mcp to the running server; the Host header stays the dev server's,
     // which is what the server compares the Origin with.
-    proxy: { "/api": { target: server, ws: true }, "/mcp": server },
+    proxy: { "/api": server, "/mcp": server },
   },
 
   test: {
