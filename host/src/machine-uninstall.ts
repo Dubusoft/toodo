@@ -37,7 +37,7 @@ const LOCAL_RUNNER = "local";
 const STOP_TRIES = 50;
 
 /** `runner/` in the Toodo root of `home` (resolveToodoHome: ~/.dori/runner on an install from before the move). */
-export const runnerDir = (home: string, variable?: Variable): string => resolveToodoHome(home, variable).runner;
+const runnerDir = (home: string, variable?: Variable): string => resolveToodoHome(home, variable).runner;
 
 type MachineLink = { readonly service: string; readonly machineToken: string; readonly handle: string };
 
@@ -107,7 +107,7 @@ const cwdOf = async (d: Deps, pid: number): Promise<string | undefined> => {
  * when the service did not take them down), and the worker runner of `home`, by its absolute path or, in an hc
  * terminal, by the relative one from `home`.
  */
-export const leftovers = async (d: Deps, home: string, lib: string): Promise<{ readonly pid: number; readonly args: string }[]> => {
+const leftovers = async (d: Deps, home: string, lib: string): Promise<{ readonly pid: number; readonly args: string }[]> => {
   const found = [];
   // A process reports its working directory with symbolic links resolved (/var is /private/var on macOS).
   const homes = [home, existsSync(home) ? realpathSync(home) : home];
@@ -219,7 +219,7 @@ export const remoteRunners = (home: string): string[] => {
 };
 
 /** Dori's CLI and how it runs: the install's bun and PATH (install.ts DoriSetup), and the release's cli.ts. */
-export type DoriCommand = { readonly bun: string; readonly path: string; readonly cli: string };
+type DoriCommand = { readonly bun: string; readonly path: string; readonly cli: string };
 
 /** What is left of the runner `label` that could not be removed, why, and the commands that take it off on its machine. */
 const leftBehind = (label: string, why: string): string => [

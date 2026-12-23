@@ -1,7 +1,7 @@
 // Command-line parsing for scripts/package-npm.mjs, kept apart from its staging work so
 // tests can import it.
 
-export const USAGE =
+const USAGE =
   'Usage: node scripts/package-npm.mjs --version <semver> --assets <dir> --out <out dir>, where <dir> holds ' +
   'the toodo-v<version>-<platform>.tar.gz.sha256 (.zip.sha256 on Windows) files of the release (scripts/package-release.sh)';
 export const SEMVER =

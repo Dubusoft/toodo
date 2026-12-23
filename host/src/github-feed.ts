@@ -15,7 +15,7 @@ export const GITHUB_FEED_FORBIDDEN_MS = 30 * 60_000;
 /** Events per read; a full page is followed by the next one at once. */
 export const GITHUB_FEED_PAGE = 100;
 /** How long one request to toodo.dev may take. */
-export const GITHUB_FEED_TIMEOUT_MS = 15_000;
+const GITHUB_FEED_TIMEOUT_MS = 15_000;
 
 export type GitHubFeedOptions = {
   /** The service origin, e.g. `https://toodo.dev`. */
