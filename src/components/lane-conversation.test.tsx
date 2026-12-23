@@ -267,9 +267,9 @@ type Listed = {
 function renderConversation({
   onShowTerminal = () => {},
   thread,
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
   ...listed
-}: Listed & { onShowTerminal?: () => void; thread?: ChatThread } = {}) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+}: Listed & { onShowTerminal?: () => void; thread?: ChatThread; queryClient?: QueryClient } = {}) {
   function Tab({ working = true, opening, asking = false, question, takeover = false }: Listed) {
     const [draft, setDraft] = useState("");
     return (
@@ -570,6 +570,30 @@ describe("LaneConversation", () => {
     expect(conversation).toHaveTextContent(/Add the Conversation tab\..*Reading lane-view\.tsx first\..*grep.*bash.*The tab is in\./);
     act(() => view.see());
     expect(reads.filter((path) => path.includes("?before="))).toEqual([`${PATH}?before=4096`]);
+  });
+
+  it("keeps the entries and the offset of the earlier ones when the tab is left and shown again", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const view = watchIntersections();
+    const reads = servePaged(
+      () => ({ ok: true, conversation: { entries: [brief], more: false, state: null } }),
+      { ok: true, conversation: { version: 1, entries: [plan, search], more: true, older: 4096, state: "running" } },
+      // The held read answers a newer window that is not placed in the session's file, so it gives no offset.
+      { ok: true, conversation: { version: 2, entries: [search, build], more: true, state: "running" } },
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const first = renderConversation({ queryClient });
+    const conversation = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(await within(conversation).findByText("bash")).toBeInTheDocument();
+    first.unmount();
+
+    renderConversation({ queryClient });
+    const again = await screen.findByRole("region", { name: "Conversation of ap-7-1" });
+    expect(await within(again).findByText("bash")).toBeInTheDocument();
+    expect(within(again).queryByText(t.earlierUnavailable)).toBeNull();
+    act(() => view.see());
+    expect(reads.filter((path) => path.includes("?before="))).toEqual([`${PATH}?before=4096`]);
+    expect(await within(again).findByText(brief.text)).toBeVisible();
   });
 
   it("says why the page before the entries could not be read, and reads it again only on Retry", async () => {

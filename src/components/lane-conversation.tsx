@@ -1461,6 +1461,8 @@ type OpenLane = {
  * waits there for the owner). A closed lane's decisions otherwise show their options read only. While the lane is
  * open, a request the thread waits on takes the owner's words under its card (`RequestAnswer`). A task number in a
  * card's text opens that task (`ShowTask`), as in the chat.
+ * What it shows, with the offset of the entries before it, is kept in the query client, so that it survives leaving the
+ * tab: a read the runner held may have answered a newer window with no such offset, which alone would not tell it.
  */
 export function LaneConversation(props: { laneKey: string; thread?: ChatThread } & (OpenLane | { closed: true })) {
   const { laneKey, thread } = props;
@@ -1519,13 +1521,23 @@ export function LaneConversation(props: { laneKey: string; thread?: ChatThread }
   // The entries shown: every window read merged in, and every page of the entries before them. `more` and `older` say
   // what the session holds before them (`LaneConversation`), as the first window read said, then as each page did;
   // `pages` counts the pages put in.
-  const [shown, setShown] = useState<{
+  // Kept in the query client (`LaneConversation`) under a key of its own, which the reads' refetches never match.
+  const shownKey = closed ? ["lane-conversation-shown", laneKey, "closed"] : ["lane-conversation-shown", laneKey];
+  type Shown = {
     from: ConversationWindow | null;
     entries: readonly LaneConversationEntry[];
     more: boolean;
     older: number | undefined;
     pages: number;
-  }>({ from: null, entries: [], more: false, older: undefined, pages: 0 });
+  };
+  const [shown, setShown] = useState<Shown>(
+    () =>
+      queryClient.getQueryData<Shown>(shownKey) ?? { from: null, entries: [], more: false, older: undefined, pages: 0 },
+  );
+  // `shownKey` follows `closed` and `laneKey`, which a mounted tab never changes.
+  useEffect(() => {
+    queryClient.setQueryData(shownKey, shown);
+  }, [queryClient, shown]);
   if (latest !== null && latest !== shown.from) {
     setShown({
       ...shown,
