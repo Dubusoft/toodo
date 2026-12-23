@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 
 import { LANE_DAG_MAX_BYTES, laneDagFile } from "../src/lane-dag.ts";
 
@@ -12,6 +12,7 @@ import {
   laneInspect, observeMachine, queryDispatcher, type QueryDeps, queryLaneDag, queryLaneDir, queryProcess, queryScreen, queryStat, SCREEN_MAX_LINES,
   answerQuery,
 } from "../src/runner/queries.ts";
+import { sessionDirFor } from "../src/session-id.ts";
 import { fakeClock, fakeRunner, newWorld, WT } from "./fakes.ts";
 import { hcAnswer, newHcWorld } from "./runner-hc-world.ts";
 
@@ -170,6 +171,29 @@ test("laneInspect session: resolveSession on this host from the pane's shell", a
   expect(got.status).toBe("idle");
   expect(got.process).toEqual({ shell_pid: 10, foreground_processes: [] });
   expect(got.session).toEqual({ id: "11111111-2222-3333-4444-555555555555", via: "argv" });
+});
+
+test("laneInspect session on Windows, where no ps lists the pane's tree, is the lane's session file written since launch", async () => {
+  const session = "11111111-2222-3333-4444-555555555555";
+  const world = newHcWorld();
+  world.panes = [{ pane_id: "hc:t1", agent: "omo", agent_status: "idle", shellPid: 10 }];
+  const run: Runner = async (argv): Promise<Ran> => {
+    if (argv[0] === "ps") return { code: 127, out: "", err: 'Executable not found in $PATH: "ps"' };
+    return hcAnswer(world, argv) ?? { code: 1, out: "", err: `unexpected ${argv.join(" ")}` };
+  };
+  for (const [os, writtenAt, want] of [
+    ["win32", T0 + 1_000, { id: session, via: "session-file" }], ["win32", T0 - 1_000, { id: "", via: "none" }],
+    ["linux", T0 + 1_000, { id: "", via: "none" }],
+  ] as const) {
+    const sessionsDir = mkdtempSync(join(tmpdir(), "lane-inspect-sessions-"));
+    const dir = sessionDirFor(sessionsDir, "/repo");
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, `2027-01-15T08-00-00-000Z_${session}.jsonl`);
+    writeFileSync(file, "{}\n");
+    utimesSync(file, writtenAt / 1000, writtenAt / 1000);
+    const deps = depsOf(run, { os, lane: (key) => (key === "demo-lane" ? { pane: "hc:t1", cwd: "/repo", startedAt: T0 } : undefined) });
+    expect((await laneInspect(deps, { key: "demo-lane", session: true, sessionsDir })).session).toEqual(want);
+  }
 });
 
 test("q.screen caps lines and picks the source; q.process and q.stat", async () => {

@@ -400,7 +400,7 @@ export type LaneInspection = {
   };
   /** `fallback`: the checks ran in `doneCwd` because the lane's cwd is gone. */
   readonly done?: { readonly cwd: string; readonly fallback: boolean; readonly checks: readonly Check[] };
-  /** session-id.ts `resolveSession` on the runner's host. */
+  /** session-id.ts `resolvePaneSession` on the runner's host. */
   readonly session?: { readonly id: string; readonly via: string };
 };
 

@@ -20,8 +20,8 @@ import { GITHUB_APP_ENV, GITHUB_TOKEN_NAMES, githubAppMode, laneGitConfigEnv } f
 import { checkCwd, effectiveWorktreeRoot, laneCwd, laneRoot, rejectionText, resolveGrants, runnerPaths, runtimeDirOption, type RunnerPolicy } from "./policy.ts";
 import { infoOf, sessionRuntime } from "../runtime/index.ts";
 import { omoSessionsDir } from "../config.ts";
-import { findSessionFile, procTable, resolveSession, type Proc as PsProc } from "../session-id.ts";
-import { laneTree, reapLaneTree } from "./lane-reap.ts";
+import { procTable, resolvePaneSession, resolveSession, type Proc as PsProc } from "../session-id.ts";
+import { laneTree, REAP_GRACE_MS, reapLaneTree } from "./lane-reap.ts";
 import type { OmoAnswer, OmoQuestion, OmoResponse, OmoWatch } from "./omo-watch.ts";
 import {
   DECISION_OPTIONS_MIN, LANE_QUESTION_TOOL_DOC, serializeDecisionText, serializeQuestionsText, toolQuestionChoices, toolQuestionItems,
@@ -853,7 +853,7 @@ export class RunnerLanes {
     const current = await this.currentPane(record);
     const closed: "pane" | "none" = current ? "pane" : "none";
     // The lane's process tree is only known by parentage while its TUI lives, so it is read before the pane closes.
-    const tree = current ? await laneTree(this.deps.run, record.pane).catch(() => []) : [];
+    const tree = current ? await laneTree(this.deps.run, record.pane, this.deps.platform ?? process.platform).catch(() => []) : [];
     if (current) await sessionRuntime(this.deps.run).close(record.pane);
     let gone = !current;
     try {
@@ -876,7 +876,7 @@ export class RunnerLanes {
   /** Stops what is left of a closed lane's process tree (lane-reap.ts); a failure is reported, never thrown. */
   private async reap(tree: readonly PsProc[]): Promise<string | undefined> {
     try {
-      const n = await reapLaneTree(this.deps.run, this.deps.clock, tree);
+      const n = await reapLaneTree(this.deps.run, this.deps.clock, tree, REAP_GRACE_MS, this.deps.platform ?? process.platform);
       return n > 0 ? `reaped ${n} leftover process${n === 1 ? "" : "es"}` : undefined;
     } catch (e) {
       return `leftover processes not reaped: ${e instanceof Error ? e.message : String(e)}`;
@@ -904,16 +904,13 @@ export class RunnerLanes {
   }
 
   /**
-   * The omo session of a lane whose pane is current: the agent's below the pane's shell (session-id.ts resolveSession).
-   * Windows has no `ps` to list that tree, so there it is the newest session file in omo's directory for the lane's cwd
-   * written since this launch, as the Conversation tab finds it (queries.ts queryLaneConversation); a file of an
-   * earlier launch is never taken. "" when none is found.
+   * The omo session of a lane whose pane is current: the agent's below the pane's shell, or on Windows, which has no
+   * `ps` to list that tree, the session file written since this launch (session-id.ts resolvePaneSession). "" when
+   * none is found.
    */
   private async laneSession(record: LaneRecord, run: Runner, table: readonly PsProc[]): Promise<string> {
-    const sessionsDir = this.deps.sessionsDir ?? omoSessionsDir();
-    const hit = await resolveSession(record.pane, record.cwd, table, { run, sessionsDir });
-    if (hit.id || (this.deps.platform ?? process.platform) !== "win32") return hit.id;
-    return findSessionFile(sessionsDir, { key: record.key, cwd: record.cwd, since: record.startedAt })?.id ?? "";
+    const deps = { run, sessionsDir: this.deps.sessionsDir ?? omoSessionsDir(), platform: this.deps.platform ?? process.platform };
+    return (await resolvePaneSession(record.pane, record.cwd, table, deps, record.startedAt)).id;
   }
 
   private async sendRpc(record: LaneRecord, text: string, messageId?: string, refuseWhileAsking?: boolean) {

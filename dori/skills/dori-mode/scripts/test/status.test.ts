@@ -202,6 +202,21 @@ test("lead state reads the session file from the lead's --session-dir, and from 
   expect(await lead("")).toMatchObject({ state: "warm", tokens: 7 });
 });
 
+test("lead state on Windows, where no ps lists the pane's tree, reads the newest session file in the pane cwd's directory", async () => {
+  const paneCwd = "C:\\Users\\admin\\work\\dori";
+  const f = await fixture([{ pane_id: "hc:t1", agent: "omo", agent_status: "idle", cwd: paneCwd }]);
+  const sessionsDir = join(f.dir, "sessions");
+  const dir = sessionDirFor(sessionsDir, paneCwd);
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, "2026-10-19T01-00-00-000Z_11111111-1111-4111-8111-111111111111.jsonl");
+  writeFileSync(file, `${JSON.stringify({ message: { usage: { totalTokens: 42 } } })}\n`);
+  utimesSync(file, NOW / 1000, NOW / 1000);
+  // The fixture answers ps with exit 127, as a Windows host without ps does.
+  const lead = async (platform: string) => (await collectStatus({ ...f.deps, platform, tunables: { ...f.deps.tunables, sessionsDir } })).lead;
+  expect(await lead("win32")).toMatchObject({ state: "warm", tokens: 42 });
+  expect(await lead("linux")).toMatchObject({ state: "unknown", note: "cannot resolve the lead session" });
+});
+
 test("lead state: missing pane, and a pane with no agent is cold; cap and ttl come from config", async () => {
   const missing = await fixture([]);
   expect((await collectStatus(missing.deps)).lead).toMatchObject({ pane: "hc:t1", state: "missing", cacheTtlMin: 5, capTokens: 250_000 });

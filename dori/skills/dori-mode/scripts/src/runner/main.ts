@@ -342,7 +342,9 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
       run, clock: realClock, policy, log, dataPath, os: process.platform, toolJobs, omoConfig,
       lane: (key) => {
         const r = runnerLanes.records()[key];
-        return r ? { pane: r.pane, cwd: r.cwd, ...(r.webManual ? { webManual: r.webManual } : {}), ...(r.gen !== undefined ? { gen: r.gen } : {}) } : undefined;
+        return r ? {
+          pane: r.pane, cwd: r.cwd, startedAt: r.startedAt, ...(r.webManual ? { webManual: r.webManual } : {}), ...(r.gen !== undefined ? { gen: r.gen } : {}),
+        } : undefined;
       },
       currentPane: async (key, panes) => { const r = runnerLanes.records()[key]; return r ? runnerLanes.currentPane(r, panes) : undefined; },
       reply: (body) => { client?.control("q.result", body); },
