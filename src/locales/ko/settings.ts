@@ -131,7 +131,6 @@ export const settings: Partial<Messages["settings"]> = {
       },
       leadArgs: { label: "리드 추가 인수", description: "리드 세션의 에이전트 명령에만 덧붙이는 인수입니다." },
       githubIssueAuthors: { label: "GitHub 이슈 작성자", description: "이 GitHub 계정이 이슈를 새로 열거나 다시 열면 리드를 깨웁니다." },
-      ownerLanguage: { label: "Dori 언어", description: "Dori와 레인이 나에게 글을 쓰는 언어입니다." },
       laneRules: { label: "레인 규칙", description: "새 레인마다 전달하는 내 규칙입니다. 항목 하나가 규칙 하나입니다." },
       laneSandbox: { label: "레인 샌드박스", description: "새 로컬 레인마다 에이전트 명령을 감싸는 명령입니다." },
       guardMachines: { label: "가드 대상 작업용 컴퓨터", description: "원격 가드가 지켜보는 작업용 컴퓨터와 각 컴퓨터에 접속하는 ssh 대상입니다." },
@@ -157,10 +156,6 @@ export const settings: Partial<Messages["settings"]> = {
         description: "리드 메모리가 커질 수 있는 한도입니다. humanMaxKb(15), systemMaxTokens(30000), triggerPct(80, 넘으면 리드를 바로 깨움).",
       },
       autoReport: { label: "완료 보고", description: "레인이 끝났을 때 누가 알려 주는지 정합니다." },
-      reportQuietLanes: {
-        label: "스스로 보고하는 레인",
-        description: "결과를 직접 올리는 레인의 이름 패턴입니다(*는 아무 글자와 일치). 이 레인의 완료는 따로 올리거나 리드가 보고하지 않고 보고된 것으로 기록합니다.",
-      },
       laneConversation: {
         label: "스레드에서 직접 답하는 레인",
         description: "새 레인이 태스크 스레드에서 직접 답하게 할 레인 이름 패턴입니다(*는 아무 글자와 일치). 서버와 레인의 러너가 지원할 때 적용됩니다.",

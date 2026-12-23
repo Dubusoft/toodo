@@ -172,14 +172,6 @@ export const chat: Partial<Messages["chat"]> = {
     "@astryx.lightbox.captionLess": "접기",
     "@astryx.chatTriggerMenu.searching": "검색 중…",
   },
-  reportKinds: {
-    milestone: "이정표",
-    progress: "진행 상황",
-    question: "질문",
-    request: "요청",
-    blocked: "막힘",
-    done: "완료",
-  },
   taskMenu: "태스크",
   noMatchingTasks: "일치하는 태스크가 없습니다",
 };
