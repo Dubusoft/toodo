@@ -1,8 +1,7 @@
 import { RUNNER_DIR_PS1, RUNNER_DIR_SH } from "../../../../../../server/src/home/root.ts";
 import { encodedPowerShell, type MachineKind } from "../remote-guard.ts";
+import { RUNNER_LAUNCHD_LABEL, RUNNER_UNIT } from "./unit-names.ts";
 
-export const RUNNER_UNIT = "dori-runner.service";
-export const LAUNCHD_LABEL = "com.dori.runner";
 /** The Windows runner's scheduled task: `\dori\dori-runner`. */
 export const WIN_TASK_PATH = "\\dori\\";
 export const WIN_TASK_NAME = "dori-runner";
@@ -66,7 +65,7 @@ export const remoteRunnerService = (action: "restart" | "stop", kind: MachineKin
     ].join("\n"));
   }
   const darwin = action === "restart"
-    ? `launchctl kickstart -k "$D/${LAUNCHD_LABEL}"`
-    : `launchctl disable "$D/${LAUNCHD_LABEL}" && launchctl bootout "$D/${LAUNCHD_LABEL}"`;
+    ? `launchctl kickstart -k "$D/${RUNNER_LAUNCHD_LABEL}"`
+    : `launchctl disable "$D/${RUNNER_LAUNCHD_LABEL}" && launchctl bootout "$D/${RUNNER_LAUNCHD_LABEL}"`;
   return `if [ "$(uname -s)" = Darwin ]; then ${RUNNER_DIR_SH}; D=$(cat "$R/launchd-domain" 2>/dev/null || echo "gui/$(id -u)"); ${darwin}; else systemctl --user ${action} ${RUNNER_UNIT}; fi`;
 };

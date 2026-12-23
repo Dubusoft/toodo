@@ -2,7 +2,7 @@ import { join } from "node:path";
 import type { Runner } from "../run.ts";
 import { realClock, run } from "../run.ts";
 import { HC_LAUNCHD_LABEL } from "../runtime/hc.ts";
-import { LAUNCHD_LABEL, RUNNER_UNIT } from "./service.ts";
+import { RUNNER_LAUNCHD_LABEL, RUNNER_UNIT } from "./unit-names.ts";
 import { isRecord } from "../guards.ts";
 import { MigrationRefused } from "./migrate-config.ts";
 import type { MigrationFs } from "./migrate-fs.ts";
@@ -18,7 +18,7 @@ export type MigrationService = {
   readDefinition(path: string): Promise<string>;
 };
 
-const labels = [HC_LAUNCHD_LABEL, LAUNCHD_LABEL] as const;
+const labels = [HC_LAUNCHD_LABEL, RUNNER_LAUNCHD_LABEL] as const;
 export const serviceFiles = (platform: ServicePlatform, home: string): readonly string[] =>
   platform === "darwin" ? labels.map((label) => join(home, "Library/LaunchAgents", `${label}.plist`))
     : [join(home, ".config/systemd/user", RUNNER_UNIT)];
@@ -81,7 +81,7 @@ export const systemMigrationService = (
     },
     stop: async (domain) => {
       if (platform === "linux") { await checked(systemctl("stop")); return; }
-      for (const label of [LAUNCHD_LABEL, HC_LAUNCHD_LABEL]) {
+      for (const label of [RUNNER_LAUNCHD_LABEL, HC_LAUNCHD_LABEL]) {
         const target = `${domain}/${label}`;
         if (!await loaded(target)) continue;
         await checked(["launchctl", "bootout", target]);
@@ -106,9 +106,9 @@ export const systemMigrationService = (
         return;
       }
       await awaitReady(async () => {
-        const result = await invoke(["launchctl", "print", `${domain}/${LAUNCHD_LABEL}`]);
+        const result = await invoke(["launchctl", "print", `${domain}/${RUNNER_LAUNCHD_LABEL}`]);
         return result.code === 0 && /^\s*state = running\s*$/m.test(result.out);
-      }, `${LAUNCHD_LABEL} did not come online`, timeoutMs);
+      }, `${RUNNER_LAUNCHD_LABEL} did not come online`, timeoutMs);
       await awaitReady(hcAnswers, "hc did not answer `hc --json ls`", timeoutMs);
     },
     readDefinition: async (path) => {
