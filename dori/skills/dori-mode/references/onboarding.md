@@ -26,7 +26,7 @@ For each tool, say which integration you would use, what it reads, and why. Ask 
 
 > zele is a CLI that reads your Gmail and Google Calendar, so I can keep an eye on your schedule and your mail. Allow?
 
-> The GitHub CLI (gh) reads your repos, issues and pull requests so I know what you're building. Allow?
+> The toodo.dev GitHub App reads your repos, issues and pull requests so I know what you're building. Install it on your repos in Settings > Account & devices > GitHub?
 
 A no skips that tool. Remember every no, and do not ask about that tool again unless the owner raises it.
 

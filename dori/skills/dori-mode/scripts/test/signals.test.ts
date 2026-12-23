@@ -1,3 +1,6 @@
+import { fakeGitHubApi } from "./fake-github.ts";
+import { makeGitHubApi } from "../src/github-api.ts";
+import type { GitHubPull, GitHubRollupItem } from "../src/github-types.ts";
 import { afterAll, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,7 +11,7 @@ import type { Http } from "../src/messenger/http.ts";
 import { statusOf } from "../src/registry.ts";
 import { run, type Runner } from "../src/run.ts";
 import { checkDone, checkSignal, doneSyntaxErrors, parseSignal, splitDone } from "../src/signals.ts";
-import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
+import { depsFor, fakePull, fakeClock, newWorld, withState } from "./fakes.ts";
 
 const state = withState();
 afterAll(() => state.done());
@@ -124,41 +127,38 @@ test("a pr signal names a repo and a branch; a branch may hold / and, when quote
 });
 
 const URL7 = "https://github.com/acme/app/pull/7";
-const ghPrs = (out: unknown, code = 0) => {
-  const calls: { argv: readonly string[]; cwd?: string }[] = [];
-  const fake: Runner = async (argv, opts) => {
-    calls.push({ argv, ...(opts?.cwd ? { cwd: opts.cwd } : {}) });
-    if (argv[1] === "api") {
-      if (argv[2] === "repos/acme/app") return { code: 0, out: JSON.stringify({ default_branch: "main" }), err: "" };
-      if (argv[2] === "repos/acme/app/git/matching-refs/heads/dev") return { code: 0, out: "[]", err: "" };
-      if (argv[2] === "repos/acme/app/actions/workflows") return { code: 0, out: JSON.stringify({ workflows: [{ state: "active" }] }), err: "" };
-    }
-    return code ? { code, out: "", err: "gh: HTTP 502" } : { code: 0, out: typeof out === "string" ? out : JSON.stringify(out), err: "" };
-  };
-  return { calls, fake };
+const noRun: Runner = async (argv) => { throw new Error(`unexpected ${argv.join(" ")}`); };
+const pr = ({ statusCheckRollup = [{ conclusion: "SUCCESS" }, { state: "SUCCESS" }, { conclusion: "SKIPPED" }], ...p }:
+  Partial<GitHubPull> & { statusCheckRollup?: { conclusion?: string; state?: string; status?: string; startedAt?: string; name?: string }[] | null } = {}) => {
+  const checks = statusCheckRollup?.map((item, i): GitHubRollupItem => item.state
+    ? { __typename: "StatusContext", context: `context-${i}`, state: item.state }
+    : { __typename: "CheckRun", name: item.name ?? `job-${i}`, workflowName: "ci", conclusion: item.conclusion ?? "",
+      status: item.status ?? "COMPLETED", startedAt: item.startedAt ?? "", completedAt: "" });
+  return fakePull({ ...p, statusCheckRollup: checks });
 };
-const ghPrsNoCi = (out: unknown) => {
-  const { calls, fake } = ghPrs(out);
-  const noCi: Runner = async (argv, opts) => {
-    if (argv[1] === "api" && argv[2] === "repos/acme/app/actions/workflows") {
-      calls.push({ argv, ...(opts?.cwd ? { cwd: opts.cwd } : {}) });
-      return { code: 0, out: JSON.stringify({ workflows: [] }), err: "" };
-    }
-    return fake(argv, opts);
-  };
-  return { calls, fake: noCi };
-};
-const pr = (p: Record<string, unknown> = {}) => ({ number: 7, state: "OPEN", isDraft: false, isCrossRepository: false, url: URL7, createdAt: "2026-11-01T00:00:00Z", statusCheckRollup: [{ conclusion: "SUCCESS" }, { state: "SUCCESS" }, { conclusion: "SKIPPED" }], ...p });
+const prs = (rows: ReturnType<typeof pr>[], ci = true) => ({ home: io.home, github: fakeGitHubApi({
+  pullsByHead: async () => ({ ok: true, value: rows }),
+  pull: async (_repo, number) => {
+    const value = rows.find((p) => p.number === number);
+    return value ? { ok: true, value } : { ok: false, code: 1, error: "missing PR" };
+  },
+  hasActiveWorkflow: async () => ({ ok: true, value: ci }),
+}) });
 
 test("a pr signal passes when the newest PR from the branch is merged, or open, not draft, and every check is green", async () => {
-  const merged = ghPrs([pr({ state: "MERGED", statusCheckRollup: [] })]);
-  expect(await checkSignal("pr acme/app feat/x", merged.fake, io)).toEqual({ signal: "pr acme/app feat/x", ok: true, detail: `MERGED ${URL7}` });
-  expect(merged.calls).toEqual([{ argv: ["gh", "pr", "list", "--repo", "acme/app", "--head", "feat/x", "--state", "all", "--json", "number,state,isDraft,statusCheckRollup,isCrossRepository,url,createdAt"] }]);
-  expect(await checkSignal("pr acme/app feat/x", ghPrs([pr()]).fake, io)).toMatchObject({ ok: true, detail: `OPEN, 3 checks green ${URL7}` });
+  const merged = prs([pr({ state: "MERGED", statusCheckRollup: [] })]);
+  const calls: unknown[] = [];
+  const github = fakeGitHubApi({ pullsByHead: async (...args) => {
+    calls.push(args);
+    return merged.github.pullsByHead(...args);
+  } });
+  expect(await checkSignal("pr acme/app feat/x", noRun, { ...io, github })).toEqual({ signal: "pr acme/app feat/x", ok: true, detail: `MERGED ${URL7}` });
+  expect(calls).toEqual([["acme/app", "feat/x", "all"]]);
+  expect(await checkSignal("pr acme/app feat/x", noRun, prs([pr()]))).toMatchObject({ ok: true, detail: `OPEN, 3 checks green ${URL7}` });
 });
 
 test("a pr signal is not live while a check is pending, before any check exists, on a draft, closed or missing PR", async () => {
-  const cases: [unknown, string][] = [
+  const cases: [ReturnType<typeof pr>[], string][] = [
     [[pr({ statusCheckRollup: [{ conclusion: "SUCCESS" }, { conclusion: "", status: "IN_PROGRESS" }] })], `OPEN, 1 of 2 checks not green ${URL7}`],
     [[pr({ statusCheckRollup: [{ conclusion: "FAILURE" }] })], `OPEN, 1 of 1 checks not green ${URL7}`],
     [[pr({ statusCheckRollup: [] })], `OPEN with no checks yet ${URL7}`],
@@ -168,45 +168,48 @@ test("a pr signal is not live while a check is pending, before any check exists,
     [[], "no PR from feat/x"],
   ];
   for (const [out, detail] of cases) {
-    const c = await checkSignal("pr acme/app feat/x", ghPrs(out).fake, io);
+    const c = await checkSignal("pr acme/app feat/x", noRun, prs(out));
     expect(c).toEqual({ signal: "pr acme/app feat/x", ok: false, detail });
   }
 });
 
 const HEAD_SHA = "0123456789abcdef0123456789abcdef01234567";
 /** A runner for a branch with no PR: `git rev-parse` answers HEAD_SHA, and the open-PR list answers `open`. */
-const noPrFromBranch = (open: unknown) => {
+const noPrFromBranch = (open: GitHubPull[]) => {
   const calls: (readonly string[])[] = [];
   const fake: Runner = async (argv) => {
     calls.push(argv);
     if (argv[0] === "git") return { code: 0, out: `${HEAD_SHA}\n`, err: "" };
-    return { code: 0, out: argv.includes("--head") ? "[]" : JSON.stringify(open), err: "" };
+    throw new Error(`unexpected ${argv.join(" ")}`);
   };
-  return { calls, fake };
+  const github = fakeGitHubApi({ pullsByHead: async () => ({ ok: true, value: [] }), openPulls: async () => ({ ok: true, value: open }) });
+  return { calls, fake, github };
 };
-const openPr = (p: Record<string, unknown>) => ({ number: 9, url: "https://github.com/acme/app/pull/9", headRefName: "other-branch", headRefOid: HEAD_SHA, isCrossRepository: false, ...p });
+const openPr = (p: Partial<GitHubPull>) => fakePull({ number: 9, url: "https://github.com/acme/app/pull/9",
+  headRefName: "other-branch", headRefOid: HEAD_SHA, ...p });
 
 test("a pr signal with no PR from the branch names the open PRs at the worktree head from other branches", async () => {
-  const { calls, fake } = noPrFromBranch([openPr({}), openPr({ number: 10, url: "https://github.com/acme/app/pull/10", headRefName: "third" }), openPr({ number: 11, headRefOid: "f".repeat(40) }), openPr({ number: 12, isCrossRepository: true })]);
-  const c = await checkSignal("pr acme/app feat/x", fake, { ...io, cwd: "/work/lane" });
+  const { calls, fake, github } = noPrFromBranch([openPr({}), openPr({ number: 10, url: "https://github.com/acme/app/pull/10", headRefName: "third" }), openPr({ number: 11, headRefOid: "f".repeat(40) }), openPr({ number: 12, isCrossRepository: true })]);
+  const c = await checkSignal("pr acme/app feat/x", fake, { ...io, github, cwd: "/work/lane" });
   expect(c).toEqual({ signal: "pr acme/app feat/x", ok: false, detail: "no PR from feat/x; open at this worktree's head from another branch: https://github.com/acme/app/pull/9 (other-branch), https://github.com/acme/app/pull/10 (third)" });
-  expect(calls[1]).toEqual(["git", "-C", "/work/lane", "rev-parse", "HEAD"]);
+  expect(calls[0]).toEqual(["git", "-C", "/work/lane", "rev-parse", "HEAD"]);
 });
 
 test("a pr signal with no PR from the branch keeps the plain detail when no open PR is at the worktree head", async () => {
-  const c = await checkSignal("pr acme/app feat/x", noPrFromBranch([openPr({ headRefOid: "f".repeat(40) })]).fake, { ...io, cwd: "/work/lane" });
+  const { fake, github } = noPrFromBranch([openPr({ headRefOid: "f".repeat(40) })]);
+  const c = await checkSignal("pr acme/app feat/x", fake, { ...io, github, cwd: "/work/lane" });
   expect(c).toEqual({ signal: "pr acme/app feat/x", ok: false, detail: "no PR from feat/x" });
 });
 
 test("a pr signal with no PR from the branch and no cwd keeps the plain detail and runs no git", async () => {
-  const { calls, fake } = noPrFromBranch([openPr({})]);
-  const c = await checkSignal("pr acme/app feat/x", fake, { home: io.home });
+  const { calls, fake, github } = noPrFromBranch([openPr({})]);
+  const c = await checkSignal("pr acme/app feat/x", fake, { github, home: io.home });
   expect(c).toEqual({ signal: "pr acme/app feat/x", ok: false, detail: "no PR from feat/x" });
   expect(calls.some((argv) => argv[0] === "git")).toBe(false);
 });
 
 test("a pr signal passes without checks when the repo has no active CI workflows", async () => {
-  expect(await checkSignal("pr acme/app feat/x", ghPrsNoCi([pr({ statusCheckRollup: [] })]).fake, io)).toEqual({
+  expect(await checkSignal("pr acme/app feat/x", noRun, prs([pr({ statusCheckRollup: [] })], false))).toEqual({
     signal: "pr acme/app feat/x",
     ok: true,
     detail: `OPEN, repo has no CI workflows ${URL7}`,
@@ -216,38 +219,51 @@ test("a pr signal passes without checks when the repo has no active CI workflows
 test("a pr signal judges each check by its newest run at the head: a superseded CANCELLED run is not red, a newest one is", async () => {
   const preview = (conclusion: string, startedAt: string) => ({ __typename: "CheckRun", name: "preview", workflowName: "Deploy", status: "COMPLETED", conclusion, startedAt });
   const rerun = [preview("CANCELLED", "2026-11-20T01:00:00Z"), preview("SUCCESS", "2026-11-20T01:00:05Z")];
-  expect(await checkSignal("pr acme/app feat/x", ghPrs([pr({ statusCheckRollup: rerun })]).fake, io)).toMatchObject({ ok: true, detail: `OPEN, 1 checks green ${URL7}` });
+  expect(await checkSignal("pr acme/app feat/x", noRun, prs([pr({ statusCheckRollup: rerun })]))).toMatchObject({ ok: true, detail: `OPEN, 1 checks green ${URL7}` });
   const lastCancelled = [preview("SUCCESS", "2026-11-20T01:00:00Z"), preview("CANCELLED", "2026-11-20T01:00:05Z")];
-  expect(await checkSignal("pr acme/app feat/x", ghPrs([pr({ statusCheckRollup: lastCancelled })]).fake, io)).toMatchObject({ ok: false, detail: `OPEN, 1 of 1 checks not green ${URL7}` });
+  expect(await checkSignal("pr acme/app feat/x", noRun, prs([pr({ statusCheckRollup: lastCancelled })]))).toMatchObject({ ok: false, detail: `OPEN, 1 of 1 checks not green ${URL7}` });
 });
 
 test("a pr signal judges the newest PR, so an old merged PR from a reused branch name does not count", async () => {
   const newer = "https://github.com/acme/app/pull/9";
-  const prs = [pr({ state: "MERGED", createdAt: "2026-10-01T00:00:00Z" }), pr({ number: 9, url: newer, createdAt: "2026-11-05T00:00:00Z", statusCheckRollup: [{ conclusion: "" }] })];
-  expect(await checkSignal("pr acme/app feat/x", ghPrs(prs).fake, io)).toMatchObject({ ok: false, detail: `OPEN, 1 of 1 checks not green ${newer}` });
+  const rows = [pr({ state: "MERGED", createdAt: "2026-10-01T00:00:00Z" }), pr({ number: 9, url: newer, createdAt: "2026-11-05T00:00:00Z", statusCheckRollup: [{ conclusion: "" }] })];
+  expect(await checkSignal("pr acme/app feat/x", noRun, prs(rows))).toMatchObject({ ok: false, detail: `OPEN, 1 of 1 checks not green ${newer}` });
 });
 
-test("a pr signal reports an error, not an unmet condition, when gh fails, answers no JSON, or the PR comes from a fork", async () => {
-  expect(await checkSignal("pr acme/app feat/x", ghPrs([], 1).fake, io)).toMatchObject({ ok: false, error: "gh: HTTP 502" });
-  expect((await checkSignal("pr acme/app feat/x", ghPrs("<html>").fake, io)).error).toStartWith("gh answered no JSON");
-  const fork = await checkSignal("pr acme/app feat/x", ghPrs([pr({ isCrossRepository: true, state: "MERGED" })]).fake, io);
+const rest = (body: string, status = 200) => makeGitHubApi({
+  tokens: async (repo, purpose) => ({ ok: true, repo, purpose, token: "fixture", installationId: 7, expiresAt: 0, botLogin: "bot" }),
+  fetch: Object.assign(async () => {
+    if (!status) throw new DOMException("timeout", "TimeoutError");
+    return new Response(body, { status });
+  }, { preconnect: fetch.preconnect }),
+});
+
+test("a PR signal distinguishes a failed read, invalid JSON and a fork from an unmet condition", async () => {
+  for (const [github, code, message] of [[rest("bad gateway", 502), 1, "502"], [rest("<html>"), 0, "answered no JSON"],
+    [rest("", 0), 124, "timed out"]] as const) {
+    expect(await github.pullsByHead("acme/app", "feat/x", "all")).toMatchObject({ ok: false, code });
+    const check = await checkSignal("pr acme/app feat/x", noRun, { github });
+    expect(check.ok).toBe(false);
+    expect(check.error).toContain(message);
+  }
+  const fork = await checkSignal("pr acme/app feat/x", noRun, prs([pr({ isCrossRepository: true, state: "MERGED" })]));
   expect(fork).toMatchObject({ ok: false, error: `${URL7} comes from a fork; pr signals support same-repo branches only` });
 });
 
-test("a gh signal whose answer is a warning, nothing, or JSON of the wrong shape is a failed check with an error, never a throw", async () => {
+test("a GitHub signal whose answer is a warning, nothing, or JSON of the wrong shape is a failed check with an error, never a throw", async () => {
   const cases: [string, string, string][] = [
-    ["merged acme/app#7", "warning: cache stale", "gh answered no JSON"],
-    ["merged acme/app#7", "", "gh answered no JSON"],
-    ["merged acme/app#7", "[]", "gh answered JSON that is not an object"],
-    ["closed acme/app#2", "<html>proxy</html>", "gh answered no JSON"],
-    ["pr acme/app feat/x", "{}", "gh answered JSON that is not an array"],
+    ["merged acme/app#7", "warning: cache stale", "answered no JSON"],
+    ["merged acme/app#7", "", "answered no JSON"],
+    ["merged acme/app#7", "[]", "pull request of the wrong shape"],
+    ["closed acme/app#2", "<html>proxy</html>", "answered no JSON"],
+    ["pr acme/app feat/x", "{}", "pull request list of the wrong shape"],
   ];
   for (const [signal, out, error] of cases) {
-    const c = await checkSignal(signal, ghPrs(out).fake, io);
+    const c = await checkSignal(signal, noRun, { github: rest(out) });
     expect(c).toMatchObject({ signal, ok: false });
-    expect(c.error).toStartWith(error);
+    expect(c.error).toContain(error);
   }
-  const all = await checkDone("merged acme/app#7; closed acme/app#2", ghPrs("warning: cache stale").fake, io);
+  const all = await checkDone("merged acme/app#7; closed acme/app#2", noRun, { github: rest("warning: cache stale") });
   expect(all.map((c) => c.ok)).toEqual([false, false]);
 });
 

@@ -45,7 +45,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dubusoft/toodo/main/dori
 - [bun](https://bun.sh) 1.3 以上と git
 - hc(herdr-core):リードとレーンが動くヘッドレスのターミナルランタイム(`curl -fsSL https://releases.herdr.dev/core/install.sh | sh`)
 - スキルを読み込むコーディングエージェント([OmO](https://github.com/code-yeongyu/oh-my-openagent) 向けに作っていますが、起動コマンドは設定で変えられます)
-- PR のマージと issue のクローズを確認する `gh`(GitHub CLI)、公開バージョンを確認する `npm`
+- リポジトリにインストールした toodo.dev GitHub App: Toodo ホストのスーパーバイザーは GitHub の読み書きをこの App だけで行います(`gh` CLI は使いません。単独の `dori supervise` とリードが手で実行する CLI の確認は GitHub の処理を飛ばすか拒否します)。公開バージョンを確認する `npm`
 
 ホスト監視は macOS ですべて動きます。Linux では負荷とディスクだけを見て、メモリとスワップは不明として扱います。
 
@@ -172,7 +172,7 @@ CI は型チェックだけを回します。テストはローカルで回し�
 ```sh
 cd skills/dori-mode/scripts
 bun install
-bun test           # 偽の hc、git、gh で振る舞いを確かめるテスト
+bun test           # 偽の hc、git、GitHub API で振る舞いを確かめるテスト
 bunx tsgo --noEmit # 型チェック
 ```
 

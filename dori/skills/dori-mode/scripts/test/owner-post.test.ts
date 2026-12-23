@@ -408,3 +408,15 @@ test("checkOwnerPost refuses a credential in a summary line", () => {
   expect(problems.some((p) => p.code === "SECRET" && p.slot === "summary.result")).toBe(true);
   expect(JSON.stringify(problems)).not.toContain(token);
 });
+
+test("a cancelled lane with an unread claimed pull cannot be reported as having no open PR", async () => {
+  const state = withState();
+  cleanups.push(state.done);
+  const deps = depsFor(newWorld(), fakeClock(0), state.dir);
+  const at = "2026-01-01T00:00:00.000Z";
+  const lane: Lane = { key: "demo", title: "t", thread: "none", brief: "/b.md", done: "merged a/b#1", openedAt: at,
+    closedAt: at, status: "closed", receipt: { cancelled: { reason: "stop" } },
+    claim: { at, evidence: "e", pulls: [{ repo: "a/b", number: 1, sha: "a".repeat(40) }] } };
+  expect((await deriveLaneState({ ...deps, github: undefined }, lane)).state.stage).toBe("unknown");
+  expect((await deriveLaneState(deps, lane)).state).toMatchObject({ stage: "cancelled", openPr: false });
+});

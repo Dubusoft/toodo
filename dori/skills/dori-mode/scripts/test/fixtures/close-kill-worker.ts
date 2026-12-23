@@ -11,9 +11,9 @@ import { closeLane, type FlowDeps, watchTick } from "../../src/done-flow.ts";
 import { openOperations, type OperationStore } from "../../src/operations.ts";
 import { Registry } from "../../src/registry.ts";
 import type { LaneOps } from "../../src/lane-ops.ts";
-import type { Ran, Runner } from "../../src/run.ts";
+import type { Runner } from "../../src/run.ts";
 import { checkDone } from "../../src/signals.ts";
-import { fakeClock, fakeLaneOps, newWorld, testTunables } from "../fakes.ts";
+import { depsFor, fakeClock, fakeLaneOps, newWorld, testTunables } from "../fakes.ts";
 
 const [stateDir = "", worldDir = "", killArg = "-1", mode = "watch"] = process.argv.slice(2);
 const killAt = Number(killArg);
@@ -30,12 +30,7 @@ const panes = (): { pane_id: string; workspace_id: string }[] => (JSON.parse(rea
 const repo = join(worldDir, "repo");
 const wtRoot = join(worldDir, "wt");
 
-// The lead host's own commands: only gh (the Done signal) runs here.
-const runner: Runner = async (argv) => {
-  const ok = (out = ""): Ran => ({ code: 0, out, err: "" });
-  if (argv[0] === "gh") return ok(JSON.stringify({ state: "MERGED", mergeCommit: { oid: "abc1234567890" } }));
-  return { code: 1, out: "", err: `unexpected ${argv.join(" ")}` };
-};
+const runner: Runner = async (argv) => { throw new Error(`unexpected ${argv.join(" ")}`); };
 
 /** The lane's runner over the world directory: worktree facts and removals, the pane list and pane close are effects on disk. */
 const laneOps: LaneOps = {
@@ -51,6 +46,7 @@ const laneOps: LaneOps = {
     return { status: "idle", cwd, cwdExists: existsSync(cwd), ...(want.git ? { git: { toplevel: repo, branch: "main", worktrees } } : {}), ...(done ? { done } : {}) };
   },
   git: async (_lane, op) => {
+    if (op.op === "worktree-prune" && op.root === repo) return { code: 0, out: "", err: "" };
     if (op.op !== "worktree-remove") return { code: 1, out: "", err: `unexpected ${op.op}` };
     rmSync(op.path, { recursive: true, force: true });
     effect(`worktree-remove ${op.path}`);
@@ -80,7 +76,8 @@ const operations: OperationStore = {
   prune: (now) => inner.prune(now),
   close: () => inner.close(),
 };
-const deps: FlowDeps = { run: runner, clock: fakeClock(Date.parse("2026-01-01T12:00:00.000Z")), registry: new StepRegistry(stateDir), config, tunables: testTunables(), operations, ops: laneOps };
+const clock = fakeClock(Date.parse("2026-01-01T12:00:00.000Z"));
+const deps: FlowDeps = { clock, github: depsFor(newWorld(), clock, stateDir).github, run: runner, registry: new StepRegistry(stateDir), config, tunables: testTunables(), operations, ops: laneOps };
 const lines: string[] = [];
 if (mode === "close") {
   const lane = await deps.registry.read("demo-lane");

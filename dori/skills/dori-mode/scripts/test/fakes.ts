@@ -1,3 +1,5 @@
+import { fakeGitHubApi } from "./fake-github.ts";
+import type { GitHubPull, GitHubRollupItem } from "../src/github-types.ts";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -69,10 +71,10 @@ export const journalBytes = (stateDir: string): string => [SQLITE_FILE, `${SQLIT
 
 export type World = {
   files?: LaneOutputFiles;
-  prState: string;
-  /** What `gh pr list` answers (a `pr <repo> <branch>` signal read); unset, it answers like `gh pr view`. */
-  prList?: unknown[];
-  issueState: string;
+  prState: GitHubPull["state"];
+  prList?: TestPull[];
+  githubReads: string[];
+  issueState: "OPEN" | "CLOSED";
   aheadCount: string;
   dirty: string;
   screen: string;
@@ -114,7 +116,15 @@ export type OpsEntry = { readonly op: keyof LaneOps; readonly key?: string; read
 
 export const WT = "/repo/.wt/demo-lane";
 
-export const newWorld = (): World => ({ prState: "MERGED", issueState: "CLOSED", aheadCount: "0", dirty: "", screen: "❯ ", panes: [], removed: [], calls: [], ops: [] });
+type TestPull = GitHubPull & { readonly statusCheckRollup?: readonly GitHubRollupItem[] };
+
+export const fakePull = (p: Partial<TestPull> = {}): TestPull => ({
+  number: 7, url: "https://github.com/acme/app/pull/7", state: "OPEN", isDraft: false, title: "t", body: "",
+  createdAt: "2026-11-01T00:00:00Z", headRefName: "", headRefOid: "", baseRefName: "", isCrossRepository: false,
+  mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", mergeCommit: null, ...p,
+});
+
+export const newWorld = (): World => ({ githubReads: [], prState: "MERGED", issueState: "CLOSED", aheadCount: "0", dirty: "", screen: "❯ ", panes: [], removed: [], calls: [], ops: [] });
 
 /**
  * The hc CLI over `w.panes` (runtime/hc.ts calls it as `hc --json <verb> ...`): `ls` lists every `hc:` pane as a live
@@ -156,7 +166,7 @@ const fakeHc = (w: World, argv: readonly string[]): Ran => {
 export const fakeRunner = (w: World): Runner => async (argv) => {
   w.calls.push([...argv]);
   const ok = (out = ""): Ran => ({ code: 0, out, err: "" });
-  const [cmd, a1, a2] = argv;
+  const [cmd, a1] = argv;
   if (cmd === "hc") return fakeHc(w, argv.slice(1));
   if (cmd === "git" && argv.includes("worktree") && argv.includes("remove")) {
     const wt = argv.at(-1) ?? "";
@@ -169,9 +179,7 @@ export const fakeRunner = (w: World): Runner => async (argv) => {
   if (cmd === "git" && argv.includes("status")) return ok(w.dirty);
   if (cmd === "git" && argv.includes("rev-list")) return ok(w.aheadCount);
   if (cmd === "git") return ok();
-  if (cmd === "gh" && a1 === "pr" && a2 === "list" && w.prList) return ok(JSON.stringify(w.prList));
-  if (cmd === "gh" && a1 === "pr") return ok(JSON.stringify({ state: w.prState, mergeCommit: w.prState === "MERGED" ? { oid: "abc1234567890" } : null }));
-  if (cmd === "gh" && a1 === "issue") return ok(JSON.stringify({ state: w.issueState }));
+  if (cmd === "gh") throw new Error("unexpected gh invocation");
   if (cmd === "notify") return ok();
   if (cmd === "lane-sandbox" && a1 === "--check") return w.sandboxCheck ?? ok();
   return { code: 1, out: "", err: `unexpected ${argv.join(" ")}` };
@@ -403,7 +411,23 @@ export const depsFor = (w: World, clock: Clock, stateDir: string, patch: Partial
   const config: DoriConfig = { ...TEST_CONFIG, stateDir, leadCwd: "/repo", worktreeRoot: "/data/repos/worktrees", leadPane: "hc:t1", ...split.config };
   const tunables = testTunables(split.tunables);
   // The local sandbox wrapper is installed unless a test says otherwise (override `which`).
-  return { run: fakeRunner(w), clock, registry: new Registry(stateDir), config, tunables, exists: (path) => !w.removed.includes(path), ops: fakeLaneOps(w),
+  const github = fakeGitHubApi({
+    pull: async (repo, number) => {
+      w.githubReads.push(`pull ${repo} ${number}`);
+      return { ok: true, value: w.prList?.find((p) => p.number === number) ?? fakePull({ number, url: `https://github.com/${repo}/pull/${number}`, state: w.prState,
+        mergeCommit: w.prState === "MERGED" ? { oid: "abc1234567890" } : null }) };
+    },
+    pullsByHead: async (repo, branch, state) => {
+      w.githubReads.push(`head ${repo} ${branch} ${state}`);
+      return { ok: true, value: (w.prList ?? []).filter((p) => p.headRefName === branch &&
+        (state === "all" || (state === "open") === (p.state === "OPEN"))) };
+    },
+    issueState: async (repo, number) => {
+      w.githubReads.push(`issue ${repo} ${number}`);
+      return { ok: true, value: { state: w.issueState } };
+    },
+  });
+  return { github, run: fakeRunner(w), clock, registry: new Registry(stateDir), config, tunables, exists: (path) => !w.removed.includes(path), ops: fakeLaneOps(w),
     newFileRunId: () => {
       const n = (fileRunCounters.get(w) ?? 0) + 1; fileRunCounters.set(w, n);
       return `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;

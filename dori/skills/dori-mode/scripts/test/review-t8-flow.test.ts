@@ -12,13 +12,14 @@ import { type PrInfo, REVIEW_POLICY_VERSION, ReviewGate, type ReviewGateIo } fro
 import type { ReviewJobRecord } from "../src/review-jobs.ts";
 import { responseFileName } from "../src/review-response.ts";
 import { type ReviewMerge, reviewStatusTick } from "../src/review-status.ts";
-import type { Ran, Runner } from "../src/run.ts";
+import type { GitHubPull, GitHubRollupItem } from "../src/github-types.ts";
+import { fakeGitHubApi } from "./fake-github.ts";
 import { withReviewHold } from "../src/supervise-loop.ts";
-import { depsFor, fakeClock, fakeRunner, newWorld, sent, withSqliteStore, withState } from "./fakes.ts";
+import { depsFor, fakeClock, newWorld, sent, withSqliteStore, withState } from "./fakes.ts";
 
 /**
  * T8: the three review flows end to end across the supervisor/runner boundary. Each scenario runs the real CiFollowUp,
- * ReviewGate and done-flow claimDone/objectDone over an isolated state dir; only GitHub (gh through deps.run and the
+ * ReviewGate and done-flow claimDone/objectDone over an isolated state dir; only GitHub (the App API and the
  * gate's GitHub reads), Toodo chat (decision cards) and the runner (fakeLaneOps over a World) are faked.
  * The author lane claims through claimDone, so its claim binds the PR heads GitHub shows; a reviewer lane writes its
  * out files and claims through claimDone too, and the gate's tick takes the result in.
@@ -37,9 +38,11 @@ const headOf = (n: number): string => (n === 7 ? H7 : n === 8 ? H8 : H9);
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const done of cleanups.splice(0)) done(); });
 
-const greenView = (n: number, head: string): Record<string, unknown> => ({
+type View = GitHubPull & { readonly statusCheckRollup: readonly GitHubRollupItem[] };
+const greenView = (n: number, head: string): View => ({
+  url: `https://github.com/${REPO}/pull/${n}`, headRefName: `feat-${n}`, title: `PR ${n}`, body: "", createdAt: "",
   number: n, state: "OPEN", baseRefName: "dev", headRefOid: head, isCrossRepository: false, isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN",
-  statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }], mergeCommit: null,
+  statusCheckRollup: [{ __typename: "CheckRun", name: "ci", workflowName: "ci", startedAt: "", completedAt: "", status: "COMPLETED", conclusion: "SUCCESS" }], mergeCommit: null,
 });
 
 const FINDING = { id: "F1", severity: "high", criterionId: "C1", path: "src/x.ts", lineStart: 1, lineEnd: 2, observation: "the edge case is unguarded", consequence: "a crash on empty input", evidence: ["src/x.ts:1"], requestedChange: "guard the empty input" };
@@ -54,25 +57,28 @@ const harness = async (nums: readonly number[] = [7]) => {
   world.prState = "OPEN";
   world.panes = [{ pane_id: "w:p1", workspace_id: "w", agent: "pi", agent_status: "idle" }];
   const prs = new Map<number, PrInfo>(nums.map((n) => [n, { state: "OPEN", baseRef: "dev", headSha: headOf(n), title: `PR ${n}`, body: "" }]));
-  const views = new Map<number, Record<string, unknown>>(nums.map((n) => [n, greenView(n, headOf(n))]));
+  const views = new Map<number, View>(nums.map((n) => [n, greenView(n, headOf(n))]));
   /** GitHub's base branch: a merge moves its tip to the merge commit, whose first parent is the tip before it. */
   const gh = { baseTip: BASE0, mergeBase: sha("c"), parents: new Map<string, string>(), diff: "diff --git a/src/x.ts b/src/x.ts\n+1\n" };
-  const merges: string[][] = [];
-  const base = fakeRunner(world);
-  const run: Runner = async (argv, opts): Promise<Ran> => {
-    if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view") return { code: 0, out: JSON.stringify(views.get(Number(argv[3]))), err: "" };
-    if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "merge") {
-      merges.push([...argv]);
-      const n = Number(argv[3]), oid = mergeShaOf(n);
+  const merges: [string, number, string][] = [];
+  const github = fakeGitHubApi({
+    pull: async (_repo, n) => {
+      const value = views.get(n);
+      return value ? { ok: true, value } : { ok: false, code: 1, status: 404, error: `no PR ${n}` };
+    },
+    mergePull: async (repo, n, head) => {
+      merges.push([repo, n, head]);
+      const view = views.get(n), pr = prs.get(n);
+      if (!view || !pr) throw new Error(`no PR ${n}`);
+      const oid = mergeShaOf(n);
       gh.parents.set(oid, gh.baseTip);
       gh.baseTip = oid;
-      views.set(n, { ...views.get(n), state: "MERGED", mergeCommit: { oid } });
-      prs.set(n, { ...prs.get(n)!, state: "MERGED" });
-      return { code: 0, out: "", err: "" };
-    }
-    return base(argv, opts);
-  };
-  const deps = { ...depsFor(world, clock, dir, { review: { repos: ["acme/app", "Dubusoft/dori-mode"] } }), run };
+      views.set(n, { ...view, state: "MERGED", mergeCommit: { oid } });
+      prs.set(n, { ...pr, state: "MERGED" });
+      return { ok: true, value: { merged: true, sha: oid, message: "merged" } };
+    },
+  });
+  const deps = { ...depsFor(world, clock, dir, { review: { repos: ["acme/app", "Dubusoft/dori-mode"] } }), github };
   const launches: string[] = [];
   let hex = 0;
   const home = join(dir, "home");
@@ -175,7 +181,6 @@ const harness = async (nums: readonly number[] = [7]) => {
   return { dir, clock, world, deps, prs, views, gh, merges, launches, gate, ci, events, lines, author, pull, claim, poll, running, submit, push, respond, objections, notDoneSteers, storedJobs, storedMerges };
 };
 
-const mergeArgv = (n: number, head: string): string[] => ["gh", "pr", "merge", String(n), "-R", REPO, "--merge", "--match-head-commit", head];
 
 /** Owner decisions over a fake Toodo chat, and the supervisor's review status tick that opens them. */
 const ownerSide = (h: Awaited<ReturnType<typeof harness>>) => {
@@ -217,7 +222,7 @@ test("flow 1: claim -> review job -> reviewer pass taken in -> merged exactly on
   // GitHub no longer lists it open, and even a stale poll that still names it merges nothing again.
   await h.poll();
   await h.poll([h.pull(7)]);
-  expect(h.merges).toEqual([mergeArgv(7, H7)]);
+  expect(h.merges).toEqual([[REPO, 7, H7]]);
   expect(h.lines("CI_MERGED")).toHaveLength(1);
   expect(h.lines("REVIEW_BASE_RACE")).toEqual([]);
   expect(h.objections()).toEqual([]);
@@ -278,7 +283,7 @@ test("flow 2: findings -> objectDone to the author exactly once -> fix pushed an
   await h.submit(second!.job.jobId, "pass");
   await h.poll();
   await h.poll([h.pull(7)]);
-  expect(h.merges).toEqual([mergeArgv(7, FIX)]);
+  expect(h.merges).toEqual([[REPO, 7, FIX]]);
   expect(h.objections()).toHaveLength(1);
   expect(h.launches).toHaveLength(2);
 
@@ -376,7 +381,7 @@ test("flow 4: one claim with three PRs into one base, no findings: all reviewed 
     await decide();
   }
   await h.poll();
-  expect(h.merges).toEqual([mergeArgv(7, H7), mergeArgv(8, H8), mergeArgv(9, H9)]);
+  expect(h.merges).toEqual([[REPO, 7, H7], [REPO, 8, H8], [REPO, 9, H9]]);
   expect(h.lines("CI_MERGED")).toHaveLength(3);
   expect(h.lines("REVIEW_BASE_RACE")).toEqual([]);
   expect(h.lines("REVIEW_STALE")).toEqual([]);

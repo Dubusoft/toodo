@@ -41,7 +41,7 @@ export const powershellLaunchLine = (
     throw new Error("RUNNER_LANE_ARGV_UNSAFE Windows PowerShell 5.1 cannot pass an argument containing a double quote");
   }
   const script = [
-    // Inherited variables the lane must not have (App mode's GitHub tokens), removed before anything runs.
+    // Inherited variables the lane must not have (the GitHub tokens), removed before anything runs.
     ...unset.map((name) => `Remove-Item -LiteralPath Env:${name} -ErrorAction SilentlyContinue`),
     ...env.map(([name, value]) => `$env:${name}=${psQuote(value)}`),
     "$env:PSExecutionPolicyPreference='Bypass'",

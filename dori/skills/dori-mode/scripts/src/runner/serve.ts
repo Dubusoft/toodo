@@ -187,12 +187,11 @@ export type HubHooks = {
   readonly onSecret?: (label: string, frame: SecretFrame, ctx: SecretReplyContext) => void;
   /**
    * Every admitted, MAC-checked `github.op` (a lane's `dori pr` or `dori git-credential`, lane-pr.ts). Never journaled,
-   * its body never logged. Only when set does `hello.ok` say `githubOps` to a runner announcing GITHUB_OP_FEATURE;
-   * absent, a `github.op` is answered `ok:false RUNNER_GITHUB_OP_UNSUPPORTED`.
+   * its body never logged. Only when set does `hello.ok` say `githubOps` (and `githubApp`, for runners that still read
+   * it) to a runner announcing GITHUB_OP_FEATURE; absent, a `github.op` is answered
+   * `ok:false RUNNER_GITHUB_OP_UNSUPPORTED`.
    */
   readonly onGitHubOp?: (label: string, frame: RunnerControl<"github.op">, ctx: GitHubOpReplyContext) => void;
-  /** The supervisor has GitHub App access (App mode): a `hello.ok` that says `githubOps` says `githubApp` too. */
-  readonly githubApp?: boolean;
   /** Every admitted `lanes.closed`: the label's closed lanes. Absent, or when it throws, the answer is `ok:false`. */
   readonly onClosedLanes?: (label: string) => Promise<readonly ClosedLaneBody[]>;
   /** The label's admitted connection closed (not called for a connection a newer one replaced). */
@@ -363,7 +362,7 @@ export const acceptRunners = (hub: RunnerHub, listeners: Listener | readonly Lis
       const outcome = hub.hello(hello, live?.transport.open ? live.gen : undefined);
       cancelDeadline();
       reply(outcome.ok && hooks.onGitHubOp && hello.body.features?.includes(GITHUB_OP_FEATURE)
-        ? { ...outcome.reply, body: { ...outcome.reply.body, githubOps: true, ...(hooks.githubApp ? { githubApp: true } : {}) } }
+        ? { ...outcome.reply, body: { ...outcome.reply.body, githubOps: true, githubApp: true } }
         : outcome.reply);
       if (!outcome.ok) {
         hooks.log(`${outcome.reply.body.code} runner=${hello.body.label} ${outcome.reply.body.detail}`);

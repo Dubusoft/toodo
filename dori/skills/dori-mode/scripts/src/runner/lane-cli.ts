@@ -10,7 +10,7 @@ import { applyInterviewAnswer, interviewForm, interviewSummary, parseDecisionDoc
 import { inputRequestProblem, serializeRequestText } from "./decision-text.ts";
 import { isReportKind } from "./report-kinds.ts";
 import { bannedTermsIn } from "../owner-post.ts";
-import { githubAppMode, isGitHubTokenName, laneSecretExec, SECRET_NAMES_ENV, type ExecGrant } from "./lane-secret-exec.ts";
+import { isGitHubTokenName, laneSecretExec, SECRET_NAMES_ENV, type ExecGrant } from "./lane-secret-exec.ts";
 import { realClock, run as realRun, type Clock, type Runner } from "../run.ts";
 import { SECRET_NAME } from "../secret-name.ts";
 import { realUnicode, shellQuote } from "../line-text.ts";
@@ -47,16 +47,10 @@ export const LANE_PR_OPTIONS = {
  * The variable only the launch line sets, as a prefix of its one `eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"` and
  * never exported, so the agent and its shells do not inherit it. Without it `secret env` prints the stored names and no
  * value: an agent shell's stdout is a pipe the TTY check cannot see, and its output lands in the session transcript.
- * Even then it exports only LAUNCH_ENV_SECRETS.
+ * Even then it exports no stored value: every secret reaches a process only through `secret exec`, so no shell command
+ * (env, printenv, echo) can print it, and git push gets its token from `dori git-credential`.
  */
 export const SECRET_ENV_LOAD = "DORI_SECRET_ENV_LOAD";
-
-/**
- * The only stored values the launch line puts into the agent's environment: gh and git push https://... read them there.
- * Every other secret reaches a process only through `secret exec`, so no shell command (env, printenv, echo) can print it.
- * In App mode (lane-secret-exec.ts GITHUB_APP_ENV) not even these: git push gets its token from `dori git-credential`.
- */
-export const LAUNCH_ENV_SECRETS = ["GH_TOKEN", "GITHUB_TOKEN"] as const;
 
 /** How long a request keeps retrying a missing or refusing lane socket (a supervisor/runner restart), and how often. */
 export const LANE_SOCKET_RETRY_MS = 60_000;
@@ -232,13 +226,11 @@ const LANE_HELP: Record<(typeof LANE_CLI_COMMANDS)[number], string> = {
     SECRET_EXEC_USAGE,
     "  secret exec runs the command in the lane with fresh store values and redacts its output",
     "usage: dori secret names",
-    "  only GH_TOKEN and GITHUB_TOKEN are in this lane's environment (the launch line loaded them; gh and git push read them):",
-    "  never print them. Run anything needing another secret as dori secret exec -- <command>; dori secret names lists the",
-    "  stored names, one per line, and prints no value",
-    "  dori secret env lists the stored names on stderr and prints no value (values go only to the launch line)",
-    "  when the supervisor has GitHub App access, no GitHub token (GH_TOKEN, GITHUB_TOKEN or the enterprise ones) is given",
-    "  to the lane at all: git push over https gets a short-lived token from dori git-credential, and dori pr create|status",
-    "  open and read the PR",
+    "  no secret value is in this lane's environment. Run anything needing a secret as dori secret exec -- <command>;",
+    "  dori secret names lists the stored names, one per line, and prints no value",
+    "  dori secret env lists the stored names on stderr and prints no value",
+    "  no GitHub token (GH_TOKEN, GITHUB_TOKEN or the enterprise ones) is given to the lane at all: git push over https",
+    "  gets a short-lived token from dori git-credential, and dori pr create|status open and read the PR",
     "  production deploys and host work use dori secret run <op> or dori host <op>",
   ].join("\n"),
   host: [
@@ -255,7 +247,7 @@ const LANE_HELP: Record<(typeof LANE_CLI_COMMANDS)[number], string> = {
     "  (--base, when given, must name it). create returns the open PR from that branch instead of opening a second one.",
     `  --body-file holds the PR body (at most ${GITHUB_OP_BODY_MAX / 1024} KiB). Both print a JSON receipt: create`,
     "  {repo, number, url, head, headSha, base}, status {repo, number, url, state, headSha, checks} with checks one of",
-    "  pending, passing, failing or none. unavailable means the supervisor has no GitHub App access: use gh instead.",
+    "  pending, passing, failing or none. unavailable means the supervisor has no GitHub App access: ask the lead.",
   ].join("\n"),
   "git-credential": [
     "usage: dori git-credential get|store|erase (git runs it as a credential helper; it reads git's attributes on stdin)",
@@ -296,7 +288,7 @@ export const credentialRepo = (attributes: ReadonlyMap<string, string>): string 
  * https://github.com/<owner>/<repo> asks the supervisor for a short-lived `push` token of that repository, which it
  * hands out only when it is the lane's own (its pr Done signal), and prints `username=x-access-token`, the password and
  * its expiry. `store` and `erase`, any other request, and any refusal print nothing and exit 0, so git goes on to its
- * next helper (the lane's legacy GH_TOKEN path while the supervisor has no App access). The token is never logged.
+ * next helper. The token is never logged.
  */
 const gitCredential = async (deps: LaneCliDeps, own: string, args: readonly string[], clock: Clock): Promise<number> => {
   if (args[0] !== "get" || args.length !== 1) return 0;
@@ -424,13 +416,10 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
       catch { deps.err("RUNNER_SECRET_EXEC_FAILED"); return 1; }
     }
     const usage = "usage: dori secret names | dori secret env | dori secret exec -- <command> | dori secret run <op>";
-    // App mode: the runner withholds GitHub tokens already; the lane CLI never shows or exports one either.
-    const app = githubAppMode(deps.env);
+    // The runner withholds GitHub tokens already; the lane CLI never shows or exports one either.
     const granted = (values: Readonly<Record<string, string>>): [string, string][] =>
-      Object.entries(values).filter(([name]) => !app || !isGitHubTokenName(name));
-    const inEnv = app
-      ? "no GitHub token is in this lane's environment (git push over https gets one from dori git-credential)"
-      : "GH_TOKEN and GITHUB_TOKEN are already in the lane environment";
+      Object.entries(values).filter(([name]) => !isGitHubTokenName(name));
+    const inEnv = "no GitHub token is in this lane's environment (git push over https gets one from dori git-credential)";
     if (rest[0] === "names") {
       if (rest.length !== 1) { deps.err(usage); return 2; }
       const result = await checkedGrant(deps, own, false);
@@ -445,16 +434,12 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
     }
     const result = await checkedGrant(deps, own, false);
     if (!result.ok) { deps.err(result.message); return 1; }
-    const values = granted(result.grant.values);
-    const names = values.map(([name]) => name);
+    const names = granted(result.grant.values).map(([name]) => name);
     if (deps.env[SECRET_ENV_LOAD] !== "1") {
-      const only = app ? inEnv : "only GH_TOKEN and GITHUB_TOKEN are in this environment (never print them)";
-      deps.err(`SECRET_ENV_VALUES_WITHHELD dori secret env prints values only for the lane's launch line; ${only}; run anything needing another secret as dori secret exec -- <command>. Stored names: ${names.length ? names.join(", ") : "(none)"}`);
+      deps.err(`SECRET_ENV_VALUES_WITHHELD dori secret env prints values only for the lane's launch line; ${inEnv}; run anything needing another secret as dori secret exec -- <command>. Stored names: ${names.length ? names.join(", ") : "(none)"}`);
       return 2;
     }
-    const exported = values.filter(([name]) => (LAUNCH_ENV_SECRETS as readonly string[]).includes(name));
-    for (const [name, value] of exported) deps.out(`export ${name}=${shellQuote(value)}`);
-    deps.out(`export ${SECRET_NAMES_ENV}=${shellQuote(exported.map(([name]) => name).join(","))}`);
+    deps.out(`export ${SECRET_NAMES_ENV}=''`);
     return 0;
   }
   if (sub === "heavy") {

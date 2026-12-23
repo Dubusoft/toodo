@@ -15,7 +15,7 @@ import { localPolicy, localRunnerPolicy } from "../src/runner/local-policy.ts";
 import { checkCommand, POLICY_FILE } from "../src/runner/policy.ts";
 import { queryWebTerminal } from "../src/runner/queries.ts";
 import { workspaceReport } from "../src/runner/workspaces.ts";
-import { hcAnswer, launchLines, newHcWorld, sentTo } from "./runner-hc-world.ts";
+import { GITHUB_UNSET, gitCredentialExports, hcAnswer, launchLines, newHcWorld, sentTo } from "./runner-hc-world.ts";
 import { depsFor, fakeClock, newWorld } from "./fakes.ts";
 
 const FILES = { run: { id: "00000000-0000-4000-8000-000000000001", requiredReport: false }, tree: { directories: [], files: [] }, references: [] };
@@ -85,7 +85,7 @@ test("a sandboxed local autopilot launch gets a worktree path and can write repo
     cmdId: `lane-start:${key}:1`, key, cwd, done: lane.done, thread: lane.thread, ...prepared, agentProfile: "sandboxed",
     mode: "ulw", model: "m1", sandbox: true, expectedLaneGen: 0,
   });
-  expect(launchLines(calls)[0]).toContain(` LANE_SANDBOX_REPOS=${repos} LANE_SANDBOX_WORKTREES=${cfg.worktreeRoot};`);
+  expect(launchLines(calls)[0]).toContain(` LANE_SANDBOX_REPOS=${repos} LANE_SANDBOX_WORKTREES=${cfg.worktreeRoot} ${gitCredentialExports()};`);
 });
 
 test("acceptance: a local RunnerLanes over localPolicy(cfg) starts a lane with the sandboxed profile; the policy admits the cwd and refuses one outside the roots", async () => {
@@ -118,7 +118,7 @@ test("acceptance: a local RunnerLanes over localPolicy(cfg) starts a lane with t
   const started = await lanes.start(start);
   expect(started.result).toEqual({ pane: "hc:t1", tab: "", startup: { verdict: "ok", detail: "ready" }, cwd: start.cwd, model: start.model });
   const command = launchLines(calls)[0] ?? "";
-  expect(command).toStartWith(`export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a DORI_LANE_DAG=${laneDagFile("lane-a")} DORI_LANE_TOKEN_FILE=${lanes.tokenPath("lane-a")} DORI_LANE_OUT=${join(runnerDir, "briefs", "lane-a.out")}; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; lane-sandbox omo --extension ${join(runnerDir, "bin", "omo-dag-bridge.js")} --model m1 --thinking medium --permission-preset full-access --tui-mode fullscreen 'ulw set goal and work. Read and execute the lane brief at `);
+  expect(command).toStartWith(`unset ${GITHUB_UNSET}; export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a DORI_LANE_DAG=${laneDagFile("lane-a")} DORI_LANE_TOKEN_FILE=${lanes.tokenPath("lane-a")} DORI_LANE_OUT=${join(runnerDir, "briefs", "lane-a.out")} ${gitCredentialExports()}; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; lane-sandbox omo --extension ${join(runnerDir, "bin", "omo-dag-bridge.js")} --model m1 --thinking medium --permission-preset full-access --tui-mode fullscreen 'ulw set goal and work. Read and execute the lane brief at `);
   expect(lanes.records()["lane-a"]?.profile).toBe("sandboxed");
   // The wrapper's check ran before anything else of the launch.
   expect(calls[0]).toEqual(["lane-sandbox", "--check"]);
@@ -228,7 +228,7 @@ test("a web-manual lane.start leaves out the prompt, checks the secret env loade
   const started = await t.lanes.start(t.start);
   expect(started.result.startup).toEqual({ verdict: "ok", detail: "idle" });
   expect(launchLines(t.calls)).toEqual([
-    `export DO_NOT_TRACK=1 DORI_LANE_KEY=wm-1 DORI_LANE_DAG=${laneDagFile("wm-1")} DORI_LANE_TOKEN_FILE=${t.lanes.tokenPath("wm-1")} DORI_LANE_OUT=${join(t.runnerDir, "briefs", "wm-1.out")}; `
+    `unset ${GITHUB_UNSET}; export DO_NOT_TRACK=1 DORI_LANE_KEY=wm-1 DORI_LANE_DAG=${laneDagFile("wm-1")} DORI_LANE_TOKEN_FILE=${t.lanes.tokenPath("wm-1")} DORI_LANE_OUT=${join(t.runnerDir, "briefs", "wm-1.out")} ${gitCredentialExports()}; `
       + `__dori_secret_env="$(DORI_SECRET_ENV_LOAD=1 dori secret env)" || exit 1; eval "$__dori_secret_env"; unset __dori_secret_env; `
       + `exec lane-sandbox omo --extension ${join(t.runnerDir, "bin", "omo-dag-bridge.js")} --model m1 --thinking medium --tui-mode fullscreen`,
   ]);

@@ -8,7 +8,7 @@ import type { GitHubApi } from "./github-types.ts";
 import type { GitHubPass } from "./github-signals.ts";
 import type { Runner } from "./run.ts";
 import type { EventMeta } from "./supervise-journal.ts";
-import { checkSignal, parseSignal, SignalSyntaxError, type Check } from "./signals.ts";
+import { checkSignal, githubSignal, parseSignal, SignalSyntaxError, type Check } from "./signals.ts";
 import { machineLabel, REMOTE_MARGIN_MS, remoteWaitCheck } from "./remote-jobs.ts";
 import { type RunnerCall, RunnerUnavailable } from "./runner/call.ts";
 import { syncDir } from "./durable-write.ts";
@@ -134,8 +134,7 @@ export class Waits {
   /** Process-local so the first pass after a restart checks even a wait whose persisted nextAt is in the future. */
   private checked = new Set<string>();
   /**
-   * `remote` checks the waits that name a machine; without it such a check fails as RUNNER_UNAVAILABLE. `github` (the
-   * supervisor's GitHub App) reads the local checks' GitHub signals instead of gh.
+   * Machine waits use the remote runner except for GitHub signals, which need the supervisor's App.
    */
   constructor(
     private readonly stateDir: string, private readonly maxFailures = WAIT_MAX_FAILURES, private readonly remote?: RunnerCall,
@@ -234,8 +233,8 @@ export class Waits {
     run: Runner,
     emit: (id: string, line: string, meta?: EventMeta) => void,
     check: (wait: Wait, signal: AbortSignal) => Promise<Check> = (wait, signal) =>
-      checkSignal(wait.until, (argv, opts) => run(argv, { ...opts, cwd: wait.cwd, timeoutMs: WAIT_CHECK_MS }), {
-        cwd: wait.cwd, http: (req) => fetchHttp({ ...req, signal }), ...(this.github ? { github: this.github } : {}),
+      checkSignal(wait.until, (argv, opts) => run(argv, { ...opts, ...(wait.machine ? {} : { cwd: wait.cwd }), timeoutMs: WAIT_CHECK_MS }), {
+        ...(wait.machine ? {} : { cwd: wait.cwd }), http: (req) => fetchHttp({ ...req, signal }), ...(this.github ? { github: this.github } : {}),
       }),
     pass?: Pick<GitHubPass, "repos" | "issueRepos" | "sync">,
   ): Promise<void> {
@@ -265,11 +264,12 @@ export class Waits {
     });
     await Promise.all(due.map(async (wait) => {
       const remote = this.remote;
-      // A wait on a machine is checked by its runner; the call has a network round trip on top of the check.
-      const checkOf: typeof check = wait.machine === undefined ? check
+      // Only checks dispatched to a runner need a network round trip on top of the check.
+      const local = wait.machine === undefined || githubSignal(wait.until);
+      const checkOf: typeof check = local ? check
         : remote ? remoteWaitCheck(remote, wait.machine, WAIT_CHECK_MS + REMOTE_MARGIN_MS)
         : async () => { throw new RunnerUnavailable(wait.machine ?? "", "disconnected", "runner calls are not available"); };
-      const limit = wait.machine === undefined ? WAIT_CHECK_MS : WAIT_CHECK_MS + REMOTE_MARGIN_MS;
+      const limit = local ? WAIT_CHECK_MS : WAIT_CHECK_MS + REMOTE_MARGIN_MS;
       try {
         let outcome = wait.outcome;
         let failure: string | undefined;
@@ -323,7 +323,7 @@ export class Waits {
    * does (same event id and line). Anything else (another runner's wait, an unknown or settled one) is ignored.
    */
   settleRemote(label: string, waitId: string, emit: (id: string, line: string, meta?: EventMeta) => void): void {
-    this.settle(waitId, "WAIT_DONE", emit, (wait) => wait.machine === label && !wait.outcome);
+    this.settle(waitId, "WAIT_DONE", emit, (wait) => wait.machine === label && !wait.outcome && !githubSignal(wait.until));
   }
 
   /**

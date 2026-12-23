@@ -36,6 +36,7 @@ test("pruneDoriConfig drops what loadConfig no longer reads and keeps the rest i
   expect(Object.keys(next)).toEqual(["stateDir", "hooks", "laneSandbox", "runners", "ignorePanes", "placement"]);
   expect(removed).toEqual(["memoryCheck", "sessionsDir", "store", "hooks.threadDone", "laneSandbox.default", "runners.listen", "discordChannels", "placement.workspaces"]);
   expect(pruneDoriConfig({ runners: [{ label: "a" }] })).toEqual({ next: {}, removed: ["runners"] });
+  expect(pruneDoriConfig({ ciMergeBase: "dev", githubApp: true })).toEqual({ next: { ciMergeBase: "dev" }, removed: ["githubApp"] });
 });
 
 test("pruneRunnerConfig drops unknown top keys and guard subkeys", () => {
@@ -91,6 +92,7 @@ test("parseSetArgs splits at the first =, treats an empty value as unset, and re
     .toEqual({ patch: { defaultModel: "a/b=c", ignorePanes: ["1", "2"] }, unset: ["leadThinking", "ownerLanguage"] });
   expect(() => parseSetArgs(DORI_CONFIG_KEYS, ["memoryCheck=1"], [])).toThrow(/unknown key memoryCheck.*valid keys: stateDir, leadCwd/);
   expect(() => parseSetArgs(DORI_CONFIG_KEYS, ["discordChannels=1"], [])).toThrow(/unknown key discordChannels/);
+  expect(() => parseSetArgs(DORI_CONFIG_KEYS, ["githubApp=true"], [])).toThrow(/unknown key githubApp/);
   expect(() => parseSetArgs(DORI_CONFIG_KEYS, ["defaultModel"], [])).toThrow(ConfigKeyError);
   expect(() => parseSetArgs(DORI_CONFIG_KEYS, [], ["nope"])).toThrow(/unknown key nope/);
   expect(() => parseSetArgs(DORI_CONFIG_KEYS, ["defaultModel=x"], ["defaultModel"])).toThrow(/both set and unset/);

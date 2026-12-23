@@ -1,7 +1,7 @@
-// Dori's GitHub REST client: the calls the supervisor used to make through the gh CLI, made with the toodo.dev GitHub
-// App's short-lived installation tokens instead. Each operation asks the token provider for one token of the purpose
+// Dori's GitHub REST client: every GitHub read and write the supervisor makes, with the toodo.dev GitHub App's
+// short-lived installation tokens. Each operation asks the token provider for one token of the purpose
 // its permissions need (reads `observe`, writes their own purpose), sends its requests to api.github.com only, and
-// answers in the `ghJson` shape (`ok`/`value`, or `error`/`code`/`status`) without ever throwing or echoing a token.
+// answers with a `GitHubResult` (`ok`/`value`, or `error`/`code`/`status`) without ever throwing or echoing a token.
 import type {
   GitHubApi, GitHubConditional, GitHubMergeResult, GitHubPull, GitHubResult, GitHubRollupItem, GitHubTokenPurpose, GitHubTokens,
 } from "./github-types.ts";

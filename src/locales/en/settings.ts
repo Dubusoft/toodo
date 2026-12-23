@@ -663,34 +663,25 @@ export const settings = {
     machine: (label: string) => `Work computer ${label}`,
     states: { connected: "Connected", stale: "Not responding", offline: "Offline", lost: "Lost", revoked: "Revoked" },
     runnerVersion: (version: string) => `runner ${version}`,
-    /** The names a computer's tools are shown by: hc, omo and gh are internal names. */
-    toolNames: { hc: "Dori's work tool", omo: "AI agent tool", git: "git", gh: "GitHub tool" },
+    /** The names a computer's tools are shown by: hc and omo are internal names. */
+    toolNames: { hc: "Dori's work tool", omo: "AI agent tool", git: "git" },
     notInstalled: (tool: string) => `${tool} not installed`,
     toolsUnknown: (reason: string) => `Could not check this computer's tools: ${reason}`,
     details: "Technical details",
     /** A computer's OS by the platform id Dori reports; an id not named here is shown as is. */
     osNames: { darwin: "macOS", linux: "Linux", win32: "Windows" } as Record<string, string>,
     /**
-     * git and gh on a machine card. A hint names where to run its command ({machine}: "this server" or a runner's label)
-     * and fills in the command ({command}, {xcode}, {brew}: gh auth login, brew install gh, xcode-select --install, ...)
-     * or a download page ({link}).
+     * git on a machine card, which lanes commit and push their GitHub work with. A hint names where to run its command
+     * ({machine}: "this server" or a runner's label) and fills in the command ({command}, {xcode}, {brew}:
+     * sudo apt install git, xcode-select --install, brew install git) or a download page ({link}).
      */
     github: {
-      why: "Agents commit, push and open pull requests with git and the GitHub tool.",
-      signedIn: "Signed in to GitHub",
-      signedOut: "Not signed in to GitHub",
+      why: "Agents commit and push their work with git.",
       installGit: {
         darwin: "Install git on {machine} with {xcode} or {brew}.",
         linux: "Install git on {machine} with {command}, or with the package manager of its distribution.",
         other: "Install git on {machine} from {link}.",
       },
-      installGh: {
-        darwin: "Install the GitHub tool on {machine} with {command}.",
-        linux: "Install the GitHub tool on {machine} by following {link}.",
-        other: "Install the GitHub tool on {machine} from {link}.",
-      },
-      linuxGuide: "the Linux install guide",
-      login: "Run {command} on {machine} to sign in to GitHub. This screen updates by itself, or the next time it is opened.",
     },
     install: (tool: string) => `Install ${tool}`,
     update: (tool: string) => `Update ${tool}`,
@@ -835,7 +826,7 @@ export const settings = {
   },
   secrets: {
     title: "Work secret keys",
-    intro: "The tokens and keys Dori's lanes use for their work, such as GH_TOKEN. A saved value is never shown again: only a masked form of it is listed.",
+    intro: "The tokens and keys Dori's lanes use for their work, such as NPM_TOKEN. A saved value is never shown again: only a masked form of it is listed.",
     loading: "Reading the secret keys...",
     empty: "No secret keys yet.",
     list: "Secret keys",
@@ -857,7 +848,7 @@ export const settings = {
     keep: "Keep",
     add: "Add a secret key",
     name: "Name",
-    nameHint: "Upper case letters, digits and _, starting with a letter, such as GH_TOKEN.",
+    nameHint: "Upper case letters, digits and _, starting with a letter, such as NPM_TOKEN.",
     nameInvalid: "Use only upper case letters, digits and _, starting with a letter, at most 64 characters.",
     nameTaken: "A secret of this name exists: replace it in the list instead.",
     value: "Value",
@@ -875,9 +866,9 @@ export const settings = {
     doriConfig: "Dori config file",
     turnOnDori: "Turn on Dori",
     how: "On the computer that runs the Toodo server, run {init} again (or the install script): it says what stopped the setup, installs omo and hc, connects omo to this server, and restarts Toodo with Dori on. From a checkout of the repository, run {setup} instead. On each other computer that should run agents, run {runner}.",
-    /** {site}: a link to cli.github.com; {login}: gh auth login; {doctor}: dori doctor. */
+    /** {doctor}: dori doctor. */
     setupPrerequisites:
-      "Every computer that runs agents also needs git and the GitHub CLI (gh), with gh signed in to GitHub: install gh from {site}, then run {login} there. {doctor} checks both.",
+      "Every computer that runs agents also needs git; {doctor} checks it. Dori works on GitHub through the Toodo Connector for GitHub app: once this server is linked to your toodo.dev account, install it under GitHub in Settings > Account & devices.",
     hostOnlyKeys: (count: number) => `Changed only on the host (${count})`,
     differentServer: "Use a different server",
     differentServerIntro: "This app forgets the server it opens and goes back to the first sign-in screen. The server keeps its data.",

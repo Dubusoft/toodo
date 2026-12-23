@@ -20,7 +20,7 @@ import { type CleanupQueue, QUEUED_WORKTREE, remoteWorktrees } from "./closed-cl
 import { isLaneOutcomeLine, LANE_FAILED_EVENT, laneAttempt, laneOutcomeEventId, markLaneToodo, settleLaneOutcome, toodoMarkOf } from "./autopilot.ts";
 import { attachLaneDag } from "./lane-toodo.ts";
 import type { FlowDeps, Emit } from "./done-flow.ts";
-import { unpushedIn } from "./done-claim.ts";
+import { needsGitHub, unpushedIn } from "./done-claim.ts";
 import { releaseClosedFinalReport, pushClaimClose, finishSupervisorClose } from "./done-finish.ts";
 
 /**
@@ -149,6 +149,9 @@ export const closeLane = async (deps: FlowDeps, lane: Lane, note: string, opts: 
         return { closed: true, lines: [`CLOSED ${lane.key} already closed`, ...autopilotOutcome(deps, store, fresh)] };
       }
       const { force, cancelled, notAdopted, reported, preserveWork } = opts;
+      if (!cancelled && !preserveWork && !deps.github && needsGitHub(fresh)) {
+        return { closed: false, lines: [`REFUSED ${lane.key}: GitHub App unavailable; use the Toodo host`] };
+      }
       const finishTask = !cancelled && (opts.finishTask || pendingTaskFinish(prior));
       finishing = finishTask;
       const data = JSON.stringify({ note, force: Boolean(force), cancelled, notAdopted, reported, preserveWork, ...(finishTask ? { finishTask } : {}) });
@@ -347,7 +350,7 @@ const closeSequence = async (
   let candidate: WorktreeFact | undefined;
   if (!lane.machine) {
     candidate = await cwdWorktree(deps, lane, read, true);
-    branches = await planBranchCleanup(deps.run, deps.ops, lane, present, store, deps.clock.now, {
+    branches = await planBranchCleanup(deps.ops, lane, present, store, deps.clock.now, {
       base: deps.config.ciMergeBase, candidates: candidate ? [candidate] : [], roots: [deps.config.leadCwd, root],
       ...(deps.github ? { github: deps.github } : {}),
     });

@@ -120,7 +120,7 @@ const sandboxLine = (lane: Pick<Lane, "sandbox">): string => lane.sandbox
     + "(the brief and briefs/<key>.files stay read-only); plus read grants. "
     + "On a Linux host without Landlock the delete rule is off and `lane-sandbox --explain` says so. "
     + "Hidden = the root's runner dir except the lane's own entries, and the root's env, secrets, state, lane-sandbox-hide, "
-    + "gateway-locks, data and backup; ~/.npmrc (in GitHub App mode no GitHub token is in the lane environment: git push gets a short-lived token from the git credential helper and PRs go through `dori pr create|status`; other registry tokens arrive in the lane environment at launch); "
+    + "gateway-locks, data and backup; ~/.npmrc (no GitHub token is in the lane environment: git push gets a short-lived token from the git credential helper and PRs go through `dori pr create|status`; other registry tokens arrive in the lane environment at launch); "
     + "the rest of ~/.ssh and ~/.config; credential stores (cloud, kube, gpg, keyrings, docker, git and registry logins, "
     + "browser and chat app profiles, shell history); docker sockets; herdr-core's (hc) control sockets and state dir; "
     + "and every path or glob in the root's lane-sandbox-hide. On Linux the hides apply after the cwd and grants. "

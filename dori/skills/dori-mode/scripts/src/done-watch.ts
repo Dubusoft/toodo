@@ -3,7 +3,7 @@
  * tick.
  */
 import { type Claim, claimVersion, type Lane, ownerDriven, statusOf, withStatus } from "./registry.ts";
-import { ghJson, type GhJson } from "./gh-json.ts";
+import type { GitHubResult } from "./github-types.ts";
 import { iso } from "./run.ts";
 import { plan, settleOperation } from "./operations.ts";
 import { type Check, parseSignal } from "./signals.ts";
@@ -14,14 +14,13 @@ import { FINAL_REPORT_MARK, OUTCOME_LINE_MAX, reportRule } from "./lane-outcomes
 import { openAsks } from "./auto-report.ts";
 import { latestChecks, type RollupCheck } from "./check-rollup.ts";
 import type { FlowDeps, Emit } from "./done-flow.ts";
-import { EVENT_TEXT_MAX, eventText, machineClose, claimWaitsForLead, claimEventId, blockingWait, objectDone, unpushedIn } from "./done-claim.ts";
+import { needsGitHub, EVENT_TEXT_MAX, eventText, machineClose, claimWaitsForLead, claimEventId, blockingWait, objectDone, unpushedIn } from "./done-claim.ts";
 import { closedEvent, CLOSE_ACTION, closeId, closeLane, noPrClose, resumeOperations, laneMeta } from "./done-close.ts";
 import { releaseFinalReport, pushClaimClose, finishSupervisorClose, laneMerges, mergeConfirmed } from "./done-finish.ts";
 
 /** The objection window of a claim that waits for the lead's judgment (claimWaitsForLead); other claims settle at once. */
 const windowMs = (deps: FlowDeps): number => deps.tunables.closeAfterMin * 60_000;
 
-const WAIT_FIELDS = "state,headRefOid,isDraft,mergeable,mergeStateStatus,statusCheckRollup";
 const CHECK_FAILED = new Set(["FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"]);
 type WaitView = {
   readonly state?: string; readonly headRefOid?: string; readonly isDraft?: boolean; readonly mergeable?: string; readonly mergeStateStatus?: string;
@@ -31,18 +30,12 @@ type WaitView = {
 /** The PR's failed checks, judged by each check's newest run (check-rollup.ts): a run a newer one replaced never counts. */
 const failedChecks = (view: WaitView) =>
   latestChecks(view.statusCheckRollup ?? []).filter((c) => c.__typename === "StatusContext" ? c.state === "FAILURE" || c.state === "ERROR" : c.status === "COMPLETED" && CHECK_FAILED.has(c.conclusion ?? ""));
-/** What the reads below take from a PR: gh's `--json` fields, or the same fields of the App's GitHubPull. */
 type PullView = WaitView & {
   readonly baseRefName?: string; readonly url?: string; readonly mergeCommit?: { readonly oid?: string } | null;
 };
 
-/**
- * PR `n` of `repo`, read with `gh pr view --json <fields>`, or through the App (`deps.github`) when set; the App reads
- * the head commit's checks only when `fields` asks for statusCheckRollup.
- */
-export const viewPull = (deps: Pick<FlowDeps, "run" | "github">, repo: string, n: number, fields: string): Promise<GhJson<PullView>> => deps.github
-  ? deps.github.pull(repo, n, fields.split(",").includes("statusCheckRollup") ? { checks: true } : {})
-  : ghJson<PullView>(deps.run, ["gh", "pr", "view", String(n), "-R", repo, "--json", fields], "object", { timeoutMs: 20_000 });
+export const viewPull = async (github: FlowDeps["github"], repo: string, n: number, checks: boolean): Promise<GitHubResult<PullView>> =>
+  github ? github.pull(repo, n, checks ? { checks: true } : {}) : { ok: false, code: 1, error: "GitHub App unavailable" };
 
 const conflicting = (view: WaitView): boolean => view.mergeable === "CONFLICTING" || view.mergeStateStatus === "DIRTY";
 
@@ -61,7 +54,7 @@ export type ClaimedPullRead = { readonly repo: string; readonly number: number; 
 export const readClaimedPulls = async (deps: Pick<FlowDeps, "run" | "github">, lane: Lane): Promise<(ClaimedPullRead | undefined)[]> => {
   const out: (ClaimedPullRead | undefined)[] = [];
   for (const bound of lane.claim?.pulls ?? []) {
-    const r = await viewPull(deps, bound.repo, bound.number, WAIT_FIELDS);
+    const r = await viewPull(deps.github, bound.repo, bound.number, true);
     out.push(r.ok ? { repo: bound.repo, number: bound.number, state: r.value.state ?? "UNREAD", head: r.value.headRefOid ?? bound.sha, checks: checksWord(r.value) } : undefined);
   }
   return out;
@@ -86,7 +79,7 @@ const preverifyClaim = async (deps: FlowDeps, lane: Lane): Promise<{ readonly sn
   let clean = pulls.length <= SNAPSHOT_PRS;
   for (const bound of pulls.slice(0, SNAPSHOT_PRS)) {
     const ref = `${bound.repo}#${bound.number}`;
-    const r = await viewPull(deps, bound.repo, bound.number, WAIT_FIELDS);
+    const r = await viewPull(deps.github, bound.repo, bound.number, true);
     const view = r.ok ? r.value : undefined;
     if (!view) { parts.push(`pr=#${bound.number} head=${bound.sha.slice(0, 7)} checks=UNREAD conflict=UNREAD`); clean = false; continue; }
     const head = view.headRefOid ?? bound.sha;
@@ -182,7 +175,7 @@ const mergeWait = async (deps: FlowDeps, lane: Lane, failing: readonly Check[], 
     const ref = `${s.repo}#${s.n}`;
     const bound = (lane.claim?.pulls ?? []).find((p) => p.repo.toLowerCase() === s.repo.toLowerCase() && String(p.number) === s.n);
     if (!bound) { why.push(`${ref} was not open at a head the claim recorded, so it is not merged for this claim (push, then claim again)`); continue; }
-    const r = await viewPull(deps, s.repo, Number(s.n), WAIT_FIELDS);
+    const r = await viewPull(deps.github, s.repo, Number(s.n), true);
     if (!r.ok) continue;
     const view = r.value;
     const failed = failedChecks(view);
@@ -212,7 +205,7 @@ const boundMergeWait = async (deps: FlowDeps, lane: Lane, start: number): Promis
   const why: string[] = [];
   let waiting = false;
   for (const bound of lane.claim?.pulls ?? []) {
-    const r = await viewPull(deps, bound.repo, bound.number, `${WAIT_FIELDS},baseRefName`);
+    const r = await viewPull(deps.github, bound.repo, bound.number, true);
     if (!r.ok) { waiting ||= !waitOver; continue; }
     const view = r.value;
     if (view.state === "OPEN" && conflicting(view)) { why.push(`${bound.repo}#${bound.number} conflicts with its base`); continue; }
@@ -295,6 +288,11 @@ const watchLane = async (deps: FlowDeps, listed: Lane, push: Emit): Promise<void
   // web-manual lane's: its owner drives it and completes its task. A lane the owner took over keeps its claim as it is
   // (not announced, objected to, settled or closed) until the owner releases it; the next pass after that goes on.
   if (lane.review || ownerDriven(lane)) return;
+  if (!deps.github && needsGitHub(lane)) {
+    await push(`LANE_WATCH_WARN ${lane.key} GitHub App unavailable; use the Toodo host`,
+      `watch-github:${lane.key}:${claimVersion(claim)}`, laneMeta(lane));
+    return;
+  }
   const machine = machineClose(lane);
   if (!claim.emitted) {
     // Enqueued before the emitted mark is saved: a crash in between repeats the announcement instead of losing it

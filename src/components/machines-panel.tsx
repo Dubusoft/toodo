@@ -43,58 +43,38 @@ import {
 
 type Texts = Messages["settings"]["machines"];
 
-/** Where git and gh are downloaded on an OS whose install command the hints do not name, and gh's Linux install steps. */
+/** Where git is downloaded on an OS whose install command the hints do not name. */
 const GIT_DOWNLOADS = "https://git-scm.com/downloads";
-export const GH_SITE = "https://cli.github.com";
-const GH_LINUX_INSTALL = "https://github.com/cli/cli/blob/trunk/docs/install_linux.md";
-export const GH_LOGIN = "gh auth login";
 
 const machineName = (row: MachineRow, t: Texts) => row.name ?? (row.label === HOST_MACHINE ? t.host : row.label);
 /** The machine inside a sentence: "this server" or the runner's label. */
 const machineHere = (label: string, t: Texts) => (label === HOST_MACHINE ? t.here : label);
 
-const GIT_TOOLS = ["git", "gh"] as const;
-
-/** A web page inside a sentence, opened in a new tab; it reads as its address unless `label` names it. */
-export function PageLink({ href, label = href.replace(/^https:\/\//, "") }: { href: string; label?: string }) {
-  return <a href={href} target="_blank" rel="noreferrer" className="font-medium text-primary underline underline-offset-2">{label}</a>;
+/** A web page inside a sentence, opened in a new tab; it reads as its address. */
+function PageLink({ href }: { href: string }) {
+  return <a href={href} target="_blank" rel="noreferrer" className="font-medium text-primary underline underline-offset-2">{href.replace(/^https:\/\//, "")}</a>;
 }
 
 /**
- * What is wrong with git and gh on a machine, which lanes commit, push and open pull requests with: which of them is
- * missing or that gh is not signed in to GitHub, why it matters, and the command (or the page) that installs it or
- * signs gh in on that machine. Nothing when both are installed and gh is signed in.
+ * What is wrong with git on a machine, which lanes commit and push their GitHub work with: that it is missing, why it
+ * matters, and the command (or the page) that installs it on that machine. Nothing when git is installed, and nothing
+ * of gh, whatever an older runner reports of it: Dori reaches GitHub through its GitHub App.
  */
 function GitHubProblems({ git, os, machine, t }: { git: MachineGit; os: string | null; machine: string; t: Texts }) {
+  if (git.git !== null) return null;
   const g = t.github;
   const here = machineHere(machine, t);
   // A runner's label breaks after its hyphens rather than inside a word; "this server" keeps the section's rules.
   const where = here === machine ? <span className="[word-break:normal]">{here}</span> : here;
-  const signedOut = git.gh !== null && git.ghAuth !== true;
-  if (git.git !== null && git.gh !== null && !signedOut) return null;
   return (
     <div className="flex flex-col gap-1">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        {GIT_TOOLS.filter((tool) => git[tool] === null).map((tool) => (
-          <span key={tool} className="text-muted-foreground">{t.notInstalled(t.toolNames[tool])}</span>
-        ))}
-        {signedOut && <Badge variant="error" label={g.signedOut} />}
-      </div>
+      <span className="text-muted-foreground">{t.notInstalled(t.toolNames.git)}</span>
       <p className="text-muted-foreground">{g.why}</p>
-      {git.git === null && (
-        <p className="text-muted-foreground">
-          {os === "darwin" ? fill(g.installGit.darwin, { machine: where, xcode: <code>xcode-select --install</code>, brew: <code>brew install git</code> })
-            : os === "linux" ? fill(g.installGit.linux, { machine: where, command: <code>sudo apt install git</code> })
-            : fill(g.installGit.other, { machine: where, link: <PageLink href={GIT_DOWNLOADS} /> })}
-        </p>
-      )}
-      {git.gh === null ? (
-        <p className="text-muted-foreground">
-          {os === "darwin" ? fill(g.installGh.darwin, { machine: where, command: <code>brew install gh</code> })
-            : os === "linux" ? fill(g.installGh.linux, { machine: where, link: <PageLink href={GH_LINUX_INSTALL} label={g.linuxGuide} /> })
-            : fill(g.installGh.other, { machine: where, link: <PageLink href={GH_SITE} /> })}
-        </p>
-      ) : signedOut && <p className="text-muted-foreground">{fill(g.login, { command: <code>{GH_LOGIN}</code>, machine: where })}</p>}
+      <p className="text-muted-foreground">
+        {os === "darwin" ? fill(g.installGit.darwin, { machine: where, xcode: <code>xcode-select --install</code>, brew: <code>brew install git</code> })
+          : os === "linux" ? fill(g.installGit.linux, { machine: where, command: <code>sudo apt install git</code> })
+          : fill(g.installGit.other, { machine: where, link: <PageLink href={GIT_DOWNLOADS} /> })}
+      </p>
     </div>
   );
 }
@@ -574,9 +554,9 @@ function OmoModelsDetails({ row, t }: { row: MachineRow; t: Texts }) {
 
 /**
  * One machine: its name, state and OS, then only what needs the owner (tools that could not be asked, a missing tool
- * with its Install button, git or gh missing or signed out, tool jobs this runner cannot run), the AI sign-ins, and,
- * where its omo.jsonc can be reached (the host, a connected runner, or one over ssh), its AI models by category. The runner and tool versions, the GitHub sign-in
- * and the Update buttons are folded into Technical details.
+ * with its Install button, git missing, tool jobs this runner cannot run), the AI sign-ins, and, where its omo.jsonc
+ * can be reached (the host, a connected runner, or one over ssh), its AI models by category. The runner and tool
+ * versions and the Update buttons are folded into Technical details.
  */
 function MachineCard({ row, jobs, t }: { row: MachineRow; jobs: readonly MachineJob[]; t: Texts }) {
   const host = row.label === HOST_MACHINE;
@@ -585,15 +565,13 @@ function MachineCard({ row, jobs, t }: { row: MachineRow; jobs: readonly Machine
   const runsJobs = tools !== null && row.jobsUnavailable === null;
   const missing = MACHINE_TOOLS.filter((tool) => tools?.[tool] === null);
   const installed = MACHINE_TOOLS.filter((tool) => tools?.[tool] != null);
-  const ghSignedIn = git?.gh != null && git.ghAuth === true;
   const toolAttention =
-    (tools === null && row.toolsError !== null) || missing.length > 0 || git?.git === null || git?.gh === null
-    || (git?.gh != null && !ghSignedIn) || (tools !== null && row.jobsUnavailable !== null);
+    (tools === null && row.toolsError !== null) || missing.length > 0 || git?.git === null || (tools !== null && row.jobsUnavailable !== null);
   const versions = [
     ...installed.map((tool) => `${t.toolNames[tool]} ${tools?.[tool]}`),
-    ...GIT_TOOLS.flatMap((tool) => (git?.[tool] == null ? [] : [`${t.toolNames[tool]} ${git[tool]}`])),
+    ...(git?.git == null ? [] : [`${t.toolNames.git} ${git.git}`]),
   ];
-  const hasDetails = row.version !== null || versions.length > 0 || ghSignedIn || (runsJobs && installed.length > 0);
+  const hasDetails = row.version !== null || versions.length > 0 || (runsJobs && installed.length > 0);
   return (
     <li aria-label={t.machine(machineName(row, t))} className="flex flex-col gap-2 rounded-lg border p-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -622,10 +600,9 @@ function MachineCard({ row, jobs, t }: { row: MachineRow; jobs: readonly Machine
           <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.details}</summary>
           <div className="flex flex-col gap-2 pt-2">
             {row.version !== null && <p className="text-muted-foreground">{t.runnerVersion(row.version)}</p>}
-            {(versions.length > 0 || ghSignedIn) && (
+            {versions.length > 0 && (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 {versions.map((version) => <span key={version} className="font-mono text-xs leading-5">{version}</span>)}
-                {ghSignedIn && <Badge variant="success" label={t.github.signedIn} />}
               </div>
             )}
             {runsJobs && installed.length > 0 && (
@@ -757,8 +734,8 @@ export function MachineJobCard({ job, t }: { job: MachineJob; t: Texts }) {
 
 /**
  * Settings > Dori's work computers: the server host and every runner Dori knows, with their state,
- * what needs the owner there (a missing tool, git or gh to set up, an AI sign-in to make again),
- * the rest folded away under display names rather than hc, omo and gh, and the jobs that install
+ * what needs the owner there (a missing tool, git to install, an AI sign-in to make again),
+ * the rest folded away under display names rather than hc and omo, and the jobs that install
  * or update hc and omo or sign AI accounts in on the host or a runner, their logs streamed while
  * they run. It asks the server only while shown (`active`).
  */

@@ -1,11 +1,11 @@
 /** The done flow's claim side: recording a lane's done claim, objecting to it, and withdrawing it (done-flow.ts). */
 import { randomUUID } from "node:crypto";
 
-import type { GitHubApi } from "./github-types.ts";
+import type { GitHubApi, GitHubPull, GitHubResult } from "./github-types.ts";
 import { githubTargets } from "./github-events.ts";
 import { type Claim, type ClaimedPull, claimVersion, type Lane, statusOf, withStatus } from "./registry.ts";
-import { ghJson, type GhJson } from "./gh-json.ts";
-import { iso, type Runner } from "./run.ts";
+import { githubSignal, splitDone } from "./signals.ts";
+import { iso } from "./run.ts";
 import { openOperations } from "./operations.ts";
 import type { WorktreeFact } from "./branch-cleanup.ts";
 import { eventClass } from "./event-policy.ts";
@@ -42,8 +42,7 @@ export const claimWaitsForLead = (deps: FlowDeps, lane: Lane, claim?: Claim): bo
 /** The journal id of a claim's announcement: stable, so a repeated announcement after a crash is the same event. */
 export const claimEventId = (key: string, claim: Pick<Claim, "at" | "id">): string => `done-claim:${key}:${claimVersion(claim)}`;
 
-type PrRow = { readonly number?: unknown; readonly state?: unknown; readonly headRefOid?: unknown; readonly isCrossRepository?: unknown };
-const PR_ROW_FIELDS = "number,state,headRefOid,isCrossRepository";
+export const needsGitHub = (lane: Lane): boolean => Boolean(lane.claim?.pulls?.length) || splitDone(lane.done).some(githubSignal);
 
 /**
  * The lane's open same-repo PRs and their head SHA right now, read live from GitHub: the PRs its Done signals name and
@@ -51,14 +50,14 @@ const PR_ROW_FIELDS = "number,state,headRefOid,isCrossRepository";
  * head (ci-follow.ts claimGate). A fork PR is never recorded, whatever its number or branch; a read that fails records
  * nothing for that target, so that PR is not auto-merged on this claim.
  */
-export const claimBindings = async (run: Runner, ops: Pick<LaneOps, "inspect">, lane: Lane, github?: GitHubApi): Promise<ClaimedPull[]> => {
+export const claimBindings = async (ops: Pick<LaneOps, "inspect">, lane: Lane, github?: GitHubApi): Promise<ClaimedPull[]> => {
+  if (!github) return [];
   const found = new Map<string, ClaimedPull>();
-  const add = (repo: string, row: PrRow): void => {
+  const add = (repo: string, row: GitHubPull): void => {
     if (row.isCrossRepository !== false || row.state !== "OPEN" || typeof row.number !== "number" || typeof row.headRefOid !== "string" || !/^[0-9a-f]{40}$/.test(row.headRefOid)) return;
     found.set(`${repo}#${row.number}`, { repo, number: row.number, sha: row.headRefOid });
   };
-  /** `what` names the read in the failure line: gh's command, or the App's call. */
-  const read = async (repo: string, what: string, answer: Promise<GhJson<PrRow | readonly PrRow[]>>): Promise<void> => {
+  const read = async (repo: string, what: string, answer: Promise<GitHubResult<GitHubPull | readonly GitHubPull[]>>): Promise<void> => {
     const r = await answer;
     if (!r.ok) {
       console.error(`CLAIM_PR_UNREAD ${lane.key} ${what} ${repo}: ${r.code ? `exit ${r.code}: ` : ""}${r.error}`);
@@ -66,17 +65,9 @@ export const claimBindings = async (run: Runner, ops: Pick<LaneOps, "inspect">, 
     }
     for (const row of Array.isArray(r.value) ? r.value : [r.value]) if (row && typeof row === "object") add(repo, row);
   };
-  const gh = (repo: string, argv: readonly string[], shape: "object" | "array") =>
-    read(repo, argv.slice(0, 4).join(" "), ghJson<PrRow | readonly PrRow[]>(run, argv, shape, { timeoutMs: 20_000 }));
   for (const [repo, targets] of await githubTargets([lane], ops)) {
-    for (const n of targets.numbers) {
-      if (github) await read(repo, `github pull ${n}`, github.pull(repo, n));
-      else await gh(repo, ["gh", "pr", "view", String(n), "-R", repo, "--json", PR_ROW_FIELDS], "object");
-    }
-    for (const branch of targets.branches) {
-      if (github) await read(repo, `github pulls ${branch}`, github.pullsByHead(repo, branch, "open"));
-      else await gh(repo, ["gh", "pr", "list", "-R", repo, "--state", "open", "--head", branch, "--json", PR_ROW_FIELDS], "array");
-    }
+    for (const n of targets.numbers) await read(repo, `github pull ${n}`, github.pull(repo, n));
+    for (const branch of targets.branches) await read(repo, `github pulls ${branch}`, github.pullsByHead(repo, branch, "open"));
   }
   return [...found.values()];
 };
@@ -120,7 +111,12 @@ export const claimDone = async (deps: FlowDeps, lane: Lane, evidence: string, fi
     if (lane.pane) await steerLane(deps, lane, "claim", `[LEAD] done claim not recorded: ${refused}`);
     return refused;
   }
-  const pulls = await claimBindings(deps.run, deps.ops, lane, deps.github);
+  if (!deps.github && (needsGitHub(lane) || (await githubTargets([lane], deps.ops)).size)) {
+    const refused = `LANE_DONE_NOT_CLAIMED ${lane.key}: GitHub App unavailable; have the lane report done again through the Toodo host`;
+    if (lane.pane) await steerLane(deps, lane, "claim", `[LEAD] done claim not recorded: ${refused}`);
+    return refused;
+  }
+  const pulls = await claimBindings(deps.ops, lane, deps.github);
   const at = iso(deps.clock);
   let closed = false;
   const claimed = await deps.registry.update(lane.key, (current) => {

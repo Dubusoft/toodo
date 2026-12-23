@@ -11,6 +11,8 @@ export const claimDoneCommand: CliCommand = {
     const target = await lane(key ?? die("claim-done needs a lane key"));
     const evidence = need("evidence");
     await needSupervisor();
-    console.log(await claimDone(deps, target, evidence));
+    const result = await claimDone(deps, target, evidence);
+    if (result.startsWith(`LANE_DONE_NOT_CLAIMED ${target.key}: GitHub App unavailable`)) die(result, 2);
+    console.log(result);
   },
 };

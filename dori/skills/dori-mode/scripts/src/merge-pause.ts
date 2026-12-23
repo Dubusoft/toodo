@@ -7,7 +7,7 @@ import { replaceFileAtomic } from "./durable-write.ts";
 
 /**
  * The operational rollback switch of the supervisor's automatic merges (`dori merge pause|resume|status`). While the
- * pause file exists CI follow-up makes no `gh pr merge` at all (ci-follow.ts, right before the merge, after the full
+ * pause file exists CI follow-up makes no merge request (ci-follow.ts, right before the merge, after the full
  * gate), review jobs and receipts go on, lanes waiting on a merge stay held (supervise-loop.ts withReviewHold) and the
  * author lane's status message carries `merge paused: <reason>` (review-status.ts). Every reader reads the file fresh,
  * so a CLI change takes effect on the supervisor's next pass without a restart. Resuming only removes the file: the next

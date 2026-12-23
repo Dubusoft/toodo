@@ -648,32 +648,23 @@ export const settings: Partial<Messages["settings"]> = {
     machine: (label: string) => `작업용 컴퓨터 ${label}`,
     states: { connected: "연결됨", stale: "응답 없음", offline: "오프라인", lost: "끊김", revoked: "취소됨" },
     runnerVersion: (version: string) => `러너 ${version}`,
-    toolNames: { hc: "Dori 작업 도구", omo: "AI 에이전트 도구", git: "git", gh: "GitHub 도구" },
+    toolNames: { hc: "Dori 작업 도구", omo: "AI 에이전트 도구", git: "git" },
     notInstalled: (tool: string) => `${tool} 설치 안 됨`,
     toolsUnknown: (reason: string) => `이 컴퓨터의 도구를 확인하지 못했습니다: ${reason}`,
     details: "기술 정보",
     osNames: { darwin: "macOS", linux: "Linux", win32: "Windows" },
     /**
-     * git and gh on a machine card. A hint names where to run its command ({machine}: "this server" or a runner's label)
-     * and fills in the command ({command}, {xcode}, {brew}: gh auth login, brew install gh, xcode-select --install, ...)
-     * or a download page ({link}).
+     * git on a machine card, which lanes commit and push their GitHub work with. A hint names where to run its command
+     * ({machine}: "this server" or a runner's label) and fills in the command ({command}, {xcode}, {brew}:
+     * sudo apt install git, xcode-select --install, brew install git) or a download page ({link}).
      */
     github: {
-      why: "에이전트는 git과 GitHub 도구로 커밋하고 푸시하고 풀 리퀘스트를 엽니다.",
-      signedIn: "GitHub에 로그인됨",
-      signedOut: "GitHub에 로그인 안 됨",
+      why: "에이전트는 git으로 작업을 커밋하고 푸시합니다.",
       installGit: {
         darwin: "{machine}에서 {xcode} 또는 {brew} 명령으로 git을 설치하세요.",
         linux: "{machine}에서 {command} 명령이나 배포판의 패키지 관리자로 git을 설치하세요.",
         other: "{link}에서 git을 내려받아 {machine}에 설치하세요.",
       },
-      installGh: {
-        darwin: "{machine}에서 {command} 명령으로 GitHub 도구를 설치하세요.",
-        linux: "{link}를 따라 {machine}에 GitHub 도구를 설치하세요.",
-        other: "{link}에서 GitHub 도구를 내려받아 {machine}에 설치하세요.",
-      },
-      linuxGuide: "Linux 설치 안내",
-      login: "{machine}에서 {command} 명령을 실행해 GitHub에 로그인하세요. 이 화면은 저절로 업데이트되고, 다음에 열 때도 반영됩니다.",
     },
     install: (tool: string) => `${tool} 설치`,
     update: (tool: string) => `${tool} 업데이트`,
@@ -802,7 +793,7 @@ export const settings: Partial<Messages["settings"]> = {
   },
   secrets: {
     title: "작업용 비밀 키",
-    intro: "Dori의 레인이 작업에 쓰는 토큰과 키입니다(예: GH_TOKEN). 저장한 값은 다시 표시되지 않고 가려진 형태만 보입니다.",
+    intro: "Dori의 레인이 작업에 쓰는 토큰과 키입니다(예: NPM_TOKEN). 저장한 값은 다시 표시되지 않고 가려진 형태만 보입니다.",
     loading: "비밀 키를 불러오는 중...",
     empty: "아직 비밀 키가 없습니다.",
     list: "비밀 키",
@@ -824,7 +815,7 @@ export const settings: Partial<Messages["settings"]> = {
     keep: "유지",
     add: "비밀 키 추가",
     name: "이름",
-    nameHint: "영문 대문자, 숫자, _로 쓰고 영문자로 시작합니다. 예: GH_TOKEN",
+    nameHint: "영문 대문자, 숫자, _로 쓰고 영문자로 시작합니다. 예: NPM_TOKEN",
     nameInvalid: "영문 대문자, 숫자, _만 쓸 수 있으며, 영문자로 시작하고 64자를 넘을 수 없습니다.",
     nameTaken: "같은 이름의 비밀 키가 이미 있습니다. 목록에서 교체하세요.",
     value: "값",
@@ -842,9 +833,9 @@ export const settings: Partial<Messages["settings"]> = {
     doriConfig: "Dori 설정 파일",
     turnOnDori: "Dori 켜기",
     how: "Toodo 서버가 실행 중인 컴퓨터에서 {init} 명령을 다시 실행하세요(설치 스크립트를 다시 실행해도 됩니다). 설정이 멈춘 이유를 알려 주고, omo와 hc를 설치하고 omo를 이 서버에 연결한 뒤 Dori를 켠 상태로 Toodo를 다시 시작합니다. 저장소 체크아웃에서는 대신 {setup} 명령을 실행하세요. 에이전트를 실행할 다른 컴퓨터에서는 {runner} 명령을 실행하세요.",
-    /** {site}: a link to cli.github.com; {login}: gh auth login; {doctor}: dori doctor. */
+    /** {doctor}: dori doctor. */
     setupPrerequisites:
-      "에이전트를 실행하는 모든 컴퓨터에는 git과 GitHub CLI(gh)\u2060도 필요하고, gh는 GitHub에 로그인되어 있어야 합니다. {site}에서 gh를 설치한 뒤 그 컴퓨터에서 {login} 명령을 실행하세요. {doctor} 명령이 git과 gh 설치, gh 로그인 여부를 확인합니다.",
+      "에이전트를 실행하는 모든 컴퓨터에는 git도 필요하며, {doctor} 명령으로 확인할 수 있습니다. Dori는 Toodo Connector for GitHub 앱으로 GitHub 작업을 합니다. 이 서버를 toodo.dev 계정에 연결한 뒤 설정 > 계정 및 기기의 GitHub에서 앱을 설치하세요.",
     hostOnlyKeys: (count: number) => `호스트에서만 변경 (${count}개)`,
     differentServer: "다른 서버 사용",
     differentServerIntro: "이 앱이 지금 연결된 서버를 잊고 첫 로그인 화면으로 돌아갑니다. 서버의 데이터는 그대로 남습니다.",

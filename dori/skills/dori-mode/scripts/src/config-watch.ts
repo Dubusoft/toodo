@@ -94,11 +94,10 @@ export const replaceInPlace = <T extends object>(target: T, next: T): void => {
 };
 
 /**
- * config.json keys the running supervisor cannot take without a restart: where its state lives (`stateDir`), and
- * `githubApp`, which the Worker reads once at start to build the App token broker and to set the local runner's
- * environment (GITHUB_APP_ENV). Every other config.json key is read where it is used, so it applies live.
+ * config.json keys the running supervisor cannot take without a restart: where its state lives (`stateDir`). Every
+ * other config.json key is read where it is used, so it applies live.
  */
-export const RESTART_CONFIG_KEYS: readonly string[] = ["stateDir", "githubApp"];
+export const RESTART_CONFIG_KEYS: readonly string[] = ["stateDir"];
 
 const strings = (v: unknown): boolean => Array.isArray(v) && v.every((s) => typeof s === "string");
 

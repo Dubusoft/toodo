@@ -674,10 +674,14 @@ describe("fakeLaneOps", () => {
     expect(await ops.panes()).toEqual([]);
   });
 
-  test("inspect runs Done checks through the fake runner", async () => {
+  test("inspect runs Done checks through the fake runner, which has no GitHub App", async () => {
     const w = newWorld();
-    const r = await fakeLaneOps(w).inspect(local, { done: "merged owner/repo#1" });
-    expect(r.done?.checks.map((c) => c.ok)).toEqual([true]);
+    const r = await fakeLaneOps(w).inspect(local, { done: 'command ["git","status"]; merged owner/repo#1' });
+    expect(r.done?.checks.map((c) => [c.ok, c.detail])).toEqual([
+      [true, "exit 0"],
+      [false, "GitHub App unavailable; use the Toodo host"],
+    ]);
+    expect(w.calls).toEqual([["git", "status"]]);
   });
 
   test("runnerDown: effects throw RUNNER_UNAVAILABLE, send fails, status reports an error", async () => {

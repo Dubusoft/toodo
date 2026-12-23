@@ -56,10 +56,9 @@ It sends `lane.asking` as usual and clears the prompt with `lane.progress` (`ask
 Without that opt-in it omits the field, even on replay. Older runners need a watched screen for `asking`.
 
 A runner advertising `github-op-v1` gets `githubOps: true` in `hello.ok` from a supervisor that serves `github.op`,
-and with it `githubApp: true` when that supervisor has GitHub App access (App mode). A remote runner records the mode
-at each `hello.ok` (`DORI_GITHUB_APP`, read by the launch lines it builds next), so the first lane launched after a
-restart gets App-mode launch lines before any `secret.value` says `githubApp`: `githubOps` without `githubApp` clears
-it, and a `hello.ok` with neither (an older supervisor) leaves it as it was. Each grant still records it as well.
+and with it `githubApp: true`, kept only for older runners that read it: a current runner ignores `githubApp` on
+receipt, and a successful sealed `secret.value` also carries `githubApp: true` for them. GitHub tokens are filtered from
+every grant whatever the field says, and no launch line exports `DORI_GITHUB_APP`.
 
 A runner advertising `lane-activity-v1` in `hello.features` sends `lane.activity` only after receiving
 `trackActivity: true` in that connection's `hello.ok`. This is a live control frame, never queued or journaled.

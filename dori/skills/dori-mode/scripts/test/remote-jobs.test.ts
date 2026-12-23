@@ -1,3 +1,4 @@
+import { fakeGitHubApi } from "./fake-github.ts";
 import { afterEach, expect, test } from "bun:test";
 
 import { EventSources, readSourceStatus, SourceSpecs, sourceViews, validateSpec } from "../src/event-sources.ts";
@@ -196,4 +197,31 @@ test("validation: a machine needs cwd, a command job and no heavy; local is the 
   expect(() => validateSpec({ ...job, command: ["x"], machine: "w1" })).toThrow("needs cwd");
   expect(validateSpec({ ...job, command: ["x"], cwd: CWD, machine: "w1" })).toMatchObject({ machine: "w1" });
   expect(validateSpec({ ...job, text: "hello", machine: "local" })).not.toHaveProperty("machine");
+});
+
+test("a persisted machine GitHub wait ignores stale runner success and checks only on the host", async () => {
+  const remote = fakeCall(() => verified({ met: true }));
+  const w = waitsWorld(remote.call);
+  const wait = w.waits.register({ ...waitInput, machine: "w1", until: "closed acme/app#7" }, w.clock.now());
+  const github = fakeGitHubApi({ issueState: async () => ({ ok: true, value: { state: "CLOSED" } }) });
+  const restarted = new Waits(w.state.dir, 2, remote.call, github);
+  restarted.settleRemote("w1", wait.id, w.emit);
+  expect(w.events).toEqual([]);
+  await restarted.tick(w.clock.now, w.noRun, w.emit);
+  expect(w.events).toEqual([{ id: `wait:${wait.id}`, line: "WAIT_DONE release tell owner" }]);
+  expect(remote.sent).toEqual([]);
+});
+
+test("legacy gh and missing branch machine waits never run on a runner or use its cwd on the host", async () => {
+  const remote = fakeCall(() => verified({ met: true }));
+  const w = waitsWorld(remote.call);
+  const waits = new Waits(w.state.dir, 1, remote.call, fakeGitHubApi({ pullsByHead: async () => ({ ok: true, value: [] }) }));
+  for (const [key, until] of [["legacy", 'command ["/bin/gh","pr","list"]'], ["branch", "pr acme/app feat"]] as const) {
+    const wait = waits.register({ ...waitInput, key, until, machine: "w1" }, w.clock.now());
+    waits.settleRemote("w1", wait.id, w.emit);
+  }
+  await waits.tick(w.clock.now, w.noRun, w.emit);
+  expect(remote.sent).toEqual([]);
+  expect(w.events.map((e) => e.line)).toEqual([expect.stringContaining("WAIT_FAILED legacy")]);
+  expect(waits.list().map((w) => w.key)).toEqual(["branch"]);
 });

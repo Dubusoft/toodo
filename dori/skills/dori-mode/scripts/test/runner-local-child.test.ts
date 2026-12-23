@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { childEnv, type ChildProcess, LANE_WITHHELD_ENV, LOCAL_STOP_GRACE_MS, spawnProcess, startLocalRunner } from "../src/runner/local-child.ts";
-import { GITHUB_APP_ENV } from "../src/runner/lane-secret-exec.ts";
 
 /** A clock whose sleeps wait for the test: each is parked with its length until `release`. */
 const manualClock = () => {
@@ -43,33 +42,31 @@ const world = (opts: { readonly ignoreTerm?: boolean } = {}) => {
   return { children, envs, spawn };
 };
 
-test("the child gets none of the withheld names but GH_TOKEN and GITHUB_TOKEN, and the list of what was withheld", async () => {
+test("the child gets none of the withheld names, GH_TOKEN and GITHUB_TOKEN among them, and the list of what was withheld", async () => {
   const w = world();
   const controller = new AbortController();
   const env = { PATH: "/bin", DORI_EXAMPLE_TOKEN: "x", DORI_OTHER_TOKEN: "y", GH_TOKEN: "g", GITHUB_TOKEN: "h" };
   const withheld = ["DORI_EXAMPLE_TOKEN", "DORI_OTHER_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"];
   startLocalRunner({ spawn: w.spawn, argv: ["bun"], env, withheld, clock: manualClock(), log: () => {} }, controller.signal);
   expect(w.envs[0]).toEqual({
-    PATH: "/bin", GH_TOKEN: "g", GITHUB_TOKEN: "h", [LANE_WITHHELD_ENV]: "DORI_EXAMPLE_TOKEN,DORI_OTHER_TOKEN",
+    PATH: "/bin", [LANE_WITHHELD_ENV]: "DORI_EXAMPLE_TOKEN,DORI_OTHER_TOKEN,GH_TOKEN,GITHUB_TOKEN",
   });
-  expect(childEnv({ PATH: "/bin", GH_TOKEN: "g" }, ["GH_TOKEN"])).toEqual({ PATH: "/bin", GH_TOKEN: "g" });
+  expect(childEnv({ PATH: "/bin", GH_TOKEN: "g" }, ["GH_TOKEN"])).toEqual({ PATH: "/bin", [LANE_WITHHELD_ENV]: "GH_TOKEN" });
   controller.abort();
   await settle();
 });
 
-test("in App mode the child gets no GitHub token name in any case, lists the withheld ones, and is told App mode", async () => {
+test("the child gets no GitHub token name in any case, withheld or not, and lists only the withheld ones", async () => {
   const w = world();
   const controller = new AbortController();
   const env = {
     PATH: "/bin", DORI_EXAMPLE_TOKEN: "x", GH_TOKEN: "g", GITHUB_TOKEN: "h", GH_ENTERPRISE_TOKEN: "e", github_enterprise_token: "f",
   };
   const withheld = ["DORI_EXAMPLE_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"];
-  startLocalRunner({ spawn: w.spawn, argv: ["bun"], env, withheld, githubApp: true, clock: manualClock(), log: () => {} }, controller.signal);
-  expect(w.envs[0]).toEqual({
-    PATH: "/bin", [LANE_WITHHELD_ENV]: "DORI_EXAMPLE_TOKEN,GH_TOKEN,GITHUB_TOKEN", [GITHUB_APP_ENV]: "1",
-  });
-  // Outside App mode an inherited App flag never reaches the child.
-  expect(childEnv({ PATH: "/bin", GH_TOKEN: "g", [GITHUB_APP_ENV]: "1" }, ["GH_TOKEN"])).toEqual({ PATH: "/bin", GH_TOKEN: "g" });
+  startLocalRunner({ spawn: w.spawn, argv: ["bun"], env, withheld, clock: manualClock(), log: () => {} }, controller.signal);
+  expect(w.envs[0]).toEqual({ PATH: "/bin", [LANE_WITHHELD_ENV]: "DORI_EXAMPLE_TOKEN,GH_TOKEN,GITHUB_TOKEN" });
+  // Nothing withheld: the GitHub tokens are still dropped, and no list is passed on.
+  expect(childEnv({ PATH: "/bin", GH_TOKEN: "g", gh_token: "h" })).toEqual({ PATH: "/bin" });
   controller.abort();
   await settle();
 });

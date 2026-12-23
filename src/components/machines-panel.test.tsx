@@ -8,14 +8,14 @@ import type { MachineAccount, MachineGit, MachineJob, MachineRequest, MachineRow
 const TOKEN_KEY = "toodo-server-token";
 
 const host: MachineRow = {
-  label: "local", name: null, state: "connected", version: "137aa4c", os: "linux", tools: { hc: "0.1.22", omo: null }, toolsError: null, git: { git: "2.47.1", gh: "2.63.0", ghAuth: true }, jobsUnavailable: null,
+  label: "local", name: null, state: "connected", version: "137aa4c", os: "linux", tools: { hc: "0.1.22", omo: null }, toolsError: null, git: { git: "2.47.1", gh: null, ghAuth: null }, jobsUnavailable: null,
   accounts: null, config: true, omo: true,
 };
 const mini: MachineRow = {
   label: "mac-mini", name: null, state: "connected", version: "1e37e35", os: "darwin", tools: null,
   toolsError: "the runner does not report tool versions yet; update it (dori update)", git: null, jobsUnavailable: null, accounts: null, config: false, omo: false,
 };
-/** A connected runner on `os` with hc alone, and git and gh as `git` says. */
+/** A connected runner on `os` with hc alone, and git (and gh, as an older runner reports it) as `git` says. */
 const runner = (label: string, os: string, git: MachineGit): MachineRow => ({ ...mini, label, os, tools: { hc: "0.1.22", omo: null }, toolsError: null, git });
 const account = (id: string, name: string, authType: MachineAccount["authType"], more: Partial<MachineAccount> = {}): MachineAccount => ({
   id, name, authType, configured: false, source: null, envName: null, accounts: null, blocked: null, ...more,
@@ -333,43 +333,48 @@ describe("MachinesPanel", () => {
     ]));
   });
 
-  it("keeps git's and gh's versions and gh's GitHub sign-in in the details, with gh auth login in the open where it is not signed in", async () => {
-    serve([host, mini, runner("studio", "darwin", { git: "2.39.5", gh: "2.63.0", ghAuth: false })]);
+  it("keeps git's version in the details and shows nothing of gh, whatever an older runner still reports of it", async () => {
+    serve([
+      { ...host, git: { git: "2.47.1", gh: "2.63.0", ghAuth: true } },
+      runner("studio", "darwin", { git: "2.39.5", gh: "2.63.0", ghAuth: false }),
+      runner("air", "darwin", { git: "2.39.5", gh: null, ghAuth: null }),
+      mini,
+    ]);
     renderPanel();
 
     const server = await screen.findByRole("listitem", { name: "Work computer This server" });
     const details = within(server).getByText("Technical details").closest("details")!;
     expect(within(details).getByText("git 2.47.1")).toBeInTheDocument();
-    expect(within(details).getByText("GitHub tool 2.63.0")).toBeInTheDocument();
-    expect(within(details).getByText("Signed in to GitHub")).toBeInTheDocument();
-    expect(within(server).queryByText("gh auth login")).not.toBeInTheDocument();
-    const signedOut = screen.getByRole("listitem", { name: "Work computer studio" });
-    expect(within(signedOut).getByText("Not signed in to GitHub")).toBeInTheDocument();
-    expect(within(signedOut).getByText("gh auth login").closest("p")).toHaveTextContent("studio");
-    // A runner that does not report git and gh shows nothing for them.
+    // Signed in, signed out or missing, gh gets no version, badge or guidance: Dori reaches GitHub through its App.
+    for (const name of ["This server", "studio", "air"]) {
+      const card = screen.getByRole("listitem", { name: `Work computer ${name}` });
+      expect(within(card).queryAllByText(/GitHub|\bgh\b/)).toEqual([]);
+    }
+    // A runner that does not report git shows nothing for it.
     const outdated = screen.getByRole("listitem", { name: "Work computer mac-mini" });
-    expect(within(outdated).queryByText(/^(git|gh) /)).not.toBeInTheDocument();
-    expect(within(outdated).queryByText(/GitHub/)).not.toBeInTheDocument();
+    expect(within(outdated).queryAllByText(/\bgit\b/)).toEqual([]);
   });
 
-  it("says how to install git and gh on a machine that lacks them, for its OS", async () => {
+  it("says how to install git on a machine that lacks it, for its OS, with no word of gh", async () => {
     const none: MachineGit = { git: null, gh: null, ghAuth: null };
-    serve([runner("air", "darwin", { git: "2.39.5", gh: null, ghAuth: null }), runner("box", "linux", none), runner("pc", "windows", none)]);
+    serve([runner("air", "darwin", none), runner("box", "linux", { git: null, gh: "2.63.0", ghAuth: false }), runner("pc", "windows", none)]);
     renderPanel();
 
     const air = await screen.findByRole("listitem", { name: "Work computer air" });
-    expect(within(air).getByText("GitHub tool not installed")).toBeInTheDocument();
-    expect(within(air).getByText("brew install gh").closest("p")).toHaveTextContent("air");
-    expect(within(air).queryByText(/signed in to GitHub/i)).not.toBeInTheDocument();
-    expect(within(air).queryByText("xcode-select --install")).not.toBeInTheDocument();
+    expect(within(air).getByText("git not installed")).toBeInTheDocument();
+    expect(within(air).getByText("xcode-select --install").closest("p")).toHaveTextContent("air");
+    expect(within(air).getByText("brew install git")).toBeInTheDocument();
     const box = screen.getByRole("listitem", { name: "Work computer box" });
     expect(within(box).getByText("git not installed")).toBeInTheDocument();
-    expect(within(box).getByText("sudo apt install git")).toBeInTheDocument();
-    expect(within(box).getByRole("link", { name: "the Linux install guide" }))
-      .toHaveAttribute("href", "https://github.com/cli/cli/blob/trunk/docs/install_linux.md");
+    expect(within(box).getByText("sudo apt install git").closest("p")).toHaveTextContent("box");
     const pc = screen.getByRole("listitem", { name: "Work computer pc" });
+    expect(within(pc).getByText("git not installed")).toBeInTheDocument();
     expect(within(pc).getByRole("link", { name: "git-scm.com/downloads" })).toHaveAttribute("href", "https://git-scm.com/downloads");
-    expect(within(pc).getByRole("link", { name: "cli.github.com" })).toHaveAttribute("href", "https://cli.github.com");
+    for (const card of [air, box, pc]) {
+      expect(within(card).queryAllByText(/GitHub|\bgh\b/)).toEqual([]);
+      // git's download page, where the hints name no install command, is the only page a card links to.
+      expect(within(card).queryAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(card === pc ? ["https://git-scm.com/downloads"] : []);
+    }
   });
 
   it("names no internal tool outside the technical details of a healthy computer", async () => {

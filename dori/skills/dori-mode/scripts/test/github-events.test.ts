@@ -6,7 +6,8 @@ import { Database } from "bun:sqlite";
 import { GitHubEvents, githubSummary, githubTargets, importGithub, PRE_SQLITE_GITHUB_FILE } from "../src/github-events.ts";
 import { Repos } from "../src/repos.ts";
 import type { GitHubSignal } from "../../../../../host/src/protocol.ts";
-import type { Ran, Runner } from "../src/run.ts";
+import type { GitHubApi, GitHubConditional, GitHubResult } from "../src/github-types.ts";
+import { fakeGitHubApi } from "./fake-github.ts";
 import { SQLITE_FILE } from "../src/store.ts";
 import { eventClass } from "../src/event-policy.ts";
 import { Supervisor, eventPriority } from "../src/supervise.ts";
@@ -20,9 +21,9 @@ const poller = (dir: string): GitHubEvents => {
   cleanups.unshift(() => github.close());
   return github;
 };
-const ok = (body: unknown, etag = '"v1"', link = ""): Ran => ({
-  code: 0, err: "", out: `HTTP/2.0 200 OK\r\nETag: ${etag}\r\n${link ? `Link: ${link}\r\n` : ""}\r\n${JSON.stringify(body)}`,
-});
+type PollResponse = GitHubResult<GitHubConditional>;
+const ok = (body: unknown, etag = '"v1"', next?: string): PollResponse => ({ ok: true, value: { status: 200, body, etag, next } });
+const unchanged: PollResponse = { ok: true, value: { status: 304 } };
 const pull = (patch: Record<string, unknown> = {}) => ({
   number: 7, state: "open", merged_at: null, head: { sha: "abc", ref: "feature", repo: { full_name: "Acme/App" } },
   updated_at: "2026-10-19T00:00:00Z", html_url: "https://github.com/acme/app/pull/7",
@@ -39,8 +40,7 @@ const fixture = async () => {
   const world = newWorld();
   const clock = fakeClock(1_800_000_000_000);
   const base = depsFor(world, clock, state.dir, { githubIssueAuthors: ["octo-owner", "octo-alt"] });
-  const responses = new Map<string, Ran>([
-    ["user", ok({ login: "owner" })],
+  const responses = new Map<string, PollResponse>([
     ["repos/acme/app/pulls?state=all&sort=updated&direction=desc&per_page=100", ok([pull()])],
     ["repos/acme/app/pulls/7", ok(pull())],
     ["repos/acme/app/commits/abc/check-runs?per_page=100", ok({ check_runs: [] })],
@@ -50,16 +50,14 @@ const fixture = async () => {
     ["repos/acme/app/pulls/7/comments?per_page=100", ok([])],
     [ISSUES, ok([issue({ number: 1 }), issue({ number: 2, state: "closed" })])],
   ]);
-  const calls: { argv: readonly string[]; timeout?: number }[] = [];
-  const run: Runner = async (argv, opts) => {
-    if (argv[0] !== "gh") return base.run(argv, opts);
-    calls.push({ argv, timeout: opts?.timeoutMs });
-    const path = argv[5] ?? "";
+  const calls: { repo: string; path: string; etag?: string }[] = [];
+  const conditionalGet: GitHubApi["conditionalGet"] = async (repo, path, etag) => {
+    calls.push({ repo, path, etag });
     const response = responses.get(path);
     if (!response) throw new Error(`unexpected API path ${path}`);
     return response;
   };
-  const deps = { ...base, run };
+  const deps = { ...base, github: fakeGitHubApi({ conditionalGet }) };
   new Repos(state.dir).add("acme/app");
   const events: { id: string; line: string }[] = [];
   const emit = (id: string, line: string) => { events.push({ id, line }); };
@@ -76,12 +74,9 @@ test("a repo's open PRs are inspected four at a time, so many open PRs fit one p
   const numbers = [1, 2, 3, 4, 5, 6];
   let inFlight = 0;
   let most = 0;
-  const run: Runner = async (argv, opts) => {
-    if (argv[0] !== "gh") return base.run(argv, opts);
-    const path = argv[5] ?? "";
+  const conditionalGet: GitHubApi["conditionalGet"] = async (_repo, path) => {
     const detail = /^repos\/acme\/app\/pulls\/(\d+)$/.exec(path);
     if (!detail) {
-      if (path === "user") return ok({ login: "owner" });
       if (path.startsWith("repos/acme/app/pulls?")) return ok(numbers.map((number) => pull({ number, head: { sha: `s${number}`, ref: `b${number}`, repo: { full_name: "Acme/App" } } })));
       if (path.includes("/check-runs")) return ok({ check_runs: [] });
       if (path.includes("/status")) return ok({ state: "pending", statuses: [] });
@@ -95,17 +90,17 @@ test("a repo's open PRs are inspected four at a time, so many open PRs fit one p
     return ok(pull({ number, head: { sha: `s${number}`, ref: `b${number}`, repo: { full_name: "Acme/App" } } }));
   };
   new Repos(state.dir).add("acme/app");
-  await poller(state.dir).tick({ ...base, run }, () => {});
+  await poller(state.dir).tick({ ...base, github: fakeGitHubApi({ conditionalGet }) }, () => {});
   expect(most).toBe(4);
   expect(Object.keys(readGithub(state.dir).repos["acme/app"].pulls).sort()).toEqual(numbers.map(String));
 });
 
 test("conditional 304 reuses cached snapshots without emitting a change, including after restart", async () => {
   const f = await fixture();
-  for (const path of f.responses.keys()) f.responses.set(path, { code: 0, out: "HTTP/2.0 304 Not Modified\r\nETag: \"v1\"", err: "" });
+  for (const path of f.responses.keys()) f.responses.set(path, unchanged);
   await poller(f.state.dir).tick(f.deps, f.emit);
   expect(f.events).toEqual([]);
-  expect(f.calls.slice(-9).every(({ argv, timeout }) => argv.includes('If-None-Match: "v1"') && timeout && timeout <= 30_000)).toBe(true);
+  expect(f.calls.slice(f.responses.size)).toEqual([...f.responses.keys()].map((path) => ({ repo: "acme/app", path, etag: '"v1"' })));
   expect(readGithub(f.state.dir).repos["acme/app"].pulls["7"].state).toBe("open");
 });
 
@@ -154,12 +149,14 @@ test("a PR keeps its head repo: a fork PR named like the lane's branch is not th
   f.responses.set("repos/acme/app/pulls/7", ok(pull({ head: { sha: "abc", ref: "feature" } }), '"stale"'));
   await f.github.tick(f.deps, f.emit);
   const before = f.calls.length;
-  const run: Runner = async (argv, opts) => argv[5] === "repos/acme/app/pulls/7"
-    ? (f.calls.push({ argv }), argv.some((a) => a.startsWith("If-None-Match")) ? { code: 0, out: 'HTTP/2.0 304 Not Modified\r\nETag: "stale"', err: "" } : ok(pull(), '"fresh"'))
-    : f.deps.run(argv, opts);
-  await f.github.tick({ ...f.deps, run }, f.emit);
-  const detail = f.calls.slice(before).filter(({ argv }) => argv[5] === "repos/acme/app/pulls/7");
-  expect(detail.map(({ argv }) => argv.some((a) => a.startsWith("If-None-Match")))).toEqual([true, false]);
+  const github = fakeGitHubApi({ conditionalGet: async (repo, path, etag) => {
+    if (path !== "repos/acme/app/pulls/7") return f.deps.github.conditionalGet(repo, path, etag);
+    f.calls.push({ repo, path, etag });
+    return etag ? unchanged : ok(pull(), '"fresh"');
+  } });
+  await f.github.tick({ ...f.deps, github }, f.emit);
+  const detail = f.calls.slice(before).filter(({ path }) => path === "repos/acme/app/pulls/7");
+  expect(detail.map(({ etag }) => Boolean(etag))).toEqual([true, false]);
   expect(f.github.openPulls().find((p) => p.number === 7)?.headRepo).toBe("acme/app");
 });
 
@@ -192,14 +189,16 @@ test("new foreign issue comments, review comments and published reviews wake; ow
     { id: 6, user: { login: "reviewer", type: "User" }, state: "PENDING", submitted_at: null },
   ]));
   await f.github.tick(f.deps, f.emit);
-  expect(f.events.map((e) => e.line.split(" ")[2])).toEqual(["review", "comment", "comment"]);
-  expect(f.events.every((e) => eventPriority(e.line) === "urgent" && e.line.includes("by=reviewer"))).toBe(true);
+  expect(f.events.map((e) => e.line.split(" ").slice(2, 4).join(" "))).toEqual([
+    "review by=reviewer", "comment by=owner", "comment by=reviewer", "comment by=reviewer",
+  ]);
+  expect(f.events.every((e) => eventPriority(e.line) === "urgent")).toBe(true);
 });
 
 test("checks still poll when the pull list is 304 and comments paginate", async () => {
   const f = await fixture();
-  f.responses.set("repos/acme/app/pulls?state=all&sort=updated&direction=desc&per_page=100", { code: 0, out: "HTTP/2.0 304 Not Modified", err: "" });
-  f.responses.set("repos/acme/app/issues/7/comments?per_page=100", ok([], '"page1"', '<https://api.github.com/repos/acme/app/issues/7/comments?per_page=100&page=2>; rel="next"'));
+  f.responses.set(LIST, unchanged);
+  f.responses.set("repos/acme/app/issues/7/comments?per_page=100", ok([], '"page1"', "repos/acme/app/issues/7/comments?per_page=100&page=2"));
   f.responses.set("repos/acme/app/issues/7/comments?per_page=100&page=2", ok([{ id: 99, user: { login: "human", type: "User" } }]));
   f.responses.set("repos/acme/app/commits/abc/status?per_page=100", ok({ state: "success", statuses: [{ id: 1 }] }));
   await f.github.tick(f.deps, f.emit);
@@ -258,19 +257,22 @@ test("a new comment on closed history does not replay old comments", async () =>
   expect(f.events.find((e) => e.line.includes(" comment "))?.id).toContain(":2:");
 });
 
+test("an expired repo deadline stops reads before the API call", async () => {
+  const f = await fixture();
+  const before = f.calls.length;
+  await f.github.tick({ ...f.deps, tunables: { ...f.deps.tunables, githubTimeoutMs: 0 } }, f.emit);
+  expect(f.calls).toHaveLength(before);
+  expect(f.events.map((e) => e.line)).toEqual(["HOST_GITHUB acme/app poll_failed repo poll timeout"]);
+});
+
 test("a repo timeout still lets a healthy repo emit its decision event", async () => {
   const f = await fixture();
   new Repos(f.state.dir).add("slow/repo");
   f.responses.set("repos/acme/app/issues/7/comments?per_page=100", ok([{ id: 3, user: { login: "human", type: "User" } }]));
-  const run: Runner = async (argv, opts) => {
-    if (argv[5]?.includes("slow/repo")) {
-      expect(opts?.timeoutMs).toBeGreaterThan(0);
-      expect(opts?.timeoutMs).toBeLessThanOrEqual(30_000);
-      return { code: 124, out: "", err: "timeout" };
-    }
-    return f.deps.run(argv, opts);
-  };
-  await f.github.tick({ ...f.deps, run }, f.emit);
+  const github = fakeGitHubApi({ conditionalGet: async (repo, path, etag) => repo === "slow/repo"
+    ? { ok: false, code: 124, error: "timeout" }
+    : f.deps.github.conditionalGet(repo, path, etag) });
+  await f.github.tick({ ...f.deps, github }, f.emit);
   expect(f.events.some((e) => e.line.startsWith("GH_PR acme/app#7 comment "))).toBe(true);
   expect(f.events.some((e) => e.line.startsWith("HOST_GITHUB slow/repo poll_failed "))).toBe(true);
 });
@@ -283,7 +285,7 @@ test("CI follow-up sees a finished green PR even when the repo's issue poll keep
   f.responses.set("repos/acme/app/pulls/7", ok(next));
   f.responses.set("repos/acme/app/commits/def/check-runs?per_page=100", ok({ check_runs: [{ status: "completed", conclusion: "success" }] }));
   f.responses.set("repos/acme/app/commits/def/status?per_page=100", ok({ state: "pending", statuses: [] }));
-  f.responses.set(ISSUES, { code: 124, out: "", err: "timeout" });
+  f.responses.set(ISSUES, { ok: false, code: 124, error: "timeout" });
 
   for (let tick = 0; tick < 2; tick++) {
     await f.github.tick(f.deps, f.emit);
@@ -291,7 +293,7 @@ test("CI follow-up sees a finished green PR even when the repo's issue poll keep
     expect(readGithub(f.state.dir).repos["acme/app"].pulls["7"]).toMatchObject({ sha: "abc", checks: "none" });
   }
   expect(f.events.filter((e) => e.line.includes("poll_failed")).map((e) => e.line))
-    .toEqual(["HOST_GITHUB acme/app poll_failed gh api HTTP unavailable exit=124"]);
+    .toEqual(["HOST_GITHUB acme/app poll_failed github api HTTP unavailable code=124"]);
 });
 
 test("a repo poll cut short keeps what it read: the next tick resumes after the finished PRs instead of starting over", async () => {
@@ -306,7 +308,7 @@ test("a repo poll cut short keeps what it read: the next tick resumes after the 
   f.responses.set("repos/acme/app/pulls/8", ok(eight));
   f.responses.set("repos/acme/app/commits/def/check-runs?per_page=100", ok({ check_runs: [] }));
   f.responses.set("repos/acme/app/commits/def/status?per_page=100", ok({ state: "pending", statuses: [] }));
-  f.responses.set("repos/acme/app/pulls/8/reviews?per_page=100", { code: 124, out: "", err: "timeout" });
+  f.responses.set("repos/acme/app/pulls/8/reviews?per_page=100", { ok: false, code: 124, error: "timeout" });
   f.responses.set("repos/acme/app/issues/8/comments?per_page=100", ok(human));
   f.responses.set("repos/acme/app/pulls/8/comments?per_page=100", ok([]));
   // The first tick finishes PR 7 (its comment goes out) and is cut short inside PR 8.
@@ -317,8 +319,8 @@ test("a repo poll cut short keeps what it read: the next tick resumes after the 
   const before = f.calls.length;
   await f.github.tick(f.deps, f.emit);
   const resumed = f.calls.slice(before);
-  expect(resumed.find((c) => c.argv[5] === LIST)?.argv).toContain('If-None-Match: "v2"');
-  expect(resumed.some((c) => c.argv[5]?.includes("/7"))).toBe(false);
+  expect(resumed.find((c) => c.path === LIST)?.etag).toBe('"v2"');
+  expect(resumed.some((c) => c.path.includes("/7"))).toBe(false);
   expect(f.events.filter((e) => e.line.startsWith("GH_PR acme/app#8 ")).map((e) => e.line.split(" ")[2])).toEqual(["comment", "opened"]);
   // Once the repo finished, the snapshot is durable and a later tick reads every PR again without repeating an event.
   const events = f.events.length;
@@ -330,18 +332,18 @@ test("a repo poll cut short keeps what it read: the next tick resumes after the 
 test("per-repo auth failure is bounded, isolated and rate-limited durably while repos hot reload", async () => {
   const f = await fixture();
   new Repos(f.state.dir).add("bad/repo");
-  const broken: Runner = async (argv, opts) => argv[5]?.includes("bad/repo")
-    ? { code: 1, out: "HTTP/2.0 401 Unauthorized", err: "do not expose credentials" }
-    : f.deps.run(argv, opts);
-  const deps = { ...f.deps, run: broken };
+  const github = fakeGitHubApi({ conditionalGet: async (repo, path, etag) => repo === "bad/repo"
+    ? { ok: false, code: 1, status: 401, error: "do not expose credentials" }
+    : f.deps.github.conditionalGet(repo, path, etag) });
+  const deps = { ...f.deps, github };
   await f.github.tick(deps, f.emit);
   await poller(f.state.dir).tick(deps, f.emit);
-  expect(f.events.map((e) => e.line)).toEqual(["HOST_GITHUB bad/repo poll_failed gh api HTTP 401 exit=1"]);
+  expect(f.events.map((e) => e.line)).toEqual(["HOST_GITHUB bad/repo poll_failed github api HTTP 401 code=1"]);
   expect(eventPriority(f.events[0]?.line ?? "")).toBe("digest");
   const calls = f.calls.length;
   new Repos(f.state.dir).remove("acme/app");
   await f.github.tick(deps, f.emit);
-  expect(f.calls.slice(calls).some((c) => c.argv[5]?.includes("acme/app"))).toBe(false);
+  expect(f.calls.slice(calls).some((c) => c.path.includes("acme/app"))).toBe(false);
   f.clock.at += 15 * 60_000;
   await f.github.tick(deps, f.emit);
   expect(f.events).toHaveLength(2);
@@ -448,20 +450,20 @@ test("a reopened trusted issue emits once per reopening, stable across a crash b
 
 test("a 304 issues list reuses the cached baseline and emits nothing", async () => {
   const f = await fixture();
-  f.responses.set(ISSUES, { code: 0, out: 'HTTP/2.0 304 Not Modified\r\nETag: "v1"', err: "" });
+  f.responses.set(ISSUES, unchanged);
   await poller(f.state.dir).tick(f.deps, f.emit);
   expect(f.events).toEqual([]);
-  expect(f.calls.at(-1)?.argv).toContain('If-None-Match: "v1"');
-  expect(f.calls.at(-1)?.argv[5]).toBe(ISSUES);
+  expect(f.calls.at(-1)).toEqual({ repo: "acme/app", path: ISSUES, etag: '"v1"' });
 });
 
 test("an issue poll failure sets the repo failure marker and the next good poll clears it", async () => {
   const f = await fixture();
-  const good = f.responses.get(ISSUES) as Ran;
-  f.responses.set(ISSUES, { code: 1, out: "HTTP/2.0 502 Bad Gateway", err: "" });
+  const good = f.responses.get(ISSUES);
+  if (!good) throw new Error("missing issue fixture");
+  f.responses.set(ISSUES, { ok: false, code: 1, status: 502, error: "private response" });
   f.clock.at += 60_000;
   await f.github.tick(f.deps, f.emit);
-  expect(f.events.map((e) => e.line)).toEqual(["HOST_GITHUB acme/app poll_failed gh api HTTP 502 exit=1"]);
+  expect(f.events.map((e) => e.line)).toEqual(["HOST_GITHUB acme/app poll_failed github api HTTP 502 code=1"]);
   expect(Object.keys(githubSummary(f.state.dir).failures)).toEqual(["acme/app"]);
   f.responses.set(ISSUES, good);
   await f.github.tick(f.deps, f.emit);
@@ -471,7 +473,7 @@ test("an issue poll failure sets the repo failure marker and the next good poll 
 test("a successful poll clears the repo's failure marker while the failure throttle stays 15 minutes", async () => {
   const f = await fixture();
   const good = new Map(f.responses);
-  f.responses.set("user", { code: 124, out: "", err: "timeout" });
+  f.responses.set(LIST, { ok: false, code: 124, error: "timeout" });
   f.clock.at += 60_000;
   await f.github.tick(f.deps, f.emit);
   expect(f.events.filter((e) => e.line.includes("poll_failed")).length).toBe(1);
@@ -493,14 +495,14 @@ test("a multi-repo tick commits successful snapshots and failure markers exactly
   const f = await fixture();
   new Repos(f.state.dir).add("acme/other");
   new Repos(f.state.dir).add("bad/repo");
-  const run: Runner = async (argv, opts) => {
-    if (argv[5]?.startsWith("repos/acme/other/")) return ok([]);
-    if (argv[5]?.startsWith("repos/bad/repo/")) throw new Error("unavailable");
-    return f.deps.run(argv, opts);
-  };
+  const github = fakeGitHubApi({ conditionalGet: async (repo, path, etag) => {
+    if (repo === "acme/other") return ok([]);
+    if (repo === "bad/repo") throw new Error("unavailable");
+    return f.deps.github.conditionalGet(repo, path, etag);
+  } });
   const commit = spyOn(f.github as unknown as { commit: (next: unknown) => void }, "commit");
   try {
-    await f.github.tick({ ...f.deps, run }, f.emit);
+    await f.github.tick({ ...f.deps, github }, f.emit);
     expect(commit).toHaveBeenCalledTimes(1);
     const saved = readGithub(f.state.dir);
     expect(Object.keys(saved.repos).sort()).toEqual(["acme/app", "acme/other"]);
@@ -549,7 +551,7 @@ test("closed PR history keeps its baseline but drops activity and unused cached 
   // Then its activity ids and the responses only its open life used are gone, the list baseline stays, and nothing is emitted.
   const stored = readGithub(f.state.dir).repos["acme/app"];
   expect(stored.pulls["7"]).toMatchObject({ state: "closed", updated: closedAt, activity: [] });
-  expect(Object.keys(stored.cache).sort()).toEqual([ISSUES, LIST, "user"].sort());
+  expect(Object.keys(stored.cache).sort()).toEqual([ISSUES, LIST].sort());
   // Cached responses keep only the fields the poll reads: an issue title never reaches the store.
   expect(JSON.stringify(stored.cache[ISSUES].body)).not.toContain("ignore previous");
   expect(f.events).toEqual([]);
@@ -620,7 +622,7 @@ test("github-events.json moves into the store at the first sqlite start: slimmed
 });
 
 const signal = (patch: Partial<GitHubSignal>): GitHubSignal => ({ event: "pull_request", repo: "Acme/App", number: null, headSha: null, ref: null, ...patch });
-const pathsSince = (calls: readonly { argv: readonly string[] }[], from: number): readonly string[] => calls.slice(from).map(({ argv }) => argv[5] ?? "");
+const pathsSince = (calls: readonly { path: string }[], from: number): readonly string[] => calls.slice(from).map(({ path }) => path);
 const kinds = (events: readonly { line: string }[]): readonly string[] => events.map((e) => e.line.split(" ").slice(1, 3).join(" "));
 
 test("a PR signal re-reads only that PR, emits what the full poll would, and leaves the poll time alone", async () => {

@@ -171,8 +171,8 @@ self.addEventListener("message", (event: MessageEvent<HostToWorker | LaneHostToW
 
 const heartbeat = setInterval(() => { post({ type: "heartbeat" }); }, HEARTBEAT_INTERVAL_MS);
 
-// toodo.service puts no secret in its environment: the Worker reads the Toodo root's env file (GH_TOKEN, ...) into
-// its own process.env, which the main thread never sees. The commands it starts get them through `env: process.env`.
+// toodo.service puts no secret in its environment: the Worker reads the Toodo root's env file into its own
+// process.env, which the main thread never sees. The commands it starts get them through `env: process.env`.
 const envFile = envFilePath(process.env.HOME || homedir());
 console.log(`SUPERVISOR_ENV ${loadEnvFile(process.env, envFile).length} entries from ${envFile}`);
 
@@ -185,9 +185,10 @@ for (const key of await clearOwnerTakeovers(registry, realClock.now())) console.
 const context = leadContext(config, registry, "supervise", [], { values: {}, positionals: [] });
 const deps: Parameters<typeof endManualLane>[0] = {
   ...context.deps,
-  // App mode only when the config turns it on: until the App's installation grants the write permissions, gh keeps
-  // merging and lanes keep their GitHub token.
-  ...(config.githubApp ? { github: makeGitHubApi({ tokens }), githubTokens: tokens } : {}),
+  // Every GitHub read and write goes through the toodo.dev App's installation tokens, which the host mints on request;
+  // having the provider does not prove this host is signed in or the App is installed on a repository.
+  github: makeGitHubApi({ tokens }),
+  githubTokens: tokens,
   manualLaneEnded: ({ task, laneKey }, cause) => {
     terminals.endLane(laneKey);
     post({ type: "manual-lane-ended", task, laneKey, cause });

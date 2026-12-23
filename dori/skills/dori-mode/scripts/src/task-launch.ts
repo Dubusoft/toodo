@@ -67,7 +67,7 @@ export const taskLaunch = async (deps: TaskLaunchDeps, request: TaskLaunchReques
   const { task, tasks, guidelines, workspaceRepository } = read;
   const repo = taskRepo(workspaceRepository);
   // Unreadable facts keep the configured merge base, as the autopilot executor does.
-  const repoFacts = repo ? await readRepoFacts(deps.run, repo, deps.config.autopilot.mergeBase, deps.github).catch(() => undefined) : undefined;
+  const repoFacts = repo ? await readRepoFacts(repo, deps.config.autopilot.mergeBase, deps.github).catch(() => undefined) : undefined;
   const reportFile = laneReportFile(deps.config.stateDir, key);
   const planned = taskContract({
     task, tasks: new Map(tasks.map((t) => [t.id, t])), guidelines, config: deps.config.autopilot, workspaceRepository, reportFile,

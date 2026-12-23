@@ -60,7 +60,8 @@ export type FlowDeps = {
   readonly signalIo?: SignalIo;
   /**
    * GitHub's REST API with the toodo.dev App's installation tokens (github-api.ts), which the supervisor Worker builds
-   * on the host's token broker. Absent (no host, `dori watch`), the call sites that moved to it keep using gh.
+   * on the host's token broker. Absent (no host, `dori watch`), nothing reads or writes GitHub: the call sites report
+   * GitHub as unavailable.
    */
   readonly github?: GitHubApi;
   /** The installation token provider behind `github`, for a lane's `dori git-credential` push token (lane-pr.ts). */

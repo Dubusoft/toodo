@@ -1,15 +1,13 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 
 import type { Ran } from "../src/run.ts";
 import { realClock } from "../src/run.ts";
 import { RunnerClient } from "../src/runner/client.ts";
 import { RunnerHub } from "../src/runner/hub.ts";
-import { GITHUB_APP_ENV } from "../src/runner/lane-secret-exec.ts";
 import { RunnerLanes } from "../src/runner/lanes.ts";
 import { Outbox } from "../src/runner/outbox.ts";
-import { recordGitHubApp } from "../src/runner/remote-secrets.ts";
 import { acceptRunners } from "../src/runner/serve.ts";
 import { RunnerState } from "../src/runner/state.ts";
 import { connectUnix, listenUnix } from "../src/runner/unix-transport.ts";
@@ -22,46 +20,43 @@ const START = { cmdId: "c1", key: "lane-a", briefText: "# brief\n", done: "x", t
 
 let tmp: ReturnType<typeof withState>;
 const cleanups: (() => void)[] = [];
-const appBefore = process.env[GITHUB_APP_ENV];
-beforeEach(() => { tmp = withState("/tmp"); delete process.env[GITHUB_APP_ENV]; });
+beforeEach(() => { tmp = withState("/tmp"); });
 afterEach(() => {
   for (const done of cleanups.splice(0).reverse()) done();
   tmp.done();
-  if (appBefore === undefined) delete process.env[GITHUB_APP_ENV];
-  else process.env[GITHUB_APP_ENV] = appBefore;
 });
 
 /**
  * A supervisor on a unix control socket. `serveGitHub` false predates the github.op frames (its hello.ok says neither
- * `githubOps` nor `githubApp`); `githubApp` is a supervisor with GitHub App access.
+ * `githubOps` nor `githubApp`); true says both.
  */
-const supervisor = (name: string, serveGitHub: boolean, githubApp: boolean): string => {
+const supervisor = (name: string, serveGitHub: boolean): string => {
   const dir = join(tmp.dir, name);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const hub = new RunnerHub({ stateDir: dir, now: realClock.now, monotonic: () => performance.now(), epoch: 2, commit: () => true });
   const listener = listenUnix(join(dir, "control"));
-  const stop = acceptRunners(hub, listener, { log: () => {}, ...(serveGitHub ? { onGitHubOp: () => {} } : {}), githubApp });
+  const stop = acceptRunners(hub, listener, { log: () => {}, ...(serveGitHub ? { onGitHubOp: () => {} } : {}) });
   cleanups.push(() => { stop(); listener.close(); hub.close(); });
   return join(dir, "control");
 };
 
-/** A freshly started runner (new state and outbox, as after a restart) that records App mode in `env`, connected once. */
-const restartedRunner = async (control: string, env: Record<string, string | undefined>): Promise<void> => {
+/** A freshly started runner (new state and outbox, as after a restart), connected once. */
+const restartedRunner = async (control: string): Promise<void> => {
   const runnerDir = join(tmp.dir, `runner-${crypto.randomUUID()}`);
   mkdirSync(runnerDir, { recursive: true, mode: 0o700 });
   const state = new RunnerState(runnerDir, { now: realClock.now });
   state.boot();
   const outbox = new Outbox(runnerDir, { now: realClock.now });
   const client = new RunnerClient({ label: LABEL, hostId: "host-1" }, {
-    connect: connectUnix(control), outbox, state, clock: realClock, log: () => {}, onGitHubApp: recordGitHubApp(env),
+    connect: connectUnix(control), outbox, state, clock: realClock, log: () => {},
   });
   expect(await client.connectOnce()).toMatchObject({ ok: true });
   cleanups.push(() => { client.rehello(); outbox.close(); state.close(); });
 };
 
-/** The launch line of the first lane a RunnerLanes over a scripted hc starts now. */
+/** The launch line of the first lane a fresh RunnerLanes over a scripted hc starts, `<runnerDir>` for its dir. */
 const firstLaunchLine = async (): Promise<string> => {
-  const runnerDir = join(tmp.dir, "lanes", "runner");
+  const runnerDir = join(realpathSync(tmp.dir), `lanes-${crypto.randomUUID()}`, "runner");
   mkdirSync(runnerDir, { recursive: true, mode: 0o700 });
   const calls: string[][] = [];
   const world = newHcWorld();
@@ -78,30 +73,45 @@ const firstLaunchLine = async (): Promise<string> => {
     },
   });
   await lanes.start(START);
-  return sentTo(calls).find((text) => text.includes(" DORI_LANE_KEY=lane-a ")) ?? "";
+  return (sentTo(calls).find((text) => text.includes(" DORI_LANE_KEY=lane-a ")) ?? "").replaceAll(runnerDir, "<runnerDir>");
 };
 
-test("after a restart, an App-mode supervisor's hello.ok alone gives the first lane App-mode launch lines", async () => {
-  const control = supervisor("app", true, true);
-  expect(process.env[GITHUB_APP_ENV]).toBeUndefined();
-  await restartedRunner(control, process.env);
-  // No secret grant has happened: the handshake alone recorded App mode.
-  expect(process.env[GITHUB_APP_ENV]).toBe("1");
-  const line = await firstLaunchLine();
-  expect(line).toContain(" DORI_GITHUB_APP=1 GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=credential.https://github.com.helper GIT_CONFIG_VALUE_0='' "
+/** What every lane launch line holds, whatever the supervisor said or the runner inherited. */
+const expectWithoutGitHubTokens = (line: string): void => {
+  expect(line).toContain(" GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=credential.https://github.com.helper GIT_CONFIG_VALUE_0='' "
     + "GIT_CONFIG_KEY_1=credential.https://github.com.helper GIT_CONFIG_VALUE_1='!dori git-credential' "
     + "GIT_CONFIG_KEY_2=credential.https://github.com.useHttpPath GIT_CONFIG_VALUE_2=true;");
   expect(line).toStartWith("unset ");
-  expect(line.slice(0, line.indexOf(";"))).toContain(" GH_TOKEN GITHUB_TOKEN ");
+  expect(line.slice(0, line.indexOf(";"))).toContain(" GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN");
   expect(line).not.toMatch(/\b(GH_TOKEN|GITHUB_TOKEN)=/);
+  expect(line).not.toContain("DORI_GITHUB_APP");
+};
+
+test("before any hello or grant, the first lane already gets the credential helper and no GitHub token", async () => {
+  expectWithoutGitHubTokens(await firstLaunchLine());
 });
 
-test("a current supervisor without App access clears a stale App mode; an older supervisor leaves it as it was", async () => {
-  const stale: Record<string, string | undefined> = { [GITHUB_APP_ENV]: "1" };
-  await restartedRunner(supervisor("older", false, false), stale);
-  expect(stale).toEqual({ [GITHUB_APP_ENV]: "1" });
-  await restartedRunner(supervisor("plain", true, false), stale);
-  expect(stale).toEqual({});
-  await restartedRunner(supervisor("app-again", true, true), stale);
-  expect(stale).toEqual({ [GITHUB_APP_ENV]: "1" });
+test("neither an older supervisor's hello.ok nor a current one's changes how the next lane gets GitHub credentials", async () => {
+  await restartedRunner(supervisor("older", false));
+  const afterOlder = await firstLaunchLine();
+  expectWithoutGitHubTokens(afterOlder);
+  await restartedRunner(supervisor("current", true));
+  expect(await firstLaunchLine()).toBe(afterOlder);
+});
+
+test("an inherited DORI_GITHUB_APP of any value is no switch: the launch line stays the same", async () => {
+  const before = process.env.DORI_GITHUB_APP;
+  const lines: string[] = [];
+  try {
+    for (const value of [undefined, "0", "1"]) {
+      if (value === undefined) delete process.env.DORI_GITHUB_APP;
+      else process.env.DORI_GITHUB_APP = value;
+      lines.push(await firstLaunchLine());
+    }
+  } finally {
+    if (before === undefined) delete process.env.DORI_GITHUB_APP;
+    else process.env.DORI_GITHUB_APP = before;
+  }
+  expectWithoutGitHubTokens(lines[0] ?? "");
+  expect(new Set(lines).size).toBe(1);
 });

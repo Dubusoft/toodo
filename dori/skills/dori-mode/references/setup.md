@@ -58,7 +58,7 @@ The config is written atomically (mode 600). `references/scripts.md` explains ev
 | Key | Label |
 |---|---|
 | `stateDir`, `leadCwd`, `worktreeRoot` | [optional], never asked (fixed: `--set` only) |
-| `defaultModel`, `agentCommand`, `leadModel`, `leadThinking`, `leadArgs`, `githubIssueAuthors`, `ownerLanguage`, `displayTimeZone`, `laneRules`, `laneSandbox`, `guardMachines`, `runners`, `placement`, `hooks`, `ciMergeBase`, `githubApp`, `ignorePanes`, `autoReport`, `ownerBannedTerms` | [optional] |
+| `defaultModel`, `agentCommand`, `leadModel`, `leadThinking`, `leadArgs`, `githubIssueAuthors`, `ownerLanguage`, `displayTimeZone`, `laneRules`, `laneSandbox`, `guardMachines`, `runners`, `placement`, `hooks`, `ciMergeBase`, `ignorePanes`, `autoReport`, `ownerBannedTerms` | [optional] |
 
 `runner-config.json` keys:
 

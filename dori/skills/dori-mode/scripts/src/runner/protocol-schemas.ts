@@ -359,9 +359,9 @@ const QUERY_SCHEMAS = {
 export const SUPERVISOR_CONTROL_SCHEMAS = {
   /**
    * `eventAck` tells the runner where to resume its outbox replay. `githubOps` and `githubApp` go only to a runner
-   * announcing GITHUB_OP_FEATURE (an older runner never sees them): `githubApp` says the supervisor has GitHub App
-   * access (App mode), so a remote runner knows it from the handshake on, before any `secret.value` says so. A
-   * `hello.ok` with `githubOps` but no `githubApp` is a supervisor without App access.
+   * announcing GITHUB_OP_FEATURE (an older runner never sees them), always together: `githubOps` says the supervisor
+   * serves `github.op`; `githubApp` is kept for runners from before the GitHub App became the only integration, which
+   * read it to withhold GitHub tokens from their lanes. A current runner ignores `githubApp` and always withholds them.
    */
   "hello.ok": {
     proto: req("int"), epoch: req("int"), eventAck: req("int"), trackAsking: opt("bool"), trackActivity: opt("bool"),

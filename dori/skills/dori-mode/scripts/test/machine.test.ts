@@ -1,3 +1,4 @@
+import { readLane } from "../src/flow-io.ts";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { join } from "node:path";
 
@@ -72,6 +73,11 @@ const shellPane = (cwd?: string) => {
 
 const opsOf = (op: OpsEntry["op"]) => world.ops.filter((e) => e.op === op);
 const startInput = () => opsOf("start")[0]?.args as Record<string, unknown> | undefined;
+const expectLeadProbeThenRemote = () => {
+  expect(routed[0]).toBe("local");
+  expect(opsOf("inspect")[0]?.args).toEqual({ lane: { key: "remote-lane", cwd: "/repo" }, want: {} });
+  expect(routed.slice(1)).toEqual(Array(routed.length - 1).fill(MACHINE));
+};
 const expectRemote = () => {
   expect(routed.length).toBeGreaterThan(0);
   for (const label of routed) expect(label).toBe(MACHINE);
@@ -94,7 +100,7 @@ test("a remote launch starts the lane through the machine's runner and persists 
   // A remote directory is never checked as a local checkout.
   expect(opsOf("inspect")).toEqual([]);
   // Only the footer's GitHub reads of the Done repo run on the lead; nothing local.
-  expect(world.calls.filter((argv) => argv[0] !== "gh")).toEqual([]);
+  expect(world.calls).toEqual([]);
 });
 
 test("a plain remote launch without --cwd names no directory (the runner's defaultCwd), never the lead's leadCwd", async () => {
@@ -154,9 +160,13 @@ test("close runs a remote lane's command signals in the local leadCwd, also for 
     const d = deps();
     await d.registry.write(entry);
     const result = await closeLane(d, { ...entry, done: 'command ["gh","pr","list"] stdout~"MERGED"' }, "verified");
-    expect(result.closed).toBe(true);
+    expect(result.closed).toBe(false);
+    expect(result.lines[0]).toContain("gh commands are unsupported");
+    expect(world.calls.some(([cmd]) => cmd === "gh")).toBe(false);
+    const allowed = await closeLane(d, { ...entry, done: 'command ["notify"]' }, "verified");
+    expect(allowed.closed).toBe(true);
     const asked = opsOf("inspect").map((e) => (e.args as { want: Record<string, unknown> }).want).filter((want) => want.done !== undefined);
-    expect(asked).toEqual([{ done: 'command ["gh","pr","list"] stdout~"MERGED"', doneCwd: d.config.leadCwd }]);
+    expect(asked).toEqual([{ done: 'command ["notify"]', doneCwd: d.config.leadCwd }]);
   }
 });
 
@@ -327,7 +337,7 @@ test("remote worktree checks and cleanup skip explicitly and never ask for git",
   expect(opsOf("git")).toEqual([]);
   expect(opsOf("inspect").some((e) => (e.args as { want: { git?: boolean } }).want.git)).toBe(false);
   expect(world.calls.some((argv) => argv[0] === "git")).toBe(false);
-  expectRemote();
+  expectLeadProbeThenRemote();
 });
 
 test("a closed remote lane's worktrees under its runner's root are queued at the close and removed once clean and pushed", async () => {
@@ -353,7 +363,7 @@ test("a closed remote lane's worktrees under its runner's root are queued at the
   // The queue is marked done: the next pass reads nothing back and removes nothing.
   expect(await closedWorktreeSweep(d, (await d.registry.read("remote-lane")) as Lane)).toEqual([]);
   expect(opsOf("git")).toHaveLength(1);
-  expectRemote();
+  expectLeadProbeThenRemote();
 });
 
 test("a remote close whose cwd is no checkout queues <root>/<repo name>-<key> of each checkout its runner reported that exists there", async () => {
@@ -370,7 +380,7 @@ test("a remote close whose cwd is no checkout queues <root>/<repo name>-<key> of
   const closed = (await d.registry.read("remote-lane")) as Lane;
   expect(closed.receipt).toMatchObject({ queue: { worktrees: [{ path: "/repo/.wt/app-remote-lane", root: "/repo/.wt/app-remote-lane" }], branches: [] } });
   expect(opsOf("exists").map((e) => e.args)).toContainEqual({ machine: MACHINE, paths: ["/repo/.wt/app-remote-lane", "/repo/.wt/gone-remote-lane"] });
-  expectRemote();
+  expectLeadProbeThenRemote();
 });
 
 test("a closed remote lane's own directory is its remoteCwd: swept under its runner's root, from inside itself, once clean and pushed", async () => {
@@ -397,7 +407,7 @@ test("watch settles a remote claim using remote close and records skipped worktr
   expect((await watchTick(d))[0]).toStartWith("LANE_CLOSED");
   expect((await d.registry.read("remote-lane"))?.receipt).toMatchObject({ worktreeCheck: { status: "skipped" } });
   expect(opsOf("close")).toHaveLength(1);
-  expectRemote();
+  expectLeadProbeThenRemote();
 });
 
 test("no remote lane is read from its screen for a report, whatever footer it was launched with", async () => {
@@ -454,4 +464,28 @@ test("sync's session update re-reads the lane, so an objection written while syn
   expect(after?.session).toBe("remote-session");
   expect(after?.objection).toEqual(objection);
   expect(after?.status).toBe("not-done");
+});
+
+test("mixed remote Done preserves duplicate checks and quoted separators without sending GitHub commands", async () => {
+  const d = deps();
+  const cmd = 'command ["notify","a;b"]';
+  const legacy = `command ${JSON.stringify(["C:\\tools\\GH.EXE", "pr", "list"])}`;
+  const parts = [cmd, "closed acme/app#3", cmd, legacy, 'pr acme/app "a;b"', "closed acme/app#3"];
+  const read = await readLane(d, lane({ done: parts.join("; ") }), { done: true });
+  expect(read.checks?.map((c) => c.signal)).toEqual(parts);
+  expect(read.checks?.map((c) => c.ok)).toEqual([true, true, true, false, false, true]);
+  expect(read.checks?.[3]?.error).toContain("unsupported");
+  expect(world.calls).toEqual([["notify", "a;b"], ["notify", "a;b"]]);
+  expect(opsOf("inspect")[0]?.args).toMatchObject({ want: { done: `${cmd}; ${cmd}`, doneCwd: d.config.leadCwd } });
+});
+
+test("an absent, short or mismatched runner answer cannot pass mixed Done", async () => {
+  const cmd = 'command ["notify"]';
+  const ok = { signal: cmd, ok: true, detail: "ok" };
+  for (const checks of [undefined, [ok], [ok, { ...ok, signal: "wrong" }]]) {
+    world.inspection = { done: checks && { cwd: "/repo", fallback: false, checks } };
+    const read = await readLane(deps(), lane({ done: `${cmd}; closed acme/app#3; ${cmd}` }), { done: true });
+    expect(read.checks?.[1]?.ok).toBe(true);
+    expect(read.checks?.[2]?.error).toContain("runner check");
+  }
 });

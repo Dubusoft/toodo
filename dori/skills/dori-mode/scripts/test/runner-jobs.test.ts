@@ -84,3 +84,13 @@ test("capBytes cuts on a character boundary", () => {
   expect(capBytes("a€b", 4)).toBe("a€");
   expect(capBytes("abc", 10)).toBe("abc");
 });
+
+test("a GitHub wait dispatched by an older supervisor fails without publishing WAIT_DONE", async () => {
+  published.length = 0;
+  const seen = {};
+  const out = await waitCheckEffect({ run: fake({ code: 0, out: "", err: "" }, seen), publish })(waitCmd("merged acme/app#1"));
+  expect(out.result.met).toBe(false);
+  expect(out.result.error).toContain("GitHub App unavailable");
+  expect(published).toEqual([]);
+  expect(seen).toEqual({});
+});

@@ -8,7 +8,7 @@ import { GitHubSchedule, GitHubSignals, QUEUE_LIVE_MS } from "../src/github-sign
 import { mergePauseMain } from "../src/merge-pause.ts";
 import { Repos } from "../src/repos.ts";
 import { ReviewGate } from "../src/review-gate.ts";
-import type { Runner } from "../src/run.ts";
+import { fakeGitHubApi } from "./fake-github.ts";
 import { Waits } from "../src/waits.ts";
 
 const cleanups: (() => void)[] = [];
@@ -36,25 +36,27 @@ const fixture = (secondBase = "main") => {
     number, state: "open", head: { ref: `feat-${number}`, sha: `${number}`.repeat(40), repo: { full_name: "acme/app" } },
     base: { ref: number === 7 ? "dev" : secondBase }, updated_at: "2026-01-01T00:00:00Z",
   });
-  const run: Runner = async (argv, opts) => {
-    if (argv[0] !== "gh") return base.run(argv, opts);
-    if (argv[1] === "pr") {
-      calls.push(`view ${argv[3]}`);
-      return { code: 0, err: "", out: JSON.stringify({
-        state: "OPEN", baseRefName: "dev", headRefOid: "7".repeat(40), isCrossRepository: false, isDraft: true,
-      }) };
-    }
-    const path = (argv[5] ?? "").split("?")[0] ?? "";
-    calls.push(path);
-    const body = path === "user" ? { login: "owner" }
-      : path === "repos/acme/app/pulls" ? [pull(7), pull(8)]
-      : path.endsWith("/pulls/7") ? { ...pull(7), mergeable: mergeability.length ? mergeability.shift() : true }
-      : path.endsWith("/pulls/8") ? { ...pull(8), mergeable: true }
-      : path.endsWith("/check-runs") ? { check_runs: [{ status: "completed", conclusion: "success" }] }
-      : path.endsWith("/status") ? { statuses: [] } : [];
-    return { code: 0, err: "", out: `HTTP/2.0 200 OK\r\n\r\n${JSON.stringify(body)}` };
-  };
-  const deps = { ...base, run, clock: { now: clock.now, sleep: async (ms: number) => { pauses.push(ms); } } };
+  const api = fakeGitHubApi({
+    pull: async (repo, number) => {
+      calls.push(`view ${number}`);
+      return { ok: true, value: {
+        number, url: `https://github.com/${repo}/pull/${number}`, title: "Draft", body: "", createdAt: "",
+        headRefName: `feat-${number}`, headRefOid: String(number).repeat(40), baseRefName: "dev", state: "OPEN",
+        isCrossRepository: false, isDraft: true, mergeable: "MERGEABLE", mergeStateStatus: "DRAFT", mergeCommit: null,
+      } };
+    },
+    conditionalGet: async (_repo, request) => {
+      const path = request.split("?")[0] ?? "";
+      calls.push(path);
+      const body = path === "repos/acme/app/pulls" ? [pull(7), pull(8)]
+        : path.endsWith("/pulls/7") ? { ...pull(7), mergeable: mergeability.length ? mergeability.shift() : true }
+        : path.endsWith("/pulls/8") ? { ...pull(8), mergeable: true }
+        : path.endsWith("/check-runs") ? { check_runs: [{ status: "completed", conclusion: "success" }] }
+        : path.endsWith("/status") ? { statuses: [] } : [];
+      return { ok: true, value: { status: 200, body } };
+    },
+  });
+  const deps = { ...base, github: api, clock: { now: clock.now, sleep: async (ms: number) => { pauses.push(ms); } } };
   const next = () => schedule.next(clock.now(), deps.tunables.githubPollSeconds);
   const pass = () => github.pass(deps, emit, next());
   return { deps, clock, repos, inbox, github, calls, events, emit, next, pass, mergeability, pauses };

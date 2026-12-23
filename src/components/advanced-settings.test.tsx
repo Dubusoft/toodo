@@ -50,9 +50,12 @@ describe("AdvancedSettings", () => {
     expect(summary.tagName).toBe("SUMMARY");
     expect(details).not.toHaveAttribute("open");
     expect(within(details).getByText("toodo init")).toBeInTheDocument();
-    expect(within(details).getByText("gh auth login").closest("p")).toHaveTextContent(/\bgit\b/);
-    expect(within(details).getByRole("link", { name: "cli.github.com" })).toHaveAttribute("href", "https://cli.github.com");
-    expect(within(details).getByText("dori doctor")).toBeInTheDocument();
+    // git is what each computer needs; GitHub is reached through the App installed under Account & devices, not gh.
+    const prerequisites = within(details).getByText("dori doctor").closest("p");
+    expect(prerequisites).toHaveTextContent(/\bgit\b/);
+    expect(prerequisites).toHaveTextContent("Settings > Account & devices");
+    expect(within(details).queryAllByText(/\bgh\b|GitHub CLI/)).toEqual([]);
+    expect(within(details).queryAllByRole("link")).toEqual([]);
   });
 
   it("shows no way to turn Dori on while whether the server has Dori is unknown", () => {
