@@ -9,6 +9,9 @@ import { effectiveBrowser, effectiveWorktreeRoot, parsePolicy, POLICY_FILE } fro
 import { PROTO, runnerControl, validateFrame } from "../src/runner/protocol.ts";
 import { discoverRepos, realScanFs, repoFromRemote, type ScanFs, workspaceReport } from "../src/runner/workspaces.ts";
 
+// A home with no Toodo root, so parsePolicy never adds the real host's runner/lanes to allowedRoots.
+const HOME = "/nonexistent-home-for-test";
+
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 const scratch = (): string => {
@@ -69,7 +72,7 @@ test("workspaceReport declares paths under allowedRoots, skips the rest, and det
   const policy = parsePolicy({
     allowedRoots: [root],
     workspaces: { "ACME/App": join(root, "repos", "app"), "acme/gone": join(root, "repos", "gone"), "acme/out": outside },
-  });
+  }, HOME);
   const report = workspaceReport(policy, { realpath: realpathSync, log: (l) => { logs.push(l); }, os: "linux" });
   expect(report.workspaces).toEqual([{ repo: "ACME/App", path: join(root, "repos", "app") }]);
   expect(logs).toEqual([
@@ -88,7 +91,7 @@ test("workspaceReport detects a sandboxReposRoot checkout ahead of a scanned clo
   checkout(join(root, "scratch", "declared-clone"), "git@github.com:acme/declared.git");
   checkout(join(sandbox, "app"), "https://github.com/Acme/App");
   checkout(join(sandbox, "declared"), "git@github.com:acme/declared.git");
-  const base = parsePolicy({ allowedRoots: [root], workspaces: { "acme/declared": join(root, "scratch", "declared-clone") } });
+  const base = parsePolicy({ allowedRoots: [root], workspaces: { "acme/declared": join(root, "scratch", "declared-clone") } }, HOME);
   const deps = { realpath: realpathSync, log: () => {}, os: "linux" as const };
   const withSandbox = workspaceReport({ ...base, sandboxReposRoot: sandbox }, deps);
   expect(withSandbox.workspaces).toEqual([{ repo: "acme/declared", path: join(root, "scratch", "declared-clone") }]);
@@ -198,7 +201,7 @@ test("workspaceReport declares discovered repos, lets a workspaces override win,
   mkdirSync(join(repos, "wt"), { recursive: true });
   writeFileSync(join(repos, "wt", ".git"), "gitdir: /elsewhere\n");
   const logs: string[] = [];
-  const policy = parsePolicy({ allowedRoots: [root], reposRoot: repos, workspaces: { "ACME/Lib": join(root, "other", "lib") } });
+  const policy = parsePolicy({ allowedRoots: [root], reposRoot: repos, workspaces: { "ACME/Lib": join(root, "other", "lib") } }, HOME);
   const report = workspaceReport(policy, { realpath: realpathSync, log: (l) => { logs.push(l); }, os: "linux" });
   expect(report.workspaces).toEqual([{ repo: "acme/app", path: join(repos, "app") }, { repo: "ACME/Lib", path: join(root, "other", "lib") }]);
   expect(logs).toEqual([`RUNNER_WORKSPACE_DUPLICATE acme/app ${join(repos, "app")} ${join(repos, "app-copy")}`]);
@@ -208,7 +211,7 @@ test("workspaceReport declares discovered repos, lets a workspaces override win,
   const narrow = workspaceReport({ ...policy, allowedRoots: [join(root, "other")] }, { realpath: realpathSync, log: (l) => { logs.push(l); }, os: "linux" });
   expect(narrow.workspaces).toEqual([{ repo: "ACME/Lib", path: join(root, "other", "lib") }]);
   expect(logs).toContain(`RUNNER_WORKSPACE_SKIPPED acme/app cwd-outside-roots ${join(repos, "app")}`);
-  expect(workspaceReport(parsePolicy({ allowedRoots: [root] }), { realpath: realpathSync, log: () => {}, os: "linux" })).not.toHaveProperty("worktreeRoot");
+  expect(workspaceReport(parsePolicy({ allowedRoots: [root] }, HOME), { realpath: realpathSync, log: () => {}, os: "linux" })).not.toHaveProperty("worktreeRoot");
 });
 
 test("the detection scan never reads the worktree root, though parsePolicy adds it to allowedRoots", () => {
@@ -219,7 +222,7 @@ test("the detection scan never reads the worktree root, though parsePolicy adds 
   checkout(join(worktrees, "lane", "inner"), "git@github.com:acme/inner.git");
   const read: string[] = [];
   const fs: ScanFs = { ...realScanFs, readdir: (dir) => { read.push(dir); return realScanFs.readdir(dir); } };
-  const policy = parsePolicy({ allowedRoots: [join(root, "home")], reposRoot: repos, worktreeRoot: worktrees });
+  const policy = parsePolicy({ allowedRoots: [join(root, "home")], reposRoot: repos, worktreeRoot: worktrees }, HOME);
   expect(policy.allowedRoots).toContain(worktrees);
   const report = workspaceReport(policy, { realpath: realpathSync, log: () => {}, fs, os: "linux" });
   expect(report.detected).toEqual([]);

@@ -96,7 +96,7 @@ test("Windows output root ACL/reparse checks remain strict without reading desce
 
 describe("runner dir checks", () => {
   test("default dir is under the home", () => {
-    expect(defaultRunnerDir("/home/x")).toBe("/home/x/.dori/runner");
+    expect(defaultRunnerDir("/home/x")).toBe("/home/x/.toodo/runner");
   });
 
   test("ensure creates 0700 and the check passes", () => {

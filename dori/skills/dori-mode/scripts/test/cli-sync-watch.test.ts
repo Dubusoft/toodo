@@ -86,6 +86,7 @@ test("dori watch suppresses repeated warnings per lane and reason until they cle
       closeLane: async () => ({}),
       closeRunning: () => false,
       finishClosedTask: async () => undefined,
+      finishSupervisorClose: async () => undefined,
       finishedReason: () => "",
       laneMeta: () => ({}),
       mergeConfirmed: async () => undefined,

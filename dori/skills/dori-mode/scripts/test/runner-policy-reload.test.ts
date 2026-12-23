@@ -11,6 +11,9 @@ import { validateFrame, type RunnerEventBodies } from "../src/runner/protocol.ts
 import { workspaceReport } from "../src/runner/workspaces.ts";
 import { defaultConfig } from "../src/config.ts";
 
+/** A home that holds no Toodo root, so the worker loader never reads the real host's. */
+const NO_ROOT_HOME = "/nonexistent-home-for-test";
+
 const dirs: string[] = [];
 const stops: (() => void)[] = [];
 afterEach(() => {
@@ -29,12 +32,12 @@ const fixture = () => {
   const write = (value: unknown): void => { writeFileSync(file, typeof value === "string" ? value : JSON.stringify(value)); };
   write({ agents: { default: ["omo"] }, allowedRoots: [a], detectWorkspaces: false });
   const cfg = defaultConfig(root);
-  const policy = structuredClone(runnerPolicy(runnerDir, true, cfg));
+  const policy = structuredClone(runnerPolicy(runnerDir, true, cfg, undefined, NO_ROOT_HOME));
   const published: RunnerEventBodies["runner.config"][] = [];
   const logs: string[] = [];
   const applied: string[] = [];
   const reload = policyReloader({
-    policy, load: async () => ({ policy: runnerPolicy(runnerDir, true, cfg) }),
+    policy, load: async () => ({ policy: runnerPolicy(runnerDir, true, cfg, undefined, NO_ROOT_HOME) }),
     applied: (before, after) => { applied.push(`${before.allowedRoots.length}->${after.allowedRoots.length}`); },
     publish: (body) => { published.push(body); }, log: (line) => { logs.push(line); },
   });

@@ -4,6 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkCommand, checkCwd, checkQuery, laneRoot, loadPolicy, parsePolicy, rejection, resolveGrants, type RunnerPolicy } from "../src/runner/policy.ts";
 
+/** A home that holds no Toodo root, so loadPolicy never reads the real host's. */
+const NO_ROOT_HOME = "/nonexistent-home-for-test";
+
 const policy: RunnerPolicy = { agents: { omo: ["omo", "run"] }, allowedRoots: ["/data/repos"], sandbox: "required", jobs: "allow" };
 
 // Fake filesystem: existing paths map to their real target.
@@ -237,7 +240,7 @@ describe("runner command policy", () => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "runner-cmd-policy-")));
     writeFileSync(join(dir, "runner-config.json"), JSON.stringify({ agents: { omo: ["omo"] }, allowedRoots: ["/srv"], defaultCwd: "~/work" }));
     const warnings: string[] = [];
-    const p = loadPolicy(dir, (line) => { warnings.push(line); });
+    const p = loadPolicy(dir, (line) => { warnings.push(line); }, NO_ROOT_HOME);
     expect(p.agents).toEqual({ omo: ["omo"] });
     expect(p.allowedRoots).toEqual(["/srv", join(dir, "lanes")]);
     expect(warnings).toHaveLength(1);
@@ -342,14 +345,17 @@ describe("runner command policy", () => {
   });
 
   test("absent config file yields defaults", () => {
-    const p = loadPolicy("/nonexistent-runner-dir-for-test");
+    const p = loadPolicy("/nonexistent-runner-dir-for-test", undefined, NO_ROOT_HOME);
     expect(p).toEqual({ agents: {}, allowedRoots: [], sandbox: "optional", jobs: "allow" });
   });
 });
 
 describe("runner-config grants", () => {
   const home = "/home/u";
-  const parse = (grants: unknown, runtimeDir?: string) => parsePolicy({ grants }, home, "/tmp", { runnerDir: "/home/u/.dori/runner", platform: "linux", ...(runtimeDir ? { runtimeDir } : {}) });
+  // Resolving the root of a missing /home/u probes the filesystem (slow where /home is an automount, as on macOS), so
+  // it is resolved once for the whole table instead of once per parsePolicy call.
+  const root = laneRoot(home, () => undefined);
+  const parse = (grants: unknown, runtimeDir?: string) => parsePolicy({ grants }, home, "/tmp", { runnerDir: "/home/u/.dori/runner", platform: "linux", root, ...(runtimeDir ? { runtimeDir } : {}) });
   const refusal = (grants: unknown, runtimeDir?: string): string => {
     try { parse(grants, runtimeDir); return "parsed"; } catch (e) { return (e as Error).message; }
   };

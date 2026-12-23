@@ -93,7 +93,7 @@ test("a start that hangs is killed and restarted within TimeoutStartSec + 60 s, 
 });
 
 /** The first-pass timing line of each supervisor task (the sweeps report theirs as first-sweep). */
-const FIRSTS = ["first-autopilot", "first-delivery", "first-inbound", "first-notices", "first-polling", "first-reports", "first-runners", "first-status-panel", "first-sweep"];
+const FIRSTS = ["first-autopilot", "first-delivery", "first-inbound", "first-lead-activity", "first-notices", "first-polling", "first-reports", "first-runners", "first-status-panel", "first-sweep"];
 
 test("a normal start logs one STARTUP_TIMINGS line for the steps up to READY=1 and one for each task's first pass", async () => {
   // Given the real supervise() on fakes, stopped as soon as every task has reported its first pass.
@@ -127,7 +127,8 @@ test("a normal start logs one STARTUP_TIMINGS line for the steps up to READY=1 a
   for (const task of ["inbound", "delivery", "notices", "polling", "reports", "runners"]) expect(steps(label(`first-${task}`))).toEqual([`task:${task}`]);
   expect(steps(label("first-sweep"))).toEqual([
     "loop:sweep:snapshot", "loop:sweep:watch", "loop:sweep:guard", "loop:sweep:dead-panes", "loop:sweep:recover", "loop:sweep:manual-ended", "loop:sweep:decision-resume",
-    "loop:sweep:freshness", "loop:sweep:drift", "loop:sweep:memory-size", "loop:sweep:memory", "loop:sweep:auto-update", "loop:sweep:lead-commands",
+    "loop:sweep:freshness", "loop:sweep:drift", "loop:sweep:memory-size", "loop:sweep:memory", "loop:sweep:memory-receipts", "loop:sweep:auto-update",
+    "loop:sweep:lead-commands",
     "loop:sweep:machine-guard",
   ]);
   expect(lines.every((line) => /^STARTUP_TIMINGS \S+ \d+ms( \S+=\d+ms)+$/.test(line))).toBe(true);

@@ -94,7 +94,8 @@ const worktreeLine = (root: string, key: string): string =>
 const sandboxLine = (lane: Pick<Lane, "sandbox">): string => lane.sandbox
   ? "- Sandbox permissions: reads (all but the hidden paths below), writes, and socket and network connects are open. "
     + "Deleting and renaming away work only in the deletable set: the cwd and its git dir, DORI_LANE_OUT, "
-    + "the runner's worktree root and each .git under its repos root (not its hooks), TMPDIR, /tmp, ~/.omo, "
+    + "the runner's worktree root and each .git under its repos root (not its hooks), TMPDIR, /tmp, "
+    + "/var/tmp on macOS, ~/.omo, "
     + "~/.cache and the package caches, the Toodo root's work dirs (research and heavy), write grants, and the agent "
     + "and build tool state in ~/.claude, ~/.codex, ~/.local/state/claude, ~/.gradle, ~/.android and ~/.swiftpm. "
     + "Anywhere else rm, rmdir, moving a file away and saving by rename over a file are refused, while plain writes "

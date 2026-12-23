@@ -108,8 +108,11 @@ test("the close removes nothing before the pane closes: the watcher's next pass 
   const ok = await closeLane(at(T0), lane, "manual");
   expect(ok.closed).toBe(true);
   expect(await watchTick(at(T0))).toEqual([`WORKTREE_CLEANED demo-lane ${WT}`]);
-  const order = world.ops.map((e) => (e.op === "git" ? "remove" : e.op === "close" ? "close" : "")).filter(Boolean);
-  expect(order).toEqual(["close", "remove"]);
+  const gitOp = (e: { args: unknown }) => (e.args as { op: string }).op;
+  const order = world.ops
+    .map((e) => (e.op === "git" ? (gitOp(e) === "worktree-prune" ? "prune" : "remove") : e.op === "close" ? "close" : ""))
+    .filter(Boolean);
+  expect(order).toEqual(["close", "remove", "prune"]);
 });
 
 test("a lane whose worktree was removed before the close (someone got there first) closes and records it as already removed", async () => {

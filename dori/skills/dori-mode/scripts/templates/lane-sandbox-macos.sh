@@ -33,8 +33,8 @@
 # set it spares (require-not) from the same filters as those grants. The set: the cwd (worktree) and its git common
 # dir, the runner's
 # worktree root and the .git directories of the repos under its repos root, the lane's own TMPDIR, ~/.omo, ~/.cache, the
-# lane's brief out dir, package caches, Xcode's per-user dirs, /tmp, the agent and build tool state of DELETABLE_HOME
-# (Claude Code's lock dir among it), the user's login keychain file (and its atomic-write temp copies), the terminal and
+# lane's brief out dir, package caches, Xcode's per-user dirs, /tmp, /var/tmp, the agent and build tool state of
+# DELETABLE_HOME (Claude Code's lock dir among it), the user's login keychain file (and its atomic-write temp copies), the terminal and
 # null devices, the write grants (LANE_SANDBOX_RW) and the root's work dirs; the hooks of those git dirs stay refused,
 # and so does a cwd's git dir that is the root's or holds it. Truncating a file in place stays allowed: it is a write.
 # Reads are refused only for secrets, by targeted refusals that come after every grant: what
@@ -286,9 +286,12 @@ build_profile() {
   w "$LT"
   for p in $ROOT_RW; do w "$T/$p"; done
   for p in "$H/.omo" "$H/.cache" "$H/.npm" "$H/.bun/install/cache" \
-    "$H/.cargo/registry" "$H/.cargo/git" "$H/Library/Caches" "$H/Library/Developer" /tmp; do
+    "$H/.cargo/registry" "$H/.cargo/git" "$H/Library/Caches" "$H/Library/Developer" /tmp /var/tmp; do
     w "$p"
   done
+  # /var/tmp because macOS /bin/sh (bash 3.2) writes every here-document there, whatever TMPDIR says, and unlinks it
+  # right away: with that unlink refused, each here-document fails ("cannot create temp file for here document").
+  # The lane's tools get only writes and deletes there, as in /tmp.
   # Agent and build tool state, Claude Code's lock files among it (its processes take them so only one refreshes an
   # account's OAuth token at a time).
   for p in $DELETABLE_HOME; do w "$H/$p"; done
