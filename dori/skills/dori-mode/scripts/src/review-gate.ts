@@ -108,7 +108,7 @@ const rollupOf = (rollup: Rollup): "green" | "pending" | "red" => {
   return checks.every((c) => (c.__typename === "StatusContext" ? c.state === "SUCCESS" : c.status === "COMPLETED")) ? "green" : "pending";
 };
 
-/** A PR the gate looks at; `sha` is the polled head (absent: the head GitHub shows now). */
+/** A PR the gate looks at; `sha` is the observed head (absent: the head GitHub shows now). */
 export type ReviewPull = Pick<OpenPull, "repo" | "number"> & { readonly sha?: string; readonly url?: string };
 
 /** What {@link ReviewGate.observeSnapshot} read: the snapshot identity and the inputs a job for it is built from. */
@@ -671,7 +671,7 @@ export class ReviewGate {
   }
 
   /**
-   * One gate pass per supervisor poll: announces jobs recovery failed, times out queued and running jobs (D8), marks
+   * One local maintenance pass: announces jobs recovery failed, times out queued and running jobs (D8), marks
    * jobs whose reviewer lane is gone `runner_lost`, takes in claimed review lanes (D7), closes reviewer lanes whose job
    * is no longer running and releases snapshots of finished jobs. Errors per job are logged, never thrown.
    */
@@ -707,7 +707,15 @@ export class ReviewGate {
   private async tickJob(r: ReviewJobRecord, emit: ReviewEmit): Promise<void> {
     const now = this.now(), e = r.execution;
     if (e.state === "queued") {
-      if (now - r.job.createdAt < REVIEW_TIMEOUT_MS) return;
+      if (now - r.job.createdAt < REVIEW_TIMEOUT_MS) {
+        // Retry a held launch from the prepared snapshot, not by repeating the GitHub merge gate.
+        const author = await this.deps.registry.read(r.job.authorLaneKey);
+        const s = r.job.snapshot;
+        if (author && !author.ownerTakeover && claimGate(author, { repo: s.repo, number: s.prNumber, sha: s.headSha }).ok) {
+          await this.launchQueued(r, author, emit);
+        }
+        return;
+      }
       const next = fail(this.jobs, now, r.job.jobId, "timeout", `queued ${REVIEW_TIMEOUT_MS / 60_000} min without a start (${e.reason})`);
       this.failed(next, emit);
       await this.release(next);
@@ -749,11 +757,13 @@ export class ReviewGate {
     const io = this.io, job = r.job, id = job.jobId, dir = io.outDir(lane.key);
     const author = (await this.deps.registry.read(job.authorLaneKey)) ?? undefined;
     let observed: ObservedReview;
-    // Unreadable GitHub: left running; the next tick tries again and the timeout bounds it. The criteria the job was
-    // started with are reused (a merge lane's job takes them from the original owner's brief, not the merge lane's).
+    // Reuse the criteria the job started with, including the original owner's brief for a merge lane.
     const criteria = io.readText(join(reviewInputDir(this.deps.config.stateDir, id), "criteria.md"));
     try { observed = await this.observeSnapshot({ repo: job.snapshot.repo, number: job.snapshot.prNumber }, author, criteria); } catch (e) {
-      console.error(`REVIEW_GATE_ERROR ${id} snapshot unreadable: ${e instanceof Error ? e.message : String(e)}`);
+      // One intake per submission. Use the bounded job retry rather than reading GitHub on every maintenance pass.
+      const next = fail(this.jobs, this.now(), id, "input_unavailable", `snapshot unreadable: ${errLine(e)}`);
+      this.failed(next, emit);
+      await this.closeReviewer(lane, next, `review ${id} snapshot unreadable`, false);
       return;
     }
     const refuse = async (code: ReviewErrorCode, detail: string): Promise<void> => {
@@ -840,6 +850,14 @@ export class ReviewGate {
     return this.jobs.list().filter((r) => sameRepo(r.job.snapshot.repo, repo) && r.job.snapshot.prNumber === n);
   }
 
+  /** Local decisions that can release a hold or require another attempt. Starting a job alone does neither. */
+  decisionVersion(repo: string, number: number): string {
+    const last = this.recordsOf(repo, number).filter((r) =>
+      r.execution.state !== "queued" && r.execution.state !== "running").at(-1);
+    return JSON.stringify([reviewEnabledFor(this.deps.config, repo), last?.job.jobId, last?.execution.state,
+      last?.capReached?.ownerDecision]);
+  }
+
   /**
    * D11: whether the done watcher must keep `lane` open, from durable state only (the job store and GitHub), so it holds
    * across a restart. For each PR its claim binds, at the claimed head:
@@ -850,7 +868,7 @@ export class ReviewGate {
    *   watcher's red-check objection runs; no review job starts on red);
    * - else (open at the claimed head into `ciMergeBase`, green or pending) it holds, whatever the job store says: no job
    *   yet (waiting for its first), queued, running, findings, failed (the retry or escalation still runs on the next
-   *   green poll) or escalated (the lead decides). An `error` or `escalated` record therefore never holds a PR that was
+   *   green observation) or escalated (the lead decides). An error never holds a PR that was
    *   closed, merged, moved or turned red.
    * The lane is held while any bound PR holds.
    */

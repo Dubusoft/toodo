@@ -20,12 +20,8 @@ export type Tunables = {
   readonly leadDiet: boolean;
   readonly cacheTtlMin: number;
   readonly leadContextCapTokens: number;
+  /** Seconds between issue checks and discovery of newly watched repositories. */
   readonly githubPollSeconds: number;
-  /**
-   * Seconds between full polls of a repo the GitHub event queue covers (github-signals.ts): its events re-read the PRs
-   * they name at once, so the full poll only reconciles what an event missed.
-   */
-  readonly githubReconcileSeconds: number;
   readonly githubTimeoutMs: number;
   /** The toodo-server event stream the supervisor follows for task status changes and readiness (toodo-events.ts). */
   readonly toodoEvents: ToodoEventsConfig;
@@ -115,7 +111,6 @@ export const builtInTunables = (home = homedir(), data = resolveToodoHome(home).
   cacheTtlMin: 5,
   leadContextCapTokens: 250_000,
   githubPollSeconds: 90,
-  githubReconcileSeconds: 1_200,
   githubTimeoutMs: 30_000,
   toodoEvents: { enabled: true, url: server?.url ?? DEFAULT_SERVER_URL, tokenFile: serverTokenFile(home, data, server, "web-token") },
   toodoWriter: { url: server?.url ?? DEFAULT_SERVER_URL, tokenFile: serverTokenFile(home, data, server, "mcp-token") },

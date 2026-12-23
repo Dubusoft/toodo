@@ -12,7 +12,7 @@ import type { LaneOps } from "./lane-ops.ts";
  * Lane drift (urgent LANE_DRIFT): a machine-detectable deviation of a working lane, raised by the supervisor itself. The
  * lead has no periodic obligation; it hears only when a lane drifts.
  * - ci-failing: the lane's PR failed its checks on `ciFailStreak` head SHAs in a row (no green between), once per streak.
- *   Read from the GitHub poll the supervisor already runs (GitHubEvents.openPulls); no extra GitHub call.
+ *   Read from the supervisor's latest GitHub snapshot (GitHubEvents.openPulls); no extra GitHub call.
  * A lane that is merely quiet is not drift: the owner watches lane conversations live, so no milestone deadline is kept.
  */
 /** Per PR (`repo#n`, repo lowercased): failing head SHAs in a row, the last one counted, and whether this streak alerted. */

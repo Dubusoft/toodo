@@ -75,6 +75,7 @@ export type Status = {
   readonly github: {
     readonly repos: readonly string[];
     readonly lastPollAt?: string;
+    readonly eventsLive?: boolean;
     readonly failures: readonly { readonly repo: string; readonly at: string }[];
     /** Logins whose new issues wake the lead, and repos whose issues have a baseline. */
     readonly issueAuthors: readonly string[];
@@ -410,6 +411,7 @@ export const collectStatus = async (d: StatusDeps): Promise<Status> => {
   ]);
   const services = await Promise.all([...hostServices(await supervisorUnit(d.run)), LEGACY_PRESENCE].map((name) => unitState(d.run, name)));
   const gh = githubSummary(d.config.stateDir);
+  const heartbeat = readGatewayStatus(d.config.stateDir);
   const pendingRestart = pendingLeadRestart(d.config.stateDir);
   const modelOverride = readModelOverride(d.config.stateDir);
   const pause = readPause(autopilotPausePath(d.config.stateDir));
@@ -460,12 +462,13 @@ export const collectStatus = async (d: StatusDeps): Promise<Status> => {
     waits: readWaits(d.config.stateDir),
     github: {
       repos,
+      ...(heartbeat?.githubEventsLive !== undefined ? { eventsLive: heartbeat.githubEventsLive } : {}),
       ...(gh.polledAt !== undefined ? { lastPollAt: new Date(gh.polledAt).toISOString() } : {}),
       failures: Object.entries(gh.failures).map(([repo, at]) => ({ repo, at: new Date(at).toISOString() })),
       issueAuthors: d.config.githubIssueAuthors,
       issueRepos: gh.issueRepos,
     },
-    gateway: gatewayView(readGatewayStatus(d.config.stateDir), now),
+    gateway: gatewayView(heartbeat, now),
     unreported: readUnreported(d.config.stateDir),
     decisions: decisions.map((decision) => ({
       id: decision.id, state: decision.state, blocking: decision.blocking,
@@ -627,6 +630,7 @@ const problems = (s: Status, now: number): Problem[] => {
   for (const u of bad) out.push({ label: `${unitName(u)} ${RUN_WORDS[u.active] ?? u.active}`, line: `서비스 ${unitName(u)}: ${unitWords(u)}` });
   if (s.gateway.state !== "live") out.push({ label: `하트비트 ${GATEWAY_WORDS[s.gateway.state]}`, line: `수퍼바이저 하트비트: ${gatewayDetail(s.gateway)}` });
   const g = s.github;
+  if (g.eventsLive === false) out.push({ label: "GitHub events", line: "GitHub PR/CI follow waiting for the event queue" });
   if (g.failures.length) out.push({ label: "GitHub 폴링 실패", line: `GitHub 폴링 실패: ${list(g.failures.map((f) => `${f.repo} ${ago(f.at, now)}`), 4, 200)}` });
   if (!g.issueAuthors.length) out.push({ label: "신뢰 이슈 작성자 없음", line: "신뢰하는 이슈 작성자 없음 (githubIssueAuthors): 새 이슈가 리드를 깨우지 않음" });
   if (s.lead.state === "missing" || s.lead.state === "unknown") out.push({ label: `리드 ${LEAD_WORDS[s.lead.state]}`, line: "" });

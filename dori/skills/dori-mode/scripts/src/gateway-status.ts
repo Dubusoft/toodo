@@ -11,6 +11,8 @@ import { replaceFileAtomic } from "./durable-write.ts";
 export type GatewayStatus = {
   readonly pid: number;
   readonly at: number;
+  /** Absent on builds that did not report whether the host was following the GitHub queue. */
+  readonly githubEventsLive?: boolean;
 };
 
 export const GATEWAY_STALE_MS = 60_000;
@@ -29,7 +31,7 @@ export const readGatewayStatus = (stateDir: string): GatewayStatus | undefined =
     if (typeof raw !== "object" || raw === null) return;
     const s = raw as Record<string, unknown>;
     if (typeof s.pid !== "number" || typeof s.at !== "number") return;
-    return { pid: s.pid, at: s.at };
+    return { pid: s.pid, at: s.at, ...(typeof s.githubEventsLive === "boolean" ? { githubEventsLive: s.githubEventsLive } : {}) };
   } catch {
     return;
   }

@@ -39,8 +39,8 @@ import { leadActivityPass } from "./lead-activity.ts";
 import { OmoWatch } from "./runner/omo-watch.ts";
 import { RetryingDelivery, SuperviseError, Supervisor } from "./supervise.ts";
 import { Waits } from "./waits.ts";
-import { GitHubEvents, type OpenPull } from "./github-events.ts";
-import { duePolls, type GitHubSignals } from "./github-signals.ts";
+import { GitHubEvents } from "./github-events.ts";
+import { GitHubSchedule, type GitHubPass, type GitHubSignals } from "./github-signals.ts";
 import { CiFollowUp, defaultCiIo } from "./ci-follow.ts";
 import { ReviewGate } from "./review-gate.ts";
 import { reviewStatusTick } from "./review-status.ts";
@@ -255,7 +255,7 @@ const settle = async (tasks: Promise<unknown> | undefined): Promise<void> => {
 const checkSuperviseConfig = (deps: FlowDeps): void => {
   const bounds: readonly (readonly [Record<string, unknown>, string, string])[] = [
     [deps.tunables, "cacheTtlMin", "positive"], [deps.tunables, "leadContextCapTokens", "positive"],
-    [deps.tunables, "githubPollSeconds", "positive"], [deps.tunables, "githubReconcileSeconds", "positive"], [deps.tunables, "githubTimeoutMs", "positive"],
+    [deps.tunables, "githubPollSeconds", "positive"], [deps.tunables, "githubTimeoutMs", "positive"],
     [deps.tunables, "digestMaxDelayMin", "positive"], [deps.config, "runTimeoutMs", "zero or positive"],
     [deps.tunables, "reportTimeoutMin", "positive"],
     [deps.tunables, "resolveTimeoutMin", "positive"], [deps.tunables, "ownerRemindAfterMin", "zero or positive"], [deps.config, "leadStuckRestartMin", "positive"],
@@ -351,38 +351,24 @@ const autopilotTask = (deps: FlowDeps, ops: OperationStore, registry: EventSourc
 };
 
 /**
- * The GitHub poll and what reads it. One review gate per supervisor (construction recovers its job store): CI follow-up
+ * GitHub snapshots and their readers. One review gate per supervisor recovers its job store. CI follow-up
  * merges only what it approved, and a merge of dori's own repo into dev queues the automatic update (the auto-update
  * sweep runs it).
- *
- * A repo's full poll is due githubPollSeconds after its last one, or githubReconcileSeconds after it while the GitHub
- * event queue covers the repo (`signals`, fed by the host's Worker; `dori supervise` has none, so every repo keeps the
- * poll cadence). The signals of a pass re-read only the PRs they name, for repos not polled in full in that pass.
  */
-const githubPolling = (deps: FlowDeps, probe: StartupProbe, enqueue: SourceEnqueue, signals: GitHubSignals | undefined) => {
+const githubPolling = (deps: FlowDeps, probe: StartupProbe, enqueue: SourceEnqueue) => {
   const github = probe.step("github", () => new GitHubEvents(deps.config.stateDir, deps.clock.now));
   const ownRepo = doriRepo(deps);
   const review = probe.step("review-gate", () => new ReviewGate(deps));
   const follow = probe.step("ci-follow", () => new CiFollowUp(deps, review, {
     ...defaultCiIo,
     merged: async (pull, base) => {
+      github.merged(pull, base);
       if (base === "dev" && pull.repo.toLowerCase() === await ownRepo()) noteDevMerge(deps.config.stateDir, `${pull.repo}#${pull.number}`);
     },
   }));
-  /** When each target repo's last full poll started. */
-  const fullPolls = new Map<string, number>();
-  // One read after another, never concurrent: the full polls due, then the signals' PRs. CI follow-up reads the poll it
-  // follows, so it runs right after, reacting to an event in the same pass. A signal itself never writes anything.
-  const poll = async (now: number): Promise<void> => {
-    const named = signals?.take() ?? [];
-    const targets = await github.targets(deps);
-    const intervals = { pollMs: deps.tunables.githubPollSeconds * 1_000, reconcileMs: deps.tunables.githubReconcileSeconds * 1_000 };
-    const due = new Set(duePolls(targets.keys(), fullPolls, now, intervals, (repo) => signals?.isCovered(repo, now) ?? false));
-    for (const repo of due) fullPolls.set(repo, now);
-    if (due.size > 0) await github.tick(deps, enqueue, { repos: due, targets });
-    // A repo polled in full this pass already read everything its signals name.
-    await github.refresh(deps, enqueue, named.filter((signal) => !due.has(signal.repo?.toLowerCase() ?? "")), targets);
-    await follow.tick(github.openPulls(), enqueue, github.mergedPulls());
+  const poll = async (pass: GitHubPass): Promise<void> => {
+    const changed = await github.pass(deps, enqueue, pass);
+    await follow.tick(github.openPulls(), enqueue, github.mergedPulls(), changed);
     // Timeouts, reviewer intake and close, snapshot release (review-gate.ts); errors per job are logged there.
     await review.tick(enqueue);
   };
@@ -401,7 +387,7 @@ type SweepTaskParts = {
   readonly probe: StartupProbe;
   readonly reports: () => LaneReportStore | undefined;
   readonly runnerGuard: () => RunnerGuardBoard | undefined;
-  readonly openPulls: () => readonly OpenPull[];
+  readonly github: GitHubEvents;
   readonly ownerAlert: (text: string) => void;
   readonly onAutoUpdate?: (autoUpdate: AutoUpdate) => void;
 };
@@ -428,8 +414,13 @@ const sweepTask = (p: SweepTaskParts): (() => Promise<void>) => {
   // A clean done claim of a lane config autoReport covers is posted as its report by the supervisor (auto-report.ts).
   const autoReport = autoReportPoster(deps);
   // The watch sweep holds a lane whose review is pending through the same gate CI follow-up merges with (D11).
-  const sweepDeps: FlowDeps = withReviewHold({ ...deps, leadDelivered: (id) => supervisor.leadDelivered(id), finishTask, blockTask: taskBlocker(toodoWriter), autoReport }, p.review);
-  const sweeps = supervisorSweeps(sweepDeps, home, async (line, id) => { enqueue(id, line); }, p.reports, pressureIo(sweepDeps), p.runnerGuard, p.openPulls, p.ownerAlert, p.onAutoUpdate).map(([name, step]): Sweep => [name, async (emit) =>
+  const sweepDeps: FlowDeps = withReviewHold({
+    ...deps, leadDelivered: (id) => supervisor.leadDelivered(id), finishTask, blockTask: taskBlocker(toodoWriter), autoReport,
+    claimChecks: new Map(),
+    claimRevision: (lane) => JSON.stringify([mergePauseHolds(deps.config.stateDir, lane),
+      lane.claim?.pulls?.map(({ repo, number }) => [p.github.revision(repo, number), p.review.decisionVersion(repo, number)])]),
+  }, p.review);
+  const sweeps = supervisorSweeps(sweepDeps, home, async (line, id) => { enqueue(id, line); }, p.reports, pressureIo(sweepDeps), p.runnerGuard, () => p.github.openPulls(), p.ownerAlert, p.onAutoUpdate).map(([name, step]): Sweep => [name, async (emit) =>
     p.watchdog.track(`sweep:${name}`, sweepProbe.step(`loop:sweep:${name}`, () => step(emit)))]);
   const recentWarnings = new Map<string, number>();
   let sequence = 0;
@@ -466,9 +457,10 @@ const leadDelivery = (deps: FlowDeps, supervisor: Supervisor, systemPost: (chann
   }, boot);
 
 /** Records the supervisor's heartbeat, for `dori status`, doctor and the host's healthcheck; a failure is logged, never thrown. */
-const writeHeartbeat = (deps: FlowDeps): void => {
+const writeHeartbeat = (deps: FlowDeps, signals?: GitHubSignals): void => {
   try {
-    writeGatewayStatus(deps.config.stateDir, { pid: process.pid, at: deps.clock.now() });
+    const at = deps.clock.now();
+    writeGatewayStatus(deps.config.stateDir, { pid: process.pid, at, githubEventsLive: signals?.live(at) ?? false });
   } catch (e) {
     console.error(`GATEWAY_STATUS_ERROR ${e instanceof Error ? e.message : String(e)}`);
   }
@@ -585,8 +577,8 @@ type PollingParts = {
   readonly waits: Waits;
   readonly enqueueWait: SourceEnqueue;
   readonly enqueueSweep: SourceEnqueue;
-  /** The GitHub reads due at `now` (githubPolling). */
-  readonly pollGithub: (now: number) => Promise<void>;
+  readonly pollGithub: (pass: GitHubPass) => Promise<void>;
+  readonly github: GitHubEvents;
   /** Signals waiting to be read, which start a GitHub pass without waiting for githubPollSeconds. */
   readonly githubSignals: GitHubSignals | undefined;
   readonly follow: CiFollowUp;
@@ -597,18 +589,14 @@ type PollingParts = {
 /** The polling task's pass: waits, the GitHub poll when due, queued lane messages when due, and the sources. */
 const pollingPass = (p: PollingParts): (() => Promise<void>) => {
   const { deps, registry, watchdog } = p;
-  let lastGitHub = -Infinity;
+  const schedule = new GitHubSchedule(p.githubSignals);
   let lastLaneMessages = -Infinity;
   return async () => {
-    const polls = [watchdog.track("waits", registry.guard("waits", p.waits.tick(deps.clock.now, deps.run, p.enqueueWait)))
+    const pass = schedule.next(deps.clock.now(), deps.tunables.githubPollSeconds);
+    const polls = [watchdog.track("waits", registry.guard("waits", p.waits.tick(deps.clock.now, deps.run, p.enqueueWait, undefined, pass)))
       .catch((e: unknown) => { console.error(`WAIT_ERROR ${e instanceof Error ? e.message : String(e)}`); })];
-    // Repos fall due at most every githubPollSeconds, checked on that clock; a waiting signal runs a pass at once
-    // without moving it, so a signal never pushes back another repo's due poll.
-    const now = deps.clock.now();
-    const dueCheck = now - lastGitHub >= deps.tunables.githubPollSeconds * 1_000;
-    if (dueCheck || (p.githubSignals?.size ?? 0) > 0) {
-      if (dueCheck) lastGitHub = now;
-      polls.push(watchdog.track("github", registry.guard("github", p.pollGithub(now)))
+    if (pass.issues || pass.sync || pass.named.length || p.github.hasMerges) {
+      polls.push(watchdog.track("github", registry.guard("github", p.pollGithub(pass)))
         .catch((e: unknown) => { console.error(`GITHUB_ERROR ${e instanceof Error ? e.message : String(e)}`); }));
     }
     if (deps.clock.now() - lastLaneMessages >= LANE_MESSAGES_PASS_MS) {
@@ -699,7 +687,7 @@ export const supervise = async (
     readonly configFile?: string;
     /** Gets the automatic update's AutoUpdate once the sweeps made it: the host's Worker starts the app's update with it. */
     readonly onAutoUpdate?: (autoUpdate: AutoUpdate) => void;
-    /** The GitHub event queue's signals the host's Worker relays; without it no repo is covered by events. */
+    /** The host's GitHub queue. Without it PR follow-up waits after startup rather than switching to polling. */
     readonly githubSignals?: GitHubSignals;
   } = {},
   notify: (state: string) => Promise<boolean> = sdNotify, probe = new StartupProbe(), wait: Pause = pause,
@@ -781,12 +769,12 @@ export const supervise = async (
       if (TOODO_STICKY_WAKE_EVENTS.has(event)) toodoStickyInbound.wake(event);
     });
     const waits = probe.step("waits", () => new Waits(deps.config.stateDir, deps.tunables.waitMaxFailures, hubCall, deps.github));
-    const { github, review, follow, poll: pollGithub } = githubPolling(deps, probe, registry.enqueueFor("github"), githubSignals);
+    const { github, review, follow, poll: pollGithub } = githubPolling(deps, probe, registry.enqueueFor("github"));
     ci = follow;
     const boot = randomUUID();
     const sweep = sweepTask({
       deps, supervisor, review, registry, enqueue: enqueueSweep, home, boot, watchdog, probe, ...(onAutoUpdate ? { onAutoUpdate } : {}),
-      reports: () => reports, runnerGuard: () => runners?.guard, openPulls: () => github.openPulls(),
+      reports: () => reports, runnerGuard: () => runners?.guard, github,
       // A failed automatic update is also a system notice in the Toodo chat's default room; a failed post is only logged.
       ownerAlert: (text) => {
         void systemPost(undefined, scrubForThread(text, home)).catch((e: unknown) => { console.error(`AUTO_UPDATE_NOTIFY_FAILED ${e instanceof Error ? e.message : String(e)}`); });
@@ -862,7 +850,7 @@ export const supervise = async (
         // one runs joins it.
         void registry.guard("toodo", toodoChatInbound.tick()).catch((e: unknown) => { console.error(`TOODO_CHAT_ERROR ${toodoErrorText(e)}`); });
         void registry.guard("toodo", toodoStickyInbound.tick()).catch((e: unknown) => { console.error(`TOODO_STICKY_ERROR ${toodoErrorText(e)}`); });
-        writeHeartbeat(deps);
+        writeHeartbeat(deps, githubSignals);
       }),
       task("delivery", 5_000, async () => {
         if (!retry.due) return;
@@ -873,7 +861,7 @@ export const supervise = async (
       // toodo-server), so they run beside lead delivery, never in front of it.
       task("notices", 5_000, notices),
       task("sweeps", 30_000, sweep),
-      task("polling", 5_000, pollingPass({ deps, registry, waits, enqueueWait, enqueueSweep, pollGithub, githubSignals, follow, watchdog, questions })),
+      task("polling", 5_000, pollingPass({ deps, registry, waits, enqueueWait, enqueueSweep, pollGithub, github, githubSignals, follow, watchdog, questions })),
       // Lane reports ride their own loop: a GitHub call can hold a polling pass for its whole timeout.
       task("reports", 5_000, routeLaneReports),
       task(AUTOPILOT_TASK, AUTOPILOT_PASS_MS, autopilot.pass),
