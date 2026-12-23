@@ -34,9 +34,10 @@ export const OMO_READ_TIMEOUT_MS = 10_000;
 export const OMO_READ_FALLBACK_TIMEOUT_MS = 2_000;
 /**
  * The byte budget for both live paths: the largest `--max-bytes` omo takes (1 MiB; more is refused as
- * `invalid_arguments`). omo counts the full messages against it (images
- * and long tool results included), so a busy session's window holds a few dozen turns at this size and only a handful
- * at a fraction of it.
+ * `invalid_arguments`). omo's CLI counts the full messages against it (images and long tool results included), so a
+ * busy session's window holds a few dozen turns at this size and only a handful at a fraction of it. The terminal read
+ * leaves image data out of its count (`budgetBytes`): entries never carry it, so a screenshot result must not shrink
+ * the window.
  */
 export const OMO_READ_MAX_BYTES = 1_048_576;
 /**
@@ -519,8 +520,18 @@ const messageItem = (value: unknown, index: number) => {
 };
 
 /**
- * Budget the original messages, newest first, always keeping the newest. Only omissions within the requested
- * window count as truncation. A watch joining mid-turn may have missed the start, so silence does not prove idle.
+ * The bytes a message counts against the terminal read's budget: its JSON with the `data` of every image block (at any
+ * depth) taken as empty, since base64 screenshots are never shown yet would fill the window.
+ */
+const budgetBytes = (message: unknown): number => Buffer.byteLength(JSON.stringify(message, (_key, value) => {
+  const block = record(value);
+  return block?.type === "image" && typeof block.data === "string" ? { ...block, data: "" } : value;
+}), "utf8");
+
+/**
+ * Budget the original messages, newest first (image data not counted, see `budgetBytes`), always keeping the newest.
+ * Only omissions within the requested window count as truncation. A watch joining mid-turn may have missed the start,
+ * so silence does not prove idle.
  */
 const terminalRead = async (input: OmoReadInput): Promise<Read | undefined> => {
   const messages = await input.messages?.();
@@ -529,7 +540,7 @@ const terminalRead = async (input: OmoReadInput): Promise<Read | undefined> => {
   let start = messages.length;
   let bytes = 0;
   while (start > floor) {
-    bytes += Buffer.byteLength(JSON.stringify(messages[start - 1]), "utf8");
+    bytes += budgetBytes(messages[start - 1]);
     if (start < messages.length && bytes > OMO_READ_MAX_BYTES) break;
     start--;
   }
