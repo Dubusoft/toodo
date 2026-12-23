@@ -288,9 +288,10 @@ export function makeCommands(invoke: Invoke) {
 		 *  Submits `answers`, one for every item, to the form on the agent's message `message_id`:
 		 *  the agent gets them as a person's message with `formOf`. A form takes a new submission,
 		 *  which replaces the earlier one, until the agent closes the message's actions. `client_id`
-		 *  names the submission, so sending it again stores it once. Returns the person's message.
+		 *  names the submission, so sending it again stores it once. `note` is what the person adds to
+		 *  the whole submission, or `null` for nothing. Returns the person's message.
 		 */
-		submitChatForm: (messageId: ChatMessageId, answers: ChatFormAnswer[], clientId: string) => typedError<ChatMessage, CommandError>(invoke("submit_chat_form", { messageId, answers, clientId })),
+		submitChatForm: (messageId: ChatMessageId, answers: ChatFormAnswer[], clientId: string, note: string | null) => typedError<ChatMessage, CommandError>(invoke("submit_chat_form", { messageId, answers, clientId, note })),
 		/**
 		 *  Closes the form on the agent's message `message_id` without answering it: the agent gets
 		 *  a person's message with `formOf` and no answers, and the message's actions close, so the
@@ -600,6 +601,8 @@ export type ChatFormState = {
 export type ChatFormOf = {
 	messageId: ChatMessageId,
 	answers: ChatFormAnswer[],
+	/**  What the person added to the whole submission, or `null` when nothing. */
+	note: string | null,
 };
 
 /**  A submission of a form. */
@@ -607,6 +610,8 @@ export type ChatFormSubmission = {
 	at: Timestamp,
 	answerId: ChatMessageId,
 	answers: ChatFormAnswer[],
+	/**  What the person added to the whole submission, or `null` when nothing. */
+	note: string | null,
 };
 
 /**

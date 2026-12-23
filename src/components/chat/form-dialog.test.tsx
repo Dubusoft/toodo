@@ -110,14 +110,14 @@ describe("a form on the agent's message", () => {
       data: formMessage({ draft: answers, draftAt: 1700000100 }),
     }));
     mocked.submitChatForm.mockReset();
-    mocked.submitChatForm.mockImplementation(async (messageId, answers) => ({
+    mocked.submitChatForm.mockImplementation(async (messageId, answers, _, note) => ({
       status: "ok",
-      data: message(9, "user", "D1 → 2. Postgres", { formOf: { messageId, answers } }),
+      data: message(9, "user", "D1 → 2. Postgres", { formOf: { messageId, answers, note } }),
     }));
     mocked.dismissChatForm.mockReset();
     mocked.dismissChatForm.mockImplementation(async (messageId) => ({
       status: "ok",
-      data: message(9, "user", "Closed the form without answering.", { formOf: { messageId, answers: [] } }),
+      data: message(9, "user", "Closed the form without answering.", { formOf: { messageId, answers: [], note: null } }),
     }));
   });
 
@@ -126,13 +126,13 @@ describe("a form on the agent's message", () => {
     serve([
       formMessage({ draft: [choice("D1", 2)] }),
       message(2, "agent", "[Interview] Release", {
-        form: { form: { ...form, title: "Release" }, draft: submitted, draftAt: 5, submitted: { at: 6, answerId: 3, answers: submitted } },
+        form: { form: { ...form, title: "Release" }, draft: submitted, draftAt: 5, submitted: { at: 6, answerId: 3, answers: submitted, note: null } },
       }),
       message(3, "user", 'D1 → 1. SQLite\nD2 → 2. 8080\nD3 → "After the release"', {
-        formOf: { messageId: 2, answers: submitted },
+        formOf: { messageId: 2, answers: submitted, note: null },
       }),
       message(4, "agent", "[Interview] Rollout", {
-        form: { form: { ...form, title: "Rollout" }, draft: [], draftAt: null, submitted: { at: 6, answerId: 5, answers: submitted } },
+        form: { form: { ...form, title: "Rollout" }, draft: [], draftAt: null, submitted: { at: 6, answerId: 5, answers: submitted, note: null } },
         actionsClosed: { at: 7 },
       }),
     ]);
@@ -283,10 +283,12 @@ describe("a form on the agent's message", () => {
     fireEvent.click(within(card).getByRole("button", { name: "Submit" }));
 
     await waitFor(() => expect(mocked.submitChatForm).toHaveBeenCalledOnce());
-    const [messageId, answers, clientId] = mocked.submitChatForm.mock.calls[0];
+    const [messageId, answers, clientId, note] = mocked.submitChatForm.mock.calls[0];
     expect(messageId).toBe(1);
     expect(answers).toEqual([choice("D1", 2), choice("D2", 1), text("D3", "After the release")]);
     expect(clientId).toMatch(/^[0-9a-f-]{36}$/);
+    // No note was written, so none is sent.
+    expect(note).toBeNull();
     expect(within(card).getByRole("tab", { name: "Review" })).toHaveAttribute("aria-selected", "true");
   });
 
@@ -319,7 +321,7 @@ describe("a form on the agent's message", () => {
 
   it("takes a changed submission as a correction until the agent closes it", async () => {
     const submitted = [choice("D1", 1), choice("D2", 2), choice("D3", 1)];
-    serve([formMessage({ draft: submitted, submitted: { at: 1700000050, answerId: 2, answers: submitted } })]);
+    serve([formMessage({ draft: submitted, submitted: { at: 1700000050, answerId: 2, answers: submitted, note: null } })]);
     renderChat();
     const card = await showForm();
 
@@ -339,11 +341,70 @@ describe("a form on the agent's message", () => {
     expect(mocked.submitChatForm.mock.calls[0].slice(0, 2)).toEqual([1, [choice("D1", 1), choice("D2", 2), choice("D3", 2)]]);
   });
 
+  it("sends a note added at the review with the answers, trimmed, and keeps it out of the draft", async () => {
+    const answered = [choice("D1", 1), choice("D2", 2), choice("D3", 1)];
+    serve([formMessage({ draft: answered })]);
+    renderChat();
+    const card = await showForm();
+
+    // Every item answered, the form opens at its review, where the note is optional and starts empty.
+    expect(within(card).getByRole("tab", { name: "Review" })).toHaveAttribute("aria-selected", "true");
+    const note = within(card).getByRole("textbox", { name: "Add a note" });
+    expect(note).toHaveValue("");
+    expect(note).toHaveAccessibleDescription("Optional. Sent with your answers.");
+    expect(note).toHaveAttribute("maxlength", "1000");
+
+    vi.useFakeTimers();
+    try {
+      fireEvent.change(note, { target: { value: "  Ask me before the migration.  " } });
+      await act(() => vi.advanceTimersByTimeAsync(600));
+    } finally {
+      vi.useRealTimers();
+    }
+    // The note is no part of the draft, so writing it saves none.
+    expect(mocked.saveChatFormDraft).not.toHaveBeenCalled();
+
+    fireEvent.click(within(card).getByRole("button", { name: "Submit" }));
+    await waitFor(() => expect(mocked.submitChatForm).toHaveBeenCalledOnce());
+    expect(mocked.submitChatForm.mock.calls[0]).toEqual([1, answered, expect.any(String), "Ask me before the migration."]);
+  });
+
+  it("takes a note changed alone as a correction, each note a submission of its own", async () => {
+    const submitted = [choice("D1", 1), choice("D2", 2), choice("D3", 1)];
+    const stored = (note: string | null) =>
+      formMessage({ draft: submitted, submitted: { at: 1700000050, answerId: 2, answers: submitted, note } });
+    serve([stored("Keep the old port.")]);
+    renderChat();
+    const card = await showForm();
+    const noteField = () => within(card).getByRole("textbox", { name: "Add a note" });
+    const submitChanges = () => within(card).getByRole("button", { name: "Submit changes" });
+
+    // The review opens with the submitted note, and takes no submission until the note or an answer changes.
+    expect(noteField()).toHaveValue("Keep the old port.");
+    expect(submitChanges()).toHaveAttribute("aria-disabled", "true");
+    fireEvent.change(noteField(), { target: { value: "Move to 8080 after all." } });
+    expect(submitChanges()).not.toHaveAttribute("aria-disabled", "true");
+
+    // Once the server holds the new note, the form takes no submission until the note changes again.
+    serve([stored("Move to 8080 after all.")]);
+    fireEvent.click(submitChanges());
+    await waitFor(() => expect(submitChanges()).toHaveAttribute("aria-disabled", "true"));
+    fireEvent.change(noteField(), { target: { value: "   " } });
+    fireEvent.click(submitChanges());
+
+    // A blank note is sent as none, and each note made a submission with an id of its own.
+    await waitFor(() => expect(mocked.submitChatForm).toHaveBeenCalledTimes(2));
+    const [first, second] = mocked.submitChatForm.mock.calls;
+    expect(first).toEqual([1, submitted, expect.any(String), "Move to 8080 after all."]);
+    expect(second).toEqual([1, submitted, expect.any(String), null]);
+    expect(second[2]).not.toBe(first[2]);
+  });
+
   it("shows a closed form's submitted answers and takes no change", async () => {
     const submitted = [choice("D1", 1), choice("D2", 2), text("D3", "After the release")];
     serve([
       formMessage(
-        { draft: [choice("D1", 2)], submitted: { at: 1700000050, answerId: 2, answers: submitted } },
+        { draft: [choice("D1", 2)], submitted: { at: 1700000050, answerId: 2, answers: submitted, note: null } },
         { actionsClosed: { at: 1700000060 } },
       ),
     ]);
@@ -360,6 +421,8 @@ describe("a form on the agent's message", () => {
     expect(within(card).getByText("Closed: the answers can no longer be changed.")).toBeInTheDocument();
     expect(within(card).queryByRole("button", { name: /Submit/ })).not.toBeInTheDocument();
     expect(within(card).queryByRole("button", { name: "Rest as recommended" })).not.toBeInTheDocument();
+    // Submitted without a note, it shows no note field.
+    expect(within(card).queryByRole("textbox", { name: "Add a note" })).not.toBeInTheDocument();
 
     fireEvent.click(within(card).getByRole("tab", { name: /^Q1/ }));
     const radios = within(card).getAllByRole("radio");
@@ -376,6 +439,23 @@ describe("a form on the agent's message", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close chat", expanded: true }));
     expect(screen.queryByText("Toodo #42")).not.toBeInTheDocument();
     expect(mocked.saveChatFormDraft).not.toHaveBeenCalled();
+  });
+
+  it("shows a closed form's submitted note read-only, without saying it goes with the answers", async () => {
+    const submitted = [choice("D1", 1), choice("D2", 2), choice("D3", 1)];
+    serve([
+      formMessage(
+        { draft: submitted, submitted: { at: 1700000050, answerId: 2, answers: submitted, note: "Ship it after the release." } },
+        { actionsClosed: { at: 1700000060 } },
+      ),
+    ]);
+    renderChat();
+    const card = await showForm();
+
+    const note = within(card).getByRole("textbox", { name: "Add a note" });
+    expect(note).toHaveAttribute("readonly");
+    expect(note).toHaveValue("Ship it after the release.");
+    expect(note).not.toHaveAccessibleDescription();
   });
 
   it("closes without answering from every tab, keeping the closing's id on a retry, then shows its review", async () => {
@@ -401,7 +481,7 @@ describe("a form on the agent's message", () => {
     // The retry closes it: the server now serves the form closed, with a submission that answers nothing.
     serve([
       formMessage(
-        { draft: [choice("D1", 2)], submitted: { at: 1700000070, answerId: 9, answers: [] } },
+        { draft: [choice("D1", 2)], submitted: { at: 1700000070, answerId: 9, answers: [], note: null } },
         { actionsClosed: { at: 1700000070 } },
       ),
     ]);
@@ -421,7 +501,7 @@ describe("a form on the agent's message", () => {
   it("says at its review that a form was closed without answering, in place of the closed note", async () => {
     serve([
       formMessage(
-        { draft: [choice("D1", 2)], submitted: { at: 1700000050, answerId: 2, answers: [] } },
+        { draft: [choice("D1", 2)], submitted: { at: 1700000050, answerId: 2, answers: [], note: null } },
         { actionsClosed: { at: 1700000050 } },
       ),
     ]);
@@ -449,7 +529,7 @@ describe("a form on the agent's message", () => {
           form: { ...described, title: "Release" },
           draft: submitted,
           draftAt: 5,
-          submitted: { at: 6, answerId: 3, answers: submitted },
+          submitted: { at: 6, answerId: 3, answers: submitted, note: null },
         },
         actionsClosed: { at: 7 },
       }),

@@ -77,6 +77,9 @@ export const decodeFormValue = (token: string): unknown => {
 /** Markdown decision lines cannot contain line breaks. Preserve other whitespace in the answer. */
 export const formTextLine = (text: string): string => text.replace(/\r\n|[\r\n\u2028\u2029]/g, " ");
 
+/** The line of the note the owner added to a whole form submission, flattened to one line like a text answer. */
+export const formNoteLine = (note: string): string => `덧붙인 말: ${JSON.stringify(formTextLine(note))}`;
+
 export const formAnswerLines = (form: QuestionForm, answers: readonly FormAnswer[]): string =>
   form.items.flatMap((item) => {
     const answer = answers.find((a) => a.item === item.id);

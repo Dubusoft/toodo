@@ -426,6 +426,9 @@ export const MIGRATIONS: readonly string[] = [
     WHERE NOT EXISTS (SELECT 1 FROM task_refs r WHERE r.task_id = n.id AND r.ref = n.ref);
   ALTER TABLE tasks DROP COLUMN issue_url;
   ALTER TABLE tasks DROP COLUMN issue_number;`,
+  // 84: what the person added to the whole submission of a form, beside its answers; unset when they added nothing,
+  // and always for a form closed without answering.
+  "ALTER TABLE chat_form_answers ADD COLUMN note TEXT",
 ];
 
 /** The schema version this server reads and writes. */

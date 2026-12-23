@@ -457,9 +457,13 @@ test("The agent asks a form, receives its answers, and closes it", async () => {
     expect((await call(served, "reply_in_chat", { body: "Bad", form })).isError).toBe(true);
   }
   const answers = [{ item: "D1", choice: null, text: "Mine" }, { item: "D2", choice: 1, text: null }];
-  submitChatForm(storage.db, { message: chatMessageId(asked.id), answers, clientId: "f1" }, storage.now());
+  const note = "Ship it Friday";
+  submitChatForm(storage.db, { message: chatMessageId(asked.id), answers, clientId: "f1", note }, storage.now());
   const taken = await value(served, "take_pending");
-  expect([taken[0].body, taken[0].formOf]).toEqual(['Q1 → "Mine"\nQ2 → 1. Fast', { messageId: asked.id, answers }]);
+  expect([taken[0].body, taken[0].formOf]).toEqual([
+    'Q1 → "Mine"\nQ2 → 1. Fast\nNote → "Ship it Friday"',
+    { messageId: asked.id, answers, note },
+  ]);
   const closed = await value(served, "close_chat_actions", { id: asked.id });
   expect(closed.actionsClosed).toEqual({ at: storage.now() });
   expect(closed.form.submitted.answerId).toBe(taken[0].id);
@@ -484,14 +488,14 @@ test("A form item with no options takes a text answer and refuses a choice", asy
   expect(() =>
     submitChatForm(
       storage.db,
-      { message: chatMessageId(asked.id), answers: [{ item: "Q1", choice: 1, text: null }], clientId: "c1" },
+      { message: chatMessageId(asked.id), answers: [{ item: "Q1", choice: 1, text: null }], clientId: "c1", note: null },
       storage.now(),
     ),
   ).toThrow();
   const answers = [{ item: "Q1", choice: null, text: "Ledger" }];
-  submitChatForm(storage.db, { message: chatMessageId(asked.id), answers, clientId: "t1" }, storage.now());
+  submitChatForm(storage.db, { message: chatMessageId(asked.id), answers, clientId: "t1", note: null }, storage.now());
   const taken = await value(served, "take_pending");
-  expect([taken[0].body, taken[0].formOf]).toEqual(['Q1 → "Ledger"', { messageId: asked.id, answers }]);
+  expect([taken[0].body, taken[0].formOf]).toEqual(['Q1 → "Ledger"', { messageId: asked.id, answers, note: null }]);
 });
 
 test("A form keeps the description under each option, given one per option", async () => {

@@ -2074,7 +2074,7 @@
             }
           ],
           "default": null,
-          "description": "Questions to ask together: the app shows one card that opens a dialog with a tab per item, saves people's drafts, and submits every answer at once. You receive a submission from take_pending as their message with formOf {messageId, answers: [{item, choice, text}]} (choice numbered from 1, or text); a later submission corrects it. A submission with no answers means the person closed the form without answering; it is closed then. Close the form with close_chat_actions once you acted on the answers."
+          "description": "Questions to ask together: the app shows one card that opens a dialog with a tab per item, saves people's drafts, and submits every answer at once. You receive a submission from take_pending as their message with formOf {messageId, answers: [{item, choice, text}], note} (choice numbered from 1, or text; note is what the person added to the whole submission, or null); a later submission corrects it. A submission with no answers means the person closed the form without answering; it is closed then. Close the form with close_chat_actions once you acted on the answers."
         },
         "handles": {
           "default": [],
@@ -2504,7 +2504,7 @@
   },
   {
     "name": "take_pending",
-    "description": "Take the chat messages people sent in the Toodo app that you have not received yet, oldest first, and mark them received, so the next call returns only newer ones. Then ack_chat them, answer with reply_in_chat (handles marks them handled), or mark_chat_handled them with the task you made. A message not handled within 10 minutes shows overdue. A message with choiceOf records a person's click on an action of your message (choiceOf.messageId, choiceOf.key; the body is the action's label). A message with formOf records a person's answers to the form on your message (formOf.messageId, formOf.answers [{item, choice, text}], choice numbered from 1 or text; the body sums them up); a later one corrects it. Files on a message are listed in attachments; read each with GET /mcp/attachments/<id> on this server and the same bearer token. ids takes only those messages, e.g. the ones peek_pending returned.",
+    "description": "Take the chat messages people sent in the Toodo app that you have not received yet, oldest first, and mark them received, so the next call returns only newer ones. Then ack_chat them, answer with reply_in_chat (handles marks them handled), or mark_chat_handled them with the task you made. A message not handled within 10 minutes shows overdue. A message with choiceOf records a person's click on an action of your message (choiceOf.messageId, choiceOf.key; the body is the action's label). A message with formOf records a person's answers to the form on your message (formOf.messageId, formOf.answers [{item, choice, text}], choice numbered from 1 or text; formOf.note, what the person added to the whole submission, or null; the body sums them up); a later one corrects it. Files on a message are listed in attachments; read each with GET /mcp/attachments/<id> on this server and the same bearer token. ids takes only those messages, e.g. the ones peek_pending returned.",
     "inputSchema": {
       "properties": {
         "ids": {

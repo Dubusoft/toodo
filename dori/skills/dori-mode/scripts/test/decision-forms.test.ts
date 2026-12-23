@@ -81,6 +81,47 @@ test("one lane question posts a form and delivers the same revisions as numbered
   expect(w.decision()?.revisions?.map((r) => r.choice ?? r.text)).toEqual([2, "Try both", 1, "Something else"]);
 });
 
+test("a single-item choice submitted with a note delivers the note on its own line and keeps the selected label", async () => {
+  const w = setup();
+  await openLaneDecision(w.ctx, lane, { id: "row", text: serializeDecisionText({ ...choices, doc: LANE_QUESTION_TOOL_DOC }) });
+  const submitted = await routeFormSubmission(w.routing, lane.thread, { id: "50", content: "Submitted", attachments: [] },
+    { messageId: 1, answers: [{ item: "D1", choice: 2 }], note: "Keep the old table\nuntil Friday" });
+  expect(submitted.side).toBe("direct");
+  expect(w.decision()?.revisions?.at(-1)).toMatchObject({ choice: 2, submitted: true, note: "Keep the old table\nuntil Friday" });
+  expect(w.store.get("decision-d1-r1")?.text).toBe("[dori] Owner answered d1 (Which path?): 2. Replace.\n"
+    + '덧붙인 말: "Keep the old table until Friday"\nRevision r1. Confirm with: ~/.toodo/runner/bin/dori report ack decision-d1-r1');
+  expect(decisionQuestionAnswer(w.routing.stateDir, w.store, { id: "decision-d1-r1" })?.answers).toEqual({ q1: { selected: ["Replace"] } });
+});
+
+test("a form of several questions submitted with a note delivers the note after the answers; without one it is unchanged", async () => {
+  const ask = async () => {
+    const w = setup();
+    const items = toolQuestionItems([
+      { question: "Which region?", options: ["West", "East"], truncated: false },
+      { question: "What name?", options: [], truncated: false },
+    ]);
+    if (!items) throw new Error("expected form items");
+    await openLaneDecision(w.ctx, lane, { id: "row", text: serializeQuestionsText({ doc: LANE_QUESTION_TOOL_DOC, items }) });
+    return w;
+  };
+  const answers: FormAnswer[] = [{ item: "Q1", choice: 1 }, { item: "Q2", text: "Aurora" }];
+  const head = "[dori] Owner answered interview d1 (질문 2개에 답해 주세요). Revision r1.\n- Q1 Which region?: 1번 West\n- Q2 What name?: 직접 입력 \"Aurora\"";
+  const ack = "Confirm with: ~/.toodo/runner/bin/dori report ack decision-d1-r1";
+
+  const noted = await ask();
+  expect((await routeFormSubmission(noted.routing, lane.thread, { id: "50", content: "Submitted", attachments: [] },
+    { messageId: 1, answers, note: "Ship it first" })).side).toBe("direct");
+  expect(noted.decision()?.revisions?.at(-1)).toMatchObject({ form: answers, note: "Ship it first" });
+  expect(noted.store.get("decision-d1-r1")?.text).toBe(`${head}\n덧붙인 말: "Ship it first"\n${ack}`);
+  expect(decisionQuestionAnswer(noted.routing.stateDir, noted.store, { id: "decision-d1-r1" })?.answers).toEqual({ q1: { selected: ["West"] } });
+
+  const plain = await ask();
+  expect((await routeFormSubmission(plain.routing, lane.thread, { id: "50", content: "Submitted", attachments: [] },
+    { messageId: 1, answers })).side).toBe("direct");
+  expect(plain.decision()?.revisions?.at(-1)?.note).toBeUndefined();
+  expect(plain.store.get("decision-d1-r1")?.text).toBe(`${head}\n${ack}`);
+});
+
 test("a lane question tool call without options posts a text-only form whose typed answer goes back to the call", async () => {
   const w = setup();
   const question = "What should the release be called?";

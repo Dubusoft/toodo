@@ -177,8 +177,8 @@ function decorate(db: Database, messages: ChatMessage[]): ChatMessage[] {
     }
   }
   const submissions = db
-    .query<{ message_id: number; answer_id: number; answers: string; at: number }, [string]>(
-      `SELECT message_id, answer_id, answers, at FROM chat_form_answers
+    .query<{ message_id: number; answer_id: number; answers: string; note: string | null; at: number }, [string]>(
+      `SELECT message_id, answer_id, answers, note, at FROM chat_form_answers
        WHERE message_id IN (SELECT value FROM json_each(?1))
           OR answer_id IN (SELECT value FROM json_each(?1))
        ORDER BY answer_id`,
@@ -186,13 +186,15 @@ function decorate(db: Database, messages: ChatMessage[]): ChatMessage[] {
     .all(ids);
   for (const row of submissions) {
     const answers = stored<ChatFormAnswer[]>(row.answers, "form answers");
+    const { note } = row;
     const offered = decorations.get(row.message_id);
     if (offered?.form != null) {
-      offered.form = { ...offered.form, submitted: { at: row.at, answerId: chatMessageId(row.answer_id), answers } };
+      const submitted = { at: row.at, answerId: chatMessageId(row.answer_id), answers, note };
+      offered.form = { ...offered.form, submitted };
     }
     const answer = decorations.get(row.answer_id);
     if (answer !== undefined) {
-      answer.formOf = { messageId: chatMessageId(row.message_id), answers };
+      answer.formOf = { messageId: chatMessageId(row.message_id), answers, note };
     }
   }
   const attachments = db

@@ -299,14 +299,24 @@ export function useSaveChatFormDraft() {
 }
 
 /**
- * Submits an answer to every item of the form on the agent's message, which the agent receives as the person's
- * message; `clientId` names the submission, so a retry stores it once.
+ * Submits an answer to every item of the form on the agent's message, with the note the person adds to them all, or
+ * null for none, which the agent receives as the person's message; `clientId` names the submission, so a retry stores
+ * it once.
  */
 export function useSubmitChatForm() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ messageId, answers, clientId }: { messageId: ChatMessageId; answers: ChatFormAnswer[]; clientId: string }) =>
-      unwrap(commands.submitChatForm(messageId, answers, clientId)),
+    mutationFn: ({
+      messageId,
+      answers,
+      clientId,
+      note,
+    }: {
+      messageId: ChatMessageId;
+      answers: ChatFormAnswer[];
+      clientId: string;
+      note: string | null;
+    }) => unwrap(commands.submitChatForm(messageId, answers, clientId, note)),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.chat }),
   });
 }

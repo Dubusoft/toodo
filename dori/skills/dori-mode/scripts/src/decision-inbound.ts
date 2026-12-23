@@ -171,7 +171,7 @@ export const routeOwnerMessage = async (routing: DirectRouting, channel: string,
  */
 export const routeFormSubmission = async (
   routing: DirectRouting, channel: string, message: RoutedMessage,
-  submission: { readonly messageId: number; readonly answers: readonly FormAnswer[] },
+  submission: { readonly messageId: number; readonly answers: readonly FormAnswer[]; readonly note?: string },
 ): Promise<{ readonly side: InboundSide; readonly notice?: string }> => {
   const d = readDecisions(routing.stateDir).decisions.find((x) => x.form && x.toodo?.place === channel && x.toodo.message === submission.messageId);
   if (!d?.form) return { side: "lead" };
@@ -200,8 +200,9 @@ export const routeFormSubmission = async (
   })) return { side: "lead" };
   // A document interview still needs its item ids for --answer, even when only one item remains.
   const single = d.options.length && items.length === 1 ? answers[0] : undefined;
-  const value: DecisionAnswerValue = !single ? { form: answers }
-    : single.choice === undefined ? { text: single.text, submitted: true } : { choice: single.choice, submitted: true };
+  const note = submission.note ? { note: submission.note } : {};
+  const value: DecisionAnswerValue = !single ? { form: answers, ...note }
+    : single.choice === undefined ? { text: single.text, submitted: true, ...note } : { choice: single.choice, submitted: true, ...note };
   if (d.source === "lane" && delegated(d, await routing.lanes())
     && (await revise(routing, d, channel, message, value)) !== "refused") return { side: "direct" };
   const held = recordAnswer(routing.stateDir, (file) => file.decisions.find((x) => x.id === d.id), channel, message.id, routing.now(), value);

@@ -4,6 +4,7 @@
 // chose, and the files attached to messages.
 
 import type { TaskId } from "./model.ts";
+import { charCount, trim } from "./rust.ts";
 import type { StickyNoteId } from "./sticky.ts";
 
 export type ChatMessageId = number & { readonly __brand: "ChatMessageId" };
@@ -106,14 +107,36 @@ export type ChatFormState = {
     /** The person's message that records the submission. */
     readonly answerId: ChatMessageId;
     readonly answers: readonly ChatFormAnswer[];
+    /** What the person added to the whole submission, or `null` when nothing. */
+    readonly note: string | null;
   } | null;
 };
 
-/** The agent's message a person's message submitted a form on, and the answers. */
+/** The agent's message a person's message submitted a form on, the answers, and what the person added to the whole
+ * submission, or `null` when nothing. */
 export type ChatFormOf = {
   readonly messageId: ChatMessageId;
   readonly answers: readonly ChatFormAnswer[];
+  readonly note: string | null;
 };
+
+/** The most characters the note on a form's submission may have, after trimming, as a text answer may. */
+export const FORM_NOTE_LIMIT = 1000;
+
+/**
+ * What is wrong with the note a person adds to the whole submission of a form, or the note trimmed when nothing
+ * is: `null` for none, and an empty or blank note is none too.
+ */
+export function checkFormNote(note: string | null): { problem: string } | { note: string | null } {
+  if (note === null) return { note: null };
+  const trimmed = trim(note);
+  if (trimmed === "") return { note: null };
+  const length = charCount(trimmed);
+  if (length > FORM_NOTE_LIMIT) {
+    return { problem: `the note has ${length} characters, more than the limit of ${FORM_NOTE_LIMIT}; shorten it` };
+  }
+  return { note: trimmed };
+}
 
 /**
  * What is wrong with `answers` to `form`, or `null` when nothing is: each must name an item of the form at
@@ -147,17 +170,18 @@ export function checkFormAnswers(
 
 /** The body of a person's message that submits `answers` to `form`, in the form's order: one line per item,
  * `Q1 → 2. <option>` for a choice or `Q3 → "<text>"` for text, so it reads in any language. Items are named
- * Q1, Q2 by their place in the form, as the form dialog names them; the item ids stay in the answers. */
-export function formSummary(form: ChatForm, answers: readonly ChatFormAnswer[]): string {
-  return answers
-    .map((answer) => {
-      const position = form.items.findIndex((candidate) => candidate.id === answer.item);
-      const item = form.items[position];
-      const given =
-        answer.choice !== null ? `${answer.choice}. ${item?.options[answer.choice - 1] ?? ""}` : `"${answer.text}"`;
-      return `Q${position + 1} → ${given}`;
-    })
-    .join("\n");
+ * Q1, Q2 by their place in the form, as the form dialog names them; the item ids stay in the answers. A `note` on
+ * the whole submission follows on a last line, `Note → "<note>"`. */
+export function formSummary(form: ChatForm, answers: readonly ChatFormAnswer[], note: string | null): string {
+  const lines = answers.map((answer) => {
+    const position = form.items.findIndex((candidate) => candidate.id === answer.item);
+    const item = form.items[position];
+    const given =
+      answer.choice !== null ? `${answer.choice}. ${item?.options[answer.choice - 1] ?? ""}` : `"${answer.text}"`;
+    return `Q${position + 1} → ${given}`;
+  });
+  if (note !== null) lines.push(`Note → "${note}"`);
+  return lines.join("\n");
 }
 
 /** The body of a person's message that closes a form without answering it, which records no answers. */

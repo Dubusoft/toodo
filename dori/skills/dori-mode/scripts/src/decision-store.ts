@@ -23,8 +23,13 @@ export const DECISION_RELAY_RETRY_MS = 60_000;
 
 export type OwnerDecisionState = "posting" | "open" | "answered" | "closed";
 
-/** A reply or a form answer. `submitted` distinguishes a normalized single submission from a typed reply for receipts. */
-export type DecisionAnswerValue = { readonly choice?: number; readonly form?: readonly FormAnswer[]; readonly text?: string; readonly submitted?: true };
+/**
+ * A reply or a form answer. `submitted` distinguishes a normalized single submission from a typed reply for receipts;
+ * `note` is what the owner added to a form submission as a whole (absent for none), delivered with the answer.
+ */
+export type DecisionAnswerValue = {
+  readonly choice?: number; readonly form?: readonly FormAnswer[]; readonly text?: string; readonly submitted?: true; readonly note?: string;
+};
 export const hasAnswer = (answer: DecisionAnswerValue | undefined): boolean =>
   answer?.choice !== undefined || answer?.form !== undefined || !!answer?.text;
 
