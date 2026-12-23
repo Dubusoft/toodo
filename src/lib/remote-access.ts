@@ -260,7 +260,8 @@ export function installationReaches(installations: readonly GitHubInstallation[]
  * What a short-lived GitHub App installation token may do. Each purpose is a fixed permission profile the site mints
  * for one repository only, so a caller never picks permissions itself:
  * - `observe`: read pull requests, issues, checks, commit statuses and workflows.
- * - `pr-create`: open a pull request (pull requests: write).
+ * - `pr-create`: open a pull request (pull requests: write; contents: read, which GitHub needs to read the head
+ *   and base refs of a private repository).
  * - `merge`: merge a pull request at its expected head (contents: write, pull requests: write).
  * - `issue-close`: comment on and close an issue (issues: write).
  * - `push`: push a lane's branch over HTTPS (contents: write, workflows: write; contents only where the
