@@ -179,6 +179,21 @@ test("a refused merge answers with GitHub's status and its message on one line o
   expect(long.error.replace(" (HTTP 405)", "").length).toBeLessThanOrEqual(160);
 });
 
+test("a refusal carries the details of GitHub's errors array after its message", async () => {
+  const refs = { message: "Validation Failed", errors: [{ resource: "Ref", code: "custom", message: "not all refs are readable" }] };
+  expect(await api(() => json(refs, 422)).gh.mergePull(REPO, 12, SHA)).toEqual({
+    ok: false, code: 1, status: 422, error: "Validation Failed: not all refs are readable (HTTP 422)",
+  });
+  const field = await api(() => json({ message: "Validation Failed", errors: [{ code: "missing_field", field: "title" }] }, 422))
+    .gh.mergePull(REPO, 12, SHA);
+  if (field.ok) throw new Error("merged");
+  expect(field.error).toBe("Validation Failed: missing_field (title) (HTTP 422)");
+  const plain = await api(() => json({ message: "Validation Failed", errors: ["first problem", { resource: "Ref" }, "second problem"] }, 422))
+    .gh.mergePull(REPO, 12, SHA);
+  if (plain.ok) throw new Error("merged");
+  expect(plain.error).toBe("Validation Failed: first problem; second problem (HTTP 422)");
+});
+
 test("a read refused with 401 asks for a token once more and retries once", async () => {
   const healed = api((_, i) => i === 0 ? json({ message: "Bad credentials" }, 401) : json(restPull()));
   expect(await healed.gh.pull(REPO, 12)).toMatchObject({ ok: true });
