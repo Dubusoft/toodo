@@ -533,7 +533,8 @@ keep() {
     *) opts+=("$1" "$2" "$2") ;;
   esac
   case "$1" in *-try) [ -e "$2" ] || return 0 ;; esac
-  kept+=("$(readlink -m "$2")")
+  # GNU readlink -m first; the tests also run this template on macOS, whose readlink has only -f.
+  kept+=("$(readlink -m "$2" 2>/dev/null || readlink -f "$2" 2>/dev/null || printf '%s' "$2")")
 }
 # The ssh agent socket may live in a hidden subtree (~/.ssh).
 keep_agent() {
