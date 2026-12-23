@@ -21,7 +21,7 @@ import type { RecoveryLane } from "./recover.ts";
 import { type Lane, type LaneStatus, type Registry, statusOf } from "./registry.ts";
 import { Repos } from "./repos.ts";
 import type { Clock, Runner } from "./run.ts";
-import { procTable, resolveSession, sessionDirOf } from "./session-id.ts";
+import { procTable, resolvePaneSession, sessionDirOf } from "./session-id.ts";
 import { readStoreView, readWakes } from "./store.ts";
 import { readRunnerRows, RUNNER_OFFLINE_MS, RUNNER_STALE_MS, type RunnerMachine, type RunnerRow } from "./runner/hub.ts";
 import { LOCAL_RUNNER } from "./runner/serve.ts";
@@ -321,6 +321,8 @@ export type StatusDeps = {
    * Toodo panel passes it; without it the status has no `recentClosed`.
    */
   readonly recentClosed?: (open: ReadonlySet<string>) => Promise<readonly Lane[]>;
+  /** This host's OS (default `process.platform`): on win32 the lead's session is its newest session file. */
+  readonly platform?: string;
 };
 
 const lastTokens = (file: string): number => {
@@ -340,7 +342,8 @@ const leadState = async (d: StatusDeps): Promise<LeadState> => {
     if (!found) return { pane, state: "missing", note: "pane not found in hc" };
     if (!found.agent) return { pane, state: "cold", note: "no agent running in the lead pane" };
     const cwd = found.cwd ?? d.config.leadCwd;
-    const hit = await resolveSession(pane, cwd, await procTable(d.run), { run: d.run, sessionsDir: d.tunables.sessionsDir });
+    const lookup = { run: d.run, sessionsDir: d.tunables.sessionsDir, platform: d.platform ?? process.platform };
+    const hit = await resolvePaneSession(pane, cwd, await procTable(d.run), lookup);
     if (!hit.id) return { pane, state: "unknown", note: "cannot resolve the lead session" };
     const dir = sessionDirOf(hit, d.tunables.sessionsDir, cwd);
     const files = await Array.fromAsync(new Bun.Glob("*.jsonl").scan({ cwd: dir, absolute: true, onlyFiles: true }));

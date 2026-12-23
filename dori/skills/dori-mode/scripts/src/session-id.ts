@@ -6,7 +6,9 @@ import type { Lane } from "./registry.ts";
 import { infoOf, sessionRuntime } from "./runtime/index.ts";
 
 export type Proc = { readonly pid: number; readonly ppid: number; readonly cmd: string };
-export type SessionHit = { readonly id: string; readonly via: "argv" | "child-env" | "start-time" | "none"; readonly pid?: number; readonly dir?: string };
+export type SessionHit = {
+  readonly id: string; readonly via: "argv" | "child-env" | "start-time" | "session-file" | "none"; readonly pid?: number; readonly dir?: string;
+};
 
 const AGENT = /senpi\/dist\/bundle\/cli\.js|(^|\/)omo(\s|$)/;
 const ENV_ID = /(?:^|\s)PI_SESSION_ID=([0-9a-f-]{36})(?:\s|$)/;
@@ -14,9 +16,19 @@ const ENV_FILE = /(?:^|\s)PI_SESSION_FILE=(\S+)/;
 const SESSION_FILE = /^(\d{4}-\d\d-\d\dT\d\d)-(\d\d)-(\d\d)-(\d{3})Z_([0-9a-f-]{36})\.jsonl$/;
 const START_WINDOW_MS = 180_000;
 
-export const procTable = async (run: Runner): Promise<Proc[]> =>
-  (await run(["ps", "-A", "-o", "pid=,ppid=,command="])).out.split("\n").flatMap((line) => {
-    const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+/** Every process of a Windows host as `<pid> <ppid> <command line>` lines, from Win32_Process: Windows has no `ps`. */
+const WIN32_PROC_TABLE = [
+  "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+  "Get-CimInstance Win32_Process | ForEach-Object { '{0} {1} {2}' -f $_.ProcessId, $_.ParentProcessId, $_.CommandLine }",
+];
+
+/**
+ * This host's processes from `ps -A`, or, with `platform` win32, from Win32_Process (WIN32_PROC_TABLE). Only callers
+ * that act on that table on Windows pass win32; the others keep `ps`, which lists nothing there.
+ */
+export const procTable = async (run: Runner, platform?: string): Promise<Proc[]> =>
+  (await run(platform === "win32" ? WIN32_PROC_TABLE : ["ps", "-A", "-o", "pid=,ppid=,command="])).out.split("\n").flatMap((line) => {
+    const m = /^\s*(\d+)\s+(\d+)\s+(.*?)\r?$/.exec(line);
     return m ? [{ pid: Number(m[1]), ppid: Number(m[2]), cmd: m[3] ?? "" }] : [];
   });
 
@@ -154,4 +166,19 @@ export const resolveSession = async (pane: string, cwd: string, table: readonly 
     return m?.[5] && at >= started - 5_000 && at <= started + START_WINDOW_MS ? [{ id: m[5], at }] : [];
   }).sort((a, b) => a.at - b.at);
   return near[0] ? { id: near[0].id, via: "start-time", pid: agent.pid, ...flagDir } : { id: "", via: "none", pid: agent.pid, ...flagDir };
+};
+
+/**
+ * A pane's agent session on this host: `resolveSession`, and on win32 (`platform`, default this host's), where no `ps`
+ * lists the pane's process tree, the newest session file in omo's directory for `cwd` written since `since` (epoch
+ * ms; `findSessionFile`), as via "session-file". A file of an earlier launch is never taken when `since` is given; no
+ * file is looked for without a cwd.
+ */
+export const resolvePaneSession = async (
+  pane: string, cwd: string, table: readonly Proc[], deps: SessionDeps & { readonly platform?: string }, since?: number,
+): Promise<SessionHit> => {
+  const hit = await resolveSession(pane, cwd, table, deps);
+  if (hit.id || (deps.platform ?? process.platform) !== "win32" || !cwd) return hit;
+  const file = findSessionFile(deps.sessionsDir, { key: "", cwd, ...(since !== undefined ? { since } : {}) });
+  return file ? { id: file.id, via: "session-file" } : hit;
 };

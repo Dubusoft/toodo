@@ -18,7 +18,7 @@ import type { Clock, Runner } from "../run.ts";
 import { hcPaneAbsent } from "../runtime/hc.ts";
 import { type ObserveSpawn, plainRow, readStyled, spawnObserve } from "../runtime/hc-paint.ts";
 import { sessionRuntime } from "../runtime/index.ts";
-import { findSessionFile, procTable, resolveSession, sessionDirOf } from "../session-id.ts";
+import { findSessionFile, procTable, resolvePaneSession, resolveSession, sessionDirOf } from "../session-id.ts";
 import { checkDone, type SignalIo } from "../signals.ts";
 import { gitTools, toolVersions } from "../tool-versions.ts";
 import { gitFacts } from "./lane-git.ts";
@@ -47,7 +47,8 @@ export const SCREEN_MAX_LINES = 400;
  * What the runner knows of one of its lanes (its `lanes.json` record): `webManual` and `gen` are what
  * `q.lane.web-terminal` attests.
  */
-export type QueryLane = { readonly pane?: string; readonly cwd?: string; readonly webManual?: true; readonly gen?: number };
+/** `startedAt`: when the lane launched (epoch ms); a Windows session lookup takes no session file written before it. */
+export type QueryLane = { readonly pane?: string; readonly cwd?: string; readonly webManual?: true; readonly gen?: number; readonly startedAt?: number };
 
 export type QueryDeps = {
   readonly omoWatch?: Pick<OmoWatch, "wait"> & Partial<Pick<OmoWatch, "ended" | "settle" | "messages">>;
@@ -124,7 +125,8 @@ export const queryStat = (deps: Pick<QueryDeps, "exists">, body: Body<"q.stat">)
  *   `branches` asked;
  * - `done`: the Done checks (signals.ts `checkDone`) run in the cwd, or in `doneCwd` when the cwd is gone or unset
  *   (`fallback` says the cwd was gone);
- * - `session`: session-id.ts `resolveSession` of the pane on this host.
+ * - `session`: session-id.ts `resolvePaneSession` of the pane on this host (on Windows, the lane's session file
+ *   written since its launch).
  * A lane the runner holds no record of (or no pane for) reads `missing` without listing panes.
  */
 export const laneInspect = async (deps: QueryDeps, body: Body<"q.lane.inspect">): Promise<LaneInspection> => {
@@ -152,7 +154,9 @@ export const laneInspect = async (deps: QueryDeps, body: Body<"q.lane.inspect">)
   if (body.session) {
     if (!pane) session = { id: "", via: "none" };
     else {
-      const hit = await resolveSession(pane.pane_id, cwd, await procTable(deps.run), { run: deps.run, sessionsDir: body.sessionsDir ?? deps.sessionsDir ?? defaultSessionsDir() });
+      const sessionsDir = body.sessionsDir ?? deps.sessionsDir ?? defaultSessionsDir();
+      const lookup = { run: deps.run, sessionsDir, platform: deps.os ?? platform() };
+      const hit = await resolvePaneSession(pane.pane_id, cwd, await procTable(deps.run), lookup, record?.startedAt);
       session = { id: hit.id, via: hit.via };
     }
   }
