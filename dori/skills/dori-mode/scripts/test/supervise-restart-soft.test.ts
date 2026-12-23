@@ -92,14 +92,9 @@ test.each(["renamed alias", "retargeted alias", "unchanged alias"])("lead restar
 const withValue = (launch: readonly string[], flag: string, value: string): string[] => launch.map((word, i) => launch[i - 1] === flag ? value : word);
 
 test("an idle lead launched with other --exclude-tools gets a process restart", async () => {
-  // Given a lead launched by an older build that still excluded ask_user_question.
+  // Given a lead launched by an older build that excluded one more tool.
   const f = fixture({}, {
-    cmd: (launch) => {
-      const at = launch.indexOf("--exclude-tools");
-      if (at >= 0) return withValue(launch, "--exclude-tools", `${launch[at + 1]},ask_user_question`).join(" ");
-      const prompt = launch.findLastIndex((word) => word.startsWith("@"));
-      return [...launch.slice(0, prompt), "--exclude-tools", "ask_user_question", ...launch.slice(prompt)].join(" ");
-    },
+    cmd: (launch) => withValue(launch, "--exclude-tools", `${launch[launch.indexOf("--exclude-tools") + 1]},extra_tool`).join(" "),
   });
   const supervisor = new Supervisor(f.deps);
   requestLeadRestart(f.deps.config, f.clock.now());
@@ -107,7 +102,7 @@ test("an idle lead launched with other --exclude-tools gets a process restart", 
   // Then /new, which keeps argv, is not used: the process is relaunched.
   expect(restartStarts(f).map((call) => isLaunch(call) ? call[5]?.split(" && ")[0] : call[5])).toEqual(["cd /repo"]);
   expect(lines.filter((line) => line.startsWith("LEAD_ARGV_CHANGED "))).toEqual([
-    expect.stringMatching(/^LEAD_ARGV_CHANGED hc:t1 lead was launched with different arguments \(.*ask_user_question.*\); process restart instead of a soft restart$/),
+    expect.stringMatching(/^LEAD_ARGV_CHANGED hc:t1 lead was launched with different arguments \(.*extra_tool.*\); process restart instead of a soft restart$/),
   ]);
   expect(lines).toContain(`LEAD_RESTARTED hc:t1 ${f.session()}`);
 });

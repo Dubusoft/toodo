@@ -52,17 +52,16 @@ test("dori launch refuses with LAUNCH_OWNER_UNANSWERED until the acked message i
   } finally { state.done(); }
 });
 
-test("dori decision open refuses with DECISION_REFUSED until the acked message is answered", async () => {
+test("dori decision open is refused for the lead with DECISION_REFUSED, whether or not an acked message waits", async () => {
   const state = withState();
   try {
     recordAwaitingReply(state.dir, [{ ref: "toodo:channel/1", id: 7 }], 100);
-    const refused = await cli(state.dir, [...DECISION, "--kind", "product"]);
-    expect(refused.code).toBe(2);
-    expect(refused.err).toContain("DECISION_REFUSED owner message(s) toodo:channel/1 7 acked but not answered; reply first with dori send --to toodo:channel/1 --text TEXT --handles 7");
+    const waiting = await cli(state.dir, [...DECISION, "--kind", "product"]);
+    expect(waiting.code).toBe(2);
+    expect(waiting.err).toContain("DECISION_REFUSED the lead no longer opens owner questions or forms");
     clearAwaitingReply(state.dir, undefined, [7]);
-    // Without --kind the open is refused for that alone, before anything is posted.
-    const passed = await cli(state.dir, DECISION);
-    expect(passed.err).not.toContain("acked but not answered");
-    expect(passed.err).toContain("DECISION_REFUSED");
+    const answered = await cli(state.dir, [...DECISION, "--kind", "product"]);
+    expect(answered.code).toBe(2);
+    expect(answered.err).toContain("DECISION_REFUSED the lead no longer opens owner questions or forms");
   } finally { state.done(); }
 });

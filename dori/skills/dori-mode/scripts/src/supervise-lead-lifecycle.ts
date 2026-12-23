@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 import type { FlowDeps } from "./done-flow.ts";
-import { leadLanguageInstruction, leadModels, leadCommand, LEAD_DIET_ARGS, LEAD_DIET_ENV, qualifiedModel } from "./config.ts";
+import { leadLanguageInstruction, leadModels, leadCommand, LEAD_DIET_ARGS, LEAD_DIET_ENV, leadExcludeToolsArgs, qualifiedModel } from "./config.ts";
 import { eventClass } from "./event-policy.ts";
 import { paneRow, type Pane, quoteForPane, readScreen } from "./panes.ts";
 import type { Runner } from "./run.ts";
@@ -54,7 +54,8 @@ export const leadLaunchArgv = (deps: FlowDeps, leadConfig: FlowDeps["config"], s
     executable,
     ...leadPermissionArgs([...deps.config.leadArgs, ...agent.slice(1)]), "--session-id", session,
     "--session-dir", sessionDirFor(deps.tunables.sessionsDir, deps.config.leadCwd),
-    ...deps.config.leadArgs, ...(deps.tunables.leadDiet ? LEAD_DIET_ARGS : []), ...agent.slice(1),
+    ...deps.config.leadArgs, ...(deps.tunables.leadDiet ? LEAD_DIET_ARGS : []),
+    ...leadExcludeToolsArgs(deps.tunables.leadDiet), ...agent.slice(1),
   ];
 };
 
@@ -445,7 +446,7 @@ export class LeadLifecycle {
     ];
     const replyFirst = "Owner messages come first: dori inbox take acknowledges them in the Toodo chat; read the two files above before your first reply, then reply with dori send before investigating or working.";
     const voice = "Follow the owner's instructions in human.md from your first reply on, and keep its speech rules, such as the honorific level, in every message: matching the owner's tone never lowers the honorific level (no casual speech when the polite form is the rule; with no rule recorded, use the polite form).";
-    const persist = "Before ending every turn: record a promise to the owner as a Toodo task (create_task, with a due date when promised by a date), a question awaiting the owner as a question-tool card (ask_user_question) or a decision card (dori decision open), and a decision the owner put off as a card opened with dori decision open --nonblocking --remind-at <when>; persist pointers to them and other needed state to memory or the registry.";
+    const persist = "Before ending every turn: record a promise to the owner as a Toodo task (create_task, with a due date when promised by a date), each question awaiting the owner (what was asked, its chat ref, what waits on it) and each decision the owner put off in memory or the registry, so a fresh lead continues when the owner's answer arrives as an INBOUND message. Ask the owner in a plain dori send chat message, never with a question tool or form; persist other needed state to memory or the registry too.";
     const language = leadLanguageInstruction(this.deps.config.ownerLanguage);
     return [
       ...head,

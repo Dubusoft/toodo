@@ -64,96 +64,30 @@ test("decision list shows a direct answer's newest revision and where its delive
   expect(r.out).toContain("d2 open blocking lane=ap-7-1 answer=r1:withdrawn delivery=cancelled age=");
 });
 
-test("decision open refuses bad input with DECISION_REFUSED and a usage line (exit 2)", async () => {
-  const base = ["decision", "open", "--question", "q", "--recommend", "1", "--reason", "r", "--waiting", "w", "--kind", "cost", "--nonblocking"];
-  const laneRemoved = "DECISION_REFUSED --lane and --relay-to were removed: a running lane asks the owner itself with omo's question tool ask_user_question";
-  for (const [extra, reason] of [
-    [["--option", "a"], "DECISION_REFUSED needs 2-9 --option values, got 1"],
-    [["--option", "a", "--option", "b", "--task", "x"], "DECISION_REFUSED --task must be a positive integer"],
-    [["--option", "a", "--option", "b", "--lane", "nope"], laneRemoved],
-    [["--option", "a", "--option", "b", "--relay-to", "nope"], laneRemoved],
-    [["--option", "a", "--option", "b", "--lane", "ap-7-1", "--relay-to", "ap-8-1"], laneRemoved],
-    [["--option", "a", "--option", "b", "--secret", "NPM_TOKEN"], "DECISION_REFUSED --secret was removed: no form or request asks the owner for a secret"],
-    [["--option", "a", "--option", "b", "--doc", " "], "DECISION_REFUSED needs --doc (the document and item, such as plan.md §9 D3)"],
-    [["--option", "a", "--option", "b", "--doc", "x".repeat(201)], "DECISION_REFUSED --doc (the document and item, such as plan.md §9 D3) is longer than 200 characters"],
-  ] as const) {
-    const r = await cli([...base, ...extra]);
+const OPEN_REFUSED = "DECISION_REFUSED the lead no longer opens owner questions or forms: ask the owner in a plain chat message with dori send";
+
+test("decision open is refused in every form: choice, --nonblocking, --follow-up and --request (exit 2, nothing stored)", async () => {
+  const choice = ["--question", "q", "--option", "a", "--option", "b", "--recommend", "1", "--reason", "r", "--waiting", "w", "--kind", "cost"];
+  for (const args of [
+    choice, [...choice, "--nonblocking"], [...choice, "--nonblocking", "--follow-up"],
+    ["--request", "--question", "the login code", "--reason", "r", "--waiting", "w", "--kind", "2fa"], [],
+  ]) {
+    const r = await cli(["decision", "open", ...args]);
     expect(r.code).toBe(2);
-    expect(r.err).toStartWith(reason);
-    expect(r.err).toContain("usage: dori decision open");
+    expect(r.err).toStartWith(OPEN_REFUSED);
+    expect(r.err).toContain("record the open question");
   }
-  // A valid decision, with or without --doc, gets past every check and stops only at the missing Toodo token.
-  for (const doc of [[], ["--doc", "plan.md §9 D3"]]) {
-    const noToken = await cli([...base, "--option", "a", "--option", "b", ...doc]);
-    expect(noToken.code).toBe(1);
-    expect(noToken.err).toContain("cannot read the token file");
-  }
+  expect(readDecisions(dir).decisions).toEqual([]);
 });
 
-test("decision open refuses a blocking choice question: it goes through omo's question tool (exit 2)", async () => {
-  const r = await cli(["decision", "open", "--question", "Which plan should we buy?", "--option", "a", "--option", "b", "--recommend", "1", "--reason", "r", "--waiting", "w", "--kind", "cost", "--no-origin"]);
-  expect(r.code).toBe(2);
-  expect(r.err).toStartWith("DECISION_REFUSED a blocking question was removed from dori decision open: ask the owner with omo's question tool ask_user_question (waitForAnswer true, 2-9 options, one decision per question)");
-  expect(r.err).toContain("usage: dori decision open");
-});
-
-test("decision open takes only an owner-only --kind and refuses a question asking the owner to log in, retry or run QA (exit 2)", async () => {
-  const base = ["decision", "open", "--option", "a", "--option", "b", "--recommend", "1", "--reason", "r", "--waiting", "w", "--no-origin", "--nonblocking"];
-  for (const [extra, reason] of [
-    [["--question", "Which plan should we buy?"], "DECISION_REFUSED needs --kind 2fa|cost|product|irreversible"],
-    [["--question", "Which plan should we buy?", "--kind", "tech"], "DECISION_REFUSED unknown kind \"tech\": needs --kind"],
-    [["--question", "Which plan should we buy?", "--kind", "secret"], "DECISION_REFUSED unknown kind \"secret\": needs --kind"],
-    [["--question", "Should I retry the deploy?", "--kind", "irreversible"], "DECISION_REFUSED the question asks the owner to retry"],
-    [["--question", "Will you log in to the console?", "--kind", "cost"], "DECISION_REFUSED the question asks the owner to log in"],
-  ] as const) {
-    const r = await cli([...base, ...extra]);
-    expect(r.code).toBe(2);
-    expect(r.err).toStartWith(reason);
-  }
-  // Every allowed kind gets past every check and stops only at the missing Toodo token, as before.
-  for (const kind of ["2fa", "cost", "product", "irreversible"]) {
-    const noToken = await cli([...base, "--question", "Which plan should we buy?", "--kind", kind]);
-    expect(noToken.code).toBe(1);
-    expect(noToken.err).toContain("cannot read the token file");
-  }
-  const twoFactor = await cli(["decision", "open", "--request", "--question", "the code for the console login", "--reason", "r", "--waiting", "w", "--kind", "2fa", "--no-origin"]);
-  expect(twoFactor.code).toBe(1);
-  expect(twoFactor.err).toContain("cannot read the token file");
-});
-
-test("decision open rejects conflicting or invalid Toodo origins", async () => {
-  const base = ["decision", "open", "--question", "q", "--option", "a", "--option", "b", "--recommend", "1", "--reason", "r", "--waiting", "w", "--kind", "cost", "--nonblocking"];
-  expect((await cli([...base, "--no-origin", "--thread", "toodo:thread/2"])).err).toStartWith("DECISION_REFUSED --no-origin cannot go with --thread");
-  expect((await cli([...base, "--thread", "toodo:channel/1"])).err).toStartWith("DECISION_REFUSED --thread toodo:channel/1 is not a thread ref");
-});
-
-test("decision open --request refuses options, --secret, and any request naming a long-lived secret (exit 2)", async () => {
-  const base = ["decision", "open", "--request", "--reason", "r", "--waiting", "w"];
-  const secretRefused = "DECISION_REFUSED a long-lived secret";
-  const secretRemoved = "DECISION_REFUSED --secret was removed: no form or request asks the owner for a secret";
-  for (const [extra, reason] of [
-    [["--question", "login code", "--option", "a"], "DECISION_REFUSED a --request takes no --option or --recommend"],
-    [["--question", "the npm API token"], secretRefused],
-    [["--question", "the npm API token", "--file", "~/.config/npm-token"], secretRefused],
-    [["--question", "the npm API token", "--secret", "npm_token"], secretRemoved],
-    [["--question", "the npm API token", "--secret", "NPM_TOKEN", "--file", "~/.config/npm-token"], secretRemoved],
-    [["--question", "the signed APK", "--file", "apks/app.apk"], "DECISION_REFUSED --file must be an absolute"],
-  ] as const) {
-    const r = await cli([...base, ...extra]);
-    expect(r.code).toBe(2);
-    expect(r.err).toStartWith(reason);
-    expect(r.err).not.toContain("chmod");
-  }
-  const notRequest = await cli(["decision", "open", "--question", "q", "--option", "a", "--option", "b", "--recommend", "1", "--reason", "r", "--waiting", "w", "--secret", "NPM_TOKEN"]);
-  expect(notRequest.code).toBe(2);
-  expect(notRequest.err).toStartWith(secretRemoved);
-  const docRequest = await cli([...base, "--question", "login code", "--doc", "plan.md"]);
-  expect(docRequest.code).toBe(2);
-  expect(docRequest.err).toStartWith("DECISION_REFUSED --doc goes only with a decision (--option), not with --request");
-  // An accepted request gets past every check and stops only at the missing Toodo token.
-  const noToken = await cli([...base, "--question", "the signed APK", "--file", "/tmp/app.apk", "--thread", "toodo:thread/2", "--kind", "product"]);
-  expect(noToken.code).toBe(1);
-  expect(noToken.err).toContain("cannot read the token file");
+test("decision interview without --answer is refused, and --answer still needs its document", async () => {
+  const doc = join(dir, "plan.md");
+  const opened = await cli(["decision", "interview", "--doc", doc, "--task", "7"]);
+  expect(opened.code).toBe(2);
+  expect(opened.err).toStartWith("INTERVIEW_REFUSED opening an interview was removed: the lead no longer opens owner questions or forms: ask the owner in a plain chat message with dori send");
+  const answered = await cli(["decision", "interview", "--doc", doc, "--task", "7", "--answer", "d1=@x"]);
+  expect(answered.code).toBe(2);
+  expect(answered.err).toStartWith("INTERVIEW_REFUSED cannot read " + doc);
 });
 
 test("decision close: unknown, already closed and out-of-range choice exit 2 before posting anything", async () => {
@@ -197,26 +131,6 @@ test("--remind-at reads an ISO-8601 day or time in displayTimeZone, or one with 
   expect(isoInstant("2026-12-20T10:00+09:00", "UTC")).toBe(Date.UTC(2026, 11, 20, 1));
   expect(isoInstant("2026-12-20T10:00Z", "Asia/Seoul")).toBe(Date.UTC(2026, 11, 20, 10));
   for (const bad of ["tomorrow", "2026-02-30", "2026-12-20 10:00", "2026-12-20+09:00", "20261220"]) expect(isoInstant(bad, "UTC")).toBeUndefined();
-});
-
-test("decision open refuses a --remind-at that is not an ISO-8601 date and passes one that is", async () => {
-  const base = ["decision", "open", "--question", "q", "--option", "a", "--option", "b", "--recommend", "1", "--reason", "r", "--waiting", "w", "--nonblocking", "--kind", "product"];
-  const bad = await cli([...base, "--remind-at", "next week"]);
-  expect(bad.code).toBe(2);
-  expect(bad.err).toStartWith('DECISION_REFUSED --remind-at "next week" is not an ISO-8601 date or date and time: pass a day such as 2026-12-20');
-  const good = await cli([...base, "--remind-at", "2026-12-20T10:00"]);
-  expect(good.code).toBe(1);
-  expect(good.err).toContain("cannot read the token file");
-});
-
-test("decision open refuses --follow-up with --request or without --nonblocking", async () => {
-  const base = ["decision", "open", "--question", "q", "--reason", "r", "--waiting", "w", "--kind", "product", "--follow-up"];
-  const request = await cli([...base, "--request", "--nonblocking"]);
-  expect(request.code).toBe(2);
-  expect(request.err).toStartWith("DECISION_REFUSED --follow-up goes only with a decision (--option), not with --request");
-  const blocking = await cli([...base, "--option", "a", "--option", "b", "--recommend", "1"]);
-  expect(blocking.code).toBe(2);
-  expect(blocking.err).toStartWith("DECISION_REFUSED a --follow-up form is nonblocking: add --nonblocking");
 });
 
 test("decision list shows a card's remind-at and its last owner reminder", async () => {

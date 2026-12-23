@@ -226,7 +226,7 @@ export const recordAcked = (stateDir: string, ids: readonly string[], at: number
 
 /**
  * Owner messages `dori ack` acked that no reply has answered yet (event id -> {ref, at}), the newest SEEN_MAX kept.
- * `dori launch` and `dori decision open` refuse while any is here; `dori send` and `dori handled` clear them.
+ * `dori launch` refuses while any is here; `dori send` and `dori handled` clear them.
  */
 export const AWAITING_REPLY_FILE = "awaiting-reply.json";
 export type AwaitingReply = { readonly id: string; readonly ref: string; readonly at: number };

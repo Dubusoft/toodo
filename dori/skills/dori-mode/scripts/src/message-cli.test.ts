@@ -128,7 +128,7 @@ test("dori reported takes repeated --follow-up WHAT | WHY, or none alone, and re
   expect(String(f.reply.mock.calls[0]?.[1]).split("\n").slice(-3)).toEqual([
     "Here is follow-up work worth doing next.", "1. Measure the mobile page too. Phones load it slower.", "2. Cache the fonts. They block the first paint.",
   ]);
-  expect(posted.lines.at(-1)).toBe("FOLLOW_UPS_OFFERED alpha 2: open one form each with dori decision open --nonblocking --follow-up --kind product --task 1");
+  expect(posted.lines.at(-1)).toBe("FOLLOW_UPS_OFFERED alpha 2: ask the owner in a plain chat message with dori send whether to create each one (source task 1), and create nothing before the owner says so");
 });
 
 test("dori reported --follow-up none posts no suggestions even when the lane wrote some", async () => {

@@ -69,7 +69,7 @@ export const messageMain = async (args: string[], { flow: deps, die, flags, opt,
       break;
   }
   if (published.followUps > 0) {
-    console.log(`FOLLOW_UPS_OFFERED ${found.key} ${published.followUps}: open one form each with dori decision open --nonblocking --follow-up --kind product${found.task !== undefined ? ` --task ${found.task}` : ""}`);
+    console.log(`FOLLOW_UPS_OFFERED ${found.key} ${published.followUps}: ask the owner in a plain chat message with dori send whether to create each one${found.task !== undefined ? ` (source task ${found.task})` : ""}, and create nothing before the owner says so`);
   }
   return 0;
 };

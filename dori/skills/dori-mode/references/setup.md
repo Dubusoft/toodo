@@ -116,7 +116,7 @@ On a supervised start the lead:
 1. runs `dori inbox take`, confirms the token on its last line with `dori confirm <token>`, and handles everything it prints, straight away (the prompt itself lists no events);
 2. registers the one monitor from the prompt;
 3. starts no sweeps and no inbound pollers;
-4. before each turn ends, records a promise to the owner becomes a Toodo task (`create_task`, with a due date when it promised it by a date), a question awaiting the owner an open question-tool card (`ask_user_question`) or a request (`dori decision open --request`), and a decision the owner put off a form opened with `dori decision open --nonblocking --remind-at <when>`, and writes pointers to them and any other state it needs into memory or the registry, since the next turn may be a fresh session.
+4. before each turn ends, records a promise to the owner becomes a Toodo task (`create_task`, with a due date when it promised it by a date), a question awaiting the owner an entry in memory or the registry (what was asked, its chat ref and message id, what waits on it) so a fresh lead continues when the `INBOUND` answer arrives, and a decision the owner put off such an entry plus a `dori wait` reminder, and writes pointers to them and any other state it needs into memory or the registry, since the next turn may be a fresh session.
 
 Set `cacheTtlMin` in the config. The lead runs on `leadModel` if set, else `defaultModel`; `leadThinking` sets its `--thinking` level without touching lanes. `references/scripts.md` has the fields.
 
