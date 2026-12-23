@@ -11,8 +11,8 @@ import { xml } from "./unit-launchd.ts";
 import { environment, MARKER } from "./unit-systemd.ts";
 
 export const TASK_PATH = "\\toodo\\";
-/** The task name of releases that registered one task for the whole machine, which another Windows user could not replace. */
-const LEGACY_TASK_NAME = "toodo-server";
+/** The start of every user's task name. */
+const TASK_NAME_PREFIX = "toodo-server";
 
 /**
  * The Windows logon task's name for the user running this: one task per Windows user, so each user of a PC can install
@@ -21,7 +21,7 @@ const LEGACY_TASK_NAME = "toodo-server";
  */
 export const taskName = (env: Env): string => {
   const user = (env.USERNAME || userInfo().username).replace(/[^A-Za-z0-9._-]/gu, "_");
-  return `${LEGACY_TASK_NAME}-${user || "_"}`;
+  return `${TASK_NAME_PREFIX}-${user || "_"}`;
 };
 /** The wrapper the Windows logon task runs, in the config directory so a new release replaces only the bundle. */
 const TASK_SCRIPT = "toodo-task.ps1";
@@ -141,36 +141,6 @@ export const mustPowershell = async (d: Deps, what: string, script: string): Pro
 // schtasks.exe rather than the ScheduledTasks cmdlets: those go through CIM, which a standard user signed in over ssh
 // is refused ("Cannot connect to CIM server. Access denied"), while schtasks talks to the Task Scheduler directly.
 export const taskTn = (env: Env): string => psq(`${TASK_PATH}${taskName(env)}`);
-const LEGACY_TN = psq(`${TASK_PATH}${LEGACY_TASK_NAME}`);
-
-/**
- * Whether the legacy machine-wide task exists and is registered for the user running this (its principal's SID, or the
- * account it names, is this user's). A task that cannot be read, or belongs to another user, counts as not: it is never
- * touched.
- */
-export const ownsLegacyTask = async (d: Deps): Promise<boolean> => {
-  const ran = await powershell(d, [
-    "$ErrorActionPreference = 'Continue'",
-    `$Xml = & schtasks.exe /Query /TN ${LEGACY_TN} /XML 2>$null`,
-    "if ($LASTEXITCODE -ne 0 -or -not $Xml) { exit 0 }",
-    "try {",
-    "  $Id = @(([xml]($Xml -join \"`n\")).Task.Principals.Principal)[0].UserId",
-    "  if ($Id -and $Id -notmatch '^S-1-') { $Id = (New-Object Security.Principal.NTAccount($Id)).Translate([Security.Principal.SecurityIdentifier]).Value }",
-    "} catch { exit 0 }",
-    "Write-Output ('TOODO_LEGACY_OWNER ' + $Id)",
-    "Write-Output ('TOODO_CURRENT_USER ' + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)",
-  ].join("\n"));
-  const field = (key: string): string | undefined => ran.out.match(new RegExp(`^${key} (S-1-\\S+)\\s*$`, "m"))?.[1];
-  const owner = field("TOODO_LEGACY_OWNER");
-  return ran.code === 0 && owner !== undefined && owner === field("TOODO_CURRENT_USER");
-};
-
-/** Ends and unregisters the legacy task; only for one `ownsLegacyTask` found to be this user's. */
-const DELETE_LEGACY_TASK = [
-  `& schtasks.exe /End /TN ${LEGACY_TN} 2>&1 | Out-Null`,
-  `$Out = & schtasks.exe /Delete /TN ${LEGACY_TN} /F 2>&1`,
-  "if ($LASTEXITCODE -ne 0) { throw ('schtasks /Delete exited with ' + $LASTEXITCODE + ': ' + ($Out -join ' ')) }",
-].join("\n");
 
 /**
  * Gives `dir` a protected DACL, full control for the user, SYSTEM, and Administrators only, before the server writes its
@@ -184,9 +154,8 @@ export const protectWindowsDir = (d: Deps, dir: string): Promise<void> =>
   ].join("\n"));
 
 /**
- * Writes the wrapper and registers the logon task for the user running init (by SID), replacing an earlier one, then
- * removes this user's legacy task. schtasks reads the definition from a UTF-16 file, written here and deleted again once
- * it is registered.
+ * Writes the wrapper and registers the logon task for the user running init (by SID), replacing an earlier one.
+ * schtasks reads the definition from a UTF-16 file, written here and deleted again once it is registered.
  */
 export const registerTask = async (d: Deps, install: Install, config: string): Promise<void> => {
   const script = join(config, TASK_SCRIPT);
@@ -195,7 +164,6 @@ export const registerTask = async (d: Deps, install: Install, config: string): P
   const name = taskName(d.env);
   writeFileSync(file, `\ufeff${renderTaskXml(install, script, name)}`, "utf16le");
   try {
-    const legacy = await ownsLegacyTask(d);
     await mustPowershell(d, `registering the task ${TASK_PATH}${name}`, [
       "$Sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
       `$File = ${psq(file)}`,
@@ -207,19 +175,16 @@ export const registerTask = async (d: Deps, install: Install, config: string): P
       "$Code = $LASTEXITCODE",
       "Remove-Item -LiteralPath $File -Force",
       "if ($Code -ne 0) { throw ('schtasks /Create exited with ' + $Code + ': ' + ($Out -join ' ')) }",
-      ...(legacy ? [DELETE_LEGACY_TASK] : []),
     ].join("\n"));
   } finally {
     rmSync(file, { force: true });
   }
 };
 
-/** Unregisters the logon task, and this user's legacy task, and deletes the wrapper; the task is stopped first (`stop`). */
+/** Unregisters the logon task and deletes the wrapper; the task is stopped first (`stop`). */
 export const removeTask = async (d: Deps, config: string): Promise<void> => {
-  const legacy = await ownsLegacyTask(d);
   await mustPowershell(d, `removing the task ${TASK_PATH}${taskName(d.env)}`, [
     "$ErrorActionPreference = 'Continue'",
-    ...(legacy ? [DELETE_LEGACY_TASK] : []),
     `& schtasks.exe /Query /TN ${taskTn(d.env)} 2>&1 | Out-Null`,
     "if ($LASTEXITCODE -ne 0) { exit 0 }",
     `$Out = & schtasks.exe /Delete /TN ${taskTn(d.env)} /F 2>&1`,
@@ -240,15 +205,13 @@ export const removeFromUserPath = async (d: Deps, dir: string): Promise<boolean>
 };
 
 /**
- * Ends the task (only its conhost), and this user's legacy task when `legacy`, then the wrapper and the shell it started
- * the server in, each by its recorded pid and only while that pid still runs the expected program, and then the server:
+ * Ends the task (only its conhost), then the wrapper and the shell it started the server in, each by its recorded pid and only while that pid still runs the expected program, and then the server:
  * every process of the installed toodo.exe except this one (`toodo stop` and `toodo init` of an install run from it).
  * Stop-Process rather than taskkill, which a standard user signed in over ssh is refused ("Access denied").
  */
-export const stopTaskScript = (env: Env, install: Install, legacy: boolean): string => [
+export const stopTaskScript = (env: Env, install: Install): string => [
   "$ErrorActionPreference = 'Continue'",
   `& schtasks.exe /End /TN ${taskTn(env)} 2>&1 | Out-Null`,
-  ...(legacy ? [`& schtasks.exe /End /TN ${LEGACY_TN} 2>&1 | Out-Null`] : []),
   "function Stop-Recorded([string]$File, [string]$Name) {",
   "  if (-not (Test-Path -LiteralPath $File)) { return }",
   "  $Id = ([IO.File]::ReadAllText($File)).Trim()",

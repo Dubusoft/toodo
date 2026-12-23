@@ -71,7 +71,7 @@ import { DEFAULT_REMOTE_SERVICE } from "../../../../../../src/lib/remote-access.
  * the CLI. Returns the process exit code.
  */
 
-export const RUNNER_HOST_USAGE = "usage: runner serve [--label LABEL] [--enroll | --enroll-only] [--listen HOST:PORT] [--relay WSS_ORIGIN] | runner relay-link [--label LABEL] [--service URL] [--relay WSS_ORIGIN] [--link-code-stdin] | runner probe [--json] | runner migrate-home [--rollback] | runner omo-profile | runner normalize-config";
+export const RUNNER_HOST_USAGE = "usage: runner serve [--label LABEL] [--enroll | --enroll-only] [--listen HOST:PORT] [--relay WSS_ORIGIN] | runner relay-link [--label LABEL] [--service URL] [--relay WSS_ORIGIN] [--link-code-stdin] | runner probe [--json] | runner omo-profile | runner normalize-config";
 
 export const laneSecretIdentity = (record: LaneRecord | undefined): ReturnType<NonNullable<LaneSocketLanes["secretLane"]>> =>
   record && { tokenHash: record.tokenHash, execAllowed: !record.adopted && record.profile !== REVIEW_PROFILE && record.mode !== "review" };
@@ -598,18 +598,10 @@ export const runnerHostMain = async (args: readonly string[]): Promise<number> =
       options: {
         label: { type: "string" }, enroll: { type: "boolean" }, "enroll-only": { type: "boolean" }, listen: { type: "string" },
         relay: { type: "string" }, service: { type: "string" }, json: { type: "boolean" }, "link-code-stdin": { type: "boolean" },
-        rollback: { type: "boolean" },
       },
     });
     const [sub, ...extra] = parsed.positionals;
     if (extra.length) fail(RUNNER_HOST_USAGE, 2);
-    if (sub === "migrate-home") {
-      if (Object.keys(parsed.values).some((option) => option !== "rollback")) fail(RUNNER_HOST_USAGE, 2);
-      const { migrateRunnerHome } = await import("./migrate-home.ts");
-      console.log(await migrateRunnerHome(parsed.values.rollback === true).catch(failWith));
-      return 0;
-    }
-    if (parsed.values.rollback) fail(RUNNER_HOST_USAGE, 2);
     if (sub === "probe") return probeMain(parsed.values.json === true);
     if (sub === "omo-profile") {
       // For `dori runner install` on a Mac: the omo profile its sandboxed lanes run under (omo-profile.ts).
@@ -618,8 +610,8 @@ export const runnerHostMain = async (args: readonly string[]): Promise<number> =
       return 0;
     }
     if (sub === "normalize-config") {
-      // For `dori runner install`: runner-config.json paths still under a ~/.dori that only links to the root (migrate-config.ts).
-      const { normalizeRunnerConfig } = await import("./migrate-config.ts");
+      // For `dori runner install`: runner-config.json paths still under a ~/.dori that only links to the root (normalize-config.ts).
+      const { normalizeRunnerConfig } = await import("./normalize-config.ts");
       const line = normalizeRunnerConfig(homedir());
       if (line) console.log(line);
       return 0;

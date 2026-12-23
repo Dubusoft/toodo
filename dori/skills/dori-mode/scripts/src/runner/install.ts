@@ -41,7 +41,7 @@ import { sha256 } from "../hash.ts";
  * existing one) at 0700, and enrolls once (skipped when
  * `<root>/runner/keys/supervisor.pub` already exists, so a reinstall or upgrade keeps the runner's keys; a pasted
  * install enrolls every time, see EnrollIssue `reenroll`). An existing runner-config.json is normalized by the new
- * bundle (`runner normalize-config`, migrate-config.ts) when its paths still name a legacy root that is only a symlink.
+ * bundle (`runner normalize-config`, normalize-config.ts) when its paths still name a legacy root that is only a symlink.
  *
  * Linux needs `bun` on the remote PATH; it writes `~/.config/systemd/user/dori-runner.service`, turns on linger, and
  * enables and restarts the unit so a new bundle takes effect.
@@ -343,8 +343,8 @@ export const installScript = (
     // The `dori` a runner lane runs (its footer names this path): the bundle in lane mode.
     `printf '#!/bin/sh\\nexec "%s" "%s/bin/dori.js" "$@"\\n' "$BUN" "$R" > "$R/bin/dori" || exit 1`,
     'chmod 700 "$R/bin/dori" || exit 1',
-    // An upgrade on a migrated host: paths in the operator's runner-config.json that still name ~/.dori, now only a
-    // symlink to the resolved root, are rewritten to that root by the new bundle (migrate-config.ts normalizeRunnerConfig).
+    // An upgrade on a host whose ~/.dori is only a symlink to the resolved root: paths in the operator's
+    // runner-config.json that still name ~/.dori are rewritten to that root by the new bundle (normalizeRunnerConfig).
     `if [ -L "$HOME/.dori" ] && [ "$T" != "$HOME/.dori" ] && [ -f "$R/runner-config.json" ]; then "$BUN" "$R/bin/dori.js" runner normalize-config </dev/null || printf 'RUNNER_CONFIG_NORMALIZE_FAILED %s\\n' "$R/runner-config.json"; fi`,
     // Enrollment comes before the hc and omo installs below: a first pass stops here (exit 9) for the exchange, so the
     // time those installers take does not count against the one-time code's 10 minutes.

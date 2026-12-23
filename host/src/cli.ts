@@ -2,7 +2,7 @@
 // `toodo`: the owner's command on the host for the one-process host (toodo.service) and the core's database, on the
 // TypeScript storage and commands. `bun link` in the checkout puts it on PATH beside `dori`, which stays the internal CLI
 // of the lead, lanes, and runners; the commands a person runs that dori implements are handed to dori's CLI here.
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -20,14 +20,11 @@ import { openReader, schemaVersion } from "../../server/src/storage/database.ts"
 import { Storage } from "../../server/src/storage/storage.ts";
 import { readText } from "./fs-sync.ts";
 import { healthcheckPaths, parsePingFile } from "./healthcheck.ts";
-import { hostLayout, migrateHomeCommand, systemAdapter } from "./migrate-home.ts";
 import { askSecret, passwordCommand } from "./password-cli.ts";
 import { remoteCommand } from "./remote-cli.ts";
 import { type Env, type Run, UNIT } from "./util.ts";
 
 export const ROOT = resolve(import.meta.dir, "..", "..");
-/** The units toodo.service replaces: the Rust server and the standalone Dori supervisor. */
-export const LEGACY_UNITS = ["toodo-server.service", "dori-supervisor.service"] as const;
 
 /** dori's CLI in this checkout: the commands toodo hands over run it, so they behave exactly as `dori <command>`. */
 export const DORI_CLI = join(ROOT, "dori", "skills", "dori-mode", "scripts", "src", "cli.ts");
@@ -44,7 +41,6 @@ const USAGE = `Usage: toodo update [--dev | --main] [--force]
                     [--format markdown|csv] [--workspace ID] [--label LABEL] [--time-zone ZONE]
                     [--data-dir DIR]
        toodo service install
-       toodo migrate-home [--rollback] [--allow-lane KEY]...
        toodo --version | --help
 
 Runs Toodo and Dori on this host as the one systemd user service ${UNIT}, from the
@@ -61,8 +57,8 @@ Commands:
                    is on main, else dev); --force restarts even when nothing moved
   status           Dori's one-screen state: services, lead, lanes, waits, repos, gateway
   quota            Claude 5h/7d usage of every account with reset times
-  doctor           check ${UNIT}, the units it replaces, the server's answer, the
-                   database, and the healthchecks.io ping file, then run dori doctor;
+  doctor           check ${UNIT}, the server's answer, the database, and the
+                   healthchecks.io ping file, then run dori doctor;
                    exits 1 on a problem in either
   logs             print the journal of ${UNIT}; --follow keeps printing new lines,
                    --lines N starts N lines back (default 100)
@@ -79,30 +75,13 @@ Commands:
                    database with the TypeScript storage (the running service may keep
                    serving)
   service install  write ~/.config/systemd/user/${UNIT} for this checkout and reload
-                   systemd, carrying the TOODO_* settings of toodo-server.service and
-                   DORI_CONFIG of dori-supervisor.service; it enables and starts nothing
-                   (see docs/host.md for the switch)
-  migrate-home     move this host into the one Toodo root ~/.toodo with autopilot paused
-                   and no open lanes except those allowed: snapshot into ~/.dori/backup/pre-migrate-<ts>,
-                   stop the services, move ~/.dori, /data/repos (worktrees to worktree/),
-                   /data/dori, and ~/.local/share/toodo-server under it with a link at each
-                   old path, write the layout marker, switch units, crontab, and restic
-                   config, then start and check; a failure rolls everything back, and
-                   --rollback undoes an interrupted or finished run from its journal
-                   Repeat --allow-lane KEY to permit named idle lanes; rollback ignores it.
+                   systemd; it enables and starts nothing
 
 The data directory is --data-dir, else $TOODO_DATA_DIR, else the one ${UNIT} sets, else
 the one toodo init recorded in ~/.config/toodo/data-dir, else ~/.local/share/toodo-server.`;
 
 export const unitDir = (env: Env): string =>
   join(env.XDG_CONFIG_HOME || join(env.HOME || homedir(), ".config"), "systemd", "user");
-
-/** A unit file's text followed by its drop-ins (`<unit>.d/*.conf`) in name order, the order systemd applies them in. */
-const unitWithDropIns = (dir: string, unit: string): string => {
-  const dropIns = join(dir, `${unit}.d`);
-  const confs = existsSync(dropIns) ? readdirSync(dropIns).filter((name) => name.endsWith(".conf")).sort() : [];
-  return [readText(join(dir, unit)) ?? "", ...confs.map((name) => readText(join(dropIns, name)) ?? "")].join("\n");
-};
 
 /** The `Environment=` assignments of unit file text, quotes removed; a later one wins. */
 export const unitEnvironment = (text: string): Map<string, string> => {
@@ -133,25 +112,16 @@ export type UnitInputs = {
   readonly src: string;
   readonly bun: string;
   readonly path: string;
-  readonly server: string;
-  readonly supervisor: string;
 };
 
 /**
- * toodo.service for the checkout `src`: the core's `TOODO_*` settings of toodo-server.service (its drop-ins included), its web app from the
- * checkout's `dist-web`, and `DORI_CONFIG` and `PATH` of dori-supervisor.service. Nothing else is carried, so neither an
- * `EnvironmentFile` nor a secret of the old units reaches the new one.
+ * toodo.service for the checkout `src`: its web app from the checkout's `dist-web` and the `PATH` it runs with. No
+ * `EnvironmentFile` or secret reaches the unit; the supervisor Worker reads the env file itself.
  */
 export const renderCheckoutUnit = (template: string, inputs: UnitInputs): string => {
   const env = new Map<string, string>();
-  for (const [name, value] of unitEnvironment(inputs.server)) {
-    if (name.startsWith("TOODO_") && name !== "TOODO_WEB_DIR") env.set(name, value);
-  }
   env.set("TOODO_WEB_DIR", join(inputs.src, "dist-web"));
-  const supervisor = unitEnvironment(inputs.supervisor);
-  const config = supervisor.get("DORI_CONFIG");
-  if (config) env.set("DORI_CONFIG", config);
-  env.set("PATH", supervisor.get("PATH") || inputs.path);
+  env.set("PATH", inputs.path);
   env.set("LANG", "C.UTF-8");
   const lines = [...env].map(([name, value]) => (/[\s"\\]/.test(value) ? `Environment="${name}=${value.replace(/["\\]/g, "\\$&")}"` : `Environment=${name}=${value}`));
   return template.replaceAll("{{SRC}}", inputs.src).replaceAll("{{BUN}}", inputs.bun).replace("{{ENVIRONMENT}}", lines.join("\n"));
@@ -168,7 +138,6 @@ export const serviceInstall = async (d: InstallDeps): Promise<number> => {
   const target = join(dir, UNIT);
   const text = renderCheckoutUnit(readFileSync(join(ROOT, "host", UNIT), "utf8"), {
     src: ROOT, bun: d.bun, path: d.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
-    server: unitWithDropIns(dir, LEGACY_UNITS[0]), supervisor: unitWithDropIns(dir, LEGACY_UNITS[1]),
   });
   mkdirSync(dir, { recursive: true });
   writeFileSync(`${target}.tmp`, text, { mode: 0o644 });
@@ -182,7 +151,7 @@ export const serviceInstall = async (d: InstallDeps): Promise<number> => {
   if (!existsSync(join(ROOT, "dist-web", "index.html"))) {
     d.log(`The web app is not built: run npm ci && npx vite build in ${ROOT} before starting ${UNIT}.`);
   }
-  d.log(`${UNIT} is not enabled or started; switch to it as docs/host.md describes.`);
+  d.log(`${UNIT} is not enabled or started; start it with systemctl --user enable --now ${UNIT}.`);
   return 0;
 };
 
@@ -221,12 +190,6 @@ const units = async (d: DoctorDeps): Promise<{ checks: Check[]; active: boolean 
     if (files.includes(envFile) || files.includes(".dori/env")) checks.push(fail("unit secrets", `${UNIT} loads ${envFile} with EnvironmentFile`, "toodo service install"));
     else if (leaked.length) checks.push(fail("unit secrets", `${UNIT} sets ${leaked.join(", ")} in its environment`, "toodo service install"));
     else checks.push(ok("unit secrets", `none in the unit's environment; the supervisor Worker reads ${envFile}`));
-  }
-  for (const legacy of LEGACY_UNITS) {
-    if ((await systemctl("is-active", legacy)).out !== "active") continue;
-    checks.push(active
-      ? fail(`unit ${legacy}`, `active beside ${UNIT}, which replaces it`, `systemctl --user disable --now ${legacy}`)
-      : warn(`unit ${legacy}`, `active: ${UNIT} has not replaced it yet`, "docs/host.md"));
   }
   return { checks, active };
 };
@@ -429,19 +392,6 @@ const main = async (args: string[]): Promise<number> => {
         hostConfig(process.env, values["data-dir"]).dataDir,
         positionals,
       );
-    }
-    if (command === "migrate-home") {
-      return await migrateHomeCommand({ platform: process.platform, log: console.log, error: console.error }, rest, () => {
-        const home = process.env.HOME || homedir();
-        const config = hostConfig(process.env, undefined);
-        return {
-          layout: hostLayout(process.env, home, unitDir(process.env)),
-          adapter: systemAdapter({
-            env: process.env, home, run: realRun, fetch: (input, init) => fetch(input, init), base: loopbackOrigin(config.listen),
-            dataDir: config.dataDir, bun: process.execPath, sleep: (ms) => Bun.sleep(ms), log: console.log,
-          }),
-        };
-      });
     }
     if (command === "service" && rest.length === 1 && rest[0] === "install") {
       return await serviceInstall({ env: process.env, run: realRun, platform: process.platform, bun: process.execPath, log: (line) => { console.log(line); } });
