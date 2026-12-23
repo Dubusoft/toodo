@@ -31,8 +31,15 @@ describe("currentMessages", () => {
 
 describe("messagesFor", () => {
   it("shows a key the Korean catalog lacks in English", () => {
-    expect(ko.sticky?.task).toBeUndefined();
-    expect(messagesFor("ko").sticky.task).toBe(en.sticky.task);
+    const english = en as Record<string, Record<string, unknown>>;
+    const korean = ko as Record<string, Record<string, unknown> | undefined>;
+    const expected = Object.fromEntries(
+      Object.entries(english).map(([area, messages]) => [
+        area,
+        Object.fromEntries(Object.keys(messages).map((key) => [key, korean[area]?.[key] ?? messages[key]])),
+      ]),
+    );
+    expect(messagesFor("ko")).toEqual(expected);
     expect(messagesFor("ko").settings.title).toBe(ko.settings?.title);
   });
 
