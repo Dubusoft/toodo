@@ -2,6 +2,7 @@
 // `review_period` in the time zone of the reader (see `docs/architecture.md`, Review).
 
 import type { ReviewEntry, Task } from "../../../../src/lib/api.ts";
+import { OUTCOMES } from "../../domain/review.ts";
 import { addDays, midnight, readDay, yearMonth, zoned } from "./calendar.ts";
 import type { TimeZone } from "./calendar.ts";
 import {
@@ -12,7 +13,6 @@ import {
   formatSpan,
   nonEmpty,
   oneLine,
-  OUTCOMES,
   outcomeLabel,
   pullRequestRefs,
   pullRequestStats,

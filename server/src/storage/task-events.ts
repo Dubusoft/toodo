@@ -4,7 +4,7 @@ import { taskId, workspaceId } from "../domain/model.ts";
 import type { TaskId, TaskResolution, WorkspaceId } from "../domain/model.ts";
 import type { TaskStatus } from "../domain/status.ts";
 import type { Storage } from "./storage.ts";
-import { allTasks, requireTask, withDependencyErrors } from "./task-query.ts";
+import { allTasks, withDependencyErrors } from "./task-query.ts";
 import { invalidData, parseTaskStatus } from "./task-rows.ts";
 
 export type StatusCursor = { readonly statusChange: number; readonly adoption: number };
@@ -32,17 +32,6 @@ export function recordEvent(db: Database, event: {
 
 export function recordAdoption(db: Database, task: TaskId, at: number): void {
   db.run("INSERT INTO task_adoptions (task_id, at) VALUES (?1, ?2)", [task, at]);
-}
-
-export function setLatestEventReason(storage: Storage, id: TaskId, status: TaskStatus, reason: string) {
-  const { db } = storage;
-  return storage.transaction(() => {
-    const { changes } = db.run(`UPDATE task_events SET reason = ?3
-      WHERE id = (SELECT max(id) FROM task_events WHERE task_id = ?1) AND status = ?2`, [id, status, reason]);
-    const task = requireTask(db, id);
-    if (changes === 0) throw invalidData(`the latest status change of task ${id} is not a move to ${status}`);
-    return task;
-  }, "deferred");
 }
 
 export function statusCursor(storage: Storage): StatusCursor {

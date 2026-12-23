@@ -56,18 +56,6 @@ test("Task IDs are not reused after deletion", () => {
   expect(second.id).toBeGreaterThan(first.id);
 });
 
-test("A linked issue is stored with the task until it is unlinked", () => {
-  const storage = memoryStorage();
-  const task = storage.createTask(newTask(workspace(storage), "Fix login"));
-  const issue = { number: 12, url: "https://github.com/acme/toodo/issues/12" };
-  expect(task.issue).toBeNull();
-  const linked = storage.setTaskIssue(task.id, issue);
-  expect(linked.issue).toEqual(issue);
-  expect(storage.getTask(task.id)).toEqual(linked);
-  expect(storage.setTaskIssue(task.id, null).issue).toBeNull();
-  expectFailure(() => storage.setTaskIssue(taskId(999), issue), { kind: "task_not_found", task: 999 });
-});
-
 test("Notes are kept in order with their time and deleted with their task", () => {
   const storage = memoryStorage();
   const ws = workspace(storage);

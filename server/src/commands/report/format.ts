@@ -11,8 +11,6 @@ import type {
   TaskType,
 } from "../../../../src/lib/api.ts";
 
-export const OUTCOMES: readonly ReviewOutcome[] = ["completed", "opened_for_review", "started", "worked_on", "planned"];
-
 export function outcomeLabel(outcome: ReviewOutcome): string {
   switch (outcome) {
     case "completed":
