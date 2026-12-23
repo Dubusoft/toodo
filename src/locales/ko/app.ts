@@ -143,6 +143,11 @@ export const app: Partial<Messages["app"]> = {
     restart: "재시작하여 업데이트",
     restarting: "재시작 중...",
   },
+  serverTooOld: {
+    region: "서버 업데이트 필요",
+    title: (version) => `Toodo 서버 버전(${version})이 오래되었습니다`,
+    description: (minimum) => `이 앱에는 서버 ${minimum} 이상이 필요해 일부 기능이 작동하지 않을 수 있습니다. 서버를 업데이트하세요.`,
+  },
   offline: {
     deviceOffline: "이 기기는 오프라인 상태입니다.",
     signIn: "다시 로그인해야 합니다",

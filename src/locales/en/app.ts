@@ -167,6 +167,13 @@ export const app = {
     restart: "Restart to update",
     restarting: "Restarting...",
   },
+  /** The warning shown while the server the app is signed in to is older than this build supports. */
+  serverTooOld: {
+    region: "Server out of date",
+    title: (version: string) => `Toodo server ${version} is out of date`,
+    description: (minimum: string) =>
+      `This app needs server version ${minimum} or later, so some features may not work. Update the server.`,
+  },
   offline: {
     deviceOffline: "This device is offline.",
     signIn: "Sign in again",

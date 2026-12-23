@@ -1,6 +1,8 @@
 /**
- * Whether the `toodo-server` the app is about to talk to is one this build can use. Native shells (Tauri, Capacitor)
- * and the web app call `checkServer()` before anything else.
+ * Whether the `toodo-server` the app talks to is one this build can use. The app checks it once signed in, since the
+ * check needs the stored token, and again after each reconnect: `ServerCompatBanner`, which `src/App.tsx` renders,
+ * runs `checkServer()` and warns while the server is older than `MIN_SERVER_VERSION`. Nothing waits for the check, and
+ * the native shells (Tauri, Capacitor) load the same app, so they show the same warning.
  *
  * The check runs the `app_info` command through `invoke` (`POST /api/rpc/app_info`, answering `{ name: "toodo",
  * version }`), so it reaches the active server the way every command does: relative URLs, or the relay session, with
