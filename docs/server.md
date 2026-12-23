@@ -1253,6 +1253,13 @@ running server on loopback with the web token of its data directory (`--data-dir
 checkout). You can still open the web app at the server's local address and sign in by
 command without a toodo.dev account.
 
+`GET /api/github`, behind the sign-in (a read-only device may read it), shows the GitHub App installations of the
+toodo.dev account this machine is signed in to: the host reads them from toodo.dev's
+`GET /api/v1/github/installations` with the machine token, whether the relay is on or off, and answers
+`{"state": "connected", "installUrl", "installations"}`, or `{"state": "signed-out"}` while the machine is not
+signed in. A failure of toodo.dev answers 502; a server without the host answers 404, as `/api/remote` does.
+Settings > Account & devices shows them under GitHub, with the button that installs the App on GitHub.
+
 ## Development
 
 `npm run dev` starts the Vite dev server and forwards `/api` and

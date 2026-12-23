@@ -344,6 +344,33 @@ test("disconnecting unbinds the installation and drops its queued events; anothe
     .toBe(404);
 });
 
+test("the account's server reads the same installations as the account page with its machine token", async () => {
+  using f = fixture();
+  const { cookie, auth, userId } = await server(f);
+  f.advance(60);
+  await bindInstallation(f.store, userId, 77, "acme");
+  app(f, {
+    [installationId]: { login: "workshop", type: "User", selection: "all", repositories: ["workshop/a"], total: 1 },
+    77: { login: "acme", type: "Organization", selection: "selected", repositories: ["acme/site"], total: 150 },
+  });
+  const response = await f.request("/github/installations", { headers: auth });
+  expect(response.status).toBe(200);
+  const reply = await response.json<AccountGitHubReply>();
+  expect(reply).toEqual(await listed(f, cookie));
+  expect(reply.installations.map(installation => installation.installationId)).toEqual([installationId, 77]);
+});
+
+test("a runner may not read installations, and a missing or bad token is refused", async () => {
+  using f = fixture();
+  const { cookie } = await server(f);
+  const runner = await authorize(f, cookie, { machine: "Builder", role: "runner" });
+  expect((await f.request("/github/installations", { headers: runner })).status).toBe(403);
+  expect((await f.request("/github/installations", { headers: { Authorization: `Bearer ${"0".repeat(64)}` } })).status)
+    .toBe(401);
+  expect((await f.request("/github/installations", { headers: { Authorization: "Bearer nope" } })).status).toBe(401);
+  expect((await f.request("/github/installations")).status).toBe(401);
+});
+
 test("a browser without a session cannot read or disconnect installations", async () => {
   using f = fixture();
   await server(f);

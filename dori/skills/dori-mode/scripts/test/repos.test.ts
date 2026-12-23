@@ -3,6 +3,8 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import type { GitHubInstallation, GitHubView } from "../../../../../src/lib/remote-access.ts";
+import { githubAppLines } from "../src/commands/repos.ts";
 import { Repos, ReposError } from "../src/repos.ts";
 import { withState } from "./fakes.ts";
 
@@ -76,7 +78,8 @@ test("CLI add, list and remove roundtrip through the hot-reloaded store", async 
   const f = fixture();
   const added = await cli(f.state.dir, ["add", "Owner/Repo"]);
   expect(added.code).toBe(0);
-  expect(added.err).toBe("");
+  // No token file exists here, so the GitHub App check can only report that it does not know.
+  expect(added.err.trim().split("\n").every((line) => line.startsWith("GITHUB_APP_UNKNOWN owner/repo "))).toBe(true);
   expect(JSON.parse(added.out)).toEqual(["owner/repo"]);
   expect(f.repos.list()).toEqual(["owner/repo"]);
   const listed = await cli(f.state.dir, ["list"]);
@@ -98,4 +101,84 @@ test.each([
   expect(result.code).toBe(1);
   expect(result.err.trim().length).toBeGreaterThan(0);
   expect(existsSync(f.path)).toBe(false);
+});
+
+const installation = (over: Partial<GitHubInstallation>): GitHubInstallation => ({
+  installationId: 1, account: "owner", repositorySelection: "selected", repositories: ["owner/other"], repositoryCount: 1,
+  manageUrl: "https://github.com/settings/installations/1", connectedAt: 1, ...over,
+});
+
+/** The lines githubAppLines gives for `repo` when the server answers `reply` (a status and a body, or a thrown error). */
+const appLines = async (repo: string, reply: { status: number; body?: unknown } | Error) => {
+  const state = withState();
+  cleanups.push(state.done);
+  const tokenFile = join(state.dir, "web-token");
+  writeFileSync(tokenFile, "secret\n");
+  const seen: { url: string; authorization: string | null }[] = [];
+  const lines = await githubAppLines(repo, { url: "http://toodo.test/", tokenFile }, {
+    fetch: async (url, init) => {
+      seen.push({ url, authorization: new Headers(init.headers).get("authorization") });
+      if (reply instanceof Error) throw reply;
+      return new Response(JSON.stringify(reply.body ?? null), { status: reply.status });
+    },
+  });
+  return { lines, seen };
+};
+const connected = (view: Omit<Extract<GitHubView, { state: "connected" }>, "state">) => ({ status: 200, body: { state: "connected", ...view } });
+
+test("a repo the App does not reach points to the owner's installation settings", async () => {
+  const { lines, seen } = await appLines("owner/repo", connected({ installUrl: "https://github.com/apps/x/installations/new", installations: [installation({})] }));
+  expect(seen).toEqual([{ url: "http://toodo.test/api/github", authorization: "Bearer secret" }]);
+  expect(lines[0]).toBe("GITHUB_APP_MISSING owner/repo");
+  expect(lines[1]).toContain("Settings > Account & devices > GitHub");
+  expect(lines[1]).toContain("https://github.com/settings/installations/1");
+  expect(lines[1]).not.toContain("apps/x");
+});
+
+test("a repo of an owner without an installation points to the install link", async () => {
+  const { lines } = await appLines("owner/repo", connected({ installUrl: "https://github.com/apps/x/installations/new", installations: [installation({ account: "someone" })] }));
+  expect(lines[0]).toBe("GITHUB_APP_MISSING owner/repo");
+  expect(lines[1]).toContain("https://github.com/apps/x/installations/new");
+});
+
+test("a missing App without an install link says installing is unavailable", async () => {
+  const { lines } = await appLines("owner/repo", connected({ installUrl: null, installations: [] }));
+  expect(lines[0]).toBe("GITHUB_APP_MISSING owner/repo");
+  expect(lines[1]).toContain("unavailable");
+});
+
+test("a repo the App reaches prints nothing", async () => {
+  const { lines } = await appLines("owner/repo", connected({ installUrl: null, installations: [installation({ repositories: ["Owner/Repo"] })] }));
+  expect(lines).toEqual([]);
+});
+
+test("an installation that cannot list its repositories leaves the answer unknown", async () => {
+  const { lines } = await appLines("owner/repo", connected({ installUrl: null, installations: [installation({ repositories: null, repositoryCount: null })] }));
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toStartWith("GITHUB_APP_UNKNOWN owner/repo ");
+});
+
+test("a server that is not signed in to toodo.dev is reported as unknown", async () => {
+  const { lines } = await appLines("owner/repo", { status: 200, body: { state: "signed-out" } });
+  expect(lines).toEqual(["GITHUB_APP_UNKNOWN owner/repo this server is not signed in to toodo.dev"]);
+});
+
+test.each([
+  ["a server without the route", { status: 404 }],
+  ["an unreadable reply", { status: 200, body: { state: "other" } }],
+  ["a network failure", new Error("connection refused")],
+])("%s is reported as unknown", async (_name, reply) => {
+  const { lines } = await appLines("owner/repo", reply);
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toStartWith("GITHUB_APP_UNKNOWN owner/repo ");
+});
+
+test("a missing token file is reported as unknown", async () => {
+  const state = withState();
+  cleanups.push(state.done);
+  const lines = await githubAppLines("owner/repo", { url: "http://toodo.test", tokenFile: join(state.dir, "none") }, {
+    fetch: async () => { throw new Error("unreachable"); },
+  });
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toContain("cannot read the token file");
 });

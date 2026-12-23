@@ -232,6 +232,31 @@ export type AccountGitHubReply = {
 };
 
 /**
+ * `GET /api/github` on the core: the account's GitHub App state, which the host reads from toodo.dev
+ * (`GET /api/v1/github/installations`, the same reply as the account page's) with this machine's token. `signed-out`
+ * while this machine is not signed in to toodo.dev, so there is no account to ask.
+ */
+export type GitHubView = { readonly state: "signed-out" } | ({ readonly state: "connected" } & AccountGitHubReply);
+
+/**
+ * Whether the account's installations reach `repo` (`owner/name`, any case): true when one reaches it, false when none
+ * does, null when an installation of that owner could not list its repositories, so the answer is unknown.
+ */
+export function installationReaches(installations: readonly GitHubInstallation[], repo: string): boolean | null {
+  const wanted = repo.toLowerCase();
+  const owner = wanted.split("/")[0];
+  let unknown = false;
+  for (const installation of installations) {
+    if (installation.account.toLowerCase() !== owner) continue;
+    if (installation.repositorySelection === "all") return true;
+    if (installation.repositories === null) unknown = true;
+    else if (installation.repositories.some((name) => name.toLowerCase() === wanted)) return true;
+    else if (installation.repositoryCount !== null && installation.repositoryCount > installation.repositories.length) unknown = true;
+  }
+  return unknown ? null : false;
+}
+
+/**
  * What a short-lived GitHub App installation token may do. Each purpose is a fixed permission profile the site mints
  * for one repository only, so a caller never picks permissions itself:
  * - `observe`: read pull requests, issues, checks, commit statuses and workflows.

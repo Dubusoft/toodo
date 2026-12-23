@@ -8,7 +8,8 @@ import type { RevokeApple, User } from "./accounts.ts";
 import { equalDigest, hash } from "./crypto.ts";
 import { approve, deny, details, parseUserCode, poll, start } from "./devices.ts";
 import { downloads, downloadTarget } from "./downloads.ts";
-import { accountGitHub, ackEvents, bindInstallation, expireGitHubEvents, pullEvents, receiveWebhook, unbindInstallation }
+import { accountGitHub, ackEvents, bindInstallation, expireGitHubEvents, pullEvents, receiveWebhook, serverGitHub,
+  unbindInstallation }
   from "./github.ts";
 import type { GitHubWebhookConfig } from "./github.ts";
 import { installationAccount, redeliverFailed } from "./github-app.ts";
@@ -217,6 +218,8 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
             return await pullEvents(store, request);
           case "POST /github/events/ack":
             return await ackEvents(store, request);
+          case "GET /github/installations":
+            return await serverGitHub(store, request, env, send, now());
           case "POST /github/installation-token":
             return await issueInstallationToken(store, request, env, send, now());
         }

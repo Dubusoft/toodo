@@ -423,6 +423,27 @@ export const settings = {
     disconnectServerPending: "Finish disconnecting the server on toodo.dev. When it is done, return this app to its first screen.",
     disconnectServerFinished: "I disconnected it - go to first screen",
   },
+  githubPanel: {
+    title: "GitHub",
+    intro: "Dori opens pull requests and follows CI through the Toodo Connector for GitHub app installed on your GitHub account.",
+    /** {command}: `toodo remote connect`, which links the server to the account. */
+    signedOut: "To connect GitHub, first link this server to your toodo.dev account: run {command} on the server's machine.",
+    notConnected: "Not connected.",
+    installations: "Connected GitHub accounts",
+    allRepositories: "All repositories",
+    noRepositories: "No repositories",
+    repositoriesUnavailable: "Repositories unavailable",
+    /** `names`: the first three by name; `more`: how many of the `count` repositories they leave out. */
+    repositories: (count: number, names: string, more: number) =>
+      `${count === 1 ? "1 repository" : `${count} repositories`}: ${names}${more > 0 ? ` and ${more} more` : ""}`,
+    manage: "Manage on GitHub",
+    manageNamed: (account: string) => `Manage on GitHub: ${account}`,
+    install: "Install on GitHub",
+    installAnother: "Add another GitHub account",
+    unavailable: "Connecting GitHub is unavailable right now.",
+    finishInstalling: "Finish installing on GitHub, choosing the repositories, then come back here.",
+    checkAgain: "Check again",
+  },
   devicesPanel: {
     loading: "Loading devices…",
     empty: "No devices have signed in yet.",
