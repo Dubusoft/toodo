@@ -441,10 +441,13 @@ export function ChatButton({
       {unread > 99 ? "99+" : unread}
     </span>
   );
+  // Astryx holds a button's icon in a 16px slot, which would squeeze the avatar into an oval. The avatar keeps its
+  // size instead, 24px in the sidebar as the account row's avatar below it and 28px in the header, centered on the
+  // slot by negative margins of half the difference, so the row and its label stay where they are.
   // On a phone the counts sit on the avatar's corners, ringed in the header's background, and the flag goes without
   // its count for room: the label still tells it.
   const avatar = (
-    <span className={cn("relative", header ? "size-7" : "size-5")}>
+    <span className={cn("relative shrink-0", header ? "-m-1.5 size-7" : "-m-1 size-6")}>
       {decisions > 0 && (
         <span
           aria-hidden
