@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Ran, RunOptions } from "../src/run.ts";
@@ -7,6 +7,7 @@ import { RESUME_TEXT } from "../src/runner/lane-control.ts";
 import { laneSendRpc, RunnerLanes, type RunnerLanesDeps } from "../src/runner/lanes.ts";
 import { runnerEffects } from "../src/runner/main.ts";
 import { omoSendKey, sendMessageId } from "../src/runner/omo-send.ts";
+import { sessionDirFor } from "../src/session-id.ts";
 import type { OmoAnswer, OmoResponse } from "../src/runner/omo-watch.ts";
 import { fakeClock } from "./fakes.ts";
 import { hcAnswer, newHcWorld, sentTo } from "./runner-hc-world.ts";
@@ -145,6 +146,30 @@ test("a wrapped omo without a resolvable session never types", async () => {
   expect(sent.result).toMatchObject({ delivery: "failed", refusal: expect.stringContaining("RUNNER_LANE_RPC_ONLY lane-a not typed: rpc unavailable: no omo session") });
   expect(t.omoCalls).toHaveLength(0);
   expect(sentTo(t.calls, "hc:t1")).not.toContain("hello");
+});
+
+test("on Windows, where no ps lists the pane's tree, the lane's session file written since launch carries the send", async () => {
+  for (const [platform, writtenAt, session] of [
+    ["win32", T0 + 1_000, SESSION], ["win32", T0 - 1_000, undefined], ["linux", T0 + 1_000, undefined],
+  ] as const) {
+    const t = await setup(() => ({ code: 0, out: OK, err: "" }), { platform });
+    // No process below the pane's shell, as on a Windows runner: ps finds no agent there.
+    t.world.panes = [{ pane_id: "hc:t1", shellPid: 999, agent: "omo", agent_status: "idle" }];
+    const dir = sessionDirFor(join(dirs.at(-1) ?? "", "runner", "sessions"), "/repo");
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, `2027-01-15T08-00-00-000Z_${SESSION}.jsonl`);
+    writeFileSync(file, "{}\n");
+    utimesSync(file, writtenAt / 1000, writtenAt / 1000);
+    const sent = await t.lanes.send("lane-a", "hello", true);
+    if (session) {
+      expect(sent).toEqual({ detail: "sent rpc steered", result: { delivery: "delivered" } });
+      expect(t.omoCalls.map((c) => c.argv[3])).toEqual([session]);
+    } else {
+      expect(sent.result).toMatchObject({ delivery: "failed", refusal: expect.stringContaining("rpc unavailable: no omo session") });
+      expect(t.omoCalls).toHaveLength(0);
+    }
+    expect(sentTo(t.calls, "hc:t1")).not.toContain("hello");
+  }
 });
 
 test("a non-omo command still types messages and resume releases even under a profile named omo", async () => {

@@ -81,10 +81,10 @@ export type SessionFileFs = {
  * A closed lane's omo session on disk, which outlives the lane's runner record and worktree: the newest non-empty
  * session file (by mtime, then by name) in omo's directory for the lane's `cwd`, or, without a cwd, in every directory
  * of `sessionsDir` whose name ends with lane `key` (a worktree named after it). Empty files are strays omo left
- * without a thread. Undefined when none is found.
+ * without a thread; with `since` (epoch ms), so are files last written before it. Undefined when none is found.
  */
 export const findSessionFile = (
-  sessionsDir: string, lane: { readonly key: string; readonly cwd?: string }, fs: SessionFileFs = {},
+  sessionsDir: string, lane: { readonly key: string; readonly cwd?: string; readonly since?: number }, fs: SessionFileFs = {},
 ): { readonly id: string; readonly file: string } | undefined => {
   const list = fs.listDir ?? ((d: string) => { try { return readdirSync(d); } catch { return []; } });
   const stat = fs.stat ?? ((p: string) => {
@@ -99,7 +99,7 @@ export const findSessionFile = (
       const id = SESSION_FILE.exec(name)?.[5];
       const file = join(dir, name);
       const s = id ? stat(file) : undefined;
-      if (!id || !s || s.size === 0) continue;
+      if (!id || !s || s.size === 0 || (lane.since !== undefined && s.mtimeMs < lane.since)) continue;
       if (!best || s.mtimeMs > best.mtimeMs || (s.mtimeMs === best.mtimeMs && name > best.name)) best = { id, file, name, mtimeMs: s.mtimeMs };
     }
   }

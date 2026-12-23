@@ -20,7 +20,7 @@ import { GITHUB_APP_ENV, GITHUB_TOKEN_NAMES, githubAppMode, laneGitConfigEnv } f
 import { checkCwd, effectiveWorktreeRoot, laneCwd, laneRoot, rejectionText, resolveGrants, runnerPaths, runtimeDirOption, type RunnerPolicy } from "./policy.ts";
 import { infoOf, sessionRuntime } from "../runtime/index.ts";
 import { omoSessionsDir } from "../config.ts";
-import { procTable, resolveSession, type Proc as PsProc } from "../session-id.ts";
+import { findSessionFile, procTable, resolveSession, type Proc as PsProc } from "../session-id.ts";
 import { laneTree, reapLaneTree } from "./lane-reap.ts";
 import type { OmoAnswer, OmoQuestion, OmoResponse, OmoWatch } from "./omo-watch.ts";
 import {
@@ -414,12 +414,11 @@ export class RunnerLanes {
     const run: Runner = (argv, opts) => this.deps.run(argv, { ...opts, timeoutMs: SESSION_RESOLUTION_TIMEOUT_MS });
     const runtime = sessionRuntime(run);
     const [panes, instance, table] = await Promise.all([runtime.listPanes(), runtime.instance(), procTable(run)]);
-    const sessionsDir = this.deps.sessionsDir ?? omoSessionsDir();
     const found = new Map<string, string>();
     await Promise.all(records.map(async (record) => {
       if (!instance || !await this.currentPane(record, panes, instance)) return;
-      const hit = await resolveSession(record.pane, record.cwd, table, { run, sessionsDir });
-      if (hit.id) found.set(record.key, hit.id);
+      const id = await this.laneSession(record, run, table);
+      if (id) found.set(record.key, id);
     }));
     return found;
   }
@@ -904,13 +903,26 @@ export class RunnerLanes {
     return this.deps.sendRpc !== false && (!argv?.length || omoCommandIndex(argv) >= 0);
   }
 
+  /**
+   * The omo session of a lane whose pane is current: the agent's below the pane's shell (session-id.ts resolveSession).
+   * Windows has no `ps` to list that tree, so there it is the newest session file in omo's directory for the lane's cwd
+   * written since this launch, as the Conversation tab finds it (queries.ts queryLaneConversation); a file of an
+   * earlier launch is never taken. "" when none is found.
+   */
+  private async laneSession(record: LaneRecord, run: Runner, table: readonly PsProc[]): Promise<string> {
+    const sessionsDir = this.deps.sessionsDir ?? omoSessionsDir();
+    const hit = await resolveSession(record.pane, record.cwd, table, { run, sessionsDir });
+    if (hit.id || (this.deps.platform ?? process.platform) !== "win32") return hit.id;
+    return findSessionFile(sessionsDir, { key: record.key, cwd: record.cwd, since: record.startedAt })?.id ?? "";
+  }
+
   private async sendRpc(record: LaneRecord, text: string, messageId?: string, refuseWhileAsking?: boolean) {
     const { run } = this.deps;
-    const hit = await resolveSession(record.pane, record.cwd, await procTable(run), { run, sessionsDir: this.deps.sessionsDir ?? omoSessionsDir() });
+    const session = await this.laneSession(record, run, await procTable(run));
     // A question can start while the process table and session files are being read.
     if (refuseWhileAsking && this.toolAsking(record)) return { kind: "asking" as const };
-    return hit.id
-      ? omoThreadSend(run, { session: hit.id, cwd: record.cwd, text, key: omoSendKey(record.key, text, messageId) })
+    return session
+      ? omoThreadSend(run, { session, cwd: record.cwd, text, key: omoSendKey(record.key, text, messageId) })
       : { kind: "unavailable" as const, reason: "no omo session" };
   }
 
