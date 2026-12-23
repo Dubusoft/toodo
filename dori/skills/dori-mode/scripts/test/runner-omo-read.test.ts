@@ -332,13 +332,18 @@ test("delivered messages are put back as user entries at their place in the wind
     delivery("From unclassified / toodo\nfirst"), bookkeeping, delivery("no header"), delivery(), fileLine(a3),
     delivery("From unclassified / toodo\nafter the read"),
   );
-  // The file grew past the read: the window ends at the tool result.
+  // The file grew past the read: the window ends at the tool result, and is extended back to the file's first message,
+  // so the delivery after it is put back too.
   const read = await readWith([a1, a2, done], transcript);
-  expect(said(read)).toEqual(["assistant:one", "user:hello\nthere", "assistant:two", "tool:bash", "user:first", "user:no header"]);
+  expect(said(read)).toEqual([
+    "user:brief", "user:older than the window", "assistant:one", "user:hello\nthere", "assistant:two", "tool:bash",
+    "user:first", "user:no header",
+  ]);
   // A delivery keeps its id in an overlapping window, and one after the window's last item is kept.
   const later = await readWith([a2, done, a3], transcript);
   expect(said(later)).toEqual([
-    "assistant:two", "tool:bash", "user:first", "user:no header", "assistant:three", "user:after the read",
+    "user:brief", "user:older than the window", "assistant:one", "user:hello\nthere", "assistant:two", "tool:bash",
+    "user:first", "user:no header", "assistant:three", "user:after the read",
   ]);
   const idOf = (r: typeof read, t: string) => r.entries.find((e) => e.kind === "user" && e.text === t)?.id;
   expect(idOf(later, "first")).toBe(idOf(read, "first")!);
@@ -472,17 +477,40 @@ test("a session omo refuses as too large is read from its file: the newest windo
   expect(asked).toBe(false);
 });
 
-test("a session read while the omo host is down is read from its file, and without the file the error stands", async () => {
+test("a session read while the omo host is down or unreachable is read from its file, and without the file the error stands", async () => {
   const lines = [bookkeeping, fileLine(user("first")), fileLine(assistant(text("a1")))];
-  const down = fakeOmo(omoError("host_unavailable"));
-  const window = await omoThreadRead(down.run, { session: SESSION, cwd: "/repo", transcript: async () => whole(file(...lines)) });
-  expect(down.calls.map((c) => c.argv)).toEqual([readArgv(false)]);
-  expect(said(window)).toEqual(["user:first", "assistant:a1"]);
-  const unread = fakeOmo(omoError("host_unavailable"));
-  await expect(omoThreadRead(unread.run, { session: SESSION, cwd: "/repo", transcript: async () => undefined }))
-    .rejects.toThrow("host_unavailable");
-  await expect(omoThreadRead(fakeOmo(omoError("host_unavailable")).run, { session: SESSION, cwd: "/repo" }))
-    .rejects.toThrow("host_unavailable");
+  for (const code of ["host_unavailable", "device_unavailable"]) {
+    const down = fakeOmo(omoError(code));
+    const window = await omoThreadRead(down.run, { session: SESSION, cwd: "/repo", transcript: async () => whole(file(...lines)) });
+    expect(down.calls.map((c) => c.argv)).toEqual([readArgv(false)]);
+    expect(said(window)).toEqual(["user:first", "assistant:a1"]);
+    const unread = fakeOmo(omoError(code));
+    await expect(omoThreadRead(unread.run, { session: SESSION, cwd: "/repo", transcript: async () => undefined }))
+      .rejects.toThrow(code);
+    await expect(omoThreadRead(fakeOmo(omoError(code)).run, { session: SESSION, cwd: "/repo" })).rejects.toThrow(code);
+  }
+});
+
+test("a CLI read of a session with large images holds as many entries as the same session without them", async () => {
+  const image = { type: "image", data: "A".repeat(400_000), mimeType: "image/png" };
+  const session = (images: boolean): OmoItem[] => Array.from({ length: 40 }, (_, i) => [
+    user(`ask ${i}`), assistant(text(`step ${i}`), call("screenshot", `shot-${i}`)),
+    { role: "tool", content: JSON.stringify([text(`captured ${i}`), ...(images && i % 7 === 0 ? [image] : [])]) },
+  ]).flat();
+  // omo counts image data against --max-bytes: the image session's window holds only its newest 48 items.
+  const read = (items: OmoItem[], answered: OmoItem[]) => omoThreadRead(fakeOmo(ok(answered)).run, {
+    session: SESSION, cwd: "/repo", messages: async () => undefined, transcript: async () => whole(file(...items.map(fileLine))),
+  });
+  const shots = session(true);
+  const withImages = await read(shots, shots.slice(-48));
+  const plain = session(false);
+  const without = await read(plain, plain);
+  expect(withImages.entries).toHaveLength(without.entries.length);
+  expect(said(withImages)[0]).toBe("user:ask 0");
+  expect(said(withImages)[0]).toBe(said(without)[0]!);
+  expect(withImages.more).toBe(false);
+  expect(without.more).toBe(false);
+  expect(JSON.stringify(withImages)).not.toContain("AAAA");
 });
 
 test("a timed-out read is read from the session's file, and without the file the timeout error stands", async () => {
@@ -619,11 +647,20 @@ test("an omo window placed in the session file says where its oldest message sta
   const at = (transcript: string, asked: boolean) => omoThreadRead(fakeOmo(ok(items)).run, {
     session: SESSION, cwd: "/repo", transcript: async () => whole(transcript), ...(asked ? { older: true } : {}),
   });
-  const offset = Buffer.byteLength(older) + 1 + Buffer.byteLength(delivery("From a / b\nfirst")) + 1;
-  expect((await at(placed, true)).older).toBe(offset);
-  // omo called its window whole, but the file holds older entries: the window says there are more.
-  expect((await at(placed, true)).more).toBe(true);
-  expect(await at(placed, false)).not.toHaveProperty("older");
+  // The window is extended back to the file's start, so nothing older is left.
+  expect(said(await at(placed, true))).toEqual(["user:earlier", "user:first", "user:brief", "assistant:on it"]);
+  expect(await at(placed, true)).not.toHaveProperty("older");
+  expect((await at(placed, true)).more).toBe(false);
+  // A file too long for the extended window: omo called its window whole, but the file holds older entries, so the
+  // window says there are more and where its oldest kept message starts.
+  const earlier = Array.from({ length: LANE_CONVERSATION_MAX_ENTRIES + 50 }, (_, i) => fileLine(user(`m${i}`)));
+  const long = [...earlier, delivery("From a / b\nfirst"), fileLine(items[0]!), fileLine(items[1]!)];
+  const offset = long.slice(0, 53).reduce((sum, line) => sum + Buffer.byteLength(line) + 1, 0);
+  const paged = await at(file(...long), true);
+  expect(paged).toMatchObject({ older: offset, more: true });
+  expect(said(paged).slice(0, 1)).toEqual(["user:m53"]);
+  expect(said(paged).slice(-3)).toEqual(["user:first", "user:brief", "assistant:on it"]);
+  expect(await at(file(...long), false)).not.toHaveProperty("older");
   // Nothing but the launch prompt and bookkeeping before it, or a window the file does not hold (the file's own
   // window is answered, which starts at the file's start): no older.
   const launch = fileLine(user(laneLaunchPrompt("ulw", "/tmp/briefs/lane-a.md", "lane-a")));
@@ -664,6 +701,7 @@ test("an omo window whose newest message is not in the session file yet is answe
 test("an omo error, a timeout, a failed exit, unparsable output or a missing binary rejects with why, retrying only scope errors", async () => {
   const cases: [string, (Ran | Error)[], string, number][] = [
     ["host down", [omoError("host_unavailable")], "omo host_unavailable: omo says host_unavailable", 1],
+    ["no host reachable", [omoError("device_unavailable")], "omo device_unavailable: omo says device_unavailable", 1],
     ["not found anywhere", [omoError("not_found"), omoError("not_found")], "omo not_found", 2],
     ["timeout", [{ code: 124, out: "", err: "", timedOut: true }], `omo thread read timed out after ${OMO_READ_TIMEOUT_MS} ms`, 1],
     ["exit", [{ code: 2, out: "", err: "boom" }], "omo exit 2: boom", 1],

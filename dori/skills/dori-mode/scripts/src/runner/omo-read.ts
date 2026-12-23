@@ -17,11 +17,13 @@ import { MAX_FRAME_BYTES } from "./protocol.ts";
  * from a few descriptive arguments only (TITLE_KEYS); what the assistant thought, every other tool call argument, and
  * system items are dropped before anything is answered. Live reads leave out the messages delivered to the
  * session (`omo thread send`: the owner's and the lead's), so they are read from the tail of the session's JSONL file
- * and put back at their place in the window (`withDeliveries`). A session too long for omo's live read window
- * (`message_too_large`), read while the omo host is down (`host_unavailable`, as on an idle machine), or whose live
- * read timed out (the host stalls: after OMO_READ_FALLBACK_TIMEOUT_MS when the file can answer) is read from that
- * file alone (`sessionWindow`), as are closed lanes and pages of older entries, each page ending at the byte offset
- * where the newer one's oldest message starts (LaneConversation `older`).
+ * and put back at their place in the window (`withDeliveries`). omo's CLI counts image data against its byte budget,
+ * so its window is extended back into that file with image data left out (`extendedWindow`). A session too long for
+ * omo's live read window (`message_too_large`), read while the omo host is down (`host_unavailable`, as on an idle
+ * machine) or no omo host can be reached (`device_unavailable`), or whose live read timed out (the host stalls:
+ * after OMO_READ_FALLBACK_TIMEOUT_MS when the file can answer) is read from that file alone (`sessionWindow`), as are
+ * closed lanes and pages of older entries, each page ending at the byte offset where the newer one's oldest message
+ * starts (LaneConversation `older`).
  */
 
 /** How long each CLI attempt may take without a transcript, after any terminal read. */
@@ -35,9 +37,10 @@ export const OMO_READ_FALLBACK_TIMEOUT_MS = 2_000;
 /**
  * The byte budget for both live paths: the largest `--max-bytes` omo takes (1 MiB; more is refused as
  * `invalid_arguments`). omo's CLI counts the full messages against it (images and long tool results included), so a
- * busy session's window holds a few dozen turns at this size and only a handful at a fraction of it. The terminal read
- * leaves image data out of its count (`budgetBytes`): entries never carry it, so a screenshot result must not shrink
- * the window.
+ * busy session's window holds a few dozen turns at this size and only a handful at a fraction of it. Both paths leave
+ * image data out of their count (`budgetBytes`): the terminal read as it budgets its messages, the CLI read as its
+ * window is extended back into the session file (`extendedWindow`). Entries never carry image data, so a screenshot
+ * result must not shrink the window.
  */
 export const OMO_READ_MAX_BYTES = 1_048_576;
 /**
@@ -58,7 +61,8 @@ const SESSION_TAIL_MAX_BYTES = 8 * 1_048_576;
  * `messages`: the subscribed terminal's raw messages, with `busy` when the watch saw work in progress.
  * `runCwd`: an alternate CLI working directory; titles stay relative to the lane's `cwd`.
  * `transcript`: the tail of the session's JSONL file (`readSessionTail`), or undefined when it cannot be read;
- * without it the window has no deliveries, and a session omo refuses as too large fails. `progress`: the output so far
+ * without it the window has no deliveries and is not extended back into the file, and a session omo refuses as too
+ * large (or cannot read without its host) fails. `progress`: the output so far
  * of the calls a live watch sees running, by call
  * id (omo-watch.ts), which their entries carry while they wait for their result (`toolProgress`). `times`: whether
  * entries carry the time the session's file recorded their message (`entryTime`); without it they are as they were
@@ -388,6 +392,49 @@ const earlierIn = (lines: readonly SessionLine[], from: number) => (offset: numb
   from > 0 || lines.some((line) => line.offset < offset && ("delivery" in line || line.role === "assistant"
     || (line.role === "user" && !isLaneLaunchPrompt(textOf(parsed(line.content))))));
 
+/** A session file message's comparison key, as `itemKey` gives a window item's. */
+const lineKey = (line: { readonly role: string; readonly content: string }): string => `${line.role}\0${line.content}`;
+
+/**
+ * Where window `items` sits among the session file's messages (`keys`, by `lineKey`, oldest first): the index of the
+ * message its first non-system item matches, at the newest place where every non-system item matches in order, or -1
+ * when there is none. System items are left out, since the file's messages do not include them (`withDeliveries`).
+ */
+const placement = (items: readonly OmoItem[], keys: readonly string[]): number => {
+  const window = items.filter((item) => item.role !== "system").map(itemKey);
+  for (let s = keys.length - window.length; s >= 0; s -= 1) {
+    if (window.every((key, i) => keys[s + i] === key)) return s;
+  }
+  return -1;
+};
+
+/**
+ * omo's CLI window `items` extended back into the session file whose tail `lines` holds: omo counts image data against
+ * its byte budget, so a session with screenshots gets far fewer turns than one without. Where the window sits among the
+ * file's messages is found as `withDeliveries` finds it (`placement`), and the file's earlier messages are put before
+ * it, newest first, as items with their role and comparable content, while the whole window's budget (each item's
+ * `budgetBytes`, image data left out) stays within OMO_READ_MAX_BYTES and its item count within
+ * LANE_CONVERSATION_MAX_ENTRIES. `earlier` says file messages remain before the extended window. Undefined when the
+ * window has no non-system item or cannot be placed, so the caller changes nothing.
+ */
+const extendedWindow = (
+  items: readonly OmoItem[], lines: readonly SessionLine[],
+): { readonly items: readonly OmoItem[]; readonly earlier: boolean } | undefined => {
+  if (!items.some((item) => item.role !== "system")) return undefined;
+  const messages = lines.flatMap((line) => "role" in line ? [{ role: line.role, content: line.content }] : []);
+  const start = placement(items, messages.map(lineKey));
+  if (start < 0) return undefined;
+  let bytes = items.reduce((sum, item) => sum + budgetBytes(parsed(item.content)), 0);
+  let from = start;
+  while (from > 0 && items.length + start - from < LANE_CONVERSATION_MAX_ENTRIES) {
+    const size = budgetBytes(parsed(messages[from - 1]!.content));
+    if (bytes + size > OMO_READ_MAX_BYTES) break;
+    bytes += size;
+    from -= 1;
+  }
+  return { items: [...messages.slice(from, start), ...items], earlier: from > 0 };
+};
+
 /**
  * The window `items` with the messages delivered to the session (`session_control_delivery` entries of its JSONL file,
  * whose tail `lines` holds) put back as `user` items, each right after the item it follows in the file. The file's
@@ -415,7 +462,7 @@ const withDeliveries = (items: readonly OmoItem[], lines: readonly SessionLine[]
   const after = new Map<number, OmoItem[]>();
   for (const line of lines) {
     if ("role" in line) {
-      keys.push(`${line.role}\0${line.content}`);
+      keys.push(lineKey(line));
       stamps.push(line.timestamp);
       offsets.push(line.offset);
       continue;
@@ -427,12 +474,7 @@ const withDeliveries = (items: readonly OmoItem[], lines: readonly SessionLine[]
     };
     after.set(at, [...(after.get(at) ?? []), delivered]);
   }
-  const placed = items.filter((item) => item.role !== "system");
-  const window = placed.map(itemKey);
-  let start = -1;
-  for (let s = keys.length - window.length; s >= 0 && start < 0; s -= 1) {
-    if (window.every((key, i) => keys[s + i] === key)) start = s;
-  }
+  const start = placement(items, keys);
   if (start < 0) return items;
   let next = 0;
   return items.flatMap((item) => {
@@ -527,7 +569,7 @@ export const readSessionTail = async (dir: string, session: string, before?: num
 /**
  * One read's ok answer, or why it failed (`scoped` when omo did not find the thread in the caller's workspace,
  * `fromFile` when omo cannot answer the live read: the session does not fit its window at any limit, its host is
- * down, or the read timed out).
+ * down or cannot be reached, or the read timed out).
  */
 type Read = { readonly answer: Obj } | { readonly error: string; readonly scoped?: true; readonly fromFile?: true };
 
@@ -547,8 +589,8 @@ const messageItem = (value: unknown, index: number) => {
 };
 
 /**
- * The bytes a message counts against the terminal read's budget: its JSON with the `data` of every image block (at any
- * depth) taken as empty, since base64 screenshots are never shown yet would fill the window.
+ * The bytes a message (or an item's parsed content) counts against a live read's budget: its JSON with the `data` of
+ * every image block (at any depth) taken as empty, since base64 screenshots are never shown yet would fill the window.
  */
 const budgetBytes = (message: unknown): number => Buffer.byteLength(JSON.stringify(message, (_key, value) => {
   const block = record(value);
@@ -598,7 +640,8 @@ const once = async (run: Runner, input: OmoReadInput, allScope: boolean): Promis
     const message = typeof error.message === "string" ? `: ${error.message.slice(0, 200)}` : "";
     return {
       error: `omo ${code}${message}`, ...(code === "not_found" || code === "scope_denied" ? { scoped: true as const } : {}),
-      ...(code === "message_too_large" || code === "host_unavailable" ? { fromFile: true as const } : {}),
+      ...(code === "message_too_large" || code === "host_unavailable" || code === "device_unavailable"
+        ? { fromFile: true as const } : {}),
     };
   }
   if (ran.code !== 0) return { error: `omo exit ${ran.code}${ran.err ? `: ${ran.err.slice(0, 160)}` : ""}` };
@@ -621,11 +664,15 @@ const once = async (run: Runner, input: OmoReadInput, allScope: boolean): Promis
  * A window that gives no entry yet says more exist (its newest message alone filled the read budget: a tool result
  * whose call lies outside the window gives none) is answered from the file's own window too, with omo's state, when
  * that window holds an entry or an `older` offset, so the tab never shows nothing with no way to page back.
+ * A CLI window placed in the transcript is first extended back into it (`extendedWindow`), since omo counts image
+ * data against its budget; the answer then says more exist when file messages remain before the extended window or
+ * the transcript starts after the file's start, besides when omo says so.
  * A session omo refuses as too large for its live read (`message_too_large`, at any limit), or cannot read because
- * its host is down (`host_unavailable`), or whose read timed out (after OMO_READ_FALLBACK_TIMEOUT_MS when there is a
- * transcript, else OMO_READ_TIMEOUT_MS), is answered from the transcript alone instead (`sessionWindow`). Throws an
- * error saying why on a missing binary, a non-zero exit, a timeout, unparsable output, or an omo error (a timeout or
- * one of those two is answered from the transcript when it is readable).
+ * its host is down (`host_unavailable`) or cannot be reached (`device_unavailable`), or whose read timed out (after
+ * OMO_READ_FALLBACK_TIMEOUT_MS when there is a transcript, else OMO_READ_TIMEOUT_MS), is answered from the transcript
+ * alone instead (`sessionWindow`). Throws an error saying why on a missing binary, a non-zero exit, a timeout,
+ * unparsable output, or an omo error (a timeout or one of those three is answered from the transcript when it is
+ * readable).
  */
 export const omoThreadRead = async (run: Runner, input: OmoReadInput): Promise<LaneConversation> => {
   const live = await terminalRead(input).catch(() => undefined);
@@ -643,9 +690,12 @@ export const omoThreadRead = async (run: Runner, input: OmoReadInput): Promise<L
   const slice = await input.transcript?.().catch(() => undefined);
   const lines = slice === undefined ? undefined : sessionLines(slice);
   const state = typeof read.answer.state === "string" ? read.answer.state : null;
-  const window = lines === undefined ? items : withDeliveries(items, lines, input.times === true);
+  const extended = live === undefined && lines !== undefined ? extendedWindow(items, lines) : undefined;
+  const window = lines === undefined ? items : withDeliveries(extended?.items ?? items, lines, input.times === true);
+  const truncated = read.answer.truncated === true
+    || (extended !== undefined && (extended.earlier || (slice?.from ?? 0) > 0));
   const answer = sanitizeConversation(
-    window, read.answer.truncated === true, state, input.failed,
+    window, truncated, state, input.failed,
     input.titles === true ? { cwd: input.cwd } : undefined, input.progress, input.thinking === true,
     input.older === true && slice !== undefined && lines !== undefined ? earlierIn(lines, slice.from) : undefined,
   );
