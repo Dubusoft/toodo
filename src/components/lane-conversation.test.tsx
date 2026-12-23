@@ -1957,12 +1957,15 @@ describe("LaneConversation with the task's thread", () => {
         },
       }),
     );
-    // It stays at its review, which takes a correction now, and the form card shows its submitted answers.
-    expect(await within(conversation).findByRole("button", { name: en.chat.form.submitChanges })).toHaveAttribute(
+    // It stays at its review, whose button says the answers are submitted until one changes, and the form card shows
+    // its submitted answers.
+    expect(await within(conversation).findByRole("button", { name: en.chat.form.submittedButton })).toHaveAttribute(
       "aria-disabled",
       "true",
     );
-    expect(within(conversation).getByText(/Change an answer and submit again to correct it\./)).toBeVisible();
+    expect(
+      within(conversation).getByText(/The form closes once the agent takes the answers; until then, change an answer/),
+    ).toBeVisible();
     expect(within(conversation).getByRole("tab", { name: en.chat.form.review })).toHaveAttribute(
       "aria-selected",
       "true",
